@@ -109,6 +109,8 @@ export interface TaskFormValues {
   readonly targetOther: string;
   readonly tags: string;
   readonly priority: string;
+  /** An iteration's id; empty for none. */
+  readonly iterate: string;
 }
 
 export function errorMessage(err: unknown): string {
@@ -474,9 +476,20 @@ export function runTaskName(t: Pick<TopicInfo, 'title'>): string {
   return runTitleParts(splitTitle(t.title || '').rest).name;
 }
 
+/** A run nobody was told of. A starred one stands with the others. */
+export function isQuietRun(t: Pick<TopicInfo, 'quiet' | 'starred'>): boolean {
+  return t.quiet === true && !t.starred;
+}
+
+/** When the person was last told of a run of the group; 0 when they never were. */
+function lastTold(g: TaskSessionGroup): number {
+  return g.items.find((t) => !isQuietRun(t))?.lastAt || 0;
+}
+
 /**
  * Group the runs' top topics by the task that opened them, highest priority first, then the task
- * whose run was most recent. `tasks` is null while the list is still loading: nothing is called
+ * whose run was most recent, those nobody was told of aside: they move no group, and a task with no
+ * other goes by its name. `tasks` is null while the list is still loading: nothing is called
  * deleted then, and every priority reads as 0 until it arrives.
  */
 export function groupSessionsByTask(
@@ -505,7 +518,7 @@ export function groupSessionsByTask(
   }
   const out = [...groups.values()];
   for (const g of out) g.items.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-  return out.sort((a, b) => b.priority - a.priority || (b.items[0]?.lastAt || 0) - (a.items[0]?.lastAt || 0));
+  return out.sort((a, b) => b.priority - a.priority || lastTold(b) - lastTold(a) || (lastTold(a) ? 0 : a.label.localeCompare(b.label)));
 }
 
 /**
@@ -679,6 +692,10 @@ function initialWakeFields(
   };
 }
 
+function initialLabels({ task, fields }: TaskPageDetail): Pick<TaskFormValues, 'tags' | 'priority' | 'iterate'> {
+  return { tags: task ? task.tags.join(', ') : '', priority: String(taskPriority(task ?? undefined)), iterate: fields.iterate ?? '' };
+}
+
 export function initialFormValues(
   detail: TaskPageDetail,
   topics: readonly TopicInfo[],
@@ -707,8 +724,7 @@ export function initialFormValues(
     ...initialWakeFields(f),
     targetKind,
     targetOther: targetKind === 'other' ? f.target : '',
-    tags: detail.task ? detail.task.tags.join(', ') : '',
-    priority: String(taskPriority(detail.task ?? undefined)),
+    ...initialLabels(detail),
   };
 }
 
@@ -903,6 +919,9 @@ function diffTargetAndTags(
 
   const priorityErr = diffPriority(detail, values, isNew, out);
   if (priorityErr) return priorityErr;
+
+  const iterate = diffNullableStr(values.iterate, detail.fields.iterate, isNew, false);
+  if (iterate !== undefined) out.iterate = iterate;
 
   const notifyChannels = parseTagList(values.notifyChannels);
   const prevChannels = detail.fields.notifyChannels ?? [];

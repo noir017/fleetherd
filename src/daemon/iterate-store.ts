@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { refilled } from '../core/iterate-record.js';
 import { STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
-import { fromOlder, type OlderIteration } from '../core/iterate-older.js';
+import { fromLast, fromOlder, type LastIteration, type OlderIteration } from '../core/iterate-older.js';
 
 /**
  * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
@@ -47,7 +47,7 @@ const StepSchema = z
     what: z.enum(['work', 'check', 'merge', 'wait']),
     at: z.number().optional(),
     end: z.number().optional(),
-    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'blocked', 'cut']).optional(),
+    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'outside', 'blocked', 'cut']).optional(),
     why: z.string().optional(),
     whyMore: z.number().int().optional(),
     spent: TallySchema.optional(),
@@ -79,6 +79,7 @@ const ItemSchema = z
     oldFailures: z.array(z.string()).optional(),
     accepted: z.literal(true).optional(),
     rework: z.enum(['conflict', 'broken']).optional(),
+    passed: z.object({ commit: z.string(), files: z.array(z.string()).optional(), verdict: VerdictSchema.optional(), why: z.string() }).strict().optional(),
     shelf: z.enum(['waiting', 'accepted', 'blocked', 'rework']).optional(),
     doneAt: z.number().optional(),
     topics: JobPlacesSchema.optional(),
@@ -88,6 +89,9 @@ const ItemSchema = z
   })
   .strict();
 
+/** Of the lines jobs are done on, those beside the first. */
+const FurtherSchema = z.union([z.literal(2), z.literal(3)]);
+
 const EntrySchema = ItemSchema.extend({
   startedAt: z.number().optional(),
   what: z.string().optional(),
@@ -96,12 +100,17 @@ const EntrySchema = ItemSchema.extend({
   verify: z.string().optional(),
   state: z.enum(['candidate', 'rough', 'queued', 'doing', 'waiting']),
   source: z.enum(['person', 'main', 'routine', 'schedule', 'check']),
+  task: z.string().min(1).optional(),
   at: z.number(),
   words: z.string().optional(),
   touches: z.array(z.string()).optional(),
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
+  routine: z.string().optional(),
+  said: z.string().optional(),
+  check: z.object({ need: z.boolean(), by: z.enum(['person', 'main']), why: z.string().optional() }).strict().optional(),
   pickedIn: z.string().optional(),
+  line: FurtherSchema.optional(),
 });
 
 const RecordSchema = z
@@ -113,6 +122,7 @@ const RecordSchema = z
     note: z.string().optional(),
     noteMore: z.number().int().optional(),
     words: z.string().optional(),
+    task: z.string().optional(),
     asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional(), addedMore: z.number().int().optional() }).strict().optional(),
     commit: z.string().optional(),
     files: z.array(z.string()).optional(),
@@ -120,9 +130,11 @@ const RecordSchema = z
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
+    unchecked: z.literal(true).optional(),
     topics: JobTopicsSchema.optional(),
     picked: TallySchema.optional(),
     steps: z.array(StepSchema).optional(),
+    after: z.object({ ok: z.boolean(), at: z.number(), end: z.number(), note: z.string().optional() }).strict().optional(),
   })
   .strict();
 
@@ -145,7 +157,7 @@ const WordSchema = z
   })
   .strict();
 
-const TURN_KINDS = ['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'page'] as const;
+const TURN_KINDS = ['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'outside', 'page'] as const;
 const TurnSchema = z
   .object({
     role: z.enum(['main', 'pick', 'worker', 'reviewer']),
@@ -161,6 +173,31 @@ const TurnSchema = z
   .strict();
 
 const OwedShape = { turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), gen: z.number().int() };
+
+const LookSchema = z.discriminatedUnion('when', [
+  z.object({ when: z.literal('always'), perDay: z.number().int().optional() }).strict(),
+  z.object({ when: z.literal('cron'), cron: z.string().min(1), max: z.number().int().optional() }).strict(),
+  z.object({ when: z.literal('never') }).strict(),
+]);
+
+const RoutineSchema = z
+  .object({
+    id: z.string().regex(ID),
+    cron: z.string().min(1),
+    what: z.string(),
+    done: z.string().optional(),
+    verify: z.string(),
+    touches: z.array(z.string()).optional(),
+    check: z.boolean().optional(),
+    off: z.literal(true).optional(),
+    since: z.number(),
+    last: z.object({ planned: z.number(), n: z.number().int().optional(), skipped: z.enum(['busy', 'missed', 'paused']).optional() }).strict().optional(),
+  })
+  .strict();
+
+const PAUSES = ['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic'] as const;
+const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict();
+const PauseSchema = pauseFor(z.enum([...PAUSES, 'after']));
 
 const IterationSchema = z
   .object({
@@ -178,29 +215,29 @@ const IterationSchema = z
       .object({
         merge: z.enum(['docs', 'paths', 'ask']),
         paths: z.array(z.string().min(1)).optional(),
+        only: z.array(z.string().min(1)).optional(),
         quotaFloor: z.number(),
         cardAt: z.string(),
         checks: z.array(z.string().min(1)),
         setup: z.string().min(1).optional(),
         rules: z.object({ work: z.string().min(1).optional(), check: z.string().min(1).optional() }).strict().optional(),
+        look: LookSchema.optional(),
+        hours: z.object({ from: z.string(), to: z.string(), days: z.array(z.number().int()).optional() }).strict().optional(),
+        after: z.string().min(1).optional(),
+        afterAuto: z.literal(true).optional(),
+        lines: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+        verify: z.enum(['some', 'none']).optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
-    pause: z
-      .object({
-        why: z.enum(['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic']),
-        note: z.string().optional(),
-        at: z.number(),
-      })
-      .strict()
-      .optional(),
+    pause: PauseSchema.extend({ over: PauseSchema.optional() }).optional(),
     direction: z.object({ text: z.string(), version: z.number().int(), at: z.number(), by: z.enum(['person', 'main']) }).strict(),
     page: z.object({ text: z.string(), at: z.number() }).strict().optional(),
     pageSeen: z.object({ main: z.string().optional(), pick: z.string().optional() }).strict().optional(),
     oldPage: z.enum(['here', 'kept']).optional(),
     round: z.object({ n: z.number().int(), at: z.number(), items: z.number().int() }).strict(),
     ...OwedShape,
-    lines: z.array(z.object({ n: z.number().int(), phase: z.enum(['prepare', 'work', 'check', 'merge']), ...OwedShape }).strict()),
+    lines: z.array(z.object({ n: z.number().int(), phase: z.enum(['prepare', 'work', 'check', 'merge']), stopped: z.literal(true).optional(), ...OwedShape }).strict()),
     pick: z
       .object({
         topic: AddressSchema.optional(),
@@ -210,6 +247,8 @@ const IterationSchema = z
         asked: z.literal(true).optional(),
         looked: z.string().optional(),
         spent: TallySchema.optional(),
+        room: z.number().int().optional(),
+        look: z.number().optional(),
         ...OwedShape,
       })
       .strict()
@@ -221,7 +260,7 @@ const IterationSchema = z
     chat: z.enum(['clear', 'brief']).optional(),
     mainSince: z.number().optional(),
     recent: z.array(RecordSchema),
-    gone: z.array(z.object({ role: z.enum(['pick', 'worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
+    gone: z.array(z.object({ role: z.enum(['pick', 'worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional(), line: FurtherSchema.optional() }).strict()).optional(),
     over: z
       .array(
         z
@@ -233,6 +272,7 @@ const IterationSchema = z
             at: z.number(),
             topics: JobTopicsSchema,
             steps: z.array(StepSchema),
+            unchecked: z.literal(true).optional(),
           })
           .strict()
       )
@@ -247,11 +287,18 @@ const IterationSchema = z
     talk: z.number().optional(),
     answered: z.object({ at: z.number(), line: z.string(), failed: z.literal(true).optional() }).strict().optional(),
     items: z.number().int(),
+    routines: z.array(RoutineSchema).optional(),
+    looks: z
+      .object({ since: z.number(), last: z.object({ planned: z.number(), skipped: z.enum(['missed', 'paused', 'full', 'hours']).optional() }).strict().optional() })
+      .strict()
+      .optional(),
+    found: z.array(z.number()).optional(),
     askSeq: z.number().int(),
     nones: z.number().int(),
     troubles: z.number().int(),
     fruitless: z.number().int().optional(),
     mainSha: z.string().optional(),
+    after: z.object({ sha: z.string(), jobs: z.array(z.number().int()), at: z.number(), ran: z.number().optional() }).strict().optional(),
     spent: z
       .object({
         since: z.number(),
@@ -260,7 +307,7 @@ const IterationSchema = z
       })
       .strict()
       .optional(),
-    fresh: z.array(z.enum(['main', 'pick', 'worker', 'reviewer'])).optional(),
+    fresh: z.array(z.enum(['main', 'pick', 'worker', 'reviewer', 'worker-2', 'reviewer-2', 'worker-3', 'reviewer-3'])).optional(),
     sessions: z
       .array(
         z
@@ -279,7 +326,9 @@ const IterationSchema = z
   })
   .strict();
 
-const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
+const LastSchema = IterationSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)).optional() });
+
+const OlderSchema = LastSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),
   clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
   topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
@@ -318,12 +367,13 @@ const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: tru
 type _Aligned = [
   z.infer<typeof IterationSchema> extends Iteration ? true : never,
   Iteration extends z.infer<typeof IterationSchema> ? true : never,
+  z.infer<typeof LastSchema> extends LastIteration ? true : never,
   z.infer<typeof OlderSchema> extends OlderIteration ? true : never,
   OlderIteration extends z.infer<typeof OlderSchema> ? true : never,
   z.infer<typeof RecordSchema> extends IterateRecord ? true : never,
   IterateRecord extends z.infer<typeof RecordSchema> ? true : never,
 ];
-const _aligned: _Aligned = [true, true, true, true, true, true];
+const _aligned: _Aligned = [true, true, true, true, true, true, true];
 
 /** `older`: the file as it was, and the version it is of. */
 type Read = { ok: true; it: Iteration; older?: { v: number; bytes: Buffer } } | { ok: false; error: string; newer?: true };
@@ -342,6 +392,10 @@ function readState(file: string): Read {
     const older = OlderSchema.safeParse(raw);
     return older.success ? { ok: true, it: fromOlder(older.data), older: { v, bytes } } : unread(older.error, v);
   }
+  if (v === 3) {
+    const last = LastSchema.safeParse(raw);
+    return last.success ? { ok: true, it: fromLast(last.data), older: { v, bytes } } : unread(last.error, v);
+  }
   const parsed = IterationSchema.safeParse(raw);
   return parsed.success ? { ok: true, it: parsed.data } : unread(parsed.error, v);
 }
@@ -355,6 +409,8 @@ function unread({ issues }: z.ZodError, v: unknown): Read {
 export class IterateStore {
   private readonly items = new Map<string, Iteration>();
   private readonly logs = new Map<string, Map<string, IterateRecord>>();
+  /** Those whose state as it is now could not be written. */
+  private readonly unwritten = new Set<string>();
   /** State files that could not be read, for the page and the log. */
   readonly problems: string[] = [];
 
@@ -396,7 +452,8 @@ export class IterateStore {
     let first: boolean;
     try {
       first = keepOnce(copy, was.bytes);
-      if (it.page) this.keepPage(it.id, it.page.text);
+      // From version 3 on it is not the status page of before there was a list.
+      if (it.page && was.v < 3) this.keepPage(it.id, it.page.text);
     } catch (e) {
       return this.problem(`${file} is of version ${was.v} and is left as it is, because no copy of it could be kept: ${message(e)}`);
     }
@@ -437,6 +494,7 @@ export class IterateStore {
   /** The records first, then the state: a crash between the two repeats the event, and its records replace themselves. */
   save(it: Iteration, records: readonly IterateRecord[] = []): void {
     this.items.set(it.id, it);
+    this.unwritten.add(it.id);
     try {
       fs.mkdirSync(this.dirOf(it.id), { recursive: true, mode: 0o700 });
       if (records.length) this.append(it.id, records);
@@ -444,8 +502,28 @@ export class IterateStore {
       const tmp = `${file}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, `${JSON.stringify(it, null, 2)}\n`, { mode: 0o600 });
       fs.renameSync(tmp, file);
+      this.unwritten.delete(it.id);
     } catch (e) {
       console.error(`[iterate] ${it.id}: its state could not be written; a restart would go back to the last one that was: ${message(e)}`);
+    }
+  }
+
+  /** Whether its state as it is now is there after a power cut too: asked before what may never be done a second time. */
+  holds(id: string): boolean {
+    if (this.unwritten.has(id)) return false;
+    try {
+      for (const at of [path.join(this.dir, `${id}.json`), this.dir]) {
+        const fd = fs.openSync(at, 'r');
+        try {
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+      return true;
+    } catch (e) {
+      console.error(`[iterate] ${id}: its state could not be put on the disk: ${message(e)}`);
+      return false;
     }
   }
 
@@ -493,6 +571,7 @@ export class IterateStore {
   remove(id: string): void {
     this.items.delete(id);
     this.logs.delete(id);
+    this.unwritten.delete(id);
     const file = path.join(this.dir, `${id}.json`);
     for (const f of [file, ...Array.from({ length: STATE_VERSION - 1 }, (_, i) => olderCopy(file, i + 1))]) fs.rmSync(f, { force: true });
     fs.rmSync(this.dirOf(id), { recursive: true, force: true });

@@ -380,6 +380,152 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
+  describe('the iteration a task sends its results to', () => {
+    const ON = [
+      { id: 'abc123', name: 'sample-app', project: '/srv/app' },
+      { id: 'def456', name: 'docs', project: 'box:/srv/docs' },
+    ];
+    /** The form of a task, or of a new one, with these iterations to choose from. */
+    async function form(o: { iterates?: typeof ON; own?: SchedulePanelTask['iterate']; mode?: 'edit' | 'new' | 'view'; since?: typeof ON }) {
+      const task: SchedulePanelTask = { ...SAMPLE_TASK, ...(o.own ? { iterate: o.own } : {}) };
+      const offered = o.iterates ? { iterates: o.iterates } : {};
+      const h = makeHarness({
+        getJson: async (path: string) => {
+          if (path === '/api/schedules') return { enabled: true, tasks: [task] };
+          if (path.startsWith('/api/schedules/task?')) {
+            const detail = structuredClone(SAMPLE_DETAIL);
+            return { ok: true, detail: { ...detail, ...offered, task, fields: { ...detail.fields, ...(o.own ? { iterate: o.own.id } : {}) } } };
+          }
+          if (path === '/api/schedules/form') return { ok: true, form: { agents: ['coder'], agentHosts: {}, hosts: [], channels: [], shapes: SAMPLE_SHAPES, tz: 'UTC', agent: 'coder', ...offered, ...(o.since ? { iterates: o.since } : {}) } };
+          return {};
+        },
+      });
+      h.manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await h.manager.activateAll();
+      const editor = h.registry.getEditor('schedule')!.component();
+      document.body.appendChild(editor.element);
+      editor.init(o.mode === 'new' ? { id: null, mode: 'new' } : { id: 'task-1', mode: o.mode ?? 'edit' }, makePanelInitContext('schedule:task-1').ctx);
+      await flushMicrotasks();
+      const field = (): FhDropdownElement | null => editor.element.querySelector<FhDropdownElement>('#tp-iterate');
+      return {
+        ...h,
+        editor,
+        field,
+        options: () => [...field()!.querySelectorAll('option')].map((el) => [el.value, el.textContent!.replace(/\s+/g, ' ').trim()]),
+        choose: (value: string) => {
+          field()!.value = value;
+          field()!.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+        save: async () => {
+          editor.element.querySelector<HTMLFormElement>('#tp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await flushMicrotasks();
+          return h.postJson.mock.calls.at(-1);
+        },
+        stop: () => {
+          editor.dispose();
+          h.manager.dispose();
+          h.events.dispose();
+          h.registry.dispose();
+        },
+      };
+    }
+
+    it('is chosen in the form by name and project, for a task there is and for a new one', async () => {
+      const f = await form({ iterates: ON });
+      expect(f.options()).toEqual([['', 'None'], ['abc123', 'sample-app · /srv/app'], ['def456', 'docs · box:/srv/docs']]);
+      expect(f.field()!.value).toBe('');
+      f.choose('def456');
+      expect(await f.save()).toEqual(['/api/schedules/edit', { id: 'task-1', edit: { iterate: 'def456' } }]);
+      f.stop();
+
+      const fresh = await form({ iterates: ON, mode: 'new' });
+      fresh.choose('abc123');
+      const type = (id: string, value: string): void => {
+        const el = fresh.editor.element.querySelector<HTMLInputElement>(id)!;
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      type('#tp-text', 'Look at the logs.');
+      type('#tp-cron', '0 8 * * *');
+      expect(await fresh.save()).toEqual(['/api/schedules/add', { task: expect.objectContaining({ prompt: 'Look at the logs.', iterate: 'abc123' }) }]);
+      fresh.stop();
+    });
+
+    it('can be taken away, and one that is over stays named until it is', async () => {
+      const f = await form({ iterates: ON, own: { id: 'zzz999', name: 'old', project: '/srv/old', state: 'ended' } });
+      expect(f.options()).toEqual([['', 'None'], ['zzz999', 'old (ended)'], ['abc123', 'sample-app · /srv/app'], ['def456', 'docs · box:/srv/docs']]);
+      expect(f.field()!.value).toBe('zzz999');
+      f.choose('');
+      expect(await f.save()).toEqual(['/api/schedules/edit', { id: 'task-1', edit: { iterate: null } }]);
+      f.stop();
+      const last = await form({ own: { id: 'zzz999', state: 'gone' } });
+      expect(last.options()).toEqual([['', 'None'], ['zzz999', 'zzz999 (deleted)']]);
+      last.stop();
+    });
+
+    it('is offered too where it was made while the task’s page was open, and nothing typed meanwhile is lost', async () => {
+      const f = await form({ mode: 'view', since: ON });
+      f.editor.element.querySelector<HTMLButtonElement>('[data-tp-act="edit"]')!.click();
+      const name = f.editor.element.querySelector<HTMLInputElement>('#tp-name')!;
+      name.value = 'renamed';
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      await flushMicrotasks();
+      expect(f.options().map(([id]) => id)).toEqual(['', 'abc123', 'def456']);
+      f.choose('abc123');
+      expect(await f.save()).toEqual(['/api/schedules/edit', { id: 'task-1', edit: { name: 'renamed', iterate: 'abc123' } }]);
+      f.stop();
+    });
+
+    it('is not asked for where there is none', async () => {
+      for (const mode of ['edit', 'new'] as const) {
+        const f = await form({ mode });
+        expect(f.field()).toBeNull();
+        f.stop();
+      }
+    });
+
+    it('is on the task’s row, and marked once it is over', async () => {
+      const { registry, events, manager } = makeHarness({
+        getJson: async () => ({
+          enabled: true,
+          tasks: [
+            { ...SAMPLE_TASK, iterate: { id: 'abc123', name: 'sample-app', project: '/srv/app', state: 'on' } },
+            { ...SAMPLE_TASK, id: 'task-2', iterate: { id: 'abc123', name: 'sample-app', project: '/srv/app', state: 'ended' } },
+            { ...SAMPLE_TASK, id: 'task-3' },
+          ],
+        }),
+      });
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      const view = registry.getView('schedules')!.component();
+      document.body.appendChild(view.element);
+      view.init(undefined, makePanelInitContext('schedules').ctx);
+      await flushMicrotasks();
+      const of = (id: string): HTMLElement | null => view.element.querySelector<HTMLElement>(`[data-id="${id}"] .sched-iterate`);
+      expect(of('task-1')?.textContent).toBe('sample-app');
+      expect(of('task-1')?.title).toBe('results go to iteration sample-app');
+      // Not in the part of the line that is cut where the row is narrow.
+      expect(of('task-1')?.closest('.sched-line')).toBeNull();
+      expect(of('task-1')?.classList.contains('bad')).toBe(false);
+      expect(of('task-2')?.textContent).toBe('ended · sample-app');
+      expect(of('task-2')?.classList.contains('bad')).toBe(true);
+      expect(of('task-3')).toBeNull();
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    });
+
+    it('has the page of a task opened from elsewhere, by its id', async () => {
+      const { registry, manager, openEditor } = makeHarness();
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      await registry.executeCommand('schedules.open', 'task-1', 'nightly-ci-report');
+      expect(openEditor).toHaveBeenCalledWith('schedule', { id: 'task-1', mode: 'view', title: 'nightly-ci-report' }, { id: 'schedule:task-1' });
+      manager.dispose();
+    });
+  });
+
   it('offers the agent’s models in the model field once it is in use, and saves the id picked', async () => {
     let answer: (v: unknown) => void = () => {};
     const { manager, registry, getJson, postJson } = makeHarness({
@@ -570,6 +716,60 @@ describe('features/schedules plugin', () => {
     manager.dispose();
     events.dispose();
     registry.dispose();
+  });
+
+  it('folds the runs nobody was told of under the ones somebody was, by task and by day', async () => {
+    const at = 1700000000000;
+    const run = (id: string, ago: number, over: object = {}) => ({ id, title: `[coder] ⏰ patrol · 2023-11-14 2${ago}:00`, lastAt: at - ago, scheduled: true, task: 'mid', ...over });
+    const topicsList = [
+      { id: 'topic-main', title: 'Main Workspace', lastAt: at },
+      run('q1', 0, { quiet: true }),
+      run('told', 1),
+      run('q2', 2, { quiet: true }),
+      { ...run('only', 3, { quiet: true, task: 'all' }), title: '[coder] ⏰ silent · 2023-11-14 22:00' },
+    ] as unknown as TopicInfo[];
+    const tasks = [
+      { ...SAMPLE_TASK, id: 'mid', name: 'patrol', kind: 'bash' },
+      { ...SAMPLE_TASK, id: 'all', name: 'silent', kind: 'bash' },
+    ] as SchedulePanelTask[];
+    const { registry, events, manager } = makeHarness({
+      topicsList,
+      getJson: async (path: string) => (path === '/api/schedules' ? { enabled: true, tasks } : {}),
+    });
+    manager.register(createSchedulesPlugin({ now: () => at + 100_000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedule-sessions')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedule-sessions').ctx);
+    await flushMicrotasks();
+    const head = (key: string) => view.element.querySelector<HTMLElement>(`[data-sgroup="${key}"]`);
+    const rows = (within = '') => Array.from(view.element.querySelectorAll<HTMLElement>(`${within} .wb-topic-row`)).map((r) => r.getAttribute('data-topic'));
+    try {
+      expect(head('task:mid')!.querySelector('.sess-group-count')?.textContent).toBe('3');
+      head('task:mid')!.click();
+      expect(rows('[data-sess-task="task:mid"]')).toEqual(['told']);
+      const fold = head('quiet:task:mid')!;
+      expect(fold.textContent).toContain('Quiet runs');
+      expect(fold.querySelector('.sess-group-count')?.textContent).toBe('2');
+      fold.click();
+      expect(rows('[data-sess-task="task:mid"]')).toEqual(['told', 'q1', 'q2']);
+      // With nothing else in the group there is nothing to fold them under.
+      head('task:all')!.click();
+      expect(head('quiet:task:all')).toBeNull();
+      expect(rows('[data-sess-task="task:all"]')).toEqual(['only']);
+
+      view.element.querySelector<HTMLButtonElement>('.fh-schedules-sess-mode [data-seg-value="day"]')!.click();
+      expect(rows()).toEqual(['told']);
+      const day = Array.from(view.element.querySelectorAll<HTMLElement>('[data-sgroup^="quiet:d:"]'));
+      expect(day).toHaveLength(1);
+      day[0]!.click();
+      expect(rows()).toEqual(['told', 'q1', 'q2', 'only']);
+    } finally {
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
   });
 
   it('groups sessions by task, highest priority first, folds the low ones, and refolds when the settings page moves the threshold', async () => {

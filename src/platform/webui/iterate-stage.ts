@@ -1,6 +1,7 @@
 import { ITERATE } from '../../core/iterate.js';
 import type { Locale } from '../../core/i18n/index.js';
 import { tIterate } from '../../core/i18n/iterate.js';
+import { failureLine, LINE_MAX } from '../../core/topic-stage.js';
 import type { TopicStage } from '../../types.js';
 import type { IterateMark, IteratePanelRow } from '../workbench.js';
 
@@ -39,5 +40,15 @@ export function iterateStanding(
 function pausedLine(row: IteratePanelRow, pause: NonNullable<IteratePanelRow['pause']>, locale: Locale): string {
   const count = pause.why === 'shelf' ? row.waiting : pause.why === 'fruitless' ? ITERATE.fruitlessMs.length + 1 : ITERATE.troubles;
   const why = tIterate(locale, `pause.${pause.why}`, { count, main: row.project.branch });
-  return tIterate(locale, 'say.paused', { why, note: pause.note ? ` ${pause.note}` : '' }).replace(/\*\*/g, '');
+  return tIterate(locale, 'say.paused', { why, note: pause.note ? ` ${pause.why === 'after' ? commandLine(pause.note) : pause.note}` : '' }).replace(/\*\*/g, '');
+}
+
+/** How a command ended, and the end of what it printed: what it began with says nothing about why. */
+function commandLine(note: string): string {
+  const [how = '', ...printed] = note.split('\n').map((l) => l.trim()).filter(Boolean);
+  const last = printed.at(-1);
+  if (last === undefined) return failureLine(how);
+  const head = failureLine(how, LINE_MAX / 2);
+  const room = LINE_MAX - head.length - 2;
+  return `${head}: ${last.length > room ? `…${last.slice(1 - room)}` : last}`;
 }

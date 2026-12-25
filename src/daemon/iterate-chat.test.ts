@@ -34,7 +34,7 @@ describe('while the person talks in the main topic', () => {
     const talk = gate();
     w.says('main', 'tell me about it', () => talk.wait.then(() => 'All of it.'));
     // One more is picked meanwhile, from the copy as the main agent reads it.
-    await w.until(() => w.flat.phase === 'merge' && w.it.round.n >= 2, 'the job through its check, and others picked');
+    await w.until(() => w.flat.shelf.length > 0 && w.it.round.n >= 2, 'the job through its check and tried in the project, and others picked');
     await w.pass(10 * 60_000);
     expect(w.running.has(w.key('main'))).toBe(true);
     expect(w.to('main')).toEqual([]);
@@ -42,7 +42,6 @@ describe('while the person talks in the main topic', () => {
     expect(w.stopped).toEqual([]);
     expect(w.posts).toEqual([expect.stringMatching(/sent to the main agent before/)]);
     talk.open();
-    await w.until(() => w.flat.shelf.length > 0, 'the job done once nobody reads the copy');
     expect(w.card(1)).toContain('Waiting for you to take it');
     await w.pass(60 * 60_000);
     expect(w.to('main')).toEqual([]);

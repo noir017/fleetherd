@@ -69,6 +69,10 @@ describe('topics/age', () => {
     expect(ageClock(otherDay, now)).toBe('10月3日 08:07');
     expect(ageClock(otherYear, now)).toBe('2025年1月15日 21:00');
     setLocale('en');
+    // By the clock of a zone, which has its own midnight.
+    const [utc, noon] = [Date.UTC(2026, 0, 1, 4, 30), new Date(Date.UTC(2026, 0, 1, 12))];
+    expect(ageClock(utc, noon, 'Asia/Shanghai')).toBe('12:30');
+    expect(ageClock(utc, noon, 'America/New_York')).toBe('Dec 31, 2025 23:30');
   });
 
   it('computes subtreeRun earliest runningSince across nested children', () => {

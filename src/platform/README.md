@@ -81,6 +81,7 @@ Satori adapter chain** and `platform/` only reads downward from `config/`.
 | `thread` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | ✓ |
 | `standaloneThread` | – | ✓ | – | – | – | – | – | – | ✓ |
 | `topicOnly` | – | – | – | – | – | – | – | – | ✓ |
+| `quietTopics` | – | – | – | – | – | – | – | – | ✓ |
 | `renameThread` | – | ✓ | – | – | – | – | – | – | ✓ |
 | `buttons` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
 | `editButtons` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | ✓ |
@@ -114,6 +115,10 @@ a channel of its own would have left `renameThread` permanently inert.
 throws, as one to a deleted topic does, so a scheduled task registered for `web:main` has to find or
 open a topic for whatever it says (`daemon/schedule-outbox.ts`). A platform that leaves it out is
 posted to directly, whatever `thread` says.
+
+**`quietTopics`: a topic can be opened and written in with nobody told** (`quiet` of `createThread`, `sendMessage` and
+`sendFile`). It is what lets every run of a scheduled command leave a topic (`daemon/schedule-service.ts` `keepQuietly`).
+Declare it only where that is true: in the chat apps a new topic rings, so there a run nobody is told of leaves none.
 
 **Workbench capabilities live on three optional sub-objects (`workbench.ts`), not flat on `PlatformAdapter`.**
 Only the web UI populates `adapter.topics` (`TopicTree`: `parentOf`, `childrenOf`, `hasThread`, `forkThread`),

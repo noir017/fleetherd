@@ -215,6 +215,27 @@ describe('TopicStore', () => {
     expect(store.get('bbbbbbbb')?.starred).toBe(true);
   });
 
+  it('remembers across a restart that nobody was told of a run, until something in it is news', () => {
+    const store = new TopicStore(file);
+    const run = () => store.create('[cc] ⏰ check', undefined, { scheduled: true, task: 'a1b2c3', quiet: true }).id;
+    const [kept, heard] = [run(), run()];
+    expect(store.heard(heard)).toBe(true);
+    expect(store.heard(heard)).toBe(false);
+    const again = new TopicStore(file);
+    expect(again.get(kept)?.quiet).toBe(true);
+    expect(again.get(heard)).not.toHaveProperty('quiet');
+    // Only a run is one: a person's topic is never the first to go.
+    expect(store.create('x', undefined, { quiet: true })).not.toHaveProperty('quiet');
+  });
+
+  it('never lands a page in a run nobody was told of', () => {
+    const store = new TopicStore(file);
+    const mine = store.create('mine');
+    store.touch(mine.id, 1);
+    store.create('[cc] ⏰ check', undefined, { scheduled: true, task: 'a1b2c3', quiet: true });
+    expect(store.current().id).toBe(mine.id);
+  });
+
   it('offers the least recently active topic for eviction, never a starred one, never one in use', () => {
     const store = new TopicStore(file);
     const oldest = store.create('oldest');

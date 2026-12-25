@@ -27,6 +27,7 @@ function scheduleStateBadge(task: SchedulePanelTask | null | undefined): { reado
   return { label, cls };
 }
 import {
+  describeIterate,
   formatStamp,
   parseQuickPreset,
   type QuickPresetKind,
@@ -594,7 +595,27 @@ function renderFormScheduleFields(
         </fh-combobox>`
       : nothing}
     <div class="tp-hint">${targetHintText(values.targetKind === 'other', shape)}</div>
+    ${renderIterateField(detail, values, onPatch)}
     ${renderLabelFields(values, onPatch)}`;
+}
+
+/** Which iteration the results go to as well. The one it has stays among them once that is over, or nobody could see what to take away. */
+function renderIterateField(detail: TaskPageDetail, values: TaskFormValues, onPatch: (patch: Partial<TaskFormValues>) => void): TemplateResult | typeof nothing {
+  const open = detail.iterates ?? [];
+  const own = detail.task?.iterate;
+  const over = own && !open.some((it) => it.id === own.id) ? own : undefined;
+  if (!open.length && !over) return nothing;
+  const option = (id: string, text: string): TemplateResult => html`<option value=${id} ?selected=${values.iterate === id}>${text}</option>`;
+  return html`<label class="tp-label" for="tp-iterate">${tr('taskPage.iterate')}</label>
+    <fh-dropdown
+      id="tp-iterate"
+      class="skill-field"
+      .value=${values.iterate}
+      @change=${(ev: Event) => onPatch({ iterate: (ev.currentTarget as FhDropdownElement).value })}
+    >
+      ${option('', tr('taskPage.iterateNone'))}${over ? option(over.id, describeIterate(over)) : nothing}${open.map((it) => option(it.id, `${it.name} \u00b7 ${it.project}`))}
+    </fh-dropdown>
+    <div class="tp-hint">${tr('taskPage.iterateHint')}</div>`;
 }
 
 /** What sorts a task among the others: its tags (the list's filter) and its priority (the sessions' order). */
@@ -906,6 +927,15 @@ class ScheduleEditor implements ScheduleEditorController {
     this._paint();
   }
 
+  /** The iterations there are by now: the page may have been open since before one was made. Nothing typed is touched. */
+  private async _readIterates(id: string): Promise<void> {
+    const res = await this._store.fetchNewForm();
+    if (this._disposed || !res.ok || !this._detail || this._taskId !== id || this._mode !== 'edit') return;
+    const { iterates: _before, ...detail } = this._detail;
+    this._detail = { ...detail, ...(res.detail.iterates ? { iterates: res.detail.iterates } : {}) };
+    this._paint();
+  }
+
   private async _loadNewForm(): Promise<void> {
     const mySeq = ++this._seq;
     const res = await this._store.fetchNewForm();
@@ -948,6 +978,7 @@ class ScheduleEditor implements ScheduleEditorController {
       if (this._formValues) this._preset = parseQuickPreset(this._formValues.cron);
       this._notice = null;
       this._paint();
+      void this._readIterates(task.id);
       return;
     }
     if (action === 'remove') {
@@ -1150,6 +1181,7 @@ class ScheduleEditor implements ScheduleEditorController {
         void this._handleOp('tags', taskTags(task).concat(added));
       },
       onOpenTopic: (tid) => this._ctx.topics.open(tid),
+      onOpenIterate: (id) => void this._ctx.commands.execute('iterate.open', id, 'list'),
       onTogglePrompt: () => {
         this._promptOpen = !this._promptOpen;
         this._paint();

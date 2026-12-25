@@ -92,7 +92,7 @@ function topicPriority(topic: TopicInfo, activeId: string | undefined): number {
   if (topic.id === activeId) return 0;
   if (topic.asking || topic.running) return 1;
   if (topic.starred) return 2;
-  return 3;
+  return topic.quiet ? 4 : 3;
 }
 
 function topicGroupLabel(topic: TopicInfo, activeId: string | undefined, t: TranslateFn): string {

@@ -1,8 +1,8 @@
 import type { ConversationAddress } from '../types.js';
 import type { EntryBase } from './iterate-list.js';
-import { NOTE_CHARS, type AskedJob, type JobStep } from './iterate-record.js';
+import { NOTE_CHARS, type AfterResult, type AskedJob, type JobStep } from './iterate-record.js';
 import type { JobSpent, MeteredSession, Tally, TotalSpent } from './iterate-usage.js';
-import { projectPath } from './project-path.js';
+import { inPlaces, projectPath } from './project-path.js';
 
 export type { JobStep } from './iterate-record.js';
 
@@ -26,6 +26,9 @@ export const DESKS = ['main', 'pick', 'worker', 'reviewer'] as const;
 export type Desk = (typeof DESKS)[number];
 export type MainDesk = 'main' | 'pick';
 
+/** A desk among all there are: each line has a worker's and a reviewer's, the first line by the plain names. */
+export type Post = Desk | `${JobRole}-${FurtherLine}`;
+
 /** Whose settings, quota and name go for a desk. */
 export const roleAt = (desk: Desk): Role => (desk === 'pick' ? 'main' : desk);
 
@@ -47,6 +50,10 @@ export const ITERATE = {
   retryMs: [MINUTE, 5 * MINUTE, 15 * MINUTE],
   /** After an agent's usage limit, which is not counted as trouble. */
   limitMs: 15 * MINUTE,
+  /** How often the project is looked at for the sake of what waits for the person, where nothing else has it looked at. */
+  shelfLookMs: 10 * MINUTE,
+  /** An agent's quota is nearly down to its floor with so many percent above that, or fewer: then one job is done at a time. */
+  quotaNear: 10,
   /** Jobs lost to trouble in a row before the iteration pauses. */
   troubles: 5,
   troubleRestMs: 10 * MINUTE,
@@ -60,6 +67,9 @@ export const ITERATE = {
   records: 20,
   /** Records the state has: those of pickings are among them, and the main topic's daily card is made from these. */
   recent: 40,
+  /** How many times of finding a job are kept: as many as a day may be allowed. */
+  found: 50,
+  routines: 20,
   /** Jobs that are over whose cards can still change: one called off may turn out to be in after all. */
   over: 10,
   /** How many `iterate records` lists without `--all`. */
@@ -139,6 +149,8 @@ export interface IterateSettings {
   merge: 'docs' | 'paths' | 'ask';
   /** Files and directories of the project (`projectPath`). Only a person writes these. */
   paths?: string[];
+  /** All its jobs may change, documentation too, written as `paths` are: a job that changed anything else goes back to its worker. Absent: the whole project. Only a person writes these. */
+  only?: string[];
   /** Percent of an agent's quota left under which its role waits; 0 never waits. */
   quotaFloor: number;
   /** When the results card is posted, `HH:MM` in the gateway's schedule zone. */
@@ -149,7 +161,37 @@ export interface IterateSettings {
   setup?: string;
   /** What every job, and every check, has to keep to. Only a person writes these. */
   rules?: IterateRules;
+  /** When the main agent looks for jobs by itself: always, and as many as it finds, where this is absent. Only a person writes it. */
+  look?: IterateLook;
+  /** When jobs are picked and begun: always, where this is absent. Only a person writes it. */
+  hours?: IterateHours;
+  /** Run once in the copy that is merged in when what the person took is in. Only a person writes it: no hand-in, command or suggested direction may reach it (security invariant 6). */
+  after?: string;
+  /** … and when a job went in by itself. */
+  afterAuto?: true;
+  /** How many jobs are done at a time: one, where this is absent. Only a person writes it. */
+  lines?: 1 | 2 | 3;
+  /** Absent: every job is checked. `some`: the main agent may say that a simple one is not. `none`: none is. Only a person writes it, and `needsCheck` alone goes by it (iterate-check.ts; security invariant 6). */
+  verify?: 'some' | 'none';
 }
+
+/** `perDay` and `max` count what the main agent finds by itself: nothing a person wrote, no routine, and nothing a scheduled task brought. */
+export type IterateLook =
+  | { when: 'always'; perDay?: number }
+  /** Once each time, for up to `max` queued (`STOCK`). */
+  | { when: 'cron'; cron: string; max?: number }
+  | { when: 'never' };
+
+/** `HH:MM` both, never the same, in the gateway's schedule zone. With `to` before `from` they end on the next day, and are those of the day they began. */
+export interface IterateHours {
+  from: string;
+  to: string;
+  /** 0 is Sunday. Absent: every day. */
+  days?: number[];
+}
+
+/** A change of them, as the page sends it: what is emptied, `false` or `null` is taken away. */
+export type IterateSettingsChange = Omit<Partial<IterateSettings>, 'afterAuto' | 'hours' | 'verify'> & { afterAuto?: boolean; hours?: IterateHours | null; verify?: IterateSettings['verify'] | 'all' };
 
 export interface IterateRules {
   work?: string;
@@ -190,7 +232,7 @@ export interface IterateItem {
   what?: string;
   evidence?: string;
   done?: string;
-  /** Never shown to the worker. */
+  /** Shown to the worker only of a job nobody else checks. */
   verify?: string;
   /** What the person told the worker about it since: the one who decides asked for that too. The agents are sent the latest of it (`sentOf`). */
   added?: string[];
@@ -203,6 +245,8 @@ export interface IterateItem {
   commit?: string;
   files?: string[];
   verdict?: Verdict;
+  /** What its worker says it tried, while it is being checked: with the check called off, that is all there is. No agent is shown it. */
+  said?: string;
   /** Checks so far; numbers the evidence directories. */
   checks: number;
   sentBack: number;
@@ -218,6 +262,8 @@ export interface IterateItem {
   accepted?: true;
   /** Taken off the shelf because of this; its worker starts from a clean conversation. */
   rework?: 'conflict' | 'broken';
+  /** What passed its check, while it is done over without the person having asked for that: should nothing come of it, they have this again. */
+  passed?: { commit: string; files?: string[]; verdict?: Verdict; why: string };
   shelf?: ShelfState;
   doneAt?: number;
   /** Where it is done and checked. Absent on a job that waited already when each got topics of its own. */
@@ -234,7 +280,12 @@ export interface IterateItem {
 export interface IterateEntry extends EntryBase, IterateItem {
   /** The topic it was picked in, by id. */
   pickedIn?: string;
+  /** The line it is on, or was the last time: its agents have the copies of that one. Absent for the first. */
+  line?: FurtherLine;
 }
+
+/** Of the lines jobs are done on there is always the first, and these when the person has them. */
+export type FurtherLine = 2 | 3;
 
 export type JobPlaces = Partial<Record<JobRole, ConversationAddress>>;
 
@@ -244,6 +295,8 @@ export interface GoneTopic {
   at: ConversationAddress;
   /** The job it was for, or the number of the picking; absent for the ones every job had. */
   n?: number;
+  /** As on the job. */
+  line?: FurtherLine;
 }
 
 /** A job that is over, for its card. */
@@ -255,6 +308,7 @@ export interface OverJob {
   at: number;
   topics: JobTopics;
   steps: JobStep[];
+  unchecked?: true;
 }
 
 export type Outcome =
@@ -293,6 +347,8 @@ export interface IterateRecord extends JobSpent {
   noteMore?: number;
   /** What it came on the list in, as the person, a scheduled task or a check wrote it: the log alone has it. */
   words?: string;
+  /** The scheduled task that sent those. The log alone has it, too. */
+  task?: string;
   /** Absent on a record of a version that did not keep it, on one from the state, and on a job that was never written out. */
   asked?: AskedJob;
   steps?: JobStep[];
@@ -303,8 +359,12 @@ export interface IterateRecord extends JobSpent {
   filesMore?: number;
   /** The merge on the project's branch. */
   landed?: string;
+  /** What came of the person's command after that, the last time it ran: the same on each job it ran for. */
+  after?: AfterResult;
   sentBack?: number;
   evidence?: EvidenceFile[];
+  /** Nobody but its worker looked at what was merged, or was to be. What that saw is on its last piece of work. */
+  unchecked?: true;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;
 }
@@ -342,7 +402,7 @@ export type LinePhase =
 export type Phase = MainPhase | LinePhase;
 
 /** `page`: the draft is there, and the page that came with it could not be saved. */
-export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'page';
+export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'outside' | 'page';
 export type NudgeWhy = 'result' | 'commit' | 'dirty' | 'broke' | 'verdict' | 'evidence';
 
 /** The message an agent owes an answer to. */
@@ -385,6 +445,27 @@ export interface Picking extends Owed {
   /** Where it looked and found nothing more. */
   looked?: string;
   spent?: Tally;
+  /** So many more jobs may it find by itself; absent where nothing limits that. */
+  room?: number;
+  /** The time it is for (`IterateLook` `cron`), which is done with once this is over. */
+  look?: number;
+}
+
+/** A job that comes again and again, as the person wrote it: it goes on the list by itself, ready to be done. */
+export interface IterateRoutine {
+  id: string;
+  cron: string;
+  what: string;
+  done?: string;
+  verify: string;
+  touches?: string[];
+  /** Whether its jobs are checked; absent: as the settings have it. */
+  check?: boolean;
+  off?: true;
+  /** When it was made, put on another time or put on again, or the iteration went on: nothing from before that is made up for. */
+  since: number;
+  /** The last time that is dealt with. `n` is the job it became, or for `busy` the one before it that was not over. */
+  last?: { planned: number; n?: number; skipped?: 'busy' | 'missed' | 'paused' };
 }
 
 /** A job under way. Its entry has all that stays with it once it is off the line. */
@@ -392,11 +473,19 @@ export interface IterateLine extends Owed {
   /** The entry's number. */
   n: number;
   phase: LinePhase;
+  /** Somebody stopped its agent while there were several lines: this one alone waits for the person to have it go on. */
+  stopped?: true;
 }
 
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
-/** `main`: the main agent, from the topic where it talks with the person. */
-export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic';
+/** `main`: the main agent, from the topic where it talks with the person. `after`: the command that runs once work is in failed. */
+export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic' | 'after';
+
+export interface IteratePause {
+  why: PauseWhy;
+  note?: string;
+  at: number;
+}
 
 export interface IteratePage {
   text: string;
@@ -408,7 +497,7 @@ export interface IteratePage {
  * gateway that is rolled back leaves a file of a higher one where it is, and sets one with a value it does
  * not know aside as damaged. A new field needs no other number.
  */
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 
 export interface Iteration extends Owed {
   v: typeof STATE_VERSION;
@@ -423,7 +512,8 @@ export interface Iteration extends Owed {
   roles: Record<Role, RoleChoice>;
   settings: IterateSettings;
   status: IterateStatus;
-  pause?: { why: PauseWhy; note?: string; at: number };
+  /** `over`: the one that stood when the person's command failed, and stands again once that goes through. */
+  pause?: IteratePause & { over?: IteratePause };
   /** The one that counts; the file beside the copies is written from it every round. */
   direction: { text: string; version: number; at: number; by: 'person' | 'main' };
   /** The page of what was found out, as it was last read. The file is the only copy that counts. */
@@ -439,7 +529,7 @@ export interface Iteration extends Owed {
   round: { n: number; at: number; items: number };
   /** While jobs are being picked, which goes on beside a job under way. */
   pick?: Picking;
-  /** The jobs under way: one at most, so far. Outside `reduce` they are read through the functions below alone. The fields of `Owed` beside them are the main topic's: a draft, and nothing (`gen` 0) once that is over. */
+  /** The jobs under way, in the order they were taken up. Outside `reduce` they are read through the functions below alone. The fields of `Owed` beside them are the main topic's: a draft, and nothing (`gen` 0) once that is over. */
   lines: IterateLine[];
   /** Every job that is not over, in the order the person sees them. */
   entries: IterateEntry[];
@@ -470,6 +560,11 @@ export interface Iteration extends Owed {
   answered?: { at: number; line: string; failed?: true };
   /** Numbers given out so far. */
   items: number;
+  routines?: IterateRoutine[];
+  /** Of the times jobs are looked for at (`settings.look`): as with a routine. `full`: as many were queued as there should be. */
+  looks?: { since: number; last?: { planned: number; skipped?: 'missed' | 'paused' | 'full' | 'hours' } };
+  /** When the main agent found its last jobs by itself. */
+  found?: number[];
   askSeq: number;
   nones: number;
   troubles: number;
@@ -477,12 +572,14 @@ export interface Iteration extends Owed {
   fruitless?: number;
   /** The project's latest commit when it was last looked at: only `main` and a landing move it, never back. */
   mainSha?: string;
+  /** The person's command is owed for these jobs, the last of which made `sha`; `ran`: it was started then, and that is on the disk before it is (iterate-after.ts). */
+  after?: { sha: string; jobs: number[]; at: number; ran?: number };
   /** Absent on one from before turns were counted, until the first is. */
   spent?: TotalSpent;
   /** The agents' conversations counted lately, the latest last. */
   sessions?: MeteredSession[];
   /** Whose conversation was cleared for a message and has had no turn told of since: whatever it says it cost was from there on. */
-  fresh?: Desk[];
+  fresh?: Post[];
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
   card?: { day: string; at: number };
   createdAt: number;
@@ -492,7 +589,13 @@ export interface Iteration extends Owed {
 /** `entry`: all that is queued waits for other jobs to be taken. A time with it is that of the next picking. */
 export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | RestWhy;
+/**
+ * `hours`: not in the hours it works in. `look`: no jobs are looked for now, and with no time given not at all.
+ * `rough`: none are, but a sentence that was left as it was is taken up again then.
+ * `turn` with a time and no role: the next job is not to be begun before that. `queue`: another iteration is
+ * merging into the project. `stopped`: of one line alone, until the person has it go on.
+ */
+export type WaitWhy = IterateStatus | 'stopped' | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | 'rough' | 'queue' | RestWhy;
 
 export interface NewIteration {
   id: string;
@@ -501,7 +604,7 @@ export interface NewIteration {
   home: string;
   platform: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
   direction?: string;
 }
 
@@ -541,43 +644,67 @@ export function newIteration(input: NewIteration, now: number): Iteration {
   };
 }
 
-/** An emptied setup command is none at all, and a blank line is no check. */
-export function settingsWith(now: IterateSettings, change: Partial<IterateSettings> = {}): IterateSettings {
-  const { setup, checks, paths, ...rest } = { ...now, ...change };
-  const own = [...new Set((paths ?? []).flatMap((p) => projectPath(p) ?? []))];
+/** An emptied command is none at all, a blank line is no check, and what limits nothing is no limit. */
+export function settingsWith(now: IterateSettings, change: IterateSettingsChange = {}): IterateSettings {
+  const { setup, checks, paths, only, look, hours, after, afterAuto, verify, lines, ...rest } = { ...now, ...change };
+  const places = (list: readonly string[] = []): string[] => [...new Set(list.flatMap((p) => projectPath(p) ?? []))];
+  const [own, bounds] = [places(paths), places(only)];
   return {
     ...rest,
+    ...(look && !(look.when === 'always' && look.perDay === undefined) ? { look } : {}),
+    ...(hours ? { hours: hoursWith(hours) } : {}),
     ...(own.length ? { paths: own } : {}),
+    ...(bounds.length ? { only: bounds } : {}),
     checks: checks.map((c) => c.trim()).filter(Boolean),
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
+    // Without a command nothing is left on for the next one.
+    ...(after?.trim() ? { after: after.trim(), ...(afterAuto ? { afterAuto: true } : {}) } : {}),
+    ...(lines && lines > 1 ? { lines } : {}),
+    ...(verify === 'some' || verify === 'none' ? { verify } : {}),
   };
+}
+
+function hoursWith({ from, to, days: on = [] }: IterateHours): IterateHours {
+  const days = [...new Set(on)].sort();
+  return { from, to, ...(days.length > 0 && days.length < 7 ? { days } : {}) };
 }
 
 // ── What is read of it ──
 
-/** The job on a line. */
-export function jobOf(it: Iteration, line = 0): IterateEntry | undefined {
-  const n = it.lines[line]?.n;
-  return n === undefined ? undefined : it.entries.find((e) => e.n === n);
+/** How many jobs may be done at a time. */
+export const linesOf = ({ settings }: Pick<Iteration, 'settings'>): number => settings.lines ?? 1;
+
+/** Several are done at a time, or were until the person had it otherwise: what happens on one line is not to touch the others. */
+export const several = (it: Iteration): boolean => Math.max(linesOf(it), it.lines.length) > 1;
+
+/** Job `n`, while it is under way; without a number the one taken up first, for where there is only one. */
+export function jobOf(it: Iteration, n = it.lines[0]?.n): IterateEntry | undefined {
+  return n === undefined || !lineOf(it, n) ? undefined : it.entries.find((e) => e.n === n);
 }
 
-/** The line job `n` is on, while it is under way. */
-export const lineOf = (it: Iteration, n: number): IterateLine | undefined => it.lines.find((l) => l.n === n);
+/** What job `n` has of a line, while it is under way. */
+export const lineOf = (it: Iteration, n: number | undefined): IterateLine | undefined => it.lines.find((l) => l.n === n);
 
-/** A line has nothing to do. */
-export const lineFree = (it: Iteration): boolean => it.lines.length === 0;
+/** The number of the line a job is on: which copies its agents have. */
+export const lineNo = (item: Pick<IterateEntry, 'line'> | undefined): 1 | FurtherLine => item?.line ?? 1;
 
-/** How far the loop is, in one word: with the job on the line, or else with the picking. */
+/** No job is under way. */
+export const idle = (it: Iteration): boolean => it.lines.length === 0;
+
+/** Where a role of a line works, among all the desks there are. */
+export const postOf = (desk: Desk, line: 1 | FurtherLine = 1): Post => (line === 1 || desk === 'main' || desk === 'pick' ? desk : `${desk}-${line}`);
+
+/** How far the loop is, in one word: with the job taken up first, or else with the picking. */
 export const phaseOf = (it: Iteration): Phase => it.lines[0]?.phase ?? (it.pick || it.status === 'draft' ? 'choose' : 'rest');
 
-/** Where it is kept what is asked for at a desk, and how that goes; the thing itself, for `reduce` to change. The two of a job have one between them, and take turns. */
-export const owedOf = (it: Iteration, desk: Desk): Owed | undefined => (desk === 'main' ? it : desk === 'pick' ? it.pick : it.lines[0]);
+/** Where it is kept what is asked for at a desk, for one of a job's two with the job `n`, and how that goes; the thing itself, for `reduce` to change. The two of a job have one between them, and take turns. */
+export const owedOf = (it: Iteration, desk: Desk, n = it.lines[0]?.n): Owed | undefined => (desk === 'main' ? it : desk === 'pick' ? it.pick : lineOf(it, n));
 /** Who an answer with this `gen` is for; undefined once that has moved on. */
 export const owedAt = (it: Iteration, gen: number): Owed | undefined => (gen ? [...it.lines, ...(it.pick ? [it.pick] : []), it].find((o) => o.gen === gen) : undefined);
 
 /** The message this desk owes an answer to, or is about to. */
-export function turnOf(it: Iteration, desk: Desk): IterateTurn | undefined {
-  const turn = owedOf(it, desk)?.turn;
+export function turnOf(it: Iteration, desk: Desk, n?: number): IterateTurn | undefined {
+  const turn = owedOf(it, desk, n)?.turn;
   return turn?.role === desk ? turn : undefined;
 }
 
@@ -600,6 +727,9 @@ export function onlyUnshelved(it: Iteration): boolean {
 /** What lands by itself besides documentation. */
 export const ownPaths = (it: Iteration): readonly string[] => (it.settings.merge === 'paths' ? (it.settings.paths ?? []) : []);
 
+/** Those of a job's files that it was not to change (`settings.only`). */
+export const outOfPlace = ({ only }: IterateSettings, files: readonly string[] = []): string[] => (only ? files.filter((f) => !inPlaces(f, only)) : []);
+
 export function turnFor(role: Desk, kind: TurnKind, extra: Partial<IterateTurn> = {}): IterateTurn {
   return { role, kind, sent: false, nudges: 0, ...extra };
 }
@@ -607,10 +737,10 @@ export function turnFor(role: Desk, kind: TurnKind, extra: Partial<IterateTurn> 
 /** The page the main agent goes by at a desk. A state of before 2026-12-24 does not say what it saw: then what was last read. */
 export const knownPage = (it: Iteration, desk: MainDesk): string => it.pageSeen?.[desk] ?? it.page?.text ?? '';
 
-/** The topic of a desk now, once it is open; none for a job's two between jobs, nor for picking while nobody does. */
-export function placeOf(it: Iteration, desk: Desk): ConversationAddress | undefined {
+/** The topic of a desk now, for one of a job's two with the job `n`, once it is open; none for those once the job is off its line, nor for picking while nobody does. */
+export function placeOf(it: Iteration, desk: Desk, n?: number): ConversationAddress | undefined {
   if (desk === 'main') return it.topics.main;
-  return desk === 'pick' ? it.pick?.topic : jobOf(it)?.topics?.[desk];
+  return desk === 'pick' ? it.pick?.topic : jobOf(it, n)?.topics?.[desk];
 }
 
 /** By topic id, as a record names them. */
@@ -629,6 +759,8 @@ export interface JobText {
   verify: string;
   /** What it will change (`EntryBase.touches`). */
   touches?: string[];
+  /** It is said to need no check, and why. Whether that counts is `checkGiven`'s to say (iterate-check.ts). */
+  noCheck?: { why?: string };
 }
 
 export type HandIn =

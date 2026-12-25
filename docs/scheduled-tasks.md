@@ -49,6 +49,38 @@ alert topic cannot be opened either, the run's record says `the result was not d
 the task's page, in `schedule show` and in `list`. Chats whose channel takes messages (Telegram,
 Discord, Slack, Lark and the rest) are posted to directly.
 
+### A topic for every run on the web UI
+
+A task that posts to the web UI leaves a topic for every run that was made, commands with no agent included, and you find
+them all under **Sessions**: one per run, or one a day with `--session daily`. What it says is the same either way: the exit
+code, how long it took and the end of the output, or that there was none, with the log attached when it is long.
+
+`--notify` says only **which of them you are told of**. A run it does not pick is a **quiet run**: it is not unread, not
+pushed, not marked failed, not in the topic list and not under **Needs you**, and it does not move its task up the list.
+You are told of the others exactly as before.
+
+- **A task that posts into a topic you named** (`--channel`) posts there as `--notify` says, and also leaves a quiet copy
+  in **Sessions**, one topic a day.
+- **A command a conversation waits for** (`schedule background`, or `--wake` in its own conversation) opens none: what
+  there is to say is said in that conversation, and the run's **Open** leads there.
+- **A run that was skipped or missed** was not made and has no topic; what happens when there is
+  [nowhere to post](#when-there-is-no-topic-to-post-in) or a [host is offline](#when-the-host-is-offline) is unchanged.
+- **You can go on in any of them.** The default agent answers, as in every command's topic. Until you say something no
+  agent runs there.
+
+Quiet runs do not pile up. A task keeps the topics of its last 30, and when the topic list is full
+([`maxTopics`](web-ui.md)) they are the first to go, before any other topic. One you opened, starred or spoke in does not
+count among them. A run whose topic was cleared keeps its line on the task's page, with its result and the end of its
+output there and the full log of the last 20.
+
+With none of them left in a full list, a quiet run takes the place only of an older run that you opened, that did not fail
+and that you said nothing in, and never of one with sub-agents under it. A conversation, or a failure or result you have not
+read, never goes for it: if nothing else can, it has no topic, and its line on the task's page says so. A run you are told of
+needs a topic, so it may take that of any older run you said nothing in, those you need not look at first, and a conversation's
+only when there is none.
+
+In the other chat apps nothing changes: a new topic rings there, so a run `--notify` does not pick posts nothing.
+
 ### When a run fails
 
 A run that does not deliver says so in the conversation it posts to, as one line:
@@ -64,8 +96,8 @@ run, or in a person's turn in the same topic, it is refused. The same reason twi
 reported once, so a task that keeps failing does not fill the chat. `schedule show <id>` prints the
 last 20 runs — when each ran, how it ended, how long it took, and the topic its output went to —
 so "how did the last few days go" is one command, not a reading of the conversation library per
-day. Missed and skipped runs are in that list too. Every bash run — including quiet ones
-(`--notify never`, conditional `--notify`, or `--wake-on` runs that did not fire) — also keeps its
+day. Missed and skipped runs are in that list too. Every bash run — including those that posted
+nothing in the chat (`--notify never`, a conditional `--notify`, or a `--wake-on` that did not match) — also keeps its
 log stamp and the last 2 KB of output, and `fleetherd schedule log <id> [--run <n>]` prints the
 full log of the `n`th most recent run (`1` by default, truncated to the tail if oversized, or
 explaining why a run has no log or was rotated out). A prompt run keeps the last 2 KB of the
@@ -94,8 +126,8 @@ topic, a later run that succeeds takes the task's own mark off, and leaves what 
 there. A task that posts into a topic you named with `--channel` never changes how that topic stands.
 
 To hear less: `--notify nonzero` still posts the output of every run that fails, and asks for you only
-when the command never finished; `--notify never` posts no output and does not ask for you (an agent it
-wakes still does).
+when the command never finished; `--notify never` tells you of no run and does not ask for you (an agent it
+wakes still does). On the web UI the runs you are not told of still have [a topic each](#a-topic-for-every-run-on-the-web-ui).
 
 ### When the host is offline
 
@@ -208,7 +240,7 @@ nothing else.
 - **Which runs wake (`--wake-on <rule>`)**: `any` (the default with `--wake`), `zero` (exit 0),
   `nonzero` (non-zero exit, signal, timeout, or spawn failure), or comma-separated exit codes such
   as `1,2`. Runs that do not match stay **quiet** in the chat so polling schedules do not spam the
-  conversation; every run is still recorded in `lastRun` and `schedule show <id>`'s history. Pass
+  conversation, and in a new or daily session on the web UI they are kept as [quiet runs](#a-topic-for-every-run-on-the-web-ui); every run is still recorded in `lastRun` and `schedule show <id>`'s history. Pass
   `--wake-on off` on `schedule edit` to disable waking while keeping the bash task.
 - **Stop-loss (`--wake-max <n>`)**: caps how many times the task may wake the agent (default **3**,
   max **100**), after which the task transitions to `done` and posts a notice, preventing an
@@ -318,7 +350,7 @@ form filled from the task. It holds everything `schedule add` takes: what it run
 or a bash command), the session (a new topic each run, one topic a day, or a turn in the topic it
 posts to), the agent and the model, the machine a command runs on (the gateway's, or a [remote
 host](remote-hosts.md)), the directory, a command's timeout, the time (a cron, or one run at a date
-and time) and its zone, where it posts, the tags and the priority. **Posts to** lists the web UI's topics by name;
+and time) and its zone, where it posts, the iteration its [results go to](#sending-the-results-to-an-iteration), the tags and the priority. **Posts to** lists the web UI's topics by name;
 **Another chat…** takes any id `fleetherd channels` prints, so a task can post to Telegram or any
 other chat the gateway has answered in. The form shows only the fields the kind and session you pick
 have a place for: a fixed session has no directory or model of its own (they are its topic's,
@@ -338,10 +370,12 @@ session opens topics; **Sessions**, the button below the clock, lists them. The 
 only those that ask you something, wait for your go-ahead or failed, with a clock in front of the title,
 and only until you have answered or read them; of a task's failures it has the latest alone. In
 **Sessions** they are grouped **by task**: one group per task, the highest priority
-first and then the task that ran last, each folded to two lines — the task's name, how many runs,
+first and then the task whose run you were told of last, each folded to two lines — the task's name, how many runs,
 when the latest ran, and the first line of what that run came to (a failure in red, a bash run with
 no agent reply said so), with how many are unread, waiting for you or failed. Opened, a group lists
-its runs by day, each with what it came to and any sub-agents it opened nested under it. The tasks
+its runs by day, each with what it came to and any sub-agents it opened nested under it, and the
+[runs you were not told of](#a-topic-for-every-run-on-the-web-ui) folded at the end as **Quiet runs**; those move no
+group up. The tasks
 below the fold threshold are in the **Low priority** group at the bottom, folded, its head still
 counting what is unread or failed. **By day** beside the search lists the runs by day instead, each
 by its task's name and time, in the same priority order within a day, the low ones folded at the end
@@ -353,6 +387,38 @@ which groups are open are kept in this browser.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.
+
+### Sending the results to an iteration
+
+A task can feed an [iteration](iterations.md): a nightly test run, a scan of the logs, a look at what users wrote. In
+the task's form on the web UI, **Results go to iteration** lists the iterations that have not ended; choose one, or
+**None** to stop. The field is not there while you have no iteration. The task runs and posts as before, and each run
+brings one thing more to that iteration's list:
+
+- **a command its output**, the end of it when it is long, also when it wakes an agent and whatever `--notify` says;
+- **a prompt the last reply** of that run's turn, the beginning of it when it is long.
+
+At most 4,000 characters go there, and the text says how much was left out. A run that says nothing brings nothing, so
+have a check print only what is wrong. Codes for colours are taken out. One that failed, timed out or was reported
+failed brings what there is, and says so on the first line, with the reason where there is one. One that was stopped
+brings nothing, and its record says so; so does the record of a run that was cut off because the gateway went away.
+
+On the list it is marked **Rough**, under the task's name, and is worked out the next time jobs are picked. Where there is
+nothing to do about it, the main agent crosses it off and says why; you find it under **Done**. While
+nobody has done anything about it, the next result takes its place, so there is one for each task and not one for each
+run. While jobs are being picked there may be two: the one that is being read, and the latest. A result that says the
+same as the one before only changes its time, and has no jobs picked for it. One that says something else does, each
+time, so leave out what changes with every run, like the time of day. A paused iteration, or one that is still being
+set up, takes results too.
+
+Once the iteration has ended or is deleted, the task goes on without it: its row and its page say **ended** or
+**deleted**, and each run's record says that nothing was sent. An ended one you go on with takes results again.
+
+**Only you can connect a task, on the web UI.** No command, tool or external program can, and an agent sees which one it
+is in `schedule list` and `show` alone. From then on what the task runs is yours to change as well: an agent that tries to give it
+another command, prompt, agent, model, session, directory or machine is refused. It can still change its time, name and tags,
+pause it and delete it. This guards the task, not what it runs: a script on the disk can be changed by any agent that can
+write there.
 
 ## If `schedules.json` cannot be read
 

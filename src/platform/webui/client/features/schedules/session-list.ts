@@ -20,6 +20,7 @@ import {
   aboveFold,
   groupScheduledSessions,
   groupSessionsByTask,
+  isQuietRun,
   runTaskResolver,
   taskPriority,
   type SessionGroupBy,
@@ -114,6 +115,22 @@ function rowsHtml(roots: readonly Topic[], input: SessionListInput, top: (root: 
   return walker.rows.map((row: TreeRow) => wbTopicRowHtml(row, row.depth === 0 ? { ...base, ...top(row.t) } : base, input.renderCtx)).join('');
 }
 
+/**
+ * A group's rows, the runs nobody was told of folded under the others: a check every few minutes leaves
+ * thirty of them beside the one that found something. With no other there is nothing to fold them under.
+ */
+function foldedRowsHtml(key: string, roots: readonly Topic[], input: SessionListInput, top: (root: Topic) => Partial<TreeRowOpts>): TemplateResult {
+  const told = roots.filter((t) => !isQuietRun(t));
+  const quiet = roots.filter(isQuietRun);
+  if (told.length === 0 || quiet.length === 0) return html`${unsafeHTML(rowsHtml(roots, input, top))}`;
+  const stats = statsOf(quiet, input);
+  const quietKey = `quiet:${key}`;
+  const open = input.isOpen(quietKey, input.searching || stats.current);
+  return html`${unsafeHTML(rowsHtml(told, input, top))}${lowHeadHtml(quietKey, 'sess-day-low', tr('sched.quietRuns'), String(quiet.length), stats, open, input, tr('sched.quietRunsTitle'))}${
+    open ? unsafeHTML(rowsHtml(quiet, input, top)) : nothing
+  }`;
+}
+
 function bashNote(bash: boolean): string | undefined {
   return bash ? tr('sched.bashOnly') : undefined;
 }
@@ -139,11 +156,11 @@ function taskGroupHtml(g: TaskSessionGroup, input: SessionListInput): TemplateRe
   const id = `sess-t-${g.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const line = conclusionOf(latest, g.bash);
   const rows = open
-    ? rowsHtml(roots, input, (t) => ({
+    ? foldedRowsHtml(g.key, roots, input, (t) => ({
         label: runTitleParts(splitTitle(t.title || '').rest).note ?? formatDayLabel(t.lastAt || 0, input.nowMs),
         outcome: { agent: false, empty: bashNote(g.bash) },
       }))
-    : '';
+    : nothing;
   return html`<div class="sess-group sess-task-group" data-sess-task=${g.key}>
     <button
       type="button"
@@ -165,14 +182,24 @@ function taskGroupHtml(g: TaskSessionGroup, input: SessionListInput): TemplateRe
       ${line.text && !open ? html`<span class=${`sess-task-line${line.cls}`}>${line.text}</span>` : nothing}
       <span class="sess-task-flags">${flagsHtml(stats, open)}</span>
     </button>
-    <div class="sess-group-rows" id=${id} ?hidden=${!open}>${unsafeHTML(rows)}</div>
+    <div class="sess-group-rows" id=${id} ?hidden=${!open}>${rows}</div>
   </div>`;
 }
 
-function lowHeadHtml(key: string, cls: string, label: string, count: string, stats: Stats, open: boolean, input: SessionListInput): TemplateResult {
+function lowHeadHtml(
+  key: string,
+  cls: string,
+  label: string,
+  count: string,
+  stats: Stats,
+  open: boolean,
+  input: SessionListInput,
+  title = '',
+): TemplateResult {
   return html`<button
     type="button"
     class=${`${cls}${open ? ' open' : ''}`}
+    title=${title || nothing}
     data-sgroup=${key}
     aria-expanded=${open ? 'true' : 'false'}
     @click=${() => input.onToggle(key, open)}
@@ -232,10 +259,10 @@ function byDayHtml(input: SessionListInput): TemplateResult {
         <span class="sess-task-flags">${flagsHtml(stats, open)}</span>
       </button>
       <div class="sess-group-rows" id=${id} ?hidden=${!open}>
-        ${open ? unsafeHTML(rowsHtml(shown, input, top)) : nothing}
+        ${open ? foldedRowsHtml(g.key, shown, input, top) : nothing}
         ${open && low.length > 0
           ? html`${lowHeadHtml(lowKey, 'sess-day-low', tr('sched.lowPriorityShort'), String(low.length), statsOf(low, input), lowOpen, input)}${
-              lowOpen ? unsafeHTML(rowsHtml(low, input, top)) : nothing
+              lowOpen ? foldedRowsHtml(lowKey, low, input, top) : nothing
             }`
           : nothing}
       </div>

@@ -23,6 +23,7 @@ import {
   parseWakeOn,
   rebaseEdit,
   RUN_TAIL_BYTES,
+  sameWork,
   SHAPE_SETTINGS,
   shapeOf,
   shouldNotifyBash,
@@ -640,6 +641,52 @@ describe('editTask: kind, session and target', () => {
     expect(edited(onBox, { name: 'renamed' }, c).run).toMatchObject({ host: 'box', cwd: '/srv' });
     expect(edited(onBox, { host: null }, c).run).toEqual({ kind: 'bash', command: 'ls', timeoutMs: 600_000, cwd: '/srv' });
     expect(edited(onBox, { host: 'box2', cwd: '/data' }, c).run).toMatchObject({ host: 'box2', cwd: '/data' });
+  });
+});
+
+describe('the iteration a task sends its results to', () => {
+  const linked: ScheduleTask = { ...built({ cron: '0 8 * * *', prompt: 'x', session: 'new', name: 'brief' }), iterate: 'abc123', bringing: NOW };
+  const edit = (task: ScheduleTask, input: Parameters<typeof editTask>[1]): ScheduleTask => {
+    const r = editTask(task, input, ctx({ from: { key: 'web#main#t1', platform: 'web', agent: 'cc', ...(task.run.kind === 'bash' ? { host: task.run.host } : {}) } }));
+    if (!r.ok) throw new Error(r.error);
+    const rebased = rebaseEdit(task, r.task, task);
+    if (!rebased.ok) throw new Error(rebased.error);
+    return rebased.task;
+  };
+
+  it('stays whatever an edit changes, and no edit can name one', () => {
+    expect(edit(linked, { name: 'other', cron: '0 9 * * *' })).toMatchObject({ name: 'other', iterate: 'abc123', bringing: NOW });
+    const given = { name: 'other', iterate: 'zzz999' } as Parameters<typeof editTask>[1];
+    expect(edit(linked, given).iterate).toBe('abc123');
+    const { iterate: _i, bringing: _b, ...plain } = linked;
+    expect(edit(plain, given)).not.toHaveProperty('iterate');
+    expect(built({ cron: '0 8 * * *', prompt: 'x', iterate: 'zzz999' } as Parameters<typeof buildTask>[0])).not.toHaveProperty('iterate');
+  });
+
+  it('is the one the task has when the edit lands, not when it began', () => {
+    const { iterate: _i, bringing: _b, ...before } = linked;
+    const r = editTask(before, { name: 'other' }, ctx());
+    if (!r.ok) throw new Error(r.error);
+    expect(rebaseEdit(before, r.task, linked)).toMatchObject({ ok: true, task: { name: 'other', iterate: 'abc123', bringing: NOW } });
+    expect(rebaseEdit(linked, { ...r.task, iterate: 'abc123' }, before)).toMatchObject({ ok: true });
+    expect((rebaseEdit(linked, { ...r.task, iterate: 'abc123' }, before) as { task: ScheduleTask }).task).not.toHaveProperty('iterate');
+  });
+
+  it('is on every row of the list, empty without one', () => {
+    expect(taskView(linked, NOW, { iterate: 'abc123 app' }).iterate).toBe('abc123 app');
+    expect(taskView(built({ cron: '0 8 * * *', prompt: 'x' }), NOW).iterate).toBe('');
+  });
+
+  it('gets another text only when something else runs: not by when, for how long, or who hears of it', () => {
+    const same = (a: ScheduleTask, input: Parameters<typeof editTask>[1]): boolean => sameWork(a, edit(a, input));
+    for (const input of [{ name: 'y' }, { cron: '0 9 * * *' }, { tz: 'UTC' }, { tags: ['ci'] }, { priority: 2 }]) expect(same(linked, input), JSON.stringify(input)).toBe(true);
+    for (const input of [{ prompt: 'y' }, { bash: 'x' }, { agent: 'oc' }, { model: 'm' }, { cwd: '/other' }, { session: 'daily' as const }]) expect(same(linked, input), JSON.stringify(input)).toBe(false);
+    const bash: ScheduleTask = { ...built({ cron: '0 8 * * *', bash: 'make', cwd: '/w', host: 'box' }), iterate: 'abc123' };
+    for (const input of [{ timeoutMs: 1000 }, { notify: 'never' }, { wake: true }, { session: 'daily' as const }]) expect(same(bash, input), JSON.stringify(input)).toBe(true);
+    for (const input of [{ bash: 'make all' }, { cwd: '/v' }, { host: null }, { prompt: 'make' }]) expect(same(bash, input), JSON.stringify(input)).toBe(false);
+    // One that goes on in a conversation answers out of that conversation.
+    const fixed = built({ cron: '0 */2 * * *', prompt: 'x' });
+    expect(sameWork(fixed, { ...fixed, conversation: 'web#main#t2' })).toBe(false);
   });
 });
 

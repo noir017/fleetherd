@@ -40,6 +40,8 @@ export interface TopicInfo {
   readonly outcome?: { readonly kind: string; readonly at: number };
   readonly scheduled?: boolean;
   readonly task?: string;
+  /** With `scheduled`: a run nobody was told of (`--notify`), and nothing in it was news since. */
+  readonly quiet?: boolean;
 }
 
 export interface WebuiEvents {

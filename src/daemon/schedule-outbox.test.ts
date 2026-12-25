@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebuiConfigSchema } from '../config/platform-schemas.js';
 import { parseConfig } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
+import { TopicsFullError } from '../core/outbound-errors.js';
 import type { NewTaskInput, ScheduleTask } from '../core/schedule.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { InboundMessage } from '../types.js';
 import { createWebuiAdapter } from '../platform/webui/index.js';
 import { WebRoom, type TopicNotice } from '../platform/webui/room.js';
 import type { AgentFactory, AgentSession } from './agent.js';
+import type { ConversationRegistry } from './conversation.js';
 import { ConversationStore } from './conversation-store.js';
 import { Daemon } from './daemon.js';
 import type { Destination, ScheduleService } from './schedule-service.js';
@@ -160,6 +162,15 @@ function rig(opts: { locale?: 'zh-CN'; chatFails?: boolean } = {}) {
       const t = (room ??= spy.mock.contexts.at(-1) as WebRoom).topicList().find((x) => x.id === id);
       return { ...(t?.stage !== undefined ? { stage: t.stage } : {}), ...(t?.line !== undefined ? { line: t.line } : {}) };
     },
+    /** What the page is told of a topic beside its stage: unread is counted from `msgCount`, the order goes by `lastAt`. */
+    facts(id: string): { quiet: boolean; news: number; lastAt: number; files: number } {
+      const t = (room ??= spy.mock.contexts.at(-1) as WebRoom).topicList().find((x) => x.id === id)!;
+      const files = room.snapshot(id)!.messages.filter((m) => m.file).length;
+      return { quiet: t.quiet === true, news: t.msgCount ?? 0, lastAt: t.lastAt, files };
+    },
+    /** The agents that were asked for a session at all. */
+    started: (): string[] => [...sessions.keys()],
+    registry: (daemon as unknown as { registry: ConversationRegistry }).registry,
     /** The person opens a topic. */
     seen: (id: string): void => void room!.markSeen(id),
     /** What is pushed to the person's devices from here on. */
@@ -182,8 +193,8 @@ function rig(opts: { locale?: 'zh-CN'; chatFails?: boolean } = {}) {
     said: (id: string): string[] => room!.history(id, {}).map((m) => m.content),
     drop: (id: string): void => void room!.deleteTopic(id),
     /** Every topic is starred or in use: the room refuses to open another. */
-    full: (): void => void spy.mockImplementation(() => {
-      throw new Error('every one of the 100 topics is starred or in use');
+    full: (why = new Error('every one of the 100 topics is starred or in use')): void => void spy.mockImplementation(() => {
+      throw why;
     }),
     async run(id: string): Promise<NonNullable<ScheduleTask['history']>[number]> {
       const started = schedules.scheduler.runNow(id);
@@ -505,7 +516,7 @@ describe('a run that failed asks for the person', () => {
     expect(stages).toEqual(['failed', 'idle', 'idle', 'failed']);
   });
 
-  it('takes its own mark off a day\'s topic once a run succeeds there, one that posts nothing included', async () => {
+  it('takes its own mark off a day\'s topic once a run succeeds there, one nobody is told of included', async () => {
     const r = rig();
     const flag = path.join(dir, 'fixed');
     const task = await r.put({ name: 'Check', ...daily, bash: `test -e ${flag}`, session: 'daily' }, MAIN);
@@ -517,7 +528,8 @@ describe('a run that failed asks for the person', () => {
     fs.writeFileSync(flag, '');
     await r.run(task.id);
     await r.run(quiet.id);
-    expect(topics.map((t) => r.said(t.id).length)).toEqual([2, 1]);
+    expect(topics.map((t) => r.said(t.id).length)).toEqual([2, 2]);
+    expect(topics.map((t) => r.facts(t.id).news)).toEqual([2, 1]);
     expect(topics.map((t) => r.row(t.id))).toEqual([{ stage: 'idle' }, { stage: 'idle' }]);
   });
 
@@ -598,7 +610,11 @@ describe('a run that failed asks for the person', () => {
     await r.run(task.id);
     expect(r.said(here.id).join('\n')).toContain('❌ exit 1');
     expect(r.row(here.id)).toEqual(before);
-    expect(await r.opened()).toEqual([]);
+    // The copy among the Sessions is no second notice of it.
+    const [copy, ...more] = await r.opened();
+    expect(more).toEqual([]);
+    expect(r.row(copy!.id)).toEqual({ stage: 'idle' });
+    expect(r.facts(copy!.id)).toMatchObject({ quiet: true, news: 0 });
   });
 
   it('leaves a run that woke an agent to that turn, and marks one whose agent could not be woken', async () => {
@@ -683,3 +699,254 @@ describe('a run that failed asks for the person', () => {
     expect(r.warned).not.toHaveBeenCalled();
   });
 });
+
+describe('every run on the web UI has a topic', () => {
+  const only = async (r: ReturnType<typeof rig>) => {
+    const all = await r.opened();
+    expect(all).toHaveLength(1);
+    return all[0]!;
+  };
+
+  it.each([
+    ['nonzero', 'echo fine', 'exit 0'],
+    ['nonempty', 'true', 'no output'],
+    ['never', 'echo bad; exit 3', 'exit 3'],
+    ['zero', 'exit 4', 'exit 4'],
+    ['1,2', 'exit 5', 'exit 5'],
+  ])('keeps a run --notify %s says nothing about where nobody is told: %s', async (notify, bash, said) => {
+    const r = rig();
+    const pushed = r.pushes.bind(r);
+    const task = await r.put({ name: 'watch', ...daily, bash, session: 'new', notify }, MAIN);
+
+    const run = await r.run(task.id);
+
+    const t = await only(r);
+    const sent = pushed();
+    expect(t).toMatchObject({ title: expect.stringMatching(/^\[cc\] ⏰ watch · /), task: task.id });
+    expect(t.said).toHaveLength(1);
+    expect(t.said[0]).toContain(said);
+    expect(r.facts(t.id)).toMatchObject({ quiet: true, news: 0 });
+    expect(r.row(t.id)).toEqual({ stage: 'idle' });
+    expect(run.conversation).toBe(`web#main#${t.id}`);
+    expect(r.schedules.readLog(task.id).conversation).toBe(run.conversation);
+    expect(store(r, task.id).alertTopic).toBeUndefined();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    [undefined, 'echo fine'],
+    ['always', 'echo fine'],
+    ['nonzero', 'exit 1'],
+    ['nonempty', 'echo look'],
+  ])('tells the person of a run as before where --notify is %s', async (notify, bash) => {
+    const r = rig();
+    const task = await r.put({ name: 'watch', ...daily, bash, session: 'new', ...(notify ? { notify } : {}) }, MAIN);
+    await r.run(task.id);
+    expect(r.facts((await only(r)).id)).toMatchObject({ quiet: false, news: 1 });
+  });
+
+  it('puts the day\'s runs in one topic, told of or not, and only the one that was told of counts and moves it', async () => {
+    const r = rig();
+    const flag = path.join(dir, 'bad');
+    const task = await r.put({ name: 'hourly', cron: '0 * * * *', bash: `echo run; test ! -e ${flag}`, session: 'daily', notify: 'nonzero' }, MAIN);
+
+    await r.run(task.id);
+    const { id } = await only(r);
+    const opened = r.facts(id);
+    expect(opened).toMatchObject({ quiet: true, news: 0 });
+
+    fs.writeFileSync(flag, '');
+    await new Promise((done) => setTimeout(done, 5));
+    await r.run(task.id);
+    const told = r.facts(id);
+    expect(told).toMatchObject({ quiet: false, news: 1 });
+    expect(told.lastAt).toBeGreaterThan(opened.lastAt);
+
+    fs.rmSync(flag);
+    await new Promise((done) => setTimeout(done, 5));
+    await r.run(task.id);
+    expect(r.facts(id)).toEqual(told);
+    expect((await only(r)).said).toHaveLength(3);
+  });
+
+  it('attaches the log of a long output that nobody is told of', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'long', ...daily, bash: 'seq 1 5000', session: 'new', notify: 'never' }, MAIN);
+    await r.run(task.id);
+    expect(r.facts((await only(r)).id)).toMatchObject({ quiet: true, news: 0, files: 1 });
+  });
+
+  it('sends a run nobody is told of to no --notify-channel', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'q', ...daily, bash: 'true', session: 'new', notify: 'nonzero', notifyChannels: ['tg:42'] }, MAIN);
+    r.chat.length = 0;
+    await r.run(task.id);
+    await only(r);
+    expect(r.chat).toEqual([]);
+  });
+
+  describe('of a task that posts into a topic somebody named', () => {
+    const named = async (r: ReturnType<typeof rig>, over: Partial<NewTaskInput> = {}) => {
+      const home = await r.topic('ops');
+      const task = await r.put({ name: 'disk', ...daily, bash: 'echo 42%', ...over }, { platform: 'web', address: home.address });
+      return { home, task, cards: r.said(home.id).length };
+    };
+
+    it('posts there as before, and leaves one quiet copy a day among the sessions', async () => {
+      const r = rig();
+      const { home, task, cards } = await named(r);
+      const first = await r.run(task.id);
+      await r.run(task.id);
+      expect(r.said(home.id).slice(cards)).toEqual([expect.stringContaining('42%'), expect.stringContaining('42%')]);
+      const copy = await only(r);
+      expect(copy.title).toMatch(/^\[cc\] ⏰ disk · \d{4}-\d{2}-\d{2}$/);
+      expect(copy.said).toHaveLength(2);
+      expect(r.facts(copy.id)).toMatchObject({ quiet: true, news: 0 });
+      expect(first.conversation).toBe(`web#main#${copy.id}`);
+    });
+
+    it('goes by --notify there and not in the copy', async () => {
+      const r = rig();
+      const { home, task, cards } = await named(r, { notify: 'nonzero' });
+      await r.run(task.id);
+      expect(r.said(home.id)).toHaveLength(cards);
+      expect((await only(r)).said).toHaveLength(1);
+    });
+
+    it('keeps the day\'s copy through a rename, opens another when that is deleted, and one for where it is moved', async () => {
+      const r = rig();
+      const { task } = await named(r);
+      await r.run(task.id);
+      await r.schedules.editFromPanel(task.id, { name: 'disk space' });
+      await r.run(task.id);
+      const first = await only(r);
+
+      r.drop(first.id);
+      await r.run(task.id);
+      const second = await only(r);
+      expect(second.id).not.toBe(first.id);
+
+      const other = await r.topic('other');
+      await r.schedules.editFromPanel(task.id, {}, { platform: 'web', address: other.address });
+      await r.run(task.id);
+      expect(await r.opened()).toHaveLength(2);
+    });
+
+    it('keeps the day\'s copy across a restart', async () => {
+      const r = rig();
+      const { task } = await named(r);
+      await r.run(task.id);
+      const { id } = await only(r);
+      await r.stop();
+      const again = rig();
+      await again.topic('x');
+      await again.run(task.id);
+      expect((await again.opened()).map((t) => t.id)).toEqual([id]);
+    });
+  });
+
+  it('opens nothing for a command its own conversation waits for, and its record leads there', async () => {
+    const r = rig();
+    const home = await r.talkedIn('build');
+    const task = await r.put({ name: 'poll', ...daily, bash: 'true', wake: true, wakeOn: 'nonzero' }, { platform: 'web', address: home.address });
+    const said = r.said(home.id).length;
+    const run = await r.run(task.id);
+    expect(await r.opened()).toEqual([]);
+    expect(r.said(home.id)).toHaveLength(said);
+    expect(r.turns).toEqual([]);
+    expect(run.conversation).toBe(`web#main#${home.id}`);
+  });
+
+  it('keeps a run that did not wake the agent of a topic per run, and leaves the output beside what a woken one says', async () => {
+    const r = rig();
+    const miss = await r.put({ name: 'miss', ...daily, bash: 'true', session: 'new', wake: true, wakeOn: 'nonzero' }, MAIN);
+    await r.run(miss.id);
+    const t = await only(r);
+    expect(r.facts(t.id)).toMatchObject({ quiet: true, news: 0 });
+    expect(r.turns).toEqual([]);
+
+    const hit = await r.put({ name: 'hit', ...daily, bash: 'echo down; exit 1', session: 'new', wake: true, wakeOn: 'nonzero', notify: 'never' }, MAIN);
+    await r.run(hit.id);
+    expect(r.turns).toHaveLength(1);
+    const woken = (await r.opened()).find((x) => x.task === hit.id)!;
+    expect(woken.said.some((s) => s.includes('exit 1') && s.includes('down'))).toBe(true);
+  });
+
+  it('starts no agent for it until the person says something there, and then it is a conversation like any', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'watch', ...daily, bash: 'true', session: 'new', notify: 'nonzero' }, MAIN);
+    await r.run(task.id);
+    const { id } = await only(r);
+    expect(r.started()).toEqual([]);
+    await r.say(id);
+    expect(r.started()).toEqual([`web#main#${id}`]);
+  });
+
+  it('forgets the conversation of a topic that made room for a newer run, and no other', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'often', ...daily, bash: 'true', session: 'new', notify: 'nonzero' }, MAIN);
+    r.web.workbench!.useQuietGone!((ref) => r.registry.forgetUnused(ref));
+    const runs: string[] = [];
+    for (let i = 0; i < 32; i++) runs.push((await r.run(task.id)).conversation!);
+    expect(await r.opened()).toHaveLength(30);
+    expect(runs.map((key) => r.registry.boundAgentOf(key) !== undefined)).toEqual([false, false, ...Array(30).fill(true)]);
+    // The record of the one that went still says which topic it was, and the page that it is gone.
+    expect(r.registry.placeOf(runs[0]!)).toEqual({ platformId: 'web', address: { channel: 'main', thread: runs[0]!.split('#')[2] } });
+  }, 30_000);
+
+  it('never forgets a conversation somebody spoke in, whatever topic is said to be gone', async () => {
+    const r = rig();
+    const home = await r.talkedIn('mine');
+    r.registry.forgetUnused({ platform: 'web', channel: 'main', thread: home.id, kind: 'direct', user: 'u' });
+    expect(r.registry.boundAgentOf(`web#main#${home.id}`)).toBe('cc');
+  });
+
+  it('is as well off without one where no topic can be opened: the run is on record, and nobody is told of that', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'q', ...daily, bash: 'echo fine', session: 'new', notify: 'nonzero' }, MAIN);
+    r.full();
+    const run = await r.run(task.id);
+    expect(run).toMatchObject({ status: 'ok', tail: 'fine' });
+    expect(run).not.toHaveProperty('conversation');
+    // The record says why there is none, and is no failure by it: the next run is not held to have failed alike.
+    expect(run.error).toMatch(/^not under Sessions: /);
+    expect(store(r, task.id).lastRun).not.toHaveProperty('error');
+  });
+
+  it('says in the language of the gateway that the list was full', async () => {
+    const r = rig({ locale: 'zh-CN' });
+    const task = await r.put({ name: 'q', ...daily, bash: 'echo fine', session: 'new', notify: 'nonzero' }, MAIN);
+    r.full(new TopicsFullError('every topic is starred'));
+    expect((await r.run(task.id)).error).toBe('「会话」里没有这一次：话题列表满了，又没有能让出位置的旧运行');
+  });
+
+  it('leads to the named topic where no copy of the run can be had', async () => {
+    const r = rig();
+    const home = await r.topic('ops');
+    const task = await r.put({ name: 'disk', ...daily, bash: 'echo 42%' }, { platform: 'web', address: home.address });
+    r.full();
+    expect(await r.run(task.id)).toMatchObject({ status: 'ok', conversation: `web#main#${home.id}` });
+  });
+
+  it('leads from the record of a prompt that could not run to where that was said', async () => {
+    const r = rig();
+    r.agent.noModel = true;
+    const task = await r.put({ name: 'brief', ...daily, prompt: 'x', session: 'new', model: 'm1' }, MAIN);
+    const run = await r.run(task.id);
+    expect(run).toMatchObject({ status: 'failed', conversation: `web#main#${(await only(r)).id}` });
+  });
+
+  it('changes nothing on a chat app: a run --notify says nothing about opens and posts nothing', async () => {
+    const r = rig();
+    for (const session of ['new', 'daily', undefined] as const) {
+      const task = await r.put({ name: `s-${session}`, ...daily, bash: 'true', ...(session ? { session } : {}), notify: 'nonzero' }, CHAT);
+      r.chat.length = 0;
+      expect(await r.run(task.id)).not.toHaveProperty('conversation');
+    }
+    expect(r.chat).toEqual([]);
+    expect(r.chatThreads).toEqual([]);
+  });
+});
+
+const store = (r: ReturnType<typeof rig>, id: string): ScheduleTask => r.store.get(id)!;

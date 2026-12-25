@@ -23,7 +23,7 @@ import { escapeAttrValue } from '../../components/shared.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
-import { describeRunner, describeSchedule, describeSession, formatStamp, taskStateWord } from './describe.js';
+import { describeIterate, describeRunner, describeSchedule, describeSession, formatStamp, taskStateWord } from './describe.js';
 import { onDidChangeFoldPref, readFoldBelow } from './fold-pref.js';
 import {
   archivedGroup,
@@ -90,11 +90,19 @@ function taskRowTooltip(t: SchedulePanelTask, topics: readonly TopicInfo[], nowM
   const bits: string[] = [describeSchedule(t, nowMs)];
   if (t.nextAt !== undefined && t.cron !== undefined) bits.push(tr('sched.nextPrefix', { next: formatStamp(t.nextAt, nowMs, t.tz) }));
   bits.push(tr('sched.postsTo', { target: resolveTargetShort(t, topics) }));
+  if (t.iterate) bits.push(tr('sched.toIterate', { name: describeIterate(t.iterate) }));
   const last = formatLastRun(t, nowMs);
   if (last) bits.push(last);
   const runner = [describeRunner(t), describeSession(t)].filter(Boolean).join(' \u00b7 ');
   if (runner) bits.push(runner);
   return bits.filter(Boolean).join(' \u00b7 ');
+}
+
+/** Before the rest of the line, which is cut where the row is narrow; that it is over comes before its name for the same reason. */
+function renderIterateMark({ iterate }: SchedulePanelTask): TemplateResult | typeof nothing {
+  if (!iterate) return nothing;
+  const text = iterate.state === 'on' ? iterate.name : tr(iterate.state === 'gone' ? 'sched.markGone' : 'sched.markEnded', { name: iterate.name ?? iterate.id });
+  return html`<span class=${`sched-iterate${iterate.state === 'on' ? '' : ' bad'}`} title=${tr('sched.toIterate', { name: describeIterate(iterate) })}>${unsafeHTML(icon('iterate'))}<span>${text}</span></span>`;
 }
 
 function renderTaskRow(
@@ -140,7 +148,7 @@ function renderTaskRow(
           ${streak >= 1
             ? html`<span class="sched-fail-badge">${tr('sched.failStreak', { count: streak })}</span>`
             : nothing}
-          ${renderSparkbar(t)}
+          ${renderSparkbar(t)}${renderIterateMark(t)}
           <span class="topic-dir sched-line">
             ${when ? html`<span class="sched-when">${when}</span>` : nothing}
             <span class="sched-target">${` \u00b7 \u2192 ${resolveTargetShort(t, topics)}`}</span>

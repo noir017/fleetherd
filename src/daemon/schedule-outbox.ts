@@ -27,6 +27,8 @@ export interface Outgoing {
   failed?: string;
   /** `to` is a topic the task opened, or the one its agent was to answer in, and no agent's turn there reports this run. */
   own?: boolean;
+  /** Nobody is told (`capabilities.quietTopics`): left at `to` to be looked up, and nowhere else when that is gone. */
+  quiet?: boolean;
 }
 
 /** Whether a message sent here lands: always, but on a platform where only an existing topic takes one. */
@@ -73,7 +75,7 @@ export class ScheduleOutbox {
       if (undelivered === undefined && out.own) this.mark(to, out.failed);
       if (undelivered === undefined || direct) return undefined;
     }
-    if (out.kind === 'card') return undefined;
+    if (out.kind === 'card' || out.quiet) return undefined;
     let why: string | undefined;
     try {
       const alerts = await this.alertTopic(task, to.platform, platform);
@@ -131,7 +133,7 @@ export class ScheduleOutbox {
     }
     // A chat app that refused the text may still take the log.
     if (out.file && (failed === undefined || platform.capabilities.topicOnly !== true)) {
-      await platform.sendFile(address, out.file).catch((e) => warn(`${out.what}'s log`, e));
+      await platform.sendFile(address, out.file, ...(out.quiet ? [{ quiet: true }] : [])).catch((e) => warn(`${out.what}'s log`, e));
     }
     return failed;
   }
@@ -149,7 +151,7 @@ export class ScheduleOutbox {
     const limit = platform.capabilities.maxMessageLength;
     const whole = out.kind === 'result' || !(limit > 0);
     const parts = whole ? [out.text] : splitByMeasure(out.text, limit, (part) => platform.measureRendered(part));
-    for (const part of parts) await platform.sendMessage(address, part);
+    for (const part of parts) await platform.sendMessage(address, part, ...(out.quiet ? [{ quiet: true }] : []));
   }
 
   /** The task's own topic for what has nowhere else to go: opened on first use, kept, and reopened once deleted. */

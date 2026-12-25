@@ -132,7 +132,7 @@ export function timesOf(steps: readonly TimedStep[], now: number | undefined): J
 
 // ───────────────────────────── in words ─────────────────────────────
 
-type Bad = 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'blocked' | 'cut';
+type Bad = 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'outside' | 'blocked' | 'cut';
 export type StepKey = 'job.work' | 'job.workAgain' | 'job.check' | 'job.checkAgain' | 'job.merge' | 'job.wait';
 /** What is said the same way in the gateway's texts and on the page. */
 export type TookKey =

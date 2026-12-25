@@ -3,11 +3,14 @@ import type {
   EvidenceFile,
   IterateAsk,
   IterateEntry,
+  IteratePause,
   IterateRecord,
+  IterateRoutine,
   IterateSettings,
+  IterateSettingsChange,
   IterateStatus,
+  Iteration,
   JobTopics,
-  PauseWhy,
   Phase,
   Role,
   RoleChoice,
@@ -50,6 +53,9 @@ export interface ConversationWorkdir {
 /** One scheduled task DTO for the web UI side panel (`daemon/schedule-panel.ts`). */
 export type SchedulePanelRunStatus = 'ok' | 'failed' | 'refused' | 'interrupted' | 'skipped' | 'missed';
 
+/** The iteration a task's results go to as well. Once it is `ended`, or `gone` with all of its name, nothing gets there. */
+export type SchedulePanelIterate = { id: string; name: string; project: string; state: 'on' | 'ended' } | { id: string; name?: undefined; project?: undefined; state: 'gone' };
+
 export interface SchedulePanelTask {
   id: string;
   name: string;
@@ -64,6 +70,7 @@ export interface SchedulePanelTask {
   run: string;
   target: string;
   targetTopic?: string;
+  iterate?: SchedulePanelIterate;
   last?: {
     at: number;
     atText: string;
@@ -366,6 +373,8 @@ export interface SchedulePanelFormContext {
   hosts: string[];
   channels: Array<{ id: string; title: string }>;
   shapes: Record<SchedulePanelShape, SchedulePanelSetting[]>;
+  /** The iterations a task's results may go to: those that are not over. Absent where there is none. */
+  iterates?: Array<{ id: string; name: string; project: string }>;
   tz: string;
   agent: string;
 }
@@ -391,6 +400,7 @@ export interface SchedulePanelTaskDetail extends SchedulePanelFormContext {
     wakeOn?: string;
     wakeMax?: number;
     wakePrompt?: string;
+    iterate?: string;
     target: string;
   };
   locked?: string;
@@ -425,6 +435,8 @@ export interface SchedulePanelEdit {
   wakePrompt?: string | null;
   tags?: string[];
   priority?: number;
+  /** An iteration's id; `null` for none. No command has this (security invariant 6). */
+  iterate?: string | null;
   target?: string;
 }
 
@@ -869,7 +881,7 @@ export interface IteratePanelRow {
   phase: Phase;
   /** Why nothing moves, and until when. `turn` is an agent at work: `role` says whose. */
   wait?: { why: WaitWhy; role?: Role; until?: number };
-  pause?: { why: PauseWhy; note?: string; at: number };
+  pause?: IteratePause & { over?: IteratePause };
   item?: { n: number; title: string; sentBack: number; since: number };
   /** Finished jobs waiting for the person. */
   waiting: number;
@@ -878,9 +890,17 @@ export interface IteratePanelRow {
   asks: IteratePanelAsk[];
   /** The jobs being done now, each on a line of its own. */
   lines: IteratePanelLine[];
+  /** So many may be, where that is more than one. */
+  atOnce?: number;
   /** Jobs are being picked, in that topic. */
   pick?: { since: number; topic?: string };
   counts: IteratePanelCounts;
+  /** The person's command for once work is in, while it runs (`ran`) or is still to. */
+  after?: Iteration['after'];
+  /** A picking the person asks for now would have something to do, whatever limits the ones that come by themselves. */
+  canPick?: true;
+  /** The zone every time of the iteration is in, that of the gateway's schedules. */
+  tz: string;
 }
 
 export interface IteratePanelLine {
@@ -923,13 +943,17 @@ export interface IteratePanelItem {
   verify: string;
   state: ShelfState;
   note?: string;
-  /** The checking agent's words, and what it left as proof. */
+  /** What went into the project meanwhile and is in its way: the files, and the commits that brought it. Gone once its worker has put that right. */
+  collided?: string;
+  /** The checking agent's words, and what it left as proof; of one that was not checked its worker's. */
   reason: string;
   files: EvidenceFile[];
   commit: string;
   base: string;
   changed: string[];
   sentBack: number;
+  /** No other agent looked at it. */
+  unchecked?: true;
   oldFailures?: string[];
   doneAt: number;
   /** Absent for a job from before each had topics of its own. */
@@ -946,16 +970,26 @@ export interface IteratePanelEntry {
   state: EntryState;
   source: EntrySource;
   at: number;
+  /** The scheduled task that brought it; without a name that is deleted. */
+  task?: { id: string; name?: string };
   /** Cut to 200 characters. */
   words?: string;
   touches?: string[];
-  /** Of a queued one only. */
-  wait?: EntryWait;
+  /** Of a queued one, and `queue` of one that was accepted: another iteration is merging into the project. */
+  wait?: EntryWait | { why: 'queue' };
+  /** Not to be begun before then. */
+  notBefore?: number;
+  /** The routine it comes from. */
+  routine?: string;
+  /** Whether it is checked, as things stand. `by`: who said so of this one; absent where it goes by the settings. `open`: the person can still say otherwise. */
+  check: { need: boolean; open: boolean; by?: 'person' | 'main'; why?: string };
   /** Whether the person can cross it off: not one that is being done or waits for them, which have buttons of their own. */
   crossable: boolean;
   picked?: Tally;
   steps?: BriefStep[];
   sentBack?: number;
+  /** As on the item. */
+  collided?: string;
   /** Of one that waits for the person, or is on its way in. */
   item?: IteratePanelItem;
 }
@@ -970,6 +1004,10 @@ export interface IteratePanelDetail {
   shelf: IteratePanelItem[];
   /** All that is not over, in the order the person sees it. */
   entries: IteratePanelEntry[];
+  /** `next`: when it comes again, while the iteration is on. */
+  routines: Array<IterateRoutine & { next?: number }>;
+  /** Of the times jobs are looked for at: what came of the last one that is dealt with, and which is the next. */
+  looks?: Pick<NonNullable<Iteration['looks']>, 'last'> & { next?: number };
   asks: IterateAsk[];
   recent: IterateRecord[];
   /** Absent until a turn was counted, for one from before that was done. */
@@ -984,6 +1022,7 @@ export interface IteratePanelForm {
   groups: AgentCatalogGroup[];
   defaults: Record<Role, RoleDefault>;
   settings: IterateSettings;
+  tz: string;
 }
 
 export interface IteratePanelNew {
@@ -993,7 +1032,7 @@ export interface IteratePanelNew {
   /** Any directory in the repository, absolute on that machine. */
   dir: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
   /** Left out, the main agent drafts it. */
   direction?: string;
 }
@@ -1001,21 +1040,33 @@ export interface IteratePanelNew {
 export interface IteratePanelEdit {
   name?: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
 }
 
 export type IteratePanelOp =
-  | { op: 'start' | 'pause' | 'resume' | 'go' | 'clear' | 'end' }
-  | { op: 'skip'; reason?: string }
+  | { op: 'start' | 'pause' | 'resume' | 'clear' | 'end' }
+  /** Do not wait any longer; with `item` only that job, which was stopped or waits to try again. */
+  | { op: 'go'; item?: number }
+  /** The command for once work is in, once more after it did not go through. */
+  | { op: 'after' }
+  /** `item`: which of the jobs under way; it has to be there where there are several. */
+  | { op: 'skip'; item?: number; reason?: string }
   | { op: 'accept'; items: number[] }
   | { op: 'refuse'; item: number; reason: string }
   /** `version` is the one the person edited; a newer one is a conflict. */
   | { op: 'direction'; text: string; version: number }
   | { op: 'dismiss'; ask: number; agree: boolean }
-  /** One sentence is enough. */
-  | { op: 'add'; text: string }
+  /** One sentence is enough. `at`: not to be begun before then. */
+  | { op: 'add'; text: string; at?: number }
+  /** The same of one that nobody has begun; `null`: as soon as it is its turn. */
+  | { op: 'when'; item: number; at: number | null }
+  /** A new one, or with its `id` one that is there, written anew. */
+  | { op: 'routine'; id?: string; cron: string; what: string; done?: string; verify: string; touches?: string[]; check?: boolean; off?: boolean }
+  | { op: 'routineDrop'; id: string }
   /** To right before another, `null` for the end. One that is off the list by then is a conflict. */
   | { op: 'move'; item: number; before: number | null }
+  /** Whether that one is checked, also while it is being done: a check under way is called off. One whose check is over is a conflict. */
+  | { op: 'verify'; item: number; need: boolean }
   /** One that was begun meanwhile is a conflict. */
   | { op: 'cross'; item: number; reason?: string }
   /** `waiting` lists the unaccepted jobs the person was shown; any other list is a conflict. */
@@ -1127,6 +1178,8 @@ export interface WorkbenchHost {
   useLivenessLookup: (lookup: (ref: ConversationRef) => boolean) => void;
   useGitPanel: (panel: GitPanel) => void;
   useScheduleLookup: (lookup: (ref: ConversationRef) => boolean) => void;
+  /** Told of each quiet topic the page cleared away to make room: nobody ever spoke there, so its conversation can go too. */
+  useQuietGone?: (gone: (ref: ConversationRef) => void) => void;
   useSchedulePanel: (panel: SchedulePanel) => void;
   useIteratePanel?: (panel: IteratePanel) => void;
   useSkillsPanel: (panel: SkillsPanel) => void;

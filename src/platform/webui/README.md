@@ -79,7 +79,7 @@ naming it, and they are all of them:
 | `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
-| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
+| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `check.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
 | `client/features/reviews/` | Built-in `reviews` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `types.ts`): auto-review sidebar view, review detail editor (`review`), and pending preference suggestions editor (`review-prefs`) with Adopt/Dismiss |
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor; `searches-source.ts` hands the library's missed and unread searches (`/api/skills/searches`) to the notifications view |
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
@@ -180,6 +180,19 @@ state in the list. The `×` still deletes
 it: a star defers to the operator, not the other way round, and the confirmation says "starred".
 When every topic is starred or busy, `+` is refused, and the page shows the daemon's sentence
 saying so rather than doing nothing.
+
+**A quiet run goes before anything else** (`Topic.quiet`, `makeRoom`): a scheduled run nobody was told of. `createThread`'s
+`quiet` sets it, and the first message that is news, or the person's own, takes it off (`TopicStore.heard`); a message
+sent `quiet` is not news (`unread.ts`), which holds after a restart too. While it is on and nobody opened or starred the
+topic (`untouched`) it is the first to be given up, and a task keeps 30 of them (`QUIET_KEPT`, trimmed as another opens).
+To make room for a scheduled run, topics of runs the person never spoke in are taken while there are any: a task due every
+minute would otherwise turn over the whole list in a day (`runToSpare`). For a quiet run that is one that was read and did
+not fail, or none; for one the person is told of, one that waits for nobody and then any. None of them while another topic
+is under it, which would stand at the top of the list on its own. `Topic.spoken` says whether the person spoke, on the row,
+since the transcript holds a thousand messages and a daily run has more; a row from before it is settled from the transcript
+at start, and what that cannot tell counts as spoken in. Read means `seenAt` after the last thing said, so the page reports
+every scheduled run it has on screen (`_reportable` in `reads.ts`), a command's too, which leaves nothing to read. A log goes with its quiet topic, and in the
+download table it never takes another file's place (`publishCopy`).
 
 The star is persisted beside the title, and only when true — a topic file from before stars, or
 from someone who never uses them, is unchanged. The page sends `{ starred: true|false }`, never a
@@ -688,7 +701,7 @@ only when the topic on screen is in `review`, `failed` or an unread `decide` and
 A topic behind another tab of its editor group — a file, a settings section — is not on screen
 (`visibleTopicIds`), even when it is the last one the person was in.
 It is compared with a turn's end, which is the daemon's time, and a phone's clock is nothing to
-compare a server's with. Posting only on those keeps the traffic to one request per outcome read.
+compare a server's with. Posting only on those, and on a scheduled run that said something since, keeps the traffic to one request per outcome read.
 
 **On screen is what counts as read, not "the topic last in front"** (`readsService.onScreen`, which
 the list is drawn with). A result or a failure in front of the person asks for nothing; one behind a
@@ -844,7 +857,9 @@ state, message counts and unread marks, so a run that starts or finishes moves t
 happens. Its one bulk write is **Mark all read** — the check icon in the panel's title (`#sched-read`),
 shown only on this sub-tab, as the topic list's sits beside its own title — which clears this page's `aa_reads` marks and posts
 `api/seen` once for each run the daemon still counts as `stage: review` or `failed` (the route takes one topic
-and has no bulk form; a run list is a handful). The list is grouped by the browser's calendar —
+and has no bulk form; a run list is a handful). Runs nobody was told of (`isQuietRun`) are
+folded at the end of their group, by task and by day, unless the group has no other, and are left out of the order of the
+tasks, so a check every minute neither buries the run that found something nor stands first all day. The list is grouped by the browser's calendar —
 this month by day, older by month, `lastAt` deciding — with each group folded or opened on its own
 in `aa_sched_groups`; the newest group and the one holding the topic on screen start open, and a
 folded header carries the unread, running and awaiting counts of the rows it hides. Tapping a row
@@ -893,7 +908,9 @@ and reads the detail again when a run started or ended.
 the same form empty (`openNewTask`, filled from `GET api/schedules/form`). The form holds everything
 `schedule add` takes: what it runs (an agent prompt or a bash command), the session, the agent, the
 model, the machine a command runs on, the directory, the timeout, the time and zone, "Posts to" and
-the tags. Which fields are on screen follows the shape the form is set to, from `shapes` — core's
+the tags, and which iteration the results go to. That one is there only when the daemon offers any (`iterates` of the
+form) or the task still has one that is over, and is asked for again when **Edit** is pressed: the page may have been open
+since before one was made. Which fields are on screen follows the shape the form is set to, from `shapes` — core's
 `SHAPE_SETTINGS`, handed over rather than copied — so switching a task to a fixed session hides its
 directory and model, and a daily one hides the one-shot switch; a hidden field keeps what was typed
 in it but is not sent. "Posts to" lists this page's topics by title (`{topic}`) and "Another chat…",
@@ -1552,10 +1569,34 @@ not, and a line shows where it would go: nothing in the page moves under the poi
 there is no line, it stays where it was. Without a mouse, or on a narrow
 page, there are buttons instead of the grip.
 
+**Every time of an iteration is in the zone of the gateway's schedules** (`IteratePanelRow.tz`), on its page, the strip and the
+topic rows, and that zone is named where the reader's is another. What is chosen or planned is said as the tasks' page says it
+(`features/iterate/when.ts`, over `schedules/describe.ts`), a wait and a record as before (`iterateTime`, `ageClock`), since
+the page script has none of the `sched.` strings. What a date field holds becomes a moment here (`momentOf`), since `at` is sent as one.
+
+**A routine's own id is `routine` in a request**, where `id` is the iteration's as everywhere: `store.ts` and
+`iterate-routes.ts` (`opOf`) turn one into the other. It is written in the box a job is added in, or in its row, and what is
+typed there is kept like anything else that is (`IterateList.unsent`).
+
+**The button to look for jobs at once is the daemon's to offer** (`IteratePanelRow.canPick`): how many are enough is in the
+settings, and what `go` would find to do is `toPick`'s to say.
+
+**Whether a job is checked comes worked out** (`IteratePanelEntry.check`: `need`, `open`, who said so), so the page has no
+rule of its own for it, and `check.ts` draws it: the switch of a row and of the job under way, gone once `open` is false, and the
+mark on what was not checked. Under *Check none* the reviewer's field is `inert` and keeps what was chosen, for when there is
+something to check again; the daemon does not ask for that agent before.
+
 **The settings carry no version**, so the page reads the iteration again right before it saves them, and asks when
 they are not what the form was filled in with. *Keep mine* then changes only what was changed there
 (`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not
-see. It is a check before the write, not a lock.
+see. It is a check before the write, not a lock. A routine is saved the same way (`list.ts` `_saveRoutine`,
+`mergedRoutine`), is switched on or off as it is by then, and another time for a job is told before it is written over
+(`_time`).
+
+**That others work on the project is worked out on the page** (`form.ts` `besideOf`), from the rows it has of all of them, by
+machine and directory: under the directory of a new one, which may be any in the repository, and in the settings. It is a
+reminder and stops nobody. What waits for another iteration's merge is told by the daemon: `queue` as the `wait` of the
+line, and of an entry that was accepted, whose tag then says so.
 
 **A reading that failed is not an answer to anything the person did.** The page reads by itself all the time, and a
 gateway that restarts fails one. So it is kept apart (`editor.ts` `_unread`) and goes with the next that gets through,
@@ -1573,6 +1614,12 @@ the person has read of the records while the iteration goes on: a record that is
 top until one is still as it was, and all below that is held already. One that is open is fetched again when its
 short form changed, and what was there stays until the answer. A search is a list of its own beside it, and the last one stays until the
 next is there. A job that is listed above has a line in the log already, and is left out here.
+
+**The command for once work is in** (`after.ts`) is told of from `IteratePanelRow.after`, the daemon's own state: owed, or running
+since `ran`. That it failed, and can be run again, is worked out from the records by the function the daemon asks
+too (`core/iterate-after.ts` `failedAfter`), and so is the last step of a job's record. The end of an output is what
+counts, so a long one is drawn from there, there and in the notice of a pause (`column-reverse` in `iterate.css`), and the
+line in the list of topics has how it ended and the last line of it (`iterate-stage.ts` `commandLine`).
 
 **A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
 `WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is
@@ -1592,7 +1639,11 @@ being done, and goes like that of a finished job. It asks for nobody.
 mark's `job` and `state` beside the main topic's row, for the topic row and the strip alike: a
 finished one says where it stands and leads to it on the list, and the message box says that the main agent
 reads what is typed there (`IterateStripDeps.input`), since no agent works in it any more. Without a
-`state` a job other than the one under way is taken to wait for the person.
+`state` a job other than those under way is taken to wait for the person.
+
+**With several jobs under way a line is drawn as if it were the whole iteration** (`iterateOnLine`), so that where it stands is said in the
+same words everywhere. The row itself then says only how many there are (`iterateState`); `item`, `phase` and `topics` on it are those of the
+one taken up first. A request to drop one names it, and one without a number is refused where there are several.
 
 **Its rows name whoever is at work** (`atWorkOf` in `row-render.ts`), drawn as on any other topic: the main
 topic's and that of the job under way have the worker's agent while it is done and the reviewer's while it is

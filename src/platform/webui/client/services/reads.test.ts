@@ -235,6 +235,41 @@ describe('services/reads', () => {
     expect(posted).toEqual(['t1', 't1']);
   });
 
+  it('reports a scheduled run as opened, once for what it said, though nothing in it asks to be read', () => {
+    const { storage } = createMemoryStorage();
+    const posted: string[] = [];
+    let active = 'q1';
+    let topics: ReadTopicLike[] = [
+      { id: 'q1', stage: 'idle', scheduled: true, lastAt: 4 },
+      { id: 'plain', stage: 'idle', lastAt: 4 },
+    ];
+    const reads = createReadsService({
+      storage,
+      getActiveTopic: () => active,
+      getTopics: () => topics,
+      seenThrottleMs: 0,
+      postSeen: async (id) => {
+        posted.push(id);
+        return { ok: true };
+      },
+    });
+    reads.reportSeen();
+    expect(posted).toEqual(['q1']);
+    topics = [{ ...topics[0]!, seenAt: 5 }, topics[1]!];
+    reads.reportSeen();
+    active = 'plain';
+    reads.reportSeen();
+    expect(posted).toEqual(['q1']);
+    // It says more, and is reported once the turn that says it is over.
+    active = 'q1';
+    topics = [{ ...topics[0]!, lastAt: 9, running: true }, topics[1]!];
+    reads.reportSeen();
+    expect(posted).toEqual(['q1']);
+    topics = [{ ...topics[0]!, running: false }, topics[1]!];
+    reads.reportSeen();
+    expect(posted).toEqual(['q1', 'q1']);
+  });
+
   it('reportSeen and markAllRead also clear failed topics', async () => {
     const { storage } = createMemoryStorage();
     const posted: string[] = [];

@@ -106,6 +106,7 @@ const CAPABILITIES: PlatformAdapter['capabilities'] = {
   settingsScreen: true,
   workdirScreen: true,
   handoffAction: true,
+  quietTopics: true,
   /** A scheduled task's card is drawn as a card (web-markdown.ts renderWebScheduleCard), not as its text. */
   scheduleCard: true,
   /** Drawn as one card and sent back whole (client/features/topic/transcript/ask-form.ts). */
@@ -671,9 +672,14 @@ function parseKept(value: unknown): Kept | null {
       ...(tc ? { turnChanges: tc } : {}),
       ...(ho ? { handoff: ho } : {}),
       ...(typeof card === 'string' ? { card } : {}),
+      ...keptQuiet(msg.quiet),
       ...keptRewindTurn(rewindTurn),
     },
   };
+}
+
+function keptQuiet(value: unknown): { quiet?: true } {
+  return value === true ? { quiet: true } : {};
 }
 
 function keptRewindTurn(value: unknown): { rewindTurn: number } | Record<string, never> {
@@ -883,6 +889,7 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useLivenessLookup: (lookup) => room.useLivenessLookup(lookup),
     useGitPanel: (panel) => room.useGitPanel(panel),
     useScheduleLookup: (lookup) => room.useScheduleLookup(lookup),
+    useQuietGone: (gone) => room.useQuietGone(gone),
     useSchedulePanel: (panel) => room.useSchedulePanel(panel),
     useIteratePanel: (panel) => room.useIteratePanel(panel),
     useSkillsPanel: (panel) => room.useSkillsPanel(panel),
@@ -942,6 +949,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
         ...seriesOf(opts),
         ...(handoff ? { handoff } : {}),
         ...(opts?.card !== undefined ? { card: opts.card } : {}),
+        ...(opts?.quiet ? { quiet: true } : {}),
       };
       const kept = opts?.card !== undefined ? room.recard(topic, opts.card, text) : undefined;
       return ref(topic, kept ?? room.post(topic, part, text).id);
@@ -952,11 +960,13 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
     async deleteMessage(r) {
       room.remove(topicOf(r.address, 'deleteMessage'), r.messageId);
     },
-    async sendFile(address, file) {
+    async sendFile(address, file, opts) {
       const topic = topicOf(address, 'sendFile');
       const name = file.name ?? file.path.split('/').pop() ?? 'file';
       // Copied before this returns, because the path may not outlive the call — see `publishCopy`.
-      const url = await room.publishCopy(file.path, name);
+      const quiet = opts?.quiet === true;
+      const url = await room.publishCopy(file.path, name, quiet);
+      if (url === undefined) throw new Error('the page keeps no more files, and this one may not take the place of another');
       const caption = file.caption ?? '';
       // A screenshot the agent just took is worth more on screen than in the downloads folder,
       // so an image says so and the page draws it. Everything else stays a link, including the
@@ -973,6 +983,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
             own: false,
             html: renderWebMarkdown(caption),
             file: { name, url, ...(image ? { image } : {}), ...(view ? { view } : {}) },
+            ...(quiet ? { quiet } : {}),
           },
           caption
         ).id
@@ -1053,6 +1064,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
       const topic = room.createTopic(name, under, {
         scheduled: opts?.scheduled === true,
         ...(opts?.task !== undefined ? { task: opts.task } : {}),
+        ...(opts?.quiet ? { quiet: true } : {}),
       });
       return { address: { channel: CHANNEL, thread: topic.id } };
     },

@@ -5,7 +5,7 @@ import type { Disposable } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import type { IterateButton } from '../../iterate/types.js';
-import { iterateCanGo, iterateFor, type IterateHere, iterateJob, iterateOutcome, iterateStateHere, iterateWaiting } from '../../iterate/words.js';
+import { iterateCanGo, iterateFor, iterateGo, type IterateHere, iterateJob, iterateOutcome, iterateStateHere, iterateWaiting } from '../../iterate/words.js';
 
 export const ITERATE_TICK_MS = 15_000;
 
@@ -54,7 +54,7 @@ export function iterateStripHtml(here: IterateHere, topicId: string, now: number
   const took = done ? '' : iterateFor(row, now);
   const since = took ? ` · <span class="it-since">${text(took)}</span>` : outcome ? ` · ${text(iterateOutcome(outcome, row.project.branch))}` : '';
   const job = iterateJob(row);
-  const what = done ? doneHtml(done) : row.item ? `<b>${text(job)}</b> ${text(row.item.title)}` : `<b>${text(row.name)}</b>`;
+  const what = done ? doneHtml(done) : row.item && job ? `<b>${text(job)}</b> ${text(row.item.title)}` : `<b>${text(row.name)}</b>`;
   // A job's topics are for watching: from there a person goes back to the main one.
   const main = topicId === row.topics.main || !row.topics.main;
   const waiting = iterateWaiting(row);
@@ -67,7 +67,7 @@ export function iterateStripHtml(here: IterateHere, topicId: string, now: number
       (row.status === 'draft' ? word('direction', tr('iter.readDirection')) : '') +
       (stopped ? word('resume', tr(row.status === 'ended' ? 'iter.restart' : 'iter.resume')) : '') +
       // One of the two: a phone has no room for both, and the menu has the other.
-      (iterateCanGo(row) ? word('go', tr('iter.go')) : running ? mark('pause', tr('iter.pause'), icon('pause')) : '')
+      (iterateCanGo(row) ? word('go', iterateGo(row)) : running ? mark('pause', tr('iter.pause'), icon('pause')) : '')
     : (done && done.state !== 'over' ? word('list', tr('iter.seeResult'), 'it-wait') : '') + word('main', tr('iter.toMain'));
   return (
     `<button type="button" class="it-main" data-it="open" title="${text(tr('iter.open'))}">${icon('iterate', 'it-ic')}` +

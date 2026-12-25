@@ -5,6 +5,119 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An iteration can do jobs without a check.** Every job had a second agent try it out, also a typo in a README, which cost a
+  conversation and ten minutes or more. **Check** in the settings now has three choices: every job (as before), not the simple
+  ones, which the main agent says for each with its reason, or none. Every job on the list also has a switch, which you
+  can turn at any time; turned off in the middle of a check, that check is stopped and the job is merged. The worker of such
+  a job is told that nobody else looks at it and has to say what it tried, and the job says **Not checked** with those words
+  wherever you see it. With no checks you need no reviewer to start. Only you can turn checks off. What goes in by itself is
+  not changed by it, but the command for once work is in never runs for a job that went in with nobody having looked at it.
+- **The results of a scheduled task can go on an iteration's list.** A nightly test run or a scan of the logs found
+  something, and you had to read it and write it down as a job yourself. Now you choose the iteration in the task's
+  form on the web UI, under **Results go to iteration**, and each run brings its output, or the agent's last reply, to
+  that list, up to 4,000 characters, to be worked out when jobs are next picked. When there is nothing to do about one, the
+  main agent crosses it off and says why, which you find under **Done**. A run that says nothing brings
+  nothing, and as long as nobody did anything about the last result the next one takes its place; one that says the
+  same again has no jobs picked for it. The task's row and page say where its results go, and each one on the list
+  names the task and opens it. When the iteration has ended or is deleted, the task goes on and its runs say that
+  nothing was sent. Only you can connect a task, and only you can change what a connected one runs; agents see it in
+  `schedule list` and `show`. If you go back to 3.117.0, the tasks run on but forget their iteration, also once you
+  are on this version again; and an iteration that has such a result on its list cannot be opened there, nor does it
+  show one that was crossed off, or a job made of one, among what is done. The files stay as they are, and all of it
+  is back with this version. See [Scheduled tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
+- **Every run of a scheduled task has a topic on the web UI, commands without an agent included.** A command with a
+  `--notify` condition left nothing to look at when the condition was not met, and one that posts into a topic you named
+  was in **Sessions** not at all. Now each run is there, one topic per run or one a day, with its exit code, duration and
+  output, and you can go on in it. `--notify` says only which runs you are told of, and when you are is as before: the
+  others are not unread, not pushed, not marked failed, and folded as **Quiet runs** in their task's group. A task keeps
+  30 of them, and when the topic list is full they are the first to go. In a full list one never takes the place of a
+  conversation, of a failure or a result you have not read: it has no topic then, and the task's page says so. Other chat
+  apps get what they got. See
+  [Scheduled tasks](docs/scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui).
+- **You decide when an iteration looks for jobs, and when it works.** It looked for more around the clock, which spends
+  quota on jobs nobody waits for. **Looking for jobs** in its settings has it look whenever hardly any is left, with a limit for each
+  day if you like, only at times you set, or never, so that it does just what you add. **Only work at certain
+  hours** has it begin nothing outside them. Left alone, both are as before. **Look for jobs now** has it look once, whatever is set.
+  All times of an iteration are in the zone of your scheduled tasks now, in the topic list too, and that is named where
+  yours is another.
+- **A job in an iteration can have a time, or come again and again.** **Add a job** asks for when: right away, at a time, or
+  repeating. One with a time is worked out at once and begun then. A routine, such as bringing the dependencies up to
+  date every Monday, is lined up at its time as you wrote it, unless the one before is not over; finding nothing to
+  change is a good result. What was missed while the gateway was down is made up for within an hour. The main agent sees
+  the routines (`iterate jobs`), and only you can set one up, change it or take it away.
+- **An iteration can run a command of yours once your work is in**, such as a deployment. Fill in **Command once work is
+  in** under **Settings**. It runs when what you accepted yourself has gone in, once for all you accept together, at the
+  commit that went in and with everything installed; for what goes in by itself only if you say so. It never runs
+  twice by itself: a restart of the gateway waits for it, and one that was cut off all the same counts as failed.
+  A failure pauses the iteration and notifies you, and **Run it again** is there for when that is put right. Each job
+  says whether it ran, for how long and what it printed. No agent can write the command or start it, but what it calls
+  in the project is a file like any other: see [the documentation](docs/iterations.md#a-command-once-work-is-in).
+- **An iteration can do up to three jobs at a time.** It did one after another, and a small fix waited for hours behind a large
+  job it had nothing to do with. Set **Jobs at a time** under **Settings**; left alone, it is one, as before. Each job has its own
+  agents, copies of the project and row under **Under way**, and one that breaks down, waits for quota or is stopped with `/stop` holds
+  up none of the others. Jobs that change the same place are not begun beside each other, one that does not say what it
+  changes is done by itself, and where two collide all the same the later one is brought together with the first and
+  checked again. While the quota is nearly down to the line you set, it is one again. Each job takes two more copies of the project
+  with what is installed in them, and builds beside each other slow each other down: begin with two. See
+  [Several jobs at a time](docs/iterations.md#several-jobs-at-a-time).
+- **What waits for you is kept fit to go in.** You found out that a finished job had been overtaken when you accepted it, and then
+  waited for the rework. Now each time something goes into the main branch, from the iteration or from anybody else, every
+  job that waits is tried against it, and one that collides goes back to its worker by itself. It says which files and which
+  commits got in its way, and waits for you again once it is checked. This holds with one job at a time too.
+- **A project can have several iterations at once.** It could have one, and a second was refused until that ended. Now one can
+  work on speed and another on the documentation, each with its own direction, list and agents. They merge one after
+  another: one that has to wait says **Waits for another iteration to finish merging**, and where two changed the
+  same place the later one is brought together with the first and checked again. The form names the iterations that
+  work on the project already. See [Several iterations on one
+  project](docs/iterations.md#several-iterations-on-one-project).
+- **You can keep an iteration to some files and directories**, with **Only change files in** under **Settings**. Its jobs are
+  picked to fit, and one that changed anything else, documents included, goes back to its worker with the names of
+  the files before anybody checks it. Only you can change the list. See [Keeping one to some
+  directories](docs/iterations.md#keeping-one-to-some-directories).
+
+### Changed
+
+- **A scheduled run no longer takes the place of a topic you talked in while an older run's can go.** Past `maxTopics` the
+  oldest topic went, whatever it was, so a task due every few minutes cleared away your conversations.
+- **An iteration merges while its main agent is still talking or picking jobs.** All of that used one copy of the project, so
+  a finished job waited for whoever was reading there, up to an hour when jobs were being picked. Merging has a copy of
+  its own now, which no agent works in, and the main agent's is brought up to date as soon as it is done with what it is saying.
+- **What waits for you is safe when the iteration's own directory is not.** The code of a job that passed its check was only in
+  `~/.fleetherd/iterate/<id>/`, where the agents work. It is in your repository now as well, as
+  `refs/iterate/<id>/job/<number>`, from its check until you take it or turn it down: you can look at it there with `git show`, and if
+  that directory is damaged or deleted, the rest is made anew and you can still accept. If it cannot be written there, the
+  job says so.
+- **An iteration's copies are quicker to make, and between jobs only one of them has the project's dependencies.** Three whole
+  clones have become one repository and working trees of it. What was installed for a job is deleted with that job, and what
+  the project's checks needed as soon as they are through; while those run there are four copies with dependencies, not three.
+  Iterations that are running change over by themselves, and the job on hand is finished where it is. One thing to know if
+  the command that installs a project's dependencies writes to `.git/hooks`: in a working tree `.git` is a file, so it has to ask for the
+  place with `git rev-parse --git-path hooks`.
+- **An iteration wakes its main agent about half as often to pick jobs.** It was woken as soon as fewer than three jobs
+  were queued, which after the first picking was with every job: 13 times for twelve jobs, each time to read the
+  direction, the list and the project anew for one more. Now it is woken when one is left in the queue or none, and brings
+  it up to three again: 7 times for the same twelve. A sentence you add has it woken at once as before, and so does a queue in which
+  everything waits for something else while nothing is being done.
+- **Why an iteration paused is shown line by line** at the top of its page. The lines ran into one.
+- **An iteration's state is kept as version 4, and an older gateway does not read it.** Only what an iteration can pause
+  for has changed, so whatever it is at goes on as it was. As before, the file is kept as it was beside the new one in
+  `iterate/` in the gateway's configuration directory, as `<id>.json.v3`. A gateway that is rolled back to 3.117.0
+  leaves the new file alone and says so; to go on with the old one there, stop it and put that copy back as `<id>.json`.
+
+### Fixed
+
+- **An iteration never says that a job is merged when nothing of it went in.** An agent that put the worker's copy back to
+  where the job began, to compare with the code of before for one, had the gateway take that for the job's new commit. It
+  was found in the project, naturally, and the job was off the list as merged, without you and without its changes. Now the
+  commit that was checked stands and goes on its way. A job is down as merged when the gateway merged it, or when you
+  put it in the project yourself and accept it.
+
+- **Every command run on a task's page opens its topic.** The list had a dash there: the gateway did not know where a
+  topic was until an agent had answered in it. A prompt that could not use its model, or whose machine was offline, now
+  leads to where that was said, and `schedule log` names the conversation of a command's run too.
+
 ## [3.118.0] - 2026-12-25
 
 ### Added

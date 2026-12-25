@@ -177,7 +177,9 @@ test.describe('Iterations', () => {
 
   test('does it all on a phone, in Chinese, with nothing wider than the screen and no key for a word', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('fh_lang', 'zh-CN'));
-    web.change({ row: { status: 'running', phase: 'rest', wait: { why: 'none', until: Date.now() + 1_800_000 } } });
+    // The browser may be on another machine than the gateway, and a zone that is not its own is named.
+    const tz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    web.change({ row: { status: 'running', phase: 'rest', wait: { why: 'none', until: Date.now() + 1_800_000 }, tz } });
     await open(page, web.topics.main, true);
     const fits = async (what: string): Promise<void> => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), what).toBeLessThanOrEqual(0);
@@ -461,6 +463,8 @@ test.describe('The list of an iteration', () => {
       await expect(page.locator(`#it-abc123-cross-${b}`)).toBeFocused();
       await page.locator('[data-it-act="candidates"]').click();
       await page.locator('.it-item .it-item-title').first().click();
+      web.change({ entry: { n: 60, title: '夜间检查', state: 'rough', source: 'schedule', at: Date.now(), words: '2 个错', task: { id: 'a1b2c3', name: '夜间检查' } }, row: { round: 91 } });
+      await expect(row(page, 60).locator('[data-it-task="a1b2c3"]')).toBeVisible();
       const parts = await page.locator('[data-it-over], [data-it-part]').evaluateAll((els) => els.map((el) => ({ part: (el as HTMLElement).dataset.itPart ?? 'over', x: Math.round(el.getBoundingClientRect().x), top: el.getBoundingClientRect().top })));
       expect(parts.map((p) => p.part)).toEqual(['over', 'needs', 'doing', 'next', 'done']);
       expect(new Set(parts.map((p) => p.x)).size).toBe(1);
@@ -469,6 +473,7 @@ test.describe('The list of an iteration', () => {
         await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
         await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
         await expect(page.locator('.it-editor .it-none', { hasText: '加载中' })).toHaveCount(0);
+        await showTimes(page, tab);
         const small = await page.locator('.it-editor').evaluate((editor) =>
           [...editor.querySelectorAll<HTMLElement>('button, a[href], input:not([type="checkbox"]), textarea, label.it-tick, fh-dropdown')]
             .filter((el) => el.checkVisibility() && !el.closest('fh-dropdown > *'))
@@ -480,9 +485,29 @@ test.describe('The list of an iteration', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), tab).toBeLessThanOrEqual(0);
       }
     });
-    web.change({ asks: [] });
+    web.change({ asks: [], routines: [] });
   });
 });
+
+/** All there is to choose about times, on the tabs that have some. */
+async function showTimes(page: Page, tab: string): Promise<void> {
+  if (tab === 'list') {
+    await page.locator('[data-it-add-when] [data-seg-value="again"]').click();
+    const routine = { id: 'weekly', cron: '0 9 * * 1', what: 'Weed the README', verify: 'read it', since: 0 };
+    web.change({ routines: [routine], row: { round: 40 } });
+    await page.locator('[data-it-act="routine-edit"]').click();
+    await page.locator('#it-abc123-routine-weekly-what').fill('Weed all of it');
+    // Another window has it otherwise, which this one is not told.
+    web.change({ routines: [{ ...routine, cron: '0 18 * * 5' }] });
+    await page.locator('[data-it-act="routine-save"]').click();
+    await expect(page.locator('[data-it-act="routine-force"]')).toBeVisible();
+  }
+  if (tab !== 'settings') return;
+  await page.locator('#it-abc123-look').click();
+  await page.getByRole('option', { name: '按时间找' }).click();
+  await page.locator('#it-abc123-hours').click();
+  await expect(page.locator('#it-abc123-look-at [data-day], .it-when-hours [data-day]')).toHaveCount(14);
+}
 
 test.describe('Two windows on an iteration', () => {
   withItsPage();

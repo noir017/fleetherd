@@ -35,22 +35,33 @@ export interface JobStep extends SpentStep {
   /** When it was over; absent while it goes on. */
   end?: number;
   /** What was wrong with it: absent for one that went well. `cut` is a job that ended in the middle of it. */
-  bad?: 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'blocked' | 'cut';
+  bad?: 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'outside' | 'blocked' | 'cut';
   /** What was said of it: why it went wrong, or a passed check's words. The card has its beginning. */
   why?: string;
   /** How many characters of that were too many to keep. */
   whyMore?: number;
 }
 
+/** One run of the person's command for once work is in (iterate-after.ts). */
+export interface AfterResult {
+  ok: boolean;
+  at: number;
+  end: number;
+  /** Why it did not go through: how it ended, and the last it printed. */
+  note?: string;
+}
+
 /** The part of a record that is not everywhere. */
 interface Told {
   words?: string;
+  task?: string;
   asked?: AskedJob;
   note?: string;
   noteMore?: number;
   steps?: JobStep[];
   files?: string[];
   filesMore?: number;
+  after?: AfterResult;
 }
 
 export function clip(text: string, max: number): string {
@@ -62,6 +73,9 @@ export function kept<K extends 'why' | 'note'>(name: K, text: string | undefined
   const more = (text?.length ?? 0) - WHOLE_CHARS;
   return { ...(text ? { [name]: text.slice(0, WHOLE_CHARS) } : {}), ...(more > 0 ? { [`${name}More`]: more } : {}) } as ReturnType<typeof kept<K>>;
 }
+
+/** The words it came on the list in, and the scheduled task that sent them. */
+export const cameIn = ({ words, task }: Pick<Told, 'words' | 'task'>): Pick<Told, 'words' | 'task'> => ({ ...(words ? { words } : {}), ...(task !== undefined ? { task } : {}) });
 
 /** The files a job changed as they go on record. */
 export function filesKept(files: readonly string[] | undefined): { files?: string[]; filesMore?: number } {
@@ -78,15 +92,22 @@ export function withAdded(asked: Pick<AskedJob, 'added' | 'addedMore'>, text: st
 /** A step without what was said of it. */
 export type BriefStep = Omit<JobStep, 'why' | 'whyMore'>;
 
+/** What a job collided with, from then until its worker has put it right. */
+export function collidedWith(steps: readonly JobStep[] = []): string | undefined {
+  const last = steps.filter((s) => s.end !== undefined).at(-1);
+  return last?.what === 'merge' && last.bad === 'conflict' ? (last.why ?? '') : undefined;
+}
+
 export const briefSteps = (steps: readonly JobStep[]): BriefStep[] => steps.map(({ why: _why, whyMore: _whyMore, ...step }) => step);
 
 /** A record without what makes it long. */
 export function briefOf<T extends Told>(rec: T): T {
-  const { words: _words, asked: _asked, noteMore: _more, files: _files, filesMore: _filesMore, ...rest } = rec;
+  const { words: _words, task: _task, asked: _asked, noteMore: _more, files: _files, filesMore: _filesMore, ...rest } = rec;
   return {
     ...rest,
     ...(rec.note !== undefined ? { note: clip(rec.note, NOTE_CHARS) } : {}),
     ...(rec.steps ? { steps: briefSteps(rec.steps) } : {}),
+    ...(rec.after ? { after: { ok: rec.after.ok, at: rec.after.at, end: rec.after.end } } : {}),
   } as T;
 }
 
@@ -95,23 +116,25 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
   if (rec.asked || !was) return rec;
   // Of a picking there is only what it said.
   if (!was.asked) return was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
-  const { words, asked, note, noteMore, steps, files, filesMore } = was;
+  const { asked, note, noteMore, steps, files, filesMore, after } = was;
   return {
     ...rec,
-    ...(words !== undefined ? { words } : {}),
+    ...cameIn(was),
     asked,
     ...(note !== undefined ? { note } : {}),
     ...(noteMore !== undefined ? { noteMore } : {}),
     ...(files ? { files } : {}),
     ...(filesMore !== undefined ? { filesMore } : {}),
     ...(rec.steps ? { steps: rec.steps.map((step, i) => ({ ...step, ...saidOf(steps?.[i]) })) } : {}),
+    // Of another run it is not what that one said.
+    ...(after && rec.after?.at === after.at && rec.after.ok === after.ok ? { after } : {}),
   };
 }
 
 /** Whether its title, the words it came in, what was asked or any reason has `text` in it, in whatever case. */
 export function mentions(rec: Told & { title: string }, text: string): boolean {
   const { asked, steps = [] } = rec;
-  const all = [rec.title, rec.words, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why)];
+  const all = [rec.title, rec.words, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why), rec.after?.note];
   const find = text.trim().toLowerCase();
   return all.some((part) => part?.toLowerCase().includes(find));
 }
@@ -125,7 +148,7 @@ const saidOf = ({ why, whyMore }: Pick<JobStep, 'why' | 'whyMore'> = {}): Pick<J
 
 type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
 
-function spanText(s: JobStep, tz: string, t: Say): string {
+export function spanText(s: Pick<JobStep, 'at' | 'end'>, tz: string, t: Say): string {
   const from = s.at === undefined ? undefined : formatInZone(s.at, tz);
   const to = s.end === undefined ? undefined : formatInZone(s.end, tz);
   if (from === undefined) return to === undefined ? '' : t('record.until', { at: to });

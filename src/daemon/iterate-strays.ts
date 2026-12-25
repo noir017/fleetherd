@@ -1,3 +1,4 @@
+import { COPY_DIRS } from './iterate-tree.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -16,7 +17,8 @@ const MARK = 'ITERATION_COPY';
 
 /** For the environment of an agent that is started in an iteration's copy, on either machine; nothing for any other. */
 export function agentMark(cwd: string): Record<string, string> {
-  return /\/\.fleetherd\/iterate\/[a-z0-9]{6}\/(?:main|work|check)$/.test(cwd) ? { [MARK]: cwd } : {};
+  const copy = /\/\.fleetherd\/iterate\/[a-z0-9]{6}\/([a-z0-9-]+)$/.exec(cwd)?.[1];
+  return copy !== undefined && COPY_DIRS.includes(copy) ? { [MARK]: cwd } : {};
 }
 
 /**

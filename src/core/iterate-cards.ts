@@ -1,5 +1,6 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { unchecked } from './iterate-check.js';
 import { clip } from './iterate-record.js';
 import { minutesText, stepKey } from './iterate-tally.js';
 import { ITERATE, lineOf, topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
@@ -17,15 +18,16 @@ export interface JobCard {
 
 /** The cards of the jobs that can still change, oldest first. */
 export function jobCards(it: Iteration, locale: Locale): JobCard[] {
-  const items = it.entries.flatMap((i) => (i.steps ? [cardOf(it, i, topicIds(i), i.steps, standing(it, i), locale)] : []));
+  const items = it.entries.flatMap((i) => (i.steps ? [cardOf(it, { ...i, unchecked: unchecked(i) && standing(it, i) !== undefined }, topicIds(i), i.steps, standing(it, i), locale)] : []));
   return [...(it.over ?? []).map((o) => cardOf(it, o, o.topics, o.steps, ending(o), locale)), ...items].sort((a, b) => a.n - b.n);
 }
 
 type Line = readonly [key: IterateMessageKey, why?: string] | undefined;
 
-function cardOf(it: Iteration, job: { n: number; title: string }, topics: JobTopics, steps: readonly JobStep[], stands: Line, locale: Locale): JobCard {
+function cardOf(it: Iteration, job: { n: number; title: string; unchecked?: boolean }, topics: JobTopics, steps: readonly JobStep[], stands: Line, locale: Locale): JobCard {
   const t = (key: IterateMessageKey, params: Record<string, string | number> = {}): string => tIterate(locale, key, { main: it.project.branch, ...params });
   const lines = steps.filter(shown).map((s, i, all) => stepLine(s, t(stepKey(all, i), {}), topics, t));
+  if (job.unchecked) lines.push(t('job.unchecked'));
   if (stands) lines.push(t(stands[0], { why: gist(stands[1] ?? '') }));
   const title = job.title.replace(/[[\]]/g, (c) => (c === '[' ? '(' : ')'));
   return { n: job.n, text: `${t('job.head', { n: job.n, title: linked(title, topics.worker) })}\n${lines.map((l) => `- ${l}`).join('\n')}` };
@@ -48,15 +50,18 @@ function stepLine(s: JobStep, name: string, topics: JobTopics, t: (key: IterateM
 
 /** Where a job stands that is not over; undefined while its last step says it. */
 function standing(it: Iteration, item: IterateItem): Line {
-  if (item.shelf) return [`job.is.${item.shelf}`, item.note];
-  return lineOf(it, item.n)?.phase === 'merge' ? ['job.is.merging'] : undefined;
+  if (item.shelf) return [item.shelf === 'rework' && !item.accepted ? 'job.is.redo' : `job.is.${item.shelf}`, item.note];
+  const line = lineOf(it, item.n);
+  if (line?.stopped) return ['job.is.stopped'];
+  return line?.phase === 'merge' ? ['job.is.merging'] : undefined;
 }
 
 function ending(o: OverJob): Line {
   switch (o.outcome) {
+    case 'rejected':
+      return [o.unchecked ? 'job.was.rejectedAlone' : 'job.was.rejected', o.note];
     case 'landed':
     case 'refused':
-    case 'rejected':
     case 'empty':
     case 'conflict':
     case 'trouble':

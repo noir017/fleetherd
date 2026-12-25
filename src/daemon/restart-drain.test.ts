@@ -61,6 +61,18 @@ describe('whenIdle', () => {
     expect(done).toHaveLength(1);
   });
 
+  it('waits for a command an iteration runs once work is in, which cannot be done over', () => {
+    const clock = manualClock();
+    let commands = 1;
+    const done: InProgress[] = [];
+    whenIdle(() => ({ turns: 0, runs: 0, commands }), clock, (left) => done.push(left));
+    clock.advance(5_000);
+    expect(done).toEqual([]);
+    commands = 0;
+    clock.advance(1_000);
+    expect(done).toHaveLength(1);
+  });
+
   it('gives up at the limit, with what was still in progress', () => {
     const clock = manualClock();
     const done: InProgress[] = [];
@@ -84,6 +96,7 @@ describe('whenIdle', () => {
   it('says what it is waiting for', () => {
     expect(describeInProgress({ turns: 2, runs: 1 })).toBe('2 turns and 1 scheduled run');
     expect(describeInProgress({ turns: 1, runs: 0 })).toBe('1 turn');
+    expect(describeInProgress({ turns: 0, runs: 1, commands: 1 })).toBe('1 scheduled run and 1 command of an iteration');
   });
 });
 

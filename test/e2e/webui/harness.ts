@@ -327,8 +327,8 @@ export interface IteratePageHandle {
   readonly secret: string;
   /** The main one, those of job 9, which is under way, and of two finished jobs: 6, whose topics are gone, and 8, which waits. */
   readonly topics: { readonly main: string; readonly six: JobTopicIds; readonly eight: JobTopicIds } & JobTopicIds;
-  /** What the daemon would say or do next: its questions, its row, a finished job decided on, topics it deletes, jobs done from one number to another, one on the list begun. */
-  change(patch: { asks?: unknown[]; row?: Record<string, unknown>; over?: { n: number; outcome: string }; drop?: string[]; records?: { from: number; to: number }; begin?: number }): void;
+  /** What the daemon would say or do next: its questions, its routines, its row, a finished job decided on, topics it deletes, jobs done from one number to another, one on the list begun. */
+  change(patch: { asks?: unknown[]; routines?: unknown[]; row?: Record<string, unknown>; over?: { n: number; outcome: string }; drop?: string[]; records?: { from: number; to: number }; begin?: number; entry?: { n: number } & Record<string, unknown> }): void;
   /** What the panel was asked to do, `<op> <id> <json>` each, and the messages the topics were sent. */
   told(): { calls: string[]; heard: Array<{ topic: string; text: string }> };
   stop(): Promise<void>;

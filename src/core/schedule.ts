@@ -1,4 +1,5 @@
 import { Cron } from 'croner';
+import { fenced } from './code-fence.js';
 import type { ConversationAddress } from './conversation.js';
 import { formatTarget } from './conversation.js';
 import type { Locale } from './i18n/index.js';
@@ -363,11 +364,21 @@ export interface ScheduleTask {
   when: ScheduleWhen;
   run: ScheduleRun;
   target: ScheduleTarget;
+  /**
+   * The iteration its results go to as well (daemon/iterate-service.ts `bring`). Only a person says which, on the web
+   * UI's page (security invariant 6): no input of `add` or `edit` has it.
+   */
+  iterate?: string;
+  /**
+   * With `iterate`: when the run began that has not come to that yet. One that is still here when the gateway starts was
+   * cut off, and its record has to say that nothing was sent.
+   */
+  bringing?: number;
   /** Additional channels that also receive notifications when a run posts output (deduped against `target`). */
   notifyChannels?: ScheduleTarget[];
   /** The conversation a fixed-session task runs in. */
   conversation?: string;
-  /** A daily-session task's topic for the current day; absent until its first run of a day. */
+  /** The topic the current day's runs share: a daily session's, or the copy of what a command posts into a topic somebody named. */
   daySession?: ScheduleDaySession;
   /**
    * The topic this task's failures and notices go to when its target cannot take them; opened the
@@ -1199,7 +1210,7 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
 
 /**
  * Rebase an edit onto the task's latest runtime state (runs, history, lastRun, lastPlannedAt,
- * state, daySession, alertTopic) so edits while a run is in flight or finishing never clobber run records.
+ * state, daySession, alertTopic, the iteration its results go to) so edits while a run is in flight or finishing never clobber run records.
  */
 export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: ScheduleTask): Built {
   const locked = editLockOf(current);
@@ -1209,7 +1220,7 @@ export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: 
     : current.lastPlannedAt !== undefined && edited.lastPlannedAt !== undefined
       ? Math.max(edited.lastPlannedAt, current.lastPlannedAt)
       : (edited.lastPlannedAt ?? current.lastPlannedAt);
-  const { lastRun: _lr, history: _h, lastPlannedAt: _lp, daySession: _ds, ...config } = edited;
+  const { lastRun: _lr, history: _h, lastPlannedAt: _lp, daySession: _ds, iterate: _i, bringing: _b, ...config } = edited;
   const merged: ScheduleTask = {
     ...config,
     state: current.state,
@@ -1220,6 +1231,7 @@ export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: 
     ...(lastPlannedAt !== undefined ? { lastPlannedAt } : {}),
     ...(current.daySession !== undefined ? { daySession: current.daySession } : {}),
     ...(current.alertTopic !== undefined ? { alertTopic: current.alertTopic } : {}),
+    ...linkOf(current),
   };
   return { ok: true, task: withoutStaleDayTopic(current, merged) };
 }
@@ -1287,7 +1299,21 @@ function preserveTask(task: ScheduleTask, built: ScheduleTask): ScheduleTask {
     ...(task.lastPlannedAt !== undefined ? { lastPlannedAt: task.lastPlannedAt } : {}),
     ...(task.daySession !== undefined ? { daySession: task.daySession } : {}),
     ...(task.alertTopic !== undefined ? { alertTopic: task.alertTopic } : {}),
+    ...linkOf(task),
   };
+}
+
+/** What a task has of the iteration its results go to: as it is now, whatever an edit began from. */
+const linkOf = ({ iterate, bringing }: ScheduleTask): Pick<ScheduleTask, 'iterate' | 'bringing'> => ({
+  ...(iterate !== undefined ? { iterate } : {}),
+  ...(bringing !== undefined ? { bringing } : {}),
+});
+
+/** Whether two tasks do the same: what runs, who does it and where, and not when, for how long or who hears of it. A turn answers out of the conversation it is in. */
+export function sameWork(a: ScheduleTask, b: ScheduleTask): boolean {
+  const [x, y] = [a.run, b.run];
+  if (x.kind === 'bash' || y.kind === 'bash') return x.kind === 'bash' && y.kind === 'bash' && x.command === y.command && x.cwd === y.cwd && x.host === y.host;
+  return x.prompt === y.prompt && x.agent === y.agent && x.model === y.model && x.cwd === y.cwd && x.session === y.session && a.conversation === b.conversation;
 }
 
 /**
@@ -1311,6 +1337,15 @@ function fixedWindowProblem(task: ScheduleTask, now: number): string | undefined
 }
 
 /**
+ * Whether a command's runs share a topic a day: a daily session's, or the copy of what is posted into a
+ * topic somebody named (ScheduleService.keepCopy). Not one its own conversation waits for.
+ */
+function keepsDayTopic(run: Extract<ScheduleRun, { kind: 'bash' }>): boolean {
+  const session = run.session ?? 'fixed';
+  return session === 'daily' || (session === 'fixed' && run.wake === undefined);
+}
+
+/**
  * A daily task's topic for today is one conversation, opened under one target, with one agent and
  * one working directory — and a topic keeps its agent. An edit that changes any of those cannot go
  * on in it: the remaining runs today would each be skipped ("this topic is now answered by …"), or
@@ -1326,7 +1361,7 @@ export function sameDailyTopicScope(a: ScheduleTask, b: ScheduleTask): boolean {
     return a.run.session === 'daily' && b.run.session === 'daily' && a.run.agent === b.run.agent;
   }
   if (a.run.kind === 'bash' && b.run.kind === 'bash') {
-    return a.run.session === 'daily' && b.run.session === 'daily' && a.run.wake?.agent === b.run.wake?.agent;
+    return keepsDayTopic(a.run) && keepsDayTopic(b.run) && a.run.wake?.agent === b.run.wake?.agent;
   }
   return false;
 }
@@ -1638,7 +1673,7 @@ export function taskWakeCapText(task: ScheduleTask, locale: Locale = 'en'): stri
  * on every row. `detail` adds what it does and where, for `schedule show`; `here` marks the tasks
  * the asking conversation registered or runs in.
  */
-export function taskView(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string; runningSince?: number } = {}) {
+export function taskView(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string; runningSince?: number; iterate?: string } = {}) {
   const tz = task.when.tz;
   const next = nextRunOf(task, now);
   const view = {
@@ -1652,6 +1687,7 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     next: next !== undefined ? formatInZone(next, tz) : '',
     runs: describeRun(task.run),
     target: targetId(task.target),
+    iterate: iterateCell(task, opts.iterate),
     last: task.lastRun ? `${task.lastRun.status} ${formatInZone(task.lastRun.at, tz)}${task.lastRun.error ? ` (${task.lastRun.error})` : ''}` : '',
     count: task.runs,
     expires: task.expiresAt !== undefined ? formatInZone(task.expiresAt, tz) : '',
@@ -1668,6 +1704,8 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     ...(task.history?.length ? { history: task.history.map((r) => runView(r, tz)) } : {}),
   };
 }
+
+const iterateCell = ({ iterate = '' }: ScheduleTask, named = iterate): string => named;
 
 /** A run going now, as `list`, `show` and `log` say it: since when, how long so far, and a bash run's limit. */
 export function runningText(task: ScheduleTask, since: number, now: number): string {
@@ -1735,6 +1773,8 @@ export interface BashOutcome {
   timedOut: boolean;
   aborted: boolean;
   tail: string;
+  /** The bytes `tail` was read from, where they are no UTF-8. */
+  raw?: Buffer;
   bytes: number;
   spawnError?: string;
   /** With `aborted`: a gateway restart lost the run, and why. A stop wakes nobody; this still does. */
@@ -1774,10 +1814,8 @@ export function bashResultText(task: ScheduleTask, r: BashOutcome, timeoutMs: nu
   if (!out) return { text: `${head}\n${tWorkflows(locale, 'schedule.bash.noOutput')}`, attach: false };
   const cut = out.length > BASH_INLINE_LIMIT || r.bytes > Buffer.byteLength(r.tail);
   const shown = out.length > BASH_INLINE_LIMIT ? out.slice(out.length - BASH_INLINE_LIMIT) : out;
-  const longest = Math.max(0, ...[...shown.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = '`'.repeat(Math.max(3, longest + 1));
   const note = cut ? tWorkflows(locale, 'schedule.bash.attachedNote', { shown: shown.length, bytes: r.bytes }) : '';
-  return { text: `${head}\n${fence}\n${shown}\n${fence}${note}`, attach: cut };
+  return { text: `${head}\n${fenced(shown)}${note}`, attach: cut };
 }
 
 /**

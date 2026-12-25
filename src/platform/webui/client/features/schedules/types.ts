@@ -53,6 +53,7 @@ export interface TaskEditPayload {
   wakePrompt?: string | null;
   tags?: string[];
   priority?: number;
+  iterate?: string | null;
   target?: ScheduleTargetRequest;
 }
 

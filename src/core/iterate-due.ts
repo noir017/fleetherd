@@ -1,17 +1,26 @@
 import type { QuotaPool } from '../types.js';
-import { byAgent, nextUp, STOCK, type WaitFacts } from './iterate-list.js';
+import { byAgent, handedOut, lowStock, redoBeside, waitOf, type HandOutFacts, type WaitFacts } from './iterate-list.js';
 import { docsOnly } from './iterate-merging.js';
+import { closedUntil, lookingOf, roomFor, type Looking } from './iterate-when.js';
 import {
+  idle,
   ITERATE,
   jobOf,
-  lineFree,
+  lineNo,
+  linesOf,
   owedOf,
+  postOf,
+  several,
   shelfOf,
+  waitingItems,
   type Desk,
   type IterateEntry,
+  type IterateLine,
   type IterateTurn,
   type Iteration,
   type LinePhase,
+  type Picking,
+  type Post,
   type TurnKind,
   type WaitWhy,
 } from './iterate.js';
@@ -20,11 +29,15 @@ import {
 
 export interface Facts {
   /** A turn is running or queued there, a question is open, or its background work is still going. */
-  busy?: Partial<Record<Desk, boolean>>;
-  /** The agent of that desk is under the quota floor until then (`quotaHold`). */
+  busy?: Partial<Record<Post, boolean>>;
+  /** The agent of that desk, on whichever line, is under the quota floor until then (`quotaHold`). */
   quotaUntil?: Partial<Record<Desk, number>>;
+  /** One of those that do jobs is nearly down to it (`quotaNear`). */
+  quotaNear?: boolean;
   /** The project's machine cannot be reached. */
   offline?: boolean;
+  /** The zone of the gateway's schedules, which hours and times are in; UTC without one. */
+  tz?: string;
 }
 
 export type Wait = { do: 'wait'; why: WaitWhy; role?: Desk; until?: number };
@@ -33,11 +46,13 @@ export type Step =
   /** Nothing to do before `until`, or before something happens. */
   | Wait
   /** Hand the agent at `role` its message, in a cleared conversation when `fresh`. Answer: `sent` or `trouble`. */
-  | { do: 'send'; gen: number; role: Desk; kind: TurnKind; fresh: boolean }
+  | { do: 'send'; gen: number; role: Desk; n?: number; kind: TurnKind; fresh: boolean }
   /** Clear the main agent's talk with the person, which the gateway did not get to when they asked for it. */
   | { do: 'clear' }
-  /** Have jobs picked. */
-  | { do: 'pick' }
+  /** Put the main agent in the project, for the person to talk with: where none is picked yet nothing else does. Answer: `renewed`, or it is tried again. */
+  | { do: 'seat' }
+  /** Have jobs picked; `may`: what may be found, where that is limited. */
+  | { do: 'pick'; may?: Pick<Picking, 'room' | 'look'> }
   /** Take job `n` up, on a line that is free. */
   | { do: 'begin'; n: number }
   /** Answer: `prepared` or `trouble`. */
@@ -45,27 +60,34 @@ export type Step =
   /** Answer: `merged` or `trouble`. */
   | { do: 'merge'; gen: number; n: number };
 
-/** The three things that go on side by side, none of which waits for another's agent. */
+/** The things that go on side by side, none of which waits for another's agent. */
 export interface Steps {
   /** The main topic: the draft of the direction. After that nothing is asked there, only cleared when the person says so. */
   main: Step;
+  /** Of the job taken up first, or while none is under way of the next to be. */
   line: Step;
   pick: Step;
+  /** With several lines: of each of the others under way, and of the next to be taken up beside those there are. */
+  beside?: { lines: Array<{ n: number; step: Step }>; next: Step };
 }
 
 export function stepsOf(it: Iteration, facts: Facts, now: number): Steps {
-  const all = (step: Step): Steps => ({ main: step, line: step, pick: step });
+  const all = (step: Step): Steps => ({ main: step, line: step, pick: step, ...(several(it) ? { beside: { lines: it.lines.slice(1).map(({ n }) => ({ n, step })), next: step } } : {}) });
   if (it.status === 'ended') return all({ do: 'wait', why: 'ended' });
   if (it.status === 'paused') return { ...all({ do: 'wait', why: 'paused' }), ...(it.chat === 'clear' && !facts.offline ? { main: clearStep(it, facts) } : {}) };
   if (facts.offline) return all({ do: 'wait', why: 'machine' });
   if (it.status === 'draft') return all(it.turn ? turnStep(it, it.turn, facts, now) : { do: 'wait', why: 'draft' });
-  return { main: clearStep(it, facts), line: lineStep(it, facts, now), pick: pickStep(it, facts, now) };
+  const [next, pick] = [nextJob(it, facts, now), pickStep(it, facts, now)];
+  const [line = next, ...others] = it.lines.map((l) => lineStep(it, l, facts, now));
+  const beside = several(it) ? { beside: { lines: others.map((step, i) => ({ n: it.lines[i + 1]!.n, step })), next } } : {};
+  return { main: unseated(it) && line.do === 'wait' && pick.do === 'wait' ? seatStep(facts) : clearStep(it, facts), line, pick, ...beside };
 }
 
-/** What to do next of them. A job goes before the picking of others: they share a copy, and the picking has it for long. */
-export function firstOf(steps: Steps): Step {
-  return [steps.main, steps.line, steps.pick].find((s) => s.do !== 'wait') ?? waitNow(steps);
-}
+/** In the order they are looked at. A job goes before the picking of others, which takes long and needs nothing of it. */
+export const stepsIn = ({ main, line, pick, beside }: Steps): Step[] => [main, line, ...(beside ? [...beside.lines.map((l) => l.step), beside.next] : []), pick];
+
+/** What to do next of them. */
+export const firstOf = (steps: Steps): Step => stepsIn(steps).find((s) => s.do !== 'wait') ?? waitNow(steps);
 
 export const stepOf = (it: Iteration, facts: Facts, now: number): Step => firstOf(stepsOf(it, facts, now));
 
@@ -73,19 +95,18 @@ export const stepOf = (it: Iteration, facts: Facts, now: number): Step => firstO
 export function waitNow({ main, line, pick }: Steps): Step {
   // The person can have others looked for at once, whatever the list waits for.
   if (line.do === 'wait' && line.why === 'entry' && pick.do === 'wait' && pick.until !== undefined) return { ...line, until: pick.until };
-  return [line, pick, main].find((s) => s.do !== 'wait' || !(s.why === 'turn' && s.role === undefined)) ?? line;
+  const nothing = (s: Step): boolean => s.do === 'wait' && s.why === 'turn' && s.role === undefined && s.until === undefined;
+  // Of a job that has its time and the next look for others, what comes first.
+  if (line.do === 'wait' && line.why === 'turn' && line.until !== undefined && pick.do === 'wait' && (pick.until ?? Infinity) < line.until) return pick;
+  return [line, pick, main].find((s) => !nothing(s)) ?? line;
 }
 
-/** The copy the gateway merges in is the one the main agent reads, at either of its desks. */
-const readsMain = (facts: Facts): boolean => facts.busy?.main === true || facts.busy?.pick === true;
-
 /**
- * The accepted job to land next, whatever the loop is doing: it needs only the gateway's own copy.
- * Answer: `merged` without a `gen`, or nothing, and it is tried again.
+ * The accepted job to land next, whatever the loop is doing and whoever is at work: it needs only the copy that is the
+ * gateway's own. Answer: `merged` without a `gen`, or nothing, and it is tried again.
  */
-export function landingOf(it: Iteration, facts: Facts): IterateEntry | undefined {
-  if (it.status === 'draft' || facts.offline || readsMain(facts)) return undefined;
-  return shelfOf(it).find((i) => i.shelf === 'accepted');
+export function landingOf(it: Iteration, facts: Pick<Facts, 'offline'>): IterateEntry | undefined {
+  return it.status === 'draft' || facts.offline ? undefined : shelfOf(it).find((i) => i.shelf === 'accepted');
 }
 
 /** Not before the topic was put in the project: that begins it anew by itself. */
@@ -94,15 +115,20 @@ function clearStep(it: Iteration, facts: Facts): Step {
   return facts.busy?.main ? { do: 'wait', why: 'busy', role: 'main' } : { do: 'clear' };
 }
 
-function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Step {
+/** Jobs are not picked at once with these, and the first picking is what puts the main topic in the project. */
+const unseated = (it: Iteration): boolean => it.mainSince === undefined && !it.pick && (it.settings.look ?? it.settings.hours) !== undefined;
+
+const seatStep = (facts: Facts): Step => (facts.busy?.main ? { do: 'wait', why: 'busy', role: 'main' } : { do: 'seat' });
+
+function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number, job?: IterateEntry): Step {
   const { role } = turn;
-  const owed = owedOf(it, role)!;
+  const owed = owedOf(it, role, job?.n)!;
   if (turn.sent) return { do: 'wait', why: 'turn', role };
-  if (facts.busy?.[role]) return { do: 'wait', why: 'busy', role };
-  const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (turn.kind === jobOf(it)?.rework && role === 'worker');
+  if (facts.busy?.[postOf(role, lineNo(job))]) return { do: 'wait', why: 'busy', role };
+  const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (turn.kind === job?.rework && role === 'worker');
   // The main topic is put in the project with it, the first time, which would cut off whoever is at something there.
   if (role === 'pick' && it.mainSince === undefined && facts.busy?.main) return { do: 'wait', why: 'busy', role: 'main' };
-  return until(it, turn, owed.notBefore, facts, now) ?? { do: 'send', gen: owed.gen, role, kind: turn.kind, fresh };
+  return until(it, turn, owed.notBefore, facts, now) ?? { do: 'send', gen: owed.gen, role, ...(job ? { n: job.n } : {}), kind: turn.kind, fresh };
 }
 
 function until(it: Iteration, turn: IterateTurn, notBefore: number | undefined, facts: Facts, now: number): Step | undefined {
@@ -114,38 +140,44 @@ function until(it: Iteration, turn: IterateTurn, notBefore: number | undefined, 
   return undefined;
 }
 
-// ── The line ──
+// ── The lines ──
 
-function lineStep(it: Iteration, facts: Facts, now: number): Step {
-  const line = it.lines[0];
-  if (!line) return nextJob(it, facts, now);
-  if (line.phase === 'prepare' || line.phase === 'merge') return copyStep(it, line.phase, facts, now);
-  return line.turn ? turnStep(it, line.turn, facts, now) : { do: 'wait', why: 'turn' };
+function lineStep(it: Iteration, line: IterateLine, facts: Facts, now: number): Step {
+  const job = jobOf(it, line.n);
+  if (line.stopped) return { do: 'wait', why: 'stopped' };
+  if (line.phase === 'prepare' || line.phase === 'merge') return copyStep(line, job, line.phase, facts, now);
+  return line.turn ? turnStep(it, line.turn, facts, now, job) : { do: 'wait', why: 'turn' };
 }
 
-function copyStep(it: Iteration, phase: LinePhase & ('prepare' | 'merge'), facts: Facts, now: number): Step {
-  const { notBefore, gen, n } = it.lines[0]!;
+function copyStep({ notBefore, gen, n }: IterateLine, job: IterateEntry | undefined, phase: LinePhase & ('prepare' | 'merge'), facts: Facts, now: number): Step {
   if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: 'retry', until: notBefore };
-  if (!jobOf(it)) return { do: 'wait', why: 'turn' };
-  // Each works in a copy an agent may still be busy in: the worker's, or the one the main agent reads.
-  if (phase === 'prepare' ? facts.busy?.worker : readsMain(facts)) return { do: 'wait', why: 'busy', role: phase === 'prepare' ? 'worker' : 'main' };
+  if (!job) return { do: 'wait', why: 'turn' };
+  // Only that is done in a copy an agent may still be busy in. The gateway has one of its own to merge in.
+  if (phase === 'prepare' && facts.busy?.[postOf('worker', lineNo(job))]) return { do: 'wait', why: 'busy', role: 'worker' };
   return { do: phase, gen, n };
 }
 
 /** The loop takes its time after jobs that came to nothing, until then or until the person says something. */
 const slowed = (it: Iteration, now: number): number | undefined => (it.slow && it.slow.until > now && (it.lastSaidAt ?? -Infinity) <= it.slow.at ? it.slow.until : undefined);
 
-function handOut(it: Iteration, now: number): Pick<WaitFacts, 'now' | 'isDoc' | 'slowUntil'> {
+const isDoc = (f: string): boolean => docsOnly([f]);
+
+function handOut(it: Iteration, now: number, tz: string): HandOutFacts {
   const slowUntil = slowed(it, now);
-  return { now, isDoc: (f) => docsOnly([f]), ...(slowUntil !== undefined ? { slowUntil } : {}) };
+  const closed = closedUntil(it.settings.hours, tz, now);
+  return { now, isDoc, ...(slowUntil !== undefined ? { slowUntil } : {}), ...(closed !== undefined ? { closedUntil: closed } : {}), ...(several(it) ? { several: true } : {}) };
 }
 
-/** What each job on the list waits for goes by this, for the person and for the agents: the same that hands them out. `quotaUntil`: the worker's. */
-export function waitFacts(it: Iteration, now: number, quotaUntil: number | undefined): WaitFacts {
+/** A line has nothing to do, and may: with little quota left there is one job at a time, and with too many that wait for the person none beside those there are. */
+const lineFree = (it: Iteration, near: boolean): boolean => it.lines.length < (near ? 1 : linesOf(it)) && (idle(it) || waitingItems(it).length < ITERATE.shelfMax);
+
+/** What each job on the list waits for goes by this, for the person and for the agents: the same that hands them out. `quotaUntil`: the worker's; `near`: as `Facts.quotaNear`. */
+export function waitFacts(it: Iteration, now: number, quotaUntil: number | undefined, tz: string, near = false): WaitFacts {
   const { status } = it;
   return {
-    ...handOut(it, now),
-    free: status === 'running' && lineFree(it),
+    ...handOut(it, now, tz),
+    free: status === 'running' && lineFree(it, near),
+    ...(near && !idle(it) && it.lines.length < linesOf(it) ? { near } : {}),
     paused: status === 'paused',
     draft: status === 'draft',
     over: status === 'ended',
@@ -153,27 +185,58 @@ export function waitFacts(it: Iteration, now: number, quotaUntil: number | undef
   };
 }
 
-/** For a line that is free: one the person took and that has to be done over, or the next on the list. */
+/** What a line that is free takes up: one that has to be done over before anything on the list. `alone`: nothing at all beside what is under way. */
+function takenUp(it: Iteration, out: HandOutFacts): { next?: Pick<IterateEntry, 'n'>; alone?: true } {
+  for (const e of it.entries) {
+    // It only has to get through: it is not a new one, whatever the hours.
+    if (e.shelf !== 'rework') continue;
+    const can = redoBeside(e, it.entries, isDoc);
+    if (can === 'yes') return { next: e };
+    if (can === 'alone') return { alone: true };
+  }
+  return handedOut(it.entries, out);
+}
+
+/** For a line that is free. */
 function nextJob(it: Iteration, facts: Facts, now: number): Step {
-  const slow = slowed(it, now);
+  if (!lineFree(it, facts.quotaNear === true)) return { do: 'wait', why: 'turn' };
+  const out = handOut(it, now, facts.tz ?? 'UTC');
   const queued = it.entries.filter((e) => e.state === 'queued');
-  const next = it.entries.find((e) => e.shelf === 'rework') ?? nextUp(it.entries, handOut(it, now));
+  const { next } = takenUp(it, out);
   const quota = facts.quotaUntil?.worker;
   if (next && quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: 'worker', until: quota };
   if (next) return { do: 'begin', n: next.n };
-  if (slow !== undefined && queued.some(byAgent)) return { do: 'wait', why: 'fruitless', until: slow };
-  return { do: 'wait', why: queued.length ? 'entry' : 'turn' };
+  return queued.length ? heldUp(it, queued, out) : { do: 'wait', why: 'turn' };
+}
+
+/** What all that is queued waits for, in one: what the loop has them wait for, before what they have of their own. */
+function heldUp(it: Iteration, queued: readonly IterateEntry[], out: HandOutFacts): Step {
+  const waits = queued.map((e) => waitOf(e, it.entries, { ...out, free: true, paused: false }));
+  if (waits.some((w) => w?.why === 'hours')) return { do: 'wait', why: 'hours', until: out.closedUntil! };
+  if (out.slowUntil !== undefined && queued.some(byAgent)) return { do: 'wait', why: 'fruitless', until: out.slowUntil };
+  const times = waits.flatMap((w) => (w?.why === 'time' ? [w.until] : []));
+  return times.length === waits.length ? { do: 'wait', why: 'turn', until: Math.min(...times) } : { do: 'wait', why: 'entry' };
 }
 
 // ── Picking ──
 
 const count = (it: Iteration, state: IterateEntry['state']): number => it.entries.filter((e) => e.state === state).length;
 
-/** Fewer jobs are queued than there should be. */
-const isShort = (it: Iteration): boolean => count(it, 'queued') < STOCK;
+const hasRoom = (it: Iteration): boolean => roomFor(it) > 0;
+
+/**
+ * Others are to be picked: hardly any is queued, or a line would be idle until something happens to what is. Not as
+ * soon as one is missing: the one who picks would be woken for each job, and has it all to read again every time.
+ */
+function isShort(it: Iteration, facts: Facts, now: number): boolean {
+  if (count(it, 'queued') <= lowStock(linesOf(it))) return true;
+  if (!hasRoom(it) || !lineFree(it, facts.quotaNear === true)) return false;
+  const { next, alone } = takenUp(it, { now, isDoc, several: several(it) });
+  return !next && !alone;
+}
 
 /** There is something to pick, or to write out, whatever else there is to wait for. */
-export const toPick = (it: Iteration): boolean => isShort(it) || count(it, 'rough') > 0;
+export const toPick = (it: Iteration): boolean => hasRoom(it) || count(it, 'rough') > 0;
 
 /**
  * From when on what the person said since `at` has jobs picked; undefined where they said nothing. The answer to a
@@ -187,25 +250,51 @@ function heard(it: Iteration, at: number): number | undefined {
 
 function pickStep(it: Iteration, facts: Facts, now: number): Step {
   if (it.pick) return it.pick.turn ? turnStep(it, it.pick.turn, facts, now) : { do: 'wait', why: 'turn' };
-  // Put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.
-  const fresh = it.entries.some((e) => e.state === 'rough' && e.n > it.round.items && e.pickedIn === undefined);
-  const from = fresh || isShort(it) ? now : count(it, 'rough') > 0 ? heard(it, it.round.at) : undefined;
-  if (from === undefined) return { do: 'wait', why: 'turn' };
-  const rest = restNow(it, fresh, now);
-  if (rest) return { do: 'wait', ...rest };
-  if (fresh) return { do: 'pick' };
-  const slow = slowed(it, now);
-  if (slow !== undefined) return { do: 'wait', why: 'fruitless', until: slow };
-  return from > now ? { do: 'wait', why: 'none', until: from } : { do: 'pick' };
+  const tz = facts.tz ?? 'UTC';
+  const looking = lookingOf(it, tz, now);
+  const rough = it.entries.filter((e) => e.state === 'rough');
+  // What was put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.
+  const atOnce = looking.at !== undefined || rough.some((e) => e.n > it.round.items && e.pickedIn === undefined);
+  // It is written out whether or not more may be looked for.
+  const from = atOnce || (isShort(it, facts, now) && (looking.room !== 0 || rough.length > 0)) ? now : rough.length > 0 ? heard(it, it.round.at) : undefined;
+  if (from === undefined) return laterStep(it, looking);
+  const closed = closedUntil(it.settings.hours, tz, now);
+  // One that has its time is written out before that, whatever the hours: nothing is looked for then.
+  if (closed !== undefined && !rough.some((e) => e.notBefore !== undefined)) return { do: 'wait', why: 'hours', until: closed };
+  const may = closed === undefined ? looking : { room: 0 };
+  const held = heldPick(it, atOnce, from, now);
+  if (!held) return pickNow(may);
+  return held.why === 'none' && may.room === 0 ? { ...held, why: 'rough' } : held;
 }
 
-/** The wait after nothing was found, or after nobody could pick, as far as it holds: `fresh`, something new to be written out, ends the first. */
-function restNow(it: Iteration, fresh: boolean, now: number): Pick<Wait, 'why' | 'until'> | undefined {
+const pickNow = ({ room, at }: Looking): Step => ({ do: 'pick', ...(room !== undefined ? { may: { room, ...(at !== undefined ? { look: at } : {}) } } : {}) });
+
+/** None are wanted now, or none may be looked for: then until when. */
+function laterStep(it: Iteration, { until }: Looking): Step {
+  if (!it.settings.look || !hasRoom(it)) return { do: 'wait', why: 'turn' };
+  return { do: 'wait', why: 'look', ...(until !== undefined ? { until } : {}) };
+}
+
+/** What a picking that is wanted waits for all the same. `atOnce`: there is something new to be written out, or it is a time that was set. */
+function heldPick(it: Iteration, atOnce: boolean, from: number, now: number): Wait | undefined {
+  const rest = restNow(it, atOnce, now);
+  if (rest) return { do: 'wait', ...rest };
+  if (atOnce) return undefined;
+  const slow = slowed(it, now);
+  if (slow !== undefined) return { do: 'wait', why: 'fruitless', until: slow };
+  return from > now ? { do: 'wait', why: 'none', until: from } : undefined;
+}
+
+/** The wait after nothing was found, or after nobody could pick, as far as it holds: `atOnce` ends the first. */
+function restNow(it: Iteration, atOnce: boolean, now: number): Pick<Wait, 'why' | 'until'> | undefined {
   const { rest } = it;
-  if (!rest || (rest.why === 'none' && fresh)) return undefined;
+  if (!rest || (rest.why === 'none' && atOnce)) return undefined;
   const until = Math.min(rest.until, (rest.why === 'none' ? heard(it, rest.at) : undefined) ?? Infinity);
   return until > now ? { why: rest.why, until } : undefined;
 }
+
+/** Whether an agent's quota is so near the floor that two would soon be there together. */
+export const quotaNear = (pools: readonly QuotaPool[], floor: number): boolean => floor > 0 && pools.some((p) => p.active !== false && p.remaining * 100 <= floor + ITERATE.quotaNear);
 
 /** Until when a role waits for its agent's quota: undefined when every pool it spends from has more than `floor` percent left. */
 export function quotaHold(pools: readonly QuotaPool[], floor: number, now: number): number | undefined {

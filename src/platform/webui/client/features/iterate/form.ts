@@ -1,15 +1,17 @@
-import type { IterateSettings, Role, RoleChoice } from '../../../../../core/iterate.js';
+import type { IterateSettings, IterateSettingsChange, Role, RoleChoice } from '../../../../../core/iterate.js';
 import { projectPath } from '../../../../../core/project-path.js';
-import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
+import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelRow } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import type { AgentFieldController, LaunchGroup, OfflineMarks } from '../../components/agentpicker/index.js';
-import type { FhDropdownElement } from '../../components/index.js';
+import { renderNotice, type FhDropdownElement } from '../../components/index.js';
 import type { WorkdirFieldController } from '../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
+import { checkField, type CheckRule } from './check.js';
+import { ON_WHEN, whenFields, whenGiven, whenLine, whenProblem, whenSettings, whenValues, type WhenValues } from './when-fields.js';
 
 /** What the form holds: strings as they are typed, `agent` empty for a role that follows the default. */
-export interface IterateFormValues {
+export interface IterateFormValues extends WhenValues {
   readonly host: string;
   readonly dir: string;
   readonly name: string;
@@ -17,31 +19,44 @@ export interface IterateFormValues {
   readonly roles: Readonly<Record<Role, { readonly agent: string; readonly model: string; readonly effort: string }>>;
   readonly merge: IterateSettings['merge'];
   readonly paths: string;
+  readonly only: string;
   readonly quotaFloor: string;
   readonly cardAt: string;
   readonly checks: string;
   readonly setup: string;
   readonly workRule: string;
   readonly checkRule: string;
+  readonly after: string;
+  readonly afterAuto: boolean;
+  readonly lines: string;
+  readonly verify: CheckRule;
 }
 
 // Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
 const ROLES: readonly Role[] = ['main', 'worker', 'reviewer'];
 export const LOCAL = '';
+/** How many jobs an iteration can do at a time. */
+const LINES = [1, 2, 3] as const satisfies ReadonlyArray<IterateSettings['lines']>;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
   choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
 
-const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'paths' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup' | 'workRule' | 'checkRule'> => ({
+const settingValues = (s: IterateSettings): Omit<IterateFormValues, 'host' | 'dir' | 'name' | 'direction' | 'roles'> => ({
+  ...whenValues(s),
   merge: s.merge,
   paths: (s.paths ?? []).join('\n'),
+  only: (s.only ?? []).join('\n'),
   quotaFloor: String(s.quotaFloor),
   cardAt: s.cardAt,
   checks: s.checks.join('\n'),
   setup: s.setup ?? '',
   workRule: s.rules?.work ?? '',
   checkRule: s.rules?.check ?? '',
+  after: s.after ?? '',
+  afterAuto: s.afterAuto === true,
+  lines: String(s.lines ?? 1),
+  verify: s.verify ?? 'all',
 });
 
 /** A new iteration's form, on the machine the main agent's default runs on. */
@@ -111,20 +126,26 @@ function rulesOf({ workRule, checkRule }: IterateFormValues): NonNullable<Iterat
   return { ...(work ? { work } : {}), ...(check ? { check } : {}) };
 }
 
-function settingsOf(v: IterateFormValues): IterateSettings {
+function settingsOf(v: IterateFormValues): IterateSettingsChange {
   return {
+    ...whenSettings(v),
     merge: v.merge,
     paths: linesOf(v.paths),
+    only: linesOf(v.only),
     quotaFloor: Math.max(0, Math.min(90, Math.round(Number(v.quotaFloor)) || 0)),
     cardAt: v.cardAt || '09:00',
     checks: linesOf(v.checks),
     setup: v.setup.trim(),
     rules: rulesOf(v),
+    after: v.after.trim(),
+    afterAuto: v.after.trim() !== '' && v.afterAuto,
+    lines: LINES.find((n) => String(n) === v.lines) ?? 1,
+    verify: v.verify,
   };
 }
 
 /** What the settings page holds of these: a direction is a page of its own, and a project stays where it is. */
-const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule'] as const satisfies ReadonlyArray<keyof IterateFormValues>;
+const ON_SETTINGS = ['name', 'only', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', 'after', 'afterAuto', 'verify', 'lines', ...ON_WHEN] as const satisfies ReadonlyArray<keyof IterateFormValues>;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -142,23 +163,23 @@ export function mergedSettings(theirs: IterateFormValues, mine: IterateFormValue
 /** What is wrong with the form, if anything is, in one sentence. */
 export function formProblem(form: IteratePanelForm, v: IterateFormValues): string | undefined {
   if (!v.dir.trim()) return tr('iterate.needDir');
-  const role = ROLES.find((r) => !agentOf(form, v, r));
+  const role = ROLES.find((r) => !(r === 'reviewer' && v.verify === 'none') && !agentOf(form, v, r));
   if (role) return tr('iterate.needAgent', { role: tr(ROLE_NAME[role]) });
   const paths = linesOf(v.paths);
   if (v.merge === 'paths' && !paths.length) return tr('iterate.needPaths');
-  const bad = paths.find((p) => projectPath(p) === undefined);
-  return bad !== undefined ? tr('iterate.badPath', { path: bad }) : undefined;
+  const bad = [...linesOf(v.only), ...paths].find((p) => projectPath(p) === undefined);
+  return bad !== undefined ? tr('iterate.badPath', { path: bad }) : whenProblem(v);
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {
-  const { setup, paths, rules, ...settings } = settingsOf(v);
+  const { setup, paths, only, rules, after, afterAuto, verify, lines, look: _look, hours: _hours, ...settings } = settingsOf(v);
   return {
     dir: v.dir.trim(),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}) },
+    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(only?.length ? { only } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...(verify === 'all' ? {} : { verify }), ...(lines && lines > 1 ? { lines } : {}), ...whenGiven(v) },
   };
 }
 
@@ -177,12 +198,30 @@ export interface IterateFormView {
   readonly agents: Readonly<Record<Role, AgentFieldController>>;
   readonly offline: OfflineMarks;
   readonly dir: WorkdirFieldController;
+  /** The other iterations of this project, by name (`besideOf`). */
+  readonly beside: readonly string[];
   /** Directories to suggest for a path being typed, best first. */
   readonly dirs: readonly { readonly path: string; readonly detail?: string }[];
   readonly models: (agent: string) => AgentModelChoices | 'loading' | undefined;
   readonly wantModels: (agent: string) => void;
   readonly wantDirs: (typed: string) => void;
   readonly patch: (change: Partial<IterateFormValues>) => void;
+}
+
+/**
+ * The iterations that work on the project in `dir`, but for this one. The directory may be any in the repository, and
+ * be typed from the home directory, which only the daemon knows: it is a reminder, and goes by how the paths look.
+ */
+export function besideOf(rows: readonly IteratePanelRow[] | null, { id, host, dir }: { id: string; host: string; dir: string }): string[] {
+  const at = dir.trim().replace(/\/+$/, '');
+  const same = (project: string): boolean => (at.startsWith('~/') ? project.endsWith(at.slice(1)) : at === project || at.startsWith(`${project}/`));
+  return (rows ?? []).filter((r) => r.id !== id && r.status !== 'ended' && (r.project.host ?? LOCAL) === host && same(r.project.dir)).map((r) => r.name);
+}
+
+export function besideNote({ beside }: IterateFormView): TemplateResult | typeof nothing {
+  if (!beside.length) return nothing;
+  const text = tr(beside.length > 1 ? 'iterate.besideMany' : 'iterate.besideOne', { names: beside.join(', ') });
+  return html`<div class="fh-fld" data-it-beside>${renderNotice({ tone: 'info', message: text })}</div>`;
 }
 
 export const fieldId = (iteration: string, name: string): string => `it-${iteration || 'new'}-${name}`;
@@ -224,11 +263,13 @@ function roleFields(view: IterateFormView, role: Role): TemplateResult {
   const models = own.agent ? view.models(own.agent) : undefined;
   const options = models && models !== 'loading' && models.ok ? models.options : [];
   const asks = form.agents.find((a) => a.id === used)?.asks === true;
+  // There is nothing for it to do: what was chosen stays, for when there is.
+  const idle = role === 'reviewer' && values.verify === 'none';
   const alike = role === 'reviewer' && used !== undefined && used === agentOf(form, values, 'worker');
-  return html`<div class="fh-fld it-role" data-role=${role}>
+  return html`<div class=${`fh-fld it-role${idle ? ' is-idle' : ''}`} data-role=${role}>
     <label class="fh-fld-label" for=${id(role)}>${tr(ROLE_NAME[role])}</label>
-    <div class="tp-hint it-lead">${tr(ROLE_HINT[role])}</div>
-    ${view.agents[role].update({
+    <div class="tp-hint it-lead">${tr(idle ? 'iterate.check.idle' : ROLE_HINT[role])}</div>
+    <div class="it-role-of" ?inert=${idle}>${view.agents[role].update({
       id: id(role),
       label: tr(ROLE_NAME[role]),
       groups: groupsOn(form, values.host),
@@ -254,7 +295,7 @@ function roleFields(view: IterateFormView, role: Role): TemplateResult {
         ${models === 'loading' ? html`<div class="tp-hint">${tr('taskPage.modelLoading')}</div>` : nothing}`
       : nothing}
     ${asks ? html`<div class="tp-hint it-warn">${tr('iterate.agentAsks', { agent: used ?? '' })}</div>` : nothing}
-    ${alike ? html`<div class="tp-hint">${tr('iterate.agentsAlike')}</div>` : nothing}
+    ${alike ? html`<div class="tp-hint">${tr('iterate.agentsAlike')}</div>` : nothing}</div>
   </div>`;
 }
 
@@ -315,7 +356,8 @@ export function projectFields(view: IterateFormView): TemplateResult {
 }
 
 export function agentFields(view: IterateFormView): TemplateResult {
-  return html`${ROLES.map((role) => roleFields(view, role))}`;
+  const check = checkField({ id: fieldId(view.id, 'check'), value: view.values.verify, onChange: (verify) => view.patch({ verify }) });
+  return html`${ROLES.map((role) => html`${role === 'reviewer' ? check : nothing}${roleFields(view, role)}`)}`;
 }
 
 export function nameField(view: IterateFormView): TemplateResult {
@@ -354,6 +396,24 @@ function pathsField(view: IterateFormView): TemplateResult {
     <div class="tp-hint">${tr('iterate.pathsHint')}</div>`;
 }
 
+function onlyField(view: IterateFormView): TemplateResult {
+  const id = fieldId(view.id, 'only');
+  return html`<div class="fh-fld">
+    <label class="fh-fld-label" for=${id}>${tr('iterate.only')}</label>
+    <textarea
+      id=${id}
+      class="tp-text it-code"
+      rows="2"
+      spellcheck="false"
+      autocapitalize="off"
+      placeholder=${tr('iterate.onlyAll')}
+      .value=${view.values.only}
+      @input=${(ev: Event) => view.patch({ only: valueOf(ev) })}
+    ></textarea>
+    <div class="tp-hint">${tr('iterate.onlyHint')}</div>
+  </div>`;
+}
+
 function ruleField(view: IterateFormView, key: 'workRule' | 'checkRule', label: MessageKey, hint: MessageKey): TemplateResult {
   const id = fieldId(view.id, key);
   return html`<div class="fh-fld">
@@ -370,10 +430,54 @@ function ruleField(view: IterateFormView, key: 'workRule' | 'checkRule', label: 
   </div>`;
 }
 
+/** How many jobs at a time: more is quicker, and costs the machine and the quota as many times as much at once. */
+function linesField(view: IterateFormView): TemplateResult {
+  const id = fieldId(view.id, 'lines');
+  return html`<div class="fh-fld" data-it-set="lines">
+    <label class="fh-fld-label" for=${id}>${tr('iterate.lines')}</label>
+    <fh-dropdown id=${id} class="skill-field" .value=${view.values.lines} @change=${(ev: Event) => view.patch({ lines: (ev.currentTarget as FhDropdownElement).value })}>
+      ${LINES.map((n) => html`<option value=${n} ?selected=${view.values.lines === String(n)}>${tr(n === 1 ? 'iterate.linesOne' : 'iterate.linesMany', { count: n })}</option>`)}
+    </fh-dropdown>
+    ${view.values.lines === '1' ? nothing : html`<div class="tp-hint">${tr('iterate.linesHint')}</div>`}
+  </div>`;
+}
+
+/** What runs once work is in: a person's alone to write, so it says when, where and as whom. */
+function afterField(view: IterateFormView): TemplateResult {
+  const { values, patch } = view;
+  const id = fieldId(view.id, 'after');
+  return html`<div class="fh-fld" data-it-set="after">
+    <label class="fh-fld-label" for=${id}>${tr('iterate.after.label')}</label>
+    <textarea
+      id=${id}
+      class="tp-text it-code"
+      rows="3"
+      spellcheck="false"
+      autocapitalize="off"
+      maxlength="4000"
+      placeholder="./deploy.sh"
+      .value=${values.after}
+      @input=${(ev: Event) => patch({ after: valueOf(ev) })}
+    ></textarea>
+    <div class="tp-hint">${tr('iterate.after.hint')}</div>
+    ${values.after.trim()
+      ? html`<label class="it-tick it-tick-line">
+          <input
+            type="checkbox"
+            class="it-check"
+            id=${`${id}-auto`}
+            .checked=${values.afterAuto}
+            @change=${(ev: Event) => patch({ afterAuto: (ev.currentTarget as HTMLInputElement).checked })}
+          />${tr('iterate.after.auto')}
+        </label>`
+      : nothing}
+  </div>`;
+}
+
 export function settingFields(view: IterateFormView): TemplateResult {
   const { values, patch } = view;
   const id = (name: string): string => fieldId(view.id, name);
-  return html`<div class="fh-fld">
+  return html`${whenFields({ id, values, tz: view.form.tz, patch })}${linesField(view)}${onlyField(view)}<div class="fh-fld">
       <label class="fh-fld-label" for=${id('merge')}>${tr('iterate.merge')}</label>
       <fh-dropdown
         id=${id('merge')}
@@ -412,7 +516,7 @@ export function settingFields(view: IterateFormView): TemplateResult {
       />
       <div class="tp-hint">${tr('iterate.setupHint')}</div>
     </div>
-    ${ruleField(view, 'workRule', 'iterate.ruleWork', 'iterate.ruleWorkHint')}${ruleField(view, 'checkRule', 'iterate.ruleCheck', 'iterate.ruleCheckHint')}
+    ${afterField(view)}${ruleField(view, 'workRule', 'iterate.ruleWork', 'iterate.ruleWorkHint')}${ruleField(view, 'checkRule', 'iterate.ruleCheck', 'iterate.ruleCheckHint')}
     <div class="fh-fld it-pair">
       <div>
         <label class="fh-fld-label" for=${id('card')}>${tr('iterate.cardAt')}</label>
@@ -438,6 +542,9 @@ export function settingFields(view: IterateFormView): TemplateResult {
 /** The new form's folded settings in one line, so a person knows what they accept without opening them. */
 export function settingsLine(v: IterateFormValues): string {
   return [
+    ...whenLine(whenGiven(v)),
+    ...(v.lines === '1' ? [] : [tr('iterate.linesMany', { count: v.lines })]),
+    ...(v.only.trim() ? [tr('iterate.onlyLine', { paths: linesOf(v.only).join(', ') })] : []),
     tr(MERGE_NAME[v.merge]),
     tr('iterate.cardLine', { time: v.cardAt }),
     ...(Number(v.quotaFloor) > 0 ? [tr('iterate.quotaLine', { percent: v.quotaFloor })] : []),

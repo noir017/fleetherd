@@ -149,7 +149,7 @@ all of it: pressing Start on its page. That covers the agents chosen for its thr
 else, and only the person can change who they are, on the page or as the default in `/setting`. What
 keeps it that narrow:
 
-- Creating, starting, changing, going on, accepting and deleting come from the page's routes only
+- Creating, starting, changing, going on, accepting, running the command for once work is in again and deleting come from the page's routes only
   (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
   (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
   page of what was found out, the main agent's own notes, which nothing but itself goes by: `iterate page` with a
@@ -159,8 +159,16 @@ keeps it that narrow:
   person talks to it the main agent may add a job, put them in order, cross one off and pause
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
   `mayDo`, asked in `core/iterate-hand-in.ts` `listRefusal`, for a command and for a block at the end of a reply
-  alike). It crosses off what an agent added and nothing else: what the person wrote, a routine of theirs or
-  what a scheduled task brought is theirs to take away. The small things a check names go on the list as
+  alike). It crosses off what an agent added, and what a scheduled task brought when there is nothing to do about that (decided
+  with the operator on 2026-12-25, or they would be asked about every night that went well), and never without the
+  reason, which the record keeps beside what was brought. What the person wrote and a routine of theirs are theirs to take away. The result of a scheduled task goes on the list only where a
+  person connected the two on the web UI's page (decided with the operator on 2026-12-24): `ScheduleTask.iterate` is in
+  no reverse command, tool or external call, `buildTask` and `editTask` do not know it, and it is set by
+  `ScheduleService.addFromPanel` and `editFromPanel` alone. From then on nobody but a person changes what the task runs
+  (`assertMayChangeWork`), or an agent could put its own words on the list through a task the person trusted. What it
+  brought is quoted as data wherever an agent reads it, on the list, in a message and in the record of what was crossed off
+  or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
+  page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
   only stops what they started, so there is no command that goes on again. Starting, going on, taking a job or
   turning it down, the settings, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
@@ -168,6 +176,11 @@ keeps it that narrow:
   is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
   to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
   it. What was not taken is said to the person in the topic, never to the agent.
+- When it works is the person's alone, on the page: how jobs are looked for and up to how many (`settings.look`), its hours,
+  the time of a job and its routines (`IteratePanelOp` `when`, `routine`, `routineDrop`). A routine starts agents again
+  and again on what is written in it, so no command, block or tool reaches one, not even for the main agent to add one
+  the person asked for (`refuse.persons`); `iterate jobs` shows them. What the main agent finds by itself beyond the limit is refused as
+  it is handed in (`core/iterate-picking.ts` `beyondRoom`), not only asked of it.
 - The main topic is the person's talk with the main agent. Once the iteration has started the gateway runs no turn in it,
   and only the person clears it, on the page or with `/clear` (`IterateService.clearChat`): not the loop, not the length
   of the talk, no command. Their next words then go to the agent with the list, the direction and what they said lately
@@ -201,14 +214,43 @@ keeps it that narrow:
   of them or is documentation, and only with every check of the project passing. What agents are run by, a
   skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
   rules or the project's CI. No command, tool or hand-in reaches the list.
-- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
-  evidence, or about another commit than the one checked, does not merge.
+- How many jobs are done at a time (`settings.lines`, 2026-12-25) is set on the page alone, like every other setting: each line is two
+  more agents that nobody is asked about, and quota spent as much faster.
+- What its jobs may change at all (`settings.only`, 2026-12-25) is the person's to say as well, on the page alone, and
+  reaches no command, tool or hand-in (`core/iterate-only.test.ts`). It is held against every commit before that is checked,
+  or goes to its merge without a check (`core/iterate-reduce.ts` `committedAt`), by the names git has for what was changed,
+  and once more against what a merge comes to, which does not go in without the person if it is anywhere else. It bounds
+  what is committed, not what an agent can write to: do not describe it as a sandbox.
+- The command that runs once work is in (`settings.after`, 2026-12-24) is written, switched on for what goes in
+  by itself (`afterAuto`, off by default) and run again on the page alone. No reverse command, hand-in or block has a field for it,
+  and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets
+  at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
+  credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
+  checks). What it calls inside the project is a file a job may have changed. That is why it runs for what a person took and,
+  unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at, which is one that
+was not checked and went in by itself, `afterAuto` or not (`owesAfter`). It is started once. `Iteration.after.ran` is on the disk before
+  that, and a gateway that finds it without a result calls the run failed and starts nothing.
+- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`), for one (`EntryBase.check`), or by
+  letting the main agent say it of a simple job it hands in, with its reason (`verify: 'some'`). `needsCheck`
+  (`core/iterate-check.ts`) is the one place that decides, and what the main agent said counts only while they let it. The
+  worker, the checker and everybody else have no way to it: no command, block or hand-in, and nothing that is said of a job which is
+  under way. A job without a check is on record as that, and never as one that passed (`core/iterate-check.test.ts` and
+  `daemon/iterate-check.test.ts`, "nobody else"). Do not take an agent's word for a check, and do not have a check left out because
+  its agent cannot be started, broke off or gave no verdict.
+- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and where a job is checked a pass
+  without evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
+  git settings of its own (`daemon/iterate-repo.ts`), and takes a job by the id of its commit from the state, never by a
+  name: neither a branch of the repository all copies share nor `refs/iterate/<id>/job/<n>` in the person's can be moved
+  to have something else merged.
 
 **That last part guards against mistakes, not against intent.** The three run as the same system user
 as every other agent on their machine: any of them can read that user's git credentials and push
 itself. The gateway notices afterwards. Each time it looks at the project's branch it compares the new
-commits, by id and by patch, with what was committed in its copies, and pauses the iteration over one
-it did not merge itself. A change altered first, or pushed to another branch or repository, goes
+commits, by id and by patch, with what was committed in any of its copies, the main agent's included, and pauses the
+iteration over one it did not merge itself. Where several iterations work on one project, what the gateway merged for
+another of them is none (`broughtBeside`): by the merges it has on record, and of each only what that merge brought. What
+was on the branch before it is looked at as ever, or a commit that an agent pushed would be excused by the next job of
+another iteration that began from it (`daemon/iterate-many.test.ts`). A change altered first, or pushed to another branch or repository, goes
 unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. The same
 goes for the worker and the direction, the page, the list and the records: the commands do not show it those of
 its own iteration, the files are there to be read. Tell

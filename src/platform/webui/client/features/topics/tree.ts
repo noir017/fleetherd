@@ -1,6 +1,6 @@
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
-import { iterateRowOf } from '../iterate/words.js';
+import { iterateJobs, iterateOnLine, iterateRowOf } from '../iterate/words.js';
 import { subtreeRun } from './age.js';
 import type {
   DraftTopic,
@@ -223,8 +223,10 @@ export function turnsBelow(id: string, topics: readonly Topic[]): boolean {
 function iterateGoing(t: Topic, topics: readonly Topic[]): boolean {
   const mark = t.iterate;
   const row = mark && iterateRowOf(t, topics);
-  if (!row || (mark.role !== 'main' && (mark.role !== 'worker' || mark.job === undefined || mark.job !== row.item?.n))) return false;
-  return row.status === 'running' && row.phase !== 'rest' && row.wait?.until === undefined && row.wait?.why !== 'machine';
+  if (!row || (mark.role !== 'main' && (mark.role !== 'worker' || mark.job === undefined || !iterateJobs(row).some((l) => l.n === mark.job)))) return false;
+  const line = mark.job === undefined ? undefined : row.lines?.find((l) => l.n === mark.job);
+  const { phase, wait } = line ? iterateOnLine(row, line) : row;
+  return row.status === 'running' && phase !== 'rest' && wait?.until === undefined && wait?.why !== 'machine' && wait?.why !== 'stopped';
 }
 
 /** The main topic of an iteration nobody paused or ended: one at rest until its next round is on too. */

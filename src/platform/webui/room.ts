@@ -42,7 +42,7 @@ import {
 } from '../../core/conversation.js';
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
 import { tSettings } from '../../core/i18n/settings.js';
-import { MessageNotEditableError } from '../../core/outbound-errors.js';
+import { MessageNotEditableError, TopicsFullError } from '../../core/outbound-errors.js';
 import { DECIDE_CHARS, decisionAsked } from '../../core/decision.js';
 import { describeFailureReason, failureLine, needsPerson, replyLine, topicStage } from '../../core/topic-stage.js';
 import { parseAgentButtonId } from '../../core/agent-menu.js';
@@ -169,7 +169,7 @@ import type {
 import { inlineImageType, readableKind } from './file-kinds.js';
 import { linkedTokens, withoutLinks } from './linked-files.js';
 import type { TerminalSessions } from './terminal-sessions.js';
-import { TopicStore, type Topic } from './topics.js';
+import { QUIET_KEPT, TopicStore, type Topic } from './topics.js';
 import { countsAsNews } from './unread.js';
 
 /** A `platforms.<id>` entry of type `webui`, plus its map key. */
@@ -552,6 +552,8 @@ export interface Download {
   owned?: boolean;
   /** When it was published; only an owned entry is kept across a restart, and this goes with it. */
   at?: number;
+  /** The log of a run nobody was told of: the first to go. After a restart, what the message showing it says. */
+  quiet?: boolean;
 }
 
 interface Client {
@@ -680,6 +682,8 @@ export class WebRoom {
   private liveness: ((ref: ConversationRef) => boolean) | null = null;
   /** Likewise — see `useScheduleLookup`. Only ever read when the store is full. */
   private scheduled: ((ref: ConversationRef) => boolean) | null = null;
+  /** Told of each quiet topic given up to make room (`WorkbenchHost.useQuietGone`). */
+  private quietGone: ((ref: ConversationRef) => void) | null = null;
   /** The daemon's task list and its four operations — see `useSchedulePanel`. */
   private schedulePanel: SchedulePanel | null = null;
   /** The iterations, for their list, pages and topic rows — see `useIteratePanel`. */
@@ -804,15 +808,17 @@ export class WebRoom {
    * operator will get for a + that did nothing.
    *
    * `parent` nests it under the topic whose agent opened it (Topic.parent), and `scheduled` marks
-   * a lane a scheduled run opened for itself (Topic.scheduled), `task` the task it ran (Topic.task).
+   * a lane a scheduled run opened for itself (Topic.scheduled), `task` the task it ran (Topic.task),
+   * `quiet` that nobody is told of the run (Topic.quiet).
    */
   createTopic(
     title = '',
     parent?: string,
-    opts: { scheduled?: boolean; task?: string; forkOf?: string; forkTurn?: number } = {}
+    opts: { scheduled?: boolean; task?: string; quiet?: boolean; forkOf?: string; forkTurn?: number } = {}
   ): Topic {
+    if (opts.quiet && opts.task !== undefined) this.trimQuiet(opts.task, QUIET_KEPT - 1);
     // More than one when the ceiling came down: the config's, or the one a repaired list goes back to.
-    while (this.topics.full()) this.makeRoom();
+    while (this.topics.full()) this.makeRoom(opts);
     const topic = this.topics.create(title, parent, opts);
     this.announceTopics();
     this.notifyRoomListeners('topic', { action: 'created', topicId: topic.id, topic });
@@ -836,15 +842,25 @@ export class WebRoom {
   }
 
   /**
-   * Evict the least recently active topic nothing is holding on to.
+   * Evict the least recently active topic nothing is holding on to, `by` what the room is for: first a
+   * run nobody was told of (`untouched`); then an iteration's finished job, off the page's list already;
+   * then, for another run, one the person never spoke in, so a task due every minute takes no
+   * conversation's place (`runToSpare`); then any, but not for a run nobody is told of.
    *
    * Not announced here: the caller is about to create a topic and announce the list once, and two
    * lists a millisecond apart would only redraw the switcher twice.
    */
-  private makeRoom(): void {
-    // Those of an iteration's finished jobs first: they are off the page's list already. One with another under it would leave that at the top.
-    const over = (t: Topic): boolean => this.iterateMark(t.id)?.state === 'over' && this.topics.children(t.id).length === 0;
-    const victim = this.topics.evictable((t) => !over(t) || this.inUse(t.id)) ?? this.topics.evictable((t) => this.inUse(t.id));
+  private makeRoom(by: { scheduled?: boolean; quiet?: boolean } = {}): void {
+    // What is under a topic that goes would stand at the top of the list on its own.
+    const parents = new Set(this.topics.list().map((t) => t.parent));
+    const oldest = (fits: (t: Topic) => boolean): Topic | undefined => this.topics.evictable((t) => !fits(t) || this.inUse(t.id));
+    const leaf = (fits: (t: Topic) => boolean): Topic | undefined => oldest((t) => !parents.has(t.id) && fits(t));
+    const victim =
+      leaf((t) => this.untouched(t)) ??
+      leaf((t) => this.iterateMark(t.id)?.state === 'over') ??
+      (by.scheduled ? this.runToSpare(leaf, by.quiet === true) : undefined) ??
+      (by.quiet ? undefined : oldest(() => true));
+    if (!victim && by.quiet) throw new TopicsFullError(`the list has its ${this.topics.maxTopics} topics, and no older run in it may make way for this one`);
     if (!victim) {
       // No `[webui]` prefix, unlike the store's own refusal: this sentence is shown to the operator
       // as it is (server.ts → the page's alert), and the server's log line adds the prefix.
@@ -852,16 +868,59 @@ export class WebRoom {
         `every one of the ${this.topics.maxTopics} topics is starred or in use; unstar or delete one before opening another`
       );
     }
-    this.disposeRoom(victim.id);
-    this.forgetKept(victim.id);
-    this.forgetTurnChanges(victim.id);
-    this.topics.delete(victim.id);
+    this.giveUp(victim);
     // The one record of which topic went, and what it was called. The daemon's binding for it
     // stays in conversations.json (as it does for a ×), so this line is how its session id can
     // still be found by hand.
     console.log(
       `[webui] topic limit (${this.topics.maxTopics}) reached: evicted ${victim.id} "${victim.title}", last active ${new Date(victim.lastAt).toISOString()}`
     );
+  }
+
+  /** Keep at most `keep` of one task's untouched runs, the newest. Their record and logs are the task's own. */
+  private trimQuiet(task: string, keep: number): void {
+    const spare = this.topics.list().filter((t) => t.task === task && this.untouched(t) && !this.inUse(t.id));
+    // Of two opened in one millisecond `list` has the older first.
+    const runs = spare.reverse().sort((a, b) => b.lastAt - a.lastAt);
+    for (const t of runs.slice(keep)) this.giveUp(t);
+  }
+
+  /** Take a topic off the list to make room, unannounced (`makeRoom`). */
+  private giveUp(topic: Topic): void {
+    const quiet = topic.quiet === true;
+    if (quiet) this.dropFilesOf(topic.id);
+    this.disposeRoom(topic.id);
+    this.forgetKept(topic.id);
+    this.forgetTurnChanges(topic.id);
+    this.topics.delete(topic.id);
+    if (!quiet) return;
+    try {
+      this.quietGone?.(this.conversation(topic.id));
+    } catch (e) {
+      console.warn(`[webui] could not forget the conversation of topic ${topic.id}:`, e instanceof Error ? e.message : e);
+    }
+  }
+
+  /** A run nobody was told of, opened, starred or has in a page's stream (which is more than what is on screen: `retireTopic`). */
+  private untouched(t: Topic): boolean {
+    return t.quiet === true && !t.starred && t.seenAt === undefined && !this.followed(t.id);
+  }
+
+  private followed(id: string): boolean {
+    for (const client of this.clients) if (client.topics.has(id)) return true;
+    return false;
+  }
+
+  /**
+   * A run nobody spoke in, to make way for another: one that was read and did not fail, and nothing else
+   * for a run nobody is told of. One the person is told of has to be had, so it may take one that waits for
+   * nobody, and at the last one that does, before it takes a conversation.
+   */
+  private runToSpare(oldest: (fits: (t: Topic) => boolean) => Topic | undefined, quiet: boolean): Topic | undefined {
+    const silent = (t: Topic): boolean => t.scheduled === true && t.spoken === false && !this.followed(t.id);
+    const waits = (t: Topic): boolean => t.proposal !== undefined || (t.outcome !== undefined && t.outcome.at > (t.seenAt ?? 0));
+    const done = oldest((t) => silent(t) && !waits(t) && t.outcome?.kind !== 'failed' && (t.seenAt ?? 0) >= t.lastAt);
+    return done ?? (quiet ? undefined : (oldest((t) => silent(t) && !waits(t)) ?? oldest(silent)));
   }
 
   /**
@@ -941,8 +1000,7 @@ export class WebRoom {
    * show (client `stream-set.ts`), but it never takes one away from whoever reads it.
    */
   retireTopic(id: string): boolean {
-    if (this.topics.get(id)?.starred || this.terminal?.has(id)) return false;
-    for (const client of this.clients) if (client.topics.has(id)) return false;
+    if (this.topics.get(id)?.starred || this.terminal?.has(id) || this.followed(id)) return false;
     return this.deleteTopic(id);
   }
 
@@ -990,6 +1048,7 @@ export class WebRoom {
     }
     this.dirCache.delete(id);
     this.launchCwdChosen.delete(id);
+    for (const known of [this.lastStage, this.lastNews, this.notified]) known.delete(id);
   }
 
   // ── What needs the operator ─────────────────────────────────────────────────────────────────
@@ -1193,6 +1252,11 @@ export class WebRoom {
    */
   useScheduleLookup(lookup: (ref: ConversationRef) => boolean): void {
     this.scheduled = lookup;
+  }
+
+  /** `WorkbenchHost.useQuietGone`. */
+  useQuietGone(gone: (ref: ConversationRef) => void): void {
+    this.quietGone = gone;
   }
 
   /**
@@ -2140,7 +2204,7 @@ export class WebRoom {
 
   topicList(): Topic[] {
     return this.topics.list().map((topic) => {
-      const { proposal: _proposal, ...t } = topic;
+      const { proposal: _proposal, spoken: _spoken, ...t } = topic;
       const room = this.rooms.get(t.id);
       const work = this.workOf(t.id);
       const running = Boolean(room?.typing);
@@ -2780,7 +2844,10 @@ export class WebRoom {
     if (msg.own) room.awaiting.clear();
     if (msg.buttons.length > 0) room.awaiting.add(msg.id);
     const news = countsAsNews(msg);
-    if (news) room.msgCount += 1;
+    if (news) {
+      room.msgCount += 1;
+      this.topics.heard(topicId, msg.own);
+    }
     this.emit(topicId, { t: 'msg', msg });
     if (news) this.topics.touch(topicId, msg.at);
     this.keep(topicId);
@@ -3153,20 +3220,37 @@ export class WebRoom {
    * A path published without it is someone else's and is never touched. Only the first kind is kept
    * across a restart (`useDownloads`).
    */
-  publish(path: string, name: string, upload?: { ready: Promise<void> }): string {
+  publish(path: string, name: string, upload?: { ready: Promise<void> }, quiet = false): string {
     if (this.downloads.size >= MAX_DOWNLOADS) this.evictOldest();
     const token = randomUUID().replace(/-/g, '');
-    this.downloads.set(token, { path, name, ...(upload ? { ready: upload.ready, owned: true, at: Date.now() } : {}) });
+    this.downloads.set(token, { path, name, ...(upload ? { ready: upload.ready, owned: true, at: Date.now() } : {}), ...(quiet ? { quiet } : {}) });
     if (upload) this.keepDownloads();
     return `f/${token}`;
   }
 
-  /** Let the oldest entry go, deleting its file when it is ours. */
+  /** Let the oldest entry go, a quiet run's log before any other. */
   private evictOldest(): void {
-    const oldest = this.downloads.keys().next().value;
-    if (oldest === undefined) return;
-    const gone = this.downloads.get(oldest);
-    this.downloads.delete(oldest);
+    const oldest = this.oldestQuietFile() ?? this.downloads.keys().next().value;
+    if (oldest !== undefined) this.unpublish(oldest);
+  }
+
+  private oldestQuietFile(): string | undefined {
+    for (const [token, d] of this.downloads) if (d.quiet) return token;
+    return undefined;
+  }
+
+  /** The files a quiet run left go with its topic: nothing else shows them, and the task keeps its log. */
+  private dropFilesOf(topicId: string): void {
+    for (const { msg } of this.rooms.get(topicId)?.stored.values() ?? []) {
+      const token = msg.file?.url.slice(2);
+      if (token !== undefined && this.downloads.get(token)?.quiet) this.unpublish(token);
+    }
+  }
+
+  /** Take an entry out of the table, deleting its file when it is ours. */
+  private unpublish(token: string): void {
+    const gone = this.downloads.get(token);
+    this.downloads.delete(token);
     if (!gone?.owned) return;
     void (gone.ready ?? Promise.resolve()).then(() => this.uploads?.discard(gone.path));
     this.keepDownloads();
@@ -3184,11 +3268,21 @@ export class WebRoom {
    * is complete before this resolves, and like an upload it is deleted when the table lets it go.
    *
    * Without a store (a test that does not care) the path itself is published, as before.
+   *
+   * `quiet`: the log of a run nobody is told of. It takes no other file's place: undefined where the
+   * table is full of them.
    */
-  async publishCopy(path: string, name: string): Promise<string> {
+  async publishCopy(path: string, name: string): Promise<string>;
+  async publishCopy(path: string, name: string, quiet: boolean): Promise<string | undefined>;
+  async publishCopy(path: string, name: string, quiet = false): Promise<string | undefined> {
+    const noRoom = (): boolean => quiet && this.downloads.size >= MAX_DOWNLOADS && this.oldestQuietFile() === undefined;
+    if (noRoom()) return undefined;
     const store = this.uploads;
-    if (!store) return this.publish(path, name);
-    return this.publish(await store.copy(path), name, { ready: Promise.resolve() });
+    if (!store) return this.publish(path, name, undefined, quiet);
+    const copy = await store.copy(path);
+    if (!noRoom()) return this.publish(copy, name, { ready: Promise.resolve() }, quiet);
+    store.discard(copy);
+    return undefined;
   }
 
   resolveDownload(token: string): Download | undefined {
@@ -3255,6 +3349,7 @@ export class WebRoom {
     this.downloadStore = store;
     const kept = store.load();
     const shown = this.shownTokens(kept.map((k) => k.token));
+    const quiet = this.quietFiles();
     let unshown = 0;
     let over = 0;
     for (const k of kept) {
@@ -3266,7 +3361,7 @@ export class WebRoom {
         unshown += 1;
         continue;
       }
-      this.downloads.set(k.token, { path: k.path, name: k.name, owned: true, at: k.at });
+      this.downloads.set(k.token, { path: k.path, name: k.name, owned: true, at: k.at, ...(quiet.has(k.token) ? { quiet: true } : {}) });
     }
     while (this.downloads.size > MAX_DOWNLOADS) {
       this.evictOldest();
@@ -3300,6 +3395,14 @@ export class WebRoom {
       }
     }
     return new Set(tokens.filter((t) => shown.has(t) || own.some((o) => o.includes(t))));
+  }
+
+  private quietFiles(): Set<string> {
+    const out = new Set<string>();
+    for (const room of this.rooms.values()) {
+      for (const { msg } of room.stored.values()) if (msg.quiet && msg.file) out.add(msg.file.url.slice(2));
+    }
+    return out;
   }
 
   /** Give the reader back to every restored message whose file the table still serves. */
@@ -3367,6 +3470,12 @@ export class WebRoom {
       room.msgCount = newsIn([...room.stored.values()]);
     }
     this.seqId = top;
+    this.topics.settleSpoken((id) => {
+      const stored = [...(this.rooms.get(id)?.stored.values() ?? [])];
+      if (stored.some((s) => s.msg.own)) return true;
+      // A full ring has let go of what came before, and nothing kept says nothing.
+      return stored.length > 0 && stored.length < MAX_MESSAGES ? false : undefined;
+    });
   }
 
   /** Rows for the kept topics the list lost, named from what was said in them — the person's words first. */

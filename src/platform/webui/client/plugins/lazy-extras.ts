@@ -579,6 +579,7 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
     ],
     commands: [
       { id: 'schedules.new', title: tr('sideTasks.newTask') },
+      { id: 'schedules.open' },
       { id: 'schedules.refresh', title: tr('common.refresh') },
     ],
     settingsSections: (ctx) => [createFoldPrefSection(ctx)],

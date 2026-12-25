@@ -1,10 +1,12 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { ITERATE, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
-import { STOCK } from './iterate-list.js';
-import { listSections, type ListedEntry, type ListOptions } from './iterate-list-text.js';
-import { recordLine, unseenPage, wordLines } from './iterate-messages.js';
+import { ITERATE, linesOf, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
+import { STOCK, stockFor } from './iterate-list.js';
+import { listSections, routineLines, type ListedEntry, type ListOptions } from './iterate-list-text.js';
+import { goalOf } from './iterate-when.js';
+import { recordLine, recordTitle, unseenPage, wordLines } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
+import { placesText } from './iterate-work.js';
 
 /**
  * What the agents of an iteration are sent once it keeps a list of jobs: the one that picks, in a
@@ -29,19 +31,29 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   entries: readonly ListedEntry[];
   /** What is over, the latest last, without what was declined. */
   records: readonly IterateRecord[];
-  /** The titles of what is not to be done, the latest last. */
+  /** What is not to be done, a line each, the latest last. */
   declined: readonly string[];
   asks: readonly IterateAsk[];
   /** So many finished jobs wait that only what goes in by itself is picked: documentation, and these paths. */
   full?: { count: number; paths: readonly string[] };
+  /** All that jobs may change (`settings.only`), where that is not the whole project. */
+  only?: readonly string[];
   /** The person wants something of every job or of every check. */
   fixed?: boolean;
+  /** So many are to be queued in the end (`STOCK`), and so many of them may be new, where that is limited. */
+  goal?: number;
+  room?: number;
+  /** So many are done at a time, where that is more than one. */
+  lines?: number;
   /** The status page of before there was a list, whole: only for the first one after that. */
   oldPage?: string;
 }
 
+/** What there is to know of the checks beside what is always so. */
+const checksText = ({ verify }: PickContext, where: 'pick' | 'chat', t: Say): string => (verify ? t(`${where}.check.${verify}`) : '');
+
 /** What an agent at either of the main agent's desks goes by. `records` are all there are; `oldPage` is what is on the page while that is still the one of before (`Iteration.oldPage`). */
-export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'locale' | 'tz'> & { records: readonly IterateRecord[]; oldPage?: string }): PickContext {
+export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'locale' | 'tz' | 'routines'> & { records: readonly IterateRecord[]; oldPage?: string }): PickContext {
   const { records, oldPage, ...how } = o;
   return {
     ...how,
@@ -55,10 +67,15 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
     entries: it.entries,
     // What waits for the person is on the list, and of a picking only where it looked in vain is news to the next.
     records: records.filter((r) => (r.key.startsWith('r') ? r.outcome === 'none' || (r.outcome === 'picked' && r.note) : r.outcome !== 'declined' && r.outcome !== 'waiting')),
-    declined: records.filter((r) => r.outcome === 'declined').map((r) => r.title),
+    declined: records.filter((r) => r.outcome === 'declined').map((r) => recordTitle(r, sayer({ locale: o.locale, branch: it.project.branch }))),
     asks: it.asks,
     ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
+    ...(it.settings.only ? { only: it.settings.only } : {}),
     ...(it.settings.rules ? { fixed: true } : {}),
+    ...(it.settings.verify ? { verify: it.settings.verify } : {}),
+    goal: goalOf(it.settings.look, linesOf(it)),
+    ...(linesOf(it) > 1 ? { lines: linesOf(it) } : {}),
+    ...(it.pick?.room !== undefined ? { room: it.pick.room } : {}),
     ...(oldPage !== undefined ? { oldPage } : {}),
   };
 }
@@ -76,6 +93,7 @@ function paged(text: string, max: number, t: Say): string {
 }
 
 const directionOf = (c: PickContext, t: Say): string => section(t('main.direction'), c.direction.trim() || t('main.directionEmpty'));
+const onlyOf = (c: PickContext, t: Say): string => (c.only ? section(t('only.title'), t('pick.only', { only: placesText(c.only) })) : '');
 const wordsOf = (c: PickContext, t: Say): string => (c.words.length ? section(t('main.words'), wordLines({ words: [...c.words] }, t)) : '');
 
 /** The page when `pickMessage` shows all of it, which is what may be written over then. */
@@ -86,7 +104,7 @@ export function shownPage({ page, oldPage }: Pick<PickContext, 'page' | 'oldPage
 
 /** All the picking agent goes by. */
 export function pickMessage(c: PickContext): string {
-  const t = sayer(c, { session: c.session });
+  const t = sayer(c, { session: c.session, stock: c.goal ?? STOCK });
   const records = c.records.slice(-ITERATE.records).reverse();
   return joined([
     t('pick.intro'),
@@ -95,24 +113,27 @@ export function pickMessage(c: PickContext): string {
     wordsOf(c, t),
     c.oldPage === undefined ? section(t('pick.page'), paged(c.page, ITERATE.pageChars, t)) : '',
     section(t('pick.list'), listSections(c.entries, c, 2, true) || t('jobs.empty')),
+    c.routines?.length ? section(t('pick.routines'), routineLines(c)) : '',
     section(t('main.records'), records.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
     c.declined.length ? section(t('pick.declined'), c.declined.slice(-DECLINED).map((title) => `- ${title}`).join('\n')) : '',
     c.asks.length ? section(t('main.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
-    c.full ? fullSection(c.full, t) : '',
-    section(t('pick.todoTitle'), todoOf(c.entries, c.full !== undefined, t)),
-    section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
+    c.full && c.room !== 0 ? fullSection(c.full, t) : '',
+    onlyOf(c, t),
+    section(t('pick.todoTitle'), todoOf(c, t)),
+    section(t('main.howTitle'), [t('pick.how'), c.lines ? t('pick.lines', { lines: c.lines }) : '', c.fixed ? t('pick.fixed') : '', checksText(c, 'pick', t)].filter(Boolean).join('\n')),
     section(t('main.handInTitle'), t('pick.handIn')),
   ]);
 }
 
-/** What is to be written out comes before anything new, and is written out however much waits for the person (`full`). */
-function todoOf(entries: readonly ListedEntry[], full: boolean, t: Say): string {
+/** What is to be written out comes before anything new, and is written out however much waits for the person (`full`) and however few new ones may be found (`room`). */
+function todoOf({ entries, full, room, goal = STOCK }: PickContext, t: Say): string {
   const count = (state: ListedEntry['state']): number => entries.filter((e) => e.state === state).length;
   const [rough, candidate, queued] = [count('rough'), count('candidate'), count('queued')];
   return [
     rough ? t('pick.todo.rough', { n: rough }) : '',
-    candidate ? t(full ? 'pick.todo.candidateFull' : 'pick.todo.candidate', { n: candidate }) : '',
-    t(queued >= STOCK ? 'pick.todo.enough' : full ? 'pick.todo.findFull' : 'pick.todo.find', { n: queued }),
+    candidate ? t(room === 0 ? 'pick.todo.candidateLater' : full ? 'pick.todo.candidateFull' : 'pick.todo.candidate', { n: candidate }) : '',
+    t(room === 0 ? 'pick.todo.noNew' : queued >= goal ? 'pick.todo.enough' : full ? 'pick.todo.findFull' : 'pick.todo.find', { n: queued }),
+    room && queued < goal ? t('pick.todo.limit', { room }) : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -142,7 +163,7 @@ export function chatMessage(c: PickContext, o: { dir: string; says: string }): s
 
 /** All of that but their own words, which stand in the topic already. */
 export function chatBrief(c: PickContext, dir: string): string {
-  const t = sayer(c);
+  const t = sayer(c, { stock: stockFor(c.lines ?? 1) });
   const all = joined([
     t('chat.label', { name: c.name }),
     section(t('chat.list'), listSections(c.entries, c, 2) || t('jobs.empty')),
@@ -150,7 +171,8 @@ export function chatBrief(c: PickContext, dir: string): string {
     wordsOf(c, t),
     // The first thing said there counts for the answer to all of them (iterate-reduce.ts `said`).
     c.asks.length ? section(t('chat.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
-    section(t('chat.howTitle'), t('chat.how')),
+    onlyOf(c, t),
+    section(t('chat.howTitle'), joined([t('chat.how'), checksText(c, 'chat', t)])),
   ]);
   return openedIn(dir, all, c.locale);
 }

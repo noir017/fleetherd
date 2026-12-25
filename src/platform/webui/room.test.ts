@@ -36,7 +36,7 @@ import {
   type UploadStore,
   type WebuiInstance,
 } from './room.js';
-import { MAX_TOPICS, TopicStore, type Topic } from './topics.js';
+import { MAX_TOPICS, QUIET_KEPT, TopicStore, type Topic } from './topics.js';
 import { icon } from './icons.js';
 import { hasTopic } from './index.js';
 import type { AskCard, BackgroundTask, BackgroundTasksView, InboundMessage } from '../../types.js';
@@ -1953,6 +1953,32 @@ describe('WebRoom: inbound', () => {
     expect(uploads.discarded).not.toContain('/tmp/fleetherd-file-x/report.pdf');
   });
 
+  it('lets the logs of runs nobody was told of go first, with their topics too, and never a file for one of them', async () => {
+    const { room, topic } = attached();
+    const uploads = fakeUploads();
+    room.useUploads(uploads);
+    const log = async (): Promise<{ id: string; url: string | undefined }> => {
+      const { id } = room.createTopic('[cc] ⏰ noisy', undefined, { scheduled: true, task: 'a1b2c3', quiet: true });
+      const url = await room.publishCopy('/runs/x.log', 'x.log', true);
+      if (url !== undefined) room.post(id, { own: false, html: '', quiet: true, file: { name: 'x.log', url } }, '');
+      return { id, url };
+    };
+    const report = await room.publishCopy('/work/report.pdf', 'report.pdf');
+    room.post(topic, { own: false, html: '', file: { name: 'report.pdf', url: report! } }, '');
+    const logs = [];
+    for (let i = 0; i < QUIET_KEPT + 1; i++) logs.push(await log());
+    await Promise.resolve();
+    await Promise.resolve();
+    // The first run's topic made room for the last, and its log went with it.
+    expect(uploads.discarded).toEqual(['/uploads/copy-2']);
+
+    for (let i = 0; i < 199; i++) room.publish(`/work/f${i}.txt`, `f${i}.txt`);
+    expect(logs.every((l) => room.resolveDownload(l.url!.slice(2)) === undefined)).toBe(true);
+    expect(room.resolveDownload(report!.slice(2))).toBeDefined();
+    expect((await log()).url).toBeUndefined();
+    expect(room.resolveDownload(report!.slice(2))).toBeDefined();
+  });
+
   it('refuses a file the agent sent that cannot be read, rather than publishing a link to nothing', async () => {
     // Not a link that 404s later: the agent is still waiting on its send-file and hears the error.
     const { room } = attached();
@@ -3035,6 +3061,176 @@ describe('WebRoom: a full topic list makes room instead of refusing', () => {
     const store = new TopicStore(file, 10);
     const fresh = new WebRoom(instance(), store).createTopic('new');
     expect(store.list().map((t) => t.id).sort()).toEqual([ids[0]!, ...ids.slice(5), fresh.id].sort());
+  });
+
+  /** A run nobody is told of, as the daemon leaves one: a topic opened quietly, and a quiet result in it. */
+  const quietRun = (room: WebRoom, task = 'a1b2c3'): string => {
+    const { id } = room.createTopic(`[cc] ⏰ ${task}`, undefined, { scheduled: true, task, quiet: true });
+    room.post(id, { own: false, html: '', quiet: true }, 'exit 0');
+    return id;
+  };
+
+  it('gives up the runs nobody was told of before anything else, the oldest first', () => {
+    const { room, store, ids } = full();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    store.delete(ids.pop()!);
+    store.delete(ids.pop()!);
+    const quiet = [quietRun(room), quietRun(room, 'd4e5f6')];
+    store.touch(quiet[1]!, Date.now() + 5);
+
+    room.createTopic('one');
+    expect(quiet.map((id) => store.has(id))).toEqual([false, true]);
+    room.createTopic('two');
+    expect(quiet.map((id) => store.has(id))).toEqual([false, false]);
+    expect(ids.every((id) => store.has(id))).toBe(true);
+    room.createTopic('three');
+    expect(store.has(ids[0]!)).toBe(false);
+  });
+
+  it('counts a run as one nobody touched only until it is opened, spoken in, told of, starred or followed by a page', () => {
+    const { room, store, ids } = full();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    for (const id of ids.splice(0, 6)) store.delete(id);
+    const [seen, spoken, told, starred, followed, plain] = Array.from({ length: 6 }, () => quietRun(room));
+    room.markSeen(seen!);
+    room.post(spoken!, { own: true, html: 'hi' }, 'hi');
+    room.post(told!, { own: false, html: 'exit 1' }, 'exit 1');
+    room.starTopic(starred!, true);
+    room.subscribe(followed!, () => {});
+
+    room.createTopic('one');
+    expect(store.has(plain!)).toBe(false);
+    room.createTopic('two');
+    expect([seen, spoken, told, starred, followed].every((id) => store.has(id!))).toBe(true);
+    expect(store.has(ids[0]!)).toBe(false);
+  });
+
+  it('keeps thirty of one task, and leaves the ones that were touched and the other tasks\' alone', () => {
+    const room = new WebRoom(instance(), new TopicStore(path.join(dir, 'thirty.json')));
+    const other = quietRun(room, 'd4e5f6');
+    const first = Array.from({ length: 3 }, () => quietRun(room));
+    room.markSeen(first[0]!);
+    const later = Array.from({ length: QUIET_KEPT }, () => quietRun(room));
+    expect(room.topics.has(other)).toBe(true);
+    expect(first.map((id) => room.topics.has(id))).toEqual([true, false, false]);
+    expect(later.every((id) => room.topics.has(id))).toBe(true);
+  });
+
+  it('never lets the runs of a busy task take a conversation, quiet or told of', () => {
+    const { room, store, ids } = full();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    // An old run somebody went on with, and one nobody did: only the second may go for a run.
+    store.delete(ids.pop()!);
+    store.delete(ids.pop()!);
+    const report = (): string => room.createTopic('[cc] ⏰ report', undefined, { scheduled: true, task: 'd4e5f6' }).id;
+    const [mine, old] = [report(), report()];
+    room.post(mine, { own: true, html: 'and?' }, 'and?');
+    room.markSeen(old);
+    store.touch(mine, 1);
+    store.touch(old, 2);
+
+    for (let i = 0; i < 250; i++) quietRun(room);
+    expect([...ids, mine].every((id) => store.has(id))).toBe(true);
+    expect(store.has(old)).toBe(false);
+    for (let i = 0; i < 50; i++) room.post(room.createTopic('[cc] ⏰ loud', undefined, { scheduled: true, task: 'b2c3d4' }).id, { own: false, html: 'x' }, 'x');
+    expect([...ids, mine].every((id) => store.has(id))).toBe(true);
+    expect(store.list()).toHaveLength(MAX_TOPICS);
+  }, 30_000);
+
+  /** A run the person was told of, as the daemon leaves one: `read` once it was opened. */
+  const toldRun = (room: WebRoom, title: string, over: { failed?: boolean; read?: boolean } = {}): string => {
+    const { id } = room.createTopic(`[cc] ⏰ ${title}`, undefined, { scheduled: true, task: 'd4e5f6' });
+    room.post(id, { own: false, html: 'x' }, 'x');
+    if (over.failed) room.setActivity(id, { outcome: { kind: 'failed', at: Date.now(), line: 'exit 1' } });
+    if (over.read) room.markSeen(id);
+    return id;
+  };
+
+  it('gives up for a run nobody is told of only a run that was read and did not fail', () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const { room, store, ids } = full();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    for (const id of ids.splice(0, 5)) store.delete(id);
+    const reading = toldRun(room, 'being read', { read: true });
+    room.subscribe(reading, () => {});
+    const [failed, unread, readFailure, read] = [
+      toldRun(room, 'failed', { failed: true }),
+      toldRun(room, 'unread'),
+      toldRun(room, 'read failure', { failed: true, read: true }),
+      toldRun(room, 'read', { read: true }),
+    ];
+    // In the way of the copies of a day, which are in use and cannot go for one another.
+    room.useScheduleLookup((ref) => store.get(ref.thread!)?.quiet === true);
+
+    quietRun(room);
+    expect(store.has(read)).toBe(false);
+    expect(() => quietRun(room)).toThrow(/no older run/);
+    expect([reading, failed, unread, readFailure, ...ids].every((id) => store.has(id))).toBe(true);
+
+    // One the person is told of has to be had: first what waits for nobody, and a conversation only after every run.
+    room.createTopic('[cc] ⏰ loud', undefined, { scheduled: true, task: 'b2c3d4' });
+    expect([unread, readFailure].filter((id) => store.has(id))).toHaveLength(1);
+    room.createTopic('[cc] ⏰ loud', undefined, { scheduled: true, task: 'b2c3d4' });
+    expect([failed, unread, readFailure].map((id) => store.has(id))).toEqual([true, false, false]);
+    expect(ids.every((id) => store.has(id))).toBe(true);
+  });
+
+  it('gives up no run with a sub-agent under it for another: that would stand in the list on its own', () => {
+    const { room, store, ids } = full();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    for (const id of ids.splice(0, 2)) store.delete(id);
+    const run = toldRun(room, 'dispatch', { read: true });
+    const child = room.createTopic('sub', run).id;
+    expect(() => quietRun(room)).toThrow(/no older run/);
+    room.createTopic('[cc] ⏰ loud', undefined, { scheduled: true, task: 'b2c3d4' });
+    expect(store.get(child)?.parent).toBe(run);
+  });
+
+  it('knows a run somebody spoke in however long ago that was, and takes one it cannot tell for one', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const file = path.join(dir, 'spoken.json');
+    const kept = (n: number, own = false) => Array.from({ length: n }, (_, i) => ({ text: 'x', msg: { id: `w${i}`, own: own && i === 0, html: 'x', at: i, g: 1, buttons: [], reactions: [] } }));
+    // As a version before this one left them: nothing on a row says whether anybody spoke there.
+    const row = (title: string) => ({ title: `[cc] ⏰ ${title}`, lastAt: 1, seenAt: 2, scheduled: true, task: 'a1b2c3' });
+    const [silent, spoken, long, lost] = ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'dddddddd'];
+    fs.writeFileSync(file, JSON.stringify({ [silent!]: row('silent'), [spoken!]: row('spoken'), [long!]: row('long'), [lost!]: row('lost') }));
+    const store = new TopicStore(file, 10);
+    const room = new WebRoom(instance(), store);
+    room.useTranscripts({
+      load: () => new Map([[silent!, kept(5)], [spoken!, kept(5, true)], [long!, kept(1005)]]) as never,
+      save: () => Promise.resolve(),
+      saveNow: () => {},
+      drop: () => {},
+    });
+    // One of this version, spoken in before a thousand more messages came.
+    const mine = toldRun(room, 'mine');
+    room.post(mine, { own: true, html: 'and?' }, 'and?');
+    for (let i = 0; i < 1005; i++) room.post(mine, { own: false, html: 'x' }, 'x');
+    room.markSeen(mine);
+    for (let i = 0; !store.full(); i++) store.create(`person ${i}`);
+
+    quietRun(room);
+    expect([silent, spoken, long, lost, mine].map((id) => store.has(id!))).toEqual([false, true, true, true, true]);
+    expect(new TopicStore(file).get(mine)?.spoken).toBe(true);
+    expect(room.topicList().some((t) => 'spoken' in t)).toBe(false);
+  });
+
+  it('opens no topic for a run nobody is told of when only conversations could go', () => {
+    const { room, store, ids } = full();
+    expect(() => quietRun(room)).toThrow(/no older run/);
+    expect(store.list()).toHaveLength(ids.length);
+  });
+
+  it('tells whoever answers there that the topic of an untouched run is gone, and of no other', () => {
+    const { room, store, ids } = full();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const gone: Array<string | undefined> = [];
+    room.useQuietGone((ref) => void gone.push(ref.thread));
+    store.delete(ids.pop()!);
+    const id = quietRun(room);
+    room.createTopic('one');
+    room.createTopic('two');
+    expect(gone).toEqual([id]);
   });
 
   it('evicts and reports against a custom maxTopics ceiling', () => {

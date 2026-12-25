@@ -193,30 +193,110 @@ describe('the copies', () => {
     return { w, runs, hold: () => { const g = gate(); held = g.wait; return () => { held = undefined; g.open(); }; } };
   }
 
-  it('are used by one at a time: the opening waits for a job being landed, and the next one for the agent reading them', async () => {
+  it('are used beside each other: jobs are picked while one is landed, and landed while others are picked, one at a time', async () => {
     const { w, runs, hold } = await shelved(2);
     const release = hold();
-    const openings = w.to('pick').length;
     await w.op({ op: 'accept', items: [1, 2] });
     await w.until(() => runs.length === 1, 'the landing\'s check');
-    await w.op({ op: 'go' });
-    await w.pass(5_000);
-    expect(w.it.pick?.turn).toMatchObject({ role: 'pick', kind: 'opening', sent: false });
-    expect(w.to('pick')).toHaveLength(openings);
     const reading = gate();
+    let began = false;
     w.acts.pick = async () => {
+      began = true;
       await reading.wait;
       await w.handIn('pick', ['none'], 'nothing more');
     };
+    await w.op({ op: 'go' });
+    await w.until(() => began, 'the opening, in the middle of that check');
+    expect(runs).toEqual(['start, main idle']);
+    const read = git(w.copy('main'), 'rev-parse', 'HEAD');
     release();
-    await w.until(() => w.to('pick').length > openings, 'the opening');
-    await new Promise((r) => setTimeout(r, 300));
-    expect(w.landed(1)).toBe(true);
-    expect(w.landed(2)).toBe(false);
-    expect(runs).toEqual(['start, main idle', 'end']);
+    await w.until(() => w.landed(1) && w.landed(2), 'both in while jobs are picked');
+    // The second was tried when the first was through.
+    expect(runs).toEqual(['start, main idle', 'end', 'start, main busy', 'end']);
+    expect(w.running.has(w.key('pick'))).toBe(true);
+    expect(git(w.copy('main'), 'rev-parse', 'HEAD')).toBe(read);
     reading.open();
-    await w.until(() => w.landed(2), 'the second one in');
-    expect(runs.every((r) => !r.includes('busy'))).toBe(true);
+    // It is asked about what has gone in next, and sees it as soon as nobody reads there.
+    await w.until(() => fs.existsSync(path.join(w.copy('main'), 'src/2.ts')), 'the main agent\'s copy brought up to date');
+    await w.pass(1_000);
+    expect(git(w.copy('main'), 'rev-parse', 'HEAD')).toBe(git(w.bare, 'rev-parse', 'main'));
+  }, LONG);
+
+  it('have what waits for the person in their own repository too, until it is in or turned down, whatever becomes of the copies', async () => {
+    const { w } = await shelved(3);
+    const kept = (): string[] => git(w.dir, 'for-each-ref', '--format=%(refname:lstrip=3)', `refs/iterate/${w.id}/job`).split('\n').filter(Boolean);
+    expect(kept()).toEqual(['job/1', 'job/2', 'job/3']);
+    await w.op({ op: 'refuse', item: 2, reason: 'not wanted' });
+    await w.until(() => kept().length === 2, 'the one turned down let go');
+    fs.rmSync(path.join(w.it.home, 'repo.git'), { recursive: true });
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.landed(1) && kept().length === 1, 'the first one in');
+    fs.rmSync(w.it.home, { recursive: true });
+    // The gateway that would let it go is gone when it is in.
+    vi.spyOn(w.service as unknown as { letResultsGo(): void }, 'letResultsGo').mockReturnValue(undefined);
+    await w.op({ op: 'accept', items: [3] });
+    await w.until(() => w.landed(3), 'the last one in');
+    expect(kept()).toEqual(['job/3']);
+    w.boot();
+    await w.op({ op: 'go' });
+    await w.until(() => kept().length === 0, 'made up for by the next one');
+  }, LONG);
+
+  it.each(['pass', 'redo'] as const)('are given back what a checker wrecked of them, who says %s: the job goes on at once, with all its worker did', async (word) => {
+    const w = await World.started(CODE);
+    const { worker, reviewer } = w.acts;
+    let turns = 0;
+    w.acts.worker = async (t, n) => {
+      if (++turns === 1) return worker(t, n);
+      // Told what was wrong, it is where it was.
+      expect(fs.readFileSync(path.join(w.copy('work'), 'src/1.ts'), 'utf8')).toBe('x\n');
+      expect(git(w.copy('work'), 'log', '-1', '--format=%s')).toBe('job 1');
+      w.commit(w.copy('work'), { 'src/more.ts': 'x\n' }, 'and the rest');
+    };
+    let began = 0;
+    w.acts.reviewer = async (t, n) => {
+      if (n > 1) return reviewer(t, n);
+      began = w.now;
+      w.evidence();
+      await w.handIn('reviewer', ['verdict', word], 'the rest is missing');
+      fs.rmSync(path.join(w.it.home, 'repo.git'), { recursive: true });
+    };
+    await w.until(() => w.flat.shelf.some((i) => i.n === 1), 'the job waits');
+    // Not waited for as a machine that is away is, nor tried again.
+    expect(w.now - began).toBeLessThan(5 * 60_000);
+    expect(turns).toBe(word === 'pass' ? 1 : 2);
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.landed(1), 'in');
+    expect(git(w.bare, 'show', 'main:src/1.ts')).toBe('x');
+  }, LONG);
+
+  it('have what waits kept as soon as a gateway starts, though the iteration rests, is paused or is over', async () => {
+    const { w } = await shelved(1);
+    const kept = (): string => git(w.dir, 'for-each-ref', '--format=%(refname:lstrip=3)', `refs/iterate/${w.id}/job`);
+    // As an older version left it.
+    const forget = (): string => git(w.dir, 'update-ref', '-d', `refs/iterate/${w.id}/job/1`);
+    for (const op of [undefined, 'pause', 'end'] as const) {
+      if (op) await w.op({ op });
+      await w.pass(1_000);
+      forget();
+      w.boot();
+      await w.until(() => kept() === 'job/1', `kept, ${op ?? 'at rest'}`);
+    }
+  }, LONG);
+
+  it('have what was installed for a job for as long as that is under way', async () => {
+    const w = await World.started(CODE, { settings: { setup: 'mkdir node_modules && touch node_modules/x' } });
+    const has = (): string[] => (['main', 'merge', 'work', 'check'] as const).filter((n) => fs.existsSync(path.join(w.it.home, n, 'node_modules')));
+    const during: string[][] = [];
+    const { reviewer } = w.acts;
+    w.acts.reviewer = async (t, n) => {
+      during.push(has());
+      await reviewer(t, n);
+    };
+    await w.until(() => w.flat.phase === 'rest' && w.flat.shelf.length === 1, 'the job done');
+    await w.until(() => has().length === 1, 'what it needed gone');
+    expect([during[0], has()]).toEqual([['main', 'work', 'check'], ['main']]);
+    expect(fs.existsSync(path.join(w.copy('work'), 'src/1.ts'))).toBe(true);
   }, LONG);
 
   it('are let go of when the job is called off in the middle of its checks, and nothing of it goes in', async () => {
@@ -237,19 +317,26 @@ describe('the copies', () => {
     expect(w.panel.records(w.id).records.find((r) => r.key === '1')).toMatchObject({ outcome: 'skipped' });
   }, LONG);
 
-  it('are made anew under an agent that is told so: its process is ended, the directory it works in is another', async () => {
+  it('are made anew under an agent that is told so where its directory has to be another: its process is ended', async () => {
     const w = await World.started(CODE, { settings: { checks: ['true'] } });
     const { reviewer } = w.acts;
     w.acts.reviewer = async (t, n) => {
       await reviewer(t, n);
-      if (n === 1) fs.appendFileSync(path.join(w.copy('main'), '.git', 'config'), '[\n');
+      if (n !== 1) return;
+      // It is a link to the person's project now, and nothing can be put there.
+      fs.rmSync(w.copy('main'), { recursive: true });
+      fs.symlinkSync(w.dir, w.copy('main'));
       w.killed.length = 0;
     };
     // The person had a word with the main agent, which has a process since.
     w.says('main', 'hello');
     const main = w.key('main');
     await w.until(() => w.flat.shelf.length > 0, 'the job done all the same');
-    expect(w.killed).toContain(main);
+    // Nothing of that was done there, so nobody was in the way.
+    expect(w.killed).not.toContain(main);
+    await w.until(() => w.killed.includes(main), 'the copy shown again');
+    await w.until(() => !fs.lstatSync(w.copy('main')).isSymbolicLink(), 'one of its own');
+    expect(git(w.dir, 'status', '--porcelain')).toBe('');
   }, LONG);
 
   it('finish a merge that is under way when the person pauses, and begin nothing after it', async () => {

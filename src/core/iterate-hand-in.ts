@@ -1,7 +1,8 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { checkGiven } from './iterate-check.js';
 import { clip } from './iterate-record.js';
-import { ITERATE, jobOf, phaseOf, type Desk, type HandIn, type Iteration, type JobText, type VerdictWord } from './iterate.js';
+import { ITERATE, jobOf, lineOf, type Desk, type HandIn, type Iteration, type JobText, type VerdictWord } from './iterate.js';
 import { mayDo, type EntryBase } from './iterate-list.js';
 import { short, titleOf } from './iterate-text.js';
 import { projectPath } from './project-path.js';
@@ -25,6 +26,8 @@ const FIELDS = {
   reason: ['reason', '理由', '原因'],
   did: ['done', '做过'],
   notes: ['notes', '小毛病'],
+  check: ['check', '验收'],
+  tried: ['tried', '试过'],
 } as const;
 type Field = keyof typeof FIELDS;
 
@@ -46,7 +49,7 @@ export function parseHandIn(words: readonly string[], body: string, locale: Loca
 }
 
 /** What an agent may take for a command, and only the person can do, on the page (security invariant 6). As ipc/commands.ts has them, which no import reaches from here. */
-const PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction)$/i;
+const PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction|after|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/i;
 
 interface Wrong {
   refused: IterateMessageKey;
@@ -152,13 +155,29 @@ function declinedOf(text: string): HandIn | Wrong {
 }
 
 /** The four parts and where it changes something; `missing` when it is not all of a job. */
-function readJob(text: string): JobText | { missing: string[] } | Wrong {
+function readJob(whole: string): JobText | { missing: string[] } | Wrong {
+  const { text, noCheck } = checkPart(whole);
   const f = fieldsOf(text, [...PARTS, 'touches']);
   const missing = PARTS.filter((k) => !f[k]);
   if (missing.length) return { missing };
   const touches = touchesOf(f.touches ?? '');
   if ('refused' in touches) return touches;
-  return { what: f.what!, evidence: f.evidence!, done: f.done!, verify: f.verify!, ...(touches.length ? { touches } : {}) };
+  return { what: f.what!, evidence: f.evidence!, done: f.done!, verify: f.verify!, ...(touches.length ? { touches } : {}), ...(noCheck ? { noCheck } : {}) };
+}
+
+/** That a job needs no check, in so many words and with a stop after them: `check: no errors in the console` is a line of how to check it. */
+const NO_CHECK = /^(?:not (?:needed|required|necessary)|no need|unneeded|none|no|skip|(?:不用|不需要|无需|不必|不|免)验收?|不用|不需要|无需|不必)\s*(?:$|[,，:：;；.。、!！—–(（]|-+\s)\s*/i;
+
+/** The part of a job that says so, and the text without it. Its reason goes on up to the next part. */
+function checkPart(whole: string): { text: string; noCheck?: NonNullable<JobText['noCheck']> } {
+  const lines = whole.split('\n');
+  const said = (line: string): string | undefined => fieldStart(line, ['check'], {})?.rest;
+  const at = lines.findIndex((line) => NO_CHECK.test(said(line) ?? ''));
+  if (at < 0) return { text: whole };
+  const next = lines.findIndex((line, i) => i > at && fieldStart(line, [...PARTS, 'touches'], {}));
+  const end = next < 0 ? lines.length : next;
+  const why = [said(lines[at]!)!.replace(NO_CHECK, ''), ...lines.slice(at + 1, end)].join('\n').trim();
+  return { text: [...lines.slice(0, at), ...lines.slice(end)].join('\n'), noCheck: why ? { why } : {} };
 }
 
 /** The ways a check says that it came across nothing. Closed at its end: `没有错误提示` is a thing that is missing. */
@@ -270,6 +289,16 @@ function notesOf(text: string): string[] {
  * done. One that has nothing else stays whole.
  */
 export const withoutNotes = (text: string): string => apart(text).rest.join('\n').trim() || text;
+
+/** What a worker says it tried, of a job nobody else checks: from the last line that is headed so, or else all of its reply. */
+export function triedOf(reply = ''): string {
+  const lines = linesOf(reply.trim());
+  const at = lastWhere(lines, (i) => fieldStart(lines[i]!, ['tried'], {}) !== undefined);
+  if (at < 0) return reply.trim();
+  const { rest } = fieldStart(lines[at]!, ['tried'], {})!;
+  const head = lines[at]!.includes(FIELDS.tried[1]) ? `${FIELDS.tried[1]}：${rest}` : `Tried:${rest && ` ${rest}`}`;
+  return [head, ...lines.slice(at + 1)].join('\n');
+}
 
 function askOf(text: string): HandIn | Wrong {
   // The page is last and may hold any heading, so nothing after it is read as a part.
@@ -686,6 +715,16 @@ export function handInBlocks(reply: string, locale: Locale = 'en', broke = false
 }
 
 /**
+ * A reply without what scheduled tasks sent, where it shows that as it stands: a command in there is nobody's. What
+ * commands nothing stays, or a job that quotes a short one would lose half its words.
+ */
+export function withoutSent(reply: string, sent: readonly string[]): string {
+  return sent
+    .filter((text) => /\biterate\b/i.test(text) && handInsIn(linesOf(text)).length > 0)
+    .reduce((left, text) => [text, text.replace(/^/gm, '  ')].reduce((l, shown) => l.split(shown).join(''), left), reply);
+}
+
+/**
  * The status page at the end of a reply, for an agent that cannot run `iterate page`, and the reply
  * without it: a hand-in has a block of its own, before or after. One with other text after it is not
  * taken, or a reply that shows somebody the command would overwrite the page with the example. `chat`: as in `handInBlocks`.
@@ -719,10 +758,10 @@ export function refusalOf(
   it: Iteration,
   desk: Desk,
   hand: HandIn,
-  ctx: { evidence: number; evidenceDir: string; locale?: Locale; commits?: boolean }
+  ctx: { evidence: number; evidenceDir: string; locale?: Locale; commits?: boolean; n?: number }
 ): string | undefined {
   const locale = ctx.locale ?? 'en';
-  if (hand.kind === 'unneeded') return unneededRefusal(it, desk, ctx.commits === true, locale);
+  if (hand.kind === 'unneeded') return unneededRefusal(it, desk, ctx, locale);
   if (desk === 'worker') return tIterate(locale, 'refuse.role.worker');
   if (hand.kind === 'verdict') return verdictRefusal(it, desk, hand, ctx);
   if (desk === 'reviewer') return tIterate(locale, isOfList(hand) ? 'refuse.role.list' : 'refuse.role.next');
@@ -747,18 +786,20 @@ function verdictRefusal(
   it: Iteration,
   role: Desk,
   hand: Extract<HandIn, { kind: 'verdict' }>,
-  ctx: { evidence: number; evidenceDir: string; locale?: Locale }
+  ctx: { evidence: number; evidenceDir: string; locale?: Locale; n?: number }
 ): string | undefined {
   if (role !== 'reviewer') return tIterate(ctx.locale, 'refuse.role.verdict');
-  if (phaseOf(it) !== 'check' || !jobOf(it)?.commit) return tIterate(ctx.locale, 'refuse.noVerdictDue');
+  const job = jobOf(it, ctx.n);
+  if (!job?.commit || lineOf(it, job.n)?.phase !== 'check') return tIterate(ctx.locale, 'refuse.noVerdictDue');
   if (hand.verdict === 'pass' && ctx.evidence === 0) return tIterate(ctx.locale, 'refuse.noEvidence', { evidenceDir: ctx.evidenceDir });
   return undefined;
 }
 
-/** `commits`: its copy is past where the job began. */
-function unneededRefusal(it: Iteration, role: Desk, commits: boolean, locale: Locale): string | undefined {
+/** `commits`: its copy is past where the job `n` began. */
+function unneededRefusal(it: Iteration, role: Desk, { n, commits }: { n?: number; commits?: boolean }, locale: Locale): string | undefined {
   if (role !== 'worker') return tIterate(locale, 'refuse.role.unneeded');
-  if (phaseOf(it) !== 'work' || !jobOf(it)) return tIterate(locale, 'refuse.noJobDue');
+  const job = jobOf(it, n);
+  if (!job || lineOf(it, job.n)?.phase !== 'work') return tIterate(locale, 'refuse.noJobDue');
   return commits ? tIterate(locale, 'refuse.unneededCommit') : undefined;
 }
 
@@ -802,9 +843,23 @@ export function pageRefusal(text: string, locale: Locale = 'en'): string | undef
   return text.length > ITERATE.pageChars ? tIterate(locale, 'refuse.page.long', { length: text.length, max: ITERATE.pageChars }) : undefined;
 }
 
-/** What the command prints for a hand-in that was taken: `n` is the entry it made or changed. */
-export function tookText(it: Iteration, hand: HandIn, n: number, locale: Locale = 'en'): string {
-  if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(jobOf(it)?.commit) });
+/** What came of `noCheck` in a job that is handed in with `it` as it is; `not`: it does not count. */
+export function noCheckText(it: Iteration, hand: HandIn, locale: Locale = 'en'): { text: string; not: boolean } | undefined {
+  const job = hand.kind === 'next' ? hand : hand.kind === 'add' ? hand.job : undefined;
+  if (!job?.noCheck) return undefined;
+  const was = hand.kind === 'next' ? it.entries.find((e) => e.n === hand.n)?.check : undefined;
+  const { not } = checkGiven(it.settings, was, job.noCheck);
+  return { text: tIterate(locale, `took.noCheck.${not ?? 'yes'}`, { why: clip(job.noCheck.why ?? '', 200) }).replace(/[:：]\s*$/, ''), not: not !== undefined };
+}
+
+/** What the command prints for a hand-in that was taken: `n` is the entry it made or changed, `was` the state before. */
+export function tookText(it: Iteration, hand: HandIn, n: number, locale: Locale = 'en', was?: Iteration): string {
+  const more = was && noCheckText(was, hand, locale);
+  return [tookOne(it, hand, n, locale), ...(more ? [more.text] : [])].join('\n');
+}
+
+function tookOne(it: Iteration, hand: HandIn, n: number, locale: Locale): string {
+  if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(jobOf(it, n)?.commit) });
   if (hand.kind === 'none') return tIterate(locale, 'took.none');
   if (hand.kind !== 'ask') return tookListText(hand, n, locale);
   if (it.status === 'draft') return tIterate(locale, 'took.draft');

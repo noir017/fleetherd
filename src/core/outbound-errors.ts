@@ -141,3 +141,14 @@ export function retryAfterMsOf(e: unknown): number | undefined {
   }
   return longest;
 }
+
+/**
+ * No topic could be opened because the platform's list is full and nothing in it may make way (the web
+ * UI, for a scheduled run nobody is told of). Nothing is broken, so what asked for one says that it has none.
+ */
+export class TopicsFullError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TopicsFullError';
+  }
+}

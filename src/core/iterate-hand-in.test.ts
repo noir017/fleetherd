@@ -497,14 +497,17 @@ describe('who hands in what', () => {
 
 describe('what the list refuses', () => {
   const entry = (n: number, source: EntrySource, state: EntryState): EntryBase => ({ n, title: `job ${n}`, state, source, at: NOW });
-  const list = [entry(1, 'person', 'rough'), entry(2, 'main', 'queued'), entry(3, 'check', 'candidate'), entry(4, 'main', 'doing'), entry(5, 'person', 'waiting'), entry(6, 'schedule', 'rough')];
+  const list = [entry(1, 'person', 'rough'), entry(2, 'main', 'queued'), entry(3, 'check', 'candidate'), entry(4, 'main', 'doing'), entry(5, 'person', 'waiting'), entry(6, 'schedule', 'rough'), entry(7, 'routine', 'queued')];
   const no = (hand: HandIn, who: 'chat' | 'pick' = 'chat'): string | undefined => listRefusal(hand, list, who);
 
   // Security invariant 6.
   it('is to cross off what a person added, or what has begun', () => {
     for (const who of ['chat', 'pick'] as const) {
       expect(no({ kind: 'decline', n: 1, why: 'x' }, who)).toMatch(/#1 was added by the person.*only they/);
-      expect(no({ kind: 'decline', n: 6, why: 'x' }, who)).toMatch(/#6 .*only the person/);
+      expect(no({ kind: 'decline', n: 7, why: 'x' }, who)).toMatch(/#7 is a routine the person set up.*only they/);
+      // What a scheduled task brought is nobody's words: with nothing to do about it, it goes, and never without a reason.
+      expect(no({ kind: 'decline', n: 6, why: 'x' }, who)).toBeUndefined();
+      expect(parseHandIn(['decline', '6'], ' ')).toMatchObject({ ok: false });
       expect(no({ kind: 'decline', n: 2, why: 'x' }, who)).toBeUndefined();
       expect(no({ kind: 'decline', n: 3, why: 'x' }, who)).toBeUndefined();
       expect(no({ kind: 'decline', n: 4, why: 'x' }, who)).toContain('#4 is under way');

@@ -1,6 +1,7 @@
-import type { Outcome, Role } from '../../../../../core/iterate.js';
-import type { IterateMark, IteratePanelRow } from '../../../../workbench.js';
+import type { IterateRecord, Outcome, Role } from '../../../../../core/iterate.js';
+import type { IterateMark, IteratePanelLine, IteratePanelRow } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
+import { foreignZone } from '../schedules/describe.js';
 import { ageClock } from '../topics/age.js';
 
 /**
@@ -35,6 +36,24 @@ export function iterateIdOf(topic: unknown): string | undefined {
   return (topic as IterateTopicLike).iterate?.id;
 }
 
+/** The jobs under way, with one alone also in a row that names only that. */
+export const iterateJobs = (row: IteratePanelRow): ReadonlyArray<Pick<IteratePanelLine, 'n' | 'title'>> => (row.lines?.length ? row.lines : row.item ? [row.item] : []);
+
+const several = (row: IteratePanelRow): boolean => iterateJobs(row).length > 1;
+
+/** The iteration as if this line were all of it: where a line stands is said in the same words. */
+export function iterateOnLine(row: IteratePanelRow, line: IteratePanelLine): IteratePanelRow {
+  const { n, title, sentBack, since, phase, wait, topics } = line;
+  return { ...row, phase, wait, item: { n, title, sentBack, since }, lines: [line], topics: { ...(row.topics.main ? { main: row.topics.main } : {}), ...topics } };
+}
+
+/** The iteration as the topic of job `n` has it, while that is under way. */
+function underWay(row: IteratePanelRow, n: number | undefined): IteratePanelRow | undefined {
+  const line = several(row) ? row.lines.find((l) => l.n === n) : undefined;
+  if (line) return iterateOnLine(row, line);
+  return n === undefined || n === row.item?.n ? row : undefined;
+}
+
 export function iterateHere(topic: IterateTopicLike | null | undefined, topics: readonly IterateTopicLike[]): IterateHere | undefined {
   const row = iterateRowOf(topic, topics);
   const mark = topic?.iterate;
@@ -42,7 +61,8 @@ export function iterateHere(topic: IterateTopicLike | null | undefined, topics: 
   const { job: n, state } = mark;
   // Where jobs are picked it is about that, whatever else goes on.
   if (mark.role === 'pick' && !state) return { row: { ...row, name: topic.title || row.name, phase: 'choose', item: undefined, wait: undefined } };
-  if (state === undefined && (n === undefined || n === row.item?.n)) return { row };
+  const at = state === undefined ? underWay(row, n) : undefined;
+  if (at) return { row: at };
   // Its worker's topic is named after the job, its reviewer's only after the number. A job with no
   // state is taken to wait: besides the one under way, only those that do are kept in the list.
   const named = n === undefined ? topic : topics.find((t) => t.iterate?.id === mark.id && t.iterate.job === n && t.iterate.role === 'worker');
@@ -66,8 +86,17 @@ export function iterateNeeds(row: IteratePanelRow): boolean {
 
 /** It only waits for a time that a person can cut short (core/iterate.ts `go`): not for a quota, nor for the person to finish. */
 export function iterateCanGo(row: IteratePanelRow): boolean {
-  return row.status === 'running' && row.wait?.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
+  if (row.status !== 'running' || !row.wait) return false;
+  // Not a wait of the loop's own: it has jobs looked for, where there is something to look for or to write out.
+  if (byClock(row)) return row.phase === 'rest' && row.canPick === true;
+  return row.wait.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
 }
+
+/** It waits for a time that was set, when to look for jobs, its hours, or that of a job; or it looks for none by itself. */
+const byClock = ({ wait }: IteratePanelRow): boolean => wait?.why === 'look' || wait?.why === 'rough' || wait?.why === 'hours' || (wait?.why === 'turn' && wait.until !== undefined);
+
+/** What the button for that says. */
+export const iterateGo = (row: IteratePanelRow): string => tr(byClock(row) ? 'iter.when.go' : 'iter.go');
 
 function iterateElapsed(ms: number): string {
   const m = Math.max(0, Math.floor(ms / 60_000));
@@ -78,7 +107,7 @@ function iterateElapsed(ms: number): string {
 
 /** How long the job in hand, or the picking of one, has taken, but beside a time that is waited for, where it would read as part of that. */
 export function iterateFor(row: IteratePanelRow, now: number): string {
-  const at = row.item ?? row.pick;
+  const at = several(row) ? undefined : (row.item ?? row.pick);
   return row.status === 'running' && at && row.wait?.until === undefined ? iterateElapsed(now - at.since) : '';
 }
 
@@ -105,6 +134,7 @@ const PAUSES = {
   foreign: 'iter.pause.foreign',
   agent: 'iter.pause.agent',
   topic: 'iter.pause.topic',
+  after: 'iter.pause.after',
 } as const satisfies Record<NonNullable<IteratePanelRow['pause']>['why'], MessageKey>;
 
 const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why'], MessageKey>>> = {
@@ -114,17 +144,33 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
   none: 'iter.wait.none',
   trouble: 'iter.wait.trouble',
   fruitless: 'iter.wait.fruitless',
+  hours: 'iter.when.hours',
+  look: 'iter.when.look',
+  rough: 'iter.when.rough',
+  turn: 'iter.when.job',
 };
 
 export function pauseText(row: IteratePanelRow): string {
-  return row.pause ? tr(PAUSES[row.pause.why], { branch: row.project.branch }) : '';
+  const { pause } = row;
+  if (!pause) return '';
+  const say = (why: keyof typeof PAUSES): string => tr(PAUSES[why], { branch: row.project.branch });
+  return pause.over ? tr('iter.pause.over', { why: say(pause.why), before: say(pause.over.why) }) : say(pause.why);
+}
+
+/** A time by the clock of the gateway's schedules, which is named where it is not the reader's. */
+export function iterateTime(at: number, now: number, tz: string): string {
+  const time = ageClock(at, new Date(now), tz);
+  return foreignZone({ tz }) ? tr('iter.inZone', { time, tz }) : time;
 }
 
 function waitText(row: IteratePanelRow, now: number): string | undefined {
   const { why, role, until } = row.wait ?? {};
   if (why === 'machine') return tr('iter.wait.machine');
+  if (why === 'stopped') return tr('iter.wait.stopped');
+  if (why === 'queue') return tr('iter.wait.queue');
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
-  const time = until !== undefined && until > now ? ageClock(until, new Date(now)) : undefined;
+  if (why === 'look' && until === undefined) return tr('iter.when.never');
+  const time = until !== undefined && until > now ? iterateTime(until, now, row.tz) : undefined;
   if (why === 'entry') return time === undefined ? tr('iter.wait.entry') : tr('iter.wait.entryRest', { time });
   const key = why && time !== undefined ? WAITS[why] : undefined;
   return key && time !== undefined ? tr(key, { who: iterateRole(role), time }) : undefined;
@@ -150,7 +196,8 @@ export function iterateState(row: IteratePanelRow, now: number): { tone: Iterate
   }
   if (row.status === 'draft') return draftState(row, now);
   const waits = waitText(row, now);
-  if (waits) return { tone: 'wait', text: waits };
+  if (waits) return { tone: row.wait?.why === 'stopped' ? 'attn' : 'wait', text: waits };
+  if (several(row)) return { tone: 'run', text: tr('iter.several', { count: row.lines.length }) };
   const redo = row.phase === 'work' && (row.item?.sentBack ?? 0) > 0;
   return { tone: row.phase === 'rest' ? 'wait' : 'run', text: tr(redo ? 'iter.step.redo' : STEPS[row.phase]) };
 }
@@ -173,8 +220,11 @@ export function iterateOutcome(outcome: Outcome, branch: string): string {
   return tr(`iter.out.${outcome}`, { branch });
 }
 
+/** The same of a record: where nobody checked it, it cannot have failed that. */
+export const iterateCameTo = ({ outcome, unchecked }: Pick<IterateRecord, 'outcome' | 'unchecked'>, branch: string): string => (unchecked && outcome === 'rejected' ? tr('iterate.check.rejected') : iterateOutcome(outcome, branch));
+
 export function iterateJob(row: IteratePanelRow): string {
-  return row.item ? tr('iter.job', { n: row.item.n }) : '';
+  return row.item && !several(row) ? tr('iter.job', { n: row.item.n }) : '';
 }
 
 export function iterateWaiting(row: IteratePanelRow): string {

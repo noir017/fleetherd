@@ -7,45 +7,58 @@ import {
   DESKS,
   ITERATE,
   jobOf,
-  lineFree,
+  lineNo,
   lineOf,
+  linesOf,
+  outOfPlace,
   owedAt,
-  phaseOf,
   placeOf,
+  postOf,
   resolveRole,
   roleAt,
+  several,
   shelfOf,
   turnOf,
+  waitingItems,
   type Desk,
+  type FurtherLine,
   type HandIn,
+  type IterateEntry,
   type IterateItem,
   type Iteration,
+  type JobRole,
   type ResolvedRole,
   type Role,
   type RoleDefault,
   type TurnKind,
 } from '../core/iterate.js';
-import { CANDIDATES } from '../core/iterate-entries.js';
-import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
-import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText } from '../core/iterate-hand-in.js';
-import { STOCK } from '../core/iterate-list.js';
+import { afterOwed } from '../core/iterate-after.js';
+import { judged } from '../core/iterate-check.js';
+import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
+import { landingOf, quotaHold, quotaNear, stepsIn, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
+import { endsUnnamed, handInBlock, handInBlocks, listRefusal, noCheckText, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, sayText, type MessageContext } from '../core/iterate-messages.js';
 import { chatBrief, chatMessage, pickContext, pickMessage, pickNudge, shownPage, type PickContext } from '../core/iterate-pick.js';
-import { pickedAll, repeats } from '../core/iterate-picking.js';
+import { beyondRoom, pickedAll, repeats } from '../core/iterate-picking.js';
 import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type Say, type TurnEndFact } from '../core/iterate-reduce.js';
+import { dueNow, routinesOf } from '../core/iterate-routine.js';
+import { closedUntil, goalOf, nextOf } from '../core/iterate-when.js';
+import { titleOf } from '../core/iterate-text.js';
 import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
-import type { ConversationId, TurnUsage, TurnOutcome } from '../types.js';
+import type { ConversationId, QuotaPool, TurnUsage, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
-import { CalledOff, commandRunner, IterateCopies, scrub, type RunCommand } from './iterate-git.js';
+import { oneGateway } from './iterate-gateway.js';
+import { CalledOff, COMMAND_MS, commandRunner, IterateCopies, scrub, type Beside, type CopyName, type RunCommand } from './iterate-git.js';
+import { copyDir, LINES } from './iterate-tree.js';
 import { pageResult, recordsResult, savePage, writePageResult } from './iterate-page.js';
 import type { IterateStore } from './iterate-store.js';
-import { IterateTopics, type Seat } from './iterate-topics.js';
+import { IterateTopics, jobAt, type Seat } from './iterate-topics.js';
 import { listResult, showResult } from './iterate-view.js';
 import type { Introduction, PersonWords } from './turn-senders.js';
 import type { Workspace } from './workspace.js';
@@ -62,7 +75,10 @@ import type { Workspace } from './workspace.js';
  */
 
 type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
+type DueStep = Exclude<Step, { do: 'wait' }>;
 type SendStep = Extract<Step, { do: 'send' }>;
+/** Whose turn it is with a step: the job's it is for, or 0 where it is for none under way. */
+const laneOf = (step: Step): number => (step.do === 'prepare' || step.do === 'merge' || (step.do === 'send' && step.n !== undefined) ? step.n! : 0);
 type EndedEvent = Extract<IterateEvent, { type: 'ended' }>;
 
 /** A turn's hooks fire before it has unwound. */
@@ -79,6 +95,8 @@ const UNREAD_MS = 5 * 60_000;
 const MAX_STEPS = 40;
 /** How long a deletion waits for the turns it stopped to unwind. */
 const UNWIND_MS = 10_000;
+/** So many texts with a command in them are remembered. */
+const COMMANDING = 20;
 
 /** The status page of before may be as long as anybody made it: all of it is kept. */
 const OLD_PAGE_BYTES = 4 * 1024 * 1024;
@@ -126,6 +144,9 @@ export interface IterateDeps {
 interface Pump {
   running: boolean;
   again: boolean;
+  /** The steps that are being done beside it, each by its lane (`laneOf`), and how many each lane has had without waiting for anybody. */
+  doing: Map<number, DueStep['do']>;
+  inARow: Map<number, number>;
   timer?: { cancel(): void; at: number };
 }
 
@@ -153,12 +174,43 @@ interface Blocks {
   wrong?: string[];
 }
 
+const allTaken = ({ refused, unsaved, wrong }: Blocks): boolean => !refused && !unsaved && !wrong?.length;
+
+/** One of an iteration's desks, with the job for one of a job's two, and the line that is on. */
+interface Place {
+  desk: Desk;
+  n?: number;
+  line: 1 | FurtherLine;
+}
+
+/** Every desk there is now. */
+const placesOf = (it: Iteration): Place[] => [
+  { desk: 'main', line: 1 },
+  { desk: 'pick', line: 1 },
+  ...it.lines.flatMap(({ n }) => (['worker', 'reviewer'] as const).map((desk) => ({ desk, n, line: lineNo(jobOf(it, n)) }))),
+];
+
+const ofJob = ({ n }: Pick<Place, 'n'>): { n?: number } => (n === undefined ? {} : { n });
+
+/** Where somebody sits, or sat: a job that is over is on no line. */
+function placeAt(it: Iteration, seat: Seat): Place {
+  if (seat.role === 'main' || seat.role === 'pick') return { desk: seat.role, line: 1 };
+  const n = jobAt(it, seat);
+  return { desk: seat.role, n, line: lineNo(jobOf(it, n)) };
+}
+
+/** The job on a line, by the line's number. */
+const onLine = (it: Iteration, line: 1 | FurtherLine): IterateEntry | undefined => it.lines.flatMap((l) => jobOf(it, l.n) ?? []).find((e) => lineNo(e) === line);
+
 /** Who gets a message, and how. */
 interface Lane {
   who: RoleDefault;
   /** In a cleared conversation, which knows only what the message says. */
   fresh: boolean;
 }
+
+/** Whose directory each copy is; in `merge` nobody works but the gateway. */
+const SITS_IN: Record<CopyName, readonly Desk[]> = { main: ['main', 'pick'], merge: [], work: ['worker'], check: ['reviewer'] };
 
 /** The project's branch holds something from a copy that nobody but the program should have put there: the iteration has been paused. */
 class ForeignCommits extends Error {}
@@ -167,10 +219,10 @@ export class IterateService {
   readonly topics: IterateTopics;
   private readonly pumps = new Map<string, Pump>();
   private readonly copies = new Map<string, { made: IterateCopies; remote: RemoteHost | undefined }>();
-  /** One at a time in an iteration's copies: a job being landed and the round's own steps share them. */
+  /** What goes on, or is to, in each copy of an iteration (`inCopy`), and with its project: one thing at a time in each. */
   private readonly locks = new Map<string, Promise<unknown>>();
-  /** What runs in an iteration's copies, and the step it is for: absent for a job being landed, which the loop moving on does not call off. */
-  private readonly aborts = new Map<string, { ctl: AbortController; gen?: number }>();
+  /** What runs in a copy, and the step it is for: absent for what the loop moving on does not call off, a job being landed above all. */
+  private readonly aborts = new Map<string, { id: string; ctl: AbortController; gen?: number }>();
   private readonly listeners = new Set<() => void>();
   private readonly seen = new Map<ConversationId, Seen>();
   /** Since when a conversation has had nothing but background work going. */
@@ -180,7 +232,25 @@ export class IterateService {
   private readonly landing = new Set<string>();
   /** The accepted job that did not get through, how often, and when it is tried again. */
   private readonly landTries = new Map<string, { n: number; fails: number; at: number }>();
+  /** The same of the person's command for once work is in, while it could not be started. */
+  private readonly afterTries = new Map<string, { fails: number; at: number }>();
+  /** By iteration, what scheduled tasks sent that has a command in it, the last few: an agent may show one it read when the next has taken its place. */
+  private readonly commanding = new Map<string, string[]>();
   private readonly removing = new Set<string>();
+  /** Iterations whose merge waits for one of another iteration of the same project (`inProject`). */
+  private readonly queued = new Set<string>();
+  /** Iterations in whose project something went in that the main agent's copy does not have yet. */
+  private readonly behind = new Set<string>();
+  /** Iterations that may have copies of lines there are no more of. */
+  private readonly spare = new Set<string>();
+  /** The jobs that wait and are known to go onto a commit of the project's, and which; and the iterations where that is being looked at. */
+  private readonly fits = new Map<string, string>();
+  private readonly shelfChecks = new Set<string>();
+  /** When each iteration's project was last looked at, and where that is being done for the sake of the shelf alone: one that is slow must not have others line up behind it. */
+  private readonly synced = new Map<string, number>();
+  private readonly watching = new Set<string>();
+  /** Iterations whose results were seen to by this process. */
+  private readonly lookedAt = new Set<string>();
   /** Iterations whose main topic is just being cleared. */
   private readonly clearing = new Set<string>();
   /** The conversation each desk last had, by iteration: what that knows of its agent's quota is all the next one has to go by. */
@@ -190,6 +260,8 @@ export class IterateService {
   /** Nothing new begins; what ends is still taken in. */
   private held = false;
   private stopped = false;
+  /** Aborted with that, for what goes on in the copies. */
+  private readonly stopping = new AbortController();
   private stopSweep?: () => void;
 
   constructor(readonly deps: IterateDeps) {
@@ -208,15 +280,21 @@ export class IterateService {
 
   start(): void {
     for (const it of this.deps.store.list()) {
+      // First in line for the copy it runs in.
+      if (it.after?.ran !== undefined) void this.afterLeft(it, it.after.ran);
+      this.keepOnce(it);
+      this.spare.add(it.id);
       this.poke(it.id);
       void this.topics.paint(it.id);
     }
     const sweep = (): void => {
       this.stopSweep = this.deps.clock.schedule(sweep, SWEEP_MS);
       for (const it of this.deps.store.list()) {
+        this.keepOnce(it);
         // One that is over still lands what the person takes, and answers them.
-        if (it.status !== 'ended' || it.talk !== undefined || shelfOf(it).some((i) => i.shelf === 'accepted')) this.poke(it.id);
+        if (it.status !== 'ended' || it.talk !== undefined || it.after || shelfOf(it).some((i) => i.shelf === 'accepted')) this.poke(it.id);
         else this.clearAway(it.id);
+        this.watchProject(it);
         void this.topics.paint(it.id);
         this.card(it);
       }
@@ -232,10 +310,16 @@ export class IterateService {
   stop(): void {
     this.held = true;
     this.stopped = true;
+    this.stopping.abort();
     this.stopSweep?.();
     this.topics.stop();
     for (const p of this.pumps.values()) p.timer?.cancel();
     for (const a of this.aborts.values()) a.ctl.abort();
+  }
+
+  /** The person's commands for once work is in that run now: a restart waits for them, since they cannot be done over like a check. */
+  commandsRunning(): number {
+    return this.deps.store.list().filter((it) => it.after?.ran !== undefined).length;
   }
 
   /** What a conversation is to an iteration, or was: also when its job is long over. */
@@ -253,7 +337,7 @@ export class IterateService {
     const it = seat && this.deps.store.get(seat.id);
     if (key === undefined || !it) return undefined;
     if (seat.role === 'main') return { key, since: it.mainSince ?? it.createdAt };
-    return { key, since: (this.topics.sits(seat, key) ? (seat.role === 'pick' ? it.round.at : jobOf(it)?.startedAt) : undefined) ?? Infinity };
+    return { key, since: (this.topics.sits(seat, key) ? (seat.role === 'pick' ? it.round.at : jobOf(it, jobAt(it, seat))?.startedAt) : undefined) ?? Infinity };
   }
 
   /** Something about a conversation changed: its turn ended, asks a question, or its background work is over. */
@@ -288,8 +372,9 @@ export class IterateService {
   private pass(key: ConversationId, at: Seat, words: PersonWords): boolean {
     const text = [words.text.trim(), ...words.attachments.map((a) => `[${a}]`)].filter(Boolean).join('\n');
     if (!text) return false;
-    const over = at.role !== 'main' && at.role !== 'pick' && !this.topics.sits(at, key) ? { over: at.n !== undefined ? { n: at.n } : {} } : {};
-    this.dispatch(at.id, { type: 'said', role: at.role, text, ...over });
+    const job = at.role !== 'main' && at.role !== 'pick';
+    const over = job && !this.topics.sits(at, key) ? { over: at.n !== undefined ? { n: at.n } : {} } : {};
+    this.dispatch(at.id, { type: 'said', role: at.role, ...(job && at.n !== undefined ? { n: at.n } : {}), text, ...over });
     return true;
   }
 
@@ -336,7 +421,7 @@ export class IterateService {
         const it = this.deps.store.get(at.id);
         if (why && it) this.topics.post(it, why);
       });
-    } else this.dispatch(at.id, { type: 'forgot', role: at.role });
+    } else this.dispatch(at.id, { type: 'forgot', role: at.role, ...(at.n !== undefined ? { n: at.n } : {}) });
     this.poke(at.id, SETTLE_MS);
     return true;
   }
@@ -429,11 +514,8 @@ export class IterateService {
     const r = reduce(before, ev, this.deps.clock.now());
     this.deps.store.save(r.it, r.records);
     for (const e of r.dropped) console.log(`[iterate] ${id}: #${e.n} "${e.title}" is off the list: more than ${CANDIDATES} small things from checks are on it, and this was the oldest`);
-    const running = this.aborts.get(id);
-    if (running?.gen !== undefined && !owedAt(r.it, running.gen)) running.ctl.abort();
-    if (phaseOf(before) === 'check' && phaseOf(r.it) !== 'check') this.tidy(id, 'reviewer');
-    const job = jobOf(before);
-    if (job && !lineOf(r.it, job.n)) this.tidy(id, 'worker');
+    for (const a of this.aborts.values()) if (a.id === id && a.gen !== undefined && !owedAt(r.it, a.gen)) a.ctl.abort();
+    this.partsOver(before, r.it);
     for (const say of r.say) this.say(r.it, say);
     if ((r.it.gone?.length ?? 0) > (before.gone?.length ?? 0)) this.poke(id, SETTLE_MS);
     this.notify();
@@ -441,13 +523,48 @@ export class IterateService {
     return r.it;
   }
 
+  /** The result of a scheduled task goes on the list (security invariant 6: which one's, only a person says). `gone`: this one is over, or deleted. */
+  bring(id: string, from: Brought): 'added' | 'updated' | 'gone' {
+    const was = this.deps.store.get(id);
+    if (!was || was.status === 'ended') return 'gone';
+    if (/\biterate\b/i.test(from.text)) this.commanding.set(id, [...(this.commanding.get(id) ?? []).filter((text) => text !== from.text), from.text].slice(-COMMANDING));
+    const it = this.dispatch(id, { type: 'bring', ...from }) ?? was;
+    this.poke(id);
+    return it.entries.length > was.entries.length ? 'added' : 'updated';
+  }
+
+  /** Something that task brought since then is on the list as it came. */
+  hasBrought(id: string, task: string, since: number): boolean {
+    return this.deps.store.get(id)?.entries.some((e) => e.task === task && e.at >= since) === true;
+  }
+
+  /** Clears away after whoever's part a change ended, and lets go what was kept for the person of a job that is over. */
+  private partsOver(before: Iteration, it: Iteration): void {
+    for (const { n, phase } of before.lines) {
+      const line = lineNo(jobOf(before, n));
+      const now = lineOf(it, n);
+      // Before its agent is ended, which waits for a turn: this one is for nothing now.
+      if (phase === 'check' && now?.phase === 'merge' && !judged(before, jobOf(before, n)!)) this.callOff(it, n);
+      if (!now || (phase === 'check' && now.phase !== 'check')) this.tidy(it.id, 'reviewer', line);
+      if (!now) this.tidy(it.id, 'worker', line);
+    }
+    if (linesOf(it) < LINES && (linesOf(it) < linesOf(before) || before.lines.some((l) => !lineOf(it, l.n) && lineNo(jobOf(before, l.n)) > linesOf(it)))) this.spare.add(it.id);
+    if (before.entries.some((e) => e.commit !== undefined && !it.entries.some((x) => x.n === e.n))) this.letResultsGo(it.id);
+  }
+
+  /** Its check was called off: whatever its agent still says is about nothing. */
+  private callOff(it: Iteration, n: number): void {
+    const key = this.keyOf(it, 'reviewer', n);
+    if (key && (this.turning(key) || this.deps.registry.activityOf(key)?.retry)) this.stopTurn(key, 'its check is called off');
+  }
+
   add(it: Iteration): void {
     this.deps.store.save(it);
     this.notify();
   }
 
-  keyOf(it: Iteration, desk: Desk): ConversationId | undefined {
-    return this.topics.keyOf(it, desk);
+  keyOf(it: Iteration, desk: Desk, n?: number): ConversationId | undefined {
+    return this.topics.keyOf(it, desk, n);
   }
 
   copiesOf(it: Iteration): IterateCopies {
@@ -457,15 +574,22 @@ export class IterateService {
     if (had && had.remote === machine.remote) return had.made;
     const made = new IterateCopies({
       id: it.id,
-      ws: machine.ws(it.project.dir),
+      ws: oneGateway(machine.ws(it.project.dir), { stopping: this.stopping.signal, running: path.join(this.deps.store.dirOf(it.id), 'running') }),
       project: it.project,
+      main: (this.deps.store.get(it.id) ?? it).mainSha,
       home: it.home,
       // Commands only a person wrote, run without the gateway's secrets (security invariant 5).
       run: this.deps.runner?.(it) ?? commandRunner(machine.remote, path.join(this.deps.store.dirOf(it.id), 'commands')),
       locale: () => localeOf(this.deps.config),
+      jobs: () => this.resultsOf(it.id),
+      atWork: () => this.anyBusy(this.deps.store.get(it.id) ?? it),
       // Its process works in the directory that was put aside: it is started again with its next message.
-      replaced: (name) => {
-        for (const desk of name === 'main' ? (['main', 'pick'] as const) : [name === 'work' ? ('worker' as const) : ('reviewer' as const)]) this.putDown(it.id, desk);
+      replaced: (name, line) => {
+        for (const desk of SITS_IN[name]) this.putDown(it.id, desk, line as 1 | FurtherLine);
+      },
+      adrift: () => {
+        this.behind.add(it.id);
+        this.poke(it.id, SETTLE_MS);
       },
     });
     this.copies.set(it.id, { made, remote: machine.remote });
@@ -506,43 +630,66 @@ export class IterateService {
   // ── what is due ──
 
   facts(it: Iteration): Facts {
-    const busy: Partial<Record<Desk, boolean>> = {};
-    for (const desk of DESKS) if (this.busy(it, desk)) busy[desk] = true;
+    const busy: Facts['busy'] = {};
+    for (const { desk, n, line } of placesOf(it)) if (this.busy(it, desk, n, line)) busy[postOf(desk, line)] = true;
     const quotaUntil: Partial<Record<Desk, number>> = {};
+    const free = it.lines.length < linesOf(it);
     for (const desk of DESKS) {
       // Whoever is about to be sent something, and before a job is taken up whoever would do it.
-      const until = turnOf(it, desk)?.sent === false || (desk === 'worker' && lineFree(it)) ? this.quotaUntil(it, desk) : undefined;
+      const sends = placesOf(it).some((p) => p.desk === desk && turnOf(it, desk, p.n)?.sent === false);
+      const until = sends || (desk === 'worker' && free) ? this.quotaUntil(it, desk) : undefined;
       if (until !== undefined) quotaUntil[desk] = until;
     }
-    return { busy, offline: this.offline(it), quotaUntil };
+    return { busy, offline: this.offline(it), quotaUntil, tz: this.deps.tz, ...(this.quotaNear(it) ? { quotaNear: true } : {}) };
   }
 
   private quotaUntil(it: Iteration, desk: Desk): number | undefined {
+    return quotaHold(this.quotaOf(it, desk), it.settings.quotaFloor, this.deps.clock.now());
+  }
+
+  /** Of those that do the jobs, and check them where that is done. With one line nothing hangs on it. */
+  private quotaNear(it: Iteration): boolean {
+    const desks: Desk[] = it.settings.verify === 'none' ? ['worker'] : ['worker', 'reviewer'];
+    return linesOf(it) > 1 && desks.some((desk) => quotaNear(this.quotaOf(it, desk), it.settings.quotaFloor));
+  }
+
+  private quotaOf(it: Iteration, desk: Desk): readonly QuotaPool[] {
     const who = this.resolve(it, roleAt(desk));
-    if (!who.ok) return undefined;
+    if (!who.ok) return [];
     // A new job has no conversation yet. Without what one knows of its account and its model, every window of the agent's counts.
     const key = this.lastRan.get(`${it.id}/${desk}`) ?? this.keyOf(it, desk) ?? (`iterate#${it.id}#${desk}` as ConversationId);
-    return quotaHold(this.deps.registry.quotaOf(key, who.value.agent) ?? [], it.settings.quotaFloor, this.deps.clock.now());
+    return this.deps.registry.quotaOf(key, who.value.agent) ?? [];
   }
 
   /**
    * A turn is running or about to, a question is open, or it waits for something that will wake it;
-   * at the desk as it is now, and where it was before: the person may still be talking there.
+   * at the desk as it is now, for one of a job's two with the job `n` on that `line`, and where it was
+   * before: the person may still be talking there.
    */
-  private busy(it: Iteration, desk: Desk): boolean {
-    const key = this.keyOf(it, desk);
-    if (key && this.occupied(it, desk, key)) return true;
-    return desk !== 'main' && this.topics.former(it, desk).some((f) => this.turning(f.key) || this.backgroundOf(it, f.at, f.key) === 'awaited');
+  private busy(it: Iteration, desk: Desk, n: number | undefined, line: 1 | FurtherLine): boolean {
+    const key = this.keyOf(it, desk, n ?? 0);
+    if (key && this.occupied(it, desk, n, key)) return true;
+    return desk !== 'main' && this.topics.former(it, desk).some((f) => f.line === line && (this.turning(f.key) || this.backgroundOf(it, f.at, f.key) === 'awaited'));
   }
 
-  private occupied(it: Iteration, desk: Desk, key: ConversationId): boolean {
+  /** At a desk that is no line's. */
+  private busyAt(it: Iteration, desk: 'main' | 'pick'): boolean {
+    return this.busy(it, desk, undefined, 1);
+  }
+
+  private anyBusy(it: Iteration): boolean {
+    const lines = Array.from({ length: LINES }, (_, i) => (i + 1) as 1 | FurtherLine);
+    return this.busyAt(it, 'main') || this.busyAt(it, 'pick') || lines.some((line) => (['worker', 'reviewer'] as const).some((desk) => this.busy(it, desk, onLine(it, line)?.n, line)));
+  }
+
+  private occupied(it: Iteration, desk: Desk, n: number | undefined, key: ConversationId): boolean {
     if (this.turning(key) || this.deps.registry.activityOf(key)?.retry) {
       this.background.delete(key);
       return true;
     }
     // Whoever picks hands in one job after another: what it waits for may bring the next.
-    const done = desk === 'pick' ? pickedAll(it, STOCK) : handedIn(it, desk);
-    return !done && this.backgroundOf(it, placeOf(it, desk)!, key) === 'awaited';
+    const done = desk === 'pick' ? pickedAll(it, goalOf(it.settings.look, linesOf(it))) : handedIn(it, desk, n);
+    return !done && this.backgroundOf(it, placeOf(it, desk, n)!, key) === 'awaited';
   }
 
   private turning(key: ConversationId): boolean {
@@ -595,7 +742,7 @@ export class IterateService {
   }
 
   private pumpOf(id: string): Pump {
-    const p = this.pumps.get(id) ?? { running: false, again: false };
+    const p = this.pumps.get(id) ?? { running: false, again: false, doing: new Map(), inARow: new Map() };
     this.pumps.set(id, p);
     return p;
   }
@@ -612,7 +759,9 @@ export class IterateService {
         void this.land(id);
         await this.goOn(id);
       } while (p.again && !this.stopped);
+      this.catchUp(id);
       this.clearAway(id);
+      void this.checkShelf(id);
     } catch (e) {
       console.error(`[iterate] ${id}:`, e instanceof Error ? e.message : e);
       this.wake(id, SWEEP_MS);
@@ -631,9 +780,10 @@ export class IterateService {
   private async advance(id: string): Promise<boolean> {
     const it = this.deps.store.get(id);
     if (!it) return false;
-    const over = this.offline(it) ? undefined : DESKS.find((desk) => this.ended(it, desk));
+    const over = this.offline(it) ? undefined : placesOf(it).find((p) => this.ended(it, p));
     if (over) return this.collect(it, over);
     if (this.held || it.status === 'ended') return false;
+    if (this.takeDue(id)) return true;
     if (it.status === 'running' && this.lostTopic(it)) {
       this.dispatch(id, { type: 'problem', why: 'topic' });
       return true;
@@ -644,11 +794,63 @@ export class IterateService {
       return true;
     }
     const steps = this.stepsNow(it);
-    const step = firstOf(steps);
-    if (step.do !== 'wait') return this.take(it, step);
-    const until = Math.min(...[steps.main, steps.line, steps.pick].map((s) => (s.do === 'wait' ? (s.until ?? Infinity) : Infinity)));
+    if (await this.takeNext(it, steps)) return true;
+    const until = Math.min(this.nextRoutine(it), ...stepsIn(steps).map((s) => (s.do === 'wait' ? (s.until ?? Infinity) : Infinity)));
     if (until < Infinity) this.wake(id, Math.max(1_000, Math.min(until - this.deps.clock.now(), 6 * 60 * 60_000)));
     return false;
+  }
+
+  /**
+   * With one line what is due is done one after another, but for a merge, which can wait for another iteration's and
+   * have checks that take half an hour: whoever picks or talks has nothing to do with that. With several each line has
+   * its own, and holds up neither the others nor what is no line's. False: there is nothing to begin now.
+   */
+  private async takeNext(it: Iteration, steps: Steps): Promise<boolean> {
+    const { doing, inARow } = this.pumpOf(it.id);
+    const all = stepsIn(steps);
+    for (const lane of [0, ...it.lines.map((l) => l.n)]) if (!doing.has(lane) && all.every((s) => laneOf(s) !== lane || s.do === 'wait')) inARow.delete(lane);
+    const next = all.find((s): s is DueStep => s.do !== 'wait' && !doing.has(laneOf(s)));
+    if (!next) return false;
+    // What is left of several lines is let finish first.
+    if (!several(it) && next.do !== 'merge') return [...doing.values()].every((d) => d === 'merge') && this.take(it, next);
+    if (next.do === 'begin' || next.do === 'pick') return this.take(it, next);
+    this.takeBeside(it, next);
+    return true;
+  }
+
+  private takeBeside(it: Iteration, step: DueStep): void {
+    const p = this.pumpOf(it.id);
+    const lane = laneOf(step);
+    const times = (p.inARow.get(lane) ?? 0) + 1;
+    p.inARow.set(lane, times);
+    p.doing.set(lane, step.do);
+    const over = (more: boolean): void => {
+      p.doing.delete(lane);
+      if (more && this.deps.store.get(it.id)) this.poke(it.id);
+    };
+    if (times > MAX_STEPS) {
+      console.error(`[iterate] ${it.id}: ${MAX_STEPS} steps ${lane ? `for job ${lane} ` : ''}and still not waiting for anybody; looking again in a minute`);
+      p.inARow.delete(lane);
+      this.deps.clock.schedule(() => over(true), SWEEP_MS);
+      return;
+    }
+    void this.take(it, step).then(over, (e: unknown) => {
+      console.error(`[iterate] ${it.id}:`, messageOf(e));
+      this.deps.clock.schedule(() => over(true), SWEEP_MS);
+    });
+  }
+
+  /** Puts on record what has come due, and what comes of it on the list with it. False: nothing has. */
+  takeDue(id: string): boolean {
+    const it = this.deps.store.get(id);
+    const due = it && dueNow(it, this.deps.tz, this.deps.clock.now(), localeOf(this.deps.config));
+    if (due) this.dispatch(id, { type: 'due', due });
+    return due !== undefined;
+  }
+
+  private nextRoutine(it: Iteration): number {
+    const now = this.deps.clock.now();
+    return Math.min(...(it.status === 'running' ? (it.routines ?? []) : []).map((r) => (r.off ? undefined : nextOf(r.cron, this.deps.tz, now)) ?? Infinity));
   }
 
   private lostTopic(it: Iteration): boolean {
@@ -659,8 +861,8 @@ export class IterateService {
   // ── the end of a turn ──
 
   /** Whether anything is to be taken from the turn at that desk: it owes an answer, talked with the person, or handed something in. */
-  private due(it: Iteration, desk: Desk): boolean {
-    const turn = turnOf(it, desk);
+  private due(it: Iteration, { desk, n }: Place): boolean {
+    const turn = turnOf(it, desk, n);
     const asked = turn?.sent === true;
     // Over, it still answers the person.
     if (desk === 'main') return it.talk !== undefined || (asked && it.status !== 'ended');
@@ -669,41 +871,45 @@ export class IterateService {
   }
 
   /** … and it is done. */
-  private ended(it: Iteration, desk: Desk): boolean {
-    const key = this.keyOf(it, desk);
+  private ended(it: Iteration, at: Place): boolean {
+    const key = this.keyOf(it, at.desk, at.n);
     if (!key) return false;
     const seen = this.seen.get(key);
-    if (!this.due(it, desk)) return false;
-    if (this.busy(it, desk)) return false;
+    if (!this.due(it, at)) return false;
+    if (this.busy(it, at.desk, at.n, at.line)) return false;
     return seen?.since === undefined || seen.end !== undefined || this.deps.clock.now() - seen.since > STARTING_MS;
   }
 
-  private async collect(it: Iteration, role: Desk): Promise<boolean> {
-    const key = this.keyOf(it, role)!;
+  private async collect(it: Iteration, at: Place): Promise<boolean> {
+    const { desk: role, n } = at;
+    const key = this.keyOf(it, role, n)!;
     // Taken off first: what begins while the copies are read is another turn's.
     const seen = this.seen.get(key) ?? {};
     this.seen.delete(key);
-    const facts = await this.factsOf(it, role, key);
+    const facts = await this.factsOf(it, at, key);
     if (!facts) {
       this.seen.set(key, { ...seen, ...this.seen.get(key) });
       this.wake(it.id, SWEEP_MS);
       return false;
     }
-    const since = seen.since ?? this.askedAt(it, role);
+    const since = seen.since ?? this.askedAt(it, at);
     const end = this.endOf(key, seen, since);
     const { outcome, line, reply } = this.saidIn(key, since);
-    const { refused, unsaved, paged, took, wrong = [] } = await this.takeBlocks(it, role, reply, seen, end);
+    const blocks = await this.takeBlocks(it, at, reply, seen, end);
+    const { refused, unsaved, paged, took, wrong = [] } = blocks;
+    // What could not be looked at any more is no fault of the turn's: the next process does all of it again.
+    if (this.stopped) return false;
     // The file as it was before the block: what is on it now is on record.
     if (paged || unsaved) delete facts.page;
-    if (end.kind === 'done' && !refused && !unsaved && !wrong.length && this.carriesOn(this.deps.store.get(it.id) ?? it, role, key, facts)) {
+    if (end.kind === 'done' && allTaken(blocks) && this.carriesOn(this.deps.store.get(it.id) ?? it, at, key, facts)) {
       this.seen.set(key, { ...seen, ...this.seen.get(key) });
       this.wake(it.id, SWEEP_MS);
       return false;
     }
-    const why = refused ?? (seen.handed ? undefined : this.unnamedBlock(this.deps.store.get(it.id) ?? it, role, reply));
+    const why = refused ?? (seen.handed ? undefined : this.unnamedBlock(this.deps.store.get(it.id) ?? it, at, reply));
     const not = [unsaved, ...wrong, why].filter((w) => w !== undefined);
     this.answerChat(it, role, took, not);
-    this.dispatch(it.id, { type: 'ended', role, end, at: outcome?.at, reply, line, ...(role === 'pick' ? { took, wrong: not } : { refused: why, unsaved }), ...facts });
+    this.dispatch(it.id, { type: 'ended', role, ...ofJob(at), end, at: outcome?.at, reply, line, ...(role === 'pick' ? { took, wrong: not } : { refused: why, unsaved }), ...facts });
     return true;
   }
 
@@ -714,19 +920,20 @@ export class IterateService {
   }
 
   /** It has nothing to show yet and something of its own still running, a build perhaps: a reminder now would only interrupt that. */
-  private carriesOn(it: Iteration, role: Desk, key: ConversationId, facts: Partial<EndedEvent>): boolean {
-    if (turnOf(it, role)?.sent !== true || handedIn(it, role) || (role === 'worker' && committed(it, facts) && !facts.dirty?.length)) return false;
-    return this.backgroundOf(it, placeOf(it, role)!, key) !== undefined;
+  private carriesOn(it: Iteration, { desk, n }: Place, key: ConversationId, facts: Partial<EndedEvent>): boolean {
+    if (turnOf(it, desk, n)?.sent !== true || handedIn(it, desk, n) || (desk === 'worker' && committed(jobOf(it, n), facts) && !facts.dirty?.length)) return false;
+    return this.backgroundOf(it, placeOf(it, desk, n)!, key) !== undefined;
   }
 
   /** What the turn left behind; undefined while the machine does not answer, which is no fault of the turn's. */
-  private async factsOf(it: Iteration, role: Desk, key: ConversationId): Promise<Partial<EndedEvent> | undefined> {
+  private async factsOf(it: Iteration, { desk: role, n, line }: Place, key: ConversationId): Promise<Partial<EndedEvent> | undefined> {
     try {
-      const job = jobOf(it);
-      const facts = role === 'main' || role === 'pick' ? await this.pageFacts(it) : job ? await this.copiesOf(it).work(job) : {};
+      const job = jobOf(it, n);
+      const facts = role === 'main' || role === 'pick' ? await this.pageFacts(it) : job ? await this.copiesOf(it).work(job, line) : {};
       this.unread.delete(key);
       return facts;
     } catch (e) {
+      if (e instanceof CalledOff) return undefined;
       const now = this.deps.clock.now();
       const since = this.unread.get(key) ?? now;
       this.unread.set(key, since);
@@ -745,8 +952,8 @@ export class IterateService {
   }
 
   /** When its turn began, as far as the state knows. */
-  private askedAt(it: Iteration, role: Desk): number | undefined {
-    return turnOf(it, role)?.at ?? (role === 'main' ? it.talk : undefined);
+  private askedAt(it: Iteration, { desk, n }: Place): number | undefined {
+    return turnOf(it, desk, n)?.at ?? (desk === 'main' ? it.talk : undefined);
   }
 
   /** How the turn that began then came out; an older one's end is not this one's. */
@@ -756,16 +963,23 @@ export class IterateService {
   }
 
   /** The blocks a reply ended with, each taken as its command would have, the page first: the hand-in may end the picking. */
-  private async takeBlocks(it: Iteration, desk: Desk, reply: string | undefined, seen: Seen, end: TurnEndFact): Promise<Blocks> {
+  private async takeBlocks(it: Iteration, at: Place, reply: string | undefined, seen: Seen, end: TurnEndFact): Promise<Blocks> {
     if (!reply || end.kind === 'stopped') return {};
+    const { desk } = at;
     const broke = end.kind === 'failed';
-    const { page, rest } = pageBlock(reply, desk === 'main' && it.status !== 'draft');
+    const { page, rest } = pageBlock(withoutSent(reply, this.sentTo(it)), desk === 'main' && it.status !== 'draft');
     const writes = desk === 'main' || desk === 'pick' ? desk : undefined;
     const out: Blocks = page && writes && !seen.paged && (page.closed || !broke) ? await this.takePage(it.id, page.body, writes) : {};
     // Kept with what was seen of this turn: its end can be looked at more than once.
     if (out.paged) seen.paged = true;
     if (desk === 'pick' || (desk === 'main' && it.status !== 'draft')) return { ...out, ...(await this.takeAll(it, desk, rest, broke, seen)) };
-    return seen.handed ? out : { ...out, refused: await this.takeBlock(it, desk, rest, broke) };
+    return seen.handed ? out : { ...out, refused: await this.takeBlock(it, at, rest, broke) };
+  }
+
+  /** All that scheduled tasks sent and an agent of this one can have read: on the list, on record, or neither any more. */
+  private sentTo(it: Iteration): string[] {
+    const known = [...it.entries, ...this.deps.store.records(it.id)].flatMap((e) => (e.task !== undefined && e.words ? [e.words] : []));
+    return [...new Set([...known, ...(this.commanding.get(it.id) ?? [])])];
   }
 
   private async takePage(id: string, text: string, by: 'main' | 'pick'): Promise<Blocks> {
@@ -788,13 +1002,19 @@ export class IterateService {
     const done = ({ hand, page }: (typeof shown)[number]): boolean =>
       page ? seen.paged === true : hand !== undefined && (did(hand) || hands.some((h) => sameDeed(h, hand)));
     const not = [...shown.filter((s) => !done(s)).map((s) => s.why), ...wrong];
+    const beyond: HandIn[] = [];
     for (const hand of hands) {
       if (did(hand)) continue;
-      const r = await this.accept(it, desk, hand).catch((e: unknown) => ({ refused: messageOf(e) }));
-      if (r.refused !== undefined) not.push(r.refused);
+      const r = await this.accept(it, { desk, line: 1 }, hand).catch((e: unknown) => ({ refused: messageOf(e), beyond: undefined }));
+      if (r.refused !== undefined && r.beyond) beyond.push(hand);
+      else if (r.refused !== undefined) not.push(r.refused);
       // The person has the question already, and hears of the pause.
       else if (!chat || (hand.kind !== 'ask' && hand.kind !== 'pause')) took.push(r.text);
+      // It may be over with this, and be told nothing any more: then whoever reads its topic is.
+      if ('not' in r && r.not && !chat) this.topics.post(it, r.not, placeOf(it, desk));
     }
+    // Nothing it could put right: it is not asked for once more, and the topic says what became of them.
+    if (beyond.length) this.topics.post(it, tIterate(localeOf(this.deps.config), 'say.beyond', { list: beyond.map((hand) => `- ${titleOf(textIn(hand))}`).join('\n') }), placeOf(it, desk));
     return { ...(took.length ? { took } : {}), ...(not.length ? { wrong: not } : {}) };
   }
 
@@ -809,21 +1029,21 @@ export class IterateService {
   }
 
   /** The hand-in a reply ended with, or why it was not taken. Half a block is none when the turn broke off. */
-  private async takeBlock(it: Iteration, desk: Desk, reply: string, broke: boolean): Promise<string | undefined> {
+  private async takeBlock(it: Iteration, at: Place, reply: string, broke: boolean): Promise<string | undefined> {
     const block = handInBlock(reply);
     if (!block || (broke && !block.closed)) return undefined;
     const parsed = parseHandIn(block.words, block.body, localeOf(this.deps.config));
     if (!parsed.ok) return parsed.error;
-    return this.accept(it, desk, parsed.hand).then(
+    return this.accept(it, at, parsed.hand).then(
       (r) => r.refused,
       (e: unknown) => messageOf(e)
     );
   }
 
   /** What to tell an agent that owes a hand-in and ended with a block nobody can name; without it the reminder brings the same again. */
-  private unnamedBlock(it: Iteration, role: Desk, reply: string | undefined): string | undefined {
+  private unnamedBlock(it: Iteration, { desk: role, n }: Place, reply: string | undefined): string | undefined {
     // Talking with the person it owes nothing, and shows them code like anybody.
-    if (!reply || role === 'worker' || (role === 'main' && it.status !== 'draft') || handedIn(it, role) || !endsUnnamed(pageBlock(reply).rest)) return undefined;
+    if (!reply || role === 'worker' || (role === 'main' && it.status !== 'draft') || handedIn(it, role, n) || !endsUnnamed(pageBlock(reply).rest)) return undefined;
     const example = role === 'reviewer' ? 'verdict pass' : role === 'main' ? 'ask' : 'next';
     return tIterate(localeOf(this.deps.config), 'refuse.unnamed', { example });
   }
@@ -838,48 +1058,56 @@ export class IterateService {
   // ── handing in ──
 
   /** Take a hand-in, or say why not. */
-  private async accept(it: Iteration, desk: Desk, hand: HandIn): Promise<{ text: string; refused?: undefined } | { refused: string }> {
+  private async accept(it: Iteration, at: Place, hand: HandIn): Promise<{ text: string; not?: string; refused?: undefined } | { refused: string; beyond?: true }> {
     const locale = localeOf(this.deps.config);
-    const { item, evidenceDir, proof } = await this.proofOf(it, desk, hand);
-    const commits = hand.kind === 'unneeded' && desk === 'worker' && (await this.hasCommits(it));
+    const { desk, n } = at;
+    const { item, evidenceDir, proof } = await this.proofOf(it, at, hand);
+    const commits = hand.kind === 'unneeded' && desk === 'worker' && (await this.hasCommits(it, at));
     const now = this.deps.store.get(it.id);
     if (!now) return { refused: tIterate(locale, 'refuse.ended') };
-    const still = jobOf(now);
+    const still = jobOf(now, n);
     // Called off, or on to the next check, while its copy was looked at: this is about neither.
-    const was = item ?? (hand.kind === 'unneeded' ? jobOf(it) : undefined);
+    const was = item ?? (hand.kind === 'unneeded' ? jobOf(it, n) : undefined);
     if (was && (still?.n !== was.n || still.checks !== was.checks)) return { refused: tIterate(locale, item ? 'refuse.noVerdictDue' : 'refuse.noJobDue') };
-    const refused = refusalOf(now, desk, hand, { evidence: proof.files.length, evidenceDir, locale, commits }) ?? this.refusedByList(now, desk, hand);
-    if (refused) return { refused };
-    const after = this.dispatch(it.id, { type: 'handIn', hand: withJob(hand, item, locale), from: desk === 'main' ? 'main' : 'pick', evidence: proof.files }) ?? now;
+    const refused = refusalOf(now, desk, hand, { evidence: proof.files.length, evidenceDir, locale, commits, n });
+    const not = refused === undefined ? this.refusedByList(now, desk, hand) : { refused };
+    if (not) return not;
+    const after = this.dispatch(it.id, { type: 'handIn', hand: withJob(hand, item, locale), from: desk === 'main' ? 'main' : 'pick', ...ofJob(at), evidence: proof.files }) ?? now;
     // It is on its way at once, whatever else this turn is still for.
     if (desk === 'pick' || desk === 'main') this.poke(it.id);
-    return { text: this.tookText(after, hand, still?.n, proof.left) };
+    return this.answerTo(after, now, hand, still?.n, proof.left);
   }
 
-  private tookText(it: Iteration, hand: HandIn, job: number | undefined, left: readonly string[]): string {
+  /** `not`: a part of it did not count. */
+  private answerTo(it: Iteration, was: Iteration, hand: HandIn, job: number | undefined, left: readonly string[]): { text: string; not?: string } {
     const locale = localeOf(this.deps.config);
-    const n = hand.kind === 'unneeded' ? job : 'n' in hand ? hand.n : undefined;
+    const waived = noCheckText(was, hand, locale);
+    const n = hand.kind === 'unneeded' || hand.kind === 'verdict' ? job : 'n' in hand ? hand.n : undefined;
     const more = left.length ? [tIterate(locale, 'took.evidenceLeft', { files: left.join(', ') })] : [];
-    return [tookText(it, hand, n ?? it.items, locale), ...more].join('\n');
+    return { text: [tookText(it, hand, n ?? it.items, locale, was), ...more].join('\n'), ...(waived?.not ? { not: waived.text } : {}) };
   }
 
   /** What a verdict comes with, copied to the gateway. */
-  private async proofOf(it: Iteration, desk: Desk, hand: HandIn): Promise<{ item?: IterateItem; evidenceDir: string; proof: Awaited<ReturnType<typeof takeEvidence>> }> {
-    const item = hand.kind === 'verdict' && desk === 'reviewer' && phaseOf(it) === 'check' ? jobOf(it) : undefined;
+  private async proofOf(it: Iteration, { desk, n }: Place, hand: HandIn): Promise<{ item?: IterateItem; evidenceDir: string; proof: Awaited<ReturnType<typeof takeEvidence>> }> {
+    const item = hand.kind === 'verdict' && desk === 'reviewer' && lineOf(it, n)?.phase === 'check' ? jobOf(it, n) : undefined;
     if (!item) return { evidenceDir: '', proof: { files: [], left: [] } };
     const evidenceDir = this.copiesOf(it).evidenceDir(item.n, item.checks);
     return { item, evidenceDir, proof: await this.takeEvidence(it, item, evidenceDir) };
   }
 
-  private refusedByList(it: Iteration, desk: Desk, hand: HandIn): string | undefined {
+  /** `beyond`: there is nothing wrong with it, but it is one more than the person lets it find this time. */
+  private refusedByList(it: Iteration, desk: Desk, hand: HandIn): { refused: string; beyond?: true } | undefined {
     if (it.status === 'draft' || (desk !== 'main' && desk !== 'pick')) return undefined;
-    return listRefusal(hand, it.entries, desk === 'main' ? 'chat' : 'pick', localeOf(this.deps.config));
+    const locale = localeOf(this.deps.config);
+    const refused = listRefusal(hand, it.entries, desk === 'main' ? 'chat' : 'pick', locale);
+    if (refused) return { refused };
+    return desk === 'pick' && beyondRoom(it, hand) ? { refused: tIterate(locale, 'refuse.room'), beyond: true } : undefined;
   }
 
   /** Whether its worker's copy is past where the job began: with that the job is handed in as done. */
-  private async hasCommits(it: Iteration): Promise<boolean> {
-    const job = jobOf(it);
-    return job !== undefined && (await this.copiesOf(it).work(job)).head !== job.base;
+  private async hasCommits(it: Iteration, { n, line }: Place): Promise<boolean> {
+    const job = jobOf(it, n);
+    return job !== undefined && (await this.copiesOf(it).work(job, line)).head !== job.base;
   }
 
   private evidenceAt(id: string): string {
@@ -925,7 +1153,7 @@ export class IterateService {
     if (!parsed.ok) throw new Error(parsed.error);
     // The job under way now is another's to say this of.
     if (!sits && parsed.hand.kind === 'unneeded') throw new Error(tIterate(locale, 'refuse.noJobDue'));
-    const taken = await this.accept(it, at.role, parsed.hand);
+    const taken = await this.accept(it, placeAt(it, at), parsed.hand);
     if (taken.refused !== undefined) throw new Error(taken.refused);
     const seen = this.seen.get(conversation!);
     this.seen.set(conversation!, { ...seen, handed: [...(seen?.handed ?? []), parsed.hand] });
@@ -970,28 +1198,30 @@ export class IterateService {
 
   /** What each job on the list waits for goes by this, on the page and in what the agents are told alike. */
   listFacts(it: Iteration): ListOptions['facts'] {
-    return waitFacts(it, this.deps.clock.now(), this.quotaUntil(it, 'worker'));
+    return waitFacts(it, this.deps.clock.now(), this.quotaUntil(it, 'worker'), this.deps.tz, this.quotaNear(it));
   }
 
   /** How the list of jobs is told of, with what each waits for as things stand now. */
   private listOptions(it: Iteration): Omit<ListOptions, 'id'> {
-    return { facts: this.listFacts(it), branch: it.project.branch, locale: localeOf(this.deps.config), tz: this.deps.tz };
+    return { facts: this.listFacts(it), verify: it.settings.verify, branch: it.project.branch, locale: localeOf(this.deps.config), tz: this.deps.tz, routines: routinesOf(it, this.deps.tz, this.deps.clock.now()) };
   }
 
   // ── doing what is due ──
 
-  private async take(it: Iteration, step: Exclude<Step, { do: 'wait' }>): Promise<boolean> {
+  private async take(it: Iteration, step: DueStep): Promise<boolean> {
     if (step.do === 'pick' || step.do === 'begin') {
-      this.dispatch(it.id, step.do === 'pick' ? { type: 'pick' } : { type: 'begin', n: step.n });
+      this.dispatch(it.id, step.do === 'pick' ? { type: 'pick', ...(step.may ? { may: step.may } : {}) } : { type: 'begin', n: step.n });
       return true;
     }
     if (step.do === 'clear') {
       if (!this.clearing.has(it.id)) await this.clearChat(it.id, 'loop');
       return this.deps.store.get(it.id)?.chat !== 'clear';
     }
+    if (step.do === 'seat') return this.seat(it);
     try {
       if (step.do === 'send') await this.send(it, step);
-      else await this.inCopies(it.id, step.gen, (signal) => (step.do === 'prepare' ? this.prepare(it, step.gen, signal) : this.merge(it, step.gen, signal)));
+      else if (step.do === 'prepare') await this.inCopy(it.id, copyDir('work', lineNo(jobOf(it, step.n))), step.gen, (signal) => this.prepare(it, step, signal));
+      else await this.inMerge(it.id, step.gen, (signal) => this.merge(it, step, signal));
       return true;
     } catch (e) {
       if (this.held) return false;
@@ -1005,78 +1235,208 @@ export class IterateService {
     }
   }
 
+  /** The main topic in the project, though no jobs are picked yet. The sweep tries it again; the person can talk there meanwhile as in any topic. */
+  private async seat(it: Iteration): Promise<boolean> {
+    const who = this.resolve(it, 'main');
+    if (!who.ok) {
+      this.dispatch(it.id, { type: 'problem', why: 'agent', note: this.resolveText(who, it, 'main') });
+      return true;
+    }
+    try {
+      const copies = this.copiesOf(it);
+      await this.inCopy(it.id, 'main', undefined, async (signal) => {
+        await this.showMain(it, copies, signal);
+        await copies.writePage('direction.md', it.direction.text);
+        await this.seatMain(it.id, who.value);
+      });
+      return true;
+    } catch (e) {
+      if (!this.held && !(e instanceof ForeignCommits) && !(e instanceof CalledOff) && !this.offline(it)) console.warn(`[iterate] ${it.id}: the main agent could not be put in the project yet: ${messageOf(e)}`);
+      return false;
+    }
+  }
+
   /** Nothing has moved on since a step was handed out with this `gen`. */
   private isDue(id: string, gen: number): boolean {
     const it = this.deps.store.get(id);
     return it !== undefined && owedAt(it, gen) !== undefined;
   }
 
-  /** One at a time in the copies; called off when what is due changes under it, or did while it waited. */
-  private inCopies<T>(id: string, gen: number | undefined, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const before = this.locks.get(id) ?? Promise.resolve();
-    const run = before.catch(() => undefined).then(async () => {
+  /** One at a time in each copy; called off when what is due changes under it, or did while it waited. */
+  private inCopy<T>(id: string, copy: string, gen: number | undefined, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const key = `${id}/${copy}`;
+    return this.inTurn(key, async () => {
       // The wait can be as long as the project's checks take.
       if (this.held || this.removing.has(id) || (gen !== undefined && !this.isDue(id, gen))) throw new CalledOff();
       const ctl = new AbortController();
-      this.aborts.set(id, { ctl, ...(gen !== undefined ? { gen } : {}) });
+      this.aborts.set(key, { id, ctl, ...(gen !== undefined ? { gen } : {}) });
       try {
         return await fn(ctl.signal);
       } finally {
-        this.aborts.delete(id);
+        this.aborts.delete(key);
       }
     });
-    this.locks.set(id, run);
+  }
+
+  /** The copy that jobs are put in from, once no other iteration puts any into the project. */
+  private inMerge<T>(id: string, gen: number | undefined, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return this.inCopy(id, 'merge', gen, (signal) => this.inProject(id, signal, () => fn(signal)));
+  }
+
+  /**
+   * One merge at a time into a project, whichever of its iterations it is for, in the order they come. Beside each
+   * other, whoever is second finds the branch moved on and has all its checks run again. Called off while it waits, it
+   * leaves at once.
+   */
+  private inProject<T>(id: string, signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+    const { project } = this.deps.store.get(id)!;
+    const key = `project/${project.host}:${project.dir}`;
+    return new Promise<T>((resolve, reject) => {
+      const leave = (): void => {
+        this.waits(id, false);
+        reject(new CalledOff());
+      };
+      signal.addEventListener('abort', leave, { once: true });
+      this.waits(id, this.locks.has(key));
+      this.inTurn(key, async () => {
+        if (signal.aborted) return;
+        signal.removeEventListener('abort', leave);
+        this.waits(id, false);
+        if (this.held) throw new CalledOff();
+        resolve(await fn());
+      }).catch(reject);
+    });
+  }
+
+  private waits(id: string, on: boolean): void {
+    if (this.queued.has(id) === on) return;
+    if (on) this.queued.add(id);
+    else this.queued.delete(id);
+    this.notify();
+  }
+
+  waitsToMerge(id: string): boolean {
+    return this.queued.has(id);
+  }
+
+  private inTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.locks.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
+    this.locks.set(key, run);
     void run
       .catch(() => undefined)
       .finally(() => {
-        if (this.locks.get(id) === run) this.locks.delete(id);
+        if (this.locks.get(key) === run) this.locks.delete(key);
       });
     return run;
   }
 
-  /** The project's latest commit, on record; pauses when somebody went around the program. */
-  private async sync(id: string): Promise<string> {
-    const it = this.deps.store.get(id);
-    if (!it) throw new CalledOff();
-    const ours = it.entries
-      .filter((i) => i.shelf === 'accepted' || lineOf(it, i.n)?.phase === 'merge')
-      .map((i) => i.commit)
-      .concat(it.recent.filter((r) => r.outcome === 'landed').map((r) => r.commit))
-      .filter((c): c is string => c !== undefined);
-    const { sha, foreign } = await this.copiesOf(it).sync(it.mainSha, ours);
-    // On record before the pause: going on again must not stop at the same commits.
-    if (sha !== it.mainSha) this.dispatch(id, { type: 'main', sha });
-    if (!foreign.length) return sha;
-    this.dispatch(id, { type: 'problem', why: 'foreign', note: foreign.join('\n') });
-    throw new ForeignCommits();
+  /** The project's latest commit, on record; pauses when somebody went around the program. One look at a time: a second one beside it would find the same again. */
+  private sync(id: string): Promise<string> {
+    return this.inTurn(`${id}/project`, async () => {
+      const it = this.deps.store.get(id);
+      if (!it) throw new CalledOff();
+      const ours = [...goingIn(it), ...it.recent.flatMap((r) => (r.outcome === 'landed' && r.commit ? [r.commit] : []))];
+      const { sha, foreign } = await this.copiesOf(it).sync(it.mainSha, ours, this.besideOf(it));
+      this.synced.set(id, this.deps.clock.now());
+      // On record before the pause: going on again must not stop at the same commits.
+      if (sha !== it.mainSha) this.dispatch(id, { type: 'main', sha });
+      if (!foreign.length) return sha;
+      this.dispatch(id, { type: 'problem', why: 'foreign', note: foreign.join('\n') });
+      throw new ForeignCommits();
+    });
   }
 
-  private async prepare(it: Iteration, gen: number, signal: AbortSignal): Promise<void> {
-    if (!this.putDown(it.id, 'worker')) throw new CalledOff();
+  /** What the gateway merges for the other iterations of this project, those that are over among them. */
+  private besideOf(it: Iteration): Beside {
+    const { store } = this.deps;
+    const others = store.list().filter((o) => o.id !== it.id && o.project.host === it.project.host && o.project.dir === it.project.dir);
+    return { merges: others.flatMap((o) => store.records(o.id).flatMap((r) => r.landed ?? [])), jobs: others.flatMap(goingIn) };
+  }
+
+  /**
+   * The jobs on the list, and what is kept of each for the person: its commit, from when that is checked, or merged without a
+   * check, until it is over. Of one that is done over without them it is the one that passed, until another has.
+   */
+  private resultsOf(id: string): Array<{ n: number; commit?: string; check?: number }> {
+    const it = this.deps.store.get(id);
+    return (it?.entries ?? []).map((e) => {
+      const phase = lineOf(it!, e.n)?.phase;
+      const commit = phase !== 'merge' && e.passed ? e.passed.commit : e.shelf || phase === 'check' || phase === 'merge' ? e.commit : undefined;
+      return { n: e.n, ...(commit ? { commit } : {}), ...(phase === 'check' ? { check: e.checks } : {}) };
+    });
+  }
+
+  /** Once for each iteration and process: one that rests or is over does not look at its project, and may have results only an older version kept. */
+  private keepOnce(it: Iteration): void {
+    if (this.held || this.lookedAt.has(it.id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
+    this.lookedAt.add(it.id);
+    if (!this.resultsOf(it.id).some((j) => j.commit !== undefined)) return;
+    this.inTurn(`${it.id}/project`, () => this.copiesOf(it).keepResults()).catch((e) => {
+      this.lookedAt.delete(it.id);
+      if (!(e instanceof CalledOff)) console.warn(`[iterate] ${it.id}: what waits could not be kept: ${messageOf(e)}`);
+    });
+  }
+
+  /** A job with a result is off the list. Where this does not get through, the next look at the project does it. */
+  private letResultsGo(id: string): void {
+    const it = this.deps.store.get(id);
+    if (!it || this.held || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
+    void this.copiesOf(it)
+      .keepResults()
+      .catch((e) => {
+        if (!(e instanceof CalledOff)) console.warn(`[iterate] ${id}: results of jobs that are over could not be let go: ${messageOf(e)}`);
+      });
+  }
+
+  private async prepare(it: Iteration, { gen, n }: { gen: number; n: number }, signal: AbortSignal): Promise<void> {
+    const job = jobOf(it, n)!;
+    if (!this.putDown(it.id, 'worker', lineNo(job))) throw new CalledOff();
     const main = await this.sync(it.id);
-    await this.copiesOf(it).prepare(jobOf(it)!, main, it.settings.setup, signal);
+    await this.copiesOf(it).prepare(job, main, it.settings.setup, signal, lineNo(job));
     if (signal.aborted) throw new CalledOff();
     this.dispatch(it.id, { type: 'prepared', gen, base: main });
   }
 
-  private async merge(it: Iteration, gen: number, signal: AbortSignal): Promise<void> {
-    this.mainIdle(it.id);
-    const job = jobOf(it)!;
+  private async merge(it: Iteration, { gen, n }: { gen: number; n: number }, signal: AbortSignal): Promise<void> {
+    const job = jobOf(it, n)!;
     this.dispatch(it.id, { type: 'merging', n: job.n, gen });
     const result = await this.mergeItem(it, job, true, signal, () => this.isDue(it.id, gen));
     this.dispatch(it.id, { type: 'merged', n: job.n, gen, result });
+    if (result.kind === 'landed') this.behind.add(it.id);
+    // Next in that copy, before another job is merged there.
+    if (this.deps.store.get(it.id)?.after) void this.land(it.id);
+    this.catchUp(it.id);
+  }
+
+  /** The main agent's copy at what has gone in, as soon as nobody is at work in it: it is asked about that next. */
+  private catchUp(id: string): void {
+    const idle = (): Iteration | undefined => {
+      const it = this.deps.store.get(id);
+      return it?.mainSha !== undefined && !this.held && !this.offline(it) && !this.busyAt(it, 'main') && !this.busyAt(it, 'pick') ? it : undefined;
+    };
+    if (!this.behind.has(id) || !idle()) return;
+    this.inCopy(id, 'main', undefined, async (signal) => {
+      // Whoever picks may have been shown it meanwhile, or be at work.
+      const it = this.behind.has(id) ? idle() : undefined;
+      if (!it) return;
+      this.behind.delete(id);
+      await this.copiesOf(it).showMain(it.mainSha!, it.settings.setup, signal);
+    }).catch((e) => {
+      if (!(e instanceof CalledOff)) console.warn(`[iterate] ${id}: the main agent's copy could not be brought up to date: ${messageOf(e)}`);
+    });
   }
 
   /**
    * End an agent's process, of which nothing more is wanted: what it left running hangs under it, and
-   * outlives it. False while something goes on there, which is then the person's talk with it.
+   * outlives it. `line`: whose, of a job's two. False while something goes on there, which is then the person's talk with it.
    */
-  private putDown(id: string, role: Desk): boolean {
+  private putDown(id: string, role: Desk, line: 1 | FurtherLine = 1): boolean {
     const it = this.deps.store.get(id);
     if (!it) return true;
-    if (this.busy(it, role)) return false;
-    const key = this.keyOf(it, role);
-    for (const k of [...(key ? [key] : []), ...(role === 'main' ? [] : this.topics.former(it, role).map((f) => f.key))]) this.kill(k);
+    const n = role === 'main' || role === 'pick' ? undefined : (onLine(it, line)?.n ?? 0);
+    if (this.busy(it, role, n, line)) return false;
+    const key = this.keyOf(it, role, n);
+    for (const k of [...(key ? [key] : []), ...(role === 'main' ? [] : this.topics.former(it, role).filter((f) => f.line === line).map((f) => f.key))]) this.kill(k);
     return true;
   }
 
@@ -1095,6 +1455,7 @@ export class IterateService {
     if (!it || this.stopped || this.removing.has(id)) return;
     if (!this.offline(it)) for (const { key } of this.topics.former(it)) this.endIn(key);
     if (this.held) return;
+    this.dropLines(id);
     for (const at of this.topics.stray(it)) this.takeOff(it, at);
     const off = (it.gone ?? []).filter((g) => this.takeOff(it, g.at)).map((g) => g.at);
     if (!off.length) return;
@@ -1134,48 +1495,138 @@ export class IterateService {
   }
 
   /** End the process of an agent whose part is over, now rather than before its next one: that can be days away. What it left running is told of. */
-  private tidy(id: string, role: 'worker' | 'reviewer', tries = 10): void {
+  private tidy(id: string, role: JobRole, line: 1 | FurtherLine, tries = 10): void {
     const again = (): void => {
       // A turn that was stopped takes a moment to unwind; past that it is the person talking there.
-      if (tries > 0 && !this.stopped) this.deps.clock.schedule(() => this.tidy(id, role, tries - 1), SETTLE_MS);
+      if (tries > 0 && !this.stopped) this.deps.clock.schedule(() => this.tidy(id, role, line, tries - 1), SETTLE_MS);
     };
-    this.inCopies(id, undefined, async () => {
+    const name = role === 'worker' ? 'work' : 'check';
+    this.inCopy(id, copyDir(name, line), undefined, async () => {
       const it = this.deps.store.get(id);
       // Already on its next piece of work, which began by clearing the last one away.
       if (!it || this.offline(it)) return;
-      const phase = phaseOf(it);
+      const job = onLine(it, line);
+      const phase = lineOf(it, job?.n)?.phase;
       if (role === 'worker' ? phase === 'prepare' || phase === 'work' : phase === 'check') return;
-      if (this.putDown(id, role)) await this.copiesOf(it).tellStrays(role === 'worker' ? 'work' : 'check');
-      else again();
+      if (!this.putDown(id, role, line)) return again();
+      const copies = this.copiesOf(it);
+      await copies.tellStrays(name, line);
+      if (!job) await copies.leave(name, line);
     }).catch((e) => {
       if (!(e instanceof CalledOff)) console.warn(`[iterate] ${id}: the ${role} could not be cleared away: ${messageOf(e)}`);
     });
   }
 
-  /** The main agent reads the copy that is merged in, at both its desks, and may have begun to while this waited. */
-  private mainIdle(id: string): void {
+  /**
+   * The copies of lines there are no more of, once nobody is at work in them. Asked again until they are gone, and once
+   * by each gateway process, for the one before may have gone away in between.
+   */
+  private dropLines(id: string): void {
     const it = this.deps.store.get(id);
-    if (!it || this.busy(it, 'main') || this.busy(it, 'pick')) throw new CalledOff();
+    if (!it || !this.spare.has(id) || this.held || this.removing.has(id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
+    this.spare.delete(id);
+    const none = (now: Iteration | undefined, line: 1 | FurtherLine): boolean => now !== undefined && line > linesOf(now) && !onLine(now, line);
+    for (const line of [2, 3] as const) {
+      if (line <= linesOf(it)) continue;
+      for (const role of ['worker', 'reviewer'] as const) {
+        const copy = copyDir(role === 'worker' ? 'work' : 'check', line);
+        this.inCopy(id, copy, undefined, async () => {
+          const now = this.deps.store.get(id);
+          if (!now || line <= linesOf(now)) return;
+          if (none(now, line) && this.putDown(id, role, line)) await this.copiesOf(now).drop(copy);
+          else this.spare.add(id);
+        }).catch((e) => {
+          this.spare.add(id);
+          if (!(e instanceof CalledOff)) console.warn(`[iterate] ${id}: ${copy} could not be deleted: ${messageOf(e)}`);
+        });
+      }
+    }
   }
 
-  private mergeItem(it: Iteration, item: IterateItem, onHand: boolean, signal: AbortSignal, wanted: () => boolean): Promise<MergeResult> {
+  // ── what waits for the person ──
+
+  /**
+   * Whether that still goes onto the project's latest commit, each time there is another one: what does not goes back to
+   * its worker by itself. No check is run for it. While nothing is begun nothing is taken off the shelf either.
+   */
+  private async checkShelf(id: string): Promise<void> {
+    if (this.shelfChecks.has(id)) return;
+    this.shelfChecks.add(id);
+    try {
+      while (await this.checkOne(id));
+    } finally {
+      this.shelfChecks.delete(id);
+    }
+  }
+
+  /** True: look for another. */
+  private async checkOne(id: string): Promise<boolean> {
+    const it = this.deps.store.get(id);
+    if (!it?.mainSha || it.status !== 'running' || closedUntil(it.settings.hours, this.deps.tz, this.deps.clock.now()) !== undefined || this.held || this.removing.has(id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return false;
+    const { mainSha } = it;
+    const known = (i: IterateEntry): string => `${id}/${i.n} ${i.commit}`;
+    // One that is blocked is the person's to deal with already.
+    const item = it.entries.find((i) => i.shelf === 'waiting' && i.commit !== undefined && this.fits.get(known(i)) !== mainSha);
+    if (!item) return false;
+    try {
+      const copies = this.copiesOf(it);
+      const found = (await copies.goesOnto(item, mainSha)) ? undefined : await this.inCopy(id, 'merge', undefined, () => copies.collides(item, mainSha));
+      if (this.held) return false;
+      this.fits.set(known(item), mainSha);
+      if (!found) return true;
+      console.log(`[iterate] ${id}: job ${item.n} waits for the person and does not go onto ${mainSha.slice(0, 9)} any more: ${found.files.join(', ')}`);
+      this.dispatch(id, { type: 'collides', n: item.n, commit: item.commit!, ...found });
+      this.poke(id);
+      return true;
+    } catch (e) {
+      if (this.held || this.offline(it) || e instanceof CalledOff) return false;
+      // It is found out when it is merged, as ever.
+      this.fits.set(known(item), mainSha);
+      console.warn(`[iterate] ${id}: whether job ${item.n} still goes onto ${mainSha.slice(0, 9)} could not be told: ${messageOf(e)}`);
+      return true;
+    }
+  }
+
+  /** What the person or others put in the project is found by the next step that needs its latest commit; where none does, by this. */
+  private watchProject(it: Iteration): void {
+    if (it.status !== 'running' || this.held || this.removing.has(it.id) || this.offline(it) || this.deps.machine(it.project.host) === undefined || !waitingItems(it).length) return;
+    if (this.watching.has(it.id) || this.deps.clock.now() - (this.synced.get(it.id) ?? -Infinity) < ITERATE.shelfLookMs) return;
+    this.watching.add(it.id);
+    this.sync(it.id)
+      .then(() => this.checkShelf(it.id))
+      .catch((e) => {
+        if (!(e instanceof ForeignCommits) && !(e instanceof CalledOff) && !this.offline(it)) console.warn(`[iterate] ${it.id}: the project could not be looked at: ${messageOf(e)}`);
+      })
+      .finally(() => this.watching.delete(it.id));
+  }
+
+  private mergeItem({ id }: Iteration, item: IterateEntry, onHand: boolean, signal: AbortSignal, wanted: () => boolean): Promise<MergeResult> {
+    // As it is now: the wait for this can be as long as another iteration's checks take.
+    const it = this.deps.store.get(id)!;
     return this.copiesOf(it).merge(item, {
-      lands: (files, merged) => landsItself(this.deps.store.get(it.id) ?? it, { ...item, files }, merged),
+      lands: (files, merged) => {
+        const now = this.deps.store.get(id) ?? it;
+        // A merge can end up in a file that was moved meanwhile: what this one is kept out of goes in with the person alone.
+        return (item.accepted || !outOfPlace(now.settings, files).length) && landsItself(now, { ...item, files }, merged);
+      },
       setup: it.settings.setup,
       checks: it.settings.checks,
       onHand,
+      line: lineNo(item),
       wanted,
       sync: () => this.sync(it.id),
       signal,
     });
   }
 
-  /** Jobs the person took, merged beside whatever the loop is doing. */
+  /** Jobs the person took, merged beside whatever the loop is doing, and then their command for that. */
   private async land(id: string): Promise<void> {
     if (this.landing.has(id)) return;
     this.landing.add(id);
     try {
-      while (await this.landOne(id));
+      while ((await this.landOne(id)) || (await this.runAfter(id)));
+      this.catchUp(id);
+      void this.checkShelf(id);
     } catch (e) {
       console.error(`[iterate] ${id}: landing:`, messageOf(e));
     } finally {
@@ -1186,7 +1637,7 @@ export class IterateService {
   /** The next one, if there is one and nothing is in its way. True: look for another. */
   private async landOne(id: string): Promise<boolean> {
     const it = this.deps.store.get(id);
-    const item = it && !this.held ? landingOf(it, this.facts(it)) : undefined;
+    const item = it && !this.held ? landingOf(it, { offline: this.offline(it) }) : undefined;
     if (!it || !item) return false;
     const last = this.landTries.get(id);
     const tried = last?.n === item.n ? last : { n: item.n, fails: 0, at: 0 };
@@ -1194,13 +1645,13 @@ export class IterateService {
     if (early > 0) return this.landLater(id, early);
     const still = (): boolean => this.deps.store.get(id)?.entries.some((i) => i.n === item.n && i.shelf === 'accepted') === true;
     try {
-      const result = await this.inCopies(id, undefined, (signal) => {
-        this.mainIdle(id);
+      const result = await this.inMerge(id, undefined, (signal) => {
         this.dispatch(id, { type: 'merging', n: item.n });
         return this.mergeItem(it, item, false, signal, still);
       });
       this.landTries.delete(id);
       this.dispatch(id, { type: 'merged', n: item.n, result });
+      if (result.kind === 'landed') this.behind.add(id);
       return true;
     } catch (e) {
       if (this.held || this.offline(it)) return false;
@@ -1216,6 +1667,88 @@ export class IterateService {
       this.dispatch(id, { type: 'merged', n: item.n, result: { kind: 'blocked', note } });
       return true;
     }
+  }
+
+  /** The person's command, once all they took is in: one run for all of it. True: look for another job. */
+  private async runAfter(id: string): Promise<boolean> {
+    const owed = (): Iteration | undefined => {
+      const it = this.deps.store.get(id);
+      return it && !this.held && afterOwed(it) ? it : undefined;
+    };
+    const early = (this.afterTries.get(id)?.at ?? 0) - this.deps.clock.now();
+    const it = owed();
+    if (!it || this.offline(it)) return false;
+    if (early > 0) return this.landLater(id, early);
+    let began = false;
+    try {
+      const run = await this.inMerge(id, undefined, (signal) => {
+        const now = owed();
+        if (!now) throw new CalledOff();
+        const { sha, jobs } = now.after!;
+        const begins = (): string => {
+          // Installing took a while: another job may be on its way in by now, or the command be another one.
+          const last = owed();
+          if (!last || signal.aborted) throw new CalledOff();
+          this.dispatch(id, { type: 'afterBegun' });
+          // A gateway that came after this one would start it once more.
+          if (!this.deps.store.holds(id)) throw new Error('its state could not be written to the disk');
+          began = true;
+          return last.settings.after!;
+        };
+        const env = { ITERATE_COMMIT: sha, ITERATE_JOBS: jobs.join(' ') };
+        return this.copiesOf(now).after(sha, { begins, env, setup: now.settings.setup, main: now.mainSha ?? sha, signal });
+      });
+      this.afterEnds(id, run.ok, run.output);
+      return true;
+    } catch (e) {
+      return this.afterFails(id, e, began);
+    }
+  }
+
+  /**
+   * Begun by the process before this one, which did not live to say what came of it: never again without the
+   * person. It may go on without that process, and until it is over it is one that runs like any other.
+   */
+  private async afterLeft(it: Iteration, ran: number): Promise<void> {
+    try {
+      await this.inMerge(it.id, undefined, (signal) => this.copiesOf(it).afterLeft(ran + COMMAND_MS - this.deps.clock.now(), signal));
+    } catch (e) {
+      // The next process's to tell of, or `remove`'s.
+      if (e instanceof CalledOff) return;
+      console.warn(`[iterate] ${it.id}: the command that ran when the gateway went away could not be looked for: ${messageOf(e)}`);
+    }
+    this.afterEnds(it.id, false, tIterate(localeOf(this.deps.config), 'after.restart'));
+  }
+
+  private afterEnds(id: string, ok: boolean, note: string): void {
+    this.afterTries.delete(id);
+    if (!ok) console.warn(`[iterate] ${id}: the command that runs once work is in did not go through: ${note.slice(-500)}`);
+    this.dispatch(id, { type: 'afterOver', ok, ...(note ? { note } : {}) });
+    this.poke(id);
+  }
+
+  /** It got no result. Before it began that is tried again like a landing; after, nobody can say how far it got, and it is not. */
+  private afterFails(id: string, e: unknown, began: boolean): boolean {
+    const it = this.deps.store.get(id);
+    // One that was cut off with this process is the next one's to tell of (`start`).
+    if (!it || this.held || this.removing.has(id)) return false;
+    const say = (key: 'after.lost' | 'after.notStarted'): string => tIterate(localeOf(this.deps.config), key, { why: messageOf(e) });
+    if (it.after?.ran !== undefined) {
+      this.afterEnds(id, false, say(began ? 'after.lost' : 'after.notStarted'));
+      return true;
+    }
+    if (this.offline(it)) return false;
+    // Called off by a job that is to go in first.
+    if (e instanceof CalledOff) return shelfOf(it).some((i) => i.shelf === 'accepted') || this.landLater(id, LAND_AGAIN_MS);
+    const fails = this.afterTries.get(id)?.fails ?? 0;
+    const wait = ITERATE.retryMs[fails];
+    if (wait === undefined) {
+      this.afterEnds(id, false, say('after.notStarted'));
+      return true;
+    }
+    console.warn(`[iterate] ${id}: the command that runs once work is in could not be started: ${messageOf(e)}`);
+    this.afterTries.set(id, { fails: fails + 1, at: this.deps.clock.now() + wait });
+    return this.landLater(id, wait);
   }
 
   private landLater(id: string, ms: number): false {
@@ -1236,16 +1769,17 @@ export class IterateService {
       return;
     }
     const copies = this.copiesOf(was);
-    const key = this.keyOf(was, step.role);
+    const key = this.keyOf(was, step.role, step.n);
     // After somebody's /clear a reminder alone would mean nothing to it, and nothing at all in a topic that has to be opened.
-    const lane: Lane = { who: who.value, fresh: step.fresh || !key || !this.topics.stands(was, step.role) || !this.deps.registry.hasSession(key) };
-    const context = this.contextOf(was, copies);
-    if (step.role === 'worker') return this.deliver(was.id, step, lane, { ...context, rules: await copies.rules('work') });
+    const lane: Lane = { who: who.value, fresh: step.fresh || !key || !this.topics.stands(was, step.role, step.n) || !this.deps.registry.hasSession(key) };
+    const line = lineNo(jobOf(was, step.n ?? 0));
+    const context = this.contextOf(was, copies, step.n);
+    if (step.role === 'worker') return this.deliver(was.id, step, lane, { ...context, rules: await copies.workRules(jobOf(was, step.n)!, line) });
     if (step.role === 'reviewer') {
       if (!lane.fresh) return this.deliver(was.id, step, lane, context);
-      const found = await this.inCopies(was.id, step.gen, async (signal) => {
-        if (!this.putDown(was.id, 'reviewer')) throw new CalledOff();
-        return copies.check(jobOf(was)!, await this.sync(was.id), was.settings.setup, signal);
+      const found = await this.inCopy(was.id, copyDir('check', line), step.gen, async (signal) => {
+        if (!this.putDown(was.id, 'reviewer', line)) throw new CalledOff();
+        return copies.check(jobOf(was, step.n)!, await this.sync(was.id), was.settings.setup, signal, line);
       });
       return this.deliver(was.id, step, lane, { ...context, ...found });
     }
@@ -1257,43 +1791,49 @@ export class IterateService {
       const oldPage = step.role === 'pick' && was.oldPage && (opens || lane.fresh) ? await this.oldPage(was) : undefined;
       await this.deliver(was.id, step, lane, context, oldPage);
     };
-    // While it picks it reads the copy that jobs are landed in: not until such a one is through, and none before it has its message.
-    return opens || step.role === 'pick' ? this.inCopies(was.id, step.gen, go) : go();
+    // The copy it reads is not brought up to date (`catchUp`) between its being shown and its having its message.
+    return opens || step.role === 'pick' ? this.inCopy(was.id, 'main', step.gen, go) : go();
   }
 
   /** The copy that is read, at the project's latest commit; as it is while the main agent reads it for the person, who may talk with it for long. */
   private async showMain(it: Iteration, copies: IterateCopies, signal: AbortSignal): Promise<void> {
     const main = await this.sync(it.id);
-    if (it.mainSince !== undefined && this.busy(this.deps.store.get(it.id) ?? it, 'main')) console.log(`[iterate] ${it.id}: jobs are picked from ${copies.dir('main')} as it is, the main agent is at work in it`);
-    else await copies.showMain(main, it.settings.setup, signal);
+    if (it.mainSince !== undefined && this.busyAt(this.deps.store.get(it.id) ?? it, 'main')) {
+      console.log(`[iterate] ${it.id}: jobs are picked from ${copies.dir('main')} as it is, the main agent is at work in it`);
+      return;
+    }
+    this.behind.delete(it.id);
+    await copies.showMain(main, it.settings.setup, signal);
   }
 
   /** Nobody asks anything in the main topic once the direction is there; what the person writes there is still for the main agent, in the project. */
   private async seatMain(id: string, who: Lane['who']): Promise<void> {
     if (this.deps.store.get(id)?.mainSince !== undefined) return;
     await this.topics.open(this.deps.store.get(id)!, 'main');
-    this.mainIdle(id);
+    const now = this.deps.store.get(id);
+    // Somebody wrote there meanwhile: their turn is not cut off.
+    if (!now || this.busyAt(now, 'main') || this.busyAt(now, 'pick')) throw new CalledOff();
     await this.renew(this.dispatch(id, { type: 'clear' })!, 'main', who);
   }
 
   /** The conversation at a desk begins anew, with that desk's settings and in its copy. */
-  private async renew(it: Iteration, desk: Desk, who: Lane['who']): Promise<void> {
-    const key = this.keyOf(it, desk)!;
+  private async renew(it: Iteration, desk: Desk, who: Lane['who'], n?: number): Promise<void> {
+    const key = this.keyOf(it, desk, n)!;
     this.background.delete(key);
     await this.deps.registry.renewTask(key, {
       platform: it.platform,
-      address: placeOf(it, desk)!,
+      address: placeOf(it, desk, n)!,
       agentId: who.agent,
-      cwd: this.cwdOf(it, desk),
-      title: this.topics.nameOf(it, desk),
+      cwd: this.cwdOf(it, desk, n),
+      title: this.topics.nameOf(it, desk, n),
       ...(who.model ? { model: who.model } : {}),
       ...(who.effort ? { effort: who.effort } : {}),
     });
-    this.dispatch(it.id, { type: 'renewed', role: desk });
+    this.dispatch(it.id, { type: 'renewed', role: desk, ...(n !== undefined ? { n } : {}) });
   }
 
-  private cwdOf(it: Iteration, desk: Desk): string {
-    return this.copiesOf(it).dir(desk === 'worker' ? 'work' : desk === 'reviewer' ? 'check' : 'main');
+  private cwdOf(it: Iteration, desk: Desk, n?: number): string {
+    return this.copiesOf(it).dir(desk === 'worker' ? 'work' : desk === 'reviewer' ? 'check' : 'main', lineNo(jobOf(it, n)));
   }
 
   /**
@@ -1310,11 +1850,11 @@ export class IterateService {
     return text.trim() ? text : undefined;
   }
 
-  private contextOf(it: Iteration, copies: IterateCopies): MessageContext {
-    const item = jobOf(it);
+  private contextOf(it: Iteration, copies: IterateCopies, n: number | undefined): MessageContext {
+    const item = jobOf(it, n);
     return {
       mainDir: copies.dir('main'),
-      checkDir: copies.dir('check'),
+      checkDir: copies.dir('check', lineNo(item)),
       evidenceDir: item ? copies.evidenceDir(item.n, item.checks) : '',
       itemBranch: item ? copies.branchOf(item.n) : '',
       rules: [],
@@ -1336,11 +1876,11 @@ export class IterateService {
     const first: TurnKind = it.status === 'draft' ? 'draft' : 'opening';
     const kinds: TurnKind[] = fresh && !step.fresh ? [first, step.kind] : [step.kind];
     const here = fresh ? `${tIterate(context.locale, 'opening.here', { dir: cwd })}\n\n` : '';
-    return here + kinds.map((kind) => this.textOf(it, step.role, kind, context, oldPage)).join('\n\n---\n\n');
+    return here + kinds.map((kind) => this.textOf(it, { ...step, kind }, context, oldPage)).join('\n\n---\n\n');
   }
 
-  private textOf(it: Iteration, desk: Desk, kind: TurnKind, context: MessageContext, oldPage?: string): string {
-    if (desk !== 'pick') return messageFor(it, { role: desk, kind }, context);
+  private textOf(it: Iteration, { role, n, kind }: Pick<SendStep, 'role' | 'n' | 'kind'>, context: MessageContext, oldPage?: string): string {
+    if (role !== 'pick') return messageFor(it, { role, n, kind }, context);
     return kind === 'nudge' ? pickNudge(turnOf(it, 'pick') ?? {}, context.locale, it) : pickMessage(this.contextFor(it, oldPage));
   }
 
@@ -1357,19 +1897,21 @@ export class IterateService {
   }
 
   private async deliver(id: string, step: SendStep, lane: Lane, context: MessageContext, oldPage?: string): Promise<void> {
-    const { role } = step;
+    const { role, n } = step;
     const { who } = lane;
     // Only now that everything is ready for it: whoever writes in a topic no agent was put in gets the default one, in its own directory.
-    const it = await this.topics.open(this.stillDue(id, step), role);
-    this.stillDue(id, step);
-    const address = placeOf(it, role)!;
-    const key = this.keyOf(it, role)!;
+    await this.topics.open(this.stillDue(id, step), role, n);
+    let it = this.stillDue(id, step);
+    const address = placeOf(it, role, n)!;
+    const key = this.keyOf(it, role, n)!;
     // Somebody wrote there meanwhile: their turn is not cut off, and this waits for its end.
-    if (this.busy(it, role)) throw new CalledOff();
+    if (this.busy(it, role, n, lineNo(jobOf(it, n ?? 0)))) throw new CalledOff();
     const locale = localeOf(this.deps.config);
-    const text = this.compose(it, step, lane.fresh, context, this.cwdOf(it, role), oldPage);
+    // With no wait up to the text: what comes on the list after this is not in it.
+    if (role === 'pick' && lane.fresh) it = this.dispatch(id, { type: 'tell' }) ?? it;
+    const text = this.compose(it, step, lane.fresh, context, this.cwdOf(it, role, n), oldPage);
     if (lane.fresh) {
-      await this.renew(it, role, who);
+      await this.renew(it, role, who, n);
       this.stillDue(id, step);
     }
     // On record before it goes out: the agent can be quicker with its page than the answer to this.
@@ -1419,10 +1961,10 @@ export class IterateService {
 
   // ── the page's ──
 
-  /** Stop the turns of a job that is called off, or of an iteration that is over. */
-  stopTurns(it: Iteration, desks: readonly Desk[] = DESKS): void {
-    for (const desk of desks) {
-      const key = this.keyOf(it, desk);
+  /** Stop the turns of a job that is called off, or without one all of an iteration that is over. */
+  stopTurns(it: Iteration, job?: number): void {
+    for (const { desk, n } of placesOf(it)) {
+      const key = job === undefined || n === job ? this.keyOf(it, desk, n) : undefined;
       if (key) this.stopTurn(key, 'stopped from the iteration page');
     }
   }
@@ -1443,8 +1985,10 @@ export class IterateService {
         const key = this.topics.keyAt(it, at);
         if (key) this.stopTurn(key, 'its iteration is deleted');
       }
-      this.aborts.get(id)?.ctl.abort();
-      await (this.locks.get(id) ?? Promise.resolve()).catch(() => undefined);
+      for (const a of this.aborts.values()) if (a.id === id) a.ctl.abort();
+      await Promise.allSettled([...this.locks].filter(([key]) => key.startsWith(`${id}/`)).map(([, run]) => run));
+      // Called off by that. Not told of once the rest is done: with the machine away that is a long wait, or comes to nothing.
+      if (this.deps.store.get(id)?.after?.ran !== undefined) this.afterEnds(id, false, tIterate(localeOf(this.deps.config), 'after.deleted'));
       await this.letGo(this.deps.store.get(id) ?? over);
       let left: string | undefined;
       if (this.deps.machine(it.project.host)) left = await this.copiesOf(it).remove();
@@ -1473,6 +2017,13 @@ export class IterateService {
     this.pumps.delete(it.id);
     this.copies.delete(it.id);
     this.landTries.delete(it.id);
+    this.behind.delete(it.id);
+    this.spare.delete(it.id);
+    this.synced.delete(it.id);
+    for (const k of this.fits.keys()) if (k.startsWith(`${it.id}/`)) this.fits.delete(k);
+    this.afterTries.delete(it.id);
+    this.commanding.delete(it.id);
+    this.lookedAt.delete(it.id);
     // Off the record first: a topic that goes is then nobody's, and nothing is opened in its place.
     this.deps.store.remove(it.id);
     this.topics.drop(it.id);
@@ -1487,6 +2038,12 @@ export class IterateService {
 function withJob<T extends HandIn>(hand: T, item: IterateItem | undefined, locale: Locale): T {
   return hand.kind === 'verdict' && item ? { ...hand, notes: hand.notes.map((note) => foundIn(note, item, locale)) } : hand;
 }
+
+/** The commits of the jobs the gateway is putting in, or is about to. */
+const goingIn = (it: Iteration): string[] => it.entries.flatMap((e) => (e.commit && (e.shelf === 'accepted' || lineOf(it, e.n)?.phase === 'merge') ? [e.commit] : []));
+
+/** What a job that is handed in says is to be done. */
+const textIn = (hand: HandIn): string => (hand.kind === 'next' ? hand.what : hand.kind === 'add' ? (hand.job?.what ?? hand.text ?? '') : '');
 
 function messageOf(e: unknown): string {
   return scrub(e instanceof Error ? e.message : String(e));

@@ -22,7 +22,7 @@ import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import type { IterateActions } from './actions.js';
 import type { IterateStore } from './store.js';
 import type { IteratePanelComponent, IteratePanelInitContext, IteratePluginDeps } from './types.js';
-import { iterateFor, iterateNeeds, iterateState, iterateWaiting, type IterateTone } from './words.js';
+import { iterateFor, iterateJobs, iterateNeeds, iterateState, iterateWaiting, type IterateTone } from './words.js';
 
 /** Times on the rows, and an iteration none of whose topics is left to say that it moved. */
 const REFRESH_MS = 30_000;
@@ -188,9 +188,7 @@ class IterateView implements IterateViewController {
       ${renderStatusDot(TONE_DOT[state.tone])}
       <span class="topic-main">
         <span class="topic-title">${row.name}</span>
-        ${row.item
-          ? html`<span class="topic-sub it-now"><b>${tr('iter.job', { n: row.item.n })}</b>${row.item.title}</span>`
-          : nothing}
+        ${iterateJobs(row).map((j) => html`<span class="topic-sub it-now"><b>${tr('iter.job', { n: j.n })}</b>${j.title}</span>`)}
         <span class=${`topic-sub it-state is-${state.tone}`}>
           ${[state.text, iterateFor(row, now)].filter(Boolean).join(' · ')}
         </span>

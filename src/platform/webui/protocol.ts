@@ -323,6 +323,8 @@ const ScheduleFormFields = z
     // Shape only, as for the tag editor's op: normalizeTags owns the rule.
     tags: z.array(z.string().max(200)).max(50),
     priority: z.number().int().safe(),
+    /** Which iteration its results go to as well: here alone (security invariant 6). */
+    iterate: z.string().regex(/^[a-z0-9]{6}$/).nullable(),
     target: ScheduleTargetRequestSchema,
   })
   .partial()
@@ -563,18 +565,39 @@ const IterateRole = z.union([
 ]);
 const IterateRoles = z.object({ main: IterateRole, worker: IterateRole, reviewer: IterateRole }).partial().strict();
 
+const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'not a time of day');
+/** Whether it is a time that comes is the daemon's to say: it has the zone. */
+const IterateCron = z.string().trim().min(1).max(200);
+const ProjectPlace = z.string().max(500).refine((p) => projectPath(p) !== undefined, 'not a file or a directory in the project');
+
 const IterateSettingsFields = z
   .object({
     merge: z.enum(['docs', 'paths', 'ask']),
     /** Empty takes them away. */
-    paths: z.array(z.string().max(500).refine((p) => projectPath(p) !== undefined, 'not a file or a directory in the project')).max(50),
+    paths: z.array(ProjectPlace).max(50),
+    /** Empty takes them away. */
+    only: z.array(ProjectPlace).max(50),
     quotaFloor: z.number().int().min(0).max(90),
-    cardAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'not a time of day'),
+    cardAt: ClockTime,
     checks: z.array(z.string().trim().min(1).max(2000)).max(20),
     /** Empty takes it away. */
     setup: z.string().max(2000),
     /** Both at once: one that is left out or empty is taken away. */
     rules: z.object({ work: z.string().max(4000), check: z.string().max(4000) }).partial().strict(),
+    /** `always` without a number takes the limit away. */
+    look: z.discriminatedUnion('when', [
+      z.object({ when: z.literal('always'), perDay: z.number().int().min(1).max(50).optional() }).strict(),
+      z.object({ when: z.literal('cron'), cron: IterateCron, max: z.number().int().min(1).max(20).optional() }).strict(),
+      z.object({ when: z.literal('never') }).strict(),
+    ]),
+    /** `null` takes them away. */
+    hours: z.object({ from: ClockTime, to: ClockTime, days: z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict().nullable(),
+    /** Empty takes it away. */
+    after: z.string().max(4000),
+    afterAuto: z.boolean(),
+    lines: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    /** `all` takes the other two away. */
+    verify: z.enum(['all', 'some', 'none']),
   })
   .partial()
   .strict();
@@ -583,6 +606,10 @@ const IterateName = z.string().trim().min(1).max(100);
 const IterateDirection = z.string().max(8000);
 const IterateReason = z.string().trim().min(1).max(4000);
 const IterateItemNo = z.number().int().min(1);
+/** One part of a job, as long as an agent may write it. */
+const IteratePart = z.string().trim().min(1).max(8000);
+/** Up to the end of 2099. */
+const IterateTime = z.number().int().min(0).max(4_102_444_800_000);
 
 export const IterateNewRequestSchema = z
   .object({
@@ -617,14 +644,33 @@ export const IteratePageRequestSchema = z
   .strict();
 
 export const IterateOpRequestSchema = z.discriminatedUnion('op', [
-  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'go', 'clear', 'end']) }).strict(),
-  z.object({ id: IterateId, op: z.literal('skip'), reason: IterateReason.optional() }).strict(),
+  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'clear', 'end', 'after']) }).strict(),
+  z.object({ id: IterateId, op: z.literal('go'), item: IterateItemNo.optional() }).strict(),
+  z.object({ id: IterateId, op: z.literal('skip'), item: IterateItemNo.optional(), reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('accept'), items: z.array(IterateItemNo).min(1).max(100) }).strict(),
   z.object({ id: IterateId, op: z.literal('refuse'), item: IterateItemNo, reason: IterateReason }).strict(),
   z.object({ id: IterateId, op: z.literal('direction'), text: IterateDirection, version: z.number().int().min(0) }).strict(),
   z.object({ id: IterateId, op: z.literal('dismiss'), ask: z.number().int().min(0), agree: z.boolean() }).strict(),
-  z.object({ id: IterateId, op: z.literal('add'), text: IterateReason }).strict(),
+  z.object({ id: IterateId, op: z.literal('add'), text: IterateReason, at: IterateTime.optional() }).strict(),
+  z.object({ id: IterateId, op: z.literal('when'), item: IterateItemNo, at: IterateTime.nullable() }).strict(),
+  // `id` is the iteration's here as everywhere, and `routine` the routine's (iterate-routes.ts `opOf`).
+  z
+    .object({
+      id: IterateId,
+      op: z.literal('routine'),
+      routine: IterateId.optional(),
+      cron: IterateCron,
+      what: IteratePart,
+      done: IteratePart.optional(),
+      verify: IteratePart,
+      touches: z.array(ProjectPlace).max(50).optional(),
+      check: z.boolean().optional(),
+      off: z.boolean().optional(),
+    })
+    .strict(),
+  z.object({ id: IterateId, op: z.literal('routineDrop'), routine: IterateId }).strict(),
   z.object({ id: IterateId, op: z.literal('move'), item: IterateItemNo, before: IterateItemNo.nullable() }).strict(),
+  z.object({ id: IterateId, op: z.literal('verify'), item: IterateItemNo, need: z.boolean() }).strict(),
   z.object({ id: IterateId, op: z.literal('cross'), item: IterateItemNo, reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('delete'), waiting: z.array(IterateItemNo).max(100) }).strict(),
 ]);
@@ -1083,6 +1129,8 @@ export interface WebMessage {
    * RUNS is never kept: only `bgtasks` says so, and a card with no end and no task was interrupted.
    */
   subagentEnd?: SubagentEnd;
+  /** Left to be looked up, not told (SendOptions.quiet). Kept, or a restart would count it as unread. */
+  quiet?: boolean;
   /**
    * What the message is beyond its text (SendOptions.kind): a tool-progress bubble, a sub-agent
    * dispatch, or a sub-agent report.
