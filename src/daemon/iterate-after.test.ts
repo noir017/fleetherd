@@ -51,7 +51,7 @@ describe('the command for once work is in', () => {
     await accept(w, 1);
     await w.until(() => after(w, 1) !== undefined, 'what came of it');
     const landed = w.it.recent.find((r) => r.key === '1')!.landed!;
-    expect(ran()).toEqual([`${landed}|1|${fs.realpathSync(w.copy('main'))}|${landed}|main`]);
+    expect(ran()).toEqual([`${landed}|1|${fs.realpathSync(w.copy('merge'))}|${landed}|`]);
     expect(landed).toBe(git(w.bare, 'rev-parse', 'main'));
     expect(after(w, 1)).toMatchObject({ ok: true });
     expect(w.it.status).toBe('running');
@@ -142,7 +142,7 @@ describe('the command when it fails', () => {
     await w.panel.edit(w.id, { settings: { after: RUNS.replaceAll('$OUT', '$HOME_OF_TEST/ran') } });
     await w.op({ op: 'after' });
     await w.until(() => w.it.status === 'running', 'going on');
-    expect(ran()).toEqual([expect.stringMatching(new RegExp(`^${landed}\\|1\\|.*\\|${landed}\\|main$`))]);
+    expect(ran()).toEqual([expect.stringMatching(new RegExp(`^${landed}\\|1\\|.*\\|${landed}\\|$`))]);
   }, LONG);
 
   it('has nothing to run again without a command', async () => {
@@ -264,7 +264,7 @@ describe('the command and what goes on around it', () => {
     expect([run.runs.length, after(w, 1)!.at < after(w, 2)!.at]).toEqual([2, true]);
   }, LONG);
 
-  it('waits for the main agent to be done with what it is saying, which reads that copy', async () => {
+  it('does not wait for the main agent to be done with what it is saying, which reads another copy', async () => {
     const { w } = await world('./deploy');
     const run = holding(w);
     run.open();
@@ -279,11 +279,8 @@ describe('the command and what goes on around it', () => {
       return r;
     });
     await accept(w, 1);
-    await w.until(() => w.landed(1), 'it in');
-    await new Promise((r) => setTimeout(r, 200));
-    expect([run.runs, w.it.after?.jobs]).toEqual([[], [1]]);
+    await w.until(() => after(w, 1) !== undefined, 'the command, while they talk');
     talk.open();
-    await w.until(() => after(w, 1) !== undefined, 'the command');
     expect(run.runs).toHaveLength(1);
   }, LONG);
 

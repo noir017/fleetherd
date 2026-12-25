@@ -393,7 +393,7 @@ service, build a preview.
   one that has to go back to the worker first has it when it goes in later. What goes in by itself does not run it,
   unless you tick **Also when something goes in by itself**.
 - **Where**: on the project's machine, by `bash -lc`, in the copy the gateway merges in, at the commit that just went in
-  and with everything installed. The copy has no remote. `ITERATE_COMMIT` is that commit and `ITERATE_JOBS` the numbers
+  and with everything installed. The copy has no remote, and no branch is checked out. `ITERATE_COMMIT` is that commit and `ITERATE_JOBS` the numbers
   of the jobs, with spaces between them. The gateway's secret variables are not there, as in the project's checks.
 - **As whom**: as the user your agents run as, with everything that user can reach: ssh keys, other directories,
   running services. No agent can write the command, change it or start it. What it calls is another matter: a
