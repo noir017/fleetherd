@@ -59,8 +59,8 @@
 .it-tag.is-wait:hover{filter:brightness(1.12)}
 
 /* `.fh-btn` in workbench-theme.css comes later than the component's own colours and greys every button. */
-:is(.it-view,.it-editor) .fh-btn--primary{border-color:var(--fh-accent);background:var(--fh-accent);color:var(--fh-on-accent)}
-:is(.it-view,.it-editor) .fh-btn--primary:hover:not(:disabled){border-color:var(--fh-accent-hover);background:var(--fh-accent-hover)}
+:is(.it-view,.it-editor,.it-set) .fh-btn--primary{border-color:var(--fh-accent);background:var(--fh-accent);color:var(--fh-on-accent)}
+:is(.it-view,.it-editor,.it-set) .fh-btn--primary:hover:not(:disabled){border-color:var(--fh-accent-hover);background:var(--fh-accent-hover)}
 .it-editor .fh-btn--danger{border-color:var(--fh-err);background:var(--fh-err);color:var(--fh-on-accent)}
 .it-editor .fh-btn--ghost{border-color:transparent;background:transparent}
 
@@ -200,10 +200,10 @@
 :is(.it-again,.it-routine-form,.it-when-hours){flex-direction:column}
 .it-again>.fh-seg{align-self:flex-start;max-width:100%}
 .it-when-row .tp-hint{margin:0}
-.it-editor .it-when-row .skill-field{width:auto;min-height:32px;margin:0;padding:4px 8px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-input);color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-ui);box-sizing:border-box}
-.it-editor .it-when-row .it-when-num{width:84px}
-.it-editor .it-when-row .it-when-cron{flex:1 1 180px;max-width:280px;font-family:var(--fh-font-mono)}
-.it-editor .it-when-row .it-when-unit{min-width:96px}
+:is(.it-editor,.it-set) .it-when-row .skill-field{width:auto;min-height:32px;margin:0;padding:4px 8px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-input);color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-ui);box-sizing:border-box}
+:is(.it-editor,.it-set) .it-when-row .it-when-num{width:84px}
+:is(.it-editor,.it-set) .it-when-row .it-when-cron{flex:1 1 180px;max-width:280px;font-family:var(--fh-font-mono)}
+:is(.it-editor,.it-set) .it-when-row .it-when-unit{min-width:96px}
 .it-routine-form{padding:10px 12px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .it-refuse .it-routine-form{padding:0;border:0;background:none}
 .it-routine-form .tp-label{margin:2px 0 -4px}
@@ -341,12 +341,56 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
 .it-unit{display:flex;align-items:center;gap:6px;margin-top:4px}
 .it-form .it-unit .skill-field{margin-top:0}
 .it-pair .skill-field{height:32px}
-.it-place{color:var(--fh-fg);overflow-wrap:anywhere}
 .it-rest{padding:12px 14px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .it-rest>summary{cursor:pointer}
 .it-rest>summary .fh-fld-label{display:inline}
 .it-rest>summary .tp-hint{display:block;margin:4px 0 0}
 .it-rest[open]>summary{margin-bottom:14px}
+
+/* The settings: a row each, with what is set on its right. What was changed is bright, the rest is dim. */
+.it-settings .fh-mgroup-section:first-child{margin-top:0}
+.it-settings .fh-mgroup{margin:0}
+.it-settings .fh-mgroup-head{padding:16px 14px 6px;font-weight:500;letter-spacing:0;text-transform:none}
+.it-settings .fh-mgroup-section:first-child>.fh-mgroup-head{padding-top:0}
+.it-set-row{flex-wrap:wrap;gap:2px 10px;min-height:46px;padding:7px 12px 7px 14px;font-size:var(--fh-fs-ui)}
+.it-set-row:focus-visible{outline:2px solid var(--fh-accent);outline-offset:-2px;border-radius:12px}
+.it-set-row .fh-mgroup-main{flex:0 1 auto}
+.it-set-row .fh-mgroup-val{flex:1 1 0;min-width:35%;overflow:hidden;text-overflow:ellipsis;text-align:right;font-size:inherit}
+.it-set-row.is-own .fh-mgroup-val{color:var(--fh-fg-hi)}
+.it-set-row.is-code .fh-mgroup-val{font-family:var(--fh-font-mono);font-size:var(--fh-fs-sm)}
+.it-set-row.is-idle :is(.fh-mgroup-main,.fh-mgroup-val){opacity:.45}
+
+/* The sheet of one of them, or its window. */
+.fh-sheet-body .it-set{padding:8px 20px 6px}
+.it-set{display:flex;flex-direction:column;gap:14px}
+.it-set-over .fh-mgroup.it-set-choices{margin:0;border:0;border-radius:0;background:none}
+.it-set-choices .fh-radio-item{gap:12px;min-height:44px;padding:9px 0}
+.it-set-choices .fh-radio-item::before{content:'';flex:none;width:18px;height:18px;box-sizing:border-box;border:1.5px solid var(--fh-fg-dim);border-radius:50%}
+.it-set-choices .fh-radio-item.is-selected::before{border:5.5px solid var(--fh-accent)}
+.it-set-choices .fh-radio-item:hover:not(:disabled){background:none}
+.it-set-choices .fh-radio-item:focus-visible{outline:2px solid var(--fh-accent);outline-offset:-2px;border-radius:var(--fh-radius-ctrl)}
+.it-set-choices .fh-mgroup-check{display:none}
+.it-set-choices .fh-mgroup-sub{white-space:normal;line-height:1.4}
+.it-set-fields{display:flex;flex-direction:column;gap:12px}
+.it-set-field{min-width:0}
+.it-set-field>label{display:block;margin-bottom:6px;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
+.it-set-field :is(.skill-field,.tp-text,fh-combobox,.agent-picker,.it-unit){margin-top:0}
+.it-set-field :is(input,textarea)[aria-invalid="true"]{border-color:var(--fh-err)}
+.it-set .it-code{min-height:92px}
+.it-set-field>.fh-seg{display:flex}
+.it-set-field>.fh-seg .fh-seg-item{flex:1 1 auto;padding:5px 4px}
+.it-set-field>.fh-seg+.skill-field{margin-top:8px}
+.it-set-fields .tp-hint{margin:0}
+.it-set-bad{margin:6px 0 0;font-size:var(--fh-fs-sm);color:var(--fh-err)}
+.it-set-fields>.it-set-bad{margin:-4px 0 0}
+.it-set-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;color:var(--fh-fg)}
+.it-set-say{margin:0;font-size:var(--fh-fs-sm);line-height:1.5;color:var(--fh-fg-dim)}
+.it-set-say a{color:var(--fh-link)}
+.it-set .fh-notice{flex-wrap:wrap;margin:0}
+.it-set .fh-notice-actions{flex:1 0 100%}
+.it-set-theirs{max-height:8em;overflow:auto;margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fh-fg-hi)}
+.it-set-foot{position:sticky;bottom:0;display:flex;justify-content:flex-end;padding-top:2px;background:var(--fh-bg-widget)}
+.it-set-foot .fh-btn[aria-disabled="true"]{opacity:.6;cursor:default}
 
 .it-dlg-text{margin:0}
 .it-dlg-left{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
@@ -426,14 +470,22 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-rec-title{flex:1 1 100%;order:3}
   .it-rec-head .it-item-age{margin-left:auto}
   .it-pair{grid-template-columns:minmax(0,1fr)}
+  .it-settings .fh-mgroup-head{padding-top:14px}
+  .it-set-row{font-size:var(--fh-fs-body)}
+  .it-set-field>.fh-seg .fh-seg-item{min-height:44px}
+  .it-set-say a{display:inline-block;margin:-13px 0;padding:13px 0}
+  .it-set-switch{min-height:44px}
+  .it-set-switch .fh-switch{min-width:44px;min-height:44px;justify-content:flex-end}
+  .it-set-foot .fh-btn{flex:1;height:44px;border-radius:10px;font-size:var(--fh-fs-body)}
+  .it-set .fh-notice-actions .fh-btn{height:44px;border-radius:10px}
   .it-add>[data-it-add-when]>.fh-seg,.it-again>.fh-seg{flex:1;align-self:stretch}
   :is(.it-add,.it-again) .fh-seg-item{flex:1;min-width:0;min-height:44px;padding:0 6px}
   :is(.it-add,.it-again) .fh-seg-label{overflow:hidden;text-overflow:ellipsis}
-  .it-editor .it-when-row .skill-field{min-height:44px;font-size:var(--fh-fs-lg)}
+  :is(.it-editor,.it-set) .it-when-row .skill-field{min-height:44px;font-size:var(--fh-fs-lg)}
   .it-editor .it-when-row .it-when-at{flex:1 1 100%}
   .it-days{flex:1 1 100%;gap:6px}
   .it-when-hours>.fh-switch,.it-routine-form :is(.it-field,.skill-field){min-height:44px}
   .it-day{flex:1;min-width:0;height:44px;padding:0;border-radius:10px;font-size:var(--fh-fs-sm)}
-  .it-form :is(.skill-field,.launch-choice-change){min-height:44px}
+  :is(.it-form,.it-set) :is(.skill-field,.launch-choice-change){min-height:44px}
   .it-form .it-rest .fh-fld{padding:0;border:0;background:none}
 }

@@ -1,194 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { fakeIteratePanel, sampleEntry, sampleItem, sampleIteration } from '../../../iterate.test-helpers.js';
+import { sampleEntry, sampleItem, sampleIteration } from '../../../iterate.test-helpers.js';
 import type { IterateRecord } from '../../../../../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelOp } from '../../../../workbench.js';
-import type { FilesPanelExpect } from '../../../../workbench.js';
-import { Emitter } from '../../base/event.js';
-import type { OfflineMachine } from '../../components/agentpicker/index.js';
+import type { IteratePanelDetail, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import type { FhDropdownElement } from '../../components/index.js';
 import { setLocale } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
-import { PluginManager } from '../../plugins/host.js';
-import { ContributionRegistry, WebuiEventBus } from '../../plugins/registry.js';
-import { ApiError, type ApiClient } from '../../services/api.js';
-import { StorageService } from '../../services/storage.js';
-import { READER_OPEN_COMMAND, READER_OPEN_IMAGE_COMMAND } from '../reader/plugin.js';
-import { createIteratePlugin } from './plugin.js';
-import type { IteratePanelComponent, IteratePanelInitContext } from './types.js';
+import { MIN, NOW, rig, type Rig, settle } from './rig.test-helpers.js';
 import { iterateHere, iterateLine, iterateStateHere } from './words.js';
-
-const NOW = 1_700_000_000_000;
-const MIN = 60_000;
-
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
-};
-
-/** The plugin over the fake daemon panel, with the routes' answers: a refusal is a 400, a conflict a 409. */
-async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offline?: OfflineMachine[]; recorded?: boolean } = {}) {
-  const panel = fakeIteratePanel({ evidenceDir: '/evidence', now: () => NOW, ...(opts.form ? { form: opts.form } : {}) });
-  let topics: Array<TopicInfo & { iterate?: unknown }> = [];
-  let onScreen: string[] = [];
-  let reachable = true;
-  let broken: string | undefined;
-  const answer = (r: { ok: boolean; conflict?: true; error?: string }): unknown => {
-    if (r.ok) return r;
-    throw new ApiError('refused', r.conflict ? 409 : 400, r);
-  };
-  const recordsOf = (id: string, at: URLSearchParams) => panel.records(id, at.get('before') ?? undefined, at.get('q') ?? undefined);
-  const found = (what: object | undefined, error: string): unknown => (what ? { ok: true, ...structuredClone(what) } : answer({ ok: false, error }));
-  const folder = (q: URLSearchParams): unknown => {
-    const at = q.get('dir') ?? '/home/me/projects';
-    if (at.includes('locked')) return answer({ ok: false, error: `${at}: permission denied` });
-    const names = at === '/home/me/projects' ? ['listed', 'locked'] : ['src'];
-    return {
-      agentId: q.get('agent'),
-      browsing: at,
-      breadcrumbs: [{ name: 'projects', path: '/home/me/projects', buttonId: '' }],
-      ...(at === '/home/me/projects' ? {} : { parent: { path: '/home/me/projects', buttonId: '' } }),
-      selectCurrent: { path: at, buttonId: '' },
-      entries: names.map((name) => ({ name, path: `${at}/${name}`, enterId: '', pickId: '' })),
-      truncated: 0,
-    };
-  };
-  const getJson = vi.fn(async (path: string): Promise<unknown> => {
-    if (!reachable) throw new Error('offline');
-    if (broken && path.startsWith(broken)) throw new ApiError('HTTP 500', 500, {});
-    const url = new URL(path, 'http://page');
-    const id = url.searchParams.get('id') ?? '';
-    switch (url.pathname) {
-      case '/api/iterate':
-        return opts.off ? { enabled: false, rows: [], problems: [] } : { enabled: true, ...panel.list() };
-      case '/api/iterate/form':
-        return { ok: true, form: panel.form() };
-      case '/api/iterate/one': {
-        const detail = await panel.detail(id);
-        return found(detail && { detail }, 'no such iteration');
-      }
-      case '/api/iterate/records':
-        return { ok: true, ...recordsOf(id, url.searchParams) };
-      case '/api/iterate/entry': {
-        const entry = panel.entry(id, Number(url.searchParams.get('n')));
-        return found(entry && { entry }, 'no such job');
-      }
-      case '/api/iterate/record': {
-        const record = panel.record(id, url.searchParams.get('key') ?? '');
-        return found(record && { record }, 'no such record');
-      }
-      case '/api/models':
-        return { ok: true, options: [{ value: 'large', name: 'Large' }] };
-      default:
-        return folder(url.searchParams);
-    }
-  });
-  const postJson = vi.fn(async (path: string, body: unknown): Promise<unknown> => {
-    const { id, ...rest } = body as { id: string };
-    if (path === '/api/iterate/new') return answer(await panel.create(body as IteratePanelNew));
-    if (path === '/api/iterate/edit') return answer(await panel.edit(id, rest as IteratePanelEdit));
-    if (path === '/api/iterate/op') {
-      // As iterate-routes.ts has it: `id` is the iteration's there.
-      const { routine, ...op } = rest as { routine?: string };
-      return answer(await panel.op(id, { ...op, ...(routine !== undefined ? { id: routine } : {}) } as unknown as IteratePanelOp));
-    }
-    const page = body as { text: string; expect: FilesPanelExpect };
-    return answer(await panel.writePage(id, page.text, page.expect));
-  });
-  const openEditor = vi.fn();
-  const openTopic = vi.fn();
-  const notify = vi.fn();
-  const openTalk = vi.fn();
-  const registry = new ContributionRegistry({ openEditor });
-  const events = new WebuiEventBus();
-  const manager = new PluginManager({
-    registry,
-    events,
-    storage: new StorageService('', { getItem: () => null, setItem: () => {}, removeItem: () => {} }),
-    api: { getJson, postJson } as unknown as ApiClient,
-    topics: { list: () => topics, active: () => topics[0], open: openTopic, insertIntoComposer: vi.fn() },
-  });
-  manager.register(createIteratePlugin({ now: () => NOW, notify, offline: () => opts.offline ?? [], getOnScreen: () => onScreen, talks: { recorded: opts.recorded ?? true, open: openTalk } }), { builtin: true });
-  await manager.activateAll();
-  const readers = { image: vi.fn(), text: vi.fn() };
-  registry.commands.register(READER_OPEN_IMAGE_COMMAND, readers.image);
-  registry.commands.register(READER_OPEN_COMMAND, readers.text);
-
-  const mounted: IteratePanelComponent[] = [];
-  const mount = async (component: IteratePanelComponent, params?: unknown) => {
-    const close = vi.fn();
-    const visibility = new Emitter<boolean>();
-    const api = {
-      id: 'p',
-      group: 'main',
-      params,
-      isVisible: false,
-      onDidVisibilityChange: visibility.event,
-      onDidDimensionsChange: new Emitter<{ width: number; height: number }>().event,
-      setTitle: vi.fn(),
-      setBadge: vi.fn(),
-      focus: vi.fn(),
-      close,
-    };
-    mounted.push(component);
-    document.body.appendChild(component.element);
-    /** Its tab comes to the front of its group, or goes behind another. */
-    const show = (visible: boolean): void => {
-      api.isVisible = visible;
-      visibility.fire(visible);
-    };
-    component.init(params, { id: 'p', api } as unknown as IteratePanelInitContext);
-    // As the dock does it: made first, brought to the front after.
-    show(true);
-    await settle();
-    const el = component.element;
-    const $ = <T extends HTMLElement = HTMLElement>(sel: string): T | null => el.querySelector<T>(sel);
-    const tap = async (sel: string): Promise<void> => {
-      const target = $(sel);
-      if (!target) throw new Error(`nothing at ${sel} in ${el.innerHTML.slice(0, 2000)}`);
-      target.click();
-      await settle();
-    };
-    const type = (sel: string, value: string): void => {
-      const input = $<HTMLInputElement>(sel)!;
-      input.value = value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    return { component, el, $, tap, type, close, show, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
-  };
-  return {
-    panel,
-    /** The paths asked for, in order. */
-    asked: (of: string): string[] => getJson.mock.calls.map(([path]) => path).filter((path) => path.startsWith(of)),
-    registry,
-    events,
-    openEditor,
-    openTopic,
-    openTalk,
-    notify,
-    readers,
-    setTopics: (list: typeof topics) => {
-      topics = list;
-      events.emit('topic.list', { topics: list });
-    },
-    /** The topics on screen; the page says so with a `topic.list`. */
-    setOnScreen: (...ids: string[]) => {
-      onScreen = ids;
-      events.emit('topic.list', { topics });
-    },
-    cutOff: () => (reachable = false),
-    /** Readings of these paths fail from now on; of none, with nothing given. */
-    breaks: (paths?: string) => (broken = paths),
-    view: () => mount(registry.getView('iterate')!.component()),
-    page: (params: unknown = { id: 'abc123' }) => mount(registry.getEditor('iterate')!.component(), params),
-    stop: () => {
-      for (const c of mounted) c.dispose();
-      manager.dispose();
-      events.dispose();
-      registry.dispose();
-    },
-  };
-}
-type Rig = Awaited<ReturnType<typeof rig>>;
 
 let r: Rig;
 const start = async (details: IteratePanelDetail[] = [sampleIteration()], opts?: Parameters<typeof rig>[0]): Promise<Rig> => {
@@ -1852,98 +1671,7 @@ describe('the few judgements under the direction', () => {
   });
 });
 
-describe('the settings two windows have open', () => {
-  type Page = Awaited<ReturnType<Rig['page']>>;
-  const settings = () => r.panel.all.get('abc123')!.settings;
-  const save = (p: Page): Promise<void> => p.tap('.it-form [data-it-act="save"]');
-
-  it('hold what every job and every check has to keep to, and forget what is emptied', async () => {
-    await start([sampleIteration({ settings: { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], rules: { work: 'Run the tests.' } } })]);
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    expect(p.$<HTMLTextAreaElement>('#it-abc123-workRule')?.value).toBe('Run the tests.');
-    p.type('#it-abc123-workRule', ' ');
-    p.type('#it-abc123-checkRule', 'Try 390 px.\n');
-    await save(p);
-    expect((JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit).settings?.rules).toEqual({ check: 'Try 390 px.' });
-  });
-
-  it('hold the command for once work is in, with a box for what goes in by itself that is off until it is ticked', async () => {
-    await start();
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    const sent = (n: number) => (JSON.parse(r.panel.calls[n]!.slice('edit abc123 '.length)) as IteratePanelEdit).settings;
-    expect([p.$<HTMLTextAreaElement>('#it-abc123-after')?.value, p.$('#it-abc123-after-auto')]).toEqual(['', null]);
-    expect(p.$('[data-it-set="after"]')?.textContent).toMatch(/you accepted yourself[^]*as the user the agents run as[^]*the copy the gateway merges in[^]*the iteration pauses/);
-    p.type('#it-abc123-after', ' ./deploy.sh ');
-    await settle();
-    const auto = p.$<HTMLInputElement>('#it-abc123-after-auto')!;
-    expect(auto.checked).toBe(false);
-    await save(p);
-    expect(sent(0)).toMatchObject({ after: './deploy.sh', afterAuto: false });
-    expect(settings()).toMatchObject({ after: './deploy.sh' });
-    expect(settings()).not.toHaveProperty('afterAuto');
-    p.$<HTMLInputElement>('#it-abc123-after-auto')!.click();
-    await settle();
-    await save(p);
-    expect(settings()).toMatchObject({ after: './deploy.sh', afterAuto: true });
-    p.type('#it-abc123-after', '');
-    await settle();
-    expect(p.$('#it-abc123-after-auto')).toBeNull();
-    await save(p);
-    expect(sent(2)).toMatchObject({ after: '', afterAuto: false });
-    expect(settings()).not.toHaveProperty('after');
-  });
-
-  it('are not written over by the one that saves last: it asks, and then changes only what was changed there', async () => {
-    await start();
-    const [a, b] = [await r.page({ id: 'abc123', tab: 'settings' }), await r.page({ id: 'abc123', tab: 'settings' })];
-    // Two windows are two documents; in this one the ids are there twice.
-    const field = (name: string): string => `[id="it-abc123-${name}"]`;
-    await settle();
-    // The second has something typed, so what the first saves is not filled in under its hands.
-    b.type(field('checkRule'), 'Try 390 px.');
-    a.type(field('workRule'), 'Run the tests.');
-    a.type(field('checks'), 'npm test');
-    await save(a);
-    await save(b);
-    expect(r.panel.calls).toHaveLength(1);
-    expect(b.el.textContent).toContain('The settings were changed elsewhere');
-    expect(b.$<HTMLTextAreaElement>(field('checkRule'))?.value).toBe('Try 390 px.');
-    await save(b);
-    expect(r.panel.calls).toHaveLength(1);
-    await b.tap('[data-it-act="force"]');
-    expect(settings()).toMatchObject({ checks: ['npm test'], rules: { work: 'Run the tests.', check: 'Try 390 px.' } });
-    expect(b.$('[data-it-act="force"]')).toBeNull();
-  });
-
-  it('are not saved while it cannot be told whether they were changed', async () => {
-    await start();
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    p.type('#it-abc123-workRule', 'mine');
-    r.panel.change('abc123', (d) => void (d.settings = { ...d.settings, quotaFloor: 77 }));
-    r.breaks('/api/iterate/one');
-    await save(p);
-    expect(r.panel.calls).toEqual([]);
-    expect(p.$('.it-noticebar')?.textContent).toContain('HTTP 500');
-    expect([p.$<HTMLTextAreaElement>('#it-abc123-workRule')?.value, p.$<HTMLButtonElement>('.it-form [data-it-act="save"]')?.disabled]).toEqual(['mine', false]);
-    r.breaks();
-    await save(p);
-    expect(p.el.textContent).toContain('The settings were changed elsewhere');
-    await p.tap('[data-it-act="force"]');
-    expect(settings()).toMatchObject({ quotaFloor: 77, rules: { work: 'mine' } });
-  });
-
-  it('can be taken as they are now', async () => {
-    await start();
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    p.type('#it-abc123-workRule', 'mine');
-    r.panel.change('abc123', (d) => void (d.settings = { ...d.settings, rules: { work: 'theirs' } }));
-    await save(p);
-    await p.tap('[data-it-act="reload"]');
-    expect([p.$<HTMLTextAreaElement>('#it-abc123-workRule')?.value, p.component.unsaved!(), r.panel.calls]).toEqual(['theirs', null, []]);
-  });
-});
-
-describe('the records and the settings', () => {
+describe('the records', () => {
   it('lists what was done, newest first, and older ones on request', async () => {
     await start();
     r.panel.older.set('abc123', [
@@ -1958,72 +1686,6 @@ describe('the records and the settings', () => {
     await p.tap('.it-older');
     expect(p.all('.it-rec')).toHaveLength(32);
     expect(p.$('.it-older')).toBeNull();
-  });
-
-  it('saves a changed setting, and says when a new agent takes over', async () => {
-    await start();
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    expect(p.$('.it-savenote')?.textContent).toBe('A changed agent starts with the next job.');
-    expect(p.$<HTMLButtonElement>('[data-it-act="save"]')?.disabled).toBe(true);
-    p.type('#it-abc123-checks', 'npm test\n\n npm run lint ');
-    p.type('#it-abc123-quota', '95');
-    await p.tap('[data-it-act="save"]');
-    const sent = JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit;
-    expect(sent.settings).toMatchObject({ checks: ['npm test', 'npm run lint'], quotaFloor: 90, setup: '' });
-    expect(p.$('.it-noticebar')?.textContent).toContain('Saved.');
-  });
-
-  it('asks for the files and directories that go in by themselves, once that rule is chosen', async () => {
-    await start([sampleIteration({})]);
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    const choose = async (value: string): Promise<void> => {
-      const d = p.$<FhDropdownElement>('#it-abc123-merge')!;
-      d.value = value;
-      d.dispatchEvent(new Event('change', { bubbles: true }));
-      await settle();
-    };
-    expect(p.$('#it-abc123-paths')).toBeNull();
-    await choose('paths');
-    await p.tap('[data-it-act="save"]');
-    expect(p.$('.it-noticebar')?.textContent).toContain('List at least one file or directory');
-    p.type('#it-abc123-paths', 'src/lab\n../other');
-    await p.tap('[data-it-act="save"]');
-    expect(p.$('.it-noticebar')?.textContent).toContain('../other: write a file or a directory inside the project');
-    expect(r.panel.calls).toEqual([]);
-    p.type('#it-abc123-paths', ' src/lab/ \n\nsrc/list.ts');
-    await p.tap('[data-it-act="save"]');
-    const sent = JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit;
-    expect(sent.settings).toMatchObject({ merge: 'paths', paths: ['src/lab/', 'src/list.ts'] });
-  });
-
-  it('changes a role with the same cards, leaves its model alone when the same agent is chosen again, and cannot move the project', async () => {
-    const follow = { choice: { follow: true as const }, now: { agent: 'alpha' } };
-    const own = { choice: { follow: false as const, agent: 'beta', model: 'small', effort: 'high' }, now: { agent: 'beta' } };
-    await start([sampleIteration({ roles: { main: follow, worker: own, reviewer: follow } })]);
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    expect(p.$('.it-place')?.textContent).toBe('/home/me/projects/sample-app');
-    expect(p.$('.wd-picker')).toBeNull();
-    expect(['main', 'worker', 'reviewer'].map((role) => chosen(p, role))).toEqual(['Follow the default (alpha)', 'beta', 'Follow the default (beta)']);
-    await chooseAgent(p, 'abc123', 'worker', 'beta');
-    expect(p.$<HTMLInputElement>('#it-abc123-worker-model')?.value).toBe('small');
-    expect(p.$<HTMLButtonElement>('[data-it-act="save"]')?.disabled).toBe(true);
-    await chooseAgent(p, 'abc123', 'worker', '');
-    await chooseAgent(p, 'abc123', 'main', 'beta');
-    await p.tap('[data-it-act="save"]');
-    const sent = JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit;
-    expect(sent.roles).toEqual({ main: { follow: false, agent: 'beta' }, worker: { follow: true }, reviewer: { follow: true } });
-  });
-
-  it('marks the agents of a machine that cannot be reached, and lets them be chosen', async () => {
-    await start([sampleIteration({ row: { project: { host: 'myhost', dir: '/srv/app', branch: 'main' } } })], {
-      form: { agents: [{ id: 'alpha' }, { id: 'gamma', host: 'myhost' }] },
-      offline: [{ name: 'myhost', since: NOW }],
-    });
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    await p.tap('#it-abc123-main');
-    expect(p.$('.launch-group.off .launch-host')?.textContent).toContain('offline since');
-    await p.tap('[data-role="main"] [data-agent="gamma"]');
-    expect(chosen(p, 'main')).toBe('gamma');
   });
 });
 
@@ -2055,14 +1717,6 @@ describe('several iterations of one project', () => {
     expect(note()).toContain('another already works on this project.');
   });
 
-  it('is said in the settings of each as well, of the others alone', async () => {
-    await start(others());
-    const p = await r.page({ id: 'here01', tab: 'settings' });
-    expect(p.$('[data-it-beside]')?.textContent).toContain('docs already works on this project.');
-    const q = await r.page({ id: 'host01', tab: 'settings' });
-    expect(q.$('[data-it-beside]')).toBeNull();
-  });
-
   it('says of what is to be merged that another iteration is at it, of a job in hand and of one that was accepted', async () => {
     const row = { status: 'running' as const, phase: 'merge' as const, wait: { why: 'queue' as const }, item: job };
     const accepted = sampleItem(8, { state: 'accepted' });
@@ -2076,20 +1730,6 @@ describe('several iterations of one project', () => {
 });
 
 describe('the directories an iteration is kept to', () => {
-  it('are a part of the settings, one a line, and are taken away when they are emptied', async () => {
-    await start();
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    p.type('#it-abc123-only', 'src/lab\n/etc');
-    await p.tap('[data-it-act="save"]');
-    expect(p.$('.it-noticebar')?.textContent).toContain('/etc: write a file or a directory inside the project');
-    expect(r.panel.calls).toEqual([]);
-    p.type('#it-abc123-only', ' src/lab/ \n\nsrc/list.ts');
-    await p.tap('[data-it-act="save"]');
-    p.type('#it-abc123-only', '');
-    await p.tap('[data-it-act="save"]');
-    const sent = r.panel.calls.map((c) => (JSON.parse(c.slice('edit abc123 '.length)) as IteratePanelEdit).settings?.only);
-    expect(sent).toEqual([['src/lab/', 'src/list.ts'], []]);
-  });
 
   it('go with a new one, whose folded settings name them, and are left out where there are none', async () => {
     await start([]);
@@ -2107,12 +1747,6 @@ describe('the directories an iteration is kept to', () => {
 
 describe('when it works', () => {
   const HOUR = 60 * MIN;
-  const set = async (p: Awaited<ReturnType<Rig['page']>>, id: string, value: string): Promise<void> => {
-    const field = p.$<FhDropdownElement>(`#it-abc123-${id}`)!;
-    field.value = value;
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    await settle();
-  };
   /** The daemon has it otherwise, and the page hears of it. */
   const hears = async (patch: (d: IteratePanelDetail) => void): Promise<void> => {
     r.panel.change('abc123', (d) => {
@@ -2123,42 +1757,6 @@ describe('when it works', () => {
     await settle();
   };
   const last = (what: string): unknown => JSON.parse(r.panel.calls.filter((c) => c.startsWith(`${what} `)).at(-1)!.split(' ').slice(2).join(' '));
-
-  it('is a part of the settings: how jobs are looked for, up to how many, and its hours, in the gateway’s zone', async () => {
-    await start();
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    expect(p.$<HTMLInputElement>('#it-abc123-per-day')!.placeholder).toBe('no limit');
-    expect(p.$('#it-abc123-from')).toBeNull();
-    p.type('#it-abc123-per-day', '5');
-    await p.tap('#it-abc123-hours');
-    p.type('#it-abc123-from', '22:00');
-    p.type('#it-abc123-to', '06:00');
-    expect(said('[data-it-overnight]')).toEqual(['of the next day; a night counts for the day it begins on']);
-    for (const d of [0, 6]) await p.tap(`.it-when-hours [data-day="${d}"]`);
-    expect(said('[data-it-when]')[0]).toContain('Times are in UTC');
-    await p.tap('[data-it-act="save"]');
-    expect(last('edit')).toMatchObject({ settings: { look: { when: 'always', perDay: 5 }, hours: { from: '22:00', to: '06:00', days: [1, 2, 3, 4, 5] } } });
-
-    await set(p, 'look', 'cron');
-    p.type('#it-abc123-look-at-time', '18:00');
-    p.type('#it-abc123-look-max', '4');
-    expect(said('[data-it-again]')).toEqual(['Weekdays at 18:00']);
-    await p.tap('#it-abc123-hours');
-    await p.tap('[data-it-act="save"]');
-    expect(last('edit')).toMatchObject({ settings: { look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: null } });
-    p.type('#it-abc123-look-max', '40');
-    await p.tap('[data-it-act="save"]');
-    expect(said('.it-noticebar')[0]).toContain('Lined up after that, at most: write a number from 1 to 20');
-    p.type('#it-abc123-look-max', '4');
-    await p.tap('#it-abc123-hours');
-    p.type('#it-abc123-from', '09:00');
-    p.type('#it-abc123-to', '09:00');
-    expect(p.$('[data-it-overnight]')).toBeNull();
-    const sent = r.panel.calls.length;
-    await p.tap('[data-it-act="save"]');
-    expect(said('.it-noticebar')[0]).toContain('The hours begin and end at the same time');
-    expect(r.panel.calls).toHaveLength(sent);
-  });
 
   it('is said at the top of the list, with what came of the last time jobs were to be looked for', async () => {
     const at = NOW - 3 * HOUR;
@@ -2423,7 +2021,6 @@ describe('what closing the page would lose', () => {
   const PAGES = [
     { tab: 'direction', box: 'textarea[name=direction]', on: '[data-it-page="direction"]' },
     { tab: 'status', box: 'textarea[name=status]', on: '[data-it-page="status"]' },
-    { tab: 'settings', box: '#it-abc123-checks', on: '.it-form' },
   ] as const;
 
   it.each(PAGES)('is what is typed in the $tab, until it is put back or saved', async ({ tab, box, on }) => {
@@ -2539,19 +2136,6 @@ describe('several jobs at a time', () => {
     expect(p.all('[data-it-collided]').map((e) => e.closest<HTMLElement>('[data-it-line],[data-it-item]')!.dataset)).toMatchObject([{ itLine: '4' }, { itItem: '7' }]);
     for (const e of p.all('[data-it-collided]')) expect(e.textContent).toContain(why);
   });
-
-  it('how many there are is the person\'s to say, and one is nothing set', async () => {
-    await start([sampleIteration()]);
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    const box = p.$('[data-it-set="lines"] fh-dropdown') as HTMLElement & { value: string };
-    expect([box.value, p.$('[data-it-set="lines"] .tp-hint')]).toEqual(['1', null]);
-    box.value = '2';
-    box.dispatchEvent(new Event('change', { bubbles: true }));
-    await settle();
-    expect(p.$('[data-it-set="lines"] .tp-hint')?.textContent).toContain('two copies');
-    await p.tap('[data-it-act="save"]');
-    expect(r.panel.calls.join()).toContain('"lines":2');
-  });
 });
 
 describe('whether jobs are checked', () => {
@@ -2576,27 +2160,6 @@ describe('whether jobs are checked', () => {
   };
   const text = (p: Page, sel: string): string => (p.$(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
   const toggle = (n: number): string => `[data-it-check="${n}"] [role="switch"]`;
-
-  it('is chosen for all on the settings page: with none checked nobody is needed for it, and that is said', async () => {
-    await start([sampleIteration({})]);
-    const p = await r.page({ id: 'abc123', tab: 'settings' });
-    const reviewer = '[data-role="reviewer"]';
-    expect(p.all('#it-abc123-check option').map((o) => o.textContent)).toEqual(['Check every job', 'Not the simple ones, the main agent decides', 'Check none']);
-    expect([p.$<FhDropdownElement>('#it-abc123-check')!.value, text(p, '[data-it-set="check"]').includes('seen by nobody else')]).toEqual(['all', false]);
-    await choose(p, 'it-abc123-check', 'some');
-    expect(text(p, '[data-it-set="check"]')).toContain('What is not checked and may go in by itself has been seen by nobody else.');
-    expect(p.$(`${reviewer} .it-role-of`)!.hasAttribute('inert')).toBe(false);
-    await choose(p, 'it-abc123-check', 'none');
-    expect([p.$(reviewer)!.classList.contains('is-idle'), p.$(`${reviewer} .it-role-of`)!.hasAttribute('inert')]).toEqual([true, true]);
-    expect(text(p, reviewer)).toContain('Not needed: no job is checked.');
-    expect(p.$('[data-role="worker"] .it-role-of')!.hasAttribute('inert')).toBe(false);
-    await p.tap('[data-it-act="save"]');
-    expect(last('edit')).toMatchObject({ settings: { verify: 'none' } });
-    expect(r.panel.all.get('abc123')!.settings.verify).toBe('none');
-    await choose(p, 'it-abc123-check', 'all');
-    await p.tap('[data-it-act="save"]');
-    expect(r.panel.all.get('abc123')!.settings).not.toHaveProperty('verify');
-  });
 
   it('lets a new one begin without an agent for it, where none is on that machine', async () => {
     const form: Partial<IteratePanelForm> = { agents: [{ id: 'alpha' }, { id: 'gamma', host: 'myhost' }], defaults: { main: { agent: 'alpha' }, worker: { agent: 'alpha' }, reviewer: { agent: 'gamma' } } };

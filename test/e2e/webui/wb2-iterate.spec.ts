@@ -212,6 +212,7 @@ test.describe('Iterations', () => {
       await expect(page.locator('[data-it-rec="6"] .it-course')).toContainText('退回');
       await fits('a record');
     }
+    await page.locator('[data-group-item="worker"]').click();
     await page.locator('#it-abc123-worker').click();
     await expect(page.locator('[data-role="worker"] .agent-card')).toHaveCount(3);
     await fits('the cards');
@@ -502,12 +503,121 @@ async function showTimes(page: Page, tab: string): Promise<void> {
     await page.locator('[data-it-act="routine-save"]').click();
     await expect(page.locator('[data-it-act="routine-force"]')).toBeVisible();
   }
-  if (tab !== 'settings') return;
-  await page.locator('#it-abc123-look').click();
-  await page.getByRole('option', { name: '按时间找' }).click();
-  await page.locator('#it-abc123-hours').click();
-  await expect(page.locator('#it-abc123-look-at [data-day], .it-when-hours [data-day]')).toHaveCount(14);
 }
+
+const setting = (page: Page, id: string) => page.locator(`[data-group-item="${id}"]`);
+const saveSetting = async (page: Page): Promise<void> => {
+  await page.locator('.it-set [data-it-act="save"]').click();
+  await expect(page.locator('.it-set')).toHaveCount(0);
+};
+
+test.describe('The settings of an iteration', () => {
+  withItsPage();
+  const settings = async (page: Page, phone = false): Promise<void> => {
+    await open(page, web.topics.main, phone);
+    await page.locator('.wb-topic-iterate .it-main').click();
+    await page.locator('.it-editor [data-tab-id="settings"]').click();
+    await expect(page.locator('.it-set-row')).toHaveCount(16);
+  };
+
+  test('are little more than one screen of a phone, each opens from the bottom, and nothing in it is too small or out of sight', async ({ browser }) => {
+    await onPhone(browser, async (page) => {
+      await page.addInitScript(() => localStorage.setItem('fh_lang', 'zh-CN'));
+      await settings(page, true);
+      const screens = await page.locator('.it-editor .fh-schedule-editor-body').evaluate((el) => el.scrollHeight / el.clientHeight);
+      expect(screens).toBeLessThanOrEqual(1.5);
+      await expect(page.locator('.it-editor .tp-hint, .it-editor .it-savebar, .it-set-row .fh-mgroup-note')).toHaveCount(0);
+      // In the page and in one go: sixteen of them, each pressed from here, are a minute of waiting for a browser elsewhere.
+      const seen = await page.evaluate(async () => {
+        const unfold: Record<string, string[]> = { look: ['[data-radio-value="cron"]'], hours: ['[data-radio-value="some"]'], merge: ['[data-radio-value="paths"]'], only: ['[data-radio-value="some"]'], worker: ['#it-abc123-worker', '.it-set [data-agent="beta"]', '[data-seg-value="own"]'] };
+        const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+        const press = async (sel: string) => {
+          document.querySelector<HTMLElement>(sel)!.click();
+          await drawn();
+        };
+        const wrong: string[] = [];
+        const ids = [...document.querySelectorAll<HTMLElement>('.it-set-row')].map((r) => r.dataset.groupItem!);
+        for (const id of ids) {
+          await press(`[data-group-item="${id}"]`);
+          for (const at of unfold[id] ?? []) await press(at);
+          const sheet = document.querySelector<HTMLElement>('.fh-sheet')!;
+          const at = sheet.getBoundingClientRect();
+          for (const x of sheet.querySelectorAll<HTMLElement>('button, a[href], input, textarea')) {
+            const { height } = x.getBoundingClientRect();
+            if (x.checkVisibility() && height < 43.5) wrong.push(`${id}: ${x.id || x.className} is ${Math.round(height)} high`);
+          }
+          if (at.top < 0 || Math.abs(at.bottom - innerHeight) > 1) wrong.push(`${id}: from ${at.top} to ${at.bottom}`);
+          if (sheet.scrollWidth > sheet.clientWidth || document.documentElement.scrollWidth > innerWidth) wrong.push(`${id}: wider than the page`);
+          document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await drawn();
+          if (document.querySelector('[data-dialog-action="confirm"]')) await press('[data-dialog-action="confirm"]');
+          if (document.querySelector('.fh-sheet')) wrong.push(`${id}: is still there`);
+          if ((document.activeElement as HTMLElement).dataset.groupItem !== id) wrong.push(`${id}: the focus did not come back`);
+        }
+        return { ids: ids.length, wrong };
+      });
+      expect(seen).toEqual({ ids: 16, wrong: [] });
+      expect(asked()).toEqual([]);
+    });
+  });
+
+  test('are chosen with a tap, and going back asks before it throws away what was typed', async ({ browser }) => {
+    await onPhone(browser, async (page) => {
+      await settings(page, true);
+      await setting(page, 'merge').click();
+      await page.locator('[data-radio-value="ask"]').click();
+      await expect(page.locator('.fh-sheet')).toHaveCount(0);
+      await expect(setting(page, 'merge')).toContainText('Nothing, all waits for me');
+      expect(asked()).toEqual(['edit {"settings":{"merge":"ask"}}']);
+      const at = page.url();
+      await setting(page, 'checks').click();
+      await page.locator('#it-abc123-checks').fill('npm test');
+      await page.goBack();
+      const question = page.locator('.fh-dialog', { hasText: 'Discard the unsaved changes' });
+      // On top of the sheet, where it can be answered.
+      await question.locator('[data-dialog-action="cancel"]').click();
+      await expect(page.locator('#it-abc123-checks')).toHaveValue('npm test');
+      await page.goBack();
+      await question.locator('[data-dialog-action="confirm"]').click();
+      await expect(page.locator('.fh-sheet')).toHaveCount(0);
+      expect(page.url()).toBe(at);
+      await setting(page, 'checks').click();
+      await page.goBack();
+      await expect(page.locator('.fh-sheet')).toHaveCount(0);
+      await expect(page.locator('.it-set-row')).toHaveCount(16);
+    });
+  });
+
+  test('are reached and set by keyboard, and a page left with something typed is asked about', async ({ page }) => {
+    await settings(page);
+    await setting(page, 'main').focus();
+    for (const id of ['worker', 'reviewer', 'look', 'hours', 'lines']) {
+      await page.keyboard.press('Tab');
+      await expect(setting(page, id)).toBeFocused();
+    }
+    await page.keyboard.press('Enter');
+    const window = page.getByRole('dialog', { name: 'At a time' });
+    await expect(window.getByRole('radio', { name: '1 job' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(window).toHaveCount(0);
+    await expect(setting(page, 'lines')).toBeFocused();
+    await expect(page.getByRole('button', { name: 'At a time 2 jobs' })).toBeVisible();
+    await setting(page, 'name').click();
+    await page.locator('#it-abc123-name').fill('nightly');
+    let asks = 0;
+    page.on('dialog', (d) => {
+      expect(d.type()).toBe('beforeunload');
+      asks++;
+      void d.dismiss();
+    });
+    await page.evaluate(() => void setTimeout(() => location.reload()));
+    await expect.poll(() => asks).toBe(1);
+    await expect(page.locator('#it-abc123-name')).toHaveValue('nightly');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.it-editor .fh-schedule-editor-title')).toHaveText('nightly');
+  });
+});
 
 test.describe('Two windows on an iteration', () => {
   withItsPage();
@@ -590,16 +700,29 @@ test.describe('Two windows on an iteration', () => {
     await besides(browser, async (other) => {
       await Promise.all([list(page), list(other)]);
       for (const p of [page, other]) await p.locator('.it-editor [data-tab-id="settings"]').click();
+      for (const p of [page, other]) await setting(p, 'rules').click();
       await page.locator('#it-abc123-workRule').fill('Run the tests.');
       await other.locator('#it-abc123-checkRule').fill('Try it at 390 px.');
-      await other.locator('.it-form [data-it-act="save"]').click();
-      await expect(other.locator('.it-noticebar')).toContainText('Saved.');
-      await page.locator('.it-form [data-it-act="save"]').click();
-      await expect(page.locator('.it-form')).toContainText('The settings were changed elsewhere');
-      await page.locator('.it-form [data-it-act="force"]').click();
-      await expect(page.locator('.it-noticebar')).toContainText('Saved.');
+      await saveSetting(other);
+      await expect(setting(other, 'rules')).toContainText('Reviewer');
+      await page.locator('.it-set [data-it-act="save"]').click();
+      await expect(page.locator('.it-set')).toContainText('It was just changed elsewhere');
+      await expect(page.locator('.it-set')).toContainText('For every check: Try it at 390 px.');
       await expect(page.locator('#it-abc123-checkRule')).toHaveValue('Try it at 390 px.');
+      await expect(page.locator('#it-abc123-workRule')).toHaveValue('Run the tests.');
+      await saveSetting(page);
+      await expect(setting(page, 'rules')).toContainText('Worker, Reviewer');
       expect(asked().at(-1)).toContain('"rules":{"work":"Run the tests.","check":"Try it at 390 px."}');
+
+      // The same of a choice, which is saved as it is taken.
+      for (const p of [page, other]) await setting(p, 'check').click();
+      await other.locator('[data-radio-value="none"]').click();
+      await expect(setting(other, 'check')).toContainText('None');
+      await page.locator('[data-radio-value="some"]').click();
+      await expect(page.locator('[data-radio-value="some"]')).toContainText('Just changed elsewhere to “None”');
+      await page.locator('[data-radio-value="some"]').click();
+      await expect(page.locator('.it-set')).toHaveCount(0);
+      await expect(setting(page, 'check')).toContainText('Not the simple ones');
     });
   });
 });

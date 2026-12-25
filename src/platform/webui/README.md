@@ -1598,18 +1598,32 @@ settings, and what `go` would find to do is `toPick`'s to say.
 
 **Whether a job is checked comes worked out** (`IteratePanelEntry.check`: `need`, `open`, who said so), so the page has no
 rule of its own for it, and `check.ts` draws it: the switch of a row and of the job under way, gone once `open` is false, and the
-mark on what was not checked. Under *Check none* the reviewer's field is `inert` and keeps what was chosen, for when there is
-something to check again; the daemon does not ask for that agent before.
+mark on what was not checked. Where none is checked the reviewer's row in the settings is dim, says that it is not needed and still
+opens, and keeps what was chosen for when there is something to check again; the daemon does not ask for that agent before.
 
-**The settings carry no version**, so the page reads the iteration again right before it saves them, and asks when
-they are not what the form was filled in with. *Keep mine* then changes only what was changed there
-(`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not
-see. It is a check before the write, not a lock. A routine is saved the same way (`list.ts` `_saveRoutine`,
+**The settings are a row each, and a row opens a sheet** (`settings.ts` is the list of them: what a row says, what its sheet has
+and what a change sends; `setting-fields.ts` what there is to fill in; `setting-sheet.ts` the sheet, from the bottom under 640px
+and a dialog elsewhere). A page has no words to explain anything: those are in the sheet, a sentence a choice, and under a row only
+where something is up (`Setting.note`). A choice without `fields` is saved as it is taken, everything else by the button. Neither
+file knows of an iteration: a sheet reads and saves through a `SettingsHost`, which `editor.ts` makes for one that is there. The form
+of a new one still has its fields (`form.ts`), and can have the same rows with a host of its own.
+
+**They carry no version**, so a sheet reads the iteration again right before it saves, and sends its one setting alone
+(`Setting.edit`). When that setting is not what it was as the sheet opened, however much of it the page has shown since, the sheet
+says what it is now and saves when it is told to once more. Of a setting that is several things sent together (`Setting.apart`: the
+two rules, the command and its switch) only what was touched here then goes over theirs (`overTheirs`). What else was changed
+meanwhile is no concern of it. When that reading fails nothing is saved: it would go over whatever it could not see. It is a check
+before the write, not a lock. What came of taking a choice is said in the place of its own hint, so that the choices stay where they
+are for the second tap.
+
+**A sheet with something typed in it asks before it goes**: `mayClose` of `openBottomSheet` and `openDialog` for a press beside it,
+its × and Escape, `base/back.ts` for going back, and `IterateEditor.unsaved` for the tab and the window. `close()` never asks. A routine is saved the same way (`list.ts` `_saveRoutine`,
 `mergedRoutine`), is switched on or off as it is by then, and another time for a job is told before it is written over
 (`_time`).
 
 **That others work on the project is worked out on the page** (`form.ts` `besideOf`), from the rows it has of all of them, by
-machine and directory: under the directory of a new one, which may be any in the repository, and in the settings. It is a
+machine and directory: under the directory of a new one, which may be any in the repository, and in the settings under the row of
+what it may change, as long as that is the whole project. It is a
 reminder and stops nobody. What waits for another iteration's merge is told by the daemon: `queue` as the `wait` of the
 line, and of an entry that was accepted, whose tag then says so.
 
@@ -1953,8 +1967,8 @@ each place says what to do about it:
 - **a new topic's launcher** and a `/cd` message (`topic/transcript/`: `banners.ts`, `markup.ts`,
   `events.ts`): the head, the folding and the loading are the topic's own, because its choices go to the
   daemon at once and its folders come from the launcher cache;
-- **a form's field** (`createAgentField`, `createWorkdirField`; so far an iteration's form,
-  `iterate/form.ts`): one line with what is chosen, which opens into the picker and closes on a choice.
+- **a form's field** (`createAgentField`, `createWorkdirField`; so far a new iteration's form,
+  `iterate/form.ts`, and the sheet of a role in its settings): one line with what is chosen, which opens into the picker and closes on a choice.
   The field owns its element. The form is drawn again on every keystroke and tick and only puts that
   element back where it is, so an open list keeps its scroll, its filter and the focus; a field redraws
   itself only when its own markup differs, and then gives the focus to what took the place of the button
