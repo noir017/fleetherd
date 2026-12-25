@@ -88,6 +88,12 @@
   - 不管选哪个，上面三处文档都要跟着改。出处：12-19 增量盘点。
 - [x] **频道级定时任务的通知发不到 Web**（P1）：12-23 已完成。原来只记了卡片，实际上发到 `web:main` 或已删除话题的结果、失败、跳过、错过和到期也全丢，运行却记 `ok`。现在都走一个出口（`src/daemon/schedule-outbox.ts`）：结果每次新开话题，失败这一类进任务自己的提醒话题，卡片不发也不告警，都送不到时运行记录写明「结果没送到」。没有照原先设想的改发到登记它的会话，因为那些话题大多已经不在。未发版。
 - [ ] **压缩中途重启网关，旧的那行「正在压缩…」留着**（P3，S）：主机上的智能体跨重启继续跑，压缩结束时新进程不认识那行提示，会另起一行写结果。提示的消息编号只在内存里（`src/daemon/compaction-notices.ts`），要随交接带过去。
+- [ ] **agent 撤回提问或表单后，卡片还留着，填的内容会丢**（P2，S）：ACP agent 可以取消自己发出的 `elicitation/create`（`$/cancel_request`），比如它等的事自己有了结果。`src/daemon/agent-acp.ts:919` 的处理器只取 `params`，没用 SDK 给的 `signal`，所以卡片照旧开着，最长一小时；这时再填，agent 那头已经不收了，页面上却显示已提交。
+  - 改法：把 `signal` 经 `answerElicitation`、`onElicit`（`turn-runner.ts:1495`）、`onElicitRequest`（`daemon.ts:311`）传到 `postAsk` 的 `opts.signal`。`daemon-menus.ts:554` 已经支持：收掉卡片并注明「已替换」，这句话要换成说明 agent 不再需要回答了。整张表单、逐项问、选项三条路都要传。
+  - `session/request_permission`（`:918`）同样只取 `params`，一起核对。
+  - 算修好：agent 取消后，网页和按钮平台上的卡片马上收掉、不能再填，本轮照常继续；没取消的提问不受影响。
+
+  出处：12-25 接一个会中途撤回表单的 ACP agent 时读源码发现，没有在线上复现过
 
 ## 依赖
 
