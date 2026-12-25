@@ -1989,10 +1989,10 @@ export class IterateService {
   // ── the page's ──
 
   /** Stop the turns of a job that is called off, or without one all of an iteration that is over. */
-  stopTurns(it: Iteration, job?: number): void {
+  stopTurns(it: Iteration, { job, but }: { job?: number; but?: ConversationId } = {}): void {
     for (const { desk, n } of placesOf(it)) {
       const key = job === undefined || n === job ? this.keyOf(it, desk, n) : undefined;
-      if (key) this.stopTurn(key, 'stopped from the iteration page');
+      if (key && key !== but) this.stopTurn(key, 'stopped from the iteration page');
     }
   }
 
