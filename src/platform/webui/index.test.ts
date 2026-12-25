@@ -531,7 +531,7 @@ describe('webui adapter: the kept download table', () => {
       { token: T3, path: path.join(dir, 'elsewhere.txt'), name: 'x.txt', at: NOW },
     ]);
     expect(fs.statSync(table).mode & 0o777).toBe(0o600);
-    expect(fs.existsSync(`${table}.tmp`)).toBe(false);
+    expect(fs.readdirSync(dir).sort()).toEqual([path.basename(table), path.basename(uploads)]);
     expect(store().load()).toEqual([
       { token: T2, path: path.join(uploads, b), name: 'report.md', at: NOW - DAY },
       { token: T1, path: path.join(uploads, a), name: 'shot.png', at: NOW },
@@ -570,21 +570,151 @@ describe('webui adapter: the kept download table', () => {
     expect(fs.readFileSync(outside, 'utf8')).toBe('not the gateway\'s');
   });
 
-  it.each([
-    ['torn JSON', '{ "v": 1, "files": ['],
-    ['another shape', '[]'],
-    ['another version', JSON.stringify({ v: 2, files: [] })],
-  ])('starts empty from a table that is %s, and clears the directory, without throwing', (_label, text) => {
-    kept(uuid(1));
-    fs.writeFileSync(table, text);
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  /** The originals set aside beside the table. */
+  const copies = (): string[] => fs.readdirSync(dir).filter((n) => n.startsWith('downloads.json.damaged-'));
+  const logs = (): (() => string) => {
+    let text = '';
+    for (const level of ['log', 'warn', 'error'] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void (text += `${args.join(' ')}\n`));
+    }
+    return () => text;
+  };
+  const good = JSON.stringify({
+    v: 1,
+    files: [
+      { token: T1, file: uuid(1, '.png'), name: 'shot.png', at: NOW - DAY },
+      { token: T2, file: uuid(2), name: 'private plan.md', at: NOW },
+    ],
+  });
+  const damages: Array<[string, string, () => void]> = [
+    ['cut short', 'it is not valid JSON', () => fs.writeFileSync(table, good.slice(0, 90))],
+    ['empty', 'it is empty', () => fs.writeFileSync(table, '')],
+    ['not JSON', 'it is not valid JSON', () => fs.writeFileSync(table, 'private plan.md')],
+    ['null', 'it is not a JSON object', () => fs.writeFileSync(table, 'null')],
+    ['an array', 'it is not a JSON object', () => fs.writeFileSync(table, '[]')],
+    ['of another version', 'it is not a table this version writes', () => fs.writeFileSync(table, JSON.stringify({ v: 2, files: [] }))],
+    ['without a list', 'it is not a table this version writes', () => fs.writeFileSync(table, JSON.stringify({ v: 1, files: {} }))],
+    ['a list of something else', 'it is not a table this version writes', () => fs.writeFileSync(table, JSON.stringify({ v: 1, files: [7, { token: T1 }] }))],
+    ['something that is not a file', 'EISDIR', () => fs.mkdirSync(table)],
+    ['not readable by the gateway', 'EACCES', () => {
+      fs.writeFileSync(table, good, { mode: 0o000 });
+      if (process.getuid?.() !== 0) return;
+      // Root reads a file of any mode, so there the read is refused by hand.
+      const read = fs.readFileSync;
+      vi.spyOn(fs, 'readFileSync').mockImplementationOnce(((...args: Parameters<typeof read>) => {
+        if (args[0] === table) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        return read(...args);
+      }) as typeof read);
+    }],
+  ];
+
+  it.each(damages)('deletes nothing when the table is %s, at that start or the next, and sets it aside', (_what, why, damage) => {
+    kept(uuid(1, '.png'));
+    kept(uuid(2));
+    // Named by no table, good or bad: it goes only on the word of one that was read.
+    kept(uuid(3));
+    const before = fs.readdirSync(uploads);
+    damage();
+    const original = fs.statSync(table).ino;
+    const logged = logs();
+    try {
+      const first = store();
+      expect(first.load()).toEqual([]);
+      expect(fs.readdirSync(uploads)).toEqual(before);
+      expect(copies()).toHaveLength(1);
+      expect(first.intact()).toBe(false);
+      const copy = path.join(dir, copies()[0]!);
+      expect(fs.statSync(copy).ino).toBe(original);
+      expect(fs.statSync(copy).mode & 0o177).toBe(0);
+      // Which file, why, where it is now — and nothing it holds: a file's name is the person's.
+      expect(logged()).toContain(`could not read ${table} (${why}`);
+      expect(logged()).toContain(`kept it as ${copy}`);
+      expect(logged()).not.toContain('private');
+
+      // From here on a good table is written, and is no word on the files it does not name.
+      const sent = kept(uuid(4));
+      first.save([{ token: T3, path: path.join(uploads, sent), name: 'new.md', at: NOW }]);
+      const second = store();
+      expect(second.load().map((k) => k.token)).toEqual([T3]);
+      expect(second.intact()).toBe(false);
+      expect(fs.readdirSync(uploads)).toEqual([...before, sent]);
+      expect(copies()).toHaveLength(1);
+      expect(logged()).toContain(`a damaged copy of ${table} is still beside it`);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('serves the files again from the repaired table, and clears away once the damaged copy is gone', () => {
+    const files = [kept(uuid(1, '.png')), kept(uuid(2)), kept(uuid(3))];
+    fs.writeFileSync(table, good.slice(0, 90));
+    logs();
+    try {
+      store().load();
+      fs.writeFileSync(table, good);
+      expect(store().load().map((k) => k.name)).toEqual(['shot.png', 'private plan.md']);
+      expect(fs.readdirSync(uploads)).toEqual(files);
+
+      fs.rmSync(path.join(dir, copies()[0]!));
+      const last = store();
+      expect(last.load()).toHaveLength(2);
+      expect(last.intact()).toBe(true);
+      expect(fs.readdirSync(uploads)).toEqual(files.slice(0, 2));
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('deletes nothing while a damaged copy is there, though the table is missing or its entries are old', () => {
+    const old = kept(uuid(1));
+    const files = [old, kept(uuid(2))];
+    fs.writeFileSync(`${table}.damaged-2026-01-01T00-00-00-000Z`, good);
+    logs();
     try {
       expect(store().load()).toEqual([]);
-      expect(errors).toHaveBeenCalled();
+      expect(fs.readdirSync(uploads)).toEqual(files);
+      writeTable([{ token: T1, file: old, name: 'old.md', at: NOW - KEEP_DOWNLOADS_MS - 1 }]);
+      expect(store().load()).toEqual([]);
+      expect(fs.readdirSync(uploads)).toEqual(files);
     } finally {
-      errors.mockRestore();
+      vi.restoreAllMocks();
     }
+  });
+
+  it('clears away what a first start finds, with no table yet', () => {
+    kept(uuid(1));
+    const first = store();
+    expect(first.load()).toEqual([]);
     expect(fs.readdirSync(uploads)).toEqual([]);
+    expect(copies()).toEqual([]);
+  });
+
+  it('never writes over a table it could neither read nor move', () => {
+    const files = [kept(uuid(1, '.png'))];
+    fs.writeFileSync(table, 'half a ta');
+    const logged = logs();
+    const rename = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (from === table) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
+      rename(from, to);
+    });
+    try {
+      const first = store();
+      expect(first.load()).toEqual([]);
+      first.save([{ token: T1, path: path.join(uploads, files[0]!), name: 'new.md', at: NOW }]);
+      expect(fs.readFileSync(table, 'utf8')).toBe('half a ta');
+      expect(fs.readdirSync(uploads)).toEqual(files);
+      expect(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+      expect(logged()).toContain(`could not read ${table} (it is not valid JSON), nor set it aside`);
+
+      // Movable again: the next change sets it aside and is saved.
+      vi.mocked(fs.renameSync).mockImplementation(rename);
+      first.save([{ token: T1, path: path.join(uploads, files[0]!), name: 'new.md', at: NOW }]);
+      expect(fs.readFileSync(path.join(dir, copies()[0]!), 'utf8')).toBe('half a ta');
+      expect(store().load().map((k) => k.token)).toEqual([T1]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('passes over a malformed entry and keeps the rest', () => {
@@ -1089,6 +1219,72 @@ describe('webui adapter: files outlive a restart', () => {
       }
     } finally {
       await second.stop();
+    }
+  });
+
+  it('opens the old links again once a damaged table is repaired and put back, and serves new files meanwhile', async () => {
+    const table = path.join(dir, 'webui-downloads-webui.json');
+    const uploads = path.join(dir, 'webui-uploads-webui');
+    const run = async <T>(during: (a: PlatformAdapter, status: (url: string) => Promise<[number, string]>) => Promise<T>): Promise<T> => {
+      // Another port each time, so no pooled connection to an earlier server is picked up again.
+      const port = await freePort();
+      const a = served(port);
+      await a.start();
+      try {
+        const cookie = await signIn(`http://127.0.0.1:${port}`);
+        return await during(a, async (url) => {
+          const res = await fetch(`http://127.0.0.1:${port}/${url}`, { headers: { cookie } });
+          return [res.status, res.status === 200 ? await res.text() : ''];
+        });
+      } finally {
+        await a.stop();
+      }
+    };
+    const send = async (a: PlatformAdapter, address: ConversationAddress, name: string): Promise<string> => {
+      const source = path.join(dir, name);
+      fs.writeFileSync(source, `bytes of ${name}`);
+      await a.sendFile(address, { path: source, name });
+      fs.rmSync(source);
+      const sent = (await a.fetchHistory!(address, {})).flatMap((m) => m.attachments ?? []).find((f) => f.name === name);
+      return sent?.url ?? '';
+    };
+    let address: ConversationAddress = { channel: CHANNEL };
+    const [plan, log] = await run(async (a) => {
+      address = await somewhere(a);
+      return [await send(a, address, 'plan.md'), await send(a, address, 'run.log')];
+    });
+    const good = fs.readFileSync(table, 'utf8');
+    const files = fs.readdirSync(uploads);
+    expect(files).toHaveLength(2);
+
+    fs.writeFileSync(table, good.slice(0, 90));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fresh = await run(async (a, get) => {
+        expect(fs.readdirSync(uploads)).toEqual(files);
+        expect((await get(plan))[0]).toBe(404);
+        const url = await send(a, address, 'fresh.txt');
+        expect(await get(url)).toEqual([200, 'bytes of fresh.txt']);
+        return url;
+      });
+      await run(async (_a, get) => {
+        expect(fs.readdirSync(uploads)).toEqual(expect.arrayContaining(files));
+        expect(await get(fresh)).toEqual([200, 'bytes of fresh.txt']);
+      });
+
+      // docs/web-ui.md, "If the table of sent files cannot be read": the entries made since go in too.
+      const entries = (text: string): unknown[] => (JSON.parse(text) as { files: unknown[] }).files;
+      fs.writeFileSync(table, JSON.stringify({ v: 1, files: [...entries(good), ...entries(fs.readFileSync(table, 'utf8'))] }));
+      for (const copy of fs.readdirSync(dir).filter((n) => n.includes('.damaged-'))) fs.rmSync(path.join(dir, copy));
+      await run(async (_a, get) => {
+        expect(await get(plan)).toEqual([200, 'bytes of plan.md']);
+        expect(await get(log)).toEqual([200, 'bytes of run.log']);
+        expect(await get(fresh)).toEqual([200, 'bytes of fresh.txt']);
+        expect((await get(plan.replace(/^f\//, 'view/')))[0]).toBe(200);
+      });
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });

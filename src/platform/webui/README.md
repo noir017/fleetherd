@@ -3069,16 +3069,24 @@ temporary name and renamed) injected by `useDownloads`. Decisions in it:
 - **The file is untrusted input.** `load` keeps an entry only if its token, name and time have the
   shapes this daemon makes, its file is a regular file (not a link) directly in the upload directory
   once `realpath` has resolved everything, and it is younger than 30 days (`KEEP_DOWNLOADS_MS`,
-  counted from publication; an entry claiming to be from more than a day ahead is not one). A table
-  that cannot be read at all, or is not this build's shape, is an empty one, logged, and never a throw
-  that keeps the gateway from starting.
+  counted from publication; an entry claiming to be from more than a day ahead is not one).
+- **A table that cannot be read removes nothing.** Cut short, empty, no permission, not this build's
+  shape, or rows none of which is an entry: it is an empty one, never a throw that keeps the gateway
+  from starting, and no word on what the directory holds. It used to be taken for one, so the sweep
+  below deleted every file and an empty table replaced the original. Now `StateFile`
+  (`platform/state-file.ts`, shared with `conversations.json` and `schedules.json`) renames it to
+  `webui-downloads-<id>.json.damaged-<time>`, or writes nothing while it cannot be moved. The table
+  after it is good but names none of the older files, so for as long as a `.damaged-` copy is beside it
+  (`DownloadStore.intact`, settled once per start), neither the sweep nor the rule for a file nothing
+  shows deletes anything. The way back is the operator's: docs/web-ui.md, "If the table of sent files
+  cannot be read". One malformed row among good ones is still dropped, and its file swept.
 - **The directory is swept at start, not emptied.** Everything in it no surviving entry names is
   removed: an expired file, a `.part-` a killed write left, a link (never what it points at), a file
   from before tables were kept. A part never matches the name pattern, so no table can name one.
 - **A file nothing shows is let go.** `useDownloads` runs after `useTranscripts` and drops every kept
   token no restored message shows — `showsToken`, the rule `publishedIn` reads, so nothing dropped
   here could ever have been granted — deleting its file through the `UploadStore` (not while the topic
-  list is not `complete`, [above](#every-topic-keeps-its-transcript)). A deleted or
+  list is not `complete`, [above](#every-topic-keeps-its-transcript), or the table not `intact`). A deleted or
   evicted topic's files go this way at the next start, not at the delete. Then the 200 cap, oldest
   first, as at runtime.
 - **The 30 days are counted at start only.** A gateway that runs longer serves a file past them until

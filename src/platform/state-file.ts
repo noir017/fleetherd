@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * A JSON file the gateway reads once, at start, and replaces whole on every change: conversations.json
- * and schedules.json. What could not be read is never written over: the original is set aside first, as
- * `<file>.damaged-<time>`, and while it cannot be, nothing is written. What is logged says which file
- * and why, and quotes nothing it holds: that is what people wrote, and commands.
+ * A JSON file the gateway reads once, at start, and replaces whole on every change: conversations.json,
+ * schedules.json and the web UI's webui-downloads-<id>.json. What could not be read is never written
+ * over: the original is set aside first, as `<file>.damaged-<time>`, and while it cannot be, nothing is
+ * written. What is logged says which file and why, and quotes nothing it holds: that is what people
+ * wrote, and commands.
  */
 export class StateFile {
   /** Why the file on disk could not be read, for as long as it is still there: no write may go over it. */

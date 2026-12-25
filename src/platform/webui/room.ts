@@ -488,6 +488,11 @@ export interface DownloadStore {
    * the retention period. Never throws: a table it cannot read is an empty one.
    */
   load(): KeptDownload[];
+  /**
+   * After `load`: whether a file the table does not name may be deleted. False when the table could not be
+   * read, and for as long as a copy of such a one, set aside by this start or an earlier one, is beside it.
+   */
+  intact(): boolean;
   /** Replace the kept table. Best-effort: a failure is logged by the store. */
   save(entries: KeptDownload[]): void;
 }
@@ -3368,7 +3373,8 @@ export class WebRoom {
       // The store never hands one over twice; a second entry is not a reason to delete a file.
       if (this.downloads.has(k.token)) continue;
       // Not while the topic list is incomplete: the message showing it may be in a transcript nothing named.
-      if (this.topics.complete && !shown.has(k.token)) {
+      // Nor while a damaged table is being repaired: the token beside the file may be the mistake.
+      if (this.topics.complete && store.intact() && !shown.has(k.token)) {
         this.uploads?.discard(k.path);
         unshown += 1;
         continue;

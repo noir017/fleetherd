@@ -32,6 +32,7 @@ import { WORKDIR_PAGE_SIZE_MAX } from '../../core/paging.js';
 import type { AgentHandoffAction, AskCard, AskCardOption, ElicitField, ElicitOption, MessageRef, SettingsScreen, SlashCommandSpec, SubagentEnd } from '../../types.js';
 import { MESSAGE_KINDS, type MessageKind, type PlatformAdapter, type SendOptions } from '../adapter.js';
 import type { TopicPresence, TopicTree, WorkbenchHost } from '../workbench.js';
+import { StateFile } from '../state-file.js';
 import { renderWebMarkdown, renderWebScheduleCard } from '../web-markdown.js';
 import { WebAuth, fileSessionStore } from './auth.js';
 import { loadAssets } from './assets.js';
@@ -332,40 +333,60 @@ const KEPT_SKEW_MS = 24 * 60 * 60 * 1000;
  * directory — by name alone. `0600`, written to a temporary name and renamed.
  *
  * Its content is untrusted input (README "Files outlive a restart"): an entry survives `load` only as a
- * regular file directly in `dir` after `realpath`, younger than `KEEP_DOWNLOADS_MS`; an unreadable table
- * is an empty one, never a throw. Then everything in `dir` no surviving entry names is removed.
+ * regular file directly in `dir` after `realpath`, younger than `KEEP_DOWNLOADS_MS`. Then everything in
+ * `dir` no surviving entry names is removed. A table that cannot be read is an empty one, never a throw,
+ * and no word on what is in `dir`: it is set aside (state-file.ts), and nothing is removed while it is there.
  */
 export function diskDownloadStore(file: string, dir: string, now: () => number = Date.now): DownloadStore {
   const failed = (what: string, e: unknown): void =>
     console.error(`[webui] could not ${what}: ${e instanceof Error ? e.message : e}`);
+  const disk = new StateFile(file, {
+    tag: 'webui',
+    unsaved: 'no link to a file sent since is saved',
+    lost:
+      `No file in ${dir} was removed, but the links to them do not open. While that copy is there, none is cleared away at start. ` +
+      'To get the links back, see "If the table of sent files cannot be read" in docs/web-ui.md',
+  });
+  let intact = false;
+  const save = (entries: KeptDownload[]): void => {
+    const files = [];
+    for (const e of entries) {
+      const name = path.relative(dir, e.path);
+      if (KEPT_NAME.test(name)) files.push({ token: e.token, file: name, name: e.name, at: e.at });
+    }
+    try {
+      disk.write(JSON.stringify({ v: 1, files }));
+    } catch (e) {
+      failed(`keep the download table ${file}`, e);
+    }
+  };
   return {
     load() {
+      const table = readKeptTable(disk);
+      if ('damage' in table) {
+        disk.recover(table.damage, () => save([]));
+        return [];
+      }
+      intact = !disk.hasCopy();
+      if (!intact) {
+        console.warn(
+          `[webui] a damaged copy of ${file} is still beside it: until that is removed, no file in ${dir} is cleared away at ` +
+            'start (docs/web-ui.md, "If the table of sent files cannot be read")'
+        );
+      }
       try {
-        return loadKeptDownloads(file, dir, now());
+        return loadKeptDownloads(table.rows, dir, now(), intact);
       } catch (e) {
         failed(`read the kept download table ${file}`, e);
         return [];
       }
     },
-    save(entries) {
-      const files = [];
-      for (const e of entries) {
-        const name = path.relative(dir, e.path);
-        if (KEPT_NAME.test(name)) files.push({ token: e.token, file: name, name: e.name, at: e.at });
-      }
-      const tmp = `${file}.tmp`;
-      try {
-        fs.writeFileSync(tmp, JSON.stringify({ v: 1, files }), { mode: 0o600 });
-        fs.renameSync(tmp, file);
-      } catch (e) {
-        failed(`keep the download table ${file}`, e);
-      }
-    },
+    intact: () => intact,
+    save,
   };
 }
 
-function loadKeptDownloads(file: string, dir: string, now: number): KeptDownload[] {
-  const rows = readKeptTable(file);
+function loadKeptDownloads(rows: unknown[], dir: string, now: number, sweep: boolean): KeptDownload[] {
   let real: string;
   try {
     real = fs.realpathSync(dir);
@@ -397,7 +418,7 @@ function loadKeptDownloads(file: string, dir: string, now: number): KeptDownload
     tokens.add(k.token);
     out.push({ token: k.token, path: full, name: k.name, at: k.at });
   }
-  const swept = sweepUploads(dir, names);
+  const swept = sweep ? sweepUploads(dir, names) : 0;
   if (dropped.malformed + dropped.missing + dropped.expired + swept > 0) {
     console.log(
       `[webui] kept ${out.length} file(s) from the last run; dropped ${dropped.expired} expired, ${dropped.missing} missing ` +
@@ -407,25 +428,17 @@ function loadKeptDownloads(file: string, dir: string, now: number): KeptDownload
   return out;
 }
 
-/** The table's rows, or none — logged — when it is not a table this build wrote. A missing file is a first start. */
-function readKeptTable(file: string): unknown[] {
-  let text: string;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.error(`[webui] could not read the kept download table ${file}: ${e instanceof Error ? e.message : e}; starting empty`);
-    }
-    return [];
-  }
-  try {
-    const raw = JSON.parse(text) as { v?: unknown; files?: unknown } | null;
-    if (raw?.v === 1 && Array.isArray(raw.files)) return raw.files as unknown[];
-  } catch {
-    /* reported below */
-  }
-  console.error(`[webui] the kept download table ${file} is not one this build reads; starting empty`);
-  return [];
+/**
+ * The table's rows, or why it is not a table this build wrote: rows none of which is an entry are not
+ * one either. A missing file is a first start.
+ */
+function readKeptTable(disk: StateFile): { rows: unknown[] } | { damage: string } {
+  const read = disk.read();
+  if ('damage' in read) return read;
+  if ('missing' in read) return { rows: [] };
+  const { v, files } = read.data;
+  if (v === 1 && Array.isArray(files) && (files.length === 0 || files.some((row) => parseKeptDownload(row)))) return { rows: files };
+  return { damage: 'it is not a table this version writes' };
 }
 
 function parseKeptDownload(row: unknown): { token: string; file: string; name: string; at: number } | null {

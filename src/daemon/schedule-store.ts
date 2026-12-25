@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { cleanTags, type ScheduleTask } from '../core/schedule.js';
-import { StateFile } from './state-file.js';
+import { StateFile } from '../platform/state-file.js';
 
 /**
  * Scheduled tasks on disk (`<configDir>/schedules.json`) — its own file, not a section of
@@ -15,7 +15,7 @@ import { StateFile } from './state-file.js';
  *   stops happening. So each rejected entry is logged with its id and the reason, and the rest load.
  *
  * Like conversations.json, a file that cannot be read, or not all of it, is set aside at start as
- * `schedules.json.damaged-<time>` and never written over (state-file.ts). For as long as that copy is
+ * `schedules.json.damaged-<time>` and never written over (platform/state-file.ts). For as long as that copy is
  * there, the run logs of tasks this store does not know are kept (`intact`).
  *
  * Write-through on every change, like the other stores. Tasks are few; the whole file is rewritten.
