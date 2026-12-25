@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillPanelDetail, SkillPanelEntry, SkillPanelOp } from '../../../../workbench.js';
 import type { CodeViewApi, EditorHandle, EditorOptions } from '../../../codeview/app.js';
@@ -1289,6 +1292,65 @@ describe('features/skills editor: a file that is not SKILL.md, changed elsewhere
     await e.click(SAVE);
     expect(e.error()).toBeNull();
     expect(e.store.files).toEqual({ 'SKILL.md': 'main', 'references/a.md': 'aaa', 'references/b.md': 'new' });
+    e.cleanup();
+  });
+});
+
+// The editor is under the properties and the files, so whoever types in it has scrolled past the top of the page.
+describe('features/skills editor: a refused save is said where it is seen', () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../styles/skills.css'), 'utf8');
+  afterEach(() => {
+    document.head.innerHTML = '';
+    document.body.innerHTML = '';
+  });
+
+  const scrollsAway = (from: Element, editor: HTMLElement): boolean => {
+    for (let el: Element | null = from; el && editor.contains(el); el = el.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(el).overflow)) return true;
+    }
+    return false;
+  };
+
+  it.each<[string, string, (e: Awaited<ReturnType<typeof openSkillEditor>>) => void]>([
+    ['changed', FILE_A, (e) => (e.store.files['references/a.md'] = 'changed elsewhere')],
+    ['removed', FILE_A, (e) => delete e.store.files['references/a.md']],
+    ['already there', NEW_FILE, (e) => e.typePath('references/a.md')],
+  ])('%s', async (_what, open, meanwhile) => {
+    document.head.appendChild(document.createElement('style')).textContent = css;
+    const e = await openSkillEditor();
+    await e.click(open);
+    e.type('typed');
+    meanwhile(e);
+    for (const _press of ['once', 'again']) {
+      await e.click(SAVE);
+      expect(e.error()).toContain('references/a.md');
+      expect(scrollsAway(e.box, e.editor.element)).toBe(true);
+      expect(scrollsAway(e.$('.fh-notice--err'), e.editor.element)).toBe(false);
+      expect(e.box.value).toBe('typed');
+    }
+    await e.click('.fh-notice-dismiss');
+    expect(e.error()).toBeNull();
+    expect(e.box.value).toBe('typed');
+    e.cleanup();
+  });
+
+  it('takes its room from the page without moving the line being typed', async () => {
+    const e = await openSkillEditor();
+    await e.click(FILE_A);
+    e.type('typed');
+    const host = e.$('.fh-skill-ed-notice-host');
+    Object.defineProperty(host, 'offsetHeight', { get: () => (host.querySelector('.fh-notice') ? 57 : 0) });
+    const page = e.$('.fh-skill-ed-page');
+    page.scrollTop = 1500;
+    e.store.files['references/a.md'] = 'changed elsewhere';
+    for (const _press of ['once', 'again']) {
+      await e.click(SAVE);
+      expect(page.scrollTop).toBe(1557);
+    }
+    e.type('typed, and more');
+    expect(page.scrollTop).toBe(1557);
+    await e.click('.fh-notice-dismiss');
+    expect(page.scrollTop).toBe(1500);
     e.cleanup();
   });
 });

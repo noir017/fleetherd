@@ -616,6 +616,7 @@ class SkillEditorPanel implements SkillPanelComponent {
   private readonly _deps: ResolvedSkillsDeps;
   private readonly _ctx?: PluginContext;
   private readonly _headerHost: HTMLElement;
+  private readonly _noticeHost: HTMLElement;
   private readonly _pageEl: HTMLElement;
   private readonly _colEl: HTMLElement;
   private readonly _chromeHost: HTMLElement;
@@ -647,6 +648,7 @@ class SkillEditorPanel implements SkillPanelComponent {
   private _panelCtx: SkillPanelInitContext | null = null;
   private _cmHandle: EditorHandle | null = null;
   private _cmPath = '';
+  private _noticeShown: string | null = null;
   private _copyTimer: ReturnType<typeof setTimeout> | undefined;
   private _loadSeq = 0;
   private _mountSeq = 0;
@@ -665,6 +667,8 @@ class SkillEditorPanel implements SkillPanelComponent {
     this.element.className = 'fh-skill-editor';
     this._headerHost = doc.createElement('div');
     this._headerHost.className = 'fh-skill-ed-bar-host';
+    this._noticeHost = doc.createElement('div');
+    this._noticeHost.className = 'fh-skill-ed-notice-host';
     this._pageEl = doc.createElement('div');
     this._pageEl.className = 'fh-skill-ed-page';
     this._colEl = doc.createElement('div');
@@ -689,7 +693,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     this._footerHost.className = 'fh-skill-ed-footer';
     this._colEl.append(this._chromeHost, this._editorBoxEl, this._footerHost);
     this._pageEl.appendChild(this._colEl);
-    this.element.append(this._headerHost, this._pageEl);
+    this.element.append(this._headerHost, this._noticeHost, this._pageEl);
 
     this._cb = this._buildCallbacks();
     this._textarea.addEventListener('input', () => {
@@ -751,6 +755,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     if (this._copyTimer !== undefined) clearTimeout(this._copyTimer);
     this._disposables.dispose();
     render(nothing, this._headerHost);
+    render(nothing, this._noticeHost);
     render(nothing, this._chromeHost);
     render(nothing, this._editorBarHost);
     render(nothing, this._footerHost);
@@ -1306,22 +1311,39 @@ class SkillEditorPanel implements SkillPanelComponent {
     };
   }
 
+  /**
+   * Outside the page, which scrolls: whoever types in the editor has its top out of sight. The room it
+   * takes is scrolled past, or the last line on the screen, the one being typed, would go below it.
+   */
+  private _paintNotice(): void {
+    const { error } = this._st;
+    if (error === this._noticeShown) return;
+    this._noticeShown = error;
+    const { scrollTop } = this._pageEl;
+    const height = this._noticeHost.offsetHeight;
+    render(
+      error
+        ? html`<div class="fh-skill-ed-noticebar">${renderNotice({
+            tone: 'err',
+            message: error,
+            dismissible: true,
+            onDismiss: this._cb.onDismissError,
+          })}</div>`
+        : nothing,
+      this._noticeHost,
+    );
+    this._pageEl.scrollTop = scrollTop + this._noticeHost.offsetHeight - height;
+  }
+
   private _paint(): void {
     if (this._disposed) return;
+    this._paintNotice();
     if (!this._st.detail) {
       this._editorBoxEl.hidden = true;
       render(nothing, this._headerHost);
       render(nothing, this._editorBarHost);
       render(
         html`
-          ${this._st.error
-            ? renderNotice({
-                tone: 'err',
-                message: this._st.error,
-                dismissible: true,
-                onDismiss: this._cb.onDismissError,
-              })
-            : nothing}
           ${this._st.loading
             ? renderEmptyState({ title: tr('common.loading') })
             : !this._st.error
@@ -1339,14 +1361,6 @@ class SkillEditorPanel implements SkillPanelComponent {
     render(renderEditorTopBar(this._st, this._deps, this._cb), this._headerHost);
     render(
       html`
-        ${this._st.error
-          ? renderNotice({
-              tone: 'err',
-              message: this._st.error,
-              dismissible: true,
-              onDismiss: this._cb.onDismissError,
-            })
-          : nothing}
         ${renderPropertiesCard(this._st, this._deps, this._cb, this._store.categories(), this._store.agents(), tSkill)}
         ${renderFilesBar(this._st, this._deps, this._cb, tSkill)}
       `,

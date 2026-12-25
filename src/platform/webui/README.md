@@ -1036,7 +1036,12 @@ only when the text read back is the text the draft was written over (`baseOfKept
 elsewhere is still refused (security invariant 8). A save makes what it sent that text at once, but takes the
 skill's version from the read after it, never from the list in the save's answer, which may already count someone
 else's change; the `fileVersion` in that answer is of the text sent, so it is taken at once. A `write-file` refused
-for what the file holds now says which way in `conflict`, and the page words it. The buttons that go to another file ask first (`_unlessUnsaved`).
+for what the file holds now says which way in `conflict`, and the page words it. The buttons that go to another
+file ask first (`_unlessUnsaved`).
+
+**What went wrong is said above the page, not in it.** The editor is under the properties and the files, so whoever
+types in it has scrolled past the top of `.fh-skill-ed-page`. `_paintNotice` draws the notice between the bar with
+**Save** and that page, and scrolls the page by the notice's height, so the line being typed does not move.
 
 ## The git window
 
