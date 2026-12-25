@@ -686,6 +686,16 @@ export function handInBlocks(reply: string, locale: Locale = 'en', broke = false
 }
 
 /**
+ * A reply without what scheduled tasks sent, where it shows that as it stands: a command in there is nobody's. What
+ * commands nothing stays, or a job that quotes a short one would lose half its words.
+ */
+export function withoutSent(reply: string, sent: readonly string[]): string {
+  return sent
+    .filter((text) => /\biterate\b/i.test(text) && handInsIn(linesOf(text)).length > 0)
+    .reduce((left, text) => [text, text.replace(/^/gm, '  ')].reduce((l, shown) => l.split(shown).join(''), left), reply);
+}
+
+/**
  * The status page at the end of a reply, for an agent that cannot run `iterate page`, and the reply
  * without it: a hand-in has a block of its own, before or after. One with other text after it is not
  * taken, or a reply that shows somebody the command would overwrite the page with the example. `chat`: as in `handInBlocks`.

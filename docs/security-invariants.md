@@ -160,7 +160,13 @@ keeps it that narrow:
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
   `mayDo`, asked in `core/iterate-hand-in.ts` `listRefusal`, for a command and for a block at the end of a reply
   alike). It crosses off what an agent added and nothing else: what the person wrote, a routine of theirs or
-  what a scheduled task brought is theirs to take away. The small things a check names go on the list as
+  what a scheduled task brought is theirs to take away. The result of a scheduled task goes on the list only where a
+  person connected the two on the web UI's page (decided with the operator on 2026-12-24): `ScheduleTask.iterate` is in
+  no reverse command, tool or external call, `buildTask` and `editTask` do not know it, and it is set by
+  `ScheduleService.addFromPanel` and `editFromPanel` alone. From then on nobody but a person changes what the task runs
+  (`assertMayChangeWork`), or an agent could put its own words on the list through a task the person trusted. What it
+  brought is quoted to whoever picks as data, in a fence that nothing in it closes, and a hand-in inside it that a reply
+  only shows is not taken (`withoutSent`). The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
   only stops what they started, so there is no command that goes on again. Starting, going on, taking a job or
   turning it down, the settings, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told

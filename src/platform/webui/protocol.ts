@@ -323,6 +323,8 @@ const ScheduleFormFields = z
     // Shape only, as for the tag editor's op: normalizeTags owns the rule.
     tags: z.array(z.string().max(200)).max(50),
     priority: z.number().int().safe(),
+    /** Which iteration its results go to as well: here alone (security invariant 6). */
+    iterate: z.string().regex(/^[a-z0-9]{6}$/).nullable(),
     target: ScheduleTargetRequestSchema,
   })
   .partial()

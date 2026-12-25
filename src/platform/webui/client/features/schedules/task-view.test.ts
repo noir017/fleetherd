@@ -75,6 +75,7 @@ function paint(d: SchedulePanelTaskDetail, overrides: Partial<TaskViewOptions> =
     onRemoveTag: vi.fn(),
     onAddTags: vi.fn(),
     onOpenTopic: vi.fn(),
+    onOpenIterate: vi.fn(),
     onTogglePrompt: vi.fn(),
     ...overrides,
   };
@@ -114,6 +115,24 @@ describe('features/schedules task page view', () => {
     link.click();
     expect(opts.onOpenTopic).toHaveBeenCalledWith('topic-main');
     expect(kv(root, 'cwd')).toBe('the default directory');
+  });
+
+  it('names the iteration its results go to, and says when that is over', () => {
+    const { root, opts } = paint(detail(task({ iterate: { id: 'abc123', name: 'sample-app', project: '/srv/app', state: 'on' } })));
+    expect(kv(root, 'iterate')).toBe('sample-app');
+    const link = root.querySelector<HTMLButtonElement>('[data-kv="iterate"] .tp-kv-link')!;
+    expect(link.title).toBe('/srv/app');
+    link.click();
+    expect(opts.onOpenIterate).toHaveBeenCalledWith('abc123');
+    setLocale('zh-CN');
+    const ended = paint(detail(task({ iterate: { id: 'abc123', name: 'sample-app', project: '/srv/app', state: 'ended' } }))).root;
+    expect(kv(ended, 'iterate')).toMatch(/^sample-app（已结束） 结果不再送过去$/);
+    // Its page is still there; a deleted one has none.
+    expect(ended.querySelector('[data-kv="iterate"] .tp-kv-link')).not.toBeNull();
+    const gone = paint(detail(task({ iterate: { id: 'abc123', state: 'gone' } }))).root;
+    expect(kv(gone, 'iterate')).toMatch(/^abc123（已删除） 结果不再送过去$/);
+    expect(gone.querySelector('[data-kv="iterate"] .tp-kv-link')).toBeNull();
+    expect(paint(detail(task())).root.querySelector('[data-kv="iterate"]')).toBeNull();
   });
 
   it('keeps a daily task’s current session one tap away in the summary', () => {

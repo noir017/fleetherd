@@ -1151,6 +1151,7 @@ export type ScheduleCardRowKey =
   | 'when'
   | 'runs'
   | 'postsTo'
+  | 'iterate'
   | 'notifyChannels'
   | 'tags'
   | 'priority'

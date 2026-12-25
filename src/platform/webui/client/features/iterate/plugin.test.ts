@@ -689,6 +689,30 @@ describe('the list', () => {
     expect(says(11)).toMatch(/^waits for job 9, which/);
   });
 
+  it('names the scheduled task one came from and when, and opens it', async () => {
+    const own = { state: 'rough' as const, source: 'schedule' as const, words: 'E1' };
+    await start([
+      busy({
+        entries: [
+          sampleEntry(20, { ...own, title: 'Nightly check', at: NOW - 60 * MIN, task: { id: 'a1b2c3', name: 'Nightly check' } }),
+          sampleEntry(21, { ...own, title: 'Old check', at: NOW - 5 * MIN, task: { id: 'ffffff' } }),
+        ],
+      }),
+    ]);
+    const open = vi.fn();
+    r.registry.commands.register('schedules.open', open);
+    const p = await r.page();
+    const says = (n: number): string => text(p.$(`[data-it-next="${n}"] .it-next-sub`));
+    expect(says(20)).toBe('to be worked out when jobs are picked from the scheduled task Nightly check · 1h ago');
+    // Deleted since: there is nothing to open.
+    expect(says(21)).toBe('to be worked out when jobs are picked from the scheduled task #ffffff (deleted) · 5m ago');
+    expect(p.$('[data-it-next="21"] [data-it-task]')).toBeNull();
+    await p.tap('[data-it-next="20"] [data-it-task="a1b2c3"]');
+    expect(open).toHaveBeenCalledWith('a1b2c3', 'Nightly check');
+    // The row itself stays as it was.
+    expect(p.$('[data-it-next="20"]')?.classList.contains('is-open')).toBe(false);
+  });
+
   it.each([
     ['waiting', /^waits for you to accept job 7,/],
     ['blocked', /^waits for you to accept job 7,/],

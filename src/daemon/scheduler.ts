@@ -34,6 +34,8 @@ export interface ScheduleRunResult {
   log?: string;
   /** Bash runs only: bounded end of combined output. */
   tail?: string;
+  /** What the record of the run says besides, and is no reason it failed: `lastRun`, which a repeated failure is told by, goes without it. */
+  note?: string;
 }
 
 /**
@@ -66,7 +68,7 @@ const LOOK_AGAIN_MS = 60_000;
 const TIDY_EVERY_MS = 3_600_000;
 
 /** An error string written into a task's record is capped: it is shown in a one-line list. */
-export const ERROR_LIMIT = 200;
+const ERROR_LIMIT = 200;
 
 export class Scheduler {
   private cancelTimer: (() => void) | null = null;
@@ -361,7 +363,9 @@ export class Scheduler {
   private execute(task: ScheduleTask, planned: number, opts: { manual: boolean }): Promise<ScheduleRunRecord | undefined> {
     const started = this.clock.now();
     // Written before the run so a crash mid-run does not make it again (see the file header).
-    if (!opts.manual) this.store.put({ ...task, lastPlannedAt: planned });
+    if (!opts.manual || task.iterate !== undefined) {
+      this.store.put({ ...task, ...(opts.manual ? {} : { lastPlannedAt: planned }), ...(task.iterate !== undefined ? { bringing: started } : {}) });
+    }
     console.log(`[schedule] #${task.id} "${task.name}" running${opts.manual ? ' (run now)' : ''}`);
     return this.track(task.id, started, opts.manual, (signal) => this.executor.run(task, planned, signal));
   }
@@ -388,9 +392,20 @@ export class Scheduler {
     return this.finishRun(current, started, result, manual);
   }
 
-  private finishRun(current: ScheduleTask, started: number, result: ScheduleRunResult, manual: boolean): ScheduleRunRecord {
+  /**
+   * Write down a run that a gateway before this one did not see the end of; `note` undefined where all there was to do
+   * for it was done.
+   */
+  recordCut(task: ScheduleTask, note: string | undefined): void {
+    const { bringing: at, ...rest } = task;
+    if (at === undefined || this.running.has(task.id)) return;
+    const lastRun = { at, status: 'interrupted' as const, error: capped(note ?? '') };
+    this.store.put(note === undefined ? rest : { ...rest, runs: task.runs + 1, lastRun, history: withRun(task.history, lastRun) });
+  }
+
+  private finishRun({ bringing: _over, ...current }: ScheduleTask, started: number, result: ScheduleRunResult, manual: boolean): ScheduleRunRecord {
     const durationMs = this.clock.now() - started;
-    const error = result.error && result.error.length > ERROR_LIMIT ? `${result.error.slice(0, ERROR_LIMIT - 1)}…` : result.error;
+    const error = result.error && capped(result.error);
     const lastRun: NonNullable<ScheduleTask['lastRun']> = {
       at: started,
       status: result.status,
@@ -400,6 +415,7 @@ export class Scheduler {
     };
     const record: ScheduleRunRecord = {
       ...lastRun,
+      ...notedError(error, result.note),
       ...(result.conversation !== undefined ? { conversation: result.conversation } : {}),
       ...(result.log !== undefined ? { log: result.log } : {}),
       ...(result.tail !== undefined ? { tail: result.tail } : {}),
@@ -426,6 +442,15 @@ export class Scheduler {
     return nextRunOf(task, this.clock.now());
   }
 }
+
+/** What a run failed with, and what else there is to say of it. */
+function notedError(error: string | undefined, note: string | undefined): { error?: string } {
+  const said = [error, note && capped(note)].filter(Boolean).join('; ');
+  return said ? { error: said } : {};
+}
+
+/** An error as a run's record has it. */
+export const capped = (text: string): string => (text.length > ERROR_LIMIT ? `${text.slice(0, ERROR_LIMIT - 1)}…` : text);
 
 function isWakeCapReached(task: ScheduleTask, woke: boolean | undefined, wakes: number | undefined): boolean {
   return (

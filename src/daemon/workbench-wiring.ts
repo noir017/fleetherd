@@ -29,7 +29,7 @@ import type { ReviewService } from './review.js';
 import { remoteHosts } from './remote-hosts.js';
 import { buildReviewPanel } from './review-panel.js';
 import type { ReviewStateStore } from './review-state.js';
-import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTask, panelTaskDetail, panelTasks } from './schedule-panel.js';
+import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTask, panelTaskDetail, panelTasks, type IterationOf } from './schedule-panel.js';
 import type { ScheduleService } from './schedule-service.js';
 import { buildSkillsPanel } from './skills-panel.js';
 import type { SkillsRepo } from './skills-repo.js';
@@ -72,7 +72,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useTopicPromote((ref) => deps.promoteTopic(ref));
   // A topic something will still post to is not one to push out of the list.
   wb.useScheduleLookup((ref) => (deps.schedules?.targets(ref) ?? false) || (deps.iterates?.topics.owns(ref) ?? false));
-  if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance));
+  if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
 
   const schedulePanel = buildSchedulePanel(deps);
   if (schedulePanel) wb.useSchedulePanel(schedulePanel);
@@ -166,8 +166,9 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
   const schedules = deps.schedules;
   if (!schedules) return undefined;
   const { instance } = deps;
+  const iterationOf: IterationOf = (id) => deps.iterates?.get(id);
   const list = (): SchedulePanelTask[] =>
-    panelTasks(schedules.tasks(), schedules.now(), (id) => schedules.scheduler.isRunning(id), instance);
+    panelTasks(schedules.tasks(), schedules.now(), (id) => schedules.scheduler.isRunning(id), instance, iterationOf);
   const form = (): SchedulePanelFormContext => {
     const cfg = deps.config();
     return panelForm({
@@ -175,6 +176,7 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       hosts: Object.keys(cfg.hosts ?? {}),
       channels: deps.registry.listChannels({ limit: PANEL_CHANNEL_LIMIT }).channels,
       instance,
+      iterations: deps.iterates?.deps.store.list() ?? [],
       tz: schedules.defaultZone(),
       agent: cfg.routing.default,
     });
@@ -188,6 +190,7 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       instance,
       form: form(),
       laneOf: (key) => deps.registry.laneFor(key),
+      iterationOf,
     });
     return schedules.scheduler.get(id) ? page : { ...page, archived: true };
   };
@@ -215,13 +218,14 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
     },
     detail,
     form,
-    add: (task) => answer(() => schedules.addFromPanel(panelNewInput(task), panelTarget(task.target, instance, instances))),
+    add: (task) => answer(() => schedules.addFromPanel(panelNewInput(task), panelTarget(task.target, instance, instances), task.iterate)),
     edit: (id, change) =>
       answer(() =>
         schedules.editFromPanel(
           id,
           panelEditInput(change),
-          change.target !== undefined ? panelTarget(change.target, instance, instances) : undefined
+          change.target !== undefined ? panelTarget(change.target, instance, instances) : undefined,
+          change.iterate
         )
       ),
     log: (id, stamp) => {
@@ -232,7 +236,7 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
     },
     archive: {
       count: () => schedules.archive.count,
-      page: (offset) => schedules.archive.page(offset, ARCHIVE_PAGE).map((t) => panelTask(t, schedules.now(), false, instance)),
+      page: (offset) => schedules.archive.page(offset, ARCHIVE_PAGE).map((t) => panelTask(t, schedules.now(), false, instance, iterationOf)),
       name: (id) => {
         const t = schedules.archive.brief(id);
         return t && { id: t.id, name: t.name, kind: t.kind, ...(t.priority ? { priority: t.priority } : {}) };

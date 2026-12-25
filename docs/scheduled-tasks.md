@@ -297,7 +297,7 @@ form filled from the task. It holds everything `schedule add` takes: what it run
 or a bash command), the session (a new topic each run, one topic a day, or a turn in the topic it
 posts to), the agent and the model, the machine a command runs on (the gateway's, or a [remote
 host](remote-hosts.md)), the directory, a command's timeout, the time (a cron, or one run at a date
-and time) and its zone, where it posts, the tags and the priority. **Posts to** lists the web UI's topics by name;
+and time) and its zone, where it posts, the iteration its [results go to](#sending-the-results-to-an-iteration), the tags and the priority. **Posts to** lists the web UI's topics by name;
 **Another chat…** takes any id `fleetherd channels` prints, so a task can post to Telegram or any
 other chat the gateway has answered in. The form shows only the fields the kind and session you pick
 have a place for: a fixed session has no directory or model of its own (they are its topic's,
@@ -332,6 +332,34 @@ which groups are open are kept in this browser.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.
+
+### Sending the results to an iteration
+
+A task can feed an [iteration](iterations.md): a nightly test run, a scan of the logs, a look at what users wrote. In
+the task's form on the web UI, **Results go to iteration** lists the iterations that have not ended; choose one, or
+**None** to stop. The field is not there while you have no iteration. The task runs and posts as before, and each run
+brings one thing more to that iteration's list:
+
+- **a command its output**, the end of it when it is long, also when it wakes an agent and whatever `--notify` says;
+- **a prompt the last reply** of that run's turn, the beginning of it when it is long.
+
+At most 4,000 characters go there, and the text says how much was left out. A run that says nothing brings nothing, so
+have a check print only what is wrong. One that failed, timed out or was reported failed brings what there is, with the
+reason on the first line. One that was stopped brings nothing, and its record says so; so does the record of a run that
+was cut off because the gateway went away.
+
+On the list it is marked **Rough**, under the task's name, and is worked out the next time jobs are picked. While
+nobody has done anything about it, the next result takes its place, so there is one for each task and not one for each
+run. A paused iteration, or one that is still being set up, takes results too.
+
+Once the iteration has ended or is deleted, the task goes on without it: its row and its page say **ended** or
+**deleted**, and each run's record says that nothing was sent. An ended one you go on with takes results again.
+
+**Only you can connect a task, on the web UI.** No command, tool or external program can, and an agent sees which one it
+is in `schedule list` and `show` alone. From then on what the task runs is yours to change as well: an agent that tries to give it
+another command, prompt, agent, model, session, directory or machine is refused. It can still change its time, name and tags,
+pause it and delete it. This guards the task, not what it runs: a script on the disk can be changed by any agent that can
+write there.
 
 ## If `schedules.json` cannot be read
 

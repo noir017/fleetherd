@@ -263,6 +263,7 @@ export class IterateList implements Disposable {
       },
       add: () => void this._add(),
       open: this._open,
+      openTask: (id, name) => void this._host.ctx.commands.execute('schedules.open', id, name),
       retry: this._retry,
       grab: (ev, n) => this._drag.start(ev, n),
       shift: (n, by) => {

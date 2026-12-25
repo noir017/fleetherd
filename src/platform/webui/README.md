@@ -893,7 +893,9 @@ and reads the detail again when a run started or ended.
 the same form empty (`openNewTask`, filled from `GET api/schedules/form`). The form holds everything
 `schedule add` takes: what it runs (an agent prompt or a bash command), the session, the agent, the
 model, the machine a command runs on, the directory, the timeout, the time and zone, "Posts to" and
-the tags. Which fields are on screen follows the shape the form is set to, from `shapes` — core's
+the tags, and which iteration the results go to. That one is there only when the daemon offers any (`iterates` of the
+form) or the task still has one that is over, and is asked for again when **Edit** is pressed: the page may have been open
+since before one was made. Which fields are on screen follows the shape the form is set to, from `shapes` — core's
 `SHAPE_SETTINGS`, handed over rather than copied — so switching a task to a fixed session hides its
 directory and model, and a daily one hides the one-shot switch; a hidden field keeps what was typed
 in it but is not sent. "Posts to" lists this page's topics by title (`{topic}`) and "Another chat…",

@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The results of a scheduled task can go on an iteration's list.** A nightly test run or a scan of the logs found
+  something, and you had to read it and write it down as a job yourself. Now you choose the iteration in the task's
+  form on the web UI, under **Results go to iteration**, and each run brings its output, or the agent's last reply, to
+  that list, up to 4,000 characters, to be worked out when jobs are next picked. A run that says nothing brings
+  nothing, and as long as nobody did anything about the last result the next one takes its place. The task's row and page
+  say where its results go, and each one on the list names the task and opens it. When the iteration has ended or is
+  deleted, the task goes on and its runs say that nothing was sent. Only you can connect a task, and only you can change
+  what a connected one runs; agents see it in `schedule list` and `show`. See
+  [Scheduled tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
+
 ## [3.117.0] - 2026-12-25
 
 ### Changed

@@ -739,6 +739,8 @@ export interface ScheduleTaskView {
   next: string;
   runs: string;
   target: string;
+  /** The iteration its results go to as well: its id, its name, and that it is over where it is. Empty without one. */
+  iterate: string;
   last: string;
   count: number;
   expires: string;

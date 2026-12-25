@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { addEntry, addNotes, asSeen, CANDIDATES, crossEntry, fillEntry, moveEntry, type Draft } from './iterate-entries.js';
+import { addEntry, addNotes, asSeen, bringEntry, CANDIDATES, crossEntry, fillEntry, moveEntry, type Draft } from './iterate-entries.js';
 import { inOrder, nextUp } from './iterate-list.js';
-import { newIteration, type IterateEntry } from './iterate.js';
+import { newIteration, turnFor, type IterateEntry } from './iterate.js';
 
 const NOW = Date.UTC(2026, 0, 5, 10);
 const JOB = { what: 'Say why a run was skipped\nin the list', evidence: 'e', done: 'd', verify: 'v' };
@@ -38,6 +38,72 @@ describe('one more on the list', () => {
     expect(main(d)).toMatchObject({ n: 1, title: 'Say why a run was skipped', state: 'queued', source: 'main', ...JOB, pickedIn: 't9' });
     expect(d.it.entries[0]!.steps).toBeUndefined();
     expect(d.it.items).toBe(1);
+  });
+});
+
+describe('what a scheduled task brings', () => {
+  const MIN = 60_000;
+  const bring = (d: Draft, text: string, minutes = 0, task = 'a1b2c3'): void => bringEntry(d, { task, name: 'Nightly check', at: NOW + minutes * MIN, text });
+  const listed = (d: Draft): Array<[number, string | undefined, number]> => d.it.entries.map((e) => [e.n, e.words, (e.at - NOW) / MIN]);
+  /** A picking that was told of the list this many minutes on. */
+  const told = (d: Draft, minutes: number): void => {
+    d.it.round = { n: 1, at: NOW, items: d.it.items };
+    d.it.pick = { turn: { ...turnFor('pick', 'opening'), sent: true, at: NOW + minutes * MIN }, jobs: [], fails: 0, gen: 9 };
+  };
+
+  it('is to be written out, under the name of the task, with its words, its time and which task it was', () => {
+    const d = draft();
+    bring(d, 'ERROR in the parser\n3 times', 2);
+    expect(d.it.entries).toEqual([{ n: 1, title: 'Nightly check', state: 'rough', source: 'schedule', task: 'a1b2c3', at: NOW + 2 * MIN, words: 'ERROR in the parser\n3 times', checks: 0, sentBack: 0, conflicts: 0, rechecks: 0 }]);
+  });
+
+  it('takes the place of what the same task brought before, as long as nobody has done anything about that', () => {
+    const d = draft();
+    bring(d, 'one');
+    bring(d, 'other', 0, 'ffffff');
+    bring(d, 'two', 5);
+    expect(listed(d)).toEqual([[1, 'two', 5], [2, 'other', 0]]);
+  });
+
+  it('comes under a new number once jobs were picked that left the one before as it was: that is what has it looked at', () => {
+    const d = draft();
+    bring(d, 'one');
+    d.it.round = { n: 1, at: NOW, items: 1 };
+    bring(d, 'one', 5);
+    // The same again is no news to anybody.
+    expect(listed(d)).toEqual([[1, 'one', 5]]);
+    bring(d, 'two', 10);
+    expect(listed(d)).toEqual([[2, 'two', 10]]);
+  });
+
+  it('leaves alone what is written out, begun, or put in its place by the person', () => {
+    for (const touch of [(d: Draft) => void fillEntry(d, 1, JOB), (d: Draft) => begin(d, 1), (d: Draft) => begin(d, 1, 'waiting'), (d: Draft) => void moveEntry(d, 1, 'first')]) {
+      const d = draft();
+      bring(d, 'one');
+      touch(d);
+      bring(d, 'two', 5);
+      expect(d.it.entries.map((e) => [e.n, e.words]).sort()).toEqual([[1, 'one'], [2, 'two']]);
+      bring(d, 'three', 10);
+      expect(d.it.entries.map((e) => [e.n, e.words]).sort()).toEqual([[1, 'one'], [2, 'three']]);
+    }
+  });
+
+  it('leaves alone what whoever picks has before them: what they write out is of what they read', () => {
+    const d = draft();
+    bring(d, 'one');
+    told(d, 1);
+    bring(d, 'two', 5);
+    expect(listed(d)).toEqual([[1, 'one', 0], [2, 'two', 5]]);
+    // The one they were not told of goes, and its number with it: they may have looked it up since.
+    bring(d, 'three', 10);
+    expect(listed(d)).toEqual([[1, 'one', 0], [3, 'three', 10]]);
+    // Nobody has read anything yet.
+    const early = draft();
+    bring(early, 'one');
+    early.it.round = { n: 1, at: NOW, items: 1 };
+    early.it.pick = { turn: turnFor('pick', 'opening'), jobs: [], fails: 0, gen: 9 };
+    bring(early, 'two', 5);
+    expect(listed(early)).toEqual([[1, 'two', 5]]);
   });
 });
 

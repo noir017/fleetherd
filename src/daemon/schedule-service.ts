@@ -22,6 +22,7 @@ import {
   runNoticeText,
   runView,
   sameDailyTopicScope,
+  sameWork,
   shouldNotifyBash,
   shouldWake,
   targetId,
@@ -42,6 +43,7 @@ import {
   type ScheduleTask,
 } from '../core/schedule.js';
 import { cardText, taskCard, type TaskCardVerb } from '../core/schedule-card.js';
+import { commandResult, replyResult } from '../core/schedule-result.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RunResult } from '../remote/host.js';
@@ -50,13 +52,14 @@ import type { ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../
 import type { ScheduleLogResult } from '../ipc/protocol.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { CarriedRun } from './handover.js';
+import type { IterateService } from './iterate-service.js';
 import { resumeRemoteBashCommand, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { ScheduledRunBoard } from './scheduled-runs.js';
 import { remoteHosts } from './remote-hosts.js';
 import { reachable, ScheduleOutbox, type Destination, type Outgoing } from './schedule-outbox.js';
 import { ScheduleArchive } from './schedule-archive.js';
 import type { ScheduleStore } from './schedule-store.js';
-import { Scheduler, ERROR_LIMIT, type ScheduleExecutor, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
+import { capped, Scheduler, type ScheduleExecutor, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
 
 export type { Destination } from './schedule-outbox.js';
 
@@ -88,6 +91,9 @@ type Registry = Pick<
   | 'workdirOf'
   | 'scheduledTurnRunning'
 >;
+
+/** The iterations, as far as the results of tasks go to them. */
+export type ScheduleIterates = Pick<IterateService, 'get' | 'bring' | 'hasBrought'>;
 
 /** A scheduled run's turn on its way, and what its agent reported about it (`schedule fail`). */
 interface TurnInFlight {
@@ -158,14 +164,16 @@ export class ScheduleService {
      */
     private readonly coordinationTopic: (platform: string, address: ConversationAddress) => boolean = () => false,
     /**
-     * The reply a conversation's last turn ended on, from the conversation library — what a prompt
-     * run keeps the end of (its record's `tail`), as a bash run keeps its output's. Absent = no library.
+     * The reply the scheduled turn that just ended there ended on, from the conversation library — what a prompt
+     * run keeps the end of (its record's `tail`), as a bash run keeps its output's. Nothing from before `since`: a turn
+     * whose agent never got to it said nothing, whoever spoke there last. Absent = no library.
      */
-    private readonly lastReplyOf?: (key: ConversationId) => string | undefined,
+    private readonly lastReplyOf?: (key: ConversationId, since: number) => string | undefined,
     /** What a sub-agent's parent hears of the runs in the sub-agent's own topic (Delegation). */
     private readonly subAgents?: ScheduleSubAgentHooks,
     /** The conversation of an iteration's topic, and since when it is on its present piece of work (IterateService.at). */
-    private readonly iterationAt: (platform: string, address: ConversationAddress) => { key: ConversationId; since: number } | undefined = () => undefined
+    private readonly iterationAt: (platform: string, address: ConversationAddress) => { key: ConversationId; since: number } | undefined = () => undefined,
+    private readonly iterates: () => ScheduleIterates | undefined = () => undefined
   ) {
     // The daemon's own zone (TZ, else the host's) is what "8 o'clock" means to whoever set it up.
     this.defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -250,8 +258,12 @@ export class ScheduleService {
    * `createdBy` names the conversation the task posts to, or the target itself when that is not one:
    * a task made on the page was made FOR that conversation, and it is the one `schedule list` there
    * should mark as its own.
+   *
+   * `iterate`: the iteration its results go to as well. It is no field of the input, which is what a command fills in:
+   * only the page has it (security invariant 6).
    */
-  async addFromPanel(input: NewTaskInput, target: Destination): Promise<ScheduleTask> {
+  async addFromPanel(input: NewTaskInput, target: Destination, iterate?: string | null): Promise<ScheduleTask> {
+    this.assertOpenIteration(iterate);
     const platform = this.runningPlatform(target.platform);
     const conv = this.registry.conversationAt(target.platform, target.address);
     const from = {
@@ -266,7 +278,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(undefined, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitAdd(built.task, PERSON);
+    return await this.commitAdd({ ...built.task, ...(iterate ? { iterate } : {}) }, PERSON);
   }
 
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
@@ -365,8 +377,27 @@ export class ScheduleService {
     const agent = findAgent(this.config, this.registry.boundAgentOf(by.caller) ?? this.config.routing.default);
     // An agent the config no longer has is refused too: nothing says it ran here.
     if (!by.external && agent !== undefined && agent.host === undefined) return;
-    if (before && sameCommand(before.run, after.run)) return;
+    if (before && sameWork(before, after)) return;
     throw new Error(gatewayBashRefusal(agent?.host, Object.keys(this.config.hosts ?? {}), before));
+  }
+
+  /** The page offers only those that are not over; one may have ended since it was read. */
+  private assertOpenIteration(id: string | null | undefined, now?: string): void {
+    if (!id || id === now) return;
+    const it = this.iterates()?.get(id);
+    if (!it || it.status === 'ended') throw new Error(tWorkflows(localeOf(this.config), 'schedule.iterate.noSuch', { id }));
+  }
+
+  /**
+   * What an iteration is brought is what the person connected: once a task is, what it runs is theirs to change (security
+   * invariant 6). When it runs, its name, its limits and who hears of it are not.
+   */
+  private assertMayChangeWork(after: ScheduleTask, by: ChangedBy, before: ScheduleTask): void {
+    if (by.caller === undefined || before.iterate === undefined || sameWork(before, after)) return;
+    throw new Error(
+      `#${before.id} sends its results to the iteration ${this.iterationName(before.iterate)}, so what it runs (its command or prompt, agent, model, session, directory and machine) is only changed by the person, ` +
+        `on the web UI's Scheduled page. Nothing was changed; its time, name, notifications, priority and tags can still be changed from here, and it can be paused or deleted.`
+    );
   }
 
   /** The model check, then the write and the card — the end of both adds. */
@@ -427,16 +458,18 @@ export class ScheduleService {
    * reading under which it can work — and `panelDirProblem` checks it is there before anything is
    * stored. `host` is still taken, as what it is for a bash task: the machine it runs on. No card
    * goes to a conversation of the editor's: the page is the acknowledgement, as it is for `op`.
+   * `iterate` as addFromPanel's: absent it stays, `null` takes it away.
    */
-  async editFromPanel(id: string, input: EditTaskInput, target?: Destination): Promise<ScheduleTask> {
+  async editFromPanel(id: string, input: EditTaskInput, target?: Destination, iterate?: string | null): Promise<ScheduleTask> {
     const task = this.editableTask(id);
+    this.assertOpenIteration(iterate, task.iterate);
     const built = editTask(task, input, this.editContext(task, target, input.notifyChannels));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(task, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitEdit(task, built.task, input, PERSON);
+    return await this.commitEdit(task, built.task, input, PERSON, iterate);
   }
 
   /**
@@ -474,7 +507,8 @@ export class ScheduleService {
     task: ScheduleTask,
     given: ScheduleTask,
     input: Pick<EditTaskInput, 'model' | 'agent'>,
-    by: ChangedBy
+    by: ChangedBy,
+    iterate?: string | null
   ): Promise<ScheduleTask> {
     this.assertNotCoordinationTopic(given);
     this.assertNotIteration(given, by);
@@ -488,11 +522,15 @@ export class ScheduleService {
     if (!rebased.ok) throw new Error(rebased.error);
     // Against the task as it is now: a person may have moved it off the gateway while the model was asked.
     this.assertMayRunOnGateway(rebased.task, by, current);
-    if (!this.scheduler.update(rebased.task)) {
+    this.assertMayChangeWork(rebased.task, by, current);
+    const { iterate: now, ...rest } = rebased.task;
+    const to = iterate === undefined ? now : (iterate ?? undefined);
+    const saved: ScheduleTask = { ...rest, ...optional('iterate', to) };
+    if (!this.scheduler.update(saved)) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
-    this.card(by.caller, rebased.task, 'updated', task.target, task);
-    return rebased.task;
+    this.card(by.caller, saved, 'updated', task.target, task);
+    return saved;
   }
 
   /**
@@ -1004,7 +1042,20 @@ export class ScheduleService {
 
   /** A task as the CLI prints it, with the run going now, if one is. */
   private viewOf(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string }): ScheduleTaskView {
-    return taskView(task, now, { ...opts, ...optional('runningSince', this.scheduler.runningSince(task.id)) });
+    return taskView(task, now, { ...opts, ...optional('runningSince', this.scheduler.runningSince(task.id)), ...optional('iterate', this.iterateCell(task)) });
+  }
+
+  /** `abc123 app`, and that it is over where it is. */
+  private iterateCell({ iterate: id }: ScheduleTask): string | undefined {
+    if (id === undefined || !this.iterates()) return undefined;
+    const it = this.iterates()?.get(id);
+    return it ? `${id} ${it.name}${it.status === 'ended' ? ' (ended)' : ''}` : `${id} (deleted)`;
+  }
+
+  /** An iteration in a sentence. */
+  private iterationName(id: string): string {
+    const name = this.iterates()?.get(id)?.name;
+    return name === undefined ? id : tWorkflows(localeOf(this.config), 'schedule.iterate.named', { name });
   }
 
   // ─────────────────────────────── a restart ───────────────────────────────
@@ -1065,6 +1116,21 @@ export class ScheduleService {
         return this.runCarried(task, c, signal);
       });
     }
+    this.recordCutRuns();
+  }
+
+  /**
+   * The runs of connected tasks that no gateway saw the end of: what they came to is lost, and their record says so.
+   * One that is on the list all the same was cut off right after that.
+   */
+  private recordCutRuns(): void {
+    const t = (key: 'schedule.iterate.cut' | 'schedule.iterate.stopped', iteration = ''): string => tWorkflows(localeOf(this.config), key, { iteration });
+    for (const task of this.store.list()) {
+      const { bringing: at, iterate: id } = task;
+      if (at === undefined) continue;
+      const there = id === undefined || this.iterates()?.hasBrought(id, task.id, at) === true;
+      this.scheduler.recordCut(task, there ? undefined : `${t('schedule.iterate.cut')}; ${t('schedule.iterate.stopped', this.iterationName(id))}`);
+    }
   }
 
   private async runCarried(task: ScheduleTask, claimed: ClaimedRun, signal: AbortSignal): Promise<ScheduleRunResult> {
@@ -1081,6 +1147,25 @@ export class ScheduleService {
   }
 
   // ─────────────────────────────── running ───────────────────────────────
+
+  /**
+   * What a run came to goes on the list of the iteration its task is connected to, whatever the chat hears of it: at
+   * once, and before anything else is done about it, so that it is there or the record says it is not (`bringing`).
+   * `text` undefined: there was nothing to it; `stopped`: it was cut short. Answers what the record has to say.
+   */
+  private bring(id: string, end: { text: string | undefined; stopped: boolean }): string | undefined {
+    // As it is now: a person may have connected it elsewhere, or not at all, while it ran.
+    const task = this.store.get(id);
+    if (task?.iterate === undefined) return undefined;
+    const say = (key: 'schedule.iterate.ended' | 'schedule.iterate.deleted' | 'schedule.iterate.stopped'): string =>
+      tWorkflows(localeOf(this.config), key, { iteration: this.iterationName(task.iterate!) });
+    if (end.stopped) return say('schedule.iterate.stopped');
+    const how = end.text === undefined ? undefined : (this.iterates()?.bring(task.iterate, { task: id, name: task.name, at: this.clock.now(), text: end.text }) ?? 'gone');
+    const { bringing: _there, ...rest } = task;
+    this.store.put(rest);
+    if (how !== 'gone') return undefined;
+    return say(this.iterates()?.get(task.iterate) ? 'schedule.iterate.ended' : 'schedule.iterate.deleted');
+  }
 
   private async run(task: ScheduleTask, planned: number, signal: AbortSignal): Promise<ScheduleRunResult> {
     const platform = this.platforms.get(task.target.platform);
@@ -1106,9 +1191,9 @@ export class ScheduleService {
     signal: AbortSignal,
     claimed?: ClaimedRun
   ): Promise<ScheduleRunResult> {
-    const wake = { started: false };
+    const wake: BashProgress = { started: false };
     try {
-      const result = await this.bashRun(task, run, platform, planned, signal, claimed, wake);
+      const result = { ...(await this.bashRun(task, run, platform, planned, signal, claimed, wake)), ...optional('note', wake.note) };
       const day = this.store.get(task.id)?.daySession;
       if (result.status === 'ok' && day?.day === formatDay(planned, task.when.tz)) {
         this.outbox.recovered({ platform: task.target.platform, address: day.address });
@@ -1128,7 +1213,7 @@ export class ScheduleService {
     planned: number,
     signal: AbortSignal,
     claimed: ClaimedRun | undefined,
-    wake: { started: boolean }
+    wake: BashProgress
   ): Promise<ScheduleRunResult> {
     const started = claimed?.run.startedAt ?? this.clock.now();
     const stamp = new Date(planned).toISOString().replace(/[:.]/g, '-');
@@ -1138,6 +1223,7 @@ export class ScheduleService {
     const outcome = { ...r, durationMs: this.clock.now() - started };
     const { status, error } = bashStatus(outcome, run.timeoutMs);
     const bashOutput = bashRunOutputFields(r, stamp);
+    wake.note = this.bring(task.id, { text: commandResult(outcome, run.timeoutMs, localeOf(this.config)), stopped: r.aborted });
     if (ran.stoppedHere) {
       // The person who stopped it is looking at it: no result card, and no turn for the agent.
       return { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere'), ...bashOutput };
@@ -1376,14 +1462,23 @@ export class ScheduleService {
     );
   }
 
+  /** The turn that is a prompt task's run, and what it came to. */
+  private async runPrompt(task: ScheduleTask, opts: Parameters<Registry['runScheduledPrompt']>[0]): Promise<ScheduleRunResult> {
+    const { result, reply } = await this.runScheduledTurn(task, opts);
+    const { status, error } = result;
+    const text = replyResult(reply, status === 'ok' ? undefined : (error ?? status), localeOf(this.config));
+    return { ...result, ...optional('note', this.bring(task.id, { text, stopped: status === 'interrupted' })) };
+  }
+
   /**
    * One scheduled turn, with what its agent reported (`fail`) taken into the result: a reported
    * failure turns a reply or a refusal into `failed`, with the agent's reason as the error.
+   * `reply` is what it said last, whole.
    */
   private async runScheduledTurn(
     task: ScheduleTask,
     opts: Parameters<Registry['runScheduledPrompt']>[0]
-  ): Promise<{ result: ScheduleRunResult; reported?: string; refused?: true }> {
+  ): Promise<{ result: ScheduleRunResult; reply?: string; reported?: string; refused?: true }> {
     const its = this.iterationAt(opts.platform, opts.address);
     if (its?.key === opts.key && task.createdAt < its.since) {
       return { result: toResult({ refused: 'the agent there is on another piece of work by now, and knows nothing of the one this was for' }), refused: true };
@@ -1392,13 +1487,15 @@ export class ScheduleService {
     const queue = this.inFlight.get(opts.key) ?? [];
     queue.push(run);
     this.inFlight.set(opts.key, queue);
+    const since = this.clock.now();
     try {
       const outcome = await this.registry.runScheduledPrompt(opts);
       const refused = typeof outcome === 'string' ? {} : { refused: true as const };
       const ended = toResult(outcome);
-      const reply = this.lastReplyOf?.(opts.key);
+      const reply = this.lastReplyOf?.(opts.key, since);
       const result = reply ? { ...ended, tail: truncateTailUtf8(reply) } : ended;
-      return run.reported === undefined ? { result, ...refused } : { result: withReport(result, run.reported), reported: run.reported };
+      const said = optional('reply', reply);
+      return run.reported === undefined ? { result, ...said, ...refused } : { result: withReport(result, run.reported), ...said, reported: run.reported };
     } finally {
       const left = (this.inFlight.get(opts.key) ?? []).filter((r) => r !== run);
       if (left.length) this.inFlight.set(opts.key, left);
@@ -1456,7 +1553,7 @@ export class ScheduleService {
       }
       const locale = localeOf(this.config);
       await platform.sendMessage(targetAddress(task), runNoticeText(task, planned, locale)).catch((e) => warn('run notice', e));
-      const { result } = await this.runScheduledTurn(task, {
+      const result = await this.runPrompt(task, {
         key,
         platform: task.target.platform,
         address: targetAddress(task),
@@ -1487,7 +1584,7 @@ export class ScheduleService {
       }
       const locale = localeOf(this.config);
       await platform.sendMessage(opened.address, runNoticeText(task, planned, locale)).catch((e) => warn('run notice', e));
-      const { result } = await this.runScheduledTurn(task, {
+      const result = await this.runPrompt(task, {
         key: opened.key,
         platform: task.target.platform,
         address: opened.address,
@@ -1572,7 +1669,7 @@ export class ScheduleService {
       if (reused) this.forgetDay(task.id);
       return { status: 'failed', error: withNote(await this.reportFailure(task, targetAddress(task), 'failed', why, planned), why) };
     }
-    const { result } = await this.runScheduledTurn(task, { key, platform: task.target.platform, address, agentId: run.agent, prompt: run.prompt });
+    const result = await this.runPrompt(task, { key, platform: task.target.platform, address, agentId: run.agent, prompt: run.prompt });
     return { ...(await this.reported(task, address, result, planned)), conversation: key };
   }
 
@@ -1650,7 +1747,7 @@ export class ScheduleService {
     const lost = await this.reportFailure(task, targetAddress(task), verb, why, notice.planned ?? notice.at, { status: verb });
     const current = lost === undefined ? undefined : this.store.get(task.id);
     if (!current) return;
-    const noted = <R extends { at: number }>(r: R): R => (r.at === notice.at ? { ...r, error: capError(withNote(lost, why)) } : r);
+    const noted = <R extends { at: number }>(r: R): R => (r.at === notice.at ? { ...r, error: capped(withNote(lost, why)) } : r);
     this.store.put({ ...current, ...(current.lastRun ? { lastRun: noted(current.lastRun) } : {}), ...(current.history ? { history: current.history.map(noted) } : {}) });
   }
 
@@ -1730,7 +1827,7 @@ export class ScheduleService {
   card(conversation: ConversationId | undefined, task: ScheduleTask, verb: TaskCardVerb, was?: ScheduleTarget, before?: ScheduleTask): void {
     const locale = localeOf(this.config);
     const platform = this.platforms.get(task.target.platform);
-    const card = taskCard(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform), before);
+    const card = taskCard(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform), before, (id) => this.iterates()?.get(id)?.name ?? id);
     const text = cardText(card, locale);
     const lane = conversation !== undefined ? this.registry.laneFor(conversation) : undefined;
     const posted: Destination[] = [];
@@ -1750,6 +1847,12 @@ export class ScheduleService {
       if (!this.scheduler.get(id) && !this.archive.has(id)) return id;
     }
   }
+}
+
+/** What of a bash run is known before it is over: whether it woke its conversation, and `ScheduleRunResult.note`. */
+interface BashProgress {
+  started: boolean;
+  note?: string;
 }
 
 /** How a run's row ends: as its command did, or stopped when it threw or a person stopped it. */
@@ -1783,11 +1886,6 @@ interface ChangedBy {
 
 /** The web UI's page: a person, held to no rule about which machine a command runs on. */
 const PERSON: ChangedBy = {};
-
-/** Whether two runs are one command in one directory on one machine — its timeout and what hears of it aside. */
-function sameCommand(a: ScheduleTask['run'], b: ScheduleTask['run']): boolean {
-  return a.kind === 'bash' && b.kind === 'bash' && a.command === b.command && a.cwd === b.cwd && a.host === b.host;
-}
 
 /** Why assertMayRunOnGateway refused, and the ways out: another machine, or the person on the web UI's page. */
 function gatewayBashRefusal(callerHost: string | undefined, hosts: readonly string[], before: ScheduleTask | undefined): string {
@@ -1901,14 +1999,9 @@ function withNote(note: string | undefined, error: string | undefined): string |
   return note !== undefined && error !== undefined ? `${note}; ${error}` : (note ?? error);
 }
 
-/** The same cap the scheduler puts on an error before storing it (scheduler.ts ERROR_LIMIT). */
-function capError(text: string): string {
-  return text.length > ERROR_LIMIT ? `${text.slice(0, ERROR_LIMIT - 1)}…` : text;
-}
-
 /** Whether the previous run gave this very reason: the chat was told then, and its topic marked. */
 function saidLastTime(task: ScheduleTask, why: string | undefined): boolean {
-  return why !== undefined && task.lastRun?.error === capError(why);
+  return why !== undefined && task.lastRun?.error === capped(why);
 }
 
 /**

@@ -41,7 +41,7 @@ import {
   type ShelfState,
 } from './iterate.js';
 import { toPick } from './iterate-due.js';
-import { addEntry, addNotes, crossEntry, log, moveEntry, ruleOut, type Draft as ListDraft } from './iterate-entries.js';
+import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, type Brought, type Draft as ListDraft } from './iterate-entries.js';
 import { byAgent } from './iterate-list.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
@@ -124,6 +124,8 @@ export type IterateEvent =
       wrong?: string[];
     }
   // The gateway's own.
+  /** The result of a scheduled task the person connected. */
+  | ({ type: 'bring' } & Brought)
   /** `n`: the job the worker's and the checker's are for, or the number of the picking. */
   | { type: 'opened'; topics: Partial<Record<Desk, ConversationAddress>>; n?: number }
   /** Topics of jobs that are over are off the list. */
@@ -261,6 +263,9 @@ const ON: Handlers = {
     said(d, { at: d.now, text: '', about: { kind: ev.agree ? 'agreed' : 'declined' } });
   },
   add: (d, ev) => void addEntry(d, { source: 'person', words: ev.text }),
+  bring: (d, ev) => {
+    if (d.it.status !== 'ended') bringEntry(d, ev);
+  },
   move: (d, ev) => void moveEntry(d, ev.n, ev.before === null ? 'last' : { before: ev.before }),
   cross: (d, ev) => {
     if (crossEntry(d, ev.n, ev.reason) && ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: ev.n } });

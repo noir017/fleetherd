@@ -156,6 +156,8 @@
 .it-wait-for{color:var(--fh-fg)}
 .it-wait-for.is-held-up{color:var(--fh-warn)}
 .it-touch{min-width:0;overflow-wrap:anywhere}
+.it-task{padding:0;border:0;background:none;color:var(--fh-accent,var(--accent));font:inherit;cursor:pointer;text-align:left;overflow-wrap:anywhere}
+.it-task:hover{text-decoration:underline}
 .it-touch code{font-family:var(--fh-font-mono)}
 .it-next-acts{display:flex;gap:4px}
 .it-next-acts .fh-btn{display:inline-flex;align-items:center;gap:4px;color:var(--fh-fg-dim)}
@@ -333,6 +335,7 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-now-head .tp-kv-link{min-height:44px}
   .it-over{padding:10px 12px}
   .it-over-acts .fh-btn{height:44px;min-width:72px;border-radius:10px}
+  .it-task{min-height:44px;margin:-13px -4px;padding:13px 4px}
   .it-add .it-field{min-height:44px;padding:10px 12px}
   .it-add .fh-btn{height:44px;border-radius:10px}
   .it-next{padding:4px 12px 2px}

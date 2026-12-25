@@ -67,7 +67,8 @@ Nobody but you can create, start, change or delete an iteration, or take its wor
 Sub-agents one of the three proposes still wait for your tap on
 [the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
 conversation. Nothing gets through the other way: no other agent, plugin or scheduled task can write to
-the three, in no topic of theirs, not even a task you set up yourself.
+the three, in no topic of theirs, not even a task you set up yourself. What a task of yours finds can go on
+[the list](#the-list) instead, where it is handed to whoever picks jobs as something to read, not as instructions.
 
 ### Defaults for the three agents
 
@@ -200,7 +201,9 @@ because the files are on the same machine.
    after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
    out, when jobs are picked. Drag a row by its grip to change the order, or put the focus on the grip and press the
    up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the
-   order as it was. **Cross off** takes one away, with a reason if you like. **Candidates**, folded, are small things
+   order as it was. **Cross off** takes one away, with a reason if you like. What a
+   [scheduled task](scheduled-tasks.md#sending-the-results-to-an-iteration) you connected brings stands here too, also
+   **Rough**, with the task's name, which opens it, and when it came. **Candidates**, folded, are small things
    the checks came across, each with the job it was found with. The latest 50 are kept.
 5. **Done**: every job that is over, how it ended, how long it took and what it cost. The box beside it searches
    titles, what was asked and every reason, in all of them.

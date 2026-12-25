@@ -43,6 +43,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `schedule-result.ts` | What a run of a scheduled task puts on an iteration's list: the end of a command's output, the beginning of an agent's reply |
 | `iterate-list.ts` | What is on an iteration's list, as types: the states and sources of an entry, and what a queued one waits for |
 | `iterate-record.ts` | What stays on record of a job: what was asked, each step with its times and reasons, the short form the state keeps, and the steps as text |
 | `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
@@ -56,7 +57,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-merging.ts` | What of a checked job may land and whether the person is asked: documentation, listed paths, the project's checks, commits that went around the program |
 | `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
 | `iterate-list.ts` | The list of jobs that are not over: the order they are handed out in, what each waits for, which two change the same place, who may do what to it |
-| `iterate-entries.ts` | What `reduce` does to that list: one more, one written out, crossed off or moved, and the small things of a check |
+| `iterate-entries.ts` | What `reduce` does to that list: one more, one written out, crossed off or moved, the small things of a check, and what a scheduled task brings |
 | `iterate-work.ts` | What the worker and the checker are told of a job |
 | `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
 | `iterate-pick.ts` | What the main agent is sent once there is a list: the one that picks, and before the person's first words in a main topic that was cleared |
@@ -70,7 +71,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `inbound-gate.ts` | "Should we respond to this message?" — a pure decision tree |
 | `inbound-merger.ts` | Per-conversation state machine: coalesce bursts, hand mid-turn messages to the turn or queue them, `/stop` |
 | `stream-buffer.ts` | Outbound text: throttled in-place editing, chunking, backoff, degradation |
-| `code-fence.ts` | A fenced code block across a message boundary: which fence a text leaves open, closing it, carrying it into the next message |
+| `code-fence.ts` | A fenced code block across a message boundary: which fence a text leaves open, closing it, carrying it into the next message; and `fenced`, a block nothing in it can close |
 | `tool-renderer.ts` | Tool-call bubbles: 4 modes × 2 grouping strategies |
 | `outbound-pacer.ts` | One write budget per chat: token buckets, one FIFO, in-place edit coalescing |
 | `outbound-errors.ts` | The four failure classes the delivery layer needs from the platforms |
@@ -418,6 +419,8 @@ of them.
   languages). A change that is meant to alter a message changes its hash.
 - **What the picking agent is shown has an end** (`iterate-list-text.ts` `ALL_WORDS_CHARS`): the person's words
   first, and of what does not fit the beginning and the command that prints the rest.
+- **What a scheduled task sent is said to be that wherever an agent reads it** (`iterate-list-text.ts`): whole, it is in a
+  block nothing in it can close (`code-fence.ts` `fenced`), and in part on one line in quotes.
 - **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
   it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
   wrong the moment the other job is taken. `nextUp` hands out and `waitOf` tells by the same facts (`iterate-due.ts`

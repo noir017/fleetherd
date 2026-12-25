@@ -365,10 +365,10 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     entry(id, n) {
       const e = all.get(id)?.entries.find((x) => x.n === n);
       if (!e) return undefined;
-      const { wait: _wait, crossable: _crossable, item, ...short } = e;
+      const { wait: _wait, crossable: _crossable, item, task, ...short } = e;
       const asked = item && { what: item.what, evidence: item.evidence, done: item.done, verify: item.verify };
       const none = { startedAt: e.at, checks: 0, conflicts: 0, rechecks: 0 };
-      return structuredClone({ ...none, ...short, sentBack: e.sentBack ?? 0, ...asked, ...(item ? { files: item.changed, commit: item.commit, base: item.base, steps: item.steps, picked: item.picked } : {}), ...whole.get(`${id}/${n}`) });
+      return structuredClone({ ...none, ...short, ...(task ? { task: task.id } : {}), sentBack: e.sentBack ?? 0, ...asked, ...(item ? { files: item.changed, commit: item.commit, base: item.base, steps: item.steps, picked: item.picked } : {}), ...whole.get(`${id}/${n}`) });
     },
     records(id, before, q) {
       const list = (older.get(id) ?? []).filter((r) => !q || mentions(r, q));

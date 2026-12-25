@@ -380,6 +380,152 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
+  describe('the iteration a task sends its results to', () => {
+    const ON = [
+      { id: 'abc123', name: 'sample-app', project: '/srv/app' },
+      { id: 'def456', name: 'docs', project: 'box:/srv/docs' },
+    ];
+    /** The form of a task, or of a new one, with these iterations to choose from. */
+    async function form(o: { iterates?: typeof ON; own?: SchedulePanelTask['iterate']; mode?: 'edit' | 'new' | 'view'; since?: typeof ON }) {
+      const task: SchedulePanelTask = { ...SAMPLE_TASK, ...(o.own ? { iterate: o.own } : {}) };
+      const offered = o.iterates ? { iterates: o.iterates } : {};
+      const h = makeHarness({
+        getJson: async (path: string) => {
+          if (path === '/api/schedules') return { enabled: true, tasks: [task] };
+          if (path.startsWith('/api/schedules/task?')) {
+            const detail = structuredClone(SAMPLE_DETAIL);
+            return { ok: true, detail: { ...detail, ...offered, task, fields: { ...detail.fields, ...(o.own ? { iterate: o.own.id } : {}) } } };
+          }
+          if (path === '/api/schedules/form') return { ok: true, form: { agents: ['coder'], agentHosts: {}, hosts: [], channels: [], shapes: SAMPLE_SHAPES, tz: 'UTC', agent: 'coder', ...offered, ...(o.since ? { iterates: o.since } : {}) } };
+          return {};
+        },
+      });
+      h.manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await h.manager.activateAll();
+      const editor = h.registry.getEditor('schedule')!.component();
+      document.body.appendChild(editor.element);
+      editor.init(o.mode === 'new' ? { id: null, mode: 'new' } : { id: 'task-1', mode: o.mode ?? 'edit' }, makePanelInitContext('schedule:task-1').ctx);
+      await flushMicrotasks();
+      const field = (): FhDropdownElement | null => editor.element.querySelector<FhDropdownElement>('#tp-iterate');
+      return {
+        ...h,
+        editor,
+        field,
+        options: () => [...field()!.querySelectorAll('option')].map((el) => [el.value, el.textContent!.replace(/\s+/g, ' ').trim()]),
+        choose: (value: string) => {
+          field()!.value = value;
+          field()!.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+        save: async () => {
+          editor.element.querySelector<HTMLFormElement>('#tp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await flushMicrotasks();
+          return h.postJson.mock.calls.at(-1);
+        },
+        stop: () => {
+          editor.dispose();
+          h.manager.dispose();
+          h.events.dispose();
+          h.registry.dispose();
+        },
+      };
+    }
+
+    it('is chosen in the form by name and project, for a task there is and for a new one', async () => {
+      const f = await form({ iterates: ON });
+      expect(f.options()).toEqual([['', 'None'], ['abc123', 'sample-app · /srv/app'], ['def456', 'docs · box:/srv/docs']]);
+      expect(f.field()!.value).toBe('');
+      f.choose('def456');
+      expect(await f.save()).toEqual(['/api/schedules/edit', { id: 'task-1', edit: { iterate: 'def456' } }]);
+      f.stop();
+
+      const fresh = await form({ iterates: ON, mode: 'new' });
+      fresh.choose('abc123');
+      const type = (id: string, value: string): void => {
+        const el = fresh.editor.element.querySelector<HTMLInputElement>(id)!;
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      type('#tp-text', 'Look at the logs.');
+      type('#tp-cron', '0 8 * * *');
+      expect(await fresh.save()).toEqual(['/api/schedules/add', { task: expect.objectContaining({ prompt: 'Look at the logs.', iterate: 'abc123' }) }]);
+      fresh.stop();
+    });
+
+    it('can be taken away, and one that is over stays named until it is', async () => {
+      const f = await form({ iterates: ON, own: { id: 'zzz999', name: 'old', project: '/srv/old', state: 'ended' } });
+      expect(f.options()).toEqual([['', 'None'], ['zzz999', 'old (ended)'], ['abc123', 'sample-app · /srv/app'], ['def456', 'docs · box:/srv/docs']]);
+      expect(f.field()!.value).toBe('zzz999');
+      f.choose('');
+      expect(await f.save()).toEqual(['/api/schedules/edit', { id: 'task-1', edit: { iterate: null } }]);
+      f.stop();
+      const last = await form({ own: { id: 'zzz999', state: 'gone' } });
+      expect(last.options()).toEqual([['', 'None'], ['zzz999', 'zzz999 (deleted)']]);
+      last.stop();
+    });
+
+    it('is offered too where it was made while the task’s page was open, and nothing typed meanwhile is lost', async () => {
+      const f = await form({ mode: 'view', since: ON });
+      f.editor.element.querySelector<HTMLButtonElement>('[data-tp-act="edit"]')!.click();
+      const name = f.editor.element.querySelector<HTMLInputElement>('#tp-name')!;
+      name.value = 'renamed';
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      await flushMicrotasks();
+      expect(f.options().map(([id]) => id)).toEqual(['', 'abc123', 'def456']);
+      f.choose('abc123');
+      expect(await f.save()).toEqual(['/api/schedules/edit', { id: 'task-1', edit: { name: 'renamed', iterate: 'abc123' } }]);
+      f.stop();
+    });
+
+    it('is not asked for where there is none', async () => {
+      for (const mode of ['edit', 'new'] as const) {
+        const f = await form({ mode });
+        expect(f.field()).toBeNull();
+        f.stop();
+      }
+    });
+
+    it('is on the task’s row, and marked once it is over', async () => {
+      const { registry, events, manager } = makeHarness({
+        getJson: async () => ({
+          enabled: true,
+          tasks: [
+            { ...SAMPLE_TASK, iterate: { id: 'abc123', name: 'sample-app', project: '/srv/app', state: 'on' } },
+            { ...SAMPLE_TASK, id: 'task-2', iterate: { id: 'abc123', name: 'sample-app', project: '/srv/app', state: 'ended' } },
+            { ...SAMPLE_TASK, id: 'task-3' },
+          ],
+        }),
+      });
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      const view = registry.getView('schedules')!.component();
+      document.body.appendChild(view.element);
+      view.init(undefined, makePanelInitContext('schedules').ctx);
+      await flushMicrotasks();
+      const of = (id: string): HTMLElement | null => view.element.querySelector<HTMLElement>(`[data-id="${id}"] .sched-iterate`);
+      expect(of('task-1')?.textContent).toBe('sample-app');
+      expect(of('task-1')?.title).toBe('results go to iteration sample-app');
+      // Not in the part of the line that is cut where the row is narrow.
+      expect(of('task-1')?.closest('.sched-line')).toBeNull();
+      expect(of('task-1')?.classList.contains('bad')).toBe(false);
+      expect(of('task-2')?.textContent).toBe('ended · sample-app');
+      expect(of('task-2')?.classList.contains('bad')).toBe(true);
+      expect(of('task-3')).toBeNull();
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    });
+
+    it('has the page of a task opened from elsewhere, by its id', async () => {
+      const { registry, manager, openEditor } = makeHarness();
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      await registry.executeCommand('schedules.open', 'task-1', 'nightly-ci-report');
+      expect(openEditor).toHaveBeenCalledWith('schedule', { id: 'task-1', mode: 'view', title: 'nightly-ci-report' }, { id: 'schedule:task-1' });
+      manager.dispose();
+    });
+  });
+
   it('offers the agent’s models in the model field once it is in use, and saves the id picked', async () => {
     let answer: (v: unknown) => void = () => {};
     const { manager, registry, getJson, postJson } = makeHarness({

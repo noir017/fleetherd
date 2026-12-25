@@ -26,6 +26,8 @@ export interface EntryBase {
   title: string;
   state: EntryState;
   source: EntrySource;
+  /** The scheduled task that brought it, by id. */
+  task?: string;
   /** When it came on the list. */
   at: number;
   /** What the person wrote, or a scheduled task or a check sent, word for word: kept when it is written out. */

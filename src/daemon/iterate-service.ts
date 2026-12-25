@@ -25,9 +25,9 @@ import {
   type RoleDefault,
   type TurnKind,
 } from '../core/iterate.js';
-import { CANDIDATES } from '../core/iterate-entries.js';
+import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
 import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
-import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText } from '../core/iterate-hand-in.js';
+import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
 import { STOCK } from '../core/iterate-list.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
@@ -441,6 +441,20 @@ export class IterateService {
     return r.it;
   }
 
+  /** The result of a scheduled task goes on the list (security invariant 6: which one's, only a person says). `gone`: this one is over, or deleted. */
+  bring(id: string, from: Brought): 'added' | 'updated' | 'gone' {
+    const was = this.deps.store.get(id);
+    if (!was || was.status === 'ended') return 'gone';
+    const it = this.dispatch(id, { type: 'bring', ...from }) ?? was;
+    this.poke(id);
+    return it.entries.length > was.entries.length ? 'added' : 'updated';
+  }
+
+  /** Something that task brought since then is on the list as it came. */
+  hasBrought(id: string, task: string, since: number): boolean {
+    return this.deps.store.get(id)?.entries.some((e) => e.task === task && e.at >= since) === true;
+  }
+
   add(it: Iteration): void {
     this.deps.store.save(it);
     this.notify();
@@ -781,7 +795,8 @@ export class IterateService {
    */
   private async takeAll(it: Iteration, desk: 'main' | 'pick', reply: string, broke: boolean, seen: Seen): Promise<Pick<Blocks, 'took' | 'wrong'>> {
     const chat = desk === 'main';
-    const { hands, wrong, shown = [] } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
+    const sent = it.entries.flatMap((e) => (e.source === 'schedule' && e.words ? [e.words] : []));
+    const { hands, wrong, shown = [] } = handInBlocks(withoutSent(reply, sent), localeOf(this.deps.config), broke, chat);
     const did = (hand: HandIn): boolean =>
       (seen.handed ?? []).some((h) => sameDeed(h, hand)) || repeats(this.deps.store.get(it.id) ?? it, hand, this.deps.store.records(it.id), !chat);
     const took: string[] = [];
