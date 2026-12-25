@@ -147,10 +147,10 @@ function shelfText(e: ListedEntry, t: Say): string {
   return t(`jobs.shelf.${e.shelf}`, { why: oneLine(e.note ?? '', QUOTED_CHARS) });
 }
 
-/** That one is not checked, or was not. Where none is, that is said once and not of each. */
+/** That one is not checked, or was not. */
 function checkText(e: ListedEntry, { verify }: ListOptions, t: Say): string {
   if (e.state === 'waiting') return unchecked(e) ? t('jobs.unchecked') : '';
-  return verify !== 'none' && !needsCheck({ verify }, e) ? t('jobs.noCheck') : '';
+  return needsCheck({ verify }, e) ? '' : t('jobs.noCheck');
 }
 
 /** The same in full: who said so, and why. */

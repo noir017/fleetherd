@@ -427,6 +427,8 @@ describe('one that was not checked', () => {
     const text = jobsText(loop.it.entries, options(loop.it, 'en'));
     expect(text).toMatch(/#1 Fix the typo \([^)]*no check[^)]*\)/);
     expect(text).not.toMatch(/#2 Fix the typo \([^)]*no check/);
+    const none = new Loop({ verify: 'none' }).picks().picks();
+    expect(jobsText(none.it.entries, options(none.it, 'en')).match(/no check/g)).toHaveLength(2);
   });
 
   it('leaves a job that was checked as it was', () => {
