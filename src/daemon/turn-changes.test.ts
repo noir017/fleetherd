@@ -5,19 +5,24 @@
  * run exactly as they would on a host — the point of this file is that no part of the snapshot is
  * faked except the platform that receives the entry.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 
 import type { ConversationAddress, ConversationRef } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { TurnChangeEntry, TurnChangeFile, TurnChangeFileResult } from '../platform/workbench.js';
+import type { Transport } from '../remote/connection.js';
+import { FakeHost } from '../remote/fake-host.test-helpers.js';
+import { RemoteHost } from '../remote/host.js';
 import type { MessageRef } from '../types.js';
 import { TurnChanges, type TurnChangesOptions } from './turn-changes.js';
-import { localWorkspace, type Workspace } from './workspace.js';
+import { localWorkspace, remoteWorkspace, type Workspace } from './workspace.js';
 
 const REF: ConversationRef = { platform: 'web', channel: 'main', thread: 'aaaabbbb', kind: 'direct', user: 'owner' };
 const ADDRESS: ConversationAddress = { channel: 'main', thread: 'aaaabbbb' };
@@ -141,16 +146,16 @@ function refs(repo: string): string[] {
 }
 
 /** The same records and work tree, read by a gateway that has just started: nothing in memory. */
-function restarted(b: Bench, ws: Workspace = b.ws): TurnChanges {
-  return new TurnChanges({ dir: b.dir, clock: { now: () => 0 }, workspaceFor: () => ws, log: (line) => b.logs.push(line) });
+function restarted(b: Bench, ws: Workspace = b.ws, opts: Partial<TurnChangesOptions> = {}): TurnChanges {
+  return new TurnChanges({ dir: b.dir, clock: { now: () => 0 }, workspaceFor: () => ws, log: (line) => b.logs.push(line), ...opts });
 }
 
-/** Everything the page can show of turn 1: its list, and each file on it. */
-async function pageOf(changes: TurnChanges): Promise<{ list: TurnChangeFile[]; files: Record<string, TurnChangeFileResult> }> {
-  const answer = await changes.status(ID, REF, 1);
+/** Everything the page can show of one turn: its list, and each file on it. */
+async function pageOf(changes: TurnChanges, turn = 1): Promise<{ list: TurnChangeFile[]; files: Record<string, TurnChangeFileResult> }> {
+  const answer = await changes.status(ID, REF, turn);
   if (!answer.ok) throw new Error(answer.text);
   const files: Record<string, TurnChangeFileResult> = {};
-  for (const f of answer.files) files[f.path] = await changes.file(ID, REF, 1, f.path);
+  for (const f of answer.files) files[f.path] = await changes.file(ID, REF, turn, f.path);
   return { list: answer.files, files };
 }
 
@@ -1031,6 +1036,258 @@ describe('turn changes: a directory that was deleted afterwards', () => {
       // The two halves of one diff, and no second try from another directory.
       expect(asked).toBe(2);
     }
+  });
+});
+
+describe('turn changes: a topic that moved to an agent on another machine', () => {
+  const NOTHING = { code: null, output: Buffer.alloc(0), stderr: '', truncated: false };
+
+  /** A machine with a home and a work tree of its own, which knows of no path on any other. */
+  interface Machine {
+    host: string;
+    repo: string;
+    at: (root?: string) => Workspace;
+    /** `silent`: a link that is down, on which nothing is ever answered. `refused`: a host never reached. */
+    link: 'up' | 'silent' | 'refused';
+    /** What it was asked while it was there or not: `stat` for a sign of life, else the git command. */
+    asked: string[];
+  }
+  function machine(host: string, files: Record<string, string> = { 'a.txt': `${host}\n` }): Machine {
+    const home = fs.realpathSync(host === 'local' ? os.homedir() : fs.mkdtempSync(path.join(os.tmpdir(), 'turn-changes-home-')));
+    const repo = fs.realpathSync(repoWith(files));
+    const has = (p: string): boolean => p === '/' || [home, repo].some((d) => p === d || p.startsWith(`${d}/`));
+    const m: Machine = {
+      host,
+      repo,
+      link: 'up',
+      asked: [],
+      at: (root = repo) => {
+        const base = localWorkspace(root);
+        const off = <T>(refusal: () => Promise<T>): Promise<T> => (m.link === 'silent' ? new Promise<T>(() => {}) : refusal());
+        return {
+          ...base,
+          host,
+          stat: (p) => {
+            m.asked.push('stat');
+            return m.link === 'up' ? base.stat(p) : off(() => Promise.reject(new Error(`cannot reach host "${host}"`)));
+          },
+          run: (argv, o = {}) => {
+            m.asked.push(argv[1] ?? '');
+            if (m.link !== 'up') {
+              return off(() => Promise.resolve({ ...NOTHING, timedOut: false, spawnError: `cannot reach host "${host}"`, noAnswer: true as const }));
+            }
+            const gitDir = o.env?.GIT_DIR;
+            if (gitDir && !has(gitDir)) {
+              return Promise.resolve({ ...NOTHING, code: 128, timedOut: false, stderr: `fatal: not a git repository: '${gitDir}'\n` });
+            }
+            if (!has(o.cwd ?? root)) return Promise.resolve({ ...NOTHING, timedOut: false, spawnError: 'no such directory' });
+            return base.run(argv, { ...o, env: { ...o.env, HOME: home } });
+          },
+        };
+      },
+    };
+    return m;
+  }
+
+  /** Turn 1 on `from`, then the topic moves to `to`; `on` is what a gateway knows of the machines. */
+  async function moved(from: Machine, to: Machine) {
+    let now = from.at();
+    const on = {
+      workspaceFor: () => now,
+      workspaceOn: (host: string, root: string) => [from, to].find((m) => m.host === host)?.at(root),
+      reachTimeoutMs: 5_000,
+    };
+    const t = bench({ opts: on });
+    const turn = async (m: Machine): Promise<void> => {
+      const handle = await begin(t);
+      fs.writeFileSync(path.join(m.repo, 'a.txt'), `${m.host}, changed\n`);
+      fs.writeFileSync(path.join(m.repo, `${m.host}.txt`), 'new\n');
+      t.changes.finish(handle);
+      await t.next();
+    };
+    await turn(from);
+    const before = await pageOf(t.changes);
+    now = to.at();
+    from.asked = [];
+    return { t, on, turn, before };
+  }
+
+  it.each([
+    ['this machine to a host', 'local', 'devbox'],
+    ['a host to this machine', 'devbox', 'local'],
+    ['one host to another', 'devbox', 'laptop'],
+  ])('opens the turns from before and after a move from %s, before and after a restart', async (_, a, b) => {
+    const [from, to] = [machine(a), machine(b)];
+    const { t, on, turn, before } = await moved(from, to);
+    await turn(to);
+    for (const changes of [t.changes, restarted(t, undefined, on)]) {
+      const first = await pageOf(changes, 1);
+      expect(first).toEqual(before);
+      expect(first.list.map((f) => f.path).sort()).toEqual(['a.txt', `${a}.txt`].sort());
+      expect(first.files['a.txt']).toMatchObject({ ok: true, original: `${a}\n`, modified: `${a}, changed\n` });
+      expect((first.files['a.txt'] as { patch: string }).patch).toContain(`+${a}, changed`);
+      const second = await pageOf(changes, 2);
+      expect(second.files['a.txt']).toMatchObject({ ok: true, original: `${b}\n`, modified: `${b}, changed\n` });
+      expect(second.files[`${b}.txt`]).toMatchObject({ ok: true, status: 'added', modified: 'new\n' });
+    }
+  });
+
+  it('reads the gateway’s own machine by itself, and never guesses at a host it does not have', async () => {
+    const [here, devbox] = [machine('local'), machine('devbox')];
+    const away = await moved(here, devbox);
+    // No `workspaceOn` given: the one the gateway runs with.
+    expect(await pageOf(restarted(away.t, devbox.at()))).toEqual(away.before);
+
+    const back = await moved(devbox, here);
+    const text = 'this turn ran on host "devbox", which is no longer in the gateway’s configuration';
+    const gone = { host: 'devbox', why: 'removed' };
+    const after = restarted(back.t, here.at());
+    expect(await after.status(ID, REF, 1)).toEqual({ ok: false, reason: 'error', text, away: gone });
+    expect(await after.file(ID, REF, 1, 'a.txt')).toEqual({ ok: false, text, away: gone });
+  });
+
+  it('names a host that is not there now, soon, and asks it for nothing after that', async () => {
+    const devbox = machine('devbox');
+    const { t, on, before } = await moved(devbox, machine('local'));
+    const text = 'this turn ran on host "devbox", which does not answer now';
+    const away = { host: 'devbox', why: 'offline' };
+    for (const link of ['silent', 'refused'] as const) {
+      devbox.link = link;
+      const after = restarted(t, undefined, { ...on, reachTimeoutMs: 100 });
+      devbox.asked = [];
+      const began = Date.now();
+      expect(await after.status(ID, REF, 1)).toEqual({ ok: false, reason: 'error', text, away });
+      expect(await after.file(ID, REF, 1, 'a.txt')).toEqual({ ok: false, text, away });
+      expect(Date.now() - began).toBeLessThan(3_000);
+      expect(devbox.asked).toEqual(['stat', 'stat']);
+    }
+    // It is asked again each time, so the turn opens once the host is back.
+    devbox.link = 'up';
+    expect(await pageOf(restarted(t, undefined, on))).toEqual(before);
+  });
+
+  it('lists a turn it still has in memory though its host is away, and says so of the files', async () => {
+    const devbox = machine('devbox');
+    const { t, on, before } = await moved(devbox, machine('local'));
+    const listed = restarted(t, undefined, { ...on, reachTimeoutMs: 100 });
+    expect((await pageOf(listed)).list).toEqual(before.list);
+    devbox.link = 'silent';
+    expect(await listed.status(ID, REF, 1)).toMatchObject({ ok: true, files: before.list });
+    expect(await listed.file(ID, REF, 1, 'a.txt')).toMatchObject({ ok: false, away: { host: 'devbox', why: 'offline' } });
+  });
+
+  it('stops at the first command a host does not answer', async () => {
+    const devbox = machine('devbox');
+    const { t, on } = await moved(devbox, machine('local'));
+    const lost: string[] = [];
+    let up = true;
+    const dying = (host: string, root: string): Workspace | undefined => {
+      const ws = on.workspaceOn(host, root);
+      return ws && {
+        ...ws,
+        run: (argv, o) => {
+          if (up) return ws.run(argv, o);
+          lost.push(argv[1] ?? '');
+          return Promise.resolve({ ...NOTHING, timedOut: true, noAnswer: true as const });
+        },
+      };
+    };
+    const after = restarted(t, undefined, { ...on, workspaceOn: dying });
+    expect((await after.status(ID, REF, 1)).ok).toBe(true);
+    up = false;
+    expect(await after.file(ID, REF, 1, 'a.txt')).toMatchObject({ ok: false, away: { host: 'devbox', why: 'offline' } });
+    expect(lost).toEqual(['cat-file']);
+  });
+
+  it('names the machine too when it answers and the snapshots are gone from it', async () => {
+    for (const [a, b, where] of [['devbox', 'local', 'host "devbox"'], ['local', 'devbox', 'the gateway’s machine']] as const) {
+      const from = machine(a);
+      const { t, on } = await moved(from, machine(b));
+      const { gitDir } = (JSON.parse(fs.readFileSync(path.join(t.dir, 'turn-changes.json'), 'utf8')) as {
+        conversations: Record<string, { turns: Array<{ gitDir: string }> }>;
+      }).conversations[ID]!.turns[0]!;
+      fs.rmSync(gitDir, { recursive: true });
+      expect(await restarted(t, undefined, on).status(ID, REF, 1)).toEqual({
+        ok: false,
+        reason: 'error',
+        text: `the snapshots of this turn could not be read on ${where}`,
+        away: { host: a, why: 'unreadable' },
+      });
+    }
+  });
+
+  it('changes nothing for a topic that has not moved', async () => {
+    const devbox = machine('devbox');
+    const { t, before } = await moved(devbox, devbox);
+    const looked: string[] = [];
+    const stayed = { workspaceOn: (host: string) => void looked.push(host) } as Partial<TurnChangesOptions>;
+    expect(await pageOf(restarted(t, devbox.at(), stayed))).toEqual(before);
+    expect(devbox.asked).not.toContain('stat');
+    devbox.link = 'refused';
+    const text = 'the repository is no longer reachable on that machine';
+    expect(await restarted(t, devbox.at(), stayed).status(ID, REF, 1)).toEqual({ ok: false, reason: 'error', text });
+    expect(looked).toEqual([]);
+  });
+
+  describe('over the real link, on a fake clock', () => {
+    const RECORD = {
+      turn: 1, at: 0, root: '/srv/app', gitDir: '/home/u/.fleetherd/snapshots/0123456789abcdef/.git', host: 'box',
+      startTree: '1'.repeat(40), endTree: '2'.repeat(40), files: 1, additions: 1, deletions: 0,
+    };
+    let host: RemoteHost | undefined;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      host?.close();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    /** How long the page waits for each of the two reads, and what it is told. */
+    async function asks(transport: Transport, first?: () => Promise<void>): Promise<Array<{ ms: number; why?: string }>> {
+      host = new RemoteHost({ id: 'box', ns: 'gw1', epoch: 'E1', transport, binary: () => ({ path: '', sha256: 'x', version: 'v' }) });
+      await first?.();
+      fs.writeFileSync(path.join(b.dir, 'turn-changes.json'), JSON.stringify({ v: 1, conversations: { [ID]: { turns: [RECORD] } } }));
+      const changes = restarted(b, b.ws, { workspaceOn: (_id, root) => remoteWorkspace(host!, root) });
+      const out: Array<{ ms: number; why?: string }> = [];
+      for (const read of [() => changes.status(ID, REF, 1), () => changes.file(ID, REF, 1, 'a.txt')]) {
+        const began = Date.now();
+        let ms = -1;
+        const answer = read().finally(() => (ms = Date.now() - began));
+        for (let i = 0; i < 400 && ms < 0; i++) await vi.advanceTimersByTimeAsync(500);
+        const r = await answer;
+        out.push({ ms, why: r.ok ? undefined : r.away?.why });
+      }
+      return out;
+    }
+
+    it('gives up within ten seconds on a host that went away', async () => {
+      const box = new FakeHost();
+      const waits = await asks(box.transport, async () => {
+        const up = host!.ready();
+        await vi.advanceTimersByTimeAsync(1_000);
+        await up;
+        box.goOffline();
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      for (const w of waits) {
+        expect(w.why).toBe('offline');
+        expect(w.ms).toBeLessThanOrEqual(10_500);
+      }
+    });
+
+    it('and on one whose route swallows everything, never reached since the gateway started', async () => {
+      const waits = await asks(() => Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null, kill: () => true,
+      }) as unknown as ChildProcess);
+      for (const w of waits) {
+        expect(w.why).toBe('offline');
+        expect(w.ms).toBeLessThanOrEqual(10_500);
+      }
+    });
   });
 });
 

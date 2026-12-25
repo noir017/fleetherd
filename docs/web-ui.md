@@ -751,6 +751,10 @@ it even if it is ignored afterwards. A topic keeps its last 50 turns, across res
 are deleted and their objects pruned. A turn can still be opened after the directory it worked in was
 deleted, such as a git worktree removed once its branch was merged.
 
+It can also be opened after the topic moved to an agent on another machine: a turn is read on the
+machine it ran on. If that machine does not answer within ten seconds, or is no longer in the
+gateway's configuration, the page says which machine it is.
+
 The first snapshot has three seconds. A snapshot that fails, or a turn slower than that to get
 going, simply has no entry — the turn itself is never delayed past that or failed. Only turns
 on the web UI are recorded: a chat reply has nowhere to put a diff, and a directory that is not

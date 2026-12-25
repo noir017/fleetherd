@@ -1,8 +1,43 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../../../i18n/index.js';
 import type { OpenEditorOptions } from '../../../plugins/api.js';
-import { openTurnDiffSideBySide, type TurnDiffEditorInput } from './turn-diff.js';
+import { openTurnDiffSideBySide, type TurnChangesStatusResponse, type TurnDiffEditorInput } from './turn-diff.js';
 
 describe('transcript/turn-diff', () => {
+  afterEach(() => setLocale('en'));
+
+  it('says why a turn does not open, naming the machine in the page’s language', async () => {
+    const told = async (answer: TurnChangesStatusResponse): Promise<string[]> => {
+      const said: string[] = [];
+      const openDiffEditor = vi.fn();
+      const opts = { topicId: 't-1', turn: 1, fetchStatus: async () => answer, openDiffEditor, onFailed: (m: string) => said.push(m) };
+      expect(await openTurnDiffSideBySide(opts)).toBe(0);
+      expect(openDiffEditor).not.toHaveBeenCalled();
+      return said;
+    };
+    const text = 'the daemon’s own words';
+    const each = async (): Promise<string[]> => [
+      ...(await told({ ok: false, text, away: { host: 'devbox', why: 'offline' } })),
+      ...(await told({ ok: false, text, away: { host: 'devbox', why: 'removed' } })),
+      ...(await told({ ok: false, text, away: { host: 'devbox', why: 'unreadable' } })),
+      ...(await told({ ok: false, text, away: { host: 'local', why: 'unreadable' } })),
+    ];
+    expect(await each()).toEqual([
+      'This turn ran on devbox, which does not answer right now.',
+      'This turn ran on devbox, which is no longer in the gateway’s configuration.',
+      'The snapshots of this turn could not be read on devbox.',
+      'The snapshots of this turn could not be read on the gateway’s machine.',
+    ]);
+    setLocale('zh-CN');
+    expect(await each()).toEqual([
+      '这一轮是在 devbox 上跑的，这台机器现在没有回应。',
+      '这一轮是在 devbox 上跑的，这台机器已经不在网关的配置里了。',
+      '读不到 devbox 上这一轮的快照。',
+      '读不到网关所在机器上这一轮的快照。',
+    ]);
+    expect(await told({ ok: false, text })).toEqual([text]);
+  });
+
   it('opens a single-file turn change in a right-hand split diff editor', async () => {
     const fetchStatus = vi.fn(async () => ({
       ok: true,

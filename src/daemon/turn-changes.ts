@@ -8,10 +8,17 @@ import type {
   TurnChangeEntry,
   TurnChangeFile,
   TurnChangeFileResult,
+  TurnChangesAway,
   TurnChangeStatusResult,
 } from '../platform/workbench.js';
 import type { MessageRef } from '../types.js';
-import { DEFAULT_RUN_TIMEOUT_MS, type Workspace, type WorkspaceRunResult, type WorkspaceStat } from './workspace.js';
+import {
+  DEFAULT_RUN_TIMEOUT_MS,
+  workspaceOn,
+  type Workspace,
+  type WorkspaceRunResult,
+  type WorkspaceStat,
+} from './workspace.js';
 
 /**
  * What one turn changed in its workspace, for the web UI's page: a snapshot of the work tree
@@ -61,6 +68,11 @@ import { DEFAULT_RUN_TIMEOUT_MS, type Workspace, type WorkspaceRunResult, type W
  * contains the other's edits too. This is not solved here — separating them would need a barrier
  * across agents — and the web UI's README says so where a reader will meet it.
  *
+ * ── A topic that moved to another machine ───────────────────────────────────
+ * `/agent` can hand a topic to an agent on another machine; the snapshots stay where they were taken.
+ * A turn is therefore opened on the machine its record names, whichever one the topic is on now
+ * (`sourceOf`). That machine may be off or out of the config by then, and the answer names it.
+ *
  * ── What is kept, and what is thrown away ───────────────────────────────────
  * Each conversation keeps its last KEEP_TURNS records in `<configDir>/turn-changes.json`; the git
  * objects are kept alive by refs (`refs/turns/<conversation>/<turn>/{start,end}`), because a tree
@@ -105,6 +117,13 @@ const MIN_QUEUED_BUDGET_MS = 500;
  * a timeout, which is what happened to the snapshot: no process was killed, none was started.
  */
 const NO_BUDGET: WorkspaceRunResult = { code: null, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: true };
+/** The answer for a command that was not sent, because its machine had already failed to answer. */
+const NO_ANSWER: WorkspaceRunResult = { ...NO_BUDGET, noAnswer: true };
+/**
+ * How long a machine the topic has left may take to say anything, reconnecting included: its link is
+ * usually idle and closed by then. A person is waiting on the page.
+ */
+const REACH_TIMEOUT_MS = 10_000;
 
 /**
  * An `index.lock` older than this belongs to nobody: a `git add` we killed at the deadline leaves
@@ -176,11 +195,15 @@ export interface TurnChangesOptions {
   clock: { now(): number };
   /** The conversation's machine and directory, as every workspace window reaches it. */
   workspaceFor(ref: ConversationRef): Workspace | undefined;
+  /** A machine by the name a record gives it (defaults to `workspaceOn`). */
+  workspaceOn?(host: string, root: string): Workspace | undefined;
   log?: (line: string) => void;
   /** Tests only: override the budgets below so a suite need not wait seconds for them. */
   startTimeoutMs?: number;
   /** Tests only: the floor below, so a test can leave room for a slow machine on both sides of it. */
   minQueuedBudgetMs?: number;
+  /** Tests only: overrides REACH_TIMEOUT_MS. */
+  reachTimeoutMs?: number;
   keepTurns?: number;
 }
 
@@ -214,6 +237,13 @@ interface TreeAttempt {
 interface TreeResult {
   tree?: string;
   slow: boolean;
+}
+
+/** The machine one turn's snapshots are read on, and the answer when they cannot be. */
+interface Source {
+  /** Undefined for a host that is not configured any more. */
+  ws?: Workspace;
+  refusal(): { text: string; away?: TurnChangesAway };
 }
 
 interface Diff {
@@ -331,10 +361,9 @@ export class TurnChanges {
   async status(id: string, ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult> {
     const record = this.record(id, turn);
     if (!record) return { ok: false, reason: 'error', text: `no changes were recorded for turn ${turn}` };
-    const ws = this.opts.workspaceFor(ref);
-    if (!ws) return { ok: false, reason: 'error', text: 'this conversation has no agent to reach its files' };
-    const diff = await this.diffOf(ws, record);
-    if (!diff) return { ok: false, reason: 'error', text: UNREACHABLE };
+    const { ws, refusal } = this.sourceOf(ref, record);
+    const diff = ws && (await this.diffOf(ws, record));
+    if (!diff) return { ok: false, reason: 'error', ...refusal() };
     return {
       ok: true,
       repo: { root: record.root, ...(record.branch ? { branch: record.branch } : {}), base: record.startTree },
@@ -347,10 +376,9 @@ export class TurnChanges {
   async file(id: string, ref: ConversationRef, turn: number, rel: string): Promise<TurnChangeFileResult> {
     const record = this.record(id, turn);
     if (!record) return { ok: false, text: `no changes were recorded for turn ${turn}` };
-    const ws = this.opts.workspaceFor(ref);
-    if (!ws) return { ok: false, text: 'this conversation has no agent to reach its files' };
-    const diff = await this.diffOf(ws, record);
-    if (!diff) return { ok: false, text: UNREACHABLE };
+    const { ws, refusal } = this.sourceOf(ref, record);
+    const diff = ws && (await this.diffOf(ws, record));
+    if (!diff) return { ok: false, ...refusal() };
     const entry = diff.files.find((f) => f.path === rel);
     if (!entry) return { ok: false, text: `${rel} did not change in that turn` };
     const answer: TurnChangeFileResult = {
@@ -367,9 +395,20 @@ export class TurnChanges {
     const after = entry.status === 'deleted' ? { text: '' } : await this.blobOf(ws, env, record.endTree, rel);
     if (before.tooLarge || after.tooLarge) return { ...answer, tooLarge: true as const };
     const patch = await this.patchOf(ws, env, record, rel);
-    if (!patch) return { ok: false, text: UNREACHABLE };
+    if (!patch) return { ok: false, ...refusal() };
     if (patch.tooLarge) return { ...answer, tooLarge: true as const };
     return { ...answer, original: before.text ?? '', modified: after.text ?? '', patch: patch.text ?? '' };
+  }
+
+  /** Where one turn is read: the topic's workspace while it is on that machine, else the machine itself. */
+  private sourceOf(ref: ConversationRef, { host, root }: TurnRecord): Source {
+    const now = this.opts.workspaceFor(ref);
+    if (now?.host === host) return { ws: now, refusal: () => ({ text: UNREACHABLE }) };
+    const there = (this.opts.workspaceOn ?? workspaceOn)(host, root);
+    if (!there) return { refusal: () => awayRefusal({ host, why: 'removed' }) };
+    if (host === 'local') return { ws: there, refusal: () => awayRefusal({ host, why: 'unreadable' }) };
+    const { ws, silent } = onceReached(there, this.opts.reachTimeoutMs ?? REACH_TIMEOUT_MS);
+    return { ws, refusal: () => awayRefusal({ host, why: silent() ? 'offline' : 'unreadable' }) };
   }
 
   /**
@@ -951,6 +990,38 @@ function withinDeadline<T>(work: Promise<T | undefined>, ms: number, onTimeout: 
     };
     void work.then(done, () => done(undefined));
   });
+}
+
+/**
+ * `ws` for reading on a host that may be long gone. A command sent to one waits out its own time limit,
+ * each in turn, and is not even held to that by a host the gateway has not reached since it started. So
+ * the host is first asked for a sign of life, once, and from the first silence on nothing is sent to it.
+ */
+function onceReached(ws: Workspace, ms: number): { ws: Workspace; silent(): boolean } {
+  let silent = false;
+  let asked: Promise<void> | undefined;
+  const ask = async (): Promise<void> => {
+    silent = !(await withinDeadline(ws.stat('/'), ms, () => {}));
+  };
+  const run: Workspace['run'] = async (argv, o) => {
+    await (asked ??= ask());
+    if (silent) return NO_ANSWER;
+    const r = await ws.run(argv, o);
+    if (r.noAnswer) silent = true;
+    return r;
+  };
+  return { ws: { ...ws, run }, silent: () => silent };
+}
+
+/** What is said of a turn that ran on a machine the topic has left. The page has it in its own words. */
+function awayRefusal(away: TurnChangesAway): { text: string; away: TurnChangesAway } {
+  const machine = away.host === 'local' ? 'the gateway’s machine' : `host "${away.host}"`;
+  const said: Record<TurnChangesAway['why'], string> = {
+    offline: `this turn ran on ${machine}, which does not answer now`,
+    removed: `this turn ran on ${machine}, which is no longer in the gateway’s configuration`,
+    unreadable: `the snapshots of this turn could not be read on ${machine}`,
+  };
+  return { text: said[away.why], away };
 }
 
 /** Group records by the snapshot repository they belong to, keeping the file's order. */

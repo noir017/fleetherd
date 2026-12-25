@@ -1,3 +1,4 @@
+import type { TurnChangesAway } from '../../../../../workbench.js';
 import { t as tr } from '../../../i18n/index.js';
 import type { OpenEditorOptions } from '../../../plugins/api.js';
 
@@ -12,6 +13,8 @@ export interface TurnChangeFileSummary {
 export interface TurnChangesStatusResponse {
   readonly ok?: boolean;
   readonly files?: readonly TurnChangeFileSummary[];
+  readonly text?: string;
+  readonly away?: TurnChangesAway;
 }
 
 export interface TurnDiffEditorInput {
@@ -32,6 +35,15 @@ export interface OpenTurnDiffOptions {
   readonly openDiffEditor: (input: TurnDiffEditorInput, opts?: OpenEditorOptions) => void;
   readonly fallbackCommand?: (input: TurnDiffEditorInput, opts?: OpenEditorOptions) => Promise<unknown> | void;
   readonly maxFiles?: number;
+  /** Told why the turn could not be opened. */
+  readonly onFailed?: (message: string) => void;
+}
+
+/** Why a turn does not open that ran on a machine its topic has left. */
+export function turnAwayText({ host, why }: TurnChangesAway): string {
+  if (why === 'offline') return tr('msg.turnMachineOffline', { host });
+  if (why === 'removed') return tr('msg.turnMachineRemoved', { host });
+  return host === 'local' ? tr('msg.turnSnapshotsUnreadHere') : tr('msg.turnSnapshotsUnread', { host });
 }
 
 export function buildTurnChangesUrls(topicId: string, turn: number): {
@@ -45,6 +57,11 @@ export function buildTurnChangesUrls(topicId: string, turn: number): {
   };
 }
 
+function sayWhy(res: TurnChangesStatusResponse | null, { onFailed }: OpenTurnDiffOptions): void {
+  const why = res?.away ? turnAwayText(res.away) : res?.text;
+  if (why) onFailed?.(why);
+}
+
 export async function openTurnDiffSideBySide(opts: OpenTurnDiffOptions): Promise<number> {
   if (!opts.topicId || !Number.isFinite(opts.turn) || opts.turn <= 0) return 0;
   const { statusUrl, fileUrl } = buildTurnChangesUrls(opts.topicId, opts.turn);
@@ -54,7 +71,10 @@ export async function openTurnDiffSideBySide(opts: OpenTurnDiffOptions): Promise
   } catch {
     return 0;
   }
-  if (!res || res.ok === false || !Array.isArray(res.files)) return 0;
+  if (!res || res.ok === false || !Array.isArray(res.files)) {
+    sayWhy(res, opts);
+    return 0;
+  }
 
   const limit = opts.maxFiles ?? MAX_SIDE_DIFF_FILES;
   const paths = res.files

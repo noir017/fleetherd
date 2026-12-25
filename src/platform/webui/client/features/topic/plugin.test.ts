@@ -571,11 +571,13 @@ describe('features/topic/plugin', () => {
       title: () => 'Diff',
       component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
     });
+    const notified: string[] = [];
 
     h.manager.register(
       createTopicPlugin({
         registry: h.registry,
         overlays: h.overlays,
+        notify: (message) => notified.push(message),
         onRegisterInsertHandler: (fn) => {
           h.insertHandler = fn;
         },
@@ -621,6 +623,11 @@ describe('features/topic/plugin', () => {
       },
       { preview: false },
     );
+
+    // A turn that cannot be opened says why instead of leaving the button without an effect.
+    h.getJson.mockResolvedValueOnce({ ok: false, reason: 'error', text: 'x', away: { host: 'devbox', why: 'offline' } });
+    expect(await h.registry.executeCommand(TOPIC_COMMANDS.openTurnDiff, { topicId: 't-diff', turn: 1 })).toBe(0);
+    expect(notified).toEqual(['This turn ran on devbox, which does not answer right now.']);
 
     // Message context menu includes Quote reply and writes blockquote to composer.
     const msgNode = document.createElement('div');

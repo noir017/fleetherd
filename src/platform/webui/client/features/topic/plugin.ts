@@ -631,6 +631,7 @@ export function createTopicPlugin(deps: TopicPluginDeps = {}): WebuiPlugin {
           fetchStatus: (url) => ctx.api.get<TurnChangesStatusResponse>(url),
           openDiffEditor: (input, opts) => ctx.editors.open(DIFF_EDITOR_KIND, input, opts),
           fallbackCommand: (input, opts) => ctx.commands.execute('changes.openDiff', input, opts),
+          onFailed: (message) => deps.notify?.(message),
         });
       };
 
