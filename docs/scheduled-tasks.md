@@ -344,13 +344,16 @@ brings one thing more to that iteration's list:
 - **a prompt the last reply** of that run's turn, the beginning of it when it is long.
 
 At most 4,000 characters go there, and the text says how much was left out. A run that says nothing brings nothing, so
-have a check print only what is wrong. One that failed, timed out or was reported failed brings what there is, with the
-reason on the first line. One that was stopped brings nothing, and its record says so; so does the record of a run that
-was cut off because the gateway went away.
+have a check print only what is wrong. Codes for colours are taken out. One that failed, timed out or was reported
+failed brings what there is, and says so on the first line, with the reason where there is one. One that was stopped
+brings nothing, and its record says so; so does the record of a run that was cut off because the gateway went away.
 
 On the list it is marked **Rough**, under the task's name, and is worked out the next time jobs are picked. While
 nobody has done anything about it, the next result takes its place, so there is one for each task and not one for each
-run. A paused iteration, or one that is still being set up, takes results too.
+run. While jobs are being picked there may be two: the one that is being read, and the latest. A result that says the
+same as the one before only changes its time, and has no jobs picked for it. One that says something else does, each
+time, so leave out what changes with every run, like the time of day. A paused iteration, or one that is still being
+set up, takes results too.
 
 Once the iteration has ended or is deleted, the task goes on without it: its row and its page say **ended** or
 **deleted**, and each run's record says that nothing was sent. An ended one you go on with takes results again.

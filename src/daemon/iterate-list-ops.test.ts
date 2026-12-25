@@ -325,4 +325,54 @@ describe('what a scheduled task brings', () => {
     // The next result is one more: this one is being done.
     expect(r.service.bring(r.id, from(r, 'later'))).toBe('added');
   }, LONG);
+
+  it('does not pile up while jobs are picked, and the same again has none picked anew', async () => {
+    const r = await created();
+    const seen: number[] = [];
+    let times = 0;
+    const words = (): Array<string | undefined> => r.it.entries.map((e) => e.words);
+    r.acts.pick = async () => {
+      times++;
+      // It is one that has its message, and takes longer over it than the task from one run to the next.
+      await r.until(() => r.it.pick?.turn?.sent === true, 'the message on record');
+      for (let i = 0; i < 5; i++) {
+        r.now += 1_000;
+        r.service.bring(r.id, from(r, times < 3 ? `result ${times}.${i}` : 'All is well.'));
+        seen.push(r.it.entries.length);
+      }
+      await r.handIn('pick', ['none'], 'looked everywhere');
+    };
+    r.service.bring(r.id, from(r, 'result 0'));
+    await op(r, { op: 'start' });
+    await r.until(() => times === 4 && r.it.rest !== undefined && !r.it.pick, 'the last picking');
+    await r.pass(60_000);
+    // What it reads, and the latest.
+    expect(Math.max(...seen)).toBe(2);
+    expect([times, words()]).toEqual([4, ['All is well.']]);
+    const texts4 = texts(r, 'pick');
+    expect(texts4.map((text) => /(?:result \d(?:\.\d)?|All is well\.)/.exec(text)?.[0])).toEqual(['result 0', 'result 1.4', 'result 2.4', 'All is well.']);
+  }, LONG);
+
+  it('is not taken for the one before that is on its way to whoever picks', async () => {
+    const r = await created();
+    const { registry } = r.service.deps;
+    const handTo = registry.handTo.bind(registry);
+    let gap = true;
+    registry.handTo = async (...args) => {
+      if (gap && r.service.roleOf(args[0])?.role === 'pick') {
+        gap = false;
+        r.now += 1_000;
+        r.service.bring(r.id, from(r, 'NEW: 9 errors'));
+      }
+      return handTo(...args);
+    };
+    r.acts.worker = () => new Promise(() => undefined);
+    r.acts.pick = async ({ text }) => void (await r.handIn('pick', text.includes('OLD') ? ['next', '1'] : ['none'], text.includes('OLD') ? JOB : 'nothing else'));
+    r.service.bring(r.id, from(r, 'OLD: 2 errors'));
+    await op(r, { op: 'start' });
+    await r.until(() => texts(r, 'pick').length >= 2, 'the next picking');
+    expect(r.it.entries.map((e) => [e.n, e.words, e.state === 'rough'])).toEqual(expect.arrayContaining([[1, 'OLD: 2 errors', false], [2, 'NEW: 9 errors', true]]));
+    expect(texts(r, 'pick')[0]).not.toContain('NEW');
+    expect(texts(r, 'pick')[1]).toContain('NEW: 9 errors');
+  }, LONG);
 });

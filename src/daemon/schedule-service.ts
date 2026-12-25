@@ -1464,9 +1464,9 @@ export class ScheduleService {
 
   /** The turn that is a prompt task's run, and what it came to. */
   private async runPrompt(task: ScheduleTask, opts: Parameters<Registry['runScheduledPrompt']>[0]): Promise<ScheduleRunResult> {
-    const { result, reply } = await this.runScheduledTurn(task, opts);
-    const { status, error } = result;
-    const text = replyResult(reply, status === 'ok' ? undefined : (error ?? status), localeOf(this.config));
+    const { result, reply, reported } = await this.runScheduledTurn(task, opts);
+    const { status } = result;
+    const text = replyResult(reply, { status, ...optional('reported', reported) }, localeOf(this.config));
     return { ...result, ...optional('note', this.bring(task.id, { text, stopped: status === 'interrupted' })) };
   }
 

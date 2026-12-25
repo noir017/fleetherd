@@ -1375,13 +1375,15 @@ export class IterateService {
     const { role } = step;
     const { who } = lane;
     // Only now that everything is ready for it: whoever writes in a topic no agent was put in gets the default one, in its own directory.
-    const it = await this.topics.open(this.stillDue(id, step), role);
-    this.stillDue(id, step);
+    await this.topics.open(this.stillDue(id, step), role);
+    let it = this.stillDue(id, step);
     const address = placeOf(it, role)!;
     const key = this.keyOf(it, role)!;
     // Somebody wrote there meanwhile: their turn is not cut off, and this waits for its end.
     if (this.busy(it, role)) throw new CalledOff();
     const locale = localeOf(this.deps.config);
+    // With no wait up to the text: what comes on the list after this is not in it.
+    if (role === 'pick' && lane.fresh) it = this.dispatch(id, { type: 'tell' }) ?? it;
     const text = this.compose(it, step, lane.fresh, context, this.cwdOf(it, role), oldPage);
     if (lane.fresh) {
       await this.renew(it, role, who);

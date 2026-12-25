@@ -60,18 +60,39 @@ export interface Brought {
 }
 
 /**
- * What a scheduled task brings, to be written out. What it brought before goes, as long as nobody has done anything
- * about that. It has a new number where whoever picks may know the old one: by that they are told of it as new, and
- * nothing they write out of the old text is taken for this one.
+ * What a scheduled task brings, to be written out: one entry, the latest, as long as nobody has done anything about it
+ * (`onlyLatest`). The same text again is no news, and no entry. Under a number whoever picks may have been told of
+ * (`tellList`) the text never changes: what they write out of the old one is not taken for this one.
  */
 export function bringEntry(d: Draft, { task, name, at, text }: Brought): void {
+  const before = d.it.entries.filter((e) => e.task === task && e.state === 'rough');
+  const entry = before.find((e) => e.words === text) ?? before.find((e) => !e.placed && e.n > d.it.round.items) ?? addEntry(d, { source: 'schedule', words: text });
+  // The latest whatever the clock says: it may have been put back.
+  const latest = Math.max(at, ...before.filter((e) => e !== entry).map((e) => e.at + 1));
+  Object.assign(entry, { task, at: latest, words: text, title: titleOf(name) || titleOf(text) });
+  onlyLatest(d);
+}
+
+/** Of what each task brought and nobody has touched, only the latest stays, and until its picking is over what whoever picks has before them. */
+export function onlyLatest(d: Draft): void {
   const { pick, round } = d.it;
-  const told = !pick || (pick.turn?.kind === 'opening' && !pick.turn.sent) ? undefined : (pick.turn?.at ?? Infinity);
-  const old = d.it.entries.filter((e) => e.task === task && e.state === 'rough' && !e.placed && !(told !== undefined && e.at <= told));
-  const same = old.find((e) => e.words === text) ?? (told === undefined ? old.filter((e) => pick || e.n > round.items).at(-1) : undefined);
-  d.it.entries = d.it.entries.filter((e) => e === same || !old.includes(e));
-  const entry = same ?? addEntry(d, { source: 'schedule', words: text });
-  Object.assign(entry, { task, at, words: text, title: titleOf(name) || titleOf(text) });
+  const read = pick !== undefined && (pick.turn?.kind !== 'opening' || pick.turn.at !== undefined);
+  const brought = d.it.entries.filter((e) => e.task !== undefined && e.state === 'rough').sort((x, y) => x.at - y.at || x.n - y.n);
+  const latest = new Map(brought.map((e) => [e.task, e]));
+  d.it.entries = d.it.entries.filter((e) => !brought.includes(e) || e.placed || latest.get(e.task) === e || (read && e.n <= round.items));
+}
+
+/**
+ * The message to whoever picks is put together out of the list as it is now, and goes out a moment later: what comes
+ * from here on is news to them. A turn that has an `at` and is not `sent` is on its way.
+ */
+export function tellList(d: Draft): void {
+  const { pick, round } = d.it;
+  if (!pick?.turn) return;
+  delete pick.turn.at;
+  onlyLatest(d);
+  pick.turn.at = d.now;
+  round.items = d.it.items;
 }
 
 /** A rough one or a candidate written out: it is queued where it stands, and keeps the words it came in. */
@@ -80,6 +101,13 @@ export function fillEntry(d: Draft, n: number, job: JobText, pickedIn?: string):
   if (!entry || entry.state === 'queued') return false;
   Object.assign(entry, { state: 'queued', title: titleOf(job.what), ...partsOf(job), ...(pickedIn ? { pickedIn } : {}) });
   return true;
+}
+
+/** A result has the name of its task, and so will the next one: what is not to be done is what this one says, below what is said about it. */
+function ruledOut(e: IterateEntry): string {
+  if (e.task === undefined || e.state !== 'rough') return e.title;
+  const lines = (e.words ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return titleOf(`${e.title}: ${lines.find((l) => !/^\[.*\]$/.test(l)) ?? lines[0] ?? ''}`);
 }
 
 /** Off the list before anybody began it, and on record as not to be done. */
@@ -91,7 +119,7 @@ export function crossEntry(d: Draft, n: number, why: string | undefined): boolea
     key: String(n),
     at: d.now,
     outcome: 'declined',
-    title: entry.title,
+    title: ruledOut(entry),
     ...kept('note', why),
     ...(entry.words ? { words: entry.words } : {}),
     ...(entry.what === undefined ? {} : { asked: askedOf(entry) }),

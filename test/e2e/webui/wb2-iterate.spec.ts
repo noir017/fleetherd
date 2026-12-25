@@ -461,8 +461,8 @@ test.describe('The list of an iteration', () => {
       await expect(page.locator(`#it-abc123-cross-${b}`)).toBeFocused();
       await page.locator('[data-it-act="candidates"]').click();
       await page.locator('.it-item .it-item-title').first().click();
-      web.change({ entry: { n: 14, title: '夜间检查', state: 'rough', source: 'schedule', at: Date.now(), words: '2 个错', task: { id: 'a1b2c3', name: '夜间检查' } }, row: { round: 91 } });
-      await expect(row(page, 14).locator('[data-it-task="a1b2c3"]')).toBeVisible();
+      web.change({ entry: { n: 60, title: '夜间检查', state: 'rough', source: 'schedule', at: Date.now(), words: '2 个错', task: { id: 'a1b2c3', name: '夜间检查' } }, row: { round: 91 } });
+      await expect(row(page, 60).locator('[data-it-task="a1b2c3"]')).toBeVisible();
       const parts = await page.locator('[data-it-over], [data-it-part]').evaluateAll((els) => els.map((el) => ({ part: (el as HTMLElement).dataset.itPart ?? 'over', x: Math.round(el.getBoundingClientRect().x), top: el.getBoundingClientRect().top })));
       expect(parts.map((p) => p.part)).toEqual(['over', 'needs', 'doing', 'next', 'done']);
       expect(new Set(parts.map((p) => p.x)).size).toBe(1);

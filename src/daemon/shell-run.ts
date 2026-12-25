@@ -31,6 +31,8 @@ export interface BashRunResult {
   aborted: boolean;
   /** The last TAIL_BYTES of stdout+stderr, interleaved as written. */
   tail: string;
+  /** The bytes `tail` was read from, where they are no UTF-8 or begin in the middle of a character. */
+  raw?: Buffer;
   /** Total bytes the command wrote. */
   bytes: number;
   /** Where the full output is, when it could be written. */
@@ -127,7 +129,7 @@ export function runBashCommand(opts: {
       settled = true;
       for (const undo of cleanups) undo();
       const done = (): void =>
-        resolve({ ...r, tail: tail.toString('utf8'), bytes, timedOut, aborted, ...(logFile && !logFailed ? { logFile } : {}) });
+        resolve({ ...r, ...textOf(tail), bytes, timedOut, aborted, ...(logFile && !logFailed ? { logFile } : {}) });
       // Whoever is told of the run reads the log next, so it is on disk first. A log that failed calls back too.
       if (log) log.end(done);
       else done();
@@ -324,16 +326,20 @@ function remoteOutcome(r: RunResult, opts: { logDir: string; stamp: string }): B
       console.warn(`[schedule] cannot write ${logFile}: ${e instanceof Error ? e.message : e}`);
     }
   }
-  const tail = r.output.subarray(Math.max(0, r.output.length - TAIL_BYTES)).toString('utf8');
   return {
     exitCode: r.code,
     timedOut: r.timedOut === true,
     aborted: r.cancelled === true,
-    tail,
+    ...textOf(r.output.subarray(Math.max(0, r.output.length - TAIL_BYTES))),
     bytes: r.output.length,
     ...(logFile && wroteLog ? { logFile } : {}),
     ...(r.spawnError ? { spawnError: r.spawnError } : {}),
   };
+}
+
+function textOf(raw: Buffer): Pick<BashRunResult, 'tail' | 'raw'> {
+  const tail = raw.toString('utf8');
+  return Buffer.byteLength(tail) === raw.length ? { tail } : { tail, raw };
 }
 
 function isDirectory(p: string): boolean {
