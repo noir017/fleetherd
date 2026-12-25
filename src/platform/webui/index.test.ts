@@ -663,6 +663,78 @@ describe('webui adapter: where a topic keeps its transcript', () => {
     expect(fs.existsSync(file)).toBe(false);
   });
 
+  const PERMISSION = {
+    variant: 'permission', prompt: 'npm test', detail: '$ npm test', multi: false, acceptsText: false, timeoutMin: 60,
+    options: [{ label: 'Allow', allows: true }, { label: 'Always allow', allows: true, always: true }, { label: 'Reject', allows: false }],
+  } as const;
+  const QUESTION = {
+    variant: 'question', prompt: 'Which one?', step: { n: 1, of: 2 }, multi: false, acceptsText: true,
+    options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue' }],
+  } as const;
+  const FORM = {
+    variant: 'form', prompt: 'Sign in', options: [], multi: false, acceptsText: false,
+    fields: [
+      { key: 'user', label: 'User', description: 'As on the site', required: true, kind: 'text', default: 'ada', minLength: 1, maxLength: 9 },
+      { key: 'port', label: 'Port', required: false, kind: 'number', integer: true, default: 443, min: 1, max: 65_535 },
+      { key: 'save', label: 'Save', required: false, kind: 'boolean', default: true },
+      { key: 'region', label: 'Region', required: false, kind: 'choice', default: 'eu', options: [{ label: 'Europe', value: 'eu', description: 'Near' }] },
+    ],
+  } as const;
+
+  it('reads a question\'s card back whole, however it ended', () => {
+    const cards = [
+      { ...QUESTION, state: 'answered', picked: [1] },
+      { ...QUESTION, state: 'answered', typed: 'Green' },
+      { ...QUESTION, state: 'timeout' },
+      { ...QUESTION, state: 'replaced' },
+      { ...QUESTION, state: 'cancelled', reason: 'stopped' },
+      { ...QUESTION, multi: true, state: 'open', picked: [], emptyDone: true },
+      { ...PERMISSION, state: 'answered', picked: [0] },
+      { ...PERMISSION, state: 'answered', picked: [2] },
+      { ...PERMISSION, state: 'timeout' },
+      { ...FORM, state: 'answered', submitted: { user: 'ada', port: 443, save: false } },
+      { ...FORM, state: 'open', problem: 'No such user.' },
+    ];
+    const at = path.join(dir, 'transcripts');
+    diskTranscriptStore(at).saveNow('a1b2c3d4', cards.map((ask, i) => kept(`w${i + 1}`, { ask })));
+    expect(diskTranscriptStore(at).load().get('a1b2c3d4')?.map((k) => k.msg.ask)).toEqual(cards);
+  });
+
+  it('shows a message whose kept question is not one as its text, and leaves the others alone', () => {
+    const good = { ...QUESTION, state: 'answered', picked: [1] };
+    const broken: unknown[] = [
+      null, 'Which one?', [], {},
+      { ...good, state: 'later' },
+      { ...good, variant: 'poll' },
+      { ...good, prompt: 7 },
+      // The page writes both numbers into its markup as they are.
+      { ...good, step: { n: '<img src=x>', of: 2 } },
+      { ...good, options: 'Red' },
+      { ...good, options: [{ label: 'Red' }, null] },
+      { ...good, options: [{ label: { toString: 'Red' } }] },
+      { ...good, picked: 1 },
+      { ...good, picked: ['1'] },
+      { ...good, typed: ['Green'] },
+      { ...good, reason: {} },
+      { ...good, multi: 'no' },
+      { ...PERMISSION, state: 'answered', options: [{ label: 'Allow', allows: 'yes' }] },
+      { ...PERMISSION, state: 'open', timeoutMin: '60' },
+      { ...FORM, state: 'answered', fields: [{ key: 'user', label: 'User', required: true, kind: 'file' }] },
+      { ...FORM, state: 'answered', fields: [{ key: 'region', label: 'Region', required: true, kind: 'choice' }] },
+      { ...FORM, state: 'answered', submitted: { user: { name: 'ada' } } },
+    ];
+    const at = path.join(dir, 'transcripts');
+    fs.mkdirSync(at);
+    fs.writeFileSync(
+      path.join(at, 'a1b2c3d4.json'),
+      JSON.stringify([kept('w1', { ask: good }), ...broken.map((ask, i) => kept(`w${i + 2}`, { ask })), kept('w99', { ask: { ...good, onclick: 'x' } })])
+    );
+    const restored = diskTranscriptStore(at).load().get('a1b2c3d4') ?? [];
+    expect(restored.slice(1, -1)).toEqual(broken.map((_, i) => kept(`w${i + 2}`)));
+    // What the card does not have is not carried across either.
+    expect([restored[0], restored.at(-1)]).toEqual([kept('w1', { ask: good }), kept('w99', { ask: good })]);
+  });
+
   /** A transcript big enough that writing it takes more than one turn of the event loop. */
   const long = (tag: string): Kept[] =>
     Array.from({ length: 400 }, (_, i) => ({ ...kept(`w${i + 1}`), text: `${tag} ${'x'.repeat(2_000)}` }));

@@ -24,10 +24,12 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { z } from 'zod';
+
 import { configDir } from '../../config/load.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import { WORKDIR_PAGE_SIZE_MAX } from '../../core/paging.js';
-import type { AgentHandoffAction, MessageRef, SettingsScreen, SlashCommandSpec, SubagentEnd } from '../../types.js';
+import type { AgentHandoffAction, AskCard, AskCardOption, ElicitField, ElicitOption, MessageRef, SettingsScreen, SlashCommandSpec, SubagentEnd } from '../../types.js';
 import { MESSAGE_KINDS, type MessageKind, type PlatformAdapter, type SendOptions } from '../adapter.js';
 import type { TopicPresence, TopicTree, WorkbenchHost } from '../workbench.js';
 import { renderWebMarkdown, renderWebScheduleCard } from '../web-markdown.js';
@@ -671,6 +673,7 @@ function parseKept(value: unknown): Kept | null {
       // the way into that turn's diff, off every reply that had one.
       ...(tc ? { turnChanges: tc } : {}),
       ...(ho ? { handoff: ho } : {}),
+      ...keptAsk(msg.ask),
       ...(typeof card === 'string' ? { card } : {}),
       ...keptQuiet(msg.quiet),
       ...keptRewindTurn(rewindTurn),
@@ -720,6 +723,78 @@ function keptHandoff(value: unknown): AgentHandoffAction | undefined {
     ...(typeof v.fromTopicId === 'string' ? { fromTopicId: v.fromTopicId } : {}),
     ...(typeof v.fromTopicTitle === 'string' ? { fromTopicTitle: v.fromTopicTitle } : {}),
   };
+}
+
+/** Every field of `T`, the optional ones too: one added to the type does not compile until it is read back here. */
+type KeptShape<T> = { [K in keyof Required<T>]: z.ZodType<T[K]> };
+type FieldOf<K extends ElicitField['kind']> = Extract<ElicitField, { kind: K }>;
+
+const optionalText = z.string().optional();
+const optionalNumber = z.number().optional();
+const fieldBase = { key: z.string(), label: z.string(), description: optionalText, required: z.boolean() };
+
+const KeptAskSchema = z.object({
+  variant: z.enum(['question', 'permission', 'form']),
+  prompt: z.string(),
+  detail: optionalText,
+  // Numbers, not merely present: the page writes both into its markup unescaped.
+  step: z.object({ n: z.number(), of: z.number() }).optional(),
+  options: z.array(
+    z.object({
+      label: z.string(),
+      description: optionalText,
+      allows: z.boolean().optional(),
+      always: z.boolean().optional(),
+    } satisfies KeptShape<AskCardOption>)
+  ),
+  multi: z.boolean(),
+  acceptsText: z.boolean(),
+  timeoutMin: optionalNumber,
+  state: z.enum(['open', 'answered', 'timeout', 'replaced', 'cancelled']),
+  picked: z.array(z.number()).optional(),
+  typed: optionalText,
+  reason: optionalText,
+  emptyDone: z.boolean().optional(),
+  fields: z
+    .array(
+      z.discriminatedUnion('kind', [
+        z.object({
+          ...fieldBase,
+          kind: z.literal('text'),
+          default: optionalText,
+          minLength: optionalNumber,
+          maxLength: optionalNumber,
+        } satisfies KeptShape<FieldOf<'text'>>),
+        z.object({
+          ...fieldBase,
+          kind: z.literal('number'),
+          integer: z.boolean(),
+          default: optionalNumber,
+          min: optionalNumber,
+          max: optionalNumber,
+        } satisfies KeptShape<FieldOf<'number'>>),
+        z.object({ ...fieldBase, kind: z.literal('boolean'), default: z.boolean().optional() } satisfies KeptShape<FieldOf<'boolean'>>),
+        z.object({
+          ...fieldBase,
+          kind: z.literal('choice'),
+          options: z.array(z.object({ label: z.string(), value: z.string(), description: optionalText } satisfies KeptShape<ElicitOption>)),
+          default: optionalText,
+        } satisfies KeptShape<FieldOf<'choice'>>),
+      ])
+    )
+    .optional(),
+  submitted: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  problem: optionalText,
+} satisfies KeptShape<AskCard>);
+
+/**
+ * A kept question's card, whole or not at all: without it the message is the question's text. One
+ * still open comes back open, and `WebRoom.useTranscripts` takes its buttons, which is how the page
+ * knows nothing will answer it.
+ */
+function keptAsk(value: unknown): { ask?: AskCard } {
+  const { data } = KeptAskSchema.safeParse(value);
+  return data ? { ask: data } : {};
 }
 
 /** A kept reply's turn-change entry: four counts, each a non-negative integer, or nothing. */

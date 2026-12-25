@@ -1,8 +1,14 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import type { AskCard, ElicitField } from '../../types.js';
 import { renderWebAsk } from '../web-markdown.js';
 import type { FhDropdownElement } from './client/components/dropdown/index.js';
+import { diskTranscriptStore } from './index.js';
 import { face, message, open, saved, sync, tick, type Harness } from './page.dom.test-helpers.js';
+import { TopicStore, WebRoom } from './room.js';
 
 /**
  * A question put to the person (WebMessage.ask), drawn as a card around the question the server
@@ -130,6 +136,52 @@ describe('webui page: a question\'s card', () => {
     expect(face(h.doc.querySelector('#log .ask-st'))).toBe('Unanswered');
     expect(options(h)).toEqual(['AppleCrisp', 'Pear']);
     expect(h.doc.querySelectorAll('#log .ask button[data-btn]')).toHaveLength(0);
+  });
+
+  it('after a restart a settled card is drawn as it was, and one nobody answered takes nothing more', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-ask-'));
+    const run = (): WebRoom => {
+      const room = new WebRoom({ ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret' }), id: 'web' }, new TopicStore(path.join(dir, 'topics.json')));
+      room.useTranscripts(diskTranscriptStore(path.join(dir, 'transcripts')));
+      return room;
+    };
+    const drawn = async (room: WebRoom, topic: string): Promise<{ cards: HTMLElement[]; asking: boolean | undefined }> => {
+      const events: unknown[] = [];
+      room.subscribe(topic, (_id, ev) => events.push(ev))();
+      const h = await open();
+      await h.emit(events[0] as Record<string, unknown>);
+      return { cards: Array.from(h.doc.querySelectorAll<HTMLElement>('#log .ask')), asking: room.topicList().find((t) => t.id === topic)?.asking };
+    };
+    const cards: AskCard[] = [
+      { ...QUESTION, state: 'answered', picked: [1] },
+      { ...QUESTION, state: 'answered', typed: 'Plum' },
+      { ...DRINKS, state: 'answered', picked: [0, 2] },
+      { ...QUESTION, state: 'timeout' },
+      { ...PERMISSION, state: 'answered', picked: [0] },
+      { ...PERMISSION, state: 'answered', picked: [1] },
+      { ...PERMISSION, state: 'timeout' },
+      QUESTION,
+      PERMISSION,
+    ];
+    try {
+      const before = run();
+      const topic = before.topics.create('asked').id;
+      for (const ask of cards) {
+        before.post(topic, { own: false, html: renderWebAsk(ask), ask, buttons: ask.state === 'open' ? ids(ask.options.length) : [] }, ask.prompt);
+      }
+      const was = await drawn(before, topic);
+      before.dispose();
+      const now = await drawn(run(), topic);
+
+      expect(was.cards).toHaveLength(cards.length);
+      expect(now.cards.slice(0, 7).map((c) => c.outerHTML)).toEqual(was.cards.slice(0, 7).map((c) => c.outerHTML));
+      expect(now.cards.slice(7).map((c) => c.dataset.st)).toEqual(['stale', 'stale']);
+      expect(now.cards.slice(7).map((c) => Array.from(c.querySelectorAll('.ask-o')).map((o) => face(o)))).toEqual([['AppleCrisp', 'Pear'], ['Allow', 'Reject']]);
+      expect(now.cards.flatMap((c) => Array.from(c.querySelectorAll('button[data-btn]')))).toEqual([]);
+      expect([was.asking, now.asking]).toEqual([true, false]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('falls back to a plain menu when the buttons do not line up with the options', async () => {
