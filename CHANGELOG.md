@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.118.0] - 2026-12-25
+
 ### Added
 
 - **An agent can ask you to fill in a form, not only to pick.** A name, a number, a box to tick and a choice come together
