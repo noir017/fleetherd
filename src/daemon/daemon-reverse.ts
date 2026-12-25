@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -111,9 +111,16 @@ function isSkillRead(action: Extract<IpcAction, { kind: 'skills' }>['action']): 
 function noConversation(external: boolean): Error {
   return new Error(
     external
-      ? 'a call through the external MCP entrance has no conversation of its own: pass topic (like web:main/<id>, the topic this is for) or channel'
+      ? 'a call through the external MCP entrance has no conversation of its own: pass topic (like web:main/<id>, the topic you are in), or channel when you are in none'
       : 'cannot tell which conversation this came from (conversation expired?)'
   );
+}
+
+/** The answer to a change of a task; one whose card was posted nowhere is logged, and an outside caller told how the next is. */
+function changed(task: ScheduleTaskView, external: boolean): ScheduleOpResult {
+  if (task.carded?.length !== 0) return { task };
+  console.warn(`[schedule] #${task.id}: the card for this change was posted nowhere (${external ? 'the external call named no topic that is there' : 'its conversation is gone'}; the task posts to ${task.target})`);
+  return { task, ...(external ? { note: 'Pass topic (web:main/<id>, the topic you are in) with every change, and the person is shown its card there.' } : {}) };
 }
 
 /** Subset of DaemonContext used by DaemonReverse (narrow consumer port). */
@@ -386,15 +393,15 @@ export class DaemonReverse {
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
         const { kind: _kind, channelId, ...input } = action;
-        return { task: await schedules.add(input, caller, { platform, address }, { channel: channelId !== undefined, external }) };
+        return changed(await schedules.add(input, caller, { platform, address }, { channel: channelId !== undefined, external }), external);
       }
       case 'schedule-edit': {
         if (!caller) throw noConversation(external);
         const { kind: _kind, id: taskId, channelId, ...input } = action;
-        if (channelId === undefined) return { task: await schedules.edit(taskId, input, caller, undefined, external) };
+        if (channelId === undefined) return changed(await schedules.edit(taskId, input, caller, undefined, external), external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        return { task: await schedules.edit(taskId, input, caller, { platform, address }, external) };
+        return changed(await schedules.edit(taskId, input, caller, { platform, address }, external), external);
       }
       case 'schedule-list':
         return schedules.list(caller, action.id, action.archived);
@@ -402,7 +409,7 @@ export class DaemonReverse {
         return schedules.readLog(action.id, action.run);
       case 'schedule-op':
         if (action.op === 'run') return schedules.runTask(action.id, caller, action.waitMs, external);
-        return { task: schedules.op(action.id, action.op, caller) };
+        return changed(schedules.op(action.id, action.op, caller), external);
       case 'schedule-fail':
         if (!caller) throw noConversation(external);
         return schedules.fail(caller, action.reason);

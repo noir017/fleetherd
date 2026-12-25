@@ -483,8 +483,9 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
         description: tool.description,
         inputSchema: withTopicParam(
           toolInputSchema(tool),
-          'the topic this is for (web:main/<id>): add and edit file the task under it, fail reports the scheduled run going on there. ' +
-            'A call from here has no conversation of its own, so add, edit and fail need topic (or channel)'
+          'the topic you are in (web:main/<id>). Pass it with every background, add, edit, pause, resume and rm, also when channel is given: ' +
+            'the card that shows the person the change is posted there, and without it they may see none. channel is only where the task posts ' +
+            '(the topic itself when left out). fail needs it: it reports the scheduled run going on there. Leave it out only when you are in no topic'
         ),
         annotations: TASKS_ANNOTATIONS,
       };

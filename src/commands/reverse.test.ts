@@ -403,6 +403,16 @@ describe('schedule run --wait output', () => {
     expect(out).toContain(note);
     expect(out).not.toContain('run:');
   });
+
+  it('says a card was posted only where one was, and otherwise that the person has to be told', () => {
+    const pause = (carded?: string[]): string =>
+      renderResult({ kind: 'schedule-op', id: 'a1b2c3', op: 'pause' }, { task: { ...task, ...(carded ? { carded } : {}) } }).stdout;
+    expect(pause(['web:main/t1', 'web:main/t2'])).toContain('A card with this task was posted in web:main/t1 and web:main/t2. Manage it by its id (a1b2c3)');
+    expect(pause([])).toContain('No card was posted, so the person has not been shown this');
+    // A run has no card, and an older gateway does not say.
+    expect(pause()).not.toMatch(/card/i);
+    for (const out of [pause(['web:main/t1']), pause([])]) expect(out).not.toContain('carded');
+  });
 });
 
 describe('iterate output', () => {

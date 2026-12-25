@@ -961,6 +961,41 @@ describe('schedule fail over IPC', () => {
     }
   });
 
+  it('tells an external caller where the card went, and that there was none when it named no topic', async () => {
+    // A web agent gave only `channel: web:main`: nobody saw a card, and the answer said one was posted (2026-12-25).
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    r.sent.length = 0;
+    const add = { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x', session: 'new', channelId: 'web:main' } as IpcAction;
+    const nowhere = { conversationId: 'web#main', platformId: 'web', address: { channel: 'main' } };
+    const unseen = (await r.external(add, nowhere)) as ScheduleOpResult;
+    expect(unseen.task).toMatchObject({ target: 'web:main', carded: [] });
+    expect(unseen.note).toMatch(/^Pass topic \(web:main\/<id>/);
+    expect(r.sent).toEqual([]);
+    expect(warn.mock.calls.flat()).toContainEqual(expect.stringContaining(`[schedule] #${unseen.task.id}: the card for this change was posted nowhere`));
+
+    // The same call with its topic: the task still posts to web:main, the card is where the person is.
+    const seen = (await r.external(add, { ...nowhere, conversationId: WEB_KEY })) as ScheduleOpResult;
+    expect(seen).toEqual({ task: expect.objectContaining({ target: 'web:main', carded: ['web:main/t1'] }) });
+    await vi.waitFor(() => expect(r.sent.map((s) => s.address)).toEqual([{ channel: 'main', thread: 't1' }]), WAIT);
+    warn.mockRestore();
+  });
+
+  it('posts the card of an external change with no topic in the conversation the task posts to', async () => {
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    const task = await added(r, { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x' });
+    r.sent.length = 0;
+    const none = { platformId: 'web', address: { channel: '' } };
+    const paused = (await r.external({ kind: 'schedule-op', id: task.id, op: 'pause' }, none)) as ScheduleOpResult;
+    expect(paused).toEqual({ task: expect.objectContaining({ state: 'paused', carded: ['web:main/t1'] }) });
+    const removed = (await r.external({ kind: 'schedule-op', id: task.id, op: 'remove' }, none)) as ScheduleOpResult;
+    expect(removed.task.carded).toEqual(['web:main/t1']);
+    await vi.waitFor(() => expect(r.sent).toHaveLength(2), WAIT);
+    expect(r.sent.map((s) => s.address)).toEqual(Array(2).fill({ channel: 'main', thread: 't1' }));
+  });
+
   it('is refused outside a scheduled run, and in a person\'s turn', async () => {
     let inPersonTurn: Awaited<ReturnType<typeof callDaemon>> | undefined;
     let socketPath = '';

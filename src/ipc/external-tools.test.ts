@@ -321,6 +321,8 @@ describe('externalToolDefinition', () => {
       kind: 'task',
       action: { kind: 'task-read', topic: 'c1000000', role: 'agent', turns: 2, grep: 'ok' },
     });
+    const topic = (externalToolDefinition('schedule', trusted).inputSchema as { properties: { topic: { description: string } } }).properties.topic;
+    expect(topic.description).toMatch(/Pass it with every background, add, edit, pause, resume and rm, also when channel is given/);
     expect(externalAction('schedule', { topic: 'web:main/aaaaaaaa', action: 'list' }, trusted)).toEqual({
       kind: 'reverse',
       topic: 'web:main/aaaaaaaa',

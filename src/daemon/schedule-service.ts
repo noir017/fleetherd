@@ -247,8 +247,8 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const added = await this.commitAdd(built.task, { caller, external: asked.external === true });
-    return this.viewOf(added, this.clock.now(), { detail: true, here: caller });
+    const { task, carded } = await this.commitAdd(built.task, { caller, external: asked.external === true });
+    return { ...this.viewOf(task, this.clock.now(), { detail: true, here: caller }), carded };
   }
 
   /**
@@ -286,7 +286,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(undefined, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitAdd({ ...built.task, ...(iterate ? { iterate } : {}) }, PERSON);
+    return (await this.commitAdd({ ...built.task, ...(iterate ? { iterate } : {}) }, PERSON)).task;
   }
 
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
@@ -409,14 +409,13 @@ export class ScheduleService {
   }
 
   /** The model check, then the write and the card — the end of both adds. */
-  private async commitAdd(given: ScheduleTask, by: ChangedBy): Promise<ScheduleTask> {
+  private async commitAdd(given: ScheduleTask, by: ChangedBy): Promise<Committed> {
     this.assertNotCoordinationTopic(given);
     this.assertNotIteration(given, by);
     this.assertMayRunOnGateway(given, by);
     const task = await this.withListedModel(given, by.caller);
     this.scheduler.add(task);
-    this.card(by.caller, task, 'registered');
-    return task;
+    return { task, carded: this.card(by.caller, task, 'registered') };
   }
 
   /**
@@ -451,8 +450,8 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const saved = await this.commitEdit(task, built.task, input, { caller, external });
-    return this.viewOf(saved, this.clock.now(), { detail: true, here: caller });
+    const { task: saved, carded } = await this.commitEdit(task, built.task, input, { caller, external });
+    return { ...this.viewOf(saved, this.clock.now(), { detail: true, here: caller }), carded };
   }
 
   /**
@@ -477,7 +476,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(task, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitEdit(task, built.task, input, PERSON, iterate);
+    return (await this.commitEdit(task, built.task, input, PERSON, iterate)).task;
   }
 
   /**
@@ -517,7 +516,7 @@ export class ScheduleService {
     input: Pick<EditTaskInput, 'model' | 'agent'>,
     by: ChangedBy,
     iterate?: string | null
-  ): Promise<ScheduleTask> {
+  ): Promise<Committed> {
     this.assertNotCoordinationTopic(given);
     this.assertNotIteration(given, by);
     const named = input.model !== undefined || input.agent !== undefined;
@@ -537,8 +536,7 @@ export class ScheduleService {
     if (!this.scheduler.update(saved)) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
-    this.card(by.caller, saved, 'updated', task.target, task);
-    return saved;
+    return { task: saved, carded: this.card(by.caller, saved, 'updated', task.target, task) };
   }
 
   /**
@@ -896,8 +894,9 @@ export class ScheduleService {
 
   /**
    * remove / pause / resume / run. Throws when nothing changed, with the reason. `announce` posts the
-   * task's card in the caller's conversation — on for the agent's commands (the user should read
-   * what changed in the daemon's words), off for the `/setting` menu, whose own message already says.
+   * task's card — on for the agent's commands (the user should read what changed in the daemon's
+   * words), off for the `/setting` menu, whose own message already says. A call from outside may name
+   * no `caller`: the card then goes to the task's target alone.
    */
   op(
     id: string,
@@ -906,16 +905,16 @@ export class ScheduleService {
     announce = true
   ): ScheduleTaskView {
     const now = this.clock.now();
-    const say = (task: ScheduleTask, verb: TaskCardVerb): void => {
-      if (caller && announce) this.card(caller, task, verb);
-    };
+    const said = (task: ScheduleTask, verb: TaskCardVerb): ScheduleTaskView => ({
+      ...this.viewOf(task, now, { here: caller }),
+      ...(announce ? { carded: this.card(caller, task, verb) } : {}),
+    });
     if (op === 'remove') {
       const archived = this.scheduler.get(id) ? undefined : this.archive.get(id);
       if (archived) this.archive.remove(id);
       const removed = archived ?? this.scheduler.remove(id);
       if (!removed) throw new Error(this.scheduler.missing(id));
-      say(removed, 'removed');
-      return this.viewOf(removed, now, { here: caller });
+      return said(removed, 'removed');
     }
     if (op === 'run') {
       const task = this.scheduler.get(id);
@@ -927,8 +926,7 @@ export class ScheduleService {
     }
     const result = this.scheduler.setPaused(id, op === 'pause');
     if (typeof result === 'string') throw new Error(result);
-    say(result, op === 'pause' ? 'paused' : 'resumed');
-    return this.viewOf(result, now, { here: caller });
+    return said(result, op === 'pause' ? 'paused' : 'resumed');
   }
 
   /**
@@ -2031,22 +2029,28 @@ export class ScheduleService {
    *
    * A target that takes no messages gets no copy and no warning: the conversation the change was
    * made in has the card, and the web UI's page shows the task itself.
+   *
+   * Answers where it was posted. A change asked for from outside without its topic can have no such
+   * place (2026-12-25: a task on `web:main`), and then the one who asked is the only one to tell the person.
    */
-  card(conversation: ConversationId | undefined, task: ScheduleTask, verb: TaskCardVerb, was?: ScheduleTarget, before?: ScheduleTask): void {
+  card(conversation: ConversationId | undefined, task: ScheduleTask, verb: TaskCardVerb, was?: ScheduleTarget, before?: ScheduleTask): string[] {
     const locale = localeOf(this.config);
     const platform = this.platforms.get(task.target.platform);
     const card = taskCard(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform), before, (id) => this.iterates()?.get(id)?.name ?? id);
     const text = cardText(card, locale);
     const lane = conversation !== undefined ? this.registry.laneFor(conversation) : undefined;
-    const posted: Destination[] = [];
+    const tried: Destination[] = [];
+    const postedIn: string[] = [];
     const postOnce = (to: Destination): void => {
-      if (posted.some((p) => p.platform === to.platform && sameAddress(p.address, to.address))) return;
-      posted.push(to);
+      if (tried.some((p) => p.platform === to.platform && sameAddress(p.address, to.address))) return;
+      tried.push(to);
+      if (this.outbox.takesCard(to)) postedIn.push(formatTarget(to.platform, to.address));
       void this.outbox.send(task, to, { kind: 'card', what: `${verb} card`, text, card });
     };
     if (lane) postOnce({ platform: lane.platformId, address: lane.address });
     postOnce(destinationOf(task));
     if (was) postOnce({ platform: was.platform, address: was.thread ? { channel: was.channel, thread: was.thread } : { channel: was.channel } });
+    return postedIn;
   }
 
   private newId(): string {
@@ -2106,6 +2110,12 @@ export const GATEWAY_MACHINE = 'gateway';
 interface ChangedBy {
   caller?: ConversationId;
   external?: boolean;
+}
+
+/** The task as it was written, and where its card was posted (`ScheduleTaskView.carded`). */
+interface Committed {
+  task: ScheduleTask;
+  carded: string[];
 }
 
 /** The web UI's page: a person, held to no rule about which machine a command runs on. */

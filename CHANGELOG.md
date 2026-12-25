@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **You see a card when a web agent changes a scheduled task, or its agent is told that you did not.** An agent on a web
+  page reaches the gateway through the external MCP entrance and has to say which topic it is in. When it gave only
+  where the task posts (`web:main`), the card had no topic to go to and was dropped without a word, while the answer
+  claimed one had been posted. The tool now asks for the topic with every change; the answer names the topics the card is
+  in, or tells the agent to say in its reply what it changed; and the log has a line. A task paused, resumed or deleted
+  without a topic now shows its card in the topic the task posts to, where it showed none.
+
 ## [3.119.0] - 2026-12-25
 
 ### Added

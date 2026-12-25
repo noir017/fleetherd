@@ -348,21 +348,26 @@ function renderChannels(data: unknown): string {
 /**
  * schedule-add / schedule-edit / schedule-op: the one task, in full, and the next step. The id is
  * the thing to keep, and the card the gateway posted is what the user sees — said so, so the agent
- * does not restate every field in its reply.
+ * does not restate every field in its reply, and said when there was none, so it does. A run has no card.
  *
  * The next step is worded for both ways in (`schedule pause <id>` in a shell, `action: pause` with
  * `id` as a tool), since this exact text reaches both.
  */
 function renderScheduleTask(data: unknown): string {
   const result = data as { task?: ScheduleTaskView; run?: ScheduleRunView; reply?: string; note?: string } | undefined;
-  const task = result?.task;
-  if (!task) return toon({ ok: true });
+  if (!result?.task) return toon({ ok: true });
+  const { carded, ...task } = result.task;
+  const card = !carded
+    ? ''
+    : carded.length > 0
+      ? `A card with this task was posted in ${carded.join(' and ')}. `
+      : 'No card was posted, so the person has not been shown this: say in your reply what changed, with the name, the times and the id. ';
   return toon({
     task,
     ...(result.run ? { run: result.run } : {}),
     ...(result.reply ? { reply: result.reply } : {}),
     ...(result.note ? { note: result.note } : {}),
-    help: [`A card with this task was posted in the conversation. Manage it by its id (${task.id}): pause, resume, run (now, once) or rm.`],
+    help: [`${card}Manage it by its id (${task.id}): pause, resume, run (now, once) or rm.`],
   });
 }
 

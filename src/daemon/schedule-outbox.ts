@@ -52,6 +52,12 @@ export class ScheduleOutbox {
     private readonly now: () => number
   ) {}
 
+  /** Whether a card sent to `to` is posted there: `send` leaves out one that is not, and says so nowhere. */
+  takesCard(to: Destination): boolean {
+    const platform = this.platforms.get(to.platform);
+    return platform !== undefined && !this.coordinationTopic(to.platform, to.address) && reachable(platform, to.address);
+  }
+
   /**
    * Post `out` at `to`, or in the task's alert topic when `to` cannot take it. Never in the
    * conversation that registered the task: it asked once, and is usually gone by the time a run fails.

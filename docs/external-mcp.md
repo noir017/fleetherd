@@ -90,7 +90,7 @@ and `task-send` remains disabled, while sub-tasks attach under that conversation
 bound agent there when they finish.
 
 `agents:` is also how the gateway knows a `connect` agent has this caller's tools at all: only an
-agent some caller lists is told its topic (for `tasks`) and its resident skills (for `skills`) in
+agent some caller lists is told its topic (for `tasks` and `schedule`) and its resident skills (for `skills`) in
 `initialize` ([agents](agents.md#an-agent-that-is-already-running-connect)). A web agent without
 the proxy, listed nowhere, is not told to use tools it does not have.
 
@@ -103,8 +103,10 @@ For an operator-controlled agent behind a private MCP proxy, set `trusted: true`
 - **Additional tools** (permitted in `tools` only when `trusted: true`):
   - `schedule`: full scheduled-task management (`background`, `add`, `list`, `show`, `edit`, `pause`, `resume`, `run`, `rm`),
     and `fail` for a hosted agent inside a scheduled run of its topic. The entrance has no conversation of
-    its own, so `add`, `edit` and `fail` need `topic` (`web:main/<id>`) or `channel`. A command that would run on
-    the gateway's own machine is refused; name a remote host with `host`;
+    its own, so `add` and `edit` need `topic` (`web:main/<id>`) or `channel`, and `fail` needs `topic`. The card that shows
+    you a change is posted in `topic`; `channel` only says where the task posts. When there is nowhere to post
+    the card, the answer tells the agent so. A command that would run on the gateway's own machine is
+    refused; name a remote host with `host`;
   - `send_file`: upload a file or image into a `topic` or `channel`;
   - `messages`: `channels`, `send`, `reply`, `edit`, `react`, `delete`, `fetch`, `thread`, `ask`, `voice_log`;
   - `gateway`: `pods`, `pod_add`, `pod_remove`, `reload`.

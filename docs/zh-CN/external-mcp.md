@@ -78,7 +78,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 完成后也会自动唤醒该智能体汇报结果。
 
 `agents:` 同时也是网关判断一个 `connect` 智能体到底有没有这个调用方工具的唯一依据：只有被某个调用方列出的
-智能体，才会在 `initialize` 里收到它所在的话题（给 `tasks` 用）和常驻技能（给 `skills` 用）
+智能体，才会在 `initialize` 里收到它所在的话题（给 `tasks` 和 `schedule` 用）和常驻技能（给 `skills` 用）
 （见[智能体](agents.md)）。没接这个代理、哪里都没列的网页智能体，不会被告知去用它没有的工具。
 
 ## 完整信任模式（`trusted: true`）
@@ -89,8 +89,9 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 - **`skills`**：在同一个工具里开放完整读写与管理（`create / patch / write-file / remove-file / list / categories / history / revert / archive / restore / pin / unpin`），可修改 `fleetherd-resident`。
 - **扩展工具**（仅 `trusted: true` 时允许在 `tools` 中配置）：
   - `schedule`：定时/循环任务完整管理（`background / add / list / show / edit / pause / resume / run / rm`），
-    以及托管 agent 在自己话题的一次定时运行里用的 `fail`。这个入口自己没有会话，所以 `add`、`edit`、`fail`
-    要传 `topic`（`web:main/<id>`）或 `channel`。会在网关自己机器上跑的命令一律拒绝，用 `host` 指定一台远程主机；
+    以及托管 agent 在自己话题的一次定时运行里用的 `fail`。这个入口自己没有会话，所以 `add`、`edit`
+    要传 `topic`（`web:main/<id>`）或 `channel`，`fail` 要传 `topic`。告诉你改了什么的卡片贴在 `topic` 里，`channel` 只表示任务往哪儿发；
+    卡片没处可贴时，返回结果会告诉 agent。会在网关自己机器上跑的命令一律拒绝，用 `host` 指定一台远程主机；
   - `send_file`：往指定 `topic` / `channel` 发送文件或图片附件；
   - `messages`：`channels / send / reply / edit / react / delete / fetch / thread / ask / voice_log`；
   - `gateway`：`pods / pod_add / pod_remove / reload`。
