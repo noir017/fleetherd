@@ -3,6 +3,7 @@ import { secretEnvNames } from '../config/env-expand.js';
 import type { IterateProject } from '../core/iterate.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
+import { CalledOff, unlessCalledOff } from './iterate-gateway.js';
 import {
   AROUND, begins, CLEAR, CLONES, COPY_DIRS, FINISH, FIT, FOLLOW, GUARD, HOLD, LEFT_OVER, MADE, MAIN, MOVE, NOTE, NOT_OWN, OLD_ONES, ONE_BY_ONE, SALVAGE, SETTLE, SOUND, SWAP, TAKE,
 } from './iterate-tree.js';
@@ -220,6 +221,8 @@ export class IterateRepo {
   /** The repository, made if it is not there or no longer one of its own, with `main` in it. */
   private ready(main: string): Promise<void> {
     return this.alone(async () => {
+      // git would take none for the person's HEAD, and the failure for the repository's.
+      if (!main) throw new Error('the project was not looked at yet');
       const wrong = await this.unfit();
       if (wrong) await this.make(main, wrong === 'none' ? undefined : wrong);
       else if (!this.settled) await this.settleIn();
@@ -250,7 +253,7 @@ export class IterateRepo {
     if (!(r instanceof CopyError)) return r.done;
     const first = r.message;
     const stuck = (why: Error): Error => new Error(tIterate(this.o.locale(), 'copy.stuck', { dir: this.file(REPO), why: why.message, first }));
-    if (this.made === made) await this.alone(() => this.make(main, first)).catch((why: Error) => Promise.reject(stuck(why)));
+    if (this.made === made) await this.alone(() => this.make(main, first)).catch(unlessCalledOff((why) => Promise.reject(stuck(why))));
     r = await tried();
     if (r instanceof CopyError) throw stuck(r);
     return r.done;
@@ -317,6 +320,7 @@ export class IterateRepo {
       const got = await all().catch(async () => lines(await this.sh(ONE_BY_ONE, [part, from, ...GIT_FLAGS, 'fetch', '-q', ...FETCH], { what: from, stdin: seen, timeoutMs: COPY_MS })));
       if (got.length) await this.sh(`GIT_DIR=$1; export GIT_DIR\n${NOTE}`, [part], { what: part, stdin: `${got.join('\n')}\n` });
     } catch (e) {
+      if (e instanceof CalledOff) throw e;
       this.warn(`not everything in ${from} could be kept: ${(e as Error).message}`);
     }
   }
@@ -352,7 +356,7 @@ export class IterateRepo {
   async give(what: string, to: string, o: GitOpts & { flags?: readonly string[] } = {}): Promise<Out> {
     const r = await this.project(['fetch', ...(o.flags ?? ['-q']), ...FETCH, this.view, `${what}:${to}`], { codes: [0, 1, 128], timeoutMs: NET_MS });
     if (r.code === 0) return r;
-    const sound = await this.sh(SOUND, [what.replace(/^\+/, '')], { what: 'it', copy: '', timeoutMs: NET_MS }).then(() => true, () => false);
+    const sound = await this.sh(SOUND, [what.replace(/^\+/, '')], { what: 'it', copy: '', timeoutMs: NET_MS }).then(() => true, unlessCalledOff(() => false));
     if (sound && o.codes?.includes(r.code)) return r;
     throw new GitError('fetch', r.code, r.err.trim(), sound ? undefined : true);
   }
@@ -403,6 +407,7 @@ export class IterateRepo {
       await this.git('', ['fetch', '-q', ...FETCH, this.file(`${copy}/.git`), ...commits], { timeoutMs: NET_MS });
       await this.sh(NOTE, [], { what: 'what was committed', stdin: `${commits.join('\n')}\n`, copy: '' });
     } catch (e) {
+      if (e instanceof CalledOff) throw e;
       this.warn(`not everything in ${this.file(copy)} could be kept: ${(e as Error).message}`);
     }
   }

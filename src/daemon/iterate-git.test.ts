@@ -118,6 +118,41 @@ describe('with a remote', () => {
     expect(git(r.bare, 'rev-parse', 'main~1')).toBe(at);
   });
 
+  it('takes no commit of the project\'s for a job that is in, whatever may go in by itself', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    const own = job.commit!;
+    const work = r.c.dir('work');
+    // Its worker's copy is where the job began, or at what somebody else did since, and that was taken for its commit.
+    job.commit = job.base!;
+    git(work, 'reset', '-q', '--hard', job.commit);
+    expect(await r.merge(job)).toEqual({ kind: 'blocked', note: `there is nothing of its own to merge: its commit ${job.commit.slice(0, 9)} was in main before it began` });
+    job.commit = pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    git(r.dir, 'fetch', '-q', 'origin');
+    git(work, 'fetch', '-q', r.dir, job.commit);
+    git(work, 'reset', '-q', '--hard', job.commit);
+    expect(await r.merge(job)).toEqual({ kind: 'ready' });
+    // The person took what they had put there themselves.
+    expect(await r.merge({ ...job, accepted: true }, { onHand: false })).toEqual({ kind: 'landed', sha: job.commit });
+    expect(git(r.bare, 'log', '--format=%s', 'main')).toBe('theirs\nfirst');
+    // The commit that passed is known all the same.
+    job.commit = own;
+    git(work, 'reset', '-q', '--hard', job.base!);
+    expect(await r.merge(job, { lands: () => false })).toEqual({ kind: 'ready' });
+    expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+    expect(git(r.bare, 'log', '-1', '--format=%P', 'main').split(' ')[1]).toBe(own);
+  });
+
+  it('gives a worker whose copy lost the job\'s commit that commit again, with what it collides with', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/a.ts': 'mine\n' });
+    pushFrom(r, { 'src/a.ts': 'theirs\n' }, 'theirs');
+    git(r.c.dir('work'), 'reset', '-q', '--hard', job.base!);
+    expect(await r.merge(job)).toMatchObject({ kind: 'conflict', files: ['src/a.ts'] });
+    expect(git(r.c.dir('work'), 'rev-parse', 'HEAD', 'iterate-1')).toBe(`${job.commit}\n${job.commit}`);
+    expect(git(r.c.dir('work'), 'log', '-1', '--format=%s', 'main')).toBe('theirs');
+  });
+
   it('throws when the remote cannot be reached, and names no credential', async () => {
     const r = rig({ remote: true });
     const job = await r.job(1, { 'src/b.ts': 'two\n' });

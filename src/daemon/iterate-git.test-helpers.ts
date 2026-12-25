@@ -64,7 +64,7 @@ export interface Rig {
   /** Whose agent sits in a directory that is gone. */
   replaced: CopyName[];
   /** The next gateway process's: nothing of this one's is known to it. */
-  another(): IterateCopies;
+  another(ws?: Workspace): IterateCopies;
   sync(program?: string[]): Promise<string[]>;
   prepare(item: IterateItem): Promise<void>;
   /** The worker commits `files`, and it is checked and ready to merge. */
@@ -90,9 +90,9 @@ export function rig(o: { remote?: boolean; setup?: string; ws?: (ws: Workspace) 
   }
   const setup = o.setup?.replace('ROOT', root);
   const ws = o.ws ? o.ws(localWorkspace(dir)) : localWorkspace(dir);
-  const made = (): IterateCopies => new IterateCopies({
+  const made = (its = ws): IterateCopies => new IterateCopies({
     id: 'abc123',
-    ws,
+    ws: its,
     project: { host: 'local', dir, branch: 'main', ...(o.remote ? { remote: 'origin' } : {}) },
     home,
     run: commandRunner(undefined, path.join(root, 'logs')),

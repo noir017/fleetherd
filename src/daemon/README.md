@@ -83,6 +83,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged. A file of an older version is written in this one's shape as it is loaded, and kept beside it as it was (`<id>.json.v3`): once, never written over, gone with the iteration |
 | `iterate-git.ts` | What an iteration does with the copies it works in on the project's machine: putting them at a commit, merging, the project's own checks, landing, keeping what passed, and commits that went around it |
 | `iterate-repo.ts` | The one repository those copies are working trees of: the way in for every command, making it, making it anew, and what an older version left |
+| `iterate-gateway.ts` | The way to those copies for one gateway process: none begins a command there once it is to stop, nor before what the last one left running is over |
 | `iterate-tree.ts` | The names of the copies (`copyDir`), and the scripts for them and their repository |
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
 | `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
@@ -950,6 +951,13 @@ left running does so only while nothing is committed or handed in. A hand-in end
 - **A gateway that is stopping** (`hold`) takes in what ends and begins nothing. The project's checks
   are cut off and run again. The turn of an agent on a host goes on into the next process like any other
   (`handover.ts`).
+- **One gateway process at a time in the copies** (`oneGateway`, `iterate-gateway.ts`). Once `stop` was called no other command of its is
+  begun there, whatever step is half done. A step goes on by itself otherwise, and one that fails since the next process
+  has the copy by then is done again from its start (`mended`): it cleared the worker's copy under the worker, whose commit was
+  gone or could not be made (2026-12-25). What is still running as the process goes away is on record, on this machine in
+  `running/` beside the iteration's log, and the next process begins with nothing in the copies before it is over. It is
+  waited for and not ended: it may be moving the person's branch. On a host the helper ends it, when the link is handed over
+  or another process connects.
 
 **The person's command for once work is in** (`settings.after`; `runAfter`) comes right after the landings, in the same queue
 for `merge/`, so nothing is merged while it runs, and nothing else waits for it. Where it runs is said in one place,
@@ -992,20 +1000,23 @@ there and went in around the program are found afterwards, and pause it.
   `GIT_COMMON_DIR` is `repo.git/fleetherd` for every command of the gateway's: links to all of the repository but its
   configuration and its hooks.
 - **Nor does the next job.** Where a worker or a checker begins, the agents' settings and hooks are put back to what the
-  repository was made with (`SETTLE`), and the setup that runs next makes the project's own again. In between, what they set
-  stays, unless nobody can read it any more. That configuration does not say that the repository is bare: with
+  repository was made with (`SETTLE`), and the setup that runs next makes the project's own again. While another agent is at
+  work they are put back to what the setup before that one had made of them (`fleetherd/setup`): that agent commits by the
+  project's hooks and filters, and an install takes minutes, or fails. In between, what they set stays, unless nobody
+  can read it any more. That configuration does not say that the repository is bare: with
   `extensions.worktreeConfig`, which git's own message tells an agent to set, that went for every copy, none of them had
   a working tree any more, and each job after that came to nothing.
 - **Every job has a branch of its own, and the project's branch is checked out nowhere.** git has a branch in one tree
   only, and moving one under a tree that has it makes all that is new look like changes of whoever sits there. So `main/`
   is at a commit on no branch, and before the gateway moves a branch, whoever has that checked out is put at the
-  commit it was at (`MOVE`). The project's branch moves when a job is prepared or handed back, never in between: what a
+  commit it was at (`MOVE`), holding the lock git takes for that: they may just be on their way to another branch. The project's branch moves when a job is prepared or handed back, never in between: what a
   worker merges is then what its job is compared with. **With several lines it moves under the others**, so the
   files of a job are told from where it left the project last (`leftAt`), not from its `base` alone, and a worker that only took in what others
   put there has committed nothing. It never moves back: a line that asked for the latest commit a while ago may come after one that
   was told of a later one (`newest`).
-- **Clearing away for one copy must not reach into another** (`SETTLE`). A lock is deleted when it is the same one two
-  seconds later, since git holds none for that long; one that comes and goes is somebody at work. A working tree an agent
+- **Clearing away for one copy must not reach into another** (`SETTLE`). A lock is deleted when nobody took it for two
+  seconds, since git holds none for that long; one that comes and goes is somebody at work. Its time tells, never its
+  inode: most file systems give the next file of that name the number of the last. A working tree an agent
   added goes when nobody of the iteration is at work, when its own files are gone, or with the copy it stands in: the
   agents are told to compare with the old code in such a tree, and one may be in the middle of that. Those of the
   gateway's are never dropped, and are locked against `git worktree prune`.
@@ -1087,6 +1098,13 @@ given up, and before anything is read from it for the new one, all that leads el
 link, never what is behind it. A copy that is not costs that copy alone. Links in `hooks` are left alone: many a project's own setup makes them. A setup that writes to `.git/hooks` by that name fails, since `.git` is a
 file in a working tree; `git rev-parse --git-path hooks` names the place in either.
 
+**That a job is in is never told by its commit alone** (`foundIn`). One that is in the project already was put there by the gateway,
+which was cut off before it said so: there is its merge, with that commit as the second parent. Or the person put it there, and takes it. Any
+other waits for them, and one from before the job began has nothing of the job's in it: that is `blocked`, whoever took it. An agent can leave the
+worker's copy at a commit of the project's, and what was then taken for the job's went down as merged with nothing in the
+project (2026-12-25). So a copy that is back where the job began has no new commit to check either (`committed`): the one that
+was checked stands, and is had from where it is kept.
+
 **A repository nothing works in any more is made anew, all of it** (`mended`), when that check, git or a deletion fails in
 it for the second time: the first may have been an agent's git at the same reference. Trying again later would meet the
 same, and the ways an agent can leave one in are more than can be put right one by one. The new one is whole before it
@@ -1102,7 +1120,10 @@ its place again at the commit that was checked last, or the one the job began fr
 files alone. The checker's copy needs none of that, since it is made anew every time it is put at a commit, and the main
 agent's is shown the project again (`adrift`). What cannot be deleted of a copy, as files of root's that a container left,
 stays beside it as `<copy>.old-<n>`, named in the log. When no repository can be made the step fails with a sentence for the
-person (`copy.stuck`), which its record and the pause after five of those show. Deleting an iteration never waits for a file it
+person (`copy.stuck`), which its record and the pause after five of those show. What it is made on is the project's latest commit as
+it is on record (`CopiesOptions.main`), also in a process that has not looked at the project yet: with none git takes the
+person's HEAD, and a gateway that started with a job waiting and looked at that first made the repository anew, under whoever
+was at work. Deleting an iteration never waits for a file it
 cannot delete, nor for a project that is gone: the page says what is left, and where.
 
 **What an agent leaves running** (`iterate-strays.ts`) is written to the log and left alone. The gateway sends
@@ -1245,7 +1266,8 @@ gateway away in every phase. They are several files because the tests of one run
 kept to some directories. The copies have three: what one has to be is in `iterate-git.test.ts`, what they
 share in `iterate-repo.test.ts`, and how three clones become that in `iterate-moved.test.ts`.
 `iterate-lines.test.ts` and `iterate-lines-git.test.ts` are about several lines and about what waits while the project goes on.
-`iterate.integration.test.ts` does them through the real helper.
+`iterate-restart.test.ts` has the next gateway process come while the last one is in the middle of a step, and `iterate-gateway.test.ts` is about
+what that one leaves running. `iterate.integration.test.ts` does them through the real helper.
 
 ## `TurnRunner`
 

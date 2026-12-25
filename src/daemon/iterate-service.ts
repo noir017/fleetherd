@@ -53,6 +53,7 @@ import type { ConversationId, QuotaPool, TurnUsage, TurnOutcome } from '../types
 import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
+import { oneGateway } from './iterate-gateway.js';
 import { CalledOff, COMMAND_MS, commandRunner, IterateCopies, scrub, type Beside, type CopyName, type RunCommand } from './iterate-git.js';
 import { copyDir, LINES } from './iterate-tree.js';
 import { pageResult, recordsResult, savePage, writePageResult } from './iterate-page.js';
@@ -173,6 +174,8 @@ interface Blocks {
   wrong?: string[];
 }
 
+const allTaken = ({ refused, unsaved, wrong }: Blocks): boolean => !refused && !unsaved && !wrong?.length;
+
 /** One of an iteration's desks, with the job for one of a job's two, and the line that is on. */
 interface Place {
   desk: Desk;
@@ -257,6 +260,8 @@ export class IterateService {
   /** Nothing new begins; what ends is still taken in. */
   private held = false;
   private stopped = false;
+  /** Aborted with that, for what goes on in the copies. */
+  private readonly stopping = new AbortController();
   private stopSweep?: () => void;
 
   constructor(readonly deps: IterateDeps) {
@@ -305,6 +310,7 @@ export class IterateService {
   stop(): void {
     this.held = true;
     this.stopped = true;
+    this.stopping.abort();
     this.stopSweep?.();
     this.topics.stop();
     for (const p of this.pumps.values()) p.timer?.cancel();
@@ -568,8 +574,9 @@ export class IterateService {
     if (had && had.remote === machine.remote) return had.made;
     const made = new IterateCopies({
       id: it.id,
-      ws: machine.ws(it.project.dir),
+      ws: oneGateway(machine.ws(it.project.dir), { stopping: this.stopping.signal, running: path.join(this.deps.store.dirOf(it.id), 'running') }),
       project: it.project,
+      main: (this.deps.store.get(it.id) ?? it).mainSha,
       home: it.home,
       // Commands only a person wrote, run without the gateway's secrets (security invariant 5).
       run: this.deps.runner?.(it) ?? commandRunner(machine.remote, path.join(this.deps.store.dirOf(it.id), 'commands')),
@@ -888,10 +895,13 @@ export class IterateService {
     const since = seen.since ?? this.askedAt(it, at);
     const end = this.endOf(key, seen, since);
     const { outcome, line, reply } = this.saidIn(key, since);
-    const { refused, unsaved, paged, took, wrong = [] } = await this.takeBlocks(it, at, reply, seen, end);
+    const blocks = await this.takeBlocks(it, at, reply, seen, end);
+    const { refused, unsaved, paged, took, wrong = [] } = blocks;
+    // What could not be looked at any more is no fault of the turn's: the next process does all of it again.
+    if (this.stopped) return false;
     // The file as it was before the block: what is on it now is on record.
     if (paged || unsaved) delete facts.page;
-    if (end.kind === 'done' && !refused && !unsaved && !wrong.length && this.carriesOn(this.deps.store.get(it.id) ?? it, at, key, facts)) {
+    if (end.kind === 'done' && allTaken(blocks) && this.carriesOn(this.deps.store.get(it.id) ?? it, at, key, facts)) {
       this.seen.set(key, { ...seen, ...this.seen.get(key) });
       this.wake(it.id, SWEEP_MS);
       return false;
@@ -923,6 +933,7 @@ export class IterateService {
       this.unread.delete(key);
       return facts;
     } catch (e) {
+      if (e instanceof CalledOff) return undefined;
       const now = this.deps.clock.now();
       const since = this.unread.get(key) ?? now;
       this.unread.set(key, since);
@@ -1362,7 +1373,7 @@ export class IterateService {
     if (!this.resultsOf(it.id).some((j) => j.commit !== undefined)) return;
     this.inTurn(`${it.id}/project`, () => this.copiesOf(it).keepResults()).catch((e) => {
       this.lookedAt.delete(it.id);
-      console.warn(`[iterate] ${it.id}: what waits could not be kept: ${messageOf(e)}`);
+      if (!(e instanceof CalledOff)) console.warn(`[iterate] ${it.id}: what waits could not be kept: ${messageOf(e)}`);
     });
   }
 
@@ -1372,7 +1383,9 @@ export class IterateService {
     if (!it || this.held || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
     void this.copiesOf(it)
       .keepResults()
-      .catch((e) => console.warn(`[iterate] ${id}: results of jobs that are over could not be let go: ${messageOf(e)}`));
+      .catch((e) => {
+        if (!(e instanceof CalledOff)) console.warn(`[iterate] ${id}: results of jobs that are over could not be let go: ${messageOf(e)}`);
+      });
   }
 
   private async prepare(it: Iteration, { gen, n }: { gen: number; n: number }, signal: AbortSignal): Promise<void> {
