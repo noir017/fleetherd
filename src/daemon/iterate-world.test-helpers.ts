@@ -31,6 +31,8 @@ export function git(dir: string, ...args: string[]): string {
 
 export interface Sent {
   role: Desk;
+  /** The iteration it is of. */
+  id?: string;
   text: string;
   header: string;
 }
@@ -194,8 +196,8 @@ export class World {
         return { stopped: true, calledOff: 0, transcripts: 0 } as never;
       },
       handTo: async (k, _p, _a, text, header) => {
-        const { role } = this.service.roleOf(k)!;
-        const turn = { role, text, header };
+        const { role, id } = this.service.roleOf(k)!;
+        const turn = { role, id, text, header };
         this.sent.push(turn);
         this.turn(k, () => this.acts[role](turn, this.sent.filter((s) => s.role === role).length));
         return 'started';
@@ -374,7 +376,7 @@ export class World {
     this.service.deps.store.save({ ...this.it, lines: [{ n: 1, phase: 'prepare', fails: 0, gen: this.it.gens }], entries: [entry] });
     await this.service.topics.open(this.it, 'reviewer');
   }
-  copy(name: 'main' | 'work' | 'check'): string {
+  copy(name: 'main' | 'merge' | 'work' | 'check'): string {
     return path.join(this.it.home, name);
   }
   page(text: string): void {

@@ -2008,7 +2008,7 @@ describe('the records and the settings', () => {
   });
 
   it('marks the agents of a machine that cannot be reached, and lets them be chosen', async () => {
-    await start([sampleIteration({ row: { project: { host: 'myhost' } } })], {
+    await start([sampleIteration({ row: { project: { host: 'myhost', dir: '/srv/app', branch: 'main' } } })], {
       form: { agents: [{ id: 'alpha' }, { id: 'gamma', host: 'myhost' }] },
       offline: [{ name: 'myhost', since: NOW }],
     });
@@ -2017,6 +2017,84 @@ describe('the records and the settings', () => {
     expect(p.$('.launch-group.off .launch-host')?.textContent).toContain('offline since');
     await p.tap('[data-role="main"] [data-agent="gamma"]');
     expect(chosen(p, 'main')).toBe('gamma');
+  });
+});
+
+describe('several iterations of one project', () => {
+  const others = (): IteratePanelDetail[] => [
+    sampleIteration({ row: { id: 'here01', name: 'speed' } }),
+    sampleIteration({ row: { id: 'here02', name: 'docs', status: 'paused' } }),
+    sampleIteration({ row: { id: 'over01', name: 'long over', status: 'ended' } }),
+    sampleIteration({ row: { id: 'else01', name: 'another', project: { dir: '/home/me/projects/sample-app-2', branch: 'main' } } }),
+    sampleIteration({ row: { id: 'host01', name: 'far away', project: { host: 'myhost', dir: '/home/me/projects/sample-app', branch: 'main' } } }),
+  ];
+
+  it('is said where another is made, as soon as the directory is one of theirs, with what to do about it', async () => {
+    await start(others());
+    const p = await r.page({});
+    const note = (): string => (p.$('[data-it-beside]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    for (const dir of ['', '/home/me/projects', '/home/me/projects/sample-app-3', '/home/me/projects/sample']) {
+      p.type('#it-new-dir', dir);
+      await settle();
+      expect([dir, note()]).toEqual([dir, '']);
+    }
+    for (const dir of ['/home/me/projects/sample-app', '/home/me/projects/sample-app/', '/home/me/projects/sample-app/src', '~/projects/sample-app']) {
+      p.type('#it-new-dir', dir);
+      await settle();
+      expect([dir, note()]).toEqual([dir, 'speed, docs already work on this project. Give each a direction of its own, and best keep this one to some directories under “Only change files in”.']);
+    }
+    p.type('#it-new-dir', '/home/me/projects/sample-app-2');
+    await settle();
+    expect(note()).toContain('another already works on this project.');
+  });
+
+  it('is said in the settings of each as well, of the others alone', async () => {
+    await start(others());
+    const p = await r.page({ id: 'here01', tab: 'settings' });
+    expect(p.$('[data-it-beside]')?.textContent).toContain('docs already works on this project.');
+    const q = await r.page({ id: 'host01', tab: 'settings' });
+    expect(q.$('[data-it-beside]')).toBeNull();
+  });
+
+  it('says of what is to be merged that another iteration is at it, of a job in hand and of one that was accepted', async () => {
+    const row = { status: 'running' as const, phase: 'merge' as const, wait: { why: 'queue' as const }, item: job };
+    const accepted = sampleItem(8, { state: 'accepted' });
+    await start([sampleIteration({ row, shelf: [accepted], entries: [sampleEntry(8, { state: 'waiting', item: accepted, wait: { why: 'queue' } })] })]);
+    const list = await r.view();
+    expect(list.$('.it-state')?.textContent).toContain('Waits for another iteration to finish merging');
+    const p = await r.page();
+    expect(p.$('[data-it-line="9"] .it-now-sub')?.textContent).toContain('Waits for another iteration to finish merging');
+    expect(p.$('[data-it-item="8"] .fh-pill')?.textContent).toBe('Waits for another iteration to finish merging');
+  });
+});
+
+describe('the directories an iteration is kept to', () => {
+  it('are a part of the settings, one a line, and are taken away when they are emptied', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    p.type('#it-abc123-only', 'src/lab\n/etc');
+    await p.tap('[data-it-act="save"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('/etc: write a file or a directory inside the project');
+    expect(r.panel.calls).toEqual([]);
+    p.type('#it-abc123-only', ' src/lab/ \n\nsrc/list.ts');
+    await p.tap('[data-it-act="save"]');
+    p.type('#it-abc123-only', '');
+    await p.tap('[data-it-act="save"]');
+    const sent = r.panel.calls.map((c) => (JSON.parse(c.slice('edit abc123 '.length)) as IteratePanelEdit).settings?.only);
+    expect(sent).toEqual([['src/lab/', 'src/list.ts'], []]);
+  });
+
+  it('go with a new one, whose folded settings name them, and are left out where there are none', async () => {
+    await start([]);
+    const p = await r.page({});
+    p.type('#it-new-dir', '/home/me/projects/app');
+    expect(p.$('.it-rest summary')?.textContent).not.toContain('only');
+    p.type('#it-new-only', 'src/lab\ndocs/lab');
+    await settle();
+    expect(p.$('.it-rest summary')?.textContent).toContain('only src/lab, docs/lab');
+    await p.tap('[data-it-act="create"]');
+    const { settings } = JSON.parse(r.panel.calls[0]!.replace(/^\S+ \S* ?/, '')) as IteratePanelNew;
+    expect(settings).toMatchObject({ only: ['src/lab', 'docs/lab'] });
   });
 });
 

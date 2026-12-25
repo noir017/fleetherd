@@ -25,8 +25,8 @@ form. It asks for two things:
 
 - **Project directory**: any directory in the repository. Click through the folders as in a new topic
   and press **Select** beside the one you mean, or type or paste a path. Where your agents run on
-  several machines, the machine is chosen above it. Neither can be changed later, and a project has one
-  iteration at a time: end it before you start another there.
+  several machines, the machine is chosen above it. Neither can be changed later. When other iterations work on
+  that project already the form names them: see [several on one project](#several-iterations-on-one-project).
 - **The three agents**: each follows the default, and its line says which agent that is. **Change**
   opens the cards a new topic has, to choose one here, with its model and thinking effort. All three
   have to be on the project's machine, because they work in directories there. A reviewer from another
@@ -39,6 +39,8 @@ The rest is under **More settings**, and can be changed at any time on the itera
 
 - **Looking for jobs** and **Only work at certain hours**: see [when it works](#when-it-works). Unless you change
   them it looks whenever hardly any job is left, around the clock.
+- **Only change files in**: the files and directories its jobs may change, one a line; the whole project when it is
+  empty. See [below](#keeping-one-to-some-directories).
 - **What goes in by itself**: documents (the default), documents and [the paths you
   list](#code-that-goes-in-by-itself), or nothing.
 - **The project's own checks**: types, lint, tests, one command a line. They run before anything goes
@@ -108,8 +110,8 @@ one under that. They are opened as the agents are needed.
    done, with nobody asked in between. The worker gets the first three parts, not how it will be checked, and what
    you want of every job, and works in a copy of the project of its own. It first sees for itself that the problem
    is still there. When it finds that nothing needs changing, it says why, and the job ends there as **Not needed**,
-   without a check. It may have sub-agents of its own change code, three at a time and no two in the same file. Its
-   commit is its answer.
+   without a check. It may have the sub-agents its own tool comes with change code, three at a time and no two in the
+   same file. Its commit is its answer.
 3. **Check.** The reviewer gets what was asked, the direction, the commit and what you want of every
    check. It starts no sub-agents, and has to use the
    finished thing: click through the page, run the command, and do every single point of what was
@@ -163,6 +165,38 @@ project that nothing else depends on, where the checks say whether a job is any 
 What agents go by, and everything whose name starts with a dot or is in such a directory (`.github`,
 `.env`), waits for you even if you list it. Only you can change the list, here on the page. Leave off it
 whatever decides what gets in: the scripts your checks run, and their configuration.
+
+### Keeping one to some directories
+
+**Only change files in** names all that its jobs may change, from the top of the project (`src/strategies/lab`).
+Whoever picks is told and leaves the rest alone, and the gateway looks at every commit: a job that adds, changes, moves
+or deletes a file anywhere else goes back to the worker, which is told which files, before anybody checks it. That
+counts as being sent back like any other, so the third time the job is thrown away.
+
+- **Documents count too**, the changelog and the README among them. List them if its jobs are to keep them up to date.
+- Names are taken letter by letter, as git has them: `src/Lab` is not `src/lab`. A file that is moved counts in both its
+  places, and a link for where it stands, not for where it leads. Patterns such as `*` are not taken.
+- When a file was moved in the project while a job was under way, git may take the job's change along to where it is now.
+  If that is outside, the job does not go in by itself but waits for you.
+- A change of the list counts from then on: a job that was finished before is not looked at again. What you accept
+  goes in.
+
+It is about what is committed, and no wall: the agents can read the whole project, and run what they like.
+
+### Several iterations on one project
+
+A project can have as many as you like, one for speed and one for the documentation, say. Each has its own direction,
+list, agents, copies and records, and knows nothing of what the others are doing. So give them directions that do not
+overlap, and best keep each to directories of its own: otherwise two may find the same fault and mend it twice.
+
+- **They merge one at a time**, in the order their jobs get there, with the project's checks and [the command once work is
+  in](#a-command-once-work-is-in). One that has to wait says **Waits for another iteration to finish merging**;
+  what its agents are in the middle of goes on.
+- **When two changed the same place**, the one that comes second goes back to its worker, is brought together with the
+  first and checked again, as it is with changes of yours.
+- **Ending or deleting one** leaves the others alone.
+
+Each uses quota and disk space of its own, and starts its own servers for trying things out.
 
 ## When it works
 
@@ -446,8 +480,8 @@ them, and this matters most for pushing:
   mistakes. It does not stop an agent that wants to push: it can read that user's git credentials (an ssh
   key, a `gh` login) like any other program of that user, and add the remote back.
 - After the fact, it is noticed. Each time the gateway looks at the main branch, it compares the new
-  commits with the ones made in its copies. One that came from there and was not merged by the gateway
-  pauses the iteration and tells you. Only that is noticed: not a change that was altered first, nor a push
+  commits with the ones made in its copies. One that came from there and was not merged by the gateway, for this or for
+  another iteration of the project, pauses the iteration and tells you. Only that is noticed: not a change that was altered first, nor a push
   to another branch or another repository.
 - To rule it out you would have to run the agents where those credentials are not, and an iteration
   cannot do that yet: it pushes from the project's machine itself, with the same credentials. For the same

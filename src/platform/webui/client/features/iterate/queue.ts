@@ -1,4 +1,4 @@
-import type { EntrySource, EntryWait } from '../../../../../core/iterate-list.js';
+import type { EntrySource } from '../../../../../core/iterate-list.js';
 import type { IterateEntry, IteratePanelEntry } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
@@ -93,7 +93,7 @@ function dueText(e: IteratePanelEntry | undefined): MessageKey {
 }
 
 /** What one waits for, in words. */
-export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[], now: number, tz: string): string {
+export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: readonly IteratePanelEntry[], now: number, tz: string): string {
   switch (wait.why) {
     case 'line':
       return tr('iterate.wait.line');
@@ -111,6 +111,8 @@ export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[],
       return tr('iterate.wait.paused');
     case 'draft':
       return tr('iterate.wait.draft');
+    case 'queue':
+      return tr('iter.wait.queue');
     default: {
       const _exhaustive: never = wait;
       return _exhaustive;

@@ -2,7 +2,7 @@ import type { ConversationAddress } from '../types.js';
 import type { EntryBase } from './iterate-list.js';
 import { NOTE_CHARS, type AfterResult, type AskedJob, type JobStep } from './iterate-record.js';
 import type { JobSpent, MeteredSession, Tally, TotalSpent } from './iterate-usage.js';
-import { projectPath } from './project-path.js';
+import { inPlaces, projectPath } from './project-path.js';
 
 export type { JobStep } from './iterate-record.js';
 
@@ -142,6 +142,8 @@ export interface IterateSettings {
   merge: 'docs' | 'paths' | 'ask';
   /** Files and directories of the project (`projectPath`). Only a person writes these. */
   paths?: string[];
+  /** All its jobs may change, documentation too, written as `paths` are: a job that changed anything else goes back to its worker. Absent: the whole project. Only a person writes these. */
+  only?: string[];
   /** Percent of an agent's quota left under which its role waits; 0 never waits. */
   quotaFloor: number;
   /** When the results card is posted, `HH:MM` in the gateway's schedule zone. */
@@ -373,7 +375,7 @@ export type LinePhase =
 export type Phase = MainPhase | LinePhase;
 
 /** `page`: the draft is there, and the page that came with it could not be saved. */
-export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'page';
+export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'outside' | 'page';
 export type NudgeWhy = 'result' | 'commit' | 'dirty' | 'broke' | 'verdict' | 'evidence';
 
 /** The message an agent owes an answer to. */
@@ -551,9 +553,10 @@ export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
 /**
  * `hours`: not in the hours it works in. `look`: no jobs are looked for now, and with no time given not at all.
- * `turn` with a time and no role: the next job is not to be begun before that.
+ * `turn` with a time and no role: the next job is not to be begun before that. `queue`: another iteration is
+ * merging into the project.
  */
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | RestWhy;
+export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | 'queue' | RestWhy;
 
 export interface NewIteration {
   id: string;
@@ -604,13 +607,15 @@ export function newIteration(input: NewIteration, now: number): Iteration {
 
 /** An emptied command is none at all, a blank line is no check, and what limits nothing is no limit. */
 export function settingsWith(now: IterateSettings, change: IterateSettingsChange = {}): IterateSettings {
-  const { setup, checks, paths, look, hours, after, afterAuto, ...rest } = { ...now, ...change };
-  const own = [...new Set((paths ?? []).flatMap((p) => projectPath(p) ?? []))];
+  const { setup, checks, paths, only, look, hours, after, afterAuto, ...rest } = { ...now, ...change };
+  const places = (list: readonly string[] = []): string[] => [...new Set(list.flatMap((p) => projectPath(p) ?? []))];
+  const [own, bounds] = [places(paths), places(only)];
   return {
     ...rest,
     ...(look && !(look.when === 'always' && look.perDay === undefined) ? { look } : {}),
     ...hoursWith(hours),
     ...(own.length ? { paths: own } : {}),
+    ...(bounds.length ? { only: bounds } : {}),
     checks: checks.map((c) => c.trim()).filter(Boolean),
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
     // Without a command nothing is left on for the next one.
@@ -673,6 +678,9 @@ export function onlyUnshelved(it: Iteration): boolean {
 
 /** What lands by itself besides documentation. */
 export const ownPaths = (it: Iteration): readonly string[] => (it.settings.merge === 'paths' ? (it.settings.paths ?? []) : []);
+
+/** Those of a job's files that it was not to change (`settings.only`). */
+export const outOfPlace = ({ only }: IterateSettings, files: readonly string[] = []): string[] => (only ? files.filter((f) => !inPlaces(f, only)) : []);
 
 export function turnFor(role: Desk, kind: TurnKind, extra: Partial<IterateTurn> = {}): IterateTurn {
   return { role, kind, sent: false, nudges: 0, ...extra };

@@ -428,6 +428,7 @@ export const en = {
   'iter.pause.topic': 'its topic was deleted',
   'iter.pause.after': 'the command that runs once work is in did not go through',
   'iter.wait.machine': 'Its machine cannot be reached',
+  'iter.wait.queue': 'Waits for another iteration to finish merging',
   'iter.wait.busy': 'Waiting for {who} to finish something',
   'iter.wait.quota': '{who} is short of quota, goes on at {time}',
   'iter.wait.retry': 'Something went wrong, tries again at {time}',

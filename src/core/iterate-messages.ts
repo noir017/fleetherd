@@ -21,7 +21,7 @@ import type { Say } from './iterate-reduce.js';
 import { noteOf } from './iterate-tally.js';
 import { joined, oneLine, section } from './iterate-text.js';
 import { jobUsageText } from './iterate-usage.js';
-import { added, checkMessage, workMessage, workNudge } from './iterate-work.js';
+import { added, checkMessage, placesText, workMessage, workNudge } from './iterate-work.js';
 import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
 
 /**
@@ -110,9 +110,11 @@ function workerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: Sa
   const turn = turnOf(it, 'worker');
   const note = turn?.note ?? item.note ?? '';
   const { branch } = it.project;
-  const task = workMessage({ job: askedOf(item), added: sentOf(item), files: ctx.rules, rules: it.settings.rules?.work, itemBranch: ctx.itemBranch, branch, locale: ctx.locale });
+  const { only } = it.settings;
+  const task = workMessage({ job: askedOf(item), added: sentOf(item), files: ctx.rules, rules: it.settings.rules?.work, only, itemBranch: ctx.itemBranch, branch, locale: ctx.locale });
   if (kind === 'nudge') return turn?.nudge === 'dirty' || turn?.nudge === 'broke' ? t(`worker.${turn.nudge}`, { note }) : workNudge(ctx.locale);
   if (kind === 'redo') return t('worker.redo', { note: withoutNotes(note) });
+  if (kind === 'outside') return t('worker.outside', { note, only: placesText(only ?? []), base: item.base ?? '' });
   if (kind !== 'conflict' && kind !== 'broken') return task;
   // Taken back off the shelf: a clean conversation, which has not seen the job.
   return item.rework ? joined([task, '---', t(`worker.${kind}`, { note })]) : t(`worker.${kind}`, { note });
@@ -141,7 +143,7 @@ function reviewerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: 
     session: `it-${it.id}-${item.n}`,
     previous: item.redo ? t('reviewer.previous', { note: withoutNotes(item.redo) }) : '',
   });
-  return checkMessage(joined([body, handIn]), { rules: it.settings.rules?.check, locale: ctx.locale });
+  return checkMessage(joined([body, handIn]), { rules: it.settings.rules?.check, only: it.settings.only, locale: ctx.locale });
 }
 
 /** The line over a message in its topic; the agent does not get it. */

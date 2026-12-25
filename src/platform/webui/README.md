@@ -1578,6 +1578,11 @@ they are not what the form was filled in with. *Keep mine* then changes only wha
 (`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not
 see. It is a check before the write, not a lock.
 
+**That others work on the project is worked out on the page** (`form.ts` `besideOf`), from the rows it has of all of them, by
+machine and directory: under the directory of a new one, which may be any in the repository, and in the settings. It is a
+reminder and stops nobody. What waits for another iteration's merge is told by the daemon: `queue` as the `wait` of the
+line, and of an entry that was accepted, whose tag then says so.
+
 **A reading that failed is not an answer to anything the person did.** The page reads by itself all the time, and a
 gateway that restarts fails one. So it is kept apart (`editor.ts` `_unread`) and goes with the next that gets through,
 while what an operation was refused for stays until it is put away. What failed to be read of the records says so in

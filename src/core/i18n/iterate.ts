@@ -71,6 +71,8 @@ const en = {
     '{main} has moved on and your change collides with it in: {note}.\nThe new {main} is in this copy, as branch {main}. Merge it into your branch, resolve the conflicts so that both changes keep working, run it, and commit.',
   'worker.broken':
     'Your change passed its check, but on top of the latest {main} the project\'s own checks fail. They passed before it:\n\n{note}\n\nThe latest {main} is in this copy, as branch {main}. Merge it into your branch, fix this, and commit.',
+  'worker.outside':
+    'Your commits also change what this iteration may not: {note}\nThe person lets it change only: {only}. Documentation and the changelog are no exception. Put those files back as they were at {base}, a new one by deleting it, and commit that on the same branch. A file that was moved counts at both its places. If the job cannot be done without them, commit nothing more and say so in your reply.',
   'worker.dirty': 'The commit is there, but this is still uncommitted:\n{note}\nCommit what belongs to the job and remove the rest.',
   'worker.broke': 'Your last turn broke off ({note}). Go on from where you were, and commit when it is done.',
 
@@ -154,10 +156,12 @@ const en = {
     '- Only what the direction asks for. What the person said lately is newer than the direction; where they differ, follow the later one.\n' +
     '- Evidence has to be something to see: a fault you can reproduce, a number you measured, words the person wrote. See it yourself before you write it down; a guess does not count.\n' +
     '- One job is what one agent finishes in one go and what can be checked by itself. Split a bigger one and start with the most useful part.\n' +
-    '- Say what it will change: files, or directories with a `/` at the end, from the project\'s root. A job waits for one that changes the same place and is under way or not taken yet, so rather pick jobs that keep out of each other\'s way. Documentation does not count.\n' +
+    '- Say what it will change: files, or directories with a `/` at the end, from the project\'s root. A job waits for one that changes the same place and is under way or not taken yet, so rather pick jobs that keep out of each other\'s way. Two that only share documentation need not wait.\n' +
     '- Nothing nobody runs into. Refactoring and renaming only where the direction asks for it.\n' +
     '- What costs money, cannot be undone, involves other people or is the person\'s to decide: ask. Then pick something else; do not wait.\n' +
     '- When nothing is worth doing, hand in none. Do not fill the list.',
+  'pick.only':
+    'Only in: {only}. That counts for every file a job changes, documentation and tests too, and a job that changes anything else comes back. So take on only what can be done whole in there. When something the person wants needs more than that, ask them.',
   'pick.fixed': '- What the person wants of every job and of every check is given to those two agents by itself. Do not copy it into a job.',
   'pick.handIn':
     'One job a command; run it as often as you have jobs. Each is answered with its number at once. All four parts are needed; leave `touches` out if you cannot tell:\n' +
@@ -259,7 +263,7 @@ const en = {
     '- First see for yourself that the problem is still there. If it is not, or this should not be done, change nothing and hand in that it is not needed, as below.\n' +
     '- If the problem is there but you cannot do it (something is missing here, or the person has to decide first), commit nothing and say in your reply where you are stuck and what you tried. That is not the same as nothing needing a change.\n' +
     '- Do this one job and nothing beside it.\n' +
-    '- You may have sub-agents of your own change code. Divide the files first, so that no two change the same one; at most 3 at a time; only you commit; build and test once all of them are done; do not wake one that has finished.\n' +
+    '- You may have sub-agents change code: those your own tools start, not `fleetherd task-new`, which waits for a person. They work in this directory, not in a worktree of theirs. Divide the files first, so that no two change the same one; at most 3 at a time; only you commit; build and test once all of them are done; do not wake one that has finished.\n' +
     '- Run it and look at it yourself before you hand it in.\n' +
     '- Commit with git and leave nothing uncommitted. The commit is how you hand in; there is no remote and nothing to push.\n' +
     '- No `git stash`: other copies share it. To compare with the old code, make a temporary worktree and remove it afterwards.\n' +
@@ -271,6 +275,9 @@ const en = {
     'EOF\n' +
     '```\n' +
     'It is not taken once there is a commit. If you cannot run it, end your reply with a code block: `iterate unneeded` on the first line in it, the reason under it.',
+  'only.title': 'Where changes may be made (set by the person)',
+  'work.only':
+    'Only in: {only}. That counts for every file you commit, documentation, tests and the changelog too, whatever the project\'s rules ask for; what is changed anywhere else comes back to you. If the job cannot be done like that, commit nothing and say in your reply what it would need.',
   'work.commit':
     'There is no new commit. If the job is done, commit it. If nothing needs changing, or it should not be done, commit nothing and hand that in with `fleetherd iterate unneeded`, with the reason. If you cannot do it, commit nothing and say in your reply where you are stuck and what you tried.',
 
@@ -280,6 +287,8 @@ const en = {
     '- Start no sub-agents; check all of it yourself.\n' +
     '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one. After redo the agent that fixes it is not shown this part: what it has to change goes under "Reason". Leave out a missing changelog entry or version number: they are written at release.',
   'check.rules': 'In every check (set by the person)',
+  'check.only':
+    'Only in: {only}. The gateway has seen to that already. What the change leaves as it was anywhere else, documentation for one, was not its to change: no grounds for sending it back, and nothing for "Notes", since no job here could do it.',
 
   // ── The list, for `iterate jobs` and in the messages (core/iterate-list-text.ts) ──
   'jobs.doing': 'Under way',
@@ -535,7 +544,6 @@ const en = {
   'err.noBranch': '{remote} has no main branch to put work on',
   'err.noCommits': 'the project has no commits yet',
   'err.project': 'the project could not be looked at: {why}',
-  'err.taken': 'the iteration "{name}" already works on this project; end that one first',
   'err.machine': 'the machine {host} cannot be reached now',
   'err.noMachine': 'no machine "{host}" is configured',
   'err.scope': 'here a topic does not get a conversation of its own (session scope), and an iteration needs one for each job',
@@ -572,6 +580,7 @@ const en = {
   'job.bad.moved': 'the commit changed under it',
   'job.bad.conflict': 'collided with newer changes in {main}: {why}',
   'job.bad.broken': 'the project\'s own checks failed: {why}',
+  'job.bad.outside': 'changed what it may not: {why}',
   'job.bad.blocked': 'did not get into {main}: {why}',
   'job.bad.cut': 'not finished',
   'job.minutes': '{m} min',
@@ -667,6 +676,8 @@ const zhCN: DictOf<typeof en> = {
     '{main} 上有了新的改动，和你的撞在：{note}。\n新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，解开冲突，让两边的改动都还管用，跑一遍，提交。',
   'worker.broken':
     '你的改动验收过了，但放到最新的 {main} 上，项目自己的检查没过，而改之前是过的：\n\n{note}\n\n最新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，改好，提交。',
+  'worker.outside':
+    '你的提交里还改了这个迭代不能改的：{note}\n人只让它改这些地方：{only}。文档和更新日志也不例外。把上面这些文件恢复成 {base} 时的样子，新加的就删掉，在同一个分支上提交。移动过的文件，两头都算。不动它们就做不成的话，不要再提交，在回复里说明。',
   'worker.dirty': '提交看到了，但还有这些没提交：\n{note}\n属于这件活的提交上去，其余的删掉。',
   'worker.broke': '你上一轮断了（{note}）。接着做，做完提交。',
 
@@ -747,10 +758,12 @@ const zhCN: DictOf<typeof en> = {
     '- 只做方向页要的。人最近说的话比方向页新，两者不一致时听后说的。\n' +
     '- 证据要看得见：能重现的毛病、量出来的数字、人写过的话。先亲自看到再写，猜的不算。\n' +
     '- 一件活要让一个 agent 一次做完，而且能单独验。大的拆开，先做最有用的一块。\n' +
-    '- 写明会改哪里：文件，或者以 `/` 结尾的目录，从项目根目录写起。和正在做的、等人收的改到同一处，就得等那件完，所以尽量挑互不相干的。文档不算。\n' +
+    '- 写明会改哪里：文件，或者以 `/` 结尾的目录，从项目根目录写起。和正在做的、等人收的改到同一处，就得等那件完，所以尽量挑互不相干的。只有文档相同的，不用等。\n' +
     '- 没人碰得到的情况，不做。重构、改名，方向页要了才做。\n' +
     '- 要花钱的、不能撤回的、牵涉别人的、该由人决定的，用 ask 问。问完接着挑别的，不用等。\n' +
     '- 真没有值得做的就交 none，不要凑数。',
+  'pick.only':
+    '{only}。一件活改到的每个文件都算，文档和测试也算在内，改到别处就会退回。所以只挑在这些地方里就能整件做完的。人想要的事非改别处不可，就用 ask 问。',
   'pick.fixed': '- 人定下的「每件活都要遵守的」「每次验收都要做的」，会自动附给那两个 agent，不用抄进活里。',
   'pick.handIn':
     '一件活跑一次，有几件跑几次，每次当场告诉你编号。前四项都要写；`touches` 是会改哪里，拿不准就不写：\n' +
@@ -850,7 +863,7 @@ const zhCN: DictOf<typeof en> = {
     '- 动手前先亲自确认问题还在。不在了，或者这件不该做，就什么都别改，按下面的写法交「不用改」。\n' +
     '- 问题还在，但你做不了（缺权限、缺环境、要人先定），就不要提交，在回复里写明卡在哪、试过什么。这不算「不用改」。\n' +
     '- 只做这一件，不顺手改别的。\n' +
-    '- 可以让你自带的子代理改代码：先分好文件，两个不改同一个；最多同时 3 个；只有你自己提交；全部改完再统一构建、测试；已经结束的不要再叫醒。\n' +
+    '- 可以让子代理改代码。只用你自己工具里带的，不用 `fleetherd task-new`，那个要等人点头。都在这个目录里改，不另开 worktree。先分好文件，两个不改同一个；最多同时 3 个；只有你自己提交；全部改完再统一构建、测试；已经结束的不要再叫醒。\n' +
     '- 自己先跑过、看过再交。\n' +
     '- 用 git 提交，不留没提交的改动。提交就是交活；这里没有远端，不用推送。\n' +
     '- 不用 `git stash`，别的副本也在用它。要和旧代码对比，就另拉一个临时的 worktree，用完删掉。\n' +
@@ -862,6 +875,9 @@ const zhCN: DictOf<typeof en> = {
     'EOF\n' +
     '```\n' +
     '有了提交就不能再交这个。跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate unneeded`，下面写原因。',
+  'only.title': '只许改这些地方（人定的）',
+  'work.only':
+    '{only}。你提交的每个文件都算，文档、测试、更新日志也算在内，项目的规矩另有要求也一样；改到别处会退回给你。这样做不成的话，就不要提交，在回复里写明还需要改哪里。',
   'work.commit': '没有看到新的提交。做完了就提交；不用改，或者不该做，就不要提交，用 `fleetherd iterate unneeded` 交上来，写明原因。做不了，就不要提交，在回复里写明卡在哪、试过什么。',
 
   'check.more':
@@ -869,6 +885,8 @@ const zhCN: DictOf<typeof en> = {
     '- 不开子代理，从头到尾自己验。\n' +
     '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回。判 redo 时，去改的人看不到这一栏，必须改的写进「理由」。没写更新日志和版本号的不用记，发版时才写。',
   'check.rules': '每次验收都要做的（人定的）',
+  'check.only':
+    '{only}。有没有改到别处，网关已经查过了。别处该跟着改却没改的，比如文档，是它不能改：不要因此退回，也不用记进「小毛病」，这里没有哪件活做得了。',
 
   'jobs.doing': '正在做',
   'jobs.waiting': '做好了，等人收',
@@ -1114,7 +1132,6 @@ const zhCN: DictOf<typeof en> = {
   'err.noBranch': '{remote} 上没有可以合入的主分支',
   'err.noCommits': '项目还没有任何提交',
   'err.project': '查看项目时出错：{why}',
-  'err.taken': '迭代「{name}」正在做这个项目，先结束那一个',
   'err.machine': '机器 {host} 现在连不上',
   'err.noMachine': '没有配置机器「{host}」',
   'err.scope': '这里的话题没有各自独立的会话（会话范围设置），而迭代的每件活都要有一个',
@@ -1150,6 +1167,7 @@ const zhCN: DictOf<typeof en> = {
   'job.bad.moved': '验到一半，提交变了',
   'job.bad.conflict': '和 {main} 上的新改动撞了：{why}',
   'job.bad.broken': '项目自己的检查没过：{why}',
+  'job.bad.outside': '改了不能改的地方：{why}',
   'job.bad.blocked': '没能进 {main}：{why}',
   'job.bad.cut': '没做完',
   'job.minutes': '{m} 分钟',

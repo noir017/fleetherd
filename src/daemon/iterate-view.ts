@@ -22,11 +22,14 @@ export interface IterateSource {
     readonly clock: { now(): number };
   };
   stepsNow(it: Iteration): Steps;
+  /** What it has to merge waits for another iteration of the project. */
+  waitsToMerge(id: string): boolean;
 }
 
 type Waits = Pick<IteratePanelRow, 'wait'>;
 
-function waitOf(step: Step): Waits {
+function waitOf(step: Step, queued: boolean): Waits {
+  if (step.do === 'merge' && queued) return { wait: { why: 'queue' } };
   if (step.do !== 'wait') return {};
   return { wait: { why: step.why, ...(step.role ? { role: roleAt(step.role) } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } };
 }
@@ -42,7 +45,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const job = jobOf(it);
   const count = (state: EntryState): number => it.entries.filter((e) => e.state === state).length;
   // Of the things that go on side by side it tells of the one `phase` does.
-  const wait = waitOf(job ? steps.line : it.pick ? steps.pick : waitNow(steps));
+  const wait = waitOf(job ? steps.line : it.pick ? steps.pick : waitNow(steps), source.waitsToMerge(it.id));
   return {
     id: it.id,
     name: it.name,

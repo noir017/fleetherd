@@ -162,6 +162,12 @@ export interface Synced {
   foreign: string[];
 }
 
+/** Of the project's other iterations: the merges the gateway made for them, and the commits of the jobs it is merging now. */
+export interface Beside {
+  merges: readonly string[];
+  jobs: readonly string[];
+}
+
 export interface MergeOptions {
   /** Whether it goes in once it merges and passes; asked with the files the merge really changes, and once more with what the project's agents go by. */
   lands(files: string[], merged: Merged): boolean;
@@ -436,9 +442,10 @@ export class IterateCopies {
 
   /**
    * Look at the project's branch: into a ref of our own, touching neither its working tree nor any
-   * branch of theirs. `from` is where it was last time, `program` the commits that are ours to land.
+   * branch of theirs. `from` is where it was last time, `program` the commits that are ours to land, and `beside`
+   * says what the gateway did here for other iterations.
    */
-  async sync(from: string | undefined, program: readonly string[]): Promise<Synced> {
+  async sync(from: string | undefined, program: readonly string[], beside: Beside = { merges: [], jobs: [] }): Promise<Synced> {
     const { remote, branch } = this.o.project;
     // Before anything that needs a network.
     await this.keepResults();
@@ -447,10 +454,10 @@ export class IterateCopies {
     const sha = (await this.project(['rev-parse', `${this.base}/main`])).out.trim();
     if (!SHA.test(sha)) throw new Error(`git named no commit for ${branch}`);
     this.latest = sha;
-    return { sha, foreign: from && from !== sha ? await this.foreignIn(from, sha, program) : [] };
+    return { sha, foreign: from && from !== sha ? await this.foreignIn(from, sha, program, beside) : [] };
   }
 
-  private async foreignIn(from: string, to: string, program: readonly string[]): Promise<string[]> {
+  private async foreignIn(from: string, to: string, program: readonly string[], beside: Beside): Promise<string[]> {
     const had = await this.project(['cat-file', '-e', `${from}^{commit}`], { codes: [0, 1, 128] });
     if (had.code !== 0) return [];
     const added = lines((await this.project(['rev-list', `--max-count=${MAX_NEW_COMMITS}`, `${from}..${to}`])).out);
@@ -474,10 +481,28 @@ export class IterateCopies {
     }
     if (!own.size) return [];
     const patches = await this.patches(undefined, added);
-    const found = foreignCommits(added.map((sha) => ({ sha, patch: patches.get(sha) })), { landed, own, ownPatches });
+    const like = foreignCommits(added.map((sha) => ({ sha, patch: patches.get(sha) })), { landed, own, ownPatches });
+    const theirs = like.length ? await this.broughtBeside(from, to, beside) : new Set<string>();
+    const found = like.filter((sha) => !theirs.has(sha));
     if (!found.length) return [];
     const shown = await this.project(['log', '--no-walk=unsorted', '--format=%h %s', ...found.slice(0, 10)]);
     return [...lines(shown.out), ...(found.length > 10 ? [`and ${found.length - 10} more`] : [])];
+  }
+
+  /**
+   * What came in with the gateway's merges for other iterations: the same change may have been made in both. Only
+   * what a merge itself brought, never all that is behind it: a job may have begun from a commit that an agent pushed.
+   */
+  private async broughtBeside(from: string, to: string, { merges, jobs }: Beside): Promise<Set<string>> {
+    const out = new Set<string>();
+    if (!merges.length && !jobs.length) return out;
+    const all = lines((await this.project(['rev-list', '--merges', '--parents', `--max-count=${MAX_NEW_COMMITS}`, `${from}..${to}`])).out);
+    for (const [merge, before, job] of all.map((l) => l.split(' ') as [string, string, string])) {
+      // One of a job that is going in may be there before it is on record: the gateway was cut off in between.
+      if (!merges.includes(merge) && !jobs.includes(job)) continue;
+      for (const c of lines((await this.project(['rev-list', `--max-count=${MAX_NEW_COMMITS}`, job, `^${before}`])).out)) out.add(c);
+    }
+    return out;
   }
 
   /** Commit → patch-id, in the iteration's repository or a clone (`copy`), or in the project (undefined). */

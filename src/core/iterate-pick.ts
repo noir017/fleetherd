@@ -6,6 +6,7 @@ import { listSections, routineLines, type ListedEntry, type ListOptions } from '
 import { goalOf } from './iterate-when.js';
 import { recordLine, unseenPage, wordLines } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
+import { placesText } from './iterate-work.js';
 
 /**
  * What the agents of an iteration are sent once it keeps a list of jobs: the one that picks, in a
@@ -35,6 +36,8 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   asks: readonly IterateAsk[];
   /** So many finished jobs wait that only what goes in by itself is picked: documentation, and these paths. */
   full?: { count: number; paths: readonly string[] };
+  /** All that jobs may change (`settings.only`), where that is not the whole project. */
+  only?: readonly string[];
   /** The person wants something of every job or of every check. */
   fixed?: boolean;
   /** So many are to be queued in the end (`STOCK`), and so many of them may be new, where that is limited. */
@@ -62,6 +65,7 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
     declined: records.filter((r) => r.outcome === 'declined').map((r) => r.title),
     asks: it.asks,
     ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
+    ...(it.settings.only ? { only: it.settings.only } : {}),
     ...(it.settings.rules ? { fixed: true } : {}),
     goal: goalOf(it.settings.look),
     ...(it.pick?.room !== undefined ? { room: it.pick.room } : {}),
@@ -82,6 +86,7 @@ function paged(text: string, max: number, t: Say): string {
 }
 
 const directionOf = (c: PickContext, t: Say): string => section(t('main.direction'), c.direction.trim() || t('main.directionEmpty'));
+const onlyOf = (c: PickContext, t: Say): string => (c.only ? section(t('only.title'), t('pick.only', { only: placesText(c.only) })) : '');
 const wordsOf = (c: PickContext, t: Say): string => (c.words.length ? section(t('main.words'), wordLines({ words: [...c.words] }, t)) : '');
 
 /** The page when `pickMessage` shows all of it, which is what may be written over then. */
@@ -106,6 +111,7 @@ export function pickMessage(c: PickContext): string {
     c.declined.length ? section(t('pick.declined'), c.declined.slice(-DECLINED).map((title) => `- ${title}`).join('\n')) : '',
     c.asks.length ? section(t('main.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
     c.full && c.room !== 0 ? fullSection(c.full, t) : '',
+    onlyOf(c, t),
     section(t('pick.todoTitle'), todoOf(c, t)),
     section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
     section(t('main.handInTitle'), t('pick.handIn')),
@@ -158,6 +164,7 @@ export function chatBrief(c: PickContext, dir: string): string {
     wordsOf(c, t),
     // The first thing said there counts for the answer to all of them (iterate-reduce.ts `said`).
     c.asks.length ? section(t('chat.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
+    onlyOf(c, t),
     section(t('chat.howTitle'), t('chat.how')),
   ]);
   return openedIn(dir, all, c.locale);

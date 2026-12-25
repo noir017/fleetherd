@@ -429,6 +429,7 @@ export const zhCN = {
   'iter.pause.topic': '它的话题被删了',
   'iter.pause.after': '合并后的命令没跑成',
   'iter.wait.machine': '机器连不上',
+  'iter.wait.queue': '等另一个迭代合完',
   'iter.wait.busy': '等 {who} 忙完手上的事',
   'iter.wait.quota': '{who} 的额度不够，{time} 继续',
   'iter.wait.retry': '出了点问题，{time} 再试',

@@ -45,6 +45,7 @@ function rig(events: IterateEvent[] = []) {
     stepsNow: () => ({ main: { do: 'wait', why: 'turn' }, line: { do: 'wait', why: 'turn', role: 'worker' }, pick: { do: 'wait', why: 'none', until: NOW + 1 } }),
     listFacts: () => ({ now: NOW, free: false, paused: false, isDoc: () => false }),
     resolve: () => ({ ok: true, value: { agent: 'cc' } }),
+    waitsToMerge: () => false,
     offline: () => true,
     dispatch: (_id: string, ev: IterateEvent) => send(ev),
     poke: () => undefined,

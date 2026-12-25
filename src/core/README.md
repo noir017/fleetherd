@@ -60,7 +60,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
 | `iterate-list.ts` | The list of jobs that are not over: the order they are handed out in, what each waits for, which two change the same place, who may do what to it |
 | `iterate-entries.ts` | What `reduce` does to that list: one more, one written out, crossed off or moved, the small things of a check, and what a scheduled task brings |
-| `iterate-work.ts` | What the worker and the checker are told of a job |
+| `iterate-work.ts` | What the worker and the checker are told of a job, and where changes may be made |
 | `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
 | `iterate-pick.ts` | What the main agent is sent once there is a list: the one that picks, and before the person's first words in a main topic that was cleared |
 | `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |

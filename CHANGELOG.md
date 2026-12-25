@@ -40,6 +40,17 @@ All notable changes to this project are documented here. The format is based on
   says whether it ran, for how long and what it printed. No agent can write the command or start it, but what it calls
   in the project is a file like any other: see [the documentation](docs/iterations.md#a-command-once-work-is-in).
 
+- **A project can have several iterations at once.** It could have one, and a second was refused until that ended. Now one can
+  work on speed and another on the documentation, each with its own direction, list and agents. They merge one after
+  another: one that has to wait says **Waits for another iteration to finish merging**, and where two changed the
+  same place the later one is brought together with the first and checked again. The form names the iterations that
+  work on the project already. See [Several iterations on one
+  project](docs/iterations.md#several-iterations-on-one-project).
+- **You can keep an iteration to some files and directories**, with **Only change files in** under **Settings**. Its jobs are
+  picked to fit, and one that changed anything else, documents included, goes back to its worker with the names of
+  the files before anybody checks it. Only you can change the list. See [Keeping one to some
+  directories](docs/iterations.md#keeping-one-to-some-directories).
+
 ### Changed
 
 - **A file's link you paste into a message is gone from it once the file goes along.** The agent had the file and

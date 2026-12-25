@@ -73,6 +73,11 @@ const STATE = {
   rework: { label: 'iter.state.rework', cls: 'fh-pill--neutral' },
 } as const satisfies Record<Exclude<IteratePanelItem['state'], 'waiting'>, { label: MessageKey; cls: string }>;
 
+function pillOf({ entries }: IteratePanelDetail, { n, state }: IteratePanelItem): { label: MessageKey; cls: string } | undefined {
+  if (state === 'waiting') return undefined;
+  return entries.find((e) => e.n === n)?.wait?.why === 'queue' ? { label: 'iter.wait.queue', cls: 'fh-pill--neutral' } : STATE[state];
+}
+
 /** Two iterations' pages can be open side by side, and a label finds its field by id. */
 export const refusalId = (iteration: string, n: number): string => `it-${iteration}-why-${n}`;
 
@@ -119,7 +124,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
   const busy = state.sending.has(item.n);
   const branch = detail.row.project.branch;
   const refusing = waits && state.refusing?.n === item.n ? state.refusing : null;
-  const pill = item.state === 'waiting' ? undefined : STATE[item.state];
+  const pill = pillOf(detail, item);
   return html`<article class=${`it-item${waits ? '' : ' is-going'}${open ? ' is-open' : ''}`} data-it-item=${item.n} data-it-key=${`item ${item.n}`}>
     <div class="it-item-head">
       ${waits

@@ -9,6 +9,7 @@ import {
   jobOf,
   lineFree,
   lineOf,
+  outOfPlace,
   owedAt,
   phaseOf,
   placeOf,
@@ -45,7 +46,7 @@ import type { ConversationId, TurnUsage, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
-import { CalledOff, commandRunner, IterateCopies, scrub, type CopyName, type RunCommand } from './iterate-git.js';
+import { CalledOff, commandRunner, IterateCopies, scrub, type Beside, type CopyName, type RunCommand } from './iterate-git.js';
 import { pageResult, recordsResult, savePage, writePageResult } from './iterate-page.js';
 import type { IterateStore } from './iterate-store.js';
 import { IterateTopics, type Seat } from './iterate-topics.js';
@@ -189,6 +190,8 @@ export class IterateService {
   /** The same of the person's command for once work is in, while it could not be started. */
   private readonly afterTries = new Map<string, { fails: number; at: number }>();
   private readonly removing = new Set<string>();
+  /** Iterations whose merge waits for one of another iteration of the same project (`inProject`). */
+  private readonly queued = new Set<string>();
   /** Iterations in whose project something went in that the main agent's copy does not have yet. */
   private readonly behind = new Set<string>();
   /** Iterations whose main topic is just being cleared. */
@@ -1107,11 +1110,47 @@ export class IterateService {
       const ctl = new AbortController();
       this.aborts.set(key, { id, ctl, ...(gen !== undefined ? { gen } : {}) });
       try {
-        return await fn(ctl.signal);
+        return await (name === 'merge' ? this.inProject(id, ctl.signal, () => fn(ctl.signal)) : fn(ctl.signal));
       } finally {
         this.aborts.delete(key);
       }
     });
+  }
+
+  /**
+   * One merge at a time into a project, whichever of its iterations it is for, in the order they come. Beside each
+   * other, whoever is second finds the branch moved on and has all its checks run again. Called off while it waits, it
+   * leaves at once.
+   */
+  private inProject<T>(id: string, signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+    const { project } = this.deps.store.get(id)!;
+    const key = `project/${project.host}:${project.dir}`;
+    return new Promise<T>((resolve, reject) => {
+      const leave = (): void => {
+        this.waits(id, false);
+        reject(new CalledOff());
+      };
+      signal.addEventListener('abort', leave, { once: true });
+      this.waits(id, this.locks.has(key));
+      this.inTurn(key, async () => {
+        if (signal.aborted) return;
+        signal.removeEventListener('abort', leave);
+        this.waits(id, false);
+        if (this.held) throw new CalledOff();
+        resolve(await fn());
+      }).catch(reject);
+    });
+  }
+
+  private waits(id: string, on: boolean): void {
+    if (this.queued.has(id) === on) return;
+    if (on) this.queued.add(id);
+    else this.queued.delete(id);
+    this.notify();
+  }
+
+  waitsToMerge(id: string): boolean {
+    return this.queued.has(id);
   }
 
   private inTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -1130,18 +1169,21 @@ export class IterateService {
     return this.inTurn(`${id}/project`, async () => {
       const it = this.deps.store.get(id);
       if (!it) throw new CalledOff();
-      const ours = it.entries
-        .filter((i) => i.shelf === 'accepted' || lineOf(it, i.n)?.phase === 'merge')
-        .map((i) => i.commit)
-        .concat(it.recent.filter((r) => r.outcome === 'landed').map((r) => r.commit))
-        .filter((c): c is string => c !== undefined);
-      const { sha, foreign } = await this.copiesOf(it).sync(it.mainSha, ours);
+      const ours = [...goingIn(it), ...it.recent.flatMap((r) => (r.outcome === 'landed' && r.commit ? [r.commit] : []))];
+      const { sha, foreign } = await this.copiesOf(it).sync(it.mainSha, ours, this.besideOf(it));
       // On record before the pause: going on again must not stop at the same commits.
       if (sha !== it.mainSha) this.dispatch(id, { type: 'main', sha });
       if (!foreign.length) return sha;
       this.dispatch(id, { type: 'problem', why: 'foreign', note: foreign.join('\n') });
       throw new ForeignCommits();
     });
+  }
+
+  /** What the gateway merges for the other iterations of this project, those that are over among them. */
+  private besideOf(it: Iteration): Beside {
+    const { store } = this.deps;
+    const others = store.list().filter((o) => o.id !== it.id && o.project.host === it.project.host && o.project.dir === it.project.dir);
+    return { merges: others.flatMap((o) => store.records(o.id).flatMap((r) => r.landed ?? [])), jobs: others.flatMap(goingIn) };
   }
 
   /** The jobs on the list, and what is kept of each for the person: the commit that passed its check, from its merge until it is over. */
@@ -1284,9 +1326,15 @@ export class IterateService {
     });
   }
 
-  private mergeItem(it: Iteration, item: IterateItem, onHand: boolean, signal: AbortSignal, wanted: () => boolean): Promise<MergeResult> {
+  private mergeItem({ id }: Iteration, item: IterateItem, onHand: boolean, signal: AbortSignal, wanted: () => boolean): Promise<MergeResult> {
+    // As it is now: the wait for this can be as long as another iteration's checks take.
+    const it = this.deps.store.get(id)!;
     return this.copiesOf(it).merge(item, {
-      lands: (files, merged) => landsItself(this.deps.store.get(it.id) ?? it, { ...item, files }, merged),
+      lands: (files, merged) => {
+        const now = this.deps.store.get(id) ?? it;
+        // A merge can end up in a file that was moved meanwhile: what this one is kept out of goes in with the person alone.
+        return (item.accepted || !outOfPlace(now.settings, files).length) && landsItself(now, { ...item, files }, merged);
+      },
       setup: it.settings.setup,
       checks: it.settings.checks,
       onHand,
@@ -1689,6 +1737,9 @@ export class IterateService {
 function withJob<T extends HandIn>(hand: T, item: IterateItem | undefined, locale: Locale): T {
   return hand.kind === 'verdict' && item ? { ...hand, notes: hand.notes.map((note) => foundIn(note, item, locale)) } : hand;
 }
+
+/** The commits of the jobs the gateway is putting in, or is about to. */
+const goingIn = (it: Iteration): string[] => it.entries.flatMap((e) => (e.commit && (e.shelf === 'accepted' || lineOf(it, e.n)?.phase === 'merge') ? [e.commit] : []));
 
 /** What a job that is handed in says is to be done. */
 const textIn = (hand: HandIn): string => (hand.kind === 'next' ? hand.what : hand.kind === 'add' ? (hand.job?.what ?? hand.text ?? '') : '');

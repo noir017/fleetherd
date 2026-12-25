@@ -570,6 +570,8 @@ const IterateSettingsFields = z
     merge: z.enum(['docs', 'paths', 'ask']),
     /** Empty takes them away. */
     paths: z.array(ProjectPlace).max(50),
+    /** Empty takes them away. */
+    only: z.array(ProjectPlace).max(50),
     quotaFloor: z.number().int().min(0).max(90),
     cardAt: ClockTime,
     checks: z.array(z.string().trim().min(1).max(2000)).max(20),

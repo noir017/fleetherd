@@ -35,7 +35,7 @@ export interface JobStep extends SpentStep {
   /** When it was over; absent while it goes on. */
   end?: number;
   /** What was wrong with it: absent for one that went well. `cut` is a job that ended in the middle of it. */
-  bad?: 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'blocked' | 'cut';
+  bad?: 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'outside' | 'blocked' | 'cut';
   /** What was said of it: why it went wrong, or a passed check's words. The card has its beginning. */
   why?: string;
   /** How many characters of that were too many to keep. */

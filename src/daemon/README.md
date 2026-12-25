@@ -903,6 +903,12 @@ left running does so only while nothing is committed or handed in. A hand-in end
   changes under it; a job being landed is not. Two things have a queue across all of them: the look at the project
   (`sync`), or two would report the same commit twice, and what is written that all copies go by, which
   `IterateRepo` sees to itself (`shared`).
+- **One merge at a time into a project, whichever of its iterations it is for** (`inProject`): inside the turn for `merge/`,
+  first come first served, by machine and directory. It is for the project's checks: beside each other, whoever comes
+  second finds the branch moved on and has all of them run again, three times over until it gives up. Nothing would be
+  lost without it, since nothing goes in but forward. Whoever waits is in `queued`, which the page shows (`queue`) and
+  nothing else goes by; one whose job is called off leaves at once. It is not on record: after a restart everybody
+  queues again. The command for once work is in runs in the same turn, so that of two iterations' never go on together.
 - **What went in is shown to the main agent as soon as nobody is at work in `main/`** (`catchUp`): not by the merge, as
   it was when both used one copy, and never under an agent that is reading there.
 - **Picking goes on beside a job, the gateway's own steps do not.** One pump does them one after another, a job's before
@@ -991,6 +997,19 @@ and what does not is the gateway's own doing, its merges (`refs/iterate/landing`
 project's commits. That takes in what is committed in `main/`, which it did not before. When a tree, a clone or a whole
 repository goes, the commits made there go on record in `repo.git/logs/HEAD` first (`NOTE`), or nothing would know them
 when they turn up; a job's commit has a ref of its own as well (`refs/iterate/item/<n>`), for good.
+
+**Of several iterations on one project each looks for what came from its own copies.** Two agents can make the same change, and one
+that the gateway merged for another iteration is then like one of here (`besideOf`, from the records of all of them,
+those that ended included). What is excused is what such a merge itself brought, its second parent without its first.
+Not all that is behind it: a job of the other may have begun from the very commit that an agent here pushed. A merge
+that is not on record yet, because the gateway was cut off in between, is known by the job it is of. The iterations
+share nothing else but the person's repository, where each writes under its own `refs/iterate/<id>/`.
+
+**A job is held to the places its iteration may change** (`settings.only`) by the names in its diff, both of a file that was
+moved, wherever it gets a commit to check (`core/iterate-reduce.ts` `toCheck`). A merge can still end up elsewhere, in a
+file that somebody moved meanwhile: that one waits for the person whatever may go in by itself (`mergeItem`). The three
+agents are all told: a worker that is not would keep to the project's rules and bring the changelog along, and a
+reviewer would send the job back for leaving it out.
 
 **What passed its check is in the person's repository**, as `refs/iterate/<id>/job/<n>`, from before its merge is tried
 until its job is off the list (`keepResults`). It is the only copy that no agent works in, so all of
@@ -1168,7 +1187,8 @@ the files are its own user's.
 `iterate-service*.test.ts` run the loop against real repositories with scripted agents, and take the
 gateway away in every phase. They are several files because the tests of one run one after another; what they share is
 `iterate-world.test-helpers.ts`; `iterate-flow.test.ts` is about picking several jobs beside one that is done, and
-`iterate-chat.test.ts` about the main topic. The copies have three: what one has to be is in `iterate-git.test.ts`, what they
+`iterate-chat.test.ts` about the main topic, and `iterate-many.test.ts` about several iterations of one project and one that is
+kept to some directories. The copies have three: what one has to be is in `iterate-git.test.ts`, what they
 share in `iterate-repo.test.ts`, and how three clones become that in `iterate-moved.test.ts`.
 `iterate.integration.test.ts` does them through the real helper.
 

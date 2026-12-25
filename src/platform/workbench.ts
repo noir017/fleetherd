@@ -965,8 +965,8 @@ export interface IteratePanelEntry {
   /** Cut to 200 characters. */
   words?: string;
   touches?: string[];
-  /** Of a queued one only. */
-  wait?: EntryWait;
+  /** Of a queued one, and `queue` of one that was accepted: another iteration is merging into the project. */
+  wait?: EntryWait | { why: 'queue' };
   /** Not to be begun before then. */
   notBefore?: number;
   /** The routine it comes from. */

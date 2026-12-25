@@ -47,7 +47,7 @@ const StepSchema = z
     what: z.enum(['work', 'check', 'merge', 'wait']),
     at: z.number().optional(),
     end: z.number().optional(),
-    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'blocked', 'cut']).optional(),
+    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'outside', 'blocked', 'cut']).optional(),
     why: z.string().optional(),
     whyMore: z.number().int().optional(),
     spent: TallySchema.optional(),
@@ -148,7 +148,7 @@ const WordSchema = z
   })
   .strict();
 
-const TURN_KINDS = ['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'page'] as const;
+const TURN_KINDS = ['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'outside', 'page'] as const;
 const TurnSchema = z
   .object({
     role: z.enum(['main', 'pick', 'worker', 'reviewer']),
@@ -204,6 +204,7 @@ const IterationSchema = z
       .object({
         merge: z.enum(['docs', 'paths', 'ask']),
         paths: z.array(z.string().min(1)).optional(),
+        only: z.array(z.string().min(1)).optional(),
         quotaFloor: z.number(),
         cardAt: z.string(),
         checks: z.array(z.string().min(1)),

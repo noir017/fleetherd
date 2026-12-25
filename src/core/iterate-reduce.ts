@@ -6,6 +6,7 @@ import {
   knownPage,
   lineFree,
   lineOf,
+  outOfPlace,
   owedAt,
   owedOf,
   roleAt,
@@ -768,16 +769,20 @@ function workerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, 
   }
   // Reminded once: what is still lying about then is not part of the commit under check.
   if (ev.dirty?.length && turn.nudge !== 'dirty' && turn.nudges < ITERATE.nudges.worker) return remind(d, line, turn, 'dirty', { note: ev.dirty.slice(0, 20).join('\n') });
-  stepOver(item, ev.at ?? d.now);
+  const out = outOfPlace(d.it.settings, ev.files).join(', ');
+  stepOver(item, ev.at ?? d.now, out ? 'outside' : undefined, out);
   toCheck(d, item, ev.head, ev.files);
 }
 
+/** Not one that changed what it was not to: that goes back to its worker first, whoever it was that committed it. */
 function toCheck(d: Draft, item: IterateEntry, commit: string, files: string[] | undefined): void {
   item.commit = commit;
   if (files) item.files = files;
   delete item.verdict;
   delete item.note;
   delete item.rework;
+  const out = outOfPlace(d.it.settings, item.files);
+  if (out.length) return sendBack(d, item, 'outside', out.join(', '));
   item.checks += 1;
   item.steps?.push({ what: 'check' });
   goOn(d, item, 'check', turnFor('reviewer', 'opening'));
@@ -809,11 +814,12 @@ function checkAgain(d: Draft, item: IterateEntry, head: string, files: string[] 
   toCheck(d, item, head, files);
 }
 
-function sendBack(d: Draft, item: IterateEntry, kind: 'redo' | 'broken', note: string): void {
+function sendBack(d: Draft, item: IterateEntry, kind: 'redo' | 'broken' | 'outside', note: string): void {
   if (item.sentBack >= ITERATE.sentBack) return drop(d, 'rejected', note);
   item.sentBack += 1;
   item.note = clip(note, ITERATE.noteChars);
-  item.redo = item.note;
+  // Which files it was not to change says nothing about how to check the job.
+  if (kind !== 'outside') item.redo = item.note;
   item.steps?.push({ what: 'work' });
   goOn(d, item, 'work', turnFor('worker', kind));
 }

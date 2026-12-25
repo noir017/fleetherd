@@ -168,8 +168,8 @@ files named here (under `src/`, except `remote/*.go`).
    (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
    on its page is the yes for the agents chosen there, and for those only. What they propose still waits
    on the card whatever the setting, no other agent can hand them work, and only the page creates,
-   starts, goes on, accepts or deletes, and says which paths land without a tap (never what agents are run
-   by), which scheduled task's results go on its list (`ScheduleTask.iterate`; what such a task runs is then a person's
+   starts, goes on, accepts or deletes, and says which paths its jobs may change and which land without a tap (never what
+   agents are run by), which scheduled task's results go on its list (`ScheduleTask.iterate`; what such a task runs is then a person's
    to change too) and what command runs once work is in (only for what the person took, unless they say more there).
    Where it talks with the person the main agent may add, order and pause, and cross off what an
    agent added (`mayDo`); only the person clears that talk.

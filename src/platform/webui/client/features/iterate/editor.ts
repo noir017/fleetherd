@@ -17,6 +17,8 @@ import {
   agentFields,
   editRequest,
   fieldId,
+  besideNote,
+  besideOf,
   formProblem,
   type IterateFormValues,
   type IterateFormView,
@@ -265,7 +267,8 @@ class IterateEditor implements IterateEditorController {
 
   /** The list moved: gone from it means deleted, and a row that differs from the one drawn means news. */
   private _follow(): void {
-    if (!this._id) return;
+    // A new one says whether others work on its project.
+    if (!this._id) return this._form ? this._paint() : undefined;
     const { rows } = this._store.list();
     if (rows === null) return;
     const row = this._store.row(this._id);
@@ -443,6 +446,8 @@ class IterateEditor implements IterateEditorController {
   // ── The form ──
 
   private async _loadForm(): Promise<void> {
+    // What else works on the project is said on it.
+    void this._store.load();
     const result = await this._store.form();
     if (this._disposed) return;
     this._unread = result.ok ? null : result.error;
@@ -479,6 +484,7 @@ class IterateEditor implements IterateEditorController {
       agents: this._agentFields,
       offline: offlineMarks(this._offline(), (at) => ageClock(at)),
       dir: this._dirField,
+      beside: besideOf(this._store.list().rows, { id: this._id, host: values.host, dir: values.dir }),
       dirs: this._dirs.list(values.host),
       models: (agent) => this._models.get(agent),
       wantModels: (agent) => this._wantModels(agent),
@@ -658,6 +664,7 @@ class IterateEditor implements IterateEditorController {
         <div class="tp-mono it-place">${project.host ? `${project.host}:` : ''}${project.dir}</div>
         <div class="tp-hint">${tr('iterate.mergesInto', { branch: project.branch })}</div>
       </div>
+      ${besideNote(view)}
       ${agentFields(view)}${settingFields(view)}
       ${this._formConflict
         ? renderNotice({
@@ -684,7 +691,7 @@ class IterateEditor implements IterateEditorController {
     if (!form || !values) return this._waiting();
     const view = this._formView(form, values);
     return html`<form class="fh-task-form it-form" novalidate @submit=${(ev: Event) => this._submit(ev)}>
-      ${projectFields(view)}${agentFields(view)}
+      ${projectFields(view)}${besideNote(view)}${agentFields(view)}
       <details class="fh-fld it-rest">
         <summary><span class="fh-fld-label">${tr('iterate.moreSettings')}</span><span class="tp-hint">${settingsLine(values)}</span></summary>
         ${nameField(view)}${settingFields(view)}

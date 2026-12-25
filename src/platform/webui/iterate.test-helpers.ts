@@ -152,7 +152,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     const next = d.entries.filter((e) => !taken.has(e.n) && e.state !== 'doing' && e.state !== 'waiting');
     d.entries = [...waiting, ...doing, ...next];
     for (const e of d.entries) {
-      delete e.wait;
+      if (e.wait?.why !== 'queue') delete e.wait;
       if (e.state === 'queued' && row.status !== 'ended') e.wait = e.notBefore !== undefined && e.notBefore > now() ? { why: 'time', until: e.notBefore } : waitOf(d, e, [...doing, ...waiting]);
       else if (e.state !== 'waiting') delete e.item;
     }

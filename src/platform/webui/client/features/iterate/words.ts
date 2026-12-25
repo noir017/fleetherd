@@ -137,6 +137,7 @@ export function pauseText(row: IteratePanelRow): string {
 function waitText(row: IteratePanelRow, now: number): string | undefined {
   const { why, role, until } = row.wait ?? {};
   if (why === 'machine') return tr('iter.wait.machine');
+  if (why === 'queue') return tr('iter.wait.queue');
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
   if (why === 'look' && until === undefined) return tr('iter.when.never');
   const time = until !== undefined && until > now ? ageClock(until, new Date(now)) : undefined;

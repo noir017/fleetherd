@@ -6,7 +6,7 @@ import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { failedAfter } from '../core/iterate-after.js';
 import { asSeen } from '../core/iterate-entries.js';
-import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
+import { mayDo, waitOf } from '../core/iterate-list.js';
 import { routinesOf } from '../core/iterate-routine.js';
 import { cronProblem, nextOf } from '../core/iterate-when.js';
 import { briefOf, briefSteps, clip, mentions } from '../core/iterate-record.js';
@@ -189,10 +189,11 @@ function itemOf(i: IterateEntry): IteratePanelItem {
 /** All that is not over, in the order the person sees it, each with what it waits for as things stand now. */
 function entriesOf(service: IterateService, it: Iteration, taskName: TaskName): IteratePanelEntry[] {
   const facts = service.listFacts(it);
-  return asSeen(it.entries, facts.now).map((e) => entryOf(e, waitOf(e, it.entries, facts), taskName));
+  const queued = service.waitsToMerge(it.id);
+  return asSeen(it.entries, facts.now).map((e) => entryOf(e, queued && e.shelf === 'accepted' ? { why: 'queue' } : waitOf(e, it.entries, facts), taskName));
 }
 
-function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskName): IteratePanelEntry {
+function entryOf(i: IterateEntry, wait: IteratePanelEntry['wait'], taskName: TaskName): IteratePanelEntry {
   const name = i.task === undefined ? undefined : taskName(i.task);
   return {
     n: i.n,
@@ -286,19 +287,19 @@ async function findProject(service: IterateService, input: IteratePanelNew, say:
     const home = await machine.home();
     const found = await inspectProject(machine.ws(input.dir.replace(/^~(?=\/|$)/, home)));
     if (!found.ok) return say(found.why, found.params);
-    const project = { host, dir: found.dir, branch: found.branch, ...(found.remote ? { remote: found.remote } : {}) };
-    const other = onProject(service, project);
-    return other ? say('err.taken', { name: other.name }) : { project, home };
+    return { project: { host, dir: found.dir, branch: found.branch, ...(found.remote ? { remote: found.remote } : {}) }, home };
   } catch (e) {
     return say('err.project', { why: scrub(message(e)) });
   }
 }
 
-/** The iteration that works on a project now: two would merge past each other. */
-function onProject(service: IterateService, project: Iteration['project'], but?: string): Iteration | undefined {
-  return service.deps.store
-    .list()
-    .find((i) => i.id !== but && i.status !== 'ended' && i.project.host === project.host && i.project.dir === project.dir);
+/** After the directory, with a number where another one is called that already: several may work on one project. */
+function nameAfter(service: IterateService, dir: string): string {
+  const base = path.posix.basename(dir);
+  const taken = new Set(service.deps.store.list().map((i) => i.name));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+  return name;
 }
 
 /** A rule that was emptied is none. */
@@ -322,7 +323,7 @@ async function create(service: IterateService, platform: string, input: IterateP
   const it = newIteration(
     {
       id,
-      name: input.name?.trim() || path.posix.basename(at.project.dir),
+      name: input.name?.trim() || nameAfter(service, at.project.dir),
       project: at.project,
       home: path.posix.join(at.home, '.fleetherd', 'iterate', id),
       platform,
@@ -334,9 +335,6 @@ async function create(service: IterateService, platform: string, input: IterateP
   );
   const problem = rolesProblem(service, it, { roles: it.roles });
   if (problem) return problem;
-  // Looking at the project took a while, and a second request may have been quicker.
-  const other = onProject(service, it.project);
-  if (other) return say('err.taken', { name: other.name });
   service.add(it);
   try {
     await service.topics.open(it, 'main');
@@ -496,9 +494,6 @@ async function resume(service: IterateService, it: Iteration, say: SayErr): Prom
   } catch (e) {
     return { ok: false, error: message(e) };
   }
-  // Another one may have taken the project while this one was over.
-  const other = onProject(service, it.project, it.id);
-  if (it.status === 'ended' && other) return { ok: false, error: say('err.taken', { name: other.name }) };
   // What fell in the pause goes on record as that first.
   service.takeDue(it.id);
   service.dispatch(it.id, { type: 'resume' });

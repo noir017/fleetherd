@@ -6,3 +6,6 @@ export function projectPath(text: string): string | undefined {
   const at = text.trim().replace(/\/{2,}/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/$/, '');
   return !at || /^[/~]|[*?\\\n]/.test(at) || at.split('/').some((part) => part === '.' || part === '..') ? undefined : at;
 }
+
+/** Whether a file, as git names it, is one of these places or in one. Letter by letter: to git `Src` is not `src`. */
+export const inPlaces = (file: string, places: readonly string[]): boolean => places.some((p) => file === p || file.startsWith(`${p}/`));
