@@ -415,7 +415,7 @@ The main topic is for that and nothing else. The work goes on beside your talk, 
 write, merges what is finished, and never cuts in. The code the main agent has in front of it is brought up to date
 once it has finished what it is saying.
 
-In that topic the main agent can put a job on the list, move one, cross off one that an agent added, pause, ask you
+In that topic the main agent can put a job on the list, move one, cross off one that an agent added or a scheduled task sent, pause, ask you
 something and suggest another direction. It cannot cross off what you added, nor start, go on, take or decline a job,
 set a time or a routine, change the settings, clear or delete anything: those are yours, on the page. An agent that cannot run commands
 does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command

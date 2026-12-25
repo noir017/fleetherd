@@ -211,7 +211,8 @@ export function handedOut(entries: readonly EntryBase[], facts: HandOutFacts): {
 
 /**
  * Who may do what to the list (security invariant 6): `person` is the page, `chat` the main agent in its
- * own topic, `pick` the agent picking. An agent crosses off only what an agent added. `verify`: say whether
+ * own topic, `pick` the agent picking. An agent crosses off only what an agent added, or a
+ * scheduled task brought and there is nothing to do about. `verify`: say whether
  * one is checked, also while it is being done.
  */
 export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cross' | 'pause' | 'verify', entry?: Pick<EntryBase, 'source' | 'state'>): boolean {
@@ -224,7 +225,7 @@ export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cr
     case 'move':
       return who !== 'pick' && !begun;
     case 'cross':
-      return entry !== undefined && !begun && (who === 'person' || byAgent(entry));
+      return entry !== undefined && !begun && (who === 'person' || byAgent(entry) || entry.source === 'schedule');
     case 'verify':
       return who === 'person' && entry !== undefined && entry.state !== 'waiting';
     default: {

@@ -173,7 +173,7 @@ files named here (under `src/`, except `remote/*.go`).
    to change too) and what command runs once work is in (only for what the person took, unless they say more there).
    Only the person has a job go in unchecked, or lets the main agent say so job by job (`needsCheck`); a pass without evidence is none.
    Where it talks with the person the main agent may add, order and pause, and cross off what an
-   agent added (`mayDo`); only the person clears that talk.
+   agent added or a scheduled task brought (`mayDo`); only the person clears that talk.
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
 8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,

@@ -212,7 +212,7 @@ describe('what the main agent may do there', () => {
     }
     // Security invariant 6: what the person put there only they take away, nor a routine of theirs.
     expect(refused(l, ['decline', '3'], 'why')).toContain('only they can cross it off');
-    expect(refused(l, ['decline', '4'], 'why')).toContain('only the person can cross it off');
+    expect(refused(l, ['decline', '4'], 'why')).toContain('a routine the person set up: only they can cross it off');
     for (const words of [['decline', '1'], ['move', '1', 'last'], ['move', '2', 'before', '1']]) expect(refused(l, words, 'why'), words.join(' ')).toContain('#1 is under way');
     expect(refused(l, ['move', '9', 'first'])).toContain('no #9');
   });

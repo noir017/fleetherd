@@ -137,7 +137,7 @@ const en = {
   'pick.routines': 'Routines (they come on the list by themselves at their time, so do not pick the like of them)',
   'pick.todoTitle': 'This time',
   'pick.todo.rough':
-    '- To be written out: {n}. Do that first, the person\'s before the others. See it for yourself before you write. Cross off what should not be done; what no agent added you cannot, so tell the person why with ask.',
+    '- To be written out: {n}. Do that first, the person\'s before the others. See it for yourself before you write. Cross off what should not be done, and what a scheduled task sent when there is nothing to do about it, each time with the reason; what the person wrote you cannot, so tell them why with ask.',
   'pick.todo.candidate': '- Small things from checks: {n}. Write out what is worth doing and cross off the rest.',
   'pick.todo.find': '- Queued: {n}. If there are still fewer than {stock} after that, look for more until there are {stock}.',
   'pick.todo.enough': '- Queued: {n}. That is enough, so look for no new ones.',
@@ -246,7 +246,7 @@ const en = {
     'Put down what the person decides at once, on the list or on the direction. This conversation can be cleared at any time, and what is only said in it is gone then.\n' +
     '- something to be done: `fleetherd iterate add`. A sentence is enough, it is written out the next time jobs are picked. When everything about it is clear, give all four parts (what, evidence, done, verify) and it is queued as it stands\n' +
     '- the order: `fleetherd iterate move 12 first`, or `last`, or `before 7`\n' +
-    '- not to be done after all: `fleetherd iterate decline 12`, with the reason. Only what an agent added; the rest the person crosses off on the web page\n' +
+    '- not to be done after all: `fleetherd iterate decline 12`, with the reason. Only what an agent added or a scheduled task sent; the rest the person crosses off on the web page\n' +
     '- a pause: `fleetherd iterate pause`. What is under way is finished, nothing new is begun\n' +
     '- another direction: `fleetherd iterate ask`, with the whole new page after `direction:`. It takes effect once the person agrees on the web page\n' +
     '- to look: `fleetherd iterate jobs` is the list, `fleetherd iterate jobs 12` all of one, `fleetherd iterate records` what is over\n' +
@@ -430,7 +430,7 @@ const en = {
   'refuse.entry.waiting': '#{n} is finished and waits for the person, so that can no longer be done',
   'refuse.entry.queued': '#{n} is written out already; hand in another one, or leave the number out for a new one',
   'refuse.entry.person': '#{n} was added by the person, and only they can cross it off. If it should not be done, tell them why with `iterate ask`',
-  'refuse.entry.timed': '#{n} was not added by an agent: only the person can cross it off. If it should not be done, tell them why with `iterate ask`',
+  'refuse.entry.timed': '#{n} is a routine the person set up: only they can cross it off. If it should not be done, tell them why with `iterate ask`',
 
   // ── What an accepted hand-in answers ──
   'took.ask': 'the person has the question; go on with something that does not depend on it',
@@ -783,7 +783,7 @@ const zhCN: DictOf<typeof en> = {
   'pick.declined': '查过、不做的（不用再查）',
   'pick.routines': '例行活（到点自动进清单，别再挑同样的）',
   'pick.todoTitle': '这次要做的',
-  'pick.todo.rough': '- 待补全 {n} 条：先补这些，人加的排前面。亲自看过再写。不该做的划掉；不是 agent 加的你划不掉，用 ask 告诉人原因。',
+  'pick.todo.rough': '- 待补全 {n} 条：先补这些，人加的排前面。亲自看过再写。不该做的划掉，定时任务送来的没事可做也划掉，都写上原因；人写的你划不掉，用 ask 告诉人原因。',
   'pick.todo.candidate': '- 候选 {n} 条，是验收时顺带发现的小毛病：值得做的补全，其余划掉。',
   'pick.todo.find': '- 排队 {n} 件：上面的做完还不到 {stock} 件，就去找，找到 {stock} 件为止。',
   'pick.todo.enough': '- 排队 {n} 件，够了，不用再找新的。',
@@ -891,7 +891,7 @@ const zhCN: DictOf<typeof en> = {
     '人定下的事，当场记进清单或方向页。这段对话随时可能清空，只说在对话里的就没了。\n' +
     '- 要做的事：`fleetherd iterate add`。一句话就行，下次挑活时补全；要求都清楚了，就写全四项（what、evidence、done、verify），直接排队\n' +
     '- 先后：`fleetherd iterate move 12 first`，或者 `last`、`before 7`\n' +
-    '- 不做了：`fleetherd iterate decline 12`，写上原因。只能划 agent 加的，其余的请人在网页上划\n' +
+    '- 不做了：`fleetherd iterate decline 12`，写上原因。只能划 agent 加的和定时任务送来的，其余的请人在网页上划\n' +
     '- 先停一停：`fleetherd iterate pause`。手上的会做完，不开新的\n' +
     '- 方向变了：`fleetherd iterate ask`，改好的整页写在 `direction:` 后面，人在网页上同意才生效\n' +
     '- 查看：清单 `fleetherd iterate jobs`，某一条的全部 `fleetherd iterate jobs 12`，做完的 `fleetherd iterate records`\n' +
@@ -1066,7 +1066,7 @@ const zhCN: DictOf<typeof en> = {
   'refuse.entry.waiting': '第 {n} 条做好了在等人收，现在动不了',
   'refuse.entry.queued': '第 {n} 条已经写全了；补别的，或者不写编号，当成新的一件',
   'refuse.entry.person': '第 {n} 条是人加的，只有人能划掉。觉得不该做，就用 `iterate ask` 告诉人原因',
-  'refuse.entry.timed': '第 {n} 条不是 agent 加的，只有人能划掉。觉得不该做，就用 `iterate ask` 告诉人原因',
+  'refuse.entry.timed': '第 {n} 条是人定的例行活，只有人能划掉。觉得不该做，就用 `iterate ask` 告诉人原因',
 
   'took.ask': '问题已经转给人；接着做不依赖它的',
   'took.direction': '建议的方向页已经转给人',

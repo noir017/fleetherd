@@ -159,8 +159,9 @@ keeps it that narrow:
   person talks to it the main agent may add a job, put them in order, cross one off and pause
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
   `mayDo`, asked in `core/iterate-hand-in.ts` `listRefusal`, for a command and for a block at the end of a reply
-  alike). It crosses off what an agent added and nothing else: what the person wrote, a routine of theirs or
-  what a scheduled task brought is theirs to take away. The result of a scheduled task goes on the list only where a
+  alike). It crosses off what an agent added, and what a scheduled task brought when there is nothing to do about that (decided
+  with the operator on 2026-12-25, or they would be asked about every night that went well), and never without the
+  reason, which the record keeps beside what was brought. What the person wrote and a routine of theirs are theirs to take away. The result of a scheduled task goes on the list only where a
   person connected the two on the web UI's page (decided with the operator on 2026-12-24): `ScheduleTask.iterate` is in
   no reverse command, tool or external call, `buildTask` and `editTask` do not know it, and it is set by
   `ScheduleService.addFromPanel` and `editFromPanel` alone. From then on nobody but a person changes what the task runs

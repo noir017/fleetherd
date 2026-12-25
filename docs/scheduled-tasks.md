@@ -403,7 +403,8 @@ have a check print only what is wrong. Codes for colours are taken out. One that
 failed brings what there is, and says so on the first line, with the reason where there is one. One that was stopped
 brings nothing, and its record says so; so does the record of a run that was cut off because the gateway went away.
 
-On the list it is marked **Rough**, under the task's name, and is worked out the next time jobs are picked. While
+On the list it is marked **Rough**, under the task's name, and is worked out the next time jobs are picked. Where there is
+nothing to do about it, the main agent crosses it off and says why; you find it under **Done**. While
 nobody has done anything about it, the next result takes its place, so there is one for each task and not one for each
 run. While jobs are being picked there may be two: the one that is being read, and the latest. A result that says the
 same as the one before only changes its time, and has no jobs picked for it. One that says something else does, each

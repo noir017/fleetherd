@@ -216,10 +216,10 @@ describe('who may do what', () => {
   });
 
   // Security invariant 6: what a person wrote down is theirs to take back.
-  it('lets an agent cross off only what an agent added, and the person all of it', () => {
+  it('lets an agent cross off only what an agent added or a scheduled task brought, and the person all of it', () => {
     for (const state of ['candidate', 'rough', 'queued'] as const) {
       expect(SOURCES.filter((source) => mayDo('person', 'cross', { source, state }))).toEqual(SOURCES);
-      for (const who of ['chat', 'pick'] as const) expect(SOURCES.filter((source) => mayDo(who, 'cross', { source, state })), `${who} ${state}`).toEqual(['main', 'check']);
+      for (const who of ['chat', 'pick'] as const) expect(SOURCES.filter((source) => mayDo(who, 'cross', { source, state })), `${who} ${state}`).toEqual(['main', 'schedule', 'check']);
     }
     for (const who of ['person', 'chat', 'pick'] as const) expect(mayDo(who, 'cross')).toBe(false);
   });
