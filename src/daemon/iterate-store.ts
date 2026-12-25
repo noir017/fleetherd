@@ -274,7 +274,7 @@ const IterationSchema = z
     items: z.number().int(),
     routines: z.array(RoutineSchema).optional(),
     looks: z
-      .object({ since: z.number(), last: z.object({ planned: z.number(), skipped: z.enum(['missed', 'paused', 'full']).optional() }).strict().optional() })
+      .object({ since: z.number(), last: z.object({ planned: z.number(), skipped: z.enum(['missed', 'paused', 'full', 'hours']).optional() }).strict().optional() })
       .strict()
       .optional(),
     found: z.array(z.number()).optional(),

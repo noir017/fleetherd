@@ -1,4 +1,4 @@
-import type { IterateHours, IterateLook, IterateSettings } from '../../../../../core/iterate.js';
+import type { IterateHours, IterateLook, IterateSettings, IterateSettingsChange } from '../../../../../core/iterate.js';
 import { STOCK } from '../../../../../core/iterate-list.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { type FhDropdownElement, renderSwitch } from '../../components/index.js';
@@ -49,15 +49,14 @@ const lookOf = (v: WhenValues): IterateLook => {
   if (v.look === 'cron') return { when: 'cron', cron: v.lookCron.trim(), ...(v.max.trim() ? { max: Number(v.max) } : {}) };
   return { when: 'always', ...(v.perDay.trim() ? { perDay: Number(v.perDay) } : {}) };
 };
-/** Around the clock on every day is what the daemon takes for none. */
-const hoursOf = (v: WhenValues): IterateHours => (v.inHours ? { from: v.from, to: v.to, ...(v.days === ALL_DAYS ? {} : { days: numbers(v.days) }) } : { from: '00:00', to: '00:00' });
+const hoursOf = (v: WhenValues): IterateHours => ({ from: v.from, to: v.to, ...(v.days === ALL_DAYS ? {} : { days: numbers(v.days) }) });
 
-export const whenSettings = (v: WhenValues): Required<Pick<IterateSettings, 'look' | 'hours'>> => ({ look: lookOf(v), hours: hoursOf(v) });
+export const whenSettings = (v: WhenValues): Required<Pick<IterateSettingsChange, 'look' | 'hours'>> => ({ look: lookOf(v), hours: v.inHours ? hoursOf(v) : null });
 
 /** What a new one is made with: nothing where nothing is limited. */
 export function whenGiven(v: WhenValues): Pick<IterateSettings, 'look' | 'hours'> {
   const { look, hours } = whenSettings(v);
-  return { ...(look.when === 'always' && look.perDay === undefined ? {} : { look }), ...(v.inHours ? { hours } : {}) };
+  return { ...(look.when === 'always' && look.perDay === undefined ? {} : { look }), ...(hours ? { hours } : {}) };
 }
 
 const isCount = (text: string, most: number): boolean => !text.trim() || (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most);
@@ -67,7 +66,9 @@ export function whenProblem(v: WhenValues): string | undefined {
   if (v.look === 'always' && !isCount(v.perDay, PER_DAY)) return tr('iterate.when.badCount', { field: tr('iterate.when.perDay'), max: PER_DAY });
   if (v.look === 'cron' && !v.lookCron.trim()) return tr('iterate.when.needCron');
   if (v.look === 'cron' && !isCount(v.max, MAX)) return tr('iterate.when.badCount', { field: tr('iterate.when.max'), max: MAX });
-  return v.inHours && (!v.from || !v.to) ? tr('iterate.when.needHours') : undefined;
+  if (!v.inHours) return undefined;
+  if (!v.from || !v.to) return tr('iterate.when.needHours');
+  return v.from === v.to ? tr('iterate.when.sameHours') : undefined;
 }
 
 const LOOKS = ['always', 'cron', 'never'] as const satisfies ReadonlyArray<IterateLook['when']>;
@@ -116,7 +117,7 @@ export function whenFields({ id, values, tz, patch }: WhenView): TemplateResult 
               <input id=${id('from')} class="skill-field it-when-time" type="time" aria-label=${tr('iterate.when.from')} .value=${values.from} @input=${(ev: Event) => patch({ from: valueOf(ev) })} />
               <span aria-hidden="true">–</span>
               <input id=${id('to')} class="skill-field it-when-time" type="time" aria-label=${tr('iterate.when.to')} .value=${values.to} @input=${(ev: Event) => patch({ to: valueOf(ev) })} />
-              ${values.from && values.to && values.to <= values.from ? html`<span class="tp-hint" data-it-overnight>${tr('iterate.when.nextDay')}</span>` : nothing}
+              ${values.from && values.to && values.to < values.from ? html`<span class="tp-hint" data-it-overnight>${tr('iterate.when.nextDay')}</span>` : nothing}
             </div>
             ${renderDays(numbers(values.days), tr('iterate.when.days'), (days) => patch({ days: digits(days) }))}`
         : nothing}

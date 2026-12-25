@@ -3,6 +3,7 @@ import type { IteratePanelDetail, IteratePanelEntry, IteratePanelOp } from '../.
 import { projectPath } from '../../../../../core/project-path.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
+import { renderNotice } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
@@ -19,6 +20,13 @@ export interface RoutineDraft {
   readonly done: string;
   readonly verify: string;
   readonly touches: string;
+}
+
+/** One that is there already, while it is written anew: the draft, and how it was when that was begun. `theirs`: it is not like that any more. */
+export interface RoutineEdit {
+  readonly draft: RoutineDraft;
+  readonly read: RoutineDraft;
+  readonly theirs?: true;
 }
 
 export const NEW_ROUTINE: RoutineDraft = { again: againOf('0 9 * * *'), what: '', done: '', verify: '', touches: '' };
@@ -51,6 +59,14 @@ export function routineOp({ id, again, what, done, verify, touches }: RoutineDra
   };
 }
 
+export const sameRoutine = (a: RoutineDraft, b: RoutineDraft): boolean => JSON.stringify(routineOp(a)) === JSON.stringify(routineOp(b));
+
+/** `theirs` with what is `mine` that is not as it was `read`. */
+export function mergedRoutine(theirs: RoutineDraft, mine: RoutineDraft, read: RoutineDraft): RoutineDraft {
+  const changed = Object.fromEntries((['what', 'done', 'verify', 'touches'] as const).filter((k) => mine[k] !== read[k]).map((k) => [k, mine[k]]));
+  return { ...theirs, ...changed, ...(mine.again.cron === read.again.cron ? {} : { again: mine.again }) };
+}
+
 function textField(id: string, label: MessageKey, value: string, o: { rows: number; max: number; hint?: MessageKey }, onInput: (value: string) => void): TemplateResult {
   return html`<label class="tp-label" for=${id}>${tr(label)}</label>
     <textarea id=${id} class="it-field" rows=${o.rows} maxlength=${o.max} placeholder=${o.hint ? tr(o.hint) : nothing} .value=${value} @input=${(ev: Event) => onInput((ev.currentTarget as HTMLTextAreaElement).value)}></textarea>`;
@@ -68,9 +84,11 @@ export function renderRoutineFields(id: string, draft: RoutineDraft, tz: string,
 }
 
 export interface RoutineActions {
-  /** Opens it to be written anew, takes what is typed, or puts it away. */
-  edit(draft: RoutineDraft | null): void;
-  save(): void;
+  /** Opens it to be written anew, as it is now; `null` puts it away. */
+  open(routine: IterateRoutine | null): void;
+  type(change: Partial<RoutineDraft>): void;
+  /** `force`: what was changed here goes over what somebody else made of it, and the rest is theirs. */
+  save(force: boolean): void;
   turn(routine: IterateRoutine, off: boolean): void;
   drop(routine: IterateRoutine): void;
 }
@@ -78,7 +96,7 @@ export interface RoutineActions {
 export interface RoutinesView {
   readonly iteration: string;
   readonly detail: IteratePanelDetail;
-  readonly editing: RoutineDraft | null;
+  readonly editing: RoutineEdit | null;
   readonly sending: ReadonlySet<string>;
   readonly actions: RoutineActions;
   readonly now: number;
@@ -96,18 +114,18 @@ function lastText({ last }: IterateRoutine, { detail, now }: RoutinesView): stri
   const entry = detail.entries.find((e) => e.n === n);
   const over = detail.recent.find((r) => r.key === String(n));
   const how = skipped ? tr(SKIPPED[skipped], { n }) : entry ? tr(IS[entry.state], { n }) : over ? `${tr('iter.job', { n })} · ${iterateOutcome(over.outcome, detail.row.project.branch)}` : tr('iter.job', { n });
-  return tr('iterate.when.last', { when: stamp(planned, now, detail.tz), how });
+  return tr('iterate.when.last', { when: stamp(planned, now, detail.row.tz), how });
 }
 
 function nextText(r: RoutinesView['detail']['routines'][number], { detail, now }: RoutinesView): string {
   if (r.off) return tr('iterate.when.off');
-  if (r.next !== undefined) return tr('iterate.when.next', { when: stamp(r.next, now, detail.tz) });
+  if (r.next !== undefined) return tr('iterate.when.next', { when: stamp(r.next, now, detail.row.tz) });
   return detail.row.status === 'paused' ? tr('iterate.wait.paused') : detail.row.status === 'draft' ? tr('iterate.wait.draft') : '';
 }
 
 function renderRow(view: RoutinesView, r: RoutinesView['detail']['routines'][number]): TemplateResult {
   const { iteration, detail, editing, sending, actions } = view;
-  const draft = editing?.id === r.id ? editing : null;
+  const { draft, theirs } = editing?.draft.id === r.id ? editing : {};
   const busy = sending.has(r.id);
   const id = routineId(iteration, r.id);
   const button = (act: string, label: MessageKey, glyph: 'pencil' | 'pause' | 'play' | 'trash', run: () => void): TemplateResult =>
@@ -115,21 +133,29 @@ function renderRow(view: RoutinesView, r: RoutinesView['detail']['routines'][num
   return html`<article class=${`it-next it-routine${r.off ? ' is-off' : ''}`} data-it-routine=${r.id} data-it-key=${`routine ${r.id}`}>
     <div class="it-next-row"><span class="it-item-name">${r.what.split('\n')[0]}</span></div>
     <div class="it-next-sub">
-      <span>${inZone(cronText(r.cron), detail.tz)}</span>
+      <span>${inZone(cronText(r.cron), detail.row.tz)}</span>
       ${nextText(r, view) ? html`<span data-it-comes>${nextText(r, view)}</span>` : nothing}
       ${r.last ? html`<span data-it-last class=${r.last.skipped ? 'is-held-up' : ''}>${lastText(r, view)}</span>` : nothing}
     </div>
     ${draft
       ? html`<div class="it-refuse">
-          ${textField(`${id}-what`, 'iterate.when.whatHint', draft.what, { rows: 2, max: 8000 }, (what) => actions.edit({ ...draft, what }))}
-          ${renderRoutineFields(id, draft, detail.tz, (change) => actions.edit({ ...draft, ...change }))}
+          ${textField(`${id}-what`, 'iterate.when.whatHint', draft.what, { rows: 2, max: 8000 }, (what) => actions.type({ what }))}
+          ${renderRoutineFields(id, draft, detail.row.tz, (change) => actions.type(change))}
+          ${theirs
+            ? renderNotice({
+                tone: 'warn',
+                message: tr('iterate.when.routineConflict'),
+                actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="routine-reload" ?disabled=${busy} @click=${() => actions.open(r)}>${tr('iterate.takeTheirs')}</button>
+                  <button type="button" class="fh-btn fh-btn--secondary" data-it-act="routine-force" ?disabled=${busy || routineProblem(draft) !== undefined} @click=${() => actions.save(true)}>${tr('iterate.keepMine')}</button>`,
+              })
+            : nothing}
           <div class="it-acts">
-            <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => actions.edit(null)}>${tr('common.cancel')}</button>
-            <button type="button" class="fh-btn fh-btn--primary" data-it-act="routine-save" ?disabled=${busy || routineProblem(draft) !== undefined} @click=${() => actions.save()}>${tr('common.save')}</button>
+            <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => actions.open(null)}>${tr('common.cancel')}</button>
+            <button type="button" class="fh-btn fh-btn--primary" data-it-act="routine-save" ?disabled=${busy || routineProblem(draft) !== undefined} @click=${() => actions.save(false)}>${tr('common.save')}</button>
           </div>
         </div>`
       : html`<div class="it-next-acts">
-          ${button('routine-edit', 'common.edit', 'pencil', () => actions.edit(draftOf(r)))}
+          ${button('routine-edit', 'common.edit', 'pencil', () => actions.open(r))}
           ${r.off ? button('routine-on', 'iterate.when.turnOn', 'play', () => actions.turn(r, false)) : button('routine-off', 'iterate.when.turnOff', 'pause', () => actions.turn(r, true))}
           ${button('routine-drop', 'common.delete', 'trash', () => actions.drop(r))}
         </div>`}

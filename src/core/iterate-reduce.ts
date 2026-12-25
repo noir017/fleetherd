@@ -24,7 +24,7 @@ import {
   type IterateLine,
   type IterateRecord,
   type IterateRoutine,
-  type IterateSettings,
+  type IterateSettingsChange,
   type IterateTurn,
   type IterateWord,
   type Iteration,
@@ -50,7 +50,7 @@ import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record
 import { dropRoutine, fromNow, setRoutine, takeDue, type DueNow } from './iterate-routine.js';
 import { joined, oneLine } from './iterate-text.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
-import { roomFor } from './iterate-when.js';
+import { roomFor, roomLeft } from './iterate-when.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -103,7 +103,8 @@ export type IterateEvent =
   /** To right before another; `null` for the end. */
   | { type: 'move'; n: number; before: number | null }
   | { type: 'cross'; n: number; reason?: string }
-  | { type: 'settings'; name?: string; settings?: Partial<IterateSettings>; roles?: Partial<Record<Role, RoleChoice>> }
+  /** `tz`: the zone the day is counted in; UTC without one. */
+  | { type: 'settings'; name?: string; settings?: IterateSettingsChange; roles?: Partial<Record<Role, RoleChoice>>; tz?: string }
   /** `over`: said in the topic of a job that nobody works on any more. */
   | { type: 'said'; role: Desk; text: string; over?: { n?: number } }
   // The agents'.
@@ -284,12 +285,16 @@ const ON: Handlers = {
   },
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
-    const was = cronOf(d.it);
+    const [was, looked] = [cronOf(d.it), JSON.stringify(d.it.settings.look)];
     d.it.settings = settingsWith(d.it.settings, ev.settings);
     const cron = cronOf(d.it);
     if (cron === undefined) delete d.it.looks;
     else if (cron !== was) d.it.looks = { since: d.now };
-    if (d.it.pick && d.it.settings.look?.when === 'never') d.it.pick.room = 0;
+    if (d.it.pick && JSON.stringify(d.it.settings.look) !== looked) {
+      const { room: _room, ...pick } = d.it.pick;
+      const room = roomLeft(d.it, ev.tz ?? 'UTC', d.now);
+      d.it.pick = { ...pick, ...(room !== undefined ? { room } : {}) };
+    }
     d.it.roles = { ...d.it.roles, ...ev.roles };
   },
   said: (d, ev) => {

@@ -1,4 +1,4 @@
-import type { IterateSettings, Role, RoleChoice } from '../../../../../core/iterate.js';
+import type { IterateSettings, IterateSettingsChange, Role, RoleChoice } from '../../../../../core/iterate.js';
 import { projectPath } from '../../../../../core/project-path.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
@@ -113,7 +113,7 @@ function rulesOf({ workRule, checkRule }: IterateFormValues): NonNullable<Iterat
   return { ...(work ? { work } : {}), ...(check ? { check } : {}) };
 }
 
-function settingsOf(v: IterateFormValues): IterateSettings {
+function settingsOf(v: IterateFormValues): IterateSettingsChange {
   return {
     ...whenSettings(v),
     merge: v.merge,

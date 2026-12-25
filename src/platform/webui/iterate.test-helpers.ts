@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { DEFAULT_ITERATE_SETTINGS, type IterateEntry, type IterateRecord, type Role } from '../../core/iterate.js';
+import { DEFAULT_ITERATE_SETTINGS, settingsWith, type IterateEntry, type IterateRecord, type Role } from '../../core/iterate.js';
 import type { EntryWait } from '../../core/iterate-list.js';
+import { goalOf } from '../../core/iterate-when.js';
 import { briefOf, mentions } from '../../core/iterate-record.js';
 import type {
   IteratePanel,
@@ -64,6 +65,7 @@ export function sampleIteration(over: DeepPartial<IteratePanelDetail> = {}): Ite
       asks: [],
       lines: [],
       counts: { ...NO_COUNTS },
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
     direction: { text: '# Direction\n\nKeep the first run short.', version: 1, at: 1_000, by: 'person' },
     page: { ok: true, text: '# Where it stands\n\nNothing yet.', mtimeMs: 1, size: 30, sha256: '0'.repeat(64) },
@@ -72,7 +74,6 @@ export function sampleIteration(over: DeepPartial<IteratePanelDetail> = {}): Ite
     shelf: [],
     entries: [],
     routines: [],
-    tz: 'UTC',
     asks: [],
     recent: [],
     createdAt: 1_000,
@@ -157,6 +158,8 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     }
     const count = (state: IteratePanelEntry['state']): number => d.entries.filter((e) => e.state === state).length;
     row.counts = { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: row.counts.doneToday };
+    if (row.status === 'running' && !row.pick && (count('queued') < goalOf(d.settings.look) || count('rough') > 0)) row.canPick = true;
+    else delete row.canPick;
     d.row.asks = d.asks.map(({ direction, ...ask }) => ({ ...ask, ...(direction !== undefined ? { direction: true as const } : {}) }));
   };
   const tell = (): void => {
@@ -341,7 +344,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
         page: { ok: true, text: '', missing: true },
         createdAt: now(),
       });
-      detail.settings = { ...detail.settings, ...input.settings };
+      detail.settings = settingsWith(detail.settings, input.settings);
       for (const role of ['main', 'worker', 'reviewer'] as const) {
         const choice = input.roles?.[role] ?? { follow: true };
         detail.roles[role] = { choice, now: choice.follow ? form.defaults[role] : { agent: choice.agent } };
@@ -353,7 +356,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       called(`edit ${id} ${JSON.stringify(edit)}`);
       change(id, (d) => {
         if (edit.name) d.row.name = edit.name;
-        d.settings = { ...d.settings, ...edit.settings };
+        d.settings = settingsWith(d.settings, edit.settings);
         for (const [role, choice] of Object.entries(edit.roles ?? {}) as Array<['main' | 'worker' | 'reviewer', { follow: true }]>) {
           d.roles[role] = { ...d.roles[role], choice };
         }

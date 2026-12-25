@@ -376,6 +376,9 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-dt{margin-top:8px}
   .it-acts .fh-btn{flex:1;height:44px;border-radius:10px;font-size:var(--fh-fs-body)}
   .it-foot>.it-acts{flex:1 0 100%}
+  .it-editor .fh-notice{flex-wrap:wrap}
+  .it-editor .fh-notice-actions{flex:1 0 100%}
+  .it-editor .fh-notice-actions .fh-btn{flex:1;height:44px;border-radius:10px;font-size:var(--fh-fs-body)}
   .it-bar{min-height:52px}
   .it-bar .fh-btn{height:44px;border-radius:10px}
   .it-bar>.it-tick{margin-left:9px}

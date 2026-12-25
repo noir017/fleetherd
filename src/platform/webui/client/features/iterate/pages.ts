@@ -4,8 +4,8 @@ import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { renderNotice } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import { computeLineDiff } from '../skills/history-diff.js';
-import { ageClock, schedAgo } from '../topics/age.js';
-import { iterateDrafting } from './words.js';
+import { schedAgo } from '../topics/age.js';
+import { iterateDrafting, iterateTime } from './words.js';
 
 export const MAX_DIRECTION = 8_000;
 /** Under the direction there is room for a few judgements, no more. */
@@ -121,7 +121,7 @@ export function renderStatusPage(detail: IteratePanelDetail, draft: PageDraft, a
       ${head}
       ${renderNotice({
         tone: 'err',
-        message: page.text === undefined ? page.error : html`${page.error}<br />${tr('iterate.oldCopy', { when: page.at ? ageClock(page.at, new Date(now)) : '' })}`,
+        message: page.text === undefined ? page.error : html`${page.error}<br />${tr('iterate.oldCopy', { when: page.at ? iterateTime(page.at, now, detail.row.tz) : '' })}`,
       })}
       ${page.text === undefined ? nothing : html`<pre class="it-page is-read">${page.text}</pre>`}
     </section>`;

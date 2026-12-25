@@ -6,6 +6,7 @@ import type {
   IterateRecord,
   IterateRoutine,
   IterateSettings,
+  IterateSettingsChange,
   Iteration,
   IterateStatus,
   JobTopics,
@@ -874,6 +875,10 @@ export interface IteratePanelRow {
   /** Jobs are being picked, in that topic. */
   pick?: { since: number; topic?: string };
   counts: IteratePanelCounts;
+  /** A picking the person asks for now would have something to do, whatever limits the ones that come by themselves. */
+  canPick?: true;
+  /** The zone every time of the iteration is in, that of the gateway's schedules. */
+  tz: string;
 }
 
 export interface IteratePanelLine {
@@ -971,8 +976,6 @@ export interface IteratePanelDetail {
   routines: Array<IterateRoutine & { next?: number }>;
   /** Of the times jobs are looked for at: what came of the last one that is dealt with, and which is the next. */
   looks?: Pick<NonNullable<Iteration['looks']>, 'last'> & { next?: number };
-  /** The zone every time here is in, that of the gateway's schedules. */
-  tz: string;
   asks: IterateAsk[];
   recent: IterateRecord[];
   /** Absent until a turn was counted, for one from before that was done. */
@@ -997,7 +1000,7 @@ export interface IteratePanelNew {
   /** Any directory in the repository, absolute on that machine. */
   dir: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
   /** Left out, the main agent drafts it. */
   direction?: string;
 }
@@ -1005,7 +1008,7 @@ export interface IteratePanelNew {
 export interface IteratePanelEdit {
   name?: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
 }
 
 export type IteratePanelOp =

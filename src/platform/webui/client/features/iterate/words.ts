@@ -1,7 +1,7 @@
 import type { Outcome, Role } from '../../../../../core/iterate.js';
-import { STOCK } from '../../../../../core/iterate-list.js';
 import type { IterateMark, IteratePanelRow } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
+import { foreignZone } from '../schedules/describe.js';
 import { ageClock } from '../topics/age.js';
 
 /**
@@ -69,12 +69,12 @@ export function iterateNeeds(row: IteratePanelRow): boolean {
 export function iterateCanGo(row: IteratePanelRow): boolean {
   if (row.status !== 'running' || !row.wait) return false;
   // Not a wait of the loop's own: it has jobs looked for, where there is something to look for or to write out.
-  if (byClock(row)) return row.phase === 'rest' && (row.counts.queued < STOCK || row.counts.rough > 0);
+  if (byClock(row)) return row.phase === 'rest' && row.canPick === true;
   return row.wait.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
 }
 
-/** It waits for a time that was set: when to look for jobs, its hours, or that of a job. */
-const byClock = ({ wait }: IteratePanelRow): boolean => wait?.why === 'look' || wait?.why === 'hours' || (wait?.why === 'turn' && wait.until !== undefined);
+/** It waits for a time that was set, when to look for jobs, its hours, or that of a job; or it looks for none by itself. */
+const byClock = ({ wait }: IteratePanelRow): boolean => wait?.why === 'look' || wait?.why === 'rough' || wait?.why === 'hours' || (wait?.why === 'turn' && wait.until !== undefined);
 
 /** What the button for that says. */
 export const iterateGo = (row: IteratePanelRow): string => tr(byClock(row) ? 'iter.when.go' : 'iter.go');
@@ -126,6 +126,7 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
   fruitless: 'iter.wait.fruitless',
   hours: 'iter.when.hours',
   look: 'iter.when.look',
+  rough: 'iter.when.rough',
   turn: 'iter.when.job',
 };
 
@@ -133,12 +134,18 @@ export function pauseText(row: IteratePanelRow): string {
   return row.pause ? tr(PAUSES[row.pause.why], { branch: row.project.branch }) : '';
 }
 
+/** A time by the clock of the gateway's schedules, which is named where it is not the reader's. */
+export function iterateTime(at: number, now: number, tz: string): string {
+  const time = ageClock(at, new Date(now), tz);
+  return foreignZone({ tz }) ? tr('iter.inZone', { time, tz }) : time;
+}
+
 function waitText(row: IteratePanelRow, now: number): string | undefined {
   const { why, role, until } = row.wait ?? {};
   if (why === 'machine') return tr('iter.wait.machine');
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
   if (why === 'look' && until === undefined) return tr('iter.when.never');
-  const time = until !== undefined && until > now ? ageClock(until, new Date(now)) : undefined;
+  const time = until !== undefined && until > now ? iterateTime(until, now, row.tz) : undefined;
   if (why === 'entry') return time === undefined ? tr('iter.wait.entry') : tr('iter.wait.entryRest', { time });
   const key = why && time !== undefined ? WAITS[why] : undefined;
   return key && time !== undefined ? tr(key, { who: iterateRole(role), time }) : undefined;

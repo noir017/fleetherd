@@ -22,6 +22,7 @@ const ROW: IteratePanelRow = {
   asks: [],
   lines: [],
   counts: { candidate: 0, rough: 0, queued: 0, doing: 1, waiting: 3, doneToday: 0 },
+  tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
 };
 
 let strip: IterateStrip | undefined;
@@ -79,6 +80,26 @@ describe('the strip over the composer', () => {
     ['a draft', { status: 'draft', item: undefined, waiting: 0, wait: { why: 'draft' } }, ['direction', 'menu']],
   ])('has the buttons for what it is: %s', (_name, change, want) => {
     expect(setup({ ...ROW, ...change } as IteratePanelRow).buttons()).toEqual(want);
+  });
+
+  // 17:13 in New York, where hardly any machine that runs this is.
+  it.each([
+    ['look', 'Looks for jobs again at 18:13 (America/New_York)'],
+    ['hours', 'Outside its hours, goes on at 18:13 (America/New_York)'],
+    ['none', 'Found nothing worth doing, looks again at 18:13 (America/New_York)'],
+    ['rough', 'Works out the rest of the list at 18:13 (America/New_York)'],
+  ] as const)('says until when by the clock of the gateway’s schedules, and whose that is: %s', (why, text) => {
+    const h = setup({ ...ROW, item: undefined, phase: 'rest', wait: { why, until: NOW + 60 * MIN }, tz: 'America/New_York' } as IteratePanelRow);
+    expect(h.el.querySelector('.it-state')?.textContent).toBe(text);
+    h.page.row = { ...h.page.row!, tz: ROW.tz };
+    h.strip.sync();
+    expect(h.el.querySelector('.it-state')?.textContent).toMatch(/ at \d\d:\d\d$|^[^(]* at [A-Z][a-z]+ \d+ \d\d:\d\d$/);
+  });
+
+  it.each(['look', 'hours', 'rough', 'turn'] as const)('offers to look for jobs at once where there is something to look for: %s', (why) => {
+    const row = { ...ROW, item: undefined, phase: 'rest', wait: { why, until: NOW + 30 * MIN }, waiting: 0 } as IteratePanelRow;
+    expect(setup({ ...row, canPick: true }).buttons()).toEqual(['go', 'menu']);
+    expect(setup(row).buttons()).toEqual(['pause', 'menu']);
   });
 
   it('asks the page to do what was pressed', () => {

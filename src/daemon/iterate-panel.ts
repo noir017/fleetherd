@@ -7,7 +7,7 @@ import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { asSeen } from '../core/iterate-entries.js';
 import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
 import { routinesOf } from '../core/iterate-routine.js';
-import { cronProblem, nextOf } from '../core/iterate-when.js';
+import { cronProblem, nextLook } from '../core/iterate-when.js';
 import { briefOf, briefSteps, clip, mentions } from '../core/iterate-record.js';
 import {
   askedOf,
@@ -22,6 +22,7 @@ import {
   type IterateEntry,
   type IterateRules,
   type IterateSettings,
+  type IterateSettingsChange,
   type Iteration,
   type Role,
   type RoleChoice,
@@ -109,9 +110,9 @@ export function buildIteratePanel(service: IterateService, platform: string): It
     edit: async (id, change) => {
       const it = mine(id);
       if (!it) return gone();
-      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change) ?? lookProblem(service, change.settings?.look, say);
+      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change) ?? timesProblem(service, it.settings, change.settings, say);
       if (problem) return { ok: false, error: problem };
-      service.dispatch(id, { type: 'settings', ...change, ...(change.settings ? { settings: filled(change.settings) } : {}) });
+      service.dispatch(id, { type: 'settings', ...change, ...(change.settings ? { settings: filled(change.settings) } : {}), tz: service.deps.tz });
       service.poke(id);
       return done(id);
     },
@@ -222,7 +223,6 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
     entries: entriesOf(service, it),
     routines: routinesOf(it, service.deps.tz, service.deps.clock.now()),
     ...looksOf(service, it),
-    tz: service.deps.tz,
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),
@@ -230,9 +230,9 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
   };
 }
 
-function looksOf({ deps }: IterateService, { settings: { look }, looks, status }: Iteration): Pick<IteratePanelDetail, 'looks'> {
+function looksOf({ deps }: IterateService, { settings: { look, hours }, looks, status }: Iteration): Pick<IteratePanelDetail, 'looks'> {
   if (look?.when !== 'cron') return {};
-  const next = status === 'running' ? nextOf(look.cron, deps.tz, deps.clock.now()) : undefined;
+  const next = status === 'running' ? nextLook(look.cron, hours, deps.tz, deps.clock.now()) : undefined;
   return { looks: { ...(looks?.last ? { last: looks.last } : {}), ...(next !== undefined ? { next } : {}) } };
 }
 
@@ -295,7 +295,7 @@ function onProject(service: IterateService, project: Iteration['project'], but?:
 }
 
 /** A rule that was emptied is none. */
-function filled(settings: Partial<IterateSettings>): Partial<IterateSettings> {
+function filled(settings: IterateSettingsChange): IterateSettingsChange {
   if (!settings.rules) return settings;
   const [work, check] = [settings.rules.work?.trim(), settings.rules.check?.trim()];
   const rules: IterateRules = { ...(work ? { work } : {}), ...(check ? { check } : {}) };
@@ -305,7 +305,7 @@ function filled(settings: Partial<IterateSettings>): Partial<IterateSettings> {
 async function create(service: IterateService, platform: string, input: IteratePanelNew, say: SayErr): Promise<Iteration | string> {
   const { deps } = service;
   if (!deps.platforms.get(platform)?.capabilities.thread) return say('err.noTopics');
-  const never = lookProblem(service, input.settings?.look, say);
+  const never = timesProblem(service, DEFAULT_ITERATE_SETTINGS, input.settings, say);
   if (never) return never;
   const direction = input.direction?.trim() ?? '';
   if (direction.length > ITERATE.directionChars) return say('err.longDirection', { length: direction.length, max: ITERATE.directionChars });
@@ -355,7 +355,18 @@ const cronError = (service: IterateService, cron: string, say: SayErr): string |
   const problem = cronProblem(cron, service.deps.tz, service.deps.clock.now());
   return problem && say(`err.cron.${problem}`, { cron });
 };
-const lookProblem = (service: IterateService, look: IterateSettings['look'], say: SayErr): string | undefined => (look?.when === 'cron' ? cronError(service, look.cron, say) : undefined);
+
+/** What is wrong with the hours and the times to look for jobs as `change` leaves them; what it does not touch is no reason to refuse it. */
+function timesProblem(service: IterateService, now: IterateSettings, change: IterateSettingsChange | undefined, say: SayErr): string | undefined {
+  if (!change || !('look' in change || 'hours' in change)) return undefined;
+  const { look = now.look } = change;
+  const hours = change.hours === undefined ? now.hours : (change.hours ?? undefined);
+  if (hours && hours.from === hours.to) return say('err.hours.same', { at: hours.from });
+  if (look?.when !== 'cron') return undefined;
+  const bad = cronError(service, look.cron, say);
+  if (bad || !hours) return bad;
+  return nextLook(look.cron, hours, service.deps.tz, service.deps.clock.now()) === undefined ? say('err.hours.look', { cron: look.cron, from: hours.from, to: hours.to }) : undefined;
+}
 
 type Op = Exclude<IteratePanelOp, { op: 'delete' }>;
 type JobOp = Extract<Op, { op: 'skip' | 'accept' | 'refuse' | 'direction' | 'dismiss' }>;

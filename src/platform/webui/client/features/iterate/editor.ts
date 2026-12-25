@@ -235,6 +235,7 @@ class IterateEditor implements IterateEditorController {
         narrow: this._narrow,
         detail: () => this._detail,
         run: (op) => this._do(op),
+        reread: () => this._reread(),
         tell: (message) => {
           this._notice = { tone: 'err', message };
           this._paint();
@@ -325,6 +326,16 @@ class IterateEditor implements IterateEditorController {
   }
 
   // ── What the person does ──
+
+  private async _reread(): Promise<IteratePanelDetail | null> {
+    const id = this._id;
+    const now = await this._store.detail(id);
+    if (this._disposed || id !== this._id) return null;
+    this._notice = now.ok ? null : { tone: 'err', message: now.error };
+    if (now.ok) this._took(now.detail);
+    this._paint();
+    return now.ok ? now.detail : null;
+  }
 
   /** Run one, say what went wrong, and read the rest again. True once it is done. */
   private async _do(op: IteratePanelOp): Promise<boolean> {

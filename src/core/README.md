@@ -303,12 +303,15 @@ of them.
   else be woken for each job. So it is where all that is queued waits for something of its own and the line would be
   idle, while there are fewer than three. This is not done in the wait after none were found (`rest`) or after jobs
   that came to nothing (`slow`). A sentence the last picking left as it was is no reason by itself, or it would be asked
-  about it over and over.
+  about it over and over; but while hardly any job is queued it is taken up again after the same waits, also where no jobs
+  may be looked for (`why: 'rough'`), or nobody would ever write it out.
 - **When jobs are looked for can be limited** (`settings.look`, `lookingOf`), and what limits it is given to the picking as
-  it is opened (`Picking.room`), since the zone is known there and not in `reduce`. Only what the main agent finds by
+  it is opened (`Picking.room`), since the zone is known there and not in `reduce`; a change of the settings brings the zone
+  along and gives it anew (`roomLeft`). Only what the main agent finds by
   itself counts (`findsOne`): a new job, one it puts on the list as a sentence to write out later, a candidate it takes
   up. With no limit there is no `room`, and nothing is refused. With times that are set the waits after nothing was
-  found do not apply, nor does the threshold: each time is one picking, up to `max`. The person's `go` is a picking with
+  found do not apply, nor does the threshold: each time is one picking, up to `max`. One the hours do not let is skipped as `hours`, and the next
+  that is told of is one they do (`lookable`, `nextLook`). The person's `go` is a picking with
   as much room as there is, whatever is set.
 - **A time is dealt with once**: `last.planned` of a routine, `looks.last` for the looking. From before `since` nothing is
   made up for, which moves when the time is changed and when the iteration starts or goes on (`fromNow`). What a cron

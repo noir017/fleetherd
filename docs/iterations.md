@@ -161,25 +161,29 @@ whatever decides what gets in: the scripts your checks run, and their configurat
 
 ## When it works
 
-All times here are in the zone of the gateway's [scheduled tasks](scheduled-tasks.md), which the page names, wherever you
-read it.
+All times of an iteration are in the zone of the gateway's [scheduled tasks](scheduled-tasks.md), wherever you read them. Where
+yours is another, the page names it.
 
 **Looking for jobs**, in **Settings**, is one of three:
 
 | | |
 |---|---|
 | **Whenever hardly any is left** (the default) | Once one job is left in the queue, or none, the main agent looks for more, up to three. **New jobs a day, at most** limits that; the count begins anew at midnight |
-| **At set times** | On days of the week, every so often, or by a cron expression. Each time it looks once, until as many are queued as you say (three if you say nothing), and not at all when there are as many already. If it finds none, it waits for the next time |
+| **At set times** | On days of the week, every so often, or by a cron expression. Each time it looks once, until as many are queued as you say (three if you say nothing), and not at all when there are as many already. If it finds none, it waits for the next time. Times that are never within the hours below are refused |
 | **Never, only do what comes from elsewhere** | The main agent finds none by itself |
 
 The limits are for what the main agent finds by itself, and the small things from checks that it picks up. What you add,
 routines and what a scheduled task brings are none of that: a sentence you add is worked out at once and done, also with
-**Never**. The main agent is told how many it may still find, and one more than that is not taken. **Look for jobs now** has
+**Never**. If that did not work out, it is tried again after half an hour, two hours and then every six, whichever of the
+three you chose. The main agent is told how many it may still find, and one more than that is not taken. A limit you change
+counts at once, for a picking that is under way too. **Look for jobs now** has
 it look once, whatever is set here.
 
 **Only work at certain hours** has it pick and begin nothing outside them. What is under way is finished, and what you accept
 goes in at any time. Hours that end before they begin go over midnight, and count for the day they begin on: *Fri 22:00–06:00*
-ends on Saturday morning.
+ends on Saturday morning. They cannot begin and end at the same time: switch them off for around the clock, and for all of
+some days set 00:00 to 23:59. A time to look for jobs that is outside them is skipped, unless they begin within the hour, and
+the page says that it was for the hours.
 
 **A job with a time.** Under **Add a job** choose **At a time**, or press **Time…** on one that nobody has begun. It is worked
 out at once and begun then, before anything else that is queued, also outside the hours. The time is the earliest: when the

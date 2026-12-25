@@ -4,6 +4,7 @@ import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
+import { foreignZone } from '../schedules/describe.js';
 import { ageClock } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
@@ -42,7 +43,7 @@ function renderHead({ detail, records, now }: DoneView, r: IterateRecord, note: 
   const round = isRound(r);
   const head = html`<span class=${`it-out ${OUTCOME_CLASS[r.outcome] ?? ''}`}>${iterateOutcome(r.outcome, detail.row.project.branch)}</span>
     <span class="it-rec-title">${round ? nothing : html`<b>${tr('iter.job', { n: r.key })}</b> `}${round && note ? '' : r.title}</span>
-    <span class="it-item-age">${ageClock(r.at, new Date(now))}</span>`;
+    <span class="it-item-age">${ageClock(r.at, new Date(now), detail.row.tz)}</span>`;
   if (round && !note) return html`<div class="it-rec-head">${head}</div>`;
   return html`<button type="button" class="it-rec-head" aria-expanded=${records.opened(r.key) ? 'true' : 'false'} @click=${() => records.toggle(r)}>
     ${head}${unsafeHTML(icon('chevronDown'))}
@@ -61,7 +62,7 @@ function renderRecord(view: DoneView, r: IterateRecord): TemplateResult {
     ${renderHead(view, r, note)}${begun ? renderTook(r, { now, waits: false, round: isRound(r) }) : nothing}
     ${note && !open?.whole ? html`<p class="it-reason">${note}</p>` : nothing}
     ${renderEvidence(ctx, id, proof, evidence)}${renderTalks(talks, r.topics, { n: r.key, title: r.title })}${renderPlaying(id, proof, evidence)}
-    ${open ? html`<div class="it-whole" data-it-whole>${renderOpen(records, r, { now, waits: false })}</div>` : nothing}
+    ${open ? html`<div class="it-whole" data-it-whole>${renderOpen(records, r, { now, waits: false, tz: detail.row.tz })}</div>` : nothing}
   </div>`;
 }
 
@@ -110,8 +111,9 @@ function renderList(view: DoneView): TemplateResult {
 }
 
 export function renderDone(view: DoneView): TemplateResult {
+  const { tz } = view.detail.row;
   return html`<section class=${`it-sect it-done${view.query ? ' is-searched' : ''}`} data-it-part="done" aria-busy=${view.searching ? 'true' : 'false'}>
     <div class="it-done-head"><h3 class="it-h" data-it-key="done">${tr('iterate.done')}</h3>${renderSearch(view)}</div>
-    ${renderList(view)}
+    ${foreignZone({ tz }) ? html`<p class="it-lead" data-it-zone>${tr('iterate.when.zone', { tz })}</p>` : nothing}${renderList(view)}
   </section>`;
 }

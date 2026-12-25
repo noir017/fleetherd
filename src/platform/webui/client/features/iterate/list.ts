@@ -9,9 +9,9 @@ import { type DoingActions, renderDoing } from './doing.js';
 import { renderDone } from './done.js';
 import type { EvidenceState } from './evidence.js';
 import { type NeedsActions, type NeedsView, refusalId, renderNeeds } from './needs.js';
-import { addId, type Adding, crossId, isLinedUp, type QueueActions, type QueueView, renderQueue, timeId } from './queue.js';
+import { addId, type Adding, crossId, isLinedUp, type QueueActions, type QueueState, type QueueView, renderQueue, timeId } from './queue.js';
 import { RecordList } from './record-list.js';
-import { draftOf, NEW_ROUTINE, type RoutineActions, type RoutineDraft, routineOp } from './routines.js';
+import { draftOf, mergedRoutine, NEW_ROUTINE, type RoutineActions, type RoutineEdit, routineOp, sameRoutine } from './routines.js';
 import { type Move, moved, RowDrag, step } from './sorting.js';
 import type { IterateStore } from './store.js';
 import type { JobTalks } from './talks.js';
@@ -38,6 +38,8 @@ export interface ListHost {
   readonly narrow: () => boolean;
   /** Runs one, takes what it answers and says what went wrong. True once it is done. */
   readonly run: (op: IteratePanelOp) => Promise<boolean>;
+  /** How it is now, taken before something is written over it. Null where that cannot be told, which is said. */
+  readonly reread: () => Promise<IteratePanelDetail | null>;
   readonly tell: (message: string) => void;
   readonly paint: () => void;
   readonly toDirection: () => void;
@@ -47,7 +49,7 @@ const NOTHING_ADDED: Adding = { text: '', when: 'now', at: '', routine: NEW_ROUT
 
 const shape = (e: IteratePanelEntry): string => JSON.stringify({ ...e, wait: undefined });
 const BODY = '.fh-schedule-editor-body';
-const LOOKED = { done: 'iterate.when.looked', missed: 'iterate.when.lookedMissed', paused: 'iterate.when.lookedPaused', full: 'iterate.when.lookedFull' } as const;
+const LOOKED = { done: 'iterate.when.looked', missed: 'iterate.when.lookedMissed', paused: 'iterate.when.lookedPaused', full: 'iterate.when.lookedFull', hours: 'iterate.when.lookedHours' } as const;
 
 /**
  * The list of one iteration, from what needs the person to what is done, and all they have on it that the
@@ -61,10 +63,10 @@ export class IterateList implements Disposable {
   private readonly _wholes: Wholes<IterateEntry>;
   private _refusing: { n: number; reason: string } | null = null;
   private _crossing: { n: number; reason: string } | null = null;
-  private _timing: { n: number; at: string } | null = null;
+  private _timing: QueueState['timing'] = null;
   private _adding: Adding = NOTHING_ADDED;
   /** The routine being written anew, and those with something on its way. */
-  private _routine: RoutineDraft | null = null;
+  private _routine: RoutineEdit | null = null;
   private readonly _routinesSending = new Set<string>();
   private _candidates = false;
   /** Rows put elsewhere, until the daemon's own order has them there. */
@@ -112,8 +114,7 @@ export class IterateList implements Disposable {
   /** What is typed here and was not sent. */
   unsent(): boolean {
     const { text, when, routine } = this._adding;
-    const written = this._routine && this._host.detail()?.routines.find((r) => r.id === this._routine?.id);
-    const anew = this._routine !== null && written !== undefined && written !== null && JSON.stringify(routineOp(this._routine)) !== JSON.stringify(routineOp(draftOf(written)));
+    const anew = this._routine !== null && !sameRoutine(this._routine.draft, this._routine.read);
     return anew || [text, ...(when === 'again' ? [routine.verify, routine.done, routine.touches] : []), this._refusing?.reason, this._crossing?.reason].some((typed) => typed?.trim());
   }
 
@@ -132,7 +133,7 @@ export class IterateList implements Disposable {
     if (this._refusing && !waits(this._refusing.n)) this._refusing = this._gone(this._refusing);
     if (this._crossing && !at.get(this._crossing.n)?.crossable) this._crossing = this._gone(this._crossing);
     if (this._timing && !at.get(this._timing.n)?.crossable) this._timing = null;
-    if (this._routine && !detail.routines.some((r) => r.id === this._routine?.id)) this._routine = this._routineGone(this._routine);
+    if (this._routine) this._routine = this._routineNow(this._routine, detail);
     const unread = (list: RecordList | null): boolean => list !== null && (list.all === null || list.error !== undefined);
     if (news || unread(this._records) || unread(this._found)) this.refresh();
     this.arrive();
@@ -185,8 +186,12 @@ export class IterateList implements Disposable {
     return null;
   }
 
-  private _routineGone({ id = '', what }: RoutineDraft): null {
-    if (!this._routinesSending.has(id)) this._host.tell(tr('iterate.when.routineGone', { text: what.trim() }));
+  /** The one being written anew, once the iteration was read again: where nothing is changed yet, that is as it is now. */
+  private _routineNow(edit: RoutineEdit, { routines }: IteratePanelDetail): RoutineEdit | null {
+    const { draft, read } = edit;
+    const is = routines.find((r) => r.id === draft.id);
+    if (is) return sameRoutine(draft, read) ? { draft: draftOf(is), read: draftOf(is) } : edit;
+    if (!this._routinesSending.has(draft.id!)) this._host.tell(tr('iterate.when.routineGone', { text: draft.what.trim() }));
     return null;
   }
 
@@ -301,11 +306,7 @@ export class IterateList implements Disposable {
         paint();
         if (opening) this._host.element.querySelector<HTMLElement>(`#${timeId(this.id, value.n)}`)?.focus();
       },
-      time: (n, at) =>
-        void this._settle([n], { op: 'when', item: n, at }).then((ok) => {
-          if (ok && this._timing?.n === n) this._timing = null;
-          paint();
-        }),
+      time: (n, at) => void this._time(n, at),
       foldCandidates: () => {
         this._candidates = !this._candidates;
         paint();
@@ -313,37 +314,80 @@ export class IterateList implements Disposable {
     };
   }
 
+  /** Not over a time it was given elsewhere since this was opened: that is told first, and pressed again it is set. */
+  private async _time(n: number, at: number | null): Promise<void> {
+    const { paint, reread, tell, now } = this._host;
+    this._sending.add(n);
+    paint();
+    const detail = await reread();
+    const [timing, entry] = [this._timing, detail?.entries.find((e) => e.n === n)];
+    const theirs = timing?.n === n && entry !== undefined && entry.notBefore !== timing.was;
+    if (detail && !theirs && (await this._settle([n], { op: 'when', item: n, at })) && this._timing?.n === n) this._timing = null;
+    this._sending.delete(n);
+    if (theirs) {
+      const { notBefore } = entry;
+      this._timing = { n, at: timing.at, ...(notBefore !== undefined ? { was: notBefore } : {}) };
+      tell(tr('iterate.when.timeConflict', { n, when: notBefore === undefined ? tr('iterate.when.now') : inZone(stamp(notBefore, now(), detail!.row.tz), detail!.row.tz) }));
+    }
+    paint();
+  }
+
   private _routineActions(): RoutineActions {
-    const { paint, run } = this._host;
-    const send = async (id: string, op: IteratePanelOp): Promise<boolean> => {
+    const { paint, run, reread, actions } = this._host;
+    /** With its buttons off until all of it is answered. */
+    const about = async (id: string, what: () => Promise<unknown>): Promise<void> => {
       this._routinesSending.add(id);
       paint();
-      const ok = await run(op);
+      await what();
       this._routinesSending.delete(id);
-      return ok;
+      paint();
     };
     return {
-      edit: (draft) => {
-        this._routine = draft;
+      open: (r) => {
+        this._routine = r && { draft: draftOf(r), read: draftOf(r) };
         paint();
       },
-      save: () => {
-        const draft = this._routine;
-        const was = this._host.detail()?.routines.find((r) => r.id === draft?.id);
-        if (!draft?.id || !was) return;
-        void send(draft.id, routineOp(draft, was.off === true)).then((ok) => {
-          if (ok && this._routine?.id === draft.id) this._routine = null;
-          paint();
-        });
+      type: (change) => {
+        if (this._routine) this._routine = { ...this._routine, draft: { ...this._routine.draft, ...change } };
+        paint();
       },
-      turn: (r, off) => void send(r.id, routineOp(draftOf(r), off)).then(paint),
-      drop: (r) => void this._host.actions.dropRoutine(r.what.split('\n')[0] ?? '').then((yes) => (yes ? send(r.id, { op: 'routineDrop', id: r.id }).then(paint) : undefined)),
+      save: (force) => {
+        const id = this._routine?.draft.id;
+        if (id) void about(id, () => this._saveRoutine(id, force));
+      },
+      // As it is now: only whether it is on is what was pressed.
+      turn: (r, off) => void about(r.id, async () => {
+        const detail = await reread();
+        if (detail) await run(routineOp(draftOf(detail.routines.find((x) => x.id === r.id) ?? r), off));
+      }),
+      drop: (r) => void actions.dropRoutine(r.what.split('\n')[0] ?? '').then((yes) => (yes ? about(r.id, () => run({ op: 'routineDrop', id: r.id })) : undefined)),
     };
+  }
+
+  /** As the settings are saved: what somebody else made of it meanwhile stays, or is asked about first. */
+  private async _saveRoutine(id: string, force: boolean): Promise<void> {
+    const { reread, run, tell } = this._host;
+    const typed = this._routine?.draft.what.trim() ?? '';
+    const detail = await reread();
+    if (!detail) return;
+    const is = detail.routines.find((r) => r.id === id);
+    if (!is) return tell(tr('iterate.when.routineGone', { text: typed }));
+    const edit = this._routine;
+    if (edit?.draft.id !== id) return;
+    const [theirs, { draft, read }] = [draftOf(is), edit];
+    const same = sameRoutine(theirs, read);
+    if (!same && !force) {
+      this._routine = { draft, read, theirs: true };
+      return;
+    }
+    const next = same ? draft : mergedRoutine(theirs, draft, read);
+    this._routine = { draft: next, read: theirs };
+    if ((await run(routineOp(next, is.off === true))) && this._routine?.draft.id === id) this._routine = null;
   }
 
   private async _add(): Promise<void> {
     const { text, when, at, routine } = this._adding;
-    const moment = when === 'at' ? momentOf(at, this._host.detail()?.tz ?? '') : undefined;
+    const moment = when === 'at' ? momentOf(at, this._host.detail()?.row.tz ?? '') : undefined;
     this._adding = { ...this._adding, sending: true };
     this._host.paint();
     const ok = await this._host.run(when === 'again' ? routineOp({ ...routine, what: text }) : { op: 'add', text: text.trim(), ...(moment !== undefined ? { at: moment } : {}) });
@@ -416,7 +460,7 @@ export class IterateList implements Disposable {
           ${row.status === 'ended' ? button('resume', tr('iter.restart')) : nothing}
         </span>
       </div>
-      ${renderTotal(detail.spent, now)}${this._times(detail, now)}
+      ${renderTotal(detail.spent, now, row.tz)}${this._times(detail, now)}
       ${row.status === 'running' && [row.wait, ...row.lines.map((l) => l.wait)].some((w) => w?.why === 'quota')
         ? html`<p class="it-lead" data-it-quota>${tr('iterate.quotaHint', { floor: detail.settings.quotaFloor })}</p>`
         : nothing}
@@ -424,7 +468,7 @@ export class IterateList implements Disposable {
   }
 
   /** When it works, where that is limited, and what came of the last time jobs were to be looked for. */
-  private _times({ settings, tz, looks }: IteratePanelDetail, now: number): TemplateResult | typeof nothing {
+  private _times({ settings, row: { tz }, looks }: IteratePanelDetail, now: number): TemplateResult | typeof nothing {
     const said = [
       ...whenLine(settings),
       ...(looks?.next !== undefined ? [tr('iterate.when.next', { when: stamp(looks.next, now, tz) })] : []),
@@ -468,7 +512,7 @@ export class IterateList implements Disposable {
       opened,
       now,
       narrow: this._host.narrow(),
-      tz: detail.tz,
+      tz: detail.row.tz,
       routines: { iteration: this.id, detail, editing: this._routine, sending: this._routinesSending, actions: this._routineActions(), now },
       state: {
         adding: this._adding,

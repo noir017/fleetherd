@@ -183,6 +183,13 @@ describe('the iteration routes', () => {
     expect(left()).toEqual([14, 13]);
   });
 
+  it('take hours, and `null` for none', async () => {
+    const { panel, post } = await serve();
+    panel.put(sampleIteration());
+    for (const hours of [{ from: '09:00', to: '18:00' }, null]) expect((await post('/api/iterate/edit', { id: 'abc123', settings: { hours } })).status).toBe(200);
+    expect(panel.calls).toEqual(['edit abc123 {"settings":{"hours":{"from":"09:00","to":"18:00"}}}', 'edit abc123 {"settings":{"hours":null}}']);
+  });
+
   it('take a time with a job, and a routine under an id that is not the iteration’s', async () => {
     const { panel, post } = await serve();
     panel.put(sampleIteration({ entries: [sampleEntry(4)] }));
@@ -191,7 +198,7 @@ describe('the iteration routes', () => {
     const said = { cron: '0 9 * * 1', what: 'Weed the README', verify: 'read it' };
     expect((await op({ op: 'add', text: 'the footer', at: 5_000 })).status).toBe(200);
     expect((await op({ op: 'when', item: 4, at: null })).status).toBe(200);
-    expect(await (await op({ op: 'routine', ...said, touches: ['docs/'] })).json()).toMatchObject({ ok: true, detail: { tz: 'UTC', routines: [said] } });
+    expect(await (await op({ op: 'routine', ...said, touches: ['docs/'] })).json()).toMatchObject({ ok: true, detail: { routines: [said] } });
     const { id } = panel.all.get('abc123')!.routines[0]!;
     expect((await op({ op: 'routine', routine: id, ...said, off: true })).status).toBe(200);
     expect((await op({ op: 'routineDrop', routine: id })).status).toBe(200);

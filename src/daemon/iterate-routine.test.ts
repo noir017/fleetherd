@@ -43,8 +43,8 @@ describe('a routine', () => {
     const rec = w.panel.record(w.id, '1')!;
     expect(rec).toMatchObject({ title: 'Weed the README', asked: { done: 'no weeds', verify: 'read it' } });
     expect(rec.asked!.evidence).toContain('A routine the person set up (`* * * * *`, UTC)');
-    const { routines, tz } = await detail(w);
-    expect([tz, routines]).toMatchObject(['UTC', [{ what: 'Weed the README', touches: ['README.md', 'docs/'], last: { n: 3 } }]]);
+    const { routines, row } = await detail(w);
+    expect([row.tz, routines]).toMatchObject(['UTC', [{ what: 'Weed the README', touches: ['README.md', 'docs/'], last: { n: 3 } }]]);
     expect(routines[0]!.next! % MIN).toBe(0);
   }, LONG);
 
