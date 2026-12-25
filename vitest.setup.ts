@@ -28,15 +28,19 @@ process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'h-'));
  *
  * Unref'd timers are left alone: a library's module-level clock (undici's) is one, shared by every
  * later file, and closing it would switch that library's timeouts off for the rest of the worker.
+ *
+ * Held weakly: node keeps the ones that still run, and one that is over has to be free to go, with all its
+ * callback reaches. For jsdom's that is the window: no page a test had closed was let go before its file
+ * ended, 8 MB each, which on a machine with 1.2 GB aborted the worker in the longer `page.dom` files.
  */
-const shared = globalThis as typeof globalThis & { __fileTimers?: Set<NodeJS.Timeout> };
+const shared = globalThis as typeof globalThis & { __fileTimers?: Set<WeakRef<NodeJS.Timeout>> };
 if (!shared.__fileTimers) {
-  const held = new Set<NodeJS.Timeout>();
+  const held = new Set<WeakRef<NodeJS.Timeout>>();
   shared.__fileTimers = held;
   const holding = <F extends typeof setTimeout | typeof setInterval>(real: F): F => {
     const start = (...args: Parameters<F>): NodeJS.Timeout => {
       const timer = Reflect.apply(real, undefined, args) as NodeJS.Timeout;
-      held.add(timer);
+      held.add(new WeakRef(timer));
       return timer;
     };
     // Its own properties too: `util.promisify(setTimeout)` finds its implementation on one.
@@ -46,7 +50,10 @@ if (!shared.__fileTimers) {
   globalThis.setInterval = holding(setInterval);
 }
 afterAll(() => {
-  for (const timer of shared.__fileTimers ?? []) if (timer.hasRef()) timer.close();
+  for (const held of shared.__fileTimers ?? []) {
+    const timer = held.deref();
+    if (timer?.hasRef()) timer.close();
+  }
   shared.__fileTimers?.clear();
 });
 
