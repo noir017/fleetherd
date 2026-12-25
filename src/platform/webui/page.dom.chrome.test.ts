@@ -1758,6 +1758,39 @@ describe('webui page: what needs you, and sub-agent topics', () => {
     expect(h.doc.querySelector(`#topics [data-topic="${C}"]`)?.classList.contains('after-needs')).toBe(true);
   });
 
+  it('moves a topic to its section and place as it works, ends and is woken, without a reload', async () => {
+    const MIN = 60_000;
+    const now = Date.now();
+    const row = (id: string, posted: number, ended: number, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+      id, title: `T ${id}`, lastAt: now - posted * MIN, msgCount: 1, stage: 'idle', live: true, outcome: { kind: 'done', at: now - ended * MIN }, ...over,
+    });
+    const h = await open({ url: `http://localhost:8787/?t=${D}` });
+    await h.emit(sync(D, [], [D]));
+    const drawn = (): string[] =>
+      Array.from(h.el('topics').querySelectorAll<HTMLElement>('.wb-topics-grp, [data-topic]')).map((el) => el.dataset.topic ?? el.textContent ?? '');
+    let tv = 1;
+    const change = (...changed: Record<string, unknown>[]): Promise<void> => h.emit({ t: 'topic-rows', tv: ++tv, rows: changed });
+    await h.emit({ t: 'topics', tv, topics: [row(A, 20, 20), row(B, 30, 30), row(C, 180, 40), row(D, 200, 50, { live: false })] });
+    expect(drawn()).toEqual(['Idle', A, B, C, 'Stopped', D]);
+
+    // The person wrote in C, and its turn edits the one message it posted 180 minutes ago.
+    const works = { stage: 'working', running: true, runningSince: now, outcome: undefined };
+    await change(row(C, 180, 0, works));
+    expect(drawn()).toEqual(['Running 1', C, 'Idle', A, B, 'Stopped', D]);
+    await change(row(C, 180, 1));
+    expect(drawn()).toEqual(['Idle', C, A, B, 'Stopped', D]);
+    // The person ends B's agent, and A's goes by itself.
+    await change(row(B, 30, 30, { live: false }));
+    expect(drawn()).toEqual(['Idle', C, A, 'Stopped', B, D]);
+    await change(row(A, 20, 20, { live: false }));
+    expect(drawn()).toEqual(['Idle', C, 'Stopped', A, B, D]);
+    // D is woken, and done with it.
+    await change(row(D, 200, 0, works));
+    expect(drawn()).toEqual(['Running 1', D, 'Idle', C, 'Stopped', A, B]);
+    await change(row(D, 200, 0));
+    expect(drawn()).toEqual(['Idle', D, C, 'Stopped', A, B]);
+  });
+
   it('puts a topic with no title yet below what needs you and above every state', async () => {
     const U = 'a9b8c7d6';
     const h = await open({ url: `http://localhost:8787/?t=${A}` });

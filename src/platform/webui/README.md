@@ -686,7 +686,8 @@ The dot on the Sessions icon stands for a run's question or proposal
 all the same. The page script computes it (`features/schedules/sessions-badge.ts`): that list's code loads
 only once it is opened, and a run can wait long before.
 
-A fork is let go of its source in these sections (`releaseForks`), or it would cut one in two. A proposal
+A fork is let go of its source in these sections (`releaseForks`), as wherever the two belong in
+different places, or it would cut one in two. A proposal
 untouched for three days folds at the end of its section, uncounted (`isOlderProposal`). A
 sub-agent's topic counts only for `answer`: its replies and failures are the business of
 the agent that opened it, so its row keeps the idle/live dot rather than the green `review` one,
@@ -738,9 +739,11 @@ so a new kind of ask is announced rather than silently missed.
 persisted, and the only record of the relation (`adapter.topics.parentOf` / `childrenOf` read it back).
 `TopicStore.orphan` drops a `parent` that names a topic no longer there, on load and after every
 delete or sweep, so the × on a parent never takes its children with it. The page nests them
-(`buildTopicRows`: what needs you first, then each root by state — a root with no title yet first, then
-working, iterations, resident, no agent — with a starred row leading its unstarred peers inside a state, each
-followed by what it opened, depth-first;
+(`buildTopicRows`: what needs you first, then each root by section — no title yet, working, resident,
+iterations, no agent (`listSection`) — with a starred row leading its unstarred peers inside each section, those
+that need you included; the resident and the stopped go by the time their rows say (`lastActive`), not by
+`lastAt`, which a turn that edits one message for hours leaves where it was. Each is
+followed by what it opened, depth-first, and by its forks that belong in the same place (`releaseForks`);
 drawn as `sub d1`–`d3` classes rather than a `--depth` in a style attribute, which the CSP refuses)
 and folds them per browser, folded by default (`aa_folded` in localStorage; `false` is an opened
 one); the topic on screen is never folded away, and a `parent` chain
@@ -929,7 +932,7 @@ panel's own note.
 
 A group marked `pinned` is drawn as one always-visible row under the search instead of folding
 into the panel, and both bars use it for their state filter: Status here (Running, Active,
-Paused, Ended) and State in the topic list (Needs you, Running, Idle, No agent). Four chips share
+Paused, Ended) and State in the topic list (Needs you, Running, Idle, Stopped). Four chips share
 the row equally and never wrap. When the bar's content is 308px or less — the sidebar's 180px and
 this panel's 220px are — the word goes and the icon and count stay, with the full name on the
 chip's `title` and `aria-label`, because four words do not fit; above that the short word returns.
@@ -1682,9 +1685,9 @@ the first still waits. A permission request of one of its agents stays what it i
 The main row counts as running from one agent to the next (`rowRunning`), so its dot does not go out
 every time the gateway prepares or merges. *Clear all topics* leaves its topics alone.
 
-**The iterations that are on are a section of the topic list**, under Running, whose number leaves them
+**The iterations that are on are a section of the topic list**, under Idle, and Running's number leaves them
 out (`iterateOn` in `tree.ts`: the main topic, while the row says `running`). One at rest until its next
-round is among them, though its dot is out: it goes on by itself, and under Idle it read as over. So it
+round is among them, though its dot is out: it goes on by itself, and among the idle it read as over. So it
 is for the list's filter, where it counts as running (`stateRank`). What needs the person comes first, as
 everywhere, and a star does not take it out, as it takes no running topic out of Running. A paused one, a
 draft and an ended one stand where any topic in their state does. The status bar counts turns, and is not

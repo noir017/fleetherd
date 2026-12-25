@@ -273,6 +273,42 @@ describe('topics built-in plugin', () => {
     h.cleanup();
   });
 
+  it('heads the starred view by state, as the list does, and lists the same starred topics in both', async () => {
+    const topics = [
+      makeTopic({ id: 'plain', title: 'Plain', live: true }),
+      makeTopic({ id: 's-run', title: 'Runs', starred: true, live: true, running: true }),
+      makeTopic({ id: 's-idle', title: 'Idles', starred: true, live: true }),
+      makeTopic({ id: 's-off', title: 'Ended', starred: true }),
+      makeTopic({ id: 'off', title: 'Ended too' }),
+    ];
+    const h = setupHarness(topics);
+    await h.manager.activate('topics');
+    const drawn = (id: 'topics' | 'starred'): (string | null | undefined)[] => {
+      const view = h.registry.getView(id)!.component();
+      h.doc.getElementById('mount')!.append(view.element);
+      view.init(undefined, makePanelInitCtx(id));
+      const out = [...view.element.querySelectorAll<HTMLElement>('.wb-topics-grp, [data-topic]')].map((el) => el.dataset.topic ?? el.textContent);
+      expect(view.element.querySelector('[data-topic="s-off"] .topic-star-mark')).not.toBeNull();
+      view.dispose();
+      return out;
+    };
+    expect(drawn('topics')).toEqual(['Running 1', 's-run', 'Idle', 's-idle', 'plain', 'Stopped', 's-off', 'off']);
+    expect(drawn('starred')).toEqual(['Running 1', 's-run', 'Idle', 's-idle', 'Stopped', 's-off']);
+    h.cleanup();
+  });
+
+  it('keeps a stored choice of the state filter that was called "No agent"', async () => {
+    const h = setupHarness([makeTopic({ id: 'i1', live: true }), makeTopic({ id: 'x1' }), makeTopic({ id: 'x2', starred: true })]);
+    h.storage.scope('plugin:topics').setJson('aa_topic_filter', JSON.stringify({ q: '', sel: { state: ['none'] } }));
+    await h.manager.activate('topics');
+    const view = h.registry.getView('topics')!.component();
+    h.doc.getElementById('mount')!.append(view.element);
+    view.init(undefined, makePanelInitCtx('topics'));
+    expect([...view.element.querySelectorAll<HTMLElement>('[data-topic]')].map((el) => el.dataset.topic)).toEqual(['x2', 'x1']);
+    view.dispose();
+    h.cleanup();
+  });
+
   it('folds subtopics, filters, and opens topics', async () => {
     const parent = makeTopic({ id: 'p1', title: 'Parent task', live: true });
     const child = makeTopic({ id: 'c1', title: 'Subtask', parent: 'p1', live: true });
@@ -292,8 +328,8 @@ describe('topics built-in plugin', () => {
     foldBtn.click();
     expect(view.element.querySelector('[data-topic="c1"]')).not.toBeNull();
 
-    // An idle starred topic is the starred view's, not this one's.
-    expect(view.element.querySelector('[data-topic="s1"]')).toBeNull();
+    // A starred topic whose agent is not running is listed here too.
+    expect(view.element.querySelector('[data-topic="s1"]')).not.toBeNull();
 
     // Click row to open topic
     view.element.querySelector<HTMLElement>('[data-topic="c1"]')!.click();
