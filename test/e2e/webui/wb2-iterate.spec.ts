@@ -511,19 +511,49 @@ const saveSetting = async (page: Page): Promise<void> => {
   await expect(page.locator('.it-set')).toHaveCount(0);
 };
 
+const settings = async (page: Page, phone = false): Promise<void> => {
+  await open(page, web.topics.main, phone);
+  await page.locator('.wb-topic-iterate .it-main').click();
+  await page.locator('.it-editor [data-tab-id="settings"]').click();
+  await expect(page.locator('.it-set-row')).toHaveCount(16);
+};
+
+/** The rows that do not have their name, all of it, what is set and the arrow side by side in the row, at any width a phone has. */
+const crooked = async (page: Page): Promise<string[]> => {
+  const wrong: string[] = [];
+  for (const width of [360, 390, 412]) {
+    await page.setViewportSize({ width, height: 844 });
+    const at = await page.locator('.it-set-row').evaluateAll((rows) =>
+      rows.flatMap((row) => {
+        const [name, value, arrow] = ['.fh-mgroup-label', '.fh-mgroup-val', '.fh-mgroup-chev'].map((sel) => row.querySelector(sel)!) as [Element, Element, Element];
+        const note = row.querySelector('.fh-mgroup-note')?.getBoundingClientRect();
+        const all = [name, value, arrow].map((x) => x.getBoundingClientRect());
+        const middle = (r: DOMRect): number => (r.top + r.bottom) / 2;
+        const id = (row as HTMLElement).dataset.groupItem!;
+        const said: string[] = [];
+        if (all.some((r) => Math.abs(middle(r) - middle(all[0]!)) > 3) || (note && all.some((r) => r.bottom > note.top + 1))) said.push(`${id}: not on one line`);
+        if (all.some((r, i) => i > 0 && r.left < all[i - 1]!.right) || all[2]!.right > row.getBoundingClientRect().right) said.push(`${id}: not side by side`);
+        if (all[1]!.width < 24 || all[2]!.width < 12) said.push(`${id}: no room for what is set or for the arrow`);
+        if (name.scrollWidth > name.clientWidth) said.push(`${id}: its name is cut`);
+        return said;
+      }),
+    );
+    wrong.push(...at.map((w) => `${width}: ${w}`));
+  }
+  return wrong;
+};
+
+const LANGUAGES = [['zh-CN', 390], ['en', 360]] as const;
+
 test.describe('The settings of an iteration', () => {
   withItsPage();
-  const settings = async (page: Page, phone = false): Promise<void> => {
-    await open(page, web.topics.main, phone);
-    await page.locator('.wb-topic-iterate .it-main').click();
-    await page.locator('.it-editor [data-tab-id="settings"]').click();
-    await expect(page.locator('.it-set-row')).toHaveCount(16);
-  };
 
-  test('are little more than one screen of a phone, each opens from the bottom, and nothing in it is too small or out of sight', async ({ browser }) => {
+  for (const [lang, width] of LANGUAGES) test(`are little more than one screen of a phone, each opens from the bottom, and nothing in it is too small or out of sight (${lang}, ${width}px)`, async ({ browser }) => {
     await onPhone(browser, async (page) => {
-      await page.addInitScript(() => localStorage.setItem('fh_lang', 'zh-CN'));
+      await page.addInitScript((to) => localStorage.setItem('fh_lang', to), lang);
       await settings(page, true);
+      expect.soft(await crooked(page)).toEqual([]);
+      await page.setViewportSize({ width, height: 844 });
       const screens = await page.locator('.it-editor .fh-schedule-editor-body').evaluate((el) => el.scrollHeight / el.clientHeight);
       expect(screens).toBeLessThanOrEqual(1.5);
       await expect(page.locator('.it-editor .tp-hint, .it-editor .it-savebar, .it-set-row .fh-mgroup-note')).toHaveCount(0);
@@ -543,8 +573,11 @@ test.describe('The settings of an iteration', () => {
           const sheet = document.querySelector<HTMLElement>('.fh-sheet')!;
           const at = sheet.getBoundingClientRect();
           for (const x of sheet.querySelectorAll<HTMLElement>('button, a[href], input, textarea')) {
-            const { height } = x.getBoundingClientRect();
-            if (x.checkVisibility() && height < 43.5) wrong.push(`${id}: ${x.id || x.className} is ${Math.round(height)} high`);
+            const { height, left, right } = x.getBoundingClientRect();
+            if (!x.checkVisibility()) continue;
+            const what = `${id}: ${x.id || x.dataset.segValue || x.className}`;
+            if (height < 43.5) wrong.push(`${what} is ${Math.round(height)} high`);
+            if (left < at.left || right > at.right) wrong.push(`${what} is from ${Math.round(left)} to ${Math.round(right)}`);
           }
           if (at.top < 0 || Math.abs(at.bottom - innerHeight) > 1) wrong.push(`${id}: from ${at.top} to ${at.bottom}`);
           if (sheet.scrollWidth > sheet.clientWidth || document.documentElement.scrollWidth > innerWidth) wrong.push(`${id}: wider than the page`);
@@ -639,6 +672,42 @@ test.describe('The settings of an iteration', () => {
     await expect(page.locator('#it-abc123-name')).toHaveValue('nightly');
     await page.keyboard.press('Enter');
     await expect(page.locator('.it-editor .fh-schedule-editor-title')).toHaveText('nightly');
+  });
+});
+
+const long = 'a-word-that-goes-on-and-on/'.repeat(6);
+const TOLD = {
+  short: { name: 'a', settings: { quotaFloor: 5, setup: 'x', checks: ['x'], after: 'x', only: ['a'] } },
+  long: {
+    name: long.slice(0, 100),
+    settings: {
+      look: { when: 'cron', cron: '0 9 * * 1,3,5; 30 14 * * 2,4' }, hours: { from: '22:00', to: '06:30', days: [1, 2, 4, 5] }, verify: 'none', merge: 'paths', paths: Array.from({ length: 50 }, (_, i) => `src/${i}`),
+      only: [long], rules: { work: long, check: long }, setup: long, checks: [long, long], after: long,
+    },
+  },
+};
+
+test.describe('The rows of its settings', () => {
+  withItsPage();
+
+  for (const [lang] of LANGUAGES) test(`have a line each on a phone, however short or long what is set, and what is said about it under that (${lang})`, async ({ browser }) => {
+    for (const [which, told] of Object.entries(TOLD))
+      await onPhone(browser, async (page) => {
+        await page.addInitScript((to) => localStorage.setItem('fh_lang', to), lang);
+        await page.route(/\/api\/iterate\/one\?/, async (route) => {
+          const response = await route.fetch();
+          const json = await response.json();
+          json.detail.row.name = told.name;
+          Object.assign(json.detail.settings, told.settings);
+          json.detail.roles.main = { ...json.detail.roles.main, problem: long };
+          json.detail.roles.worker = { choice: { follow: false, agent: 'beta', model: long, effort: 'xhigh' }, now: { agent: 'beta' } };
+          await route.fulfill({ response, json });
+        });
+        await settings(page, true);
+        await expect(setting(page, 'setup')).toContainText(told.settings.setup);
+        await expect(setting(page, 'main').locator('.fh-mgroup-note')).toContainText(long);
+        expect([which, ...(await crooked(page))]).toEqual([which]);
+      });
   });
 });
 
