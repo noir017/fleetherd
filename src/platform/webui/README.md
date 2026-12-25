@@ -1283,6 +1283,7 @@ never a permission prompt nobody asked for.
 | `thread` / `renameThread` | ✓ | Topics, and topics that name themselves. The second is only possible because the first is a lane |
 | `buttons` / `editButtons` | ✓ | Both, or `/model`, `/cd` and `/setting` silently degrade to plain text |
 | `settingsScreen` | ✓ | The only platform that declares it: `/setting` is drawn as a settings page from the structured screen the daemon sends, not as the button grid. Every chat platform keeps the grid (see [Menus](#menus)) |
+| `forms` | ✓ | The only platform that declares it: a form an agent asks to have filled in is one card, sent back whole (see [A form to fill in](#a-form-to-fill-in)). A chat platform is asked one field at a time |
 | `menuPageSize` | 24 | Core's ceiling, twice the chat platforms' 12. The page draws a menu as a grid (`menu()` in `page.ts`), so 24 is fewer rows here than 12 is on Telegram, and a page of long model ids is still one phone screen |
 | `workdirPageSize` | 61 | `/cd` gets the whole scan on one page: 61 is `daemon/workdir-scan.ts`'s cap plus the root it always prepends, so this menu never pages here. `menuPageSize` stays 24 because that number is about long model ids fitting a phone screen; a list of short directory names has no such cost, and the transcript scrolls |
 | `paceByLane` | ✓ | The only platform that declares it: each topic gets its own outbound budget instead of queueing behind every other topic's streaming |
@@ -1893,6 +1894,38 @@ extend that window's `HTMLElement`. The page's bundle does it on load. Under Vit
 registers them in each jsdom file's window, and a test that makes a `new JSDOM()` of its own calls
 `defineDropdownElements(dom.window)` — without it the elements stay unknown tags and `value` is a
 plain property.
+
+## A form to fill in
+
+A message with `ask.variant: 'form'` is drawn as a card with a control per field (`AskCard.fields`):
+`transcript/ask-form-markup.ts` makes the markup, `transcript/ask-form.ts` keeps what is typed. Its two
+buttons are the message's own, submit first and cancel second. Submit is an `api/click` with `form`, the
+values by field key; a field left empty has none, and a checkbox always has one, so it carries no
+required mark. The page stops a submit only for what is missing or is no number. Everything else is the
+daemon's to refuse: it draws the card again with `ask.problem`, shown at its foot. A password is a text
+field like any other, by the operator's decision; none of it is logged.
+
+**What is typed outlives every redraw.** The log is redrawn from markup, and a form is on the screen for
+minutes while the topic goes on, so three things hold it:
+
+- **A redraw goes around the form** (`AskForms.draw`). While the form's own markup is the same, its
+  element stays and everything beside it is replaced. Putting the text back into a new input would do
+  for the words and the caret, not for an IME in the middle of composing.
+- **A sync that puts the messages in order moves the others around the one being typed in**
+  (`moveToEnd`): a node that moves loses its focus.
+- **A form drawn anew is filled in from its draft** (`AskFormDrafts`, one map for the page): a topic left
+  and entered again gets its text, focus and caret back, unless the person last typed elsewhere. The same
+  form asked again after a gateway restart takes over the draft of the card the restart left behind.
+
+Drafts are in memory only and go when the card is settled: a password may be among them, so nothing of
+them may reach localStorage or the transcript cache.
+
+The buttons stay disabled from the tap until the card is drawn again, and eight seconds at most: a
+refusal in the same words is the same markup, which `paint` would skip. Enter is the browser's own
+implicit submission, which an IME's confirming Enter never reaches; a `keydown` listener would have to
+tell the two apart. While a field has the focus, following the newest line keeps that field on the
+screen instead (`ScrollManager`), or a phone's keyboard would leave the form behind.
+`test/e2e/webui/form-card.spec.ts` holds the focus, the IME and the phone's sizes in a real browser.
 
 ## Choosing an agent or a folder
 

@@ -734,6 +734,13 @@ describe('features/topic/plugin', () => {
     expect(mouseCtx.defaultPrevented).toBe(true);
     expect(msgMenu.hidden).toBe(false);
 
+    // A field in a message keeps the browser's own menu, which is the one with Paste.
+    const field = msg1.appendChild(document.createElement('input'));
+    const fieldCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 25, clientY: 35 });
+    field.dispatchEvent(fieldCtx);
+    expect(fieldCtx.defaultPrevented).toBe(false);
+    field.remove();
+
     // 4. Without selection, Copy copies the whole message.
     window.getSelection()?.removeAllRanges();
     msgMenu.querySelector<HTMLButtonElement>('[data-menu-id="topic.message.copy"]')?.click();

@@ -334,12 +334,22 @@ export interface IteratePageHandle {
   stop(): Promise<void>;
 }
 
-/** The page over an in-memory `IteratePanel` (iterate-server.mjs): an iteration in every state, with no agents behind it. */
-export async function startIteratePage(readyTimeoutMs = 20_000): Promise<IteratePageHandle> {
+interface ServedScript {
+  readonly baseUrl: string;
+  /** What it printed after `READY`. */
+  readonly seeded: unknown;
+  write(line: unknown): void;
+  /** What it keeps in told.json. */
+  told(): unknown;
+  stop(): Promise<void>;
+}
+
+/** One of the servers beside this file: the web UI with something of a daemon's put on it, and no daemon. */
+async function serveScript(name: string, readyTimeoutMs: number): Promise<ServedScript> {
   registerProcessCleanup();
   const port = await findFreePort();
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-e2e-'));
-  const script = path.join(THIS_DIR, 'iterate-server.mjs');
+  const script = path.join(THIS_DIR, name);
   const child = spawn(process.execPath, ['--import', 'tsx', script, String(port), rootDir, TEST_SECRET], {
     cwd: REPO_ROOT,
     env: buildIsolatedEnv(rootDir, path.join(rootDir, 'config.yaml')),
@@ -362,14 +372,50 @@ export async function startIteratePage(readyTimeoutMs = 20_000): Promise<Iterate
     for (let i = 0; i < 50 && !seeded(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     return {
       baseUrl,
-      secret: TEST_SECRET,
-      topics: JSON.parse(seeded() ?? '') as IteratePageHandle['topics'],
-      change: (patch) => void child.stdin.write(`${JSON.stringify(patch)}\n`),
-      told: () => JSON.parse(fs.readFileSync(path.join(rootDir, 'told.json'), 'utf8')) as ReturnType<IteratePageHandle['told']>,
+      seeded: JSON.parse(seeded() ?? ''),
+      write: (line) => void child.stdin.write(`${JSON.stringify(line)}\n`),
+      told: () => JSON.parse(fs.readFileSync(path.join(rootDir, 'told.json'), 'utf8')),
       stop,
     };
   } catch (err) {
     await stop();
     throw err;
   }
+}
+
+/** The page over an in-memory `IteratePanel` (iterate-server.mjs): an iteration in every state, with no agents behind it. */
+export async function startIteratePage(readyTimeoutMs = 20_000): Promise<IteratePageHandle> {
+  const page = await serveScript('iterate-server.mjs', readyTimeoutMs);
+  return {
+    baseUrl: page.baseUrl,
+    secret: TEST_SECRET,
+    topics: page.seeded as IteratePageHandle['topics'],
+    change: (patch) => page.write(patch),
+    told: () => page.told() as ReturnType<IteratePageHandle['told']>,
+    stop: page.stop,
+  };
+}
+
+export interface FormPageHandle {
+  readonly baseUrl: string;
+  readonly secret: string;
+  readonly topics: { readonly main: string; readonly other: string };
+  /** What the daemon does next: draw the form again with a problem, or say something under it. */
+  next(what: { problem?: string; say?: string }): void;
+  /** The clicks it was sent. */
+  clicks(): Array<{ buttonId: string; form?: Record<string, unknown> }>;
+  stop(): Promise<void>;
+}
+
+/** The page with an open form card on it (form-server.mjs). */
+export async function startFormPage(readyTimeoutMs = 20_000): Promise<FormPageHandle> {
+  const page = await serveScript('form-server.mjs', readyTimeoutMs);
+  return {
+    baseUrl: page.baseUrl,
+    secret: TEST_SECRET,
+    topics: page.seeded as FormPageHandle['topics'],
+    next: (what) => page.write(what),
+    clicks: () => page.told() as ReturnType<FormPageHandle['clicks']>,
+    stop: page.stop,
+  };
 }

@@ -76,6 +76,30 @@ describe('elicitation/create past the SDK’s validation', () => {
     expect(parseFormElicitation(relayed)!.questions[0]!.options).toEqual([{ label: 'A', value: 'a', description: 'its own' }]);
   });
 
+  it('would have a form refused over a format as sent: when this fails the SDK knows it, and dropping it can go', () => {
+    expect(() => zCreateElicitationRequest.parse(paramsOf(form({ secret: { type: 'string', format: 'password' } })))).toThrow();
+  });
+
+  it('leaves out a format the SDK does not know, and keeps those it does', () => {
+    const fields = Object.fromEntries(
+      ['password', 'hostname', 'email', 'uri', 'date', 'date-time', null].map((format) => [String(format), { type: 'string', title: 'T', maxLength: 9, format }])
+    );
+    const params = zCreateElicitationRequest.parse(paramsOf(elicitationInbound(form(fields)))) as unknown as {
+      requestedSchema: { properties: Record<string, { title: string; maxLength: number; format?: string | null }> };
+    };
+    const { properties } = params.requestedSchema;
+    expect(Object.entries(properties).map(([key, p]) => [key, p.format])).toEqual([
+      ['password', undefined],
+      ['hostname', undefined],
+      ['email', 'email'],
+      ['uri', 'uri'],
+      ['date', 'date'],
+      ['date-time', 'date-time'],
+      ['null', null],
+    ]);
+    expect(properties.password).toEqual({ type: 'string', title: 'T', maxLength: 9 });
+  });
+
   it('changes nothing else in the form', () => {
     const fields = {
       free: { type: 'string', title: 'Other', description: 'Type your own', _meta: { x: 1 } },

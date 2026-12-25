@@ -218,6 +218,7 @@ export const en = {
   'push.decide': 'Needs your decision · {topic}',
   'push.permission': 'Needs your approval · {topic}',
   'push.question': 'Question for you · {topic}',
+  'push.form': 'Form to fill in · {topic}',
   'push.failed': 'Failed · {topic}',
   'push.finished': 'Done · {topic}',
 } as const;
@@ -407,6 +408,7 @@ export const zhCN: DictOf<typeof en> = {
   'push.decide': '等你拍板 · {topic}',
   'push.permission': '要你批准 · {topic}',
   'push.question': '等你选 · {topic}',
+  'push.form': '等你填写 · {topic}',
   'push.failed': '出错了 · {topic}',
   'push.finished': '做完了 · {topic}',
 };

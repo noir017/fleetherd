@@ -216,7 +216,7 @@ function handleActionClick(target: Element, deps: LogEventsDeps): void {
 }
 
 const ACTIONS_TAP_IGNORE_SELECTOR =
-  'a, button, input, textarea, select, label, [contenteditable="true"], [role="button"], .msg-actions, .cb-b, .tl, .sa-mark, img.shot, .files, [data-jump-msg]';
+  'a, button, input, textarea, select, label, [contenteditable="true"], [role="button"], .msg-actions, .cb-b, .tl, .sa-mark, img.shot, .files, [data-jump-msg], .ask-form';
 
 function isTouchClick(ev: MouseEvent, win: Window | null, lastPointerType: string): boolean {
   const pt = (ev as MouseEvent & { readonly pointerType?: string }).pointerType || lastPointerType;

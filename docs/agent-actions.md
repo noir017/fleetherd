@@ -29,6 +29,16 @@ with the model's reason under it — a multi-select is ticked and then sent with
 whether typing an answer works. Once answered, the card keeps only what you chose. A permission
 request is the same card, with the options that let the call run in the accent colour.
 
+**Some agents ask for more than a choice: a name, a number, a box to tick.** In the web UI all of it is one form in one
+card. Fill it in and press **Submit**, and the agent gets it all at once. A field that has to be filled in says so.
+If a value does not fit, the card stays open and tells you which and why. **Cancel** tells the agent it got no answer.
+What you type in the message box meanwhile is an ordinary message to the agent, not part of the form.
+
+In a chat app the same form comes one field at a time: type what is asked for, or tap where there is something to choose. You can skip
+what is optional and call the whole form off at any step. Nothing goes to the agent before the last field.
+
+What you filled in stays readable on the card afterwards, a password too.
+
 Harnesses that do not implement elicitation — `opencode` and `dsh`, as of 1.18.27 and
 0.1.2-rc.1 — can still put buttons in front of you with the `ask` CLI, which their models find
 through the bundled skill. Failing that, the model asks in plain text and ends its turn, and

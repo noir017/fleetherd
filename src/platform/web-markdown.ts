@@ -237,7 +237,7 @@ const FOLD_ROW = '<div class="tl"><span class="sc-more"></span></div>';
  * change as the code they are. The page draws the card around it from the same data.
  */
 export function renderWebAsk(card: AskCard): string {
-  if (card.variant === 'question') return renderWebMarkdown(card.prompt);
+  if (card.variant !== 'permission') return renderWebMarkdown(card.prompt);
   const detail = card.detail ? `\n\n\`\`\`\n${card.detail}\n\`\`\`` : '';
   return renderWebMarkdown(`\`\`\`\n${card.prompt}\n\`\`\`${detail}`);
 }

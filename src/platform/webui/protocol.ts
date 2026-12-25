@@ -501,6 +501,11 @@ export const ClickRequestSchema = z
      * scalar in config.yaml, parsed by the same function a typed `/setting` goes through.
      */
     value: z.string().min(1).max(200).optional(),
+    /** A form card's values, with its submit button (ButtonInteraction.form). The daemon checks them against the fields it asked for. */
+    form: z
+      .record(z.string().min(1).max(256), z.union([z.string().max(16_384), z.number().finite(), z.boolean()]))
+      .refine((v) => Object.keys(v).length <= 64)
+      .optional(),
   })
   .strict();
 

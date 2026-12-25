@@ -320,6 +320,11 @@ export interface PlatformCapabilities {
    */
   thoughts?: boolean;
   /**
+   * The platform draws a form card (AskCard.fields) and sends its values with the submit button.
+   * Omitted, a form is asked one field at a time and answered by typing.
+   */
+  forms?: boolean;
+  /**
    * How many in-place edits ONE message accepts over its lifetime. Omit when the platform only
    * rate-limits edits (Telegram/Discord/Slack) — that is the common case and means "unbounded".
    *

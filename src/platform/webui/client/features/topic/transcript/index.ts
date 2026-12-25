@@ -1,7 +1,8 @@
 import type { BackgroundTasksView } from '../../../../../../types.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
-import { setWorkdirMarkup, unmountWorkdirIndexes, type WorkdirMkdirRequest } from '../../../components/workdirpicker/index.js';
+import { unmountWorkdirIndexes, type WorkdirMkdirRequest } from '../../../components/workdirpicker/index.js';
 import { t as tr } from '../../../i18n/index.js';
+import { type AskFormDrafts, type AskForms, createAskForms } from './ask-form.js';
 import { createBannersController, type BannersController } from './banners.js';
 import { createSubagentTray, type SubagentTrayController } from './subagent-tray.js';
 import { btwAsked, createBtwController, seqOf, type BtwController } from './btw.js';
@@ -43,6 +44,8 @@ export * from './turn-diff.js';
 
 export interface TranscriptDeps {
   readonly log: HTMLElement;
+  /** What is typed into the forms of every topic, shared by the page's editors. */
+  readonly formDrafts?: AskFormDrafts;
   readonly btwBox: HTMLElement;
   readonly btwQ: HTMLElement;
   readonly btwBody: HTMLElement;
@@ -127,6 +130,8 @@ export interface TranscriptController extends Disposable {
   readonly decision: DecisionCard;
   /** What an iteration asks the person, at the end of its main topic. */
   readonly iterateAsks: IterateAskCard;
+  /** The forms being filled in: told before the log is emptied. */
+  readonly forms: AskForms;
   getMessage(key: string): TranscriptMessage | undefined;
   isHistory(m: TranscriptMessage | undefined): boolean;
   paint(key: string, before?: Node | null): void;
@@ -177,6 +182,26 @@ function areNodesContiguousInParent(parent: Node, nodes: readonly HTMLElement[])
   return true;
 }
 
+/**
+ * Puts `els` after everything else in the log, in their order. The message being typed in stays
+ * where it is and the others go around it: a node that moves loses its focus, and an IME its words.
+ */
+function moveToEnd(log: HTMLElement, els: readonly HTMLElement[], before: Node | null): void {
+  const held = els.findIndex((el) => el.contains(log.ownerDocument.activeElement));
+  const stays = els[held];
+  if (stays) {
+    const mine = new Set<Node>(els);
+    for (let n = stays.nextSibling; n && n !== before; ) {
+      const next: ChildNode | null = n.nextSibling;
+      if (!mine.has(n)) log.insertBefore(n, stays);
+      n = next;
+    }
+  }
+  els.forEach((el, i) => {
+    if (i !== held) log.insertBefore(el, stays && i < held ? stays : before);
+  });
+}
+
 class TranscriptControllerImpl implements TranscriptController {
   private readonly _deps: TranscriptDeps;
   private _sig: Record<string, string> = {};
@@ -193,6 +218,7 @@ class TranscriptControllerImpl implements TranscriptController {
   readonly subagents: SubagentTrayController;
   readonly decision: DecisionCard;
   readonly iterateAsks: IterateAskCard;
+  readonly forms: AskForms;
 
   constructor(deps: TranscriptDeps) {
     this._deps = deps;
@@ -205,6 +231,12 @@ class TranscriptControllerImpl implements TranscriptController {
       codeView: deps.codeView,
       getIcons: deps.getIcons,
       copyText: deps.copyText,
+    });
+    this.forms = createAskForms({
+      log: deps.log,
+      drafts: deps.formDrafts ?? new Map(),
+      getTopic: deps.getTopic,
+      getMessage: (key) => this._msgAt(key),
     });
     this.banners = createBannersController({
       log: deps.log,
@@ -337,13 +369,14 @@ class TranscriptControllerImpl implements TranscriptController {
     const cls = key === this._actionsOpenKey ? `${out.cls} actions-open` : out.cls;
     if (this._sig[key] !== out.h || el.className !== cls) {
       el.className = cls;
-      setWorkdirMarkup(el, out.h);
+      this.forms.draw(el, key, out.h);
       this._sig[key] = out.h;
       this.codeBlocks.enhance(
         el,
         deferHighlight ? { defer: true, skipHighlight, liveEl: null } : undefined,
       );
     }
+    this.forms.painted(key, m, this._deps.isHistory(m));
     if (m.kind === 'subagent') this._repaintSubagentLine(key);
   }
 
@@ -425,6 +458,7 @@ class TranscriptControllerImpl implements TranscriptController {
     const els = this._deps.getEls();
     const m = data[key];
     if (els[key]) {
+      this.forms.leave(els[key]);
       els[key].remove();
       delete els[key];
     }
@@ -555,6 +589,7 @@ class TranscriptControllerImpl implements TranscriptController {
     if (!frag || frag.childNodes.length === 0) return;
     if (at && at.parentNode === this._deps.log) this._deps.log.insertBefore(frag, at);
     else this._deps.log.appendChild(frag);
+    this.forms.refocus();
   }
 
   reconcile(
@@ -602,12 +637,7 @@ class TranscriptControllerImpl implements TranscriptController {
       windowFirstEpoch,
       Boolean(opts?.dropDisconnected),
     );
-    if (!areNodesContiguousInParent(this._deps.log, orderedEls)) {
-      for (let i = 0; i < orderedEls.length; i++) {
-        const el = orderedEls[i];
-        if (el) this._deps.log.insertBefore(el, this._card());
-      }
-    }
+    if (!areNodesContiguousInParent(this._deps.log, orderedEls)) moveToEnd(this._deps.log, orderedEls, this._card());
     this.sinkLocals();
     if (bulk) this.codeBlocks.scheduleSweep();
   }
@@ -884,6 +914,8 @@ class TranscriptControllerImpl implements TranscriptController {
       this._actionsOpenKey = null;
     }
     unmountWorkdirIndexes(this._deps.log);
+    this.forms.leave();
+    this.forms.entered();
     this._deps.log.innerHTML = '';
     this._sig = {};
     this._sideDiffs = {};
@@ -928,6 +960,7 @@ class TranscriptControllerImpl implements TranscriptController {
     store.add(this.btw.attachCloseButton(this._deps.btwClose));
     store.add(this.banners.attachForkNoteClick());
     store.add(this.subagents.attach());
+    store.add(this.forms.attach(doc));
     store.add(
       attachLogEvents(this._deps.log, {
         getTopic: this._deps.getTopic,
@@ -994,6 +1027,7 @@ class TranscriptControllerImpl implements TranscriptController {
   }
 
   dispose(): void {
+    this.forms.leave();
     this.scroll.dispose();
     this.codeBlocks.dispose();
     this.btw.dispose();

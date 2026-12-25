@@ -96,7 +96,7 @@ class ScrollManagerImpl implements ScrollManager {
             this._applyViewOrBottom(this._pendingView);
             this._pendingLand = false;
             this._pendingView = null;
-          } else if (this._pinned && !this.atBottom()) {
+          } else if (!this._keepField() && this._pinned && !this.atBottom()) {
             // Shown again, or shrunk under a bottom bar that grew (the subagent bar, the queue): a
             // log that was at its newest line stays there.
             this.toBottom();
@@ -141,7 +141,19 @@ class ScrollManagerImpl implements ScrollManager {
     return this._log.scrollHeight - this._log.scrollTop - this._log.clientHeight < BOTTOM_THRESHOLD_PX;
   }
 
+  /**
+   * Keeps the form field being typed in on the screen, before anything else: a phone's keyboard
+   * takes half the log, and following the newest line would leave the form behind.
+   */
+  private _keepField(): boolean {
+    const field = this._log.clientHeight > 0 ? this._log.ownerDocument.activeElement : null;
+    if (!field?.closest('.ask-form') || !this._log.contains(field)) return false;
+    field.scrollIntoView?.({ block: 'nearest' });
+    return true;
+  }
+
   toBottom(): void {
+    if (this._keepField()) return;
     this._setScrollTop(this._log.scrollHeight);
     this._pinned = true;
     this._pendingLand = this._log.clientHeight === 0 || !this._log.isConnected;

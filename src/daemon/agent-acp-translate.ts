@@ -13,8 +13,10 @@ import type {
   AgentElicitation,
   AgentPermissionRequest,
   CompactionTokens,
+  ElicitField,
   ElicitOption,
   ElicitQuestion,
+  FormValues,
   PermissionAnswer,
   PlanStep,
   QuotaPool,
@@ -28,6 +30,7 @@ import { readPromptRefusal, readSessionFailure, type PromptRefusal, type Session
 import { readSubagentStamp } from './acp-native-subagents.js';
 import { readCompactionStamp } from './acp-compaction.js';
 import { readOptionDescription } from './acp-elicitation.js';
+import { fieldProblem } from './elicit-form.js';
 import { readGoal } from './claude-goal.js';
 import { claudeRateLimitPools } from './claude-rate-limit.js';
 import { customOptionsOf, liveEffortName, liveModelName } from './agent-acp-options.js';
@@ -435,7 +438,8 @@ export function permissionResponse(
  * The choosable options of one elicitation form field.
  *
  * Single-select fields carry them under `oneOf`, multi-select under `items.anyOf`; both hold
- * ACP `EnumOption`s. An option with no usable `const` is dropped rather than guessed at: the
+ * ACP `EnumOption`s. Either may be a bare `enum` of strings instead, which are label and answer in
+ * one. An option with no usable `const` is dropped rather than guessed at: the
  * answer has to carry that exact value, and sending one the agent never listed is worse than
  * offering one button fewer.
  *
@@ -444,8 +448,9 @@ export function permissionResponse(
  * keeps the "no options, skip this question" answer in one place.
  */
 function parseElicitOptions(prop: unknown): ElicitOption[] {
-  const p = prop as { oneOf?: unknown; items?: { anyOf?: unknown } };
-  const raw = Array.isArray(p.oneOf) ? p.oneOf : Array.isArray(p.items?.anyOf) ? p.items.anyOf : [];
+  const p = prop as { oneOf?: unknown; enum?: unknown; items?: { anyOf?: unknown; enum?: unknown } | null };
+  const titled = [p.oneOf, p.items?.anyOf].find(Array.isArray);
+  const raw = titled ?? [p.enum, p.items?.enum].find(Array.isArray)?.map((value: unknown) => ({ const: value })) ?? [];
   const options: ElicitOption[] = [];
   for (const o of raw) {
     const opt = o as { const?: unknown; title?: unknown; description?: unknown; _meta?: unknown };
@@ -453,11 +458,115 @@ function parseElicitOptions(prop: unknown): ElicitOption[] {
     // but with neither there is nothing to send back and nothing to print on a button.
     const value = typeof opt.const === 'string' ? opt.const : undefined;
     const label = typeof opt.title === 'string' && opt.title.length > 0 ? opt.title : value;
-    if (value === undefined || label === undefined) continue;
+    if (value === undefined || !label) continue;
     const description = (typeof opt.description === 'string' ? opt.description : readOptionDescription(opt._meta))?.trim();
     options.push(description ? { label, value, description } : { label, value });
   }
   return options;
+}
+
+/** One property of an elicitation's JSON Schema, as far as any of its types is read here. */
+interface ElicitProperty {
+  type?: string;
+  title?: string | null;
+  description?: string | null;
+  default?: unknown;
+  minLength?: number | null;
+  maxLength?: number | null;
+  minimum?: number | null;
+  maximum?: number | null;
+  oneOf?: unknown;
+  enum?: unknown;
+}
+type ElicitProperties = Record<string, ElicitProperty | undefined>;
+
+/** Whether the property is picked from a list: a string with options, or an array. */
+function isPicked(p: ElicitProperty | undefined): boolean {
+  return p?.type === 'array' || Array.isArray(p?.oneOf) || Array.isArray(p?.enum);
+}
+
+function isFilledIn(p: ElicitProperty | undefined): boolean {
+  return p?.type === 'number' || p?.type === 'integer' || p?.type === 'boolean' || (p?.type === 'string' && !isPicked(p));
+}
+
+/**
+ * The free-text "Other" box of a question beside it (`question_<n>_custom`): not a field to fill in,
+ * unless the agent insists on it.
+ */
+function isCustomBox(key: string, properties: ElicitProperties, required: ReadonlySet<string>): boolean {
+  const p = properties[key];
+  return key.endsWith('_custom') && p?.type === 'string' && !isPicked(p) && !required.has(key) && isPicked(properties[key.slice(0, -'_custom'.length)]);
+}
+
+/** One field of a form that is filled in; undefined for a kind that cannot be put in one (a multi-select). */
+function parseElicitField(key: string, p: ElicitProperty, required: boolean): ElicitField | undefined {
+  const description = p.description?.trim();
+  const base = { key, label: p.title?.trim() || key, ...(description ? { description } : {}), required };
+  const field = ((): ElicitField | undefined => {
+    switch (p.type) {
+      case 'string': {
+        const options = parseElicitOptions(p);
+        if (isPicked(p)) return options.length > 0 ? { ...base, kind: 'choice', options } : undefined;
+        return { ...base, kind: 'text', ...(p.minLength ? { minLength: p.minLength } : {}), ...(p.maxLength != null ? { maxLength: p.maxLength } : {}) };
+      }
+      case 'number':
+      case 'integer':
+        return { ...base, kind: 'number', integer: p.type === 'integer', ...(p.minimum != null ? { min: p.minimum } : {}), ...(p.maximum != null ? { max: p.maximum } : {}) };
+      case 'boolean':
+        return { ...base, kind: 'boolean' };
+      default:
+        return undefined;
+    }
+  })();
+  // A default the field itself would refuse is left out: it would be filled in and then turned down.
+  const preset = p.default as FormValues[string] | null | undefined;
+  if (!field || preset == null || fieldProblem(field, preset)) return field;
+  return { ...field, default: preset } as ElicitField;
+}
+
+/**
+ * Every field of a form that has one to fill in, in the agent's order. Null when a field it must
+ * have back cannot be asked for: an answer without it is no answer.
+ */
+function parseElicitFields(properties: ElicitProperties, required: ReadonlySet<string>): ElicitField[] | null {
+  const fields: ElicitField[] = [];
+  for (const [key, p] of Object.entries(properties)) {
+    const field = parseElicitField(key, p ?? {}, required.has(key));
+    if (field) {
+      fields.push(field);
+      continue;
+    }
+    console.warn(`[elicit] form field "${key}" (${p?.type ?? 'no type'}) cannot be shown${required.has(key) ? ' and is required' : '; left out'}`);
+    if (required.has(key)) return null;
+  }
+  return fields;
+}
+
+/** The rounds of a form of nothing but questions: see parseFormElicitation for the layout read here. */
+function parseElicitQuestions(properties: ElicitProperties, message: string): ElicitQuestion[] {
+  const questions: ElicitQuestion[] = [];
+  for (const [key, prop] of Object.entries(properties)) {
+    if (key.endsWith('_custom')) continue;
+    const p = prop ?? {};
+    const options = parseElicitOptions(prop);
+    if (options.length === 0) continue;
+    // Single-question forms carry the question in `message` and leave `description` unset; the
+    // title is a short header, so it is the last resort rather than the first.
+    const prompt = p.description?.trim() || message || p.title?.trim() || key;
+    // Only claim a free-text field the form actually declared, and only when it takes a string:
+    // every other elicitation source (an MCP server's own form) is free to offer none, and
+    // inventing the key would send the agent a field its schema never mentioned.
+    const customKey = `${key}_custom`;
+    const custom = properties[customKey];
+    questions.push({
+      key,
+      prompt,
+      options,
+      multi: p.type === 'array',
+      ...(custom?.type === 'string' ? { customKey } : {}),
+    });
+  }
+  return questions;
 }
 
 /**
@@ -482,6 +591,9 @@ function parseElicitOptions(prop: unknown): ElicitOption[] {
  *
  * A question left with no usable options is dropped, and a form where every question drops
  * yields null.
+ *
+ * All of that is a form of nothing but questions. One with anything to fill in is handed over whole
+ * instead, as `fields` (parseElicitFields), its questions among them.
  */
 export function parseFormElicitation(params: CreateElicitationRequest): AgentElicitation | null {
   // `url` mode points the user at a browser to finish something out of band. There is no useful
@@ -490,31 +602,15 @@ export function parseFormElicitation(params: CreateElicitationRequest): AgentEli
   if (params.mode !== 'form') return null;
 
   const message = typeof params.message === 'string' ? params.message.trim() : '';
-  const properties = params.requestedSchema?.properties ?? {};
+  const properties = (params.requestedSchema?.properties ?? {}) as ElicitProperties;
+  const required = new Set(params.requestedSchema?.required ?? []);
 
-  const questions: ElicitQuestion[] = [];
-  for (const [key, prop] of Object.entries(properties)) {
-    if (key.endsWith('_custom')) continue;
-    const p = prop as { type?: string; title?: string | null; description?: string | null };
-    const options = parseElicitOptions(prop);
-    if (options.length === 0) continue;
-    // Single-question forms carry the question in `message` and leave `description` unset; the
-    // title is a short header, so it is the last resort rather than the first.
-    const prompt = p.description?.trim() || message || p.title?.trim() || key;
-    // Only claim a free-text field the form actually declared, and only when it takes a string:
-    // every other elicitation source (an MCP server's own form) is free to offer none, and
-    // inventing the key would send the agent a field its schema never mentioned.
-    const customKey = `${key}_custom`;
-    const custom = (properties as Record<string, { type?: string } | undefined>)[customKey];
-    questions.push({
-      key,
-      prompt,
-      options,
-      multi: p.type === 'array',
-      ...(custom?.type === 'string' ? { customKey } : {}),
-    });
+  if (Object.entries(properties).some(([key, p]) => isFilledIn(p) && !isCustomBox(key, properties, required))) {
+    const fields = parseElicitFields(properties, required);
+    return fields && { message: message || params.requestedSchema?.title?.trim() || fields[0]!.label, questions: [], fields };
   }
 
+  const questions = parseElicitQuestions(properties, message);
   if (questions.length === 0) return null;
   return { message: message || questions[0]!.prompt, questions };
 }

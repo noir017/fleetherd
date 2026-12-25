@@ -1158,11 +1158,13 @@ export class WebRoom {
       const rec = room?.stored.get(id);
       if (!rec || isControlMenu(rec.msg)) continue;
       const ask = rec.msg.ask;
-      const choices = (ask?.options ?? rec.msg.buttons ?? []).map((o) => o.label);
+      const choices = (ask?.options ?? rec.msg.buttons ?? []).map((o) => o.label).join(' / ');
+      // A form's buttons only send it or call it off: what it asks for is its fields.
+      const wants = ask?.fields ? new Intl.ListFormat(this.locale).format(ask.fields.map((f) => f.label)) : choices;
       found =
         ask?.variant === 'permission'
-          ? { permission: true, text: oneLine(ask.prompt), choices }
-          : { permission: false, text: replyLine(ask?.prompt ?? rec.text, NOTICE_CHARS) ?? '', choices };
+          ? { permission: true, form: false, text: oneLine(ask.prompt), wants }
+          : { permission: false, form: ask?.fields !== undefined, text: replyLine(ask?.prompt ?? rec.text, NOTICE_CHARS) ?? '', wants };
     }
     return found;
   }
@@ -3697,6 +3699,7 @@ export class WebRoom {
       messageId: req.messageId,
       buttonId: req.buttonId,
       ...(req.value !== undefined ? { value: req.value } : {}),
+      ...(req.form !== undefined ? { form: req.form } : {}),
       ...(locale ? { locale } : {}),
     });
     // A tap moves a topic as typing does (a `/cd` or `/agent` menu pick), so the same as `submit`.
@@ -3847,8 +3850,10 @@ type Standing = Pick<Topic, 'line' | 'asks' | 'decide'> & { stage: TopicStage };
 
 interface PendingAsk {
   permission: boolean;
+  form: boolean;
   text: string;
-  choices: string[];
+  /** The options to pick from, or the names of what a form has filled in. */
+  wants: string;
 }
 
 /** How long a notification's body may be: what a phone shows of one unfolded. */
@@ -3902,8 +3907,7 @@ export function noticeOf(
       // No message asks it: an iteration's question or its pause, which only its row says.
       if (!ask) return { title: titled('push.decide'), body: oneLine(t.line ?? '') };
       if (ask.permission) return { title: titled('push.permission'), body: ask.text };
-      const choices = ask.choices.length ? ` (${ask.choices.join(' / ')})` : '';
-      return { title: titled('push.question'), body: oneLine(`${ask.text}${choices}`) };
+      return { title: titled(ask.form ? 'push.form' : 'push.question'), body: oneLine(`${ask.text}${ask.wants ? ` (${ask.wants})` : ''}`) };
     }
     case 'decide':
       return { title: titled('push.decide'), body: t.line ?? '' };

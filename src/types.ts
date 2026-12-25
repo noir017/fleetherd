@@ -153,6 +153,8 @@ export interface ButtonInteraction {
    * a typed value (`SettingsScreenTyped`); a chat app's button carries nothing but its id.
    */
   value?: string;
+  /** What was filled in, with the submit button of a form card (AskCard.fields); web UI only. */
+  form?: FormValues;
   /** Locale requested by the client. */
   locale?: string;
 }
@@ -212,9 +214,31 @@ export interface AgentCommand {
 export interface AgentElicitation {
   /** The ask, shown above the first round's buttons (the question text for a single-question form). */
   message: string;
-  /** One round per question, in the order the agent listed them. Never empty. */
+  /** One round per question, in the order the agent listed them. Empty only when `fields` is set. */
   questions: ElicitQuestion[];
+  /**
+   * The whole form, in the agent's order, when at least one of its fields is filled in rather than
+   * picked. It is put to the person at once and answered at once; `questions` is empty then.
+   */
+  fields?: ElicitField[];
 }
+
+/** One field of a form that is filled in. What a password is typed into is a text field like any other. */
+export type ElicitField = {
+  /** Wire field key the value is returned under. */
+  key: string;
+  label: string;
+  description?: string;
+  required: boolean;
+} & (
+  | { kind: 'text'; default?: string; minLength?: number; maxLength?: number }
+  | { kind: 'number'; integer: boolean; default?: number; min?: number; max?: number }
+  | { kind: 'boolean'; default?: boolean }
+  | { kind: 'choice'; options: ElicitOption[]; default?: string }
+);
+
+/** A form's values by field key; a field left empty has no entry. A choice is its option's `value`. */
+export type FormValues = Record<string, string | number | boolean>;
 
 /** One round of an elicitation: what to ask, and the options to offer as buttons. */
 export interface ElicitQuestion {
@@ -274,7 +298,7 @@ export interface ElicitOption {
  * better than fabricating a choice it will then act on.
  */
 export type ElicitAnswer =
-  | { action: 'accept'; content: Record<string, string | string[]> }
+  | { action: 'accept'; content: Record<string, string | string[] | number | boolean> }
   | { action: 'decline' }
   | { action: 'cancel' };
 
@@ -1187,7 +1211,7 @@ export interface ScheduleCardDiffLine {
  * Words are the page's own: the card carries facts, not sentences.
  */
 export interface AskCard {
-  variant: 'question' | 'permission';
+  variant: 'question' | 'permission' | 'form';
   /** A question's markdown; a permission request's tool title, already kept from closing a code fence. */
   prompt: string;
   /** A permission request's change (diff or command), fenced the same way. */
@@ -1209,6 +1233,15 @@ export interface AskCard {
   reason?: string;
   /** Done was tapped with nothing ticked. */
   emptyDone?: boolean;
+  /**
+   * A form's fields; `options` is empty then, and the message carries two buttons while it is open:
+   * submit (index 0, clicked with ButtonInteraction.form) and cancel (index 1).
+   */
+  fields?: ElicitField[];
+  /** What an answered form was sent with. */
+  submitted?: FormValues;
+  /** Why the last submit was not taken (the form is still open), as the gateway said it. */
+  problem?: string;
 }
 
 export interface AskCardOption {
