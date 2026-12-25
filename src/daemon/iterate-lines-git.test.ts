@@ -138,11 +138,14 @@ describe('the copies of a line there is no more of', () => {
     const sha = commit(r.c.dir('work', 2), { 'src/two.ts': '2\n' }, 'job 2');
     item.commit = sha;
     await r.c.check(item, r.main!, undefined, never, 2);
+    // By the end of a line: the temporary directory's random name can hold a "-2" of its own.
+    const kept = (): string => git(path.join(r.home, 'repo.git'), 'worktree', 'list', '--porcelain');
+    expect(kept()).toMatch(/-2$/m);
     await r.c.drop('work-2');
     await r.c.drop('check-2');
     await r.c.drop('work-3');
     expect(fs.readdirSync(r.home).filter((d) => /-\d$/.test(d))).toEqual([]);
-    expect(git(path.join(r.home, 'repo.git'), 'worktree', 'list', '--porcelain')).not.toMatch(/-2/);
+    expect(kept()).not.toMatch(/-\d$/m);
     expect(fs.readFileSync(path.join(r.home, 'repo.git', 'info', 'exclude'), 'utf8')).not.toContain('-2');
     // Put in the project by hand, it came around the program.
     git(r.dir, 'fetch', '-q', path.join(r.home, 'repo.git'), sha);
