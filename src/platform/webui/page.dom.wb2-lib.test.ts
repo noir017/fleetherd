@@ -91,7 +91,7 @@ describe('wb2-lib: skills, settings, instructions, and device alignment', () => 
         { path: 'SKILL.md', size: 128 },
         { path: 'references/arm64.md', size: 64 },
       ],
-      file: { path: 'SKILL.md', content: '# Initial\n', version: 'c4f06d7' },
+      file: { path: 'SKILL.md', content: '# Initial\n', version: 'c4f06d7', fileVersion: 'f1f1f1f' },
       history: [
         {
           id: 'c4f06d7abcdef',

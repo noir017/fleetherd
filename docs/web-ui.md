@@ -658,11 +658,14 @@ agent is given (see [Skills the gateway keeps](skills.md)). The page lists each 
 status (active, expired or archived), whether it is pinned and when it was last used. **New**
 creates one; opening a skill shows its files, a `SKILL.md` editor and every recorded change, and
 **Delete** archives it rather than removing it — **Restore** brings it back. Saving `SKILL.md`
-carries the version the page read, so an edit made elsewhere is refused instead of overwritten.
+or any other file of the skill carries the version the page read, so a file changed elsewhere since
+is not overwritten: the save is refused, and your text stays in the editor. A new file is refused at
+a path that already has one.
 The page writes through the same store as `fleetherd skills`, and an archive made here still tells
 the conversation that created the skill.
 
-When the gateway refuses something you do here, the page shows the reason it gives, and what you typed
+When the gateway refuses something you do here, the page shows the reason it gives — for a skill you have
+open, under the bar with **Save**, however far down you have scrolled — and what you typed
 stays where it is. "Could not reach the daemon" is kept for when it did not answer.
 
 The name is what an agent is told in a chat, so every row and the skill's own page carry a copy

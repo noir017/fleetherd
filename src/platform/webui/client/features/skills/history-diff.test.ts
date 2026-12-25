@@ -110,6 +110,7 @@ describe('features/skills history diff', () => {
         path: 'SKILL.md',
         content: '# Deploy\nStep 1\nStep 2 (new)\nStep 3\n',
         version: 'v222',
+        fileVersion: 'f1f1f1f1',
       },
       history: [
         {

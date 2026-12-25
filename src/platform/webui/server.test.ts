@@ -2828,6 +2828,33 @@ describe('webui server: traffic', () => {
       expect(ids).toEqual(['a5388a00a83d', 'a5388a00a83d5f1e2c3b4a5968778695a4b3c2d1']);
     });
 
+    it('passes on the version a file is saved from, and refuses anything else in its place', async () => {
+      const { base, room } = await boot();
+      const cookie = await signIn(base);
+      const saves: unknown[] = [];
+      room.useSkillsPanel({
+        list: () => [skill],
+        op: async (op) => {
+          saves.push(op);
+          return { ok: false, error: 'it was changed', conflict: 'changed' };
+        },
+      });
+      const file = { action: 'write-file', name: 'deploy-check', file: 'references/a.md', content: 'a' };
+      const post = (body: unknown): Promise<Response> =>
+        fetch(`${base}/api/skills/op`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body: JSON.stringify(body) });
+
+      const refused = await post({ ...file, fileVersion: '0123456789ab' });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({ ok: false, error: 'it was changed', conflict: 'changed' });
+      await post(file);
+      expect(saves).toEqual([{ ...file, fileVersion: '0123456789ab' }, file]);
+      for (const bad of ['', '*', null, true, '0123456789abcdef']) {
+        expect((await post({ ...file, fileVersion: bad })).status, String(bad)).toBe(400);
+      }
+      expect((await post({ ...file, force: true })).status).toBe(400);
+      expect(saves).toHaveLength(2);
+    });
+
     it('is behind the session like every other route', async () => {
       const { base } = await boot();
       expect((await fetch(`${base}/api/skills`)).status).toBe(401);

@@ -195,7 +195,11 @@ opens the skill for editing, with the same two switches beside **Pin**:
 - **New** creates a skill from a name, a one-line description and an optional body.
 - **Edit** changes `SKILL.md` or any file under `references/`, `templates/` or `scripts/`;
   **New file** adds one. Saving `SKILL.md` carries the version the page read, so the same
-  read-before-write rule as `patch` applies, and a refusal says the current version.
+  read-before-write rule as `patch` applies, and a refusal says the current version. Saving any
+  other file carries that file's own version: if an agent, the automatic review or a commit changed
+  or removed it since you opened it, the save is refused, what you typed stays in the editor and
+  what they wrote stays in the skill. A change to the rest of the skill does not get in the way.
+  **New file** is refused at a path that already has a file.
 - **History** lists every commit that touched the skill; **Restore this version** is `revert`, and
   is itself recorded as a new change.
 

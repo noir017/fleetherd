@@ -701,6 +701,11 @@ export function skillVersionOf(files: Map<string, Buffer>): string {
   return hash.digest('hex').slice(0, 12);
 }
 
+/** One file's own version, over its bytes: what a save made from an open file names (WriteFileInput.expected). */
+export function skillFileVersion(data: string | Buffer): string {
+  return createHash('sha256').update(data).digest('hex').slice(0, 12);
+}
+
 export function skillVersion(name: string, dir = configDir()): string {
   return skillVersionOf(readSkillFiles(name, dir));
 }
@@ -1103,14 +1108,51 @@ function countOccurrences(text: string, needle: string): number {
   return count;
 }
 
+export type SkillFileConflict = 'changed' | 'gone' | 'exists';
+
+/** A write refused because the file is not what its writer read; `conflict` is for a page that words it itself. */
+export class SkillFileConflictError extends Error {
+  constructor(
+    message: string,
+    readonly conflict: SkillFileConflict
+  ) {
+    super(message);
+    this.name = 'SkillFileConflictError';
+  }
+}
+
 export interface WriteFileInput {
   name: string;
   file: string;
   content: string;
+  /**
+   * What the writer read: the file's `skillFileVersion`, or null for no file there. Any other file is
+   * left alone (SkillFileConflictError). Absent, whatever is there is replaced: `fleetherd skills
+   * write-file` and the automatic review, which has rules of its own. The web UI always gives it.
+   */
+  expected?: string | null;
   /** A line for the commit — the review's reason, when there is one. */
   note?: string;
   by?: SkillChangeBy;
   now?: number;
+}
+
+/** Read from the disk, not from the skill's list of files, which leaves out a link. */
+function assertFileAsRead(name: string, rel: string, expected: string | null, dir: string): void {
+  let now: string | null = null;
+  try {
+    now = skillFileVersion(fs.readFileSync(path.join(skillDir(name, dir), ...rel.split('/'))));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  if (now === expected) return;
+  if (expected === null) {
+    throw new SkillFileConflictError(`"${name}" already has a file ${rel}; open it to change it. Nothing was written.`, 'exists');
+  }
+  if (now === null) {
+    throw new SkillFileConflictError(`${rel} of "${name}" was removed since it was read. Nothing was written.`, 'gone');
+  }
+  throw new SkillFileConflictError(`${rel} of "${name}" was changed since it was read. Nothing was written.`, 'changed');
 }
 
 /** Write one reference, template or script. */
@@ -1120,6 +1162,7 @@ export function writeSkillFile(input: WriteFileInput, dir = configDir()): SkillR
   requireActive(name, dir);
   const bytes = Buffer.byteLength(input.content);
   if (bytes > MAX_EXTRA_BYTES) throw new Error(`${rel} is ${bytes} bytes, over the ${MAX_EXTRA_BYTES}-byte limit`);
+  if (input.expected !== undefined) assertFileAsRead(name, rel, input.expected, dir);
   ensureRepo(dir);
   const files = readSkillFiles(name, dir);
   const before = skillVersionOf(files);
@@ -1395,17 +1438,31 @@ function beforeFiles(root: string, rev: string, name: string): Map<string, Buffe
   return new Map();
 }
 
+export interface ShownSkillFile {
+  name: string;
+  file: string;
+  version: string;
+  status: SkillStatus;
+  content: string;
+}
+
 /** What `show` prints: one file, and the version every later `patch` has to name. */
-export function showSkill(name: string, file: string | undefined, dir = configDir()): { name: string; file: string; version: string; status: SkillStatus; content: string } {
+export function showSkill(name: string, file: string | undefined, dir = configDir()): ShownSkillFile {
+  const { fileVersion: _fileVersion, ...shown } = openSkillFile(name, file, dir);
+  return shown;
+}
+
+/** `showSkill` for an editor: also the file's own version, taken from the very bytes `content` is. */
+export function openSkillFile(name: string, file: string | undefined, dir = configDir()): ShownSkillFile & { fileVersion: string } {
   const clean = validateSkillName(name);
   const active = fs.existsSync(skillDir(clean, dir));
   const root = active ? skillDir(clean, dir) : archivedDir(clean, dir);
   if (!active && !fs.existsSync(root)) throw new Error(`no skill named "${clean}"; \`fleetherd skills list\` shows them`);
   const rel = file === undefined || file === SKILL_FILE ? SKILL_FILE : validateFilePath(file);
   const target = path.join(root, ...rel.split('/'));
-  let content: string;
+  let data: Buffer;
   try {
-    content = fs.readFileSync(target, 'utf8');
+    data = fs.readFileSync(target);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`"${clean}" has no ${rel}`);
     throw e;
@@ -1417,6 +1474,7 @@ export function showSkill(name: string, file: string | undefined, dir = configDi
     file: rel,
     version: skillVersionOf(files),
     status: derivedStatus(usage, !active),
-    content,
+    content: data.toString('utf8'),
+    fileVersion: skillFileVersion(data),
   };
 }

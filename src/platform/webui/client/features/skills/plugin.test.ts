@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillPanelDetail, SkillPanelEntry, SkillPanelOp } from '../../../../workbench.js';
 import type { CodeViewApi, EditorHandle, EditorOptions } from '../../../codeview/app.js';
 import { Emitter } from '../../base/event.js';
+import { setLocale } from '../../i18n/index.js';
 import { PluginManager } from '../../plugins/host.js';
 import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from '../../plugins/registry.js';
 import { type ApiClient, ApiError } from '../../services/api.js';
@@ -52,6 +56,7 @@ function makeDetail(
       path: 'SKILL.md',
       content: `---\nname: ${skill.name}\n---\n# Instructions\n`,
       version: skill.version,
+      fileVersion: 'f1f1f1f1',
     },
     history: [
       {
@@ -186,9 +191,19 @@ function createHarness(opts: HarnessOptions = {}) {
   };
 }
 
-/** The store as the daemon keeps it: one version over every file, and a patch refused from any other. */
+/**
+ * The store as the daemon keeps it: one version over every file, a patch refused from any other, and one
+ * of each file's own, which a save of that file names; without one it is a new file.
+ */
 function fakeSkillStore(files: Record<string, string>) {
   const versionOf = (): string => JSON.stringify(files);
+  const fileVersionOf = (content: string): string => `of ${content}`;
+  const conflictOf = (op: Extract<SkillPanelOp, { action: 'write-file' }>): SkillOpResponse['conflict'] => {
+    const now = files[op.file];
+    if (op.fileVersion === undefined) return now === undefined ? undefined : 'exists';
+    if (now === undefined) return 'gone';
+    return op.fileVersion === fileVersionOf(now) ? undefined : 'changed';
+  };
   let pinned = false;
   const entry = (): SkillPanelEntry => makeSkill({ name: 'beta-library', pinned, version: versionOf() });
   const run = (op: SkillPanelOp): SkillOpResponse => {
@@ -197,13 +212,17 @@ function fakeSkillStore(files: Record<string, string>) {
       const content = files[path];
       if (content === undefined) return { ok: false, error: `no ${path}` };
       const listed = Object.keys(files).map((name) => ({ path: name, size: files[name]!.length }));
-      return { ok: true, skills: [entry()], detail: makeDetail(entry(), { files: listed, file: { path, content, version: versionOf() } }) };
+      return { ok: true, skills: [entry()], detail: makeDetail(entry(), { files: listed, file: { path, content, version: versionOf(), fileVersion: fileVersionOf(content) } }) };
     }
     if (op.action === 'patch') {
       if (op.version !== versionOf()) return { ok: false, error: 'version mismatch' };
       files['SKILL.md'] = op.content;
-    } else if (op.action === 'write-file') files[op.file] = op.content;
-    else if (op.action === 'remove-file') delete files[op.file];
+    } else if (op.action === 'write-file') {
+      const conflict = conflictOf(op);
+      if (conflict) return { ok: false, error: `${op.file}: ${conflict}`, conflict };
+      files[op.file] = op.content;
+      return { ok: true, skills: [entry()], fileVersion: fileVersionOf(op.content) };
+    } else if (op.action === 'remove-file') delete files[op.file];
     else if (op.action === 'pin') pinned = op.pinned;
     return { ok: true, skills: [entry()] };
   };
@@ -454,6 +473,7 @@ describe('features/skills plugin', () => {
                 path,
                 content: path === 'SKILL.md' ? currentContent : 'Secondary file content',
                 version: currentSkill.version,
+                fileVersion: 'f1f1f1f1',
               },
             }),
           };
@@ -1134,6 +1154,203 @@ describe('features/skills editor: text that is not saved', () => {
     await e.click(FILE_MD);
     expect(e.openFile()).toBe('SKILL.md');
     expect(e.asked).toEqual([]);
+    e.cleanup();
+  });
+});
+
+// Security invariant 8, for the files beside SKILL.md: the gateway refuses, and the page says so.
+describe('features/skills editor: a file that is not SKILL.md, changed elsewhere', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    setLocale('en');
+  });
+
+  const CHANGED = 'references/a.md was changed elsewhere since you opened it';
+  const openA = async (deps: SkillsPluginDeps = {}) => {
+    const e = await openSkillEditor(deps);
+    await e.click(FILE_A);
+    return e;
+  };
+
+  it.each([
+    ['at once', null],
+    ['after a refresh', REFRESH],
+    ['after a pin', PIN],
+    ['after the open file was clicked', FILE_A],
+  ])('is not written over: refused %s, with the typed text and the other one both kept', async (_when, sel) => {
+    const e = await openA();
+    e.type('aaa, edited');
+    e.store.files['references/a.md'] = 'changed by an agent meanwhile';
+    if (sel) await e.click(sel);
+    await e.click(SAVE);
+    expect(e.error()).toContain(CHANGED);
+    expect(e.store.files['references/a.md']).toBe('changed by an agent meanwhile');
+    expect([e.openFile(), e.box.value]).toEqual(['references/a.md', 'aaa, edited']);
+    expect(e.editor.unsaved!()).not.toBeNull();
+
+    // Pressing it again does not get past it; Discard shows what the file holds now, which can be saved.
+    await e.click(SAVE);
+    expect(e.store.files['references/a.md']).toBe('changed by an agent meanwhile');
+    await e.click('[data-sop="discard"]');
+    expect([e.error(), e.box.value]).toEqual([null, 'changed by an agent meanwhile']);
+    expect(e.editor.unsaved!()).toBeNull();
+    e.type('both');
+    await e.click(SAVE);
+    expect([e.error(), e.store.files['references/a.md']]).toEqual([null, 'both']);
+    e.cleanup();
+  });
+
+  it('says so in Chinese too', async () => {
+    const e = await openA();
+    setLocale('zh-CN');
+    e.type('aaa, edited');
+    expect(e.$('.fh-skill-ed-box-dim').textContent).toBe('有未保存的改动 · 这个文件在别处改过会拒绝保存');
+    e.store.files['references/a.md'] = 'changed elsewhere';
+    await e.click(SAVE);
+    expect(e.error()).toContain('references/a.md 在你打开之后被别处改过');
+    e.cleanup();
+  });
+
+  it('is not brought back when it was removed elsewhere', async () => {
+    const e = await openA();
+    e.type('aaa, edited');
+    delete e.store.files['references/a.md'];
+    await e.click(SAVE);
+    expect(e.error()).toContain('references/a.md was removed elsewhere');
+    expect(e.store.files).toEqual({ 'SKILL.md': 'main' });
+    expect(e.box.value).toBe('aaa, edited');
+    e.cleanup();
+  });
+
+  it('is saved, twice in a row too, when only the rest of the skill changed', async () => {
+    const e = await openA();
+    e.type('aaa, edited');
+    e.store.files['SKILL.md'] = 'changed elsewhere';
+    e.store.files['references/b.md'] = 'new elsewhere';
+    await e.click(SAVE);
+    expect([e.error(), e.store.files['references/a.md']]).toEqual([null, 'aaa, edited']);
+    e.type('aaa, edited twice');
+    await e.click(SAVE);
+    expect([e.error(), e.store.files['references/a.md']]).toEqual([null, 'aaa, edited twice']);
+    expect(e.store.files['SKILL.md']).toBe('changed elsewhere');
+    e.cleanup();
+  });
+
+  it.each([
+    ['an open file', 'references/a.md', async () => {}],
+    [
+      'a new one',
+      'references/b.md',
+      async (e: Awaited<ReturnType<typeof openSkillEditor>>) => {
+        await e.click(NEW_FILE);
+        e.typePath('references/b.md');
+      },
+    ],
+  ])('saves %s again when it could not be read back after the save before', async (_what, path, start) => {
+    const e = await openA();
+    await start(e);
+    e.type('one');
+    e.hold('write-file');
+    await e.click(SAVE);
+    e.state.fail = offline;
+    await e.release();
+    expect(e.error()).toContain('Could not reach the daemon');
+    delete e.state.fail;
+    e.type('two');
+    await e.click(SAVE);
+    expect([e.error(), e.store.files[path]]).toEqual([null, 'two']);
+    e.cleanup();
+  });
+
+  it('is refused when it was changed elsewhere right after a save it was typed during', async () => {
+    const e = await openA();
+    e.type('one');
+    e.hold('write-file');
+    await e.click(SAVE);
+    e.type('one, and more');
+    e.store.files['references/a.md'] = 'changed elsewhere';
+    await e.release();
+    await e.click(SAVE);
+    expect(e.error()).toContain(CHANGED);
+    expect(e.store.files['references/a.md']).toBe('changed elsewhere');
+    expect(e.box.value).toBe('one, and more');
+    e.cleanup();
+  });
+
+  it('is not written over by a new file given its path, which another path then takes', async () => {
+    const e = await openA();
+    await e.click(NEW_FILE);
+    e.typePath('references/a.md');
+    e.type('new');
+    expect(e.$('.fh-skill-ed-box-dim').textContent).toBe('Unsaved changes · refused if there is already a file at this path');
+    await e.click(SAVE);
+    expect(e.error()).toContain('There is already a file at references/a.md');
+    expect(e.store.files['references/a.md']).toBe('aaa');
+    expect([e.$<HTMLInputElement>('#fh-skill-ed-path').value, e.box.value]).toEqual(['references/a.md', 'new']);
+
+    e.typePath('references/b.md');
+    await e.click(SAVE);
+    expect(e.error()).toBeNull();
+    expect(e.store.files).toEqual({ 'SKILL.md': 'main', 'references/a.md': 'aaa', 'references/b.md': 'new' });
+    e.cleanup();
+  });
+});
+
+// The editor is under the properties and the files, so whoever types in it has scrolled past the top of the page.
+describe('features/skills editor: a refused save is said where it is seen', () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../styles/skills.css'), 'utf8');
+  afterEach(() => {
+    document.head.innerHTML = '';
+    document.body.innerHTML = '';
+  });
+
+  const scrollsAway = (from: Element, editor: HTMLElement): boolean => {
+    for (let el: Element | null = from; el && editor.contains(el); el = el.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(el).overflow)) return true;
+    }
+    return false;
+  };
+
+  it.each<[string, string, (e: Awaited<ReturnType<typeof openSkillEditor>>) => void]>([
+    ['changed', FILE_A, (e) => (e.store.files['references/a.md'] = 'changed elsewhere')],
+    ['removed', FILE_A, (e) => delete e.store.files['references/a.md']],
+    ['already there', NEW_FILE, (e) => e.typePath('references/a.md')],
+  ])('%s', async (_what, open, meanwhile) => {
+    document.head.appendChild(document.createElement('style')).textContent = css;
+    const e = await openSkillEditor();
+    await e.click(open);
+    e.type('typed');
+    meanwhile(e);
+    for (const _press of ['once', 'again']) {
+      await e.click(SAVE);
+      expect(e.error()).toContain('references/a.md');
+      expect(scrollsAway(e.box, e.editor.element)).toBe(true);
+      expect(scrollsAway(e.$('.fh-notice--err'), e.editor.element)).toBe(false);
+      expect(e.box.value).toBe('typed');
+    }
+    await e.click('.fh-notice-dismiss');
+    expect(e.error()).toBeNull();
+    expect(e.box.value).toBe('typed');
+    e.cleanup();
+  });
+
+  it('takes its room from the page without moving the line being typed', async () => {
+    const e = await openSkillEditor();
+    await e.click(FILE_A);
+    e.type('typed');
+    const host = e.$('.fh-skill-ed-notice-host');
+    Object.defineProperty(host, 'offsetHeight', { get: () => (host.querySelector('.fh-notice') ? 57 : 0) });
+    const page = e.$('.fh-skill-ed-page');
+    page.scrollTop = 1500;
+    e.store.files['references/a.md'] = 'changed elsewhere';
+    for (const _press of ['once', 'again']) {
+      await e.click(SAVE);
+      expect(page.scrollTop).toBe(1557);
+    }
+    e.type('typed, and more');
+    expect(page.scrollTop).toBe(1557);
+    await e.click('.fh-notice-dismiss');
+    expect(page.scrollTop).toBe(1500);
     e.cleanup();
   });
 });

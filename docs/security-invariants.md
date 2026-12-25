@@ -272,12 +272,15 @@ agent start the gateway delivers the active ones to every host and links them in
 skill directory. So a skill is one agent writing instructions another agent will follow — the first
 such path in this project, and the reason the write side is not a plain file edit. What keeps it
 answerable: names, paths and `SKILL.md` are validated before anything is written; `patch` must carry
-the version `show` printed, so a stale edit is refused rather than silently undoing a newer one;
-every change is a commit in the skills repository and `revert` puts the files before it back; an
-archived skill is taken off every host; and the conversation that created a skill is told when it is
-archived. `access.allowFrom` remains the only gate on who can talk to the bot, so it is also the
-gate on who can write a skill — keep it to people you trust, and do not add another writer without
-the same validation and history.
+the version `show` printed, so a stale edit is refused rather than silently undoing a newer one; the
+web UI's page saves a file beside `SKILL.md` with that file's own version (`expected` in
+`writeSkillFile`), and without one only where there is no file, so it never replaces what the person
+has not read (`fleetherd skills write-file` replaces what is there, and the review checks before it
+calls); every change is a commit in the skills repository and `revert` puts the files before it
+back; an archived skill is taken off every host; and the conversation that created a skill is told
+when it is archived. `access.allowFrom` remains the only gate on who can talk to the bot, so it is
+also the gate on who can write a skill — keep it to people you trust, and do not add another writer
+without the same validation and history.
 
 **The second writer is the automatic review** (`daemon/review.ts`, `docs/skills.md#auto-review`). It
 is not a person and has no conversation to be trusted in, so it is held to the same rules plus two

@@ -12,10 +12,12 @@ import { readQueryEvents, summarizeQueries, type SearchOutcome } from './skill-q
 /** How many of each kind of search the page lists. */
 const SEARCHES_SHOWN = 10;
 import {
+  SkillFileConflictError,
   archiveSkill,
   createSkill,
   listSkillFiles,
   listSkills,
+  openSkillFile,
   patchSkill,
   pinSkill,
   removeSkillFile,
@@ -24,7 +26,7 @@ import {
   setCategory,
   setResident,
   setResidentAgents,
-  showSkill,
+  skillFileVersion,
   skillHistory,
   writeSkillFile,
   type SkillChangeBy,
@@ -82,6 +84,8 @@ export interface SkillsPanelOptions {
   agents?: () => string[];
 }
 
+type SkillPanelDone = Extract<SkillPanelResult, { ok: true }>;
+
 /** A change made on the page is a person's: the commit says `fleetherd-web`. */
 const PERSON: SkillChangeBy = { kind: 'person' };
 
@@ -91,19 +95,19 @@ export function buildSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel 
   const list = (): SkillPanelEntry[] => listSkills(root()).map(entryOf);
 
   const detailOf = (name: string, file: string | undefined): SkillPanelDetail => {
-    const shown = showSkill(name, file, root());
+    const shown = openSkillFile(name, file, root());
     const record = listSkills(root()).find((s) => s.name === shown.name);
     if (!record) throw new Error(`no skill named "${shown.name}"`);
     return {
       skill: entryOf(record),
       files: listSkillFiles(name, root()),
-      file: { path: shown.file, content: shown.content, version: shown.version },
+      file: { path: shown.file, content: shown.content, version: shown.version, fileVersion: shown.fileVersion },
       history: skillHistory(name, root()),
     };
   };
 
-  const done = (): SkillPanelResult => ({ ok: true, skills: list() });
-  const write = async (fn: () => unknown): Promise<SkillPanelResult> => {
+  const done = (): SkillPanelDone => ({ ok: true, skills: list() });
+  const write = async (fn: () => unknown): Promise<SkillPanelDone> => {
     await (options.write ? options.write(fn) : fn());
     return done();
   };
@@ -138,10 +142,13 @@ export function buildSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel 
             return await write(() =>
               patchSkill({ name: request.name, version: request.version, content: request.content, by: PERSON }, root())
             );
-          case 'write-file':
-            return await write(() =>
-              writeSkillFile({ name: request.name, file: request.file, content: request.content, by: PERSON }, root())
-            );
+          case 'write-file': {
+            // Security invariant 8: no version means a new file, never "whatever is there".
+            const expected = request.fileVersion ?? null;
+            const { name, file, content } = request;
+            const saved = await write(() => writeSkillFile({ name, file, content, expected, by: PERSON }, root()));
+            return { ...saved, fileVersion: skillFileVersion(content) };
+          }
           case 'remove-file':
             return await write(() => removeSkillFile({ name: request.name, file: request.file, by: PERSON }, root()));
           case 'archive': {
@@ -175,7 +182,11 @@ export function buildSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel 
           }
         }
       } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+        return {
+          ok: false,
+          error: e instanceof Error ? e.message : String(e),
+          ...(e instanceof SkillFileConflictError ? { conflict: e.conflict } : {}),
+        };
       }
     },
   };
