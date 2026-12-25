@@ -17,6 +17,13 @@ All notable changes to this project are documented here. The format is based on
   what a connected one runs; agents see it in `schedule list` and `show`. See
   [Scheduled tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
 
+### Changed
+
+- **A file's link you paste into a message is gone from it once the file goes along.** The agent had the file and
+  still tried to open the address, which is behind the page's login. Now it reads your words and the file: a link
+  with a line to itself leaves nothing, one in a sentence leaves the file's name. Your message looks the same way on the
+  page, and a topic that begins with a link is named by the file.
+
 ## [3.117.0] - 2026-12-25
 
 ### Changed

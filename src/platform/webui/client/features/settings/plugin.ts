@@ -178,6 +178,7 @@ function createSettingsRuntime(ctx: PluginContext, deps: SettingsPluginDeps): Se
       title,
       text,
       post: (path, body, tries) => postFn(path, body, tries),
+      fetchFn: deps.fetchFn,
       onPaintTree: (src) => treePainters.get(src)?.(),
       onClose: onRefresh,
     });

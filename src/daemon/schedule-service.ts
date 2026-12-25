@@ -15,6 +15,8 @@ import {
   formatDay,
   formatDuration,
   formatInZone,
+  HOST_WAIT_MS,
+  hostAwayText,
   LOG_STAMP_RE,
   nextRunOf,
   normalizeTags,
@@ -34,6 +36,7 @@ import {
   withAddDefaults,
   type BashOutcome,
   type EditTaskInput,
+  type HostAway,
   type NewTaskContext,
   type NewTaskInput,
   type ScheduleDaySession,
@@ -46,7 +49,7 @@ import { cardText, taskCard, type TaskCardVerb } from '../core/schedule-card.js'
 import { commandResult, replyResult } from '../core/schedule-result.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { RunResult } from '../remote/host.js';
+import type { RemoteHost, RunResult } from '../remote/host.js';
 import type { ConversationId } from '../types.js';
 import type { ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../ipc/protocol.js';
 import type { ScheduleLogResult } from '../ipc/protocol.js';
@@ -59,7 +62,7 @@ import { remoteHosts } from './remote-hosts.js';
 import { reachable, ScheduleOutbox, type Destination, type Outgoing } from './schedule-outbox.js';
 import { ScheduleArchive } from './schedule-archive.js';
 import type { ScheduleStore } from './schedule-store.js';
-import { capped, Scheduler, type ScheduleExecutor, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
+import { capped, Scheduler, STILL_GOING, type ScheduleExecutor, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
 
 export type { Destination } from './schedule-outbox.js';
 
@@ -144,6 +147,10 @@ export class ScheduleService {
    * ends with the process, and a restart still waits for it.
    */
   private readonly onHost = new Map<string, { host: string; rid: string; planned: number }>();
+  /** Prompt runs waiting for their agent's host: no turn yet, so a restart has to be told of them here. */
+  private waitingForHost = 0;
+  /** Task → the last wake it has for an agent whose host is away, until that is back (wakeOrHold). In memory only. */
+  private readonly heldWakes = new Map<string, { host: RemoteHost; wake: () => Promise<unknown>; release: () => void }>();
   /** What the previous process handed over (takeBack), until resumeCarried() puts it in flight. */
   private claimed: ClaimedRun[] = [];
   /** Tasks that ended more than a day ago, to read and delete only. */
@@ -1065,9 +1072,9 @@ export class ScheduleService {
     return this.onHost.has(id);
   }
 
-  /** Bash runs a restart has to wait for: on this machine, or not yet on their host. */
+  /** Runs a restart has to wait for: a command on this machine or not yet on its host, a prompt whose agent's host is away. */
   runsHoldingRestart(): number {
-    return this.scheduler.inFlightBash((id) => !this.onHost.has(id));
+    return this.scheduler.inFlightBash((id) => !this.onHost.has(id)) + this.waitingForHost;
   }
 
   /**
@@ -1091,7 +1098,7 @@ export class ScheduleService {
   takeBack(runs: readonly CarriedRun[]): void {
     for (const run of runs) {
       const abort = new AbortController();
-      const answer = remoteHosts.get(run.host)?.takeBackRun(run.rid, abort.signal);
+      const answer = remoteHosts.get(run.host)?.takeBackRun(run.rid, abort.signal, this.carriedWait(run));
       // It can fail (a replaced host daemon) before resumeCarried() awaits it; that is read there.
       answer?.catch(() => undefined);
       this.claimed.push({ run, answer, abort });
@@ -1100,6 +1107,16 @@ export class ScheduleService {
       const taken = this.claimed.filter((c) => c.answer).length;
       console.log(`[handover] took back ${taken} of the ${runs.length} scheduled run(s) the previous process left running`);
     }
+  }
+
+  /**
+   * How long a carried run's answer may still take: what it had left, its wait for the host before it
+   * was sent included, and HOST_WAIT_MS at least, for the host to come to this process.
+   */
+  private carriedWait(run: CarriedRun): number {
+    const task = this.store.get(run.task);
+    const timeoutMs = task?.run.kind === 'bash' ? task.run.timeoutMs : 0;
+    return Math.max(HOST_WAIT_MS, run.startedAt + HOST_WAIT_MS + timeoutMs + HOST_WAIT_MS - this.clock.now());
   }
 
   /** Put what takeBack claimed in flight: once the platforms are up, before the scheduler starts. */
@@ -1177,7 +1194,7 @@ export class ScheduleService {
       this.assertNotCoordinationTopic(task);
       this.assertNotIteration(task);
       if (task.run.kind === 'bash') return await this.runBash(task, task.run, platform, planned, signal);
-      return await this.runAgent(task, task.run, platform, planned);
+      return await this.runAgent(task, task.run, platform, planned, signal);
     } catch (e) {
       return { status: 'failed', error: e instanceof Error ? e.message : String(e) };
     }
@@ -1248,8 +1265,9 @@ export class ScheduleService {
         lost = await this.deliverBashOutput(task, dest.address, { text, ...marks.result }, attach ? r.logFile : undefined, stamp);
       }
       if (woke) {
-        wake.started = dest.key === task.conversation;
-        const wakeResult = await this.runBashWake(task, run, dest, outcome, planned, marks.unwoken);
+        const wakeResult = await this.wakeOrHold(task, run, dest, { gone: r.hostAway, planned, signal, wake }, () =>
+          this.runBashWake(task, run, dest, outcome, planned, marks.unwoken)
+        );
         if (wakeResult.modelError) {
           return { status: 'failed', error: withNote(lost, wakeResult.modelError), conversation: dest.key, ...bashOutput };
         }
@@ -1260,7 +1278,7 @@ export class ScheduleService {
           status,
           ...optional('error', withNote(lost ?? wakeResult.lost, error)),
           conversation: dest.key,
-          woke: true,
+          woke: wake.held !== 'again',
           ...bashOutput,
         };
       }
@@ -1271,7 +1289,7 @@ export class ScheduleService {
         ...bashOutput,
       };
     } finally {
-      if (dest.ephemeral && dest.key) this.registry.releaseScheduled(dest.key);
+      if (dest.ephemeral && dest.key && !wake.held) this.registry.releaseScheduled(dest.key);
     }
   }
 
@@ -1304,7 +1322,7 @@ export class ScheduleService {
         if (answer) onHost(carried.host, carried.rid);
         result = await resumeRemoteBashCommand(answer, { ...opts, lostWhy: `not taken back from host "${carried.host}"` });
       } else if (host) {
-        result = await runRemoteBashCommand(host, { ...opts, onSent: (rid) => onHost(host.id, rid) });
+        result = await runRemoteBashCommand(host, { ...opts, onSent: (rid) => onHost(host.id, rid), hostWaitMs: HOST_WAIT_MS });
       } else {
         result = await runBashCommand(opts);
       }
@@ -1503,6 +1521,72 @@ export class ScheduleService {
     }
   }
 
+  /** Who a matching command wakes in the conversation at `key`. */
+  private wakeAgent(run: Extract<ScheduleTask['run'], { kind: 'bash' }>, key: string): string {
+    return run.wake?.agent ?? this.registry.boundAgentOf(key) ?? this.config.routing.default;
+  }
+
+  /** The host `agentId` runs on, once it stayed away for `ms`. One never reached is not away: a turn fails on it at once, saying why. */
+  private async awayHost(agentId: string, ms: number, signal: AbortSignal): Promise<RemoteHost | undefined> {
+    const host = remoteHosts.hostFor(findAgent(this.config, agentId));
+    const there = !host || (await host.answers(ms, signal).catch(() => true));
+    return there || signal.aborted ? undefined : host;
+  }
+
+  /**
+   * Wake the agent, or, with its host away, leave that for when the host is back: the run would
+   * otherwise last as long as the outage and have every later one skipped. Usually it is the host the
+   * command was for, waited for already. One wake a task, its latest, counted once; the topic asks for
+   * the person meanwhile.
+   */
+  private async wakeOrHold(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    dest: { address: ConversationAddress; key?: string; ephemeral?: boolean },
+    at: { gone: HostAway | undefined; planned: number; signal: AbortSignal; wake: BashProgress },
+    wakeUp: () => ReturnType<ScheduleService['runBashWake']>
+  ): ReturnType<ScheduleService['runBashWake']> {
+    const agentId = this.wakeAgent(run, dest.key!);
+    const before = this.heldWakes.get(task.id);
+    const id = findAgent(this.config, agentId)?.host;
+    const waited = id !== undefined && (id === at.gone?.host || id === before?.host.id);
+    const host = await this.awayHost(agentId, waited ? 0 : HOST_WAIT_MS, at.signal);
+    if (!host) {
+      at.wake.started = dest.key === task.conversation;
+      return wakeUp();
+    }
+    const release = (): void => {
+      if (dest.ephemeral && dest.key) this.registry.releaseScheduled(dest.key);
+    };
+    before?.release();
+    this.heldWakes.set(task.id, { host, wake: wakeUp, release });
+    at.wake.held = before?.host === host ? 'again' : 'first';
+    if (at.wake.held === 'again') return {};
+    void this.wakeOnceBack(task, host);
+    if (run.notify === 'never') return {};
+    const say = (locale: Locale): string => tWorkflows(locale, 'schedule.host.wakeWaits', { host: host.id, agent: agentId });
+    const mark = { own: true, said: say(localeOf(this.config)) };
+    return optional('lost', await this.reportFailure(task, dest.address, 'failed', say('en'), at.planned, mark));
+  }
+
+  private async wakeOnceBack(task: ScheduleTask, host: RemoteHost): Promise<void> {
+    const back = await host.answers(undefined).catch(() => false);
+    const held = this.heldWakes.get(task.id);
+    if (held?.host !== host) return;
+    this.heldWakes.delete(task.id);
+    try {
+      if (!back || !this.get(task.id)) return;
+      // Hours may have passed: the topic can have become another's meanwhile.
+      this.assertNotCoordinationTopic(task);
+      this.assertNotIteration(task);
+      await held.wake();
+    } catch (e) {
+      warn('wake its agent was owed', e);
+    } finally {
+      held.release();
+    }
+  }
+
   /** `unwoken`: whether to mark the topic failed when no turn runs to report the command's failure, by what stopped it. */
   private async runBashWake(
     task: ScheduleTask,
@@ -1513,7 +1597,7 @@ export class ScheduleService {
     unwoken: { noModel: boolean; refused: boolean }
   ): Promise<{ modelError?: string; reported?: string; lost?: string }> {
     const key = dest.key!;
-    const agentId = run.wake?.agent ?? this.registry.boundAgentOf(key) ?? this.config.routing.default;
+    const agentId = this.wakeAgent(run, key);
     if (run.wake?.model && (run.session === 'new' || (run.session === 'daily' && !dest.reusedDay?.personModel))) {
       const why = await this.registry.applyScheduledModel(key, task.target.platform, agentId, run.wake.model);
       if (why) return { modelError: withNote(await this.reportFailure(task, dest.address, 'failed', why, planned, { own: unwoken.noModel }), why) };
@@ -1531,12 +1615,58 @@ export class ScheduleService {
     return reported !== undefined ? { reported: withNote(lost, turnResult.error ?? reported) } : optional('lost', lost);
   }
 
+  /**
+   * A prompt run's wait for its agent's host, before anything is opened, said or sent for it; the
+   * run's result when it ends there. The failure is said where the run would have been: a fixed
+   * session's conversation or the day's topic, else as one with no topic of its own.
+   */
+  private async waitForAgentHost(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'agent' }>,
+    platform: PlatformAdapter,
+    planned: number,
+    signal: AbortSignal
+  ): Promise<ScheduleRunResult | undefined> {
+    this.waitingForHost++;
+    const host = await this.awayHost(run.agent, HOST_WAIT_MS, signal).finally(() => this.waitingForHost--);
+    if (signal.aborted) return { status: 'interrupted', error: tWorkflows('en', 'schedule.bash.stopped') };
+    // Ten minutes on, the topic can have become another's.
+    this.assertNotCoordinationTopic(task);
+    this.assertNotIteration(task);
+    if (!host) return undefined;
+    const away: HostAway = { host: host.id, sent: false };
+    const why = hostAwayText(away);
+    const own = this.ownTopicNow(task, platform, planned);
+    const address = own ?? (platform.capabilities.topicOnly === true ? { channel: task.target.channel } : targetAddress(task));
+    const mark = { own: own !== undefined, said: hostAwayText(away, localeOf(this.config)) };
+    return { status: 'failed', error: withNote(await this.reportFailure(task, address, 'failed', why, planned, mark), why) };
+  }
+
+  /** The conversation a prompt run would join: its own, or the day's topic if there is one. A `new` one has none yet. */
+  private ownTopicNow(task: ScheduleTask, platform: PlatformAdapter, planned: number): ConversationAddress | undefined {
+    const session = this.sessionNow(task, platform);
+    if (session === 'fixed') return targetAddress(task);
+    const day = session === 'daily' ? this.store.get(task.id)?.daySession : undefined;
+    return day?.day === formatDay(planned, task.when.tz) && reachable(platform, day.address) ? day.address : undefined;
+  }
+
   private async runAgent(
     task: ScheduleTask,
     run: Extract<ScheduleTask['run'], { kind: 'agent' }>,
     platform: PlatformAdapter,
-    planned: number
+    planned: number,
+    signal: AbortSignal
   ): Promise<ScheduleRunResult> {
+    if (this.sessionNow(task, platform) === 'fixed') {
+      const bound = this.registry.boundAgentOf(task.conversation!);
+      if (bound !== undefined && bound !== run.agent) {
+        // A topic keeps its agent; after /new the user may have given it another on purpose.
+        const why = `this topic is now answered by ${bound}, not ${run.agent}`;
+        return { status: 'failed', error: withNote(await this.reportFailure(task, targetAddress(task), 'skipped', why, planned), why) };
+      }
+    }
+    const missing = await this.waitForAgentHost(task, run, platform, planned, signal);
+    if (missing) return missing;
     // Sent exactly as it was registered, with nothing marking it as scheduled: the agent wrote this
     // prompt itself when it added the task, so it already says what to do, and a gateway preamble
     // would be the only text in the conversation the agent did not get from a person or itself.
@@ -1545,12 +1675,6 @@ export class ScheduleService {
     const session = this.sessionNow(task, platform);
     if (session === 'fixed') {
       const key = task.conversation!;
-      const bound = this.registry.boundAgentOf(key);
-      if (bound !== undefined && bound !== run.agent) {
-        // A topic keeps its agent; after /new the user may have given it another on purpose.
-        const why = `this topic is now answered by ${bound}, not ${run.agent}`;
-        return { status: 'failed', error: withNote(await this.reportFailure(task, targetAddress(task), 'skipped', why, planned), why) };
-      }
       const locale = localeOf(this.config);
       await platform.sendMessage(targetAddress(task), runNoticeText(task, planned, locale)).catch((e) => warn('run notice', e));
       const result = await this.runPrompt(task, {
@@ -1714,6 +1838,7 @@ export class ScheduleService {
    *
    * `mark.status` is how the run's record reads where `verb` does not say: a run not made because its
    * topic has another agent is `skipped` to the chat and `failed` on record. `mark.own` as Outgoing's.
+   * `mark.said` is `why` in the gateway's language, where it has one; the record and the comparison keep `why`.
    */
   private async reportFailure(
     task: ScheduleTask,
@@ -1721,7 +1846,7 @@ export class ScheduleService {
     verb: 'failed' | 'refused' | 'skipped' | 'missed' | 'interrupted',
     why: string,
     at: number,
-    mark: { status?: ScheduleRunStatus; own?: boolean } = {}
+    mark: { status?: ScheduleRunStatus; own?: boolean; said?: string } = {}
   ): Promise<string | undefined> {
     if (saidLastTime(task, why)) return undefined;
     const locale = localeOf(this.config);
@@ -1734,9 +1859,9 @@ export class ScheduleService {
         ? 'schedule.status.skippedVerb'
         : 'schedule.status.missedVerb';
     const time = formatInZone(at, task.when.tz);
-    const text = tWorkflows(locale, 'schedule.service.missedNotice', { id: task.id, name: task.name, verb: tWorkflows(locale, verbKey), time, why });
+    const text = tWorkflows(locale, 'schedule.service.missedNotice', { id: task.id, name: task.name, verb: tWorkflows(locale, verbKey), time, why: mark.said ?? why });
     const status = mark.status ?? (verb === 'skipped' ? 'failed' : verb);
-    const line = status === 'missed' ? tWorkflows(locale, 'schedule.missedLine', { time }) : why;
+    const line = status === 'missed' ? tWorkflows(locale, 'schedule.missedLine', { time }) : (mark.said ?? why);
     const failed = countsAsFailure(task.run, { kind: 'notice', status }) ? line : undefined;
     const to = { platform: task.target.platform, address };
     return this.outbox.send(task, to, { kind: 'notice', what: `${verb} notice`, text, ...optional('failed', failed), ...optional('own', mark.own) });
@@ -1849,9 +1974,10 @@ export class ScheduleService {
   }
 }
 
-/** What of a bash run is known before it is over: whether it woke its conversation, and `ScheduleRunResult.note`. */
+/** What of a bash run is known before it is over: whether it woke its conversation or that waits for the agent's host, and `ScheduleRunResult.note`. */
 interface BashProgress {
   started: boolean;
+  held?: 'first' | 'again';
   note?: string;
 }
 
@@ -1999,10 +2125,24 @@ function withNote(note: string | undefined, error: string | undefined): string |
   return note !== undefined && error !== undefined ? `${note}; ${error}` : (note ?? error);
 }
 
-/** Whether the previous run gave this very reason: the chat was told then, and its topic marked. */
+/**
+ * Whether the previous run gave this very reason: the chat was told then, and its topic marked.
+ *
+ * A task due more often than HOST_WAIT_MS alternates two reasons for as long as its host is away, the
+ * run that waited and the ones skipped meanwhile: each is news once, not every time after the other.
+ */
 function saidLastTime(task: ScheduleTask, why: string | undefined): boolean {
-  return why !== undefined && task.lastRun?.error === capped(why);
+  if (why === undefined) return false;
+  const said = capped(why);
+  if (task.lastRun?.error === said) return true;
+  const ofOutage = (error: string | undefined): boolean => error === STILL_GOING || (error !== undefined && HOST_OFFLINE_RE.test(error));
+  const runs = task.history ?? [];
+  const before = runs.findIndex((r) => !ofOutage(r.error));
+  return ofOutage(said) && runs.slice(0, before < 0 ? undefined : before).some((r) => r.error === said);
 }
+
+/** `hostAwayText` of a run that was not made, as a record keeps it. */
+const HOST_OFFLINE_RE = /^host ".+" is offline: /;
 
 /**
  * What a command's end marks failed: the topic its result lands in, and why; and, should no turn run

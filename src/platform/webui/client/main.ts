@@ -33,7 +33,8 @@ import type {
 } from './features/topic/transcript/index.js';
 import type { FilesPanelBookmark } from '../../workbench.js';
 import { LOCAL_HOST } from './features/files/helpers.js';
-import type { TopicAgentPlace } from './features/files/types.js';
+import type { FilesPluginDeps, TopicAgentPlace } from './features/files/types.js';
+import { xhrUpload } from './features/files/upload.js';
 import { isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
 import type { HistoryReadResponse } from './features/history/helpers.js';
 import { countWaiting, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
@@ -49,8 +50,9 @@ import {
 } from './plugins/builtin.js';
 import { PluginManager } from './plugins/host.js';
 import { ExternalPluginLoader, type PluginLoadFailure } from './plugins/loader.js';
+import { createExtrasLoader } from './plugins/lazy-extras.js';
 import { ContributionRegistry, WebuiEventBus } from './plugins/registry.js';
-import { createApiClient, post, type ApiClient } from './services/api.js';
+import { createApiClient, pageFetch, post, setUnauthorizedListener, type ApiClient } from './services/api.js';
 import { readBootConfig, type BootConfig } from './services/boot.js';
 import {
   collectCacheableMessages,
@@ -217,6 +219,8 @@ interface AppRuntime {
   readsService: ReadsService;
   externalPluginsStarted: boolean;
   externalPluginLoader?: ExternalPluginLoader;
+  /** The question `checkSignIn` has out, if any. */
+  signInCheck?: object;
 }
 
 function loadCacheCore(): CacheCoreBundle {
@@ -606,7 +610,7 @@ async function loadOlderPage(
   session.olderError = false;
   syncOlderIndicator(session);
   try {
-    const res = await fetch(
+    const res = await pageFetch(
       `api/messages?t=${encodeURIComponent(topicId)}&before=${encodeURIComponent(String(before))}&limit=${limit}`,
       { credentials: 'same-origin', cache: 'no-store' },
     );
@@ -1670,7 +1674,7 @@ function loadLaunchWorkdirs(
   if (opts?.atRoot) params.set('root', '1');
   if (opts?.refresh) params.set('refresh', '1');
   const here = (): boolean => seq === session.launchWdSeq && token === session.enterToken && answersFor(session, tid, token);
-  void fetch(`api/topics/workdirs?${params.toString()}`, { credentials: 'same-origin' })
+  void pageFetch(`api/topics/workdirs?${params.toString()}`, { credentials: 'same-origin' })
     .then((r) => (r.ok ? (r.json() as Promise<WorkdirScreen>) : null))
     .then((screen) => {
       if (screen && typeof screen.browsing === 'string' && !screen.error) {
@@ -1825,7 +1829,7 @@ function refreshLaunchWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: 
 function refreshLaunch(rt: AppRuntime, force = false): Promise<boolean> {
   const { state } = rt;
   if (state.launchFetch && !force) return state.launchFetch;
-  const asked = fetch(`api/launch${force ? '?refresh=1' : ''}`, { credentials: 'same-origin', cache: 'no-store' })
+  const asked = pageFetch(`api/launch${force ? '?refresh=1' : ''}`, { credentials: 'same-origin', cache: 'no-store' })
     .then((r) => (r.ok ? (r.json() as Promise<LaunchSnapshot>) : null))
     .then((snap) => {
       if (!snap || !Array.isArray(snap.roots)) return false;
@@ -2377,11 +2381,30 @@ function buildIterateDeps(rt: AppRuntime): NonNullable<BuiltinPluginsDeps['itera
   };
 }
 
+function buildFilesDeps(rt: AppRuntime, codeBlocks: (root: Element) => void): FilesPluginDeps {
+  return {
+    filesEnabled: Boolean(rt.boot.files),
+    api: rt.api,
+    codeView: rt.codeView,
+    codeBlocks,
+    overlays: rt.overlays,
+    topicAgents: () => topicAgentPlaces(rt),
+    openTopicAt: (at) => openDraftTopicAt(rt, at),
+    showComposer: () => closeMobileSidebar(rt),
+    upload: async (...args) => {
+      const res = await xhrUpload(...args);
+      if (res.status === 401) checkSignIn(rt, true);
+      return res;
+    },
+  };
+}
+
 function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
   const { boot, icons, overlays, commands, keybindings, registry, shell, storage, state, codeView, api } = rt;
   const codeBlocks = (root: Element): void => focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
   return {
     ...buildTopicPluginDeps(rt),
+    extrasLoader: createExtrasLoader({ onFailed: () => checkSignIn(rt, false) }),
     history: {
       getIcons: () => icons.icon,
       readTopic: (id) => historyOf(rt, id),
@@ -2443,6 +2466,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       getTopic: () => state.topic,
       getTopics: () => state.topics,
       post,
+      fetchFn: pageFetch,
       onReady: (bridge) => {
         state.settingsBridge = bridge;
       },
@@ -2453,16 +2477,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       filesEnabled: Boolean(boot.files),
       narrow: () => shell.getMode() !== 'desktop',
     },
-    files: {
-      filesEnabled: Boolean(boot.files),
-      api,
-      codeView,
-      codeBlocks,
-      overlays,
-      topicAgents: () => topicAgentPlaces(rt),
-      openTopicAt: (at) => openDraftTopicAt(rt, at),
-      showComposer: () => closeMobileSidebar(rt),
-    },
+    files: buildFilesDeps(rt, codeBlocks),
     terminal: {
       boot,
       toggleTool: (topicId) => shell.tools.toggle('terminal', { topicId }),
@@ -2475,7 +2490,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       boot,
       doc: document,
       win: window,
-      fetchFn: (input, init) => fetch(input, init),
+      fetchFn: pageFetch,
       notify: (msg) => shell.notify(msg),
       overlays,
       codeView,
@@ -3300,6 +3315,32 @@ function noteStreamEpoch(rt: AppRuntime, epoch: number | undefined): void {
   }
 }
 
+/** The page gives way to the login gate. It is hidden as it stands: what is typed in it is there after signing in. */
+function showGate(rt: AppRuntime): void {
+  rt.signInCheck = undefined;
+  // It may well be up still: it was admitted when it was opened, and is not asked again.
+  rt.streamClient.close();
+  rt.workbenchRoot.hidden = true;
+  if (rt.gateForm) rt.gateForm.hidden = false;
+  if (rt.gate) rt.gate.hidden = false;
+  rt.events.emit('stream.state', { state: 'closed' });
+}
+
+/**
+ * A request was answered 401 (`refused`), or failed as it would without a sign-in. Not taken at its
+ * word: a plugin's route has 401s of its own, and one can arrive after the person signed in again.
+ */
+function checkSignIn(rt: AppRuntime, refused: boolean): void {
+  if (!rt.gateForm?.hidden || rt.signInCheck) return;
+  const mine = {};
+  rt.signInCheck = mine;
+  void rt.streamClient.signedIn(!refused).then((signedIn) => {
+    if (rt.signInCheck !== mine) return;
+    rt.signInCheck = undefined;
+    if (!signedIn) showGate(rt);
+  });
+}
+
 function wireStreamAndCache(rt: AppRuntime): void {
   const { state, boot, cacheCore } = rt;
   rt.streamClient = createStreamClient({
@@ -3342,12 +3383,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
         if (s.editor) s.editor.els.noteEl.textContent = tr('chat.restarting');
       }
     },
-    onAuthExpired: () => {
-      rt.workbenchRoot.hidden = true;
-      if (rt.gateForm) rt.gateForm.hidden = false;
-      if (rt.gate) rt.gate.hidden = false;
-      rt.events.emit('stream.state', { state: 'closed' });
-    },
+    onAuthExpired: () => showGate(rt),
     onBuildOutdated: () => {
       rt.updateEmitter.fire(true);
     },
@@ -3676,6 +3712,7 @@ function bootstrap(): void {
   } as unknown as AppRuntime;
 
   wireStreamAndCache(rt);
+  setUnauthorizedListener(() => checkSignIn(rt, true));
 
   const pluginManager = new PluginManager({
     registry,

@@ -435,6 +435,7 @@ function createSettingsPair(
     text,
     inl: inlineCodeHtml,
     post: (path, body, tries) => postFn(path, body, tries),
+    fetchFn: deps.fetchFn,
   });
   instrPanelRef = instrPanel;
   return { feature, instrPanel };

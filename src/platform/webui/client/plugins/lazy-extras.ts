@@ -55,6 +55,8 @@ export interface ExtrasLoaderOptions {
   readonly doc?: Document;
   readonly importModule?: (url: string) => Promise<unknown>;
   readonly warn?: (message: string, err: unknown) => void;
+  /** A download failed. An import does not say why: a lapsed sign-in fails like a dropped connection. */
+  readonly onFailed?: () => void;
 }
 
 export interface ExtrasLoader {
@@ -137,6 +139,7 @@ export function createExtrasLoader(opts: ExtrasLoaderOptions = {}): ExtrasLoader
         failed = true;
         failures += 1;
         if (failures === 1) warnFn('workbench extras chunk unavailable:', err);
+        opts.onFailed?.();
         return null;
       });
     return pending;

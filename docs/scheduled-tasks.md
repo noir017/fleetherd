@@ -82,9 +82,10 @@ What asks for you and what does not:
 
 | the run | asks for you |
 |---|---|
-| the command never finished: it could not start, its host could not be reached, it timed out, or a gateway restart cut it off | yes, with a `--notify` condition too, as long as the run posts something |
+| the command never finished: it could not start, its host could not be reached or [stayed away](#when-the-host-is-offline), it timed out, or a gateway restart cut it off | yes, with a `--notify` condition too, as long as the run posts something |
 | the command ended with an exit code other than 0 | yes, unless `--notify` names a condition (`nonzero`, `zero`, `nonempty`, exit codes): then you have said yourself what the codes mean |
 | it was missed, or failed with no topic of its own to say so in, and its alert topic says it (commands and prompts alike) | yes, in the alert topic |
+| a prompt was not run because its agent's host stayed offline | yes, in the conversation it would have run in, else in the alert topic |
 | it woke an agent (`--wake`, `schedule background`) | when that agent's turn fails, or leaves a reply to read |
 | you stopped it, it was skipped because the previous run was still going, or the task has `--notify never` | no |
 
@@ -95,6 +96,26 @@ there. A task that posts into a topic you named with `--channel` never changes h
 To hear less: `--notify nonzero` still posts the output of every run that fails, and asks for you only
 when the command never finished; `--notify never` posts no output and does not ask for you (an agent it
 wakes still does).
+
+### When the host is offline
+
+A command with `--host`, or a prompt for an agent that runs on a host, needs that machine to be there:
+
+- **Offline when the run is due.** The run waits up to **10 minutes** for the host. If it is back by
+  then, the run is made as usual. If not, the run is recorded as failed, with
+  `host "devbox" is offline: it did not come back within 10m, so this run was not made`, and it is
+  void: it is not made up for once the host returns. The next run is made at its own time. A prompt that
+  was not run gets no topic of its own: the failure is said in the conversation it would have run in,
+  or in the task's alert topic when there is none yet.
+- **Gone while the command runs.** The command carries on over there. If the host is back within the
+  command's `--timeout` plus 10 minutes, you get the result as usual. If not, the run is recorded as
+  failed and its result as unknown: the command may have finished, or not.
+
+Such a failure is treated as any command that could not reach its host: it asks for you, is pushed, and
+wakes the agent the task was to wake, while `--notify never` keeps it quiet. If that agent is on the offline
+machine itself, its topic says so and asks for you, and the agent is woken, once however many runs
+failed, when the machine is back (a gateway restart meanwhile forgets it). A host the gateway has not
+reached since it started fails the run at once, with the reason. The 10 minutes cannot be changed.
 
 A task that is over — its one run made, or its 24 hours up, paused or not — stays in the list for a
 day and is then **archived**. `list` leaves archived tasks out and says how many there are;

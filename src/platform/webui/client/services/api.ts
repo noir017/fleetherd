@@ -15,6 +15,7 @@ export interface ApiClientOptions {
   readonly fetchFn?: typeof fetch;
   readonly getLocaleFn?: () => string;
   readonly retryDelayMs?: number;
+  /** A request was answered 401. Without it, whoever `setUnauthorizedListener` named is told. */
   readonly onUnauthorized?: () => void;
 }
 
@@ -56,6 +57,24 @@ async function failed(method: string, path: string, res: Response): Promise<neve
   throw new ApiError(`${method} ${path} failed (${res.status})`, res.status, body);
 }
 
+let unauthorizedListener: (() => void) | undefined;
+
+/**
+ * Who hears of every 401 this module sees: main.ts, which owns the login gate. The extras chunk has
+ * a copy of this module that nobody listens to, so its features take the page's `post`, `api` or
+ * `pageFetch` as deps.
+ */
+export function setUnauthorizedListener(listener: (() => void) | undefined): void {
+  unauthorizedListener = listener;
+}
+
+/** `fetch`, for a request made without an ApiClient: its 401 is heard like any other. */
+export const pageFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, init);
+  if (res.status === 401) unauthorizedListener?.();
+  return res;
+};
+
 export function text(s: unknown): string {
   return escapeHtml(s);
 }
@@ -90,6 +109,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const fetchFn = options.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const getLocaleFn = options.getLocaleFn ?? getLocale;
   const retryDelayMs = options.retryDelayMs ?? 700;
+  const onUnauthorized = options.onUnauthorized ?? (() => unauthorizedListener?.());
 
   function post(path: string, body: unknown, tries = 0, limit = 0): Promise<Response> {
     // Built first: JSON.stringify can throw synchronously before any timer or request is armed.
@@ -117,7 +137,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     return fetchFn(path, init).then(
       (res) => {
         if (timer !== undefined) clearTimeout(timer);
-        if (res.status === 401) options.onUnauthorized?.();
+        if (res.status === 401) onUnauthorized();
         if (!res.ok && res.status >= 500 && tries > 0) {
           return wait(retryDelayMs).then(() => post(path, body, tries - 1, limit));
         }
@@ -140,7 +160,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       ...(init.headers as Record<string, string> | undefined),
     };
     return fetchFn(path, { ...init, method: 'GET', headers, credentials: 'same-origin' }).then((res) => {
-      if (res.status === 401) options.onUnauthorized?.();
+      if (res.status === 401) onUnauthorized();
       return res;
     });
   }

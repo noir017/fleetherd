@@ -1,7 +1,7 @@
 import { addDisposableListener } from '../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
-import { post as defaultPost } from '../../services/api.js';
+import { pageFetch, post as defaultPost } from '../../services/api.js';
 
 export interface NotifyDeps {
   readonly notifyBtn: HTMLButtonElement;
@@ -84,7 +84,7 @@ export function createNotifyController(deps: NotifyDeps): NotifyController {
   const win = (deps.win ?? window) as NotifyWindow;
   const nav = deps.nav ?? navigator;
   const postFn = deps.post ?? defaultPost;
-  const fetchFn = deps.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const fetchFn = deps.fetchFn ?? pageFetch;
   const alertFn = deps.alertFn ?? ((msg: string) => win.alert(msg));
   const pushOk = isPushSupported(win, nav);
   const disposables = new DisposableStore();

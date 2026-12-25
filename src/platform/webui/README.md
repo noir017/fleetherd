@@ -1015,7 +1015,9 @@ read, so a stale edit is refused rather than overwriting a newer one; extra file
 calls, and passes `notifySkillArchived` so an archive made here tells the conversation that created
 the skill exactly as one made from a chat does. Two routes carry it: `GET api/skills` and
 `POST api/skills/op`, the latter validated by `SkillOpRequestSchema` — a discriminated union with
-no `delete` arm, so a body the page could not have sent is refused before it reaches the store.
+no `delete` arm, so a body the page could not have sent is refused before it reaches the store. A
+refusal is a 400 with the store's own sentence, which the page shows as it is (`failureText`); a test's fake
+API has to throw it as `ApiError`, as `postJson` does, or it proves nothing about what the page says.
 
 **The page is a window, not a column.** `#skills` is one node with two views inside it (the list
 and the open skill), opened from the sidebar footer and closed by the ×, Escape, or the backdrop.
@@ -1294,6 +1296,11 @@ matters here is the page's half:
   The check is at draw time, so a page served without that panel shows no entry at all rather than a
   button that does nothing; the two URLs it hands over are `api/turn-changes/status` and
   `api/turn-changes/file`, and the window appends `&path=<the URL-encoded path>` to `fileUrl`.
+- **Side by side** (`transcript/turn-diff.ts`): the row's second button opens the turn's files as diff
+  tabs beside the topic, the first `MAX_SIDE_DIFF_FILES` of them. A press that opened nothing, or not
+  every file, leaves a line in the row (`TurnDiffOutcome`, `.tc-note`): the daemon's reason, or how many
+  of how many. It is kept by the transcript and not on the message, so a repaint keeps it, and the next
+  press, leaving the topic or a reload drops it.
 - **Only where something can show it.** The daemon snapshots for a platform that provides
   `adapter.workbench` (`attachTurnChanges`), which is this one; every chat platform skips the work for free.
 - **One directory, two topics, is not separated.** A turn's diff is its own "before" against its
@@ -1918,6 +1925,21 @@ script carries the same hash as `BUILD`, and when they differ a line above the c
 **Reload**. An offer, not a reload: the page cannot see what a reload would cost (a skill half
 edited, a recording, the place in a long transcript), and the old script still works against a
 newer daemon for as long as the protocol only grows.
+
+**A sign-in that ran out is noticed by the first request refused.** The browser drops the cookie a
+week after the last page load, while the stream, admitted when it was opened, stays up: a page
+left open that long used to say "Not delivered" to every message and never why. Now every 401 leads to
+the gate the refused stream leads to (`main.ts` `checkSignIn`, `showGate`). It is looked into first,
+with the same question to `api/push`, asked once however many fail together: a plugin's route has 401s
+of its own, and one can arrive after the person signed in again. No answer leaves the 401 standing.
+The page behind the gate is hidden, not closed, so what is typed in it is there afterwards, and so is a
+menu or dialog on the body (`base.css`, `#gate:not([hidden])~*`). Requests are heard through
+`services/api.ts`: `post`, an `ApiClient`, or `pageFetch` where the caller wants `fetch`; do not call
+`fetch` itself. The extras chunk has a copy of that module nobody listens to, so its features get those
+from `main.ts` as deps, and the upload, an XHR, is wrapped there. The chunk's own download can be what
+is refused, and an import does not say why it failed, so a failed one asks the question too
+(`onFailed`). What the browser loads by itself is not heard: the terminal's frame, a download link, a
+picture.
 
 **A tab nobody is looking at has no stream.** It used to receive everything — each message in
 its topic, and the whole topic list after every message posted anywhere — whether it was a phone
@@ -2724,6 +2746,12 @@ own ×, a form's Cancel). An editor in the extras chunk sits in the page inside 
 which has to pass `unsaved` on as it does `update` and `focus`: without that the editor's unit tests
 pass and the page asks nothing. `test/e2e/webui/unsaved-tabs.spec.ts` opens all five in the page.
 
+**Leaving the page asks by the same `unsaved()`.** The shell has the page's one `beforeunload` listener:
+it asks every editor group (`DynamicDockEngine.hasUnsaved`), so a tab behind another counts, and an
+editor that declares `unsaved` needs nothing of its own. The browser words that question, so of the
+answer only whether there is one matters. A reload the page starts itself (the status bar's newer
+version) goes through it too.
+
 ## Security
 
 New trust boundary, so it is spelled out. The port binds every interface by default and what
@@ -2948,6 +2976,13 @@ download table holds goes along in `InboundMessage.linkedFiles`, at most `MAX_LI
 name is drawn under the message as an upload's is. The address in front of the token is not looked at,
 because the page does not know every name it is opened under, and nothing is requested from it.
 
+- **The agent does not see the link** (`linked-files.ts` `withoutLinks`). With the file in hand it still went to
+  open the address, and met the login page (2026-12-25). `submit` sends the text without its links beside the one
+  that was typed, in `InboundMessage.linkedText`, and `buildPrompt` takes that one when it adds the files. A link
+  with a line to itself goes with the line; one in a sentence leaves the file's name, or "compare A and B" would
+  compare nothing. The page shows the message the same way and names a topic by it. `content` and what the
+  transcript keeps stay as typed: a rewind has to bring the file again, `/btw` and an answer hand on words only,
+  and `showsToken` finds the token there.
 - **Not `attachments`.** `/btw` refuses a message with attachments and an answer to a question must
   have none, so a link there would have turned words into something else. Only what builds the prompt
   (`turn-runner.ts` `buildPrompt`) and what lists names (`attachmentNames`) read the second field.

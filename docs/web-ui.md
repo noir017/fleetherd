@@ -82,6 +82,9 @@ Changes, Files, Terminal, Reader, and Status):
 - **Closing a tab**: its ×, a middle click on it, or **Close Active Editor** in the command palette
   (`Ctrl/Cmd+Shift+P`). A file, skill, instruction file, scheduled task or iteration with something
   you have not saved asks before it is thrown away; with nothing unsaved the tab closes at once.
+  Reloading the page, **Update available** in the status bar included, or closing the browser tab
+  asks as well while any open tab holds such a change, whichever tab is in front: that is the
+  browser's own question, and staying keeps what you typed.
 - **Side-by-side live topics**: on desktop (`≥ 1024px`), right-click a topic in the sidebar and
   choose **Open in new tab** (or `Ctrl/Cmd`-click it) to open a pinned topic editor alongside the
   main topic tab, then split it (`Ctrl/Cmd+\` or drag the tab to an edge). Regular clicks in the
@@ -598,7 +601,9 @@ for 30 days; once the file is gone, the message keeps a plain link.
 
 **An agent reading a file the page shows.** Paste a file's link (**Copy link**) into a message, in
 any topic, and the file goes to the agent with it, as if you had attached it: its name appears under
-your message, and your words stay as you typed them. Up to 10 files a message; a link the page no
+your message. The link itself goes, since the agent could only try to open it: with a line to itself it
+leaves nothing, in a sentence it leaves the file's name. The address in front does not matter, so there
+is nothing to set up when the page moves to another one. Up to 10 files a message; a link the page no
 longer serves stays a link, and so does one in a `/btw` or in an answer to a question, which are
 words only. For a link it comes across by itself, an agent has a command, because the page's
 file links (`…/f/<id>`) sit behind its login — and, deployed, behind whatever access proxy guards the page — so an agent that runs `curl`
@@ -638,6 +643,14 @@ it turns red with **Retry**. Retry after a reload works for text; a message that
 files offers **Copy** and **Discard**, because the files themselves are not kept. The
 composer's draft is saved too, a second after you stop typing.
 
+**When your sign-in runs out, the page asks for it again.** A sign-in lasts a week, counted
+from the last time the page was loaded, so a page left open longer outlives it. The next thing
+you do there that needs the gateway — send, star, save, open the settings — brings up the login
+page. Enter the token and you are back in the same topic, with everything you had typed and not
+saved still in place. What was refused has not been done: a message waits with **Retry**,
+anything else you do again. With [single sign-on](#single-sign-on) and no token, the login page
+has a **Reload** button instead, and text you had not saved in an editor does not survive a reload.
+
 ## Skills
 
 **Skills** in the **⚙ Menu** at the bottom of the topic list opens the gateway's managed skills — the ones every
@@ -648,6 +661,9 @@ creates one; opening a skill shows its files, a `SKILL.md` editor and every reco
 carries the version the page read, so an edit made elsewhere is refused instead of overwritten.
 The page writes through the same store as `fleetherd skills`, and an archive made here still tells
 the conversation that created the skill.
+
+When the gateway refuses something you do here, the page shows the reason it gives, and what you typed
+stays where it is. "Could not reach the daemon" is kept for when it did not answer.
 
 The name is what an agent is told in a chat, so every row and the skill's own page carry a copy
 button for it. The window keeps the list it last drew in this browser: the next open shows it at once and asks the
@@ -740,6 +756,13 @@ work tree is taken just before the agent is asked and another when the turn ends
 ends with a line — `3 files changed +12 -4`. A turn that changed nothing gets no line.
 Tapping it opens that turn's diff, file by file,
 in the git window; the list is also how you get from "something changed" to the file that did.
+
+**Open Diff Side-by-Side**, at the end of that line, opens each changed file as a diff tab beside the
+conversation, the first 8 of them. When a turn changed more, a line under the button says how many of
+how many were opened; the rest are in [Changes](#changes), under **Commits** if the agent has committed
+them, as they are now rather than as that turn left them. When the list of files cannot be read, because the
+machine is unreachable or the record is gone, the same place says that nothing was opened and gives the
+gateway's reason where there is one; press the button again to retry.
 
 The snapshots are the daemon's own, under `~/.fleetherd/snapshots/<hash of the repository root>`
 on the machine the agent runs on, and the project's `.git` is never touched. `.gitignore` decides

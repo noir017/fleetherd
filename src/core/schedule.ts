@@ -46,6 +46,13 @@ export const FIXED_SESSION_WINDOW_MS = 24 * 3_600_000;
  */
 export const CATCH_UP_GRACE_MS = 3_600_000;
 
+/**
+ * How long a run puts up with its host being away: that long before it starts, and that long past its
+ * time limit once its command was sent. A closed lid or a lost network is mostly over by then, and a
+ * run made later than this is one nobody expects any more.
+ */
+export const HOST_WAIT_MS = 10 * 60_000;
+
 export const DEFAULT_BASH_TIMEOUT_MS = 10 * 60_000;
 export const MAX_BASH_TIMEOUT_MS = 6 * 3_600_000;
 
@@ -116,7 +123,7 @@ export function matchesBashCondition(rule: BashCondition, outcome: BashOutcome):
   if (rule === 'any') return true;
   if (rule === 'zero') return outcome.exitCode === 0 && !outcome.timedOut && !outcome.spawnError;
   if (rule === 'nonzero') return outcome.exitCode !== 0 || outcome.timedOut || Boolean(outcome.spawnError);
-  if (rule === 'nonempty') return outcome.tail.trim().length > 0 || outcome.timedOut || Boolean(outcome.spawnError) || Boolean(outcome.lost);
+  if (rule === 'nonempty') return outcome.tail.trim().length > 0 || outcome.timedOut || Boolean(outcome.spawnError ?? outcome.lost ?? outcome.hostAway);
   return outcome.exitCode !== null && !outcome.timedOut && !outcome.spawnError && rule.includes(outcome.exitCode);
 }
 
@@ -1742,6 +1749,16 @@ export function runView(record: ScheduleRunRecord, tz: string): {
 /** How much of a bash task's output is shown inline; the rest is in the attached log. */
 export const BASH_INLINE_LIMIT = 3_000;
 
+/** A host that stayed away for HOST_WAIT_MS. `sent`: its command was on it by then, and may have run to its end. */
+export interface HostAway {
+  host: string;
+  sent: boolean;
+}
+
+export function hostAwayText({ host, sent }: HostAway, locale: Locale = 'en'): string {
+  return tWorkflows(locale, sent ? 'schedule.host.lost' : 'schedule.host.offline', { host, wait: formatDuration(HOST_WAIT_MS) });
+}
+
 export interface BashOutcome {
   exitCode: number | null;
   timedOut: boolean;
@@ -1751,12 +1768,14 @@ export interface BashOutcome {
   spawnError?: string;
   /** With `aborted`: a gateway restart lost the run, and why. A stop wakes nobody; this still does. */
   lost?: string;
+  hostAway?: HostAway;
   durationMs: number;
 }
 
 /** Map a bash outcome onto a run status, with the reason worth keeping in the task's record. */
 export function bashStatus(r: BashOutcome, timeoutMs: number, locale: Locale = 'en'): { status: 'ok' | 'failed' | 'interrupted'; error?: string } {
   if (r.spawnError) return { status: 'failed', error: r.spawnError };
+  if (r.hostAway) return { status: 'failed', error: hostAwayText(r.hostAway, locale) };
   if (r.lost) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.lost', { why: r.lost }) };
   if (r.aborted) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.stopped') };
   if (r.timedOut) return { status: 'failed', error: tWorkflows(locale, 'schedule.bash.timedOut', { duration: formatDuration(timeoutMs) }) };
@@ -1793,8 +1812,9 @@ export function bashResultText(task: ScheduleTask, r: BashOutcome, timeoutMs: nu
  * source-label line and the same output tail the chat card shows — nothing else from the gateway.
  */
 export function bashWakeText(task: ScheduleTask, r: BashOutcome, timeoutMs: number): string {
-  const status = r.spawnError
-    ? r.spawnError
+  const noEnd = r.spawnError ?? (r.hostAway && hostAwayText(r.hostAway));
+  const status = noEnd
+    ? noEnd
     : r.aborted
       ? 'interrupted'
       : r.timedOut

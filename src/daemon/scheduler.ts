@@ -67,6 +67,9 @@ const LOOK_AGAIN_MS = 60_000;
 /** How often ended tasks are archived and the archive is trimmed; the first time is at start. */
 const TIDY_EVERY_MS = 3_600_000;
 
+/** What a run skipped for the one before it is recorded with. */
+export const STILL_GOING = 'the previous run was still going';
+
 /** An error string written into a task's record is capped: it is shown in a one-line list. */
 const ERROR_LIMIT = 200;
 
@@ -312,7 +315,7 @@ export class Scheduler {
         if (this.running.has(task.id)) {
           // Still running from last time: this run is skipped, not stacked behind it. Recorded AND
           // said: a run that quietly does not happen is exactly what nobody notices for days.
-          const error = 'the previous run was still going';
+          const error = STILL_GOING;
           this.record(task, decision.planned, { at: now, status: 'skipped', error });
           this.executor.notify?.(task, { event: 'skipped', at: now, planned: decision.planned, error });
         } else {

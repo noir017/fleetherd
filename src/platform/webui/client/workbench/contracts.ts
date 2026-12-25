@@ -20,7 +20,7 @@ export interface PanelComponent {
   init(params: unknown, ctx: PanelInitContext): void;
   update?(params: unknown): void;
   focus?(): void;
-  /** What closing it now would throw away, as the question to put to the person first; null when nothing. */
+  /** What closing it now would throw away, as the question to put to the person first; null when nothing. Leaving the page asks it too. */
   unsaved?(): string | null;
   dispose(): void;
 }
