@@ -340,7 +340,7 @@ describe('WebRoom: push notifications', () => {
     expect(sent).toEqual([
       { topic: permission, title: 'Needs your approval · release', body: 'kubectl apply -f `cat x`__y__' },
       { topic: question, title: 'Question for you · login', body: 'Where should the session live? (Cookie / Redis)' },
-      { topic: form, title: 'Question for you · billing', body: 'Sign in to example.com (Account and Port)' },
+      { topic: form, title: 'Form to fill in · billing', body: 'Sign in to example.com (Account and Port)' },
       { topic: proposal, title: 'Needs your decision · checkout', body: '改 4 个文件。' },
       { topic: failed, title: 'Failed · import', body: 'the model provider failed' },
       { topic: odd, title: 'Failed · odd', body: 'exit code 3' },

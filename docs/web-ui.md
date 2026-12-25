@@ -796,7 +796,7 @@ What notifies: any topic that starts needing you — for a sub-agent's topic, on
 own. An [iteration](iterations.md) notifies for a question and for a pause you did not ask for, never for
 a turn that ended. A topic you are reading when it happens does not notify, nor does a reply given while
 the topic's sub-agents still work. The title says what is asked and in which topic (**Needs your
-decision**, **Needs your approval**, **Question for you**, **Failed**, **Done**), the text is the
+decision**, **Needs your approval**, **Question for you**, **Form to fill in**, **Failed**, **Done**), the text is the
 thing itself: the command, the question with its choices, the reason, the conclusion. Notifications
 have no buttons: a permission is only ever given in the page, where the whole command shows. Turn it
 on in each browser where you want notifications, and off the same way.

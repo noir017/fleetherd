@@ -1104,8 +1104,8 @@ export class WebRoom {
       const wants = ask?.fields ? new Intl.ListFormat(this.locale).format(ask.fields.map((f) => f.label)) : choices;
       found =
         ask?.variant === 'permission'
-          ? { permission: true, text: oneLine(ask.prompt), wants }
-          : { permission: false, text: replyLine(ask?.prompt ?? rec.text, NOTICE_CHARS) ?? '', wants };
+          ? { permission: true, form: false, text: oneLine(ask.prompt), wants }
+          : { permission: false, form: ask?.fields !== undefined, text: replyLine(ask?.prompt ?? rec.text, NOTICE_CHARS) ?? '', wants };
     }
     return found;
   }
@@ -3741,6 +3741,7 @@ type Standing = Pick<Topic, 'line' | 'asks' | 'decide'> & { stage: TopicStage };
 
 interface PendingAsk {
   permission: boolean;
+  form: boolean;
   text: string;
   /** The options to pick from, or the names of what a form has filled in. */
   wants: string;
@@ -3797,7 +3798,7 @@ export function noticeOf(
       // No message asks it: an iteration's question or its pause, which only its row says.
       if (!ask) return { title: titled('push.decide'), body: oneLine(t.line ?? '') };
       if (ask.permission) return { title: titled('push.permission'), body: ask.text };
-      return { title: titled('push.question'), body: oneLine(`${ask.text}${ask.wants ? ` (${ask.wants})` : ''}`) };
+      return { title: titled(ask.form ? 'push.form' : 'push.question'), body: oneLine(`${ask.text}${ask.wants ? ` (${ask.wants})` : ''}`) };
     }
     case 'decide':
       return { title: titled('push.decide'), body: t.line ?? '' };
