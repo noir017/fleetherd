@@ -32,7 +32,7 @@ export function log(d: Pick<Draft, 'it' | 'records'>, rec: IterateRecord): void 
 const partsOf = ({ what, evidence, done, verify, touches }: JobText): JobText => ({ what, evidence, done, verify, ...(touches?.length ? { touches } : {}) });
 
 /** One more, at the end. With a `job` it is queued; without, it has to be written out first, or is a candidate. It has no `steps` until it is begun, and with them its card. */
-export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate' }): IterateEntry {
+export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string }): IterateEntry {
   const entry: IterateEntry = {
     n: ++d.it.items,
     title: titleOf(e.job?.what ?? e.words ?? ''),
@@ -42,6 +42,8 @@ export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job
     ...(e.words ? { words: e.words } : {}),
     ...(e.job ? partsOf(e.job) : {}),
     ...(e.pickedIn ? { pickedIn: e.pickedIn } : {}),
+    ...(e.notBefore !== undefined ? { notBefore: e.notBefore } : {}),
+    ...(e.routine ? { routine: e.routine } : {}),
     checks: 0,
     sentBack: 0,
     conflicts: 0,
@@ -91,6 +93,15 @@ export function ruleOut(d: Draft, { title, why }: { title?: string; why: string 
  */
 export function asSeen(entries: readonly IterateEntry[], now: number): IterateEntry[] {
   return [...(inOrder(entries.filter((e) => !isBegun(e)), now) as IterateEntry[]), ...entries.filter(isBegun)];
+}
+
+/** Not to be begun before that, or with `null` as soon as it is its turn. False: it is not on the list any more, or is begun. */
+export function timeEntry(d: Draft, n: number, at: number | null): boolean {
+  const entry = openOne(d.it, n);
+  if (!entry || entry.state === 'candidate') return false;
+  if (at === null) delete entry.notBefore;
+  else entry.notBefore = at;
+  return true;
 }
 
 /** False: it or its place is not on the list any more, or is begun. */

@@ -132,6 +132,7 @@ const en = {
   'pick.page': 'What you have found out (yours; `fleetherd iterate page` rewrites it)',
   'pick.list': 'The list: what is not over',
   'pick.declined': 'Looked into and not to be done (do not look again)',
+  'pick.routines': 'Routines (they come on the list by themselves at their time, so do not pick the like of them)',
   'pick.todoTitle': 'This time',
   'pick.todo.rough':
     '- To be written out: {n}. Do that first, the person\'s before the others. See it for yourself before you write. Cross off what should not be done; what no agent added you cannot, so tell the person why with ask.',
@@ -140,6 +141,9 @@ const en = {
   'pick.todo.enough': '- Queued: {n}. That is enough, so look for no new ones.',
   'pick.todo.candidateFull': '- Small things from checks: {n}. Write out what is worth doing and goes in without waiting, cross off what is not worth doing, and leave the others for later.',
   'pick.todo.findFull': '- Queued: {n}. Look for new ones only where they go in without waiting, and stop at {stock} queued. If there are none, that is fine.',
+  'pick.todo.limit': '- Of jobs you find yourself, {room} at most this time: the person has set a limit, and more are not taken. What you write out from the list does not count, but for small things from checks.',
+  'pick.todo.noNew': '- Queued: {n}. Look for no new jobs this time, none would be taken: the person has it so. Only write out what is to be written out.',
+  'pick.todo.candidateLater': '- Small things from checks: {n}. None of them is written out this time. Cross off what is not worth doing and leave the rest.',
   'pick.fullTitle': 'So much waits for the person that new jobs have to go in by themselves',
   'pick.full':
     '{count} finished jobs already wait for the person. What is to be written out you write out all the same; it is queued as ever. A new job may only be one that goes in without waiting: its whole change is documentation. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory; what agents go by (AGENTS.md and the like, and every document they name) and Markdown a program reads are not.',
@@ -238,7 +242,7 @@ const en = {
     '- a pause: `fleetherd iterate pause`. What is under way is finished, nothing new is begun\n' +
     '- another direction: `fleetherd iterate ask`, with the whole new page after `direction:`. It takes effect once the person agrees on the web page\n' +
     '- to look: `fleetherd iterate jobs` is the list, `fleetherd iterate jobs 12` all of one, `fleetherd iterate records` what is over\n' +
-    'Only the person can start it, make it go on, take a job or turn it down, change the settings or delete it, on the web page. When they ask you for one of these, tell them it is done there.\n\n' +
+    'Only the person can start it, make it go on, take a job or turn it down, say when a job is to be done or have one come again and again, change the settings or delete it, on the web page. When they ask you for one of these, tell them it is done there.\n\n' +
     'A command that takes a text:\n' +
     '```\n' +
     "fleetherd iterate add - <<'EOF'\n" +
@@ -310,6 +314,7 @@ const en = {
   'jobs.wait.draft': 'waits for the person to start the iteration',
   'jobs.wait.rest': 'rests until {at}, after jobs that came to nothing',
   'jobs.wait.restOpen': 'rests, after jobs that came to nothing',
+  'jobs.wait.hours': 'waits for the working hours, from {at}',
   'jobs.shelf.accepted': 'the person took it, being merged',
   'jobs.shelf.blocked': 'did not get into {main}: {why}',
   'jobs.shelf.rework': 'the person took it, reworked first',
@@ -325,6 +330,16 @@ const en = {
   'jobs.willChange': 'Will change: {files}',
   'jobs.didChange': 'Changed: {files}',
   'jobs.words': 'As it was written',
+  'jobs.routines': 'Routines (each comes on the list by itself at its time; only the person sets one up, changes it or takes it away)',
+  'jobs.routine': '{title} (`{cron}`; {facts})',
+  'jobs.routine.next': 'next {at}',
+  'jobs.routine.off': 'switched off',
+  'jobs.routine.last': 'last {at}: #{n}',
+  'jobs.routine.busy': 'last {at}: skipped, #{n} from the time before was not over',
+  'jobs.routine.missed': 'last {at}: skipped, it was more than an hour late',
+  'jobs.routine.paused': 'last {at}: skipped, the iteration was paused',
+  'routine.evidence': 'A routine the person set up (`{cron}`, {tz}), due at {at}. Nobody has looked beforehand whether there is anything to change. If there is not, that is an ordinary result: hand it in as that.',
+  'routine.done': 'What is asked above is done, and what worked before still does.',
 
   // ── Refusals of `fleetherd iterate`, and of a block at the end of a reply ──
   'refuse.notHere': 'this conversation is not one of an iteration\'s agents; to look at one, add its id: `fleetherd iterate list` shows the iterations',
@@ -344,10 +359,11 @@ const en = {
   'refuse.ended': 'the iteration has ended',
   'refuse.notAsked': 'no result is due right now',
   'refuse.asksFull': '{count} questions already wait for the person; pick something that does not depend on them, or hand in none',
+  'refuse.room': 'not taken: no more jobs of your own finding this time, the person has set a limit. What is to be written out you can still hand in with its number, as in `iterate next 12`. If nothing is left to do, end your turn',
   'refuse.noVerdictDue': 'no check is running, so there is nothing to give a verdict on',
   'refuse.noEvidence': 'a pass needs evidence: put a recording, screenshots or command output into {evidenceDir}, then hand it in again',
   'refuse.action': 'iterate takes next, none, decline, ask, page, add, move, pause, unneeded or verdict, not "{word}"',
-  'refuse.persons': 'there is no `iterate {word}`: only the person can start the iteration, make it go on, take a job or turn it down, change the settings or the direction, clear this conversation, end or delete it, on the iteration\'s web page',
+  'refuse.persons': 'there is no `iterate {word}`: only the person can start the iteration, make it go on, take a job or turn it down, set a time or a routine, change the settings or the direction, clear this conversation, end or delete it, on the iteration\'s web page',
   'refuse.paused': 'it is paused already; only the person can make it go on, on the web page',
   'refuse.verdictWord': 'the verdict is pass, redo or drop, not "{word}"',
   'refuse.empty': 'nothing was written; the text goes on stdin or as the last argument',
@@ -469,6 +485,7 @@ const en = {
   'say.paused': '**The iteration has paused**: {why}.{note}',
   'say.took': '**Done, as the reply above says**\n{list}',
   'say.notTaken': '**Not done of what the reply above says**\n{list}',
+  'say.beyond': '**Not put on the list: more than you let it find this time**\n{list}',
   'say.cleared': '**This conversation is cleared.** What you say next goes to the main agent with the list, the direction and what you said lately.',
   'say.draftFailed': '**The direction could not be drafted**: {note}\n\nWrite it on the iteration\'s page yourself, or send `/clear` here to have it tried again.',
   'pause.person': 'you paused it',
@@ -520,6 +537,10 @@ const en = {
   'err.entry.gone': 'job #{n} is not on the list any more',
   'err.entry.doing': 'job #{n} is being done already',
   'err.entry.waiting': 'job #{n} is done already',
+  'err.cron.bad': '"{cron}" is not a time that comes again. It takes five fields: minute, hour, day of the month, month, day of the week',
+  'err.cron.never': '"{cron}" never comes',
+  'err.routines': 'there are {max} routines already; delete one first',
+  'err.routineGone': 'that routine is not there any more',
   'err.cleared': 'The conversation is cleared, but its settings could not be put on the new one: {why}',
   'err.reason': 'say why: the main agent goes by it',
 
@@ -693,6 +714,7 @@ const zhCN: DictOf<typeof en> = {
   'pick.page': '几句判断（你写的，用 `fleetherd iterate page` 改）',
   'pick.list': '清单：还没结束的',
   'pick.declined': '查过、不做的（不用再查）',
+  'pick.routines': '例行活（到点自动进清单，别再挑同样的）',
   'pick.todoTitle': '这次要做的',
   'pick.todo.rough': '- 待补全 {n} 条：先补这些，人加的排前面。亲自看过再写。不该做的划掉；不是 agent 加的你划不掉，用 ask 告诉人原因。',
   'pick.todo.candidate': '- 候选 {n} 条，是验收时顺带发现的小毛病：值得做的补全，其余划掉。',
@@ -700,6 +722,9 @@ const zhCN: DictOf<typeof en> = {
   'pick.todo.enough': '- 排队 {n} 件，够了，不用再找新的。',
   'pick.todo.candidateFull': '- 候选 {n} 条，是验收时顺带发现的小毛病：值得做、又不用等人就能合进去的，补全；不值得做的划掉；其余先留着。',
   'pick.todo.findFull': '- 排队 {n} 件：再找新的，只找不用等人就能合进去的，排满 {stock} 件就停；没有就不找。',
+  'pick.todo.limit': '- 你自己新找的，这次最多 {room} 件：这是人设的上限，多交的不收。补全清单里的不占这个数，候选占。',
+  'pick.todo.noNew': '- 排队 {n} 件。这次不要找新的，交了也不收，这是人设的。只把待补全的补好。',
+  'pick.todo.candidateLater': '- 候选 {n} 条，是验收时顺带发现的小毛病：这次一条都不补全，不值得做的划掉，其余先留着。',
   'pick.fullTitle': '等人收的太多了，新的活只找不用等人的',
   'pick.full':
     '已经有 {count} 件做好了在等人收。待补全的照样补，补好照常排队。新的活只找不用等人就能合进去的：改动全在文档里。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）、程序会读的 Markdown 都不算。',
@@ -797,7 +822,7 @@ const zhCN: DictOf<typeof en> = {
     '- 先停一停：`fleetherd iterate pause`。手上的会做完，不开新的\n' +
     '- 方向变了：`fleetherd iterate ask`，改好的整页写在 `direction:` 后面，人在网页上同意才生效\n' +
     '- 查看：清单 `fleetherd iterate jobs`，某一条的全部 `fleetherd iterate jobs 12`，做完的 `fleetherd iterate records`\n' +
-    '开始、继续、收下、不收、改设置、删除，只有人能做，在网页上点。人要你做这些，就告诉人到网页上点。\n\n' +
+    '开始、继续、收下、不收、给活定时间、定例行活、改设置、删除，只有人能做，在网页上点。人要你做这些，就告诉人到网页上点。\n\n' +
     '带内容的命令这样写：\n' +
     '```\n' +
     "fleetherd iterate add - <<'EOF'\n" +
@@ -865,6 +890,7 @@ const zhCN: DictOf<typeof en> = {
   'jobs.wait.draft': '开始以后再做',
   'jobs.wait.rest': '连着几件没成果，歇到 {at}',
   'jobs.wait.restOpen': '连着几件没成果，先歇着',
+  'jobs.wait.hours': '不在干活时段，{at} 开始',
   'jobs.shelf.accepted': '人收了，正在合并',
   'jobs.shelf.blocked': '没能进 {main}：{why}',
   'jobs.shelf.rework': '人收了，要先再改一次',
@@ -880,6 +906,16 @@ const zhCN: DictOf<typeof en> = {
   'jobs.willChange': '会改哪里：{files}',
   'jobs.didChange': '改了：{files}',
   'jobs.words': '原话',
+  'jobs.routines': '例行活（到点自动进清单；只有人能加、改、删）',
+  'jobs.routine': '{title}（`{cron}`；{facts}）',
+  'jobs.routine.next': '下次 {at}',
+  'jobs.routine.off': '已停用',
+  'jobs.routine.last': '上次 {at}：#{n}',
+  'jobs.routine.busy': '上次 {at}：跳过，前一次的 #{n} 还没结束',
+  'jobs.routine.missed': '上次 {at}：跳过，晚了一个多小时',
+  'jobs.routine.paused': '上次 {at}：跳过，迭代正暂停',
+  'routine.evidence': '例行活：人定的（`{cron}`，{tz}），这次该在 {at} 做。事先没人看过要不要改；看了不用改也是正常结果，就照实交「不用改」。',
+  'routine.done': '上面要做的做完了，原来能用的照样能用。',
 
   'refuse.notHere': '这个会话不属于任何迭代；要看哪一个就带上它的 id，`fleetherd iterate list` 列出所有迭代',
   'refuse.role.next': 'next、ask、none 只由迭代的主 agent 交',
@@ -897,10 +933,11 @@ const zhCN: DictOf<typeof en> = {
   'refuse.ended': '这个迭代已经结束',
   'refuse.notAsked': '现在不需要交结果',
   'refuse.asksFull': '已经有 {count} 个问题在等人回答；挑不依赖它们的做，或者交 none',
+  'refuse.room': '没有收：你自己新找的，这次的数已经满了，这是人设的上限。清单里待补全的照样可以交，带上编号，比如 `iterate next 12`。没有别的要做就结束',
   'refuse.noVerdictDue': '现在没有在验收的活，没有可以判的',
   'refuse.noEvidence': '判 pass 要有证据：把录屏、截图或命令输出放进 {evidenceDir}，再交一次',
   'refuse.action': 'iterate 只认 next、none、decline、ask、page、add、move、pause、unneeded、verdict，不认「{word}」',
-  'refuse.persons': '没有 `iterate {word}` 这个命令：开始、继续、收下、不收、改设置、改方向、清空对话、结束、删除，只有人能做，在迭代的网页上点',
+  'refuse.persons': '没有 `iterate {word}` 这个命令：开始、继续、收下、不收、定时间、定例行活、改设置、改方向、清空对话、结束、删除，只有人能做，在迭代的网页上点',
   'refuse.paused': '已经是暂停的；只有人能让它继续，在网页上点',
   'refuse.verdictWord': '判定只有 pass、redo、drop，没有「{word}」',
   'refuse.empty': '没有内容；从标准输入给，或者写成最后一个参数',
@@ -1016,6 +1053,7 @@ const zhCN: DictOf<typeof en> = {
   'say.paused': '**迭代已暂停**：{why}。{note}',
   'say.took': '**上面回复里说的，已经照做**\n{list}',
   'say.notTaken': '**上面回复里说的，这些没有照做**\n{list}',
+  'say.beyond': '**没有进清单：超出了你定的这次最多找几件**\n{list}',
   'say.cleared': '**这段对话已清空。** 你接下来说的第一句，会连同清单、方向和你最近说的话一起给主 agent。',
   'say.draftFailed': '**方向页没能起草出来**：{note}\n\n可以在迭代页面自己写，也可以在这里发 `/clear` 让它再试一次。',
   'pause.person': '你按了暂停',
@@ -1066,6 +1104,10 @@ const zhCN: DictOf<typeof en> = {
   'err.entry.gone': '第 {n} 件已经不在清单里了',
   'err.entry.doing': '第 {n} 件已经开始做了',
   'err.entry.waiting': '第 {n} 件已经做好了',
+  'err.cron.bad': '「{cron}」不是能重复的时间。要写五段：分 时 日 月 星期',
+  'err.cron.never': '「{cron}」永远不会到',
+  'err.routines': '已经有 {max} 条例行活了，先删掉一条',
+  'err.routineGone': '这条例行活已经不在了',
   'err.cleared': '对话已经清空，但设置没能用到新对话上：{why}',
   'err.reason': '写一下原因：主 agent 要照着它来',
 

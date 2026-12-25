@@ -85,7 +85,11 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
     const { id, ...rest } = body as { id: string };
     if (path === '/api/iterate/new') return answer(await panel.create(body as IteratePanelNew));
     if (path === '/api/iterate/edit') return answer(await panel.edit(id, rest as IteratePanelEdit));
-    if (path === '/api/iterate/op') return answer(await panel.op(id, rest as unknown as IteratePanelOp));
+    if (path === '/api/iterate/op') {
+      // As iterate-routes.ts has it: `id` is the iteration's there.
+      const { routine, ...op } = rest as { routine?: string };
+      return answer(await panel.op(id, { ...op, ...(routine !== undefined ? { id: routine } : {}) } as unknown as IteratePanelOp));
+    }
     const page = body as { text: string; expect: FilesPanelExpect };
     return answer(await panel.writePage(id, page.text, page.expect));
   });
@@ -724,9 +728,11 @@ describe('the list', () => {
     expect(bar()).toBe('');
   });
 
-  // The next day in some time zones, where the date stands before the hour.
+  // The others are the next day in some time zones, where the date stands before the hour.
   it.each([
-    [{ why: 'time', until: NOW + 600 * MIN }, /^waits until (?:Nov \d+ )?\d\d:\d\d$/],
+    // These two are times of the gateway's zone, which is named where the reader's is another.
+    [{ why: 'time', until: NOW + 600 * MIN }, /^waits until Tomorrow 08:13(?: \(UTC\))?$/],
+    [{ why: 'hours', until: NOW + 600 * MIN }, /^outside its hours, waits until Tomorrow 08:13(?: \(UTC\))?$/],
     [{ why: 'quota' }, /^waits for quota$/],
     [{ why: 'quota', until: NOW + 600 * MIN }, /^waits for quota, until (?:Nov \d+ )?\d\d:\d\d$/],
     [{ why: 'rest', until: NOW + 600 * MIN }, /^resting until (?:Nov \d+ )?\d\d:\d\d$/],
@@ -1908,6 +1914,179 @@ describe('the records and the settings', () => {
     expect(p.$('.launch-group.off .launch-host')?.textContent).toContain('offline since');
     await p.tap('[data-role="main"] [data-agent="gamma"]');
     expect(chosen(p, 'main')).toBe('gamma');
+  });
+});
+
+describe('when it works', () => {
+  const HOUR = 60 * MIN;
+  const set = async (p: Awaited<ReturnType<Rig['page']>>, id: string, value: string): Promise<void> => {
+    const field = p.$<FhDropdownElement>(`#it-abc123-${id}`)!;
+    field.value = value;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+  /** The daemon has it otherwise, and the page hears of it. */
+  const hears = async (patch: (d: IteratePanelDetail) => void): Promise<void> => {
+    r.panel.change('abc123', (d) => {
+      patch(d);
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+  };
+  const last = (what: string): unknown => JSON.parse(r.panel.calls.filter((c) => c.startsWith(`${what} `)).at(-1)!.split(' ').slice(2).join(' '));
+
+  it('is a part of the settings: how jobs are looked for, up to how many, and its hours, in the gateway’s zone', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    expect(p.$<HTMLInputElement>('#it-abc123-per-day')!.placeholder).toBe('no limit');
+    expect(p.$('#it-abc123-from')).toBeNull();
+    p.type('#it-abc123-per-day', '5');
+    await p.tap('#it-abc123-hours');
+    p.type('#it-abc123-from', '22:00');
+    p.type('#it-abc123-to', '06:00');
+    expect(said('[data-it-overnight]')).toEqual(['of the next day; a night counts for the day it begins on']);
+    for (const d of [0, 6]) await p.tap(`.it-when-hours [data-day="${d}"]`);
+    expect(said('[data-it-when]')[0]).toContain('Times are in UTC');
+    await p.tap('[data-it-act="save"]');
+    expect(last('edit')).toMatchObject({ settings: { look: { when: 'always', perDay: 5 }, hours: { from: '22:00', to: '06:00', days: [1, 2, 3, 4, 5] } } });
+
+    await set(p, 'look', 'cron');
+    p.type('#it-abc123-look-at-time', '18:00');
+    p.type('#it-abc123-look-max', '4');
+    expect(said('[data-it-again]')).toEqual(['Weekdays at 18:00']);
+    await p.tap('#it-abc123-hours');
+    await p.tap('[data-it-act="save"]');
+    expect(last('edit')).toMatchObject({ settings: { look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: { from: '00:00', to: '00:00' } } });
+    p.type('#it-abc123-look-max', '40');
+    await p.tap('[data-it-act="save"]');
+    expect(said('.it-noticebar')[0]).toContain('Lined up after that, at most: write a number from 1 to 20');
+  });
+
+  it('is said at the top of the list, with what came of the last time jobs were to be looked for', async () => {
+    const at = NOW - 3 * HOUR;
+    await start([sampleIteration({ settings: { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], look: { when: 'cron', cron: '0 19 * * *' }, hours: { from: '09:00', to: '18:00' } }, looks: { last: { planned: at, skipped: 'missed' }, next: NOW + 21 * HOUR }, tz: 'UTC' })]);
+    const p = await r.page();
+    expect(p.$('[data-it-times]')!.textContent).toMatch(/^looks for jobs Daily at 19:00 · works 09:00–18:00 · next: Tomorrow 19:13 · last: Today 19:13, not looked, it was more than an hour late(?: \(UTC\))?$/);
+    await hears((d) => {
+      delete d.looks;
+      delete d.settings.look;
+      delete d.settings.hours;
+    });
+    expect(p.$('[data-it-times]')).toBeNull();
+  });
+
+  it('says of a row what it waits for, and offers to have jobs looked for at once', async () => {
+    const wait = async (w: IteratePanelDetail['row']['wait'], queued = 0): Promise<[string, string]> => {
+      await hears((d) => {
+        Object.assign(d.row, { phase: 'rest', wait: w });
+        d.entries = Array.from({ length: queued }, (_, i) => sampleEntry(i + 1));
+      });
+      return [said('.it-over .it-state')[0]!, said('[data-it-act="go"]')[0] ?? ''];
+    };
+    await start();
+    const p = await r.page();
+    expect(await wait({ why: 'look' })).toEqual(['Nothing to do; it does not look for jobs by itself', 'Look for jobs now']);
+    expect((await wait({ why: 'look', until: NOW + HOUR }))[0]).toMatch(/^Looks for jobs again at \d\d:\d\d$/);
+    expect((await wait({ why: 'turn', until: NOW + HOUR }))[0]).toMatch(/^The next job starts at \d\d:\d\d$/);
+    expect(await wait({ why: 'hours', until: NOW + HOUR })).toEqual([expect.stringMatching(/^Outside its hours, goes on at \d\d:\d\d$/), 'Look for jobs now']);
+    // Enough are lined up: there would be nothing to look for.
+    expect((await wait({ why: 'hours', until: NOW + HOUR }, 3))[1]).toBe('');
+    expect(await wait({ why: 'none', until: NOW + HOUR })).toEqual([expect.stringContaining('looks again at'), 'Go on now']);
+    await p.tap('[data-it-act="go"]');
+    expect(last('go')).toEqual({ op: 'go' });
+  });
+
+  it('is asked with a job that is added, and can be changed as long as nobody has begun it', async () => {
+    await start([sampleIteration({ entries: [sampleEntry(3), sampleEntry(4, { state: 'candidate', source: 'check' })] })]);
+    const p = await r.page();
+    p.type('#it-abc123-add', 'Weed the README');
+    await p.tap('[data-it-add-when] [data-seg-value="at"]');
+    expect(p.$<HTMLButtonElement>('[data-it-act="add"]')!.disabled).toBe(true);
+    p.type('#it-abc123-add-at', '2023-11-15T09:30');
+    await p.tap('[data-it-act="add"]');
+    expect(last('add')).toEqual({ op: 'add', text: 'Weed the README', at: Date.UTC(2023, 10, 15, 9, 30) });
+    // For the next one it is as soon as possible again.
+    expect(p.$('#it-abc123-add-at')).toBeNull();
+    expect(p.$('[data-it-next="5"] [data-it-waits]')!.textContent).toMatch(/^to be worked out when jobs are picked · waits until Tomorrow 09:30/);
+    await p.tap('[data-it-next="5"] [data-it-act="time"]');
+    expect(p.$<HTMLInputElement>('#it-abc123-time-5')!.value).toBe('2023-11-15T09:30');
+    p.type('#it-abc123-time-5', '2023-11-16T10:00');
+    await p.tap('[data-it-act="time-set"]');
+    expect(last('when')).toEqual({ op: 'when', item: 5, at: Date.UTC(2023, 10, 16, 10) });
+    await p.tap('[data-it-next="5"] [data-it-act="time"]');
+    await p.tap('[data-it-act="time-off"]');
+    expect(last('when')).toEqual({ op: 'when', item: 5, at: null });
+    await p.tap('[data-it-act="candidates"]');
+    expect(p.$('[data-it-next="4"] [data-it-act="time"]')).toBeNull();
+    await p.tap('[data-it-next="3"] [data-it-act="time"]');
+    expect(p.$('[data-it-act="time-off"]')).toBeNull();
+    // Begun meanwhile, there is nothing to set any more.
+    await hears((d) => void (d.entries = d.entries.filter((e) => e.n !== 3)));
+    expect(p.$('[data-it-timing]')).toBeNull();
+  });
+
+  it('can be again and again: a routine says how it is checked, and is written, changed, switched off and deleted under what comes next', async () => {
+    await start();
+    const p = await r.page();
+    p.type('#it-abc123-add', 'Bring the dependencies up to date');
+    await p.tap('[data-it-add-when] [data-seg-value="again"]');
+    const add = (): HTMLButtonElement => p.$<HTMLButtonElement>('[data-it-act="add"]')!;
+    expect([add().textContent, add().disabled]).toEqual(['Add a routine', true]);
+    p.type('#it-abc123-add-verify', 'npm outdated');
+    p.type('#it-abc123-add-touches', 'package.json, docs/');
+    p.type('#it-abc123-add-again-time', '18:30');
+    expect(add().disabled).toBe(false);
+    await p.tap('[data-it-act="add"]');
+    expect(last('routine')).toEqual({ op: 'routine', cron: '30 18 * * *', what: 'Bring the dependencies up to date', verify: 'npm outdated', touches: ['package.json', 'docs/'] });
+    expect([p.$<HTMLTextAreaElement>('#it-abc123-add')!.value, p.$('#it-abc123-add-verify')]).toEqual(['', null]);
+    const { id } = r.panel.all.get('abc123')!.routines[0]!;
+    const row = `[data-it-routine="${id}"]`;
+    expect(said(row)[0]).toMatch(/^Bring the dependencies up to date Daily at 18:30.* next: Today 23:13/);
+
+    await p.tap(`${row} [data-it-act="routine-edit"]`);
+    p.type(`#it-abc123-routine-${id}-what`, 'Bring them up to date');
+    expect((p.component as unknown as { unsaved(): string | null }).unsaved()).not.toBeNull();
+    // It is read again meanwhile, and what is typed stays.
+    await hears((d) => void (d.routines[0]!.last = { planned: NOW - HOUR, n: 9, skipped: 'busy' }));
+    expect(p.$<HTMLTextAreaElement>(`#it-abc123-routine-${id}-what`)!.value).toBe('Bring them up to date');
+    expect(p.$(`${row} [data-it-last]`)!.textContent).toMatch(/^last: Today 21:13.*, skipped, job 9 from the time before was not over$/);
+    await p.tap('[data-it-act="routine-save"]');
+    expect(last('routine')).toMatchObject({ id, what: 'Bring them up to date', verify: 'npm outdated' });
+    expect((p.component as unknown as { unsaved(): string | null }).unsaved()).toBeNull();
+
+    await p.tap(`${row} [data-it-act="routine-off"]`);
+    expect(last('routine')).toMatchObject({ id, off: true });
+    expect(said(`${row} [data-it-comes]`)).toEqual(['switched off']);
+    // Changed while it is off, it stays off.
+    await p.tap(`${row} [data-it-act="routine-edit"]`);
+    p.type(`#it-abc123-routine-${id}-done`, 'none is old');
+    await p.tap('[data-it-act="routine-save"]');
+    expect(last('routine')).toMatchObject({ done: 'none is old', off: true });
+    await p.tap(`${row} [data-it-act="routine-on"]`);
+    expect(last('routine')).not.toHaveProperty('off');
+    await p.tap(`${row} [data-it-act="routine-drop"]`);
+    await confirm();
+    expect(last('routineDrop')).toEqual({ op: 'routineDrop', id });
+    expect(p.$('[data-it-routines]')).toBeNull();
+  });
+
+  it('says what came of a routine’s last job, and gives back what was typed of one that is deleted elsewhere', async () => {
+    const routine = { id: 'weekly', cron: '0 9 * * 1', what: 'Weed the README', verify: 'read it', since: 0 };
+    await start([sampleIteration({ row: { item: job, phase: 'work' }, routines: [{ ...routine, last: { planned: NOW - HOUR, n: 9 } }] })]);
+    const p = await r.page();
+    const came = (): string => p.$('[data-it-last]')!.textContent!;
+    expect(came()).toMatch(/, job 9 is being done$/);
+    await hears((d) => {
+      delete d.row.item;
+      d.entries = [];
+      d.recent = [{ key: '9', at: NOW, outcome: 'unneeded', title: 'Weed the README' }];
+    });
+    expect(came()).toMatch(/, Job 9 · Not needed$/);
+    await p.tap('[data-it-act="routine-edit"]');
+    p.type('#it-abc123-routine-weekly-what', 'Weed all of it');
+    await hears((d) => void (d.routines = []));
+    expect(said('.it-noticebar')[0]).toContain('was deleted meanwhile, so it was not saved: Weed all of it');
   });
 });
 

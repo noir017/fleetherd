@@ -7,13 +7,23 @@ import { ITERATE, lineOf, turnFor, type HandIn, type IterateEntry, type IterateR
 
 /** What `reduce` does about the picking of jobs: how it begins, what it hands in, and what becomes of it. */
 
-/** A new one, in a topic of its own that is opened with its message. */
-export function openPicking(d: Draft): void {
+/** A new one, in a topic of its own that is opened with its message. `may`: what it may find by itself. */
+export function openPicking(d: Draft, may: Pick<Picking, 'room' | 'look'> = {}): void {
   const { it } = d;
   it.round = { n: it.round.n + 1, at: d.now, items: it.items };
   delete it.rest;
-  it.pick = { turn: turnFor('pick', 'opening'), jobs: [], fails: 0, gen: ++it.gens };
+  it.pick = { turn: turnFor('pick', 'opening'), jobs: [], fails: 0, gen: ++it.gens, ...may };
 }
+
+/**
+ * Whether it adds a job nobody asked for: a new one, or a small thing from a check that is written out. What was put
+ * on the list as a sentence is none, and neither is what the page of before says is still to be done.
+ */
+const findsOne = (it: Iteration, hand: HandIn | TakenHandIn): boolean =>
+  hand.kind === 'add' ? hand.job !== undefined || !it.oldPage : hand.kind === 'next' && (hand.n === undefined || it.entries.some((e) => e.n === hand.n && e.state === 'candidate'));
+
+/** It is one more than this picking may find. */
+export const beyondRoom = (it: Iteration, hand: HandIn): boolean => it.pick?.room === 0 && findsOne(it, hand);
 
 type PickedHandIn = Extract<HandIn, { kind: 'next' | 'none' | 'decline' | 'add' }>;
 
@@ -23,6 +33,10 @@ export function takePicked(d: Draft, hand: PickedHandIn): void {
   if (!pick) return;
   const pickedIn = pick.topic?.thread;
   pick.took = 'now';
+  if (findsOne(d.it, hand)) {
+    d.it.found = [...(d.it.found ?? []), d.now].slice(-ITERATE.found);
+    if (pick.room) pick.room -= 1;
+  }
   switch (hand.kind) {
     case 'next': {
       const { n, kind: _kind, ...job } = hand;
@@ -102,11 +116,14 @@ export function endPicking(d: Draft, how: 'done' | 'skipped' | 'trouble', said =
   const alone = jobs.length === 1 && credit(d, jobs[0]!, spent);
   // One that takes off the list as many as it puts there could be followed by the like of it without end.
   const found = jobs.length > (pick.crossed ?? 0);
-  if (how === 'done') restAfter(d, found, looked !== undefined || (!found && !asked));
+  if (how === 'done') nextAfter(d, pick, found, looked !== undefined || (!found && !asked));
   // Nothing more to say than its one job does; or nobody was asked anything yet.
   if (alone ? looked === undefined : how === 'skipped' && !topic && !spent.turns) return;
   log(d, { key: keyOf(it.round.n), at: d.now, ...wordOf(pick, how, said), ...(topic?.thread ? { topics: { pick: topic.thread } } : {}), ...(alone ? {} : { picked: spent }) });
 }
+
+/** Jobs are looked for whenever hardly any is left, and not at times or never. */
+const byItself = ({ settings: { look } }: Iteration): boolean => !look || look.when === 'always';
 
 /** What its own record says of it. */
 function wordOf({ jobs, looked }: Picking, how: 'done' | 'skipped' | 'trouble', said: string): Pick<IterateRecord, 'outcome' | 'title' | 'note' | 'noteMore'> {
@@ -120,6 +137,13 @@ function outcomeOf(how: 'done' | 'skipped' | 'trouble', jobs: readonly number[])
 }
 
 const keyOf = (n: number): string => `r${n}`;
+
+/** The next one is not before the next time that is set for it, nor, where nobody may look for more now, for want of having found any. */
+function nextAfter(d: Draft, { look, room }: Picking, found: boolean, enough: boolean): void {
+  const { it } = d;
+  if (look !== undefined) it.looks = { since: it.looks?.since ?? it.createdAt, last: { planned: look } };
+  if (byItself(it) && room !== 0) restAfter(d, found, enough);
+}
 
 /** `enough`: nothing queued, or nothing more to be found. It is not looked for again at once then. */
 function restAfter({ it, now }: Draft, found: boolean, enough: boolean): void {

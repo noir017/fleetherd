@@ -7,9 +7,10 @@ import type { FhDropdownElement } from '../../components/index.js';
 import type { WorkdirFieldController } from '../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
+import { ON_WHEN, whenFields, whenGiven, whenLine, whenProblem, whenSettings, whenValues, type WhenValues } from './when-fields.js';
 
 /** What the form holds: strings as they are typed, `agent` empty for a role that follows the default. */
-export interface IterateFormValues {
+export interface IterateFormValues extends WhenValues {
   readonly host: string;
   readonly dir: string;
   readonly name: string;
@@ -33,7 +34,8 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
   choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
 
-const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'paths' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup' | 'workRule' | 'checkRule'> => ({
+const settingValues = (s: IterateSettings): Omit<IterateFormValues, 'host' | 'dir' | 'name' | 'direction' | 'roles'> => ({
+  ...whenValues(s),
   merge: s.merge,
   paths: (s.paths ?? []).join('\n'),
   quotaFloor: String(s.quotaFloor),
@@ -113,6 +115,7 @@ function rulesOf({ workRule, checkRule }: IterateFormValues): NonNullable<Iterat
 
 function settingsOf(v: IterateFormValues): IterateSettings {
   return {
+    ...whenSettings(v),
     merge: v.merge,
     paths: linesOf(v.paths),
     quotaFloor: Math.max(0, Math.min(90, Math.round(Number(v.quotaFloor)) || 0)),
@@ -124,7 +127,7 @@ function settingsOf(v: IterateFormValues): IterateSettings {
 }
 
 /** What the settings page holds of these: a direction is a page of its own, and a project stays where it is. */
-const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule'] as const satisfies ReadonlyArray<keyof IterateFormValues>;
+const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', ...ON_WHEN] as const satisfies ReadonlyArray<keyof IterateFormValues>;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -147,18 +150,18 @@ export function formProblem(form: IteratePanelForm, v: IterateFormValues): strin
   const paths = linesOf(v.paths);
   if (v.merge === 'paths' && !paths.length) return tr('iterate.needPaths');
   const bad = paths.find((p) => projectPath(p) === undefined);
-  return bad !== undefined ? tr('iterate.badPath', { path: bad }) : undefined;
+  return bad !== undefined ? tr('iterate.badPath', { path: bad }) : whenProblem(v);
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {
-  const { setup, paths, rules, ...settings } = settingsOf(v);
+  const { setup, paths, rules, look: _look, hours: _hours, ...settings } = settingsOf(v);
   return {
     dir: v.dir.trim(),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}) },
+    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...whenGiven(v) },
   };
 }
 
@@ -373,7 +376,7 @@ function ruleField(view: IterateFormView, key: 'workRule' | 'checkRule', label: 
 export function settingFields(view: IterateFormView): TemplateResult {
   const { values, patch } = view;
   const id = (name: string): string => fieldId(view.id, name);
-  return html`<div class="fh-fld">
+  return html`${whenFields({ id, values, tz: view.form.tz, patch })}<div class="fh-fld">
       <label class="fh-fld-label" for=${id('merge')}>${tr('iterate.merge')}</label>
       <fh-dropdown
         id=${id('merge')}
@@ -438,6 +441,7 @@ export function settingFields(view: IterateFormView): TemplateResult {
 /** The new form's folded settings in one line, so a person knows what they accept without opening them. */
 export function settingsLine(v: IterateFormValues): string {
   return [
+    ...whenLine(whenGiven(v)),
     tr(MERGE_NAME[v.merge]),
     tr('iterate.cardLine', { time: v.cardAt }),
     ...(Number(v.quotaFloor) > 0 ? [tr('iterate.quotaLine', { percent: v.quotaFloor })] : []),

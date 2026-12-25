@@ -101,6 +101,7 @@ const EntrySchema = ItemSchema.extend({
   touches: z.array(z.string()).optional(),
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
+  routine: z.string().optional(),
   pickedIn: z.string().optional(),
 });
 
@@ -162,6 +163,26 @@ const TurnSchema = z
 
 const OwedShape = { turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), gen: z.number().int() };
 
+const LookSchema = z.discriminatedUnion('when', [
+  z.object({ when: z.literal('always'), perDay: z.number().int().optional() }).strict(),
+  z.object({ when: z.literal('cron'), cron: z.string().min(1), max: z.number().int().optional() }).strict(),
+  z.object({ when: z.literal('never') }).strict(),
+]);
+
+const RoutineSchema = z
+  .object({
+    id: z.string().regex(ID),
+    cron: z.string().min(1),
+    what: z.string(),
+    done: z.string().optional(),
+    verify: z.string(),
+    touches: z.array(z.string()).optional(),
+    off: z.literal(true).optional(),
+    since: z.number(),
+    last: z.object({ planned: z.number(), n: z.number().int().optional(), skipped: z.enum(['busy', 'missed', 'paused']).optional() }).strict().optional(),
+  })
+  .strict();
+
 const IterationSchema = z
   .object({
     v: z.literal(STATE_VERSION),
@@ -183,6 +204,8 @@ const IterationSchema = z
         checks: z.array(z.string().min(1)),
         setup: z.string().min(1).optional(),
         rules: z.object({ work: z.string().min(1).optional(), check: z.string().min(1).optional() }).strict().optional(),
+        look: LookSchema.optional(),
+        hours: z.object({ from: z.string(), to: z.string(), days: z.array(z.number().int()).optional() }).strict().optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
@@ -210,6 +233,8 @@ const IterationSchema = z
         asked: z.literal(true).optional(),
         looked: z.string().optional(),
         spent: TallySchema.optional(),
+        room: z.number().int().optional(),
+        look: z.number().optional(),
         ...OwedShape,
       })
       .strict()
@@ -247,6 +272,12 @@ const IterationSchema = z
     talk: z.number().optional(),
     answered: z.object({ at: z.number(), line: z.string(), failed: z.literal(true).optional() }).strict().optional(),
     items: z.number().int(),
+    routines: z.array(RoutineSchema).optional(),
+    looks: z
+      .object({ since: z.number(), last: z.object({ planned: z.number(), skipped: z.enum(['missed', 'paused', 'full']).optional() }).strict().optional() })
+      .strict()
+      .optional(),
+    found: z.array(z.number()).optional(),
     askSeq: z.number().int(),
     nones: z.number().int(),
     troubles: z.number().int(),

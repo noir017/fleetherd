@@ -60,6 +60,9 @@ export const ITERATE = {
   records: 20,
   /** Records the state has: those of pickings are among them, and the main topic's daily card is made from these. */
   recent: 40,
+  /** How many times of finding a job are kept: as many as a day may be allowed. */
+  found: 50,
+  routines: 20,
   /** Jobs that are over whose cards can still change: one called off may turn out to be in after all. */
   over: 10,
   /** How many `iterate records` lists without `--all`. */
@@ -149,6 +152,25 @@ export interface IterateSettings {
   setup?: string;
   /** What every job, and every check, has to keep to. Only a person writes these. */
   rules?: IterateRules;
+  /** When the main agent looks for jobs by itself: always, and as many as it finds, where this is absent. Only a person writes it. */
+  look?: IterateLook;
+  /** When jobs are picked and begun: always, where this is absent. Only a person writes it. */
+  hours?: IterateHours;
+}
+
+/** `perDay` and `max` count what the main agent finds by itself: nothing a person wrote, no routine, and nothing a scheduled task brought. */
+export type IterateLook =
+  | { when: 'always'; perDay?: number }
+  /** Once each time, for up to `max` queued (`STOCK`). */
+  | { when: 'cron'; cron: string; max?: number }
+  | { when: 'never' };
+
+/** `HH:MM` both, in the gateway's schedule zone. With `to` no later than `from` they end on the next day, and are those of the day they began. */
+export interface IterateHours {
+  from: string;
+  to: string;
+  /** 0 is Sunday. Absent: every day. */
+  days?: number[];
 }
 
 export interface IterateRules {
@@ -385,6 +407,25 @@ export interface Picking extends Owed {
   /** Where it looked and found nothing more. */
   looked?: string;
   spent?: Tally;
+  /** So many more jobs may it find by itself; absent where nothing limits that. */
+  room?: number;
+  /** The time it is for (`IterateLook` `cron`), which is done with once this is over. */
+  look?: number;
+}
+
+/** A job that comes again and again, as the person wrote it: it goes on the list by itself, ready to be done. */
+export interface IterateRoutine {
+  id: string;
+  cron: string;
+  what: string;
+  done?: string;
+  verify: string;
+  touches?: string[];
+  off?: true;
+  /** When it was made, put on another time or put on again, or the iteration went on: nothing from before that is made up for. */
+  since: number;
+  /** The last time that is dealt with. `n` is the job it became, or for `busy` the one before it that was not over. */
+  last?: { planned: number; n?: number; skipped?: 'busy' | 'missed' | 'paused' };
 }
 
 /** A job under way. Its entry has all that stays with it once it is off the line. */
@@ -470,6 +511,11 @@ export interface Iteration extends Owed {
   answered?: { at: number; line: string; failed?: true };
   /** Numbers given out so far. */
   items: number;
+  routines?: IterateRoutine[];
+  /** Of the times jobs are looked for at (`settings.look`): as with a routine. `full`: as many were queued as there should be. */
+  looks?: { since: number; last?: { planned: number; skipped?: 'missed' | 'paused' | 'full' } };
+  /** When the main agent found its last jobs by itself. */
+  found?: number[];
   askSeq: number;
   nones: number;
   troubles: number;
@@ -492,7 +538,11 @@ export interface Iteration extends Owed {
 /** `entry`: all that is queued waits for other jobs to be taken. A time with it is that of the next picking. */
 export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | RestWhy;
+/**
+ * `hours`: not in the hours it works in. `look`: no jobs are looked for now, and with no time given not at all.
+ * `turn` with a time and no role: the next job is not to be begun before that.
+ */
+export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | RestWhy;
 
 export interface NewIteration {
   id: string;
@@ -541,16 +591,27 @@ export function newIteration(input: NewIteration, now: number): Iteration {
   };
 }
 
-/** An emptied setup command is none at all, and a blank line is no check. */
+/** An emptied setup command is none at all, a blank line is no check, and what limits nothing is no limit. */
 export function settingsWith(now: IterateSettings, change: Partial<IterateSettings> = {}): IterateSettings {
-  const { setup, checks, paths, ...rest } = { ...now, ...change };
+  const { setup, checks, paths, look, hours, ...rest } = { ...now, ...change };
   const own = [...new Set((paths ?? []).flatMap((p) => projectPath(p) ?? []))];
   return {
     ...rest,
+    ...(look && !(look.when === 'always' && look.perDay === undefined) ? { look } : {}),
+    ...hoursWith(hours),
     ...(own.length ? { paths: own } : {}),
     checks: checks.map((c) => c.trim()).filter(Boolean),
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
   };
+}
+
+/** Around the clock on every day is no hours at all, which is how a page takes them away. */
+function hoursWith(hours: IterateHours | undefined): Pick<IterateSettings, 'hours'> {
+  if (!hours) return {};
+  const { from, to } = hours;
+  const days = [...new Set(hours.days ?? [])].sort();
+  const some = days.length > 0 && days.length < 7;
+  return from === to && !some ? {} : { hours: { from, to, ...(some ? { days } : {}) } };
 }
 
 // ── What is read of it ──

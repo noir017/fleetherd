@@ -52,6 +52,8 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-reduce.ts` | Every event of an iteration and `reduce`, the only writer of its state |
 | `iterate-due.ts` | `stepsOf`: what is due in an iteration, for the main topic, the line and the picking each, or what it waits for; and when jobs are picked and which is done next |
 | `iterate-entries.ts` | The changes of the list `reduce` makes: one more on it, one written out, one crossed off |
+| `iterate-when.ts` | The times an iteration goes by: its hours, when jobs are looked for and up to how many, what is still made up for |
+| `iterate-routine.ts` | What has come due (`dueNow`), and its routines in `reduce` |
 | `iterate-picking.ts` | The picking of jobs in `reduce`: how it begins, what it hands in, and what becomes of it |
 | `iterate-merging.ts` | What of a checked job may land and whether the person is asked: documentation, listed paths, the project's checks, commits that went around the program |
 | `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
@@ -302,6 +304,17 @@ of them.
   idle, while there are fewer than three. This is not done in the wait after none were found (`rest`) or after jobs
   that came to nothing (`slow`). A sentence the last picking left as it was is no reason by itself, or it would be asked
   about it over and over.
+- **When jobs are looked for can be limited** (`settings.look`, `lookingOf`), and what limits it is given to the picking as
+  it is opened (`Picking.room`), since the zone is known there and not in `reduce`. Only what the main agent finds by
+  itself counts (`findsOne`): a new job, one it puts on the list as a sentence to write out later, a candidate it takes
+  up. With no limit there is no `room`, and nothing is refused. With times that are set the waits after nothing was
+  found do not apply, nor does the threshold: each time is one picking, up to `max`. The person's `go` is a picking with
+  as much room as there is, whatever is set.
+- **A time is dealt with once**: `last.planned` of a routine, `looks.last` for the looking. From before `since` nothing is
+  made up for, which moves when the time is changed and when the iteration starts or goes on (`fromNow`). What a cron
+  means, and that a time counts for an hour, is `schedule.ts`'s, asked with a task made up for it (`comeDue`).
+- **A job of a routine and one with a time of its own go before all others and whatever the hours** (`shut`). A sentence that has a
+  time is written out at once, also outside them; that picking may find nothing (`room` 0).
 - **What the person says has jobs picked, but not with every sentence** (`heard`). The answer to a question does at once.
   Anything else ends the wait after nothing was found half an hour after that began, and has a sentence that was left
   as it was looked at again as late. Nobody waits for them to be quiet: what is decided in a talk the main agent puts on the

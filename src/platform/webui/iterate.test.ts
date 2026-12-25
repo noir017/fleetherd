@@ -183,6 +183,29 @@ describe('the iteration routes', () => {
     expect(left()).toEqual([14, 13]);
   });
 
+  it('take a time with a job, and a routine under an id that is not the iteration’s', async () => {
+    const { panel, post } = await serve();
+    panel.put(sampleIteration({ entries: [sampleEntry(4)] }));
+    const op = async (body: object): Promise<Response> => post('/api/iterate/op', { id: 'abc123', ...body });
+    const calls = (): unknown[] => panel.calls.map((c) => JSON.parse(c.split(' ').slice(2).join(' ')));
+    const said = { cron: '0 9 * * 1', what: 'Weed the README', verify: 'read it' };
+    expect((await op({ op: 'add', text: 'the footer', at: 5_000 })).status).toBe(200);
+    expect((await op({ op: 'when', item: 4, at: null })).status).toBe(200);
+    expect(await (await op({ op: 'routine', ...said, touches: ['docs/'] })).json()).toMatchObject({ ok: true, detail: { tz: 'UTC', routines: [said] } });
+    const { id } = panel.all.get('abc123')!.routines[0]!;
+    expect((await op({ op: 'routine', routine: id, ...said, off: true })).status).toBe(200);
+    expect((await op({ op: 'routineDrop', routine: id })).status).toBe(200);
+    expect((await op({ op: 'routineDrop', routine: id })).status).toBe(409);
+    expect(calls()).toEqual([
+      { op: 'add', text: 'the footer', at: 5_000 },
+      { op: 'when', item: 4, at: null },
+      { op: 'routine', ...said, touches: ['docs/'] },
+      { op: 'routine', id, ...said, off: true },
+      { op: 'routineDrop', id },
+      { op: 'routineDrop', id },
+    ]);
+  });
+
   it('carry out what a person asks, with the refusal and the conflict as their own answers', async () => {
     const { post, panel } = await serve();
     const made = await post('/api/iterate/new', { dir: '/home/me/projects/other', roles: { worker: { follow: false, agent: 'beta', effort: 'high' } } });
@@ -217,6 +240,14 @@ describe('the iteration routes', () => {
     ['nothing to add', '/api/iterate/op', { id: 'abc123', op: 'add', text: ' ' }],
     ['more to add than a sentence or many', '/api/iterate/op', { id: 'abc123', op: 'add', text: 'x'.repeat(4001) }],
     ['a move to nowhere', '/api/iterate/op', { id: 'abc123', op: 'move', item: 1 }],
+    ['a time for a job that is none', '/api/iterate/op', { id: 'abc123', op: 'when', item: 1, at: 'soon' }],
+    ['a routine nobody can check', '/api/iterate/op', { id: 'abc123', op: 'routine', cron: '0 9 * * *', what: 'x', verify: ' ' }],
+    ['a routine that touches what is not in the project', '/api/iterate/op', { id: 'abc123', op: 'routine', cron: '0 9 * * *', what: 'x', verify: 'y', touches: ['../other'] }],
+    ['a routine that says when it last ran', '/api/iterate/op', { id: 'abc123', op: 'routine', cron: '0 9 * * *', what: 'x', verify: 'y', last: { planned: 1 } }],
+    ['a limit of none a day', '/api/iterate/edit', { id: 'abc123', settings: { look: { when: 'always', perDay: 0 } } }],
+    ['times to look at without one', '/api/iterate/edit', { id: 'abc123', settings: { look: { when: 'cron' } } }],
+    ['hours of no clock', '/api/iterate/edit', { id: 'abc123', settings: { hours: { from: '9', to: '24:00' } } }],
+    ['a day the week has not', '/api/iterate/edit', { id: 'abc123', settings: { hours: { from: '09:00', to: '18:00', days: [7] } } }],
     ['a whole order', '/api/iterate/op', { id: 'abc123', op: 'move', item: 1, before: 2, order: [1, 2] }],
     ['a rule longer than its box', '/api/iterate/edit', { id: 'abc123', settings: { rules: { work: 'x'.repeat(4001) } } }],
     ['a rule for nobody', '/api/iterate/edit', { id: 'abc123', settings: { rules: { main: 'x' } } }],

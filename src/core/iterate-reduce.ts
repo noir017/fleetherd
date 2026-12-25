@@ -23,6 +23,7 @@ import {
   type IterateItem,
   type IterateLine,
   type IterateRecord,
+  type IterateRoutine,
   type IterateSettings,
   type IterateTurn,
   type IterateWord,
@@ -36,17 +37,20 @@ import {
   type OverJob,
   type Owed,
   type PauseWhy,
+  type Picking,
   type Role,
   type RoleChoice,
   type ShelfState,
 } from './iterate.js';
 import { toPick } from './iterate-due.js';
-import { addEntry, addNotes, crossEntry, log, moveEntry, ruleOut, type Draft as ListDraft } from './iterate-entries.js';
+import { addEntry, addNotes, crossEntry, log, moveEntry, ruleOut, timeEntry, type Draft as ListDraft } from './iterate-entries.js';
 import { byAgent } from './iterate-list.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
+import { dropRoutine, fromNow, setRoutine, takeDue, type DueNow } from './iterate-routine.js';
 import { joined, oneLine } from './iterate-text.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
+import { roomFor } from './iterate-when.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -79,7 +83,7 @@ export type IterateEvent =
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'end' }
-  /** Do not wait any longer. */
+  /** Do not wait any longer, and look for jobs now, whatever the settings say of that. */
   | { type: 'go' }
   /** The person clears the main agent's talk with them, or has a draft begun again; `done`: with `/clear`, which did it already. Answer: `renewed`. */
   | { type: 'clear'; done?: true }
@@ -89,8 +93,13 @@ export type IterateEvent =
   | { type: 'direction'; text: string }
   /** The answer to a suggested direction; any other question is put aside. */
   | { type: 'dismiss'; ask: number; agree: boolean }
-  /** One more on the list, in their words. */
-  | { type: 'add'; text: string }
+  /** One more on the list, in their words; `at`: not to be begun before that. */
+  | { type: 'add'; text: string; at?: number }
+  /** … said of one that is on it, or taken back. */
+  | { type: 'when'; n: number; at: number | null }
+  /** Under an id that is there already it is changed. */
+  | { type: 'routine'; routine: Omit<IterateRoutine, 'since' | 'last'> }
+  | { type: 'routineDrop'; id: string }
   /** To right before another; `null` for the end. */
   | { type: 'move'; n: number; before: number | null }
   | { type: 'cross'; n: number; reason?: string }
@@ -137,8 +146,10 @@ export type IterateEvent =
   /** The conversation of an agent that owes an answer was cleared by hand: it no longer knows what it was told. */
   | { type: 'forgot'; role: Exclude<Desk, 'main'> }
   | { type: 'sent'; gen: number; at?: number }
-  /** Have jobs picked. */
-  | { type: 'pick' }
+  /** Have jobs picked; `may`: what may be found, where that is limited. */
+  | { type: 'pick'; may?: Pick<Picking, 'room' | 'look'> }
+  /** Something has come due (iterate-routine.ts `dueNow`). */
+  | { type: 'due'; due: DueNow }
   /** Job `n` is taken up, on a line that is free. */
   | { type: 'begin'; n: number }
   | { type: 'prepared'; gen: number; base: string }
@@ -193,7 +204,9 @@ const ON: Handlers = {
     // What the draft was unsure of: the person has been through the page.
     d.it.asks = [];
     nothingAsked(d.it);
-    openPicking(d);
+    fromNow(d.it, d.now);
+    // Otherwise it is a matter of the time.
+    if (!d.it.settings.look && !d.it.settings.hours) openPicking(d);
   },
   pause: (d) => {
     if (d.it.status === 'running') pause(d, 'person');
@@ -212,7 +225,7 @@ const ON: Handlers = {
     for (const owed of allOwed(d.it)) delete owed.notBefore;
     if (d.it.status !== 'running') return;
     waitNoMore(d.it);
-    if (!d.it.pick && toPick(d.it)) openPicking(d);
+    if (!d.it.pick && toPick(d.it)) openPicking(d, d.it.settings.look ? { room: roomFor(d.it) } : {});
   },
   clear: (d, ev) => {
     const drafts = d.it.status === 'draft';
@@ -244,9 +257,10 @@ const ON: Handlers = {
     finished(d, item, 'refused', ev.reason);
     if (d.it.rest?.why === 'none') delete d.it.rest;
   },
-  pick: (d) => {
-    if (d.it.status === 'running' && !d.it.pick) openPicking(d);
+  pick: (d, ev) => {
+    if (d.it.status === 'running' && !d.it.pick) openPicking(d, ev.may);
   },
+  due: (d, ev) => takeDue(d, ev.due),
   begin: (d, ev) => {
     const item = d.it.entries.find((e) => e.n === ev.n && (e.state === 'queued' || e.shelf === 'rework'));
     if (d.it.status === 'running' && lineFree(d.it) && item) begin(d, item);
@@ -260,14 +274,22 @@ const ON: Handlers = {
     if (ev.agree) setDirection(d, ask.direction, 'main');
     said(d, { at: d.now, text: '', about: { kind: ev.agree ? 'agreed' : 'declined' } });
   },
-  add: (d, ev) => void addEntry(d, { source: 'person', words: ev.text }),
+  add: (d, ev) => void addEntry(d, { source: 'person', words: ev.text, ...(ev.at !== undefined ? { notBefore: ev.at } : {}) }),
+  when: (d, ev) => void timeEntry(d, ev.n, ev.at),
+  routine: (d, ev) => setRoutine(d, ev.routine),
+  routineDrop: (d, ev) => dropRoutine(d, ev.id),
   move: (d, ev) => void moveEntry(d, ev.n, ev.before === null ? 'last' : { before: ev.before }),
   cross: (d, ev) => {
     if (crossEntry(d, ev.n, ev.reason) && ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: ev.n } });
   },
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
+    const was = cronOf(d.it);
     d.it.settings = settingsWith(d.it.settings, ev.settings);
+    const cron = cronOf(d.it);
+    if (cron === undefined) delete d.it.looks;
+    else if (cron !== was) d.it.looks = { since: d.now };
+    if (d.it.pick && d.it.settings.look?.when === 'never') d.it.pick.room = 0;
     d.it.roles = { ...d.it.roles, ...ev.roles };
   },
   said: (d, ev) => {
@@ -399,6 +421,8 @@ const ON: Handlers = {
   },
 };
 
+const cronOf = ({ settings: { look } }: Iteration): string | undefined => (look?.when === 'cron' ? look.cron : undefined);
+
 // ── Moving on ──
 
 /** In the main topic. */
@@ -482,6 +506,7 @@ function resume(d: Draft): void {
   }
   it.troubles = 0;
   delete it.fruitless;
+  fromNow(it, d.now);
 }
 
 function pause(d: Draft, why: PauseWhy, note?: string, count?: number): void {

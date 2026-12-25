@@ -34,9 +34,12 @@ export interface EntryBase {
   words?: string;
   /** What it will change: files, and directories with a `/` at the end, from the project's root. */
   touches?: string[];
+  /** The person, or the time of a routine, says it is not to be begun before that. It is by then, whatever the hours. */
   notBefore?: number;
   /** The person moved it. */
   placed?: true;
+  /** The routine it comes from. */
+  routine?: string;
 }
 
 const comeDue = (e: EntryBase, now: number): boolean => e.notBefore !== undefined && e.notBefore <= now;
@@ -88,6 +91,8 @@ export type EntryWait =
   /** That one to be over, or taken: it changes the same place. */
   | { why: 'entry'; n: number }
   | { why: 'quota'; until?: number }
+  /** The hours it works in. */
+  | { why: 'hours'; until: number }
   /** An agent added it, and the loop takes its time after jobs that came to nothing. */
   | { why: 'rest'; until?: number }
   | { why: 'paused' }
@@ -103,6 +108,8 @@ export interface HandOutFacts {
   isDoc: (f: string) => boolean;
   /** Until then nothing is that an agent added. */
   slowUntil?: number;
+  /** Until then nothing is but what has a time of its own: it is not within the hours. */
+  closedUntil?: number;
 }
 
 /** … and what the others wait for. */
@@ -115,6 +122,8 @@ export interface WaitFacts extends HandOutFacts {
   over?: boolean;
   quotaUntil?: number;
 }
+
+const shut = (e: EntryBase, { closedUntil }: HandOutFacts): boolean => closedUntil !== undefined && e.notBefore === undefined && e.routine === undefined;
 
 const rests = (e: EntryBase, { slowUntil, now }: HandOutFacts): boolean => slowUntil !== undefined && slowUntil > now && byAgent(e);
 
@@ -139,6 +148,7 @@ export function waitOf(entry: EntryBase, all: readonly EntryBase[], facts: WaitF
   if (held) return held;
   if (facts.draft) return { why: 'draft' };
   if (facts.paused) return { why: 'paused' };
+  if (shut(entry, facts)) return { why: 'hours', until: facts.closedUntil! };
   if (rests(entry, facts)) return { why: 'rest', until: facts.slowUntil };
   if (facts.quotaUntil !== undefined && facts.quotaUntil > facts.now) return { why: 'quota', until: facts.quotaUntil };
   return facts.free && nextUp(all, facts)?.n === entry.n ? undefined : { why: 'line' };
@@ -146,7 +156,7 @@ export function waitOf(entry: EntryBase, all: readonly EntryBase[], facts: WaitF
 
 /** The job to hand out next, if there is one that can be. */
 export function nextUp(entries: readonly EntryBase[], facts: HandOutFacts): EntryBase | undefined {
-  return inOrder(entries, facts.now).find((e) => e.state === 'queued' && !rests(e, facts) && !heldBy(e, entries, facts.now, facts.isDoc));
+  return inOrder(entries, facts.now).find((e) => e.state === 'queued' && !shut(e, facts) && !rests(e, facts) && !heldBy(e, entries, facts.now, facts.isDoc));
 }
 
 /**

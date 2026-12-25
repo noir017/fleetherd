@@ -469,6 +469,7 @@ test.describe('The list of an iteration', () => {
         await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
         await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
         await expect(page.locator('.it-editor .it-none', { hasText: '加载中' })).toHaveCount(0);
+        await showTimes(page, tab);
         const small = await page.locator('.it-editor').evaluate((editor) =>
           [...editor.querySelectorAll<HTMLElement>('button, a[href], input:not([type="checkbox"]), textarea, label.it-tick, fh-dropdown')]
             .filter((el) => el.checkVisibility() && !el.closest('fh-dropdown > *'))
@@ -483,6 +484,16 @@ test.describe('The list of an iteration', () => {
     web.change({ asks: [] });
   });
 });
+
+/** All there is to choose about times, on the tabs that have some. */
+async function showTimes(page: Page, tab: string): Promise<void> {
+  if (tab === 'list') await page.locator('[data-it-add-when] [data-seg-value="again"]').click();
+  if (tab !== 'settings') return;
+  await page.locator('#it-abc123-look').click();
+  await page.getByRole('option', { name: '按时间找' }).click();
+  await page.locator('#it-abc123-hours').click();
+  await expect(page.locator('#it-abc123-look-at [data-day], .it-when-hours [data-day]')).toHaveCount(14);
+}
 
 test.describe('Two windows on an iteration', () => {
   withItsPage();
