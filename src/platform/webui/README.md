@@ -1617,7 +1617,14 @@ before the write, not a lock. What came of taking a choice is said in the place 
 are for the second tap.
 
 **A sheet with something typed in it asks before it goes**: `mayClose` of `openBottomSheet` and `openDialog` for a press beside it,
-its × and Escape, `base/back.ts` for going back, and `IterateEditor.unsaved` for the tab and the window. `close()` never asks. A routine is saved the same way (`list.ts` `_saveRoutine`,
+its × and Escape, `base/back.ts` for going back, and `IterateEditor.unsaved` for the tab and the window. `close()` never asks.
+
+**What lies over the page has an entry of its own in the history** (`base/back.ts` `onBack`), which says what is open at it and in
+which load of the page. A reload keeps the entry and closes the sheet: the next one takes that entry over, so going back once is
+always enough. Closed in any other way its entry is left with `history.go()`, and as that lands later, a sheet opened meanwhile gets
+its entry only then; pushed before, it would be taken for gone back from.
+
+A routine is saved the same way as a setting (`list.ts` `_saveRoutine`,
 `mergedRoutine`), is switched on or off as it is by then, and another time for a job is told before it is written over
 (`_time`).
 

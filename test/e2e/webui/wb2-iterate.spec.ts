@@ -588,6 +588,29 @@ test.describe('The settings of an iteration', () => {
     });
   });
 
+  test('go or ask the first time one goes back, also after the page was read again with one of them open', async ({ browser }) => {
+    await onPhone(browser, async (page) => {
+      await settings(page, true);
+      for (const id of ['checks', 'name']) {
+        await setting(page, id).click();
+        await expect(page.locator('.fh-sheet')).toBeVisible();
+        await page.reload();
+        await page.locator('.it-editor [data-tab-id="settings"]').click();
+        await expect(page.locator('.it-set-row')).toHaveCount(16);
+      }
+      await setting(page, 'checks').click();
+      await expect(page.locator('.fh-sheet')).toBeVisible();
+      await page.goBack();
+      await expect(page.locator('.fh-sheet')).toHaveCount(0);
+      await setting(page, 'checks').click();
+      await page.locator('#it-abc123-checks').fill('npm test');
+      await page.goBack();
+      await page.locator('.fh-dialog', { hasText: 'Discard the unsaved changes' }).locator('[data-dialog-action="confirm"]').click();
+      await expect(page.locator('.fh-sheet')).toHaveCount(0);
+      await expect(page.locator('.it-set-row')).toHaveCount(16);
+    });
+  });
+
   test('are reached and set by keyboard, and a page left with something typed is asked about', async ({ page }) => {
     await settings(page);
     await setting(page, 'main').focus();
