@@ -110,6 +110,8 @@ export interface InboundMessage {
    * words only. Set by the platform alone, from what a person sent: nothing checks it again.
    */
   linkedFiles?: InboundMessage['attachments'];
+  /** `content` without those links, for the agent that gets the files: it would open an address it cannot log in to. */
+  linkedText?: string;
 
   // ---- Platform-normalized supplementary fields (all optional, backward compatible) ----
   // Filled by the adapter normalization layer for gating / identity labeling / reply backfill.

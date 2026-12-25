@@ -2974,6 +2974,13 @@ download table holds goes along in `InboundMessage.linkedFiles`, at most `MAX_LI
 name is drawn under the message as an upload's is. The address in front of the token is not looked at,
 because the page does not know every name it is opened under, and nothing is requested from it.
 
+- **The agent does not see the link** (`linked-files.ts` `withoutLinks`). With the file in hand it still went to
+  open the address, and met the login page (2026-12-25). `submit` sends the text without its links beside the one
+  that was typed, in `InboundMessage.linkedText`, and `buildPrompt` takes that one when it adds the files. A link
+  with a line to itself goes with the line; one in a sentence leaves the file's name, or "compare A and B" would
+  compare nothing. The page shows the message the same way and names a topic by it. `content` and what the
+  transcript keeps stay as typed: a rewind has to bring the file again, `/btw` and an answer hand on words only,
+  and `showsToken` finds the token there.
 - **Not `attachments`.** `/btw` refuses a message with attachments and an answer to a question must
   have none, so a link there would have turned words into something else. Only what builds the prompt
   (`turn-runner.ts` `buildPrompt`) and what lists names (`attachmentNames`) read the second field.

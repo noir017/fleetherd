@@ -167,6 +167,7 @@ import type {
   WebPendingItem,
 } from './protocol.js';
 import { inlineImageType, readableKind } from './file-kinds.js';
+import { linkedTokens, withoutLinks } from './linked-files.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { TopicStore, type Topic } from './topics.js';
 import { countsAsNews } from './unread.js';
@@ -3047,7 +3048,7 @@ export class WebRoom {
       const draft = room.pendingDrafts.get(id);
       if (!draft) continue;
       room.pendingDrafts.delete(id);
-      if (this.topics.seed(topicId, draft.req.text)) this.announceTopics();
+      if (this.topics.seed(topicId, titleText(draft.req.text, draft.attachments))) this.announceTopics();
       this.post(
         topicId,
         {
@@ -3505,7 +3506,7 @@ export class WebRoom {
       content: req.text,
       timestamp: at,
       ...(attachments.length > 0 ? { attachments } : {}),
-      ...(linked.length > 0 ? { linkedFiles: linked } : {}),
+      ...(linked.length > 0 ? { linkedFiles: linked, linkedText: unlinked(req.text, linked) } : {}),
       authorIsBot: false,
       ...(locale ? { locale } : {}),
       ...(req.immediate ? { immediate: true } : {}),
@@ -3534,11 +3535,11 @@ export class WebRoom {
 
   /** The files this page serves that a person's text links to, each once. A link it no longer serves stays words. */
   private linkedFiles(text: string): NonNullable<InboundMessage['attachments']> {
-    const tokens = new Set([...text.matchAll(LINKED_FILE)].map((m) => m[1]!).filter((t) => this.downloads.has(t)));
-    if (tokens.size > MAX_LINKED_FILES) {
-      console.warn(`[webui] "${this.instance.id}": a message links to ${tokens.size} files; only the first ${MAX_LINKED_FILES} go with it`);
+    const tokens = linkedTokens(text).filter((t) => this.downloads.has(t));
+    if (tokens.length > MAX_LINKED_FILES) {
+      console.warn(`[webui] "${this.instance.id}": a message links to ${tokens.length} files; only the first ${MAX_LINKED_FILES} go with it`);
     }
-    return [...tokens].slice(0, MAX_LINKED_FILES).map((token) => {
+    return tokens.slice(0, MAX_LINKED_FILES).map((token) => {
       const { name } = this.downloads.get(token)!;
       return { type: inlineImageType(name) ? 'image' : 'file', url: `f/${token}`, name };
     });
@@ -3547,7 +3548,7 @@ export class WebRoom {
   /** A person's message as the page shows it: a linked picture is drawn from where it already is. */
   private bodyOf(req: SendRequest, files: NonNullable<InboundMessage['attachments']>): string {
     const linked = files.flatMap((f) => (f.type === 'image' && f.name && f.url.startsWith('f/') ? [{ name: f.name, url: f.url }] : []));
-    return renderBody(req.text, files, [...this.keepPictures(req.files ?? []), ...linked]);
+    return renderBody(shownText(req.text, files), files, [...this.keepPictures(req.files ?? []), ...linked]);
   }
 
   private recordWithId(
@@ -3555,7 +3556,7 @@ export class WebRoom {
     req: SendRequest,
     attachments: Array<NonNullable<InboundMessage['attachments']>[number]>
   ): void {
-    if (this.topics.seed(req.topic, req.text)) this.announceTopics();
+    if (this.topics.seed(req.topic, titleText(req.text, attachments))) this.announceTopics();
     const room = this.roomOf(req.topic);
     const rewindTurn = room.pendingRewindTurns.get(id);
     if (rewindTurn !== undefined) room.pendingRewindTurns.delete(id);
@@ -3936,13 +3937,23 @@ function unescapeHtml(text: string): string {
   return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e] ?? e);
 }
 
+type FilesOf = NonNullable<InboundMessage['attachments']>;
+
+/** A text without its links to those of `files` it brought by link (`WebRoom.linkedFiles`). */
+function unlinked(text: string, files: FilesOf): string {
+  return withoutLinks(text, (token) => files.find((f) => f.url === `f/${token}`)?.name);
+}
+
+/** What the page shows of a message. A command is shown as typed: `/btw` hands its links on as words. */
+const shownText = (text: string, files: FilesOf): string => (text.trimStart().startsWith('/') ? text : unlinked(text, files));
+
+/** What a topic is named by: nobody knows a file by its link. */
+const titleText = (text: string, files: FilesOf): string => shownText(text, files) || (text.trim() ? files.map((f) => f.name ?? '').join(' ') : '');
+
 function filesNote(all: number, linked: number): string {
   if (all === 0) return '';
   return ` (+${all} file${all === 1 ? '' : 's'}${linked > 0 ? `, ${linked} by link` : ''})`;
 }
-
-/** A link to a file this page serves, on whatever address the page was opened at: the token alone decides. */
-const LINKED_FILE = /(?<![\w-])(?:f|view)\/([0-9a-f]{32})(?![\w-])/g;
 
 /**
  * Whether one message shows a published file: the gateway posted it there, or the person's own

@@ -2560,6 +2560,7 @@ export class TurnRunner {
         },
         deps
       );
+      const said = this.mergePrompt(batch.map((m) => (m.linkedText === undefined ? m : { ...m, content: m.linkedText })));
       for (const h of heldBack) {
         console.log(`[turn] attachment ${h.name} goes to the agent by path only: ${h.reason}`);
       }
@@ -2574,8 +2575,8 @@ export class TurnRunner {
         mimeType: f.mimeType,
         data: Buffer.from(f.bytes).toString('base64'),
       }));
-      if (!promptText) return { prompt: base, images: turnImages, files: turnFiles };
-      return { prompt: `${base}\n\n---\nAttachments:\n${promptText}`, images: turnImages, files: turnFiles };
+      if (!promptText) return { prompt: said, images: turnImages, files: turnFiles };
+      return { prompt: `${said}\n\n---\nAttachments:\n${promptText}`, images: turnImages, files: turnFiles };
     } catch (e) {
       // best-effort: attachment injection failure never blocks the turn.
       console.error('[turn] attachment injection failed:', e instanceof Error ? e.message : e);
