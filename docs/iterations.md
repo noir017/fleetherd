@@ -319,10 +319,10 @@ its title for what was asked and why, each step, and the files changed.
 - **Did not get into main** comes with the reason. **Try again** once that is dealt with.
 
 To look at the code of a job that waits, ask your own repository on the project's machine: it is there as
-`refs/iterate/<id>/job/<number>`, so `git show refs/iterate/6n63lb/job/12` has its last commit, and a `git diff
-main...` with that name all it changes. It is kept there and not only in the iteration's directory, which you can
-lose without losing what waits for you. Once the job is in or turned down, that name goes. Where it cannot be written
-(the disk is full, say), a job that would wait says so under **Needs you**.
+`refs/iterate/<id>/job/<number>`. `git show refs/iterate/6n63lb/job/12` has its last commit, and
+`git diff main...refs/iterate/6n63lb/job/12` all it changes. It is kept there and not only in the iteration's
+directory, so that you can lose that without losing what waits for you. Once the job is in or turned down, the name
+goes. Where it cannot be written (the disk is full, say), a job that would wait says so under **Needs you**.
 
 Each job is one merge commit, so `git revert -m 1 <commit>` takes one back.
 
@@ -400,4 +400,4 @@ another shape, the file as it was stays beside it, as `<id>.json.v2`, until you 
 page of an iteration from 3.116.0 or before is kept whole too, as `<id>/page-before-list.md`, and the first picking after the
 update puts the jobs that were noted on it on the list and boils the rest down to a few sentences.
 Evidence of a job that did not get in is deleted after 30 days. In your repository it writes only its own
-refs, `refs/iterate/<id>/`, and the branch work goes into. `git log --all` shows what is under those refs too.
+refs, `refs/iterate/<id>/`, and the branch work goes into. `git log --all` lists what is under those refs too.
