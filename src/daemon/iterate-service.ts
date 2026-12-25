@@ -195,6 +195,8 @@ export class IterateService {
   private readonly removing = new Set<string>();
   /** Iterations in whose project something went in that the main agent's copy does not have yet. */
   private readonly behind = new Set<string>();
+  /** Iterations whose results were seen to by this process. */
+  private readonly lookedAt = new Set<string>();
   /** Iterations whose main topic is just being cleared. */
   private readonly clearing = new Set<string>();
   /** The conversation each desk last had, by iteration: what that knows of its agent's quota is all the next one has to go by. */
@@ -224,12 +226,14 @@ export class IterateService {
     for (const it of this.deps.store.list()) {
       // First in line for the copy it runs in.
       if (it.after?.ran !== undefined) void this.afterLeft(it, it.after.ran);
+      this.keepOnce(it);
       this.poke(it.id);
       void this.topics.paint(it.id);
     }
     const sweep = (): void => {
       this.stopSweep = this.deps.clock.schedule(sweep, SWEEP_MS);
       for (const it of this.deps.store.list()) {
+        this.keepOnce(it);
         // One that is over still lands what the person takes, and answers them.
         if (it.status !== 'ended' || it.talk !== undefined || it.after || shelfOf(it).some((i) => i.shelf === 'accepted')) this.poke(it.id);
         else this.clearAway(it.id);
@@ -510,6 +514,10 @@ export class IterateService {
       // Its process works in the directory that was put aside: it is started again with its next message.
       replaced: (name) => {
         for (const desk of SITS_IN[name]) this.putDown(it.id, desk);
+      },
+      adrift: () => {
+        this.behind.add(it.id);
+        this.poke(it.id, SETTLE_MS);
       },
     });
     this.copies.set(it.id, { made, remote: machine.remote });
@@ -1154,10 +1162,21 @@ export class IterateService {
     });
   }
 
-  /** The jobs on the list, and what is kept of each for the person: the commit that passed its check, from its merge until it is over. */
+  /** The jobs on the list, and what is kept of each for the person: its commit, from when that is checked until it is over. */
   private resultsOf(id: string): Array<{ n: number; commit?: string }> {
     const it = this.deps.store.get(id);
-    return (it?.entries ?? []).map((e) => ({ n: e.n, ...(e.commit && (e.shelf || lineOf(it!, e.n)?.phase === 'merge') ? { commit: e.commit } : {}) }));
+    return (it?.entries ?? []).map((e) => ({ n: e.n, ...(e.commit && (e.shelf || ['check', 'merge'].includes(lineOf(it!, e.n)?.phase ?? '')) ? { commit: e.commit } : {}) }));
+  }
+
+  /** Once for each iteration and process: one that rests or is over does not look at its project, and may have results only an older version kept. */
+  private keepOnce(it: Iteration): void {
+    if (this.held || this.lookedAt.has(it.id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
+    this.lookedAt.add(it.id);
+    if (!this.resultsOf(it.id).some((j) => j.commit !== undefined)) return;
+    this.inTurn(`${it.id}/project`, () => this.copiesOf(it).keepResults()).catch((e) => {
+      this.lookedAt.delete(it.id);
+      console.warn(`[iterate] ${it.id}: what waits could not be kept: ${messageOf(e)}`);
+    });
   }
 
   /** A job with a result is off the list. Where this does not get through, the next look at the project does it. */
@@ -1459,7 +1478,7 @@ export class IterateService {
     // After somebody's /clear a reminder alone would mean nothing to it, and nothing at all in a topic that has to be opened.
     const lane: Lane = { who: who.value, fresh: step.fresh || !key || !this.topics.stands(was, step.role) || !this.deps.registry.hasSession(key) };
     const context = this.contextOf(was, copies);
-    if (step.role === 'worker') return this.deliver(was.id, step, lane, { ...context, rules: await copies.rules('work') });
+    if (step.role === 'worker') return this.deliver(was.id, step, lane, { ...context, rules: await copies.workRules(jobOf(was)!) });
     if (step.role === 'reviewer') {
       if (!lane.fresh) return this.deliver(was.id, step, lane, context);
       const found = await this.inCopy(was.id, 'check', step.gen, async (signal) => {
@@ -1705,6 +1724,7 @@ export class IterateService {
     this.behind.delete(it.id);
     this.afterTries.delete(it.id);
     this.commanding.delete(it.id);
+    this.lookedAt.delete(it.id);
     // Off the record first: a topic that goes is then nobody's, and nothing is opened in its place.
     this.deps.store.remove(it.id);
     this.topics.drop(it.id);

@@ -58,7 +58,7 @@ All notable changes to this project are documented here. The format is based on
   its own now, which no agent works in, and the main agent's is brought up to date as soon as it is done with what it is saying.
 - **What waits for you is safe when the iteration's own directory is not.** The code of a job that passed its check was only in
   `~/.fleetherd/iterate/<id>/`, where the agents work. It is in your repository now as well, as
-  `refs/iterate/<id>/job/<number>`, until you take it or turn it down: you can look at it there with `git show`, and if
+  `refs/iterate/<id>/job/<number>`, from its check until you take it or turn it down: you can look at it there with `git show`, and if
   that directory is damaged or deleted, the rest is made anew and you can still accept. If it cannot be written there, the
   job says so.
 - **An iteration's copies are quicker to make, and between jobs only one of them has the project's dependencies.** Three whole
