@@ -923,6 +923,9 @@ left running does so only while nothing is committed or handed in. A hand-in end
   (`takeAll`). It is owed no answer and gets no reminder; what came of the blocks is posted for the person to read (`answerChat`).
 - **What a picking hands in is taken one by one**, by command as it comes, or all the blocks of its reply at its end
   (`takeAll`). Each is answered at once, and a job is on its way as soon as it is on the list.
+- **A check that is called off is stopped at once** (`partsOver`, `callOff`): the state is at the merge by then, so what its agent
+  still hands in is refused, the copy that was made ready for it is given up (`gen`), and the merge waits for neither. It is told by
+  the change of the state and not by who asked, since a setting does it as well as the switch of one job.
 - **A stop is a pause.** `/stop` on the agent whose turn is owed pauses the iteration, or the loop would
   start it again behind the person's back. `/clear` there sends it the whole message again.
 - **A gateway that is stopping** (`hold`) takes in what ends and begins nothing. The project's checks

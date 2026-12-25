@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **An iteration can do jobs without a check.** Every job had a second agent try it out, also a typo in a README, which cost a
+  conversation and ten minutes or more. **Check** in the settings now has three choices: every job (as before), not the simple
+  ones, which the main agent says for each with its reason, or none. Every job on the list also has a switch, which you
+  can turn at any time; turned off in the middle of a check, that check is stopped and the job is merged. The worker of such
+  a job is told that nobody else looks at it and has to say what it tried, and the job says **Not checked** with those words
+  wherever you see it. With no checks you need no reviewer to start. Only you can turn checks off. What goes in by itself is
+  not changed by it, but the command for once work is in never runs for a job that went in with nobody having looked at it.
 - **The results of a scheduled task can go on an iteration's list.** A nightly test run or a scan of the logs found
   something, and you had to read it and write it down as a job yourself. Now you choose the iteration in the task's
   form on the web UI, under **Results go to iteration**, and each run brings its output, or the agent's last reply, to

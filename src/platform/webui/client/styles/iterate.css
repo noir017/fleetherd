@@ -169,6 +169,13 @@
 .it-next-acts .fh-btn{display:inline-flex;align-items:center;gap:4px;color:var(--fh-fg-dim)}
 .it-next-acts .fh-btn:hover:not(:disabled){color:var(--fh-fg-hi)}
 .it-next-acts .ic{width:14px;height:14px}
+.it-check-of{display:inline-flex;align-items:center;font-size:var(--fh-fs-xs)}
+.it-check-of .fh-switch{gap:6px;color:var(--fh-fg-dim)}
+.it-check-of .fh-switch .fh-switch-track{width:26px;height:15px;padding:2px}
+.it-check-of .fh-switch .fh-switch-thumb{width:11px;height:11px}
+.it-check-of .fh-switch.is-checked .fh-switch-thumb{transform:translateX(11px)}
+.it-next-acts .it-check-of{margin-right:6px}
+.it-now-sub .it-check-of{margin-left:auto}
 .it-grip{flex:none;display:flex;align-items:center;justify-content:center;width:24px;height:28px;margin-left:-4px;padding:0;border:0;border-radius:var(--fh-radius-ctrl);background:none;color:var(--fh-fg-dim);cursor:grab;touch-action:none;user-select:none}
 .it-grip:hover{background:var(--fh-act-hover);color:var(--fh-fg-hi)}
 .it-grip:focus-visible,.it-fold:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
@@ -307,9 +314,15 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-grip{display:none}
   .it-list[data-it-sort] .it-next-sub{padding-left:0}
   .it-next{grid-template-columns:minmax(0,1fr)}
-  .it-next-acts{grid-row:3;margin-left:-8px}
+  .it-next-acts{grid-row:3;margin-left:-7px}
   .it-next-acts .it-shift{display:inline-flex}
-  .it-next-acts .fh-btn{height:44px;padding:0 10px}
+  .it-next-acts .fh-btn{height:44px;padding:0 7px}
+  .it-next-acts{flex-wrap:wrap;gap:0 2px}
+  .it-check-of .fh-switch .fh-switch-track{width:32px;height:19px}
+  .it-check-of .fh-switch .fh-switch-thumb{width:15px;height:15px}
+  .it-check-of .fh-switch.is-checked .fh-switch-thumb{transform:translateX(13px)}
+  .it-check-of .fh-switch{min-height:44px;padding:0 7px}
+  .it-next-acts .it-check-of{margin-right:0}
 }
 
 .it-form .it-lead{margin:-3px 0 2px}
@@ -320,6 +333,7 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
 .it-path>fh-combobox{flex:1;margin-top:0}
 .it-role .it-lead+.fh-pick{margin-top:6px}
 .it-warn{color:var(--fh-warn)}
+.it-role.is-idle .it-role-of{opacity:.45}
 .it-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .it-unit{display:flex;align-items:center;gap:6px;margin-top:4px}
 .it-form .it-unit .skill-field{margin-top:0}

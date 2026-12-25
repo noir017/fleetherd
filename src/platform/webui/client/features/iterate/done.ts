@@ -7,13 +7,14 @@ import type { PluginContext } from '../../plugins/api.js';
 import { ageClock } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { renderUnchecked } from './check.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
 import { renderAfterStep } from './after.js';
 import { type RecordView, renderFailed, renderFiles, renderJobRecord } from './job-record.js';
 import type { RecordList } from './record-list.js';
 import { type JobTalks, renderTalks } from './talks.js';
 import { renderTook } from './took.js';
-import { iterateOutcome } from './words.js';
+import { iterateCameTo } from './words.js';
 
 /** What is over, the newest first, with a way to find one: each with what came of it and what it took, and opened all there is on record. */
 
@@ -41,7 +42,7 @@ const noteApart = (r: IterateRecord): string => (r.note?.trim() === r.title ? ''
 
 function renderHead({ detail, records, now }: DoneView, r: IterateRecord, note: string): TemplateResult {
   const round = isRound(r);
-  const head = html`<span class=${`it-out ${OUTCOME_CLASS[r.outcome] ?? ''}`}>${iterateOutcome(r.outcome, detail.row.project.branch)}</span>
+  const head = html`<span class=${`it-out ${OUTCOME_CLASS[r.outcome] ?? ''}`}>${iterateCameTo(r, detail.row.project.branch)}</span>${renderUnchecked(r.unchecked)}
     <span class="it-rec-title">${round ? nothing : html`<b>${tr('iter.job', { n: r.key })}</b> `}${round && note ? '' : r.title}</span>
     <span class="it-item-age">${ageClock(r.at, new Date(now))}</span>`;
   if (round && !note) return html`<div class="it-rec-head">${head}</div>`;

@@ -2252,3 +2252,128 @@ describe('what closing the page would lose', () => {
     expect(p.component.unsaved!()).not.toBeNull();
   });
 });
+
+describe('whether jobs are checked', () => {
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const last = (what: string): unknown => {
+    const call = r.panel.calls.filter((c) => c.startsWith(`${what} `)).at(-1);
+    return call && JSON.parse(call.slice(call.indexOf('{')));
+  };
+  const choose = async (p: Page, id: string, value: string): Promise<void> => {
+    const d = p.$<FhDropdownElement>(`#${id}`)!;
+    d.value = value;
+    d.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+  const hears = async (patch: (d: IteratePanelDetail) => void): Promise<void> => {
+    r.panel.change('abc123', (d) => {
+      patch(d);
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+  };
+  const text = (p: Page, sel: string): string => (p.$(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const toggle = (n: number): string => `[data-it-check="${n}"] [role="switch"]`;
+
+  it('is chosen for all on the settings page: with none checked nobody is needed for it, and that is said', async () => {
+    await start([sampleIteration({})]);
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    const reviewer = '[data-role="reviewer"]';
+    expect(p.all('#it-abc123-check option').map((o) => o.textContent)).toEqual(['Check every job', 'Not the simple ones, the main agent decides', 'Check none']);
+    expect([p.$<FhDropdownElement>('#it-abc123-check')!.value, text(p, '[data-it-set="check"]').includes('seen by nobody else')]).toEqual(['all', false]);
+    await choose(p, 'it-abc123-check', 'some');
+    expect(text(p, '[data-it-set="check"]')).toContain('What is not checked and may go in by itself has been seen by nobody else.');
+    expect(p.$(`${reviewer} .it-role-of`)!.hasAttribute('inert')).toBe(false);
+    await choose(p, 'it-abc123-check', 'none');
+    expect([p.$(reviewer)!.classList.contains('is-idle'), p.$(`${reviewer} .it-role-of`)!.hasAttribute('inert')]).toEqual([true, true]);
+    expect(text(p, reviewer)).toContain('Not needed: no job is checked.');
+    expect(p.$('[data-role="worker"] .it-role-of')!.hasAttribute('inert')).toBe(false);
+    await p.tap('[data-it-act="save"]');
+    expect(last('edit')).toMatchObject({ settings: { verify: 'none' } });
+    expect(r.panel.all.get('abc123')!.settings.verify).toBe('none');
+    await choose(p, 'it-abc123-check', 'all');
+    await p.tap('[data-it-act="save"]');
+    expect(r.panel.all.get('abc123')!.settings).not.toHaveProperty('verify');
+  });
+
+  it('lets a new one begin without an agent for it, where none is on that machine', async () => {
+    const form: Partial<IteratePanelForm> = { agents: [{ id: 'alpha' }, { id: 'gamma', host: 'myhost' }], defaults: { main: { agent: 'alpha' }, worker: { agent: 'alpha' }, reviewer: { agent: 'gamma' } } };
+    await start([], { form });
+    const p = await r.page({});
+    p.type('#it-new-dir', '/home/me/projects/app');
+    await p.tap('[data-it-act="create"]');
+    expect(text(p, '.it-noticebar')).toContain('Reviewer');
+    expect(r.panel.calls).toEqual([]);
+    await choose(p, 'it-new-check', 'none');
+    await p.tap('[data-it-act="create"]');
+    expect(last('new')).toMatchObject({ settings: { verify: 'none' }, roles: { reviewer: { follow: true } } });
+  });
+
+  it('has a switch for each job that is not through, which says who has it so', async () => {
+    const line = { phase: 'check' as const, wait: { why: 'turn' as const, role: 'reviewer' as const } };
+    await start([
+      sampleIteration({
+        row: { item: job, ...line, lines: [{ ...job, ...line, topics: {} }] },
+        entries: [
+          sampleEntry(9, { state: 'doing', crossable: false }),
+          sampleEntry(3),
+          sampleEntry(4, { check: { need: false, open: true, by: 'main', why: 'one word' } }),
+          sampleEntry(5, { state: 'rough', check: { need: true, open: true, by: 'person' } }),
+          sampleEntry(6, { check: { need: false, open: true } }),
+        ],
+      }),
+    ]);
+    const p = await r.page();
+    const on = (n: number): string | null => p.$(toggle(n))!.getAttribute('aria-checked');
+    expect([9, 3, 4, 5, 6].map(on)).toEqual(['true', 'true', 'false', 'true', 'false']);
+    expect([3, 4, 5, 6].map((n) => text(p, `[data-it-next="${n}"] [data-it-check-text]`))).toEqual(['', 'Not checked, the main agent: one word', 'Checked, as you said', 'Not checked']);
+    expect(p.$(toggle(3))!.getAttribute('aria-label')).toBe('Check of job 3');
+    await p.tap(toggle(3));
+    expect(last('verify')).toEqual({ op: 'verify', item: 3, need: false });
+    expect([on(3), text(p, '[data-it-next="3"] [data-it-check-text]')]).toEqual(['false', 'Not checked, as you said']);
+    await p.tap(toggle(4));
+    expect(last('verify')).toEqual({ op: 'verify', item: 4, need: true });
+    // The one under way: its check is called off, and is no step of it any more.
+    expect(p.all('[data-it-line="9"] .it-steps li').length).toBe(4);
+    await p.tap(toggle(9));
+    expect(last('verify')).toEqual({ op: 'verify', item: 9, need: false });
+    await hears((d) => {
+      d.row.phase = d.row.lines[0]!.phase = 'merge';
+      d.row.wait = d.row.lines[0]!.wait = undefined;
+    });
+    expect(p.all('[data-it-line="9"] .it-steps li').map((li) => [li.textContent, li.className])).toEqual([['Prepare', 'is-done'], ['Do', 'is-done'], ['Merge', 'is-now']]);
+    // Through: there is nothing to say any more.
+    await hears((d) => void (d.entries.find((e) => e.n === 9)!.check = { need: true, open: false }));
+    expect(p.$(toggle(9))).toBeNull();
+  });
+
+  it('cannot be missed on what was not checked, neither where it waits nor once it is in', async () => {
+    const rec = (n: number, over: Partial<IterateRecord>): IterateRecord => ({ key: String(n), at: NOW, outcome: 'landed', title: `Job ${n}`, ...over });
+    await start([sampleIteration({ shelf: [sampleItem(7, { unchecked: true, reason: 'Tried:\n- opened it → fine' }), sampleItem(8), sampleItem(6, { unchecked: true, reason: '' })] })]);
+    r.panel.older.set('abc123', [rec(3, { unchecked: true }), rec(2, {}), rec(1, { outcome: 'rejected', unchecked: true })]);
+    const p = await r.page();
+    expect(text(p, '[data-it-item="7"] [data-it-unchecked]')).toBe('Not checked');
+    expect(text(p, '[data-it-item="7"] .it-item-body')).toContain('Nobody else looked at it. Its worker says: Tried: - opened it → fine');
+    expect(text(p, '[data-it-item="6"] .it-item-body')).toContain('its worker did not say what it tried');
+    expect(p.$('[data-it-item="8"] :is([data-it-unchecked],[data-it-alone])')).toBeNull();
+    expect([3, 2, 1].map((n) => text(p, `[data-it-rec="${n}"] .it-rec-head`))).toEqual([expect.stringMatching(/^In main ?Not checked/), expect.not.stringContaining('Not checked'), expect.stringMatching(/^Failed the project's checks/)]);
+  });
+
+  it('is said of a routine too', async () => {
+    await start();
+    const p = await r.page();
+    p.type('#it-abc123-add', 'Bring them up to date');
+    await p.tap('[data-it-add-when] [data-seg-value="again"]');
+    p.type('#it-abc123-add-verify', 'npm outdated');
+    await choose(p, 'it-abc123-add-check', 'no');
+    await p.tap('[data-it-act="add"]');
+    expect(last('routine')).toMatchObject({ op: 'routine', check: false });
+    const { id } = r.panel.all.get('abc123')!.routines[0]!;
+    expect(text(p, `[data-it-routine="${id}"] .it-next-sub`)).toContain('Not checked, as you said');
+    await p.tap(`[data-it-routine="${id}"] [data-it-act="routine-edit"]`);
+    await choose(p, `it-abc123-routine-${id}-check`, 'as');
+    await p.tap('[data-it-act="routine-save"]');
+    expect(last('routine')).not.toHaveProperty('check');
+  });
+});

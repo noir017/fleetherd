@@ -1,3 +1,4 @@
+import { checkGiven } from './iterate-check.js';
 import { inOrder, type EntrySource } from './iterate-list.js';
 import { briefOf, kept } from './iterate-record.js';
 import { titleOf } from './iterate-text.js';
@@ -32,7 +33,8 @@ export function log(d: Pick<Draft, 'it' | 'records'>, rec: IterateRecord): void 
 const partsOf = ({ what, evidence, done, verify, touches }: JobText): JobText => ({ what, evidence, done, verify, ...(touches?.length ? { touches } : {}) });
 
 /** One more, at the end. With a `job` it is queued; without, it has to be written out first, or is a candidate. It has no `steps` until it is begun, and with them its card. */
-export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string }): IterateEntry {
+export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string; check?: boolean }): IterateEntry {
+  const { check } = e.check === undefined ? checkGiven(d.it.settings, undefined, e.job?.noCheck) : { check: { need: e.check, by: 'person' as const } };
   const entry: IterateEntry = {
     n: ++d.it.items,
     title: titleOf(e.job?.what ?? e.words ?? ''),
@@ -44,6 +46,7 @@ export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job
     ...(e.pickedIn ? { pickedIn: e.pickedIn } : {}),
     ...(e.notBefore !== undefined ? { notBefore: e.notBefore } : {}),
     ...(e.routine ? { routine: e.routine } : {}),
+    ...(check ? { check } : {}),
     checks: 0,
     sentBack: 0,
     conflicts: 0,
@@ -63,13 +66,13 @@ export interface Brought {
 
 /**
  * What a scheduled task brings, to be written out. What it brought before goes, as long as nobody has done anything
- * about that. It has a new number where whoever picks may know the old one: by that they are told of it as new, and
+ * about that, or said anything of it. It has a new number where whoever picks may know the old one: by that they are told of it as new, and
  * nothing they write out of the old text is taken for this one.
  */
 export function bringEntry(d: Draft, { task, name, at, text }: Brought): void {
   const { pick, round } = d.it;
   const told = !pick || (pick.turn?.kind === 'opening' && !pick.turn.sent) ? undefined : (pick.turn?.at ?? Infinity);
-  const old = d.it.entries.filter((e) => e.task === task && e.state === 'rough' && !e.placed && !(told !== undefined && e.at <= told));
+  const old = d.it.entries.filter((e) => e.task === task && e.state === 'rough' && !e.placed && !e.check && !(told !== undefined && e.at <= told));
   const same = old.find((e) => e.words === text) ?? (told === undefined ? old.filter((e) => pick || e.n > round.items).at(-1) : undefined);
   d.it.entries = d.it.entries.filter((e) => e === same || !old.includes(e));
   const entry = same ?? addEntry(d, { source: 'schedule', words: text });
@@ -80,7 +83,8 @@ export function bringEntry(d: Draft, { task, name, at, text }: Brought): void {
 export function fillEntry(d: Draft, n: number, job: JobText, pickedIn?: string): boolean {
   const entry = openOne(d.it, n);
   if (!entry || entry.state === 'queued') return false;
-  Object.assign(entry, { state: 'queued', title: titleOf(job.what), ...partsOf(job), ...(pickedIn ? { pickedIn } : {}) });
+  const { check } = checkGiven(d.it.settings, entry.check, job.noCheck);
+  Object.assign(entry, { state: 'queued', title: titleOf(job.what), ...partsOf(job), ...(pickedIn ? { pickedIn } : {}), ...(check ? { check } : {}) });
   return true;
 }
 

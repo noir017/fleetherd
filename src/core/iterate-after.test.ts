@@ -67,7 +67,7 @@ describe('the command for once work is in', () => {
     const byItself = (settings: IterateSettingsChange): Iteration => {
       const it = iteration(1, settings);
       const line = { n: 1, phase: 'merge' as const, fails: 0, gen: 9 };
-      return after({ ...it, lines: [line], entries: [shelved(1, { state: 'doing', shelf: undefined })] }, { type: 'merged', n: 1, gen: 9, result: { kind: 'landed', sha: 'm1' } }).it;
+      return after({ ...it, lines: [line], entries: [shelved(1, { state: 'doing', shelf: undefined, verdict: { commit: 'c1', verdict: 'pass', reason: 'r', evidence: [], at: T0 } })] }, { type: 'merged', n: 1, gen: 9, result: { kind: 'landed', sha: 'm1' } }).it;
     };
     expect(byItself({ after: COMMAND })).not.toHaveProperty('after');
     expect(byItself({ after: COMMAND, afterAuto: true }).after).toMatchObject({ sha: 'm1', jobs: [1] });

@@ -34,6 +34,8 @@ form. It asks for two things:
   on that machine, such as `playwright-cli`. An agent whose [permission
   level](agents.md#permission-levels) asks you first works too, but waits all night for an answer,
   unless the agent is set to allow everything on its own side.
+- **Check**: every job, all but the simple ones, or [none](#jobs-that-are-not-checked). With none, no reviewer has to be
+  there, and you can start without one.
 
 The rest is under **More settings**, and can be changed at any time on the iteration's own page:
 
@@ -120,7 +122,7 @@ one under that. They are opened as the agents are needed.
    run into. If the commit changes while it is being checked, that check counts for nothing and a new one
    starts. Small things it comes across beside the job do not send it back: each goes on the
    [list](#the-list) as a candidate.
-4. **Merge.** A job that passed is merged onto the latest main branch and put through the project's own
+4. **Merge.** A job that passed, or [is not checked](#jobs-that-are-not-checked), is merged onto the latest main branch and put through the project's own
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
 
@@ -149,6 +151,32 @@ It does all of this around the clock, unless you set [when it works](#when-it-wo
   rules, instructions, a template or test data.
 
 So where your `AGENTS.md` says to read the `README.md`, a change to a README waits too.
+
+### Jobs that are not checked
+
+A typo or a changed sentence may not be worth a second agent. **Check** in the settings has three choices, and only you can
+change it:
+
+- **Check every job**, as it is unless you change it.
+- **Not the simple ones, the main agent decides**: it may say of a job it picks that it needs no check, and has to say
+  why. Without a reason that does not count, and the job is checked like any other. The list shows the reason.
+- **Check none**: every job is merged as soon as it is done. The reviewer is not needed then, and its field is greyed out.
+
+On the list each job has a **Check** switch of its own, which goes before all of that, whoever added the job. You can turn it
+at any time, also while the job is being done. Turned off in the middle of a check, that check is stopped and the job goes
+on to the merge. Turned on while the job is being merged, it is checked first. Once a job was checked nothing changes any more. A
+[routine](#when-it-works) has the same choice in its form.
+
+The worker of a job without a check is shown how to check it, is told that nobody else does, and has to try it out itself
+before it commits. What it says it did and saw stands with the job under **Needs you** and stays on record. Everything else is the same: a
+job that collides with newer code, or fails the project's own checks, goes back to the worker, and what [goes in by
+itself](#how-a-job-goes) is not wider or narrower. So with **Documents** or your own paths there, a job that is not checked can go in
+without anybody but its worker having seen it. The [command once work is in](#a-command-once-work-is-in) never runs for one of
+those.
+
+Such a job says **Not checked** wherever it stands: under **Needs you** and **Done**, on its card, in the daily summary and
+in `fleetherd iterate records`. If its worker broke off for good before it could say that it was done, the job is dropped: with a
+check, that would tell whether it is whole.
 
 ### Code that goes in by itself
 
@@ -246,7 +274,7 @@ because the files are on the same machine.
    counts for the day it passed its check, or went in.
 2. **Needs you**: its questions, and the finished jobs you [accept or decline](#taking-the-results).
 3. **Under way**: the job being done and which of its four steps it is at (**Prepare**, **Do**, **Check**,
-   **Merge**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
+   **Merge**; one that is not checked has no **Check**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
 4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
    changes the same place, quota, [the hours or its own time](#when-it-works), your **Start**. What the main agent added also waits while the loop takes its time
    after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
@@ -358,7 +386,7 @@ This is a check right before the file is written, not a lock.
 
 ## Taking the results
 
-**Needs you**, at the top of **Jobs**, lists what is finished. Each job shows the reviewer's reason and proof; tap
+**Needs you**, at the top of **Jobs**, lists what is finished. Each job shows the reviewer's reason and proof, or **Not checked** and what its worker says; tap
 its title for what was asked and why, each step, and the files changed.
 
 - **Accept** one, or tick several. It is merged onto the latest main branch, goes through the project's
@@ -461,6 +489,7 @@ Some more to know:
 - **The reviewer is an agent, not a proof.** It has to use the result and show evidence, but it can be
   wrong, and nothing stops it from looking up what the worker wrote. Look at the evidence before you accept
   what matters.
+- **A job that is not checked was seen by its worker alone**, and what that says it tried is only its word.
 - **It spends quota around the clock.** The quota line only works for agents that
   [report theirs](agents.md#quota-command).
 - **It takes disk space and time**: the project's files up to four times over (its history is shared with your

@@ -5,6 +5,7 @@ import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { failedAfter } from '../core/iterate-after.js';
+import { canSay, judged, needsCheck, unchecked } from '../core/iterate-check.js';
 import { asSeen } from '../core/iterate-entries.js';
 import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
 import { routinesOf } from '../core/iterate-routine.js';
@@ -114,7 +115,7 @@ export function buildIteratePanel(service: IterateService, platform: string, tas
     edit: async (id, change) => {
       const it = mine(id);
       if (!it) return gone();
-      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change) ?? lookProblem(service, change.settings?.look, say);
+      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change, it.settings.verify) ?? lookProblem(service, change.settings?.look, say);
       if (problem) return { ok: false, error: problem };
       service.dispatch(id, { type: 'settings', ...change, ...(change.settings ? { settings: filled(change.settings) } : {}) });
       service.poke(id);
@@ -164,6 +165,9 @@ function markOf(service: IterateService, platform: string, ref: ConversationRef)
   return { id: it.id, role: seat.role, ...(seat.n !== undefined && seat.role !== 'pick' ? { job: seat.n } : {}), ...(state ? { state } : {}) };
 }
 
+/** What was said of one that is done: its verdict, or where there is none what its worker says it tried. */
+const reasonOf = ({ verdict, steps }: IterateEntry): string => verdict?.reason ?? steps?.filter((s) => s.what === 'work').at(-1)?.why ?? '';
+
 function itemOf(i: IterateEntry): IteratePanelItem {
   const topics = topicIds(i);
   return {
@@ -172,7 +176,8 @@ function itemOf(i: IterateEntry): IteratePanelItem {
     ...askedOf(i),
     state: i.shelf ?? 'waiting',
     ...(i.note ? { note: i.note } : {}),
-    reason: i.verdict?.reason ?? '',
+    reason: reasonOf(i),
+    ...(unchecked(i) ? { unchecked: true as const } : {}),
     files: i.verdict?.evidence ?? [],
     commit: i.commit ?? '',
     base: i.base ?? '',
@@ -189,10 +194,17 @@ function itemOf(i: IterateEntry): IteratePanelItem {
 /** All that is not over, in the order the person sees it, each with what it waits for as things stand now. */
 function entriesOf(service: IterateService, it: Iteration, taskName: TaskName): IteratePanelEntry[] {
   const facts = service.listFacts(it);
-  return asSeen(it.entries, facts.now).map((e) => entryOf(e, waitOf(e, it.entries, facts), taskName));
+  return asSeen(it.entries, facts.now).map((e) => ({ ...entryOf(e, waitOf(e, it.entries, facts), taskName), check: checkOf(it, e) }));
 }
 
-function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskName): IteratePanelEntry {
+/** Whether one is checked, as things stand: with who says so where somebody did, and whether the person can still say otherwise. */
+function checkOf(it: Iteration, e: IterateEntry): IteratePanelEntry['check'] {
+  const need = needsCheck(it.settings, e);
+  const said = e.check && (e.check.by === 'person' || e.check.need === need) ? e.check : undefined;
+  return { need, open: canSay(it, e), ...(said ? { by: said.by, ...(said.why ? { why: said.why } : {}) } : {}) };
+}
+
+function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskName): Omit<IteratePanelEntry, 'check'> {
   const name = i.task === undefined ? undefined : taskName(i.task);
   return {
     n: i.n,
@@ -217,7 +229,9 @@ function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskNam
 async function detailOf(service: IterateService, it: Iteration, taskName: TaskName): Promise<IteratePanelDetail> {
   const roleOf = (role: Role): IteratePanelDetail['roles'][Role] => {
     const r = service.resolve(it, role);
-    return { choice: it.roles[role], ...(r.ok ? { now: r.value } : { problem: service.resolveText(r, it, role) }) };
+    // Nobody is missed where nothing is checked, unless one job is all the same.
+    const idle = role === 'reviewer' && it.settings.verify === 'none' && !it.entries.some((e) => needsCheck(it.settings, e) && e.state !== 'waiting');
+    return { choice: it.roles[role], ...(r.ok ? { now: r.value } : idle ? {} : { problem: service.resolveText(r, it, role) }) };
   };
   return {
     row: rowOf(service, it),
@@ -332,7 +346,7 @@ async function create(service: IterateService, platform: string, input: IterateP
     },
     deps.clock.now()
   );
-  const problem = rolesProblem(service, it, { roles: it.roles });
+  const problem = rolesProblem(service, it, { roles: it.roles, settings: input.settings });
   if (problem) return problem;
   // Looking at the project took a while, and a second request may have been quicker.
   const other = onProject(service, it.project);
@@ -348,10 +362,11 @@ async function create(service: IterateService, platform: string, input: IterateP
   return it;
 }
 
-/** Why one of the roles being changed cannot work here, or undefined. */
-function rolesProblem(service: IterateService, it: Pick<Iteration, 'roles' | 'project'>, change: IteratePanelEdit): string | undefined {
+/** Why one of the roles being changed cannot work here, or undefined. Nobody has to be there to check where nothing is checked, and somebody again from when it is. */
+function rolesProblem(service: IterateService, it: Pick<Iteration, 'roles' | 'project'>, change: IteratePanelEdit, was?: IterateSettings['verify']): string | undefined {
+  const verify = change.settings?.verify ?? was;
   for (const role of ROLES) {
-    if (!change.roles?.[role]) continue;
+    if (role === 'reviewer' ? verify === 'none' || (!change.roles?.reviewer && was !== 'none') : !change.roles?.[role]) continue;
     const r = service.resolve(it as { roles: Record<Role, RoleChoice>; project: Iteration['project'] }, role);
     if (!r.ok) return service.resolveText(r, it, role);
   }
@@ -366,10 +381,10 @@ const lookProblem = (service: IterateService, look: IterateSettings['look'], say
 
 type Op = Exclude<IteratePanelOp, { op: 'delete' }>;
 type JobOp = Extract<Op, { op: 'skip' | 'accept' | 'refuse' | 'direction' | 'dismiss' }>;
-type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' | 'when' }>;
+type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' | 'when' | 'verify' }>;
 type RoutineOp = Extract<Op, { op: 'routine' | 'routineDrop' }>;
 const isJobOp = (op: Op): op is JobOp => op.op === 'skip' || op.op === 'accept' || op.op === 'refuse' || op.op === 'direction' || op.op === 'dismiss';
-const isListOp = (op: Op): op is ListOp => op.op === 'add' || op.op === 'move' || op.op === 'cross' || op.op === 'when';
+const isListOp = (op: Op): op is ListOp => op.op === 'add' || op.op === 'move' || op.op === 'cross' || op.op === 'when' || op.op === 'verify';
 const isRoutineOp = (op: Op): op is RoutineOp => op.op === 'routine' || op.op === 'routineDrop';
 
 /** The state change a page asks for, or why not. */
@@ -423,6 +438,8 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
       return act({ type: 'add', text: op.text.trim(), ...(op.at !== undefined ? { at: op.at } : {}) });
     case 'when':
       return refusal(op.item, 'move') ?? act({ type: 'when', n: op.item, at: op.at });
+    case 'verify':
+      return performOnCheck(service, it, op, say);
     case 'move':
       return refusal(op.item, 'move') ?? (op.before === null ? undefined : refusal(op.before, 'move')) ?? act({ type: 'move', n: op.item, before: op.before });
     case 'cross': {
@@ -436,6 +453,17 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
   }
 }
 
+/** … and so is one whose check is over: what that found stands. Somebody has to be there to check it, which nobody made sure of where nothing else is. */
+function performOnCheck(service: IterateService, it: Iteration, op: Extract<ListOp, { op: 'verify' }>, say: SayErr): IteratePanelError | undefined {
+  const n = op.item;
+  const entry = it.entries.find((e) => e.n === n);
+  if (!entry) return { ok: false, error: say('err.entry.gone', { n }), conflict: true };
+  if (!mayDo('person', 'verify', entry) || judged(it, entry)) return { ok: false, error: say(unchecked(entry) ? 'err.entry.waiting' : 'err.entry.judged', { n }), conflict: true };
+  const who = service.resolve(it, 'reviewer');
+  if (op.need && !who.ok) return { ok: false, error: service.resolveText(who, it, 'reviewer') };
+  return void service.dispatch(it.id, { type: 'verify', n, need: op.need });
+}
+
 /** A routine another page took away meanwhile is a conflict: written anew it would be back. */
 function performOnRoutine(service: IterateService, it: Iteration, op: RoutineOp, say: SayErr): IteratePanelError | undefined {
   const { routines = [] } = it;
@@ -447,7 +475,7 @@ function performOnRoutine(service: IterateService, it: Iteration, op: RoutineOp,
   const [cron, what, verify, done] = [op.cron, op.what, op.verify, op.done ?? ''].map((text) => text.trim()) as [string, string, string, string];
   const touches = [...new Set((op.touches ?? []).flatMap(placeOfText))];
   const id = op.id ?? newId((x) => !routines.some((r) => r.id === x));
-  service.dispatch(it.id, { type: 'routine', routine: { id, cron, what, verify, ...(done ? { done } : {}), ...(touches.length ? { touches } : {}), ...(op.off ? { off: true as const } : {}) } });
+  service.dispatch(it.id, { type: 'routine', routine: { id, cron, what, verify, ...(done ? { done } : {}), ...(touches.length ? { touches } : {}), ...(op.check !== undefined ? { check: op.check } : {}), ...(op.off ? { off: true as const } : {}) } });
   return undefined;
 }
 

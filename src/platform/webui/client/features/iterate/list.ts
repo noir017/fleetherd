@@ -308,12 +308,17 @@ export class IterateList implements Disposable {
           if (ok && this._timing?.n === n) this._timing = null;
           paint();
         }),
+      verify: this._verify,
       foldCandidates: () => {
         this._candidates = !this._candidates;
         paint();
       },
     };
   }
+
+  private readonly _verify = (n: number, need: boolean): void => {
+    void this._settle([n], { op: 'verify', item: n, need }).then(this._host.paint);
+  };
 
   private _routineActions(): RoutineActions {
     const { paint, run } = this._host;
@@ -460,6 +465,7 @@ export class IterateList implements Disposable {
       open: this._open,
       retry: this._retry,
       toTopic: (id) => ctx.topics.open(id),
+      verify: this._verify,
       skip: () => actions.skip(detail.row),
     };
     const { item, target } = this._drag;

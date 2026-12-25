@@ -2,6 +2,7 @@ import type { IterateRoutine } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelEntry, IteratePanelOp } from '../../../../workbench.js';
 import { projectPath } from '../../../../../core/project-path.js';
 import { icon } from '../../../icons.js';
+import type { FhDropdownElement } from '../../components/index.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { repeat } from 'lit-html/directives/repeat.js';
@@ -19,11 +20,15 @@ export interface RoutineDraft {
   readonly done: string;
   readonly verify: string;
   readonly touches: string;
+  readonly check: 'as' | 'yes' | 'no';
 }
 
-export const NEW_ROUTINE: RoutineDraft = { again: againOf('0 9 * * *'), what: '', done: '', verify: '', touches: '' };
+const CHECKS = ['as', 'yes', 'no'] as const satisfies ReadonlyArray<RoutineDraft['check']>;
+const CHECK_NAME = { as: 'iterate.check.as', yes: 'iterate.check.yes', no: 'iterate.check.no' } as const satisfies Record<RoutineDraft['check'], MessageKey>;
 
-export const draftOf = ({ id, cron, what, done = '', verify, touches = [] }: IterateRoutine): RoutineDraft => ({ id, again: againOf(cron), what, done, verify, touches: touches.join(', ') });
+export const NEW_ROUTINE: RoutineDraft = { again: againOf('0 9 * * *'), what: '', done: '', verify: '', touches: '', check: 'as' };
+
+export const draftOf = ({ id, cron, what, done = '', verify, touches = [], check }: IterateRoutine): RoutineDraft => ({ id, again: againOf(cron), what, done, verify, touches: touches.join(', '), check: check === undefined ? 'as' : check ? 'yes' : 'no' });
 
 const linesOf = (text: string): string[] => text.split(/[\n,，、]/).map((l) => l.trim()).filter(Boolean);
 
@@ -37,7 +42,7 @@ export function routineProblem({ again, what, verify, touches }: RoutineDraft): 
 }
 
 /** What the daemon is asked. `off`: as the one that is there. */
-export function routineOp({ id, again, what, done, verify, touches }: RoutineDraft, off = false): Extract<IteratePanelOp, { op: 'routine' }> {
+export function routineOp({ id, again, what, done, verify, touches, check }: RoutineDraft, off = false): Extract<IteratePanelOp, { op: 'routine' }> {
   const files = linesOf(touches);
   return {
     op: 'routine',
@@ -47,6 +52,7 @@ export function routineOp({ id, again, what, done, verify, touches }: RoutineDra
     ...(done.trim() ? { done: done.trim() } : {}),
     verify: verify.trim(),
     ...(files.length ? { touches: files } : {}),
+    ...(check === 'as' ? {} : { check: check === 'yes' }),
     ...(off ? { off: true } : {}),
   };
 }
@@ -60,9 +66,13 @@ function textField(id: string, label: MessageKey, value: string, o: { rows: numb
 export function renderRoutineFields(id: string, draft: RoutineDraft, tz: string, patch: (change: Partial<RoutineDraft>) => void): TemplateResult {
   return html`<div class="it-routine-form">
     ${renderAgain({ id: `${id}-again`, value: draft.again, tz, onChange: (again) => patch({ again }) })}
-    ${textField(`${id}-verify`, 'iterate.when.verify', draft.verify, { rows: 2, max: 8000, hint: 'iterate.when.verifyHint' }, (verify) => patch({ verify }))}
+    ${textField(`${id}-verify`, 'iterate.when.verify', draft.verify, { rows: 2, max: 8000, hint: draft.check === 'no' ? 'iterate.check.verifyHint' : 'iterate.when.verifyHint' }, (verify) => patch({ verify }))}
     ${textField(`${id}-done`, 'iterate.when.done', draft.done, { rows: 2, max: 8000 }, (done) => patch({ done }))}
     ${textField(`${id}-touches`, 'iterate.when.touches', draft.touches, { rows: 1, max: 4000, hint: 'iterate.when.touchesHint' }, (touches) => patch({ touches }))}
+    <label class="tp-label" for=${`${id}-check`}>${tr('iterate.check.title')}</label>
+    <fh-dropdown id=${`${id}-check`} class="skill-field" .value=${draft.check} @change=${(ev: Event) => patch({ check: CHECKS.find((c) => c === (ev.currentTarget as FhDropdownElement).value) ?? 'as' })}>
+      ${CHECKS.map((c) => html`<option value=${c} ?selected=${draft.check === c}>${tr(CHECK_NAME[c])}</option>`)}
+    </fh-dropdown>
     <div class="tp-hint">${tr('iterate.when.routineHint')}</div>
   </div>`;
 }
@@ -117,6 +127,7 @@ function renderRow(view: RoutinesView, r: RoutinesView['detail']['routines'][num
     <div class="it-next-sub">
       <span>${inZone(cronText(r.cron), detail.tz)}</span>
       ${nextText(r, view) ? html`<span data-it-comes>${nextText(r, view)}</span>` : nothing}
+      ${r.check === undefined ? nothing : html`<span>${tr(r.check ? 'iterate.check.onPerson' : 'iterate.check.offPerson')}</span>`}
       ${r.last ? html`<span data-it-last class=${r.last.skipped ? 'is-held-up' : ''}>${lastText(r, view)}</span>` : nothing}
     </div>
     ${draft

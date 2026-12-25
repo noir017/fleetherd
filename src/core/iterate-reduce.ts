@@ -43,8 +43,10 @@ import {
   type ShelfState,
 } from './iterate.js';
 import { failedAfter } from './iterate-after.js';
+import { canSay, judged, needsCheck, unchecked } from './iterate-check.js';
 import { toPick } from './iterate-due.js';
 import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, timeEntry, type Brought, type Draft as ListDraft } from './iterate-entries.js';
+import { triedOf } from './iterate-hand-in.js';
 import { byAgent } from './iterate-list.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
@@ -104,6 +106,8 @@ export type IterateEvent =
   /** To right before another; `null` for the end. */
   | { type: 'move'; n: number; before: number | null }
   | { type: 'cross'; n: number; reason?: string }
+  /** Whether that one is checked: also of one under way, whose check is called off with it. */
+  | { type: 'verify'; n: number; need: boolean }
   | { type: 'settings'; name?: string; settings?: IterateSettingsChange; roles?: Partial<Record<Role, RoleChoice>> }
   /** Their command for once work is in, once more: the last run did not go through. */
   | { type: 'after' }
@@ -296,6 +300,12 @@ const ON: Handlers = {
   cross: (d, ev) => {
     if (crossEntry(d, ev.n, ev.reason) && ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: ev.n } });
   },
+  verify: (d, ev) => {
+    const item = d.it.entries.find((e) => e.n === ev.n);
+    if (!item || !canSay(d.it, item)) return;
+    item.check = { need: ev.need, by: 'person' };
+    checkOrNot(d, item);
+  },
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
     const was = cronOf(d.it);
@@ -306,6 +316,7 @@ const ON: Handlers = {
     if (d.it.pick && d.it.settings.look?.when === 'never') d.it.pick.room = 0;
     if (!d.it.settings.after && d.it.after?.ran === undefined) delete d.it.after;
     d.it.roles = { ...d.it.roles, ...ev.roles };
+    for (const { n } of d.it.lines) checkOrNot(d, d.it.entries.find((e) => e.n === n));
   },
   said: (d, ev) => {
     // Where jobs are picked it is the main agent they talk to: whoever picks next hears of it.
@@ -394,6 +405,12 @@ const ON: Handlers = {
     if (item) return mergedNow(d, item, ev.result);
     const shelved = accepted(d.it, ev.n);
     if (shelved) return mergedLater(d, shelved, ev.result);
+    // … also when it was called off for a check: there is nothing left to be checked for.
+    const late = ev.result.kind === 'landed' && lineOf(d.it, ev.n)?.phase === 'check' ? d.it.entries.find((e) => e.n === ev.n) : undefined;
+    if (late) {
+      cutShort(late, d.now);
+      return mergedNow(d, late, ev.result);
+    }
     // Called off in the moment between the push and its answer: it is in all the same, and the log has to say so.
     const rec = d.it.recent.find((r) => r.key === String(ev.n));
     if (ev.result.kind !== 'landed' || !rec || rec.outcome === 'landed') return;
@@ -406,7 +423,7 @@ const ON: Handlers = {
     const card = d.it.over?.find((o) => o.n === ev.n);
     if (card) Object.assign(card, { outcome: 'landed', at: d.now });
     d.it.mainSha = ev.result.sha;
-    owesAfter(d, ev.n, ev.result.sha, false);
+    owesAfter(d, ev.n, ev.result.sha, rec.unchecked ? 'nobody' : 'checked');
   },
   trouble: (d, ev) => {
     const owed = owedAt(d.it, ev.gen);
@@ -704,8 +721,9 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn): boolean {
   }
   // What was handed in stands, whatever became of the words after it.
   if (ev.end.kind === 'done' || handedIn(d.it, ev.role)) return false;
-  // A turn can hang on something it left running, long after the work itself was committed: its check decides.
-  if (ev.role === 'worker' && !ev.end.limit && spentRetries(owed) && committed(d.it, ev) && !ev.dirty?.length) return false;
+  // A turn can hang on something it left running, long after the work itself was committed: its check decides. Without one nobody can say whether it is all there.
+  const job = ev.role === 'worker' && !ev.end.limit && spentRetries(owed) ? jobOf(d.it) : undefined;
+  if (job && needsCheck(d.it.settings, job) && committed(d.it, ev) && !ev.dirty?.length) return false;
   troubled(d, owed, ev.end.note, ev.end.limit === true);
   return true;
 }
@@ -768,19 +786,35 @@ function workerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, 
   }
   // Reminded once: what is still lying about then is not part of the commit under check.
   if (ev.dirty?.length && turn.nudge !== 'dirty' && turn.nudges < ITERATE.nudges.worker) return remind(d, line, turn, 'dirty', { note: ev.dirty.slice(0, 20).join('\n') });
-  stepOver(item, ev.at ?? d.now);
-  toCheck(d, item, ev.head, ev.files);
+  // Nobody else says anything of one that is not checked.
+  stepOver(item, ev.at ?? d.now, undefined, needsCheck(d.it.settings, item) ? undefined : triedOf(ev.reply));
+  committedAt(d, item, ev.head, ev.files);
 }
 
-function toCheck(d: Draft, item: IterateEntry, commit: string, files: string[] | undefined): void {
+/** What was committed goes to its check, or without one to the merge. */
+function committedAt(d: Draft, item: IterateEntry, commit: string, files: string[] | undefined): void {
   item.commit = commit;
   if (files) item.files = files;
   delete item.verdict;
   delete item.note;
   delete item.rework;
+  if (needsCheck(d.it.settings, item)) toCheck(d, item);
+  else goOn(d, item, 'merge');
+}
+
+function toCheck(d: Draft, item: IterateEntry): void {
   item.checks += 1;
   item.steps?.push({ what: 'check' });
   goOn(d, item, 'check', turnFor('reviewer', 'opening'));
+}
+
+/** What the person says of it holds at once: a check under way is called off, and so is the merge of one that is to be checked after all. */
+function checkOrNot(d: Draft, item: IterateEntry | undefined): void {
+  const phase = item && lineOf(d.it, item.n)?.phase;
+  if (!item || (phase !== 'check' && phase !== 'merge') || judged(d.it, item) || needsCheck(d.it.settings, item) === (phase === 'check')) return;
+  cutShort(item, d.now);
+  if (phase === 'check') goOn(d, item, 'merge');
+  else toCheck(d, item);
 }
 
 function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, item: IterateEntry): void {
@@ -802,11 +836,11 @@ function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn
   remind(d, line, turn, 'evidence');
 }
 
-/** The commit moved on under its check. */
+/** The commit moved on under its check, or under its merge. */
 function checkAgain(d: Draft, item: IterateEntry, head: string, files: string[] | undefined): void {
   item.rechecks += 1;
-  if (item.rechecks > ITERATE.rechecks) return drop(d, 'trouble', 'the commit kept changing while it was checked');
-  toCheck(d, item, head, files);
+  if (item.rechecks > ITERATE.rechecks) return drop(d, 'trouble', `the commit kept changing while it was ${needsCheck(d.it.settings, item) ? 'checked' : 'merged'}`);
+  committedAt(d, item, head, files);
 }
 
 function sendBack(d: Draft, item: IterateEntry, kind: 'redo' | 'broken', note: string): void {
@@ -902,7 +936,7 @@ function finished(d: Draft, item: IterateEntry, outcome: Outcome, note?: string)
   leaveJob(d, item);
   if (!item.steps) return;
   const steps = item.steps.map(({ spent: _spent, whyMore: _more, why, ...step }) => ({ ...step, ...(why ? { why: clip(why, ITERATE.stepChars) } : {}) }));
-  const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps };
+  const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps, ...(unchecked(item) ? { unchecked: true } : {}) };
   it.over = [...(it.over ?? []), card].slice(-ITERATE.over);
 }
 
@@ -1053,7 +1087,7 @@ function mergedNow(d: Draft, item: IterateEntry, r: MergeResult): void {
       d.it.troubles = 0;
       delete d.it.fruitless;
       d.it.mainSha = r.sha;
-      owesAfter(d, item.n, r.sha, item.accepted === true);
+      owesAfter(d, item.n, r.sha, item.accepted ? 'person' : unchecked(item) ? 'nobody' : 'checked');
       return closeItem(d, item, 'landed', undefined, r.sha);
     case 'ready':
       mergeOver(d, item);
@@ -1076,7 +1110,7 @@ function mergedNow(d: Draft, item: IterateEntry, r: MergeResult): void {
       return sendBack(d, item, 'broken', r.output);
     case 'moved': {
       mergeOver(d, item, 'moved');
-      const passed = item.steps?.filter((s) => s.what === 'check').at(-1);
+      const passed = item.verdict && item.steps?.filter((s) => s.what === 'check').at(-1);
       if (passed) passed.bad = 'moved';
       return checkAgain(d, item, r.head, r.files);
     }
@@ -1095,7 +1129,7 @@ function mergedLater(d: Draft, item: IterateEntry, r: MergeResult): void {
       takeOff(d.it, item);
       d.it.mainSha = r.sha;
       record(d, item, 'landed', undefined, r.sha);
-      owesAfter(d, item.n, r.sha, true);
+      owesAfter(d, item.n, r.sha, 'person');
       return finished(d, item, 'landed');
     case 'ready':
     case 'moved':
@@ -1125,10 +1159,10 @@ function mergedLater(d: Draft, item: IterateEntry, r: MergeResult): void {
 
 // ── Once work is in ──
 
-/** What goes in one after another has the command once, at the last commit. `taken`: the person took it. */
-function owesAfter(d: Draft, n: number, sha: string, taken: boolean): void {
+/** What goes in one after another has the command once, at the last commit. `seen`: who looked at it before. It never runs for what went in by itself and nobody had (security invariant 6). */
+function owesAfter(d: Draft, n: number, sha: string, seen: 'person' | 'checked' | 'nobody'): void {
   const { settings, after } = d.it;
-  if (!settings.after || !(taken || settings.afterAuto)) return;
+  if (!settings.after || !(seen === 'person' || (seen === 'checked' && settings.afterAuto))) return;
   const owed = after?.ran === undefined ? after : undefined;
   d.it.after = { sha, jobs: [...(owed?.jobs ?? []), n], at: owed?.at ?? d.now };
 }
@@ -1176,6 +1210,7 @@ function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, l
     ...(landed ? { landed } : {}),
     ...(item.sentBack ? { sentBack: item.sentBack } : {}),
     ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),
+    ...(unchecked(item) ? { unchecked: true } : {}),
     ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
     ...spentOn(item),
   });

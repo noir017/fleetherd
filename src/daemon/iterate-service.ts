@@ -26,9 +26,10 @@ import {
   type TurnKind,
 } from '../core/iterate.js';
 import { afterOwed } from '../core/iterate-after.js';
+import { judged } from '../core/iterate-check.js';
 import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
 import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
-import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
+import { endsUnnamed, handInBlock, handInBlocks, listRefusal, noCheckText, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, sayText, type MessageContext } from '../core/iterate-messages.js';
@@ -473,9 +474,17 @@ export class IterateService {
   private partsOver(before: Iteration, it: Iteration): void {
     const job = jobOf(before);
     const over = job !== undefined && !lineOf(it, job.n);
+    // Before its agent is ended, which waits for a turn: this one is for nothing now.
+    if (job && lineOf(before, job.n)?.phase === 'check' && lineOf(it, job.n)?.phase === 'merge' && !judged(before, job)) this.callOff(it, 'reviewer');
     if (over || (phaseOf(before) === 'check' && phaseOf(it) !== 'check')) this.tidy(it.id, 'reviewer');
     if (over) this.tidy(it.id, 'worker');
     if (before.entries.some((e) => e.commit !== undefined && !it.entries.some((x) => x.n === e.n))) this.letResultsGo(it.id);
+  }
+
+  /** Its check was called off: whatever its agent still says is about nothing. */
+  private callOff(it: Iteration, desk: Desk): void {
+    const key = this.keyOf(it, desk);
+    if (key && (this.turning(key) || this.deps.registry.activityOf(key)?.retry)) this.stopTurn(key, 'its check is called off');
   }
 
   add(it: Iteration): void {
@@ -851,6 +860,8 @@ export class IterateService {
       else if (r.refused !== undefined) not.push(r.refused);
       // The person has the question already, and hears of the pause.
       else if (!chat || (hand.kind !== 'ask' && hand.kind !== 'pause')) took.push(r.text);
+      // It may be over with this, and be told nothing any more: then whoever reads its topic is.
+      if ('not' in r && r.not && !chat) this.topics.post(it, r.not, placeOf(it, desk));
     }
     // Nothing it could put right: it is not asked for once more, and the topic says what became of them.
     if (beyond.length) this.topics.post(it, tIterate(localeOf(this.deps.config), 'say.beyond', { list: beyond.map((hand) => `- ${titleOf(textIn(hand))}`).join('\n') }), placeOf(it, desk));
@@ -897,7 +908,7 @@ export class IterateService {
   // ── handing in ──
 
   /** Take a hand-in, or say why not. */
-  private async accept(it: Iteration, desk: Desk, hand: HandIn): Promise<{ text: string; refused?: undefined } | { refused: string; beyond?: true }> {
+  private async accept(it: Iteration, desk: Desk, hand: HandIn): Promise<{ text: string; not?: string; refused?: undefined } | { refused: string; beyond?: true }> {
     const locale = localeOf(this.deps.config);
     const { item, evidenceDir, proof } = await this.proofOf(it, desk, hand);
     const commits = hand.kind === 'unneeded' && desk === 'worker' && (await this.hasCommits(it));
@@ -913,14 +924,16 @@ export class IterateService {
     const after = this.dispatch(it.id, { type: 'handIn', hand: withJob(hand, item, locale), from: desk === 'main' ? 'main' : 'pick', evidence: proof.files }) ?? now;
     // It is on its way at once, whatever else this turn is still for.
     if (desk === 'pick' || desk === 'main') this.poke(it.id);
-    return { text: this.tookText(after, hand, still?.n, proof.left) };
+    return this.answerTo(after, now, hand, still?.n, proof.left);
   }
 
-  private tookText(it: Iteration, hand: HandIn, job: number | undefined, left: readonly string[]): string {
+  /** `not`: a part of it did not count. */
+  private answerTo(it: Iteration, was: Iteration, hand: HandIn, job: number | undefined, left: readonly string[]): { text: string; not?: string } {
     const locale = localeOf(this.deps.config);
+    const waived = noCheckText(was, hand, locale);
     const n = hand.kind === 'unneeded' ? job : 'n' in hand ? hand.n : undefined;
     const more = left.length ? [tIterate(locale, 'took.evidenceLeft', { files: left.join(', ') })] : [];
-    return [tookText(it, hand, n ?? it.items, locale), ...more].join('\n');
+    return { text: [tookText(it, hand, n ?? it.items, locale, was), ...more].join('\n'), ...(waived?.not ? { not: waived.text } : {}) };
   }
 
   /** What a verdict comes with, copied to the gateway. */
@@ -1039,7 +1052,7 @@ export class IterateService {
 
   /** How the list of jobs is told of, with what each waits for as things stand now. */
   private listOptions(it: Iteration): Omit<ListOptions, 'id'> {
-    return { facts: this.listFacts(it), branch: it.project.branch, locale: localeOf(this.deps.config), tz: this.deps.tz, routines: routinesOf(it, this.deps.tz, this.deps.clock.now()) };
+    return { facts: this.listFacts(it), verify: it.settings.verify, branch: it.project.branch, locale: localeOf(this.deps.config), tz: this.deps.tz, routines: routinesOf(it, this.deps.tz, this.deps.clock.now()) };
   }
 
   // ── doing what is due ──
@@ -1144,7 +1157,7 @@ export class IterateService {
     });
   }
 
-  /** The jobs on the list, and what is kept of each for the person: the commit that passed its check, from its merge until it is over. */
+  /** The jobs on the list, and what is kept of each for the person: the commit that is through, by its check or without one, from its merge until it is over. */
   private resultsOf(id: string): Array<{ n: number; commit?: string }> {
     const it = this.deps.store.get(id);
     return (it?.entries ?? []).map((e) => ({ n: e.n, ...(e.commit && (e.shelf || lineOf(it!, e.n)?.phase === 'merge') ? { commit: e.commit } : {}) }));

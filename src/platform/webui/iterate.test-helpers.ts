@@ -44,7 +44,7 @@ export function sampleItem(n: number, over: Partial<IteratePanelItem> = {}): Ite
 
 /** Something on the list that nobody works on yet: queued unless told otherwise. */
 export function sampleEntry(n: number, over: Partial<IteratePanelEntry> = {}): IteratePanelEntry {
-  return { n, title: `Job ${n}`, state: 'queued', source: 'main', at: 1_000, crossable: true, ...over };
+  return { n, title: `Job ${n}`, state: 'queued', source: 'main', at: 1_000, crossable: true, check: { need: true, open: true }, ...over };
 }
 
 const NO_COUNTS = { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 0 };
@@ -284,6 +284,12 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       older.set(d.row.id, [{ key: String(item.n), at: now(), outcome: 'declined', title: item.title, ...(op.reason ? { note: op.reason } : {}) }, ...(older.get(d.row.id) ?? [])]);
       return undefined;
     },
+    verify: (d, op) => {
+      const item = d.entries.find((e) => e.n === op.item);
+      if (!item?.check.open) return 'conflict';
+      item.check = { need: op.need, open: true, by: 'person' };
+      return undefined;
+    },
     dismiss: (d, op) => {
       const ask = d.asks.find((a) => a.id === op.ask);
       d.asks = d.asks.filter((a) => a !== ask);
@@ -394,10 +400,10 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     entry(id, n) {
       const e = all.get(id)?.entries.find((x) => x.n === n);
       if (!e) return undefined;
-      const { wait: _wait, crossable: _crossable, item, task, ...short } = e;
+      const { wait: _wait, crossable: _crossable, item, task, check: { open: _open, by, ...said }, ...short } = e;
       const asked = item && { what: item.what, evidence: item.evidence, done: item.done, verify: item.verify };
       const none = { startedAt: e.at, checks: 0, conflicts: 0, rechecks: 0 };
-      return structuredClone({ ...none, ...short, ...(task ? { task: task.id } : {}), sentBack: e.sentBack ?? 0, ...asked, ...(item ? { files: item.changed, commit: item.commit, base: item.base, steps: item.steps, picked: item.picked } : {}), ...whole.get(`${id}/${n}`) });
+      return structuredClone({ ...none, ...short, ...(task ? { task: task.id } : {}), ...(by ? { check: { ...said, by } } : {}), sentBack: e.sentBack ?? 0, ...asked, ...(item ? { files: item.changed, commit: item.commit, base: item.base, steps: item.steps, picked: item.picked } : {}), ...whole.get(`${id}/${n}`) });
     },
     records(id, before, q) {
       const list = (older.get(id) ?? []).filter((r) => !q || mentions(r, q));
