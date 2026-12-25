@@ -769,6 +769,7 @@ describe('the list', () => {
     r.panel.detail = async (id) => {
       const d = (await detail(id))!;
       d.entries.find((e) => e.n === 11)!.wait = wait;
+      if (wait.why === 'time' || wait.why === 'hours') d.row.tz = 'UTC';
       return d;
     };
     expect(text((await r.page()).$('[data-it-next="11"] [data-it-waits]'))).toMatch(want);
@@ -1697,6 +1698,11 @@ describe('what the jobs took', () => {
     await moves(9);
     expect(now()).toContain('did not go through, for #12. Once it does, the iteration goes on.');
     expect(p.el.textContent).toMatch(/Paused: the command that runs once work is in did not go through[^]*no route/);
+    // It was paused before that for something else, which running it again does not settle.
+    r.panel.change('abc123', (d) => void (d.row.pause!.over = { why: 'foreign', at: NOW - MIN }));
+    await moves(10);
+    expect(now()).toContain('The iteration was paused before that, and stays paused when it does.');
+    expect(p.el.textContent).toMatch(/did not go through\. Paused already before that: a change got into main around it/);
     await p.tap('[data-it-over] [data-it-act="after"]');
     expect(r.panel.calls.at(-1)).toBe('after abc123 {"op":"after"}');
     expect(now()).toBe('The command once work is in is up next, for #12.');
@@ -1705,7 +1711,7 @@ describe('what the jobs took', () => {
       delete d.row.after;
       delete d.settings.after;
     });
-    await moves(10);
+    await moves(11);
     expect(p.$('[data-it-after]')).toBeNull();
   });
 
@@ -2009,7 +2015,7 @@ describe('the records and the settings', () => {
   });
 
   it('marks the agents of a machine that cannot be reached, and lets them be chosen', async () => {
-    await start([sampleIteration({ row: { project: { host: 'myhost' } } })], {
+    await start([sampleIteration({ row: { project: { host: 'myhost', dir: '/srv/app', branch: 'main' } } })], {
       form: { agents: [{ id: 'alpha' }, { id: 'gamma', host: 'myhost' }] },
       offline: [{ name: 'myhost', since: NOW }],
     });
@@ -2018,6 +2024,84 @@ describe('the records and the settings', () => {
     expect(p.$('.launch-group.off .launch-host')?.textContent).toContain('offline since');
     await p.tap('[data-role="main"] [data-agent="gamma"]');
     expect(chosen(p, 'main')).toBe('gamma');
+  });
+});
+
+describe('several iterations of one project', () => {
+  const others = (): IteratePanelDetail[] => [
+    sampleIteration({ row: { id: 'here01', name: 'speed' } }),
+    sampleIteration({ row: { id: 'here02', name: 'docs', status: 'paused' } }),
+    sampleIteration({ row: { id: 'over01', name: 'long over', status: 'ended' } }),
+    sampleIteration({ row: { id: 'else01', name: 'another', project: { dir: '/home/me/projects/sample-app-2', branch: 'main' } } }),
+    sampleIteration({ row: { id: 'host01', name: 'far away', project: { host: 'myhost', dir: '/home/me/projects/sample-app', branch: 'main' } } }),
+  ];
+
+  it('is said where another is made, as soon as the directory is one of theirs, with what to do about it', async () => {
+    await start(others());
+    const p = await r.page({});
+    const note = (): string => (p.$('[data-it-beside]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    for (const dir of ['', '/home/me/projects', '/home/me/projects/sample-app-3', '/home/me/projects/sample']) {
+      p.type('#it-new-dir', dir);
+      await settle();
+      expect([dir, note()]).toEqual([dir, '']);
+    }
+    for (const dir of ['/home/me/projects/sample-app', '/home/me/projects/sample-app/', '/home/me/projects/sample-app/src', '~/projects/sample-app']) {
+      p.type('#it-new-dir', dir);
+      await settle();
+      expect([dir, note()]).toEqual([dir, 'speed, docs already work on this project. Give each a direction of its own, and best keep this one to some directories under “Only change files in”.']);
+    }
+    p.type('#it-new-dir', '/home/me/projects/sample-app-2');
+    await settle();
+    expect(note()).toContain('another already works on this project.');
+  });
+
+  it('is said in the settings of each as well, of the others alone', async () => {
+    await start(others());
+    const p = await r.page({ id: 'here01', tab: 'settings' });
+    expect(p.$('[data-it-beside]')?.textContent).toContain('docs already works on this project.');
+    const q = await r.page({ id: 'host01', tab: 'settings' });
+    expect(q.$('[data-it-beside]')).toBeNull();
+  });
+
+  it('says of what is to be merged that another iteration is at it, of a job in hand and of one that was accepted', async () => {
+    const row = { status: 'running' as const, phase: 'merge' as const, wait: { why: 'queue' as const }, item: job };
+    const accepted = sampleItem(8, { state: 'accepted' });
+    await start([sampleIteration({ row, shelf: [accepted], entries: [sampleEntry(8, { state: 'waiting', item: accepted, wait: { why: 'queue' } })] })]);
+    const list = await r.view();
+    expect(list.$('.it-state')?.textContent).toContain('Waits for another iteration to finish merging');
+    const p = await r.page();
+    expect(p.$('[data-it-line="9"] .it-now-sub')?.textContent).toContain('Waits for another iteration to finish merging');
+    expect(p.$('[data-it-item="8"] .fh-pill')?.textContent).toBe('Waits for another iteration to finish merging');
+  });
+});
+
+describe('the directories an iteration is kept to', () => {
+  it('are a part of the settings, one a line, and are taken away when they are emptied', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    p.type('#it-abc123-only', 'src/lab\n/etc');
+    await p.tap('[data-it-act="save"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('/etc: write a file or a directory inside the project');
+    expect(r.panel.calls).toEqual([]);
+    p.type('#it-abc123-only', ' src/lab/ \n\nsrc/list.ts');
+    await p.tap('[data-it-act="save"]');
+    p.type('#it-abc123-only', '');
+    await p.tap('[data-it-act="save"]');
+    const sent = r.panel.calls.map((c) => (JSON.parse(c.slice('edit abc123 '.length)) as IteratePanelEdit).settings?.only);
+    expect(sent).toEqual([['src/lab/', 'src/list.ts'], []]);
+  });
+
+  it('go with a new one, whose folded settings name them, and are left out where there are none', async () => {
+    await start([]);
+    const p = await r.page({});
+    p.type('#it-new-dir', '/home/me/projects/app');
+    expect(p.$('.it-rest summary')?.textContent).not.toContain('only');
+    p.type('#it-new-only', 'src/lab\ndocs/lab');
+    await settle();
+    expect(p.$('.it-rest summary')?.textContent).toContain('only src/lab, docs/lab');
+    await p.tap('[data-it-act="create"]');
+    const { settings } = JSON.parse(r.panel.calls[0]!.replace(/^\S+ \S* ?/, '')) as IteratePanelNew;
+    expect(settings).toMatchObject({ only: ['src/lab', 'docs/lab'] });
   });
 });
 
@@ -2061,17 +2145,28 @@ describe('when it works', () => {
     expect(said('[data-it-again]')).toEqual(['Weekdays at 18:00']);
     await p.tap('#it-abc123-hours');
     await p.tap('[data-it-act="save"]');
-    expect(last('edit')).toMatchObject({ settings: { look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: { from: '00:00', to: '00:00' } } });
+    expect(last('edit')).toMatchObject({ settings: { look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: null } });
     p.type('#it-abc123-look-max', '40');
     await p.tap('[data-it-act="save"]');
     expect(said('.it-noticebar')[0]).toContain('Lined up after that, at most: write a number from 1 to 20');
+    p.type('#it-abc123-look-max', '4');
+    await p.tap('#it-abc123-hours');
+    p.type('#it-abc123-from', '09:00');
+    p.type('#it-abc123-to', '09:00');
+    expect(p.$('[data-it-overnight]')).toBeNull();
+    const sent = r.panel.calls.length;
+    await p.tap('[data-it-act="save"]');
+    expect(said('.it-noticebar')[0]).toContain('The hours begin and end at the same time');
+    expect(r.panel.calls).toHaveLength(sent);
   });
 
   it('is said at the top of the list, with what came of the last time jobs were to be looked for', async () => {
     const at = NOW - 3 * HOUR;
-    await start([sampleIteration({ settings: { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], look: { when: 'cron', cron: '0 19 * * *' }, hours: { from: '09:00', to: '18:00' } }, looks: { last: { planned: at, skipped: 'missed' }, next: NOW + 21 * HOUR }, tz: 'UTC' })]);
+    await start([sampleIteration({ settings: { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], look: { when: 'cron', cron: '0 19 * * *' }, hours: { from: '09:00', to: '18:00' } }, looks: { last: { planned: at, skipped: 'missed' }, next: NOW + 21 * HOUR }, row: { tz: 'UTC' } })]);
     const p = await r.page();
     expect(p.$('[data-it-times]')!.textContent).toMatch(/^looks for jobs Daily at 19:00 · works 09:00–18:00 · next: Tomorrow 19:13 · last: Today 19:13, not looked, it was more than an hour late(?: \(UTC\))?$/);
+    await hears((d) => void (d.looks = { last: { planned: at, skipped: 'hours' } }));
+    expect(p.$('[data-it-times]')!.textContent).toMatch(/ · last: Today 19:13, not looked, it was outside the hours(?: \(UTC\))?$/);
     await hears((d) => {
       delete d.looks;
       delete d.settings.look;
@@ -2094,15 +2189,47 @@ describe('when it works', () => {
     expect((await wait({ why: 'look', until: NOW + HOUR }))[0]).toMatch(/^Looks for jobs again at \d\d:\d\d$/);
     expect((await wait({ why: 'turn', until: NOW + HOUR }))[0]).toMatch(/^The next job starts at \d\d:\d\d$/);
     expect(await wait({ why: 'hours', until: NOW + HOUR })).toEqual([expect.stringMatching(/^Outside its hours, goes on at \d\d:\d\d$/), 'Look for jobs now']);
-    // Enough are lined up: there would be nothing to look for.
+    // Enough are lined up: there would be nothing to look for. What is enough is in the settings.
     expect((await wait({ why: 'hours', until: NOW + HOUR }, 3))[1]).toBe('');
+    for (const [max, queued, go] of [[1, 1, ''], [10, 5, 'Look for jobs now'], [10, 10, '']] as const) {
+      await hears((d) => void (d.settings.look = { when: 'cron', cron: '0 9 * * *', max }));
+      expect((await wait({ why: 'look', until: NOW + HOUR }, queued))[1], `${queued} of ${max}`).toBe(go);
+    }
+    await hears((d) => void (d.settings.look = { when: 'never' }));
+    expect(await wait({ why: 'rough', until: NOW + HOUR })).toEqual([expect.stringMatching(/^Works out the rest of the list at \d\d:\d\d$/), 'Look for jobs now']);
     expect(await wait({ why: 'none', until: NOW + HOUR })).toEqual([expect.stringContaining('looks again at'), 'Go on now']);
     await p.tap('[data-it-act="go"]');
     expect(last('go')).toEqual({ op: 'go' });
   });
 
+  it('has every time on the page by the clock of the gateway’s schedules, and says whose that is where it is not the reader’s', async () => {
+    const [until, zone] = [NOW + HOUR, '(America/New_York)'];
+    const entries = [sampleEntry(3), sampleEntry(4), sampleEntry(5, { notBefore: until })];
+    const waits: Record<number, NonNullable<IteratePanelDetail['entries'][number]['wait']>> = { 3: { why: 'quota', until }, 4: { why: 'rest', until } };
+    const steps = [{ what: 'work' as const, at: NOW - HOUR, end: NOW - 30 * MIN }];
+    await start([sampleIteration({ row: { tz: 'America/New_York', phase: 'rest', wait: { why: 'look', until } }, entries, spent: { since: Date.UTC(2023, 10, 15, 2), roles: {} } })]);
+    r.panel.older.set('abc123', [{ key: '2', at: NOW - 30 * MIN, outcome: 'landed', title: 'Done', steps }]);
+    const { detail } = r.panel;
+    r.panel.detail = async (id) => {
+      const d = await detail(id);
+      for (const e of d?.entries ?? []) if (waits[e.n]) e.wait = waits[e.n];
+      return d;
+    };
+    const p = await r.page();
+    expect(said('.it-over .it-state')).toEqual([`Looks for jobs again at 18:13 ${zone}`]);
+    expect(said('[data-it-waits]')).toEqual([`waits for quota, until 18:13 ${zone}`, `resting until 18:13 ${zone}`, `waits until Today 18:13 ${zone}`]);
+    expect(said('.it-since-day')).toEqual(['since Nov 14']);
+    expect(said('[data-it-rec="2"] .it-item-age')).toEqual(['16:43']);
+    await p.tap('[data-it-rec="2"] .it-rec-head');
+    expect(said('[data-it-rec="2"] .it-step-time')[0]).toMatch(/^16:13 – 16:43 · /);
+    expect(said('[data-it-zone]')).toEqual(['Times are in America/New_York, as for scheduled tasks.']);
+    await hears((d) => void (d.row.tz = Intl.DateTimeFormat().resolvedOptions().timeZone));
+    expect(p.$('[data-it-zone]')).toBeNull();
+    expect(p.el.textContent).not.toContain('America/New_York');
+  });
+
   it('is asked with a job that is added, and can be changed as long as nobody has begun it', async () => {
-    await start([sampleIteration({ entries: [sampleEntry(3), sampleEntry(4, { state: 'candidate', source: 'check' })] })]);
+    await start([sampleIteration({ row: { tz: 'UTC' }, entries: [sampleEntry(3), sampleEntry(4, { state: 'candidate', source: 'check' })] })]);
     const p = await r.page();
     p.type('#it-abc123-add', 'Weed the README');
     await p.tap('[data-it-add-when] [data-seg-value="at"]');
@@ -2131,7 +2258,7 @@ describe('when it works', () => {
   });
 
   it('can be again and again: a routine says how it is checked, and is written, changed, switched off and deleted under what comes next', async () => {
-    await start();
+    await start([sampleIteration({ row: { tz: 'UTC' } })]);
     const p = await r.page();
     p.type('#it-abc123-add', 'Bring the dependencies up to date');
     await p.tap('[data-it-add-when] [data-seg-value="again"]');
@@ -2191,6 +2318,104 @@ describe('when it works', () => {
     p.type('#it-abc123-routine-weekly-what', 'Weed all of it');
     await hears((d) => void (d.routines = []));
     expect(said('.it-noticebar')[0]).toContain('was deleted meanwhile, so it was not saved: Weed all of it');
+  });
+
+  describe('changed in another window meanwhile', () => {
+    const WEED = { id: 'weekly', cron: '0 9 * * 1', what: 'Weed the README', done: 'no weeds', verify: 'read it', since: 0 };
+    const WHAT = '#it-abc123-routine-weekly-what';
+    /** Nobody told this page of it yet. */
+    const elsewhere = (change: object): void => r.panel.change('abc123', (d) => void Object.assign(d.routines[0]!, change));
+    const there = (): object => r.panel.all.get('abc123')!.routines[0]!;
+    const sent = (): number => r.panel.calls.length;
+    const open = async (): Promise<Awaited<ReturnType<Rig['page']>>> => {
+      await start([sampleIteration({ routines: [WEED] })]);
+      const p = await r.page();
+      await p.tap('[data-it-act="routine-edit"]');
+      return p;
+    };
+
+    it('a routine is not written over before the person says so, and then only with what they changed', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      elsewhere({ cron: '0 18 * * 5', done: 'none at all' });
+      await p.tap('[data-it-act="routine-save"]');
+      expect(sent()).toBe(0);
+      expect(said('[data-it-routine] .fh-notice')[0]).toContain('This routine was changed elsewhere while you were at it.');
+      expect(p.$<HTMLTextAreaElement>(WHAT)!.value).toBe('Weed all of it');
+      await p.tap('[data-it-act="routine-force"]');
+      expect(there()).toMatchObject({ cron: '0 18 * * 5', what: 'Weed all of it', done: 'none at all', verify: 'read it' });
+      expect(p.$(WHAT)).toBeNull();
+    });
+
+    it('a routine can be had as it is now, and written anew from there', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      elsewhere({ what: 'Weed the docs' });
+      await p.tap('[data-it-act="routine-save"]');
+      await p.tap('[data-it-act="routine-reload"]');
+      expect([p.$<HTMLTextAreaElement>(WHAT)!.value, p.$('[data-it-act="routine-force"]'), sent()]).toEqual(['Weed the docs', null, 0]);
+      p.type(WHAT, 'Weed the docs well');
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'Weed the docs well' });
+    });
+
+    it('a routine that is open and not touched is the one that is there now', async () => {
+      const p = await open();
+      await hears((d) => void (d.routines[0]!.what = 'Weed the docs'));
+      expect(p.$<HTMLTextAreaElement>(WHAT)!.value).toBe('Weed the docs');
+      p.type(WHAT, 'mine');
+      await hears((d) => void (d.routines[0]!.last = { planned: NOW, n: 3 }));
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'mine' });
+    });
+
+    it('a routine is switched off as it is now, and stays off where that is what changed', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      elsewhere({ off: true });
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'Weed all of it', off: true });
+      elsewhere({ what: 'Weed the docs' });
+      await p.tap('[data-it-act="routine-on"]');
+      expect(there()).toMatchObject({ what: 'Weed the docs' });
+      expect(there()).not.toHaveProperty('off');
+    });
+
+    it('a routine that is gone is said to be, with what was typed', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      r.panel.change('abc123', (d) => void (d.routines = []));
+      await p.tap('[data-it-act="routine-save"]');
+      expect(said('.it-noticebar')[0]).toContain('was deleted meanwhile, so it was not saved: Weed all of it');
+      expect(sent()).toBe(0);
+    });
+
+    it('nothing is saved where that cannot be told', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      const { detail } = r.panel;
+      r.panel.detail = async () => Promise.reject(new Error('offline'));
+      await p.tap('[data-it-act="routine-save"]');
+      r.panel.detail = detail;
+      expect([sent(), p.$<HTMLTextAreaElement>(WHAT)!.value]).toEqual([0, 'Weed all of it']);
+      expect(p.$('.it-noticebar')).not.toBeNull();
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'Weed all of it' });
+    });
+
+    it('the time of a job is told first, and set by saying so again', async () => {
+      await start([sampleIteration({ row: { tz: 'UTC' }, entries: [sampleEntry(3)] })]);
+      const p = await r.page();
+      await p.tap('[data-it-next="3"] [data-it-act="time"]');
+      p.type('#it-abc123-time-3', '2023-11-16T10:00');
+      r.panel.change('abc123', (d) => void (d.entries.find((e) => e.n === 3)!.notBefore = Date.UTC(2023, 10, 15, 9)));
+      await p.tap('[data-it-act="time-set"]');
+      expect(sent()).toBe(0);
+      expect(said('.it-noticebar')[0]).toMatch(/^Job 3 was given another time elsewhere: Tomorrow 09:00.*\. Press again to set yours\.$/);
+      expect(p.$<HTMLInputElement>('#it-abc123-time-3')!.value).toBe('2023-11-16T10:00');
+      await p.tap('[data-it-act="time-set"]');
+      expect(last('when')).toEqual({ op: 'when', item: 3, at: Date.UTC(2023, 10, 16, 10) });
+    });
   });
 });
 
@@ -2326,5 +2551,130 @@ describe('several jobs at a time', () => {
     expect(p.$('[data-it-set="lines"] .tp-hint')?.textContent).toContain('two copies');
     await p.tap('[data-it-act="save"]');
     expect(r.panel.calls.join()).toContain('"lines":2');
+  });
+});
+
+describe('whether jobs are checked', () => {
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const last = (what: string): unknown => {
+    const call = r.panel.calls.filter((c) => c.startsWith(`${what} `)).at(-1);
+    return call && JSON.parse(call.slice(call.indexOf('{')));
+  };
+  const choose = async (p: Page, id: string, value: string): Promise<void> => {
+    const d = p.$<FhDropdownElement>(`#${id}`)!;
+    d.value = value;
+    d.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+  const hears = async (patch: (d: IteratePanelDetail) => void): Promise<void> => {
+    r.panel.change('abc123', (d) => {
+      patch(d);
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+  };
+  const text = (p: Page, sel: string): string => (p.$(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const toggle = (n: number): string => `[data-it-check="${n}"] [role="switch"]`;
+
+  it('is chosen for all on the settings page: with none checked nobody is needed for it, and that is said', async () => {
+    await start([sampleIteration({})]);
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    const reviewer = '[data-role="reviewer"]';
+    expect(p.all('#it-abc123-check option').map((o) => o.textContent)).toEqual(['Check every job', 'Not the simple ones, the main agent decides', 'Check none']);
+    expect([p.$<FhDropdownElement>('#it-abc123-check')!.value, text(p, '[data-it-set="check"]').includes('seen by nobody else')]).toEqual(['all', false]);
+    await choose(p, 'it-abc123-check', 'some');
+    expect(text(p, '[data-it-set="check"]')).toContain('What is not checked and may go in by itself has been seen by nobody else.');
+    expect(p.$(`${reviewer} .it-role-of`)!.hasAttribute('inert')).toBe(false);
+    await choose(p, 'it-abc123-check', 'none');
+    expect([p.$(reviewer)!.classList.contains('is-idle'), p.$(`${reviewer} .it-role-of`)!.hasAttribute('inert')]).toEqual([true, true]);
+    expect(text(p, reviewer)).toContain('Not needed: no job is checked.');
+    expect(p.$('[data-role="worker"] .it-role-of')!.hasAttribute('inert')).toBe(false);
+    await p.tap('[data-it-act="save"]');
+    expect(last('edit')).toMatchObject({ settings: { verify: 'none' } });
+    expect(r.panel.all.get('abc123')!.settings.verify).toBe('none');
+    await choose(p, 'it-abc123-check', 'all');
+    await p.tap('[data-it-act="save"]');
+    expect(r.panel.all.get('abc123')!.settings).not.toHaveProperty('verify');
+  });
+
+  it('lets a new one begin without an agent for it, where none is on that machine', async () => {
+    const form: Partial<IteratePanelForm> = { agents: [{ id: 'alpha' }, { id: 'gamma', host: 'myhost' }], defaults: { main: { agent: 'alpha' }, worker: { agent: 'alpha' }, reviewer: { agent: 'gamma' } } };
+    await start([], { form });
+    const p = await r.page({});
+    p.type('#it-new-dir', '/home/me/projects/app');
+    await p.tap('[data-it-act="create"]');
+    expect(text(p, '.it-noticebar')).toContain('Reviewer');
+    expect(r.panel.calls).toEqual([]);
+    await choose(p, 'it-new-check', 'none');
+    await p.tap('[data-it-act="create"]');
+    expect(last('new')).toMatchObject({ settings: { verify: 'none' }, roles: { reviewer: { follow: true } } });
+  });
+
+  it('has a switch for each job that is not through, which says who has it so', async () => {
+    const line = { phase: 'check' as const, wait: { why: 'turn' as const, role: 'reviewer' as const } };
+    await start([
+      sampleIteration({
+        row: { item: job, ...line, lines: [{ ...job, ...line, topics: {} }] },
+        entries: [
+          sampleEntry(9, { state: 'doing', crossable: false }),
+          sampleEntry(3),
+          sampleEntry(4, { check: { need: false, open: true, by: 'main', why: 'one word' } }),
+          sampleEntry(5, { state: 'rough', check: { need: true, open: true, by: 'person' } }),
+          sampleEntry(6, { check: { need: false, open: true } }),
+        ],
+      }),
+    ]);
+    const p = await r.page();
+    const on = (n: number): string | null => p.$(toggle(n))!.getAttribute('aria-checked');
+    expect([9, 3, 4, 5, 6].map(on)).toEqual(['true', 'true', 'false', 'true', 'false']);
+    expect([3, 4, 5, 6].map((n) => text(p, `[data-it-next="${n}"] [data-it-check-text]`))).toEqual(['', 'Not checked, the main agent: one word', 'Checked, as you said', 'Not checked']);
+    expect(p.$(toggle(3))!.getAttribute('aria-label')).toBe('Check of job 3');
+    await p.tap(toggle(3));
+    expect(last('verify')).toEqual({ op: 'verify', item: 3, need: false });
+    expect([on(3), text(p, '[data-it-next="3"] [data-it-check-text]')]).toEqual(['false', 'Not checked, as you said']);
+    await p.tap(toggle(4));
+    expect(last('verify')).toEqual({ op: 'verify', item: 4, need: true });
+    // The one under way: its check is called off, and is no step of it any more.
+    expect(p.all('[data-it-line="9"] .it-steps li').length).toBe(4);
+    await p.tap(toggle(9));
+    expect(last('verify')).toEqual({ op: 'verify', item: 9, need: false });
+    await hears((d) => {
+      d.row.phase = d.row.lines[0]!.phase = 'merge';
+      d.row.wait = d.row.lines[0]!.wait = undefined;
+    });
+    expect(p.all('[data-it-line="9"] .it-steps li').map((li) => [li.textContent, li.className])).toEqual([['Prepare', 'is-done'], ['Do', 'is-done'], ['Merge', 'is-now']]);
+    // Through: there is nothing to say any more.
+    await hears((d) => void (d.entries.find((e) => e.n === 9)!.check = { need: true, open: false }));
+    expect(p.$(toggle(9))).toBeNull();
+  });
+
+  it('cannot be missed on what was not checked, neither where it waits nor once it is in', async () => {
+    const rec = (n: number, over: Partial<IterateRecord>): IterateRecord => ({ key: String(n), at: NOW, outcome: 'landed', title: `Job ${n}`, ...over });
+    await start([sampleIteration({ shelf: [sampleItem(7, { unchecked: true, reason: 'Tried:\n- opened it → fine' }), sampleItem(8), sampleItem(6, { unchecked: true, reason: '' })] })]);
+    r.panel.older.set('abc123', [rec(3, { unchecked: true }), rec(2, {}), rec(1, { outcome: 'rejected', unchecked: true })]);
+    const p = await r.page();
+    expect(text(p, '[data-it-item="7"] [data-it-unchecked]')).toBe('Not checked');
+    expect(text(p, '[data-it-item="7"] .it-item-body')).toContain('Nobody else looked at it. Its worker says: Tried: - opened it → fine');
+    expect(text(p, '[data-it-item="6"] .it-item-body')).toContain('its worker did not say what it tried');
+    expect(p.$('[data-it-item="8"] :is([data-it-unchecked],[data-it-alone])')).toBeNull();
+    expect([3, 2, 1].map((n) => text(p, `[data-it-rec="${n}"] .it-rec-head`))).toEqual([expect.stringMatching(/^In main ?Not checked/), expect.not.stringContaining('Not checked'), expect.stringMatching(/^Failed the project's checks/)]);
+  });
+
+  it('is said of a routine too', async () => {
+    await start();
+    const p = await r.page();
+    p.type('#it-abc123-add', 'Bring them up to date');
+    await p.tap('[data-it-add-when] [data-seg-value="again"]');
+    p.type('#it-abc123-add-verify', 'npm outdated');
+    await choose(p, 'it-abc123-add-check', 'no');
+    await p.tap('[data-it-act="add"]');
+    expect(last('routine')).toMatchObject({ op: 'routine', check: false });
+    const { id } = r.panel.all.get('abc123')!.routines[0]!;
+    expect(text(p, `[data-it-routine="${id}"] .it-next-sub`)).toContain('Not checked, as you said');
+    await p.tap(`[data-it-routine="${id}"] [data-it-act="routine-edit"]`);
+    await choose(p, `it-abc123-routine-${id}-check`, 'as');
+    await p.tap('[data-it-act="routine-save"]');
+    expect(last('routine')).not.toHaveProperty('check');
   });
 });

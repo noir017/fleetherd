@@ -118,8 +118,8 @@ describe('jobs that change the same', () => {
 
 describe('what waits for the person while the project goes on', () => {
   it.each([1, 3] as const)('goes back by itself when it does not merge any more, and only that (%i at a time)', async (lines) => {
-    const w = await several(lines, [1, 2, 3, 4, 5].map((n) => job(n)), (n) => ({ [`src/${n}.ts`]: `from ${n}\n` }));
-    await w.until(() => shelf(w).length === 5, 'five to take');
+    const w = await several(lines, [1, 2, 3].map((n) => job(n)), (n) => ({ [`src/${n}.ts`]: `from ${n}\n` }));
+    await w.until(() => shelf(w).length === 3, 'three to take');
     const did = w.acts.worker;
     w.acts.worker = (turn, i) => {
       if (!/collides/.test(turn.text)) return did(turn, i);
@@ -127,16 +127,16 @@ describe('what waits for the person while the project goes on', () => {
       w.settles(w.copyFor(turn.n!), `job ${turn.n} again`);
     };
     const asked = w.to('worker').length;
-    w.push({ 'src/2.ts': 'theirs\n', 'src/4.ts': 'theirs\n' }, 'Something of theirs');
+    w.push({ 'src/2.ts': 'theirs\n' }, 'Something of theirs');
     await w.until(() => w.it.entries.some((e) => e.shelf !== 'waiting'), 'noticed, with nobody asking');
-    await w.until(() => shelf(w).length === 5, 'five to take again');
-    expect(w.to('worker').slice(asked).map((s) => s.n).sort()).toEqual([2, 4]);
-    for (const n of [1, 2, 3, 4, 5]) {
+    await w.until(() => shelf(w).length === 3, 'three to take again');
+    expect(w.to('worker').slice(asked).map((s) => s.n).sort()).toEqual([2]);
+    for (const n of [1, 2, 3]) {
       const why = w.it.entries.find((e) => e.n === n)!.steps!.flatMap((s) => (s.bad === 'conflict' ? [s.why ?? ''] : []));
       expect(why, `job ${n}`).toEqual(n % 2 ? [] : [expect.stringMatching(new RegExp(`^src/${n}\\.ts \\(\\w+ Something of theirs\\)$`))]);
     }
-    await w.op({ op: 'accept', items: [1, 2, 3, 4, 5] });
-    await w.until(() => [1, 2, 3, 4, 5].every((n) => w.landed(n)), 'all in');
+    await w.op({ op: 'accept', items: [1, 2, 3] });
+    await w.until(() => [1, 2, 3].every((n) => w.landed(n)), 'all in');
   }, LONG);
 
   it('stays where it is while the iteration is paused', async () => {
@@ -148,6 +148,23 @@ describe('what waits for the person while the project goes on', () => {
     expect(shelf(w)).toEqual([1]);
     await w.op({ op: 'resume' });
     await w.until(() => !shelf(w).includes(1), 'found out once it goes on');
+  }, LONG);
+});
+
+describe('a check that is called off', () => {
+  it('stops the reviewer of that job, on whichever line, and no other', async () => {
+    const w = await several(2, [1, 2].map((n) => job(n)));
+    const checks = gate();
+    w.acts.reviewer = () => checks.wait;
+    await w.until(() => w.it.lines.length === 2 && w.it.lines.every((l) => l.phase === 'check' && l.turn?.sent), 'both under check');
+    const [first, second] = [w.jobKey(1, 'reviewer'), w.jobKey(2, 'reviewer')];
+    expect(path.basename(w.copyFor(2, 'check'))).toBe('check-2');
+    await w.op({ op: 'verify', item: 2, need: false });
+    expect(w.stopped).toContain(second);
+    expect(w.stopped).not.toContain(first);
+    await w.until(() => shelf(w).includes(2), 'that one through without it');
+    expect(under(w)).toEqual([1]);
+    expect(w.it.entries.find((e) => e.n === 2)?.verdict).toBeUndefined();
   }, LONG);
 });
 

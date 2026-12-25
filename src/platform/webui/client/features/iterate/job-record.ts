@@ -6,6 +6,7 @@ import { renderNotice } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { ageClock } from '../topics/age.js';
 import { renderParts, sayTook, usedParts } from './took.js';
+import { inZone } from './when.js';
 
 /** All there is on record of one job. It draws what it is given, so whatever lists jobs can show one with it. */
 
@@ -34,10 +35,11 @@ function askedRows(asked: Partial<AskedJob>): TemplateResult {
 const withMore = (text: string, more: number | undefined): string => (more ? `${text}\n${tr('iterate.cut', { n: whole(more) })}` : text);
 
 export function spanText(s: Pick<JobStep, 'at' | 'end'>, o: RecordView): string {
-  const from = s.at === undefined ? undefined : ageClock(s.at, new Date(o.now));
+  const clock = (at: number, beside: number): string => ageClock(at, new Date(beside), o.tz);
+  const from = s.at === undefined ? undefined : clock(s.at, o.now);
   if (s.end === undefined) return from === undefined ? '' : [tr('iterate.from', { at: from }), ...(o.waits ? [lastedText(o.now - s.at!, sayTook)] : [])].join(' · ');
-  if (from === undefined) return tr('iterate.until', { at: ageClock(s.end, new Date(o.now)) });
-  return `${from} – ${ageClock(s.end, new Date(s.at!))} · ${lastedText(s.end - s.at!, sayTook)}`;
+  if (from === undefined) return tr('iterate.until', { at: clock(s.end, o.now) });
+  return `${from} – ${clock(s.end, s.at!)} · ${lastedText(s.end - s.at!, sayTook)}`;
 }
 
 /** What a record has of the course of a job. One that is not over has it too. */
@@ -49,6 +51,8 @@ export interface RecordView {
   readonly waits: boolean;
   /** Drawn after the steps, as one of them. */
   readonly last?: TemplateResult | typeof nothing;
+  /** The zone its times are in. */
+  readonly tz: string;
 }
 
 interface StepLine {
@@ -112,7 +116,7 @@ export function renderJobRecord(rec: Course, o: RecordView): TemplateResult {
   if (!words && !asked && lines.length === 0 && last === nothing && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
   return html`${words || asked ? renderAsked(words, asked) : nothing}
     ${lines.length || last !== nothing
-      ? html`<h4 class="it-h">${tr('iterate.course')}</h4>
+      ? html`<h4 class="it-h">${inZone(tr('iterate.course'), o.tz)}</h4>
           <ol class="it-course">${lines.map((l) => renderStep(l, o))}${last}</ol>`
       : nothing}
     ${note

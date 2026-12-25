@@ -175,14 +175,14 @@ describe('what only the page may do', () => {
     ]);
   });
 
-  it('refuses an agent on another machine, a second iteration on the project, and an outdated page', async () => {
+  it('refuses an agent on another machine and an outdated page, and takes two iterations of one project at once', async () => {
     const w = new World();
     expect(await w.panel.create({ dir: w.dir, roles: { worker: { follow: false, agent: 'elsewhere' } } })).toMatchObject({ ok: false, error: expect.stringContaining('not on the machine') });
-    // Two requests at once: the slower one finds the project taken.
+    // Two requests at once: each is one of its own, and has a name of its own.
     const both = await Promise.all([w.panel.create({ dir: w.dir }), w.panel.create({ dir: path.join(w.dir, 'src') })]);
-    expect(both.map((r) => r.ok).sort()).toEqual([false, true]);
-    expect(w.panel.list().rows).toHaveLength(1);
-    expect(await w.panel.create({ dir: path.join(w.dir, 'src') })).toMatchObject({ ok: false, error: expect.stringContaining('already works') });
+    expect(both.map((r) => r.ok)).toEqual([true, true]);
+    expect(w.panel.list().rows.map((r) => r.name).sort()).toEqual(['app', 'app 2']);
+    expect(w.panel.list().rows.map((r) => r.project.dir)).toEqual([w.dir, w.dir]);
     expect(await w.panel.op(w.id, { op: 'direction', text: 'x', version: 0 })).toMatchObject({ ok: false, conflict: true });
     // Before anything was ever sent there is no directory for it yet.
     expect(await w.panel.writePage(w.id, 'first', { missing: true })).toMatchObject({ ok: true, page: { text: 'first' } });

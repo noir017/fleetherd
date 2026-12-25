@@ -570,6 +570,8 @@ const IterateSettingsFields = z
     merge: z.enum(['docs', 'paths', 'ask']),
     /** Empty takes them away. */
     paths: z.array(ProjectPlace).max(50),
+    /** Empty takes them away. */
+    only: z.array(ProjectPlace).max(50),
     quotaFloor: z.number().int().min(0).max(90),
     cardAt: ClockTime,
     checks: z.array(z.string().trim().min(1).max(2000)).max(20),
@@ -583,12 +585,14 @@ const IterateSettingsFields = z
       z.object({ when: z.literal('cron'), cron: IterateCron, max: z.number().int().min(1).max(20).optional() }).strict(),
       z.object({ when: z.literal('never') }).strict(),
     ]),
-    /** Around the clock on every day takes them away. */
-    hours: z.object({ from: ClockTime, to: ClockTime, days: z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict(),
+    /** `null` takes them away. */
+    hours: z.object({ from: ClockTime, to: ClockTime, days: z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict().nullable(),
     /** Empty takes it away. */
     after: z.string().max(4000),
     afterAuto: z.boolean(),
     lines: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    /** `all` takes the other two away. */
+    verify: z.enum(['all', 'some', 'none']),
   })
   .partial()
   .strict();
@@ -655,11 +659,13 @@ export const IterateOpRequestSchema = z.discriminatedUnion('op', [
       done: IteratePart.optional(),
       verify: IteratePart,
       touches: z.array(ProjectPlace).max(50).optional(),
+      check: z.boolean().optional(),
       off: z.boolean().optional(),
     })
     .strict(),
   z.object({ id: IterateId, op: z.literal('routineDrop'), routine: IterateId }).strict(),
   z.object({ id: IterateId, op: z.literal('move'), item: IterateItemNo, before: IterateItemNo.nullable() }).strict(),
+  z.object({ id: IterateId, op: z.literal('verify'), item: IterateItemNo, need: z.boolean() }).strict(),
   z.object({ id: IterateId, op: z.literal('cross'), item: IterateItemNo, reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('delete'), waiting: z.array(IterateItemNo).max(100) }).strict(),
 ]);

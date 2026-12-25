@@ -172,6 +172,12 @@ export interface Topic {
    */
   quiet?: boolean;
   /**
+   * With `scheduled`: whether the person ever said anything here. Kept on the row because the transcript
+   * forgets: it holds the last thousand messages, and a daily run has more. Absent on a row from before it
+   * was recorded until the transcript settles it (`settleSpoken`), and what that cannot tell counts as yes.
+   */
+  spoken?: boolean;
+  /**
    * When the operator last looked at this topic, by this server's clock (`api/seen`). Persisted:
    * "you have not read this reply" has to survive the restart that an update is.
    */
@@ -410,7 +416,7 @@ export class TopicStore {
       ...(parent !== undefined && this.topics.has(parent) ? { parent } : {}),
       ...(opts.scheduled ? { scheduled: true } : {}),
       ...(opts.scheduled && opts.task !== undefined && TASK_ID.test(opts.task) ? { task: opts.task } : {}),
-      ...(opts.scheduled && opts.quiet ? { quiet: true } : {}),
+      ...(opts.scheduled ? { spoken: false, ...(opts.quiet ? { quiet: true } : {}) } : {}),
       ...forkFields(opts.forkOf !== undefined && this.topics.has(opts.forkOf) ? opts.forkOf : undefined, opts.forkTurn),
     };
     this.topics.set(topic.id, topic);
@@ -462,13 +468,28 @@ export class TopicStore {
     return changed;
   }
 
-  /** Something in a quiet topic is news, or the person's own: from now on it is a topic like any. */
-  heard(id: string): boolean {
+  /** Something in a topic is news, or the person's `own`: a quiet run is a topic like any from now on. */
+  heard(id: string, own = false): boolean {
     const topic = this.topics.get(id);
-    if (!topic?.quiet) return false;
+    const first = own && topic?.scheduled === true && topic.spoken !== true;
+    if (!topic || (!topic.quiet && !first)) return false;
     delete topic.quiet;
+    if (first) topic.spoken = true;
     this.flush();
     return true;
+  }
+
+  /** `Topic.spoken` of the runs that do not say, from what `inTranscript` can tell: undefined leaves one as it is. */
+  settleSpoken(inTranscript: (id: string) => boolean | undefined): void {
+    let changed = false;
+    for (const topic of this.topics.values()) {
+      if (!topic.scheduled || topic.spoken !== undefined) continue;
+      const spoken = inTranscript(topic.id);
+      if (spoken === undefined) continue;
+      topic.spoken = spoken;
+      changed = true;
+    }
+    if (changed) this.flush();
   }
 
   /** The operator looked at a topic now (`at`, this server's clock). Never moves backwards. */
@@ -635,9 +656,7 @@ export class TopicStore {
         title: t.title,
         lastAt: t.lastAt,
         ...(t.starred ? { starred: true } : {}),
-        ...(t.scheduled ? { scheduled: true } : {}),
-        ...(t.task !== undefined ? { task: t.task } : {}),
-        ...(t.quiet ? { quiet: true } : {}),
+        ...(t.scheduled ? runFields(t) : {}),
         ...(t.parent !== undefined ? { parent: t.parent } : {}),
         ...forkFields(t.forkOf, t.forkTurn),
         ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}),
@@ -732,6 +751,7 @@ function toTopic(id: string, value: unknown): Topic | undefined {
     scheduled?: unknown;
     task?: unknown;
     quiet?: unknown;
+    spoken?: unknown;
     parent?: unknown;
     forkOf?: unknown;
     forkTurn?: unknown;
@@ -758,11 +778,12 @@ function toTopic(id: string, value: unknown): Topic | undefined {
 }
 
 /** What a run's topic has beside being one. */
-function runFields(rec: { task?: unknown; quiet?: unknown }): Pick<Topic, 'scheduled' | 'task' | 'quiet'> {
+function runFields(rec: { task?: unknown; quiet?: unknown; spoken?: unknown }): Pick<Topic, 'scheduled' | 'task' | 'quiet' | 'spoken'> {
   return {
     scheduled: true,
     ...(typeof rec.task === 'string' && TASK_ID.test(rec.task) ? { task: rec.task } : {}),
     ...(rec.quiet === true ? { quiet: true } : {}),
+    ...(typeof rec.spoken === 'boolean' ? { spoken: rec.spoken } : {}),
   };
 }
 

@@ -3,7 +3,9 @@ import { secretEnvNames } from '../config/env-expand.js';
 import type { IterateProject } from '../core/iterate.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
-import { CLEAR, CLONES, COPY_DIRS, FINISH, FIT, FOLLOW, GUARD, LEFT_OVER, MADE, MOVE, NOTE, NOT_OWN, OLD_ONES, SALVAGE, SETTLE, SWAP, TAKE } from './iterate-tree.js';
+import {
+  AROUND, CLEAR, CLONES, COPY_DIRS, FINISH, FIT, FOLLOW, GUARD, HOLD, LEFT_OVER, MADE, MAIN, MOVE, NOTE, NOT_OWN, OLD_ONES, ONE_BY_ONE, SALVAGE, SETTLE, SOUND, SWAP, TAKE,
+} from './iterate-tree.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -123,6 +125,8 @@ export interface RepoOptions {
   atWork?: () => boolean;
   /** A copy was put aside and another is in its place: whatever works in it is in a directory that is gone. */
   replaced?: (copy: string) => void;
+  /** The main agent's copy lost its place in the repository: it is no copy until it is shown the project again. */
+  adrift?: () => void;
 }
 
 export class IterateRepo {
@@ -130,6 +134,8 @@ export class IterateRepo {
   private readonly alone = inTurn();
   /** Counts the times it was made anew. */
   private made = 0;
+  /** The copies are in the repository there is, and nothing is left of one before. Not known of what another process did. */
+  private settled = false;
 
   constructor(
     private readonly o: RepoOptions,
@@ -216,6 +222,7 @@ export class IterateRepo {
     return this.alone(async () => {
       const wrong = await this.unfit();
       if (wrong) await this.make(main, wrong === 'none' ? undefined : wrong);
+      else if (!this.settled) await this.settleIn();
       await this.takeMain('', main);
     });
   }
@@ -277,16 +284,23 @@ export class IterateRepo {
       await inPart(['config', key, theirs || own]);
     }
     await this.sh(FINISH, [part], { what: part });
-    const old = lines(await this.sh(OLD_ONES, [repo], { what: repo }));
-    for (const from of old) await this.carry(from, part, main, inPart);
-    const last = (await this.sh(SWAP, [repo, part], { what: `${repo} could not be put in place`, timeoutMs: COPY_MS })).trim();
+    for (const from of lines(await this.sh(OLD_ONES, [repo], { what: repo }))) await this.carry(from, part, main, inPart);
+    this.settled = false;
+    await this.sh(SWAP, [repo, part], { what: `${repo} could not be put in place`, timeoutMs: COPY_MS });
     this.made += 1;
-    // The one it was, or the one a gateway that was cut off had put aside; where something in it led elsewhere, none.
-    const from = old.includes(repo) ? last : wrong ? undefined : old[0];
+    await this.settleIn();
+  }
+
+  /** The copies into a new repository, from the one that was put aside for it, and what is left over deleted: also after a gateway that went away before it did. */
+  private async settleIn(): Promise<void> {
+    const repo = this.file(REPO);
+    const [from] = lines(await this.sh(OLD_ONES, [repo], { what: repo })).filter((old) => old !== repo);
     if (from) await this.sh(FOLLOW, [this.o.home, from, ...COPY_DIRS.filter((c) => c !== 'merge')], { what: `the copies in ${this.o.home}`, timeoutMs: COPY_MS });
     for (const clone of await this.clones()) if (clone.includes('.old-')) await this.leaveClone(clone);
     const over = lines(await this.sh(LEFT_OVER, [this.o.home], { what: this.o.home }));
     if (over.length) await this.clear(over);
+    this.settled = true;
+    if (!['', 'none'].includes(await this.unfit('main'))) this.o.adrift?.();
   }
 
   /** What was committed in a repository that is given up, into the new one. */
@@ -294,10 +308,14 @@ export class IterateRepo {
     try {
       await this.sh(SALVAGE, [from, part], { what: from, timeoutMs: COPY_MS });
       const seen = await this.sh(`GIT_DIR=$1; export GIT_DIR\n${MADE}`, [from], { what: from });
-      const commits = lines(await this.sh('git --git-dir="$1" rev-list --ignore-missing --max-count="$2" --stdin "^$3"', [from, String(MAX_OWN_COMMITS), main], { what: from, stdin: seen }));
-      if (!commits.length) return;
-      await inPart(['fetch', '-q', ...FETCH, from, ...commits]);
-      await this.sh(`GIT_DIR=$1; export GIT_DIR\n${NOTE}`, [part], { what: part, stdin: `${commits.join('\n')}\n` });
+      const list = 'git --git-dir="$1" rev-list --ignore-missing --max-count="$2" --stdin "^$3"';
+      const all = async (): Promise<string[]> => {
+        const commits = lines(await this.sh(list, [from, String(MAX_OWN_COMMITS), main], { what: from, stdin: seen }));
+        if (commits.length) await inPart(['fetch', '-q', ...FETCH, from, ...commits]);
+        return commits;
+      };
+      const got = await all().catch(async () => lines(await this.sh(ONE_BY_ONE, [part, from, ...GIT_FLAGS, 'fetch', '-q', ...FETCH], { what: from, stdin: seen, timeoutMs: COPY_MS })));
+      if (got.length) await this.sh(`GIT_DIR=$1; export GIT_DIR\n${NOTE}`, [part], { what: part, stdin: `${got.join('\n')}\n` });
     } catch (e) {
       this.warn(`not everything in ${from} could be kept: ${(e as Error).message}`);
     }
@@ -323,14 +341,33 @@ export class IterateRepo {
 
   /** `main`, a commit of the project's, into the repository a copy has. Named, never "the latest": only one already on record is no surprise there (`foreignIn`). */
   async takeMain(copy: string, main: string): Promise<void> {
-    if (await this.has(copy, main)) await this.git(copy, ['update-ref', 'refs/iterate/main', main]);
-    else await this.git(copy, ['fetch', '-q', ...FETCH, this.o.project.dir, `+${main}:refs/iterate/main`], { timeoutMs: NET_MS });
+    if (!(await this.has(copy, main))) await this.git(copy, ['fetch', '-q', ...FETCH, this.o.project.dir, `+${main}:refs/iterate/main`], { timeoutMs: NET_MS });
+    await this.sh(MAIN, [main], { what: 'the project\'s latest commit', copy });
+  }
+
+  /**
+   * A commit into the person's repository, under a name there. Where it is this repository that cannot give it, another
+   * object in it damaged perhaps, that is what the error says: then it is made anew (`mended`).
+   */
+  async give(what: string, to: string, o: GitOpts & { flags?: readonly string[] } = {}): Promise<Out> {
+    const r = await this.project(['fetch', ...(o.flags ?? ['-q']), ...FETCH, this.view, `${what}:${to}`], { codes: [0, 1, 128], timeoutMs: NET_MS });
+    if (r.code === 0) return r;
+    const sound = await this.sh(SOUND, [what.replace(/^\+/, '')], { what: 'it', copy: '', timeoutMs: NET_MS }).then(() => true, () => false);
+    if (sound && o.codes?.includes(r.code)) return r;
+    throw new GitError('fetch', r.code, r.err.trim(), sound ? undefined : true);
   }
 
   /** What an agent left in the way of the next use of this copy, in what it shares. */
   settle(copy: string): Promise<void> {
     const what = `${this.file(REPO)} could not be cleared of what was left half done`;
-    return this.alone(async () => void (await this.sh(SETTLE, [this.o.home, copy, this.o.atWork?.() ? '0' : '1'], { what, timeoutMs: COPY_MS, copy: '' })));
+    const [alone, fresh] = [!this.o.atWork?.(), /^(?:work|check)/.test(copy)].map((yes) => (yes ? '1' : '0')) as [string, string];
+    return this.alone(async () => void (await this.sh(SETTLE, [this.o.home, copy, alone, fresh], { what, timeoutMs: COPY_MS, copy: '' })));
+  }
+
+  /** A copy that lost its place in the repository gets it again, at that commit and on that branch, with its files as they are. */
+  async hold(copy: string, at: string, branch: string): Promise<void> {
+    const said = await this.alone(() => this.sh(HOLD, [this.o.home, copy, at, branch], { what: `${this.file(copy)} could not be given its place again`, timeoutMs: COPY_MS, copy: '' }));
+    if (said.trim()) throw new Error(`${this.file(copy)} is a clone that cannot be read`);
   }
 
   /**
@@ -370,10 +407,16 @@ export class IterateRepo {
     }
   }
 
-  /** What was committed in the copies, or in a clone, and neither came with the project nor is a merge of the gateway's own (MADE). */
+  /** What was committed in the copies, or in a clone, and is neither the project's nor a merge of the gateway's own (MADE); and what was found in the project of it before. */
   async madeIn(copy: string): Promise<string[]> {
     if (!(await this.ask(copy, ['rev-parse', '-q', '--verify', 'refs/iterate/main']))) return [];
     const seen = await this.sh(MADE, [], { what: `what was committed in ${this.file(copy || REPO)}`, copy });
-    return lines((await this.git(copy, ['rev-list', '--ignore-missing', `--max-count=${MAX_OWN_COMMITS}`, '--stdin', '^refs/iterate/main'], { stdin: seen })).out);
+    const made = lines((await this.git(copy, ['rev-list', '--ignore-missing', `--max-count=${MAX_OWN_COMMITS}`, '--stdin', '^refs/iterate/main'], { stdin: seen })).out);
+    return copy ? made : [...new Set([...made, ...lines(await this.sh(AROUND, [], { what: 'what went around', copy }))])];
+  }
+
+  /** Commits of an agent's that got into the project: still its own when the person takes them out and they are there again. */
+  async wentAround(commits: readonly string[]): Promise<void> {
+    await this.sh(AROUND, ['add'], { what: 'what went around', stdin: `${commits.join('\n')}\n`, copy: '' });
   }
 }

@@ -325,6 +325,7 @@
 .fh-head-spacer{flex:1}
 .fh-pill{font-size:var(--fh-fs-xs);padding:1px 7px;border-radius:3px;white-space:nowrap;flex:none}
 .fh-pill--ok{background:var(--fh-ok-bg);color:var(--fh-ok)}
+.fh-pill--warn{background:var(--warn-tint-2);color:var(--fh-warn)}
 .fh-pill--neutral{background:var(--fh-btn2);color:var(--fh-fg)}
 .fh-pill--err{background:var(--fh-diff-del);color:var(--fh-err)}
 

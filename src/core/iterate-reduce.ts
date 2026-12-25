@@ -8,6 +8,7 @@ import {
   lineNo,
   lineOf,
   linesOf,
+  outOfPlace,
   owedAt,
   owedOf,
   postOf,
@@ -48,15 +49,17 @@ import {
   type ShelfState,
 } from './iterate.js';
 import { failedAfter } from './iterate-after.js';
+import { canSay, judged, needsCheck, unchecked } from './iterate-check.js';
 import { toPick } from './iterate-due.js';
-import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, timeEntry, type Brought, type Draft as ListDraft } from './iterate-entries.js';
+import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, tellList, timeEntry, type Brought, type Draft as ListDraft } from './iterate-entries.js';
+import { triedOf } from './iterate-hand-in.js';
 import { byAgent } from './iterate-list.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
-import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
+import { cameIn, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { dropRoutine, fromNow, setRoutine, takeDue, type DueNow } from './iterate-routine.js';
 import { joined, oneLine } from './iterate-text.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
-import { roomFor } from './iterate-when.js';
+import { roomFor, roomLeft } from './iterate-when.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -110,7 +113,10 @@ export type IterateEvent =
   /** To right before another; `null` for the end. */
   | { type: 'move'; n: number; before: number | null }
   | { type: 'cross'; n: number; reason?: string }
-  | { type: 'settings'; name?: string; settings?: IterateSettingsChange; roles?: Partial<Record<Role, RoleChoice>> }
+  /** Whether that one is checked: also of one under way, whose check is called off with it. */
+  | { type: 'verify'; n: number; need: boolean }
+  /** `tz`: the zone the day is counted in; UTC without one. */
+  | { type: 'settings'; name?: string; settings?: IterateSettingsChange; roles?: Partial<Record<Role, RoleChoice>>; tz?: string }
   /** Their command for once work is in, once more: the last run did not go through. */
   | { type: 'after' }
   /** `over`: said in the topic of a job that nobody works on any more. */
@@ -145,6 +151,8 @@ export type IterateEvent =
   // The gateway's own.
   /** The result of a scheduled task the person connected. */
   | ({ type: 'bring' } & Brought)
+  /** Right before the message to whoever picks is put together, each time it is. */
+  | { type: 'tell' }
   /** `n`: the job the worker's and the checker's are for, or the number of the picking. */
   | { type: 'opened'; topics: Partial<Record<Desk, ConversationAddress>>; n?: number }
   /** Topics of jobs that are over are off the list. */
@@ -306,20 +314,32 @@ const ON: Handlers = {
   when: (d, ev) => void timeEntry(d, ev.n, ev.at),
   routine: (d, ev) => setRoutine(d, ev.routine),
   routineDrop: (d, ev) => dropRoutine(d, ev.id),
+  tell: tellList,
   move: (d, ev) => void moveEntry(d, ev.n, ev.before === null ? 'last' : { before: ev.before }),
   cross: (d, ev) => {
     if (crossEntry(d, ev.n, ev.reason) && ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: ev.n } });
   },
+  verify: (d, ev) => {
+    const item = d.it.entries.find((e) => e.n === ev.n);
+    if (!item || !canSay(d.it, item)) return;
+    item.check = { need: ev.need, by: 'person' };
+    checkOrNot(d, item);
+  },
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
-    const was = cronOf(d.it);
+    const [was, looked] = [cronOf(d.it), JSON.stringify(d.it.settings.look)];
     d.it.settings = settingsWith(d.it.settings, ev.settings);
     const cron = cronOf(d.it);
     if (cron === undefined) delete d.it.looks;
     else if (cron !== was) d.it.looks = { since: d.now };
-    if (d.it.pick && d.it.settings.look?.when === 'never') d.it.pick.room = 0;
+    if (d.it.pick && JSON.stringify(d.it.settings.look) !== looked) {
+      const { room: _room, ...pick } = d.it.pick;
+      const room = roomLeft(d.it, ev.tz ?? 'UTC', d.now);
+      d.it.pick = { ...pick, ...(room !== undefined ? { room } : {}) };
+    }
     if (!d.it.settings.after && d.it.after?.ran === undefined) delete d.it.after;
     d.it.roles = { ...d.it.roles, ...ev.roles };
+    for (const { n } of d.it.lines) checkOrNot(d, d.it.entries.find((e) => e.n === n));
   },
   said: (d, ev) => {
     // Where jobs are picked it is the main agent they talk to: whoever picks next hears of it.
@@ -410,6 +430,12 @@ const ON: Handlers = {
     if (item) return mergedNow(d, item, ev.result);
     const shelved = accepted(d.it, ev.n);
     if (shelved) return mergedLater(d, shelved, ev.result);
+    // … also when it was called off for a check: there is nothing left to be checked for.
+    const late = ev.result.kind === 'landed' && lineOf(d.it, ev.n)?.phase === 'check' ? d.it.entries.find((e) => e.n === ev.n) : undefined;
+    if (late) {
+      cutShort(late, d.now);
+      return mergedNow(d, late, ev.result);
+    }
     // Called off in the moment between the push and its answer: it is in all the same, and the log has to say so.
     // One that is still on the list is found to be in when it is merged next.
     const rec = d.it.entries.some((e) => e.n === ev.n) ? undefined : d.it.recent.find((r) => r.key === String(ev.n));
@@ -423,7 +449,7 @@ const ON: Handlers = {
     const card = d.it.over?.find((o) => o.n === ev.n);
     if (card) Object.assign(card, { outcome: 'landed', at: d.now });
     d.it.mainSha = ev.result.sha;
-    owesAfter(d, ev.n, ev.result.sha, false);
+    owesAfter(d, ev.n, ev.result.sha, rec.unchecked ? 'nobody' : 'checked');
   },
   collides: (d, ev) => {
     const item = d.it.entries.find((i) => i.n === ev.n && i.shelf === 'waiting' && i.commit === ev.commit);
@@ -758,8 +784,9 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn, job: Itera
   }
   // What was handed in stands, whatever became of the words after it.
   if (ev.end.kind === 'done' || handedIn(d.it, ev.role, job?.n)) return false;
-  // A turn can hang on something it left running, long after the work itself was committed: its check decides.
-  if (ev.role === 'worker' && !ev.end.limit && spentRetries(owed) && committed(job, ev) && !ev.dirty?.length) return false;
+  // A turn can hang on something it left running, long after the work itself was committed: its check decides. Without one nobody can say whether it is all there.
+  const tried = ev.role === 'worker' && !ev.end.limit && spentRetries(owed) ? job : undefined;
+  if (tried && needsCheck(d.it.settings, tried) && committed(tried, ev) && !ev.dirty?.length) return false;
   troubled(d, owed, ev.end.note, ev.end.limit === true);
   return true;
 }
@@ -824,19 +851,49 @@ function workerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, 
   }
   // Reminded once: what is still lying about then is not part of the commit under check.
   if (ev.dirty?.length && turn.nudge !== 'dirty' && turn.nudges < ITERATE.nudges.worker) return remind(d, line, turn, 'dirty', { note: ev.dirty.slice(0, 20).join('\n') });
-  stepOver(item, ev.at ?? d.now);
-  toCheck(d, item, ev.head, ev.files);
+  const out = outOfPlace(d.it.settings, ev.files).join(', ');
+  stepOver(item, ev.at ?? d.now, out ? 'outside' : undefined, out);
+  committedAt(d, item, ev.head, ev.files);
+  const said = triedOf(ev.reply);
+  const phase = lineOf(d.it, item.n)?.phase;
+  if (phase === 'merge') goesAlone(item, said);
+  else if (phase === 'check' && said) item.said = clip(said, ITERATE.fieldChars);
 }
 
-function toCheck(d: Draft, item: IterateEntry, commit: string, files: string[] | undefined): void {
+/** Nobody else says anything of one that is not checked: its worker's words go on record. */
+function goesAlone(item: IterateEntry, said = item.said): void {
+  const work = item.steps?.filter((s) => s.what === 'work').at(-1);
+  if (work && work.why === undefined) Object.assign(work, kept('why', said));
+  delete item.said;
+}
+
+/** What was committed goes to its check, or without one to the merge. Not when it changed what it was not to: back to its worker with it, checked or not, whoever committed it. */
+function committedAt(d: Draft, item: IterateEntry, commit: string, files: string[] | undefined): void {
   item.commit = commit;
   if (files) item.files = files;
   delete item.verdict;
   delete item.note;
   delete item.rework;
+  const out = outOfPlace(d.it.settings, item.files);
+  if (out.length) return sendBack(d, item, 'outside', out.join(', '));
+  if (needsCheck(d.it.settings, item)) toCheck(d, item);
+  else goOn(d, item, 'merge');
+}
+
+function toCheck(d: Draft, item: IterateEntry): void {
   item.checks += 1;
   item.steps?.push({ what: 'check' });
   goOn(d, item, 'check', turnFor('reviewer', 'opening'));
+}
+
+/** What the person says of it holds at once: a check under way is called off, and so is the merge of one that is to be checked after all. */
+function checkOrNot(d: Draft, item: IterateEntry | undefined): void {
+  const phase = item && lineOf(d.it, item.n)?.phase;
+  if (!item || (phase !== 'check' && phase !== 'merge') || judged(d.it, item) || needsCheck(d.it.settings, item) === (phase === 'check')) return;
+  cutShort(item, d.now);
+  if (phase === 'merge') return toCheck(d, item);
+  goesAlone(item);
+  goOn(d, item, 'merge');
 }
 
 function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, item: IterateEntry): void {
@@ -847,6 +904,7 @@ function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn
   }
   const v = item.verdict?.commit === item.commit ? item.verdict : undefined;
   if (!v) return remind(d, line, turn, 'verdict', { note: ev.refused }, ev.reply);
+  delete item.said;
   if (v.verdict !== 'pass') stepOver(item, at, v.verdict, v.reason);
   if (v.verdict === 'drop') return drop(d, item, 'rejected', v.reason);
   if (v.verdict === 'redo') return sendBack(d, item, 'redo', v.reason);
@@ -858,18 +916,19 @@ function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn
   remind(d, line, turn, 'evidence');
 }
 
-/** The commit moved on under its check. */
+/** The commit moved on under its check, or under its merge. */
 function checkAgain(d: Draft, item: IterateEntry, head: string, files: string[] | undefined): void {
   item.rechecks += 1;
-  if (item.rechecks > ITERATE.rechecks) return drop(d, item, 'trouble', 'the commit kept changing while it was checked');
-  toCheck(d, item, head, files);
+  if (item.rechecks > ITERATE.rechecks) return drop(d, item, 'trouble', `the commit kept changing while it was ${needsCheck(d.it.settings, item) ? 'checked' : 'merged'}`);
+  committedAt(d, item, head, files);
 }
 
-function sendBack(d: Draft, item: IterateEntry, kind: 'redo' | 'broken', note: string): void {
+function sendBack(d: Draft, item: IterateEntry, kind: 'redo' | 'broken' | 'outside', note: string): void {
   if (item.sentBack >= ITERATE.sentBack) return drop(d, item, 'rejected', note);
   item.sentBack += 1;
   item.note = clip(note, ITERATE.noteChars);
-  item.redo = item.note;
+  // Which files it was not to change says nothing about how to check the job.
+  if (kind !== 'outside') item.redo = item.note;
   item.steps?.push({ what: 'work' });
   goOn(d, item, 'work', turnFor('worker', kind));
 }
@@ -971,7 +1030,7 @@ function finished(d: Draft, item: IterateEntry, outcome: Outcome, note?: string)
   leaveJob(d, item);
   if (!item.steps) return;
   const steps = item.steps.map(({ spent: _spent, whyMore: _more, why, ...step }) => ({ ...step, ...(why ? { why: clip(why, ITERATE.stepChars) } : {}) }));
-  const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps };
+  const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps, ...(unchecked(item) ? { unchecked: true } : {}) };
   it.over = [...(it.over ?? []), card].slice(-ITERATE.over);
 }
 
@@ -1125,6 +1184,19 @@ function mergingNow(it: Iteration, ev: { n: number; gen?: number }): IterateEntr
 
 const accepted = (it: Iteration, n: number): IterateEntry | undefined => it.entries.find((i) => i.n === n && i.shelf === 'accepted');
 
+/** The project moved on under it: back to its worker, who has that commit in its copy now. */
+function collided(d: Draft, item: IterateEntry, { main, files }: Extract<MergeResult, { kind: 'conflict' }>): void {
+  const what = files.join(', ');
+  mergeOver(d, item, 'conflict', what);
+  if (item.conflicts >= ITERATE.conflicts) return drop(d, item, 'conflict', what);
+  // With others going in all the time it is no fault of its worker's when that is what it met.
+  if (!several(d.it) || main === item.base) item.conflicts += 1;
+  item.base = main;
+  item.note = clip(what, ITERATE.noteChars);
+  item.steps?.push({ what: 'work' });
+  goOn(d, item, 'work', turnFor('worker', 'conflict'));
+}
+
 function mergedNow(d: Draft, item: IterateEntry, r: MergeResult): void {
   switch (r.kind) {
     case 'landed':
@@ -1132,7 +1204,7 @@ function mergedNow(d: Draft, item: IterateEntry, r: MergeResult): void {
       if (r.old?.length) item.oldFailures = r.old;
       fruitful(d.it);
       d.it.mainSha = r.sha;
-      owesAfter(d, item.n, r.sha, item.accepted === true);
+      owesAfter(d, item.n, r.sha, item.accepted ? 'person' : unchecked(item) ? 'nobody' : 'checked');
       return closeItem(d, item, 'landed', undefined, r.sha);
     case 'ready':
       mergeOver(d, item);
@@ -1142,21 +1214,14 @@ function mergedNow(d: Draft, item: IterateEntry, r: MergeResult): void {
       mergeOver(d, item, r.kind, r.note);
       return shelve(d, item, r.kind, r.note);
     case 'conflict':
-      mergeOver(d, item, r.kind, r.files.join(', '));
-      if (item.conflicts >= ITERATE.conflicts) return drop(d, item, 'conflict', r.files.join(', '));
-      // With others going in all the time it is no fault of its worker's when that is what it met.
-      if (!several(d.it) || r.main === item.base) item.conflicts += 1;
-      item.base = r.main;
-      item.note = clip(r.files.join(', '), ITERATE.noteChars);
-      item.steps?.push({ what: 'work' });
-      return goOn(d, item, 'work', turnFor('worker', 'conflict'));
+      return collided(d, item, r);
     case 'broken':
       mergeOver(d, item, r.kind, r.output);
       item.base = r.main;
       return sendBack(d, item, 'broken', r.output);
     case 'moved': {
       mergeOver(d, item, 'moved');
-      const passed = item.steps?.filter((s) => s.what === 'check').at(-1);
+      const passed = item.verdict && item.steps?.filter((s) => s.what === 'check').at(-1);
       if (passed) passed.bad = 'moved';
       return checkAgain(d, item, r.head, r.files);
     }
@@ -1175,7 +1240,7 @@ function mergedLater(d: Draft, item: IterateEntry, r: MergeResult): void {
       takeOff(d.it, item);
       d.it.mainSha = r.sha;
       record(d, item, 'landed', undefined, r.sha);
-      owesAfter(d, item.n, r.sha, true);
+      owesAfter(d, item.n, r.sha, 'person');
       return finished(d, item, 'landed');
     case 'ready':
     case 'moved':
@@ -1209,18 +1274,18 @@ function toRedo(d: Draft, item: IterateEntry, kind: 'conflict' | 'broken', note:
 
 // ── Once work is in ──
 
-/** What goes in one after another has the command once, at the last commit. `taken`: the person took it. */
-function owesAfter(d: Draft, n: number, sha: string, taken: boolean): void {
+/** What goes in one after another has the command once, at the last commit. `seen`: who looked at it before. It never runs for what went in by itself and nobody had (security invariant 6). */
+function owesAfter(d: Draft, n: number, sha: string, seen: 'person' | 'checked' | 'nobody'): void {
   const { settings, after } = d.it;
-  if (!settings.after || !(taken || settings.afterAuto)) return;
+  if (!settings.after || !(seen === 'person' || (seen === 'checked' && settings.afterAuto))) return;
   const owed = after?.ran === undefined ? after : undefined;
   d.it.after = { sha, jobs: [...(owed?.jobs ?? []), n], at: owed?.at ?? d.now };
 }
 
-/** A failure is a pause, also over one there is: the person has to hear of it. One that goes through ends the pause for the last. */
+/** A failure is a pause, also over one there is: the person has to hear of it. One that goes through ends that pause and no other. */
 function afterOver(d: Draft, { ok, note }: Extract<IterateEvent, { type: 'afterOver' }>): void {
   const { it, now } = d;
-  const { after } = it;
+  const { after, pause: was } = it;
   if (!after) return;
   delete it.after;
   const result = { ok, at: after.ran ?? now, end: now, ...(note ? { note: clip(note, ITERATE.noteChars) } : {}) };
@@ -1228,9 +1293,16 @@ function afterOver(d: Draft, { ok, note }: Extract<IterateEvent, { type: 'afterO
     const rec = it.recent.find((r) => r.key === String(n));
     if (rec) log(d, { ...rec, after: result });
   }
-  if (ok) return it.status === 'paused' && it.pause?.why === 'after' ? resume(d) : undefined;
-  if (it.status === 'ended') d.say.push({ kind: 'afterFailed', note: result.note ?? '' });
-  else pause(d, 'after', result.note);
+  if (ok) {
+    if (was?.why !== 'after') return;
+    if (!was.over) return resume(d);
+    it.pause = was.over;
+    return;
+  }
+  if (it.status === 'ended') return void d.say.push({ kind: 'afterFailed', note: result.note ?? '' });
+  pause(d, 'after', result.note);
+  const over = was?.why === 'after' ? was.over : was;
+  if (over) it.pause!.over = over;
 }
 
 function shelve(d: Draft, item: IterateEntry, state: ShelfState, note?: string): void {
@@ -1254,12 +1326,13 @@ function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, l
     outcome,
     title: item.title,
     ...kept('note', note),
-    ...(item.words ? { words: item.words } : {}),
+    ...cameIn(item),
     asked: { ...askedOf(item), ...(added ? { added } : {}), ...(addedMore ? { addedMore } : {}) },
     ...(item.commit ? { commit: item.commit, ...filesKept(item.files) } : {}),
     ...(landed ? { landed } : {}),
     ...(item.sentBack ? { sentBack: item.sentBack } : {}),
     ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),
+    ...(unchecked(item) ? { unchecked: true } : {}),
     ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
     ...spentOn(item),
   });

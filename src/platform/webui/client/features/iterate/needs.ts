@@ -7,8 +7,9 @@ import { schedAgo } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
+import { renderUnchecked } from './check.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
-import { renderFailed, renderFiles, renderJobRecord } from './job-record.js';
+import { type RecordView, renderFailed, renderFiles, renderJobRecord } from './job-record.js';
 import { type JobTalks, renderTalks } from './talks.js';
 import { renderTook } from './took.js';
 import type { Opened } from './wholes.js';
@@ -73,6 +74,11 @@ const STATE = {
   rework: { label: 'iter.state.rework', cls: 'fh-pill--neutral' },
 } as const satisfies Record<Exclude<IteratePanelItem['state'], 'waiting'>, { label: MessageKey; cls: string }>;
 
+function pillOf({ entries }: IteratePanelDetail, { n, state }: IteratePanelItem): { label: MessageKey; cls: string } | undefined {
+  if (state === 'waiting') return undefined;
+  return entries.find((e) => e.n === n)?.wait?.why === 'queue' ? { label: 'iter.wait.queue', cls: 'fh-pill--neutral' } : STATE[state];
+}
+
 /** Two iterations' pages can be open side by side, and a label finds its field by id. */
 export const refusalId = (iteration: string, n: number): string => `it-${iteration}-why-${n}`;
 
@@ -105,7 +111,7 @@ function renderNotes(item: IteratePanelItem, branch: string): TemplateResult {
 }
 
 /** What was asked, step by step what became of it, and what it changed: at once, and why a step went wrong when that is there. */
-function renderDetails(item: IteratePanelItem, { whole, error }: Opened<IterateEntry>, o: { now: number; waits: boolean }, retry: () => void): TemplateResult {
+function renderDetails(item: IteratePanelItem, { whole, error }: Opened<IterateEntry>, o: RecordView, retry: () => void): TemplateResult {
   const { what, evidence, done, verify, picked, steps } = item;
   return html`<div class="it-whole" data-it-whole>
     ${renderJobRecord({ words: whole?.words, asked: { what, evidence, done, verify, ...(whole?.added ? { added: whole.added } : {}) }, picked, steps: whole?.steps ?? steps }, o)}
@@ -122,7 +128,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
   const busy = state.sending.has(item.n);
   const branch = detail.row.project.branch;
   const refusing = waits && state.refusing?.n === item.n ? state.refusing : null;
-  const pill = item.state === 'waiting' ? undefined : STATE[item.state];
+  const pill = pillOf(detail, item);
   return html`<article class=${`it-item${waits ? '' : ' is-going'}${open ? ' is-open' : ''}`} data-it-item=${item.n} data-it-key=${`item ${item.n}`}>
     <div class="it-item-head">
       ${waits
@@ -138,6 +144,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
         : nothing}
       <button type="button" class="it-item-title" aria-expanded=${open ? 'true' : 'false'} @click=${() => actions.open(item.n)}>
         <span class="it-item-name"><b>${tr('iter.job', { n: item.n })}</b> ${item.title}</span>
+        ${renderUnchecked(item.unchecked)}
         ${pill ? html`<span class=${`fh-pill ${pill.cls}`}>${tr(pill.label, { branch })}</span>` : nothing}
         <span class="it-item-age">${schedAgo(item.doneAt, now)}</span>
         ${unsafeHTML(icon('chevronDown'))}
@@ -145,6 +152,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
     </div>
     <div class="it-item-body">
       ${renderTook(item, { now, waits })}
+      ${item.unchecked ? html`<p class="it-lead" data-it-alone>${tr(item.reason ? 'iterate.check.alone' : 'iterate.check.aloneNothing')}</p>` : nothing}
       <p class="it-reason">${item.reason}</p>
       <div class="it-foot">
         ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}${renderTalks(view.talks, item.topics, item)}
@@ -160,7 +168,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
           : nothing}
       </div>
       ${refusing ? renderRefusal(refusalId(detail.row.id, item.n), item, refusing.reason, busy, actions) : nothing}${renderPlaying(detail.row.id, item.files, state)}
-      ${renderNotes(item, branch)}${opened ? renderDetails(item, opened, { now, waits }, () => actions.retry(item.n)) : nothing}
+      ${renderNotes(item, branch)}${opened ? renderDetails(item, opened, { now, waits, tz: detail.row.tz }, () => actions.retry(item.n)) : nothing}
     </div>
   </article>`;
 }

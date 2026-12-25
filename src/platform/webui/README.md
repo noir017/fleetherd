@@ -79,7 +79,7 @@ naming it, and they are all of them:
 | `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
-| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
+| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `check.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
 | `client/features/reviews/` | Built-in `reviews` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `types.ts`): auto-review sidebar view, review detail editor (`review`), and pending preference suggestions editor (`review-prefs`) with Adopt/Dismiss |
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor; `searches-source.ts` hands the library's missed and unread searches (`/api/skills/searches`) to the notifications view |
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
@@ -185,9 +185,13 @@ saying so rather than doing nothing.
 `quiet` sets it, and the first message that is news, or the person's own, takes it off (`TopicStore.heard`); a message
 sent `quiet` is not news (`unread.ts`), which holds after a restart too. While it is on and nobody opened or starred the
 topic (`untouched`) it is the first to be given up, and a task keeps 30 of them (`QUIET_KEPT`, trimmed as another opens).
-Opened means `api/seen`: the page reports a quiet topic on screen once, though there is nothing in it to read. To make
-room for a scheduled run only topics of runs nobody spoke in are taken while there are any, and for a quiet one never
-another: a task due every minute would otherwise turn over the whole list in a day. Its log goes with it, and in the
+To make room for a scheduled run, topics of runs the person never spoke in are taken while there are any: a task due every
+minute would otherwise turn over the whole list in a day (`runToSpare`). For a quiet run that is one that was read and did
+not fail, or none; for one the person is told of, one that waits for nobody and then any. None of them while another topic
+is under it, which would stand at the top of the list on its own. `Topic.spoken` says whether the person spoke, on the row,
+since the transcript holds a thousand messages and a daily run has more; a row from before it is settled from the transcript
+at start, and what that cannot tell counts as spoken in. Read means `seenAt` after the last thing said, so the page reports
+every scheduled run it has on screen (`_reportable` in `reads.ts`), a command's too, which leaves nothing to read. A log goes with its quiet topic, and in the
 download table it never takes another file's place (`publishCopy`).
 
 The star is persisted beside the title, and only when true — a topic file from before stars, or
@@ -697,7 +701,7 @@ only when the topic on screen is in `review`, `failed` or an unread `decide` and
 A topic behind another tab of its editor group — a file, a settings section — is not on screen
 (`visibleTopicIds`), even when it is the last one the person was in.
 It is compared with a turn's end, which is the daemon's time, and a phone's clock is nothing to
-compare a server's with. Posting only on those keeps the traffic to one request per outcome read.
+compare a server's with. Posting only on those, and on a scheduled run that said something since, keeps the traffic to one request per outcome read.
 
 **On screen is what counts as read, not "the topic last in front"** (`readsService.onScreen`, which
 the list is drawn with). A result or a failure in front of the person asks for nothing; one behind a
@@ -1564,19 +1568,34 @@ not, and a line shows where it would go: nothing in the page moves under the poi
 there is no line, it stays where it was. Without a mouse, or on a narrow
 page, there are buttons instead of the grip.
 
-**Every time on the page is in the zone of the gateway's schedules** (`IteratePanelDetail.tz`), said as the tasks' page
-says it and with the zone named where the reader's is another (`features/iterate/when.ts`, over
-`schedules/describe.ts`). What a date field holds becomes a moment here (`momentOf`), since `at` is sent as one. The strip and the topic rows
-know no zone and stay with the reader's clock, as for every other wait.
+**Every time of an iteration is in the zone of the gateway's schedules** (`IteratePanelRow.tz`), on its page, the strip and the
+topic rows, and that zone is named where the reader's is another. What is chosen or planned is said as the tasks' page says it
+(`features/iterate/when.ts`, over `schedules/describe.ts`), a wait and a record as before (`iterateTime`, `ageClock`), since
+the page script has none of the `sched.` strings. What a date field holds becomes a moment here (`momentOf`), since `at` is sent as one.
 
 **A routine's own id is `routine` in a request**, where `id` is the iteration's as everywhere: `store.ts` and
 `iterate-routes.ts` (`opOf`) turn one into the other. It is written in the box a job is added in, or in its row, and what is
 typed there is kept like anything else that is (`IterateList.unsent`).
 
+**The button to look for jobs at once is the daemon's to offer** (`IteratePanelRow.canPick`): how many are enough is in the
+settings, and what `go` would find to do is `toPick`'s to say.
+
+**Whether a job is checked comes worked out** (`IteratePanelEntry.check`: `need`, `open`, who said so), so the page has no
+rule of its own for it, and `check.ts` draws it: the switch of a row and of the job under way, gone once `open` is false, and the
+mark on what was not checked. Under *Check none* the reviewer's field is `inert` and keeps what was chosen, for when there is
+something to check again; the daemon does not ask for that agent before.
+
 **The settings carry no version**, so the page reads the iteration again right before it saves them, and asks when
 they are not what the form was filled in with. *Keep mine* then changes only what was changed there
 (`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not
-see. It is a check before the write, not a lock.
+see. It is a check before the write, not a lock. A routine is saved the same way (`list.ts` `_saveRoutine`,
+`mergedRoutine`), is switched on or off as it is by then, and another time for a job is told before it is written over
+(`_time`).
+
+**That others work on the project is worked out on the page** (`form.ts` `besideOf`), from the rows it has of all of them, by
+machine and directory: under the directory of a new one, which may be any in the repository, and in the settings. It is a
+reminder and stops nobody. What waits for another iteration's merge is told by the daemon: `queue` as the `wait` of the
+line, and of an entry that was accepted, whose tag then says so.
 
 **A reading that failed is not an answer to anything the person did.** The page reads by itself all the time, and a
 gateway that restarts fails one. So it is kept apart (`editor.ts` `_unread`) and goes with the next that gets through,
@@ -1598,7 +1617,8 @@ next is there. A job that is listed above has a line in the log already, and is 
 **The command for once work is in** (`after.ts`) is told of from `IteratePanelRow.after`, the daemon's own state: owed, or running
 since `ran`. That it failed, and can be run again, is worked out from the records by the function the daemon asks
 too (`core/iterate-after.ts` `failedAfter`), and so is the last step of a job's record. The end of an output is what
-counts, so a long one is drawn from there, there and in the notice of a pause (`column-reverse` in `iterate.css`).
+counts, so a long one is drawn from there, there and in the notice of a pause (`column-reverse` in `iterate.css`), and the
+line in the list of topics has how it ended and the last line of it (`iterate-stage.ts` `commandLine`).
 
 **A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
 `WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebuiConfigSchema } from '../config/platform-schemas.js';
 import { parseConfig } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
+import { TopicsFullError } from '../core/outbound-errors.js';
 import type { NewTaskInput, ScheduleTask } from '../core/schedule.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { InboundMessage } from '../types.js';
@@ -192,8 +193,8 @@ function rig(opts: { locale?: 'zh-CN'; chatFails?: boolean } = {}) {
     said: (id: string): string[] => room!.history(id, {}).map((m) => m.content),
     drop: (id: string): void => void room!.deleteTopic(id),
     /** Every topic is starred or in use: the room refuses to open another. */
-    full: (): void => void spy.mockImplementation(() => {
-      throw new Error('every one of the 100 topics is starred or in use');
+    full: (why = new Error('every one of the 100 topics is starred or in use')): void => void spy.mockImplementation(() => {
+      throw why;
     }),
     async run(id: string): Promise<NonNullable<ScheduleTask['history']>[number]> {
       const started = schedules.scheduler.runNow(id);
@@ -908,7 +909,16 @@ describe('every run on the web UI has a topic', () => {
     const run = await r.run(task.id);
     expect(run).toMatchObject({ status: 'ok', tail: 'fine' });
     expect(run).not.toHaveProperty('conversation');
-    expect(run).not.toHaveProperty('error');
+    // The record says why there is none, and is no failure by it: the next run is not held to have failed alike.
+    expect(run.error).toMatch(/^not under Sessions: /);
+    expect(store(r, task.id).lastRun).not.toHaveProperty('error');
+  });
+
+  it('says in the language of the gateway that the list was full', async () => {
+    const r = rig({ locale: 'zh-CN' });
+    const task = await r.put({ name: 'q', ...daily, bash: 'echo fine', session: 'new', notify: 'nonzero' }, MAIN);
+    r.full(new TopicsFullError('every topic is starred'));
+    expect((await r.run(task.id)).error).toBe('「会话」里没有这一次：话题列表满了，又没有能让出位置的旧运行');
   });
 
   it('leads to the named topic where no copy of the run can be had', async () => {

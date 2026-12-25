@@ -31,6 +31,8 @@ export function git(dir: string, ...args: string[]): string {
 
 export interface Sent {
   role: Desk;
+  /** The iteration it is of. */
+  id?: string;
   text: string;
   header: string;
   /** The job, for one of a job's two. */
@@ -196,8 +198,8 @@ export class World {
         return { stopped: true, calledOff: 0, transcripts: 0 } as never;
       },
       handTo: async (k, _p, _a, text, header) => {
-        const { role, n } = this.service.roleOf(k)!;
-        const turn = { role, text, header, ...(n !== undefined && role !== 'pick' ? { n } : {}) };
+        const { role, id, n } = this.service.roleOf(k)!;
+        const turn = { role, id, text, header, ...(n !== undefined && role !== 'pick' ? { n } : {}) };
         this.sent.push(turn);
         this.turn(k, () => this.acts[role](turn, this.sent.filter((s) => s.role === role).length));
         return 'started';

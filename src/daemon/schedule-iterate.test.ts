@@ -202,6 +202,19 @@ describe('a command’s output', () => {
     expect(text.endsWith('9999\n0000')).toBe(true);
   });
 
+  it('is counted as it was written, where that is no UTF-8 too, and without the codes for colours', async () => {
+    const g = gateway('paused');
+    g.task({ bash: "printf '\\xc4\\xe3\\xba\\xc3 ok\\n'" });
+    await g.run();
+    expect(g.words).toEqual([expect.stringMatching(/^[^\n]+ ok$/)]);
+    g.task({ bash: "printf '\\033[31mERROR\\033[0m\\n'" });
+    await g.run();
+    expect(g.words).toEqual(['ERROR']);
+    g.task({ bash: "for i in $(seq 1 5000); do printf '\\xc4\\xe3\\xba\\xc3 ok\\n'; done" });
+    await g.run();
+    expect(g.words).toEqual([expect.stringMatching(/^\[3[5-9]\d{3} bytes before this were left out\]\n/)]);
+  });
+
   it('is there before the agent it wakes begins, and is what is sent, not what that agent says', async () => {
     const g = gateway('paused');
     g.task({ bash: 'echo red', wake: true, wakeOn: 'any' });
@@ -259,14 +272,14 @@ describe('an agent’s answer', () => {
     expect([g.list, g.last]).toEqual([[], 'failed: the turn failed without a reply']);
     answers(g, 'I got half way', 'failed');
     await g.run();
-    expect(g.words).toEqual(['[this run did not succeed: the turn failed without a reply]\nI got half way']);
+    expect(g.words).toEqual(['[this run did not succeed]\nI got half way']);
     g.turn = ({ key }) => {
       g.replies.set(key, { text: 'No data.', at: g.now });
       g.service.fail(key, 'the database is away');
       return 'ok';
     };
     await g.run();
-    expect(g.words).toEqual(['[this run did not succeed: reported by the agent: the database is away]\nNo data.']);
+    expect(g.words).toEqual(['[this run did not succeed: its agent reported: the database is away]\nNo data.']);
   });
 
   it('is cut at its end', async () => {

@@ -5,10 +5,11 @@ import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { failedAfter } from '../core/iterate-after.js';
+import { canSay, judged, needsCheck, unchecked } from '../core/iterate-check.js';
 import { asSeen } from '../core/iterate-entries.js';
-import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
+import { mayDo, waitOf } from '../core/iterate-list.js';
 import { routinesOf } from '../core/iterate-routine.js';
-import { cronProblem, nextOf } from '../core/iterate-when.js';
+import { cronProblem, nextLook } from '../core/iterate-when.js';
 import { briefOf, briefSteps, clip, collidedWith, mentions } from '../core/iterate-record.js';
 import {
   askedOf,
@@ -115,9 +116,9 @@ export function buildIteratePanel(service: IterateService, platform: string, tas
     edit: async (id, change) => {
       const it = mine(id);
       if (!it) return gone();
-      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change) ?? lookProblem(service, change.settings?.look, say);
+      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change, it.settings.verify) ?? timesProblem(service, it.settings, change.settings, say);
       if (problem) return { ok: false, error: problem };
-      service.dispatch(id, { type: 'settings', ...change, ...(change.settings ? { settings: filled(change.settings) } : {}) });
+      service.dispatch(id, { type: 'settings', ...change, ...(change.settings ? { settings: filled(change.settings) } : {}), tz: service.deps.tz });
       service.poke(id);
       return done(id);
     },
@@ -169,6 +170,8 @@ function collidedOf({ steps }: IterateEntry): Pick<IteratePanelItem, 'collided'>
   const collided = collidedWith(steps);
   return collided === undefined ? {} : { collided: clip(collided, WORDS_CHARS) };
 }
+/** What was said of one that is done: its verdict, or where there is none what its worker says it tried. */
+const reasonOf = ({ verdict, steps }: IterateEntry): string => verdict?.reason ?? steps?.filter((s) => s.what === 'work').at(-1)?.why ?? '';
 
 function itemOf(i: IterateEntry): IteratePanelItem {
   const topics = topicIds(i);
@@ -179,7 +182,8 @@ function itemOf(i: IterateEntry): IteratePanelItem {
     state: i.shelf ?? 'waiting',
     ...(i.note ? { note: i.note } : {}),
     ...collidedOf(i),
-    reason: i.verdict?.reason ?? '',
+    reason: reasonOf(i),
+    ...(unchecked(i) ? { unchecked: true as const } : {}),
     files: i.verdict?.evidence ?? [],
     commit: i.commit ?? '',
     base: i.base ?? '',
@@ -196,10 +200,19 @@ function itemOf(i: IterateEntry): IteratePanelItem {
 /** All that is not over, in the order the person sees it, each with what it waits for as things stand now. */
 function entriesOf(service: IterateService, it: Iteration, taskName: TaskName): IteratePanelEntry[] {
   const facts = service.listFacts(it);
-  return asSeen(it.entries, facts.now).map((e) => entryOf(e, waitOf(e, it.entries, facts), taskName));
+  const queued = service.waitsToMerge(it.id);
+  const waits = (e: IterateEntry): IteratePanelEntry['wait'] => (queued && e.shelf === 'accepted' ? { why: 'queue' } : waitOf(e, it.entries, facts));
+  return asSeen(it.entries, facts.now).map((e) => ({ ...entryOf(e, waits(e), taskName), check: checkOf(it, e) }));
 }
 
-function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskName): IteratePanelEntry {
+/** Whether one is checked, as things stand: with who says so where somebody did, and whether the person can still say otherwise. */
+function checkOf(it: Iteration, e: IterateEntry): IteratePanelEntry['check'] {
+  const need = needsCheck(it.settings, e);
+  const said = e.check && (e.check.by === 'person' || e.check.need === need) ? e.check : undefined;
+  return { need, open: canSay(it, e), ...(said ? { by: said.by, ...(said.why ? { why: said.why } : {}) } : {}) };
+}
+
+function entryOf(i: IterateEntry, wait: IteratePanelEntry['wait'], taskName: TaskName): Omit<IteratePanelEntry, 'check'> {
   const name = i.task === undefined ? undefined : taskName(i.task);
   return {
     n: i.n,
@@ -225,7 +238,9 @@ function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskNam
 async function detailOf(service: IterateService, it: Iteration, taskName: TaskName): Promise<IteratePanelDetail> {
   const roleOf = (role: Role): IteratePanelDetail['roles'][Role] => {
     const r = service.resolve(it, role);
-    return { choice: it.roles[role], ...(r.ok ? { now: r.value } : { problem: service.resolveText(r, it, role) }) };
+    // Nobody is missed where nothing is checked, unless one job is all the same.
+    const idle = role === 'reviewer' && it.settings.verify === 'none' && !it.entries.some((e) => needsCheck(it.settings, e) && e.state !== 'waiting');
+    return { choice: it.roles[role], ...(r.ok ? { now: r.value } : idle ? {} : { problem: service.resolveText(r, it, role) }) };
   };
   return {
     row: rowOf(service, it),
@@ -237,7 +252,6 @@ async function detailOf(service: IterateService, it: Iteration, taskName: TaskNa
     entries: entriesOf(service, it, taskName),
     routines: routinesOf(it, service.deps.tz, service.deps.clock.now()),
     ...looksOf(service, it),
-    tz: service.deps.tz,
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),
@@ -245,9 +259,9 @@ async function detailOf(service: IterateService, it: Iteration, taskName: TaskNa
   };
 }
 
-function looksOf({ deps }: IterateService, { settings: { look }, looks, status }: Iteration): Pick<IteratePanelDetail, 'looks'> {
+function looksOf({ deps }: IterateService, { settings: { look, hours }, looks, status }: Iteration): Pick<IteratePanelDetail, 'looks'> {
   if (look?.when !== 'cron') return {};
-  const next = status === 'running' ? nextOf(look.cron, deps.tz, deps.clock.now()) : undefined;
+  const next = status === 'running' ? nextLook(look.cron, hours, deps.tz, deps.clock.now()) : undefined;
   return { looks: { ...(looks?.last ? { last: looks.last } : {}), ...(next !== undefined ? { next } : {}) } };
 }
 
@@ -294,19 +308,19 @@ async function findProject(service: IterateService, input: IteratePanelNew, say:
     const home = await machine.home();
     const found = await inspectProject(machine.ws(input.dir.replace(/^~(?=\/|$)/, home)));
     if (!found.ok) return say(found.why, found.params);
-    const project = { host, dir: found.dir, branch: found.branch, ...(found.remote ? { remote: found.remote } : {}) };
-    const other = onProject(service, project);
-    return other ? say('err.taken', { name: other.name }) : { project, home };
+    return { project: { host, dir: found.dir, branch: found.branch, ...(found.remote ? { remote: found.remote } : {}) }, home };
   } catch (e) {
     return say('err.project', { why: scrub(message(e)) });
   }
 }
 
-/** The iteration that works on a project now: two would merge past each other. */
-function onProject(service: IterateService, project: Iteration['project'], but?: string): Iteration | undefined {
-  return service.deps.store
-    .list()
-    .find((i) => i.id !== but && i.status !== 'ended' && i.project.host === project.host && i.project.dir === project.dir);
+/** After the directory, with a number where another one is called that already: several may work on one project. */
+function nameAfter(service: IterateService, dir: string): string {
+  const base = path.posix.basename(dir);
+  const taken = new Set(service.deps.store.list().map((i) => i.name));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+  return name;
 }
 
 /** A rule that was emptied is none. */
@@ -320,7 +334,7 @@ function filled(settings: IterateSettingsChange): IterateSettingsChange {
 async function create(service: IterateService, platform: string, input: IteratePanelNew, say: SayErr): Promise<Iteration | string> {
   const { deps } = service;
   if (!deps.platforms.get(platform)?.capabilities.thread) return say('err.noTopics');
-  const never = lookProblem(service, input.settings?.look, say);
+  const never = timesProblem(service, DEFAULT_ITERATE_SETTINGS, input.settings, say);
   if (never) return never;
   const direction = input.direction?.trim() ?? '';
   if (direction.length > ITERATE.directionChars) return say('err.longDirection', { length: direction.length, max: ITERATE.directionChars });
@@ -330,7 +344,7 @@ async function create(service: IterateService, platform: string, input: IterateP
   const it = newIteration(
     {
       id,
-      name: input.name?.trim() || path.posix.basename(at.project.dir),
+      name: input.name?.trim() || nameAfter(service, at.project.dir),
       project: at.project,
       home: path.posix.join(at.home, '.fleetherd', 'iterate', id),
       platform,
@@ -340,11 +354,8 @@ async function create(service: IterateService, platform: string, input: IterateP
     },
     deps.clock.now()
   );
-  const problem = rolesProblem(service, it, { roles: it.roles });
+  const problem = rolesProblem(service, it, { roles: it.roles, settings: input.settings });
   if (problem) return problem;
-  // Looking at the project took a while, and a second request may have been quicker.
-  const other = onProject(service, it.project);
-  if (other) return say('err.taken', { name: other.name });
   service.add(it);
   try {
     await service.topics.open(it, 'main');
@@ -356,10 +367,11 @@ async function create(service: IterateService, platform: string, input: IterateP
   return it;
 }
 
-/** Why one of the roles being changed cannot work here, or undefined. */
-function rolesProblem(service: IterateService, it: Pick<Iteration, 'roles' | 'project'>, change: IteratePanelEdit): string | undefined {
+/** Why one of the roles being changed cannot work here, or undefined. Nobody has to be there to check where nothing is checked, and somebody again from when it is. */
+function rolesProblem(service: IterateService, it: Pick<Iteration, 'roles' | 'project'>, change: IteratePanelEdit, was?: IterateSettings['verify']): string | undefined {
+  const verify = change.settings?.verify ?? was;
   for (const role of ROLES) {
-    if (!change.roles?.[role]) continue;
+    if (role === 'reviewer' ? verify === 'none' || (!change.roles?.reviewer && was !== 'none') : !change.roles?.[role]) continue;
     const r = service.resolve(it as { roles: Record<Role, RoleChoice>; project: Iteration['project'] }, role);
     if (!r.ok) return service.resolveText(r, it, role);
   }
@@ -370,14 +382,25 @@ const cronError = (service: IterateService, cron: string, say: SayErr): string |
   const problem = cronProblem(cron, service.deps.tz, service.deps.clock.now());
   return problem && say(`err.cron.${problem}`, { cron });
 };
-const lookProblem = (service: IterateService, look: IterateSettings['look'], say: SayErr): string | undefined => (look?.when === 'cron' ? cronError(service, look.cron, say) : undefined);
+
+/** What is wrong with the hours and the times to look for jobs as `change` leaves them; what it does not touch is no reason to refuse it. */
+function timesProblem(service: IterateService, now: IterateSettings, change: IterateSettingsChange | undefined, say: SayErr): string | undefined {
+  if (!change || !('look' in change || 'hours' in change)) return undefined;
+  const { look = now.look } = change;
+  const hours = change.hours === undefined ? now.hours : (change.hours ?? undefined);
+  if (hours && hours.from === hours.to) return say('err.hours.same', { at: hours.from });
+  if (look?.when !== 'cron') return undefined;
+  const bad = cronError(service, look.cron, say);
+  if (bad || !hours) return bad;
+  return nextLook(look.cron, hours, service.deps.tz, service.deps.clock.now()) === undefined ? say('err.hours.look', { cron: look.cron, from: hours.from, to: hours.to }) : undefined;
+}
 
 type Op = Exclude<IteratePanelOp, { op: 'delete' }>;
 type JobOp = Extract<Op, { op: 'skip' | 'accept' | 'refuse' | 'direction' | 'dismiss' }>;
-type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' | 'when' }>;
+type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' | 'when' | 'verify' }>;
 type RoutineOp = Extract<Op, { op: 'routine' | 'routineDrop' }>;
 const isJobOp = (op: Op): op is JobOp => op.op === 'skip' || op.op === 'accept' || op.op === 'refuse' || op.op === 'direction' || op.op === 'dismiss';
-const isListOp = (op: Op): op is ListOp => op.op === 'add' || op.op === 'move' || op.op === 'cross' || op.op === 'when';
+const isListOp = (op: Op): op is ListOp => op.op === 'add' || op.op === 'move' || op.op === 'cross' || op.op === 'when' || op.op === 'verify';
 const isRoutineOp = (op: Op): op is RoutineOp => op.op === 'routine' || op.op === 'routineDrop';
 
 /** The state change a page asks for, or why not. */
@@ -451,6 +474,8 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
       return act({ type: 'add', text: op.text.trim(), ...(op.at !== undefined ? { at: op.at } : {}) });
     case 'when':
       return refusal(op.item, 'move') ?? act({ type: 'when', n: op.item, at: op.at });
+    case 'verify':
+      return performOnCheck(service, it, op, say);
     case 'move':
       return refusal(op.item, 'move') ?? (op.before === null ? undefined : refusal(op.before, 'move')) ?? act({ type: 'move', n: op.item, before: op.before });
     case 'cross': {
@@ -464,6 +489,17 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
   }
 }
 
+/** … and so is one whose check is over: what that found stands. Somebody has to be there to check it, which nobody made sure of where nothing else is. */
+function performOnCheck(service: IterateService, it: Iteration, op: Extract<ListOp, { op: 'verify' }>, say: SayErr): IteratePanelError | undefined {
+  const n = op.item;
+  const entry = it.entries.find((e) => e.n === n);
+  if (!entry) return { ok: false, error: say('err.entry.gone', { n }), conflict: true };
+  if (!mayDo('person', 'verify', entry) || judged(it, entry)) return { ok: false, error: say(unchecked(entry) ? 'err.entry.waiting' : 'err.entry.judged', { n }), conflict: true };
+  const who = service.resolve(it, 'reviewer');
+  if (op.need && !who.ok) return { ok: false, error: service.resolveText(who, it, 'reviewer') };
+  return void service.dispatch(it.id, { type: 'verify', n, need: op.need });
+}
+
 /** A routine another page took away meanwhile is a conflict: written anew it would be back. */
 function performOnRoutine(service: IterateService, it: Iteration, op: RoutineOp, say: SayErr): IteratePanelError | undefined {
   const { routines = [] } = it;
@@ -475,7 +511,7 @@ function performOnRoutine(service: IterateService, it: Iteration, op: RoutineOp,
   const [cron, what, verify, done] = [op.cron, op.what, op.verify, op.done ?? ''].map((text) => text.trim()) as [string, string, string, string];
   const touches = [...new Set((op.touches ?? []).flatMap(placeOfText))];
   const id = op.id ?? newId((x) => !routines.some((r) => r.id === x));
-  service.dispatch(it.id, { type: 'routine', routine: { id, cron, what, verify, ...(done ? { done } : {}), ...(touches.length ? { touches } : {}), ...(op.off ? { off: true as const } : {}) } });
+  service.dispatch(it.id, { type: 'routine', routine: { id, cron, what, verify, ...(done ? { done } : {}), ...(touches.length ? { touches } : {}), ...(op.check !== undefined ? { check: op.check } : {}), ...(op.off ? { off: true as const } : {}) } });
   return undefined;
 }
 
@@ -519,9 +555,6 @@ async function resume(service: IterateService, it: Iteration, say: SayErr): Prom
   } catch (e) {
     return { ok: false, error: message(e) };
   }
-  // Another one may have taken the project while this one was over.
-  const other = onProject(service, it.project, it.id);
-  if (it.status === 'ended' && other) return { ok: false, error: say('err.taken', { name: other.name }) };
   // What fell in the pause goes on record as that first.
   service.takeDue(it.id);
   service.dispatch(it.id, { type: 'resume' });

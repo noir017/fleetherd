@@ -25,7 +25,7 @@ const used = (session: string, more: Partial<TurnUsage> = {}): TurnUsage => ({ s
 function lived(): { it: Iteration; events: IterateEvent[] } {
   const proof = [{ file: '1/1/out.txt', name: 'out.txt', size: 3 }];
   const events: IterateEvent[] = [
-    { type: 'settings', settings: { merge: 'paths', paths: ['src/lab'], setup: 'npm ci', checks: ['npm test'] }, roles: { worker: { follow: false, agent: 'cc', model: 'm', effort: 'high' } } },
+    { type: 'settings', settings: { merge: 'paths', paths: ['src/lab'], only: ['src', 'a.ts'], setup: 'npm ci', checks: ['npm test'] }, roles: { worker: { follow: false, agent: 'cc', model: 'm', effort: 'high' } } },
     { type: 'opened', topics: { main: { channel: 'main', thread: 't1' }, worker: { channel: 'main' } } },
     { type: 'start' },
     { type: 'opened', topics: { pick: { channel: 'main', thread: 'p1' } }, n: 1 },
@@ -234,6 +234,9 @@ describe('IterateStore', () => {
     const it = { ...reduce(fresh(), { type: 'start' }, T0).it, status: 'paused' as const, pause: { why: 'after' as const, note: 'exit 1', at: T0 } };
     new IterateStore(dir).save(it);
     expect(new IterateStore(dir).get('abc123')).toEqual(it);
+    const over = { ...it, pause: { ...it.pause, over: { why: 'foreign' as const, note: 'abc1234 sneaked in', at: T0 } } };
+    new IterateStore(dir).save(over);
+    expect(new IterateStore(dir).get('abc123')).toEqual(over);
   });
 
   it('says whether a state is on the disk, for what may never be done twice', () => {

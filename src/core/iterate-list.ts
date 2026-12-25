@@ -44,6 +44,8 @@ export interface EntryBase {
   placed?: true;
   /** The routine it comes from. */
   routine?: string;
+  /** What was said of this one's check, and by whom: `needsCheck` (iterate-check.ts) says what comes of it. */
+  check?: { need: boolean; by: 'person' | 'main'; why?: string };
 }
 
 const comeDue = (e: EntryBase, now: number): boolean => e.notBefore !== undefined && e.notBefore <= now;
@@ -209,9 +211,10 @@ export function handedOut(entries: readonly EntryBase[], facts: HandOutFacts): {
 
 /**
  * Who may do what to the list (security invariant 6): `person` is the page, `chat` the main agent in its
- * own topic, `pick` the agent picking. An agent crosses off only what an agent added.
+ * own topic, `pick` the agent picking. An agent crosses off only what an agent added. `verify`: say whether
+ * one is checked, also while it is being done.
  */
-export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cross' | 'pause', entry?: Pick<EntryBase, 'source' | 'state'>): boolean {
+export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cross' | 'pause' | 'verify', entry?: Pick<EntryBase, 'source' | 'state'>): boolean {
   const begun = entry?.state === 'doing' || entry?.state === 'waiting';
   switch (act) {
     case 'add':
@@ -222,6 +225,8 @@ export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cr
       return who !== 'pick' && !begun;
     case 'cross':
       return entry !== undefined && !begun && (who === 'person' || byAgent(entry));
+    case 'verify':
+      return who === 'person' && entry !== undefined && entry.state !== 'waiting';
     default: {
       const _exhaustive: never = act;
       throw new Error(`unknown act: ${String(_exhaustive)}`);

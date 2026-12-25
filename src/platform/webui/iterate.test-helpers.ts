@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DEFAULT_ITERATE_SETTINGS, settingsWith, type IterateEntry, type IterateRecord, type Role } from '../../core/iterate.js';
 import { failedAfter } from '../../core/iterate-after.js';
 import type { EntryWait } from '../../core/iterate-list.js';
+import { goalOf } from '../../core/iterate-when.js';
 import { briefOf, mentions } from '../../core/iterate-record.js';
 import type {
   IteratePanel,
@@ -44,7 +45,7 @@ export function sampleItem(n: number, over: Partial<IteratePanelItem> = {}): Ite
 
 /** Something on the list that nobody works on yet: queued unless told otherwise. */
 export function sampleEntry(n: number, over: Partial<IteratePanelEntry> = {}): IteratePanelEntry {
-  return { n, title: `Job ${n}`, state: 'queued', source: 'main', at: 1_000, crossable: true, ...over };
+  return { n, title: `Job ${n}`, state: 'queued', source: 'main', at: 1_000, crossable: true, check: { need: true, open: true }, ...over };
 }
 
 const NO_COUNTS = { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 0 };
@@ -65,6 +66,7 @@ export function sampleIteration(over: DeepPartial<IteratePanelDetail> = {}): Ite
       asks: [],
       lines: [],
       counts: { ...NO_COUNTS },
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
     direction: { text: '# Direction\n\nKeep the first run short.', version: 1, at: 1_000, by: 'person' },
     page: { ok: true, text: '# Where it stands\n\nNothing yet.', mtimeMs: 1, size: 30, sha256: '0'.repeat(64) },
@@ -73,7 +75,6 @@ export function sampleIteration(over: DeepPartial<IteratePanelDetail> = {}): Ite
     shelf: [],
     entries: [],
     routines: [],
-    tz: 'UTC',
     asks: [],
     recent: [],
     createdAt: 1_000,
@@ -153,12 +154,14 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     const next = d.entries.filter((e) => !taken.has(e.n) && e.state !== 'doing' && e.state !== 'waiting');
     d.entries = [...waiting, ...doing, ...next];
     for (const e of d.entries) {
-      delete e.wait;
+      if (e.wait?.why !== 'queue') delete e.wait;
       if (e.state === 'queued' && row.status !== 'ended') e.wait = e.notBefore !== undefined && e.notBefore > now() ? { why: 'time', until: e.notBefore } : waitOf(d, e, [...doing, ...waiting]);
       else if (e.state !== 'waiting') delete e.item;
     }
     const count = (state: IteratePanelEntry['state']): number => d.entries.filter((e) => e.state === state).length;
     row.counts = { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: row.counts.doneToday };
+    if (row.status === 'running' && !row.pick && (count('queued') < goalOf(d.settings.look) || count('rough') > 0)) row.canPick = true;
+    else delete row.canPick;
     d.row.asks = d.asks.map(({ direction, ...ask }) => ({ ...ask, ...(direction !== undefined ? { direction: true as const } : {}) }));
   };
   const tell = (): void => {
@@ -285,6 +288,12 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       older.set(d.row.id, [{ key: String(item.n), at: now(), outcome: 'declined', title: item.title, ...(op.reason ? { note: op.reason } : {}) }, ...(older.get(d.row.id) ?? [])]);
       return undefined;
     },
+    verify: (d, op) => {
+      const item = d.entries.find((e) => e.n === op.item);
+      if (!item?.check.open) return 'conflict';
+      item.check = { need: op.need, open: true, by: 'person' };
+      return undefined;
+    },
     dismiss: (d, op) => {
       const ask = d.asks.find((a) => a.id === op.ask);
       d.asks = d.asks.filter((a) => a !== ask);
@@ -395,10 +404,10 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     entry(id, n) {
       const e = all.get(id)?.entries.find((x) => x.n === n);
       if (!e) return undefined;
-      const { wait: _wait, crossable: _crossable, item, task, ...short } = e;
+      const { wait: _wait, crossable: _crossable, item, task, check: { open: _open, by, ...said }, ...short } = e;
       const asked = item && { what: item.what, evidence: item.evidence, done: item.done, verify: item.verify };
       const none = { startedAt: e.at, checks: 0, conflicts: 0, rechecks: 0 };
-      return structuredClone({ ...none, ...short, ...(task ? { task: task.id } : {}), sentBack: e.sentBack ?? 0, ...asked, ...(item ? { files: item.changed, commit: item.commit, base: item.base, steps: item.steps, picked: item.picked } : {}), ...whole.get(`${id}/${n}`) });
+      return structuredClone({ ...none, ...short, ...(task ? { task: task.id } : {}), ...(by ? { check: { ...said, by } } : {}), sentBack: e.sentBack ?? 0, ...asked, ...(item ? { files: item.changed, commit: item.commit, base: item.base, steps: item.steps, picked: item.picked } : {}), ...whole.get(`${id}/${n}`) });
     },
     records(id, before, q) {
       const list = (older.get(id) ?? []).filter((r) => !q || mentions(r, q));

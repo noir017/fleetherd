@@ -26,8 +26,10 @@ export function renderAfterNow({ row, recent, settings }: IteratePanelDetail, no
   }
   const last = settings.after ? failedAfter({ recent }) : undefined;
   if (!last) return nothing;
+  const { why, over } = row.pause ?? {};
+  const text = why !== 'after' ? 'iterate.after.failed' : over ? 'iterate.after.failedOver' : 'iterate.after.failedPaused';
   return html`<div class="it-after is-bad" data-it-after="failed">
-    <span>${tr(row.status === 'paused' && row.pause?.why === 'after' ? 'iterate.after.failedPaused' : 'iterate.after.failed', { jobs: names(last.jobs) })}</span>
+    <span>${tr(text, { jobs: names(last.jobs) })}</span>
     <button type="button" class="fh-btn fh-btn--secondary" data-it-act="after" ?disabled=${busy} @click=${again}>${tr('iterate.after.again')}</button>
   </div>`;
 }
@@ -40,9 +42,9 @@ export function renderAfterStep(rec: Pick<IterateRecord, 'key' | 'outcome' | 'af
   const time = going
     ? going.ran === undefined
       ? tr('iterate.after.stepOwed')
-      : spanText({ at: going.ran }, { now, waits: true })
+      : spanText({ at: going.ran }, { now, waits: true, tz: row.tz })
     : rec.after
-      ? spanText(rec.after, { now, waits: false })
+      ? spanText(rec.after, { now, waits: false, tz: row.tz })
       : tr('iterate.after.stepNone');
   return html`<li class=${ok === undefined ? '' : ok ? 'is-ok' : 'is-bad'} data-it-step="after">
     <div class="it-step-head">

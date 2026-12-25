@@ -57,12 +57,14 @@ export interface Rig {
   setup?: string;
   /** Where the project was last seen, as the service keeps it. */
   main?: string;
-  /** The jobs that are on the list, those that passed their check with their commit. */
+  /** The jobs that are on the list, each that came to its check with the commit that did, and each under check with which one that is. */
   jobs: Array<{ n: number; commit?: string; check?: number }>;
   /** Some agent of the iteration has a turn under way. */
   atWork?: boolean;
   /** Whose agent sits in a directory that is gone. */
   replaced: CopyName[];
+  /** The next gateway process's: nothing of this one's is known to it. */
+  another(): IterateCopies;
   sync(program?: string[]): Promise<string[]>;
   prepare(item: IterateItem): Promise<void>;
   /** The worker commits `files`, and it is checked and ready to merge. */
@@ -88,7 +90,7 @@ export function rig(o: { remote?: boolean; setup?: string; ws?: (ws: Workspace) 
   }
   const setup = o.setup?.replace('ROOT', root);
   const ws = o.ws ? o.ws(localWorkspace(dir)) : localWorkspace(dir);
-  const c = new IterateCopies({
+  const made = (): IterateCopies => new IterateCopies({
     id: 'abc123',
     ws,
     project: { host: 'local', dir, branch: 'main', ...(o.remote ? { remote: 'origin' } : {}) },
@@ -99,9 +101,11 @@ export function rig(o: { remote?: boolean; setup?: string; ws?: (ws: Workspace) 
     atWork: () => r.atWork === true,
     replaced: (name) => void r.replaced.push(name),
   });
+  const c = made();
   const r: Rig = {
     jobs: [],
     replaced: [],
+    another: made,
     root,
     dir,
     home,
@@ -126,6 +130,7 @@ export function rig(o: { remote?: boolean; setup?: string; ws?: (ws: Workspace) 
       await r.prepare(item);
       item.commit = commit(c.dir('work'), files, message);
       item.files = (await c.work(item)).files;
+      r.jobs = [...r.jobs.filter((j) => j.n !== n), { n, commit: item.commit }];
       await c.check(item, r.main!, setup, never);
       return item;
     },

@@ -5,6 +5,7 @@ import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
+import { checkText, renderCheckSwitch } from './check.js';
 import { type NeedsView, renderCollided, renderItem } from './needs.js';
 import { renderEntry } from './queue.js';
 import { renderTalks } from './talks.js';
@@ -16,6 +17,8 @@ export interface DoingActions {
   open(n: number): void;
   retry(n: number): void;
   toTopic(id: string): void;
+  /** Whether that one is checked: a check under way is called off. */
+  verify(n: number, need: boolean): void;
   /** Stop that job. */
   skip(n: number): void;
   /** Have one go on that was stopped, or that waits to try again. */
@@ -35,9 +38,12 @@ const watchLink = (act: string, open: () => void): TemplateResult =>
 function renderLine(view: NeedsView, actions: DoingActions, line: IteratePanelLine): TemplateResult {
   const { detail, now } = view;
   const { row } = detail;
-  const at = STEPS.findIndex((s) => s.phase === line.phase);
+  const entry = detail.entries.find((e) => e.n === line.n);
+  // One that is not checked has no such step.
+  const steps = STEPS.filter((s) => s.phase !== 'check' || line.phase === 'check' || entry?.check.need !== false);
+  const at = steps.findIndex((s) => s.phase === line.phase);
   const mine = iterateOnLine(row, line);
-  const { collided } = detail.entries.find((e) => e.n === line.n) ?? {};
+  const collided = entry?.collided;
   const held = line.wait?.why === 'stopped' || (row.lines.length > 1 && line.wait?.why === 'retry');
   const link = (act: string, label: string, run: () => void): TemplateResult => html`<button type="button" class="tp-kv-link" data-it-act=${act} @click=${run}>${label}</button>`;
   const watch = (line.phase === 'check' ? line.topics.reviewer : undefined) ?? line.topics.worker;
@@ -50,10 +56,11 @@ function renderLine(view: NeedsView, actions: DoingActions, line: IteratePanelLi
       ${watch ? watchLink('watch', () => actions.toTopic(watch)) : nothing}
     </div>
     <ol class="it-steps">
-      ${STEPS.map((s, i) => html`<li class=${i < at ? 'is-done' : i === at ? 'is-now' : ''} aria-current=${i === at ? 'step' : nothing}>${tr(s.label)}</li>`)}
+      ${steps.map((s, i) => html`<li class=${i < at ? 'is-done' : i === at ? 'is-now' : ''} aria-current=${i === at ? 'step' : nothing}>${tr(s.label)}</li>`)}
     </ol>
     <div class="it-now-head it-now-sub">
-      <span>${[iterateState(mine, now).text, iterateFor(mine, now), line.sentBack ? tr('iterate.sentBack', { count: line.sentBack }) : ''].filter(Boolean).join(' · ')}</span>
+      <span>${[iterateState(mine, now).text, iterateFor(mine, now), line.sentBack ? tr('iterate.sentBack', { count: line.sentBack }) : '', entry ? checkText(entry) : ''].filter(Boolean).join(' · ')}</span>
+      ${entry ? renderCheckSwitch(entry, view.state.sending.has(line.n), actions.verify) : nothing}
       ${row.status === 'running'
         ? html`<span class="it-now-acts">${held ? link('go-on', tr('iterate.goOn'), () => actions.goOn(line.n)) : nothing}${link('skip', tr('iterate.skip'), () => actions.skip(line.n))}</span>`
         : nothing}
@@ -61,7 +68,7 @@ function renderLine(view: NeedsView, actions: DoingActions, line: IteratePanelLi
     ${collided ? renderCollided(collided, row.project.branch) : nothing}
     ${opened
       ? html`${renderTalks(view.talks, line.topics, line)}
-          <div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false }, () => actions.retry(line.n))}</div>`
+          <div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false, tz: row.tz }, () => actions.retry(line.n))}</div>`
       : nothing}
   </article>`;
 }

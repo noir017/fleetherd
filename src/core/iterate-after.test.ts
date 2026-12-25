@@ -67,7 +67,7 @@ describe('the command for once work is in', () => {
     const byItself = (settings: IterateSettingsChange): Iteration => {
       const it = iteration(1, settings);
       const line = { n: 1, phase: 'merge' as const, fails: 0, gen: 9 };
-      return after({ ...it, lines: [line], entries: [shelved(1, { state: 'doing', shelf: undefined })] }, { type: 'merged', n: 1, gen: 9, result: { kind: 'landed', sha: 'm1' } }).it;
+      return after({ ...it, lines: [line], entries: [shelved(1, { state: 'doing', shelf: undefined, verdict: { commit: 'c1', verdict: 'pass', reason: 'r', evidence: [], at: T0 } })] }, { type: 'merged', n: 1, gen: 9, result: { kind: 'landed', sha: 'm1' } }).it;
     };
     expect(byItself({ after: COMMAND })).not.toHaveProperty('after');
     expect(byItself({ after: COMMAND, afterAuto: true }).after).toMatchObject({ sha: 'm1', jobs: [1] });
@@ -120,6 +120,29 @@ describe('the command for once work is in', () => {
     const { it } = after(again, RUN, went);
     expect([it.status, it.pause, results(it), failedAfter(it)]).toEqual(['running', undefined, [['1', true], ['2', true]], undefined]);
     expect(after(it, { type: 'after' }).it, 'nothing to run again').not.toHaveProperty('after');
+  });
+
+  const stands = (it: Iteration): unknown => [it.status, it.pause];
+
+  it.each<[string, IterateEvent]>([
+    ['commits that went around it', { type: 'problem', why: 'foreign', note: 'abc1234 sneaked in' }],
+    ['the person', { type: 'pause' }],
+    ['the main agent', { type: 'handIn', hand: { kind: 'pause', why: 'they asked for it' }, from: 'main' }],
+  ])('gives back the pause it came on top of once it goes through, however often it failed: %s', (_who, ev) => {
+    const paused = after(iteration(2), ev).it;
+    const failed = after(paused, ...accept(1), lands(1), RUN, broke, { type: 'after' }, RUN, broke).it;
+    expect(failed.pause).toMatchObject({ why: 'after', over: paused.pause });
+    const { it, say } = after(failed, { type: 'after' }, RUN, went);
+    expect([stands(it), say]).toEqual([['paused', paused.pause], []]);
+    // To go on is the person's word, for all that stands there.
+    for (const from of [it, failed]) expect(stands(after(from, { type: 'resume' }).it)).toEqual(['running', undefined]);
+  });
+
+  it('goes on by itself where what it was paused for before that is settled by then', () => {
+    const failed = after(iteration(ITERATE.shelfMax + 1), ...accept(1), lands(1), RUN, broke).it;
+    expect(failed.pause).toMatchObject({ why: 'after', over: { why: 'shelf' } });
+    expect(after(failed, { type: 'after' }, RUN, went).it.pause).toEqual(failed.pause!.over);
+    expect(stands(after(failed, ...accept(2), lands(2), RUN, went).it)).toEqual(['running', undefined]);
   });
 
   it('does not end a pause for anything else', () => {

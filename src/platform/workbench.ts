@@ -3,6 +3,7 @@ import type {
   EvidenceFile,
   IterateAsk,
   IterateEntry,
+  IteratePause,
   IterateRecord,
   IterateRoutine,
   IterateSettings,
@@ -10,7 +11,6 @@ import type {
   IterateStatus,
   Iteration,
   JobTopics,
-  PauseWhy,
   Phase,
   Role,
   RoleChoice,
@@ -881,7 +881,7 @@ export interface IteratePanelRow {
   phase: Phase;
   /** Why nothing moves, and until when. `turn` is an agent at work: `role` says whose. */
   wait?: { why: WaitWhy; role?: Role; until?: number };
-  pause?: { why: PauseWhy; note?: string; at: number };
+  pause?: IteratePause & { over?: IteratePause };
   item?: { n: number; title: string; sentBack: number; since: number };
   /** Finished jobs waiting for the person. */
   waiting: number;
@@ -897,6 +897,10 @@ export interface IteratePanelRow {
   counts: IteratePanelCounts;
   /** The person's command for once work is in, while it runs (`ran`) or is still to. */
   after?: Iteration['after'];
+  /** A picking the person asks for now would have something to do, whatever limits the ones that come by themselves. */
+  canPick?: true;
+  /** The zone every time of the iteration is in, that of the gateway's schedules. */
+  tz: string;
 }
 
 export interface IteratePanelLine {
@@ -941,13 +945,15 @@ export interface IteratePanelItem {
   note?: string;
   /** What went into the project meanwhile and is in its way: the files, and the commits that brought it. Gone once its worker has put that right. */
   collided?: string;
-  /** The checking agent's words, and what it left as proof. */
+  /** The checking agent's words, and what it left as proof; of one that was not checked its worker's. */
   reason: string;
   files: EvidenceFile[];
   commit: string;
   base: string;
   changed: string[];
   sentBack: number;
+  /** No other agent looked at it. */
+  unchecked?: true;
   oldFailures?: string[];
   doneAt: number;
   /** Absent for a job from before each had topics of its own. */
@@ -969,12 +975,14 @@ export interface IteratePanelEntry {
   /** Cut to 200 characters. */
   words?: string;
   touches?: string[];
-  /** Of a queued one only. */
-  wait?: EntryWait;
+  /** Of a queued one, and `queue` of one that was accepted: another iteration is merging into the project. */
+  wait?: EntryWait | { why: 'queue' };
   /** Not to be begun before then. */
   notBefore?: number;
   /** The routine it comes from. */
   routine?: string;
+  /** Whether it is checked, as things stand. `by`: who said so of this one; absent where it goes by the settings. `open`: the person can still say otherwise. */
+  check: { need: boolean; open: boolean; by?: 'person' | 'main'; why?: string };
   /** Whether the person can cross it off: not one that is being done or waits for them, which have buttons of their own. */
   crossable: boolean;
   picked?: Tally;
@@ -1000,8 +1008,6 @@ export interface IteratePanelDetail {
   routines: Array<IterateRoutine & { next?: number }>;
   /** Of the times jobs are looked for at: what came of the last one that is dealt with, and which is the next. */
   looks?: Pick<NonNullable<Iteration['looks']>, 'last'> & { next?: number };
-  /** The zone every time here is in, that of the gateway's schedules. */
-  tz: string;
   asks: IterateAsk[];
   recent: IterateRecord[];
   /** Absent until a turn was counted, for one from before that was done. */
@@ -1055,10 +1061,12 @@ export type IteratePanelOp =
   /** The same of one that nobody has begun; `null`: as soon as it is its turn. */
   | { op: 'when'; item: number; at: number | null }
   /** A new one, or with its `id` one that is there, written anew. */
-  | { op: 'routine'; id?: string; cron: string; what: string; done?: string; verify: string; touches?: string[]; off?: boolean }
+  | { op: 'routine'; id?: string; cron: string; what: string; done?: string; verify: string; touches?: string[]; check?: boolean; off?: boolean }
   | { op: 'routineDrop'; id: string }
   /** To right before another, `null` for the end. One that is off the list by then is a conflict. */
   | { op: 'move'; item: number; before: number | null }
+  /** Whether that one is checked, also while it is being done: a check under way is called off. One whose check is over is a conflict. */
+  | { op: 'verify'; item: number; need: boolean }
   /** One that was begun meanwhile is a conflict. */
   | { op: 'cross'; item: number; reason?: string }
   /** `waiting` lists the unaccepted jobs the person was shown; any other list is a conflict. */

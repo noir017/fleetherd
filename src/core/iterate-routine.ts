@@ -1,7 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate } from './i18n/iterate.js';
 import { addEntry, type Draft } from './iterate-entries.js';
-import { comeDue, lookDue, nextOf, roomFor, type Due } from './iterate-when.js';
+import { comeDue, lookable, lookDue, nextOf, roomFor, type Due } from './iterate-when.js';
 import { ITERATE, type IterateRoutine, type Iteration } from './iterate.js';
 import { formatInZone } from './schedule.js';
 
@@ -17,7 +17,7 @@ export type DueRoutine = { id: string; planned: number } & ({ said: { evidence: 
 export interface DueNow {
   routines: DueRoutine[];
   /** Only a time jobs are not looked for at: for the others it is the picking that deals with it. */
-  look?: { planned: number; skipped: 'missed' | 'paused' | 'full' };
+  look?: { planned: number; skipped: 'missed' | 'paused' | 'full' | 'hours' };
 }
 
 const dealtWith = (r: IterateRoutine): number => Math.max(r.since, r.last?.planned ?? 0);
@@ -35,9 +35,17 @@ export function dueNow(it: Iteration, tz: string, now: number, locale: Locale): 
     return [{ id: r.id, planned, ...(skipped ? { skipped } : { said }) }];
   });
   const due = lookDue(it, tz, now);
-  const skipped = due && (why(due) ?? (roomFor(it) === 0 ? 'full' : undefined));
+  const skipped = due && lookSkipped(it, due, tz);
   if (!come.length && !skipped) return undefined;
   return { routines: come, ...(due && skipped ? { look: { planned: due.planned, skipped } } : {}) };
+}
+
+/** Why a time to look for jobs goes by without that. Not that it is late where the hours had not let it in the first place. */
+function lookSkipped(it: Iteration, { planned, missed }: Due, tz: string): NonNullable<DueNow['look']>['skipped'] | undefined {
+  if (it.status === 'paused') return 'paused';
+  if (!lookable(it.settings.hours, tz, planned)) return 'hours';
+  if (missed) return 'missed';
+  return roomFor(it) === 0 ? 'full' : undefined;
 }
 
 /** A routine becomes a job that is ready to be done, unless its last one is not over: also not while that waits for the person. */
@@ -50,9 +58,9 @@ export function takeDue(d: Draft, { routines, look }: DueNow): void {
     if ('skipped' in due) r.last = { planned, skipped: due.skipped };
     else if (before) r.last = { planned, n: before.n, skipped: 'busy' };
     else {
-      const { what, verify, done = due.said.done, touches } = r;
+      const { what, verify, done = due.said.done, touches, check } = r;
       const job = { what, evidence: due.said.evidence, done, verify, ...(touches ? { touches } : {}) };
-      r.last = { planned, n: addEntry(d, { source: 'routine', job, routine: id, notBefore: planned }).n };
+      r.last = { planned, n: addEntry(d, { source: 'routine', job, routine: id, notBefore: planned, ...(check !== undefined ? { check } : {}) }).n };
     }
   }
   if (look && d.it.looks) d.it.looks.last = look;

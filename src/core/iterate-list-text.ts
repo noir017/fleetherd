@@ -1,9 +1,10 @@
 import { fenced } from './code-fence.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import type { IterateItem, IterateRoutine } from './iterate.js';
+import { needsCheck, unchecked } from './iterate-check.js';
+import type { IterateItem, IterateRoutine, IterateSettings } from './iterate.js';
 import { inOrder, waitOf, type EntryBase, type EntryState, type EntryWait, type WaitFacts } from './iterate-list.js';
-import { askedText } from './iterate-messages.js';
+import { askedText, sentPart, sentWhole } from './iterate-messages.js';
 import { joined, oneLine, section, titleOf } from './iterate-text.js';
 import { clip } from './iterate-record.js';
 import { formatInZone } from './schedule.js';
@@ -11,7 +12,7 @@ import { formatInZone } from './schedule.js';
 /** The list of jobs in words: what `fleetherd iterate jobs` prints, and the same list in the messages (iterate-pick.ts). */
 
 /** An entry with as much of its job as there is. */
-export type ListedEntry = EntryBase & Partial<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'added' | 'addedMore' | 'files' | 'commit' | 'shelf' | 'note' | 'sentBack'>>;
+export type ListedEntry = EntryBase & Partial<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'added' | 'addedMore' | 'files' | 'commit' | 'shelf' | 'note' | 'sentBack' | 'verdict' | 'steps'>>;
 
 export interface ListOptions {
   /** What `waitOf` goes by. */
@@ -19,6 +20,8 @@ export interface ListOptions {
   branch: string;
   locale: Locale;
   tz: string;
+  /** Which jobs are checked. */
+  verify?: IterateSettings['verify'];
   /** The iteration, where the command named it. */
   id?: string;
   /** Each with when it comes next. */
@@ -81,14 +84,15 @@ function wordsOf(e: ListedEntry): string {
 function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say, whole: ReadonlySet<number> | undefined): string {
   const by = e.source === 'main' || e.source === 'check' ? '' : t('jobs.by', { who: whoText(e, o, t) });
   const wait = whole && e.state === 'queued' && !waitsItself(e, all, o) ? '' : waitText(e, all, o, t);
-  const facts = [by, placesText(e, t), wait, shelfText(e, t)].filter(Boolean).join(t('jobs.sep'));
+  const facts = [by, placesText(e, t), wait, shelfText(e, t), checkText(e, o, t)].filter(Boolean).join(t('jobs.sep'));
   const named = facts ? t('jobs.line', { n: e.n, title: e.title, facts }) : `#${e.n} ${e.title}`;
   const words = wordsOf(e);
   if (!words) return named;
   const sent = e.source === 'schedule';
   const line = sent ? t('jobs.sentLine', { line: named }) : named;
   if (whole?.has(e.n)) return `${line}\n  ${(sent ? fenced(clip(words, WORDS_CHARS)) : clip(words, WORDS_CHARS)).replace(/\n/g, '\n  ')}`;
-  const quote = t('jobs.quote', { text: oneLine(words, whole ? BEGINNING_CHARS : QUOTED_CHARS) });
+  const max = whole ? BEGINNING_CHARS : QUOTED_CHARS;
+  const quote = sent ? sentPart(words, max, t) : t('jobs.quote', { text: oneLine(words, max) });
   return `${line}\n  ${whole ? t('jobs.beginning', { quote, n: e.n }) : quote}`;
 }
 
@@ -147,6 +151,21 @@ function shelfText(e: ListedEntry, t: Say): string {
   return t(`jobs.shelf.${e.shelf}`, { why: oneLine(e.note ?? '', QUOTED_CHARS) });
 }
 
+/** That one is not checked, or was not. */
+function checkText(e: ListedEntry, { verify }: ListOptions, t: Say): string {
+  if (e.state === 'waiting') return unchecked(e) ? t('jobs.unchecked') : '';
+  return needsCheck({ verify }, e) ? '' : t('jobs.noCheck');
+}
+
+/** The same in full: who said so, and why. */
+function checkLine(e: ListedEntry, { verify }: ListOptions, t: Say): string {
+  const alone = e.state === 'waiting' ? unchecked(e) : !needsCheck({ verify }, e);
+  if (!alone) return e.state !== 'waiting' && e.check?.by === 'person' ? t('jobs.check.wanted') : '';
+  const how = t(e.state === 'waiting' ? 'jobs.check.was' : 'jobs.check.none');
+  if (!e.check || e.check.need) return how;
+  return `${how}${e.check.by === 'person' ? t('jobs.check.person') : t('jobs.check.main', { why: e.check.why ?? '' })}`;
+}
+
 /** A small thing that the check of a job came across, as the words of its entry: they have to do without that check. */
 export const foundIn = (note: string, { n, title }: Pick<EntryBase, 'n' | 'title'>, locale: Locale): string => `${note}\n${tIterate(locale, 'jobs.foundIn', { n, title })}`;
 
@@ -189,11 +208,12 @@ export function jobText(e: ListedEntry, all: readonly ListedEntry[], o: ListOpti
     e.files?.length ? t('jobs.didChange', { files: e.files.join(t('jobs.comma')) }) : '',
     e.commit ? t('record.commit', { commit: e.commit }) : '',
     e.sentBack ? t('record.sentBack', { count: e.sentBack }) : '',
+    checkLine(e, o, t),
   ];
   return joined([
     `#${e.n} ${e.title}`,
     facts.filter(Boolean).join('\n'),
-    e.words ? section(t('jobs.words'), e.source === 'schedule' ? `${t('jobs.sent')}\n${fenced(e.words)}` : e.words) : '',
+    e.words ? section(t('jobs.words'), e.source === 'schedule' ? sentWhole(e.words, t) : e.words) : '',
     what === undefined ? '' : askedText({ what, evidence, done, verify, ...(e.added ? { added: e.added } : {}), ...(e.addedMore ? { addedMore: e.addedMore } : {}) }, t),
   ]);
 }

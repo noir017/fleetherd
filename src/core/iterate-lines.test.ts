@@ -264,7 +264,7 @@ describe('what happens on one line', () => {
     const cost = (n: number): unknown => l.entry(n).steps?.[0]?.spent;
     for (const n of [1, 2]) l.send({ type: 'renewed', role: 'worker', n });
     // As the next process tells of them: it only found the conversations there.
-    for (const n of [1, 2]) l.send({ type: 'used', role: 'worker', n, used: { session: `s${n}`, opened: false, subagents: 0, sessionCost: { amount: n, currency: 'USD' } } });
+    for (const n of [1, 2]) l.send({ type: 'used', role: 'worker', n, used: { session: `s${n}`, subagents: 0, sessionCost: { amount: n, currency: 'USD' } } });
     expect([cost(1), cost(2)]).toMatchObject([{ cost: { USD: 1 } }, { cost: { USD: 2 } }]);
     expect(l.it.fresh).toBeUndefined();
   });
@@ -390,6 +390,37 @@ describe('an answer that comes too late', () => {
     l.begins();
     l.send({ type: 'merged', n: 1, gen, result: { kind: 'landed', sha: 'm1' } });
     expect([l.under, l.records.get('1')?.outcome]).toEqual([[1], 'waiting']);
+  });
+});
+
+describe('jobs that are not checked', () => {
+  it('go from the work to the merge, and what they changed is known by then to those that wait for it', () => {
+    const l = new Lines({ lines: 3, verify: 'none' });
+    [undefined, ['b.ts'], ['c.ts']].forEach((t) => l.add(t));
+    expect(l.begins()).toEqual([1]);
+    l.asked(1).send({ type: 'ended', role: 'worker', n: 1, end: DONE, head: 'c1', files: ['b.ts'] });
+    expect(lineOf(l.it, 1)?.phase).toBe('merge');
+    expect(l.begins()).toEqual([1, 3]);
+    expect(l.why(2)).toEqual({ why: 'entry', n: 1 });
+    l.merges(1, { kind: 'conflict', main: 'm2', files: ['b.ts'] }).send({ type: 'sent', gen: l.gen(1) }, { type: 'ended', role: 'worker', n: 1, end: DONE, head: 'c1b', files: ['b.ts'] });
+    l.merges(1, { kind: 'ready' });
+    // One that waits collides like any other, and has no verdict to be given back.
+    l.send({ type: 'collides', n: 1, commit: 'c1b', files: ['b.ts'] }, { type: 'end' });
+    expect(l.entry(1)).toMatchObject({ shelf: 'blocked', commit: 'c1b' });
+    expect(l.entry(1)).not.toHaveProperty('verdict');
+  });
+
+  it('are one of several: its check alone is called off', () => {
+    const l = new Lines();
+    [1, 2, 3].forEach((i) => l.add([`${i}.ts`]));
+    l.begins();
+    for (const n of [1, 2, 3]) l.asked(n).commits(n);
+    const others = [1, 3].map((n) => structuredClone(lineOf(l.it, n)));
+    l.send({ type: 'verify', n: 2, need: false });
+    expect(lineOf(l.it, 2)?.phase).toBe('merge');
+    expect([1, 3].map((n) => lineOf(l.it, n))).toEqual(others);
+    l.send({ type: 'settings', settings: { verify: 'none' } });
+    expect(l.it.lines.map((x) => x.phase)).toEqual(['merge', 'merge', 'merge']);
   });
 });
 

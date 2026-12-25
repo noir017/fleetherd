@@ -1,5 +1,6 @@
 import { ownPaths, type IterateItem, type Iteration } from './iterate.js';
 import { namedIn } from './named-docs.js';
+import { inPlaces } from './project-path.js';
 
 /** What of a checked job may go in, and whether the person has to be asked. */
 
@@ -65,7 +66,7 @@ export function landsItself(it: Iteration, item: IterateItem, merged: Merged = {
   const isDoc = documents(rules);
   const kept = keptFrom(rules);
   const paths = ownPaths(it);
-  const inPaths = (f: string): boolean => !kept(f) && paths.some((p) => f === p || f.startsWith(`${p}/`));
+  const inPaths = (f: string): boolean => !kept(f) && inPlaces(f, paths);
   return !merged.failing && files.every((f) => isDoc(f) || inPaths(f));
 }
 

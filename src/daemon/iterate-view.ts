@@ -4,7 +4,7 @@ import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
 import { jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole } from '../core/iterate.js';
-import { waitNow, type Step, type Steps } from '../core/iterate-due.js';
+import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -22,11 +22,14 @@ export interface IterateSource {
     readonly clock: { now(): number };
   };
   stepsNow(it: Iteration): Steps;
+  /** What it has to merge waits for another iteration of the project. */
+  waitsToMerge(id: string): boolean;
 }
 
 type Waits = Pick<IteratePanelRow, 'wait'>;
 
-function waitOf(step: Step): Waits {
+function waitOf(step: Step, queued: boolean): Waits {
+  if (step.do === 'merge' && queued) return { wait: { why: 'queue' } };
   if (step.do !== 'wait') return {};
   return { wait: { why: step.why, ...(step.role ? { role: roleAt(step.role) } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } };
 }
@@ -43,7 +46,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const job = jobOf(it);
   const count = (state: EntryState): number => it.entries.filter((e) => e.state === state).length;
   // Of the things that go on side by side it tells of the one `phase` does.
-  const wait = waitOf(job ? overall(steps) : it.pick ? steps.pick : waitNow(steps));
+  const wait = waitOf(job ? overall(steps) : it.pick ? steps.pick : waitNow(steps), source.waitsToMerge(it.id));
   return {
     id: it.id,
     name: it.name,
@@ -58,11 +61,13 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     waiting: waitingItems(it).length,
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
-    lines: linesNow(it, steps, there),
+    lines: linesNow(it, steps, source.waitsToMerge(it.id), there),
     ...(linesOf(it) > 1 ? { atOnce: linesOf(it) } : {}),
     ...pickOf(it, there),
     ...(it.after ? { after: it.after } : {}),
     counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
+    ...(it.status === 'running' && !it.pick && toPick(it) ? { canPick: true as const } : {}),
+    tz: source.deps.tz,
   };
 }
 
@@ -75,7 +80,7 @@ function pickOf({ status, pick, round }: Iteration, there: (at: ConversationAddr
 const overall = ({ line, beside }: Steps): Step => [line, ...(beside?.lines ?? []).map((l) => l.step)].find((s) => s.do !== 'wait' || s.why === 'turn') ?? line;
 
 /** Each on its line, in the order of those. */
-function linesNow(it: Iteration, { line, beside }: Steps, there: (at: ConversationAddress) => boolean): IteratePanelRow['lines'] {
+function linesNow(it: Iteration, { line, beside }: Steps, queued: boolean, there: (at: ConversationAddress) => boolean): IteratePanelRow['lines'] {
   const all = it.lines.flatMap((l) => {
     const job = jobOf(it, l.n);
     return job ? [{ job, phase: l.phase, step: beside?.lines.find((b) => b.n === l.n)?.step ?? line }] : [];
@@ -88,7 +93,7 @@ function linesNow(it: Iteration, { line, beside }: Steps, there: (at: Conversati
         return at?.thread && there(at) ? { [role]: at.thread } : {};
       };
       const topics = { ...open('worker'), ...open('reviewer'), ...(job.pickedIn ? { pick: job.pickedIn } : {}) };
-      return { n: job.n, title: job.title, phase, since: job.startedAt ?? job.at, sentBack: job.sentBack, ...waitOf(step), topics };
+      return { n: job.n, title: job.title, phase, since: job.startedAt ?? job.at, sentBack: job.sentBack, ...waitOf(step, queued), topics };
     });
 }
 
