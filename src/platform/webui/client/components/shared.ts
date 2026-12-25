@@ -1,4 +1,5 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { focusSafely } from '../base/dom.js';
 import { html, nothing, type TemplateResult } from '../base/html.js';
 
 export type IconInput = string | TemplateResult;
@@ -32,6 +33,28 @@ export function getFocusableElements(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true',
   );
+}
+
+/** Tab goes round inside a modal, never out into the page behind it. */
+export function trapTabKey(modal: HTMLElement, ev: KeyboardEvent, doc: Document): void {
+  if (ev.key !== 'Tab') return;
+  const focusables = getFocusableElements(modal);
+  if (focusables.length === 0) {
+    ev.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = doc.activeElement as HTMLElement | null;
+  if (ev.shiftKey) {
+    if (!active || active === first || !modal.contains(active)) {
+      ev.preventDefault();
+      focusSafely(last);
+    }
+  } else if (!active || active === last || !modal.contains(active)) {
+    ev.preventDefault();
+    focusSafely(first);
+  }
 }
 
 export function asElement(target: EventTarget | null): Element | null {

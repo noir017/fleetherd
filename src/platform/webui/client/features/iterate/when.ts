@@ -43,6 +43,14 @@ function cronOn({ time, days }: OnDays): string {
 /** The names of some days, Monday first; empty for all of them. */
 export const daysText = (days: readonly number[]): string => (days.length === 7 ? '' : WEEK.filter((d) => days.includes(d)).map(dowName).join(tr('iterate.when.comma')));
 
+/** The same, with three or more in a row as one stretch: `Mon–Fri`. */
+export function runOfDays(days: readonly number[]): string {
+  const on = WEEK.filter((d) => days.includes(d));
+  const [first, last] = [on[0], on.at(-1)];
+  if (first === undefined || last === undefined || on.length < 3 || on.length === 7) return daysText(days);
+  return WEEK.indexOf(last) - WEEK.indexOf(first) === on.length - 1 ? tr('iterate.set.dayRun', { from: dowName(first), to: dowName(last) }) : daysText(days);
+}
+
 /** `Daily at 09:00`, `Mon, Wed 18:00`; the cron itself where nothing plainer says it. */
 export function cronText(cron: string): string {
   const on = onDays(cron);

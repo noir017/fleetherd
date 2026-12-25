@@ -1563,6 +1563,11 @@ fh-dropdown[aria-expanded="true"] {
   background: var(--scrim);
 }
 
+/* What a sheet asks before it goes comes after it in the page, and on top of it. */
+.fh-sheet-backdrop ~ .fh-dialog-backdrop {
+  z-index: 1330;
+}
+
 .fh-sheet {
   position: fixed;
   left: 0;
@@ -1833,6 +1838,23 @@ html[data-theme="light"] .fh-mgroup {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.fh-mgroup-sub.is-warn,
+.fh-mgroup-note.is-warn {
+  color: var(--fh-warn);
+}
+
+.fh-mgroup-sub.is-err,
+.fh-mgroup-note.is-err {
+  color: var(--fh-err);
+}
+
+.fh-mgroup-note {
+  flex: 1 0 100%;
+  font-size: var(--fh-fs-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .fh-mgroup-val {

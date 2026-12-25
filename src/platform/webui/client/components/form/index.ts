@@ -1,5 +1,6 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { icon } from '../../../icons.js';
+import { focusSafely } from '../../base/dom.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import type { FhDropdownElement } from '../dropdown/index.js';
 import '../dropdown/index.js';
@@ -165,6 +166,8 @@ export interface RadioOption {
   readonly value: string;
   readonly label: string;
   readonly description?: string;
+  /** What the description is, where it is more than one. */
+  readonly tone?: 'warn' | 'err';
   readonly disabled?: boolean;
 }
 
@@ -185,6 +188,11 @@ export interface GroupedListItem {
   readonly iconBox?: boolean;
   readonly trailing?: TemplateResult;
   readonly chevron?: boolean;
+  /** What there is to say about it, on a line of its own under the row. */
+  readonly note?: { readonly tone: 'warn' | 'err'; readonly text: string };
+  /** A press opens a dialog. */
+  readonly dialog?: boolean;
+  readonly className?: string;
   readonly disabled?: boolean;
   readonly danger?: boolean;
   readonly link?: boolean;
@@ -206,6 +214,16 @@ function renderChevronIcon(): TemplateResult {
   return html`${unsafeHTML(icon('chevronRight', 'fh-mgroup-chev'))}`;
 }
 
+/** The arrows move between the choices and take none: with some of them a choice is saved at once. */
+function moveInGroup(ev: KeyboardEvent): void {
+  const step = ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0;
+  const at = ev.currentTarget as HTMLElement;
+  const all = [...(at.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]:not(:disabled)') ?? [])];
+  if (!step || !all.length) return;
+  ev.preventDefault();
+  focusSafely(all[(all.indexOf(at) + step + all.length) % all.length]);
+}
+
 export function renderRadioGroup(opts: RadioGroupOptions): TemplateResult {
   const cls = `fh-mgroup fh-radio-group${opts.className ? ` ${opts.className}` : ''}`;
   return html`<div class=${cls} role="radiogroup" aria-label=${opts.ariaLabel ?? nothing}>
@@ -219,6 +237,7 @@ export function renderRadioGroup(opts: RadioGroupOptions): TemplateResult {
         class=${rowCls}
         role="radio"
         data-radio-value=${opt.value}
+        @keydown=${moveInGroup}
         aria-checked=${checked ? 'true' : 'false'}
         ?disabled=${Boolean(opt.disabled)}
         @click=${() => {
@@ -227,7 +246,7 @@ export function renderRadioGroup(opts: RadioGroupOptions): TemplateResult {
       >
         <span class="fh-mgroup-main">
           <span class="fh-mgroup-label">${opt.label}</span>
-          ${opt.description ? html`<small class="fh-mgroup-sub">${opt.description}</small>` : nothing}
+          ${opt.description ? html`<small class=${`fh-mgroup-sub${opt.tone ? ` is-${opt.tone}` : ''}`}>${opt.description}</small>` : nothing}
         </span>
         ${checked ? renderCheckIcon() : nothing}
       </button>`;
@@ -245,7 +264,8 @@ export function renderGroupedList(opts: GroupedListOptions): TemplateResult {
           `fh-mgroup-item${item.disabled ? ' is-disabled' : ''}` +
           `${item.danger ? ' is-danger' : ''}` +
           `${item.link ? ' is-link' : ''}` +
-          `${item.onClick && !item.disabled ? ' is-clickable' : ''}`;
+          `${item.onClick && !item.disabled ? ' is-clickable' : ''}` +
+          `${item.className ? ` ${item.className}` : ''}`;
         const iconEl = item.icon
           ? item.iconBox
             ? html`<span class="fh-mgroup-icbox">${renderIcon(item.icon, 'fh-icon')}</span>`
@@ -260,12 +280,14 @@ export function renderGroupedList(opts: GroupedListOptions): TemplateResult {
           ${item.value !== undefined ? html`<span class="fh-mgroup-val">${item.value}</span>` : nothing}
           ${item.trailing ?? nothing}
           ${item.chevron ? renderChevronIcon() : nothing}
+          ${item.note ? html`<small class=${`fh-mgroup-note is-${item.note.tone}`}>${item.note.text}</small>` : nothing}
         `;
         if (item.onClick) {
           return html`<button
             type="button"
             class=${itemCls}
             data-group-item=${item.id ?? nothing}
+            aria-haspopup=${item.dialog ? 'dialog' : nothing}
             ?disabled=${Boolean(item.disabled)}
             @click=${() => {
               if (!item.disabled) item.onClick?.();

@@ -2,10 +2,10 @@ import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { icon } from '../../../icons.js';
 import { addDisposableListener, focusSafely } from '../../base/dom.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
-import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
+import { type Disposable, DisposableStore, NOOP_DISPOSABLE } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { OverlayManager } from '../../services/overlays.js';
-import { type IconInput, renderIcon } from '../shared.js';
+import { type IconInput, renderIcon, trapTabKey } from '../shared.js';
 
 export interface BottomSheetAction {
   readonly id: string;
@@ -32,6 +32,8 @@ export interface BottomSheetOptions {
   readonly doc?: Document;
   readonly className?: string;
   readonly onSelect?: (id: string, action: BottomSheetAction) => void;
+  /** Asked before the person puts it away; `false` keeps it open. `close()` does not ask. */
+  readonly mayClose?: () => boolean;
   readonly onClose?: () => void;
 }
 
@@ -108,6 +110,20 @@ function renderSheetTemplate(
   </div>`;
 }
 
+/** A phone's keyboard lies over the page without making it smaller: the sheet stands on top of it, or what is typed is out of sight. */
+function standOnKeyboard(sheet: HTMLElement, win: Window | null): Disposable {
+  const view = win?.visualViewport;
+  if (!win || !view) return NOOP_DISPOSABLE;
+  const fit = (): void => {
+    const covered = view.scale > 1.01 ? 0 : Math.round(win.innerHeight - view.height - view.offsetTop);
+    sheet.style.bottom = covered > 0 ? `${covered}px` : '';
+    sheet.style.maxHeight = covered > 0 ? `${Math.round(view.height * 0.94)}px` : '';
+  };
+  const subs = new DisposableStore();
+  for (const what of ['resize', 'scroll']) subs.add(addDisposableListener(view, what, fit));
+  return subs;
+}
+
 export function openBottomSheet(opts: BottomSheetOptions): BottomSheetController {
   const doc = opts.doc ?? document;
   const listeners = new DisposableStore();
@@ -135,6 +151,13 @@ export function openBottomSheet(opts: BottomSheetOptions): BottomSheetController
     if (!opts.overlays) focusSafely(prevFocus);
   };
 
+  /** What the person does to be rid of it. True once it is gone. */
+  const dismiss = (): boolean => {
+    if (opts.mayClose?.() === false) return false;
+    close();
+    return true;
+  };
+
   const pickAction = (action: BottomSheetAction): void => {
     if (action.disabled) return;
     close();
@@ -143,22 +166,26 @@ export function openBottomSheet(opts: BottomSheetOptions): BottomSheetController
   };
 
   render(
-    renderSheetTemplate(opts, titleId, showCancel, cancelLabel, pickAction, close),
+    renderSheetTemplate(opts, titleId, showCancel, cancelLabel, pickAction, dismiss),
     backdrop,
   );
 
+  const sheetEl = backdrop.querySelector<HTMLElement>('.fh-sheet');
+  if (sheetEl) listeners.add(standOnKeyboard(sheetEl, doc.defaultView));
+
   listeners.add(
     addDisposableListener(backdrop, 'click', (ev: MouseEvent) => {
-      if (closeOnBackdrop && ev.target === backdrop) close();
+      if (closeOnBackdrop && ev.target === backdrop) dismiss();
     }),
   );
 
   listeners.add(
     addDisposableListener(backdrop, 'keydown', (ev: KeyboardEvent) => {
+      if (sheetEl) trapTabKey(sheetEl, ev, doc);
       if (ev.key === 'Escape' && !opts.overlays && !ev.isComposing && closeOnEscape) {
         ev.preventDefault();
         ev.stopPropagation();
-        close();
+        dismiss();
       }
     }),
   );
@@ -167,17 +194,12 @@ export function openBottomSheet(opts: BottomSheetOptions): BottomSheetController
     listeners.add(
       opts.overlays.push({
         id: `fh-sheet-${seq}`,
-        close: () => {
-          if (!closeOnEscape) return false;
-          close();
-          return true;
-        },
+        close: () => closeOnEscape && dismiss(),
         restoreFocus: prevFocus,
       }),
     );
   }
 
-  const sheetEl = backdrop.querySelector<HTMLElement>('.fh-sheet');
   focusSafely(sheetEl?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)') ?? sheetEl);
 
   return {

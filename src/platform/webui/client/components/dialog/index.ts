@@ -4,7 +4,7 @@ import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import { renderNotice } from '../notice/index.js';
-import { getFocusableElements, type IconInput, renderIcon } from '../shared.js';
+import { getFocusableElements, type IconInput, renderIcon, trapTabKey } from '../shared.js';
 
 export interface DialogOptions {
   readonly title: string;
@@ -13,6 +13,8 @@ export interface DialogOptions {
   readonly cancelLabel?: string;
   readonly loadingLabel?: string;
   readonly showCancel?: boolean;
+  /** `false` where the body has buttons of its own. */
+  readonly showFoot?: boolean;
   readonly danger?: boolean;
   readonly closeOnBackdrop?: boolean;
   readonly closeOnEscape?: boolean;
@@ -21,6 +23,8 @@ export interface DialogOptions {
   readonly container?: HTMLElement;
   readonly doc?: Document;
   readonly className?: string;
+  /** Asked before the person closes it, by whatever way but its confirm button; `false` keeps it open. `close()` does not ask. */
+  readonly mayClose?: () => boolean;
   readonly onConfirm?: () => void | boolean | Promise<void | boolean>;
   readonly onCancel?: () => void;
   readonly onClose?: (confirmed: boolean) => void;
@@ -35,27 +39,6 @@ export interface DialogController extends Disposable {
 }
 
 let dialogSeq = 0;
-
-function trapTabKey(dialogEl: HTMLElement, ev: KeyboardEvent, doc: Document): void {
-  if (ev.key !== 'Tab') return;
-  const focusables = getFocusableElements(dialogEl);
-  if (focusables.length === 0) {
-    ev.preventDefault();
-    return;
-  }
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const active = doc.activeElement as HTMLElement | null;
-  if (ev.shiftKey) {
-    if (!active || active === first || !dialogEl.contains(active)) {
-      ev.preventDefault();
-      focusSafely(last);
-    }
-  } else if (!active || active === last || !dialogEl.contains(active)) {
-    ev.preventDefault();
-    focusSafely(first);
-  }
-}
 
 interface DialogViewModel {
   readonly titleId: string;
@@ -96,7 +79,7 @@ function renderDialogTemplate(vm: DialogViewModel): TemplateResult {
       ${vm.opts.body}
       ${vm.errorMsg ? renderNotice({ tone: 'err', message: vm.errorMsg, className: 'fh-dialog-err' }) : nothing}
     </div>
-    <div class="fh-dialog-foot">
+    ${vm.opts.showFoot === false ? nothing : html`<div class="fh-dialog-foot">
       ${vm.showCancel
         ? html`<button
             type="button"
@@ -114,7 +97,7 @@ function renderDialogTemplate(vm: DialogViewModel): TemplateResult {
         ?disabled=${vm.loading}
         @click=${vm.onConfirm}
       >${vm.loading ? vm.loadingLabel : vm.confirmLabel}</button>
-    </div>
+    </div>`}
   </div>`;
 }
 
@@ -150,6 +133,13 @@ export function openDialog(opts: DialogOptions): DialogController {
     if (!confirmed) opts.onCancel?.();
     opts.onClose?.(confirmed);
     if (!opts.overlays) focusSafely(prevFocus);
+  };
+
+  /** What the person does to be rid of it. True once it is gone. */
+  const dismiss = (): boolean => {
+    if (loading || opts.mayClose?.() === false) return false;
+    close(false);
+    return true;
   };
 
   const handleConfirm = async (): Promise<void> => {
@@ -197,7 +187,7 @@ export function openDialog(opts: DialogOptions): DialogController {
         showCancel,
         loading,
         errorMsg,
-        onClose: () => close(false),
+        onClose: () => { dismiss(); },
         onConfirm: () => { void handleConfirm(); },
       }),
       backdrop,
@@ -208,7 +198,7 @@ export function openDialog(opts: DialogOptions): DialogController {
 
   listeners.add(
     addDisposableListener(backdrop, 'click', (ev: MouseEvent) => {
-      if (closeOnBackdrop && !loading && ev.target === backdrop) close(false);
+      if (closeOnBackdrop && ev.target === backdrop) dismiss();
     }),
   );
 
@@ -220,7 +210,7 @@ export function openDialog(opts: DialogOptions): DialogController {
         if (closeOnEscape && !loading) {
           ev.preventDefault();
           ev.stopPropagation();
-          close(false);
+          dismiss();
         }
       }
     }),
@@ -230,11 +220,7 @@ export function openDialog(opts: DialogOptions): DialogController {
     listeners.add(
       opts.overlays.push({
         id: `fh-dialog-${seq}`,
-        close: () => {
-          if (!closeOnEscape || loading) return false;
-          close(false);
-          return true;
-        },
+        close: () => closeOnEscape && dismiss(),
         restoreFocus: prevFocus,
       }),
     );

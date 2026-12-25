@@ -4,6 +4,8 @@ import { html, render } from '../../base/html.js';
 import type { FhDropdownElement } from '../dropdown/index.js';
 import {
   renderFieldRow,
+  renderGroupedList,
+  renderRadioGroup,
   renderSegmentedField,
   renderSelect,
   renderSwitch,
@@ -76,5 +78,35 @@ describe('components/form', () => {
     expect(host.querySelector('.fh-seg--value')).not.toBeNull();
     host.querySelector<HTMLButtonElement>('[data-seg-value="ask"]')!.click();
     expect(onSeg).toHaveBeenCalledWith('ask');
+  });
+
+  it('moves between the choices with the arrows and takes one only when it is pressed', () => {
+    const onChange = vi.fn();
+    const host = document.body.appendChild(document.createElement('div'));
+    const option = (value: string) => document.querySelector<HTMLButtonElement>(`[data-radio-value="${value}"]`)!;
+    render(
+      renderRadioGroup({
+        value: 'all',
+        options: [{ value: 'all', label: 'All' }, { value: 'some', label: 'Some', disabled: true }, { value: 'none', label: 'None', description: 'Nobody looks', tone: 'warn' }],
+        onChange,
+      }),
+      host,
+    );
+    const press = (key: string): void => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    option('all').focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(option('none'));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(option('all'));
+    press('ArrowUp');
+    expect([document.activeElement, onChange.mock.calls.length]).toEqual([option('none'), 0]);
+    expect(option('none').querySelector('.fh-mgroup-sub')?.className).toBe('fh-mgroup-sub is-warn');
+  });
+
+  it('says on a row that it opens a dialog, and what there is to be told of it inside the row', () => {
+    render(renderGroupedList({ items: [{ id: 'a', label: 'Agent', value: 'cc', note: { tone: 'err', text: 'cc is gone' }, dialog: true, className: 'is-own', onClick: () => {} }] }), document.body.appendChild(document.createElement('div')));
+    const row = document.querySelector<HTMLElement>('[data-group-item="a"]')!;
+    expect([row.tagName, row.getAttribute('aria-haspopup'), row.classList.contains('is-own')]).toEqual(['BUTTON', 'dialog', true]);
+    expect(row.querySelector('.fh-mgroup-note.is-err')?.textContent).toBe('cc is gone');
   });
 });

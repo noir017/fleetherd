@@ -205,7 +205,6 @@ test.describe('a tab with something unsaved', () => {
     for (const [tab, box] of [
       ['direction', 'textarea[name=direction]'],
       ['direction', 'textarea[name=status]'],
-      ['settings', '#it-abc123-checks'],
     ] as const) {
       await closesOnlyWithAYes(
         page,
@@ -219,6 +218,21 @@ test.describe('a tab with something unsaved', () => {
         /sample-app/,
       );
     }
+    // A setting lies over the tabs until it is saved or given up, so it is asked about there.
+    await page.locator('.wb-topic-iterate .it-wait').click();
+    await field('[data-tab-id="settings"]').click();
+    await field('[data-group-item="checks"]').click();
+    const box = page.locator('#it-abc123-checks');
+    await box.fill(TYPED);
+    for (const what of ['cancel', 'confirm'] as const) {
+      await page.mouse.click(5, 5);
+      await expect(page.locator('.fh-dialog', { hasText: 'Discard the unsaved changes to Checks before the merge?' })).toBeVisible();
+      await answer(page, what);
+      if (what === 'cancel') await expect(box).toHaveValue(TYPED);
+    }
+    await expect(box).toHaveCount(0);
+    await field('[data-group-item="checks"]').click();
+    await expect(box).toHaveValue('');
   });
 
   test('keeps the page from a reload or a closed browser tab: a file, a skill, an instruction file, a new and an edited task', async ({ page }) => {

@@ -1,6 +1,6 @@
 import type { IterateSettings, IterateSettingsChange, Role, RoleChoice } from '../../../../../core/iterate.js';
 import { projectPath } from '../../../../../core/project-path.js';
-import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelRow } from '../../../../workbench.js';
+import type { IteratePanelDetail, IteratePanelForm, IteratePanelNew, IteratePanelRow } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import type { AgentFieldController, LaunchGroup, OfflineMarks } from '../../components/agentpicker/index.js';
 import { renderNotice, type FhDropdownElement } from '../../components/index.js';
@@ -8,7 +8,7 @@ import type { WorkdirFieldController } from '../../components/workdirpicker/inde
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
 import { checkField, type CheckRule } from './check.js';
-import { ON_WHEN, whenFields, whenGiven, whenLine, whenProblem, whenSettings, whenValues, type WhenValues } from './when-fields.js';
+import { whenFields, whenGiven, whenLine, whenProblem, whenSettings, whenValues, type WhenValues } from './when-fields.js';
 
 /** What the form holds: strings as they are typed, `agent` empty for a role that follows the default. */
 export interface IterateFormValues extends WhenValues {
@@ -33,16 +33,16 @@ export interface IterateFormValues extends WhenValues {
 }
 
 // Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
-const ROLES: readonly Role[] = ['main', 'worker', 'reviewer'];
+export const ROLES: readonly Role[] = ['main', 'worker', 'reviewer'];
 export const LOCAL = '';
 /** How many jobs an iteration can do at a time. */
-const LINES = [1, 2, 3] as const satisfies ReadonlyArray<IterateSettings['lines']>;
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const LINES = [1, 2, 3] as const satisfies ReadonlyArray<IterateSettings['lines']>;
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
   choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
 
-const settingValues = (s: IterateSettings): Omit<IterateFormValues, 'host' | 'dir' | 'name' | 'direction' | 'roles'> => ({
+export const settingValues = (s: IterateSettings): Omit<IterateFormValues, 'host' | 'dir' | 'name' | 'direction' | 'roles'> => ({
   ...whenValues(s),
   merge: s.merge,
   paths: (s.paths ?? []).join('\n'),
@@ -103,30 +103,29 @@ export function defaultFor(form: IteratePanelForm, role: Role, host: string): st
 }
 
 /** The agents an iteration on `host` can have, as the cards show them. */
-function groupsOn(form: IteratePanelForm, host: string): LaunchGroup[] {
+export function groupsOn(form: IteratePanelForm, host: string): LaunchGroup[] {
   const here = new Set(form.agents.filter((a) => (a.host ?? LOCAL) === host).map((a) => a.id));
   return form.groups.map((g) => ({ name: g.name, agents: g.agents.filter((a) => here.has(a.id)) })).filter((g) => g.agents.length > 0);
 }
 
-const agentOf = (form: IteratePanelForm, v: IterateFormValues, role: Role): string | undefined =>
+export const agentOf = (form: IteratePanelForm, v: IterateFormValues, role: Role): string | undefined =>
   v.roles[role].agent || defaultFor(form, role, v.host);
 
-function rolesOf(v: IterateFormValues): Record<Role, RoleChoice> {
-  const choice = ({ agent, model, effort }: IterateFormValues['roles'][Role]): RoleChoice =>
-    agent
-      ? { follow: false, agent, ...(model.trim() ? { model: model.trim() } : {}), ...(effort.trim() ? { effort: effort.trim() } : {}) }
-      : { follow: true };
-  return { main: choice(v.roles.main), worker: choice(v.roles.worker), reviewer: choice(v.roles.reviewer) };
-}
+export const roleChoice = ({ agent, model, effort }: IterateFormValues['roles'][Role]): RoleChoice =>
+  agent
+    ? { follow: false, agent, ...(model.trim() ? { model: model.trim() } : {}), ...(effort.trim() ? { effort: effort.trim() } : {}) }
+    : { follow: true };
 
-const linesOf = (text: string): string[] => text.split('\n').map((l) => l.trim()).filter(Boolean);
+const rolesOf = ({ roles }: IterateFormValues): Record<Role, RoleChoice> => ({ main: roleChoice(roles.main), worker: roleChoice(roles.worker), reviewer: roleChoice(roles.reviewer) });
+
+export const linesOf = (text: string): string[] => text.split('\n').map((l) => l.trim()).filter(Boolean);
 
 function rulesOf({ workRule, checkRule }: IterateFormValues): NonNullable<IterateSettings['rules']> {
   const [work, check] = [workRule.trim(), checkRule.trim()];
   return { ...(work ? { work } : {}), ...(check ? { check } : {}) };
 }
 
-function settingsOf(v: IterateFormValues): IterateSettingsChange {
+export function settingsOf(v: IterateFormValues): Required<IterateSettingsChange> {
   return {
     ...whenSettings(v),
     merge: v.merge,
@@ -142,22 +141,6 @@ function settingsOf(v: IterateFormValues): IterateSettingsChange {
     lines: LINES.find((n) => String(n) === v.lines) ?? 1,
     verify: v.verify,
   };
-}
-
-/** What the settings page holds of these: a direction is a page of its own, and a project stays where it is. */
-const ON_SETTINGS = ['name', 'only', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', 'after', 'afterAuto', 'verify', 'lines', ...ON_WHEN] as const satisfies ReadonlyArray<keyof IterateFormValues>;
-
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-export function sameSettings(a: IterateFormValues, b: IterateFormValues): boolean {
-  return ON_SETTINGS.every((k) => a[k] === b[k]) && same(a.roles, b.roles);
-}
-
-/** `theirs` with what is `mine` that is not as it was `read`. */
-export function mergedSettings(theirs: IterateFormValues, mine: IterateFormValues, read: IterateFormValues): IterateFormValues {
-  const changed = Object.fromEntries(ON_SETTINGS.filter((k) => mine[k] !== read[k]).map((k) => [k, mine[k]]));
-  const role = (r: Role): IterateFormValues['roles'][Role] => (same(mine.roles[r], read.roles[r]) ? theirs : mine).roles[r];
-  return { ...theirs, ...changed, roles: { main: role('main'), worker: role('worker'), reviewer: role('reviewer') } };
 }
 
 /** What is wrong with the form, if anything is, in one sentence. */
@@ -181,10 +164,6 @@ export function newRequest(v: IterateFormValues): IteratePanelNew {
     roles: rolesOf(v),
     settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(only?.length ? { only } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...(verify === 'all' ? {} : { verify }), ...(lines && lines > 1 ? { lines } : {}), ...whenGiven(v) },
   };
-}
-
-export function editRequest(v: IterateFormValues): IteratePanelEdit {
-  return { ...(v.name.trim() ? { name: v.name.trim() } : {}), roles: rolesOf(v), settings: settingsOf(v) };
 }
 
 export const ROLE_NAME = { main: 'iterate.role.main', worker: 'iterate.role.worker', reviewer: 'iterate.role.reviewer' } as const satisfies Record<Role, MessageKey>;
@@ -228,7 +207,7 @@ export const fieldId = (iteration: string, name: string): string => `it-${iterat
 
 const valueOf = (ev: Event): string => (ev.currentTarget as HTMLInputElement).value;
 
-function comboField(
+export function comboField(
   id: string,
   value: string,
   placeholder: string,

@@ -1,11 +1,11 @@
 import type { IterateAsk, Role } from '../../../../../core/iterate.js';
 import type { FilesPanelExpect, IteratePanelDetail, IteratePanelForm, IteratePanelOp, IteratePanelPage, IteratePanelRow } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
+import { focusSafely } from '../../base/dom.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
-import { type AgentFieldController, createAgentField, offlineMarks } from '../../components/agentpicker/index.js';
+import { type AgentFieldController, createAgentField, type OfflineMarks, offlineMarks } from '../../components/agentpicker/index.js';
 import { createMenu, type FhComboboxElement, type MenuController, type NoticeTone, renderNotice, renderTabs } from '../../components/index.js';
-import type { IconSet } from '../../components/shared.js';
 import { createWorkdirField, type WorkdirFieldController } from '../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
@@ -15,19 +15,16 @@ import { ageClock } from '../topics/age.js';
 import type { IterateActions } from './actions.js';
 import {
   agentFields,
-  editRequest,
   fieldId,
   besideNote,
   besideOf,
   formProblem,
   type IterateFormValues,
   type IterateFormView,
-  mergedSettings,
   nameField,
   newRequest,
   newValues,
   projectFields,
-  sameSettings,
   settingFields,
   settingsLine,
   valuesOf,
@@ -35,6 +32,9 @@ import {
 import { IterateList, keepPlace } from './list.js';
 import { type PageActions, type PageDraft, renderDirection, renderStatusPage } from './pages.js';
 import { ProjectDirs } from './project-dirs.js';
+import { PICKER_ICONS, type SettingsNow } from './setting-fields.js';
+import { openSettingSheet, type SettingSheet } from './setting-sheet.js';
+import { type Setting, settingRows } from './settings.js';
 import type { IterateStore } from './store.js';
 import type { JobTalks } from './talks.js';
 import { ITERATE_TABS, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePanelInitContext, type IteratePluginDeps, type IterateTab, placeOf } from './types.js';
@@ -58,10 +58,6 @@ const statusAsRead = (page: IteratePanelPage): Draft<FilesPanelExpect> => {
 /** The order of the list, a job on its way in and the page of judgements change with no topic row to say so. */
 const REFRESH_MS = 10_000;
 const TICK_MS = 30_000;
-
-const PICKER_ICONS: IconSet = {
-  icon: Object.fromEntries((['arrowUp', 'bot', 'check', 'chevronRight', 'folder', 'home', 'offline', 'refresh', 'search'] as const).map((n) => [n, icon(n)])),
-};
 
 export interface IterateEditorController extends IteratePanelComponent {
   refreshLocale(): void;
@@ -107,17 +103,18 @@ class IterateEditor implements IterateEditorController {
   /** What the form was filled in with. */
   private _valuesRead: IterateFormValues | null = null;
   private _formDirty = false;
-  /** Somebody else changed the settings since the form was filled in. */
-  private _formConflict = false;
+  /** The one setting that is open. */
+  private _sheet: SettingSheet | null = null;
   private readonly _models = new Map<string, AgentModelChoices | 'loading'>();
 
   constructor(
     private readonly _ctx: PluginContext,
     private readonly _store: IterateStore,
     private readonly _actions: IterateActions,
-    deps: IteratePluginDeps,
+    private readonly _deps: IteratePluginDeps,
     private readonly _onShown: () => void,
   ) {
+    const deps = _deps;
     this._offline = deps.offline ?? (() => []);
     this._talks = {
       where: (id) => (_ctx.topics.list().some((t) => t.id === id) ? 'topic' : deps.talks?.recorded ? 'history' : undefined),
@@ -145,8 +142,11 @@ class IterateEditor implements IterateEditorController {
     this._subs.add(this._store.onDidChange(() => this._follow()));
     const poll = setInterval(() => {
       if (!this._onScreen()) return;
-      if (this._id && this._tab !== 'settings') void this._load();
-      else if (!this._form) void this._loadForm();
+      if (this._id) void this._load();
+      if (this._id && this._tab !== 'settings') return;
+      if (!this._form) void this._loadForm();
+      // Which agents there are and whom a role follows is said on the rows too.
+      else if (this._id) void this._readForm();
     }, REFRESH_MS);
     const tick = setInterval(() => {
       if (this._id && this._onScreen()) this._paint();
@@ -188,7 +188,7 @@ class IterateEditor implements IterateEditorController {
   unsaved(): string | null {
     const typed = [this._direction, this._status].some((d) => d.dirty && d.text !== d.read);
     const filled = this._formDirty && JSON.stringify(this._values) !== JSON.stringify(this._valuesRead);
-    if (!typed && !filled && !this._list?.unsent()) return null;
+    if (!typed && !filled && !this._sheet?.unsaved() && !this._list?.unsent()) return null;
     return this._id ? tr('files.confirmDiscard', { name: this._detail?.row.name ?? tr('iter.title') }) : tr('iterate.discardNew');
   }
 
@@ -200,6 +200,7 @@ class IterateEditor implements IterateEditorController {
     this._disposed = true;
     this._seq++;
     this._list?.dispose();
+    this._sheet?.dispose();
     this._subs.dispose();
     render(nothing, this.element);
     this.element.remove();
@@ -258,7 +259,8 @@ class IterateEditor implements IterateEditorController {
     this._list?.dispose();
     this._list = null;
     this._values = this._valuesRead = null;
-    this._formDirty = this._formConflict = false;
+    this._formDirty = false;
+    this._sheet?.dispose();
     for (const field of [this._dirField, ...Object.values(this._agentFields)]) field.reset();
   }
 
@@ -303,9 +305,9 @@ class IterateEditor implements IterateEditorController {
     this._seen = JSON.stringify(detail.row);
     if (!this._direction.dirty) this._direction = directionAsRead(detail.direction);
     if (!this._status.dirty) this._status = statusAsRead(detail.page);
-    if (!this._formDirty) this._values = this._valuesRead = valuesOf(detail);
     this._list?.take(detail, was !== this._seen && this._tab === 'list');
     this._api?.setTitle(detail.row.name);
+    this._sheet?.follow();
   }
 
   /** What a write answered: a reading that was on its way before it is older. */
@@ -454,7 +456,65 @@ class IterateEditor implements IterateEditorController {
     this._paint();
   }
 
-  // ── The form ──
+  // ── The settings ──
+
+  private _settingsNow(): SettingsNow | null {
+    const { _detail: detail, _form: form } = this;
+    if (!detail || !form) return null;
+    const { row, roles } = detail;
+    const values = valuesOf(detail);
+    return { id: row.id, form, values, roles, branch: row.project.branch, beside: besideOf(this._store.list().rows, { id: row.id, host: values.host, dir: values.dir }) };
+  }
+
+  private _openSetting(setting: Setting): void {
+    const id = this._id;
+    const { overlays, win = window } = this._deps;
+    // Where the focus goes back to, by whatever way it is closed; a press gives it to a button in some browsers only.
+    const toRow = (): void => focusSafely(this.element.querySelector<HTMLElement>(`[data-group-item="${setting.id}"]`));
+    toRow();
+    this._sheet ??= openSettingSheet(
+      setting,
+      {
+        now: () => this._settingsNow(),
+        read: async () => {
+          const read = await this._store.detail(id);
+          if (!read.ok) return read;
+          if (id === this._id) this._took(read.detail);
+          this._paint();
+          const now = this._settingsNow();
+          return now ? { ok: true, now } : { ok: false, error: tr('common.didNotWork') };
+        },
+        save: async (which, values) => {
+          const saved = await this._store.edit(id, which.edit(values));
+          if (saved.ok && id === this._id) this._took(saved.detail);
+          this._paint();
+          return saved;
+        },
+      },
+      {
+        doc: this._doc,
+        win,
+        overlays,
+        narrow: this._narrow(),
+        offline: () => this._offlineMarks(),
+        models: (agent) => this._models.get(agent),
+        wantModels: (agent) => this._wantModels(agent),
+        onUnsaved: () => this._paint(),
+        onClosed: () => {
+          this._sheet = null;
+          if (this._disposed) return;
+          this._paint();
+          toRow();
+        },
+      },
+    );
+  }
+
+  private _offlineMarks(): OfflineMarks {
+    return offlineMarks(this._offline(), (at) => ageClock(at));
+  }
+
+  // ── The form of a new one ──
 
   private async _loadForm(): Promise<void> {
     // What else works on the project is said on it.
@@ -466,6 +526,15 @@ class IterateEditor implements IterateEditorController {
       this._form = result.form;
       if (!this._id && !this._values) this._values = this._valuesRead = newValues(result.form);
     }
+    this._paint();
+  }
+
+  /** The same again. That it did not come is said by the reading beside it. */
+  private async _readForm(): Promise<void> {
+    const result = await this._store.form();
+    if (this._disposed || !result.ok) return;
+    this._form = result.form;
+    this._sheet?.follow();
     this._paint();
   }
 
@@ -489,17 +558,17 @@ class IterateEditor implements IterateEditorController {
 
   private _formView(form: IteratePanelForm, values: IterateFormValues): IterateFormView {
     return {
-      id: this._id,
+      id: '',
       form,
       values,
       agents: this._agentFields,
-      offline: offlineMarks(this._offline(), (at) => ageClock(at)),
+      offline: this._offlineMarks(),
       dir: this._dirField,
-      beside: besideOf(this._store.list().rows, { id: this._id, host: values.host, dir: values.dir }),
+      beside: besideOf(this._store.list().rows, { id: '', host: values.host, dir: values.dir }),
       dirs: this._dirs.list(values.host),
       models: (agent) => this._models.get(agent),
       wantModels: (agent) => this._wantModels(agent),
-      wantDirs: (typed) => this._dirs.want(values.host, this._browser(), typed, () => this._openCombo(fieldId(this._id, 'dir'))),
+      wantDirs: (typed) => this._dirs.want(values.host, this._browser(), typed, () => this._openCombo(fieldId('', 'dir'))),
       patch: (change) => this._patch(change),
     };
   }
@@ -521,46 +590,12 @@ class IterateEditor implements IterateEditorController {
   /** Suggestions arrived for a field: show them if it is still in use. */
   private _openCombo(id: string): void {
     const active = this._doc.activeElement;
-    if (id && active?.id === id && this.element.contains(active)) active.closest<FhComboboxElement>('fh-combobox')?.open();
+    if (id && active?.id === id && (this.element.contains(active) || this._sheet?.el.contains(active))) active.closest<FhComboboxElement>('fh-combobox')?.open();
   }
 
-  /**
-   * True once the form is what is there now with what was changed here: what somebody else set meanwhile
-   * stays, or is asked about first. Where that cannot be told, nothing is saved.
-   */
-  private async _upToDate(force: boolean): Promise<boolean> {
-    const now = await this._store.detail(this._id);
-    const read = this._valuesRead;
-    if (this._disposed || !read || !this._values) return false;
-    this._notice = now.ok ? null : { tone: 'err', message: now.error };
-    if (!now.ok) return false;
-    const theirs = valuesOf(now.detail);
-    if (sameSettings(theirs, read)) return true;
-    if (force) this._values = mergedSettings(theirs, this._values, read);
-    this._formConflict = !force;
-    if (force) this._valuesRead = theirs;
-    return force;
-  }
-
-  private _takeSettings(): void {
-    this._formDirty = this._formConflict = false;
-    if (this._detail) this._values = this._valuesRead = valuesOf(this._detail);
-    this._paint();
-    void this._load();
-  }
-
-  /** `force`: what was changed here goes over what somebody else made of it, and the rest is theirs. */
-  private async _saveForm(force = false): Promise<void> {
-    const { _form: form } = this;
-    if (this._busy || !form || !this._values) return;
-    if (this._id) {
-      this._busy = true;
-      this._paint();
-      const current = await this._upToDate(force);
-      this._busy = false;
-      if (!current) return this._paint();
-    }
-    const values = this._values;
+  private async _create(): Promise<void> {
+    const { _form: form, _values: values } = this;
+    if (this._busy || !form || !values) return;
     const problem = formProblem(form, values);
     if (problem) {
       this._notice = { tone: 'err', message: problem };
@@ -570,8 +605,7 @@ class IterateEditor implements IterateEditorController {
     this._busy = true;
     this._notice = null;
     this._paint();
-    const made = !this._id;
-    const result = made ? await this._store.create(newRequest(values)) : await this._store.edit(this._id, editRequest(values));
+    const result = await this._store.create(newRequest(values));
     this._busy = false;
     if (this._disposed) return;
     if (!result.ok) {
@@ -579,16 +613,10 @@ class IterateEditor implements IterateEditorController {
       this._paint();
       return;
     }
-    this._formDirty = this._formConflict = false;
-    if (made) {
-      // Its own tab, so that the next one is made in this one's place.
-      this._api?.close();
-      this._actions.open(result.detail.row.id, 'direction');
-      return;
-    }
-    this._took(result.detail);
-    this._notice = { tone: 'ok', message: tr('iterate.saved') };
-    this._paint();
+    this._formDirty = false;
+    // Its own tab, so that the next one is made in this one's place.
+    this._api?.close();
+    this._actions.open(result.detail.row.id, 'direction');
   }
 
   // ── Drawing ──
@@ -632,7 +660,7 @@ class IterateEditor implements IterateEditorController {
           id,
           label: tr(TAB_LABEL[id]),
           badge: id === 'list' ? row.waiting + row.asks.length || null : null,
-          dirty: (id === 'direction' && (this._direction.dirty || this._status.dirty)) || (id === 'settings' && this._formDirty),
+          dirty: (id === 'direction' && (this._direction.dirty || this._status.dirty)) || (id === 'settings' && this._sheet?.unsaved() === true),
         })),
         onSelect: (id) => this._show(id as IterateTab),
       })}`;
@@ -653,7 +681,7 @@ class IterateEditor implements IterateEditorController {
           decide: (ask, agree) => void this._decide(ask, agree),
         })}${renderStatusPage(detail, this._status, this._pageActions('status'), now)}`;
       case 'settings':
-        return this._settingsTab(detail);
+        return this._settingsTab();
       default: {
         const _exhaustive: never = this._tab;
         return _exhaustive;
@@ -661,40 +689,14 @@ class IterateEditor implements IterateEditorController {
     }
   }
 
-  private _settingsTab(detail: IteratePanelDetail): TemplateResult {
-    const { _form: form, _values: values } = this;
-    if (!form || !values) return this._waiting();
-    const view = this._formView(form, values);
-    const { project } = detail.row;
-    const problems = Object.values(detail.roles).flatMap((r) => r.problem ?? []);
-    return html`<form class="fh-task-form it-form" novalidate @submit=${(ev: Event) => this._submit(ev)}>
-      ${problems.length ? renderNotice({ tone: 'err', message: html`${problems.map((p) => html`<div>${p}</div>`)}` }) : nothing}
-      ${nameField(view)}
-      <div class="fh-fld">
-        <div class="fh-fld-label">${tr('iterate.dir')}</div>
-        <div class="tp-mono it-place">${project.host ? `${project.host}:` : ''}${project.dir}</div>
-        <div class="tp-hint">${tr('iterate.mergesInto', { branch: project.branch })}</div>
-      </div>
-      ${besideNote(view)}
-      ${agentFields(view)}${settingFields(view)}
-      ${this._formConflict
-        ? renderNotice({
-            tone: 'warn',
-            message: tr('iterate.settingsConflict'),
-            actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="reload" @click=${() => this._takeSettings()}>${tr('iterate.takeTheirs')}</button>
-              <button type="button" class="fh-btn fh-btn--secondary" data-it-act="force" @click=${() => void this._saveForm(true)}>${tr('iterate.keepMine')}</button>`,
-          })
-        : nothing}
-      <div class="it-savebar">
-        <span class="it-savenote">${tr(this._formDirty ? 'iterate.unsaved' : 'iterate.settingsWhen')}</span>
-        <button type="submit" class="fh-btn fh-btn--primary" data-it-act="save" ?disabled=${!this._formDirty || this._busy}>${tr(this._busy ? 'common.saving' : 'common.save')}</button>
-      </div>
-    </form>`;
+  private _settingsTab(): TemplateResult {
+    const now = this._settingsNow();
+    return now ? html`<div class="it-settings">${settingRows(now, (setting) => this._openSetting(setting))}</div>` : this._waiting();
   }
 
   private _submit(ev: Event): void {
     ev.preventDefault();
-    void this._saveForm();
+    void this._create();
   }
 
   private _newForm(): TemplateResult {
@@ -776,6 +778,7 @@ class IterateEditor implements IterateEditorController {
         </div>`,
       this.element,
     );
+    this._sheet?.paint();
     stay?.();
     // A row that was put elsewhere is the same one still, but the browser took the focus off it.
     if (at && at !== this._doc.activeElement && at.isConnected && this.element.contains(at)) (at as HTMLElement).focus({ preventScroll: true });
