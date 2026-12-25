@@ -103,6 +103,8 @@ const EntrySchema = ItemSchema.extend({
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
   routine: z.string().optional(),
+  said: z.string().optional(),
+  check: z.object({ need: z.boolean(), by: z.enum(['person', 'main']), why: z.string().optional() }).strict().optional(),
   pickedIn: z.string().optional(),
 });
 
@@ -115,6 +117,7 @@ const RecordSchema = z
     note: z.string().optional(),
     noteMore: z.number().int().optional(),
     words: z.string().optional(),
+    task: z.string().optional(),
     asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional(), addedMore: z.number().int().optional() }).strict().optional(),
     commit: z.string().optional(),
     files: z.array(z.string()).optional(),
@@ -122,6 +125,7 @@ const RecordSchema = z
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
+    unchecked: z.literal(true).optional(),
     topics: JobTopicsSchema.optional(),
     picked: TallySchema.optional(),
     steps: z.array(StepSchema).optional(),
@@ -179,6 +183,7 @@ const RoutineSchema = z
     done: z.string().optional(),
     verify: z.string(),
     touches: z.array(z.string()).optional(),
+    check: z.boolean().optional(),
     off: z.literal(true).optional(),
     since: z.number(),
     last: z.object({ planned: z.number(), n: z.number().int().optional(), skipped: z.enum(['busy', 'missed', 'paused']).optional() }).strict().optional(),
@@ -186,7 +191,8 @@ const RoutineSchema = z
   .strict();
 
 const PAUSES = ['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic'] as const;
-const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict().optional();
+const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict();
+const PauseSchema = pauseFor(z.enum([...PAUSES, 'after']));
 
 const IterationSchema = z
   .object({
@@ -214,10 +220,11 @@ const IterationSchema = z
         hours: z.object({ from: z.string(), to: z.string(), days: z.array(z.number().int()).optional() }).strict().optional(),
         after: z.string().min(1).optional(),
         afterAuto: z.literal(true).optional(),
+        verify: z.enum(['some', 'none']).optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
-    pause: pauseFor(z.enum([...PAUSES, 'after'])),
+    pause: PauseSchema.extend({ over: PauseSchema.optional() }).optional(),
     direction: z.object({ text: z.string(), version: z.number().int(), at: z.number(), by: z.enum(['person', 'main']) }).strict(),
     page: z.object({ text: z.string(), at: z.number() }).strict().optional(),
     pageSeen: z.object({ main: z.string().optional(), pick: z.string().optional() }).strict().optional(),
@@ -259,6 +266,7 @@ const IterationSchema = z
             at: z.number(),
             topics: JobTopicsSchema,
             steps: z.array(StepSchema),
+            unchecked: z.literal(true).optional(),
           })
           .strict()
       )
@@ -275,7 +283,7 @@ const IterationSchema = z
     items: z.number().int(),
     routines: z.array(RoutineSchema).optional(),
     looks: z
-      .object({ since: z.number(), last: z.object({ planned: z.number(), skipped: z.enum(['missed', 'paused', 'full']).optional() }).strict().optional() })
+      .object({ since: z.number(), last: z.object({ planned: z.number(), skipped: z.enum(['missed', 'paused', 'full', 'hours']).optional() }).strict().optional() })
       .strict()
       .optional(),
     found: z.array(z.number()).optional(),
@@ -312,7 +320,7 @@ const IterationSchema = z
   })
   .strict();
 
-const LastSchema = IterationSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)) });
+const LastSchema = IterationSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)).optional() });
 
 const OlderSchema = LastSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),

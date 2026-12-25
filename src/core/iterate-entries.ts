@@ -1,5 +1,6 @@
+import { checkGiven } from './iterate-check.js';
 import { inOrder, type EntrySource } from './iterate-list.js';
-import { briefOf, kept } from './iterate-record.js';
+import { briefOf, cameIn, kept } from './iterate-record.js';
 import { titleOf } from './iterate-text.js';
 import { askedOf, ITERATE, type IterateEntry, type IterateRecord, type Iteration, type JobText } from './iterate.js';
 
@@ -32,7 +33,8 @@ export function log(d: Pick<Draft, 'it' | 'records'>, rec: IterateRecord): void 
 const partsOf = ({ what, evidence, done, verify, touches }: JobText): JobText => ({ what, evidence, done, verify, ...(touches?.length ? { touches } : {}) });
 
 /** One more, at the end. With a `job` it is queued; without, it has to be written out first, or is a candidate. It has no `steps` until it is begun, and with them its card. */
-export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string }): IterateEntry {
+export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string; check?: boolean }): IterateEntry {
+  const { check } = e.check === undefined ? checkGiven(d.it.settings, undefined, e.job?.noCheck) : { check: { need: e.check, by: 'person' as const } };
   const entry: IterateEntry = {
     n: ++d.it.items,
     title: titleOf(e.job?.what ?? e.words ?? ''),
@@ -44,6 +46,7 @@ export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job
     ...(e.pickedIn ? { pickedIn: e.pickedIn } : {}),
     ...(e.notBefore !== undefined ? { notBefore: e.notBefore } : {}),
     ...(e.routine ? { routine: e.routine } : {}),
+    ...(check ? { check } : {}),
     checks: 0,
     sentBack: 0,
     conflicts: 0,
@@ -62,25 +65,48 @@ export interface Brought {
 }
 
 /**
- * What a scheduled task brings, to be written out. What it brought before goes, as long as nobody has done anything
- * about that. It has a new number where whoever picks may know the old one: by that they are told of it as new, and
- * nothing they write out of the old text is taken for this one.
+ * What a scheduled task brings, to be written out: one entry, the latest, as long as nobody has done anything about it
+ * (`onlyLatest`). The same text again is no news, and no entry. While jobs are picked the text under a number never
+ * changes, nor that of one whoever picked was told of: they can look the list up at any time, and what they write out of
+ * the old text would be taken for this one.
  */
 export function bringEntry(d: Draft, { task, name, at, text }: Brought): void {
+  const before = d.it.entries.filter((e) => e.task === task && e.state === 'rough');
+  const entry = before.find((e) => e.words === text) ?? before.find((e) => !d.it.pick && !e.placed && !e.check && e.n > d.it.round.items) ?? addEntry(d, { source: 'schedule', words: text });
+  // The latest whatever the clock says: it may have been put back.
+  const latest = Math.max(at, ...before.filter((e) => e !== entry).map((e) => e.at + 1));
+  Object.assign(entry, { task, at: latest, words: text, title: titleOf(name) || titleOf(text) });
+  onlyLatest(d);
+}
+
+/** Of what each task brought and nobody has touched, only the latest stays, and until its picking is over what whoever picks has before them. */
+export function onlyLatest(d: Draft): void {
   const { pick, round } = d.it;
-  const told = !pick || (pick.turn?.kind === 'opening' && !pick.turn.sent) ? undefined : (pick.turn?.at ?? Infinity);
-  const old = d.it.entries.filter((e) => e.task === task && e.state === 'rough' && !e.placed && !(told !== undefined && e.at <= told));
-  const same = old.find((e) => e.words === text) ?? (told === undefined ? old.filter((e) => pick || e.n > round.items).at(-1) : undefined);
-  d.it.entries = d.it.entries.filter((e) => e === same || !old.includes(e));
-  const entry = same ?? addEntry(d, { source: 'schedule', words: text });
-  Object.assign(entry, { task, at, words: text, title: titleOf(name) || titleOf(text) });
+  const read = pick !== undefined && (pick.turn?.kind !== 'opening' || pick.turn.at !== undefined);
+  const brought = d.it.entries.filter((e) => e.task !== undefined && e.state === 'rough').sort((x, y) => x.at - y.at || x.n - y.n);
+  const latest = new Map(brought.map((e) => [e.task, e]));
+  d.it.entries = d.it.entries.filter((e) => !brought.includes(e) || e.placed || e.check || latest.get(e.task) === e || (read && e.n <= round.items));
+}
+
+/**
+ * The message to whoever picks is put together out of the list as it is now, and goes out a moment later: what comes
+ * from here on is news to them. A turn that has an `at` and is not `sent` is on its way.
+ */
+export function tellList(d: Draft): void {
+  const { pick, round } = d.it;
+  if (!pick?.turn) return;
+  delete pick.turn.at;
+  onlyLatest(d);
+  pick.turn.at = d.now;
+  round.items = d.it.items;
 }
 
 /** A rough one or a candidate written out: it is queued where it stands, and keeps the words it came in. */
 export function fillEntry(d: Draft, n: number, job: JobText, pickedIn?: string): boolean {
   const entry = openOne(d.it, n);
   if (!entry || entry.state === 'queued') return false;
-  Object.assign(entry, { state: 'queued', title: titleOf(job.what), ...partsOf(job), ...(pickedIn ? { pickedIn } : {}) });
+  const { check } = checkGiven(d.it.settings, entry.check, job.noCheck);
+  Object.assign(entry, { state: 'queued', title: titleOf(job.what), ...partsOf(job), ...(pickedIn ? { pickedIn } : {}), ...(check ? { check } : {}) });
   return true;
 }
 
@@ -95,7 +121,7 @@ export function crossEntry(d: Draft, n: number, why: string | undefined): boolea
     outcome: 'declined',
     title: entry.title,
     ...kept('note', why),
-    ...(entry.words ? { words: entry.words } : {}),
+    ...cameIn(entry),
     ...(entry.what === undefined ? {} : { asked: askedOf(entry) }),
     ...(entry.pickedIn ? { topics: { pick: entry.pickedIn } } : {}),
     ...(entry.picked ? { picked: entry.picked } : {}),

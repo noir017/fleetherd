@@ -82,6 +82,8 @@ const en = {
     '⏹ Scheduled task `#{id}` **{name}** reached its wake limit ({wakes}/{max}) and ended.',
   'schedule.alertTopic': '⏰ {name} · alerts',
   'schedule.undelivered': 'the result was not delivered: {why}',
+  'schedule.noTopic': 'not under Sessions: {why}',
+  'schedule.noTopic.full': 'the topic list is full, and no older run in it could make way',
   'schedule.missedLine': 'missed at {time}: the gateway was not running at the time',
 
   // Schedule - Bash Result
@@ -89,6 +91,9 @@ const en = {
   'schedule.bash.lost': 'lost in the gateway restart: {why}',
   'schedule.bash.stoppedHere': 'stopped from the web UI',
   'schedule.iterate.failed': '[this run did not succeed: {why}]',
+  'schedule.iterate.failedOnly': '[this run did not succeed]',
+  'schedule.iterate.reported': 'its agent reported: {why}',
+  'schedule.iterate.refused': 'the model refused to go on',
   'schedule.iterate.cutBefore': '[{bytes} bytes before this were left out]',
   'schedule.iterate.cutAfter': '[{chars} characters after this were left out]',
   'schedule.iterate.named': '"{name}"',
@@ -299,6 +304,8 @@ const zhCN: DictOf<typeof en> = {
     '⏹ 定时任务 `#{id}` **{name}** 已达到唤醒上限（{wakes}/{max}）并结束。',
   'schedule.alertTopic': '⏰ {name} · 提醒',
   'schedule.undelivered': '结果没送到：{why}',
+  'schedule.noTopic': '「会话」里没有这一次：{why}',
+  'schedule.noTopic.full': '话题列表满了，又没有能让出位置的旧运行',
   'schedule.missedLine': '错过了 {time} 的运行：当时网关没有运行',
 
   // Schedule - Bash Result
@@ -306,6 +313,9 @@ const zhCN: DictOf<typeof en> = {
   'schedule.bash.lost': '网关重启时丢失：{why}',
   'schedule.bash.stoppedHere': '已在网页上停止',
   'schedule.iterate.failed': '[这一轮没有成功：{why}]',
+  'schedule.iterate.failedOnly': '[这一轮没有成功]',
+  'schedule.iterate.reported': 'agent 报告：{why}',
+  'schedule.iterate.refused': '模型拒绝继续',
   'schedule.iterate.cutBefore': '[前面还有 {bytes} 字节，没有带来]',
   'schedule.iterate.cutAfter': '[后面还有 {chars} 字，没有带来]',
   'schedule.iterate.named': '「{name}」',

@@ -4,7 +4,7 @@ import { ITERATE, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type I
 import { STOCK } from './iterate-list.js';
 import { listSections, routineLines, type ListedEntry, type ListOptions } from './iterate-list-text.js';
 import { goalOf } from './iterate-when.js';
-import { recordLine, unseenPage, wordLines } from './iterate-messages.js';
+import { recordLine, recordTitle, unseenPage, wordLines } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
 import { placesText } from './iterate-work.js';
 
@@ -31,7 +31,7 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   entries: readonly ListedEntry[];
   /** What is over, the latest last, without what was declined. */
   records: readonly IterateRecord[];
-  /** The titles of what is not to be done, the latest last. */
+  /** What is not to be done, a line each, the latest last. */
   declined: readonly string[];
   asks: readonly IterateAsk[];
   /** So many finished jobs wait that only what goes in by itself is picked: documentation, and these paths. */
@@ -46,6 +46,9 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   /** The status page of before there was a list, whole: only for the first one after that. */
   oldPage?: string;
 }
+
+/** What there is to know of the checks beside what is always so. */
+const checksText = ({ verify }: PickContext, where: 'pick' | 'chat', t: Say): string => (verify ? t(`${where}.check.${verify}`) : '');
 
 /** What an agent at either of the main agent's desks goes by. `records` are all there are; `oldPage` is what is on the page while that is still the one of before (`Iteration.oldPage`). */
 export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'locale' | 'tz' | 'routines'> & { records: readonly IterateRecord[]; oldPage?: string }): PickContext {
@@ -62,11 +65,12 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
     entries: it.entries,
     // What waits for the person is on the list, and of a picking only where it looked in vain is news to the next.
     records: records.filter((r) => (r.key.startsWith('r') ? r.outcome === 'none' || (r.outcome === 'picked' && r.note) : r.outcome !== 'declined' && r.outcome !== 'waiting')),
-    declined: records.filter((r) => r.outcome === 'declined').map((r) => r.title),
+    declined: records.filter((r) => r.outcome === 'declined').map((r) => recordTitle(r, sayer({ locale: o.locale, branch: it.project.branch }))),
     asks: it.asks,
     ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
     ...(it.settings.only ? { only: it.settings.only } : {}),
     ...(it.settings.rules ? { fixed: true } : {}),
+    ...(it.settings.verify ? { verify: it.settings.verify } : {}),
     goal: goalOf(it.settings.look),
     ...(it.pick?.room !== undefined ? { room: it.pick.room } : {}),
     ...(oldPage !== undefined ? { oldPage } : {}),
@@ -113,7 +117,7 @@ export function pickMessage(c: PickContext): string {
     c.full && c.room !== 0 ? fullSection(c.full, t) : '',
     onlyOf(c, t),
     section(t('pick.todoTitle'), todoOf(c, t)),
-    section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
+    section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : '', checksText(c, 'pick', t)].filter(Boolean).join('\n')),
     section(t('main.handInTitle'), t('pick.handIn')),
   ]);
 }
@@ -165,7 +169,7 @@ export function chatBrief(c: PickContext, dir: string): string {
     // The first thing said there counts for the answer to all of them (iterate-reduce.ts `said`).
     c.asks.length ? section(t('chat.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
     onlyOf(c, t),
-    section(t('chat.howTitle'), t('chat.how')),
+    section(t('chat.howTitle'), joined([t('chat.how'), checksText(c, 'chat', t)])),
   ]);
   return openedIn(dir, all, c.locale);
 }

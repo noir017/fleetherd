@@ -34,6 +34,8 @@ form. It asks for two things:
   on that machine, such as `playwright-cli`. An agent whose [permission
   level](agents.md#permission-levels) asks you first works too, but waits all night for an answer,
   unless the agent is set to allow everything on its own side.
+- **Check**: every job, all but the simple ones, or [none](#jobs-that-are-not-checked). With none, no reviewer has to be
+  there, and you can start without one.
 
 The rest is under **More settings**, and can be changed at any time on the iteration's own page:
 
@@ -122,7 +124,7 @@ one under that. They are opened as the agents are needed.
    run into. If the commit changes while it is being checked, that check counts for nothing and a new one
    starts. Small things it comes across beside the job do not send it back: each goes on the
    [list](#the-list) as a candidate.
-4. **Merge.** A job that passed is merged onto the latest main branch and put through the project's own
+4. **Merge.** A job that passed, or [is not checked](#jobs-that-are-not-checked), is merged onto the latest main branch and put through the project's own
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
 
@@ -151,6 +153,32 @@ It does all of this around the clock, unless you set [when it works](#when-it-wo
   rules, instructions, a template or test data.
 
 So where your `AGENTS.md` says to read the `README.md`, a change to a README waits too.
+
+### Jobs that are not checked
+
+A typo or a changed sentence may not be worth a second agent. **Check** in the settings has three choices, and only you can
+change it:
+
+- **Check every job**, as it is unless you change it.
+- **Not the simple ones, the main agent decides**: it may say of a job it picks that it needs no check, and has to say
+  why. Without a reason that does not count, and the job is checked like any other. The list shows the reason.
+- **Check none**: every job is merged as soon as it is done. The reviewer is not needed then, and its field is greyed out.
+
+On the list each job has a **Check** switch of its own, which goes before all of that, whoever added the job. You can turn it
+at any time, also while the job is being done. Turned off in the middle of a check, that check is stopped and the job goes
+on to the merge. Turned on while the job is being merged, it is checked first. Once a job was checked nothing changes any more. A
+[routine](#when-it-works) has the same choice in its form.
+
+The worker of a job without a check is shown how to check it, is told that nobody else does, and has to try it out itself
+before it commits. What it says it did and saw stands with the job under **Needs you** and stays on record. Everything else is the same: a
+job that collides with newer code, or fails the project's own checks, goes back to the worker, and what [goes in by
+itself](#how-a-job-goes) is not wider or narrower. So with **Documents** or your own paths there, a job that is not checked can go in
+without anybody but its worker having seen it. The [command once work is in](#a-command-once-work-is-in) never runs for one of
+those.
+
+Such a job says **Not checked** wherever it stands: under **Needs you** and **Done**, on its card, in the daily summary and
+in `fleetherd iterate records`. If its worker broke off for good before it could say that it was done, the job is dropped: with a
+check, that would tell whether it is whole.
 
 ### Code that goes in by itself
 
@@ -200,25 +228,29 @@ Each uses quota and disk space of its own, and starts its own servers for trying
 
 ## When it works
 
-All times here are in the zone of the gateway's [scheduled tasks](scheduled-tasks.md), which the page names, wherever you
-read it.
+All times of an iteration are in the zone of the gateway's [scheduled tasks](scheduled-tasks.md), wherever you read them. Where
+yours is another, the page names it.
 
 **Looking for jobs**, in **Settings**, is one of three:
 
 | | |
 |---|---|
 | **Whenever hardly any is left** (the default) | Once one job is left in the queue, or none, the main agent looks for more, up to three. **New jobs a day, at most** limits that; the count begins anew at midnight |
-| **At set times** | On days of the week, every so often, or by a cron expression. Each time it looks once, until as many are queued as you say (three if you say nothing), and not at all when there are as many already. If it finds none, it waits for the next time |
+| **At set times** | On days of the week, every so often, or by a cron expression. Each time it looks once, until as many are queued as you say (three if you say nothing), and not at all when there are as many already. If it finds none, it waits for the next time. Times that are never within the hours below are refused |
 | **Never, only do what comes from elsewhere** | The main agent finds none by itself |
 
 The limits are for what the main agent finds by itself, and the small things from checks that it picks up. What you add,
 routines and what a scheduled task brings are none of that: a sentence you add is worked out at once and done, also with
-**Never**. The main agent is told how many it may still find, and one more than that is not taken. **Look for jobs now** has
+**Never**. If that did not work out, it is tried again after half an hour, two hours and then every six, whichever of the
+three you chose. The main agent is told how many it may still find, and one more than that is not taken. A limit you change
+counts at once, for a picking that is under way too. **Look for jobs now** has
 it look once, whatever is set here.
 
 **Only work at certain hours** has it pick and begin nothing outside them. What is under way is finished, and what you accept
 goes in at any time. Hours that end before they begin go over midnight, and count for the day they begin on: *Fri 22:00–06:00*
-ends on Saturday morning.
+ends on Saturday morning. They cannot begin and end at the same time: switch them off for around the clock, and for all of
+some days set 00:00 to 23:59. A time to look for jobs that is outside them is skipped, unless they begin within the hour, and
+the page says that it was for the hours.
 
 **A job with a time.** Under **Add a job** choose **At a time**, or press **Time…** on one that nobody has begun. It is worked
 out at once and begun then, before anything else that is queued, also outside the hours. The time is the earliest: when the
@@ -280,7 +312,7 @@ because the files are on the same machine.
    counts for the day it passed its check, or went in.
 2. **Needs you**: its questions, and the finished jobs you [accept or decline](#taking-the-results).
 3. **Under way**: the job being done and which of its four steps it is at (**Prepare**, **Do**, **Check**,
-   **Merge**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
+   **Merge**; one that is not checked has no **Check**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
 4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
    changes the same place, quota, [the hours or its own time](#when-it-works), your **Start**. What the main agent added also waits while the loop takes its time
    after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
@@ -392,7 +424,7 @@ This is a check right before the file is written, not a lock.
 
 ## Taking the results
 
-**Needs you**, at the top of **Jobs**, lists what is finished. Each job shows the reviewer's reason and proof; tap
+**Needs you**, at the top of **Jobs**, lists what is finished. Each job shows the reviewer's reason and proof, or **Not checked** and what its worker says; tap
 its title for what was asked and why, each step, and the files changed.
 
 - **Accept** one, or tick several. It is merged onto the latest main branch, goes through the project's
@@ -410,8 +442,8 @@ its title for what was asked and why, each step, and the files changed.
 To look at the code of a job that waits, ask your own repository on the project's machine: it is there as
 `refs/iterate/<id>/job/<number>`. `git show refs/iterate/6n63lb/job/12` has its last commit, and
 `git diff main...refs/iterate/6n63lb/job/12` all it changes. It is kept there and not only in the iteration's
-directory, so that you can lose that without losing what waits for you. Once the job is in or turned down, the name
-goes. Where it cannot be written (the disk is full, say), a job that would wait says so under **Needs you**.
+directory, so that you can lose that without losing what waits for you. It is there from when a job goes to its check,
+and once the job is in or turned down, the name goes. Where it cannot be written (the disk is full, say), a job that would wait says so under **Needs you**.
 
 Each job is one merge commit, so `git revert -m 1 <commit>` takes one back.
 
@@ -439,15 +471,26 @@ service, build a preview.
   **Delete…** stops it.
 - **When it fails**, by any exit code but 0 or because its time is up, the iteration pauses and notifies you, with the end
   of what it printed. **Go on** does not run it again. **Run it again** does: for the same jobs, at the same commit, with
-  the command as it is in **Settings** now. Once it goes through, the iteration goes on.
+  the command as it is in **Settings** now. Once it goes through, the iteration goes on, unless it was paused for
+  something else before the failure. It then stays paused for that, and the page names both reasons.
 - **It never runs twice by itself.** A restart or an update of the gateway waits for it, half an hour at most. When the
   gateway is gone in the middle all the same, nobody knows how far it got: that counts as failed, so look before you
-  run it again. Only when it could not be started, because installing failed, is it tried again after 1, 5 and 15 minutes.
+  run it again. Where the command goes on without the gateway, it is let finish first, and the page says until then that it
+  runs. Only when it could not be started, because installing failed, is it tried again after 1, 5 and 15 minutes.
 
 Tap a job under **Done** to see whether it ran for that one, for how long, and what it printed when it failed.
 
-A command that restarts the gateway itself has to let that go on without it, or each waits for the other:
-`setsid ./update.sh > update.log 2>&1 < /dev/null &`.
+What is to go on after the command, a server or a script that restarts the gateway itself, has to be let go of:
+
+```bash
+cd ~/app; setsid ./update.sh > ~/update.log 2>&1 < /dev/null &
+```
+
+- **Its output has to go somewhere else.** With a plain `./server &` on the gateway's own machine, the command is not over
+  before the server is: everything waits until the 30 minutes are up, the server is stopped, and that counts as failed.
+  And a command that waits for the gateway to restart is waited for by the gateway.
+- **The script, the directory it works in and its log have to be outside the copy**, which is cleared as soon as the
+  command is over.
 
 ## When something is wrong
 
@@ -495,6 +538,7 @@ Some more to know:
 - **The reviewer is an agent, not a proof.** It has to use the result and show evidence, but it can be
   wrong, and nothing stops it from looking up what the worker wrote. Look at the evidence before you accept
   what matters.
+- **A job that is not checked was seen by its worker alone**, and what that says it tried is only its word.
 - **It spends quota around the clock.** The quota line only works for agents that
   [report theirs](agents.md#quota-command).
 - **It takes disk space and time**: the project's files up to four times over (its history is shared with your

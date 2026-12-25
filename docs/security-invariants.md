@@ -165,8 +165,9 @@ keeps it that narrow:
   no reverse command, tool or external call, `buildTask` and `editTask` do not know it, and it is set by
   `ScheduleService.addFromPanel` and `editFromPanel` alone. From then on nobody but a person changes what the task runs
   (`assertMayChangeWork`), or an agent could put its own words on the list through a task the person trusted. What it
-  brought is quoted to whoever picks as data, in a fence that nothing in it closes, and a hand-in inside it that a reply
-  only shows is not taken (`withoutSent`). The small things a check names go on the list as
+  brought is quoted as data wherever an agent reads it, on the list, in a message and in the record of what was crossed off
+  or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
+  page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
   only stops what they started, so there is no command that goes on again. Starting, going on, taking a job or
   turning it down, the settings, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
@@ -213,20 +214,28 @@ keeps it that narrow:
   skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
   rules or the project's CI. No command, tool or hand-in reaches the list.
 - What its jobs may change at all (`settings.only`, 2026-12-25) is the person's to say as well, on the page alone, and
-  reaches no command, tool or hand-in (`core/iterate-only.test.ts`). It is held against every commit before that is checked
-  (`core/iterate-reduce.ts` `toCheck`), by the names git has for what was changed, and once more against what a merge
-  comes to, which does not go in without the person if it is anywhere else. It bounds what is committed, not what an agent
-  can write to: do not describe it as a sandbox.
+  reaches no command, tool or hand-in (`core/iterate-only.test.ts`). It is held against every commit before that is checked,
+  or goes to its merge without a check (`core/iterate-reduce.ts` `committedAt`), by the names git has for what was changed,
+  and once more against what a merge comes to, which does not go in without the person if it is anywhere else. It bounds
+  what is committed, not what an agent can write to: do not describe it as a sandbox.
 - The command that runs once work is in (`settings.after`, 2026-12-24) is written, switched on for what goes in
   by itself (`afterAuto`, off by default) and run again on the page alone. No reverse command, hand-in or block has a field for it,
   and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets
   at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
   credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
   checks). What it calls inside the project is a file a job may have changed. That is why it runs for what a person took and,
-  unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at. It is started once. `Iteration.after.ran` is on the disk before
+  unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at, which is one that
+was not checked and went in by itself, `afterAuto` or not (`owesAfter`). It is started once. `Iteration.after.ran` is on the disk before
   that, and a gateway that finds it without a result calls the run failed and starts nothing.
-- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
-  evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
+- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`), for one (`EntryBase.check`), or by
+  letting the main agent say it of a simple job it hands in, with its reason (`verify: 'some'`). `needsCheck`
+  (`core/iterate-check.ts`) is the one place that decides, and what the main agent said counts only while they let it. The
+  worker, the checker and everybody else have no way to it: no command, block or hand-in, and nothing that is said of a job which is
+  under way. A job without a check is on record as that, and never as one that passed (`core/iterate-check.test.ts` and
+  `daemon/iterate-check.test.ts`, "nobody else"). Do not take an agent's word for a check, and do not have a check left out because
+  its agent cannot be started, broke off or gave no verdict.
+- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and where a job is checked a pass
+  without evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
   git settings of its own (`daemon/iterate-repo.ts`), and takes a job by the id of its commit from the state, never by a
   name: neither a branch of the repository all copies share nor `refs/iterate/<id>/job/<n>` in the person's can be moved
   to have something else merged.

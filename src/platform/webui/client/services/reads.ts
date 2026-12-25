@@ -13,8 +13,9 @@ export interface ReadTopicLike {
   readonly outcome?: { readonly at: number };
   /** One of an iteration's topics: its agents talk there all day, and none of it waits to be read. */
   readonly iterate?: unknown;
-  /** A scheduled run nobody was told of (Topic.quiet). */
-  readonly quiet?: boolean;
+  readonly scheduled?: boolean;
+  readonly running?: boolean;
+  readonly lastAt?: number;
 }
 
 export interface ReadsServiceDeps {
@@ -263,10 +264,11 @@ class ReadsServiceImpl implements ReadsService {
 
   /**
    * A result to read, or a proposal not read yet: that one stays waiting, but no push need announce it.
-   * And a run nobody was told of, once: the gateway gives those up first, but not one a person opened.
+   * And a scheduled run that said something since it was opened last, a command's too, which leaves no
+   * result to read: the gateway makes room by giving up runs, and has to know which were read.
    */
   private _reportable(topic: ReadTopicLike): boolean {
-    if (topic.quiet && topic.seenAt === undefined) return true;
+    if (topic.scheduled && !topic.running && (topic.seenAt ?? 0) < (topic.lastAt ?? 0)) return true;
     if (topic.stage === 'decide') return (topic.seenAt ?? 0) < (topic.outcome?.at ?? 0);
     return topic.stage === 'review' || topic.stage === 'failed';
   }

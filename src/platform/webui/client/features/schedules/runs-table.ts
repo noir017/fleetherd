@@ -64,8 +64,9 @@ export function formatRunSummary(
       (run.error.includes(exitPart) ||
         new RegExp(`\\bexit(?:ed)?(?:\\s+code)?\\s+${run.exitCode}\\b`, 'i').test(run.error));
     return {
-      text: exitPart && !alreadyStatesExit ? `${run.error} (${exitPart})` : run.error,
-      isError: true,
+      text: exitPart && !alreadyStatesExit && run.exitCode !== 0 ? `${run.error} (${exitPart})` : run.error,
+      // What is noted of a run that went well (it has no topic, nothing was sent) is no error.
+      isError: run.status !== 'ok',
     };
   }
   if (exitPart) {

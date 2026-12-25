@@ -44,15 +44,14 @@ describe('a time that comes again', () => {
 
 describe('when it works, in the settings', () => {
   const back = (s: Pick<IterateSettings, 'look' | 'hours'>) => whenSettings(whenValues(s));
-  const NONE = { from: '00:00', to: '00:00' };
 
   it('comes back as it was, and what was never set is sent as no limit at all', () => {
-    expect(back({})).toEqual({ look: { when: 'always' }, hours: NONE });
+    expect(back({})).toEqual({ look: { when: 'always' }, hours: null });
     expect(whenGiven(whenValues({}))).toEqual({});
     for (const s of [
       { look: { when: 'always', perDay: 5 }, hours: { from: '22:00', to: '06:00', days: [1, 5] } },
       { look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: { from: '09:00', to: '18:00' } },
-      { look: { when: 'never' }, hours: { from: '00:00', to: '00:00', days: [0, 6] } },
+      { look: { when: 'never' }, hours: { from: '12:00', to: '00:00', days: [0, 6] } },
     ] as const satisfies readonly Pick<IterateSettings, 'look' | 'hours'>[] as readonly Pick<IterateSettings, 'look' | 'hours'>[]) {
       expect(back(s)).toEqual(s);
       expect(whenGiven(whenValues(s))).toEqual(s);
@@ -66,6 +65,8 @@ describe('when it works, in the settings', () => {
     expect(whenProblem({ ...v, look: 'cron', max: '21' })).toContain('from 1 to 20');
     expect(whenProblem({ ...v, look: 'cron', lookCron: ' ' })).toContain('Say when');
     expect(whenProblem({ ...v, inHours: true, to: '' })).toContain('both ends');
+    for (const days of ['0123456', '1']) expect(whenProblem({ ...v, inHours: true, from: '09:00', to: '09:00', days }), days).toBe('The hours begin and end at the same time. Switch them off for around the clock; for all of some days set 00:00 to 23:59.');
+    expect(whenProblem({ ...v, inHours: false, from: '09:00', to: '09:00' })).toBeUndefined();
     // What is not in use may hold anything.
     expect(whenProblem({ ...v, look: 'never', perDay: 'x', max: 'y', from: '' })).toBeUndefined();
   });

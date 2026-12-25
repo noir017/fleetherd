@@ -234,6 +234,9 @@ describe('IterateStore', () => {
     const it = { ...reduce(fresh(), { type: 'start' }, T0).it, status: 'paused' as const, pause: { why: 'after' as const, note: 'exit 1', at: T0 } };
     new IterateStore(dir).save(it);
     expect(new IterateStore(dir).get('abc123')).toEqual(it);
+    const over = { ...it, pause: { ...it.pause, over: { why: 'foreign' as const, note: 'abc1234 sneaked in', at: T0 } } };
+    new IterateStore(dir).save(over);
+    expect(new IterateStore(dir).get('abc123')).toEqual(over);
   });
 
   it('says whether a state is on the disk, for what may never be done twice', () => {

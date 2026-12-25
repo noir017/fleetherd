@@ -9,31 +9,36 @@ import { CATCH_UP_GRACE_MS, decide, formatDay, formatInZone, nextRunOf, zonedToE
 
 // ── The clock on the wall ──
 
-/** When the clock in `tz` reads `clock`, so many days after the day of `now`. A time the change to summer leaves out comes later by as much. */
-function clockAt(now: number, tz: string, days: number, clock = '00:00'): number {
+type Day = readonly [y: number, m: number, d: number];
+
+const dayOf = (now: number, tz: string): Day => {
   const [y = 0, m = 0, d = 0] = formatDay(now, tz).split('-').map(Number);
+  return [y, m, d];
+};
+
+/** When the clock in `tz` reads `clock`, so many days after `day`. A time the change to summer leaves out comes later by as much. */
+function clockOn([y, m, d]: Day, tz: string, days: number, clock = '00:00'): number {
   const [h = 0, mi = 0] = clock.split(':').map(Number);
   const at = zonedToEpoch(y, m, d + days, h, mi, 0, tz);
   const early = Date.UTC(y, m - 1, d + days, h, mi) - Date.parse(`${formatInZone(at, tz).replace(' ', 'T')}Z`);
   return at + Math.max(0, early);
 }
 
-function weekday(now: number, tz: string, days: number): number {
-  const [y = 0, m = 0, d = 0] = formatDay(now, tz).split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).getUTCDay();
-}
+const weekday = ([y, m, d]: Day, days: number): number => new Date(Date.UTC(y, m - 1, d + days)).getUTCDay();
 
 /** When the hours begin again, while it is not within them. */
 export function closedUntil(hours: IterateHours | undefined, tz: string, now: number): number | undefined {
   if (!hours) return undefined;
   const { from, to, days } = hours;
   const overnight = to <= from ? 1 : 0;
-  // From yesterday, whose night may still go on, to the same day of the next week.
-  for (let day = -1; day <= 7; day++) {
-    if (days && !days.includes(weekday(now, tz, day))) continue;
-    const start = clockAt(now, tz, day, from);
+  // Each reading of a zone costs, and this is asked with every step: the day once, and no more of the clock than is needed.
+  const today = dayOf(now, tz);
+  // From yesterday, where its night may still go on, to the same day of the next week.
+  for (let day = -overnight; day <= 7; day++) {
+    if (days && !days.includes(weekday(today, day))) continue;
+    const start = clockOn(today, tz, day, from);
     if (start > now) return start;
-    if (now < clockAt(now, tz, day + overnight, to)) return undefined;
+    if (now < clockOn(today, tz, day + overnight, to)) return undefined;
   }
   return undefined;
 }
@@ -102,19 +107,48 @@ export function lookingOf(it: Iteration, tz: string, now: number): Looking {
   if (look.when === 'never') return { room: 0 };
   if (look.when === 'always') {
     if (look.perDay === undefined) return {};
-    const today = clockAt(now, tz, 0);
+    const day = dayOf(now, tz);
+    const today = clockOn(day, tz, 0);
     const room = look.perDay - (it.found ?? []).filter((at) => at >= today).length;
-    return room > 0 ? { room } : { room: 0, until: clockAt(now, tz, 1) };
+    return room > 0 ? { room } : { room: 0, until: clockOn(day, tz, 1) };
   }
   const due = lookDue(it, tz, now);
   const room = roomFor(it);
   if (due && !due.missed && room > 0) return { room, at: due.planned };
-  const until = nextOf(look.cron, tz, now);
+  const until = nextLook(look.cron, it.settings.hours, tz, now);
   return { room: 0, ...(until !== undefined ? { until } : {}) };
 }
 
 /** How many are missing to as many as there should be. */
 export const roomFor = (it: Iteration): number => Math.max(0, goalOf(it.settings.look) - it.entries.filter((e) => e.state === 'queued').length);
+
+/** What a picking that is under way may still find once the settings are others: undefined where nothing limits it. */
+export function roomLeft(it: Iteration, tz: string, now: number): number | undefined {
+  if (it.settings.look?.when !== 'cron') return lookingOf(it, tz, now).room;
+  return it.pick?.look === undefined ? 0 : roomFor(it);
+}
+
+/** When jobs can be looked for that are to be at `planned`: then, or as the hours begin, which may be too late for it. */
+const lookFrom = (hours: IterateHours | undefined, tz: string, planned: number): number => closedUntil(hours, tz, planned) ?? planned;
+
+/** They can be looked for at that time: it is within the hours, or those begin before it is too long ago. */
+export const lookable = (hours: IterateHours | undefined, tz: string, planned: number): boolean => lookFrom(hours, tz, planned) <= planned + CATCH_UP_GRACE_MS;
+
+/** Hours come again every week: with none of so many of them do the times of a cron ever meet. */
+const HOURS_TRIED = 30;
+
+/** When jobs are looked for next, which is as the hours begin for a time shortly before, or undefined where they let none. Throws for what is no cron. */
+export function nextLook(cron: string, hours: IterateHours | undefined, tz: string, now: number): number | undefined {
+  let after = now;
+  for (let i = 0; i < HOURS_TRIED; i++) {
+    const planned = nextOf(cron, tz, after);
+    if (planned === undefined) return undefined;
+    const from = lookFrom(hours, tz, planned);
+    if (from <= planned + CATCH_UP_GRACE_MS) return from;
+    after = from - CATCH_UP_GRACE_MS - 1;
+  }
+  return undefined;
+}
 
 /** The time jobs are to be looked for that nobody has dealt with yet; the picking that is at it does. */
 export function lookDue(it: Iteration, tz: string, now: number): Due | undefined {

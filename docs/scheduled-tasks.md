@@ -69,10 +69,15 @@ You are told of the others exactly as before.
   agent runs there.
 
 Quiet runs do not pile up. A task keeps the topics of its last 30, and when the topic list is full
-([`maxTopics`](web-ui.md)) they are the first to go, before any other topic. One you opened, starred or spoke in is not cleared this way.
-A run whose topic was cleared keeps its line on the task's page, with its result and the end of its output there and the
-full log of the last 20. A run of a task never takes the place of a topic you talked in while an older run's can go, and a
-quiet one never does: with nothing else to clear it is left without a topic.
+([`maxTopics`](web-ui.md)) they are the first to go, before any other topic. One you opened, starred or spoke in does not
+count among them. A run whose topic was cleared keeps its line on the task's page, with its result and the end of its
+output there and the full log of the last 20.
+
+With none of them left in a full list, a quiet run takes the place only of an older run that you opened, that did not fail
+and that you said nothing in, and never of one with sub-agents under it. A conversation, or a failure or result you have not
+read, never goes for it: if nothing else can, it has no topic, and its line on the task's page says so. A run you are told of
+needs a topic, so it may take that of any older run you said nothing in, those you need not look at first, and a conversation's
+only when there is none.
 
 In the other chat apps nothing changes: a new topic rings there, so a run `--notify` does not pick posts nothing.
 
@@ -394,13 +399,16 @@ brings one thing more to that iteration's list:
 - **a prompt the last reply** of that run's turn, the beginning of it when it is long.
 
 At most 4,000 characters go there, and the text says how much was left out. A run that says nothing brings nothing, so
-have a check print only what is wrong. One that failed, timed out or was reported failed brings what there is, with the
-reason on the first line. One that was stopped brings nothing, and its record says so; so does the record of a run that
-was cut off because the gateway went away.
+have a check print only what is wrong. Codes for colours are taken out. One that failed, timed out or was reported
+failed brings what there is, and says so on the first line, with the reason where there is one. One that was stopped
+brings nothing, and its record says so; so does the record of a run that was cut off because the gateway went away.
 
 On the list it is marked **Rough**, under the task's name, and is worked out the next time jobs are picked. While
 nobody has done anything about it, the next result takes its place, so there is one for each task and not one for each
-run. A paused iteration, or one that is still being set up, takes results too.
+run. While jobs are being picked there may be two: the one that is being read, and the latest. A result that says the
+same as the one before only changes its time, and has no jobs picked for it. One that says something else does, each
+time, so leave out what changes with every run, like the time of day. A paused iteration, or one that is still being
+set up, takes results too.
 
 Once the iteration has ended or is deleted, the task goes on without it: its row and its page say **ended** or
 **deleted**, and each run's record says that nothing was sent. An ended one you go on with takes results again.

@@ -242,6 +242,48 @@ describe('the copies', () => {
     await w.until(() => kept().length === 0, 'made up for by the next one');
   }, LONG);
 
+  it.each(['pass', 'redo'] as const)('are given back what a checker wrecked of them, who says %s: the job goes on at once, with all its worker did', async (word) => {
+    const w = await World.started(CODE);
+    const { worker, reviewer } = w.acts;
+    let turns = 0;
+    w.acts.worker = async (t, n) => {
+      if (++turns === 1) return worker(t, n);
+      // Told what was wrong, it is where it was.
+      expect(fs.readFileSync(path.join(w.copy('work'), 'src/1.ts'), 'utf8')).toBe('x\n');
+      expect(git(w.copy('work'), 'log', '-1', '--format=%s')).toBe('job 1');
+      w.commit(w.copy('work'), { 'src/more.ts': 'x\n' }, 'and the rest');
+    };
+    let began = 0;
+    w.acts.reviewer = async (t, n) => {
+      if (n > 1) return reviewer(t, n);
+      began = w.now;
+      w.evidence();
+      await w.handIn('reviewer', ['verdict', word], 'the rest is missing');
+      fs.rmSync(path.join(w.it.home, 'repo.git'), { recursive: true });
+    };
+    await w.until(() => w.flat.shelf.some((i) => i.n === 1), 'the job waits');
+    // Not waited for as a machine that is away is, nor tried again.
+    expect(w.now - began).toBeLessThan(5 * 60_000);
+    expect(turns).toBe(word === 'pass' ? 1 : 2);
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.landed(1), 'in');
+    expect(git(w.bare, 'show', 'main:src/1.ts')).toBe('x');
+  }, LONG);
+
+  it('have what waits kept as soon as a gateway starts, though the iteration rests, is paused or is over', async () => {
+    const { w } = await shelved(1);
+    const kept = (): string => git(w.dir, 'for-each-ref', '--format=%(refname:lstrip=3)', `refs/iterate/${w.id}/job`);
+    // As an older version left it.
+    const forget = (): string => git(w.dir, 'update-ref', '-d', `refs/iterate/${w.id}/job/1`);
+    for (const op of [undefined, 'pause', 'end'] as const) {
+      if (op) await w.op({ op });
+      await w.pass(1_000);
+      forget();
+      w.boot();
+      await w.until(() => kept() === 'job/1', `kept, ${op ?? 'at rest'}`);
+    }
+  }, LONG);
+
   it('have what was installed for a job for as long as that is under way', async () => {
     const w = await World.started(CODE, { settings: { setup: 'mkdir node_modules && touch node_modules/x' } });
     const has = (): string[] => (['main', 'merge', 'work', 'check'] as const).filter((n) => fs.existsSync(path.join(w.it.home, n, 'node_modules')));

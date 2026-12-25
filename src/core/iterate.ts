@@ -162,6 +162,8 @@ export interface IterateSettings {
   after?: string;
   /** … and when a job went in by itself. */
   afterAuto?: true;
+  /** Absent: every job is checked. `some`: the main agent may say that a simple one is not. `none`: none is. Only a person writes it, and `needsCheck` alone goes by it (iterate-check.ts; security invariant 6). */
+  verify?: 'some' | 'none';
 }
 
 /** `perDay` and `max` count what the main agent finds by itself: nothing a person wrote, no routine, and nothing a scheduled task brought. */
@@ -171,7 +173,7 @@ export type IterateLook =
   | { when: 'cron'; cron: string; max?: number }
   | { when: 'never' };
 
-/** `HH:MM` both, in the gateway's schedule zone. With `to` no later than `from` they end on the next day, and are those of the day they began. */
+/** `HH:MM` both, never the same, in the gateway's schedule zone. With `to` before `from` they end on the next day, and are those of the day they began. */
 export interface IterateHours {
   from: string;
   to: string;
@@ -179,8 +181,8 @@ export interface IterateHours {
   days?: number[];
 }
 
-/** A change of them, as the page sends it: what is emptied or `false` is taken away. */
-export type IterateSettingsChange = Partial<Omit<IterateSettings, 'afterAuto'>> & { afterAuto?: boolean };
+/** A change of them, as the page sends it: what is emptied, `false` or `null` is taken away. */
+export type IterateSettingsChange = Omit<Partial<IterateSettings>, 'afterAuto' | 'hours' | 'verify'> & { afterAuto?: boolean; hours?: IterateHours | null; verify?: IterateSettings['verify'] | 'all' };
 
 export interface IterateRules {
   work?: string;
@@ -221,7 +223,7 @@ export interface IterateItem {
   what?: string;
   evidence?: string;
   done?: string;
-  /** Never shown to the worker. */
+  /** Shown to the worker only of a job nobody else checks. */
   verify?: string;
   /** What the person told the worker about it since: the one who decides asked for that too. The agents are sent the latest of it (`sentOf`). */
   added?: string[];
@@ -234,6 +236,8 @@ export interface IterateItem {
   commit?: string;
   files?: string[];
   verdict?: Verdict;
+  /** What its worker says it tried, while it is being checked: with the check called off, that is all there is. No agent is shown it. */
+  said?: string;
   /** Checks so far; numbers the evidence directories. */
   checks: number;
   sentBack: number;
@@ -286,6 +290,7 @@ export interface OverJob {
   at: number;
   topics: JobTopics;
   steps: JobStep[];
+  unchecked?: true;
 }
 
 export type Outcome =
@@ -324,6 +329,8 @@ export interface IterateRecord extends JobSpent {
   noteMore?: number;
   /** What it came on the list in, as the person, a scheduled task or a check wrote it: the log alone has it. */
   words?: string;
+  /** The scheduled task that sent those. The log alone has it, too. */
+  task?: string;
   /** Absent on a record of a version that did not keep it, on one from the state, and on a job that was never written out. */
   asked?: AskedJob;
   steps?: JobStep[];
@@ -338,6 +345,8 @@ export interface IterateRecord extends JobSpent {
   after?: AfterResult;
   sentBack?: number;
   evidence?: EvidenceFile[];
+  /** Nobody but its worker looked at what was merged, or was to be. What that saw is on its last piece of work. */
+  unchecked?: true;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;
 }
@@ -432,6 +441,8 @@ export interface IterateRoutine {
   done?: string;
   verify: string;
   touches?: string[];
+  /** Whether its jobs are checked; absent: as the settings have it. */
+  check?: boolean;
   off?: true;
   /** When it was made, put on another time or put on again, or the iteration went on: nothing from before that is made up for. */
   since: number;
@@ -449,6 +460,12 @@ export interface IterateLine extends Owed {
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
 /** `main`: the main agent, from the topic where it talks with the person. `after`: the command that runs once work is in failed. */
 export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic' | 'after';
+
+export interface IteratePause {
+  why: PauseWhy;
+  note?: string;
+  at: number;
+}
 
 export interface IteratePage {
   text: string;
@@ -475,7 +492,8 @@ export interface Iteration extends Owed {
   roles: Record<Role, RoleChoice>;
   settings: IterateSettings;
   status: IterateStatus;
-  pause?: { why: PauseWhy; note?: string; at: number };
+  /** `over`: the one that stood when the person's command failed, and stands again once that goes through. */
+  pause?: IteratePause & { over?: IteratePause };
   /** The one that counts; the file beside the copies is written from it every round. */
   direction: { text: string; version: number; at: number; by: 'person' | 'main' };
   /** The page of what was found out, as it was last read. The file is the only copy that counts. */
@@ -524,7 +542,7 @@ export interface Iteration extends Owed {
   items: number;
   routines?: IterateRoutine[];
   /** Of the times jobs are looked for at (`settings.look`): as with a routine. `full`: as many were queued as there should be. */
-  looks?: { since: number; last?: { planned: number; skipped?: 'missed' | 'paused' | 'full' } };
+  looks?: { since: number; last?: { planned: number; skipped?: 'missed' | 'paused' | 'full' | 'hours' } };
   /** When the main agent found its last jobs by itself. */
   found?: number[];
   askSeq: number;
@@ -553,10 +571,11 @@ export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
 /**
  * `hours`: not in the hours it works in. `look`: no jobs are looked for now, and with no time given not at all.
+ * `rough`: none are, but a sentence that was left as it was is taken up again then.
  * `turn` with a time and no role: the next job is not to be begun before that. `queue`: another iteration is
  * merging into the project.
  */
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | 'queue' | RestWhy;
+export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | 'rough' | 'queue' | RestWhy;
 
 export interface NewIteration {
   id: string;
@@ -607,29 +626,26 @@ export function newIteration(input: NewIteration, now: number): Iteration {
 
 /** An emptied command is none at all, a blank line is no check, and what limits nothing is no limit. */
 export function settingsWith(now: IterateSettings, change: IterateSettingsChange = {}): IterateSettings {
-  const { setup, checks, paths, only, look, hours, after, afterAuto, ...rest } = { ...now, ...change };
+  const { setup, checks, paths, only, look, hours, after, afterAuto, verify, ...rest } = { ...now, ...change };
   const places = (list: readonly string[] = []): string[] => [...new Set(list.flatMap((p) => projectPath(p) ?? []))];
   const [own, bounds] = [places(paths), places(only)];
   return {
     ...rest,
     ...(look && !(look.when === 'always' && look.perDay === undefined) ? { look } : {}),
-    ...hoursWith(hours),
+    ...(hours ? { hours: hoursWith(hours) } : {}),
     ...(own.length ? { paths: own } : {}),
     ...(bounds.length ? { only: bounds } : {}),
     checks: checks.map((c) => c.trim()).filter(Boolean),
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
     // Without a command nothing is left on for the next one.
     ...(after?.trim() ? { after: after.trim(), ...(afterAuto ? { afterAuto: true } : {}) } : {}),
+    ...(verify === 'some' || verify === 'none' ? { verify } : {}),
   };
 }
 
-/** Around the clock on every day is no hours at all, which is how a page takes them away. */
-function hoursWith(hours: IterateHours | undefined): Pick<IterateSettings, 'hours'> {
-  if (!hours) return {};
-  const { from, to } = hours;
-  const days = [...new Set(hours.days ?? [])].sort();
-  const some = days.length > 0 && days.length < 7;
-  return from === to && !some ? {} : { hours: { from, to, ...(some ? { days } : {}) } };
+function hoursWith({ from, to, days: on = [] }: IterateHours): IterateHours {
+  const days = [...new Set(on)].sort();
+  return { from, to, ...(days.length > 0 && days.length < 7 ? { days } : {}) };
 }
 
 // ── What is read of it ──
@@ -711,6 +727,8 @@ export interface JobText {
   verify: string;
   /** What it will change (`EntryBase.touches`). */
   touches?: string[];
+  /** It is said to need no check, and why. Whether that counts is `checkGiven`'s to say (iterate-check.ts). */
+  noCheck?: { why?: string };
 }
 
 export type HandIn =

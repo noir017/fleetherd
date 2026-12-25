@@ -221,15 +221,19 @@ function pickStep(it: Iteration, facts: Facts, now: number): Step {
   if (it.pick) return it.pick.turn ? turnStep(it, it.pick.turn, facts, now) : { do: 'wait', why: 'turn' };
   const tz = facts.tz ?? 'UTC';
   const looking = lookingOf(it, tz, now);
-  // Put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.
-  const fresh = it.entries.filter((e) => e.state === 'rough' && e.n > it.round.items && e.pickedIn === undefined);
-  const atOnce = fresh.length > 0 || looking.at !== undefined;
-  const from = atOnce || (looking.room !== 0 && isShort(it, now)) ? now : count(it, 'rough') > 0 ? heard(it, it.round.at) : undefined;
+  const rough = it.entries.filter((e) => e.state === 'rough');
+  // What was put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.
+  const atOnce = looking.at !== undefined || rough.some((e) => e.n > it.round.items && e.pickedIn === undefined);
+  // It is written out whether or not more may be looked for.
+  const from = atOnce || (isShort(it, now) && (looking.room !== 0 || rough.length > 0)) ? now : rough.length > 0 ? heard(it, it.round.at) : undefined;
   if (from === undefined) return laterStep(it, looking);
   const closed = closedUntil(it.settings.hours, tz, now);
   // One that has its time is written out before that, whatever the hours: nothing is looked for then.
-  if (closed !== undefined && !fresh.some((e) => e.notBefore !== undefined)) return { do: 'wait', why: 'hours', until: closed };
-  return heldPick(it, atOnce, from, now) ?? pickNow(closed === undefined ? looking : { room: 0 });
+  if (closed !== undefined && !rough.some((e) => e.notBefore !== undefined)) return { do: 'wait', why: 'hours', until: closed };
+  const may = closed === undefined ? looking : { room: 0 };
+  const held = heldPick(it, atOnce, from, now);
+  if (!held) return pickNow(may);
+  return held.why === 'none' && may.room === 0 ? { ...held, why: 'rough' } : held;
 }
 
 const pickNow = ({ room, at }: Looking): Step => ({ do: 'pick', ...(room !== undefined ? { may: { room, ...(at !== undefined ? { look: at } : {}) } } : {}) });

@@ -7,26 +7,40 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **An iteration can do jobs without a check.** Every job had a second agent try it out, also a typo in a README, which cost a
+  conversation and ten minutes or more. **Check** in the settings now has three choices: every job (as before), not the simple
+  ones, which the main agent says for each with its reason, or none. Every job on the list also has a switch, which you
+  can turn at any time; turned off in the middle of a check, that check is stopped and the job is merged. The worker of such
+  a job is told that nobody else looks at it and has to say what it tried, and the job says **Not checked** with those words
+  wherever you see it. With no checks you need no reviewer to start. Only you can turn checks off. What goes in by itself is
+  not changed by it, but the command for once work is in never runs for a job that went in with nobody having looked at it.
 - **The results of a scheduled task can go on an iteration's list.** A nightly test run or a scan of the logs found
   something, and you had to read it and write it down as a job yourself. Now you choose the iteration in the task's
   form on the web UI, under **Results go to iteration**, and each run brings its output, or the agent's last reply, to
   that list, up to 4,000 characters, to be worked out when jobs are next picked. A run that says nothing brings
-  nothing, and as long as nobody did anything about the last result the next one takes its place. The task's row and page
-  say where its results go, and each one on the list names the task and opens it. When the iteration has ended or is
-  deleted, the task goes on and its runs say that nothing was sent. Only you can connect a task, and only you can change
-  what a connected one runs; agents see it in `schedule list` and `show`. See
-  [Scheduled tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
+  nothing, and as long as nobody did anything about the last result the next one takes its place; one that says the
+  same again has no jobs picked for it. The task's row and page say where its results go, and each one on the list
+  names the task and opens it. When the iteration has ended or is deleted, the task goes on and its runs say that
+  nothing was sent. Only you can connect a task, and only you can change what a connected one runs; agents see it in
+  `schedule list` and `show`. If you go back to 3.117.0, the tasks run on but forget their iteration, also once you
+  are on this version again; and an iteration that has such a result on its list cannot be opened there, nor does it
+  show one that was crossed off, or a job made of one, among what is done. The files stay as they are, and all of it
+  is back with this version. See [Scheduled tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
 - **Every run of a scheduled task has a topic on the web UI, commands without an agent included.** A command with a
   `--notify` condition left nothing to look at when the condition was not met, and one that posts into a topic you named
   was in **Sessions** not at all. Now each run is there, one topic per run or one a day, with its exit code, duration and
   output, and you can go on in it. `--notify` says only which runs you are told of, and when you are is as before: the
   others are not unread, not pushed, not marked failed, and folded as **Quiet runs** in their task's group. A task keeps
-  30 of them, and when the topic list is full they are the first to go. Other chat apps get what they got. See
+  30 of them, and when the topic list is full they are the first to go. In a full list one never takes the place of a
+  conversation, of a failure or a result you have not read: it has no topic then, and the task's page says so. Other chat
+  apps get what they got. See
   [Scheduled tasks](docs/scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui).
 - **You decide when an iteration looks for jobs, and when it works.** It looked for more around the clock, which spends
   quota on jobs nobody waits for. **Looking for jobs** in its settings has it look whenever hardly any is left, with a limit for each
   day if you like, only at times you set, or never, so that it does just what you add. **Only work at certain
   hours** has it begin nothing outside them. Left alone, both are as before. **Look for jobs now** has it look once, whatever is set.
+  All times of an iteration are in the zone of your scheduled tasks now, in the topic list too, and that is named where
+  yours is another.
 - **A job in an iteration can have a time, or come again and again.** **Add a job** asks for when: right away, at a time, or
   repeating. One with a time is worked out at once and begun then. A routine, such as bringing the dependencies up to
   date every Monday, is lined up at its time as you wrote it, unless the one before is not over; finding nothing to
@@ -64,7 +78,7 @@ All notable changes to this project are documented here. The format is based on
   its own now, which no agent works in, and the main agent's is brought up to date as soon as it is done with what it is saying.
 - **What waits for you is safe when the iteration's own directory is not.** The code of a job that passed its check was only in
   `~/.fleetherd/iterate/<id>/`, where the agents work. It is in your repository now as well, as
-  `refs/iterate/<id>/job/<number>`, until you take it or turn it down: you can look at it there with `git show`, and if
+  `refs/iterate/<id>/job/<number>`, from its check until you take it or turn it down: you can look at it there with `git show`, and if
   that directory is damaged or deleted, the rest is made anew and you can still accept. If it cannot be written there, the
   job says so.
 - **An iteration's copies are quicker to make, and between jobs only one of them has the project's dependencies.** Three whole

@@ -54,6 +54,7 @@ export interface AfterResult {
 /** The part of a record that is not everywhere. */
 interface Told {
   words?: string;
+  task?: string;
   asked?: AskedJob;
   note?: string;
   noteMore?: number;
@@ -72,6 +73,9 @@ export function kept<K extends 'why' | 'note'>(name: K, text: string | undefined
   const more = (text?.length ?? 0) - WHOLE_CHARS;
   return { ...(text ? { [name]: text.slice(0, WHOLE_CHARS) } : {}), ...(more > 0 ? { [`${name}More`]: more } : {}) } as ReturnType<typeof kept<K>>;
 }
+
+/** The words it came on the list in, and the scheduled task that sent them. */
+export const cameIn = ({ words, task }: Pick<Told, 'words' | 'task'>): Pick<Told, 'words' | 'task'> => ({ ...(words ? { words } : {}), ...(task !== undefined ? { task } : {}) });
 
 /** The files a job changed as they go on record. */
 export function filesKept(files: readonly string[] | undefined): { files?: string[]; filesMore?: number } {
@@ -92,7 +96,7 @@ export const briefSteps = (steps: readonly JobStep[]): BriefStep[] => steps.map(
 
 /** A record without what makes it long. */
 export function briefOf<T extends Told>(rec: T): T {
-  const { words: _words, asked: _asked, noteMore: _more, files: _files, filesMore: _filesMore, ...rest } = rec;
+  const { words: _words, task: _task, asked: _asked, noteMore: _more, files: _files, filesMore: _filesMore, ...rest } = rec;
   return {
     ...rest,
     ...(rec.note !== undefined ? { note: clip(rec.note, NOTE_CHARS) } : {}),
@@ -106,10 +110,10 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
   if (rec.asked || !was) return rec;
   // Of a picking there is only what it said.
   if (!was.asked) return was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
-  const { words, asked, note, noteMore, steps, files, filesMore, after } = was;
+  const { asked, note, noteMore, steps, files, filesMore, after } = was;
   return {
     ...rec,
-    ...(words !== undefined ? { words } : {}),
+    ...cameIn(was),
     asked,
     ...(note !== undefined ? { note } : {}),
     ...(noteMore !== undefined ? { noteMore } : {}),

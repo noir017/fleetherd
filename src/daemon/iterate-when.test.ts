@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { IterateSettings } from '../core/iterate.js';
+import { ITERATE, type IterateSettings } from '../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
 import { DOCS, gate, JOB, LONG, useWorlds, willing, World } from './iterate-world.test-helpers.js';
 
@@ -86,6 +86,39 @@ describe('no jobs are looked for', () => {
   }, LONG);
 });
 
+describe('what may be looked for', () => {
+  it('is less at once for the picking that is under way', async () => {
+    const w = await started({});
+    const held = gate();
+    const said: string[] = [];
+    w.acts.pick = async () => {
+      await held.wait;
+      for (const what of ['a', 'b', 'c']) said.push(await w.handIn('pick', ['next'], JOB.replace('what the app is', what)).then((r) => r.text, (e: Error) => e.message));
+    };
+    await w.until(() => w.to('pick').length === 1, 'it at it');
+    await w.panel.edit(w.id, { settings: { look: { when: 'always', perDay: 1 } } });
+    held.open();
+    await w.until(() => said.length === 3, 'all three handed in');
+    expect(said).toEqual(['#1 is queued', ...Array.from({ length: 2 }, () => expect.stringContaining('the person has set a limit'))]);
+  }, LONG);
+
+  it('is nothing, and a sentence of the person’s that a picking did not get to is still taken up again', async () => {
+    const w = await started(NEVER);
+    const picked: number[] = [];
+    w.acts.pick = async (_t, n) => {
+      picked.push(w.now);
+      if (n === 1) await w.handIn('pick', ['none'], 'I do not know what is meant');
+      else await w.handIn('pick', ['next', '1'], JOB);
+    };
+    await w.op({ op: 'add', text: 'say what it is' });
+    await w.until(() => picked.length === 1 && w.it.pick === undefined, 'the first over');
+    expect(w.panel.list().rows[0]!.wait).toMatchObject({ why: 'rough' });
+    await w.until(() => w.landed(1), 'it in');
+    expect(picked[1]! - picked[0]!).toBeGreaterThanOrEqual(ITERATE.noneMs[0]);
+    expect(picked[1]! - picked[0]!).toBeLessThan(ITERATE.noneMs[0] + 5 * MIN);
+  }, LONG);
+});
+
 describe('times to look for jobs', () => {
   it('are kept to the minute, once each, also through a restart, and with none found the next is waited for', async () => {
     const w = await started({ look: { when: 'cron', cron: '0 9-11 * * *', max: 2 } });
@@ -132,6 +165,29 @@ describe('times to look for jobs', () => {
     expect(w.to('pick')).toEqual([]);
   }, LONG);
 
+  it('are refused where none is within the hours, whichever of the two is set last', async () => {
+    const w = new World({ remote: false });
+    const [look, hours] = [{ when: 'cron', cron: '0 18 * * 1-5' } as const, { from: '09:00', to: '18:00' }];
+    const refused = { ok: false, error: expect.stringMatching(/"0 18 \* \* 1-5".* hours /) };
+    expect(await w.panel.create({ dir: w.dir, direction: 'x', settings: { look, hours } })).toEqual(refused);
+    await w.create({ settings: { look } });
+    expect(await w.panel.edit(w.id, { settings: { hours } })).toEqual(refused);
+    expect(await w.panel.edit(w.id, { settings: { hours: { ...hours, to: '18:01' } } })).toMatchObject({ ok: true });
+    expect(await w.panel.edit(w.id, { settings: { look: { ...look, cron: '30 18 * * *' } } })).toMatchObject({ ok: false });
+    expect(await w.panel.edit(w.id, { settings: { hours: null, look: { ...look, cron: '30 18 * * *' } } })).toMatchObject({ ok: true });
+    expect(w.it.settings.hours).toBeUndefined();
+  }, LONG);
+
+  it('are said not to be within them where they are not, with the next that is', async () => {
+    const w = await started({ look: { when: 'cron', cron: '0 9 * * *' }, hours: { from: '09:00', to: '18:00', days: [1, 6] } });
+    w.acts.pick = async () => void (await w.handIn('pick', ['none'], 'nothing'));
+    await w.until(() => w.it.looks?.last !== undefined, 'Monday');
+    expect((await detail(w)).looks).toEqual({ last: { planned: at(5, 9) }, next: at(10, 9) });
+    away(w, at(6, 9) - MIN - w.now);
+    await w.pass(2 * MIN);
+    expect((await detail(w)).looks).toEqual({ last: { planned: at(6, 9), skipped: 'hours' }, next: at(10, 9) });
+  }, LONG);
+
   it('are refused where they are none, for a new iteration and in its settings', async () => {
     const w = new World({ remote: false });
     const look = { when: 'cron', cron: 'every day' } as const;
@@ -143,6 +199,19 @@ describe('times to look for jobs', () => {
 });
 
 describe('the hours', () => {
+  it('that end when they begin are refused, on some days too, and none are set by saying so', async () => {
+    const w = new World({ remote: false });
+    const same = { ok: false, error: 'The hours begin and end at 09:00. To have it work around the clock switch them off; for all of some days set 00:00 to 23:59' };
+    for (const hours of [{ from: '09:00', to: '09:00' }, { from: '09:00', to: '09:00', days: [1] }]) {
+      expect(await w.panel.create({ dir: w.dir, direction: 'x', settings: { hours } })).toEqual(same);
+    }
+    await w.create({ settings: { hours: { from: '09:00', to: '18:00' } } });
+    expect(await w.panel.edit(w.id, { settings: { hours: { from: '09:00', to: '09:00', days: [1] } } })).toEqual(same);
+    expect(w.it.settings.hours).toEqual({ from: '09:00', to: '18:00' });
+    expect(await w.panel.edit(w.id, { settings: { hours: null } })).toMatchObject({ ok: true });
+    expect(w.it.settings).not.toHaveProperty('hours');
+  }, LONG);
+
   it('have the first jobs picked when they begin, let the one under way be finished, and begin no other', async () => {
     const w = await started({ hours: { from: '09:00', to: '10:00' } });
     const picked: number[] = [];

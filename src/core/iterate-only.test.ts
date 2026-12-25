@@ -3,6 +3,7 @@ import type { Locale } from './i18n/index.js';
 import { jobOf, newIteration, outOfPlace, turnOf, type IterateSettings, type Iteration } from './iterate.js';
 import { stepOf } from './iterate-due.js';
 import { jobCards } from './iterate-cards.js';
+import { unchecked } from './iterate-check.js';
 import { handInBlocks, parseHandIn } from './iterate-hand-in.js';
 import { messageFor, type MessageContext } from './iterate-messages.js';
 import { pickContext, pickMessage } from './iterate-pick.js';
@@ -97,6 +98,28 @@ describe('a job that changed something else', () => {
     const l = new Loop({}).commits('c1', ['x.ts']);
     l.send({ type: 'settings', settings: { only: ['src/lab'] } }).passes('c1');
     expect(l.it.lines[0]).toMatchObject({ phase: 'merge' });
+  });
+});
+
+describe('a job nobody checks', () => {
+  it('goes back for it all the same, is told once more to try it itself, and only then goes to its merge', () => {
+    const l = new Loop({ only: ['src/lab'], verify: 'none' }).commits('c1', ['x.ts']);
+    expect(l.it.lines[0]).toMatchObject({ phase: 'work', turn: { kind: 'outside' } });
+    for (const locale of ['en', 'zh-CN'] as const) expect(l.said('worker', locale)).toMatch(/x\.ts[^]*(Nobody else checks this|没有别人验)/);
+    l.commits('c2', ['src/lab/a.ts']);
+    expect(l.it.lines[0]).toMatchObject({ phase: 'merge' });
+    expect([jobOf(l.it)!.sentBack, jobOf(l.it)!.checks, unchecked(jobOf(l.it)!)]).toEqual([1, 0, true]);
+  });
+
+  it('is not what one is that went back before its check, whatever becomes of that', () => {
+    const back = new Loop().commits('c1', ['x.ts']);
+    expect(unchecked(jobOf(back.it)!)).toBe(false);
+    expect(back.send({ type: 'skip' }).it.recent.at(-1)).not.toHaveProperty('unchecked');
+    const lost = new Loop().commits('c1', ['x.ts']).commits('c2', ['x.ts']).commits('c3', ['x.ts']);
+    expect(lost.it.recent.at(-1)).toMatchObject({ outcome: 'rejected', note: 'x.ts' });
+    expect(lost.it.recent.at(-1)).not.toHaveProperty('unchecked');
+    const moved = new Loop().commits('c1', ['src/lab/a.ts']).sent();
+    expect(unchecked(jobOf(moved.send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'c2', files: ['x.ts'] }).it)!)).toBe(false);
   });
 });
 

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -5,6 +6,7 @@ import { setSecretEnvNames } from '../config/env-expand.js';
 import type { IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
 import type { ConversationId } from '../types.js';
 import { CODE, DOCS, gate, git, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
+import { beganAt } from './shell-run.js';
 
 /** The person's command for once work is in, from the page to a real shell in the copy that is merged in, and all that can get in its way. */
 
@@ -171,6 +173,7 @@ describe('the command when it fails', () => {
   it.each([
     ['ran out of time', { exitCode: null, timedOut: true, tail: 'step 2 of 3' }, '(stopped after 30 minutes)\nstep 2 of 3'],
     ['was ended by a signal', { exitCode: null, tail: 'step 2 of 3' }, 'ended by a signal\nstep 2 of 3'],
+    ['was ended by a signal and had said nothing', { exitCode: null }, 'ended by a signal'],
     ['said nothing', { exitCode: 3 }, 'exit 3'],
   ])('says so when it %s', async (_what, end, note) => {
     quiet();
@@ -294,6 +297,26 @@ describe('the command and what goes on around it', () => {
     expect(w.service.deps.store.list()).toEqual([]);
     run.open();
   }, LONG);
+
+  it('is on record as cut off from when the iteration is being deleted, which can hang or fail, and nothing waits for it', async () => {
+    quiet();
+    const { w } = await world('./deploy', { world: { host: true } });
+    const run = holding(w);
+    await waits(w, 1);
+    await accept(w, 1);
+    await w.until(() => run.runs.length === 1, 'the command');
+    const away = gate();
+    vi.spyOn(w.service.copiesOf(w.it), 'remove').mockImplementationOnce(() => away.wait.then(() => Promise.reject(new Error('stat took longer than 30000ms'))));
+    const deleted = op(w, { op: 'delete', waiting: waiting(w) });
+    await w.until(() => after(w, 1) !== undefined, 'what became of it');
+    expect([w.it.status, w.it.after, w.service.commandsRunning()]).toEqual(['ended', undefined, 0]);
+    expect(after(w, 1)).toMatchObject({ ok: false, note: expect.stringContaining('Nobody knows how far it got') });
+    away.open();
+    expect(await deleted).toMatchObject({ ok: false, error: expect.stringContaining('longer than 30000ms') });
+    expect(after(w, 1)?.ok).toBe(false);
+    expect(await op(w, { op: 'delete', waiting: waiting(w) })).toMatchObject({ ok: true, deleted: true });
+    expect(run.runs).toHaveLength(1);
+  }, LONG);
 });
 
 describe('the command and a gateway that goes away', () => {
@@ -308,7 +331,8 @@ describe('the command and a gateway that goes away', () => {
     w.boot();
     vi.restoreAllMocks();
     quiet();
-    expect(w.it).toMatchObject({ status: 'paused', pause: { why: 'after', note: expect.stringContaining('nobody knows whether it got to its end') } });
+    await w.until(() => w.it.status === 'paused', 'the pause');
+    expect(w.it).toMatchObject({ pause: { why: 'after', note: expect.stringContaining('nobody knows whether it got to its end') } });
     expect(after(w, 1)).toMatchObject({ ok: false });
     expect(w.it).not.toHaveProperty('after');
     await w.op({ op: 'resume' });
@@ -320,6 +344,42 @@ describe('the command and a gateway that goes away', () => {
     await w.op({ op: 'after' });
     await w.until(() => after(w, 1)?.ok === true, 'the run the person asked for');
     expect(run.runs).toHaveLength(2);
+  }, LONG);
+
+  it.skipIf(process.platform !== 'linux')('is let finish by the next one where it goes on without that gateway, and whatever wants its copy waits', async () => {
+    quiet();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { w } = await world('./deploy', { settings: { merge: 'ask' } });
+    const run = holding(w);
+    await waits(w, 1);
+    await w.op({ op: 'go' });
+    await waits(w, 2);
+    await accept(w, 1);
+    await w.until(() => run.runs.length === 1, 'the command');
+    w.cut();
+    // Stands in for the shell that a gateway leaves behind when it is killed.
+    const left = spawn('sleep', ['300'], { stdio: 'ignore', detached: true });
+    const over = new Promise((r) => left.on('exit', r));
+    try {
+      await new Promise((r) => setTimeout(r, 100));
+      fs.writeFileSync(path.join(w.it.home, 'merge.run'), `${left.pid} ${beganAt(left.pid!)}`);
+      w.boot();
+      vi.restoreAllMocks();
+      quiet();
+      run.open();
+      await accept(w, 2);
+      await new Promise((r) => setTimeout(r, 700));
+      expect(beganAt(left.pid!)).toBeDefined();
+      expect([w.it.after?.ran, w.service.commandsRunning(), w.landed(2)]).toEqual([expect.any(Number), 1, false]);
+      left.kill('SIGKILL');
+      await w.until(() => after(w, 1) !== undefined, 'what came of it');
+      expect(after(w, 1)).toMatchObject({ ok: false, note: expect.stringContaining('nobody knows') });
+      await w.until(() => after(w, 2)?.ok === true, 'the next, and its run');
+      expect(run.runs).toHaveLength(2);
+    } finally {
+      left.kill('SIGKILL');
+      await over;
+    }
   }, LONG);
 
   it('is run by the next one when it had not begun: owed with the landing, or while its copy was made ready', async () => {

@@ -65,6 +65,21 @@ describe('the list as the page is told it', () => {
     expect([panel.entry('abc123', 2), panel.entry('zzzzzz', 1)]).toEqual([undefined, undefined]);
   });
 
+  it('says whether there is something to look for, by as many as the settings have lined up, and in which zone its times are', () => {
+    const cron = (max: number) => ({ look: { when: 'cron', cron: '0 9 * * *', max } }) as const;
+    const canPick = (...events: IterateEvent[]) => rig(events).panel.list().rows[0]!.canPick;
+    const queued: IterateEvent[] = [{ type: 'pick' }, ...['a', 'b'].map((what) => ({ type: 'handIn' as const, hand: { kind: 'next' as const, what, evidence: 'e', done: 'd', verify: 'v' } }))];
+    const over: IterateEvent = { type: 'ended', role: 'pick', end: { kind: 'done' } };
+    expect(rig().panel.list().rows[0]!.tz).toBe('UTC');
+    expect(canPick()).toBe(true);
+    expect(canPick(...queued)).toBeUndefined();
+    expect(canPick(...queued, over)).toBe(true);
+    expect(canPick(...queued, over, { type: 'settings', settings: cron(2) })).toBeUndefined();
+    expect(canPick(...queued, over, { type: 'settings', settings: cron(5) })).toBe(true);
+    expect(canPick(...queued, over, { type: 'settings', settings: cron(2) }, { type: 'add', text: 'x' })).toBe(true);
+    expect(canPick({ type: 'pause' })).toBeUndefined();
+  });
+
   it('has one that waits with what the person decides by, and nobody at work but who picks the next', async () => {
     const { panel } = rig(PASSED);
     const row = panel.list().rows[0]!;

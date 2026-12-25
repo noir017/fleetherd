@@ -42,7 +42,7 @@ import {
 } from '../../core/conversation.js';
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
 import { tSettings } from '../../core/i18n/settings.js';
-import { MessageNotEditableError } from '../../core/outbound-errors.js';
+import { MessageNotEditableError, TopicsFullError } from '../../core/outbound-errors.js';
 import { DECIDE_CHARS, decisionAsked } from '../../core/decision.js';
 import { describeFailureReason, failureLine, needsPerson, replyLine, topicStage } from '../../core/topic-stage.js';
 import { parseAgentButtonId } from '../../core/agent-menu.js';
@@ -845,21 +845,22 @@ export class WebRoom {
    * Evict the least recently active topic nothing is holding on to, `by` what the room is for: first a
    * run nobody was told of (`untouched`); then an iteration's finished job, off the page's list already;
    * then, for another run, one the person never spoke in, so a task due every minute takes no
-   * conversation's place; then any, but not for a run nobody is told of, which goes without a topic.
+   * conversation's place (`runToSpare`); then any, but not for a run nobody is told of.
    *
    * Not announced here: the caller is about to create a topic and announce the list once, and two
    * lists a millisecond apart would only redraw the switcher twice.
    */
   private makeRoom(by: { scheduled?: boolean; quiet?: boolean } = {}): void {
-    // A finished job with another under it would leave that at the top.
-    const over = (t: Topic): boolean => this.iterateMark(t.id)?.state === 'over' && this.topics.children(t.id).length === 0;
+    // What is under a topic that goes would stand at the top of the list on its own.
+    const parents = new Set(this.topics.list().map((t) => t.parent));
     const oldest = (fits: (t: Topic) => boolean): Topic | undefined => this.topics.evictable((t) => !fits(t) || this.inUse(t.id));
+    const leaf = (fits: (t: Topic) => boolean): Topic | undefined => oldest((t) => !parents.has(t.id) && fits(t));
     const victim =
-      oldest((t) => this.untouched(t)) ??
-      oldest(over) ??
-      (by.scheduled ? oldest((t) => t.scheduled === true && !this.spokenIn(t.id)) : undefined) ??
+      leaf((t) => this.untouched(t)) ??
+      leaf((t) => this.iterateMark(t.id)?.state === 'over') ??
+      (by.scheduled ? this.runToSpare(leaf, by.quiet === true) : undefined) ??
       (by.quiet ? undefined : oldest(() => true));
-    if (!victim && by.quiet) throw new Error(`the list has its ${this.topics.maxTopics} topics, and no run of a task is left to give up for this one`);
+    if (!victim && by.quiet) throw new TopicsFullError(`the list has its ${this.topics.maxTopics} topics, and no older run in it may make way for this one`);
     if (!victim) {
       // No `[webui]` prefix, unlike the store's own refusal: this sentence is shown to the operator
       // as it is (server.ts → the page's alert), and the server's log line adds the prefix.
@@ -910,9 +911,16 @@ export class WebRoom {
     return false;
   }
 
-  private spokenIn(id: string): boolean {
-    for (const { msg } of this.rooms.get(id)?.stored.values() ?? []) if (msg.own) return true;
-    return false;
+  /**
+   * A run nobody spoke in, to make way for another: one that was read and did not fail, and nothing else
+   * for a run nobody is told of. One the person is told of has to be had, so it may take one that waits for
+   * nobody, and at the last one that does, before it takes a conversation.
+   */
+  private runToSpare(oldest: (fits: (t: Topic) => boolean) => Topic | undefined, quiet: boolean): Topic | undefined {
+    const silent = (t: Topic): boolean => t.scheduled === true && t.spoken === false && !this.followed(t.id);
+    const waits = (t: Topic): boolean => t.proposal !== undefined || (t.outcome !== undefined && t.outcome.at > (t.seenAt ?? 0));
+    const done = oldest((t) => silent(t) && !waits(t) && t.outcome?.kind !== 'failed' && (t.seenAt ?? 0) >= t.lastAt);
+    return done ?? (quiet ? undefined : (oldest((t) => silent(t) && !waits(t)) ?? oldest(silent)));
   }
 
   /**
@@ -2194,7 +2202,7 @@ export class WebRoom {
 
   topicList(): Topic[] {
     return this.topics.list().map((topic) => {
-      const { proposal: _proposal, ...t } = topic;
+      const { proposal: _proposal, spoken: _spoken, ...t } = topic;
       const room = this.rooms.get(t.id);
       const work = this.workOf(t.id);
       const running = Boolean(room?.typing);
@@ -2836,7 +2844,7 @@ export class WebRoom {
     const news = countsAsNews(msg);
     if (news) {
       room.msgCount += 1;
-      this.topics.heard(topicId);
+      this.topics.heard(topicId, msg.own);
     }
     this.emit(topicId, { t: 'msg', msg });
     if (news) this.topics.touch(topicId, msg.at);
@@ -3460,6 +3468,12 @@ export class WebRoom {
       room.msgCount = newsIn([...room.stored.values()]);
     }
     this.seqId = top;
+    this.topics.settleSpoken((id) => {
+      const stored = [...(this.rooms.get(id)?.stored.values() ?? [])];
+      if (stored.some((s) => s.msg.own)) return true;
+      // A full ring has let go of what came before, and nothing kept says nothing.
+      return stored.length > 0 && stored.length < MAX_MESSAGES ? false : undefined;
+    });
   }
 
   /** Rows for the kept topics the list lost, named from what was said in them — the person's words first. */

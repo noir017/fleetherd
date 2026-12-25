@@ -15,13 +15,17 @@ export function added(texts: readonly string[] | undefined, t: Say, level: numbe
 /** Where changes may be made (`settings.only`), in words. */
 export const placesText = (only: readonly string[]): string => only.map((p) => `\`${p}\``).join(', ');
 
-/** The job as its worker gets it. `files` are the project's own rules, `rules` what the person wants of every job, `only` all it may change. */
+/**
+ * The job as its worker gets it. `files` are the project's own rules, `rules` what the person wants of every job, `only`
+ * all it may change. `alone`: nobody checks it.
+ */
 export function workMessage(o: {
   job: JobText;
   added?: readonly string[];
   files: readonly string[];
   rules?: string;
   only?: readonly string[];
+  alone?: boolean;
   itemBranch: string;
   branch: string;
   locale: Locale;
@@ -34,9 +38,13 @@ export function workMessage(o: {
     added(o.added, t, 1),
     o.rules?.trim() ? section(t('work.rules'), o.rules) : '',
     o.only ? section(t('only.title'), t('work.only', { only: placesText(o.only) })) : '',
+    o.alone ? aloneText(o.job.verify, o.locale) : '',
     t('work.how', { branch: o.itemBranch, rules: o.files.length ? t('worker.rules', { files: o.files.join(', ') }) : '' }),
   ]);
 }
+
+/** To the worker of a job nobody checks: how that would be done, for it to do itself, and to say what it saw. */
+export const aloneText = (verify: string, locale: Locale): string => section(tIterate(locale, 'work.aloneTitle'), tIterate(locale, 'work.alone', { verify }));
 
 /** To a worker whose turn ended without a commit. */
 export const workNudge = (locale: Locale): string => tIterate(locale, 'work.commit');
