@@ -1013,7 +1013,9 @@ read, so a stale edit is refused rather than overwriting a newer one; extra file
 calls, and passes `notifySkillArchived` so an archive made here tells the conversation that created
 the skill exactly as one made from a chat does. Two routes carry it: `GET api/skills` and
 `POST api/skills/op`, the latter validated by `SkillOpRequestSchema` — a discriminated union with
-no `delete` arm, so a body the page could not have sent is refused before it reaches the store.
+no `delete` arm, so a body the page could not have sent is refused before it reaches the store. A
+refusal is a 400 with the store's own sentence, which the page shows as it is (`failureText`); a test's fake
+API has to throw it as `ApiError`, as `postJson` does, or it proves nothing about what the page says.
 
 **The page is a window, not a column.** `#skills` is one node with two views inside it (the list
 and the open skill), opened from the sidebar footer and closed by the ×, Escape, or the backdrop.

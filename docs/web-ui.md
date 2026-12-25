@@ -652,6 +652,9 @@ carries the version the page read, so an edit made elsewhere is refused instead 
 The page writes through the same store as `fleetherd skills`, and an archive made here still tells
 the conversation that created the skill.
 
+When the gateway refuses something you do here, the page shows the reason it gives, and what you typed
+stays where it is. "Could not reach the daemon" is kept for when it did not answer.
+
 The name is what an agent is told in a chat, so every row and the skill's own page carry a copy
 button for it. The window keeps the list it last drew in this browser: the next open shows it at once and asks the
 daemon again behind it, and the list is redrawn only if the answer changed. A failure behind it

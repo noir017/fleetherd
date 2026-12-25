@@ -7,6 +7,7 @@ import { Emitter, type Event } from '../../base/event.js';
 import type { Disposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
+import { failureText } from '../../services/agent-models.js';
 import type { SkillListResponse, SkillOpResponse } from './types.js';
 
 const CACHE_KEY = 'skills_cache_v1';
@@ -208,7 +209,7 @@ export class SkillsStore implements Disposable {
       }
       return { ok: true, detail: res.detail };
     } catch (err: unknown) {
-      return { ok: false, error: tr('common.reachDaemonWithErr', { err: errorMessage(err) }) };
+      return { ok: false, error: failureText(err) };
     }
   }
 
@@ -234,7 +235,7 @@ export class SkillsStore implements Disposable {
       return { ok: true, detail: res.detail };
     } catch (err: unknown) {
       this._replayIfIdle();
-      return { ok: false, error: tr('common.reachDaemonWithErr', { err: errorMessage(err) }) };
+      return { ok: false, error: failureText(err) };
     }
   }
 
@@ -252,7 +253,7 @@ export class SkillsStore implements Disposable {
         try {
           return await this._ctx.api.post<SkillOpResponse>('/api/skills/op', op);
         } catch (err: unknown) {
-          return { ok: false, error: tr('common.reachDaemonWithErr', { err: errorMessage(err) }) };
+          return { ok: false, error: failureText(err) };
         }
       })
       .then(async (res) => {
