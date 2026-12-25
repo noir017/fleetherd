@@ -48,6 +48,10 @@ All notable changes to this project are documented here. The format is based on
 - **The gateway keeps running when whatever reads its output goes away.** After `fleetherd start | head`, a closed
   terminal or a dead log collector, it used to spin on one core and overwrite all of its log files with the same
   error. It now says once in `logs/daemon.log` that the output is gone, and goes on logging there.
+- **Clearing a long topic no longer brings your old messages back at its end.** After `/clear`, `/new` or `/cd` in a
+  topic of more than 60 messages, your own messages from further back showed up again under the newest one, and stayed
+  there after a reload. They now stay where they were said, and a browser that had saved the wrong order gets the right
+  one the next time the topic is opened.
 
 ## [3.119.2] - 2026-12-25
 
