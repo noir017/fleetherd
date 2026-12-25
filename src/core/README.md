@@ -364,7 +364,7 @@ of them.
   whether it is whole, and without one is dropped.
 - **A job nobody checked is told by what it has not** (`unchecked`): a commit, no verdict, and no check as its last step.
   Its record has `unchecked`, since the state it was in is gone by then. Its worker's words (`triedOf`) are the `why` of its last
-  piece of work, which no checked job has. A text that says how a job ended has two forms (`outcome.…Alone`), so that none
+  piece of work, which no checked job has; while there is a check they wait in `said`, for when that is called off. A text that says how a job ended has two forms (`outcome.…Alone`), so that none
   says of such a job that it passed.
 - **The person's command for once work is in is owed with the landing, in the same event** (`Iteration.after`,
   `iterate-after.ts`), so a crash between the two is none. Only for a job they took (`accepted`), or with `afterAuto` for any.

@@ -234,6 +234,8 @@ export interface IterateItem {
   commit?: string;
   files?: string[];
   verdict?: Verdict;
+  /** What its worker says it tried, while it is being checked: with the check called off, that is all there is. No agent is shown it. */
+  said?: string;
   /** Checks so far; numbers the evidence directories. */
   checks: number;
   sentBack: number;

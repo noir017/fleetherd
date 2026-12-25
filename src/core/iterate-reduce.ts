@@ -786,9 +786,18 @@ function workerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, 
   }
   // Reminded once: what is still lying about then is not part of the commit under check.
   if (ev.dirty?.length && turn.nudge !== 'dirty' && turn.nudges < ITERATE.nudges.worker) return remind(d, line, turn, 'dirty', { note: ev.dirty.slice(0, 20).join('\n') });
-  // Nobody else says anything of one that is not checked.
-  stepOver(item, ev.at ?? d.now, undefined, needsCheck(d.it.settings, item) ? undefined : triedOf(ev.reply));
+  stepOver(item, ev.at ?? d.now);
   committedAt(d, item, ev.head, ev.files);
+  const said = triedOf(ev.reply);
+  if (lineOf(d.it, item.n)?.phase === 'merge') goesAlone(item, said);
+  else if (said) item.said = clip(said, ITERATE.fieldChars);
+}
+
+/** Nobody else says anything of one that is not checked: its worker's words go on record. */
+function goesAlone(item: IterateEntry, said = item.said): void {
+  const work = item.steps?.filter((s) => s.what === 'work').at(-1);
+  if (work && work.why === undefined) Object.assign(work, kept('why', said));
+  delete item.said;
 }
 
 /** What was committed goes to its check, or without one to the merge. */
@@ -813,8 +822,9 @@ function checkOrNot(d: Draft, item: IterateEntry | undefined): void {
   const phase = item && lineOf(d.it, item.n)?.phase;
   if (!item || (phase !== 'check' && phase !== 'merge') || judged(d.it, item) || needsCheck(d.it.settings, item) === (phase === 'check')) return;
   cutShort(item, d.now);
-  if (phase === 'check') goOn(d, item, 'merge');
-  else toCheck(d, item);
+  if (phase === 'merge') return toCheck(d, item);
+  goesAlone(item);
+  goOn(d, item, 'merge');
 }
 
 function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, item: IterateEntry): void {
@@ -825,6 +835,7 @@ function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn
   }
   const v = item.verdict?.commit === item.commit ? item.verdict : undefined;
   if (!v) return remind(d, line, turn, 'verdict', { note: ev.refused }, ev.reply);
+  delete item.said;
   if (v.verdict !== 'pass') stepOver(item, at, v.verdict, v.reason);
   if (v.verdict === 'drop') return drop(d, 'rejected', v.reason);
   if (v.verdict === 'redo') return sendBack(d, item, 'redo', v.reason);

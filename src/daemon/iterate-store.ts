@@ -103,6 +103,7 @@ const EntrySchema = ItemSchema.extend({
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
   routine: z.string().optional(),
+  said: z.string().optional(),
   check: z.object({ need: z.boolean(), by: z.enum(['person', 'main']), why: z.string().optional() }).strict().optional(),
   pickedIn: z.string().optional(),
 });

@@ -256,6 +256,8 @@ describe('the person', () => {
     const { gen } = loop;
     loop.send(off(1));
     expect([loop.phase, loop.it.lines[0]!.turn, loop.gen === gen, loop.steps(1)]).toEqual(['merge', undefined, false, ['work', 'check:cut']]);
+    // What its worker said is all there is now.
+    expect([loop.entry(1).steps![0]!.why, loop.entry(1).said]).toEqual(['Tried:\n- opened the page → it reads "the"', undefined]);
     // What the checker still says is about nothing any more.
     const late = loop.it;
     loop.send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'c1' });
@@ -432,6 +434,7 @@ describe('one that was not checked', () => {
     const rec = loop.records.get('1')!;
     expect(rec).not.toHaveProperty('unchecked');
     expect(rec.steps![0]).not.toHaveProperty('why');
+    expect(loop.entry(1)).not.toHaveProperty('said');
     expect(recordText(rec, { branch: 'main', locale: 'en', tz: 'UTC', evidenceDir: '/e' })).toContain('passed the check, waiting');
     expect(jobCards(loop.it, 'en')[0]!.text).not.toMatch(/[Nn]ot checked/);
   });
