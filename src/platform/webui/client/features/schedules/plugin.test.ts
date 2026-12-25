@@ -1570,4 +1570,50 @@ describe('features/schedules plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it.each([
+    ['a new task', 'en', { id: null, mode: 'new' }, ['Discard new task', 'Discard this new task?', 'Cancel', 'Discard new task']],
+    ['a new task', 'zh-CN', { id: null, mode: 'new' }, ['放弃新建', '放弃新建此任务吗？', '取消', '放弃新建']],
+    ['an edited task', 'en', { id: 'task-1', mode: 'edit' }, ['Discard changes', 'Discard your changes to this task?', 'Cancel', 'Discard changes']],
+    ['an edited task', 'zh-CN', { id: 'task-1', mode: 'edit' }, ['放弃修改', '放弃对此任务的修改吗？', '取消', '放弃修改']],
+  ] as const)('says what is thrown away when the form of %s is cancelled (%s)', async (_what, locale, params, says) => {
+    setLocale(locale);
+    const { registry, events, manager, postJson } = makeHarness();
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    const panel = makePanelInitContext('schedule:x');
+    editor.init(params, panel.ctx);
+    await flushMicrotasks();
+    const name = () => editor.element.querySelector<HTMLInputElement>('#tp-name');
+    const dialog = () => document.querySelector<HTMLElement>('.fh-dialog');
+    const press = async (el: HTMLElement): Promise<void> => {
+      el.click();
+      await flushMicrotasks();
+    };
+    const cancelForm = () => press(editor.element.querySelector<HTMLElement>('[data-tp-act="cancel"]')!);
+    const answer = (action: string) => press(dialog()!.querySelector<HTMLElement>(`[data-dialog-action="${action}"]`)!);
+    name()!.value = 'half typed';
+    name()!.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await cancelForm();
+    const parts = ['.fh-dialog-title', '.fh-dialog-body', '[data-dialog-action="cancel"]', '[data-dialog-action="confirm"]'];
+    expect(parts.map((sel) => dialog()!.querySelector(sel)!.textContent!.trim())).toEqual(says);
+    await answer('cancel');
+    expect([dialog(), name()!.value, panel.close.mock.calls.length]).toEqual([null, 'half typed', 0]);
+    expect(editor.unsaved!()).not.toBeNull();
+
+    // A new task's tab is closed; an edited one shows the task again, as it was.
+    await cancelForm();
+    await answer('confirm');
+    const isNew = params.mode === 'new';
+    expect([dialog(), panel.close.mock.calls.length, name() === null]).toEqual([null, isNew ? 1 : 0, !isNew]);
+    if (!isNew) expect(editor.unsaved!()).toBeNull();
+    expect(postJson).not.toHaveBeenCalled();
+    editor.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });

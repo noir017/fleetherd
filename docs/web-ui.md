@@ -676,9 +676,10 @@ says nothing; the refresh button in the window's header asks by hand and reports
 **Unsaved text** in a skill's editor is not replaced by what is read again. The refresh button on the
 skill's page, **Pin** and **Unpin**, **Restore this version**, and a click on the same skill in the list
 bring the files, the history and the pin up to date and leave the text as it is, still unsaved; so does a
-save, for what you typed while it was on its way. Opening another file, or **New file**, asks first
-whether to discard it. If `SKILL.md` was changed meanwhile, saving is still refused; **Discard** then
-shows the newer text. With nothing unsaved, each of these simply reads the latest.
+save, for what you typed while it was on its way. Opening another file, or **New file**, asks first:
+**Discard changes** throws it away, **Cancel** keeps it. If `SKILL.md` was changed meanwhile, saving is
+still refused; **Discard** beside the editor then shows the newer text. With nothing unsaved, each of
+these simply reads the latest.
 
 ## Changes
 

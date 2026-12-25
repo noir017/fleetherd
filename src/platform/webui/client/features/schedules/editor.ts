@@ -1049,10 +1049,11 @@ class ScheduleEditor implements ScheduleEditorController {
       finish();
       return;
     }
+    const discard = isNew ? tr('taskPage.discardNewDo') : tr('files.discardChanges');
     void openConfirmDialog({
-      title: tr('common.cancel'),
+      title: discard,
       body: isNew ? tr('taskPage.discardNew') : tr('taskPage.discardEdit'),
-      confirmLabel: tr('common.done'),
+      confirmLabel: discard,
       danger: true,
       overlays: this._deps.overlays,
       doc: this._doc,
