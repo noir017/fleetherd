@@ -46,6 +46,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `schedule-result.ts` | What a run of a scheduled task puts on an iteration's list: the end of a command's output, the beginning of an agent's reply |
 | `iterate-list.ts` | What is on an iteration's list, as types: the states and sources of an entry, and what a queued one waits for |
 | `iterate-record.ts` | What stays on record of a job: what was asked, each step with its times and reasons, the short form the state keeps, and the steps as text |
+| `iterate-check.ts` | Whether a job of an iteration is checked: who said so, whether that counts, and which one nobody looked at |
 | `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
 | `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
@@ -358,6 +359,16 @@ of them.
   page. A record written again from there is short, and whoever keeps the log puts back what the line before had
   (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how
   much is missing.
+- **Whether a job is checked is asked of `needsCheck` alone** (`iterate-check.ts`), each time and never stored: what the
+  person said of the job, then `settings.verify`, and under `some` what the main agent said (`EntryBase.check`). So a
+  change holds for the job under way too (`checkOrNot`): its check is called off and it goes on to the merge, or the
+  other way round. One that has a verdict on the commit at hand (`judged`) stays as it is. What was committed goes to
+  `check` or `merge` in one place (`committedAt`). A job whose worker broke off for good goes on to its check, which tells
+  whether it is whole, and without one is dropped.
+- **A job nobody checked is told by what it has not** (`unchecked`): a commit, no verdict, and no check as its last step.
+  Its record has `unchecked`, since the state it was in is gone by then. Its worker's words (`triedOf`) are the `why` of its last
+  piece of work, which no checked job has; while there is a check they wait in `said`, for when that is called off. A text that says how a job ended has two forms (`outcome.…Alone`), so that none
+  says of such a job that it passed.
 - **The person's command for once work is in is owed with the landing, in the same event** (`Iteration.after`,
   `iterate-after.ts`), so a crash between the two is none. Only for a job they took (`accepted`), or with `afterAuto` for any.
   What goes in before it began joins the one that is owed, and it waits for all that is `accepted`, not for what has to go back

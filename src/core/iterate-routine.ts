@@ -58,9 +58,9 @@ export function takeDue(d: Draft, { routines, look }: DueNow): void {
     if ('skipped' in due) r.last = { planned, skipped: due.skipped };
     else if (before) r.last = { planned, n: before.n, skipped: 'busy' };
     else {
-      const { what, verify, done = due.said.done, touches } = r;
+      const { what, verify, done = due.said.done, touches, check } = r;
       const job = { what, evidence: due.said.evidence, done, verify, ...(touches ? { touches } : {}) };
-      r.last = { planned, n: addEntry(d, { source: 'routine', job, routine: id, notBefore: planned }).n };
+      r.last = { planned, n: addEntry(d, { source: 'routine', job, routine: id, notBefore: planned, ...(check !== undefined ? { check } : {}) }).n };
     }
   }
   if (look && d.it.looks) d.it.looks.last = look;

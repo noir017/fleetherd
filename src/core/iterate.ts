@@ -160,6 +160,8 @@ export interface IterateSettings {
   after?: string;
   /** … and when a job went in by itself. */
   afterAuto?: true;
+  /** Absent: every job is checked. `some`: the main agent may say that a simple one is not. `none`: none is. Only a person writes it, and `needsCheck` alone goes by it (iterate-check.ts; security invariant 6). */
+  verify?: 'some' | 'none';
 }
 
 /** `perDay` and `max` count what the main agent finds by itself: nothing a person wrote, no routine, and nothing a scheduled task brought. */
@@ -178,7 +180,7 @@ export interface IterateHours {
 }
 
 /** A change of them, as the page sends it: what is emptied, `false` or `null` is taken away. */
-export type IterateSettingsChange = Omit<Partial<IterateSettings>, 'afterAuto' | 'hours'> & { afterAuto?: boolean; hours?: IterateHours | null };
+export type IterateSettingsChange = Omit<Partial<IterateSettings>, 'afterAuto' | 'hours' | 'verify'> & { afterAuto?: boolean; hours?: IterateHours | null; verify?: IterateSettings['verify'] | 'all' };
 
 export interface IterateRules {
   work?: string;
@@ -219,7 +221,7 @@ export interface IterateItem {
   what?: string;
   evidence?: string;
   done?: string;
-  /** Never shown to the worker. */
+  /** Shown to the worker only of a job nobody else checks. */
   verify?: string;
   /** What the person told the worker about it since: the one who decides asked for that too. The agents are sent the latest of it (`sentOf`). */
   added?: string[];
@@ -232,6 +234,8 @@ export interface IterateItem {
   commit?: string;
   files?: string[];
   verdict?: Verdict;
+  /** What its worker says it tried, while it is being checked: with the check called off, that is all there is. No agent is shown it. */
+  said?: string;
   /** Checks so far; numbers the evidence directories. */
   checks: number;
   sentBack: number;
@@ -284,6 +288,7 @@ export interface OverJob {
   at: number;
   topics: JobTopics;
   steps: JobStep[];
+  unchecked?: true;
 }
 
 export type Outcome =
@@ -338,6 +343,8 @@ export interface IterateRecord extends JobSpent {
   after?: AfterResult;
   sentBack?: number;
   evidence?: EvidenceFile[];
+  /** Nobody but its worker looked at what was merged, or was to be. What that saw is on its last piece of work. */
+  unchecked?: true;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;
 }
@@ -432,6 +439,8 @@ export interface IterateRoutine {
   done?: string;
   verify: string;
   touches?: string[];
+  /** Whether its jobs are checked; absent: as the settings have it. */
+  check?: boolean;
   off?: true;
   /** When it was made, put on another time or put on again, or the iteration went on: nothing from before that is made up for. */
   since: number;
@@ -614,7 +623,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
 
 /** An emptied command is none at all, a blank line is no check, and what limits nothing is no limit. */
 export function settingsWith(now: IterateSettings, change: IterateSettingsChange = {}): IterateSettings {
-  const { setup, checks, paths, look, hours, after, afterAuto, ...rest } = { ...now, ...change };
+  const { setup, checks, paths, look, hours, after, afterAuto, verify, ...rest } = { ...now, ...change };
   const own = [...new Set((paths ?? []).flatMap((p) => projectPath(p) ?? []))];
   return {
     ...rest,
@@ -625,6 +634,7 @@ export function settingsWith(now: IterateSettings, change: IterateSettingsChange
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
     // Without a command nothing is left on for the next one.
     ...(after?.trim() ? { after: after.trim(), ...(afterAuto ? { afterAuto: true } : {}) } : {}),
+    ...(verify === 'some' || verify === 'none' ? { verify } : {}),
   };
 }
 
@@ -709,6 +719,8 @@ export interface JobText {
   verify: string;
   /** What it will change (`EntryBase.touches`). */
   touches?: string[];
+  /** It is said to need no check, and why. Whether that counts is `checkGiven`'s to say (iterate-check.ts). */
+  noCheck?: { why?: string };
 }
 
 export type HandIn =

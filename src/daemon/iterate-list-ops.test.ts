@@ -49,7 +49,7 @@ describe('what a person adds on the page', () => {
     r.boot();
     const { row, entries } = await detail(r);
     expect(row.counts).toEqual({ candidate: 0, rough: 1, queued: 0, doing: 0, waiting: 0, doneToday: 0 });
-    expect(entries).toEqual([{ n: 1, title: 'Say why a run was skipped', state: 'rough', source: 'person', at: r.it.entries[0]!.at, words: `${words.slice(0, 199)}…`, crossable: true, sentBack: 0 }]);
+    expect(entries).toEqual([{ n: 1, title: 'Say why a run was skipped', state: 'rough', source: 'person', at: r.it.entries[0]!.at, words: `${words.slice(0, 199)}…`, crossable: true, sentBack: 0, check: { need: true, open: true } }]);
     expect(r.panel.entry(r.it.id, 1)).toMatchObject({ words: words.trim() });
     expect(r.panel.entry(r.it.id, 1)!.what).toBeUndefined();
   }, LONG);

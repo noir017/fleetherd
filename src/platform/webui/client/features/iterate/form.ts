@@ -7,6 +7,7 @@ import type { FhDropdownElement } from '../../components/index.js';
 import type { WorkdirFieldController } from '../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
+import { checkField, type CheckRule } from './check.js';
 import { ON_WHEN, whenFields, whenGiven, whenLine, whenProblem, whenSettings, whenValues, type WhenValues } from './when-fields.js';
 
 /** What the form holds: strings as they are typed, `agent` empty for a role that follows the default. */
@@ -26,6 +27,7 @@ export interface IterateFormValues extends WhenValues {
   readonly checkRule: string;
   readonly after: string;
   readonly afterAuto: boolean;
+  readonly verify: CheckRule;
 }
 
 // Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
@@ -48,6 +50,7 @@ const settingValues = (s: IterateSettings): Omit<IterateFormValues, 'host' | 'di
   checkRule: s.rules?.check ?? '',
   after: s.after ?? '',
   afterAuto: s.afterAuto === true,
+  verify: s.verify ?? 'all',
 });
 
 /** A new iteration's form, on the machine the main agent's default runs on. */
@@ -129,11 +132,12 @@ function settingsOf(v: IterateFormValues): IterateSettingsChange {
     rules: rulesOf(v),
     after: v.after.trim(),
     afterAuto: v.after.trim() !== '' && v.afterAuto,
+    verify: v.verify,
   };
 }
 
 /** What the settings page holds of these: a direction is a page of its own, and a project stays where it is. */
-const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', 'after', 'afterAuto', ...ON_WHEN] as const satisfies ReadonlyArray<keyof IterateFormValues>;
+const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', 'after', 'afterAuto', 'verify', ...ON_WHEN] as const satisfies ReadonlyArray<keyof IterateFormValues>;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -151,7 +155,7 @@ export function mergedSettings(theirs: IterateFormValues, mine: IterateFormValue
 /** What is wrong with the form, if anything is, in one sentence. */
 export function formProblem(form: IteratePanelForm, v: IterateFormValues): string | undefined {
   if (!v.dir.trim()) return tr('iterate.needDir');
-  const role = ROLES.find((r) => !agentOf(form, v, r));
+  const role = ROLES.find((r) => !(r === 'reviewer' && v.verify === 'none') && !agentOf(form, v, r));
   if (role) return tr('iterate.needAgent', { role: tr(ROLE_NAME[role]) });
   const paths = linesOf(v.paths);
   if (v.merge === 'paths' && !paths.length) return tr('iterate.needPaths');
@@ -160,14 +164,14 @@ export function formProblem(form: IteratePanelForm, v: IterateFormValues): strin
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {
-  const { setup, paths, rules, after, afterAuto, look: _look, hours: _hours, ...settings } = settingsOf(v);
+  const { setup, paths, rules, after, afterAuto, verify, look: _look, hours: _hours, ...settings } = settingsOf(v);
   return {
     dir: v.dir.trim(),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...whenGiven(v) },
+    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...(verify === 'all' ? {} : { verify }), ...whenGiven(v) },
   };
 }
 
@@ -233,11 +237,13 @@ function roleFields(view: IterateFormView, role: Role): TemplateResult {
   const models = own.agent ? view.models(own.agent) : undefined;
   const options = models && models !== 'loading' && models.ok ? models.options : [];
   const asks = form.agents.find((a) => a.id === used)?.asks === true;
+  // There is nothing for it to do: what was chosen stays, for when there is.
+  const idle = role === 'reviewer' && values.verify === 'none';
   const alike = role === 'reviewer' && used !== undefined && used === agentOf(form, values, 'worker');
-  return html`<div class="fh-fld it-role" data-role=${role}>
+  return html`<div class=${`fh-fld it-role${idle ? ' is-idle' : ''}`} data-role=${role}>
     <label class="fh-fld-label" for=${id(role)}>${tr(ROLE_NAME[role])}</label>
-    <div class="tp-hint it-lead">${tr(ROLE_HINT[role])}</div>
-    ${view.agents[role].update({
+    <div class="tp-hint it-lead">${tr(idle ? 'iterate.check.idle' : ROLE_HINT[role])}</div>
+    <div class="it-role-of" ?inert=${idle}>${view.agents[role].update({
       id: id(role),
       label: tr(ROLE_NAME[role]),
       groups: groupsOn(form, values.host),
@@ -263,7 +269,7 @@ function roleFields(view: IterateFormView, role: Role): TemplateResult {
         ${models === 'loading' ? html`<div class="tp-hint">${tr('taskPage.modelLoading')}</div>` : nothing}`
       : nothing}
     ${asks ? html`<div class="tp-hint it-warn">${tr('iterate.agentAsks', { agent: used ?? '' })}</div>` : nothing}
-    ${alike ? html`<div class="tp-hint">${tr('iterate.agentsAlike')}</div>` : nothing}
+    ${alike ? html`<div class="tp-hint">${tr('iterate.agentsAlike')}</div>` : nothing}</div>
   </div>`;
 }
 
@@ -324,7 +330,8 @@ export function projectFields(view: IterateFormView): TemplateResult {
 }
 
 export function agentFields(view: IterateFormView): TemplateResult {
-  return html`${ROLES.map((role) => roleFields(view, role))}`;
+  const check = checkField({ id: fieldId(view.id, 'check'), value: view.values.verify, onChange: (verify) => view.patch({ verify }) });
+  return html`${ROLES.map((role) => html`${role === 'reviewer' ? check : nothing}${roleFields(view, role)}`)}`;
 }
 
 export function nameField(view: IterateFormView): TemplateResult {

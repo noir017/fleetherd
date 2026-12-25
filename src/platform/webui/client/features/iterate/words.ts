@@ -1,4 +1,4 @@
-import type { Outcome, Role } from '../../../../../core/iterate.js';
+import type { IterateRecord, Outcome, Role } from '../../../../../core/iterate.js';
 import type { IterateMark, IteratePanelRow } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { foreignZone } from '../schedules/describe.js';
@@ -197,6 +197,9 @@ export function iterateStateHere({ row, done }: IterateHere, now: number): { ton
 export function iterateOutcome(outcome: Outcome, branch: string): string {
   return tr(`iter.out.${outcome}`, { branch });
 }
+
+/** The same of a record: where nobody checked it, it cannot have failed that. */
+export const iterateCameTo = ({ outcome, unchecked }: Pick<IterateRecord, 'outcome' | 'unchecked'>, branch: string): string => (unchecked && outcome === 'rejected' ? tr('iterate.check.rejected') : iterateOutcome(outcome, branch));
 
 export function iterateJob(row: IteratePanelRow): string {
   return row.item ? tr('iter.job', { n: row.item.n }) : '';

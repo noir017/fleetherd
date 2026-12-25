@@ -1,3 +1,4 @@
+import { checkGiven } from './iterate-check.js';
 import { inOrder, type EntrySource } from './iterate-list.js';
 import { briefOf, cameIn, kept } from './iterate-record.js';
 import { titleOf } from './iterate-text.js';
@@ -32,7 +33,8 @@ export function log(d: Pick<Draft, 'it' | 'records'>, rec: IterateRecord): void 
 const partsOf = ({ what, evidence, done, verify, touches }: JobText): JobText => ({ what, evidence, done, verify, ...(touches?.length ? { touches } : {}) });
 
 /** One more, at the end. With a `job` it is queued; without, it has to be written out first, or is a candidate. It has no `steps` until it is begun, and with them its card. */
-export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string }): IterateEntry {
+export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string; check?: boolean }): IterateEntry {
+  const { check } = e.check === undefined ? checkGiven(d.it.settings, undefined, e.job?.noCheck) : { check: { need: e.check, by: 'person' as const } };
   const entry: IterateEntry = {
     n: ++d.it.items,
     title: titleOf(e.job?.what ?? e.words ?? ''),
@@ -44,6 +46,7 @@ export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job
     ...(e.pickedIn ? { pickedIn: e.pickedIn } : {}),
     ...(e.notBefore !== undefined ? { notBefore: e.notBefore } : {}),
     ...(e.routine ? { routine: e.routine } : {}),
+    ...(check ? { check } : {}),
     checks: 0,
     sentBack: 0,
     conflicts: 0,
@@ -69,7 +72,7 @@ export interface Brought {
  */
 export function bringEntry(d: Draft, { task, name, at, text }: Brought): void {
   const before = d.it.entries.filter((e) => e.task === task && e.state === 'rough');
-  const entry = before.find((e) => e.words === text) ?? before.find((e) => !d.it.pick && !e.placed && e.n > d.it.round.items) ?? addEntry(d, { source: 'schedule', words: text });
+  const entry = before.find((e) => e.words === text) ?? before.find((e) => !d.it.pick && !e.placed && !e.check && e.n > d.it.round.items) ?? addEntry(d, { source: 'schedule', words: text });
   // The latest whatever the clock says: it may have been put back.
   const latest = Math.max(at, ...before.filter((e) => e !== entry).map((e) => e.at + 1));
   Object.assign(entry, { task, at: latest, words: text, title: titleOf(name) || titleOf(text) });
@@ -82,7 +85,7 @@ export function onlyLatest(d: Draft): void {
   const read = pick !== undefined && (pick.turn?.kind !== 'opening' || pick.turn.at !== undefined);
   const brought = d.it.entries.filter((e) => e.task !== undefined && e.state === 'rough').sort((x, y) => x.at - y.at || x.n - y.n);
   const latest = new Map(brought.map((e) => [e.task, e]));
-  d.it.entries = d.it.entries.filter((e) => !brought.includes(e) || e.placed || latest.get(e.task) === e || (read && e.n <= round.items));
+  d.it.entries = d.it.entries.filter((e) => !brought.includes(e) || e.placed || e.check || latest.get(e.task) === e || (read && e.n <= round.items));
 }
 
 /**
@@ -102,7 +105,8 @@ export function tellList(d: Draft): void {
 export function fillEntry(d: Draft, n: number, job: JobText, pickedIn?: string): boolean {
   const entry = openOne(d.it, n);
   if (!entry || entry.state === 'queued') return false;
-  Object.assign(entry, { state: 'queued', title: titleOf(job.what), ...partsOf(job), ...(pickedIn ? { pickedIn } : {}) });
+  const { check } = checkGiven(d.it.settings, entry.check, job.noCheck);
+  Object.assign(entry, { state: 'queued', title: titleOf(job.what), ...partsOf(job), ...(pickedIn ? { pickedIn } : {}), ...(check ? { check } : {}) });
   return true;
 }
 

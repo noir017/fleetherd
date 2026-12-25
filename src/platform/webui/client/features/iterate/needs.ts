@@ -7,6 +7,7 @@ import { schedAgo } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
+import { renderUnchecked } from './check.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
 import { type RecordView, renderFailed, renderFiles, renderJobRecord } from './job-record.js';
 import { type JobTalks, renderTalks } from './talks.js';
@@ -135,6 +136,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
         : nothing}
       <button type="button" class="it-item-title" aria-expanded=${open ? 'true' : 'false'} @click=${() => actions.open(item.n)}>
         <span class="it-item-name"><b>${tr('iter.job', { n: item.n })}</b> ${item.title}</span>
+        ${renderUnchecked(item.unchecked)}
         ${pill ? html`<span class=${`fh-pill ${pill.cls}`}>${tr(pill.label, { branch })}</span>` : nothing}
         <span class="it-item-age">${schedAgo(item.doneAt, now)}</span>
         ${unsafeHTML(icon('chevronDown'))}
@@ -142,6 +144,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
     </div>
     <div class="it-item-body">
       ${renderTook(item, { now, waits })}
+      ${item.unchecked ? html`<p class="it-lead" data-it-alone>${tr(item.reason ? 'iterate.check.alone' : 'iterate.check.aloneNothing')}</p>` : nothing}
       <p class="it-reason">${item.reason}</p>
       <div class="it-foot">
         ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}${renderTalks(view.talks, item.topics, item)}

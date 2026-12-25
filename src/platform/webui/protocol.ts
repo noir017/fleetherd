@@ -588,6 +588,8 @@ const IterateSettingsFields = z
     /** Empty takes it away. */
     after: z.string().max(4000),
     afterAuto: z.boolean(),
+    /** `all` takes the other two away. */
+    verify: z.enum(['all', 'some', 'none']),
   })
   .partial()
   .strict();
@@ -653,11 +655,13 @@ export const IterateOpRequestSchema = z.discriminatedUnion('op', [
       done: IteratePart.optional(),
       verify: IteratePart,
       touches: z.array(ProjectPlace).max(50).optional(),
+      check: z.boolean().optional(),
       off: z.boolean().optional(),
     })
     .strict(),
   z.object({ id: IterateId, op: z.literal('routineDrop'), routine: IterateId }).strict(),
   z.object({ id: IterateId, op: z.literal('move'), item: IterateItemNo, before: IterateItemNo.nullable() }).strict(),
+  z.object({ id: IterateId, op: z.literal('verify'), item: IterateItemNo, need: z.boolean() }).strict(),
   z.object({ id: IterateId, op: z.literal('cross'), item: IterateItemNo, reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('delete'), waiting: z.array(IterateItemNo).max(100) }).strict(),
 ]);

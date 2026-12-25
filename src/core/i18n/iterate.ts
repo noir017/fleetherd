@@ -159,6 +159,9 @@ const en = {
     '- What costs money, cannot be undone, involves other people or is the person\'s to decide: ask. Then pick something else; do not wait.\n' +
     '- When nothing is worth doing, hand in none. Do not fill the list.',
   'pick.fixed': '- What the person wants of every job and of every check is given to those two agents by itself. Do not copy it into a job.',
+  'pick.check.some':
+    '- The person lets you do without the check where a job is simple: a typo, a wording, a line or two of which anyone sees at once whether they are right. Add one more part for that, with the reason: `check: not needed, <why>`. Without a reason it does not count. When in doubt leave it out, and the job is checked. Of one that is not checked, the agent doing it is shown `verify` and tries it by itself, so write that part all the same.',
+  'pick.check.none': '- The person has turned checks off: a job is merged once it is done, and no third agent looks at it. The agent doing it is shown `verify` and tries it by itself, so write that part all the same.',
   'pick.handIn':
     'One job a command; run it as often as you have jobs. Each is answered with its number at once. All four parts are needed; leave `touches` out if you cannot tell:\n' +
     '```\n' +
@@ -252,6 +255,9 @@ const en = {
     'If you cannot run these commands, end your reply with a code block for each: the command\'s words, such as `iterate add`, on the first line in it, the text under them.',
 
 
+  'chat.check.some': 'A simple job can do without its check, the person lets you say so: with its four parts add `check: not needed, <why>`. Whether any other is checked, they say on the web page.',
+  'chat.check.none': 'The person has turned checks off: a job is merged once it is done, and no third agent looks at it. They turn them on again on the web page, for one job or for all.',
+
   // ── The agent doing the job, once there is a list ──
   'work.rules': 'For every job (set by the person)',
   'work.how':
@@ -273,6 +279,15 @@ const en = {
     'It is not taken once there is a commit. If you cannot run it, end your reply with a code block: `iterate unneeded` on the first line in it, the reason under it.',
   'work.commit':
     'There is no new commit. If the job is done, commit it. If nothing needs changing, or it should not be done, commit nothing and hand that in with `fleetherd iterate unneeded`, with the reason. If you cannot do it, commit nothing and say in your reply where you are stuck and what you tried.',
+
+  // ── … and of a job nobody checks ──
+  'work.aloneTitle': 'Nobody else checks this',
+  'work.alone':
+    'Once you have committed, this is merged: no other agent looks at it first. So before you commit, use the finished thing yourself the way whoever has it will, and go through this:\n\n{verify}\n\n' +
+    'End your last reply with a line `Tried:` and under it, one a line, what you did → what you saw. What you could not try goes there too. It is put on record with the job, and it is what the person goes by.',
+  'work.again': 'Nobody else checks this, so say once more at the end of your reply, under `Tried:`, what you did and what you saw.',
+  'work.broken':
+    'On top of the latest {main}, the project\'s own checks fail with your change. They passed before it:\n\n{note}\n\nThe latest {main} is in this copy, as branch {main}. Merge it into your branch, fix this, and commit.',
 
   // ── After what the agent checking it is told ──
   'check.more':
@@ -321,6 +336,13 @@ const en = {
   'jobs.shelf.accepted': 'the person took it, being merged',
   'jobs.shelf.blocked': 'did not get into {main}: {why}',
   'jobs.shelf.rework': 'the person took it, reworked first',
+  'jobs.noCheck': 'no check',
+  'jobs.unchecked': 'not checked',
+  'jobs.check.none': 'Check: none, it is merged once it is done',
+  'jobs.check.was': 'Not checked: no other agent looked at it before the merge',
+  'jobs.check.wanted': 'Check: yes, the person wants it',
+  'jobs.check.person': ' (the person has it so)',
+  'jobs.check.main': ' (the main agent: {why})',
   'jobs.state.doing': 'under way',
   'jobs.state.waiting': 'finished, waiting for the person',
   'jobs.state.queued': 'queued',
@@ -366,7 +388,7 @@ const en = {
   'refuse.noVerdictDue': 'no check is running, so there is nothing to give a verdict on',
   'refuse.noEvidence': 'a pass needs evidence: put a recording, screenshots or command output into {evidenceDir}, then hand it in again',
   'refuse.action': 'iterate takes next, none, decline, ask, page, add, move, pause, unneeded or verdict, not "{word}"',
-  'refuse.persons': 'there is no `iterate {word}`: only the person can start the iteration, make it go on, take a job or turn it down, set a time or a routine, change the settings or the direction, clear this conversation, end or delete it, on the iteration\'s web page',
+  'refuse.persons': 'there is no `iterate {word}`: only the person can start the iteration, make it go on, take a job or turn it down, set a time or a routine, say which jobs are checked, change the settings or the direction, clear this conversation, end or delete it, on the iteration\'s web page',
   'refuse.paused': 'it is paused already; only the person can make it go on, on the web page',
   'refuse.verdictWord': 'the verdict is pass, redo or drop, not "{word}"',
   'refuse.empty': 'nothing was written; the text goes on stdin or as the last argument',
@@ -408,6 +430,11 @@ const en = {
   'took.evidenceLeft': 'not taken as evidence, too many files or too large: {files}',
   'took.queued': '#{n} is queued',
   'took.rough': '#{n} is on the list; it is written out before it is done, the next time jobs are picked',
+  'took.noCheck.yes': 'it gets no check: {why}',
+  'took.noCheck.why': 'that it needs no check was not taken without a reason; it is checked like any other',
+  'took.noCheck.setting': 'that it needs no check was not taken: only the person can say so here, on the web page. It is checked like any other',
+  'took.noCheck.person': 'that it needs no check was not taken: the person wants this one checked, and so it is',
+  'took.noCheck.all': 'that it needs no check need not be said: the person has turned checks off for all',
   'took.crossed': '#{n} is crossed off',
   'took.declined': 'noted as #{n}, not to be done; nobody needs to look into it again',
   'took.move': '#{n} is moved',
@@ -426,6 +453,7 @@ const en = {
   'record.commit': 'Commit: {commit}',
   'record.landed': 'Merged as: {commit}',
   'record.sentBack': 'Sent back: {count}',
+  'record.unchecked': 'Not checked: no other agent looked at it before the merge',
   'record.evidence': 'Evidence, in {dir} on the gateway\'s machine:',
   'record.reason': 'Reason:',
   'record.asked': 'Asked',
@@ -435,7 +463,7 @@ const en = {
   'record.since': ' (since {at})',
   'record.until': ' (until {at})',
   'record.seconds': '{s} s',
-  'record.mergeMoved': 'the commit had changed since its check',
+  'record.mergeMoved': 'the commit had changed by then',
   'record.cut': '[{n} more characters were not kept]',
   'record.after': 'Once it was in, the command for that went through{time}.',
   'record.afterFailed': 'Once it was in, the command for that did not go through{time}:',
@@ -456,6 +484,9 @@ const en = {
   // ── How a job ended, as a sentence's end ──
   'outcome.waiting': 'passed the check, waiting for the person to take it; not in {main} yet',
   'outcome.landed': 'passed the check and is in {main}',
+  'outcome.waitingAlone': 'done and not checked, waiting for the person to take it; not in {main} yet',
+  'outcome.landedAlone': 'not checked, and is in {main}',
+  'outcome.rejectedAlone': 'the project\'s own checks did not pass, thrown away',
   'outcome.refused': 'the person did not take it',
   'outcome.rejected': 'did not pass the check, thrown away',
   'outcome.empty': 'nothing was changed',
@@ -520,7 +551,7 @@ const en = {
   'agent.elsewhere': '{role}: "{agent}" is not on the machine the project is on',
   'blocked.moving': '{main} kept moving while this was being merged',
   'blocked.dirty': '{main} is checked out in {dir} with changes that are not committed',
-  'blocked.unkept': 'it passed its check, and could not be kept in {dir}: {why}\nThe iteration has it in its own directory alone. Once that is put right, accept it, or leave it: it is tried again',
+  'blocked.unkept': 'it is done, and could not be kept in {dir}: {why}\nThe iteration has it in its own directory alone. Once that is put right, accept it, or leave it: it is tried again',
   'blocked.gone': '{main} is checked out in {dir}, which is gone; run git worktree prune in the project',
   'blocked.forward': '{main} could not be moved forward: {why}',
   'blocked.refused': '{remote} did not take the push: {why}',
@@ -551,6 +582,7 @@ const en = {
   'err.entry.gone': 'job #{n} is not on the list any more',
   'err.entry.doing': 'job #{n} is being done already',
   'err.entry.waiting': 'job #{n} is done already',
+  'err.entry.judged': 'job #{n} has been checked already, nothing was changed',
   'err.cron.bad': '"{cron}" is not a time that comes again. It takes five fields: minute, hour, day of the month, month, day of the week',
   'err.cron.never': '"{cron}" never comes',
   'err.hours.same': 'The hours begin and end at {at}. To have it work around the clock switch them off; for all of some days set 00:00 to 23:59',
@@ -583,6 +615,7 @@ const en = {
   'job.moment': 'under a minute',
   'job.is.merging': 'Being merged',
   'job.is.waiting': '**Waiting for you to take it**',
+  'job.unchecked': 'Not checked',
   'job.is.accepted': 'You took it; being merged',
   'job.is.blocked': '**Did not get into {main}, waiting for you**: {why}',
   'job.is.rework': 'You took it; it is reworked first',
@@ -591,6 +624,7 @@ const en = {
   'job.was.skipped': 'You called it off',
   'job.was.skippedWhy': 'You called it off: {why}',
   'job.was.rejected': 'Came to nothing: it did not pass the check',
+  'job.was.rejectedAlone': 'Came to nothing: the project\'s own checks did not pass',
   'job.was.empty': 'Came to nothing, nothing was changed: {why}',
   'job.was.conflict': 'Came to nothing: it collided with newer changes in {main} too often',
   'job.was.trouble': 'Came to nothing, trouble on the machine or with an agent: {why}',
@@ -605,6 +639,7 @@ const en = {
   'card.waiting': 'Waiting for you ({count}):',
   'card.landed': 'In {main} since the last card ({count}):',
   'card.asks': 'Waiting for your answer ({count}):',
+  'card.unchecked': ' (not checked)',
 };
 
 export type IterateMessageKey = keyof typeof en;
@@ -756,6 +791,9 @@ const zhCN: DictOf<typeof en> = {
     '- 要花钱的、不能撤回的、牵涉别人的、该由人决定的，用 ask 问。问完接着挑别的，不用等。\n' +
     '- 真没有值得做的就交 none，不要凑数。',
   'pick.fixed': '- 人定下的「每件活都要遵守的」「每次验收都要做的」，会自动附给那两个 agent，不用抄进活里。',
+  'pick.check.some':
+    '- 人允许你给简单的活免掉验收：错别字、改句话、一两行一眼就能看出对不对的。要免，就多写一项并写明理由：`check: 不用，<理由>`。没写理由的不算。拿不准就别写，照常验收。免了验收的，干活的 agent 会看到 `verify`，自己照着试一遍，所以那一项照样要写。',
+  'pick.check.none': '- 人把验收关掉了：每件活干完就合并，没有第三个 agent 验。干活的 agent 会看到 `verify`，自己照着试一遍，所以那一项照样要写。',
   'pick.handIn':
     '一件活跑一次，有几件跑几次，每次当场告诉你编号。前四项都要写；`touches` 是会改哪里，拿不准就不写：\n' +
     '```\n' +
@@ -848,6 +886,9 @@ const zhCN: DictOf<typeof en> = {
     '跑不了这些命令，就在回复最后放代码块，一件事一块，块里第一行写命令的词，比如 `iterate add`，下面写内容。',
 
 
+  'chat.check.some': '简单的活可以不验收，人允许你来定：四项写全时多加一项 `check: 不用，<理由>`。别的活验不验，由人在网页上改。',
+  'chat.check.none': '人把验收关掉了：每件活干完就合并，没有第三个 agent 验。要重新打开，一件或者全部，都由人在网页上改。',
+
   'work.rules': '每件活都要遵守的（人定的）',
   'work.how':
     '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
@@ -867,6 +908,13 @@ const zhCN: DictOf<typeof en> = {
     '```\n' +
     '有了提交就不能再交这个。跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate unneeded`，下面写原因。',
   'work.commit': '没有看到新的提交。做完了就提交；不用改，或者不该做，就不要提交，用 `fleetherd iterate unneeded` 交上来，写明原因。做不了，就不要提交，在回复里写明卡在哪、试过什么。',
+  'work.aloneTitle': '没有别人验',
+  'work.alone':
+    '你提交以后就直接合并，合并前没有别的 agent 再看。所以提交之前，自己像真正用它的人那样把成品用一遍，照下面的验法走完：\n\n{verify}\n\n' +
+    '最后一次回复的末尾，另起一行写 `试过：`，下面一行一条：做了什么 → 看到什么；没试到的也写上。这段话会记在这件活上，人就看它。',
+  'work.again': '这件没有别人验，所以在回复末尾的 `试过：` 下面再写一遍：做了什么，看到什么。',
+  'work.broken':
+    '你的改动放到最新的 {main} 上，项目自己的检查没过，而改之前是过的：\n\n{note}\n\n最新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，改好，提交。',
 
   'check.more':
     '# 还有两条\n' +
@@ -913,6 +961,13 @@ const zhCN: DictOf<typeof en> = {
   'jobs.shelf.accepted': '人收了，正在合并',
   'jobs.shelf.blocked': '没能进 {main}：{why}',
   'jobs.shelf.rework': '人收了，要先再改一次',
+  'jobs.noCheck': '不验收',
+  'jobs.unchecked': '没有验收',
+  'jobs.check.none': '验收：不验，干完就合并',
+  'jobs.check.was': '没有验收：合并前没有别的 agent 看过',
+  'jobs.check.wanted': '验收：要验，人定的',
+  'jobs.check.person': '（人定的）',
+  'jobs.check.main': '（主 agent：{why}）',
   'jobs.state.doing': '正在做',
   'jobs.state.waiting': '做好了，等人收',
   'jobs.state.queued': '排队',
@@ -956,7 +1011,7 @@ const zhCN: DictOf<typeof en> = {
   'refuse.noVerdictDue': '现在没有在验收的活，没有可以判的',
   'refuse.noEvidence': '判 pass 要有证据：把录屏、截图或命令输出放进 {evidenceDir}，再交一次',
   'refuse.action': 'iterate 只认 next、none、decline、ask、page、add、move、pause、unneeded、verdict，不认「{word}」',
-  'refuse.persons': '没有 `iterate {word}` 这个命令：开始、继续、收下、不收、定时间、定例行活、改设置、改方向、清空对话、结束、删除，只有人能做，在迭代的网页上点',
+  'refuse.persons': '没有 `iterate {word}` 这个命令：开始、继续、收下、不收、定时间、定例行活、定哪件不验收、改设置、改方向、清空对话、结束、删除，只有人能做，在迭代的网页上点',
   'refuse.paused': '已经是暂停的；只有人能让它继续，在网页上点',
   'refuse.verdictWord': '判定只有 pass、redo、drop，没有「{word}」',
   'refuse.empty': '没有内容；从标准输入给，或者写成最后一个参数',
@@ -996,6 +1051,11 @@ const zhCN: DictOf<typeof en> = {
   'took.evidenceLeft': '没有收作证据，太多或太大：{files}',
   'took.queued': '第 {n} 条排上队了',
   'took.rough': '第 {n} 条记进清单了，下次挑活时补全再做',
+  'took.noCheck.yes': '这件不验收：{why}',
+  'took.noCheck.why': '「不用验收」没采纳，因为没写理由。这件照常验收',
+  'took.noCheck.setting': '「不用验收」没采纳，在这里只有人能在网页上定。这件照常验收',
+  'took.noCheck.person': '「不用验收」没采纳，人定了这件要验。这件照常验收',
+  'took.noCheck.all': '不用写「不用验收」，人已经把验收全关了',
   'took.crossed': '第 {n} 条划掉了',
   'took.declined': '记下了，是第 {n} 条，不做；以后不用再查',
   'took.move': '第 {n} 条挪好了',
@@ -1013,6 +1073,7 @@ const zhCN: DictOf<typeof en> = {
   'record.commit': '提交：{commit}',
   'record.landed': '合并：{commit}',
   'record.sentBack': '退回：{count} 次',
+  'record.unchecked': '没有验收：合并前没有别的 agent 看过',
   'record.evidence': '证据，在网关那台机器的 {dir}：',
   'record.reason': '理由：',
   'record.asked': '要求',
@@ -1022,7 +1083,7 @@ const zhCN: DictOf<typeof en> = {
   'record.since': '（{at} 起）',
   'record.until': '（到 {at}）',
   'record.seconds': '{s} 秒',
-  'record.mergeMoved': '验完以后提交又变了',
+  'record.mergeMoved': '这时提交已经变了',
   'record.cut': '［后面还有 {n} 个字没有存］',
   'record.after': '合并后的命令跑成了{time}。',
   'record.afterFailed': '合并后的命令没跑成{time}：',
@@ -1042,6 +1103,9 @@ const zhCN: DictOf<typeof en> = {
 
   'outcome.waiting': '验收通过，在等人收下，还没进 {main}',
   'outcome.landed': '验收通过，已经进 {main}',
+  'outcome.waitingAlone': '做好了，没有验收，在等人收下，还没进 {main}',
+  'outcome.landedAlone': '没有验收，已经进 {main}',
+  'outcome.rejectedAlone': '项目自己的检查没过，已经扔掉',
   'outcome.refused': '人没有收',
   'outcome.rejected': '验收没过，已经扔掉',
   'outcome.empty': '没有做出改动',
@@ -1104,7 +1168,7 @@ const zhCN: DictOf<typeof en> = {
   'agent.elsewhere': '{role}：「{agent}」和项目不在同一台机器',
   'blocked.moving': '合并期间 {main} 一直有新提交',
   'blocked.dirty': '{main} 正签出在 {dir}，那里有没提交的改动',
-  'blocked.unkept': '验收过了，但存不进 {dir}：{why}\n现在只在迭代自己的目录里有这份成果。解决掉以后，可以收，也可以先放着，它会自己再存',
+  'blocked.unkept': '做好了，但存不进 {dir}：{why}\n现在只在迭代自己的目录里有这份成果。解决掉以后，可以收，也可以先放着，它会自己再存',
   'blocked.gone': '{main} 签出在 {dir}，但这个目录不在了；在项目里跑一下 git worktree prune',
   'blocked.forward': '{main} 没能往前移：{why}',
   'blocked.refused': '{remote} 没有收下推送：{why}',
@@ -1134,6 +1198,7 @@ const zhCN: DictOf<typeof en> = {
   'err.entry.gone': '第 {n} 件已经不在清单里了',
   'err.entry.doing': '第 {n} 件已经开始做了',
   'err.entry.waiting': '第 {n} 件已经做好了',
+  'err.entry.judged': '第 {n} 件已经验过了，没有改动',
   'err.cron.bad': '「{cron}」不是能重复的时间。要写五段：分 时 日 月 星期',
   'err.cron.never': '「{cron}」永远不会到',
   'err.hours.same': '干活时段的开始和结束都是 {at}。要全天都干，就把时段关掉；要某几天整天都干，写 00:00 到 23:59',
@@ -1165,6 +1230,7 @@ const zhCN: DictOf<typeof en> = {
   'job.moment': '不到 1 分钟',
   'job.is.merging': '正在合并',
   'job.is.waiting': '**等你收**',
+  'job.unchecked': '没有验收',
   'job.is.accepted': '你收了，正在合并',
   'job.is.blocked': '**没能进 {main}，等你处理**：{why}',
   'job.is.rework': '你收了，要先再改一次',
@@ -1173,6 +1239,7 @@ const zhCN: DictOf<typeof en> = {
   'job.was.skipped': '你叫停了',
   'job.was.skippedWhy': '你叫停了：{why}',
   'job.was.rejected': '没做成：验收没过',
+  'job.was.rejectedAlone': '没做成：项目自己的检查没过',
   'job.was.empty': '没做成，没有改出东西：{why}',
   'job.was.conflict': '没做成：和 {main} 上的新改动撞了太多次',
   'job.was.trouble': '没做成，机器或 agent 出了问题：{why}',
@@ -1187,6 +1254,7 @@ const zhCN: DictOf<typeof en> = {
   'card.waiting': '等你收下（{count} 件）：',
   'card.landed': '上张卡之后进了 {main}（{count} 件）：',
   'card.asks': '等你回答（{count} 个）：',
+  'card.unchecked': '（没有验收）',
 };
 
 export const tIterate: DomainTranslator<IterateMessageKey> = createTranslator({ en, 'zh-CN': zhCN });

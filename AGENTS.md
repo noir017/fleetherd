@@ -171,6 +171,7 @@ files named here (under `src/`, except `remote/*.go`).
    starts, goes on, accepts or deletes, and says which paths land without a tap (never what agents are run
    by), which scheduled task's results go on its list (`ScheduleTask.iterate`; what such a task runs is then a person's
    to change too) and what command runs once work is in (only for what the person took, unless they say more there).
+   Only the person has a job go in unchecked, or lets the main agent say so job by job (`needsCheck`); a pass without evidence is none.
    Where it talks with the person the main agent may add, order and pause, and cross off what an
    agent added (`mayDo`); only the person clears that talk.
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds

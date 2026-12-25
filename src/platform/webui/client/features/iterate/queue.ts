@@ -7,6 +7,7 @@ import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { schedAgo } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { checkText, renderCheckSwitch } from './check.js';
 import { detailRow, type RecordView, renderFailed, renderJobRecord } from './job-record.js';
 import { type RoutineDraft, renderRoutineFields, renderRoutines, routineProblem, type RoutinesView } from './routines.js';
 import { inZone, localOf, momentOf, renderMoment, stamp } from './when.js';
@@ -55,6 +56,8 @@ export interface QueueActions {
   timing(value: QueueState['timing']): void;
   /** `null`: as soon as it is its turn. */
   time(n: number, at: number | null): void;
+  /** Whether that one is checked. */
+  verify(n: number, need: boolean): void;
   foldCandidates(): void;
 }
 
@@ -305,8 +308,8 @@ function renderRow(view: QueueView, e: IteratePanelEntry, at: number): TemplateR
         ${unsafeHTML(icon('chevronDown'))}
       </button>
     </div>
-    <div class="it-next-sub">${renderWaits(view, e)}${renderFrom(e, now, actions)}</div>
-    ${e.crossable && !crossing && !timing ? renderActs(view, e, sorts) : nothing}${crossing ? renderCrossing(view, n, crossing.reason) : nothing}${timing ? renderTiming(view, e, timing) : nothing}
+    <div class="it-next-sub">${renderWaits(view, e)}${renderFrom(e, now, actions)}${checkText(e) ? html`<span data-it-check-text>${checkText(e)}</span>` : nothing}</div>
+    ${e.crossable && !crossing && !timing ? html`${renderCheckSwitch(e, state.sending.has(n), actions.verify)}${renderActs(view, e, sorts)}` : nothing}${crossing ? renderCrossing(view, n, crossing.reason) : nothing}${timing ? renderTiming(view, e, timing) : nothing}
     ${opened ? html`<div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false, tz }, () => actions.retry(n))}</div>` : nothing}
   </article>`;
 }

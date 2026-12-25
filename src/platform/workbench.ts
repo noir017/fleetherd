@@ -941,13 +941,15 @@ export interface IteratePanelItem {
   verify: string;
   state: ShelfState;
   note?: string;
-  /** The checking agent's words, and what it left as proof. */
+  /** The checking agent's words, and what it left as proof; of one that was not checked its worker's. */
   reason: string;
   files: EvidenceFile[];
   commit: string;
   base: string;
   changed: string[];
   sentBack: number;
+  /** No other agent looked at it. */
+  unchecked?: true;
   oldFailures?: string[];
   doneAt: number;
   /** Absent for a job from before each had topics of its own. */
@@ -975,6 +977,8 @@ export interface IteratePanelEntry {
   notBefore?: number;
   /** The routine it comes from. */
   routine?: string;
+  /** Whether it is checked, as things stand. `by`: who said so of this one; absent where it goes by the settings. `open`: the person can still say otherwise. */
+  check: { need: boolean; open: boolean; by?: 'person' | 'main'; why?: string };
   /** Whether the person can cross it off: not one that is being done or waits for them, which have buttons of their own. */
   crossable: boolean;
   picked?: Tally;
@@ -1048,10 +1052,12 @@ export type IteratePanelOp =
   /** The same of one that nobody has begun; `null`: as soon as it is its turn. */
   | { op: 'when'; item: number; at: number | null }
   /** A new one, or with its `id` one that is there, written anew. */
-  | { op: 'routine'; id?: string; cron: string; what: string; done?: string; verify: string; touches?: string[]; off?: boolean }
+  | { op: 'routine'; id?: string; cron: string; what: string; done?: string; verify: string; touches?: string[]; check?: boolean; off?: boolean }
   | { op: 'routineDrop'; id: string }
   /** To right before another, `null` for the end. One that is off the list by then is a conflict. */
   | { op: 'move'; item: number; before: number | null }
+  /** Whether that one is checked, also while it is being done: a check under way is called off. One whose check is over is a conflict. */
+  | { op: 'verify'; item: number; need: boolean }
   /** One that was begun meanwhile is a conflict. */
   | { op: 'cross'; item: number; reason?: string }
   /** `waiting` lists the unaccepted jobs the person was shown; any other list is a conflict. */

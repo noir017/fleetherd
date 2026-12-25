@@ -219,10 +219,18 @@ keeps it that narrow:
   at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
   credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
   checks). What it calls inside the project is a file a job may have changed. That is why it runs for what a person took and,
-  unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at. It is started once. `Iteration.after.ran` is on the disk before
+  unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at, which is one that
+was not checked and went in by itself, `afterAuto` or not (`owesAfter`). It is started once. `Iteration.after.ran` is on the disk before
   that, and a gateway that finds it without a result calls the run failed and starts nothing.
-- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
-  evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
+- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`), for one (`EntryBase.check`), or by
+  letting the main agent say it of a simple job it hands in, with its reason (`verify: 'some'`). `needsCheck`
+  (`core/iterate-check.ts`) is the one place that decides, and what the main agent said counts only while they let it. The
+  worker, the checker and everybody else have no way to it: no command, block or hand-in, and nothing that is said of a job which is
+  under way. A job without a check is on record as that, and never as one that passed (`core/iterate-check.test.ts` and
+  `daemon/iterate-check.test.ts`, "nobody else"). Do not take an agent's word for a check, and do not have a check left out because
+  its agent cannot be started, broke off or gave no verdict.
+- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and where a job is checked a pass
+  without evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
   git settings of its own (`daemon/iterate-repo.ts`), and takes a job by the id of its commit from the state, never by a
   name: neither a branch of the repository all copies share nor `refs/iterate/<id>/job/<n>` in the person's can be moved
   to have something else merged.

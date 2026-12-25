@@ -103,6 +103,8 @@ const EntrySchema = ItemSchema.extend({
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
   routine: z.string().optional(),
+  said: z.string().optional(),
+  check: z.object({ need: z.boolean(), by: z.enum(['person', 'main']), why: z.string().optional() }).strict().optional(),
   pickedIn: z.string().optional(),
 });
 
@@ -123,6 +125,7 @@ const RecordSchema = z
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
+    unchecked: z.literal(true).optional(),
     topics: JobTopicsSchema.optional(),
     picked: TallySchema.optional(),
     steps: z.array(StepSchema).optional(),
@@ -180,6 +183,7 @@ const RoutineSchema = z
     done: z.string().optional(),
     verify: z.string(),
     touches: z.array(z.string()).optional(),
+    check: z.boolean().optional(),
     off: z.literal(true).optional(),
     since: z.number(),
     last: z.object({ planned: z.number(), n: z.number().int().optional(), skipped: z.enum(['busy', 'missed', 'paused']).optional() }).strict().optional(),
@@ -215,6 +219,7 @@ const IterationSchema = z
         hours: z.object({ from: z.string(), to: z.string(), days: z.array(z.number().int()).optional() }).strict().optional(),
         after: z.string().min(1).optional(),
         afterAuto: z.literal(true).optional(),
+        verify: z.enum(['some', 'none']).optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
@@ -260,6 +265,7 @@ const IterationSchema = z
             at: z.number(),
             topics: JobTopicsSchema,
             steps: z.array(StepSchema),
+            unchecked: z.literal(true).optional(),
           })
           .strict()
       )

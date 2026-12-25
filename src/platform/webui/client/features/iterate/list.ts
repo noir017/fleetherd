@@ -309,6 +309,7 @@ export class IterateList implements Disposable {
         if (opening) this._host.element.querySelector<HTMLElement>(`#${timeId(this.id, value.n)}`)?.focus();
       },
       time: (n, at) => void this._time(n, at),
+      verify: this._verify,
       foldCandidates: () => {
         this._candidates = !this._candidates;
         paint();
@@ -333,6 +334,10 @@ export class IterateList implements Disposable {
     }
     paint();
   }
+
+  private readonly _verify = (n: number, need: boolean): void => {
+    void this._settle([n], { op: 'verify', item: n, need }).then(this._host.paint);
+  };
 
   private _routineActions(): RoutineActions {
     const { paint, run, reread, actions } = this._host;
@@ -504,6 +509,7 @@ export class IterateList implements Disposable {
       open: this._open,
       retry: this._retry,
       toTopic: (id) => ctx.topics.open(id),
+      verify: this._verify,
       skip: () => actions.skip(detail.row),
     };
     const { item, target } = this._drag;

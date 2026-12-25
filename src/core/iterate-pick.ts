@@ -44,6 +44,9 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   oldPage?: string;
 }
 
+/** What there is to know of the checks beside what is always so. */
+const checksText = ({ verify }: PickContext, where: 'pick' | 'chat', t: Say): string => (verify ? t(`${where}.check.${verify}`) : '');
+
 /** What an agent at either of the main agent's desks goes by. `records` are all there are; `oldPage` is what is on the page while that is still the one of before (`Iteration.oldPage`). */
 export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'locale' | 'tz' | 'routines'> & { records: readonly IterateRecord[]; oldPage?: string }): PickContext {
   const { records, oldPage, ...how } = o;
@@ -63,6 +66,7 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
     asks: it.asks,
     ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
     ...(it.settings.rules ? { fixed: true } : {}),
+    ...(it.settings.verify ? { verify: it.settings.verify } : {}),
     goal: goalOf(it.settings.look),
     ...(it.pick?.room !== undefined ? { room: it.pick.room } : {}),
     ...(oldPage !== undefined ? { oldPage } : {}),
@@ -107,7 +111,7 @@ export function pickMessage(c: PickContext): string {
     c.asks.length ? section(t('main.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
     c.full && c.room !== 0 ? fullSection(c.full, t) : '',
     section(t('pick.todoTitle'), todoOf(c, t)),
-    section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
+    section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : '', checksText(c, 'pick', t)].filter(Boolean).join('\n')),
     section(t('main.handInTitle'), t('pick.handIn')),
   ]);
 }
@@ -158,7 +162,7 @@ export function chatBrief(c: PickContext, dir: string): string {
     wordsOf(c, t),
     // The first thing said there counts for the answer to all of them (iterate-reduce.ts `said`).
     c.asks.length ? section(t('chat.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
-    section(t('chat.howTitle'), t('chat.how')),
+    section(t('chat.howTitle'), joined([t('chat.how'), checksText(c, 'chat', t)])),
   ]);
   return openedIn(dir, all, c.locale);
 }
