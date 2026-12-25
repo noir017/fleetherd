@@ -364,7 +364,8 @@ fills in the id. A directory is a path on the machine the task runs on and must 
 checked there before anything is stored. The conversation the task posts to gets the card, and a
 task moved elsewhere also tells the conversation it left. A task that is running cannot be edited
 until the run ends, and one that has expired or had its one run cannot be edited at all. Closing a
-form with changes asks first. On a phone the same list is a drawer from the right, with the chat
+form with changes asks first, and so does its **Cancel**, where **Discard changes** (**Discard new
+task** for a new one) throws them away. On a phone the same list is a drawer from the right, with the chat
 still visible behind it and a tap on the dimmed area to close it. A task that runs in a new or daily
 session opens topics; **Sessions**, the button below the clock, lists them. The ordinary topic list has
 only those that ask you something, wait for your go-ahead or failed, with a clock in front of the title,

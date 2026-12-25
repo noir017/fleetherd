@@ -1159,6 +1159,52 @@ describe('features/skills editor: text that is not saved', () => {
 });
 
 // Security invariant 8, for the files beside SKILL.md: the gateway refuses, and the page says so.
+describe('features/skills editor: what the button of its question says', () => {
+  afterEach(() => {
+    setLocale('en');
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  type Opened = Awaited<ReturnType<typeof openSkillEditor>>;
+  const REVERT = '[data-revert="112233445566"]';
+  const shown = (e: Opened) => [e.openFile(), e.box.value];
+  const sent = (e: Opened) => e.h.opCalls.map((op) => op.action).filter((action) => action !== 'show');
+  const unsaved = async (e: Opened): Promise<void> => e.type('main, edited');
+  const onFileA = (e: Opened): Promise<void> => e.click(FILE_A);
+  const nothing = async (): Promise<void> => undefined;
+
+  it.each([
+    ['another file, over unsaved text', 'en', unsaved, FILE_A, ['Discard the unsaved changes to beta-library?', 'Cancel', 'Discard changes'], ['references/a.md', 'aaa'], []],
+    ['another file, over unsaved text', 'zh-CN', unsaved, FILE_A, ['放弃对 beta-library 的未保存更改吗？', '取消', '放弃修改'], ['references/a.md', 'aaa'], []],
+    ['New file, over unsaved text', 'en', unsaved, NEW_FILE, ['Discard the unsaved changes to beta-library?', 'Cancel', 'Discard changes'], [null, ''], []],
+    ['Remove file', 'en', onFileA, '[data-sop="remove-file"]', ['Remove references/a.md from "beta-library"? The previous version stays in its history.', 'Cancel', 'Remove file'], ['SKILL.md', 'main'], ['remove-file']],
+    ['Remove file', 'zh-CN', onFileA, '[data-sop="remove-file"]', ['确定从“beta-library”中移除 references/a.md 吗？之前版本仍保留在历史中。', '取消', '移除文件'], ['SKILL.md', 'main'], ['remove-file']],
+    ['Restore this version', 'en', nothing, REVERT, ['Restore the files from before this change? It is recorded as a new change, and can itself be reverted.', 'Cancel', 'Restore files'], ['SKILL.md', 'main'], ['revert']],
+    ['Restore this version', 'zh-CN', nothing, REVERT, ['确定恢复到此变更之前的文件状态吗？该操作会记录为一次新变更，且可再次回退。', '取消', '恢复文件'], ['SKILL.md', 'main'], ['revert']],
+  ] as const)('is what a yes does: %s (%s)', async (_what, locale, before, press, says, after, does) => {
+    setLocale(locale);
+    const e = await openSkillEditor({ confirm: undefined });
+    await before(e);
+    const was = shown(e);
+    const dialog = () => document.querySelector<HTMLElement>('.fh-dialog');
+    const button = (action: string) => dialog()!.querySelector<HTMLButtonElement>(`[data-dialog-action="${action}"]`)!;
+
+    await e.click(press);
+    expect(dialog()!.querySelector('.fh-dialog-title')?.textContent).toBe('beta-library');
+    expect([dialog()!.querySelector('.fh-dialog-body')!.textContent!.trim(), button('cancel').textContent, button('confirm').textContent]).toEqual(says);
+    button('cancel').click();
+    await flushMicrotasks();
+    expect([dialog(), shown(e), sent(e)]).toEqual([null, was, []]);
+
+    await e.click(press);
+    button('confirm').click();
+    await flushMicrotasks();
+    expect([dialog(), shown(e), sent(e)]).toEqual([null, after, does]);
+    e.cleanup();
+  });
+});
+
 describe('features/skills editor: a file that is not SKILL.md, changed elsewhere', () => {
   afterEach(() => {
     document.body.innerHTML = '';

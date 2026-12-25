@@ -830,11 +830,12 @@ class SkillEditorPanel implements SkillPanelComponent {
     return this._cmHandle ? this._cmHandle.getDoc() : this._textarea.value;
   }
 
-  private async _confirmAction(message: string): Promise<boolean> {
+  private async _confirmAction(message: string, confirmLabel: string): Promise<boolean> {
     if (this._deps.confirm) return Boolean(await this._deps.confirm(message));
     return openConfirmDialog({
       title: this._st.name || tr('skills.title'),
       body: message,
+      confirmLabel,
       danger: true,
       overlays: this._deps.overlays,
       doc: this._deps.doc,
@@ -848,7 +849,7 @@ class SkillEditorPanel implements SkillPanelComponent {
       go();
       return;
     }
-    void this._confirmAction(question).then((yes) => {
+    void this._confirmAction(question, tr('files.discardChanges')).then((yes) => {
       if (yes && !this._disposed) go({ path: this._st.draftPath, content: this._st.draftContent });
     });
   }
@@ -965,7 +966,10 @@ class SkillEditorPanel implements SkillPanelComponent {
     const targetPath = this._st.draftPath.trim();
     if (!targetPath || targetPath === 'SKILL.md') return;
     const skillName = this._st.detail.skill.name;
-    const ok = await this._confirmAction(tr('skills.confirmRemoveFile', { path: targetPath, name: skillName }));
+    const ok = await this._confirmAction(
+      tr('skills.confirmRemoveFile', { path: targetPath, name: skillName }),
+      tr('skills.removeFile'),
+    );
     if (this._disposed || !ok) return;
     const givenUp: Draft = { path: this._st.draftPath, content: this._st.draftContent };
     this._st.saving = true;
@@ -985,7 +989,7 @@ class SkillEditorPanel implements SkillPanelComponent {
   private async _revertEntry(id: string): Promise<void> {
     if (this._disposed || !this._st.detail || this._st.saving) return;
     const skillName = this._st.detail.skill.name;
-    const ok = await this._confirmAction(tr('skills.confirmRevert'));
+    const ok = await this._confirmAction(tr('skills.confirmRevert'), tr('skills.restoreFiles'));
     if (this._disposed || !ok) return;
     this._st.saving = true;
     this._st.error = null;
