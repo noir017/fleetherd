@@ -445,7 +445,10 @@ the web UI. What holds it:
   one of those agents, the `hosted` ones (`ExternalCalls.owned`) — and reaches a sub-task only
   through the platform's record of its parent. (A trusted caller's `schedule`, `send_file`,
   `messages` and `gateway` calls are not held to that: they name any conversation, as an agent's
-  `--channel` does.) Another caller's topic and a topic that does not exist get the same refusal. A
+  `--channel` does.) `tasks list` without a topic names the hosted topics with a turn going, so that
+  an agent whose web page dropped its first message finds its own: every one is asked of `owned`, so
+  it names none the caller could not act from already, and the message being answered is shown only to
+  a caller that has `sessions`. Another caller's topic and a topic that does not exist get the same refusal. A
   caller holds at most `MAX_TOPICS_PER_CALLER` topics (`daemon/external-calls.ts`): the web UI
   evicts the oldest unstarred topic to make room, and a caller opening topics in a loop must not
   push out the person's.

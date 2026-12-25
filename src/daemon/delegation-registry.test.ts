@@ -496,6 +496,27 @@ describe('a sub-agent’s topic (openTask, handTo)', () => {
     expect(r.sent.at(-1)).toEqual({ to: 'main/new1', text: `${header}\n\nstop that`, kind: 'dispatch' });
   });
 
+  it('lists the conversations with a turn going, the newest first, and none whose turn has ended', async () => {
+    const r = rig({ hold: true });
+    live = r.registry;
+    expect(r.registry.runningTurns()).toEqual([]);
+    r.registry.route(inbound('first', 'aa'));
+    await vi.waitFor(() => expect(r.prompts).toHaveLength(1), WAIT);
+    await new Promise((done) => setTimeout(done, 5));
+    r.registry.route(inbound('second', 'bb'));
+    await vi.waitFor(() => expect(r.prompts).toHaveLength(2), WAIT);
+    const running = r.registry.runningTurns();
+    expect(running.map((t) => [t.platformId, t.address.thread])).toEqual([['web', 'bb'], ['web', 'aa']]);
+    expect(running[0]!.since).toBeGreaterThan(running[1]!.since);
+    r.registry.dispose();
+
+    const done = rig();
+    live = done.registry;
+    done.registry.route(inbound('short', 'cc'));
+    await vi.waitFor(() => expect(done.activity.at(-1)?.a?.outcome).toMatchObject({ kind: 'done' }), WAIT);
+    expect(done.registry.runningTurns()).toEqual([]);
+  });
+
   it('says joined only when the running harness really takes mid-turn input', async () => {
     const r = rig({ hold: true, steer: true });
     live = r.registry;

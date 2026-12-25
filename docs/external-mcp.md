@@ -59,7 +59,7 @@ Four tools, and only the ones listed for it:
   | `open` | opens a topic of its own in the web UI, named `[<caller>] <title>`; returns its id |
   | `agents` | who can take a sub-task, and the directories each can start in; with `agent`, that one in full — its models, every setting with its values and notes, its permission level, how busy it is (a session of it is started to ask, running no prompt) |
   | `new` | proposes one sub-task in that topic: `topic`, `agent`, `text` (and `cwd`, `title`, `model`, `option` — the agent's own settings as `key=value`, comma-separated, e.g. `account=alice@example.com`) |
-  | `list` | with `topic`, its sub-tasks and where each stands; without, the caller's own topics |
+  | `list` | with `topic`, its sub-tasks and where each stands; without, the caller's own topics, and the topics where one of its `agents:` is answering now |
   | `status` / `read` / `stop` | one sub-task, by the topic id `list` printed; `read` with `reply: true` is what it concluded |
 
   There is no way to write into a running sub-task, send a file, or schedule anything.
@@ -87,7 +87,9 @@ When a caller also lists `agents:` (e.g. `agents: [gemini-task]`, matching both 
 win regardless of order), a hosted `connect` agent running in a live topic can pass that topic's id
 directly to `tasks new` / `list` instead of calling `open`. Proposals still wait on a Start card
 and `task-send` remains disabled, while sub-tasks attach under that conversation and notify the
-bound agent there when they finish.
+bound agent there when they finish. It is told the id in its first message; when the web page shortened
+the conversation and it no longer knows it, `tasks list` without a topic shows where these agents are
+answering now, with the title and, for a caller that also has `sessions`, the message being answered.
 
 `agents:` is also how the gateway knows a `connect` agent has this caller's tools at all: only an
 agent some caller lists is told its topic (for `tasks` and `schedule`) and its resident skills (for `skills`) in

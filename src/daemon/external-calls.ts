@@ -4,6 +4,7 @@ import { matchesCallerAgent } from '../config/mcp-callers.js';
 import { addressOf, formatAddress, parseTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
+import { oneLine } from '../core/schedule.js';
 import type { ExternalAction, SessionsCommand } from '../ipc/external-tools.js';
 import type { McpToolText } from '../ipc/mcp-rpc.js';
 import type { IpcAction, TaskAgentDetail, TaskAgentsResult, TaskListResult } from '../ipc/protocol.js';
@@ -11,6 +12,7 @@ import { libraryLine } from '../ipc/tools.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, InboundMessage } from '../types.js';
 import { formatLaneTitle } from '../core/lane-title.js';
+import type { RunningTurn } from './conversation-context.js';
 import type { Delegation, TopicAt } from './delegation.js';
 import type { ExternalCaller } from './external-mcp.js';
 import type { ExternalTopic, ExternalTopics } from './external-topics.js';
@@ -47,11 +49,19 @@ const EXTERNAL_PLACE = 'external';
  */
 export const MAX_TOPICS_PER_CALLER = 10;
 
+const ANSWERING_HELP =
+  'answering: topics where an agent that calls through here is answering now. When asked (or title) is what you are answering, ' +
+  'you are that agent and this is the topic you are in: pass it as topic, and open no other. When none is, you are in no topic here.';
+
 export interface ExternalCallsDeps {
   config: Config;
   platforms: Map<string, PlatformAdapter>;
   topics: ExternalTopics;
   conversationAt(platform: string, address: ConversationAddress): { key: ConversationId; agent?: string } | undefined;
+  /** Conversations with a turn going now, the newest first. */
+  runningTurns(): RunningTurn[];
+  /** A conversation's title, and the last message its agent was given. */
+  about(key: ConversationId): { title?: string; asked?: string };
   delegation: Pick<Delegation, 'handleExternal' | 'externalAgents' | 'externalAgent' | 'stopOpened'>;
   skills: Pick<SkillLibrary, 'search' | 'show' | 'categories'>;
   /** Read-only conversation library queries (`sessions list/search/read`). */
@@ -285,8 +295,13 @@ export class ExternalCalls {
     });
   }
 
-  /** `tasks list` without a topic: the caller's coordination topics that are still there. */
+  /**
+   * `tasks list` without a topic: the caller's coordination topics that are still there, and the
+   * hosted ones with a turn going. A web agent is told its topic once, in its first message, and a
+   * web page that shortens the context drops that (2026-12-25): this is where it looks next.
+   */
   private async topicsOf(caller: ExternalCaller): Promise<string> {
+    const answering = this.answeringNow(caller);
     const rows: Array<Record<string, unknown>> = [];
     for (const t of this.deps.topics.of(caller.name)) {
       if (!this.present(t)) continue;
@@ -301,8 +316,34 @@ export class ExternalCalls {
       const busy = list.tasks.filter((r) => r.stage === 'working' || r.stage === 'retrying').length;
       rows.push({ topic: `${t.platform}:${formatAddress(t.address)}`, title: t.title, opened: t.openedAt, subtasks: list.total, working: busy });
     }
-    if (rows.length === 0) return encode({ count: 0, note: 'you have no topics here; open one first' });
-    return encode({ topics: rows, help: 'list with a topic shows its sub-tasks.' });
+    if (rows.length === 0 && answering.length === 0) return encode({ count: 0, note: 'you have no topics here; open one first' });
+    return encode({
+      ...(answering.length ? { answering } : {}),
+      ...(rows.length ? { topics: rows } : {}),
+      help: [...(answering.length ? [ANSWERING_HELP] : []), 'list with a topic shows its sub-tasks.'],
+    });
+  }
+
+  /**
+   * The hosted topics with a turn going: which of them is calling cannot be told, as every agent
+   * behind one caller shares its token, so each says what it is answering. Asked of `owned`, so none
+   * is named that the caller could not act from, and the message only where `sessions` reads it too.
+   */
+  private answeringNow(caller: ExternalCaller): Array<Record<string, string>> {
+    if (!caller.agents?.length) return [];
+    return this.deps.runningTurns().flatMap((t) => {
+      const topic = `${t.platformId}:${formatAddress(t.address)}`;
+      try {
+        if (!this.owned(caller, topic).hosted) return [];
+      } catch {
+        return [];
+      }
+      const { title, asked } = this.deps.about(t.key);
+      const agent = this.deps.conversationAt(t.platformId, t.address)?.agent ?? '';
+      const row: Record<string, string> = { topic, agent, title: title ?? '', since: new Date(t.since).toISOString() };
+      if (caller.tools.includes('sessions')) row['asked'] = oneLine(asked ?? '');
+      return [row];
+    });
   }
 
   /** Whether a recorded topic is still on its platform; a deleted one is forgotten. */

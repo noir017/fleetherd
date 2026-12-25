@@ -1640,6 +1640,16 @@ export class HistoryStore {
     }
   }
 
+  /** The last message a conversation's agent was given, by the key `conversations.json` uses. */
+  lastAsked(key: string): string | undefined {
+    const session = this.sessionOf(key);
+    if (!session) return undefined;
+    const row = this.requireDb()
+      .prepare("SELECT text FROM messages WHERE session_id = ? AND role = 'user' ORDER BY ts DESC, id DESC LIMIT 1")
+      .get(session.id) as { text: string } | undefined;
+    return row?.text;
+  }
+
   /**
    * Resolve a session reference (`#id`, `id`, key, or unambiguous 8-char short topic id).
    * Unlike `sessionOf`, ambiguity errors propagate so callers can ask for a fuller id.
