@@ -22,7 +22,9 @@ All notable changes to this project are documented here. The format is based on
   was in **Sessions** not at all. Now each run is there, one topic per run or one a day, with its exit code, duration and
   output, and you can go on in it. `--notify` says only which runs you are told of, and when you are is as before: the
   others are not unread, not pushed, not marked failed, and folded as **Quiet runs** in their task's group. A task keeps
-  30 of them, and when the topic list is full they are the first to go. Other chat apps get what they got. See
+  30 of them, and when the topic list is full they are the first to go. In a full list one never takes the place of a
+  conversation, of a failure or a result you have not read: it has no topic then, and the task's page says so. Other chat
+  apps get what they got. See
   [Scheduled tasks](docs/scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui).
 
 ### Changed
