@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.121.0] - 2026-12-25
+
 ### Added
 
 - **You can have an agent change an iteration for you.** Tell the one you are talking with, in any topic, "two jobs at a
