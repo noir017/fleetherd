@@ -338,7 +338,9 @@ of them.
 - **An older state is made into this one's shape when it is read** (`fromOlder`), so nothing else has to know that
   there was another. A job goes on from where it was; of the main agent's part what it had handed in is on the list, and
   the rest is done over by the first picking: `iterate-store.test.ts` has states that gateways of
-  3.109.0, 3.113.0 and 3.115.0 wrote in every phase (`daemon/fixtures/`). A new version of the state needs its own.
+  3.109.0, 3.113.0, 3.115.0 and 3.117.0 wrote in every phase (`daemon/fixtures/`). A new version of the state needs its
+  own. Version 3 differs from this one by a reason to pause alone (`fromLast`), and its schema does not take that:
+  a file that has it is damaged.
 - **A job carries what is its own**: the topics it is done and checked in (`topics`, by address) and what
   happened to it so far (`steps`). They stay with it on the shelf and when it is taken up again. Once nothing
   more happens to it, its topics are in `gone` until they are off the list (`cleared`), its steps in `over`
@@ -353,6 +355,13 @@ of them.
   page. A record written again from there is short, and whoever keeps the log puts back what the line before had
   (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how
   much is missing.
+- **The person's command for once work is in is owed with the landing, in the same event** (`Iteration.after`,
+  `iterate-after.ts`), so a crash between the two is none. Only for a job they took (`accepted`), or with `afterAuto` for any.
+  What goes in before it began joins the one that is owed, and it waits for all that is `accepted`, not for what has to go back
+  to the worker (`afterOwed`). `ran` is set right before the command starts: with it and no result nobody can say what
+  happened, and it is not owed again. What came of a run is on the record of each of its jobs, and what may be run again is read from
+  there (`failedAfter`), so `after` in the state always means owed or running. A failure is a pause over any there is; the
+  next run that goes through ends that pause, and only that one.
 - **A merge begins with an event of its own** (`merging`), or one that is called off would leave no trace, and is
   one step however often it is tried again. A step begins when its agent is asked; one that was called off before
   that, with its copy being made ready, begins when it was due. The wait begins when the job is shelved and ends when the person

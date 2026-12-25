@@ -115,6 +115,7 @@ const PAUSES = {
   foreign: 'iter.pause.foreign',
   agent: 'iter.pause.agent',
   topic: 'iter.pause.topic',
+  after: 'iter.pause.after',
 } as const satisfies Record<NonNullable<IteratePanelRow['pause']>['why'], MessageKey>;
 
 const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why'], MessageKey>>> = {

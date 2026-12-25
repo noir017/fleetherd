@@ -79,7 +79,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `iterate-service.ts` | [Iterations](#iterations): asks `core/iterate.ts` what is due, does it, feeds the answer back; the hooks that tell it a turn is over, the messages to its three agents, their hand-ins |
-| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged. A file of an older version is written in this one's shape as it is loaded, and kept beside it as it was (`<id>.json.v2`): once, never written over, gone with the iteration |
+| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged. A file of an older version is written in this one's shape as it is loaded, and kept beside it as it was (`<id>.json.v3`): once, never written over, gone with the iteration |
 | `iterate-git.ts` | What an iteration does with the copies it works in on the project's machine: putting them at a commit, merging, the project's own checks, landing, keeping what passed, and commits that went around it |
 | `iterate-repo.ts` | The one repository those copies are working trees of: the way in for every command, making it, making it anew, and what an older version left |
 | `iterate-tree.ts` | The names of the copies (`copyDir`), and the scripts for them and their repository |
@@ -928,6 +928,21 @@ left running does so only while nothing is committed or handed in. A hand-in end
 - **A gateway that is stopping** (`hold`) takes in what ends and begins nothing. The project's checks
   are cut off and run again. The turn of an agent on a host goes on into the next process like any other
   (`handover.ts`).
+
+**The person's command for once work is in** (`settings.after`; `runAfter`) comes right after the landings, in the same queue
+for `merge/`, so nothing is merged while it runs, and nothing else waits for it. Where it runs is said in one place,
+`IterateCopies.after`: put at the commit with its dependencies like anything that is judged there, and emptied afterwards.
+
+- **Until `begins` was asked it did not run**, and whatever went wrong is tried again like a landing (`afterFails`): the
+  machine is waited for, an install that fails is tried again three times, and a job taken meanwhile goes in first.
+- **From there on it is never started again by the gateway.** That it is begun has to be on the disk first, and synced
+  (`IterateStore.holds`), or it is not. An answer that does not come is a failure that says so: the
+  link to the host is gone for good, or the process is. The next process finds `ran` with no result (`start`). What was cut off
+  with a killed gateway may still be running. It is let finish, and ended only when its copy is used again (`endUnfinished`),
+  so never are there two.
+- **A restart waits for it** (`commandsRunning`, `restart-drain.ts`), as for a scheduled command on this machine: a check can
+  be done over, this cannot. Deleting the iteration ends it; pausing and ending do not. An iteration that has ended has nothing to pause: there a failure
+  is told in the main topic alone.
 
 **What it may do to the project** (`iterate-git.ts`, where each rule stands beside its command). The
 person's repository is read, and written in three places: refs of its own under `refs/iterate/<id>/`, the

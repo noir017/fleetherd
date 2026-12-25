@@ -86,7 +86,7 @@ import { ExternalTopics } from './external-topics.js';
 import { packageVersion } from '../remote/binaries.js';
 import { encode } from '@toon-format/toon';
 import type { ScheduleStore } from './schedule-store.js';
-import { DRAIN_LIMIT_MS, describeInProgress, nothingInProgress, whenIdle, type InProgress } from './restart-drain.js';
+import { countOf, DRAIN_LIMIT_MS, describeInProgress, nothingInProgress, whenIdle, type InProgress } from './restart-drain.js';
 import { envOf } from '../legacy-name.js';
 import { RELOAD_POD_TIMEOUT_MS, type AskOutcome, type DaemonContext } from './daemon-context.js';
 import { localWorkspace, remoteWorkspace } from './workspace.js';
@@ -672,7 +672,7 @@ export class Daemon {
 
   private inProgress(): InProgress {
     // A scheduled agent run is a turn, counted there once its host is there; a bash run on a host is handed over (letGoOfRuns).
-    return { turns: this.registry.turnsInProgress(), runs: this.schedules?.runsHoldingRestart() ?? 0 };
+    return { turns: this.registry.turnsInProgress(), runs: this.schedules?.runsHoldingRestart() ?? 0, commands: this.iterates?.commandsRunning() ?? 0 };
   }
 
   private beginDrain(): boolean {
@@ -682,7 +682,7 @@ export class Daemon {
     this.schedules?.scheduler.hold();
     this.iterates?.hold();
     console.log(
-      `[daemon] received SIGTERM with ${describeInProgress(now)} in progress: stopping once ${now.turns + now.runs === 1 ? 'it finishes' : 'they finish'}, at most ${DRAIN_LIMIT_MS / 60_000} min. Another SIGTERM, or SIGINT, stops now.`
+      `[daemon] received SIGTERM with ${describeInProgress(now)} in progress: stopping once ${countOf(now) === 1 ? 'it finishes' : 'they finish'}, at most ${DRAIN_LIMIT_MS / 60_000} min. Another SIGTERM, or SIGINT, stops now.`
     );
     this.drainCancel = whenIdle(
       () => this.inProgress(),

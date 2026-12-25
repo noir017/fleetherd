@@ -178,6 +178,16 @@ export interface MergeOptions {
   signal: AbortSignal;
 }
 
+export interface AfterOptions {
+  /** Told right before the command starts, for the command to run: from there on nobody can say that it did not. Throws to call it off. */
+  begins(): string;
+  env: Record<string, string>;
+  setup?: string;
+  /** The project's latest commit: what the repository is made anew on, should it have to be. */
+  main: string;
+  signal: AbortSignal;
+}
+
 export class IterateCopies {
   /** What was left running and is in the log already, by its number and when it began. */
   private readonly toldLeft = new Set<string>();
@@ -717,6 +727,25 @@ export class IterateCopies {
       runs.push({ command, ok, output: ok ? '' : outputOf(r) });
     }
     return { runs };
+  }
+
+  /**
+   * The person's command for once work is in: in the copy that is merged in, at the commit they took, with its
+   * dependencies. Whatever is thrown before `begins` was asked, the command did not run.
+   */
+  async after(sha: string, o: AfterOptions): Promise<CheckRun> {
+    this.latest = o.main;
+    try {
+      const failed = await this.dependencies('merge', sha, o.setup, o.signal);
+      if (failed) throw new Error(`${failed.command}\n${failed.output}`);
+      const command = o.begins();
+      const r = await this.bash(command, 'merge', o.signal, o.env);
+      const ok = r.exitCode === 0 && !r.timedOut;
+      const how = r.timedOut || !r.tail.trim() ? '' : `${r.exitCode === null ? 'ended by a signal' : `exit ${r.exitCode}`}\n`;
+      return { command, ok, output: ok ? '' : `${how}${outputOf(r)}` };
+    } finally {
+      if (!o.signal.aborted) await this.trim(EMPTY, 'merge');
+    }
   }
 
   // ── landing ──

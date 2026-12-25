@@ -16,7 +16,7 @@ import {
   type TurnKind,
 } from './iterate.js';
 import { withoutNotes } from './iterate-hand-in.js';
-import { clip, stepsText, withMore, type AskedJob, type JobStep } from './iterate-record.js';
+import { clip, spanText, stepsText, withMore, type AfterResult, type AskedJob, type JobStep } from './iterate-record.js';
 import type { Say } from './iterate-reduce.js';
 import { noteOf } from './iterate-tally.js';
 import { joined, oneLine, section } from './iterate-text.js';
@@ -158,7 +158,7 @@ export function sayText(it: Iteration, say: Say, locale: Locale): string {
       question: joined([say.ask.question, say.ask.options.map((o) => `- ${o}`).join('\n')]),
     });
   }
-  if (say.kind === 'draftFailed') return tIterate(locale, 'say.draftFailed', { note: say.note });
+  if (say.kind === 'draftFailed' || say.kind === 'afterFailed') return tIterate(locale, `say.${say.kind}`, { note: say.note });
   const why = tIterate(locale, `pause.${say.why}`, { count: say.count ?? 0, main: it.project.branch });
   return tIterate(locale, 'say.paused', { why, note: say.note ? `\n\n${say.note}` : '' });
 }
@@ -201,8 +201,14 @@ export function recordText(r: IterateRecord, o: { branch: string; locale: Locale
     r.words ? section(t('jobs.words'), r.words) : '',
     r.asked ? askedText(r.asked, t) : '',
     stepsText(r.steps ?? [], { ...o, but: from }),
+    r.after ? afterText(r.after, o.tz, t) : '',
     reason ? `${t('record.reason')}\n${withMore(reason, r.noteMore, t)}` : '',
   ]);
+}
+
+/** What came of the person's command after the job was in. */
+function afterText({ ok, note, ...times }: AfterResult, tz: string, t: Say1): string {
+  return [t(ok ? 'record.after' : 'record.afterFailed', { time: spanText(times, tz, t) }), ...(note ? [note] : [])].join('\n');
 }
 
 /**

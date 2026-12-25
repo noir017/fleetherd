@@ -149,7 +149,7 @@ all of it: pressing Start on its page. That covers the agents chosen for its thr
 else, and only the person can change who they are, on the page or as the default in `/setting`. What
 keeps it that narrow:
 
-- Creating, starting, changing, going on, accepting and deleting come from the page's routes only
+- Creating, starting, changing, going on, accepting, running the command for once work is in again and deleting come from the page's routes only
   (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
   (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
   page of what was found out, the main agent's own notes, which nothing but itself goes by: `iterate page` with a
@@ -212,6 +212,14 @@ keeps it that narrow:
   of them or is documentation, and only with every check of the project passing. What agents are run by, a
   skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
   rules or the project's CI. No command, tool or hand-in reaches the list.
+- The command that runs once work is in (`settings.after`, 2026-12-24) is written, switched on for what goes in
+  by itself (`afterAuto`, off by default) and run again on the page alone. No reverse command, hand-in or block has a field for it,
+  and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets
+  at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
+  credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
+  checks). What it calls inside the project is a file a job may have changed. That is why it runs for what a person took and,
+  unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at. It is started once. `Iteration.after.ran` is on the disk before
+  that, and a gateway that finds it without a result calls the run failed and starts nothing.
 - The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
   evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
   git settings of its own (`daemon/iterate-repo.ts`), and takes a job by the id of its commit from the state, never by a

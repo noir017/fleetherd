@@ -46,7 +46,7 @@ export function parseHandIn(words: readonly string[], body: string, locale: Loca
 }
 
 /** What an agent may take for a command, and only the person can do, on the page (security invariant 6). As ipc/commands.ts has them, which no import reaches from here. */
-const PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction|routines?|when|at|time|hours|look|schedule|cron)$/i;
+const PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction|after|routines?|when|at|time|hours|look|schedule|cron)$/i;
 
 interface Wrong {
   refused: IterateMessageKey;

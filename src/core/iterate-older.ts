@@ -1,15 +1,23 @@
 import type { ConversationAddress } from '../types.js';
 import { titleOf } from './iterate-text.js';
 import { addUp, NO_TURNS, type Tally } from './iterate-usage.js';
-import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateItem, type IterateTurn, type Iteration, type Owed, type Phase, type Role } from './iterate.js';
+import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateItem, type IterateTurn, type Iteration, type Owed, type PauseWhy, type Phase, type Role } from './iterate.js';
 
 /**
- * The state as versions 1 and 2 have it, and what becomes of it. There the loop did one thing at a time: the main
- * agent picked one job in its only topic, was told how it came out and wrote its page, and began again. A job
- * goes on from where it is. Nothing of the main agent's part does: what it had handed in is on the list, and
- * whatever else it was at is done over by the first picking, in a topic of its own. A clearing of its conversation
+ * The state as the versions before have it, and what becomes of it.
+ *
+ * Version 3 is this one, but for a reason to pause that it does not know. In versions 1 and 2 the loop did one thing
+ * at a time: the main agent picked one job in its only topic, was told how it came out and wrote its page, and began
+ * again. A job goes on from where it is. Nothing of the main agent's part does: what it had handed in is on the list,
+ * and whatever else it was at is done over by the first picking, in a topic of its own. A clearing of its conversation
  * goes through without the page it was to write first, which has a copy as it is.
  */
+
+export interface LastIteration extends Omit<Iteration, 'v' | 'pause'> {
+  v: 3;
+  pause?: { why: Exclude<PauseWhy, 'after'>; note?: string; at: number };
+}
+export const fromLast = (was: LastIteration): Iteration => ({ ...was, v: STATE_VERSION });
 
 type OlderItem = IterateItem & Required<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'startedAt'>>;
 type OlderNext = Pick<Extract<HandIn, { kind: 'next' }>, 'kind' | 'what' | 'evidence' | 'done' | 'verify'>;
@@ -20,7 +28,7 @@ export interface OlderTurn extends Omit<IterateTurn, 'role' | 'kind' | 'took' | 
 }
 
 export interface OlderIteration
-  extends Omit<Iteration, 'v' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'chat' | 'gone' | 'fresh'> {
+  extends Omit<LastIteration, 'v' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'chat' | 'gone' | 'fresh'> {
   v: 1 | 2;
   /** The main agent's conversation is being cleared: `page`, once it has brought its page up to date; `open` and sent, it was, and had been told how things stand. */
   clear?: { state: 'page' | 'open'; sent: boolean; note?: string };

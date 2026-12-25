@@ -118,6 +118,22 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     expect(git(p.dir, 'for-each-ref', 'refs/iterate/abc123/job')).toBe('');
   }, 60_000);
 
+  it('runs the person\'s command there once work is in, at that commit, and says how it ended', async () => {
+    const p = project();
+    const c = p.copies(connect(p.home));
+    const { sha } = (await merge(c, await job(c), [])) as { sha: string };
+    const out = path.join(p.home, 'ran');
+    let begun = 0;
+    const run = (command: string) => c.after(sha, { begins: () => (begun++, command), env: { ITERATE_COMMIT: sha, ITERATE_JOBS: '1 2' }, main: sha, signal: never });
+    expect(await run(`echo "$ITERATE_COMMIT|$ITERATE_JOBS|$PWD|$(git rev-parse HEAD)" >> ${out}`)).toMatchObject({ ok: true, output: '' });
+    expect(fs.readFileSync(out, 'utf8')).toBe(`${sha}|1 2|${c.dir('merge')}|${sha}\n`);
+    expect(await run('echo x > junk; seq 1 100000; exit 3')).toMatchObject({ ok: false, output: expect.stringMatching(/^exit 3\n[^]*\n100000$/) });
+    expect(fs.existsSync(path.join(c.dir('merge'), 'junk'))).toBe(false);
+    expect(begun).toBe(2);
+    await expect(c.after(sha, { begins: () => (begun++, ''), env: {}, main: sha, setup: 'exit 4', signal: never })).rejects.toThrow(/exit 4/);
+    expect(begun, 'it was never begun').toBe(2);
+  }, 60_000);
+
   it('writes the status page there over the version it read, and over no other', async () => {
     const p = project();
     const c = p.copies(connect(p.home));

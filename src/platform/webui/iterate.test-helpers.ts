@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { DEFAULT_ITERATE_SETTINGS, type IterateEntry, type IterateRecord, type Role } from '../../core/iterate.js';
+import { DEFAULT_ITERATE_SETTINGS, settingsWith, type IterateEntry, type IterateRecord, type Role } from '../../core/iterate.js';
+import { failedAfter } from '../../core/iterate-after.js';
 import type { EntryWait } from '../../core/iterate-list.js';
 import { briefOf, mentions } from '../../core/iterate-record.js';
 import type {
@@ -230,6 +231,12 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       d.shelf = d.shelf.filter((i) => i !== item);
       return undefined;
     },
+    after: (d) => {
+      const last = d.settings.after ? failedAfter({ after: d.row.after, recent: d.recent }) : undefined;
+      if (!last) return 'conflict';
+      d.row.after = { ...last, at: now() };
+      return undefined;
+    },
     direction: (d, op) => {
       if (op.version !== d.direction.version) return 'conflict';
       d.direction = { text: op.text, version: op.version + 1, at: now(), by: 'person' };
@@ -341,7 +348,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
         page: { ok: true, text: '', missing: true },
         createdAt: now(),
       });
-      detail.settings = { ...detail.settings, ...input.settings };
+      detail.settings = settingsWith(detail.settings, input.settings);
       for (const role of ['main', 'worker', 'reviewer'] as const) {
         const choice = input.roles?.[role] ?? { follow: true };
         detail.roles[role] = { choice, now: choice.follow ? form.defaults[role] : { agent: choice.agent } };
@@ -353,7 +360,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       called(`edit ${id} ${JSON.stringify(edit)}`);
       change(id, (d) => {
         if (edit.name) d.row.name = edit.name;
-        d.settings = { ...d.settings, ...edit.settings };
+        d.settings = settingsWith(d.settings, edit.settings);
         for (const [role, choice] of Object.entries(edit.roles ?? {}) as Array<['main' | 'worker' | 'reviewer', { follow: true }]>) {
           d.roles[role] = { ...d.roles[role], choice };
         }

@@ -49,6 +49,8 @@ The rest is under **More settings**, and can be changed at any time on the itera
   job left there counts for this one. Left empty, the project's own `node_modules` is copied each time. The copies
   are git working trees, in which `.git` is a file: a command that puts something in `.git/hooks` has to ask for the
   place with `git rev-parse --git-path hooks`.
+- **Command once work is in**: none by default. It runs when what you accepted yourself is in, a deployment
+  for one. See [below](#a-command-once-work-is-in). Only a person can enter it.
 - **Every job has to keep to** and **Every check has to do**: what holds for all of them, in your words. The first
   goes to the worker with every job, the second to the reviewer with every check, so that nobody has to repeat it.
   Up to 4,000 characters each, and only a person can write them.
@@ -382,6 +384,37 @@ Each job is one merge commit, so `git revert -m 1 <commit>` takes one back.
 Nothing piles up without end: from twenty jobs waiting on, only what goes in by itself is picked (if
 anything does), and at twenty-five it pauses until you take some.
 
+### A command once work is in
+
+**Command once work is in**, under **Settings**, is for what you would do by hand after accepting: deploy, restart a
+service, build a preview.
+
+- **When**: once what you accepted yourself is in. Several accepted together have it once, when the last of them is in;
+  one that has to go back to the worker first has it when it goes in later. What goes in by itself does not run it,
+  unless you tick **Also when something goes in by itself**.
+- **Where**: on the project's machine, by `bash -lc`, in the copy the gateway merges in, at the commit that just went in
+  and with everything installed. The copy has no remote. `ITERATE_COMMIT` is that commit and `ITERATE_JOBS` the numbers
+  of the jobs, with spaces between them. The gateway's secret variables are not there, as in the project's checks.
+- **As whom**: as the user your agents run as, with everything that user can reach: ssh keys, other directories,
+  running services. No agent can write the command, change it or start it. What it calls is another matter: a
+  `./deploy.sh` in the project is a file a job may change. A job you accept you have looked at; one that goes in by itself
+  nobody has. So before you tick that box, keep the script out of [the paths that go in by
+  themselves](#code-that-goes-in-by-itself), or outside the project.
+- **While it runs**, the top of **Jobs** says so and for how long. Everything else goes on; only what is to be merged
+  waits for it. It has 30 minutes. **Pause** and **End…** let it finish,
+  **Delete…** stops it.
+- **When it fails**, by any exit code but 0 or because its time is up, the iteration pauses and notifies you, with the end
+  of what it printed. **Go on** does not run it again. **Run it again** does: for the same jobs, at the same commit, with
+  the command as it is in **Settings** now. Once it goes through, the iteration goes on.
+- **It never runs twice by itself.** A restart or an update of the gateway waits for it, half an hour at most. When the
+  gateway is gone in the middle all the same, nobody knows how far it got: that counts as failed, so look before you
+  run it again. Only when it could not be started, because installing failed, is it tried again after 1, 5 and 15 minutes.
+
+Tap a job under **Done** to see whether it ran for that one, for how long, and what it printed when it failed.
+
+A command that restarts the gateway itself has to let that go on without it, or each waits for the other:
+`setsid ./update.sh > update.log 2>&1 < /dev/null &`.
+
 ## When something is wrong
 
 It handles the ordinary trouble itself. A turn that breaks off is tried again after 1, 5 and 15 minutes.
@@ -398,6 +431,7 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 | several jobs in a row came to nothing | six in a row changed nothing or did not pass; what came back from each is in the main topic. If every one says the same error, the worker's provider or account is the trouble. If each was turned down for a reason of its own, the direction asks for things that are not there: change it |
 | a change got into main around it | see [below](#what-it-does-not-stop). The commits are named in the main topic. Look at them, then go on |
 | one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another in **Settings**, or change the default |
+| the command that runs once work is in did not go through | the end of what it printed is there. Put that right and press **Run it again**, or **Go on** without it. See [above](#a-command-once-work-is-in) |
 | its topic was deleted | the main one: **Go on** opens another. The topic of the job on hand is opened again by itself |
 
 A state file that cannot be read is set aside under another name, and the list says so at the top. That
@@ -436,7 +470,8 @@ Some more to know:
   a browser that one of them forgot is named in the gateway's log (`was left running in …`) and never ended,
   because it cannot be told from a tunnel or a build daemon that others use by now. End it yourself when it
   is in the way. The same goes for what your own checks put in the background: let them stop it.
-- **It never releases or deploys anything** beyond that push.
+- **It never releases or deploys anything** beyond that push, unless you give it [a command for
+  that](#a-command-once-work-is-in).
 
 ## Ending and deleting
 
@@ -449,7 +484,8 @@ On the project's machine everything of it is in `~/.fleetherd/iterate/<id>/`; it
 the evidence are in `iterate/` in the gateway's configuration directory. An iteration from 3.117.0 or before has three
 whole copies in there; they are replaced one by one as each is next used, and a job that is under way is finished in the one it
 is in. When an update keeps the state in
-another shape, the file as it was stays beside it, as `<id>.json.v2`, until you delete the iteration. The status
+another shape, the file as it was stays beside it under the number it had, as `<id>.json.v3`, until you delete the
+iteration. The status
 page of an iteration from 3.116.0 or before is kept whole too, as `<id>/page-before-list.md`, and the first picking after the
 update puts the jobs that were noted on it on the list and boils the rest down to a few sentences.
 Evidence of a job that did not get in is deleted after 30 days. In your repository it writes only its own

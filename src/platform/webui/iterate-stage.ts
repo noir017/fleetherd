@@ -1,6 +1,7 @@
 import { ITERATE } from '../../core/iterate.js';
 import type { Locale } from '../../core/i18n/index.js';
 import { tIterate } from '../../core/i18n/iterate.js';
+import { failureLine } from '../../core/topic-stage.js';
 import type { TopicStage } from '../../types.js';
 import type { IterateMark, IteratePanelRow } from '../workbench.js';
 
@@ -39,5 +40,5 @@ export function iterateStanding(
 function pausedLine(row: IteratePanelRow, pause: NonNullable<IteratePanelRow['pause']>, locale: Locale): string {
   const count = pause.why === 'shelf' ? row.waiting : pause.why === 'fruitless' ? ITERATE.fruitlessMs.length + 1 : ITERATE.troubles;
   const why = tIterate(locale, `pause.${pause.why}`, { count, main: row.project.branch });
-  return tIterate(locale, 'say.paused', { why, note: pause.note ? ` ${pause.note}` : '' }).replace(/\*\*/g, '');
+  return tIterate(locale, 'say.paused', { why, note: pause.note ? ` ${pause.why === 'after' ? failureLine(pause.note) : pause.note}` : '' }).replace(/\*\*/g, '');
 }

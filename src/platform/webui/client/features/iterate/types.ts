@@ -28,7 +28,7 @@ export function placeOf(tab: string | undefined): { readonly tab?: IterateTab; r
 }
 
 /** What one press does, without a dialog in between. */
-export type IterateButton = 'pause' | 'resume' | 'go';
+export type IterateButton = 'pause' | 'resume' | 'go' | 'after';
 
 export interface IterateEditorInput {
   /** Absent for the form a new one is made from. */

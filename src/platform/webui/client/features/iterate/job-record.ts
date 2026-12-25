@@ -33,7 +33,7 @@ function askedRows(asked: Partial<AskedJob>): TemplateResult {
 /** A text and, where it was cut, how much is missing. */
 const withMore = (text: string, more: number | undefined): string => (more ? `${text}\n${tr('iterate.cut', { n: whole(more) })}` : text);
 
-function spanText(s: Pick<JobStep, 'at' | 'end'>, o: RecordView): string {
+export function spanText(s: Pick<JobStep, 'at' | 'end'>, o: RecordView): string {
   const from = s.at === undefined ? undefined : ageClock(s.at, new Date(o.now));
   if (s.end === undefined) return from === undefined ? '' : [tr('iterate.from', { at: from }), ...(o.waits ? [lastedText(o.now - s.at!, sayTook)] : [])].join(' · ');
   if (from === undefined) return tr('iterate.until', { at: ageClock(s.end, new Date(o.now)) });
@@ -47,6 +47,8 @@ export interface RecordView {
   readonly now: number;
   /** It waits for the person now. */
   readonly waits: boolean;
+  /** Drawn after the steps, as one of them. */
+  readonly last?: TemplateResult | typeof nothing;
 }
 
 interface StepLine {
@@ -106,11 +108,12 @@ export function renderJobRecord(rec: Course, o: RecordView): TemplateResult {
   const { words, asked, picked, steps = [] } = rec;
   const lines = steps.some((s) => s.at !== undefined || s.end !== undefined || s.why || s.spent) ? stepLines(steps, picked) : [];
   const note = noteOf(rec);
-  if (!words && !asked && lines.length === 0 && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
+  const { last = nothing } = o;
+  if (!words && !asked && lines.length === 0 && last === nothing && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
   return html`${words || asked ? renderAsked(words, asked) : nothing}
-    ${lines.length
+    ${lines.length || last !== nothing
       ? html`<h4 class="it-h">${tr('iterate.course')}</h4>
-          <ol class="it-course">${lines.map((l) => renderStep(l, o))}</ol>`
+          <ol class="it-course">${lines.map((l) => renderStep(l, o))}${last}</ol>`
       : nothing}
     ${note
       ? html`${lines.length || asked || words ? html`<h4 class="it-h">${tr('iterate.f.reason')}</h4>` : nothing}

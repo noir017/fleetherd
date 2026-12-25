@@ -585,6 +585,9 @@ const IterateSettingsFields = z
     ]),
     /** Around the clock on every day takes them away. */
     hours: z.object({ from: ClockTime, to: ClockTime, days: z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict(),
+    /** Empty takes it away. */
+    after: z.string().max(4000),
+    afterAuto: z.boolean(),
   })
   .partial()
   .strict();
@@ -631,7 +634,7 @@ export const IteratePageRequestSchema = z
   .strict();
 
 export const IterateOpRequestSchema = z.discriminatedUnion('op', [
-  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'go', 'clear', 'end']) }).strict(),
+  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'go', 'clear', 'end', 'after']) }).strict(),
   z.object({ id: IterateId, op: z.literal('skip'), reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('accept'), items: z.array(IterateItemNo).min(1).max(100) }).strict(),
   z.object({ id: IterateId, op: z.literal('refuse'), item: IterateItemNo, reason: IterateReason }).strict(),

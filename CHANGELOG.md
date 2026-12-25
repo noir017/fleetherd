@@ -32,6 +32,13 @@ All notable changes to this project are documented here. The format is based on
   date every Monday, is lined up at its time as you wrote it, unless the one before is not over; finding nothing to
   change is a good result. What was missed while the gateway was down is made up for within an hour. The main agent sees
   the routines (`iterate jobs`), and only you can set one up, change it or take it away.
+- **An iteration can run a command of yours once your work is in**, such as a deployment. Fill in **Command once work is
+  in** under **Settings**. It runs when what you accepted yourself has gone in, once for all you accept together, at the
+  commit that went in and with everything installed; for what goes in by itself only if you say so. It never runs
+  twice by itself: a restart of the gateway waits for it, and one that was cut off all the same counts as failed.
+  A failure pauses the iteration and notifies you, and **Run it again** is there for when that is put right. Each job
+  says whether it ran, for how long and what it printed. No agent can write the command or start it, but what it calls
+  in the project is a file like any other: see [the documentation](docs/iterations.md#a-command-once-work-is-in).
 
 ### Changed
 
@@ -60,6 +67,11 @@ All notable changes to this project are documented here. The format is based on
   direction, the list and the project anew for one more. Now it is woken when one is left in the queue or none, and brings
   it up to three again: 7 times for the same twelve. A sentence you add has it woken at once as before, and so does a queue in which
   everything waits for something else while nothing is being done.
+- **Why an iteration paused is shown line by line** at the top of its page. The lines ran into one.
+- **An iteration's state is kept as version 4, and an older gateway does not read it.** Only what an iteration can pause
+  for has changed, so whatever it is at goes on as it was. As before, the file is kept as it was beside the new one in
+  `iterate/` in the gateway's configuration directory, as `<id>.json.v3`. A gateway that is rolled back to 3.117.0
+  leaves the new file alone and says so; to go on with the old one there, stop it and put that copy back as `<id>.json`.
 
 ### Fixed
 

@@ -1595,6 +1595,11 @@ top until one is still as it was, and all below that is held already. One that i
 short form changed, and what was there stays until the answer. A search is a list of its own beside it, and the last one stays until the
 next is there. A job that is listed above has a line in the log already, and is left out here.
 
+**The command for once work is in** (`after.ts`) is told of from `IteratePanelRow.after`, the daemon's own state: owed, or running
+since `ran`. That it failed, and can be run again, is worked out from the records by the function the daemon asks
+too (`core/iterate-after.ts` `failedAfter`), and so is the last step of a job's record. The end of an output is what
+counts, so a long one is drawn from there, there and in the notice of a pause (`column-reverse` in `iterate.css`).
+
 **A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
 `WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is
 gone. By name, not by message id: a crash can lose the end of a transcript, and the ids lost with it are

@@ -169,8 +169,9 @@ files named here (under `src/`, except `remote/*.go`).
    on its page is the yes for the agents chosen there, and for those only. What they propose still waits
    on the card whatever the setting, no other agent can hand them work, and only the page creates,
    starts, goes on, accepts or deletes, and says which paths land without a tap (never what agents are run
-   by) and which scheduled task's results go on its list (`ScheduleTask.iterate`; what such a task runs is then a person's
-   to change too). Where it talks with the person the main agent may add, order and pause, and cross off what an
+   by), which scheduled task's results go on its list (`ScheduleTask.iterate`; what such a task runs is then a person's
+   to change too) and what command runs once work is in (only for what the person took, unless they say more there).
+   Where it talks with the person the main agent may add, order and pause, and cross off what an
    agent added (`mayDo`); only the person clears that talk.
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.

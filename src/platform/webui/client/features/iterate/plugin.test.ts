@@ -1542,6 +1542,7 @@ describe('a page somebody else writes while it is being edited', () => {
 });
 
 describe('what the jobs took', () => {
+  const SETTINGS = { merge: 'docs' as const, quotaFloor: 30, cardAt: '09:00', checks: [] };
   const HOUR = 60 * MIN;
   const DAY0 = NOW - 5 * HOUR;
   const tokens = (total: number) => ({ total, input: total, cacheRead: 0, cacheWrite: 0, output: 0 });
@@ -1677,6 +1678,58 @@ describe('what the jobs took', () => {
     expect(p.$('[data-it-whole]')).toBeNull();
   });
 
+  it('says that the command for once work is in runs, for how long, that it failed, and runs it again', async () => {
+    const mine = landed({ landed: 'm12', after: { ok: false, at: NOW - 9 * MIN, end: NOW - 7 * MIN } });
+    const row = { after: { sha: 'm12', jobs: [12, 13], at: NOW - 5 * MIN } };
+    const settings = { ...SETTINGS, after: './deploy.sh' };
+    await start([sampleIteration({ row, settings, recent: [mine] })]);
+    const p = await r.page();
+    const now = (): string => text(p.$('[data-it-over] [data-it-after]'));
+    expect(now()).toBe('The command once work is in is up next, for #12 #13.');
+    r.panel.change('abc123', (d) => void (d.row.after = { ...row.after, ran: NOW - 3 * MIN }));
+    await moves(8);
+    expect(now()).toBe('The command once work is in is running, for #12 #13 · 3 min. What needs a copy of the project waits for it.');
+    r.panel.change('abc123', (d) => {
+      delete d.row.after;
+      Object.assign(d.row, { status: 'paused', pause: { why: 'after', at: NOW, note: 'exit 3\nno route' } });
+    });
+    await moves(9);
+    expect(now()).toContain('did not go through, for #12. Once it does, the iteration goes on.');
+    expect(p.el.textContent).toMatch(/Paused: the command that runs once work is in did not go through[^]*no route/);
+    await p.tap('[data-it-over] [data-it-act="after"]');
+    expect(r.panel.calls.at(-1)).toBe('after abc123 {"op":"after"}');
+    expect(now()).toBe('The command once work is in is up next, for #12.');
+    // Without a command there is nothing to run again.
+    r.panel.change('abc123', (d) => {
+      delete d.row.after;
+      delete d.settings.after;
+    });
+    await moves(10);
+    expect(p.$('[data-it-after]')).toBeNull();
+  });
+
+  it('has in a record what came of that command: how long it ran, what it said when it failed, or that it did not run', async () => {
+    const ran = { ok: true, at: NOW - 9 * MIN, end: NOW - 7 * MIN };
+    const list = [
+      landed({ after: ran }),
+      landed({ key: '11', after: { ...ran, ok: false, note: 'exit 3\nno route to the server' } }),
+      landed({ key: '10' }),
+      landed({ key: '9' }),
+      landed({ key: '8', outcome: 'rejected' }),
+    ];
+    const p = await records(list, { row: { after: { sha: 'm9', jobs: [9], at: NOW, ran: NOW - 2 * MIN } }, settings: { ...SETTINGS, after: './deploy.sh' } });
+    const last = async (key: string): Promise<string> => {
+      await open(p, key);
+      const step = row(p, key).querySelector('[data-it-step="after"]');
+      return step ? `${step.className}: ${text(step).replace(/\S+ \d+ \d\d:\d\d|\b\d\d:\d\d/g, '@')}` : 'nothing';
+    };
+    expect(await last('12')).toBe('is-ok: Command once work is in @ – @ · 2 min');
+    expect(await last('11')).toBe('is-bad: Command once work is in did not go through @ – @ · 2 min exit 3 no route to the server');
+    expect(await last('10')).toBe(': Command once work is in did not run for this one');
+    expect(await last('9')).toMatch(/^: Command once work is in .*@.* · 2 min$/);
+    expect(await last('8')).toBe('nothing');
+  });
+
   it('has the files a job changed in an opened record, and how many more there were', async () => {
     const p = await records([landed({ commit: 'abcdef1234567', files: ['src/a.ts', 'docs/b.md'], filesMore: 1_200 }), landed({ key: '11', commit: 'abcdef1234567' })]);
     await open(p, '12');
@@ -1805,6 +1858,32 @@ describe('the settings two windows have open', () => {
     p.type('#it-abc123-checkRule', 'Try 390 px.\n');
     await save(p);
     expect((JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit).settings?.rules).toEqual({ check: 'Try 390 px.' });
+  });
+
+  it('hold the command for once work is in, with a box for what goes in by itself that is off until it is ticked', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    const sent = (n: number) => (JSON.parse(r.panel.calls[n]!.slice('edit abc123 '.length)) as IteratePanelEdit).settings;
+    expect([p.$<HTMLTextAreaElement>('#it-abc123-after')?.value, p.$('#it-abc123-after-auto')]).toEqual(['', null]);
+    expect(p.$('[data-it-set="after"]')?.textContent).toMatch(/you accepted yourself[^]*as the user the agents run as[^]*the copy the gateway merges in[^]*the iteration pauses/);
+    p.type('#it-abc123-after', ' ./deploy.sh ');
+    await settle();
+    const auto = p.$<HTMLInputElement>('#it-abc123-after-auto')!;
+    expect(auto.checked).toBe(false);
+    await save(p);
+    expect(sent(0)).toMatchObject({ after: './deploy.sh', afterAuto: false });
+    expect(settings()).toMatchObject({ after: './deploy.sh' });
+    expect(settings()).not.toHaveProperty('afterAuto');
+    p.$<HTMLInputElement>('#it-abc123-after-auto')!.click();
+    await settle();
+    await save(p);
+    expect(settings()).toMatchObject({ after: './deploy.sh', afterAuto: true });
+    p.type('#it-abc123-after', '');
+    await settle();
+    expect(p.$('#it-abc123-after-auto')).toBeNull();
+    await save(p);
+    expect(sent(2)).toMatchObject({ after: '', afterAuto: false });
+    expect(settings()).not.toHaveProperty('after');
   });
 
   it('are not written over by the one that saves last: it asks, and then changes only what was changed there', async () => {

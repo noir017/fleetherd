@@ -24,10 +24,14 @@ export interface InProgress {
   turns: number;
   /** Scheduled runs that cannot be handed over: a command on this machine or not yet on its host, a prompt waiting for its agent's host (after that it is one of the turns). */
   runs: number;
+  /** Commands an iteration runs once work is in (iterate-service.ts): each is run once, so one that is cut off cannot be made good. */
+  commands?: number;
 }
 
+export const countOf = (p: InProgress): number => p.turns + p.runs + (p.commands ?? 0);
+
 export function nothingInProgress(p: InProgress): boolean {
-  return p.turns === 0 && p.runs === 0;
+  return countOf(p) === 0;
 }
 
 /** "2 turns and 1 scheduled run", for the log. */
@@ -35,6 +39,7 @@ export function describeInProgress(p: InProgress): string {
   const parts: string[] = [];
   if (p.turns > 0) parts.push(`${p.turns} turn${p.turns === 1 ? '' : 's'}`);
   if (p.runs > 0) parts.push(`${p.runs} scheduled run${p.runs === 1 ? '' : 's'}`);
+  if (p.commands) parts.push(`${p.commands} command${p.commands === 1 ? '' : 's'} of an iteration`);
   return parts.join(' and ') || 'nothing';
 }
 

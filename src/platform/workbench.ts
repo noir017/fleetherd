@@ -6,8 +6,9 @@ import type {
   IterateRecord,
   IterateRoutine,
   IterateSettings,
-  Iteration,
+  IterateSettingsChange,
   IterateStatus,
+  Iteration,
   JobTopics,
   PauseWhy,
   Phase,
@@ -892,6 +893,8 @@ export interface IteratePanelRow {
   /** Jobs are being picked, in that topic. */
   pick?: { since: number; topic?: string };
   counts: IteratePanelCounts;
+  /** The person's command for once work is in, while it runs (`ran`) or is still to. */
+  after?: Iteration['after'];
 }
 
 export interface IteratePanelLine {
@@ -1017,7 +1020,7 @@ export interface IteratePanelNew {
   /** Any directory in the repository, absolute on that machine. */
   dir: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
   /** Left out, the main agent drafts it. */
   direction?: string;
 }
@@ -1025,11 +1028,13 @@ export interface IteratePanelNew {
 export interface IteratePanelEdit {
   name?: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
 }
 
 export type IteratePanelOp =
   | { op: 'start' | 'pause' | 'resume' | 'go' | 'clear' | 'end' }
+  /** The command for once work is in, once more after it did not go through. */
+  | { op: 'after' }
   | { op: 'skip'; reason?: string }
   | { op: 'accept'; items: number[] }
   | { op: 'refuse'; item: number; reason: string }
