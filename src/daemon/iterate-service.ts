@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Config } from '../config/schema.js';
-import type { ConversationAddress } from '../core/conversation.js';
+import { formatTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import {
@@ -60,7 +60,7 @@ import { pageResult, recordsResult, savePage, writePageResult } from './iterate-
 import type { IterateStore } from './iterate-store.js';
 import { IterateTopics, jobAt, type Seat } from './iterate-topics.js';
 import { listResult, showResult } from './iterate-view.js';
-import type { Introduction, PersonWords } from './turn-senders.js';
+import type { Introduction, PersonWords, WordsOf } from './turn-senders.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -328,6 +328,21 @@ export class IterateService {
   }
 
   /**
+   * Why another agent's message may not go into one of its topics; undefined where it may (security invariant 6): to
+   * the main agent alone, where the person talks with it, from the first Start until it is over. `from` is where it comes from.
+   */
+  notHeard(key: ConversationId, from: ConversationId | undefined): string | undefined {
+    const at = this.topics.of(key);
+    const it = at && this.deps.store.get(at.id);
+    if (!at || !it) return 'it is gone';
+    if (from !== undefined && this.topics.of(from)?.id === at.id) return 'its own agents hand in with `fleetherd iterate`';
+    if (it.status === 'ended') return 'that is over';
+    if (it.status === 'draft' || it.mainSince === undefined || !it.topics.main) return 'the person has not started that yet';
+    if (at.role !== 'main' || !this.topics.sits(at, key)) return `no other agent may write in this topic of it; its main agent hears you in ${formatTarget(it.platform, it.topics.main)}`;
+    return undefined;
+  }
+
+  /**
    * The conversation at one of its topics, and since when its agent is on what it is on. What it
    * arranged for itself before that was for work it has been cleared of, and is not its own any more.
    */
@@ -359,13 +374,16 @@ export class IterateService {
   personWrote(key: ConversationId, words: PersonWords): boolean {
     const at = this.topics.of(key);
     if (!at) return false;
-    if (at.role === 'main' || at.role === 'pick') {
-      const { end: _over, ...seen } = this.seen.get(key) ?? {};
-      this.seen.set(key, { ...seen, since: seen.since ?? this.deps.clock.now() });
-    }
+    if (at.role === 'main' || at.role === 'pick') this.takesUp(key);
     this.pass(key, at, words);
     this.poke(at.id, SETTLE_MS);
     return true;
+  }
+
+  /** A turn that nobody asked for here has words to answer: its end is looked at. */
+  private takesUp(key: ConversationId): void {
+    const { end: _over, ...seen } = this.seen.get(key) ?? {};
+    this.seen.set(key, { ...seen, since: seen.since ?? this.deps.clock.now() });
   }
 
   /** On record for the main agent, and for the worker's job while it is under way. False: there was nothing in it. */
@@ -469,20 +487,29 @@ export class IterateService {
   }
 
   /**
-   * What goes before the person's words in the main topic, for its agent alone: how things stand, once after the
+   * What goes before the words in the main topic, for its agent alone: how things stand, once after the
    * conversation began anew. Undefined where nothing does. On record as told only when the agent has it, so that a
    * gateway that goes away before that tells it again and one that goes away after that does not.
+   * Another agent's words have none of what the person's have (`personWrote`), only an end that is looked at.
    */
-  introduce(key: ConversationId, says: string): Introduction | undefined {
+  introduce(key: ConversationId, says: string, of: WordsOf): Introduction | undefined {
     const at = this.topics.of(key);
     const it = at?.role === 'main' && this.topics.sits(at, key) ? this.deps.store.get(at.id) : undefined;
-    if (!it?.chat || it.mainSince === undefined || it.status === 'draft') return undefined;
+    if (!it || it.mainSince === undefined || it.status === 'draft') return undefined;
     const { id } = it;
+    const passed = (): void => {
+      if (of === 'person') return;
+      this.takesUp(key);
+      this.dispatch(id, { type: 'passed' });
+      this.poke(id, SETTLE_MS);
+    };
+    if (!it.chat) return of === 'person' ? undefined : { prompt: says, went: passed, lost: () => {} };
     const all = this.contextFor(it);
     const dir = this.cwdOf(it, 'main');
     return {
-      prompt: chatMessage(all, { dir, says }),
+      prompt: chatMessage(all, { dir, says, of }),
       went: () => {
+        passed();
         if (!this.deps.store.get(id)?.chat) return;
         this.dispatch(id, { type: 'briefed' });
         const text = `${tIterate(all.locale, 'header.brief')}\n\n${chatBrief(all, dir)}`;

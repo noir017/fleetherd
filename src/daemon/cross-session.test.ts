@@ -94,6 +94,8 @@ interface RigOptions {
   handToResult?: 'started' | 'queued';
   askOutcome?: { kind: 'option'; labels: string[] } | { kind: 'timeout' } | null;
   withHistory?: boolean;
+  /** Whether the person is in the turn that sends. */
+  asked?: boolean;
 }
 
 function createRig(opts: RigOptions = {}) {
@@ -162,6 +164,7 @@ function createRig(opts: RigOptions = {}) {
     boundAgentOf: (key: ConversationId) => agentsMap.get(key),
     conversationTitle: (key: ConversationId) => titles.get(key),
     laneFor: (key: ConversationId) => lanes.get(key),
+    askedByPerson: (key: ConversationId) => key === sourceKey && opts.asked === true,
     conversationAt: (platformId: string, address: ConversationAddress) => {
       const key = `${platformId}#${address.channel}#${address.thread ?? ''}`;
       return { key, agent: agentsMap.get(key) };
@@ -260,13 +263,13 @@ describe('deliverCrossSession', () => {
     const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'pass it' } as const;
     for (const confirm of [false, 'first', true] as const) {
       const to = createRig({ confirm });
-      const iterates = { roleOf: (key: string) => (key === to.targetKey ? 'reviewer' : undefined) };
-      await expect(deliverCrossSession({ ...to.ctx, iterates }, send, to.source)).rejects.toThrow('belongs to an iteration');
+      const iterates = { roleOf: (key: string) => (key === to.targetKey ? { id: 'abc123', role: 'reviewer' as const } : undefined), notHeard: () => 'no other agent may write here' };
+      await expect(deliverCrossSession({ ...to.ctx, iterates }, send, to.source)).rejects.toThrow('belongs to an iteration, and no other agent may write here');
       expect(to.askCalls).toEqual([]);
       expect(to.handToCalls).toEqual([]);
     }
     const from = createRig({ confirm: 'first' });
-    const iterates = { roleOf: (key: string) => (key === from.sourceKey ? 'main' : undefined) };
+    const iterates = { roleOf: (key: string) => (key === from.sourceKey ? { id: 'abc123', role: 'main' as const } : undefined), notHeard: () => undefined };
     from.crossSessionGuard.markConfirmedOnce(from.sourceKey, 'first');
     await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
     await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
@@ -275,6 +278,45 @@ describe('deliverCrossSession', () => {
     const no = { ...from.ctx, iterates, askButtons: async () => ({ kind: 'timeout' as const }) };
     await expect(deliverCrossSession(no, send, from.source)).rejects.toThrow('timed out');
     expect(from.handToCalls).toHaveLength(2);
+  });
+
+  it('writes to an iteration’s main agent from a turn the person is in, from any other only with a tap, and from outside never (security invariant 6)', async () => {
+    const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'add it, and first' } as const;
+    const main = (rig: ReturnType<typeof createRig>, notHeard: () => string | undefined = () => undefined): CrossSessionDeps => ({
+      ...rig.ctx,
+      iterates: { roleOf: (key: string) => (key === rig.targetKey ? { id: 'abc123', role: 'main' as const } : undefined), notHeard },
+    });
+    const theirs = createRig({ confirm: false, asked: true });
+    await expect(deliverCrossSession(main(theirs), send, theirs.source)).resolves.toMatchObject({ status: 'started' });
+    expect(theirs.askCalls).toEqual([]);
+    expect(theirs.handToCalls[0]!.opts.promptText).toMatch(/^↳ Message from Source Topic \(web:main\/aaaaaaaa · cc\)\n\nadd it, and first$/);
+
+    // A scheduled run's or a sub-agent's, at any tier; a tap for one is none for the next.
+    for (const confirm of [false, 'first'] as const) {
+      const other = createRig({ confirm });
+      other.crossSessionGuard.markConfirmedOnce(other.sourceKey, 'first');
+      await deliverCrossSession(main(other), send, other.source);
+      await deliverCrossSession(main(other), send, other.source);
+      expect(other.askCalls, String(confirm)).toHaveLength(2);
+    }
+    const no = createRig({ confirm: false, askOutcome: { kind: 'option', labels: ['Cancel'] } });
+    await expect(deliverCrossSession(main(no), send, no.source)).rejects.toThrow('cancelled');
+    expect(no.handToCalls).toEqual([]);
+
+    // What the person set for every such message holds here too.
+    const strict = createRig({ confirm: true, asked: true });
+    await deliverCrossSession(main(strict), send, strict.source);
+    expect(strict.askCalls).toHaveLength(1);
+
+    const outside = createRig({ confirm: false, asked: true });
+    await expect(deliverCrossSession(main(outside), send, { ...outside.source, external: true })).rejects.toThrow('no caller from outside');
+    expect([outside.askCalls, outside.handToCalls]).toEqual([[], []]);
+
+    // Over by the time they tapped.
+    const late = createRig({ confirm: false });
+    let asked = 0;
+    await expect(deliverCrossSession(main(late, () => (asked++ ? 'that is over' : undefined)), send, late.source)).rejects.toThrow('that is over');
+    expect([late.askCalls.length, late.handToCalls]).toEqual([1, []]);
   });
 
   it('writes to no topic an iteration’s jobs are or were picked in, whatever came of that, after a restart too (security invariant 6)', async () => {
@@ -305,7 +347,7 @@ describe('deliverCrossSession', () => {
       const registry = { conversationAt: (_p: string, a: ConversationAddress) => ({ key: a.thread === 'bbbbbbbb' ? to.targetKey : (a.thread as ConversationId) }) } as never;
       const topics = new IterateTopics({ config: to.ctx.config, platforms: new Map(), registry, store: new IterateStore(dir), dispatch: () => undefined });
       expect(topics.of(to.targetKey), when).toMatchObject({ id: 'abc123', role: 'pick' });
-      await expect(deliverCrossSession({ ...to.ctx, iterates: { roleOf: (key) => topics.of(key) } }, send, to.source), when).rejects.toThrow('belongs to an iteration');
+      await expect(deliverCrossSession({ ...to.ctx, iterates: { roleOf: (key) => topics.of(key), notHeard: () => 'not here' } }, send, to.source), when).rejects.toThrow('belongs to an iteration');
       expect(to.handToCalls, when).toEqual([]);
     }
   });

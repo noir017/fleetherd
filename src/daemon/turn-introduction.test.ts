@@ -4,7 +4,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { InboundMessage } from '../types.js';
 import { TurnFailure, type AgentFactory, type AgentSession, type AgentStreamHandlers, type RunTurnInput } from './agent.js';
 import { ConversationRegistry } from './conversation.js';
-import { CONTINUE_SENDER, SCHEDULED_SENDER, type PersonWords } from './turn-senders.js';
+import { CONTINUE_SENDER, SCHEDULED_SENDER, type PersonWords, type WordsOf } from './turn-senders.js';
 
 /**
  * What goes before a person's words (ConversationHooks.introduce), through a real registry, merger and turn
@@ -36,6 +36,7 @@ function rig(script: Turn[], steer?: 'joined' | 'refused') {
   const told: string[] = [];
   const words: string[] = [];
   const state = { due: true };
+  const whose: WordsOf[] = [];
   const agent = {
     runTurn: async (input: RunTurnInput, h: AgentStreamHandlers) => {
       const how = script.shift() ?? 'ok';
@@ -70,8 +71,8 @@ function rig(script: Turn[], steer?: 'joined' | 'refused') {
     { now: () => Date.now(), schedule: (fn, ms) => { const t = setTimeout(fn, Math.min(ms, 5)); return () => clearTimeout(t); } },
     {
       onPersonWords: (_id: string, w: PersonWords) => void words.push(w.text),
-      introduce: (_id: string, says: string) =>
-        state.due
+      introduce: (_id: string, says: string, of: WordsOf) =>
+        (whose.push(of), state.due)
           ? {
               prompt: `[before]\n${says}`,
               went: () => void (told.push('went'), (state.due = false)),
@@ -82,7 +83,7 @@ function rig(script: Turn[], steer?: 'joined' | 'refused') {
   );
   live = registry;
   const until = (n: number): Promise<void> => vi.waitFor(() => expect(got).toHaveLength(n), { timeout: 5_000, interval: 5 });
-  return { registry, got, told, words, state, until };
+  return { registry, got, told, words, whose, state, until };
 }
 
 describe('what goes before a person\'s words', () => {
@@ -123,6 +124,32 @@ describe('what goes before a person\'s words', () => {
     r.registry.route(inbound('hello'));
     await r.until(4);
     expect(r.got.at(-1)).toBe('[before]\nhello');
+  });
+
+  it('goes before what another agent sent too, which is told apart, and whether a person is in the turn is known while it runs', async () => {
+    const key = 'web#main#tt' as never;
+    const at = { channel: 'main', thread: 'tt' };
+    const r = rig(['ok', 'hold']);
+    r.registry.route(inbound('hello'));
+    await r.until(1);
+    await vi.waitFor(() => expect(r.registry.askedByPerson(key)).toBe(false), { timeout: 5_000, interval: 5 });
+    r.state.due = true;
+    await r.registry.handTo(key, 'web', at, 'add it', '**↳ Message from X**', { queue: true, promptText: '↳ Message from X\n\nadd it' });
+    await r.until(2);
+    expect(r.got[1]).toBe('[before]\n↳ Message from X\n\nadd it');
+    expect(r.whose).toEqual(['person', 'agent']);
+    expect(r.words).toEqual(['hello']);
+    // Another agent's words are nobody's in particular, and a plugin's stand under its name.
+    expect(r.registry.askedByPerson(key)).toBe(false);
+    r.registry.dispose();
+
+    for (const [text, theirs] of [['do it', true], ['[plugin:notes] do it', false]] as const) {
+      const one = rig(['hold']);
+      one.registry.route(inbound(text));
+      await one.until(1);
+      expect(one.registry.askedByPerson(key), text).toBe(theirs);
+      one.registry.dispose();
+    }
   });
 
   it('goes with words the running turn takes, and stays for later where it takes none', async () => {

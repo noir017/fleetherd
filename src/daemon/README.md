@@ -1263,7 +1263,7 @@ written. The rules are in [`core/iterate-usage.ts`](../core/README.md#iteratets)
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
 (`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
-`cross-session.ts`) nor time anything into them (`ScheduleService.assertNotIteration`), whatever became of the
+`cross-session.ts`), save to the main agent in the main topic (`notHeard`), nor time anything into them (`ScheduleService.assertNotIteration`), whatever became of the
 job a topic was for, and no reverse
 command creates, starts, resumes, accepts or deletes one. The page is written by its own main agent
 alone. The worker is not shown the direction, the page, the list or the records (`look`): that spares it what the
@@ -2553,7 +2553,8 @@ operator's decision, not yours.
    another conversation arrives under a one-line
    `↳ Message from <sourceTitle> (<sourceTopicId> · <agentId>)` source label and nothing else from the
    gateway. It is gated by `delegation.confirm` (buttons only, `acceptsText: false`), private-agent
-   isolation, external-coordination-topic refusal (`COORDINATION_WRITE_ACTIONS`), internal `handTo`
+   isolation, external-coordination-topic refusal (`COORDINATION_WRITE_ACTIONS`), an iteration's own rule (its main
+   topic alone, and a tap unless a person is in the turn: `assertHeard`), internal `handTo`
    queueing (never interrupts, never parses slash commands), and `CrossSessionGuard` rate/hop limits.
 7. **A `connect` agent's project context** (`project-context.ts`, 2026-12-01), in the session's
    `_meta.fleetherd`, not in a turn: its harness is a service that does not read the directory it works
@@ -2576,7 +2577,7 @@ operator's decision, not yours.
    `↳ Iteration "<name>" · …` source label. Their own words come last and as they are, under a label of their own.
    Clearing costs nothing then: what was decided is on the list or on the direction page, and an agent that has just
    been cleared sees both. `TurnRunner` asks for it (`ConversationHooks.introduce`) before a turn, or a message joined
-   into one, that a person wrote; never before a command, which an agent runs only as the first thing in a prompt. It
+   into one, that a person wrote or another agent sent (6; under `chat.passed` then, 2026-12-25); never before a command, which an agent runs only as the first thing in a prompt. It
    counts as told once the prompt is with the agent (`onPrompted`), and no longer when it turns out not to be. The
    library and the person's bubble keep their words alone; the topic shows the rest under them, folded, under a header
    the agent is not sent.

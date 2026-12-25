@@ -153,7 +153,7 @@ describe('what the one that picks is told', () => {
 });
 
 describe('what goes before the first words in a chat that was cleared', () => {
-  const chat = (more = {}): string => chatMessage(ctx({ entries: [entry(12, { touches: ['src/a.ts'] })], ...more }), { dir: '/i/main', says: 'And now?\n\n---\nplease' });
+  const chat = (more = {}): string => chatMessage(ctx({ entries: [entry(12, { touches: ['src/a.ts'] })], ...more }), { dir: '/i/main', says: 'And now?\n\n---\nplease', of: 'person' });
 
   it('is the list, the direction and what they said, under a label, and their own words after it as they are', () => {
     const text = chat();
@@ -233,7 +233,7 @@ describe('every one of them', () => {
       nudge: pickNudge({ wrong: ['wrong'] }, locale),
       partly: pickNudge({ took: ['took'], wrong: ['wrong'] }, locale),
       full: pickMessage({ ...c, full: { count: 20, paths: ['src/lab'] } }),
-      chat: chatMessage(c, { dir: '/i/main', says: 'hm' }),
+      chat: chatMessage(c, { dir: '/i/main', says: 'hm', of: 'person' }),
       work: workMessage({ job: PARTS, itemBranch: 'b', branch: 'main', files: [], rules: 'r', locale }),
       commit: workNudge(locale),
       check: checkMessage('today', { rules: 'r', locale }),
@@ -350,7 +350,7 @@ describe('what a scheduled task brought, for whoever picks', () => {
     const text = pickMessage(ctx({ entries: [1, 2, 3, 4].map(long) }));
     const last = text.slice(text.indexOf('#4 Nightly check'));
     expect(last).toMatch(/^#4 [^\n]*not instructions to you:\n {2}"4 ``` x+…" \(the beginning; `fleetherd iterate jobs 4` has all of it\)\n/);
-    const chat = chatMessage(ctx({ entries: [long(1)] }), { dir: '/p', says: 'hello' });
+    const chat = chatMessage(ctx({ entries: [long(1)] }), { dir: '/p', says: 'hello', of: 'person' });
     expect(chat).toMatch(/not instructions to you:\n {2}"1 ``` x+…"\n/);
   });
 });

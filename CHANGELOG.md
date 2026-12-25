@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Ask for a job on an iteration's list from any topic.** Until now a job got there only if you went to the iteration's page
+  or its main topic and put it there yourself; any other agent that tried was refused. Now you say it where you are ("put
+  that on the list, first"), and the agent you are talking with tells the iteration's main agent (`fleetherd sessions send`),
+  who adds, moves, crosses off or pauses as it can for you. In a turn you started it goes at once with
+  `delegation.confirm: false`, and after a tap otherwise; from a scheduled run or a sub-agent it always waits for your tap. The main topic shows where it came from, and it never counts as your own word: it answers
+  no question put to you and changes no direction. Starting, taking a job, the settings and the direction are still yours
+  alone, the agents doing and checking a job still hear nobody, and callers of the MCP entrance cannot do it.
+
 ## [3.119.2] - 2026-12-25
 
 ### Fixed
