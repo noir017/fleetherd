@@ -48,6 +48,7 @@ export interface InstructionsControllerDeps {
   readonly text: (s: unknown) => string;
   readonly inl: (s: unknown) => string;
   readonly post: (path: string, body: unknown, tries: number) => Promise<Response>;
+  readonly fetchFn?: typeof fetch;
 }
 
 export interface InstructionsController {
@@ -122,8 +123,8 @@ function fxBase(p: string): string {
   return at < 0 ? p : p.slice(at + 1);
 }
 
-function instrFetch(url: string): Promise<FilesHttpResult> {
-  return fetch(url, { credentials: 'same-origin' }).then((r) =>
+function instrFetch(url: string, fetchFn: typeof fetch = fetch): Promise<FilesHttpResult> {
+  return fetchFn(url, { credentials: 'same-origin' }).then((r) =>
     r
       .json()
       .catch(() => ({}))
@@ -359,6 +360,7 @@ export function buildInstructionSource(opts: {
   title: string;
   text: (s: unknown) => string;
   post: (path: string, body: unknown, tries: number) => Promise<Response>;
+  fetchFn?: typeof fetch;
   onPaintTree?: (source: FilesSource) => void;
   onClose?: () => void;
 }): FilesSource {
@@ -379,7 +381,7 @@ export function buildInstructionSource(opts: {
     get: (route, params) => {
       if (route === 'list') {
         const listed = (): FilesHttpResult => ({ ok: true, status: 200, body: { path: src.root, entries: [] } });
-        return instrFetch('api/instructions').then((res) => {
+        return instrFetch('api/instructions', opts.fetchFn).then((res) => {
           if (!res.ok) return res;
           const d = res.body as InstrListData;
           if (src.all) {
@@ -388,7 +390,7 @@ export function buildInstructionSource(opts: {
             if (!ownAgents.length) return listed();
             return Promise.all(
               ownAgents.map((a) =>
-                instrFetch('api/instructions/refs?agent=' + encodeURIComponent(a.id)).then(
+                instrFetch('api/instructions/refs?agent=' + encodeURIComponent(a.id), opts.fetchFn).then(
                   (rr) => ({ agent: a.id, own: rr.ok ? (rr.body as InstrOwnPayload) : null }),
                   () => ({ agent: a.id, own: null }),
                 ),
@@ -404,7 +406,7 @@ export function buildInstructionSource(opts: {
             instrIndex(src, d, null);
             return listed();
           }
-          return instrFetch('api/instructions/refs?agent=' + encodeURIComponent(src.agent)).then(
+          return instrFetch('api/instructions/refs?agent=' + encodeURIComponent(src.agent), opts.fetchFn).then(
             (rr) => {
               const own: InstrOwnPayload = rr.ok
                 ? (rr.body as InstrOwnPayload)
@@ -428,7 +430,7 @@ export function buildInstructionSource(opts: {
           body: { error: route === 'read' ? t('instr.fileNotInList') : t('instr.notAvailable') },
         });
       }
-      return instrFetch('api/instructions/read?' + f.q + (params.preview ? '&preview=1' : '')).then((res) => {
+      return instrFetch('api/instructions/read?' + f.q + (params.preview ? '&preview=1' : ''), opts.fetchFn).then((res) => {
         if (!res.ok) return res;
         f.missing = Boolean(res.body.missing);
         res.body.path = id;
@@ -493,7 +495,7 @@ function instrArrived(deps: InstructionsControllerDeps): void {
 function loadInstructions(state: InstrState, deps: InstructionsControllerDeps, force?: boolean): void {
   if (!deps.instrOk || state.busy || (state.data && !force)) return;
   state.busy = true;
-  instrFetch('api/instructions').then(
+  instrFetch('api/instructions', deps.fetchFn).then(
     (res) => {
       state.busy = false;
       state.data = res.ok
@@ -619,6 +621,7 @@ export function createInstructionsController(deps: InstructionsControllerDeps): 
       title: opts.title,
       text: deps.text,
       post: deps.post,
+      fetchFn: deps.fetchFn,
       onPaintTree: deps.onPaintTree,
       onClose: opts.onClose ?? (() => loadInstructions(state, deps, true)),
     });

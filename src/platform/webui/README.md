@@ -1917,6 +1917,21 @@ script carries the same hash as `BUILD`, and when they differ a line above the c
 edited, a recording, the place in a long transcript), and the old script still works against a
 newer daemon for as long as the protocol only grows.
 
+**A sign-in that ran out is noticed by the first request refused.** The browser drops the cookie a
+week after the last page load, while the stream, admitted when it was opened, stays up: a page
+left open that long used to say "Not delivered" to every message and never why. Now every 401 leads to
+the gate the refused stream leads to (`main.ts` `checkSignIn`, `showGate`). It is looked into first,
+with the same question to `api/push`, asked once however many fail together: a plugin's route has 401s
+of its own, and one can arrive after the person signed in again. No answer leaves the 401 standing.
+The page behind the gate is hidden, not closed, so what is typed in it is there afterwards, and so is a
+menu or dialog on the body (`base.css`, `#gate:not([hidden])~*`). Requests are heard through
+`services/api.ts`: `post`, an `ApiClient`, or `pageFetch` where the caller wants `fetch`; do not call
+`fetch` itself. The extras chunk has a copy of that module nobody listens to, so its features get those
+from `main.ts` as deps, and the upload, an XHR, is wrapped there. The chunk's own download can be what
+is refused, and an import does not say why it failed, so a failed one asks the question too
+(`onFailed`). What the browser loads by itself is not heard: the terminal's frame, a download link, a
+picture.
+
 **A tab nobody is looking at has no stream.** It used to receive everything — each message in
 its topic, and the whole topic list after every message posted anywhere — whether it was a phone
 on the table or a desktop tab behind ten others. Nothing on the page needs the stream while it is

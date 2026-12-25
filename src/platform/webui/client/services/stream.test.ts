@@ -134,6 +134,26 @@ describe('services/stream', () => {
     client.dispose();
   });
 
+  it('counts a sign-in check nobody answered as the caller says', async () => {
+    const answers: Array<() => Promise<Response>> = [
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      async () => new Response('', { status: 502 }),
+      async () => new Response('', { status: 401 }),
+    ];
+    const got: boolean[][] = [];
+    for (const answer of answers) {
+      const client = createStreamClient({
+        getTopic: () => 't1',
+        isLoggedOut: () => false,
+        getBuild: () => 'build-1',
+        fetchFn: vi.fn(answer),
+      });
+      got.push([await client.signedIn(), await client.signedIn(false)]);
+      client.dispose();
+    }
+    expect(got).toEqual([[true, false], [true, true], [false, false]]);
+  });
+
   it('checkBuild notifies when ETag differs from current build', async () => {
     const onBuildOutdated = vi.fn();
     const client = createStreamClient({

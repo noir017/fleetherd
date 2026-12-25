@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError, apiRefusal, createApiClient, sendLimit, text } from './api.js';
+import { ApiError, apiRefusal, createApiClient, pageFetch, post, sendLimit, setUnauthorizedListener, text } from './api.js';
 
 describe('services/api', () => {
   it('text escapes HTML content and double quotes', () => {
@@ -87,6 +87,35 @@ describe('services/api', () => {
     expect(res.status).toBe(401);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the page of every 401, by whichever way it was asked, and of nothing else', async () => {
+    const heard = vi.fn();
+    let status = 401;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status })));
+    setUnauthorizedListener(heard);
+    try {
+      const api = createApiClient({ getLocaleFn: () => 'en', retryDelayMs: 1 });
+      const ways: Array<() => Promise<Response>> = [
+        () => api.get('/api/skills'),
+        () => api.post('/api/skills/op', {}),
+        () => post('api/send', { text: 'x' }),
+        () => pageFetch('api/launch', { credentials: 'same-origin' }),
+      ];
+      for (const [i, ask] of ways.entries()) {
+        expect((await ask()).status).toBe(401);
+        expect(heard).toHaveBeenCalledTimes(i + 1);
+      }
+      await expect(api.getJson('/api/skills')).rejects.toBeInstanceOf(ApiError);
+      heard.mockClear();
+      for (status of [200, 400, 403, 404, 500]) for (const ask of ways) await ask();
+      vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
+      for (const ask of ways) await expect(ask()).rejects.toThrow('Failed to fetch');
+      expect(heard).not.toHaveBeenCalled();
+    } finally {
+      setUnauthorizedListener(undefined);
+      vi.unstubAllGlobals();
+    }
   });
 
   it('post aborts on timeout and retries short limits', async () => {

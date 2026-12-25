@@ -126,6 +126,25 @@ describe('lazy-extras', () => {
     expect(setLocale).toHaveBeenCalledTimes(1);
   });
 
+  it('says that a download failed, each time one does', async () => {
+    const onFailed = vi.fn();
+    let arrives = false;
+    const loader = createExtrasLoader({
+      bundleUrl: 'assets/workbench-extras-test.js',
+      importModule: async () => (arrives ? dummyExtras() : Promise.reject(new TypeError('Failed to fetch dynamically imported module'))),
+      doc: document,
+      warn: () => {},
+      onFailed,
+    });
+    await Promise.all([loader(), loader()]);
+    expect(onFailed).toHaveBeenCalledTimes(1);
+    await loader();
+    expect(onFailed).toHaveBeenCalledTimes(2);
+    arrives = true;
+    expect(await loader()).not.toBeNull();
+    expect(onFailed).toHaveBeenCalledTimes(2);
+  });
+
   it("hands the chunk's strings to the page's i18n, which plugins reach through ctx.i18n", async () => {
     const key = 'lazyExtrasTest.only';
     const ctxI18n = new PluginI18nRegistry(() => 'en');

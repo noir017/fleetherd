@@ -82,6 +82,7 @@ interface TestHarnessOptions {
   readonly topics?: readonly TopicInfo[];
   readonly activeTopic?: TopicInfo;
   readonly listDeviceSections?: () => readonly SettingsSectionContribution[];
+  readonly fetchFn?: typeof fetch;
 }
 
 async function makeHarness(options: TestHarnessOptions = {}) {
@@ -125,6 +126,7 @@ async function makeHarness(options: TestHarnessOptions = {}) {
       postCalls.push({ path, body, tries, limit });
       return postImpl(path, body);
     },
+    fetchFn: options.fetchFn,
     fadeMs: 50,
     waitMs: 100,
     onReady: (b) => {
@@ -358,6 +360,39 @@ describe('features/settings/plugin', () => {
 
     settingsEditor.dispose();
     instrEditor.dispose();
+    h.cleanup();
+  });
+
+  it('asks for instruction files through the fetch the page gives it, which hears a 401', async () => {
+    const own = vi.fn(async () => new Response('{}', { status: 500 }));
+    vi.stubGlobal('fetch', own);
+    const answers: Record<string, unknown> = {
+      'api/instructions': {
+        on: true,
+        global: [{ name: 'common.md', layer: 'common', exists: true, agents: ['agent-alpha'] }],
+        agents: [{ id: 'agent-alpha', own: 'AGENTS.md', host: 'local' }],
+      },
+      'api/instructions/refs?agent=agent-alpha': { host: 'local', root: 'AGENTS.md', rootState: 'own', refs: [] },
+      'api/instructions/read?scope=global&name=common.md': { text: '# Common', eol: 'lf' },
+    };
+    const given = vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(answers[String(url)] ?? {}), { status: 200 }));
+    const h = await makeHarness({ instrOk: true, fetchFn: given });
+    const settingsEditor = h.registry.getEditor('settings')!.component();
+    document.body.appendChild(settingsEditor.element);
+    settingsEditor.init({}, makePanelInitCtx('editor:settings:instr').ctx);
+    h.events.emit('topic.message', { topicId: 'topic-1', message: listMessage('m1') });
+    await vi.waitFor(() => expect(settingsEditor.element.querySelector('[data-instr-file="g:common.md"]')).not.toBeNull());
+    for (const input of [{ agent: 'agent-alpha', fileId: 'g:common.md' }, { all: true, fileId: 'g:common.md' }]) {
+      given.mockClear();
+      const editor = h.registry.getEditor('instruction')!.component();
+      document.body.appendChild(editor.element);
+      editor.init(input, makePanelInitCtx('editor:instruction:1').ctx);
+      await vi.waitFor(() => expect(editor.element.querySelector<HTMLTextAreaElement>('.wb-instr-text')?.value).toBe('# Common'));
+      expect(new Set(given.mock.calls.map(([url]) => String(url)))).toEqual(new Set(Object.keys(answers)));
+      editor.dispose();
+    }
+    expect(own).not.toHaveBeenCalled();
+    settingsEditor.dispose();
     h.cleanup();
   });
 

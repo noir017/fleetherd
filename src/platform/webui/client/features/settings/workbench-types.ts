@@ -46,6 +46,7 @@ export interface SettingsPluginDeps {
   readonly getTopic?: () => string;
   readonly getTopics?: () => readonly SettingsTopicRef[];
   readonly post?: SettingsPostFn;
+  readonly fetchFn?: typeof fetch;
   readonly doc?: Document;
   readonly fadeMs?: number;
   readonly waitMs?: number;

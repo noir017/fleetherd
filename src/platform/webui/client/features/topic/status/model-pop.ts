@@ -1,7 +1,7 @@
 import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
-import { post, text } from '../../../services/api.js';
+import { pageFetch, post, text } from '../../../services/api.js';
 import type {
   ModelChoiceResponse,
   ModelListResponse,
@@ -185,7 +185,7 @@ class ModelPopControllerImpl implements ModelPopController {
 
   constructor(private readonly deps: ModelPopDeps) {
     this.doc = deps.doc ?? document;
-    this.fetchFn = deps.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+    this.fetchFn = deps.fetchFn ?? pageFetch;
     this.postFn = deps.postFn ?? post;
   }
 

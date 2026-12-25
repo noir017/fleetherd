@@ -638,6 +638,14 @@ it turns red with **Retry**. Retry after a reload works for text; a message that
 files offers **Copy** and **Discard**, because the files themselves are not kept. The
 composer's draft is saved too, a second after you stop typing.
 
+**When your sign-in runs out, the page asks for it again.** A sign-in lasts a week, counted
+from the last time the page was loaded, so a page left open longer outlives it. The next thing
+you do there that needs the gateway — send, star, save, open the settings — brings up the login
+page. Enter the token and you are back in the same topic, with everything you had typed and not
+saved still in place. What was refused has not been done: a message waits with **Retry**,
+anything else you do again. With [single sign-on](#single-sign-on) and no token, the login page
+has a **Reload** button instead, and text you had not saved in an editor does not survive a reload.
+
 ## Skills
 
 **Skills** in the **⚙ Menu** at the bottom of the topic list opens the gateway's managed skills — the ones every
