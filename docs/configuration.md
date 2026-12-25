@@ -129,6 +129,10 @@ All commands accept `-c, --config <path>` before the command (`fleetherd -c <pat
 print structured output to stdout. After the command, `-c` is that command's own: `--channel` for
 the chat actions.
 
+`start` prints its log and also keeps it in `<configDir>/logs/daemon.log`, five files of 10 MB. If
+whatever reads its output goes away (a closed terminal, `| head`, a log collector that died), the
+gateway runs on: the file says so once and has everything after it.
+
 ## Windows
 
 fleetherd runs natively on Windows (PowerShell or Command Prompt) with **Node.js ≥ 22** for local
