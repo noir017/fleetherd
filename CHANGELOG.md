@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.119.1] - 2026-12-25
+
 ### Fixed
 
 - **You see a card when a web agent changes a scheduled task, or its agent is told that you did not.** An agent on a web
