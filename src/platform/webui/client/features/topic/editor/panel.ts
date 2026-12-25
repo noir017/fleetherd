@@ -238,6 +238,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._syncFromRows();
     this._syncTabActions(topic);
     const running = Boolean(topic?.running);
+    this.els.typingEl.hidden = !running;
     this.els.stopBtn.hidden = !running;
     this.els.composerForm.classList.toggle('is-running', running);
     this._transcript?.syncRewindButtons?.(running || Boolean(topic?.asking));

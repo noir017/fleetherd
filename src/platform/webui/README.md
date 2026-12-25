@@ -451,6 +451,10 @@ for Stop mid-reply has in there. The power button does not wait out the poll to 
 daemon ends the child synchronously before it sends the ack (`answerDaemonCommand`), and the ack
 is a posted message, which announces the list.
 
+**The "…" above the composer is the row's `running` too**, set where the header's dot and Stop are
+(`TopicEditorPanel.refreshHeader`), never from the `typing` event itself: a page that comes back to a
+whole sync gets no such event for a turn that ended, or began, while it was away.
+
 **"Close idle" ends every dim-blue topic's process at once** (since 2.16.0), from the
 sidebar footer's Manage menu; the count is on the Manage button itself, and the item inside is
 hidden at zero. Unlike the power button it is
@@ -1372,8 +1376,7 @@ this side of the boundary either. Six decisions:
   topic, while its row says `running`). It is coloured when the turn ends (the `typing` event) or
   when a newer message follows it (the sweep below). Edits arrive settled anyway (`room.ts`
   `SETTLE_MS`, never per token), so this is not about cost: re-colouring the block a person is
-  reading at every edit is what it avoids. The row rather than `#typing`, which nothing resets when
-  another topic is opened.
+  reading at every edit is what it avoids.
 - **Nothing flashes on a re-render.** `paint` writes a message's HTML only when it changed, and every
   write runs `codeBlocks` in the same task, before the browser paints: a block coloured before is
   coloured again from `hlCache` (by language and text, 300 entries, least recently used out), and a
