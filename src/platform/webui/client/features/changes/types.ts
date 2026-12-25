@@ -1,4 +1,4 @@
-import type { GitCommitSummary, GitMode, GitStatusFile } from '../../../../workbench.js';
+import type { GitCommitSummary, GitMode, GitStatusFile, TurnChangesAway } from '../../../../workbench.js';
 import type { CodeViewApi, DiffSelection } from '../../../codeview/app.js';
 import type { TopicToolContribution } from '../../plugins/api.js';
 import type { ApiClient } from '../../services/api.js';
@@ -88,6 +88,8 @@ export interface GitFilePayload extends GitErrorPayload {
   readonly binary?: boolean;
   readonly tooLarge?: boolean;
   readonly patchTooLarge?: boolean;
+  /** Only for a file of one turn. */
+  readonly away?: TurnChangesAway;
 }
 
 export interface DiffCommentContext {

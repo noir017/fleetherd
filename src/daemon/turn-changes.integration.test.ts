@@ -8,7 +8,7 @@ import { remoteBinary } from '../remote/binaries.js';
 import { RemoteHost } from '../remote/host.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
 import { TurnChanges } from './turn-changes.js';
-import { remoteWorkspace, type Workspace } from './workspace.js';
+import { localWorkspace, remoteWorkspace, type Workspace } from './workspace.js';
 
 /**
  * What the real fleetherd-remote answers for a command whose directory is gone is what tells
@@ -80,8 +80,9 @@ describe.skipIf(!hasGo)('turn changes on a real host', () => {
     }
     expect(fs.existsSync(tree)).toBe(false);
 
+    // The same host, once nothing reaches it.
     const nowhere = new RemoteHost({
-      id: 'gone',
+      id: 'testhost',
       ns: 'gw1',
       epoch: 'E1',
       transport: () => local.transport(home)('echo "TCR-ERROR no route"'),
@@ -90,6 +91,17 @@ describe.skipIf(!hasGo)('turn changes on a real host', () => {
     expect(await gateway(remoteWorkspace(nowhere, '~/tree')).status(ID, REF, 1)).toMatchObject({
       ok: false,
       text: 'the repository is no longer reachable on that machine',
+    });
+
+    // The topic is on the gateway's machine by now; its turn is still on the host.
+    const moved = (there: Workspace | undefined): TurnChanges =>
+      new TurnChanges({ dir, clock: { now: () => 0 }, workspaceFor: () => localWorkspace(home), workspaceOn: () => there, log: () => {} });
+    const back = moved(remoteWorkspace(host, tree));
+    expect(await back.status(ID, REF, 1)).toEqual(await gateway().status(ID, REF, 1));
+    expect(await back.file(ID, REF, 1, 'a.txt')).toMatchObject({ ok: true, original: 'one\n', modified: 'ONE\n' });
+    expect(await moved(remoteWorkspace(nowhere, tree)).status(ID, REF, 1)).toMatchObject({
+      ok: false,
+      away: { host: 'testhost', why: 'offline' },
     });
     nowhere.close();
   }, 60_000);

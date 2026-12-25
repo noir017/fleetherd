@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CodeViewApi, DiffOptions } from '../../../codeview/app.js';
+import { setLocale } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
 import { PluginManager } from '../../plugins/host.js';
 import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from '../../plugins/registry.js';
@@ -109,6 +110,7 @@ const MULTI_HUNK_PATCH = [
 describe('features/changes P3-3 polish', () => {
   afterEach(() => {
     document.body.innerHTML = '';
+    setLocale('en');
   });
 
   it('derives stable per-file panel IDs and reuses existing diff tabs without reloading', async () => {
@@ -269,6 +271,27 @@ describe('features/changes P3-3 polish', () => {
     editorPanel.dispose();
     manager.dispose();
     events.dispose();
+    registry.dispose();
+  });
+
+  it('names the machine a turn’s file cannot be read on, in the page’s language', async () => {
+    const { registry, manager } = makeHarness(TOPIC);
+    const fetchFn = vi.fn(async () => jsonResponse({ ok: false, text: 'x', away: { host: 'devbox', why: 'removed' } }));
+    manager.register(createChangesPlugin({ fetchFn, codeView: async () => null }), { builtin: true });
+    await manager.activate(CHANGES_PLUGIN_ID);
+    const fileUrl = '/api/turn-changes/file?t=topic-1&turn=1';
+    for (const [locale, said] of [
+      ['en', 'This turn ran on devbox, which is no longer in the gateway’s configuration.'],
+      ['zh-CN', '这一轮是在 devbox 上跑的，这台机器已经不在网关的配置里了。'],
+    ] as const) {
+      setLocale(locale);
+      const panel = registry.getEditor(DIFF_EDITOR_KIND)!.component();
+      document.body.appendChild(panel.element);
+      panel.init({ topicId: 'topic-1', path: 'src/a.ts', source: { fileUrl } }, makePanelInitCtx(`diff-${locale}`).ctx);
+      await vi.waitFor(() => expect(panel.element.textContent).toContain(said));
+      panel.dispose();
+    }
+    manager.dispose();
     registry.dispose();
   });
 

@@ -5,7 +5,7 @@ import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import { btwAsked } from './btw.js';
 import { messageActionsMarkup, polishLabel } from './message-actions.js';
-import type { TurnDiffOutcome } from './turn-diff.js';
+import { turnAwayText, type TurnDiffOutcome } from './turn-diff.js';
 import type {
   AskCard,
   AskCardOption,
@@ -245,7 +245,8 @@ export function failedActions(m: TranscriptMessage, hasOutbox: boolean): string 
 function turnDiffNote(o: TurnDiffOutcome | undefined): string {
   if (!o || (o.total > 0 && o.opened >= o.total && !o.truncated)) return '';
   if (o.total === 0) {
-    const words = o.reason ? tr('msg.turnDiffFailedWhy', { reason: o.reason }) : tr('msg.turnDiffFailed');
+    const reason = o.away ? turnAwayText(o.away) : o.reason;
+    const words = reason ? tr('msg.turnDiffFailedWhy', { reason }) : tr('msg.turnDiffFailed');
     return `<div class="tc-note err" role="status">${text(words)}</div>`;
   }
   const total = `${o.total}${o.truncated ? '+' : ''}`;

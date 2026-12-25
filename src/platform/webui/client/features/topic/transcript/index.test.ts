@@ -393,6 +393,16 @@ describe('createTranscriptController', () => {
       h.controller.dispose();
     });
 
+    it('names the machine the turn ran on, in the language of the moment', async () => {
+      const away = { host: 'dev<b>box', why: 'offline' } as const;
+      const { h, reply, note } = await pressed({ opened: 0, total: 0, reason: 'the daemon’s own words', away });
+      expect(note()?.textContent).toBe('Nothing was opened: This turn ran on dev<b>box, which does not answer right now.');
+      setLocale('zh-CN');
+      h.controller.upsert({ ...reply, html: '<p>Edited files, again</p>' });
+      expect(note()?.textContent).toBe('没有打开：这一轮是在 dev<b>box 上跑的，这台机器现在没有回应。');
+      h.controller.dispose();
+    });
+
     it('says how many of how many were opened and where the rest are', async () => {
       const { h, press, note } = await pressed({ opened: 8, total: 11 });
       expect(note()?.textContent).toMatch(/^Opened 8 of 11 changed files\..*Changes/);

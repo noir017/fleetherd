@@ -1,14 +1,40 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../../../i18n/index.js';
 import type { OpenEditorOptions } from '../../../plugins/api.js';
 import { ApiError } from '../../../services/api.js';
 import {
   openTurnDiffSideBySide,
+  turnAwayText,
   type OpenTurnDiffOptions,
   type TurnDiffEditorInput,
   type TurnDiffOutcome,
 } from './turn-diff.js';
 
 describe('transcript/turn-diff', () => {
+  afterEach(() => setLocale('en'));
+
+  it('names the machine a turn could not be read on, in the page’s language', () => {
+    const each = (): string[] => [
+      turnAwayText({ host: 'devbox', why: 'offline' }),
+      turnAwayText({ host: 'devbox', why: 'removed' }),
+      turnAwayText({ host: 'devbox', why: 'unreadable' }),
+      turnAwayText({ host: 'local', why: 'unreadable' }),
+    ];
+    expect(each()).toEqual([
+      'This turn ran on devbox, which does not answer right now.',
+      'This turn ran on devbox, which is no longer in the gateway’s configuration.',
+      'The snapshots of this turn could not be read on devbox.',
+      'The snapshots of this turn could not be read on the gateway’s machine.',
+    ]);
+    setLocale('zh-CN');
+    expect(each()).toEqual([
+      '这一轮是在 devbox 上跑的，这台机器现在没有回应。',
+      '这一轮是在 devbox 上跑的，这台机器已经不在网关的配置里了。',
+      '读不到 devbox 上这一轮的快照。',
+      '读不到网关所在机器上这一轮的快照。',
+    ]);
+  });
+
   it('opens a single-file turn change in a right-hand split diff editor', async () => {
     const fetchStatus = vi.fn(async () => ({
       ok: true,
@@ -133,6 +159,11 @@ describe('transcript/turn-diff', () => {
         total: 0,
         reason: 'a topic id and a turn number are required',
       });
+    });
+
+    it('passes on which machine the list could not be read on', async () => {
+      const away = { host: 'devbox', why: 'offline' } as const;
+      expect(await press(async () => ({ ok: false, text: 'x', away }))).toEqual({ opened: 0, total: 0, reason: 'x', away });
     });
 
     it('gives no reason where there was none to be had', async () => {

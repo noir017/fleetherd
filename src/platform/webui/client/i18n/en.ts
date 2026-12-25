@@ -296,6 +296,10 @@ export const en = {
   'msg.turnDiffFailedWhy': 'Nothing was opened: {reason}',
   'msg.turnDiffPartial':
     'Opened {opened} of {total} changed files. See the rest in the Changes panel, under Commits if they are committed.',
+  'msg.turnMachineOffline': 'This turn ran on {host}, which does not answer right now.',
+  'msg.turnMachineRemoved': 'This turn ran on {host}, which is no longer in the gateway’s configuration.',
+  'msg.turnSnapshotsUnread': 'The snapshots of this turn could not be read on {host}.',
+  'msg.turnSnapshotsUnreadHere': 'The snapshots of this turn could not be read on the gateway’s machine.',
   'msg.copyCodeAria': 'Copy code',
   'msg.copyCodeFailed': 'Could not copy — select the code instead',
   'msg.continueWithAgent': 'Continue with {agent} in a new topic',

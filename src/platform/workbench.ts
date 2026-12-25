@@ -195,9 +195,18 @@ export interface TurnChangeRepo {
   base?: string;
 }
 
+/**
+ * Why a turn does not open whose topic has since moved to an agent on another machine: `host` (`local`
+ * for the gateway's own) does not answer, is not configured any more, or answers but not with the snapshots.
+ */
+export interface TurnChangesAway {
+  host: string;
+  why: 'offline' | 'removed' | 'unreadable';
+}
+
 export type TurnChangeStatusResult =
   | { ok: true; repo: TurnChangeRepo; files: TurnChangeFile[]; truncated?: true }
-  | { ok: false; reason: 'not-git' | 'missing' | 'error'; text: string };
+  | { ok: false; reason: 'not-git' | 'missing' | 'error'; text: string; away?: TurnChangesAway };
 
 export type TurnChangeFileResult =
   | {
@@ -210,7 +219,7 @@ export type TurnChangeFileResult =
       binary?: true;
       tooLarge?: true;
     }
-  | { ok: false; text: string };
+  | { ok: false; text: string; away?: TurnChangesAway };
 
 /** Summary attached to a finished turn's reply and persisted in the transcript cache. */
 export interface TurnChangeEntry {

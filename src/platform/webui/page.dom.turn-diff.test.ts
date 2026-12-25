@@ -55,6 +55,18 @@ describe('webui page: the side-by-side diff of a turn', () => {
     expect(note()).toBeUndefined();
   });
 
+  it('names the machine an earlier turn ran on when that one cannot be reached, once and in the page’s language', async () => {
+    const away = { host: 'devbox', why: 'offline' };
+    const replies = { [STATUS]: { ok: false, reason: 'error', text: 'this turn ran on host "devbox", which does not answer now', away } };
+    const en = await start({ replies });
+    await en.press();
+    expect(en.note()).toBe('Nothing was opened: This turn ran on devbox, which does not answer right now.');
+    expect(en.h.doc.querySelector('.wb-toast:not([hidden])')).toBeNull();
+    const zh = await start({ replies, storage: { fh_lang: 'zh-CN' } });
+    await zh.press();
+    expect(zh.note()).toBe('没有打开：这一轮是在 devbox 上跑的，这台机器现在没有回应。');
+  });
+
   it('says so when the request itself fails, on a phone and in Chinese too', async () => {
     const en = await start({ status: { [STATUS]: 500 }, width: 390 });
     await en.press();

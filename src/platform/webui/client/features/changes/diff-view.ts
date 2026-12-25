@@ -5,6 +5,7 @@ import type { Disposable } from '../../base/lifecycle.js';
 import { renderEmptyState, renderNotice } from '../../components/index.js';
 import { renderIcon } from '../../components/shared.js';
 import type { PluginContext } from '../../plugins/api.js';
+import { turnAwayText } from '../topic/transcript/turn-diff.js';
 import { CommentDraftStore, type StagedDiffComment } from './comment-queue.js';
 import {
   buildDiffCommentBlock,
@@ -229,6 +230,7 @@ function renderCommentQueueTemplate(p: QueueViewProps): TemplateResult | typeof 
 
 function payloadEmptyMessage(ctx: PluginContext, ok: boolean, payload: GitFilePayload | null): string | null {
   if (!ok || !payload || !payload.ok) {
+    if (payload?.away) return turnAwayText(payload.away);
     return (payload && (payload.text || payload.error)) || ctx.i18n.t('git.readFileFailed');
   }
   if (payload.tooLarge) {

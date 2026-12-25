@@ -1301,6 +1301,10 @@ matters here is the page's half:
   press, leaving the topic or a reload drops it.
 - **Only where something can show it.** The daemon snapshots for a platform that provides
   `adapter.workbench` (`attachTurnChanges`), which is this one; every chat platform skips the work for free.
+- **A turn is read on the machine its record names**, not on the one the topic is on now: `/agent` moves
+  a topic to another machine and leaves the snapshots behind. When that machine cannot give them, the
+  answer's `away` says which it is and why, for the page to put in its own language
+  (`transcript/turn-diff.ts` `turnAwayText`); `text` is the same in English.
 - **One directory, two topics, is not separated.** A turn's diff is its own "before" against its
   own "after", so when two topics work in the same directory at the same time each one's diff
   contains the other's edits. Splitting them would need a barrier across agents; the honest answer
