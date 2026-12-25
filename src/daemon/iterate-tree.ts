@@ -22,7 +22,7 @@ export const COPY_DIRS: readonly string[] = [
 export const NOT_OWN = 97;
 
 /** What `repo.git/fleetherd` has of the repository beside it; all else in there is the gateway's alone. */
-const SHARED = 'refs objects logs worktrees info packed-refs shallow';
+const SHARED = 'refs objects logs worktrees info shallow packed-refs';
 
 /**
  * Whether what git writes to is an iteration's own. An agent can have made any of it a link to the person's
@@ -50,9 +50,13 @@ own_repo() {
   unlinked "$1" || return 1
   dir_of_its_own "$1/fleetherd" && [ -f "$1/fleetherd/config" ] || no "$1 was never finished" || return 1
   for l in config HEAD alternates; do [ ! -L "$1/fleetherd/$l" ] || no "$1/fleetherd/$l is a link" || return 1; done
-  for l in ${SHARED}; do [ "$(readlink "$1/fleetherd/$l")" = "../$l" ] || no "$1/fleetherd/$l does not lead to $1/$l" || return 1; done
-  [ "$(cat "$1/objects/info/alternates" 2>/dev/null)" = "$(cat "$1/fleetherd/alternates" 2>/dev/null)" ] || no "$1 has objects from elsewhere"
+  for l in ${SHARED}; do
+    [ "$1/fleetherd/$l" -ef "$1/$l" ] || { [ ! -e "$1/fleetherd/$l" ] && [ "$(readlink "$1/fleetherd/$l")" = "../$l" ]; } || no "$1/fleetherd/$l does not lead to $1/$l" || return 1
+  done
+  [ ! -e "$1/objects/info/alternates" ] && [ ! -e "$1/fleetherd/alternates" ] || cmp -s "$1/objects/info/alternates" "$1/fleetherd/alternates" || no "$1 has objects from elsewhere"
 }
+# Without another process: this comes before every command there is.
+says() { [ -f "$1" ] && [ ! -L "$1" ] && IFS= read -r said < "$1" && [ "$said" = "$2" ]; }
 `;
 
 /** `at HOME COPY`: git's environment for that copy, or without one for the repository, once that is certain to be its own. */
@@ -71,9 +75,9 @@ at() {
   GIT_COMMON_DIR=$repo/fleetherd; export GIT_COMMON_DIR
   if [ -z "$2" ]; then GIT_DIR=$repo/fleetherd; export GIT_DIR; return 0; fi
   tree=$repo/worktrees/fleetherd-$2
-  [ -f "$copy/.git" ] && [ ! -L "$copy/.git" ] && [ "$(cat "$copy/.git")" = "gitdir: $tree" ] || no "$copy/.git does not lead to $repo" || return 1
+  says "$copy/.git" "gitdir: $tree" || no "$copy/.git does not lead to $repo" || return 1
   place_of_its_own "$tree" || return 1
-  [ "$(cat "$tree/commondir" 2>/dev/null)" = ../.. ] || no "$tree does not lead to $repo" || return 1
+  says "$tree/commondir" ../.. || no "$tree does not lead to $repo" || return 1
   GIT_DIR=$tree; GIT_WORK_TREE=$copy; export GIT_DIR GIT_WORK_TREE
 }
 `;
@@ -152,6 +156,7 @@ done
 export const FINISH = `
 cd "$1" && mkdir -p refs logs worktrees info fleetherd || exit 1
 : > logs/HEAD
+[ -e packed-refs ] || : > packed-refs
 printf 'ref: refs/heads/none\\n' > HEAD && cp HEAD fleetherd/HEAD || exit 1
 for l in ${SHARED}; do ln -s "../$l" "fleetherd/$l" || exit 1; done
 [ ! -f objects/info/alternates ] || cp objects/info/alternates fleetherd/alternates || exit 1
@@ -193,7 +198,7 @@ export const FOLLOW = `${AT}
 home=$1; old=$2; shift 2
 for c; do
   was=$old/worktrees/fleetherd-$c; tree=$home/repo.git/worktrees/fleetherd-$c
-  dir_of_its_own "$home/$c" 2>/dev/null && place_of_its_own "$was" 2>/dev/null && [ "$(cat "$home/$c/.git" 2>/dev/null)" = "gitdir: $tree" ] || continue
+  dir_of_its_own "$home/$c" 2>/dev/null && place_of_its_own "$was" 2>/dev/null && says "$home/$c/.git" "gitdir: $tree" || continue
   head=$(cat "$was/HEAD" 2>/dev/null); branch=\${head#ref: }
   case $head in 'ref: refs/heads/'*) at=$(git --git-dir="$old" rev-parse -q --verify "$branch^{commit}") ;; *) branch=; at=$head ;; esac
   [ -n "$at" ] && git --git-dir="$home/repo.git" cat-file -e "$at^{commit}" 2>/dev/null || continue
