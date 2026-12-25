@@ -141,4 +141,10 @@ describe('features/palette/format', () => {
     expect(filtered).toHaveLength(1);
     expect(filtered[0]?.items[0]?.command).toBe('workbench.action.splitEditor');
   });
+
+  it('puts the runs nobody was told of behind every other topic', () => {
+    const topic = (id: string, lastAt: number, over: object = {}): TopicInfo => ({ id, title: id, lastAt, ...over }) as TopicInfo;
+    const items = buildTopicQuickPickItems([topic('q', 900, { scheduled: true, quiet: true }), topic('old', 1), topic('run', 5, { scheduled: true })], undefined, enT);
+    expect(items.map((i) => i.id)).toEqual(['run', 'old', 'q']);
+  });
 });

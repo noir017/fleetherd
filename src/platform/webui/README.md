@@ -181,6 +181,15 @@ it: a star defers to the operator, not the other way round, and the confirmation
 When every topic is starred or busy, `+` is refused, and the page shows the daemon's sentence
 saying so rather than doing nothing.
 
+**A quiet run goes before anything else** (`Topic.quiet`, `makeRoom`): a scheduled run nobody was told of. `createThread`'s
+`quiet` sets it, and the first message that is news, or the person's own, takes it off (`TopicStore.heard`); a message
+sent `quiet` is not news (`unread.ts`), which holds after a restart too. While it is on and nobody opened or starred the
+topic (`untouched`) it is the first to be given up, and a task keeps 30 of them (`QUIET_KEPT`, trimmed as another opens).
+Opened means `api/seen`: the page reports a quiet topic on screen once, though there is nothing in it to read. To make
+room for a scheduled run only topics of runs nobody spoke in are taken while there are any, and for a quiet one never
+another: a task due every minute would otherwise turn over the whole list in a day. Its log goes with it, and in the
+download table it never takes another file's place (`publishCopy`).
+
 The star is persisted beside the title, and only when true — a topic file from before stars, or
 from someone who never uses them, is unchanged. The page sends `{ starred: true|false }`, never a
 toggle, because `post` retries a dropped request and a retried toggle would flip back.
@@ -844,7 +853,9 @@ state, message counts and unread marks, so a run that starts or finishes moves t
 happens. Its one bulk write is **Mark all read** — the check icon in the panel's title (`#sched-read`),
 shown only on this sub-tab, as the topic list's sits beside its own title — which clears this page's `aa_reads` marks and posts
 `api/seen` once for each run the daemon still counts as `stage: review` or `failed` (the route takes one topic
-and has no bulk form; a run list is a handful). The list is grouped by the browser's calendar —
+and has no bulk form; a run list is a handful). Runs nobody was told of (`isQuietRun`) are
+folded at the end of their group, by task and by day, unless the group has no other, and are left out of the order of the
+tasks, so a check every minute neither buries the run that found something nor stands first all day. The list is grouped by the browser's calendar —
 this month by day, older by month, `lastAt` deciding — with each group folded or opened on its own
 in `aa_sched_groups`; the newest group and the one holding the topic on screen start open, and a
 folded header carries the unread, running and awaiting counts of the rows it hides. Tapping a row

@@ -72,6 +72,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useTopicPromote((ref) => deps.promoteTopic(ref));
   // A topic something will still post to is not one to push out of the list.
   wb.useScheduleLookup((ref) => (deps.schedules?.targets(ref) ?? false) || (deps.iterates?.topics.owns(ref) ?? false));
+  wb.useQuietGone?.((ref) => deps.registry.forgetUnused(ref));
   if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
 
   const schedulePanel = buildSchedulePanel(deps);
@@ -189,7 +190,7 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       running: schedules.scheduler.isRunning(id),
       instance,
       form: form(),
-      laneOf: (key) => deps.registry.laneFor(key),
+      laneOf: (key) => deps.registry.placeOf(key),
       iterationOf,
     });
     return schedules.scheduler.get(id) ? page : { ...page, archived: true };

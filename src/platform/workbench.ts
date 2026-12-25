@@ -1129,6 +1129,8 @@ export interface WorkbenchHost {
   useLivenessLookup: (lookup: (ref: ConversationRef) => boolean) => void;
   useGitPanel: (panel: GitPanel) => void;
   useScheduleLookup: (lookup: (ref: ConversationRef) => boolean) => void;
+  /** Told of each quiet topic the page cleared away to make room: nobody ever spoke there, so its conversation can go too. */
+  useQuietGone?: (gone: (ref: ConversationRef) => void) => void;
   useSchedulePanel: (panel: SchedulePanel) => void;
   useIteratePanel?: (panel: IteratePanel) => void;
   useSkillsPanel: (panel: SkillsPanel) => void;

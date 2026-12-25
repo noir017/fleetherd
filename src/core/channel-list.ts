@@ -69,7 +69,8 @@ export interface ChannelList {
  * are read (`<instance>#<channel>#<thread|>` and `<instance>#<channel>`), only for a configured
  * instance, and a key with any other number of `#` fields is skipped rather than guessed at — so a
  * channel id that itself contains `#` is left out, not mis-split. Each such record gets a real
- * `lane` on its next turn and never comes through here again.
+ * `lane` on its next turn and never comes through here again. `ConversationRegistry.placeOf`
+ * reads one too, for a scheduled command's topic, which no turn ever ran in.
  */
 export function laneFromLegacyKey(
   key: string,

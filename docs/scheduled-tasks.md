@@ -49,6 +49,33 @@ alert topic cannot be opened either, the run's record says `the result was not d
 the task's page, in `schedule show` and in `list`. Chats whose channel takes messages (Telegram,
 Discord, Slack, Lark and the rest) are posted to directly.
 
+### A topic for every run on the web UI
+
+A task that posts to the web UI leaves a topic for every run that was made, commands with no agent included, and you find
+them all under **Sessions**: one per run, or one a day with `--session daily`. What it says is the same either way: the exit
+code, how long it took and the end of the output, or that there was none, with the log attached when it is long.
+
+`--notify` says only **which of them you are told of**. A run it does not pick is a **quiet run**: it is not unread, not
+pushed, not marked failed, not in the topic list and not under **Needs you**, and it does not move its task up the list.
+You are told of the others exactly as before.
+
+- **A task that posts into a topic you named** (`--channel`) posts there as `--notify` says, and also leaves a quiet copy
+  in **Sessions**, one topic a day.
+- **A command a conversation waits for** (`schedule background`, or `--wake` in its own conversation) opens none: what
+  there is to say is said in that conversation, and the run's **Open** leads there.
+- **A run that was skipped or missed** was not made and has no topic; what happens when there is
+  [nowhere to post](#when-there-is-no-topic-to-post-in) or a [host is offline](#when-the-host-is-offline) is unchanged.
+- **You can go on in any of them.** The default agent answers, as in every command's topic. Until you say something no
+  agent runs there.
+
+Quiet runs do not pile up. A task keeps the topics of its last 30, and when the topic list is full
+([`maxTopics`](web-ui.md)) they are the first to go, before any other topic. One you opened, starred or spoke in is not cleared this way.
+A run whose topic was cleared keeps its line on the task's page, with its result and the end of its output there and the
+full log of the last 20. A run of a task never takes the place of a topic you talked in while an older run's can go, and a
+quiet one never does: with nothing else to clear it is left without a topic.
+
+In the other chat apps nothing changes: a new topic rings there, so a run `--notify` does not pick posts nothing.
+
 ### When a run fails
 
 A run that does not deliver says so in the conversation it posts to, as one line:
@@ -64,8 +91,8 @@ run, or in a person's turn in the same topic, it is refused. The same reason twi
 reported once, so a task that keeps failing does not fill the chat. `schedule show <id>` prints the
 last 20 runs — when each ran, how it ended, how long it took, and the topic its output went to —
 so "how did the last few days go" is one command, not a reading of the conversation library per
-day. Missed and skipped runs are in that list too. Every bash run — including quiet ones
-(`--notify never`, conditional `--notify`, or `--wake-on` runs that did not fire) — also keeps its
+day. Missed and skipped runs are in that list too. Every bash run — including those that posted
+nothing in the chat (`--notify never`, a conditional `--notify`, or a `--wake-on` that did not match) — also keeps its
 log stamp and the last 2 KB of output, and `fleetherd schedule log <id> [--run <n>]` prints the
 full log of the `n`th most recent run (`1` by default, truncated to the tail if oversized, or
 explaining why a run has no log or was rotated out). A prompt run keeps the last 2 KB of the
@@ -94,8 +121,8 @@ topic, a later run that succeeds takes the task's own mark off, and leaves what 
 there. A task that posts into a topic you named with `--channel` never changes how that topic stands.
 
 To hear less: `--notify nonzero` still posts the output of every run that fails, and asks for you only
-when the command never finished; `--notify never` posts no output and does not ask for you (an agent it
-wakes still does).
+when the command never finished; `--notify never` tells you of no run and does not ask for you (an agent it
+wakes still does). On the web UI the runs you are not told of still have [a topic each](#a-topic-for-every-run-on-the-web-ui).
 
 ### When the host is offline
 
@@ -208,7 +235,7 @@ nothing else.
 - **Which runs wake (`--wake-on <rule>`)**: `any` (the default with `--wake`), `zero` (exit 0),
   `nonzero` (non-zero exit, signal, timeout, or spawn failure), or comma-separated exit codes such
   as `1,2`. Runs that do not match stay **quiet** in the chat so polling schedules do not spam the
-  conversation; every run is still recorded in `lastRun` and `schedule show <id>`'s history. Pass
+  conversation, and in a new or daily session on the web UI they are kept as [quiet runs](#a-topic-for-every-run-on-the-web-ui); every run is still recorded in `lastRun` and `schedule show <id>`'s history. Pass
   `--wake-on off` on `schedule edit` to disable waking while keeping the bash task.
 - **Stop-loss (`--wake-max <n>`)**: caps how many times the task may wake the agent (default **3**,
   max **100**), after which the task transitions to `done` and posts a notice, preventing an
@@ -338,10 +365,12 @@ session opens topics; **Sessions**, the button below the clock, lists them. The 
 only those that ask you something, wait for your go-ahead or failed, with a clock in front of the title,
 and only until you have answered or read them; of a task's failures it has the latest alone. In
 **Sessions** they are grouped **by task**: one group per task, the highest priority
-first and then the task that ran last, each folded to two lines — the task's name, how many runs,
+first and then the task whose run you were told of last, each folded to two lines — the task's name, how many runs,
 when the latest ran, and the first line of what that run came to (a failure in red, a bash run with
 no agent reply said so), with how many are unread, waiting for you or failed. Opened, a group lists
-its runs by day, each with what it came to and any sub-agents it opened nested under it. The tasks
+its runs by day, each with what it came to and any sub-agents it opened nested under it, and the
+[runs you were not told of](#a-topic-for-every-run-on-the-web-ui) folded at the end as **Quiet runs**; those move no
+group up. The tasks
 below the fold threshold are in the **Low priority** group at the bottom, folded, its head still
 counting what is unread or failed. **By day** beside the search lists the runs by day instead, each
 by its task's name and time, in the same priority order within a day, the low ones folded at the end

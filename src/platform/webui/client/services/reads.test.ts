@@ -235,6 +235,34 @@ describe('services/reads', () => {
     expect(posted).toEqual(['t1', 't1']);
   });
 
+  it('reports a run nobody was told of as opened, once, though nothing in it asks to be read', () => {
+    const { storage } = createMemoryStorage();
+    const posted: string[] = [];
+    let active = 'q1';
+    let topics: ReadTopicLike[] = [
+      { id: 'q1', stage: 'idle', quiet: true },
+      { id: 'plain', stage: 'idle' },
+    ];
+    const reads = createReadsService({
+      storage,
+      getActiveTopic: () => active,
+      getTopics: () => topics,
+      seenThrottleMs: 0,
+      postSeen: async (id) => {
+        posted.push(id);
+        return { ok: true };
+      },
+    });
+    reads.reportSeen();
+    expect(posted).toEqual(['q1']);
+    topics = [{ ...topics[0]!, seenAt: 5 }, topics[1]!];
+    reads.reportSeen();
+    active = 'plain';
+    reads.reportSeen();
+    expect(posted).toEqual(['q1']);
+    expect(reads.unreadOf(topics[0]!)).toBe(0);
+  });
+
   it('reportSeen and markAllRead also clear failed topics', async () => {
     const { storage } = createMemoryStorage();
     const posted: string[] = [];

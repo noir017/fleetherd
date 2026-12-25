@@ -783,6 +783,8 @@ export interface ScheduleLogResult {
   took: string;
   exitCode?: number;
   error?: string;
+  /** Where the run's output went, as `schedule show` lists it. */
+  conversation?: string;
   log?: string;
   bytes?: number;
   truncated?: boolean;

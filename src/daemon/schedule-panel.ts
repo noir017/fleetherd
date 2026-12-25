@@ -205,7 +205,7 @@ export interface PanelDetailContext {
   /** The web UI instance showing the page; only its topics can be opened from it. */
   instance: string;
   form: SchedulePanelFormContext;
-  /** `ConversationRegistry.laneFor`: a conversation key to the platform and address it lives at. */
+  /** `ConversationRegistry.placeOf`: a conversation key to the platform and address it lives at. */
   laneOf(conversation: string): { platformId: string; address: ConversationAddress } | undefined;
   iterationOf?: IterationOf;
 }

@@ -797,6 +797,16 @@ What each piece is shaped by, one line each:
   and nothing else, after a restart too, with nothing added to `schedules.json`. What an agent had left
   under it is put back, from memory. In an outage a task due more often than `HOST_WAIT_MS` alternates
   "offline" and "still going"; `saidLastTime` looks past the one for the other, so each is said once.
+- **Every command run has a topic where one can be opened unannounced** (`capabilities.quietTopics`, the web UI alone: in a
+  chat app a new topic rings). `--notify` decides who is told, not whether there is a record: a run it does not pick goes
+  to the topic it would have had, `quiet` (`keepQuietly`), so the page counts nothing, marks nothing and moves nothing,
+  and no `--notify-channel` hears of it. A task that posts into a topic somebody named leaves a quiet copy a day as well,
+  always quiet since the message there is the notice; that topic is the task's `daySession`, so what holds for a daily
+  one (restart, deletion, edits: `sameDailyTopicScope`) holds for it. A command its own conversation waits for opens
+  none, and its record names that conversation. A quiet run that can have no topic is not a failure and is said nowhere.
+  A topic the page clears away to make room is told to the daemon (`useQuietGone` → `forgetUnused`), or every run would
+  leave a record in `conversations.json` for good; one that ever had a turn keeps its own. No turn records the lane of a
+  command's topic, so the task's page finds it by the key (`ConversationRegistry.placeOf`).
 - **A task keeps its last 20 runs** (`history` on the task, newest first, capped by
   `MAX_RUN_HISTORY` because the whole task is rewritten on every run): time, status, duration,
   exit code, error and the conversation the output went to. Missed and skipped runs are in it too,

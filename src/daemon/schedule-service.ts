@@ -844,6 +844,7 @@ export class ScheduleService {
       took: rec.durationMs !== undefined ? formatDuration(rec.durationMs) : '',
       ...optional('exitCode', rec.exitCode),
       ...optional('error', rec.error),
+      ...optional('conversation', rec.conversation),
       ...optional('running', running),
     };
     if (rec.status === 'missed' || rec.status === 'skipped') {
@@ -1239,55 +1240,56 @@ export class ScheduleService {
     const r = ran.result;
     const outcome = { ...r, durationMs: this.clock.now() - started };
     const { status, error } = bashStatus(outcome, run.timeoutMs);
-    const bashOutput = bashRunOutputFields(r, stamp);
+    const end: BashEnd = { outcome, stamp, logFile: r.logFile };
     wake.note = this.bring(task.id, { text: commandResult(outcome, run.timeoutMs, localeOf(this.config)), stopped: r.aborted });
-    if (ran.stoppedHere) {
-      // The person who stopped it is looking at it: no result card, and no turn for the agent.
-      return { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere'), ...bashOutput };
-    }
     const hasWake = run.wake !== undefined;
-    const woke = hasWake && shouldWake(run.wake!.on, outcome);
-    const notify = shouldNotifyBash(run.notify, outcome, woke, hasWake);
-    if (!notify && !woke) {
-      return { status, ...optional('error', error), ...bashOutput };
+    const woke = !ran.stoppedHere && hasWake && shouldWake(run.wake!.on, outcome);
+    // The person who stopped it is looking at it: no result card, and no turn for the agent.
+    const notify = !ran.stoppedHere && shouldNotifyBash(run.notify, outcome, woke, hasWake);
+    if (notify || woke) {
+      return { ...(await this.tellBash(task, run, platform, end, { planned, signal, wake, notify, woke })), ...bashRunOutputFields(r, stamp) };
     }
+    // Cut off by the gateway's own shutdown, the page may be closed already: its topic would stay empty.
+    const cut = r.aborted && !r.lost && !ran.stoppedHere;
+    const kept = cut ? undefined : await this.keepQuietly(task, run, platform, planned, end);
+    return {
+      ...(ran.stoppedHere ? { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere') } : { status, ...optional('error', error) }),
+      ...optional('conversation', kept),
+      ...bashRunOutputFields(r, stamp),
+    };
+  }
+
+  /** Post a command's result, wake whom it wakes, or both; the run's result from that. */
+  private async tellBash(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter,
+    end: BashEnd,
+    at: { planned: number; signal: AbortSignal; wake: BashProgress; notify: boolean; woke: boolean }
+  ): Promise<ScheduleRunResult> {
+    const { outcome } = end;
+    const { status, error } = bashStatus(outcome, run.timeoutMs);
+    const { planned, signal, wake, notify, woke } = at;
     const dest = await this.openBashDestination(task, run, platform, planned);
-    if ('error' in dest) {
-      return { status: 'failed', error: dest.error, ...bashOutput };
-    }
+    if ('error' in dest) return { status: 'failed', error: dest.error };
     const opened = !sameAddress(dest.address, targetAddress(task));
-    const marks = commandMarks(task, run, outcome, { opened, stopped: ran.stoppedHere, woke }, localeOf(this.config));
+    const marks = commandMarks(task, run, outcome, { opened, stopped: false, woke }, localeOf(this.config));
     try {
       let lost: string | undefined;
-      if (notify) {
-        const locale = localeOf(this.config);
-        const { text, attach } = bashResultText(task, outcome, run.timeoutMs, locale);
-        lost = await this.deliverBashOutput(task, dest.address, { text, ...marks.result }, attach ? r.logFile : undefined, stamp);
-      }
+      if (notify) lost = await this.deliverBashOutput(task, run, dest.address, end, marks.result);
+      else if (opened && platform.capabilities.quietTopics === true) await this.leaveQuietly(task, run, dest.address, end);
       if (woke) {
-        const wakeResult = await this.wakeOrHold(task, run, dest, { gone: r.hostAway, planned, signal, wake }, () =>
+        const wakeResult = await this.wakeOrHold(task, run, dest, { gone: outcome.hostAway, planned, signal, wake }, () =>
           this.runBashWake(task, run, dest, outcome, planned, marks.unwoken)
         );
-        if (wakeResult.modelError) {
-          return { status: 'failed', error: withNote(lost, wakeResult.modelError), conversation: dest.key, ...bashOutput };
-        }
+        if (wakeResult.modelError) return { status: 'failed', error: withNote(lost, wakeResult.modelError), conversation: dest.key };
         if (wakeResult.reported !== undefined) {
-          return { status: 'failed', error: withNote(lost, wakeResult.reported), conversation: dest.key, woke: true, ...bashOutput };
+          return { status: 'failed', error: withNote(lost, wakeResult.reported), conversation: dest.key, woke: true };
         }
-        return {
-          status,
-          ...optional('error', withNote(lost ?? wakeResult.lost, error)),
-          conversation: dest.key,
-          woke: wake.held !== 'again',
-          ...bashOutput,
-        };
+        return { status, ...optional('error', withNote(lost ?? wakeResult.lost, error)), conversation: dest.key, woke: wake.held !== 'again' };
       }
-      return {
-        status,
-        ...optional('error', withNote(lost, error)),
-        ...optional('conversation', dest.key),
-        ...bashOutput,
-      };
+      const copy = opened ? undefined : await this.keepQuietly(task, run, platform, planned, end);
+      return { status, ...optional('error', withNote(lost, error)), ...optional('conversation', copy ?? dest.key ?? this.saidIn(task, platform, dest.address)) };
     } finally {
       if (dest.ephemeral && dest.key && !wake.held) this.registry.releaseScheduled(dest.key);
     }
@@ -1360,39 +1362,77 @@ export class ScheduleService {
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
     platform: PlatformAdapter,
     planned: number
-  ): Promise<
-    | { address: ConversationAddress; key?: string; ephemeral?: boolean; reusedDay?: ScheduleDaySession }
-    | { error: string }
-  > {
+  ): Promise<BashPlace | { error: string }> {
     const session = this.sessionNow(task, platform);
     if (session === 'new') return this.openRunTopic(task, platform, this.bashTopicAgent(task, run), run.cwd, planned);
     if (session === 'daily') {
-      const day = formatDay(planned, task.when.tz);
-      const stored = this.store.get(task.id)?.daySession;
-      const reuse = stored?.day === day && (platform.topics?.hasThread(stored.address) ?? true) ? stored : undefined;
-      if (reuse) {
-        return { address: reuse.address, key: reuse.conversation, reusedDay: reuse };
-      }
-      const agentId = run.wake?.agent ?? this.config.routing.default;
       try {
-        const opened = await this.registry.openScheduledConversation({
-          platform: task.target.platform,
-          address: targetAddress(task),
-          agentId,
-          title: `⏰ ${task.name} · ${day}`,
-          ...optional('cwd', run.cwd),
-          ephemeralKey: `schedule#${task.id}#${planned}`,
-          task: task.id,
-          mustOpen: true,
-        });
-        this.rememberDay(task, { day, conversation: opened.key, address: opened.address });
-        return { address: opened.address, key: opened.key };
+        return await this.bashDayTopic(task, run, platform, planned);
       } catch (e) {
         const why = `could not open a topic for today's session: ${e instanceof Error ? e.message : String(e)}`;
         return { error: withNote(await this.reportFailure(task, targetAddress(task), 'failed', why, planned), why) };
       }
     }
     return { address: targetAddress(task), ...optional('key', task.conversation) };
+  }
+
+  /** The topic a command's runs of one day share; opened with the first of them, `quiet` when nobody is told of that one. */
+  private async bashDayTopic(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter,
+    planned: number,
+    quiet = false
+  ): Promise<BashPlace> {
+    const day = formatDay(planned, task.when.tz);
+    const stored = this.store.get(task.id)?.daySession;
+    if (stored?.day === day && (platform.topics?.hasThread(stored.address) ?? true)) {
+      return { address: stored.address, key: stored.conversation, reusedDay: stored };
+    }
+    const opened = await this.registry.openScheduledConversation({
+      platform: task.target.platform,
+      address: targetAddress(task),
+      agentId: run.wake?.agent ?? this.config.routing.default,
+      title: `⏰ ${task.name} · ${day}`,
+      ...optional('cwd', run.cwd),
+      ephemeralKey: `schedule#${task.id}#${planned}`,
+      task: task.id,
+      mustOpen: true,
+      ...(quiet ? { quiet } : {}),
+    });
+    this.rememberDay(task, { day, conversation: opened.key, address: opened.address });
+    return { address: opened.address, key: opened.key };
+  }
+
+  /**
+   * Leave a run nobody is told of where it can be looked up, on a page that can take it unannounced: in
+   * the run's topic or the day's, and for a task that posts into a topic somebody named, in a copy a day.
+   * Answers the conversation for the record. A run its own conversation waits for opens nothing.
+   *
+   * Without a topic to be had there is still the record, with its log: that is no failure of the run,
+   * and nobody is told.
+   */
+  private async keepQuietly(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter,
+    planned: number,
+    end: BashEnd
+  ): Promise<string | undefined> {
+    if (platform.capabilities.quietTopics !== true) return undefined;
+    const session = this.sessionNow(task, platform);
+    if (session === 'fixed' && run.wake) return task.conversation;
+    try {
+      const to =
+        session === 'new'
+          ? await this.newRunTopic(task, this.bashTopicAgent(task, run), run.cwd, planned, { mustOpen: true, quiet: true })
+          : await this.bashDayTopic(task, run, platform, planned, true);
+      await this.leaveQuietly(task, run, to.address, end);
+      return to.key;
+    } catch (e) {
+      warn('result nobody is told of', e);
+      return undefined;
+    }
   }
 
   /**
@@ -1425,16 +1465,7 @@ export class ScheduleService {
   ): Promise<{ address: ConversationAddress; key: string; ephemeral: boolean } | { error: string }> {
     const topicOnly = platform.capabilities.topicOnly === true;
     try {
-      return await this.registry.openScheduledConversation({
-        platform: task.target.platform,
-        address: targetAddress(task),
-        agentId,
-        title: `⏰ ${task.name} · ${formatInZone(planned, task.when.tz)}`,
-        ...optional('cwd', cwd),
-        ephemeralKey: `schedule#${task.id}#${planned}`,
-        task: task.id,
-        ...(topicOnly ? { mustOpen: true } : {}),
-      });
+      return await this.newRunTopic(task, agentId, cwd, planned, topicOnly ? { mustOpen: true } : {});
     } catch (e) {
       if (!topicOnly) throw e;
       const why = `could not open a topic for this run: ${e instanceof Error ? e.message : String(e)}`;
@@ -1442,19 +1473,58 @@ export class ScheduleService {
     }
   }
 
+  private newRunTopic(
+    task: ScheduleTask,
+    agentId: string,
+    cwd: string | undefined,
+    planned: number,
+    how: { mustOpen?: true; quiet?: true }
+  ): ReturnType<Registry['openScheduledConversation']> {
+    return this.registry.openScheduledConversation({
+      platform: task.target.platform,
+      address: targetAddress(task),
+      agentId,
+      title: `⏰ ${task.name} · ${formatInZone(planned, task.when.tz)}`,
+      ...optional('cwd', cwd),
+      ephemeralKey: `schedule#${task.id}#${planned}`,
+      task: task.id,
+      ...how,
+    });
+  }
+
   /** Post a command's result, there and in every `--notify-channel`; answers the note for the record when it reached nobody there. */
   private async deliverBashOutput(
     task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
     address: ConversationAddress,
-    say: Pick<Outgoing, 'text' | 'failed' | 'own'>,
-    logFile: string | undefined,
-    stamp: string
+    end: BashEnd,
+    mark: Pick<Outgoing, 'failed' | 'own'>
   ): Promise<string | undefined> {
-    const file = logFile ? { path: logFile, name: `${task.id}-${stamp}.log` } : undefined;
+    const { text, file } = this.resultOf(task, run, end);
     const to = { platform: task.target.platform, address };
-    const lost = await this.outbox.send(task, to, { kind: 'result', what: 'bash result', ...say, ...(file ? { file } : {}) });
-    await this.fanOutNotify(task, say.text, file);
+    const lost = await this.outbox.send(task, to, { kind: 'result', what: 'bash result', text, ...mark, ...optional('file', file) });
+    await this.fanOutNotify(task, text, file);
     return lost;
+  }
+
+  /** The same words, for nobody: in a topic of the task's own, and in no `--notify-channel`. */
+  private async leaveQuietly(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    address: ConversationAddress,
+    end: BashEnd
+  ): Promise<void> {
+    const { text, file } = this.resultOf(task, run, end);
+    await this.outbox.send(task, { platform: task.target.platform, address }, { kind: 'result', what: 'quiet bash result', text, quiet: true, ...optional('file', file) });
+  }
+
+  private resultOf(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    { outcome, stamp, logFile }: BashEnd
+  ): { text: string; file?: { path: string; name: string } } {
+    const { text, attach } = bashResultText(task, outcome, run.timeoutMs, localeOf(this.config));
+    return { text, ...(attach && logFile ? { file: { path: logFile, name: `${task.id}-${stamp}.log` } } : {}) };
   }
 
   private async fanOutNotify(
@@ -1639,7 +1709,16 @@ export class ScheduleService {
     const own = this.ownTopicNow(task, platform, planned);
     const address = own ?? (platform.capabilities.topicOnly === true ? { channel: task.target.channel } : targetAddress(task));
     const mark = { own: own !== undefined, said: hostAwayText(away, localeOf(this.config)) };
-    return { status: 'failed', error: withNote(await this.reportFailure(task, address, 'failed', why, planned, mark), why) };
+    const error = withNote(await this.reportFailure(task, address, 'failed', why, planned, mark), why);
+    return { status: 'failed', error, ...optional('conversation', this.saidIn(task, platform, own)) };
+  }
+
+  /** Where a run with no topic of its own was spoken of, for its record: `own`, else the alert topic. */
+  private saidIn(task: ScheduleTask, platform: PlatformAdapter, own: ConversationAddress | undefined): string | undefined {
+    if (platform.capabilities.topicOnly !== true) return undefined;
+    const alerts = this.store.get(task.id)?.alertTopic;
+    const at = own ?? (alerts && { channel: alerts.channel, ...optional('thread', alerts.thread) });
+    return at && this.registry.conversationAt(task.target.platform, at)?.key;
   }
 
   /** The conversation a prompt run would join: its own, or the day's topic if there is one. A `new` one has none yet. */
@@ -1703,7 +1782,7 @@ export class ScheduleService {
           const text = tWorkflows(locale, 'schedule.service.failedNotice', { id: task.id, name: task.name, why });
           const to = { platform: task.target.platform, address: opened.address };
           const failed = saidLastTime(task, why) ? undefined : why;
-          return { status: 'failed', error: withNote(await this.outbox.send(task, to, { kind: 'notice', what: 'model failure notice', text, ...optional('failed', failed) }), why) };
+          return { status: 'failed', error: withNote(await this.outbox.send(task, to, { kind: 'notice', what: 'model failure notice', text, ...optional('failed', failed) }), why), conversation: opened.key };
         }
       }
       const locale = localeOf(this.config);
@@ -1779,7 +1858,7 @@ export class ScheduleService {
     }
 
     const modelWhy = await this.applyDailyModel(task, run, key, address, reuse, planned);
-    if (modelWhy) return { status: 'failed', error: modelWhy };
+    if (modelWhy) return { status: 'failed', error: modelWhy, conversation: key };
     try {
       const locale = localeOf(this.config);
       await platform.sendMessage(address, runNoticeText(task, planned, locale));
@@ -1972,6 +2051,21 @@ export class ScheduleService {
       if (!this.scheduler.get(id) && !this.archive.has(id)) return id;
     }
   }
+}
+
+/** A command's end, as its result is written from it. */
+interface BashEnd {
+  outcome: BashOutcome;
+  stamp: string;
+  logFile: string | undefined;
+}
+
+/** Where a command's result goes, and the conversation there. */
+interface BashPlace {
+  address: ConversationAddress;
+  key?: string;
+  ephemeral?: boolean;
+  reusedDay?: ScheduleDaySession;
 }
 
 /** What of a bash run is known before it is over: whether it woke its conversation or that waits for the agent's host, and `ScheduleRunResult.note`. */

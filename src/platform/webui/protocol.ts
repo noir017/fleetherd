@@ -1080,6 +1080,8 @@ export interface WebMessage {
    * RUNS is never kept: only `bgtasks` says so, and a card with no end and no task was interrupted.
    */
   subagentEnd?: SubagentEnd;
+  /** Left to be looked up, not told (SendOptions.quiet). Kept, or a restart would count it as unread. */
+  quiet?: boolean;
   /**
    * What the message is beyond its text (SendOptions.kind): a tool-progress bubble, a sub-agent
    * dispatch, or a sub-agent report.

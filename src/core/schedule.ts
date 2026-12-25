@@ -378,7 +378,7 @@ export interface ScheduleTask {
   notifyChannels?: ScheduleTarget[];
   /** The conversation a fixed-session task runs in. */
   conversation?: string;
-  /** A daily-session task's topic for the current day; absent until its first run of a day. */
+  /** The topic the current day's runs share: a daily session's, or the copy of what a command posts into a topic somebody named. */
   daySession?: ScheduleDaySession;
   /**
    * The topic this task's failures and notices go to when its target cannot take them; opened the
@@ -1337,6 +1337,15 @@ function fixedWindowProblem(task: ScheduleTask, now: number): string | undefined
 }
 
 /**
+ * Whether a command's runs share a topic a day: a daily session's, or the copy of what is posted into a
+ * topic somebody named (ScheduleService.keepCopy). Not one its own conversation waits for.
+ */
+function keepsDayTopic(run: Extract<ScheduleRun, { kind: 'bash' }>): boolean {
+  const session = run.session ?? 'fixed';
+  return session === 'daily' || (session === 'fixed' && run.wake === undefined);
+}
+
+/**
  * A daily task's topic for today is one conversation, opened under one target, with one agent and
  * one working directory — and a topic keeps its agent. An edit that changes any of those cannot go
  * on in it: the remaining runs today would each be skipped ("this topic is now answered by …"), or
@@ -1352,7 +1361,7 @@ export function sameDailyTopicScope(a: ScheduleTask, b: ScheduleTask): boolean {
     return a.run.session === 'daily' && b.run.session === 'daily' && a.run.agent === b.run.agent;
   }
   if (a.run.kind === 'bash' && b.run.kind === 'bash') {
-    return a.run.session === 'daily' && b.run.session === 'daily' && a.run.wake?.agent === b.run.wake?.agent;
+    return keepsDayTopic(a.run) && keepsDayTopic(b.run) && a.run.wake?.agent === b.run.wake?.agent;
   }
   return false;
 }

@@ -718,6 +718,60 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
+  it('folds the runs nobody was told of under the ones somebody was, by task and by day', async () => {
+    const at = 1700000000000;
+    const run = (id: string, ago: number, over: object = {}) => ({ id, title: `[coder] ⏰ patrol · 2023-11-14 2${ago}:00`, lastAt: at - ago, scheduled: true, task: 'mid', ...over });
+    const topicsList = [
+      { id: 'topic-main', title: 'Main Workspace', lastAt: at },
+      run('q1', 0, { quiet: true }),
+      run('told', 1),
+      run('q2', 2, { quiet: true }),
+      { ...run('only', 3, { quiet: true, task: 'all' }), title: '[coder] ⏰ silent · 2023-11-14 22:00' },
+    ] as unknown as TopicInfo[];
+    const tasks = [
+      { ...SAMPLE_TASK, id: 'mid', name: 'patrol', kind: 'bash' },
+      { ...SAMPLE_TASK, id: 'all', name: 'silent', kind: 'bash' },
+    ] as SchedulePanelTask[];
+    const { registry, events, manager } = makeHarness({
+      topicsList,
+      getJson: async (path: string) => (path === '/api/schedules' ? { enabled: true, tasks } : {}),
+    });
+    manager.register(createSchedulesPlugin({ now: () => at + 100_000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedule-sessions')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedule-sessions').ctx);
+    await flushMicrotasks();
+    const head = (key: string) => view.element.querySelector<HTMLElement>(`[data-sgroup="${key}"]`);
+    const rows = (within = '') => Array.from(view.element.querySelectorAll<HTMLElement>(`${within} .wb-topic-row`)).map((r) => r.getAttribute('data-topic'));
+    try {
+      expect(head('task:mid')!.querySelector('.sess-group-count')?.textContent).toBe('3');
+      head('task:mid')!.click();
+      expect(rows('[data-sess-task="task:mid"]')).toEqual(['told']);
+      const fold = head('quiet:task:mid')!;
+      expect(fold.textContent).toContain('Quiet runs');
+      expect(fold.querySelector('.sess-group-count')?.textContent).toBe('2');
+      fold.click();
+      expect(rows('[data-sess-task="task:mid"]')).toEqual(['told', 'q1', 'q2']);
+      // With nothing else in the group there is nothing to fold them under.
+      head('task:all')!.click();
+      expect(head('quiet:task:all')).toBeNull();
+      expect(rows('[data-sess-task="task:all"]')).toEqual(['only']);
+
+      view.element.querySelector<HTMLButtonElement>('.fh-schedules-sess-mode [data-seg-value="day"]')!.click();
+      expect(rows()).toEqual(['told']);
+      const day = Array.from(view.element.querySelectorAll<HTMLElement>('[data-sgroup^="quiet:d:"]'));
+      expect(day).toHaveLength(1);
+      day[0]!.click();
+      expect(rows()).toEqual(['told', 'q1', 'q2', 'only']);
+    } finally {
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
+
   it('groups sessions by task, highest priority first, folds the low ones, and refolds when the settings page moves the threshold', async () => {
     const tasks: SchedulePanelTask[] = [
       { ...SAMPLE_TASK, id: 'hi', name: 'holdings', priority: 2 },

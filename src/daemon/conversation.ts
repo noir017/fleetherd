@@ -3,6 +3,7 @@ import { configDir } from '../config/load.js';
 import type { AgentDef, Config } from '../config/schema.js';
 import { agentDisplayName, findAgent } from '../config/schema.js';
 import { HARNESS_PROFILES } from './harness/index.js';
+import { laneFromLegacyKey } from '../core/channel-list.js';
 import { harnessCommandName } from '../core/command-translate.js';
 import { agentCatalog, agentGroups, agentPlaceOf } from '../core/agent-menu.js';
 import {
@@ -561,6 +562,23 @@ export class ConversationRegistry {
       platformId: rec.platform,
       address: rec.thread ? { channel: rec.channel, thread: rec.thread } : { channel: rec.channel },
     };
+  }
+
+  /**
+   * `laneFor`, or where the key itself says: a command's topic has had no turn, so nothing recorded its
+   * lane, and one that made room for others has no record left (`forgetUnused`).
+   */
+  placeOf(key: ConversationId): ConversationLane | undefined {
+    const lane = this.laneFor(key);
+    if (lane) return lane;
+    const said = laneFromLegacyKey(key, new Map(Object.entries(this.config.platforms).map(([id, p]) => [id, p.type])));
+    return said && { platformId: said.platform, address: said.thread ? { channel: said.channel, thread: said.thread } : { channel: said.channel } };
+  }
+
+  /** Forget the conversation of a topic cleared away with nobody ever having spoken there. One that had a turn stays, as a × leaves it. */
+  forgetUnused(ref: ConversationRef): void {
+    const id = this.idForRef(ref);
+    if (!this.laneFor(id)) this.releaseScheduled(id);
   }
 
   /**

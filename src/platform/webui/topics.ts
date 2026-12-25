@@ -166,6 +166,12 @@ export interface Topic {
    */
   task?: string;
   /**
+   * With `scheduled`: a run nobody was told of (`createThread`'s `quiet`), and nothing in it was news
+   * since (`heard`). Such a topic is the first to make room for another (`WebRoom.makeRoom`), and the
+   * Sessions list folds it. Persisted: after a restart it would otherwise read as a run like any.
+   */
+  quiet?: boolean;
+  /**
    * When the operator last looked at this topic, by this server's clock (`api/seen`). Persisted:
    * "you have not read this reply" has to survive the restart that an update is.
    */
@@ -214,6 +220,9 @@ export interface Topic {
  * so the ceiling only exists to prevent unbounded growth. Raised to 200 (2026-11-05).
  */
 export const MAX_TOPICS = DEFAULT_WEBUI_MAX_TOPICS;
+
+/** How many runs nobody was told of or opened one task keeps a topic for; the task's own record of them is longer. */
+export const QUIET_KEPT = 30;
 
 /** How much of a first message becomes the placeholder name before the harness names it. */
 const SEED_CHARS = 32;
@@ -347,10 +356,12 @@ export class TopicStore {
 
   /**
    * The topic a client should land on when it named none: the most recent, creating one if
-   * this is a brand-new install. The page is never without a room to be in.
+   * this is a brand-new install. The page is never without a room to be in. Not a run nobody was
+   * told of while there is another: a task due every minute would always be the most recent.
    */
   current(): Topic {
-    return this.list()[0] ?? this.create();
+    const list = this.list();
+    return list.find((t) => !t.quiet) ?? list[0] ?? this.create();
   }
 
   /**
@@ -385,7 +396,7 @@ export class TopicStore {
   create(
     title = '',
     parent?: string,
-    opts: { scheduled?: boolean; task?: string; forkOf?: string; forkTurn?: number } = {}
+    opts: { scheduled?: boolean; task?: string; quiet?: boolean; forkOf?: string; forkTurn?: number } = {}
   ): Topic {
     if (this.full()) {
       throw new Error(`[webui] this instance already has ${this.maxTopics} topics; close one before opening another`);
@@ -399,6 +410,7 @@ export class TopicStore {
       ...(parent !== undefined && this.topics.has(parent) ? { parent } : {}),
       ...(opts.scheduled ? { scheduled: true } : {}),
       ...(opts.scheduled && opts.task !== undefined && TASK_ID.test(opts.task) ? { task: opts.task } : {}),
+      ...(opts.scheduled && opts.quiet ? { quiet: true } : {}),
       ...forkFields(opts.forkOf !== undefined && this.topics.has(opts.forkOf) ? opts.forkOf : undefined, opts.forkTurn),
     };
     this.topics.set(topic.id, topic);
@@ -448,6 +460,15 @@ export class TopicStore {
       last.set(task, { topic, at: outcome.at });
     }
     return changed;
+  }
+
+  /** Something in a quiet topic is news, or the person's own: from now on it is a topic like any. */
+  heard(id: string): boolean {
+    const topic = this.topics.get(id);
+    if (!topic?.quiet) return false;
+    delete topic.quiet;
+    this.flush();
+    return true;
   }
 
   /** The operator looked at a topic now (`at`, this server's clock). Never moves backwards. */
@@ -616,6 +637,7 @@ export class TopicStore {
         ...(t.starred ? { starred: true } : {}),
         ...(t.scheduled ? { scheduled: true } : {}),
         ...(t.task !== undefined ? { task: t.task } : {}),
+        ...(t.quiet ? { quiet: true } : {}),
         ...(t.parent !== undefined ? { parent: t.parent } : {}),
         ...forkFields(t.forkOf, t.forkTurn),
         ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}),
@@ -709,6 +731,7 @@ function toTopic(id: string, value: unknown): Topic | undefined {
     starred?: unknown;
     scheduled?: unknown;
     task?: unknown;
+    quiet?: unknown;
     parent?: unknown;
     forkOf?: unknown;
     forkTurn?: unknown;
@@ -726,12 +749,20 @@ function toTopic(id: string, value: unknown): Topic | undefined {
     title,
     lastAt,
     ...(rec.starred === true ? { starred: true } : {}),
-    ...(rec.scheduled === true ? { scheduled: true } : {}),
-    ...(rec.scheduled === true && typeof rec.task === 'string' && TASK_ID.test(rec.task) ? { task: rec.task } : {}),
+    ...(rec.scheduled === true ? runFields(rec) : {}),
     ...(typeof rec.parent === 'string' && TOPIC_ID.test(rec.parent) && rec.parent !== id ? { parent: rec.parent } : {}),
     ...forkFields(toTopicRef(rec.forkOf, id), rec.forkTurn),
     ...(typeof rec.seenAt === 'number' && Number.isFinite(rec.seenAt) ? { seenAt: rec.seenAt } : {}),
     ...endingFields(toOutcome(rec.outcome), toProposal(rec.proposal), rec.laterFailed === true),
+  };
+}
+
+/** What a run's topic has beside being one. */
+function runFields(rec: { task?: unknown; quiet?: unknown }): Pick<Topic, 'scheduled' | 'task' | 'quiet'> {
+  return {
+    scheduled: true,
+    ...(typeof rec.task === 'string' && TASK_ID.test(rec.task) ? { task: rec.task } : {}),
+    ...(rec.quiet === true ? { quiet: true } : {}),
   };
 }
 
