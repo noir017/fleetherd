@@ -1,6 +1,6 @@
 import type { ConversationAddress } from '../types.js';
 import type { EntryBase } from './iterate-list.js';
-import { NOTE_CHARS, type AskedJob, type JobStep } from './iterate-record.js';
+import { NOTE_CHARS, type AfterResult, type AskedJob, type JobStep } from './iterate-record.js';
 import type { JobSpent, MeteredSession, Tally, TotalSpent } from './iterate-usage.js';
 import { projectPath } from './project-path.js';
 
@@ -149,7 +149,14 @@ export interface IterateSettings {
   setup?: string;
   /** What every job, and every check, has to keep to. Only a person writes these. */
   rules?: IterateRules;
+  /** Run once in the copy that is merged in when what the person took is in. Only a person writes it: no hand-in, command or suggested direction may reach it (security invariant 6). */
+  after?: string;
+  /** … and when a job went in by itself. */
+  afterAuto?: true;
 }
+
+/** A change of them, as the page sends it: what is emptied or `false` is taken away. */
+export type IterateSettingsChange = Partial<Omit<IterateSettings, 'afterAuto'>> & { afterAuto?: boolean };
 
 export interface IterateRules {
   work?: string;
@@ -303,6 +310,8 @@ export interface IterateRecord extends JobSpent {
   filesMore?: number;
   /** The merge on the project's branch. */
   landed?: string;
+  /** What came of the person's command after that, the last time it ran: the same on each job it ran for. */
+  after?: AfterResult;
   sentBack?: number;
   evidence?: EvidenceFile[];
   /** Absent for a job from before each had topics of its own. */
@@ -477,6 +486,8 @@ export interface Iteration extends Owed {
   fruitless?: number;
   /** The project's latest commit when it was last looked at: only `main` and a landing move it, never back. */
   mainSha?: string;
+  /** The person's command is owed for these jobs, the last of which made `sha`; `ran`: it was started then, and that is on the disk before it is (iterate-after.ts). */
+  after?: { sha: string; jobs: number[]; at: number; ran?: number };
   /** Absent on one from before turns were counted, until the first is. */
   spent?: TotalSpent;
   /** The agents' conversations counted lately, the latest last. */
@@ -501,7 +512,7 @@ export interface NewIteration {
   home: string;
   platform: string;
   roles?: Partial<Record<Role, RoleChoice>>;
-  settings?: Partial<IterateSettings>;
+  settings?: IterateSettingsChange;
   direction?: string;
 }
 
@@ -541,15 +552,17 @@ export function newIteration(input: NewIteration, now: number): Iteration {
   };
 }
 
-/** An emptied setup command is none at all, and a blank line is no check. */
-export function settingsWith(now: IterateSettings, change: Partial<IterateSettings> = {}): IterateSettings {
-  const { setup, checks, paths, ...rest } = { ...now, ...change };
+/** An emptied command is none at all, and a blank line is no check. */
+export function settingsWith(now: IterateSettings, change: IterateSettingsChange = {}): IterateSettings {
+  const { setup, checks, paths, after, afterAuto, ...rest } = { ...now, ...change };
   const own = [...new Set((paths ?? []).flatMap((p) => projectPath(p) ?? []))];
   return {
     ...rest,
     ...(own.length ? { paths: own } : {}),
     checks: checks.map((c) => c.trim()).filter(Boolean),
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
+    // Without a command nothing is left on for the next one.
+    ...(after?.trim() ? { after: after.trim(), ...(afterAuto ? { afterAuto: true } : {}) } : {}),
   };
 }
 

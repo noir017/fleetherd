@@ -1,4 +1,4 @@
-import type { IterateSettings, Role, RoleChoice } from '../../../../../core/iterate.js';
+import type { IterateSettings, IterateSettingsChange, Role, RoleChoice } from '../../../../../core/iterate.js';
 import { projectPath } from '../../../../../core/project-path.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
@@ -23,6 +23,8 @@ export interface IterateFormValues {
   readonly setup: string;
   readonly workRule: string;
   readonly checkRule: string;
+  readonly after: string;
+  readonly afterAuto: boolean;
 }
 
 // Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
@@ -33,7 +35,7 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
   choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
 
-const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'paths' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup' | 'workRule' | 'checkRule'> => ({
+const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'paths' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup' | 'workRule' | 'checkRule' | 'after' | 'afterAuto'> => ({
   merge: s.merge,
   paths: (s.paths ?? []).join('\n'),
   quotaFloor: String(s.quotaFloor),
@@ -42,6 +44,8 @@ const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'p
   setup: s.setup ?? '',
   workRule: s.rules?.work ?? '',
   checkRule: s.rules?.check ?? '',
+  after: s.after ?? '',
+  afterAuto: s.afterAuto === true,
 });
 
 /** A new iteration's form, on the machine the main agent's default runs on. */
@@ -111,7 +115,7 @@ function rulesOf({ workRule, checkRule }: IterateFormValues): NonNullable<Iterat
   return { ...(work ? { work } : {}), ...(check ? { check } : {}) };
 }
 
-function settingsOf(v: IterateFormValues): IterateSettings {
+function settingsOf(v: IterateFormValues): IterateSettingsChange {
   return {
     merge: v.merge,
     paths: linesOf(v.paths),
@@ -120,11 +124,13 @@ function settingsOf(v: IterateFormValues): IterateSettings {
     checks: linesOf(v.checks),
     setup: v.setup.trim(),
     rules: rulesOf(v),
+    after: v.after.trim(),
+    afterAuto: v.after.trim() !== '' && v.afterAuto,
   };
 }
 
 /** What the settings page holds of these: a direction is a page of its own, and a project stays where it is. */
-const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule'] as const satisfies ReadonlyArray<keyof IterateFormValues>;
+const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', 'after', 'afterAuto'] as const satisfies ReadonlyArray<keyof IterateFormValues>;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -151,14 +157,14 @@ export function formProblem(form: IteratePanelForm, v: IterateFormValues): strin
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {
-  const { setup, paths, rules, ...settings } = settingsOf(v);
+  const { setup, paths, rules, after, afterAuto, ...settings } = settingsOf(v);
   return {
     dir: v.dir.trim(),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}) },
+    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}) },
   };
 }
 
@@ -370,6 +376,38 @@ function ruleField(view: IterateFormView, key: 'workRule' | 'checkRule', label: 
   </div>`;
 }
 
+/** What runs once work is in: a person's alone to write, so it says when, where and as whom. */
+function afterField(view: IterateFormView): TemplateResult {
+  const { values, patch } = view;
+  const id = fieldId(view.id, 'after');
+  return html`<div class="fh-fld" data-it-set="after">
+    <label class="fh-fld-label" for=${id}>${tr('iterate.after.label')}</label>
+    <textarea
+      id=${id}
+      class="tp-text it-code"
+      rows="3"
+      spellcheck="false"
+      autocapitalize="off"
+      maxlength="4000"
+      placeholder="./deploy.sh"
+      .value=${values.after}
+      @input=${(ev: Event) => patch({ after: valueOf(ev) })}
+    ></textarea>
+    <div class="tp-hint">${tr('iterate.after.hint')}</div>
+    ${values.after.trim()
+      ? html`<label class="it-tick it-tick-line">
+          <input
+            type="checkbox"
+            class="it-check"
+            id=${`${id}-auto`}
+            .checked=${values.afterAuto}
+            @change=${(ev: Event) => patch({ afterAuto: (ev.currentTarget as HTMLInputElement).checked })}
+          />${tr('iterate.after.auto')}
+        </label>`
+      : nothing}
+  </div>`;
+}
+
 export function settingFields(view: IterateFormView): TemplateResult {
   const { values, patch } = view;
   const id = (name: string): string => fieldId(view.id, name);
@@ -412,7 +450,7 @@ export function settingFields(view: IterateFormView): TemplateResult {
       />
       <div class="tp-hint">${tr('iterate.setupHint')}</div>
     </div>
-    ${ruleField(view, 'workRule', 'iterate.ruleWork', 'iterate.ruleWorkHint')}${ruleField(view, 'checkRule', 'iterate.ruleCheck', 'iterate.ruleCheckHint')}
+    ${afterField(view)}${ruleField(view, 'workRule', 'iterate.ruleWork', 'iterate.ruleWorkHint')}${ruleField(view, 'checkRule', 'iterate.ruleCheck', 'iterate.ruleCheckHint')}
     <div class="fh-fld it-pair">
       <div>
         <label class="fh-fld-label" for=${id('card')}>${tr('iterate.cardAt')}</label>

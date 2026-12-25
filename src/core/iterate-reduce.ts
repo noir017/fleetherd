@@ -23,7 +23,7 @@ import {
   type IterateItem,
   type IterateLine,
   type IterateRecord,
-  type IterateSettings,
+  type IterateSettingsChange,
   type IterateTurn,
   type IterateWord,
   type Iteration,
@@ -40,6 +40,7 @@ import {
   type RoleChoice,
   type ShelfState,
 } from './iterate.js';
+import { failedAfter } from './iterate-after.js';
 import { toPick } from './iterate-due.js';
 import { addEntry, addNotes, crossEntry, log, moveEntry, ruleOut, type Draft as ListDraft } from './iterate-entries.js';
 import { byAgent } from './iterate-list.js';
@@ -94,7 +95,9 @@ export type IterateEvent =
   /** To right before another; `null` for the end. */
   | { type: 'move'; n: number; before: number | null }
   | { type: 'cross'; n: number; reason?: string }
-  | { type: 'settings'; name?: string; settings?: Partial<IterateSettings>; roles?: Partial<Record<Role, RoleChoice>> }
+  | { type: 'settings'; name?: string; settings?: IterateSettingsChange; roles?: Partial<Record<Role, RoleChoice>> }
+  /** Their command for once work is in, once more: the last run did not go through. */
+  | { type: 'after' }
   /** `over`: said in the topic of a job that nobody works on any more. */
   | { type: 'said'; role: Desk; text: string; over?: { n?: number } }
   // The agents'.
@@ -156,14 +159,20 @@ export type IterateEvent =
   | { type: 'saw'; text: string; by: MainDesk }
   /** The status page of before there was a list, as it is on the project's machine, is in the copy that is kept of it; `empty`: there is none. */
   | { type: 'kept'; empty: boolean }
-  | { type: 'carded'; day: string };
+  | { type: 'carded'; day: string }
+  /** The person's command for once work is in is started next. */
+  | { type: 'afterBegun' }
+  /** … and is over. Without the one before it could not be started at all. */
+  | { type: 'afterOver'; ok: boolean; note?: string };
 
 /** What the topic is told, in words made by `sayText`. */
 export type Say =
   | { kind: 'ask'; ask: IterateAsk }
   | { kind: 'paused'; why: PauseWhy; note?: string; count?: number }
   /** Nobody is waited for any more: the person writes the direction, or asks again. */
-  | { kind: 'draftFailed'; note: string };
+  | { kind: 'draftFailed'; note: string }
+  /** Of an iteration that has ended, which has nothing to pause. */
+  | { kind: 'afterFailed'; note: string };
 
 export interface Reduced {
   it: Iteration;
@@ -268,6 +277,7 @@ const ON: Handlers = {
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
     d.it.settings = settingsWith(d.it.settings, ev.settings);
+    if (!d.it.settings.after && d.it.after?.ran === undefined) delete d.it.after;
     d.it.roles = { ...d.it.roles, ...ev.roles };
   },
   said: (d, ev) => {
@@ -369,6 +379,7 @@ const ON: Handlers = {
     const card = d.it.over?.find((o) => o.n === ev.n);
     if (card) Object.assign(card, { outcome: 'landed', at: d.now });
     d.it.mainSha = ev.result.sha;
+    owesAfter(d, ev.n, ev.result.sha, false);
   },
   trouble: (d, ev) => {
     const owed = owedAt(d.it, ev.gen);
@@ -397,6 +408,14 @@ const ON: Handlers = {
   carded: (d, ev) => {
     d.it.card = { day: ev.day, at: d.now };
   },
+  after: (d) => {
+    const last = failedAfter(d.it);
+    if (last && d.it.settings.after) d.it.after = { ...last, at: d.now };
+  },
+  afterBegun: (d) => {
+    if (d.it.after) d.it.after.ran = d.now;
+  },
+  afterOver,
 };
 
 // ── Moving on ──
@@ -1004,6 +1023,7 @@ function mergedNow(d: Draft, item: IterateEntry, r: MergeResult): void {
       d.it.troubles = 0;
       delete d.it.fruitless;
       d.it.mainSha = r.sha;
+      owesAfter(d, item.n, r.sha, item.accepted === true);
       return closeItem(d, item, 'landed', undefined, r.sha);
     case 'ready':
       mergeOver(d, item);
@@ -1045,6 +1065,7 @@ function mergedLater(d: Draft, item: IterateEntry, r: MergeResult): void {
       takeOff(d.it, item);
       d.it.mainSha = r.sha;
       record(d, item, 'landed', undefined, r.sha);
+      owesAfter(d, item.n, r.sha, true);
       return finished(d, item, 'landed');
     case 'ready':
     case 'moved':
@@ -1070,6 +1091,32 @@ function mergedLater(d: Draft, item: IterateEntry, r: MergeResult): void {
       throw new Error(`unknown merge result: ${JSON.stringify(_exhaustive)}`);
     }
   }
+}
+
+// ── Once work is in ──
+
+/** What goes in one after another has the command once, at the last commit. `taken`: the person took it. */
+function owesAfter(d: Draft, n: number, sha: string, taken: boolean): void {
+  const { settings, after } = d.it;
+  if (!settings.after || !(taken || settings.afterAuto)) return;
+  const owed = after?.ran === undefined ? after : undefined;
+  d.it.after = { sha, jobs: [...(owed?.jobs ?? []), n], at: owed?.at ?? d.now };
+}
+
+/** A failure is a pause, also over one there is: the person has to hear of it. One that goes through ends the pause for the last. */
+function afterOver(d: Draft, { ok, note }: Extract<IterateEvent, { type: 'afterOver' }>): void {
+  const { it, now } = d;
+  const { after } = it;
+  if (!after) return;
+  delete it.after;
+  const result = { ok, at: after.ran ?? now, end: now, ...(note ? { note: clip(note, ITERATE.noteChars) } : {}) };
+  for (const n of after.jobs) {
+    const rec = it.recent.find((r) => r.key === String(n));
+    if (rec) log(d, { ...rec, after: result });
+  }
+  if (ok) return it.status === 'paused' && it.pause?.why === 'after' ? resume(d) : undefined;
+  if (it.status === 'ended') d.say.push({ kind: 'afterFailed', note: result.note ?? '' });
+  else pause(d, 'after', result.note);
 }
 
 function shelve(d: Draft, item: IterateEntry, state: ShelfState, note?: string): void {

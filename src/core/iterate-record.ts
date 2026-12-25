@@ -42,6 +42,15 @@ export interface JobStep extends SpentStep {
   whyMore?: number;
 }
 
+/** One run of the person's command for once work is in (iterate-after.ts). */
+export interface AfterResult {
+  ok: boolean;
+  at: number;
+  end: number;
+  /** Why it did not go through: how it ended, and the last it printed. */
+  note?: string;
+}
+
 /** The part of a record that is not everywhere. */
 interface Told {
   words?: string;
@@ -51,6 +60,7 @@ interface Told {
   steps?: JobStep[];
   files?: string[];
   filesMore?: number;
+  after?: AfterResult;
 }
 
 export function clip(text: string, max: number): string {
@@ -87,6 +97,7 @@ export function briefOf<T extends Told>(rec: T): T {
     ...rest,
     ...(rec.note !== undefined ? { note: clip(rec.note, NOTE_CHARS) } : {}),
     ...(rec.steps ? { steps: briefSteps(rec.steps) } : {}),
+    ...(rec.after ? { after: { ok: rec.after.ok, at: rec.after.at, end: rec.after.end } } : {}),
   } as T;
 }
 
@@ -95,7 +106,7 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
   if (rec.asked || !was) return rec;
   // Of a picking there is only what it said.
   if (!was.asked) return was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
-  const { words, asked, note, noteMore, steps, files, filesMore } = was;
+  const { words, asked, note, noteMore, steps, files, filesMore, after } = was;
   return {
     ...rec,
     ...(words !== undefined ? { words } : {}),
@@ -105,13 +116,15 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
     ...(files ? { files } : {}),
     ...(filesMore !== undefined ? { filesMore } : {}),
     ...(rec.steps ? { steps: rec.steps.map((step, i) => ({ ...step, ...saidOf(steps?.[i]) })) } : {}),
+    // Of another run it is not what that one said.
+    ...(after && rec.after?.at === after.at && rec.after.ok === after.ok ? { after } : {}),
   };
 }
 
 /** Whether its title, the words it came in, what was asked or any reason has `text` in it, in whatever case. */
 export function mentions(rec: Told & { title: string }, text: string): boolean {
   const { asked, steps = [] } = rec;
-  const all = [rec.title, rec.words, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why)];
+  const all = [rec.title, rec.words, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why), rec.after?.note];
   const find = text.trim().toLowerCase();
   return all.some((part) => part?.toLowerCase().includes(find));
 }
@@ -125,7 +138,7 @@ const saidOf = ({ why, whyMore }: Pick<JobStep, 'why' | 'whyMore'> = {}): Pick<J
 
 type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
 
-function spanText(s: JobStep, tz: string, t: Say): string {
+export function spanText(s: Pick<JobStep, 'at' | 'end'>, tz: string, t: Say): string {
   const from = s.at === undefined ? undefined : formatInZone(s.at, tz);
   const to = s.end === undefined ? undefined : formatInZone(s.end, tz);
   if (from === undefined) return to === undefined ? '' : t('record.until', { at: to });

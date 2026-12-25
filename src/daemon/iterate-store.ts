@@ -123,6 +123,7 @@ const RecordSchema = z
     topics: JobTopicsSchema.optional(),
     picked: TallySchema.optional(),
     steps: z.array(StepSchema).optional(),
+    after: z.object({ ok: z.boolean(), at: z.number(), end: z.number(), note: z.string().optional() }).strict().optional(),
   })
   .strict();
 
@@ -186,6 +187,8 @@ const IterationSchema = z
         checks: z.array(z.string().min(1)),
         setup: z.string().min(1).optional(),
         rules: z.object({ work: z.string().min(1).optional(), check: z.string().min(1).optional() }).strict().optional(),
+        after: z.string().min(1).optional(),
+        afterAuto: z.literal(true).optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
@@ -248,6 +251,7 @@ const IterationSchema = z
     troubles: z.number().int(),
     fruitless: z.number().int().optional(),
     mainSha: z.string().optional(),
+    after: z.object({ sha: z.string(), jobs: z.array(z.number().int()), at: z.number(), ran: z.number().optional() }).strict().optional(),
     spent: z
       .object({
         since: z.number(),
@@ -358,6 +362,8 @@ function unread({ issues }: z.ZodError, v: unknown): Read {
 export class IterateStore {
   private readonly items = new Map<string, Iteration>();
   private readonly logs = new Map<string, Map<string, IterateRecord>>();
+  /** Those whose state as it is now could not be written. */
+  private readonly unwritten = new Set<string>();
   /** State files that could not be read, for the page and the log. */
   readonly problems: string[] = [];
 
@@ -441,6 +447,7 @@ export class IterateStore {
   /** The records first, then the state: a crash between the two repeats the event, and its records replace themselves. */
   save(it: Iteration, records: readonly IterateRecord[] = []): void {
     this.items.set(it.id, it);
+    this.unwritten.add(it.id);
     try {
       fs.mkdirSync(this.dirOf(it.id), { recursive: true, mode: 0o700 });
       if (records.length) this.append(it.id, records);
@@ -448,8 +455,28 @@ export class IterateStore {
       const tmp = `${file}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, `${JSON.stringify(it, null, 2)}\n`, { mode: 0o600 });
       fs.renameSync(tmp, file);
+      this.unwritten.delete(it.id);
     } catch (e) {
       console.error(`[iterate] ${it.id}: its state could not be written; a restart would go back to the last one that was: ${message(e)}`);
+    }
+  }
+
+  /** Whether its state as it is now is there after a power cut too: asked before what may never be done a second time. */
+  holds(id: string): boolean {
+    if (this.unwritten.has(id)) return false;
+    try {
+      for (const at of [path.join(this.dir, `${id}.json`), this.dir]) {
+        const fd = fs.openSync(at, 'r');
+        try {
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+      return true;
+    } catch (e) {
+      console.error(`[iterate] ${id}: its state could not be put on the disk: ${message(e)}`);
+      return false;
     }
   }
 
@@ -497,6 +524,7 @@ export class IterateStore {
   remove(id: string): void {
     this.items.delete(id);
     this.logs.delete(id);
+    this.unwritten.delete(id);
     const file = path.join(this.dir, `${id}.json`);
     for (const f of [file, ...Array.from({ length: STATE_VERSION - 1 }, (_, i) => olderCopy(file, i + 1))]) fs.rmSync(f, { force: true });
     fs.rmSync(this.dirOf(id), { recursive: true, force: true });

@@ -889,6 +889,21 @@ left running does so only while nothing is committed or handed in. A hand-in end
   are cut off and run again. The turn of an agent on a host goes on into the next process like any other
   (`handover.ts`).
 
+**The person's command for once work is in** (`settings.after`; `runAfter`) comes right after the landings, in the same queue
+for the copies, so nothing else gets at them while it runs. Where it runs is said in one place, `IterateCopies.after`: put
+at the commit with its dependencies like anything that is judged there, and put back afterwards.
+
+- **Until `begins` was asked it did not run**, and whatever went wrong is tried again like a landing (`afterFails`): the
+  machine is waited for, an install that fails is tried again three times, and a job taken meanwhile goes in first.
+- **From there on it is never started again by the gateway.** That it is begun has to be on the disk first, and synced
+  (`IterateStore.holds`), or it is not. An answer that does not come is a failure that says so: the
+  link to the host is gone for good, or the process is. The next process finds `ran` with no result (`start`). What was cut off
+  with a killed gateway may still be running. It is let finish, and ended only when its copy is used again (`endUnfinished`),
+  so never are there two.
+- **A restart waits for it** (`commandsRunning`, `restart-drain.ts`), as for a scheduled command on this machine: a check can
+  be done over, this cannot. Deleting the iteration ends it; pausing and ending do not. An iteration that has ended has nothing to pause: there a failure
+  is told in the main topic alone.
+
 **What it may do to the project** (`iterate-git.ts`, where each rule stands beside its command). The
 person's repository is read, and written in three places: refs of its own under `refs/iterate/<id>/`, the
 branch on the remote, and the branch in the repository when there is no remote. Never by force, never

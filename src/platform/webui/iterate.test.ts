@@ -219,6 +219,8 @@ describe('the iteration routes', () => {
     ['a move to nowhere', '/api/iterate/op', { id: 'abc123', op: 'move', item: 1 }],
     ['a whole order', '/api/iterate/op', { id: 'abc123', op: 'move', item: 1, before: 2, order: [1, 2] }],
     ['a rule longer than its box', '/api/iterate/edit', { id: 'abc123', settings: { rules: { work: 'x'.repeat(4001) } } }],
+    ['a command longer than its box', '/api/iterate/edit', { id: 'abc123', settings: { after: 'x'.repeat(4001) } }],
+    ['a command to run again that comes with one', '/api/iterate/op', { id: 'abc123', op: 'after', command: 'rm -rf /' }],
     ['a rule for nobody', '/api/iterate/edit', { id: 'abc123', settings: { rules: { main: 'x' } } }],
   ])('refuse %s', async (_name, route, body) => {
     const { post, panel } = await serve();

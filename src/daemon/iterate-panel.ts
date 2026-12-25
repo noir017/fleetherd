@@ -4,6 +4,7 @@ import path from 'node:path';
 import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
+import { failedAfter } from '../core/iterate-after.js';
 import { asSeen } from '../core/iterate-entries.js';
 import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
 import { briefOf, briefSteps, clip, mentions } from '../core/iterate-record.js';
@@ -19,7 +20,7 @@ import {
   waitingItems,
   type IterateEntry,
   type IterateRules,
-  type IterateSettings,
+  type IterateSettingsChange,
   type Iteration,
   type Role,
   type RoleChoice,
@@ -280,7 +281,7 @@ function onProject(service: IterateService, project: Iteration['project'], but?:
 }
 
 /** A rule that was emptied is none. */
-function filled(settings: Partial<IterateSettings>): Partial<IterateSettings> {
+function filled(settings: IterateSettingsChange): IterateSettingsChange {
   if (!settings.rules) return settings;
   const [work, check] = [settings.rules.work?.trim(), settings.rules.check?.trim()];
   const rules: IterateRules = { ...(work ? { work } : {}), ...(check ? { check } : {}) };
@@ -355,6 +356,9 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
       return it.status === 'running' ? act({ type: op.op }) : no('err.status');
     case 'resume':
       return resume(service, it, say);
+    case 'after':
+      if (!it.settings.after) return no('err.noAfter');
+      return failedAfter(it) ? act({ type: 'after' }) : { ...no('err.stale'), conflict: true };
     case 'clear':
       return service.clearChat(it.id, 'page').then((error) => (error === undefined ? undefined : { ok: false, error }));
     case 'end':

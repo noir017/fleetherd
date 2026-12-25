@@ -338,6 +338,13 @@ of them.
   page. A record written again from there is short, and whoever keeps the log puts back what the line before had
   (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how
   much is missing.
+- **The person's command for once work is in is owed with the landing, in the same event** (`Iteration.after`,
+  `iterate-after.ts`), so a crash between the two is none. Only for a job they took (`accepted`), or with `afterAuto` for any.
+  What goes in before it began joins the one that is owed, and it waits for all that is `accepted`, not for what has to go back
+  to the worker (`afterOwed`). `ran` is set right before the command starts: with it and no result nobody can say what
+  happened, and it is not owed again. What came of a run is on the record of each of its jobs, and what may be run again is read from
+  there (`failedAfter`), so `after` in the state always means owed or running. A failure is a pause over any there is; the
+  next run that goes through ends that pause, and only that one.
 - **A merge begins with an event of its own** (`merging`), or one that is called off would leave no trace, and is
   one step however often it is tried again. A step begins when its agent is asked; one that was called off before
   that, with its copy being made ready, begins when it was due. The wait begins when the job is shelved and ends when the person

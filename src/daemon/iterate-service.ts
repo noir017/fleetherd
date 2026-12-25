@@ -25,6 +25,7 @@ import {
   type RoleDefault,
   type TurnKind,
 } from '../core/iterate.js';
+import { afterOwed } from '../core/iterate-after.js';
 import { CANDIDATES } from '../core/iterate-entries.js';
 import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText } from '../core/iterate-hand-in.js';
@@ -180,6 +181,8 @@ export class IterateService {
   private readonly landing = new Set<string>();
   /** The accepted job that did not get through, how often, and when it is tried again. */
   private readonly landTries = new Map<string, { n: number; fails: number; at: number }>();
+  /** The same of the person's command for once work is in, while it could not be started. */
+  private readonly afterTries = new Map<string, { fails: number; at: number }>();
   private readonly removing = new Set<string>();
   /** Iterations whose main topic is just being cleared. */
   private readonly clearing = new Set<string>();
@@ -208,6 +211,8 @@ export class IterateService {
 
   start(): void {
     for (const it of this.deps.store.list()) {
+      // Started by the process before this one, which did not live to say what came of it. Never again without the person.
+      if (it.after?.ran !== undefined) this.dispatch(it.id, { type: 'afterOver', ok: false, note: tIterate(localeOf(this.deps.config), 'after.restart') });
       this.poke(it.id);
       void this.topics.paint(it.id);
     }
@@ -215,7 +220,7 @@ export class IterateService {
       this.stopSweep = this.deps.clock.schedule(sweep, SWEEP_MS);
       for (const it of this.deps.store.list()) {
         // One that is over still lands what the person takes, and answers them.
-        if (it.status !== 'ended' || it.talk !== undefined || shelfOf(it).some((i) => i.shelf === 'accepted')) this.poke(it.id);
+        if (it.status !== 'ended' || it.talk !== undefined || it.after || shelfOf(it).some((i) => i.shelf === 'accepted')) this.poke(it.id);
         else this.clearAway(it.id);
         void this.topics.paint(it.id);
         this.card(it);
@@ -236,6 +241,11 @@ export class IterateService {
     this.topics.stop();
     for (const p of this.pumps.values()) p.timer?.cancel();
     for (const a of this.aborts.values()) a.ctl.abort();
+  }
+
+  /** The person's commands for once work is in that run now: a restart waits for them, since they cannot be done over like a check. */
+  commandsRunning(): number {
+    return this.deps.store.list().filter((it) => it.after?.ran !== undefined).length;
   }
 
   /** What a conversation is to an iteration, or was: also when its job is long over. */
@@ -1065,6 +1075,8 @@ export class IterateService {
     this.dispatch(it.id, { type: 'merging', n: job.n, gen });
     const result = await this.mergeItem(it, job, true, signal, () => this.isDue(it.id, gen));
     this.dispatch(it.id, { type: 'merged', n: job.n, gen, result });
+    // Next in the copies, before the next job's is made ready.
+    if (this.deps.store.get(it.id)?.after) void this.land(it.id);
   }
 
   /**
@@ -1170,12 +1182,12 @@ export class IterateService {
     });
   }
 
-  /** Jobs the person took, merged beside whatever the loop is doing. */
+  /** Jobs the person took, merged beside whatever the loop is doing, and then their command for that. */
   private async land(id: string): Promise<void> {
     if (this.landing.has(id)) return;
     this.landing.add(id);
     try {
-      while (await this.landOne(id));
+      while ((await this.landOne(id)) || (await this.runAfter(id)));
     } catch (e) {
       console.error(`[iterate] ${id}: landing:`, messageOf(e));
     } finally {
@@ -1216,6 +1228,74 @@ export class IterateService {
       this.dispatch(id, { type: 'merged', n: item.n, result: { kind: 'blocked', note } });
       return true;
     }
+  }
+
+  /** The person's command, once all they took is in: one run for all of it. True: look for another job. */
+  private async runAfter(id: string): Promise<boolean> {
+    const owed = (): Iteration | undefined => {
+      const it = this.deps.store.get(id);
+      return it && !this.held && afterOwed(it) ? it : undefined;
+    };
+    const early = (this.afterTries.get(id)?.at ?? 0) - this.deps.clock.now();
+    const it = owed();
+    if (!it || this.offline(it) || this.busy(it, 'main') || this.busy(it, 'pick')) return false;
+    if (early > 0) return this.landLater(id, early);
+    let began = false;
+    try {
+      const run = await this.inCopies(id, undefined, (signal) => {
+        this.mainIdle(id);
+        const now = owed();
+        if (!now) throw new CalledOff();
+        const { sha, jobs } = now.after!;
+        const begins = (): string => {
+          // Installing took a while: another job may be on its way in by now, or the command be another one.
+          const last = owed();
+          if (!last || signal.aborted) throw new CalledOff();
+          this.dispatch(id, { type: 'afterBegun' });
+          // A gateway that came after this one would start it once more.
+          if (!this.deps.store.holds(id)) throw new Error('its state could not be written to the disk');
+          began = true;
+          return last.settings.after!;
+        };
+        const env = { ITERATE_COMMIT: sha, ITERATE_JOBS: jobs.join(' ') };
+        return this.copiesOf(now).after(sha, { begins, env, setup: now.settings.setup, main: now.mainSha ?? sha, signal });
+      });
+      this.afterEnds(id, run.ok, run.output);
+      return true;
+    } catch (e) {
+      return this.afterFails(id, e, began);
+    }
+  }
+
+  private afterEnds(id: string, ok: boolean, note: string): void {
+    this.afterTries.delete(id);
+    if (!ok) console.warn(`[iterate] ${id}: the command that runs once work is in did not go through: ${note.slice(-500)}`);
+    this.dispatch(id, { type: 'afterOver', ok, ...(note ? { note } : {}) });
+    this.poke(id);
+  }
+
+  /** It got no result. Before it began that is tried again like a landing; after, nobody can say how far it got, and it is not. */
+  private afterFails(id: string, e: unknown, began: boolean): boolean {
+    const it = this.deps.store.get(id);
+    // One that was cut off with this process is the next one's to tell of (`start`).
+    if (!it || this.held || this.removing.has(id)) return false;
+    const say = (key: 'after.lost' | 'after.notStarted'): string => tIterate(localeOf(this.deps.config), key, { why: messageOf(e) });
+    if (it.after?.ran !== undefined) {
+      this.afterEnds(id, false, say(began ? 'after.lost' : 'after.notStarted'));
+      return true;
+    }
+    if (this.offline(it)) return false;
+    // Called off by a job that is to go in first, or by whoever is at work in the copy.
+    if (e instanceof CalledOff) return shelfOf(it).some((i) => i.shelf === 'accepted') || this.landLater(id, LAND_AGAIN_MS);
+    const fails = this.afterTries.get(id)?.fails ?? 0;
+    const wait = ITERATE.retryMs[fails];
+    if (wait === undefined) {
+      this.afterEnds(id, false, say('after.notStarted'));
+      return true;
+    }
+    console.warn(`[iterate] ${id}: the command that runs once work is in could not be started: ${messageOf(e)}`);
+    this.afterTries.set(id, { fails: fails + 1, at: this.deps.clock.now() + wait });
+    return this.landLater(id, wait);
   }
 
   private landLater(id: string, ms: number): false {
@@ -1473,6 +1553,7 @@ export class IterateService {
     this.pumps.delete(it.id);
     this.copies.delete(it.id);
     this.landTries.delete(it.id);
+    this.afterTries.delete(it.id);
     // Off the record first: a topic that goes is then nobody's, and nothing is opened in its place.
     this.deps.store.remove(it.id);
     this.topics.drop(it.id);

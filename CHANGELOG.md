@@ -5,7 +5,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An iteration can run a command of yours once your work is in**, such as a deployment. Fill in **Command once work is
+  in** under **Settings**. It runs when what you accepted yourself has gone in, once for all you accept together, at the
+  commit that went in and with everything installed; for what goes in by itself only if you say so. It never runs
+  twice by itself: a restart of the gateway waits for it, and one that was cut off all the same counts as failed.
+  A failure pauses the iteration and notifies you, and **Run it again** is there for when that is put right. Each job
+  says whether it ran, for how long and what it printed. No agent can write the command or start it, but what it calls
+  in the project is a file like any other: see [the documentation](docs/iterations.md#a-command-once-work-is-in).
+
 ### Changed
+
+- **Why an iteration paused is shown line by line** at the top of its page. The lines ran into one.
 
 - **An iteration's state is kept as version 4, and an older gateway does not read it.** Only what an iteration can pause
   for has changed, so whatever it is at goes on as it was. As before, the file is kept as it was beside the new one in

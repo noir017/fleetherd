@@ -8,6 +8,7 @@ import { ageClock } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
+import { renderAfterStep } from './after.js';
 import { type RecordView, renderFailed, renderFiles, renderJobRecord } from './job-record.js';
 import type { RecordList } from './record-list.js';
 import { type JobTalks, renderTalks } from './talks.js';
@@ -61,7 +62,7 @@ function renderRecord(view: DoneView, r: IterateRecord): TemplateResult {
     ${renderHead(view, r, note)}${begun ? renderTook(r, { now, waits: false, round: isRound(r) }) : nothing}
     ${note && !open?.whole ? html`<p class="it-reason">${note}</p>` : nothing}
     ${renderEvidence(ctx, id, proof, evidence)}${renderTalks(talks, r.topics, { n: r.key, title: r.title })}${renderPlaying(id, proof, evidence)}
-    ${open ? html`<div class="it-whole" data-it-whole>${renderOpen(records, r, { now, waits: false })}</div>` : nothing}
+    ${open ? html`<div class="it-whole" data-it-whole>${renderOpen(records, r, { now, waits: false, last: renderAfterStep(open.whole ?? r, detail, now) })}</div>` : nothing}
   </div>`;
 }
 

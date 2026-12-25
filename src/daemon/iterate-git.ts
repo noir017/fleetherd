@@ -256,6 +256,16 @@ export interface MergeOptions {
   signal: AbortSignal;
 }
 
+export interface AfterOptions {
+  /** Told right before the command starts, for the command to run: from there on nobody can say that it did not. Throws to call it off. */
+  begins(): string;
+  env: Record<string, string>;
+  setup?: string;
+  /** The project's latest commit, which the copy goes back to. */
+  main: string;
+  signal: AbortSignal;
+}
+
 export class IterateCopies {
   /** What was left running and is in the log already, by its number and when it began. */
   private readonly toldLeft = new Set<string>();
@@ -859,6 +869,31 @@ export class IterateCopies {
       runs.push({ command, ok, output: ok ? '' : outputOf(r) });
     }
     return { runs };
+  }
+
+  /**
+   * The person's command for once work is in: in the copy that is merged in, at the commit they took, with its
+   * dependencies. Whatever is thrown before `begins` was asked, the command did not run.
+   */
+  async after(sha: string, o: AfterOptions): Promise<CheckRun> {
+    const copy: CopyName = 'main';
+    const { branch } = this.o.project;
+    await this.open(copy, o.main);
+    const failed = await this.dependencies(copy, sha, o.setup, o.signal, branch);
+    if (failed) throw new Error(`${failed.command}\n${failed.output}`);
+    try {
+      const command = o.begins();
+      const r = await this.bash(command, copy, o.signal, o.env);
+      const ok = r.exitCode === 0 && !r.timedOut;
+      const how = r.timedOut || !r.tail.trim() ? '' : `${r.exitCode === null ? 'ended by a signal' : `exit ${r.exitCode}`}\n`;
+      return { command, ok, output: ok ? '' : `${how}${outputOf(r)}` };
+    } finally {
+      // As after a merge: the main agent reads there, and what the command left lying about is not the project.
+      const back = async (): Promise<void> => {
+        if (!(await this.stands(o.main, o.setup))) await this.place(copy, o.main, branch);
+      };
+      if (!o.signal.aborted) await back().catch((e: Error) => console.warn(`[iterate] ${this.o.id}: ${e.message}`));
+    }
   }
 
   // ── landing ──

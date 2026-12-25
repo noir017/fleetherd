@@ -59,6 +59,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
     lines: linesOf(it, topics, wait),
     ...pickOf(it, (a) => tree?.hasThread(a) !== false),
+    ...(it.after ? { after: it.after } : {}),
     counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
   };
 }

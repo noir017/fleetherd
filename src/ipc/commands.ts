@@ -1310,7 +1310,7 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
 }
 
 /** What an agent may take for a command, and only the person can do (security invariant 6). As core/iterate-hand-in.ts has them, which no import reaches from here. */
-const ITERATE_PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction)$/;
+const ITERATE_PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction|after)$/;
 
 /** What an agent of an iteration hands in, or undefined for another action. */
 function buildHandIn(action: string, args: string[]): IpcAction | undefined {

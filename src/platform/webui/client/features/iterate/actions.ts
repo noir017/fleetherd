@@ -104,6 +104,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
               ${jobs.map((i) => html`<li><b>${tr('iter.job', { n: i.n })}</b> ${i.title}</li>`)}
             </ul>`
         : ''}
+      ${row.after?.ran !== undefined ? html`<p class="it-dlg-warn">${tr('iterate.after.deleted')}</p>` : ''}
       ${shelf.length > jobs.length ? html`<p class="it-dlg-warn">${tr('iterate.deleteTaken', { count: shelf.length - jobs.length, branch })}</p>` : ''}`;
     openDialog({
       ...dialog,

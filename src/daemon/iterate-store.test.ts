@@ -236,6 +236,26 @@ describe('IterateStore', () => {
     expect(new IterateStore(dir).get('abc123')).toEqual(it);
   });
 
+  it('says whether a state is on the disk, for what may never be done twice', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dir = tmp();
+    const store = new IterateStore(dir);
+    store.save(fresh());
+    const synced = vi.spyOn(fs, 'fsyncSync');
+    expect([store.holds('abc123'), synced.mock.calls.length]).toEqual([true, 2]);
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('no space left');
+    });
+    store.save({ ...fresh(), name: 'later' });
+    expect(store.holds('abc123')).toBe(false);
+    store.save({ ...fresh(), name: 'later' });
+    expect(store.holds('abc123')).toBe(true);
+    synced.mockImplementationOnce(() => {
+      throw new Error('input/output error');
+    });
+    expect(store.holds('abc123')).toBe(false);
+  });
+
   it('leaves the file of a newer version where it is', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const dir = tmp();

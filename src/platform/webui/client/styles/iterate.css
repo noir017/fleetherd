@@ -94,6 +94,9 @@
 .it-over .it-state.is-attn{color:var(--fh-warn)}
 .it-today{color:var(--fh-fg);font-variant-numeric:tabular-nums}
 .it-over-acts{display:flex;gap:8px;margin-left:auto}
+.it-after{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0;font-size:var(--fh-fs-sm);color:var(--fh-fg);font-variant-numeric:tabular-nums}
+.it-after>span{flex:1;min-width:12em}
+.it-after.is-bad>span{color:var(--fh-warn)}
 
 /* What it is at: the job, and the four steps with the one it is on. */
 .it-nowcard{display:flex;flex-direction:column;gap:8px;margin:0;padding:12px 14px}
@@ -113,6 +116,7 @@
 .it-bar .fh-btn{margin-left:auto}
 .it-tick{flex:none;display:flex;align-items:center;gap:10px;min-width:16px;cursor:pointer}
 .it-check{flex:none;width:16px;height:16px;margin:0;accent-color:var(--fh-accent)}
+.it-tick-line{margin-top:8px;font-size:var(--fh-fs-sm);color:var(--fh-fg)}
 .it-item{scroll-margin-top:52px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .it-item-head{display:flex;align-items:center;gap:10px;padding-left:12px}
 .it-bar>.it-tick{margin-left:13px}
@@ -259,6 +263,8 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
 .it-step-bad{color:var(--fh-err)}
 .it-step-time{color:var(--fh-fg-dim);font-variant-numeric:tabular-nums}
 .it-why{max-height:22em;overflow:auto;margin-top:3px;padding:7px 10px;border-radius:var(--fh-radius-ctrl);background:var(--fh-bg-code);color:var(--fh-fg);font-size:var(--fh-fs-sm);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+/* What a command printed, or why it paused, line by line. Turned round, a long one is at its end when it is drawn. */
+:is(.it-why.is-tail,.it-col>.fh-notice .fh-notice-msg){display:flex;flex-direction:column-reverse;max-height:12em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .it-out{flex:none;padding:0 7px;border-radius:3px;background:var(--fh-btn2);color:var(--fh-fg);font-size:var(--fh-fs-xs);line-height:1.7;white-space:nowrap}
 .it-out.is-ok{background:var(--fh-ok-bg);color:var(--fh-ok)}
 .it-out.is-wait{background:var(--warn-tint-2);color:var(--fh-warn)}
@@ -332,7 +338,7 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-now-head{align-items:center}
   .it-now-head .tp-kv-link{min-height:44px}
   .it-over{padding:10px 12px}
-  .it-over-acts .fh-btn{height:44px;min-width:72px;border-radius:10px}
+  :is(.it-over-acts,.it-after) .fh-btn{height:44px;min-width:72px;border-radius:10px}
   .it-add .it-field{min-height:44px;padding:10px 12px}
   .it-add .fh-btn{height:44px;border-radius:10px}
   .it-next{padding:4px 12px 2px}

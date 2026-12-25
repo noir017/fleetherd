@@ -5,6 +5,7 @@ import { renderStatusDot } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { type IterateActions, isWaiting } from './actions.js';
+import { renderAfterNow } from './after.js';
 import { type DoingActions, renderDoing } from './doing.js';
 import { renderDone } from './done.js';
 import type { EvidenceState } from './evidence.js';
@@ -356,7 +357,7 @@ export class IterateList implements Disposable {
           ${row.status === 'ended' ? button('resume', tr('iter.restart')) : nothing}
         </span>
       </div>
-      ${renderTotal(detail.spent, now)}
+      ${renderAfterNow(detail, now, busy, () => press('after'))}${renderTotal(detail.spent, now)}
       ${row.status === 'running' && [row.wait, ...row.lines.map((l) => l.wait)].some((w) => w?.why === 'quota')
         ? html`<p class="it-lead" data-it-quota>${tr('iterate.quotaHint', { floor: detail.settings.quotaFloor })}</p>`
         : nothing}

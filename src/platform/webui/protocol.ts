@@ -570,6 +570,9 @@ const IterateSettingsFields = z
     setup: z.string().max(2000),
     /** Both at once: one that is left out or empty is taken away. */
     rules: z.object({ work: z.string().max(4000), check: z.string().max(4000) }).partial().strict(),
+    /** Empty takes it away. */
+    after: z.string().max(4000),
+    afterAuto: z.boolean(),
   })
   .partial()
   .strict();
@@ -612,7 +615,7 @@ export const IteratePageRequestSchema = z
   .strict();
 
 export const IterateOpRequestSchema = z.discriminatedUnion('op', [
-  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'go', 'clear', 'end']) }).strict(),
+  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'go', 'clear', 'end', 'after']) }).strict(),
   z.object({ id: IterateId, op: z.literal('skip'), reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('accept'), items: z.array(IterateItemNo).min(1).max(100) }).strict(),
   z.object({ id: IterateId, op: z.literal('refuse'), item: IterateItemNo, reason: IterateReason }).strict(),
