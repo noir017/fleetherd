@@ -1,4 +1,5 @@
 import type { Disposable } from '../../base/lifecycle.js';
+import { pageFetch } from '../../services/api.js';
 import type { CacheCopy, CacheMessage, CacheMeta, CacheVersion } from '../../services/cache.js';
 import { NEEDS_ORDER } from './tree.js';
 import type { Topic, TopicSnapshotPayload } from './types.js';
@@ -228,10 +229,7 @@ function createSnapshotLoader(deps: TopicPrefetchDeps, fetchFn: typeof fetch): L
 export function createTopicPrefetcher(deps: TopicPrefetchDeps): TopicPrefetcher {
   const doc = deps.doc ?? document;
   const nowFn = deps.now ?? (() => Date.now());
-  const load = createSnapshotLoader(
-    deps,
-    deps.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)),
-  );
+  const load = createSnapshotLoader(deps, deps.fetchFn ?? pageFetch);
 
   let preTimer: ReturnType<typeof setTimeout> | null = null;
   let settleTimer: ReturnType<typeof setTimeout> | null = null;

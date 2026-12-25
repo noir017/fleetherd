@@ -133,7 +133,8 @@ export interface StreamClient extends Disposable {
   reconnectLater(): void;
   resumeStream(force?: boolean): void;
   checkBuild(): void;
-  signedIn(): Promise<boolean>;
+  /** Whether the daemon still takes this browser for signed in. `unanswered` is what a check without an answer counts as. */
+  signedIn(unanswered?: boolean): Promise<boolean>;
   getLastEventId(topicId?: string): string;
   setLastEventId(id: string, topicId?: string): void;
   clearLastEventId(topicId?: string): void;
@@ -289,7 +290,7 @@ class StreamClientImpl implements StreamClient {
     }, this._retryMs);
   }
 
-  signedIn(): Promise<boolean> {
+  signedIn(unanswered = true): Promise<boolean> {
     // Asked before every retry after a refused stream, so a check stuck on a dead connection must
     // not hold the retry with it: past the timeout it counts as signed in, like a network error.
     const signal =
@@ -298,7 +299,7 @@ class StreamClientImpl implements StreamClient {
         : undefined;
     return this._fetchFn('api/push', { credentials: 'same-origin', cache: 'no-store', ...(signal ? { signal } : {}) }).then(
       (r) => r.status !== 401,
-      () => true,
+      () => unanswered,
     );
   }
 

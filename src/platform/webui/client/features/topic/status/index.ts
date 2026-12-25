@@ -1,6 +1,7 @@
 import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
+import { pageFetch } from '../../../services/api.js';
 import { hasCountdown, renderBareStatus, statusSegments, stElapsed } from './format.js';
 import { renderPlanCard, planSummary } from './plan-card.js';
 import { createGoalBanner, type GoalBanner } from './goal.js';
@@ -141,7 +142,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   constructor(private readonly deps: TopicStatusDeps) {
     this.doc = deps.doc ?? document;
     this.nowFn = deps.now ?? (() => Date.now());
-    this.fetchFn = deps.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+    this.fetchFn = deps.fetchFn ?? pageFetch;
     this.pop = createModelPopController({
       els: deps.modelPopEls,
       doc: this.doc,
