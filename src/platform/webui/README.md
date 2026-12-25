@@ -1608,8 +1608,15 @@ opens, and keeps what was chosen for when there is something to check again; the
 and what a change sends; `setting-fields.ts` what there is to fill in; `setting-sheet.ts` the sheet, from the bottom under 640px
 and a dialog elsewhere). A page has no words to explain anything: those are in the sheet, a sentence a choice, and under a row only
 where something is up (`Setting.note`). A choice without `fields` is saved as it is taken, everything else by the button. Neither
-file knows of an iteration: a sheet reads and saves through a `SettingsHost`, which `editor.ts` makes for one that is there. The form
-of a new one still has its fields (`form.ts`), and can have the same rows with a host of its own.
+file knows where a change goes: a sheet reads and saves through a `SettingsHost`, and `editor.ts` `_settingsHost` makes the two there are.
+
+**A new one has the same rows and the same sheets**, under its directory and its direction (`form.ts`), which are all
+that form has of its own. Its host saves into the form (`withEdit`), and nothing goes to the gateway before *Create* sends
+all of it (`newRequest`). `withEdit` takes what an edit would have sent and not what is in the sheet, so that what was
+typed beside another choice does not go along; each setting is checked in its sheet, and `newProblem` asks only for the
+directory and the three agents. `SettingsNow.id` is empty for a new one, and that is what its rows go by where they say
+something else: the directory's name while it has none of its own, and that an agent is to be chosen where the default is
+on another machine, which of one that is there the gateway tells (`problem`).
 
 **They carry no version**, so a sheet reads the iteration again right before it saves, and sends its one setting alone
 (`Setting.edit`). When that setting is not what it was as the sheet opened, however much of it the page has shown since, the sheet
@@ -1632,8 +1639,8 @@ A routine is saved the same way as a setting (`list.ts` `_saveRoutine`,
 (`_time`).
 
 **That others work on the project is worked out on the page** (`form.ts` `besideOf`), from the rows it has of all of them, by
-machine and directory: under the directory of a new one, which may be any in the repository, and in the settings under the row of
-what it may change, as long as that is the whole project. It is a
+machine and directory: under the directory of a new one, which may be any in the repository, and under the row of
+what one may change, as long as that is the whole project. It is a
 reminder and stops nobody. What waits for another iteration's merge is told by the daemon: `queue` as the `wait` of the
 line, and of an entry that was accepted, whose tag then says so.
 
@@ -1977,8 +1984,8 @@ each place says what to do about it:
 - **a new topic's launcher** and a `/cd` message (`topic/transcript/`: `banners.ts`, `markup.ts`,
   `events.ts`): the head, the folding and the loading are the topic's own, because its choices go to the
   daemon at once and its folders come from the launcher cache;
-- **a form's field** (`createAgentField`, `createWorkdirField`; so far a new iteration's form,
-  `iterate/form.ts`, and the sheet of a role in its settings): one line with what is chosen, which opens into the picker and closes on a choice.
+- **a form's field** (`createWorkdirField` in a new iteration's form, `iterate/form.ts`; `createAgentField` in the
+  sheet of a role, `iterate/setting-sheet.ts`): one line with what is chosen, which opens into the picker and closes on a choice.
   The field owns its element. The form is drawn again on every keystroke and tick and only puts that
   element back where it is, so an open list keeps its scroll, its filter and the focus; a field redraws
   itself only when its own markup differs, and then gives the focus to what took the place of the button

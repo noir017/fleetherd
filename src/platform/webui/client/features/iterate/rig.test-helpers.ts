@@ -21,6 +21,50 @@ export const settle = async (): Promise<void> => {
   for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
+export const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+/** The sheets of settings, the one that was opened last at the end: with two pages in one document there can be two. */
+export const sheets = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('.it-set')];
+/** What is in one sheet, whatever else is on the page. */
+const sheetOf = (el: HTMLElement) => {
+  const $ = <T extends HTMLElement>(sel: string): T | null => el.querySelector<T>(sel);
+  const press = async (sel: string): Promise<void> => {
+    const at = $(sel);
+    if (!at) throw new Error(`nothing at ${sel} in ${el.innerHTML.slice(0, 1500)}`);
+    at.click();
+    await settle();
+  };
+  return {
+    el,
+    $,
+    press,
+    there: () => el.isConnected,
+    field: (name: string): string => $<HTMLInputElement>(`[id$="-${name}"]`)!.value,
+    type: (name: string, to: string): void => {
+      const at = $<HTMLInputElement>(`[id$="-${name}"]`)!;
+      at.value = to;
+      at.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    take: (choice: string) => press(`[data-radio-value="${choice}"]`),
+    taken: () => $('[role="radio"][aria-checked="true"]')?.dataset.radioValue,
+    hint: (choice: string) => text($(`[data-radio-value="${choice}"] .fh-mgroup-sub`)),
+    /** Of a role's sheet, as a person does it: the cards, and the one on them. */
+    chooseAgent: async (role: string, agent: string) => {
+      await press(`[id$="-${role}"]`);
+      await press(`[data-agent="${agent}"]`);
+    },
+    save: () => press('[data-it-act="save"]'),
+    bad: () => text($('.it-set-bad')),
+    notice: () => text($('.fh-notice')),
+  };
+};
+export type Sheet = ReturnType<typeof sheetOf>;
+/** A tap on the row of a setting, and the sheet that comes of it. */
+export const openSetting = async (p: { tap(sel: string): Promise<void> }, id: string): Promise<Sheet> => {
+  await p.tap(`[data-group-item="${id}"]`);
+  return sheetOf(sheets().at(-1)!);
+};
+
 /** The plugin over the fake daemon panel, with the routes' answers: a refusal is a 400, a conflict a 409. */
 export async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offline?: OfflineMachine[]; recorded?: boolean; overlays?: OverlayManager } = {}) {
   const panel = fakeIteratePanel({ evidenceDir: '/evidence', now: () => NOW, ...(opts.form ? { form: opts.form } : {}) });
