@@ -88,6 +88,10 @@ const en = {
   'schedule.bash.lost': 'lost in the gateway restart: {why}',
   'schedule.bash.stoppedHere': 'stopped from the web UI',
   'schedule.bash.timedOut': 'timed out after {duration}',
+  'schedule.host.offline': 'host "{host}" is offline: it did not come back within {wait}, so this run was not made',
+  'schedule.host.lost':
+    'host "{host}" disconnected while the command ran, and no result came within {wait} of its time limit: the result is unknown',
+  'schedule.host.wakeWaits': 'host "{host}" is offline: {agent} is woken once it is back',
   'schedule.bash.noOutput': '(no output)',
   'schedule.bash.attachedNote': '\n…last {shown} characters of {bytes} bytes; the full output is attached.',
 
@@ -291,6 +295,9 @@ const zhCN: DictOf<typeof en> = {
   'schedule.bash.lost': '网关重启时丢失：{why}',
   'schedule.bash.stoppedHere': '已在网页上停止',
   'schedule.bash.timedOut': '运行超时（超过 {duration}）',
+  'schedule.host.offline': '主机 {host} 离线，等了 {wait} 仍没连上，这一次作废',
+  'schedule.host.lost': '命令运行期间主机 {host} 断开，超过时限 {wait} 后仍没有收到结果，结果未知',
+  'schedule.host.wakeWaits': '主机 {host} 离线，等它回来再唤醒 {agent}',
   'schedule.bash.noOutput': '(无输出)',
   'schedule.bash.attachedNote': '\n…仅展示 {bytes} 字节中的最后 {shown} 个字符；完整输出见附件。',
 

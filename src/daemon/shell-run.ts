@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
-import type { RemoteHost, RunResult } from '../remote/host.js';
+import { HostAwayError, type RemoteHost, type RunResult } from '../remote/host.js';
+import type { HostAway } from '../core/schedule.js';
 import { deleteEnv } from '../legacy-name.js';
 
 /**
@@ -39,6 +40,8 @@ export interface BashRunResult {
   spawnError?: string;
   /** Set, with `aborted`, when a gateway restart lost the run: why. Unlike a stop, it still wakes. */
   lost?: string;
+  /** The host was away for longer than `hostWaitMs`: before the command was sent, or with its answer still out. */
+  hostAway?: HostAway;
 }
 
 const TAIL_BYTES = 16 * 1024;
@@ -270,6 +273,9 @@ const REMOTE_OUTPUT_MAX = 4 << 20;
  * would describe the wrong machine. A remote command that leaves something running in the
  * background never holds its answer — the host bounds the wait for its output after it exits — so
  * `settleOnExit` has nothing to change here.
+ *
+ * With `hostWaitMs`, a host that is away is waited for that long before the command is sent, and that
+ * long past `timeoutMs` once it was; without, for as long as it is away.
  */
 export async function runRemoteBashCommand(
   host: RemoteHost,
@@ -277,14 +283,17 @@ export async function runRemoteBashCommand(
     env?: Record<string, string>;
     /** Told the request's id once it is on the host: what a restart can hand over (resumeRemoteBashCommand). */
     onSent?: (rid: string) => void;
+    hostWaitMs?: number;
   }
 ): Promise<BashRunResult> {
   const env = { ...opts.env };
   deleteEnv(env, 'TURN_TOKEN');
+  const patience = opts.hostWaitMs === undefined ? undefined : { connectMs: opts.hostWaitMs, answerMs: opts.timeoutMs + opts.hostWaitMs };
   let r: RunResult;
   try {
-    r = await host.run({ bash: opts.command, cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, merge: true, max: REMOTE_OUTPUT_MAX }, opts.signal, opts.onSent);
+    r = await host.run({ bash: opts.command, cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, merge: true, max: REMOTE_OUTPUT_MAX }, opts.signal, opts.onSent, patience);
   } catch (e) {
+    if (e instanceof HostAwayError) return hostAwayOutcome(e);
     const aborted = opts.signal.aborted;
     return { exitCode: null, timedOut: false, aborted, tail: '', bytes: 0, ...(aborted ? {} : { spawnError: e instanceof Error ? e.message : String(e) }) };
   }
@@ -308,9 +317,14 @@ export async function resumeRemoteBashCommand(
     r = await answer;
   } catch (e) {
     if (opts.signal.aborted) return { exitCode: null, timedOut: false, aborted: true, tail: '', bytes: 0 };
+    if (e instanceof HostAwayError) return hostAwayOutcome(e);
     return lost(e instanceof Error ? e.message : String(e));
   }
   return remoteOutcome(r, opts);
+}
+
+function hostAwayOutcome({ host, sent }: HostAwayError): BashRunResult {
+  return { exitCode: null, timedOut: false, aborted: false, tail: '', bytes: 0, hostAway: { host, sent } };
 }
 
 function remoteOutcome(r: RunResult, opts: { logDir: string; stamp: string }): BashRunResult {

@@ -1171,12 +1171,39 @@ describe('waking bash tasks', () => {
   });
 });
 
+describe('a command whose host stayed away', () => {
+  const away = (sent: boolean): BashOutcome => ({ exitCode: null, timedOut: false, aborted: false, tail: '', bytes: 0, durationMs: 600_000, hostAway: { host: 'box', sent } });
+  const unreached: BashOutcome = { exitCode: null, timedOut: false, aborted: false, tail: '', bytes: 0, durationMs: 1, spawnError: 'cannot reach host "box": refused' };
+
+  it('wakes and notifies exactly as one whose host was never reached', () => {
+    for (const rule of ['any' as const, 'zero' as const, 'nonzero' as const, 'nonempty' as const, [1, 2]]) {
+      for (const sent of [false, true]) {
+        expect(shouldWake(rule, away(sent))).toBe(shouldWake(rule, unreached));
+        expect(shouldNotifyBash(rule, away(sent), false, false)).toBe(shouldNotifyBash(rule, unreached, false, false));
+      }
+    }
+    expect(shouldNotifyBash('never', away(false), false, false)).toBe(false);
+  });
+
+  it('is failed, with the host named and whether it ran, in either language', () => {
+    expect(bashStatus(away(false), 1)).toEqual({ status: 'failed', error: 'host "box" is offline: it did not come back within 10m, so this run was not made' });
+    expect(bashStatus(away(true), 1)).toEqual({
+      status: 'failed',
+      error: 'host "box" disconnected while the command ran, and no result came within 10m of its time limit: the result is unknown',
+    });
+    expect(bashStatus(away(false), 1, 'zh-CN').error).toBe('主机 box 离线，等了 10m 仍没连上，这一次作废');
+    expect(bashStatus(away(true), 1, 'zh-CN').error).toBe('命令运行期间主机 box 断开，超过时限 10m 后仍没有收到结果，结果未知');
+  });
+});
+
 describe('countsAsFailure', () => {
   const ended = (over: Partial<BashOutcome> = {}): BashOutcome => ({ exitCode: 0, timedOut: false, aborted: false, tail: '', bytes: 0, durationMs: 10, ...over });
   const CUT_SHORT: Array<[string, BashOutcome]> = [
     ['could not start, or its host could not be reached', ended({ exitCode: null, spawnError: 'connect refused' })],
     ['timed out', ended({ exitCode: null, timedOut: true })],
     ['timed out, and ended well when told to', ended({ exitCode: 0, timedOut: true })],
+    ['never ran, its host being offline', ended({ exitCode: null, hostAway: { host: 'box', sent: false } })],
+    ['was cut off from its host', ended({ exitCode: null, hostAway: { host: 'box', sent: true } })],
     ['was lost in a restart', ended({ exitCode: null, aborted: true, lost: 'not taken back' })],
     ['was cut off by the gateway stopping', ended({ exitCode: null, aborted: true })],
     ['was killed by a signal', ended({ exitCode: null })],

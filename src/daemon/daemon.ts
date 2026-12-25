@@ -670,7 +670,7 @@ export class Daemon {
   }
 
   private inProgress(): InProgress {
-    // A scheduled agent run is a turn, counted there; a bash run on a host is handed over (letGoOfRuns).
+    // A scheduled agent run is a turn, counted there once its host is there; a bash run on a host is handed over (letGoOfRuns).
     return { turns: this.registry.turnsInProgress(), runs: this.schedules?.runsHoldingRestart() ?? 0 };
   }
 
