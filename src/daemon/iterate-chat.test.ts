@@ -385,7 +385,7 @@ describe('another agent\'s message to the main agent', () => {
     expect(w.it.answered).toMatchObject({ at: expect.any(Number) });
     expect([w.it.asks, w.it.words, w.it.lastSaidAt]).toEqual([asks, words, said]);
     // What only the person does stays theirs, whoever asks for it.
-    await expect(w.handIn('main', ['start'])).rejects.toThrow('only the person');
+    await expect(w.handIn('main', ['start'], '')).rejects.toThrow('only the person');
     work.open();
   }, LONG);
 
