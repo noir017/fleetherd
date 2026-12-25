@@ -24,6 +24,7 @@ import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.
 import type { IterateRecordsResponse } from './features/iterate/types.js';
 import { iterateHere } from './features/iterate/words.js';
 import { stClock, type TopicStatusDeps } from './features/topic/status/index.js';
+import type { AskFormDrafts } from './features/topic/transcript/ask-form.js';
 import type {
   HandoffAction,
   LaunchChoice,
@@ -775,6 +776,7 @@ interface SwitchTopicOptions {
 function leaveSessionTopic(rt: AppRuntime, session: TopicEditorSession | null, topicId: string): void {
   rt.cacheService.leave(topicId);
   session?.editor?.transcript?.scroll.saveView(topicId, session.entering);
+  session?.editor?.transcript?.forms.leave();
   session?.editor?.composer?.stashDraft(topicId);
   if (session) dropIfUnused(rt, session, topicId);
 }
@@ -2029,11 +2031,14 @@ function pickLaunchWorkdir(
     });
 }
 
+const formDrafts: AskFormDrafts = new Map();
+
 function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: () => string) {
   const { state, icons, codeView } = rt;
   const session = getOrCreateSession(state, els.root);
   return {
     log: els.log,
+    formDrafts,
     btwBox: els.btwBox,
     btwQ: els.btwQ,
     btwBody: els.btwBody,

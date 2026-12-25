@@ -209,7 +209,8 @@ describe('wb2-chat topic editor alignment', () => {
 
     const hoverNoneLine = transcriptCss.slice(hoverNoneIdx, transcriptCss.indexOf('\n', hoverNoneIdx));
     expect(hoverNoneLine).toContain('opacity:0;pointer-events:none');
-    expect(hoverNoneLine).toContain('.m.actions-open>.msg-actions,.m:focus-within>.msg-actions,.msg-actions:focus-within{');
+    // Filling in a form is no sign of wanting the bar, which would push down what is under the card.
+    expect(hoverNoneLine).toContain('.m.actions-open>.msg-actions,.m:not(:has(.ask-form)):focus-within>.msg-actions,.msg-actions:focus-within{');
 
     const mobileBlock = transcriptCss.slice(mobileStart, transcriptCss.indexOf('\n}', mobileStart));
     expect(mobileBlock).toContain(

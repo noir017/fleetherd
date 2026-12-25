@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An agent can ask you to fill in a form, not only to pick.** A name, a number, a box to tick and a choice come together
+  in one card in the web UI, and go back to the agent together when you press **Submit**. What does not fit is named on the card,
+  which stays open. In a chat app the form is asked one field at a time, and you can skip what is optional. Until now
+  only the choices of such a form were asked and the rest was dropped, so the agent got half an answer; a form with
+  nothing to choose was cancelled without a word to you.
+
+### Fixed
+
+- **A question whose options are a plain list is asked.** An agent may give them as `enum`, without a title for each.
+  Those questions were skipped.
+- **A form with a password field reaches you.** The ACP library refuses a whole form over a field format it does not
+  know, and `password` is one.
+- **An answer you typed that no question took is not written into the gateway's log any more**, only how long it was.
+
 ### Changed
 
 - **A file's link you paste into a message is gone from it once the file goes along.** The agent had the file and

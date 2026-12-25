@@ -75,6 +75,10 @@ describe('webui adapter: what it says it can do', () => {
     expect(caps.menuPageSize).toBe(PAGE_SIZE_MAX);
   });
 
+  it('is handed a form whole: the page draws it as one card', () => {
+    expect(adapter().capabilities.forms).toBe(true);
+  });
+
   it('asks the pacer for a budget per topic, not one for the whole page', () => {
     // Every topic is a lane on the one channel: on a shared budget a menu tap in a quiet topic
     // queued behind every other topic's streaming (daemon/paced-adapter.ts).

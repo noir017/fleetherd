@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CreateElicitationRequest, SessionConfigOption, SessionUpdate } from '@agentclientprotocol/sdk';
 import {
   acpMcpServers,
@@ -1318,13 +1318,83 @@ describe('parseFormElicitation (agent asks the user, ACP elicitation/create)', (
         requestedSchema: { type: 'object', properties: { question_0: { type: 'string', oneOf: [{ title: 'no const here' }] } } },
       } as unknown as CreateElicitationRequest)
     ).toBeNull();
-    // A form with only the free-text box: nothing tappable.
-    expect(
-      parseFormElicitation({
-        mode: 'form', sessionId: 's', message: 'pick',
-        requestedSchema: { type: 'object', properties: { question_0_custom: { type: 'string', title: 'Other' } } },
-      } as unknown as CreateElicitationRequest)
-    ).toBeNull();
+  });
+
+  const form = (properties: Record<string, unknown>, required?: string[], message = 'Sign in'): CreateElicitationRequest =>
+    ({ mode: 'form', sessionId: 's', message, requestedSchema: { type: 'object', properties, ...(required ? { required } : {}) } }) as unknown as CreateElicitationRequest;
+  const EU = { const: 'eu', title: 'Europe', description: 'Closest.' };
+
+  it('hands over a form with anything to fill in whole, in the agent’s order, its questions among it', () => {
+    const e = parseFormElicitation(
+      form(
+        {
+          region: { type: 'string', title: 'Region', oneOf: [EU, { const: 'ap', title: 'Asia' }], default: 'ap' },
+          user: { type: 'string', title: ' User name ', description: 'As you sign in.', minLength: 0, maxLength: 20, default: 'demo' },
+          ratio: { type: 'number', minimum: 0, maximum: 1, default: 0 },
+          port: { type: 'integer', title: 'Port', minimum: 1 },
+          save: { type: 'boolean', title: 'Remember it', default: false },
+          tier: { type: 'string', enum: ['free', 'paid'] },
+        },
+        ['region', 'user']
+      )
+    )!;
+    expect(e).toEqual({
+      message: 'Sign in',
+      questions: [],
+      fields: [
+        { key: 'region', label: 'Region', required: true, kind: 'choice', options: [{ label: 'Europe', value: 'eu', description: 'Closest.' }, { label: 'Asia', value: 'ap' }], default: 'ap' },
+        { key: 'user', label: 'User name', description: 'As you sign in.', required: true, kind: 'text', maxLength: 20, default: 'demo' },
+        { key: 'ratio', label: 'ratio', required: false, kind: 'number', integer: false, min: 0, max: 1, default: 0 },
+        { key: 'port', label: 'Port', required: false, kind: 'number', integer: true, min: 1 },
+        { key: 'save', label: 'Remember it', required: false, kind: 'boolean', default: false },
+        { key: 'tier', label: 'tier', required: false, kind: 'choice', options: [{ label: 'free', value: 'free' }, { label: 'paid', value: 'paid' }] },
+      ],
+    });
+  });
+
+  it('leaves out a default the field itself would refuse', () => {
+    const fields = parseFormElicitation(
+      form({ port: { type: 'integer', maximum: 10, default: 11 }, tier: { type: 'string', enum: ['a'], default: 'b' }, save: { type: 'boolean', default: null } })
+    )!.fields!;
+    expect(fields.filter((f) => 'default' in f)).toEqual([]);
+  });
+
+  it('cancels a form that must have back what cannot be asked for, and leaves an optional one out with a log line', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const tags = { type: 'array', items: { anyOf: [EU] } };
+    expect(parseFormElicitation(form({ user: { type: 'string' }, tags }, ['tags']))).toBeNull();
+    expect(parseFormElicitation(form({ user: { type: 'string' }, none: { type: 'string', oneOf: [{ title: 'no const' }] } }, ['none']))).toBeNull();
+    warn.mockClear();
+    expect(parseFormElicitation(form({ user: { type: 'string' }, tags }, ['user']))!.fields!.map((f) => f.key)).toEqual(['user']);
+    expect(warn).toHaveBeenCalledWith('[elicit] form field "tags" (array) cannot be shown; left out');
+    warn.mockRestore();
+  });
+
+  it('keeps a form of nothing but questions as rounds, plain `enum` ones too', () => {
+    const e = parseFormElicitation(
+      form({
+        question_0: { type: 'string', description: 'Which size?', enum: ['small', 'large'] },
+        question_0_custom: { type: 'string', title: 'Other' },
+        question_1: { type: 'array', description: 'Which extras?', items: { type: 'string', enum: ['x', 'y'] } },
+      })
+    )!;
+    expect(e.fields).toBeUndefined();
+    expect(e.questions).toEqual([
+      { key: 'question_0', prompt: 'Which size?', options: [{ label: 'small', value: 'small' }, { label: 'large', value: 'large' }], multi: false, customKey: 'question_0_custom' },
+      { key: 'question_1', prompt: 'Which extras?', options: [{ label: 'x', value: 'x' }, { label: 'y', value: 'y' }], multi: true },
+    ]);
+  });
+
+  it('takes a `_custom` field for a question’s Other box only beside a question, and only when it is optional', () => {
+    const custom = { type: 'string', title: 'Other' };
+    const keysOf = (properties: Record<string, unknown>, required?: string[]): string[] | undefined =>
+      parseFormElicitation(form(properties, required))?.fields?.map((f) => f.key);
+    expect(keysOf({ domain_custom: custom })).toEqual(['domain_custom']);
+    expect(keysOf({ domain: { type: 'string' }, domain_custom: custom })).toEqual(['domain', 'domain_custom']);
+    expect(keysOf({ size: { type: 'string', enum: ['s'] }, size_custom: custom }, ['size_custom'])).toEqual(['size', 'size_custom']);
+    expect(keysOf({ size: { type: 'string', enum: ['s'] }, size_custom: custom })).toBeUndefined();
+    // Beside something to fill in, the box is a field like the others: nothing else on the form would take it.
+    expect(keysOf({ size: { type: 'string', enum: ['s'] }, size_custom: custom, n: { type: 'integer' } })).toEqual(['size', 'size_custom', 'n']);
   });
 });
 

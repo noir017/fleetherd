@@ -323,6 +323,13 @@ describe('WebRoom: push notifications', () => {
     ask(permission, { variant: 'permission', prompt: 'kubectl  apply -f `cat x`__y__', options: [{ label: 'Allow', allows: true }] }, 'The agent wants to run…');
     const question = open('login');
     ask(question, { prompt: 'Where should the **session** live?', options: [{ label: 'Cookie' }, { label: 'Redis' }] });
+    const form = open('billing');
+    const fields: AskCard['fields'] = [
+      { key: 'account', label: 'Account', required: true, kind: 'text' },
+      { key: 'port', label: 'Port', required: false, kind: 'number', integer: true },
+    ];
+    const buttons = [{ id: 'ask:2:0', label: 'Submit' }, { id: 'ask:2:1', label: 'Cancel' }];
+    room.post(form, { own: false, html: '', buttons, ask: { variant: 'form', prompt: 'Sign in to **example.com**', options: [], multi: false, acceptsText: false, state: 'open', fields } }, 'Sign in');
     const proposal = open('checkout');
     room.setActivity(proposal, { outcome: { kind: 'done', at: Date.now() + 1, line: '可以加。' } }, '改 4 个文件。没问题就回「开工」。');
     const failed = open('import');
@@ -333,6 +340,7 @@ describe('WebRoom: push notifications', () => {
     expect(sent).toEqual([
       { topic: permission, title: 'Needs your approval · release', body: 'kubectl apply -f `cat x`__y__' },
       { topic: question, title: 'Question for you · login', body: 'Where should the session live? (Cookie / Redis)' },
+      { topic: form, title: 'Form to fill in · billing', body: 'Sign in to example.com (Account and Port)' },
       { topic: proposal, title: 'Needs your decision · checkout', body: '改 4 个文件。' },
       { topic: failed, title: 'Failed · import', body: 'the model provider failed' },
       { topic: odd, title: 'Failed · odd', body: 'exit code 3' },
@@ -340,6 +348,7 @@ describe('WebRoom: push notifications', () => {
     expect(sent.every((n) => Object.keys(n).sort().join() === 'body,title,topic')).toBe(true);
     expect(room.topicList().find((t) => t.id === permission)).toMatchObject({ asks: 'permission', line: 'kubectl apply -f `cat x`__y__' });
     expect(room.topicList().find((t) => t.id === question)?.asks).toBeUndefined();
+    expect(room.topicList().find((t) => t.id === form)).toMatchObject({ stage: 'answer', line: 'Sign in to example.com' });
   });
 
   it('are not sent for a proposal read within the grace, though it goes on waiting', () => {

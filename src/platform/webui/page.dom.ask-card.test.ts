@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { AskCard } from '../../types.js';
+import type { AskCard, ElicitField } from '../../types.js';
 import { renderWebAsk } from '../web-markdown.js';
-import { face, message, open, sync, type Harness } from './page.dom.test-helpers.js';
+import type { FhDropdownElement } from './client/components/dropdown/index.js';
+import { face, message, open, saved, sync, tick, type Harness } from './page.dom.test-helpers.js';
 
 /**
  * A question put to the person (WebMessage.ask), drawn as a card around the question the server
@@ -144,5 +145,314 @@ describe('webui page: a question\'s card', () => {
     await h.emit(sync(T, [asked('m1', hostile)], [T]));
     expect(h.doc.querySelector('#log .ask img, #log .ask script')).toBeNull();
     expect(h.doc.querySelector('#log .ask-l')?.textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+});
+
+/** A form to fill in (AskCard.fields): one card, sent back whole. What is typed must outlive every redraw. */
+describe('webui page: a form\'s card', () => {
+  const T = 'a1b2c3d4';
+  const OTHER = 'b2c3d4e5';
+  const HOSTILE = '<img src=x onerror=alert(1)>"\'';
+
+  const LOGIN: ElicitField[] = [
+    { key: 'account', label: 'Account', description: 'Your e-mail', required: true, kind: 'text' },
+    { key: 'password', label: 'Password', required: true, kind: 'text', maxLength: 5000 },
+    { key: 'port', label: 'Port', required: false, kind: 'number', integer: true, default: 443, min: 1 },
+    { key: 'keep', label: 'Stay signed in', required: true, kind: 'boolean' },
+    {
+      key: 'region',
+      label: 'Region',
+      required: true,
+      kind: 'choice',
+      options: [{ label: 'Europe', value: 'eu', description: 'Frankfurt' }, { label: 'Asia', value: 'ap' }],
+    },
+  ];
+  const FORM: AskCard = { variant: 'form', prompt: 'Sign in to **example.com**', options: [], multi: false, acceptsText: false, state: 'open', fields: LOGIN };
+  const BUTTONS = [{ id: 'ask:r:0', label: 'Submit' }, { id: 'ask:r:1', label: 'Cancel' }];
+
+  const form = (id: string, over: Partial<AskCard> = {}, buttons = (over.state ?? 'open') === 'open' ? BUTTONS : []): Record<string, unknown> => {
+    const ask = { ...FORM, ...over };
+    return { ...message(id, renderWebAsk(ask)), ask, buttons };
+  };
+  const rows = (h: Harness): HTMLElement[] => Array.from(h.doc.querySelectorAll<HTMLElement>('#log .ask-fd'));
+  const field = (h: Harness, i: number): HTMLInputElement => rows(h)[i]!.querySelector<HTMLInputElement>('.ask-in')!;
+  function type(h: Harness, i: number, value: string, caret = value.length): HTMLInputElement {
+    const input = field(h, i);
+    input.focus();
+    input.value = value;
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    return input;
+  }
+  const submit = (h: Harness): Promise<void> => h.click('#log .ask-form button[type="submit"]');
+  const clicks = (h: Harness): unknown[] => h.calls.filter((c) => c.path === 'api/click').map((c) => c.body);
+  const buttons = (h: Harness): HTMLButtonElement[] => Array.from(h.doc.querySelectorAll<HTMLButtonElement>('#log .ask-form button'));
+  /** Everything typed, where the caret is, and that the page's focus is there. */
+  function stillTyping(h: Harness, caret = [3, 3]): void {
+    expect(field(h, 0).value).toBe('ada@example.com');
+    expect(field(h, 1).value).toBe('s3cret');
+    expect(field(h, 3).checked).toBe(true);
+    expect(rows(h)[4]!.querySelector<HTMLInputElement>('input:checked')?.value).toBe('1');
+    expect(h.doc.activeElement).toBe(field(h, 1));
+    expect([field(h, 1).selectionStart, field(h, 1).selectionEnd]).toEqual(caret);
+  }
+  async function halfFilled(more: Record<string, unknown>[] = []): Promise<Harness> {
+    const h = await open();
+    await h.emit(sync(T, [message('m0', '<p>before</p>'), form('m1'), ...more], [T, OTHER]));
+    type(h, 0, 'ada@example.com');
+    field(h, 3).click();
+    rows(h)[4]!.querySelectorAll('input')[1]!.click();
+    type(h, 1, 's3cret', 3);
+    stillTyping(h);
+    return h;
+  }
+
+  it('draws every kind of field with its words, its default and whether it is required, and the two buttons by their own names', async () => {
+    const h = await open();
+    await h.emit(sync(T, [form('m1')], [T]));
+
+    expect(face(h.doc.querySelector('#log .ask-h'))).toBe('[pencil]FormWaiting for you');
+    expect(h.doc.querySelector('#log .ask-q')?.innerHTML).toBe('<p>Sign in to <strong>example.com</strong></p>');
+    expect(rows(h).map((r) => face(r))).toEqual(['Account*Your e-mail', 'Password*', 'Port', 'Stay signed in', 'Region*EuropeFrankfurtAsia']);
+    expect([0, 1, 2, 3].map((i) => field(h, i).type)).toEqual(['text', 'text', 'text', 'checkbox']);
+    expect(field(h, 2).value).toBe('443');
+    expect(field(h, 2).getAttribute('inputmode')).toBe('numeric');
+    expect(field(h, 1).hasAttribute('maxlength')).toBe(false);
+    expect(rows(h)[0]!.querySelector('label')?.htmlFor).toBe(field(h, 0).id);
+    expect(buttons(h).map((b) => b.textContent)).toEqual(['Submit', 'Cancel']);
+    expect(h.doc.querySelector('#log .btns')).toBeNull();
+  });
+
+  it('sends what was filled in with the submit button, each value as its own type, and nothing for a field left empty', async () => {
+    const h = await halfFilled();
+    type(h, 2, '');
+    await submit(h);
+    expect(clicks(h)).toEqual([
+      { topic: T, messageId: 'm1', buttonId: 'ask:r:0', form: { account: 'ada@example.com', password: 's3cret', keep: true, region: 'ap' } },
+    ]);
+    await h.emit({ t: 'msg', msg: form('m1', { problem: 'No.' }) });
+    type(h, 2, ' ８０８０ ');
+    await submit(h);
+    expect(clicks(h)[1]).toMatchObject({ form: { port: 8080 } });
+  });
+
+  it('cancels with the second button and no values', async () => {
+    const h = await halfFilled();
+    await h.click('#log .ask-form [data-form-cancel]');
+    expect(clicks(h)).toEqual([{ topic: T, messageId: 'm1', buttonId: 'ask:r:1' }]);
+  });
+
+  it('marks what is missing or not a number and sends nothing, and takes the mark off as it is filled in', async () => {
+    const h = await open();
+    await h.emit(sync(T, [form('m1')], [T]));
+    type(h, 1, 'x');
+    type(h, 2, 'https');
+    await submit(h);
+    expect(clicks(h)).toEqual([]);
+    const errors = (): string[] => rows(h).map((r) => r.querySelector('.ask-fe:not([hidden])')?.textContent ?? '');
+    expect(errors()).toEqual(['This has to be filled in', '', 'Type a number', '', 'This has to be filled in']);
+    expect(field(h, 0).getAttribute('aria-invalid')).toBe('true');
+    expect(h.doc.activeElement).toBe(field(h, 0));
+
+    type(h, 0, 'ada');
+    expect(errors()).toEqual(['', '', 'Type a number', '', 'This has to be filled in']);
+    expect(field(h, 0).hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('an option list longer than a few is a dropdown, and one that may be left empty says so', async () => {
+    const h = await open();
+    const options = Array.from({ length: 7 }, (_, i) => ({ label: `Zone ${i}`, value: `z${i}`, description: `rack ${i}` }));
+    const fields: ElicitField[] = [
+      { key: 'must', label: 'Must', required: true, kind: 'choice', options },
+      { key: 'may', label: 'May', required: false, kind: 'choice', options, default: 'z2' },
+      { key: 'few', label: 'Few', required: false, kind: 'choice', options: options.slice(0, 2) },
+    ];
+    await h.emit(sync(T, [form('m1', { fields })], [T]));
+    const [must, may] = Array.from(h.doc.querySelectorAll<FhDropdownElement>('#log fh-dropdown'));
+    expect([must!.value, may!.value]).toEqual(['', '2']);
+    expect(rows(h)[1]!.querySelector('.ask-od')?.textContent).toBe('rack 2');
+    expect(Array.from(rows(h)[2]!.querySelectorAll('.ask-o')).map((o) => face(o))).toEqual(['Zone 0rack 0', 'Zone 1rack 1', 'Leave it empty']);
+    await submit(h);
+    expect(clicks(h)).toEqual([]);
+
+    must!.value = '6';
+    must!.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+    expect(rows(h)[0]!.querySelector('.ask-od')?.textContent).toBe('rack 6');
+    await submit(h);
+    expect(clicks(h)).toEqual([expect.objectContaining({ form: { must: 'z6', may: 'z2' } })]);
+  });
+
+  it('escapes everything the agent wrote, in the form and in what is left of it', async () => {
+    const h = await open();
+    const base = { label: HOSTILE, description: HOSTILE };
+    const fields: ElicitField[] = [
+      { ...base, key: 'a', required: true, kind: 'text', default: HOSTILE },
+      { ...base, key: 'b', required: false, kind: 'boolean' },
+      { ...base, key: 'c', required: false, kind: 'choice', options: [{ ...base, value: HOSTILE }], default: HOSTILE },
+      { ...base, key: 'd', required: false, kind: 'choice', options: Array.from({ length: 9 }, (_, i) => ({ ...base, value: `${HOSTILE}${i}` })) },
+    ];
+    const over = { fields, problem: HOSTILE };
+    await h.emit(sync(T, [form('m1', over), form('m2', { ...over, state: 'answered', submitted: { a: HOSTILE, b: true, c: HOSTILE } }), form('m3', { ...over, state: 'timeout' })], [T]));
+    expect(h.doc.querySelector('#log .ask img, #log .ask [onerror]')).toBeNull();
+    expect(field(h, 0).value).toBe(HOSTILE);
+    expect(rows(h)[0]!.querySelector('.ask-l')?.textContent).toBe(`${HOSTILE}*`);
+    expect(h.doc.querySelector('#log .ask-bad')?.textContent).toBe(HOSTILE);
+    expect(h.doc.querySelectorAll('#log .ask-vv')[0]?.textContent).toBe(HOSTILE);
+  });
+
+  it('once answered lists what was sent, a password too, and not what was left empty', async () => {
+    const h = await open();
+    await h.emit(sync(T, [form('m1', { state: 'answered', submitted: { account: 'ada', password: 's3cret', keep: false, region: 'eu' } })], [T]));
+    expect(Array.from(h.doc.querySelectorAll('#log .ask-v')).map((v) => v.textContent)).toEqual(['Account: ada', 'Password: s3cret', 'Stay signed in: No', 'Region: Europe']);
+    expect(h.doc.querySelector('#log .ask input, #log .ask button')).toBeNull();
+  });
+
+  it('called off, timed out or left by a gateway that is gone, it says what was asked and takes nothing', async () => {
+    const h = await open();
+    await h.emit(sync(T, [form('m1', { state: 'cancelled' }), form('m2', { state: 'timeout' }), form('m3', { state: 'replaced' }), form('m4', {}, [])], [T]));
+    const cards = Array.from(h.doc.querySelectorAll<HTMLElement>('#log .ask'));
+    expect(cards.map((c) => [c.dataset.st, face(c.querySelector('.ask-st'))])).toEqual([
+      ['cancelled', 'Called off'],
+      ['timeout', 'Timed out'],
+      ['replaced', 'Withdrawn'],
+      ['stale', 'Unanswered'],
+    ]);
+    for (const c of cards) {
+      expect(Array.from(c.querySelectorAll('.ask-o')).map((o) => face(o))).toEqual(['AccountYour e-mail', 'Password', 'Port', 'Stay signed in', 'Region']);
+      expect(c.querySelector('input, button, form')).toBeNull();
+    }
+  });
+
+  it('is a plain menu when its two buttons are not both there', async () => {
+    const h = await open();
+    await h.emit(sync(T, [form('m1', {}, BUTTONS.slice(0, 1))], [T]));
+    expect(h.doc.querySelector('#log .ask')).toBeNull();
+    expect(h.doc.querySelectorAll('#log .btns button')).toHaveLength(1);
+  });
+
+  it('a redraw of its own message leaves the very field being typed in standing', async () => {
+    const h = await halfFilled();
+    const typing = field(h, 1);
+    await h.emit({ t: 'msg', msg: { ...form('m1', { problem: '“Account” is not known.' }), reactions: ['👀'] } });
+    expect(face(h.doc.querySelector('#log .ask-f'))).toBe('“Account” is not known.');
+    expect(field(h, 1)).toBe(typing);
+    stillTyping(h);
+    // And again: the words around it follow, the card's state too.
+    await h.emit({ t: 'msg', msg: form('m1') });
+    expect(h.doc.querySelector('#log .ask-f')).toBeNull();
+    expect(field(h, 1)).toBe(typing);
+    stillTyping(h);
+  });
+
+  it('new messages, a reply that streams, the topic list and a reconnect leave it as it is', async () => {
+    const h = await halfFilled();
+    const typing = field(h, 1);
+    await h.emit({ t: 'msg', msg: message('m2', '<p>stre</p>') });
+    await h.emit({ t: 'msg', msg: message('m2', '<p>streaming</p>') });
+    await h.emit({ t: 'topics', topics: [{ id: T, title: 'Renamed', lastAt: 5000, running: true, msgCount: 3 }] });
+    expect(field(h, 1)).toBe(typing);
+    stillTyping(h);
+    // The log and the sync disagree on what comes between, so every message is put in place again.
+    h.el('log').insertBefore(h.doc.createElement('hr'), h.doc.querySelector('#log [data-k="1:m2"]'));
+    await h.emit(sync(T, [message('m0', '<p>before</p>'), form('m1'), message('m2', '<p>done</p>'), message('m3', '<p>more</p>')], [T, OTHER]));
+    expect(Array.from(h.doc.querySelectorAll('#log > .m')).map((m) => m.getAttribute('data-k'))).toEqual(['1:m0', '1:m1', '1:m2', '1:m3']);
+    expect(field(h, 1)).toBe(typing);
+    stillTyping(h);
+  });
+
+  it('is as it was after another topic, caret and all, and nothing of it was written down', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => message(`n${i}`, `<p>line ${i}</p>`));
+    for (const more of [[], many]) {
+      const h = await halfFilled(more);
+      const before = field(h, 1);
+      // The caret last moved without anything typed.
+      before.setSelectionRange(1, 4);
+      await h.click(`[data-topic="${OTHER}"]`);
+      await h.emit(sync(OTHER, [form('m1')], [T, OTHER]));
+      expect(field(h, 0).value).toBe('');
+      await h.click(`[data-topic="${T}"]`);
+      await h.emit(sync(T, [message('m0', '<p>before</p>'), form('m1'), ...more], [T, OTHER]));
+      expect(field(h, 1)).not.toBe(before);
+      stillTyping(h, [1, 4]);
+      // Going to the message box is still theirs to do.
+      h.doc.dispatchEvent(new h.window.Event('pointerdown'));
+      h.el('input').focus();
+      expect(h.doc.activeElement).toBe(h.el('input'));
+      await saved();
+      expect(JSON.stringify(await h.cached(T))).not.toContain('s3cret');
+      expect(JSON.stringify({ ...h.window.localStorage })).not.toContain('s3cret');
+    }
+  });
+
+  it('gives the focus back only to who was typing there, and never takes it from who is typing elsewhere', async () => {
+    const h = await halfFilled();
+    h.el('input').focus();
+    await h.click(`[data-topic="${OTHER}"]`);
+    await h.emit(sync(OTHER, [], [T, OTHER]));
+    await h.click(`[data-topic="${T}"]`);
+    await h.emit(sync(T, [form('m1')], [T, OTHER]));
+    expect(field(h, 1).value).toBe('s3cret');
+    expect(h.doc.activeElement?.closest('.ask-form') ?? null).toBeNull();
+  });
+
+  it('the same form asked again after a restart takes over what was typed', async () => {
+    const h = await halfFilled();
+    const again = { ...form('m9', {}, BUTTONS.map((b) => ({ ...b, id: b.id.replace('r', 'q') }))), g: 2 };
+    await h.emit(sync(T, [{ ...form('m1', {}, []), g: 1 }, again], [T, OTHER], { epoch: 2 }));
+    expect(h.doc.querySelectorAll('#log .ask-form')).toHaveLength(1);
+    stillTyping(h);
+    await submit(h);
+    expect(clicks(h)).toEqual([expect.objectContaining({ messageId: 'm9', buttonId: 'ask:q:0' })]);
+  });
+
+  it('forgets what was typed once the card is settled', async () => {
+    for (const state of ['answered', 'cancelled', 'timeout', 'replaced'] as const) {
+      const h = await halfFilled();
+      await h.emit({ t: 'msg', msg: form('m1', { state }) });
+      // Not something a gateway does: it shows that nothing is left to fill the form in from.
+      await h.emit({ t: 'msg', msg: form('m1') });
+      expect(field(h, 0).value).toBe('');
+      expect(field(h, 1).value).toBe('');
+    }
+  });
+
+  it('while it is being sent takes no second tap; a refusal in the same words frees the buttons again', async () => {
+    let answer = (): void => {};
+    const h = await open({ held: { 'api/click': new Promise<void>((r) => (answer = r)) } });
+    await h.emit(sync(T, [form('m1', { problem: 'Wrong.' })], [T]));
+    type(h, 0, 'ada');
+    type(h, 1, 'x');
+    rows(h)[4]!.querySelector('input')!.click();
+    await submit(h);
+    expect(buttons(h).map((b) => [b.disabled, b.classList.contains('busy')])).toEqual([[true, true], [true, false]]);
+    await submit(h);
+    h.doc.querySelector('#log .ask-form')!.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
+    expect(clicks(h)).toHaveLength(1);
+    answer();
+    await tick();
+    expect(buttons(h)[0]!.disabled).toBe(true);
+    await h.emit({ t: 'msg', msg: form('m1', { problem: 'Wrong.' }) });
+    expect(buttons(h).map((b) => b.disabled)).toEqual([false, false]);
+    expect(field(h, 0).value).toBe('ada');
+  });
+
+  it('says a request that failed was not sent, and can be sent again', async () => {
+    const h = await halfFilled();
+    h.status['api/click'] = 409;
+    await submit(h);
+    await tick();
+    expect(h.doc.querySelector('#log .ask-fail:not([hidden])')?.textContent).toBe('This was not sent. Try again.');
+    expect(buttons(h).map((b) => b.disabled)).toEqual([false, false]);
+    delete h.status['api/click'];
+    await submit(h);
+    expect(h.doc.querySelector('#log .ask-fail:not([hidden])')).toBeNull();
+    expect(clicks(h)).toHaveLength(2);
+  });
+
+  it('sent from another page, it is settled on this one as well', async () => {
+    const h = await halfFilled();
+    await h.emit({ t: 'msg', msg: form('m1', { state: 'answered', submitted: { account: 'bob' } }) });
+    expect(h.doc.querySelector('#log .ask-form')).toBeNull();
+    expect(face(h.doc.querySelector('#log .ask-vs'))).toBe('Account: bob');
   });
 });
