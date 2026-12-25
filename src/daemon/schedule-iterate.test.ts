@@ -352,6 +352,25 @@ describe('a gateway that goes away', () => {
     expect(after.words).toEqual(['next']);
   });
 
+  it('in the middle of a command here says so of it as well, and tells it as any command that was cut off', async () => {
+    const g = gateway('paused');
+    g.task({ bash: 'echo begun; sleep 30' });
+    const run = g.run();
+    const logs = path.join(g.dir, 'runs', TASK);
+    await vi.waitFor(() => expect(fs.readdirSync(logs).map((f) => fs.readFileSync(path.join(logs, f), 'utf8'))).toEqual(['begun\n']));
+    const after = killedAt(g);
+    g.service.scheduler.stop();
+    await run;
+    start(after);
+    await vi.waitFor(() => expect(after.posted).toHaveLength(1));
+    const why = 'the gateway went down while it ran, so the result is unknown; this run is not made again';
+    expect(after.posted[0]).toContain(why);
+    await vi.waitFor(() => expect(after.service.runsHoldingRestart()).toBe(0));
+    expect([after.list, after.last]).toEqual([[], `interrupted: ${why}; nothing of it is on the list of the iteration "app"`]);
+    expect(Object.keys(after.saved)).not.toEqual(expect.arrayContaining(['bringing']));
+    expect(after.saved).not.toHaveProperty('going');
+  });
+
   it('between the list and its own record of that neither sends it again nor denies it', async () => {
     const g = gateway('paused');
     g.task({ bash: 'echo red' });

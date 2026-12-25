@@ -671,6 +671,16 @@ What each piece is shaped by, one line each:
 
 - **At most once.** `lastPlannedAt` is written before a run starts, so a daemon killed mid-run does not
   make it again on restart. The next run is the first planned time after it.
+- **A command here that was cut off with the gateway is recorded and told at the next start.** No later
+  gateway can take one back as it does a host's, so the write before the run also leaves `going` on the task
+  (when it started, its planned time), and the one after it takes that away. `recordCutRuns` settles what is
+  still there, before the scheduler starts: on record as `interrupted` first, then told as any end is
+  (`announce`: `--notify`, `--wake-on`, the topic it would have had), so another restart repeats neither. It is
+  not a run in flight meanwhile, or a time that fell due during the outage would be skipped as "still going",
+  but a restart waits for it (`runsHoldingRestart`). How long it ran is not known and not said; what it had
+  logged by then is. Once the command is over, `going.ended` holds what it came to (`commandOver`), since the run
+  goes on for as long as the turn it woke: a gateway killed then leaves that on record, tells nobody again, and
+  never calls a finished command interrupted. Prompt runs and commands on a host have no such mark.
 - **Catch-up is one run, the latest.** A run missed by less than `CATCH_UP_GRACE_MS` (1 h — the update
   that restarted us) is made once when the daemon comes back; older is recorded `missed`. After a long
   outage an every-minute task makes one run, not a burst.
@@ -2536,6 +2546,7 @@ operator's decision, not yours.
 5. **A waking scheduled bash task** (`schedule add --bash … --wake`, `schedule-service.ts`, 2026-11-27):
    when a run matches its `--wake-on` rule, the run's output tail arrives in the conversation it was
    registered in under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` source label
+   (a run that came to no exit code has the reason there: `interrupted: …` for one cut off with the gateway)
    and nothing else from the gateway — no instructions, no explanation — because the agent itself asked
    to be told that command's result.
 6. **Cross-session delivery** (`fleetherd sessions send`, `cross-session.ts`): a one-way message from

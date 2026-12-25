@@ -84,6 +84,13 @@ const RunRecordSchema = z
   })
   .strict();
 
+/** As far as a Date goes: the name of the run's log is made of it. */
+const TimeSchema = z.number().int().nonnegative().max(8.64e15);
+
+const GoingSchema = z
+  .object({ at: TimeSchema, planned: TimeSchema, manual: z.literal(true).optional(), ended: RunRecordSchema.optional(), woke: z.literal(true).optional() })
+  .strict();
+
 const TaskSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9]{4,16}$/),
@@ -113,6 +120,8 @@ const TaskSchema = z
     alertTopic: TargetSchema.optional(),
     iterate: z.string().min(1).optional(),
     bringing: z.number().finite().optional(),
+    // Absent unless a command was running here when the file was written, and in every file from before it was kept.
+    going: GoingSchema.optional(),
     state: z.enum(['active', 'paused', 'expired', 'done']),
     createdAt: z.number().finite(),
     createdBy: z.object({ conversation: z.string(), platform: z.string() }),
@@ -202,12 +211,17 @@ function repairedPriority(entry: unknown): unknown {
   return rest;
 }
 
-/** Where its results go besides is not worth the task either. */
+/** Where its results go besides is not worth the task either, nor is a run that was going. */
 function repairedLink(entry: unknown): unknown {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
   const kept = { ...(entry as Record<string, unknown>) };
   const id = typeof kept.id === 'string' ? `#${kept.id}` : '(no id)';
-  for (const [name, fits] of [['iterate', typeof kept.iterate === 'string' && kept.iterate !== ''], ['bringing', Number.isFinite(kept.bringing)]] as const) {
+  const checks = [
+    ['iterate', typeof kept.iterate === 'string' && kept.iterate !== ''],
+    ['bringing', Number.isFinite(kept.bringing)],
+    ['going', GoingSchema.safeParse(kept.going).success],
+  ] as const;
+  for (const [name, fits] of checks) {
     if (!(name in kept) || fits) continue;
     console.warn(`[schedule] ${id}: dropped ${name} ${JSON.stringify(kept[name])}`);
     delete kept[name];

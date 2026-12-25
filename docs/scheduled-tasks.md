@@ -149,6 +149,22 @@ machine itself, its topic says so and asks for you, and the agent is woken, once
 failed, when the machine is back (a gateway restart meanwhile forgets it). A host the gateway has not
 reached since it started fails the run at once, with the reason. The 10 minutes cannot be changed.
 
+### When the gateway goes down while a command runs
+
+A restart or an update waits for a command on the gateway's own machine (`update --force` stops it), and
+one on a host [goes on without the gateway](remote-hosts.md#when-the-gateway-restarts). If the gateway is
+killed or crashes, or its machine restarts, nobody sees how such a command ends. The next gateway then
+records the run as **interrupted**, with when it started, the reason and the output it had logged by then,
+and says so once, where its result would have gone and as `--notify` has it:
+`⏰ #id name · ⏹ the gateway went down while it ran, so the result is unknown; this run is not made again`.
+An agent waiting for it (`schedule background`, `--wake`) is woken once with the same words, unless
+`--wake-on` names a success or exit codes.
+
+- **The command is not run again.** It may have done part of its work, or even have gone on by itself, so
+  look before you start it again. A one-time task is over with it; a recurring one runs next at its own time.
+- **If the command had ended and only its agent was still at work on the result**, the run is recorded the
+  way the command ended, and the agent is not woken a second time.
+
 A task that is over — its one run made, or its 24 hours up, paused or not — stays in the list for a
 day and is then **archived**. `list` leaves archived tasks out and says how many there are;
 `fleetherd schedule list --archived [n]` shows the last `n` to end (50 by default). `show`, `log` and
@@ -222,7 +238,9 @@ refuses the rest of `add`'s options. While it runs, the web UI lists it among th
 background tasks, where it can be stopped ([web UI](web-ui.md)); the **Scheduled** list keeps such
 runs in a **Background commands** group of their own, folded. One running on a host goes on through a
 gateway restart or update, and the restarted gateway wakes the agent when it ends
-([When the gateway restarts](remote-hosts.md#when-the-gateway-restarts)).
+([When the gateway restarts](remote-hosts.md#when-the-gateway-restarts)). If the gateway is killed while one
+runs on its own machine, the next one wakes the agent and says it was
+[cut off](#when-the-gateway-goes-down-while-a-command-runs).
 
 ```bash
 fleetherd schedule background --bash 'make release' --timeout 2h --name release

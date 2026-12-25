@@ -44,6 +44,8 @@ export interface BashRunResult {
   lost?: string;
   /** The host was away for longer than `hostWaitMs`: before the command was sent, or with its answer still out. */
   hostAway?: HostAway;
+  /** The gateway process that ran it here went down first (`cutBashResult`). */
+  cut?: true;
 }
 
 const TAIL_BYTES = 16 * 1024;
@@ -276,6 +278,29 @@ export async function endUnfinished(record: string, kill: (pid: number, signal: 
     for (const until = Date.now() + GONE_MS; left.runs() && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
   }
   await fs.promises.rm(record, { force: true });
+}
+
+/**
+ * What is left of a run here whose gateway process went down before it was over: the output that had reached its log. Its
+ * shell may have gone on alone, so nothing is said of how it ended.
+ */
+export function cutBashResult(logDir: string, stamp: string): BashRunResult {
+  const unseen = { exitCode: null, timedOut: false, aborted: false, cut: true as const };
+  const logFile = path.join(logDir, `${stamp}.log`);
+  try {
+    if (!fs.lstatSync(logFile).isFile()) throw new Error('not a file');
+    const fd = fs.openSync(logFile, 'r');
+    try {
+      const bytes = fs.fstatSync(fd).size;
+      const end = Buffer.alloc(Math.min(bytes, TAIL_BYTES));
+      fs.readSync(fd, end, 0, end.length, bytes - end.length);
+      return { ...unseen, ...textOf(end), bytes, logFile };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return { ...unseen, tail: '', bytes: 0 };
+  }
 }
 
 /** How much output a remote run brings back: the log file keeps it, so more than the tail. */
