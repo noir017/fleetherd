@@ -58,7 +58,7 @@ export interface Rig {
   /** Where the project was last seen, as the service keeps it. */
   main?: string;
   /** The jobs that are on the list, those that passed their check with their commit. */
-  jobs: Array<{ n: number; commit?: string }>;
+  jobs: Array<{ n: number; commit?: string; check?: number }>;
   /** Some agent of the iteration has a turn under way. */
   atWork?: boolean;
   /** Whose agent sits in a directory that is gone. */

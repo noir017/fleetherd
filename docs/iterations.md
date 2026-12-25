@@ -124,7 +124,7 @@ one under that. They are opened as the agents are needed.
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
 
-It does one job at a time. Once only one is left in the queue, or none, the main agent is woken to bring it up to three
+It does one job at a time, unless you have it do [several](#several-jobs-at-a-time). Once only one is left in the queue, or none, the main agent is woken to bring it up to three
 again, beside the job under way: about once for every two jobs, since it has everything to read anew each time. It is
 woken at once when you have added a sentence, and also when everything queued has to wait for something, a job you have not
 taken for example, and nothing would be done meanwhile, unless three are queued already. Nobody is told how a job came
@@ -164,6 +164,28 @@ What agents go by, and everything whose name starts with a dot or is in such a d
 `.env`), waits for you even if you list it. Only you can change the list, here on the page. Leave off it
 whatever decides what gets in: the scripts your checks run, and their configuration.
 
+## Several jobs at a time
+
+**Jobs at a time**, in **Settings**, is one, two or three. With two or three each job has a worker, a reviewer and two copies
+of the project of its own, and a row of its own under **Under way**. What happens on one does not touch the others: a
+turn that breaks off, an agent at its usage limit, a job that is sent back.
+
+- **Jobs that change the same place wait for each other.** Whoever picks says for each which files it will change, and
+  one is not begun while another that is being done, or waits for you, changes the same. Documents do not count. A job that does not say
+  what it changes is done by itself: it waits until nothing else is being done, and nothing is begun beside it
+  until its worker has committed and it is known.
+- **Where two collide after all**, because that was not foreseen, the first to pass goes in. The other goes back to its
+  worker, who brings the two together, and is checked again.
+- **More are lined up**: with as many left in the queue as there are done at a time, others are picked, up to two more than that.
+- **With little quota left it is one again.** Once the worker's or the reviewer's is within ten points of the line under which it waits,
+  no second job is begun beside the one there is. Those under way are finished.
+- **`/stop` in the topic of a worker or a reviewer stops that job alone**, and the others go on. Its row says so, with **Go on with it**
+  beside **Drop this job…**. **Pause** is for all of them: turns under way finish, and nothing new starts.
+- **With a smaller number** the jobs under way are finished first. After that the copies nobody needs any more are deleted.
+
+It is quicker only where the machine can take it. Two builds or two test runs at once on a small machine each take about twice as
+long, and a check that has a time limit may fail for that alone. Begin with two and watch. Quota is spent as much faster.
+
 ## When it works
 
 All times here are in the zone of the gateway's [scheduled tasks](scheduled-tasks.md), which the page names, wherever you
@@ -173,8 +195,8 @@ read it.
 
 | | |
 |---|---|
-| **Whenever hardly any is left** (the default) | Once one job is left in the queue, or none, the main agent looks for more, up to three. **New jobs a day, at most** limits that; the count begins anew at midnight |
-| **At set times** | On days of the week, every so often, or by a cron expression. Each time it looks once, until as many are queued as you say (three if you say nothing), and not at all when there are as many already. If it finds none, it waits for the next time |
+| **Whenever hardly any is left** (the default) | Once one job is left in the queue, or none, the main agent looks for more, up to three ([more](#several-jobs-at-a-time) with several at a time). **New jobs a day, at most** limits that; the count begins anew at midnight |
+| **At set times** | On days of the week, every so often, or by a cron expression. Each time it looks once, until as many are queued as you say (if you say nothing, as many as it keeps lined up anyway: three with one job at a time), and not at all when there are as many already. If it finds none, it waits for the next time |
 | **Never, only do what comes from elsewhere** | The main agent finds none by itself |
 
 The limits are for what the main agent finds by itself, and the small things from checks that it picks up. What you add,
@@ -245,10 +267,10 @@ because the files are on the same machine.
 1. **Where it stands**, how many were done today, what the whole iteration used, and **Pause** or **Go on**. A job
    counts for the day it passed its check, or went in.
 2. **Needs you**: its questions, and the finished jobs you [accept or decline](#taking-the-results).
-3. **Under way**: the job being done and which of its four steps it is at (**Prepare**, **Do**, **Check**,
+3. **Under way**: the job being done, or each of [several](#several-jobs-at-a-time), and which of its four steps it is at (**Prepare**, **Do**, **Check**,
    **Merge**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
 4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
-   changes the same place, quota, [the hours or its own time](#when-it-works), your **Start**. What the main agent added also waits while the loop takes its time
+   changes the same place, the others to be done where it does not say what it changes, quota, [the hours or its own time](#when-it-works), your **Start**. What the main agent added also waits while the loop takes its time
    after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
    out, when jobs are picked. Below it you say whether that is **Right away**, **At a time** or **Repeating**. Drag a row by its grip to change the order, or put the focus on the grip and press the
    up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the
@@ -315,9 +337,9 @@ three agents. It is written down at the end of every turn.
 | a job at a certain time, or again and again | **At a time** or **Repeating** below **Add a job**. See [when it works](#when-it-works) |
 | it to work only at night, find fewer jobs, or none | **Looking for jobs** and **Only work at certain hours** in **Settings** |
 | a certain job done, when its turn comes | **Add a job** on the page's [list](#the-list), and drag it to where you want it |
-| the current job stopped | **Drop this job…** beside it on **Jobs**, or in the ⋯ menu |
+| the current job stopped | **Drop this job…** beside it on **Jobs**, or in the ⋯ menu, which names each where there are several |
 | another agent, or other rules | **Settings** on its page. A changed agent starts with the next job |
-| a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too, and so does the main agent when you tell it to |
+| a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too (with [several jobs at a time](#several-jobs-at-a-time) only that job), and so does the main agent when you tell it to |
 | no waiting | **Go on now**, there while it says until when it waits. Where it waits for a time you set it is **Look for jobs now** |
 | the main agent to forget a muddle | **Clear the main agent's conversation…** in the ⋯ menu, or `/clear` in the main topic. See [talking with the main agent](#talking-with-the-main-agent) |
 
@@ -371,6 +393,12 @@ its title for what was asked and why, each step, and the files changed.
 - **Decline** asks for a reason. The main agent goes by it.
 - Has newer code got in the way, the worker sorts it out, the result is checked again, and then goes in
   without asking you twice.
+- **What waits for you is kept fit to go in.** Each time something goes into the main branch, by the iteration or by anybody
+  else, every job that waits is tried against it. One that collides goes back to its worker by itself, before anything new
+  is begun, and then waits for you again. Until then it is under **Under way**, with the files and the commits that got in its way. Should the rework come to nothing, or
+  you end the iteration meanwhile, you have the job again as it had passed, marked **Did not get into main**. Only collisions
+  are looked for: the project's checks run when you accept. What others push is noticed with the next job, or within about ten minutes. It is
+  not done while the iteration is paused or outside [its hours](#when-it-works), where you find out when you accept, as before.
 - **Did not get into main** comes with the reason. **Try again** once that is dealt with.
 
 To look at the code of a job that waits, ask your own repository on the project's machine: it is there as
@@ -425,7 +453,7 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 
 | it says | what to do |
 |---|---|
-| a turn was stopped | somebody sent `/stop`. Go on when you are ready |
+| a turn was stopped | somebody sent `/stop`. Go on when you are ready. With several jobs at a time only that one stands still, and says so in its row |
 | too many finished jobs | take or decline some; it goes on by itself |
 | the machine or an agent broke down several jobs in a row | five in a row, and not because of the work: the reviewer could not open the project, say. **Done** says what happened to each |
 | several jobs in a row came to nothing | six in a row changed nothing or did not pass; what came back from each is in the main topic. If every one says the same error, the worker's provider or account is the trouble. If each was turned down for a reason of its own, the direction asks for things that are not there: change it |
@@ -463,8 +491,8 @@ Some more to know:
   what matters.
 - **It spends quota around the clock.** The quota line only works for agents that
   [report theirs](agents.md#quota-command).
-- **It takes disk space and time**: the project's files up to four times over (its history is shared with your
-  repository), and its dependencies are installed anew for every job. They are deleted when a job is over, so
+- **It takes disk space and time**: the project's files up to four times over, and twice more for each further [job at a
+  time](#several-jobs-at-a-time) (its history is shared with your repository), and its dependencies are installed anew for every job. They are deleted when a job is over, so
   between jobs only the main agent's copy has them.
 - **What an agent leaves running stays running.** The three are told to stop what they started. A server or
   a browser that one of them forgot is named in the gateway's log (`was left running in …`) and never ended,

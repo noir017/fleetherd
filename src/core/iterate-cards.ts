@@ -48,8 +48,10 @@ function stepLine(s: JobStep, name: string, topics: JobTopics, t: (key: IterateM
 
 /** Where a job stands that is not over; undefined while its last step says it. */
 function standing(it: Iteration, item: IterateItem): Line {
-  if (item.shelf) return [`job.is.${item.shelf}`, item.note];
-  return lineOf(it, item.n)?.phase === 'merge' ? ['job.is.merging'] : undefined;
+  if (item.shelf) return [item.shelf === 'rework' && !item.accepted ? 'job.is.redo' : `job.is.${item.shelf}`, item.note];
+  const line = lineOf(it, item.n);
+  if (line?.stopped) return ['job.is.stopped'];
+  return line?.phase === 'merge' ? ['job.is.merging'] : undefined;
 }
 
 function ending(o: OverJob): Line {

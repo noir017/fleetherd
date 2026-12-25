@@ -131,8 +131,9 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     ...opts.form,
   };
 
-  /** The one line there is follows from the job in hand, and so does whether one is picked. */
+  /** The one line there is follows from the job in hand, and so does whether one is picked. Several stand as they are given. */
   const settleLines = (row: IteratePanelRow): void => {
+    if (row.lines.length > 1) return;
     const { phase, item } = row;
     const { main: _main, ...topics } = row.topics;
     row.lines = item && (phase === 'prepare' || phase === 'work' || phase === 'check' || phase === 'merge') ? [{ ...item, phase, topics, ...(row.wait ? { wait: row.wait } : {}) }] : [];
@@ -146,7 +147,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     row.waiting = d.shelf.filter((i) => i.state === 'waiting' || i.state === 'blocked').length;
     settleLines(row);
     const known = (n: number): Partial<IteratePanelEntry> => d.entries.find((e) => e.n === n) ?? {};
-    const doing = item ? [{ ...sampleEntry(item.n, { title: item.title, sentBack: item.sentBack }), at: item.since, ...known(item.n), state: 'doing' as const, crossable: false }] : [];
+    const doing = (row.lines.length > 1 ? row.lines : item ? [item] : []).map((j) => ({ ...sampleEntry(j.n, { title: j.title, sentBack: j.sentBack }), at: j.since, ...known(j.n), state: 'doing' as const, crossable: false }));
     const waiting = d.shelf.map((i) => ({ ...sampleEntry(i.n, { title: i.title, sentBack: i.sentBack }), at: i.doneAt, ...known(i.n), state: 'waiting' as const, crossable: false, item: i }));
     const taken = new Set([...doing, ...waiting].map((e) => e.n));
     const next = d.entries.filter((e) => !taken.has(e.n) && e.state !== 'doing' && e.state !== 'waiting');

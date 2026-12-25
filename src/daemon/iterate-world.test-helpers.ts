@@ -33,6 +33,8 @@ export interface Sent {
   role: Desk;
   text: string;
   header: string;
+  /** The job, for one of a job's two. */
+  n?: number;
 }
 type Act = (turn: Sent, n: number) => Promise<string | void> | string | void;
 
@@ -194,8 +196,8 @@ export class World {
         return { stopped: true, calledOff: 0, transcripts: 0 } as never;
       },
       handTo: async (k, _p, _a, text, header) => {
-        const { role } = this.service.roleOf(k)!;
-        const turn = { role, text, header };
+        const { role, n } = this.service.roleOf(k)!;
+        const turn = { role, text, header, ...(n !== undefined && role !== 'pick' ? { n } : {}) };
         this.sent.push(turn);
         this.turn(k, () => this.acts[role](turn, this.sent.filter((s) => s.role === role).length));
         return 'started';
@@ -305,8 +307,8 @@ export class World {
 
   /** A turn, or something of the service's own, really is under way: the clock stands still for that. */
   private get working(): boolean {
-    const inner = this.service as unknown as { pumps: Map<string, { running: boolean }>; locks: Map<string, unknown> };
-    return shut === 0 && (this.running.size > 0 || inner.locks.size > 0 || [...inner.pumps.values()].some((p) => p.running));
+    const inner = this.service as unknown as { pumps: Map<string, { running: boolean; doing: Set<number> }>; locks: Map<string, unknown> };
+    return shut === 0 && (this.running.size > 0 || inner.locks.size > 0 || [...inner.pumps.values()].some((p) => p.running || p.doing.size > 0));
   }
 
   /** Fire what falls due, waiting for the turns and the git behind it, until `done` holds. */
@@ -361,7 +363,7 @@ export class World {
   }
   /** The topic a job was done or checked in, wherever that job is by now. */
   placeOf(n: number, role: 'worker' | 'reviewer'): string | undefined {
-    const item = [...this.flat.shelf, ...(this.flat.item ? [this.flat.item] : [])].find((i) => i.n === n);
+    const item = this.it.entries.find((i) => i.n === n);
     return item?.topics?.[role]?.thread ?? this.it.recent.find((r) => r.key === String(n))?.topics?.[role];
   }
   jobKey(n: number, role: 'worker' | 'reviewer'): ConversationId {
@@ -374,8 +376,32 @@ export class World {
     this.service.deps.store.save({ ...this.it, lines: [{ n: 1, phase: 'prepare', fails: 0, gen: this.it.gens }], entries: [entry] });
     await this.service.topics.open(this.it, 'reviewer');
   }
-  copy(name: 'main' | 'work' | 'check'): string {
+  copy(name: 'main' | 'merge' | 'work' | 'check'): string {
     return path.join(this.it.home, name);
+  }
+  /** The copy of a job's worker or reviewer, by the line that job is on. */
+  copyFor(n: number, name: 'work' | 'check' = 'work'): string {
+    const { line = 1 } = this.it.entries.find((e) => e.n === n)!;
+    return path.join(this.it.home, line > 1 ? `${name}-${line}` : name);
+  }
+  /** A reviewer's verdict on one of several jobs, with something to show for it. */
+  async judge(n: number, word: 'pass' | 'redo' | 'drop' = 'pass'): Promise<void> {
+    const { checks } = this.it.entries.find((e) => e.n === n)!;
+    fs.writeFileSync(path.join(this.it.home, 'evidence', `${n}-${checks}`, 'seen it.txt'), 'it works\n');
+    await this.service.handle(this.jobKey(n, 'reviewer'), { kind: 'iterate-hand-in', words: ['verdict', word], text: 'looked at it' }, false);
+  }
+  /** `/stop` on a job's worker. */
+  registryStop(n: number): void {
+    this.stops.get(this.jobKey(n, 'worker'))?.();
+  }
+  /** A worker takes the project's latest commit in, with what is in its files by now for the outcome. */
+  settles(dir: string, message: string): void {
+    const files = git(dir, 'diff', '--name-only').split('\n').filter(Boolean).map((f) => [f, fs.readFileSync(path.join(dir, f))] as const);
+    git(dir, 'checkout', '-q', '--', '.');
+    git(dir, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
+    for (const [f, text] of files) fs.writeFileSync(path.join(dir, f), text);
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', message);
   }
   page(text: string): void {
     fs.writeFileSync(path.join(this.it.home, 'status.md'), text);

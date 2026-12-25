@@ -1,7 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { ITERATE, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
-import { STOCK } from './iterate-list.js';
+import { ITERATE, linesOf, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
+import { STOCK, stockFor } from './iterate-list.js';
 import { listSections, routineLines, type ListedEntry, type ListOptions } from './iterate-list-text.js';
 import { goalOf } from './iterate-when.js';
 import { recordLine, unseenPage, wordLines } from './iterate-messages.js';
@@ -40,6 +40,8 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   /** So many are to be queued in the end (`STOCK`), and so many of them may be new, where that is limited. */
   goal?: number;
   room?: number;
+  /** So many are done at a time, where that is more than one. */
+  lines?: number;
   /** The status page of before there was a list, whole: only for the first one after that. */
   oldPage?: string;
 }
@@ -63,7 +65,8 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
     asks: it.asks,
     ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
     ...(it.settings.rules ? { fixed: true } : {}),
-    goal: goalOf(it.settings.look),
+    goal: goalOf(it.settings.look, linesOf(it)),
+    ...(linesOf(it) > 1 ? { lines: linesOf(it) } : {}),
     ...(it.pick?.room !== undefined ? { room: it.pick.room } : {}),
     ...(oldPage !== undefined ? { oldPage } : {}),
   };
@@ -107,7 +110,7 @@ export function pickMessage(c: PickContext): string {
     c.asks.length ? section(t('main.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
     c.full && c.room !== 0 ? fullSection(c.full, t) : '',
     section(t('pick.todoTitle'), todoOf(c, t)),
-    section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
+    section(t('main.howTitle'), [t('pick.how'), c.lines ? t('pick.lines', { lines: c.lines }) : '', c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
     section(t('main.handInTitle'), t('pick.handIn')),
   ]);
 }
@@ -150,7 +153,7 @@ export function chatMessage(c: PickContext, o: { dir: string; says: string }): s
 
 /** All of that but their own words, which stand in the topic already. */
 export function chatBrief(c: PickContext, dir: string): string {
-  const t = sayer(c);
+  const t = sayer(c, { stock: stockFor(c.lines ?? 1) });
   const all = joined([
     t('chat.label', { name: c.name }),
     section(t('chat.list'), listSections(c.entries, c, 2) || t('jobs.empty')),

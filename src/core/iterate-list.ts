@@ -5,10 +5,12 @@ import { projectPath } from './project-path.js';
  * waits for, and who may change it. Pure rules over the entries; iterate.ts keeps them.
  */
 
-/** Queued jobs there are after a picking. */
-export const STOCK = 3;
+/** Queued jobs there are after a picking, for so many lines: enough that none runs dry while others are picked. */
+export const stockFor = (lines: number): number => lines + 2;
+/** … with one line. */
+export const STOCK = stockFor(1);
 /** With so many left, or fewer, others are picked. */
-export const LOW_STOCK = 1;
+export const lowStock = (lines: number): number => lines;
 
 export type EntryState =
   /** A small thing a check came across. */
@@ -92,6 +94,8 @@ export type EntryWait =
   | { why: 'time'; until: number }
   /** That one to be over, or taken: it changes the same place. */
   | { why: 'entry'; n: number }
+  /** It does not say what it changes, so it is done by itself; `n`: that one under way does not. */
+  | { why: 'alone'; n?: number }
   | { why: 'quota'; until?: number }
   /** The hours it works in. */
   | { why: 'hours'; until: number }
@@ -112,12 +116,16 @@ export interface HandOutFacts {
   slowUntil?: number;
   /** Until then nothing is but what has a time of its own: it is not within the hours. */
   closedUntil?: number;
+  /** Several are done at a time. */
+  several?: boolean;
 }
 
 /** … and what the others wait for. */
 export interface WaitFacts extends HandOutFacts {
   /** A line has nothing to do. */
   free: boolean;
+  /** One would have nothing to do, but the quota is too near its floor for more than one job at a time. */
+  near?: boolean;
   paused: boolean;
   draft?: boolean;
   /** The iteration has ended: nothing on its list waits for anything. */
@@ -136,29 +144,67 @@ function placesOf(e: EntryBase): readonly string[] {
   return e.state === 'doing' ? [...touches, ...files] : [];
 }
 
+/** Nobody can say whether it would get in another's way. */
+const unsaid = (e: EntryBase): boolean => placesOf({ ...e, state: 'doing' }).length === 0;
+
+/** Those that are begun and change the same place. */
+const inItsWay = (entry: EntryBase, all: readonly EntryBase[], isDoc: (f: string) => boolean): EntryBase[] => all.filter((e) => e.n !== entry.n && overlaps(entry.touches, placesOf(e), isDoc));
+
 /** What holds this one whatever the others do. */
-function heldBy(entry: EntryBase, all: readonly EntryBase[], now: number, isDoc: (f: string) => boolean): EntryWait | undefined {
+function heldBy(entry: EntryBase, all: readonly EntryBase[], { now, isDoc, several }: HandOutFacts): EntryWait | undefined {
   if (entry.notBefore !== undefined && entry.notBefore > now) return { why: 'time', until: entry.notBefore };
-  const other = all.find((e) => e.n !== entry.n && overlaps(entry.touches, placesOf(e), isDoc));
-  return other && { why: 'entry', n: other.n };
+  const [other] = inItsWay(entry, all, isDoc);
+  if (other) return { why: 'entry', n: other.n };
+  return several ? besides(entry, all) : undefined;
+}
+
+/** What it cannot be done beside: anything, where it or that does not say what it changes. */
+function besides(entry: EntryBase, all: readonly EntryBase[]): EntryWait | undefined {
+  const doing = all.filter((e) => e.state === 'doing' && e.n !== entry.n);
+  if (doing.length && unsaid(entry)) return { why: 'alone' };
+  const alone = doing.find(unsaid);
+  return alone && { why: 'alone', n: alone.n };
+}
+
+/** Whether one that is to be done over can be, beside what is under way: `alone` when not even something else could. */
+export function redoBeside(entry: EntryBase, all: readonly EntryBase[], isDoc: (f: string) => boolean): 'yes' | 'no' | 'alone' {
+  const doing = all.filter((e) => e.state === 'doing');
+  if (besides(entry, doing)) return 'alone';
+  return doing.some((e) => overlaps(placesOf({ ...entry, state: 'doing' }), placesOf(e), isDoc)) ? 'no' : 'yes';
 }
 
 /** Its own reasons come first: they still hold once the iteration goes on. */
 export function waitOf(entry: EntryBase, all: readonly EntryBase[], facts: WaitFacts): EntryWait | undefined {
   if (entry.state !== 'queued' || facts.over) return undefined;
-  const held = heldBy(entry, all, facts.now, facts.isDoc);
+  const held = heldBy(entry, all, facts);
   if (held) return held;
   if (facts.draft) return { why: 'draft' };
   if (facts.paused) return { why: 'paused' };
   if (shut(entry, facts)) return { why: 'hours', until: facts.closedUntil! };
   if (rests(entry, facts)) return { why: 'rest', until: facts.slowUntil };
   if (facts.quotaUntil !== undefined && facts.quotaUntil > facts.now) return { why: 'quota', until: facts.quotaUntil };
+  if (facts.near) return { why: 'quota' };
   return facts.free && nextUp(all, facts)?.n === entry.n ? undefined : { why: 'line' };
 }
 
 /** The job to hand out next, if there is one that can be. */
-export function nextUp(entries: readonly EntryBase[], facts: HandOutFacts): EntryBase | undefined {
-  return inOrder(entries, facts.now).find((e) => e.state === 'queued' && !shut(e, facts) && !rests(e, facts) && !heldBy(e, entries, facts.now, facts.isDoc));
+export const nextUp = (entries: readonly EntryBase[], facts: HandOutFacts): EntryBase | undefined => handedOut(entries, facts).next;
+
+/**
+ * The next one. What waits for nothing but a job under way keeps its place: nothing behind it goes first that changes
+ * the same, or a job that changes much would never find all of it free. `alone`: none is begun beside what is under
+ * way, however many there are, for one of them has to be done by itself.
+ */
+export function handedOut(entries: readonly EntryBase[], facts: HandOutFacts): { next?: EntryBase; alone?: true } {
+  const ahead: EntryBase[] = [];
+  for (const e of inOrder(entries, facts.now)) {
+    if (e.state !== 'queued' || shut(e, facts) || rests(e, facts)) continue;
+    const held = heldBy(e, entries, facts);
+    if (held?.why === 'alone') return { alone: true };
+    if (!held && !ahead.some((a) => overlaps(e.touches, a.touches, facts.isDoc))) return { next: e };
+    if (facts.several && held?.why !== 'time' && inItsWay(e, entries, facts.isDoc).every((o) => o.state === 'doing')) ahead.push(e);
+  }
+  return {};
 }
 
 /**

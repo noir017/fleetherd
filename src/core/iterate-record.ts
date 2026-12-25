@@ -88,6 +88,12 @@ export function withAdded(asked: Pick<AskedJob, 'added' | 'addedMore'>, text: st
 /** A step without what was said of it. */
 export type BriefStep = Omit<JobStep, 'why' | 'whyMore'>;
 
+/** What a job collided with, from then until its worker has put it right. */
+export function collidedWith(steps: readonly JobStep[] = []): string | undefined {
+  const last = steps.filter((s) => s.end !== undefined).at(-1);
+  return last?.what === 'merge' && last.bad === 'conflict' ? (last.why ?? '') : undefined;
+}
+
 export const briefSteps = (steps: readonly JobStep[]): BriefStep[] => steps.map(({ why: _why, whyMore: _whyMore, ...step }) => step);
 
 /** A record without what makes it long. */

@@ -51,7 +51,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `token-count.ts` | Adding up tokens |
 | `iterate.ts` | An iteration as data: the state and what is read of it everywhere |
 | `iterate-reduce.ts` | Every event of an iteration and `reduce`, the only writer of its state |
-| `iterate-due.ts` | `stepsOf`: what is due in an iteration, for the main topic, the line and the picking each, or what it waits for; and when jobs are picked and which is done next |
+| `iterate-due.ts` | `stepsOf`: what is due in an iteration, for the main topic, each line and the picking, or what it waits for; and when jobs are picked and which is done next |
 | `iterate-entries.ts` | The changes of the list `reduce` makes: one more on it, one written out, one crossed off |
 | `iterate-when.ts` | The times an iteration goes by: its hours, when jobs are looked for and up to how many, what is still made up for |
 | `iterate-routine.ts` | What has come due (`dueNow`), and its routines in `reduce` |
@@ -256,8 +256,8 @@ and the append-only `sca:` action indices (a posted menu's buttons carry them).
 The iteration loop (daemon README, *Iterations*) without the daemon, in `iterate.ts` and the `iterate-*.ts`
 beside it. `reduce(state, event, now)` (`iterate-reduce.ts`) returns the next state, the records for the log and
 what to say, and is the only thing that changes a state. `stepsOf(state, facts, now)` (`iterate-due.ts`) names
-what is due, or what is being waited for and until when, for each of the three things that go on side by side: the
-main topic, the line, the picking. The facts are the few that are not in the
+what is due, or what is being waited for and until when, for each of the things that go on side by side: the
+main topic, each line of jobs, the picking. The facts are the few that are not in the
 state: who is busy, whether the machine is away, a quota. The others import from `iterate.ts` and it from none
 of them.
 
@@ -266,8 +266,9 @@ of them.
   state gives the same step. At worst a message goes out twice, and each that begins a piece of work
   clears its conversation first.
 - **The main agent has two desks** (`Desk`): the topic a person talks to it in, `main`, and the one it picks jobs in, `pick`,
-  a new one each time. Whatever is asked, counted or tried again says at which: `owedOf(it, desk)`, `turnOf(it, desk)`,
-  `placeOf(it, desk)`. `roleAt` is whose settings and quota go for it.
+  a new one each time. Whatever is asked, counted or tried again says at which: `owedOf(it, desk, n)`, `turnOf(it, desk, n)`,
+  `placeOf(it, desk, n)`, where `n` is the job for one of a job's two desks. Left out it is the job taken up first, for tests with
+  one line; the daemon always gives it. `roleAt` is whose settings and quota go for it.
 - **`gen` moves whenever what is asked changes**, and whoever something is asked of has one of its own: each line, the
   picking (`pick`) and the main topic. The numbers all come from one count (`gens`), so no two are ever the same: an
   answer brings the one it was begun under, `owedAt` finds who it is for by that alone, and for what has moved on there
@@ -289,20 +290,34 @@ of them.
   (`withoutNotes`), or it would be done twice; its record has all of it. A paragraph below the notes is one or the
   other, never both. The same line is not added twice, and only the latest 50 are kept (`Reduced.dropped`, which
   goes to the log).
-- **A job under way holds a line** (`lines`, one at most so far): its phase, the turn that is owed for it, how often
+- **A job under way holds a line** (`lines`, at most `settings.lines` of them): its phase, the turn that is owed for it, how often
   that failed and when it is tried again. What stays with the job when it is off the line is in its entry. The same
   fields beside `lines` are the main topic's, which is asked something only for the draft of the direction.
-  Nobody but `reduce` goes into `lines`: `jobOf(it, line)` and `lineOf(it, n)` give the job and
+  Nobody but `reduce` goes into `lines`: `jobOf(it, n)` and `lineOf(it, n)` give the job and
   the line, `phaseOf` the iteration in one word, `shelfOf` and `waitingItems` what is done.
-- **A job is handed out as soon as the line is free** (`nextJob`): one the person took and that has to be done over, then
+- **Which line a job is on is in its entry** (`IterateEntry.line`, absent for the first): it says whose copies its agents have, and stays
+  when the job is off the line, for they may still be busy in those. A job that is done over goes back to that one, or
+  leaves its topics behind where another is on it by now (`freeLine`). An event of one of a job's two desks names the job (`n`), and
+  one about a job that is not under way is about nobody (`onLine`): with several, "the one there is" would be somebody else's.
+- **Lines have nothing to do with each other** but for what `nextJob` begins: failures, retries, waits and `gen` are each line's
+  own. With several (`several`) a `/stop` holds that line (`stopped`) where with one it is a pause; a job that got through ends
+  `slow`, which can only have been about the others; and a collision counts against a job only when its worker had been given
+  that very commit to merge, since the others go in all the time.
+- **What goes side by side is decided before a job is begun** (`iterate-list.ts` `handedOut`). What waits for nothing but a job under way
+  keeps its place, or a job that changes much would never find all of it free; and one that does not say what it changes is
+  begun when nothing else is under way, with nothing behind it going first. It is known once its worker has committed (`files`). `lineFree`
+  is one line while the quota is near its floor (`quotaNear`), and none beside those there are once the shelf is full, or the pause for that would never come.
+- **What waits for the person and collides goes back by itself** (`collides`), as one they took does, but waits for them
+  again after that: `accepted` is not set. It has all its `conflicts` before it again.
+- **A job is handed out as soon as a line is free** (`nextJob`): one that has to be done over, then
   the first of the queue that nothing holds (`nextUp`). It stays on the list while its worker's quota is short, where the
   person sees what it waits for. Nobody is told how a job came out: whoever picks next has the records.
 - **Jobs are picked beside the one being done** (`pickStep`), one picking at a time, for one of two reasons. Something
   was put on the list as a sentence since the last picking began (`round.items`, a number and no time, so that two
-  events in one moment cannot be confused): then at once, whatever else is waited for. Or one is left in the queue, or
-  none (`isShort`): then up to three again (`LOW_STOCK`, `STOCK`), since whoever picks reads everything anew and would
-  else be woken for each job. So it is where all that is queued waits for something of its own and the line would be
-  idle, while there are fewer than three. This is not done in the wait after none were found (`rest`) or after jobs
+  events in one moment cannot be confused): then at once, whatever else is waited for. Or no more are left in the queue than there are
+  lines (`isShort`): then up to two more than that again (`lowStock`, `stockFor`; three with one line), since whoever picks reads everything anew and would
+  else be woken for each job. So it is where all that is queued waits for something of its own and a line would be
+  idle, while there are fewer than that. This is not done in the wait after none were found (`rest`) or after jobs
   that came to nothing (`slow`). A sentence the last picking left as it was is no reason by itself, or it would be asked
   about it over and over.
 - **When jobs are looked for can be limited** (`settings.look`, `lookingOf`), and what limits it is given to the picking as

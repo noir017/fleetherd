@@ -9,12 +9,13 @@ import { asSeen } from '../core/iterate-entries.js';
 import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
 import { routinesOf } from '../core/iterate-routine.js';
 import { cronProblem, nextOf } from '../core/iterate-when.js';
-import { briefOf, briefSteps, clip, mentions } from '../core/iterate-record.js';
+import { briefOf, briefSteps, clip, collidedWith, mentions } from '../core/iterate-record.js';
 import {
   askedOf,
   DEFAULT_ITERATE_SETTINGS,
   ITERATE,
   jobOf,
+  lineOf,
   newIteration,
   ROLES,
   shelfOf,
@@ -164,6 +165,11 @@ function markOf(service: IterateService, platform: string, ref: ConversationRef)
   return { id: it.id, role: seat.role, ...(seat.n !== undefined && seat.role !== 'pick' ? { job: seat.n } : {}), ...(state ? { state } : {}) };
 }
 
+function collidedOf({ steps }: IterateEntry): Pick<IteratePanelItem, 'collided'> {
+  const collided = collidedWith(steps);
+  return collided === undefined ? {} : { collided: clip(collided, WORDS_CHARS) };
+}
+
 function itemOf(i: IterateEntry): IteratePanelItem {
   const topics = topicIds(i);
   return {
@@ -172,6 +178,7 @@ function itemOf(i: IterateEntry): IteratePanelItem {
     ...askedOf(i),
     state: i.shelf ?? 'waiting',
     ...(i.note ? { note: i.note } : {}),
+    ...collidedOf(i),
     reason: i.verdict?.reason ?? '',
     files: i.verdict?.evidence ?? [],
     commit: i.commit ?? '',
@@ -210,6 +217,7 @@ function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskNam
     sentBack: i.sentBack,
     ...(i.picked ? { picked: i.picked } : {}),
     ...(i.steps ? { steps: briefSteps(i.steps) } : {}),
+    ...collidedOf(i),
     ...(i.state === 'waiting' ? { item: itemOf(i) } : {}),
   };
 }
@@ -388,9 +396,10 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
     case 'pause':
     case 'go':
       if (it.status !== 'running') return no('err.status');
+      if (op.op === 'go') return goOn(service, it, op.item, say);
       // What was due before is not a matter of the pause.
-      if (op.op === 'pause') service.takeDue(it.id);
-      return act({ type: op.op });
+      service.takeDue(it.id);
+      return act({ type: 'pause' });
     case 'resume':
       return resume(service, it, say);
     case 'after':
@@ -408,6 +417,25 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
       throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
     }
   }
+}
+
+/** All of it does not wait any longer; or one job alone, unless that is over. */
+function goOn(service: IterateService, it: Iteration, n: number | undefined, say: SayErr): IteratePanelError | undefined {
+  if (n !== undefined && !lineOf(it, n)) return { ok: false, error: say('err.stale'), conflict: true };
+  service.dispatch(it.id, { type: 'go', ...(n !== undefined ? { n } : {}) });
+  return undefined;
+}
+
+/** Without a number it is the only one there is: of several, one that does not say which is from a page that did not know. */
+function skip(service: IterateService, it: Iteration, { item, reason }: Extract<JobOp, { op: 'skip' }>, say: SayErr): IteratePanelError | undefined {
+  if (item === undefined && !it.lines.length) return { ok: false, error: say('err.status') };
+  const job = item === undefined && it.lines.length > 1 ? undefined : jobOf(it, item);
+  if (!job) return { ok: false, error: say('err.stale'), conflict: true };
+  // Its turns first: what they end as is then no answer to anything that is due.
+  service.stopTurns(it, job.n);
+  const why = reason?.trim();
+  service.dispatch(it.id, { type: 'skip', n: job.n, ...(why ? { reason: why } : {}) });
+  return undefined;
 }
 
 /** What was begun, or taken off the list, since the page was read is a conflict, and nothing is changed. */
@@ -461,13 +489,8 @@ function performOnJob(service: IterateService, it: Iteration, op: JobOp, say: Sa
   const no = (key: IterateMessageKey, params?: Record<string, string | number>): IteratePanelError => ({ ok: false, error: say(key, params) });
   const act = (ev: IterateEvent): undefined => void service.dispatch(it.id, ev);
   switch (op.op) {
-    case 'skip': {
-      if (!jobOf(it)) return no('err.status');
-      const reason = op.reason?.trim();
-      // Its turns first: what they end as is then no answer to anything that is due.
-      service.stopTurns(it, ['worker', 'reviewer']);
-      return act({ type: 'skip', ...(reason ? { reason } : {}) });
-    }
+    case 'skip':
+      return skip(service, it, op, say);
     case 'accept':
       return accept(service, it, op.items, say);
     case 'refuse':

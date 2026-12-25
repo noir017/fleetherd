@@ -6,7 +6,7 @@ import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import type { IterateStore } from './store.js';
 import { ITERATE_EDITOR_KIND, type IteratePluginDeps } from './types.js';
-import { iterateCanGo, iterateDrafting, iterateGo } from './words.js';
+import { iterateCanGo, iterateDrafting, iterateGo, iterateJobs } from './words.js';
 
 /**
  * What a person can do to an iteration, once: the list's row menu, the strip over the composer and
@@ -19,8 +19,8 @@ export interface IterateActions {
   run(id: string, op: IteratePanelOp): Promise<string | undefined>;
   /** The same for a button with no place of its own to say it. */
   say(id: string, op: IteratePanelOp): Promise<void>;
-  /** Asks for a reason first, which may be left out. */
-  skip(row: IteratePanelRow): void;
+  /** Asks for a reason first, which may be left out. `n`: which of the jobs under way. */
+  skip(row: IteratePanelRow, n: number): void;
   /** Asks first: what was only said in that conversation is gone. */
   clear(row: IteratePanelRow): Promise<void>;
   /** Asks whether the routine that says this is to go. */
@@ -42,8 +42,8 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     if (failed) deps.notify?.(failed);
   };
 
-  const skip = (row: IteratePanelRow): void => {
-    const job = row.item;
+  const skip = (row: IteratePanelRow, n: number): void => {
+    const job = iterateJobs(row).find((l) => l.n === n);
     if (!job) return;
     let reason = '';
     openDialog({
@@ -60,9 +60,9 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
       confirmLabel: tr('iterate.skipDo'),
       danger: true,
       onConfirm: async () => {
-        // The request names no job, and the next one may have begun while this was open.
-        if (store.row(row.id)?.item?.n !== job.n) throw new Error(tr('iterate.skipGone', { n: job.n }));
-        const failed = await run(row.id, { op: 'skip', ...(reason.trim() ? { reason: reason.trim() } : {}) });
+        const now = store.row(row.id);
+        if (!now || !iterateJobs(now).some((l) => l.n === n)) throw new Error(tr('iterate.skipGone', { n: job.n }));
+        const failed = await run(row.id, { op: 'skip', item: n, ...(reason.trim() ? { reason: reason.trim() } : {}) });
         if (failed) throw new Error(failed);
       },
     });
@@ -77,7 +77,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     const yes = await openConfirmDialog({
       ...dialog,
       title: tr('iterate.endTitle', { name: row.name }),
-      body: row.item ? tr('iterate.endBodyJob', { n: row.item.n }) : tr('iterate.endBody'),
+      body: iterateJobs(row).length ? tr('iterate.endBodyJob', { n: iterateJobs(row).map((l) => l.n).join(', ') }) : tr('iterate.endBody'),
       confirmLabel: tr('iterate.endDo'),
     });
     if (yes) await say(row.id, { op: 'end' });
@@ -144,6 +144,8 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     clear,
     dropRoutine: async (what) => Boolean(await openConfirmDialog({ ...dialog, title: tr('iterate.when.dropTitle', { what }), body: tr('iterate.when.dropBody'), confirmLabel: tr('common.delete') })),
     menu(row, other) {
+      const skips = (of: IteratePanelRow): MenuEntry[] =>
+        iterateJobs(of).map(({ n }, _i, all) => ({ id: all.length > 1 ? `iterate.skip.${n}` : 'iterate.skip', label: all.length > 1 ? tr('iterate.skipJob', { n }) : tr('iterate.skip'), icon: icon('cross'), onSelect: () => skip(of, n) }));
       const op = (id: 'pause' | 'resume' | 'go' | 'clear', label: string, glyph: string, title?: string): MenuEntry => ({
         id: `iterate.${id}`,
         label,
@@ -157,7 +159,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
         ...(running ? [op('pause', tr('iter.pause'), icon('pause'))] : []),
         ...(row.status === 'paused' ? [op('resume', tr('iter.resume'), icon('play'))] : []),
         ...(row.status === 'ended' ? [op('resume', tr('iter.restart'), icon('play'))] : []),
-        ...(running && row.item ? [{ id: 'iterate.skip', label: tr('iterate.skip'), icon: icon('cross'), onSelect: () => skip(row) }] : []),
+        ...(running ? skips(row) : []),
         ...(row.status === 'draft' && !iterateDrafting(row) ? [op('clear', tr('iterate.redraft'), icon('refresh'))] : []),
         ...(running || row.status === 'paused' ? [{ id: 'iterate.clear', label: tr('iterate.clearTalk'), icon: icon('refresh'), onSelect: () => void clear(row) }] : []),
       ];

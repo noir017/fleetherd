@@ -103,6 +103,8 @@ export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[],
       return tr('iterate.when.waitHours', { time: inZone(stamp(wait.until, now, tz), tz) });
     case 'entry':
       return tr(dueText(entries.find((e) => e.n === wait.n)), { n: wait.n });
+    case 'alone':
+      return wait.n === undefined ? tr('iterate.wait.alone') : tr('iterate.wait.beside', { n: wait.n });
     case 'quota':
       return wait.until === undefined ? tr('iterate.wait.quota') : tr('iterate.wait.quotaUntil', { time: ageClock(wait.until, new Date(now)) });
     case 'rest':

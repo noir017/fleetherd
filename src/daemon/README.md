@@ -905,7 +905,12 @@ left running does so only while nothing is committed or handed in. A hand-in end
   `IterateRepo` sees to itself (`shared`).
 - **What went in is shown to the main agent as soon as nobody is at work in `main/`** (`catchUp`): not by the merge, as
   it was when both used one copy, and never under an agent that is reading there.
-- **Picking goes on beside a job, the gateway's own steps do not.** One pump does them one after another, a job's before
+- **With several lines each has its steps done beside the others'** (`takeNext`, `takeBeside`): one that installs or is checked for
+  half an hour holds up none of them, and neither does it hold up what is no line's, the main topic and the picking. A lane (`laneOf`) has
+  one step at a time, whatever is asked meanwhile, or a message would go out twice; what it is at is in memory only, so a
+  restart asks anew. What all lanes share has a queue: `merge/`, the look at the project, and opening topics, since one that
+  another lane has just opened looks like one that a crash left over (`leftOpen`).
+- **Picking goes on beside a job, the gateway's own steps do not, while there is one line.** One pump does them one after another, a job's before
   the picking's. Three things are waited for each by itself, and none calls another off.
 - **The main topic is put in the project with the first picking** (`seatMain`), without a word: nothing is asked there
   any more, and what a person writes in a topic no agent was put in gets the default one, in its own directory. Where
@@ -923,7 +928,7 @@ left running does so only while nothing is committed or handed in. A hand-in end
   (`takeAll`). It is owed no answer and gets no reminder; what came of the blocks is posted for the person to read (`answerChat`).
 - **What a picking hands in is taken one by one**, by command as it comes, or all the blocks of its reply at its end
   (`takeAll`). Each is answered at once, and a job is on its way as soon as it is on the list.
-- **A stop is a pause.** `/stop` on the agent whose turn is owed pauses the iteration, or the loop would
+- **A stop is a pause, or with several lines the end of that one's part until the person says so** (`IterateLine.stopped`). `/stop` on the agent whose turn is owed pauses the iteration, or the loop would
   start it again behind the person's back. `/clear` there sends it the whole message again.
 - **A gateway that is stopping** (`hold`) takes in what ends and begins nothing. The project's checks
   are cut off and run again. The turn of an agent on a host goes on into the next process like any other
@@ -974,8 +979,10 @@ there and went in around the program are found afterwards, and pause it.
   only, and moving one under a tree that has it makes all that is new look like changes of whoever sits there. So `main/`
   is at a commit on no branch, and before the gateway moves a branch, whoever has that checked out is put at the
   commit it was at (`MOVE`). The project's branch moves when a job is prepared or handed back, never in between: what a
-  worker merges is then what its job is compared with. **With several lines it will move under the others**, and the
-  files of a job have to be told from where it left the project's branch last, not from its `base` alone.
+  worker merges is then what its job is compared with. **With several lines it moves under the others**, so the
+  files of a job are told from where it left the project last (`leftAt`), not from its `base` alone, and a worker that only took in what others
+  put there has committed nothing. It never moves back: a line that asked for the latest commit a while ago may come after one that
+  was told of a later one (`newest`).
 - **Clearing away for one copy must not reach into another** (`SETTLE`). A lock is deleted when it is the same one two
   seconds later, since git holds none for that long; one that comes and goes is somebody at work. A working tree an agent
   added goes when nobody of the iteration is at work, when its own files are gone, or with the copy it stands in: the
@@ -1089,6 +1096,16 @@ every other topic under these has an agent (`leftOpen`).
   one, there is none. The quota is asked for by the conversation that desk had last (`lastRan`), which is
   kept for that long after its topic is gone.
 
+**What waits for the person is tried against each new commit of the project** (`checkShelf`), by whoever that is from: a landing and every
+look at the project ask for it, and with nothing going on the sweep looks every ten minutes (`watchProject`), one look at a time.
+`git merge-tree` says yes without a working tree (`goesOnto`). Its no is not believed: it does not know what `.gitattributes`
+says of merging, and a git before 2.38 cannot answer at all. So the merge is made then, in `merge/`, without the project's checks
+(`collides`), and that gives the files and the commits that changed them. What was found is kept in memory alone, by job, commit and
+commit of the project. Nothing is taken off the shelf while nothing is begun: paused, ended, or outside the hours.
+
+**A line there is no more of leaves its copies when its job is over** (`dropLines`, `IterateCopies.drop`): first what git kept of each, with its
+commits noted as an agent's, then the directory. Each gateway process looks once for what the one before it did not get to.
+
 **The card of a job** is a message under a name (`SendOptions.card`), sent again whenever its text is another
 one, and once for each when the gateway starts. The web UI edits the one that has the name, or posts it. No
 message id is kept: a crash can lose the last seconds of a transcript, and the id with them is given out again.
@@ -1170,6 +1187,7 @@ gateway away in every phase. They are several files because the tests of one run
 `iterate-world.test-helpers.ts`; `iterate-flow.test.ts` is about picking several jobs beside one that is done, and
 `iterate-chat.test.ts` about the main topic. The copies have three: what one has to be is in `iterate-git.test.ts`, what they
 share in `iterate-repo.test.ts`, and how three clones become that in `iterate-moved.test.ts`.
+`iterate-lines.test.ts` and `iterate-lines-git.test.ts` are about several lines and about what waits while the project goes on.
 `iterate.integration.test.ts` does them through the real helper.
 
 ## `TurnRunner`

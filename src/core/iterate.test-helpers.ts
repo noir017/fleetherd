@@ -10,7 +10,7 @@ export function asVersion2(it: Iteration): OlderIteration {
   const { v: _v, turn: _turn, fails: _fails, notBefore: _notBefore, lines: _lines, entries: _entries, gen: _gen, gens: _gens, pick: _pick, rest, slow, pageSeen, oldPage: _old, mainSince: _since, chat: _chat, gone, fresh, round, pause, ...kept } = it;
   const job = jobOf(it);
   const jobsOnly = gone?.flatMap(({ role, ...g }) => (role === 'pick' ? [] : [{ role, ...g }]));
-  const three = fresh?.flatMap((r) => (r === 'pick' ? [] : [r]));
+  const three = fresh?.flatMap((r) => (r === 'main' || r === 'worker' || r === 'reviewer' ? [r] : []));
   return {
     ...kept,
     ...(pause ? { pause: pause as OlderIteration['pause'] } : {}),

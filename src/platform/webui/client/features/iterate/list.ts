@@ -460,7 +460,8 @@ export class IterateList implements Disposable {
       open: this._open,
       retry: this._retry,
       toTopic: (id) => ctx.topics.open(id),
-      skip: () => actions.skip(detail.row),
+      skip: (n) => actions.skip(detail.row, n),
+      goOn: (item) => void actions.say(detail.row.id, { op: 'go', item }),
     };
     const { item, target } = this._drag;
     const queue: QueueView = {

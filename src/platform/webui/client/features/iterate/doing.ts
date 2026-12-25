@@ -5,10 +5,10 @@ import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
-import { type NeedsView, renderItem } from './needs.js';
+import { type NeedsView, renderCollided, renderItem } from './needs.js';
 import { renderEntry } from './queue.js';
 import { renderTalks } from './talks.js';
-import { iterateFor, iterateState } from './words.js';
+import { iterateFor, iterateOnLine, iterateState } from './words.js';
 
 /** What is being done now: a row for each line, one while jobs are picked, and what is on its way in. */
 
@@ -16,8 +16,10 @@ export interface DoingActions {
   open(n: number): void;
   retry(n: number): void;
   toTopic(id: string): void;
-  /** Stop the job in hand. */
-  skip(): void;
+  /** Stop that job. */
+  skip(n: number): void;
+  /** Have one go on that was stopped, or that waits to try again. */
+  goOn(n: number): void;
 }
 
 const STEPS = [
@@ -27,9 +29,6 @@ const STEPS = [
   { phase: 'merge', label: 'iterate.step.merge' },
 ] as const satisfies readonly { phase: IteratePanelLine['phase']; label: MessageKey }[];
 
-/** The iteration as if this line were all of it: where a line stands is said in the same words. */
-const asRow = (row: IteratePanelRow, { n, title, sentBack, since, phase, wait }: IteratePanelLine): IteratePanelRow => ({ ...row, phase, wait, item: { n, title, sentBack, since } });
-
 const watchLink = (act: string, open: () => void): TemplateResult =>
   html`<button type="button" class="tp-kv-link" data-it-act=${act} @click=${open}><span>${tr('iterate.watch')}</span>${unsafeHTML(icon('chevronRight'))}</button>`;
 
@@ -37,7 +36,10 @@ function renderLine(view: NeedsView, actions: DoingActions, line: IteratePanelLi
   const { detail, now } = view;
   const { row } = detail;
   const at = STEPS.findIndex((s) => s.phase === line.phase);
-  const mine = asRow(row, line);
+  const mine = iterateOnLine(row, line);
+  const { collided } = detail.entries.find((e) => e.n === line.n) ?? {};
+  const held = line.wait?.why === 'stopped' || (row.lines.length > 1 && line.wait?.why === 'retry');
+  const link = (act: string, label: string, run: () => void): TemplateResult => html`<button type="button" class="tp-kv-link" data-it-act=${act} @click=${run}>${label}</button>`;
   const watch = (line.phase === 'check' ? line.topics.reviewer : undefined) ?? line.topics.worker;
   const opened = view.opened(line.n);
   return html`<article class=${`fh-card it-nowcard${opened ? ' is-open' : ''}`} data-it-line=${line.n} data-it-key=${`line ${line.n}`}>
@@ -52,8 +54,11 @@ function renderLine(view: NeedsView, actions: DoingActions, line: IteratePanelLi
     </ol>
     <div class="it-now-head it-now-sub">
       <span>${[iterateState(mine, now).text, iterateFor(mine, now), line.sentBack ? tr('iterate.sentBack', { count: line.sentBack }) : ''].filter(Boolean).join(' · ')}</span>
-      ${row.status === 'running' && row.item?.n === line.n ? html`<button type="button" class="tp-kv-link" data-it-act="skip" @click=${() => actions.skip()}>${tr('iterate.skip')}</button>` : nothing}
+      ${row.status === 'running'
+        ? html`<span class="it-now-acts">${held ? link('go-on', tr('iterate.goOn'), () => actions.goOn(line.n)) : nothing}${link('skip', tr('iterate.skip'), () => actions.skip(line.n))}</span>`
+        : nothing}
     </div>
+    ${collided ? renderCollided(collided, row.project.branch) : nothing}
     ${opened
       ? html`${renderTalks(view.talks, line.topics, line)}
           <div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false }, () => actions.retry(line.n))}</div>`
@@ -80,7 +85,7 @@ export function renderDoing(view: NeedsView, actions: DoingActions): TemplateRes
   const goingIn = shelf.filter((i) => !isWaiting(i)).sort((a, b) => b.doneAt - a.doneAt);
   const count = row.lines.length + goingIn.length;
   return html`<section class="it-sect" data-it-part="doing" data-it-now>
-    <h3 class="it-h" data-it-key="doing">${tr('iterate.doing')}${count ? html` <span class="it-count">${count}</span>` : nothing}</h3>
+    <h3 class="it-h" data-it-key="doing">${tr('iterate.doing')}${count ? html` <span class="it-count">${count}</span>` : nothing}${row.atOnce ? html` <span class="it-h-more">${tr('iterate.atOnce', { count: row.atOnce })}</span>` : nothing}</h3>
     ${count || row.pick ? nothing : html`<div class="it-none">${tr('iterate.doingNone')}</div>`}
     ${repeat(row.lines, (l) => l.n, (l) => renderLine(view, actions, l))}${renderPick(view.detail, view.now, actions)}
     ${goingIn.length ? html`<div class="it-list">${repeat(goingIn, (i) => i.n, (i) => renderItem(view, i))}</div>` : nothing}

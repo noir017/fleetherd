@@ -2,7 +2,7 @@ import { fenced } from './code-fence.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import type { IterateItem, IterateRoutine } from './iterate.js';
-import { inOrder, waitOf, type EntryBase, type EntryState, type WaitFacts } from './iterate-list.js';
+import { inOrder, waitOf, type EntryBase, type EntryState, type EntryWait, type WaitFacts } from './iterate-list.js';
 import { askedText } from './iterate-messages.js';
 import { joined, oneLine, section, titleOf } from './iterate-text.js';
 import { clip } from './iterate-record.js';
@@ -96,14 +96,16 @@ function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, 
 const whoText = (e: ListedEntry, o: ListOptions, t: Say): string =>
   e.task === undefined ? t(`jobs.who.${e.source}`) : t('jobs.who.task', { id: e.task, at: formatInZone(e.at, o.tz) });
 
-const waitsItself = (e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): boolean => ['time', 'entry'].includes(waitOf(e, all, o.facts)?.why ?? '');
+const waitsItself = (e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): boolean => ['time', 'entry', 'alone'].includes(waitOf(e, all, o.facts)?.why ?? '');
 
 function waitText(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say): string {
   const at = (epoch: number): string => formatInZone(epoch, o.tz);
   if (o.facts.over) return '';
   if (e.state === 'rough' && e.notBefore !== undefined && e.notBefore > o.facts.now) return t('jobs.wait.time', { at: at(e.notBefore) });
-  if (e.state !== 'queued') return '';
-  const wait = waitOf(e, all, o.facts);
+  return e.state === 'queued' ? waitWords(waitOf(e, all, o.facts), at, t) : '';
+}
+
+function waitWords(wait: EntryWait | undefined, at: (epoch: number) => string, t: Say): string {
   switch (wait?.why) {
     case undefined:
       return t('jobs.wait.none');
@@ -111,10 +113,11 @@ function waitText(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t
       return t('jobs.wait.time', { at: at(wait.until) });
     case 'entry':
       return t('jobs.wait.entry', { n: wait.n });
+    case 'alone':
+      return t(wait.n === undefined ? 'jobs.wait.alone' : 'jobs.wait.beside', { n: wait.n ?? '' });
     case 'quota':
-      return wait.until === undefined ? t('jobs.wait.quotaOpen') : t('jobs.wait.quota', { at: at(wait.until) });
     case 'rest':
-      return wait.until === undefined ? t('jobs.wait.restOpen') : t('jobs.wait.rest', { at: at(wait.until) });
+      return wait.until === undefined ? t(`jobs.wait.${wait.why}Open`) : t(`jobs.wait.${wait.why}`, { at: at(wait.until) });
     case 'hours':
       return t('jobs.wait.hours', { at: at(wait.until) });
     case 'line':

@@ -3,7 +3,7 @@ import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
-import { jobOf, lineOf, phaseOf, placeOf, roleAt, ROLES, topicIds, waitingItems, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole } from '../core/iterate.js';
 import { waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
@@ -34,15 +34,16 @@ function waitOf(step: Step): Waits {
 export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const topics: IteratePanelRow['topics'] = {};
   const tree = source.deps.platforms.get(it.platform)?.topics;
+  const there = (a: ConversationAddress): boolean => tree?.hasThread(a) !== false;
   for (const role of ROLES) {
     const a = placeOf(it, role);
-    if (a?.thread && tree?.hasThread(a) !== false) topics[role] = a.thread;
+    if (a?.thread && there(a)) topics[role] = a.thread;
   }
   const steps = source.stepsNow(it);
   const job = jobOf(it);
   const count = (state: EntryState): number => it.entries.filter((e) => e.state === state).length;
   // Of the things that go on side by side it tells of the one `phase` does.
-  const wait = waitOf(job ? steps.line : it.pick ? steps.pick : waitNow(steps));
+  const wait = waitOf(job ? overall(steps) : it.pick ? steps.pick : waitNow(steps));
   return {
     id: it.id,
     name: it.name,
@@ -57,8 +58,9 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     waiting: waitingItems(it).length,
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
-    lines: linesOf(it, topics, wait),
-    ...pickOf(it, (a) => tree?.hasThread(a) !== false),
+    lines: linesNow(it, steps, there),
+    ...(linesOf(it) > 1 ? { atOnce: linesOf(it) } : {}),
+    ...pickOf(it, there),
     ...(it.after ? { after: it.after } : {}),
     counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
   };
@@ -69,12 +71,25 @@ function pickOf({ status, pick, round }: Iteration, there: (at: ConversationAddr
   return { pick: { since: round.at, ...(pick.topic?.thread && there(pick.topic) ? { topic: pick.topic.thread } : {}) } };
 }
 
-function linesOf(it: Iteration, { main: _main, ...open }: IteratePanelRow['topics'], wait: Waits): IteratePanelRow['lines'] {
-  const job = jobOf(it);
-  const line = job && lineOf(it, job.n);
-  const { pick } = job ? topicIds(job) : {};
-  const topics = { ...open, ...(pick ? { pick } : {}) };
-  return line ? [{ n: job.n, title: job.title, phase: line.phase, since: job.startedAt ?? job.at, sentBack: job.sentBack, ...wait, topics }] : [];
+/** Of several under way, one that is at something is what the whole is at; else what the first waits for. */
+const overall = ({ line, beside }: Steps): Step => [line, ...(beside?.lines ?? []).map((l) => l.step)].find((s) => s.do !== 'wait' || s.why === 'turn') ?? line;
+
+/** Each on its line, in the order of those. */
+function linesNow(it: Iteration, { line, beside }: Steps, there: (at: ConversationAddress) => boolean): IteratePanelRow['lines'] {
+  const all = it.lines.flatMap((l) => {
+    const job = jobOf(it, l.n);
+    return job ? [{ job, phase: l.phase, step: beside?.lines.find((b) => b.n === l.n)?.step ?? line }] : [];
+  });
+  return all
+    .sort((a, b) => lineNo(a.job) - lineNo(b.job))
+    .map(({ job, phase, step }) => {
+      const open = (role: JobRole): Partial<Record<JobRole, string>> => {
+        const at = job.topics?.[role];
+        return at?.thread && there(at) ? { [role]: at.thread } : {};
+      };
+      const topics = { ...open('worker'), ...open('reviewer'), ...(job.pickedIn ? { pick: job.pickedIn } : {}) };
+      return { n: job.n, title: job.title, phase, since: job.startedAt ?? job.at, sentBack: job.sentBack, ...waitOf(step), topics };
+    });
 }
 
 function doneToday({ deps }: IterateSource, it: Iteration): number {
@@ -93,8 +108,8 @@ function listRow(source: IterateSource, it: Iteration): IterateRow {
     name: it.name,
     project: `${it.project.host}:${it.project.dir}`,
     status: it.pause ? `${it.status} (${it.pause.why})` : it.status,
-    now: it.status === 'running' ? [row.phase, waits, row.lines.length && row.pick ? 'choose' : ''].filter(Boolean).join(', ') : '',
-    job: row.item ? `#${row.item.n} ${row.item.title}` : '',
+    now: it.status === 'running' ? [row.lines.length > 1 ? row.lines.map((l) => `#${l.n} ${l.phase}`).join(', ') : row.phase, waits, row.lines.length && row.pick ? 'choose' : ''].filter(Boolean).join(', ') : '',
+    job: row.lines.map((l) => `#${l.n} ${l.title}`).join('; '),
     waiting: row.waiting,
     asks: it.asks.length,
     topic: main?.thread ? `${it.platform}:${main.channel}/${main.thread}` : '',

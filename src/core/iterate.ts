@@ -26,6 +26,9 @@ export const DESKS = ['main', 'pick', 'worker', 'reviewer'] as const;
 export type Desk = (typeof DESKS)[number];
 export type MainDesk = 'main' | 'pick';
 
+/** A desk among all there are: each line has a worker's and a reviewer's, the first line by the plain names. */
+export type Post = Desk | `${JobRole}-${FurtherLine}`;
+
 /** Whose settings, quota and name go for a desk. */
 export const roleAt = (desk: Desk): Role => (desk === 'pick' ? 'main' : desk);
 
@@ -47,6 +50,10 @@ export const ITERATE = {
   retryMs: [MINUTE, 5 * MINUTE, 15 * MINUTE],
   /** After an agent's usage limit, which is not counted as trouble. */
   limitMs: 15 * MINUTE,
+  /** How often the project is looked at for the sake of what waits for the person, where nothing else has it looked at. */
+  shelfLookMs: 10 * MINUTE,
+  /** An agent's quota is nearly down to its floor with so many percent above that, or fewer: then one job is done at a time. */
+  quotaNear: 10,
   /** Jobs lost to trouble in a row before the iteration pauses. */
   troubles: 5,
   troubleRestMs: 10 * MINUTE,
@@ -160,6 +167,8 @@ export interface IterateSettings {
   after?: string;
   /** … and when a job went in by itself. */
   afterAuto?: true;
+  /** How many jobs are done at a time: one, where this is absent. Only a person writes it. */
+  lines?: 1 | 2 | 3;
 }
 
 /** `perDay` and `max` count what the main agent finds by itself: nothing a person wrote, no routine, and nothing a scheduled task brought. */
@@ -247,6 +256,8 @@ export interface IterateItem {
   accepted?: true;
   /** Taken off the shelf because of this; its worker starts from a clean conversation. */
   rework?: 'conflict' | 'broken';
+  /** What passed its check, while it is done over without the person having asked for that: should nothing come of it, they have this again. */
+  passed?: { commit: string; files?: string[]; verdict?: Verdict; why: string };
   shelf?: ShelfState;
   doneAt?: number;
   /** Where it is done and checked. Absent on a job that waited already when each got topics of its own. */
@@ -263,7 +274,12 @@ export interface IterateItem {
 export interface IterateEntry extends EntryBase, IterateItem {
   /** The topic it was picked in, by id. */
   pickedIn?: string;
+  /** The line it is on, or was the last time: its agents have the copies of that one. Absent for the first. */
+  line?: FurtherLine;
 }
+
+/** Of the lines jobs are done on there is always the first, and these when the person has them. */
+export type FurtherLine = 2 | 3;
 
 export type JobPlaces = Partial<Record<JobRole, ConversationAddress>>;
 
@@ -273,6 +289,8 @@ export interface GoneTopic {
   at: ConversationAddress;
   /** The job it was for, or the number of the picking; absent for the ones every job had. */
   n?: number;
+  /** As on the job. */
+  line?: FurtherLine;
 }
 
 /** A job that is over, for its card. */
@@ -442,6 +460,8 @@ export interface IterateLine extends Owed {
   /** The entry's number. */
   n: number;
   phase: LinePhase;
+  /** Somebody stopped its agent while there were several lines: this one alone waits for the person to have it go on. */
+  stopped?: true;
 }
 
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
@@ -489,7 +509,7 @@ export interface Iteration extends Owed {
   round: { n: number; at: number; items: number };
   /** While jobs are being picked, which goes on beside a job under way. */
   pick?: Picking;
-  /** The jobs under way: one at most, so far. Outside `reduce` they are read through the functions below alone. The fields of `Owed` beside them are the main topic's: a draft, and nothing (`gen` 0) once that is over. */
+  /** The jobs under way, in the order they were taken up. Outside `reduce` they are read through the functions below alone. The fields of `Owed` beside them are the main topic's: a draft, and nothing (`gen` 0) once that is over. */
   lines: IterateLine[];
   /** Every job that is not over, in the order the person sees them. */
   entries: IterateEntry[];
@@ -539,7 +559,7 @@ export interface Iteration extends Owed {
   /** The agents' conversations counted lately, the latest last. */
   sessions?: MeteredSession[];
   /** Whose conversation was cleared for a message and has had no turn told of since: whatever it says it cost was from there on. */
-  fresh?: Desk[];
+  fresh?: Post[];
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
   card?: { day: string; at: number };
   createdAt: number;
@@ -551,9 +571,10 @@ export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
 /**
  * `hours`: not in the hours it works in. `look`: no jobs are looked for now, and with no time given not at all.
- * `turn` with a time and no role: the next job is not to be begun before that.
+ * `turn` with a time and no role: the next job is not to be begun before that. `stopped`: of one line alone, until
+ * the person has it go on.
  */
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | RestWhy;
+export type WaitWhy = IterateStatus | 'stopped' | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | RestWhy;
 
 export interface NewIteration {
   id: string;
@@ -604,7 +625,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
 
 /** An emptied command is none at all, a blank line is no check, and what limits nothing is no limit. */
 export function settingsWith(now: IterateSettings, change: IterateSettingsChange = {}): IterateSettings {
-  const { setup, checks, paths, look, hours, after, afterAuto, ...rest } = { ...now, ...change };
+  const { setup, checks, paths, look, hours, after, afterAuto, lines, ...rest } = { ...now, ...change };
   const own = [...new Set((paths ?? []).flatMap((p) => projectPath(p) ?? []))];
   return {
     ...rest,
@@ -615,6 +636,7 @@ export function settingsWith(now: IterateSettings, change: IterateSettingsChange
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
     // Without a command nothing is left on for the next one.
     ...(after?.trim() ? { after: after.trim(), ...(afterAuto ? { afterAuto: true } : {}) } : {}),
+    ...(lines && lines > 1 ? { lines } : {}),
   };
 }
 
@@ -629,29 +651,40 @@ function hoursWith(hours: IterateHours | undefined): Pick<IterateSettings, 'hour
 
 // ── What is read of it ──
 
-/** The job on a line. */
-export function jobOf(it: Iteration, line = 0): IterateEntry | undefined {
-  const n = it.lines[line]?.n;
-  return n === undefined ? undefined : it.entries.find((e) => e.n === n);
+/** How many jobs may be done at a time. */
+export const linesOf = ({ settings }: Pick<Iteration, 'settings'>): number => settings.lines ?? 1;
+
+/** Several are done at a time, or were until the person had it otherwise: what happens on one line is not to touch the others. */
+export const several = (it: Iteration): boolean => Math.max(linesOf(it), it.lines.length) > 1;
+
+/** Job `n`, while it is under way; without a number the one taken up first, for where there is only one. */
+export function jobOf(it: Iteration, n = it.lines[0]?.n): IterateEntry | undefined {
+  return n === undefined || !lineOf(it, n) ? undefined : it.entries.find((e) => e.n === n);
 }
 
-/** The line job `n` is on, while it is under way. */
-export const lineOf = (it: Iteration, n: number): IterateLine | undefined => it.lines.find((l) => l.n === n);
+/** What job `n` has of a line, while it is under way. */
+export const lineOf = (it: Iteration, n: number | undefined): IterateLine | undefined => it.lines.find((l) => l.n === n);
 
-/** A line has nothing to do. */
-export const lineFree = (it: Iteration): boolean => it.lines.length === 0;
+/** The number of the line a job is on: which copies its agents have. */
+export const lineNo = (item: Pick<IterateEntry, 'line'> | undefined): 1 | FurtherLine => item?.line ?? 1;
 
-/** How far the loop is, in one word: with the job on the line, or else with the picking. */
+/** No job is under way. */
+export const idle = (it: Iteration): boolean => it.lines.length === 0;
+
+/** Where a role of a line works, among all the desks there are. */
+export const postOf = (desk: Desk, line: 1 | FurtherLine = 1): Post => (line === 1 || desk === 'main' || desk === 'pick' ? desk : `${desk}-${line}`);
+
+/** How far the loop is, in one word: with the job taken up first, or else with the picking. */
 export const phaseOf = (it: Iteration): Phase => it.lines[0]?.phase ?? (it.pick || it.status === 'draft' ? 'choose' : 'rest');
 
-/** Where it is kept what is asked for at a desk, and how that goes; the thing itself, for `reduce` to change. The two of a job have one between them, and take turns. */
-export const owedOf = (it: Iteration, desk: Desk): Owed | undefined => (desk === 'main' ? it : desk === 'pick' ? it.pick : it.lines[0]);
+/** Where it is kept what is asked for at a desk, for one of a job's two with the job `n`, and how that goes; the thing itself, for `reduce` to change. The two of a job have one between them, and take turns. */
+export const owedOf = (it: Iteration, desk: Desk, n = it.lines[0]?.n): Owed | undefined => (desk === 'main' ? it : desk === 'pick' ? it.pick : lineOf(it, n));
 /** Who an answer with this `gen` is for; undefined once that has moved on. */
 export const owedAt = (it: Iteration, gen: number): Owed | undefined => (gen ? [...it.lines, ...(it.pick ? [it.pick] : []), it].find((o) => o.gen === gen) : undefined);
 
 /** The message this desk owes an answer to, or is about to. */
-export function turnOf(it: Iteration, desk: Desk): IterateTurn | undefined {
-  const turn = owedOf(it, desk)?.turn;
+export function turnOf(it: Iteration, desk: Desk, n?: number): IterateTurn | undefined {
+  const turn = owedOf(it, desk, n)?.turn;
   return turn?.role === desk ? turn : undefined;
 }
 
@@ -681,10 +714,10 @@ export function turnFor(role: Desk, kind: TurnKind, extra: Partial<IterateTurn> 
 /** The page the main agent goes by at a desk. A state of before 2026-12-24 does not say what it saw: then what was last read. */
 export const knownPage = (it: Iteration, desk: MainDesk): string => it.pageSeen?.[desk] ?? it.page?.text ?? '';
 
-/** The topic of a desk now, once it is open; none for a job's two between jobs, nor for picking while nobody does. */
-export function placeOf(it: Iteration, desk: Desk): ConversationAddress | undefined {
+/** The topic of a desk now, for one of a job's two with the job `n`, once it is open; none for those once the job is off its line, nor for picking while nobody does. */
+export function placeOf(it: Iteration, desk: Desk, n?: number): ConversationAddress | undefined {
   if (desk === 'main') return it.topics.main;
-  return desk === 'pick' ? it.pick?.topic : jobOf(it)?.topics?.[desk];
+  return desk === 'pick' ? it.pick?.topic : jobOf(it, n)?.topics?.[desk];
 }
 
 /** By topic id, as a record names them. */

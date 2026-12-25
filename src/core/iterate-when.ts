@@ -1,5 +1,5 @@
-import type { IterateHours, IterateLook, Iteration } from './iterate.js';
-import { STOCK } from './iterate-list.js';
+import { linesOf, type IterateHours, type IterateLook, type Iteration } from './iterate.js';
+import { stockFor } from './iterate-list.js';
 import { CATCH_UP_GRACE_MS, decide, formatDay, formatInZone, nextRunOf, zonedToEpoch, type ScheduleTask } from './schedule.js';
 
 /**
@@ -84,7 +84,7 @@ export function comeDue(cron: string, tz: string, after: number, now: number): D
 // ── Looking for jobs ──
 
 /** So many are queued after jobs were looked for. */
-export const goalOf = (look: IterateLook | undefined): number => (look?.when === 'cron' ? (look.max ?? STOCK) : STOCK);
+export const goalOf = (look: IterateLook | undefined, lines = 1): number => (look?.when === 'cron' ? (look.max ?? stockFor(lines)) : stockFor(lines));
 
 /** What the main agent may look for now, beside writing out what is on the list. */
 export interface Looking {
@@ -114,7 +114,7 @@ export function lookingOf(it: Iteration, tz: string, now: number): Looking {
 }
 
 /** How many are missing to as many as there should be. */
-export const roomFor = (it: Iteration): number => Math.max(0, goalOf(it.settings.look) - it.entries.filter((e) => e.state === 'queued').length);
+export const roomFor = (it: Iteration): number => Math.max(0, goalOf(it.settings.look, linesOf(it)) - it.entries.filter((e) => e.state === 'queued').length);
 
 /** The time jobs are to be looked for that nobody has dealt with yet; the picking that is at it does. */
 export function lookDue(it: Iteration, tz: string, now: number): Due | undefined {

@@ -79,6 +79,7 @@ const ItemSchema = z
     oldFailures: z.array(z.string()).optional(),
     accepted: z.literal(true).optional(),
     rework: z.enum(['conflict', 'broken']).optional(),
+    passed: z.object({ commit: z.string(), files: z.array(z.string()).optional(), verdict: VerdictSchema.optional(), why: z.string() }).strict().optional(),
     shelf: z.enum(['waiting', 'accepted', 'blocked', 'rework']).optional(),
     doneAt: z.number().optional(),
     topics: JobPlacesSchema.optional(),
@@ -87,6 +88,9 @@ const ItemSchema = z
     picked: TallySchema.optional(),
   })
   .strict();
+
+/** Of the lines jobs are done on, those beside the first. */
+const FurtherSchema = z.union([z.literal(2), z.literal(3)]);
 
 const EntrySchema = ItemSchema.extend({
   startedAt: z.number().optional(),
@@ -104,6 +108,7 @@ const EntrySchema = ItemSchema.extend({
   placed: z.literal(true).optional(),
   routine: z.string().optional(),
   pickedIn: z.string().optional(),
+  line: FurtherSchema.optional(),
 });
 
 const RecordSchema = z
@@ -213,6 +218,7 @@ const IterationSchema = z
         hours: z.object({ from: z.string(), to: z.string(), days: z.array(z.number().int()).optional() }).strict().optional(),
         after: z.string().min(1).optional(),
         afterAuto: z.literal(true).optional(),
+        lines: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
@@ -223,7 +229,7 @@ const IterationSchema = z
     oldPage: z.enum(['here', 'kept']).optional(),
     round: z.object({ n: z.number().int(), at: z.number(), items: z.number().int() }).strict(),
     ...OwedShape,
-    lines: z.array(z.object({ n: z.number().int(), phase: z.enum(['prepare', 'work', 'check', 'merge']), ...OwedShape }).strict()),
+    lines: z.array(z.object({ n: z.number().int(), phase: z.enum(['prepare', 'work', 'check', 'merge']), stopped: z.literal(true).optional(), ...OwedShape }).strict()),
     pick: z
       .object({
         topic: AddressSchema.optional(),
@@ -246,7 +252,7 @@ const IterationSchema = z
     chat: z.enum(['clear', 'brief']).optional(),
     mainSince: z.number().optional(),
     recent: z.array(RecordSchema),
-    gone: z.array(z.object({ role: z.enum(['pick', 'worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
+    gone: z.array(z.object({ role: z.enum(['pick', 'worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional(), line: FurtherSchema.optional() }).strict()).optional(),
     over: z
       .array(
         z
@@ -292,7 +298,7 @@ const IterationSchema = z
       })
       .strict()
       .optional(),
-    fresh: z.array(z.enum(['main', 'pick', 'worker', 'reviewer'])).optional(),
+    fresh: z.array(z.enum(['main', 'pick', 'worker', 'reviewer', 'worker-2', 'reviewer-2', 'worker-3', 'reviewer-3'])).optional(),
     sessions: z
       .array(
         z

@@ -1618,7 +1618,11 @@ being done, and goes like that of a finished job. It asks for nobody.
 mark's `job` and `state` beside the main topic's row, for the topic row and the strip alike: a
 finished one says where it stands and leads to it on the list, and the message box says that the main agent
 reads what is typed there (`IterateStripDeps.input`), since no agent works in it any more. Without a
-`state` a job other than the one under way is taken to wait for the person.
+`state` a job other than those under way is taken to wait for the person.
+
+**With several jobs under way a line is drawn as if it were the whole iteration** (`iterateOnLine`), so that where it stands is said in the
+same words everywhere. The row itself then says only how many there are (`iterateState`); `item`, `phase` and `topics` on it are those of the
+one taken up first. A request to drop one names it, and one without a number is refused where there are several.
 
 **Its rows name whoever is at work** (`atWorkOf` in `row-render.ts`), drawn as on any other topic: the main
 topic's and that of the job under way have the worker's agent while it is done and the reviewer's while it is

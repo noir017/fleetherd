@@ -158,6 +158,7 @@ const en = {
     '- Nothing nobody runs into. Refactoring and renaming only where the direction asks for it.\n' +
     '- What costs money, cannot be undone, involves other people or is the person\'s to decide: ask. Then pick something else; do not wait.\n' +
     '- When nothing is worth doing, hand in none. Do not fill the list.',
+  'pick.lines': '- {lines} jobs are done at a time. Those that change the same place wait for each other, and one that does not say what it changes is done by itself while all others wait. So say it for each, as closely as you can, and pick jobs that can be done side by side.',
   'pick.fixed': '- What the person wants of every job and of every check is given to those two agents by itself. Do not copy it into a job.',
   'pick.handIn':
     'One job a command; run it as often as you have jobs. Each is answered with its number at once. All four parts are needed; leave `touches` out if you cannot tell:\n' +
@@ -311,6 +312,8 @@ const en = {
   'jobs.wait.line': 'waits for its turn',
   'jobs.wait.time': 'not before {at}',
   'jobs.wait.entry': 'waits for #{n}, which changes the same place',
+  'jobs.wait.alone': 'does not say what it changes, so it is done once nothing else is under way',
+  'jobs.wait.beside': 'waits for #{n}, which does not say what it changes',
   'jobs.wait.quota': 'waits for quota, until {at}',
   'jobs.wait.quotaOpen': 'waits for quota',
   'jobs.wait.paused': 'waits: the iteration is paused',
@@ -582,6 +585,8 @@ const en = {
   'job.is.accepted': 'You took it; being merged',
   'job.is.blocked': '**Did not get into {main}, waiting for you**: {why}',
   'job.is.rework': 'You took it; it is reworked first',
+  'job.is.redo': 'It is reworked by itself, and then waits for you again',
+  'job.is.stopped': '**Stopped, waiting for you**: go on with it on the web page, or drop it',
   'job.was.landed': '**In {main}**',
   'job.was.refused': 'You did not take it: {why}',
   'job.was.skipped': 'You called it off',
@@ -751,6 +756,7 @@ const zhCN: DictOf<typeof en> = {
     '- 没人碰得到的情况，不做。重构、改名，方向页要了才做。\n' +
     '- 要花钱的、不能撤回的、牵涉别人的、该由人决定的，用 ask 问。问完接着挑别的，不用等。\n' +
     '- 真没有值得做的就交 none，不要凑数。',
+  'pick.lines': '- 同时做 {lines} 件。会改同一处的要一件等一件，没写会改哪里的只能单独做，别的都得等它。所以每件都写明会改哪里，越具体越好，尽量挑能同时做的。',
   'pick.fixed': '- 人定下的「每件活都要遵守的」「每次验收都要做的」，会自动附给那两个 agent，不用抄进活里。',
   'pick.handIn':
     '一件活跑一次，有几件跑几次，每次当场告诉你编号。前四项都要写；`touches` 是会改哪里，拿不准就不写：\n' +
@@ -899,6 +905,8 @@ const zhCN: DictOf<typeof en> = {
   'jobs.wait.line': '等轮到它',
   'jobs.wait.time': '{at} 以后做',
   'jobs.wait.entry': '等 #{n}，会改同一处',
+  'jobs.wait.alone': '没写会改哪里，等别的都做完再单独做',
+  'jobs.wait.beside': '等 #{n}，它没写会改哪里',
   'jobs.wait.quota': '等额度，到 {at}',
   'jobs.wait.quotaOpen': '等额度',
   'jobs.wait.paused': '迭代已暂停',
@@ -1160,6 +1168,8 @@ const zhCN: DictOf<typeof en> = {
   'job.is.accepted': '你收了，正在合并',
   'job.is.blocked': '**没能进 {main}，等你处理**：{why}',
   'job.is.rework': '你收了，要先再改一次',
+  'job.is.redo': '自动返工，改好再等你收',
+  'job.is.stopped': '**停下来了，等你处理**：在网页上点「接着做」，或者不做了',
   'job.was.landed': '**已进 {main}**',
   'job.was.refused': '你没收：{why}',
   'job.was.skipped': '你叫停了',

@@ -890,6 +890,8 @@ export interface IteratePanelRow {
   asks: IteratePanelAsk[];
   /** The jobs being done now, each on a line of its own. */
   lines: IteratePanelLine[];
+  /** So many may be, where that is more than one. */
+  atOnce?: number;
   /** Jobs are being picked, in that topic. */
   pick?: { since: number; topic?: string };
   counts: IteratePanelCounts;
@@ -937,6 +939,8 @@ export interface IteratePanelItem {
   verify: string;
   state: ShelfState;
   note?: string;
+  /** What went into the project meanwhile and is in its way: the files, and the commits that brought it. Gone once its worker has put that right. */
+  collided?: string;
   /** The checking agent's words, and what it left as proof. */
   reason: string;
   files: EvidenceFile[];
@@ -976,6 +980,8 @@ export interface IteratePanelEntry {
   picked?: Tally;
   steps?: BriefStep[];
   sentBack?: number;
+  /** As on the item. */
+  collided?: string;
   /** Of one that waits for the person, or is on its way in. */
   item?: IteratePanelItem;
 }
@@ -1032,10 +1038,13 @@ export interface IteratePanelEdit {
 }
 
 export type IteratePanelOp =
-  | { op: 'start' | 'pause' | 'resume' | 'go' | 'clear' | 'end' }
+  | { op: 'start' | 'pause' | 'resume' | 'clear' | 'end' }
+  /** Do not wait any longer; with `item` only that job, which was stopped or waits to try again. */
+  | { op: 'go'; item?: number }
   /** The command for once work is in, once more after it did not go through. */
   | { op: 'after' }
-  | { op: 'skip'; reason?: string }
+  /** `item`: which of the jobs under way; it has to be there where there are several. */
+  | { op: 'skip'; item?: number; reason?: string }
   | { op: 'accept'; items: number[] }
   | { op: 'refuse'; item: number; reason: string }
   /** `version` is the one the person edited; a newer one is a conflict. */

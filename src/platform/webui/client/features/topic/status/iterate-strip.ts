@@ -54,7 +54,7 @@ export function iterateStripHtml(here: IterateHere, topicId: string, now: number
   const took = done ? '' : iterateFor(row, now);
   const since = took ? ` · <span class="it-since">${text(took)}</span>` : outcome ? ` · ${text(iterateOutcome(outcome, row.project.branch))}` : '';
   const job = iterateJob(row);
-  const what = done ? doneHtml(done) : row.item ? `<b>${text(job)}</b> ${text(row.item.title)}` : `<b>${text(row.name)}</b>`;
+  const what = done ? doneHtml(done) : row.item && job ? `<b>${text(job)}</b> ${text(row.item.title)}` : `<b>${text(row.name)}</b>`;
   // A job's topics are for watching: from there a person goes back to the main one.
   const main = topicId === row.topics.main || !row.topics.main;
   const waiting = iterateWaiting(row);

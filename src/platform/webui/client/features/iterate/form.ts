@@ -26,11 +26,14 @@ export interface IterateFormValues extends WhenValues {
   readonly checkRule: string;
   readonly after: string;
   readonly afterAuto: boolean;
+  readonly lines: string;
 }
 
 // Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
 const ROLES: readonly Role[] = ['main', 'worker', 'reviewer'];
 export const LOCAL = '';
+/** How many jobs an iteration can do at a time. */
+const LINES = [1, 2, 3] as const satisfies ReadonlyArray<IterateSettings['lines']>;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
@@ -48,6 +51,7 @@ const settingValues = (s: IterateSettings): Omit<IterateFormValues, 'host' | 'di
   checkRule: s.rules?.check ?? '',
   after: s.after ?? '',
   afterAuto: s.afterAuto === true,
+  lines: String(s.lines ?? 1),
 });
 
 /** A new iteration's form, on the machine the main agent's default runs on. */
@@ -129,11 +133,12 @@ function settingsOf(v: IterateFormValues): IterateSettingsChange {
     rules: rulesOf(v),
     after: v.after.trim(),
     afterAuto: v.after.trim() !== '' && v.afterAuto,
+    lines: LINES.find((n) => String(n) === v.lines) ?? 1,
   };
 }
 
 /** What the settings page holds of these: a direction is a page of its own, and a project stays where it is. */
-const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', 'after', 'afterAuto', ...ON_WHEN] as const satisfies ReadonlyArray<keyof IterateFormValues>;
+const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule', 'after', 'afterAuto', 'lines', ...ON_WHEN] as const satisfies ReadonlyArray<keyof IterateFormValues>;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -160,14 +165,14 @@ export function formProblem(form: IteratePanelForm, v: IterateFormValues): strin
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {
-  const { setup, paths, rules, after, afterAuto, look: _look, hours: _hours, ...settings } = settingsOf(v);
+  const { setup, paths, rules, after, afterAuto, lines, look: _look, hours: _hours, ...settings } = settingsOf(v);
   return {
     dir: v.dir.trim(),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...whenGiven(v) },
+    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...(lines && lines > 1 ? { lines } : {}), ...whenGiven(v) },
   };
 }
 
@@ -379,6 +384,18 @@ function ruleField(view: IterateFormView, key: 'workRule' | 'checkRule', label: 
   </div>`;
 }
 
+/** How many jobs at a time: more is quicker, and costs the machine and the quota as many times as much at once. */
+function linesField(view: IterateFormView): TemplateResult {
+  const id = fieldId(view.id, 'lines');
+  return html`<div class="fh-fld" data-it-set="lines">
+    <label class="fh-fld-label" for=${id}>${tr('iterate.lines')}</label>
+    <fh-dropdown id=${id} class="skill-field" .value=${view.values.lines} @change=${(ev: Event) => view.patch({ lines: (ev.currentTarget as FhDropdownElement).value })}>
+      ${LINES.map((n) => html`<option value=${n} ?selected=${view.values.lines === String(n)}>${tr(n === 1 ? 'iterate.linesOne' : 'iterate.linesMany', { count: n })}</option>`)}
+    </fh-dropdown>
+    ${view.values.lines === '1' ? nothing : html`<div class="tp-hint">${tr('iterate.linesHint')}</div>`}
+  </div>`;
+}
+
 /** What runs once work is in: a person's alone to write, so it says when, where and as whom. */
 function afterField(view: IterateFormView): TemplateResult {
   const { values, patch } = view;
@@ -414,7 +431,7 @@ function afterField(view: IterateFormView): TemplateResult {
 export function settingFields(view: IterateFormView): TemplateResult {
   const { values, patch } = view;
   const id = (name: string): string => fieldId(view.id, name);
-  return html`${whenFields({ id, values, tz: view.form.tz, patch })}<div class="fh-fld">
+  return html`${whenFields({ id, values, tz: view.form.tz, patch })}${linesField(view)}<div class="fh-fld">
       <label class="fh-fld-label" for=${id('merge')}>${tr('iterate.merge')}</label>
       <fh-dropdown
         id=${id('merge')}
@@ -480,6 +497,7 @@ export function settingFields(view: IterateFormView): TemplateResult {
 export function settingsLine(v: IterateFormValues): string {
   return [
     ...whenLine(whenGiven(v)),
+    ...(v.lines === '1' ? [] : [tr('iterate.linesMany', { count: v.lines })]),
     tr(MERGE_NAME[v.merge]),
     tr('iterate.cardLine', { time: v.cardAt }),
     ...(Number(v.quotaFloor) > 0 ? [tr('iterate.quotaLine', { percent: v.quotaFloor })] : []),

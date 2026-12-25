@@ -316,6 +316,15 @@ open_up "$GIT_WORK_TREE"
 git -c core.fsmonitor=false clean -q -ffdX
 `;
 
+/** `HOME COPY`: what git keeps of a copy goes from the repository, before the copy itself: its line is one there is no more. What was committed in it stays on record. */
+export const DROP = `${OWN}${OPEN_UP}
+repo=$1/repo.git; tree=$repo/worktrees/fleetherd-$2; x=$repo/info/exclude
+own_repo "$repo" 2>/dev/null || exit 0
+if place_of_its_own "$tree" 2>/dev/null; then cat "$tree/logs/HEAD" >> "$repo/logs/HEAD" 2>/dev/null; open_up "$tree"; fi
+rm -rf "$tree" || exit 1
+[ ! -f "$x" ] || { sed "/^# $2 {\$/,/^# }\$/d" "$x" > "$x.new" && mv "$x.new" "$x"; }
+`;
+
 /** Behind GUARD in a copy: deletes all there is in it but its place in the repository. */
 export const EMPTY = `${OPEN_UP}
 open_up "$GIT_WORK_TREE"

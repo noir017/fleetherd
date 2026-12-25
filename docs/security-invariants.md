@@ -212,6 +212,8 @@ keeps it that narrow:
   of them or is documentation, and only with every check of the project passing. What agents are run by, a
   skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
   rules or the project's CI. No command, tool or hand-in reaches the list.
+- How many jobs are done at a time (`settings.lines`, 2026-12-25) is set on the page alone, like every other setting: each line is two
+  more agents that nobody is asked about, and quota spent as much faster.
 - The command that runs once work is in (`settings.after`, 2026-12-24) is written, switched on for what goes in
   by itself (`afterAuto`, off by default) and run again on the page alone. No reverse command, hand-in or block has a field for it,
   and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets

@@ -46,7 +46,7 @@ export interface MessageContext {
 type Say1 = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
 
 /** The whole text an agent is handed for a `send` step. */
-export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; kind: TurnKind }, ctx: MessageContext): string {
+export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; n?: number; kind: TurnKind }, ctx: MessageContext): string {
   const t: Say1 = (key, params) =>
     tIterate(ctx.locale, key, {
       main: it.project.branch,
@@ -55,8 +55,8 @@ export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; k
       evidenceDir: ctx.evidenceDir,
       ...params,
     });
-  if (step.role === 'worker') return workerMessage(it, step.kind, ctx, t);
-  if (step.role === 'reviewer') return reviewerMessage(it, step.kind, ctx, t);
+  if (step.role === 'worker') return workerMessage(it, step, ctx, t);
+  if (step.role === 'reviewer') return reviewerMessage(it, step, ctx, t);
   return mainMessage(it, step.kind, t);
 }
 
@@ -104,10 +104,10 @@ function pageSection(it: Iteration, t: Say1): string {
   return section(t('main.page'), page.length > ITERATE.pageChars ? `${page.slice(0, ITERATE.pageChars)}\n${t('main.pageCut')}` : page || t('main.pageEmpty'));
 }
 
-function workerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: Say1): string {
-  const item = jobOf(it);
+function workerMessage(it: Iteration, { n, kind }: { n?: number; kind: TurnKind }, ctx: MessageContext, t: Say1): string {
+  const item = jobOf(it, n);
   if (!item) throw new Error('no job to hand out');
-  const turn = turnOf(it, 'worker');
+  const turn = turnOf(it, 'worker', item.n);
   const note = turn?.note ?? item.note ?? '';
   const { branch } = it.project;
   const task = workMessage({ job: askedOf(item), added: sentOf(item), files: ctx.rules, rules: it.settings.rules?.work, itemBranch: ctx.itemBranch, branch, locale: ctx.locale });
@@ -120,13 +120,13 @@ function workerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: Sa
 
 const sentOf = (item: IterateItem): string[] | undefined => item.added?.slice(-ITERATE.records).map((text) => clip(text, ITERATE.wordChars));
 
-function reviewerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: Say1): string {
-  const item = jobOf(it);
+function reviewerMessage(it: Iteration, { n, kind }: { n?: number; kind: TurnKind }, ctx: MessageContext, t: Say1): string {
+  const item = jobOf(it, n);
   if (!item?.commit) throw new Error('no commit to check');
   const { what, evidence, done, verify } = askedOf(item);
   const handIn = t('reviewer.handIn');
   if (kind === 'nudge') {
-    const turn = turnOf(it, 'reviewer');
+    const turn = turnOf(it, 'reviewer', item.n);
     return joined([turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), turn?.note ?? '', handIn]);
   }
   const body = t('reviewer.body', {
@@ -145,9 +145,9 @@ function reviewerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: 
 }
 
 /** The line over a message in its topic; the agent does not get it. */
-export function headerFor(it: Iteration, step: { role: Desk; kind: TurnKind }, locale: Locale): string {
-  const { role, kind } = step;
-  if (role === 'worker' || role === 'reviewer') return tIterate(locale, role === 'worker' ? 'header.work' : 'header.check', { n: jobOf(it)?.n ?? '' });
+export function headerFor(it: Iteration, step: { role: Desk; n?: number; kind: TurnKind }, locale: Locale): string {
+  const { role, n, kind } = step;
+  if (role === 'worker' || role === 'reviewer') return tIterate(locale, role === 'worker' ? 'header.work' : 'header.check', { n: jobOf(it, n)?.n ?? '' });
   if (role === 'pick' && kind !== 'nudge') return tIterate(locale, 'header.pick', { n: it.round.n });
   return tIterate(locale, kind === 'draft' || kind === 'nudge' ? `header.${kind}` : 'header.page');
 }

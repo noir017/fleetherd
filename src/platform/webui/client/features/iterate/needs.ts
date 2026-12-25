@@ -96,8 +96,11 @@ function renderRefusal(id: string, item: IteratePanelItem, reason: string, busy:
   </div>`;
 }
 
-function renderNotes(item: IteratePanelItem): TemplateResult {
-  return html`${item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
+/** What went in meanwhile and is in the way of a job: which files, and the commits that changed them. */
+export const renderCollided = (why: string, branch: string): TemplateResult => html`<p class="it-note" data-it-collided>${tr('iterate.collided', { branch, why })}</p>`;
+
+function renderNotes(item: IteratePanelItem, branch: string): TemplateResult {
+  return html`${item.state === 'rework' && item.collided ? renderCollided(item.collided, branch) : item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
   ${item.oldFailures?.length ? html`<p class="it-note">${tr('iterate.oldFailures', { checks: item.oldFailures.join(', ') })}</p>` : nothing}`;
 }
 
@@ -157,7 +160,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
           : nothing}
       </div>
       ${refusing ? renderRefusal(refusalId(detail.row.id, item.n), item, refusing.reason, busy, actions) : nothing}${renderPlaying(detail.row.id, item.files, state)}
-      ${renderNotes(item)}${opened ? renderDetails(item, opened, { now, waits }, () => actions.retry(item.n)) : nothing}
+      ${renderNotes(item, branch)}${opened ? renderDetails(item, opened, { now, waits }, () => actions.retry(item.n)) : nothing}
     </div>
   </article>`;
 }

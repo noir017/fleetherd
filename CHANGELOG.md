@@ -40,6 +40,19 @@ All notable changes to this project are documented here. The format is based on
   says whether it ran, for how long and what it printed. No agent can write the command or start it, but what it calls
   in the project is a file like any other: see [the documentation](docs/iterations.md#a-command-once-work-is-in).
 
+- **An iteration can do up to three jobs at a time.** It did one after another, and a small fix waited for hours behind a large
+  job it had nothing to do with. Set **Jobs at a time** under **Settings**; left alone, it is one, as before. Each job has its own
+  agents, copies of the project and row under **Under way**, and one that breaks down, waits for quota or is stopped with `/stop` holds
+  up none of the others. Jobs that change the same place are not begun beside each other, one that does not say what it
+  changes is done by itself, and where two collide all the same the later one is brought together with the first and
+  checked again. While the quota is nearly down to the line you set, it is one again. Each job takes two more copies of the project
+  with what is installed in them, and builds beside each other slow each other down: begin with two. See
+  [Several jobs at a time](docs/iterations.md#several-jobs-at-a-time).
+- **What waits for you is kept fit to go in.** You found out that a finished job had been overtaken when you accepted it, and then
+  waited for the rework. Now each time something goes into the main branch, from the iteration or from anybody else, every
+  job that waits is tried against it, and one that collides goes back to its worker by itself. It says which files and which
+  commits got in its way, and waits for you again once it is checked. This holds with one job at a time too.
+
 ### Changed
 
 - **A file's link you paste into a message is gone from it once the file goes along.** The agent had the file and

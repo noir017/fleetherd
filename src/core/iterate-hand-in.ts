@@ -1,7 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { clip } from './iterate-record.js';
-import { ITERATE, jobOf, phaseOf, type Desk, type HandIn, type Iteration, type JobText, type VerdictWord } from './iterate.js';
+import { ITERATE, jobOf, lineOf, type Desk, type HandIn, type Iteration, type JobText, type VerdictWord } from './iterate.js';
 import { mayDo, type EntryBase } from './iterate-list.js';
 import { short, titleOf } from './iterate-text.js';
 import { projectPath } from './project-path.js';
@@ -729,10 +729,10 @@ export function refusalOf(
   it: Iteration,
   desk: Desk,
   hand: HandIn,
-  ctx: { evidence: number; evidenceDir: string; locale?: Locale; commits?: boolean }
+  ctx: { evidence: number; evidenceDir: string; locale?: Locale; commits?: boolean; n?: number }
 ): string | undefined {
   const locale = ctx.locale ?? 'en';
-  if (hand.kind === 'unneeded') return unneededRefusal(it, desk, ctx.commits === true, locale);
+  if (hand.kind === 'unneeded') return unneededRefusal(it, desk, ctx, locale);
   if (desk === 'worker') return tIterate(locale, 'refuse.role.worker');
   if (hand.kind === 'verdict') return verdictRefusal(it, desk, hand, ctx);
   if (desk === 'reviewer') return tIterate(locale, isOfList(hand) ? 'refuse.role.list' : 'refuse.role.next');
@@ -757,18 +757,20 @@ function verdictRefusal(
   it: Iteration,
   role: Desk,
   hand: Extract<HandIn, { kind: 'verdict' }>,
-  ctx: { evidence: number; evidenceDir: string; locale?: Locale }
+  ctx: { evidence: number; evidenceDir: string; locale?: Locale; n?: number }
 ): string | undefined {
   if (role !== 'reviewer') return tIterate(ctx.locale, 'refuse.role.verdict');
-  if (phaseOf(it) !== 'check' || !jobOf(it)?.commit) return tIterate(ctx.locale, 'refuse.noVerdictDue');
+  const job = jobOf(it, ctx.n);
+  if (!job?.commit || lineOf(it, job.n)?.phase !== 'check') return tIterate(ctx.locale, 'refuse.noVerdictDue');
   if (hand.verdict === 'pass' && ctx.evidence === 0) return tIterate(ctx.locale, 'refuse.noEvidence', { evidenceDir: ctx.evidenceDir });
   return undefined;
 }
 
-/** `commits`: its copy is past where the job began. */
-function unneededRefusal(it: Iteration, role: Desk, commits: boolean, locale: Locale): string | undefined {
+/** `commits`: its copy is past where the job `n` began. */
+function unneededRefusal(it: Iteration, role: Desk, { n, commits }: { n?: number; commits?: boolean }, locale: Locale): string | undefined {
   if (role !== 'worker') return tIterate(locale, 'refuse.role.unneeded');
-  if (phaseOf(it) !== 'work' || !jobOf(it)) return tIterate(locale, 'refuse.noJobDue');
+  const job = jobOf(it, n);
+  if (!job || lineOf(it, job.n)?.phase !== 'work') return tIterate(locale, 'refuse.noJobDue');
   return commits ? tIterate(locale, 'refuse.unneededCommit') : undefined;
 }
 
@@ -814,7 +816,7 @@ export function pageRefusal(text: string, locale: Locale = 'en'): string | undef
 
 /** What the command prints for a hand-in that was taken: `n` is the entry it made or changed. */
 export function tookText(it: Iteration, hand: HandIn, n: number, locale: Locale = 'en'): string {
-  if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(jobOf(it)?.commit) });
+  if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(jobOf(it, n)?.commit) });
   if (hand.kind === 'none') return tIterate(locale, 'took.none');
   if (hand.kind !== 'ask') return tookListText(hand, n, locale);
   if (it.status === 'draft') return tIterate(locale, 'took.draft');
