@@ -65,6 +65,8 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
 | `iterate-pick.ts` | What the main agent is sent once there is a list: the one that picks, and before the person's first words in a main topic that was cleared |
 | `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |
+| `iterate-request.ts` | What the name, agents and settings of an iteration may be, as shapes: for the page's requests and for `iterate set` alike |
+| `iterate-typed.ts` | The settings as they are typed (`iterate set`, `new`), as `iterate show` prints them, and what a change comes to: which of it waits for the person's tap, and how they read it |
 | `iterate-older.ts` | The state as versions 1 and 2 have it, and `fromOlder`, which makes it into this one's |
 | `iterate-text.ts` | The small pieces those texts are made of, and how a job gets its name |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |

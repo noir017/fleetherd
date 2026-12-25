@@ -666,6 +666,10 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'iterate-page-write': renderIterateText,
   'iterate-records': renderIterateText,
   'iterate-jobs': renderIterateText,
+  'iterate-set': renderIterateText,
+  'iterate-new': renderIterateText,
+  'iterate-start': renderIterateText,
+  'iterate-resume': renderIterateText,
   'iterate-list': renderIterateList,
   'iterate-show': renderIterateShow,
   // Both need the action: the empty note depends on which agent was asked for, and the cut note on
@@ -692,7 +696,7 @@ function renderIterateText(data: unknown): string {
 
 function renderIterateList(data: unknown): string {
   const rows = (data as Partial<IterateListResult> | undefined)?.iterations ?? [];
-  if (rows.length === 0) return toon({ count: 0, note: 'no iterations; the person sets one up on the web UI' });
+  if (rows.length === 0) return toon({ count: 0, note: 'no iterations; the person sets one up on the web UI, or asks for one: `fleetherd help iterate new`' });
   return toon({
     count: rows.length,
     iterations: rows,
@@ -711,6 +715,7 @@ function renderIterateShow(data: unknown): string {
     [`iteration: ${id} · ${name}`, ...Object.entries(row).map(([key, value]) => `${key}: ${value}`)],
     [
       ...(result.withheld ? [section('Direction, status page', result.withheld)] : [section('Direction', result.direction ?? ''), section('Status page', result.page ?? '')]),
+      ...(result.settings ? [section('Settings, as `iterate set` takes them', result.settings.join('\n'))] : []),
       ...(result.usage ? [section('Usage', list(result.usage))] : []),
       section('Finished, waiting for the person', list(result.shelf)),
       section('Latest records', list(result.records)),

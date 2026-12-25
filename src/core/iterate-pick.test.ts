@@ -169,9 +169,12 @@ describe('what goes before the first words in a chat that was cleared', () => {
     for (const locale of BOTH) {
       const text = chat({ locale });
       for (const word of ['add', 'move 12 first', 'decline 12', 'pause', 'ask', 'jobs']) expect(text, word).toContain(`fleetherd iterate ${word}`);
-      expect(text).not.toMatch(/iterate (?:next|none|page|resume)/);
+      expect(text).not.toMatch(/iterate (?:next|none|page)/);
+      // For the person, when they ask for it (security invariant 6).
+      for (const word of ['set', 'start', 'resume', 'show']) expect(text, word).toContain(`fleetherd iterate ${word}`);
     }
-    expect(chat()).toMatch(/Only the person .*start.*go on.*take.*settings.*delete/i);
+    expect(chat()).toMatch(/only when the person asks for it: `fleetherd iterate set`.*waits until they tap a card/);
+    expect(chat()).toMatch(/Only the person .*take.*turn it down.*clear.*delete/i);
   });
 });
 

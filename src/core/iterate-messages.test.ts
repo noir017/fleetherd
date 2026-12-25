@@ -56,7 +56,7 @@ const STEPS = [
 
 /** Every message there is, as it is sent. Give a line its new value only with the change that is meant to. */
 const SENT: Record<string, string> = {
-  'en main chat': '0021b0a200b4',
+  'en main chat': 'afaada17e966',
   'en main draft': '05188c2dec84',
   'en main nudge': '4263ba4eaf38',
   'en main page': 'b63879e7b8d9',
@@ -69,7 +69,7 @@ const SENT: Record<string, string> = {
   'en worker broken': '9c966fea5050',
   'en reviewer opening': '2b0a703f7129',
   'en reviewer nudge': '2473ae9a50ac',
-  'zh-CN main chat': '80c7d42ea336',
+  'zh-CN main chat': '43c6e67581dd',
   'zh-CN main draft': '6b44c3a744e3',
   'zh-CN main nudge': 'e2da0066c6a4',
   'zh-CN main page': '52f0f681a218',

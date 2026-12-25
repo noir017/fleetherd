@@ -1,3 +1,4 @@
+import type { IterateTyped } from '../types.js';
 import type { IpcAction, SkillReplacement } from './protocol.js';
 import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_ARCHIVED_ROWS, MAX_RUN_WAIT_MS, publishedFileToken, SKILL_REPLACE_MAX } from './protocol.js';
 
@@ -302,9 +303,9 @@ export const HELP_TOPICS: HelpTopic[] = [
       ["fleetherd iterate add - <<'EOF'", 'main agent, talking with the person: a job for the list; move 12 before 7 orders it, pause begins nothing new'],
       ["fleetherd iterate unneeded - <<'EOF'", 'the agent doing the job: nothing needs changing, and why; without a commit'],
       ["fleetherd iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
-      ["fleetherd iterate page - <<'EOF'", 'main agent: the status page written anew, whole; page shows it, page <id> another iteration\'s'],
+      ['fleetherd iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test', 'the person asked for it: change these settings and no other; new <dir>, start <id> and resume <id> likewise'],
       ['fleetherd iterate jobs', 'what is not over, and what it waits for; jobs 12 is all of #12. records is the same for what is over'],
-      ['fleetherd iterate show', 'the iteration this conversation belongs to, whole; show <id> for another, list for all of them'],
+      ['fleetherd iterate show', 'this conversation\'s iteration, whole, with its settings; show <id> for another, list for all; page is its status page'],
     ],
     notes: [
       'An iteration has three agents: the main one talks with the person in the main topic and picks jobs in a topic of their own, a second does a job, a third checks it. The gateway starts each turn with a message that says what is due and how to hand it in; that message is enough, and this page only repeats it.',
@@ -320,7 +321,12 @@ export const HELP_TOPICS: HelpTopic[] = [
       'The agent doing the job hands in by committing with git; the one command it has is `unneeded`, for when nothing needs changing, and that is refused once there is a commit. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, decline 12, verdict pass, page) on the first line in it, the same text under it, and a block for each when there are several.',
       '`jobs` lists what is not over, in the order it is done in, with where each stands; `jobs 12` prints one whole, with what the person wrote. Like the records, it is not shown to the agent doing a job.',
       'Any other agent has a job put on the list by telling the main agent in words, when the person asks for it: `fleetherd sessions send <topic> <text>`, with the topic from `iterate list`. Say what is wrong, where you saw it and how soon it is wanted; it answers in its own topic.',
-      'Only the person sets up, starts, goes on with, changes or deletes an iteration, says which jobs are checked and takes the finished ones, on the web UI. No command does any of that: say what you would change, and leave it to them.',
+      '`set`, `new`, `start` and `resume` are for when the person asks you for it. In a turn they wrote something in it is done at once; in any other (a scheduled run, a sub-agent, a turn another agent began) they get a card in this conversation and it is done once they tap it: a card that is cancelled, that nobody taps for an hour or that cannot be shown is a no, and nothing is done. What the machine is made to run (`--setup`, `--checks`, `--after`, `--after-auto`) and `--verify none` always wait for that card, and whatever is given with them waits too. Each change is told in the iteration\'s main topic, with who made it. The command answers only then, so give it time or run it in the background.',
+      '`set <id>` changes what you give and leaves the rest; `show <id>` prints all of it the way `set` takes it. An option takes the whole new value: for one more directory in --merge give the ones that are there too. An option given `""` is taken away where it may be absent. A long text comes on stdin, one option at a time: `fleetherd iterate set a1b2c3 --work-rules - <<\'EOF\'`. It counts from the next job, or the next message to that agent.',
+      '`new <dir>` sets one up for the git project in that directory, absolute on its machine: the one your agent runs on, or --host (`gateway` for the gateway\'s own). It takes every option of `set` too, and --direction, what it is to work towards; without that its main agent drafts one. Nothing runs until `start <id>`, and that is the person\'s yes for its three agents: every job from then on is done without asking them. `resume <id>` goes on with one that is paused or over.',
+      '--main, --worker and --reviewer take an agent on the project\'s machine, with a model and an effort after commas if it is not to use its own: `--worker cx,gpt-5,high`, `--reviewer cc,,high`. `fleetherd task-agents <agent>` prints the models. `default` follows the default for new iterations.',
+      'Of an iteration\'s own agents the main one alone may do this, where it talks with the person, with its own iteration and without giving the id. Whoever picks, does or checks a job, and any sub-agent of theirs, is refused.',
+      'Only the person takes a finished job or turns it down, changes the direction of an iteration that is there, sets a time or a routine, clears its conversation, ends or deletes it, on the web UI. No command does any of that: say what you would do, and leave it to them.',
     ],
   },
   {
@@ -1282,6 +1288,8 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
   const args = p.filter((v): v is string => typeof v === 'string');
   const action = pos(args, 0, 'action').toLowerCase();
   if (opts.all && action !== 'records') throw new Error('--all is for `iterate records`');
+  const asked = buildAsked(action, args.slice(1), opts);
+  if (asked) return asked;
   const handIn = buildHandIn(action, args.slice(1));
   if (handIn) return handIn;
   switch (action) {
@@ -1301,18 +1309,71 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
     default:
       if (ITERATE_PERSONS.test(action)) {
         throw new Error(
-          `there is no \`iterate ${action}\`: only the person can set an iteration up, start it, make it go on, take a job or turn it down, set a time or a routine, say which jobs are checked, change the settings or the direction, clear a conversation, end or delete it, on its web page. Tell them so`
+          `there is no \`iterate ${action}\`: only the person can take a job or turn it down, set a time or a routine, say of one job whether it is checked, change the direction, clear a conversation, end or delete it, on its web page. ` +
+            'What an agent can do when they ask for it: `iterate set` changes the settings, `iterate new`, `start` and `resume` set one up, start it and go on with it'
         );
       }
       throw new Error(
-        `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id]. ` +
-          'An iteration is set up, started and changed by the person, on the web UI'
+        `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id] | set [id] <options> | new <dir> [options] | start [id] | resume [id]`
       );
   }
 }
 
 /** What an agent may take for a command, and only the person can do (security invariant 6). As core/iterate-hand-in.ts has them, which no import reaches from here. */
-const ITERATE_PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction|after|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/;
+const ITERATE_PERSONS = /^(?:restart|continue|unpause|go|accept|take|merge|refuse|reject|settings?|edit|rules|delete|remove|rm|end|stop|skip|clear|create|direction|after|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/;
+
+/** The settings by what they are called; what each may be is core/iterate-typed.ts's to say, the same as for the page. */
+const ITERATE_SETTINGS: ReadonlyArray<readonly [name: keyof IterateTyped, value: string, description: string]> = [
+  ['name', '<name>', 'what it is called'],
+  ['main', '<agent[,model[,effort]]>', 'who picks the jobs and talks with the person, or default'],
+  ['worker', '<agent[,model[,effort]]>', 'who does a job, or default'],
+  ['reviewer', '<agent[,model[,effort]]>', 'who checks it, or default'],
+  ['look', '<when>', 'when the main agent looks for jobs by itself: always (whenever hardly any is left), never, or a cron time such as "0 9 * * *"'],
+  ['look-max', '<n>', 'at most so many jobs of its own finding: a day with --look always (1 to 50), lined up after each time with a cron time (1 to 20); none for no limit'],
+  ['hours', '<from-to [days]>', 'work only then, such as 22:00-07:00 or "22:00-07:00 mon-fri"; always for around the clock'],
+  ['lines', '<n>', 'jobs done at a time: 1, 2 or 3'],
+  ['verify', '<which>', 'jobs another agent checks before they go in: all, some (the main agent may leave out simple ones) or none; none waits for the person\'s tap'],
+  ['merge', '<what>', 'what goes in without the person taking it: ask (nothing), docs (documentation), or files and directories by commas, such as src,test (these and documentation). A directory called docs is docs/'],
+  ['only', '<places>', 'the only files and directories a job may change, by commas; "" for the whole project'],
+  ['work-rules', '<text>', 'what every job has to keep to; - reads stdin'],
+  ['check-rules', '<text>', 'what every check has to do; - reads stdin'],
+  ['setup', '<command>', 'installs what the project needs, before each job, check and merge; waits for the person\'s tap'],
+  ['checks', '<commands>', 'the project\'s own checks (types, lint, tests), one command a line, run before anything goes in; - reads stdin; waits for the person\'s tap'],
+  ['after', '<command>', 'run once what the person took is in, such as a deployment; - reads stdin; waits for the person\'s tap'],
+  ['after-auto', '<on|off>', 'run that command also when something goes in by itself; waits for the person\'s tap'],
+  ['card-at', '<HH:MM>', 'when the daily summary is posted'],
+  ['quota-floor', '<percent>', 'wait while an agent has less of its quota left than this, 0 to 90; 0 never waits'],
+];
+/** `--look-max` as commander has it. */
+const optionKey = (name: string): string => name.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+const typedOption = ([name, value, description]: (typeof ITERATE_SETTINGS)[number]): ReverseOption => ({ flags: `--${name} ${value}`, description: `set/new: ${description}` });
+const ITERATE_LONG: ReadonlyArray<keyof IterateTyped> = ['work-rules', 'check-rules', 'setup', 'checks', 'after'];
+
+function buildNew([dir, ...more]: string[], typed: IterateTyped, host: string | undefined, direction: string | undefined): IpcAction {
+  if (!dir?.trim() || more.length) throw new Error('iterate new takes the project\'s directory, absolute on its machine: `iterate new /srv/app --direction "…"`');
+  return { kind: 'iterate-new', dir: dir.trim(), ...(host !== undefined ? { host } : {}), ...(direction !== undefined ? { direction } : {}), typed };
+}
+
+/** What the person asked for, or undefined for another action. Whether it is done at once, waits for them or is refused is daemon/iterate-asked.ts's to say (security invariant 6). */
+function buildAsked(action: string, args: string[], opts: Record<string, unknown>): IpcAction | undefined {
+  const typed = Object.fromEntries(ITERATE_SETTINGS.flatMap(([name]) => (typeof opts[optionKey(name)] === 'string' ? [[name, opts[optionKey(name)]]] : []))) as IterateTyped;
+  const given = [...Object.keys(typed), ...['host', 'direction'].filter((name) => opts[name] !== undefined)];
+  const refuse = (names: readonly string[], why: string): void => {
+    if (names.length) throw new Error(`--${names[0]} ${why}`);
+  };
+  if (action === 'new') return buildNew(args, typed, str(opts.host), str(opts.direction));
+  if (action !== 'set') refuse(given, `does not apply to \`iterate ${action}\`; it goes with \`iterate set\` or \`iterate new\``);
+  if (action !== 'set' && action !== 'start' && action !== 'resume') return undefined;
+  const [id, ...more] = args;
+  if (more.length || (id !== undefined && !ITERATE_WORD.test(id))) {
+    throw new Error(`iterate ${action} takes an iteration's id${action === 'set' ? ', and what changes as options: `iterate set a1b2c3 --lines 2`' : ''}; \`iterate list\` shows them`);
+  }
+  if (action !== 'set') return { kind: `iterate-${action}`, ...(id !== undefined ? { id } : {}) };
+  refuse(given.filter((name) => name === 'host'), 'is for `iterate new`: an iteration stays on the machine of its project');
+  refuse(given.filter((name) => name === 'direction'), 'is for `iterate new`: the direction of one that is there only the person changes, on its web page');
+  if (!given.length) throw new Error('iterate set needs what is to change, such as `iterate set a1b2c3 --lines 2`; `fleetherd help iterate set` lists all there is');
+  return { kind: 'iterate-set', ...(id !== undefined ? { id } : {}), typed };
+}
 
 /** What an agent of an iteration hands in, or undefined for another action. */
 function buildHandIn(action: string, args: string[]): IpcAction | undefined {
@@ -2134,12 +2195,18 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     topic: 'iterate',
     channel: false,
     description:
-      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> (first | last | before <m>) | pause [text] | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id]',
+      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> (first | last | before <m>) | pause [text] | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id] | set [id] [options] | new <dir> [options] | start [id] | resume [id]',
     stdin: [
       { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'decline', 'add', 'pause', 'unneeded', 'page'] },
       { kind: 'positional', index: 2, label: '<text>', actions: ['next', 'decline', 'verdict'] },
+      ...[...ITERATE_LONG, 'direction'].map((name) => ({ kind: 'option' as const, key: optionKey(name), flag: `--${name}`, actions: name === 'direction' ? ['new'] : ['set', 'new'] })),
     ],
-    options: [{ flags: '--all', description: 'records: every job, not only the latest 50' }],
+    options: [
+      { flags: '--all', description: 'records: every job, not only the latest 50' },
+      { flags: '--host <id>', description: 'new: the machine the project is on, gateway for the gateway\'s own (default: the one your agent runs on)' },
+      { flags: '--direction <text>', description: 'new: what it is to work towards, at most 8000 characters; - reads stdin (default: its main agent drafts it)' },
+      ...ITERATE_SETTINGS.map(typedOption),
+    ],
     build: buildIterate,
   },
   {

@@ -182,7 +182,7 @@ export class IterateTopics {
   /**
    * The role's topic, opened if it is not there: the main one in the list, the picking's and the job's under that, a
    * check's under its job's. Past the confirmation card (security invariant 6, the exception decided on
-   * 2026-12-23), for the agents a person chose on the page and only once a person created it there.
+   * 2026-12-23), for the agents a person said yes to and only once there is an iteration, which takes them as well.
    */
   async open(was: Iteration, role: Desk, n?: number): Promise<Iteration> {
     // Somebody deleted the main one: that is a pause, and nothing for the loop to put right behind their back.

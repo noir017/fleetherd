@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, IterateAskedAction, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -17,7 +17,8 @@ import {
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
 import { sendBytesAsFile } from './agent-files.js';
-import { deliverCrossSession } from './cross-session.js';
+import { deliverCrossSession, type CrossSessionSource } from './cross-session.js';
+import { askIteration } from './iterate-asked.js';
 import { hostFileTarget, localFileTarget, placeFetchedFile } from './fetch-file.js';
 import { RELOAD_POD_TIMEOUT_MS, type DaemonContext } from './daemon-context.js';
 import { questionCard } from './daemon-menus.js';
@@ -95,6 +96,7 @@ type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
 /** Commands about the asking conversation's own part in something: its sub-agents, or an iteration. */
 const isOwnAction = (a: IpcAction): a is TaskAction | IterateAction => a.kind.startsWith('task-') || a.kind.startsWith('iterate-');
 const isTaskAction = (a: TaskAction | IterateAction): a is TaskAction => a.kind.startsWith('task-');
+const isAsked = (a: IterateAction): a is IterateAskedAction => a.kind === 'iterate-set' || a.kind === 'iterate-new' || a.kind === 'iterate-start' || a.kind === 'iterate-resume';
 
 const SKILL_READS = ['list', 'search', 'categories', 'show', 'history'] as const;
 type SkillRead = (typeof SKILL_READS)[number];
@@ -247,10 +249,9 @@ export class DaemonReverse {
     const external = this.lastResolvedExternal;
     // Mark the conversation active on reverse commands so background jobs reporting between turns aren't idle-reclaimed.
     if (this.lastResolvedConversationId) this.ctx.registry.touch(this.lastResolvedConversationId);
-    if (isOwnAction(action)) return this.dispatchOwn(action, conversation, external);
-    if (isSessionsAction(action)) {
-      return this.dispatchSessions(action, { conversationId: conversation, platformId, adapter: platform, address, external });
-    }
+    const source = { conversationId: conversation, platformId, adapter: platform, address, external };
+    if (isOwnAction(action)) return this.dispatchOwn(action, source);
+    if (isSessionsAction(action)) return this.dispatchSessions(action, source);
     if (isGatewayQuery(action)) return this.handleGatewayQuery(action, address);
     this.assertAgentMayWrite(platformId, address, action);
     switch (action.kind) {
@@ -306,16 +307,15 @@ export class DaemonReverse {
     return { threadId: formatAddress((await platform.createThread({ address, messageId: action.messageId }, action.name)).address) };
   }
 
-  private dispatchOwn(action: TaskAction | IterateAction, conversation: ConversationId | undefined, external: boolean): Promise<unknown> {
-    if (isTaskAction(action)) return this.ctx.delegation.handle(conversation, action);
-    if (!this.ctx.iterates) throw new Error('iterations are not enabled in this daemon');
-    return this.ctx.iterates.handle(conversation, action, external);
+  private dispatchOwn(action: TaskAction | IterateAction, source: CrossSessionSource): Promise<unknown> {
+    if (isTaskAction(action)) return this.ctx.delegation.handle(source.conversationId, action);
+    const { iterates } = this.ctx;
+    if (!iterates) throw new Error('iterations are not enabled in this daemon');
+    if (isAsked(action)) return askIteration({ ...this.ctx, iterates }, action, source);
+    return iterates.handle(source.conversationId, action, source.external);
   }
 
-  private dispatchSessions(
-    action: SessionsAction,
-    source: { conversationId: ConversationId | undefined; platformId: string; adapter: PlatformAdapter; address: ConversationAddress; external: boolean }
-  ): unknown {
+  private dispatchSessions(action: SessionsAction, source: CrossSessionSource): unknown {
     if (action.kind === 'sessions-send') return deliverCrossSession(this.ctx, action, source);
     return this.handleSessionsQuery(action, this.isPrivateCaller(source.conversationId));
   }

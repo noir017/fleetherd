@@ -1110,6 +1110,10 @@ export class ConversationRegistry {
     return this.turns.runner.askedByPerson(id);
   }
 
+  askedByPlugin(id: ConversationId): boolean {
+    return this.turns.runner.askedByPlugin(id);
+  }
+
   scheduledTurnRunning(id: ConversationId): boolean {
     return this.turns.runner.runsScheduled(id);
   }

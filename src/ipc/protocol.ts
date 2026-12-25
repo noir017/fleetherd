@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { InboundMessage } from '../types.js';
+import type { InboundMessage, IterateTyped } from '../types.js';
 
 /**
  * IPC protocol for reverse commands (daemon <-> short-lived CLI process, unix
@@ -105,6 +105,32 @@ export const SKILL_REPLACE_MAX = 50;
  * a new action must be added in both, kept aligned at compile time via z.infer.
  * strict() rejects extra fields, narrowing the trusted input surface.
  */
+const TypedText = z.string().max(60_000).optional();
+/** An iteration's settings as typed: core/iterate-typed.ts reads them, by the same rules as the web UI's. */
+const IterateTypedSchema = z
+  .object({
+    name: TypedText,
+    main: TypedText,
+    worker: TypedText,
+    reviewer: TypedText,
+    look: TypedText,
+    'look-max': TypedText,
+    hours: TypedText,
+    lines: TypedText,
+    verify: TypedText,
+    merge: TypedText,
+    only: TypedText,
+    'work-rules': TypedText,
+    'check-rules': TypedText,
+    setup: TypedText,
+    checks: TypedText,
+    after: TypedText,
+    'after-auto': TypedText,
+    'card-at': TypedText,
+    'quota-floor': TypedText,
+  } satisfies Record<keyof IterateTyped, typeof TypedText>)
+  .strict();
+
 const IpcActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('send-message'), channelId, text: z.string() }).strict(),
   z
@@ -399,6 +425,19 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       all: z.boolean().optional(),
     })
     .strict(),
+  // Done for the person who asked for it, or once they tap a card (daemon/iterate-asked.ts, security invariant 6).
+  z.object({ kind: z.literal('iterate-set'), id: z.string().min(1).max(40).optional(), typed: IterateTypedSchema }).strict(),
+  z
+    .object({
+      kind: z.literal('iterate-new'),
+      dir: z.string().min(1).max(4096),
+      host: z.string().min(1).max(200).optional(),
+      direction: z.string().max(60_000).optional(),
+      typed: IterateTypedSchema,
+    })
+    .strict(),
+  z.object({ kind: z.literal('iterate-start'), id: z.string().min(1).max(40).optional() }).strict(),
+  z.object({ kind: z.literal('iterate-resume'), id: z.string().min(1).max(40).optional() }).strict(),
   z.object({ kind: z.literal('iterate-jobs'), id: z.string().min(1).max(40).optional(), n: z.number().int().positive().max(99_999).optional() }).strict(),
   z.object({ kind: z.literal('task-status'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-stop'), topic: z.string().min(1).max(200) }).strict(),
@@ -612,6 +651,9 @@ export type IpcAction =
   | { kind: 'iterate-page-write'; text: string }
   | { kind: 'iterate-records'; id?: string; job?: string; all?: boolean }
   | { kind: 'iterate-jobs'; id?: string; n?: number }
+  | { kind: 'iterate-set'; id?: string; typed: IterateTyped }
+  | { kind: 'iterate-new'; dir: string; host?: string; direction?: string; typed: IterateTyped }
+  | { kind: 'iterate-start' | 'iterate-resume'; id?: string }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
   | { kind: 'sessions-search'; query: string; agent?: string; days?: number; limit?: number; tools?: boolean }
@@ -859,7 +901,10 @@ export interface TaskRow {
  */
 export type TaskVerdict = 'pass' | 'nits' | 'changes';
 
-/** Response body for iterate-hand-in, iterate-page, iterate-page-write, iterate-records and iterate-jobs: what to print, as it is. */
+/** What an agent does with an iteration for the person who asked for it. */
+export type IterateAskedAction = Extract<IpcAction, { kind: 'iterate-set' | 'iterate-new' | 'iterate-start' | 'iterate-resume' }>;
+
+/** Response body for every iterate command but list and show: what to print, as it is. */
 export interface IterateTextResult {
   text: string;
   /** Nothing was saved: the command fails, though what it prints is more than an error's one line. */
@@ -896,6 +941,8 @@ export interface IterateShowResult {
   direction?: string;
   page?: string;
   withheld?: string;
+  /** Every setting, a line each as `iterate set` takes it; withheld with those two, and absent from a gateway of 3.119.2 or before. */
+  settings?: string[];
   /** What its agents used, whole and by role, one a line; absent from a gateway of 3.113.0 or before. */
   usage?: string[];
   /** Finished jobs waiting for the person, and the latest records, one a line. */

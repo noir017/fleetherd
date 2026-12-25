@@ -46,7 +46,8 @@ import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type 
 import { dueNow, routinesOf } from '../core/iterate-routine.js';
 import { closedUntil, goalOf, nextOf } from '../core/iterate-when.js';
 import { titleOf } from '../core/iterate-text.js';
-import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
+import { typedRole } from '../core/iterate-typed.js';
+import type { IterateAskedAction, IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
 import type { ConversationId, QuotaPool, TurnUsage, TurnOutcome } from '../types.js';
@@ -74,7 +75,7 @@ import type { Workspace } from './workspace.js';
  * and are shown whole in the topic.
  */
 
-type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
+type IterateAction = Exclude<Extract<IpcAction, { kind: `iterate-${string}` }>, IterateAskedAction>;
 type DueStep = Exclude<Step, { do: 'wait' }>;
 type SendStep = Extract<Step, { do: 'send' }>;
 /** Whose turn it is with a step: the job's it is for, or 0 where it is for none under way. */
@@ -649,6 +650,12 @@ export class IterateService {
     });
   }
 
+  /** Who a role is now, as `iterate set` takes one, or why nobody. */
+  roleNow(it: Pick<Iteration, 'roles' | 'project'>, role: Role): string {
+    const r = this.resolve(it, role);
+    return r.ok ? typedRole({ follow: false, ...r.value }) : this.resolveText(r, it, role);
+  }
+
   resolveText(r: Extract<ResolvedRole, { ok: false }>, it: Pick<Iteration, 'project'>, role: Role): string {
     const locale = localeOf(this.deps.config);
     return tIterate(locale, `agent.${r.why}`, { role: tIterate(locale, `role.${role}`), agent: r.agent, host: it.project.host });
@@ -1147,9 +1154,9 @@ export class IterateService {
 
   /**
    * `fleetherd iterate …`, from an agent: what is due from it now, the list of jobs as far as `mayDo` lets it,
-   * the main agent's own page, or a look at what is going on. Never more: Start on the page is the yes for this
-   * iteration's three agents, so nothing an agent can reach may create, start, resume, accept or delete one, nor
-   * write for another of the three (AGENTS.md security invariant 6).
+   * the main agent's own page, or a look at what is going on. Never more, and nothing written for another of the
+   * three: what an agent does with one for the person who asks for it is iterate-asked.ts's, which has them tap where it
+   * must (AGENTS.md security invariant 6).
    */
   async handle(
     conversation: ConversationId | undefined,
@@ -1989,10 +1996,10 @@ export class IterateService {
   // ── the page's ──
 
   /** Stop the turns of a job that is called off, or without one all of an iteration that is over. */
-  stopTurns(it: Iteration, job?: number): void {
+  stopTurns(it: Iteration, { job, but }: { job?: number; but?: ConversationId } = {}): void {
     for (const { desk, n } of placesOf(it)) {
       const key = job === undefined || n === job ? this.keyOf(it, desk, n) : undefined;
-      if (key) this.stopTurn(key, 'stopped from the iteration page');
+      if (key && key !== but) this.stopTurn(key, 'stopped from the iteration page');
     }
   }
 

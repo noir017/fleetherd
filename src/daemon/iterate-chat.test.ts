@@ -88,7 +88,8 @@ describe('the main agent, in the main topic', () => {
       expect.stringContaining('`iterate add`'),
       expect.stringContaining('only the agent doing the job'),
       expect.stringContaining('only the agent checking'),
-      ...Array(6).fill(expect.stringMatching(/^no: .*only the person can start.*web page/)),
+      ...Array(2).fill(expect.stringMatching(/^no: .*only as a command.*only the person can do it.*web page/)),
+      ...Array(4).fill(expect.stringMatching(/^no: .*only the person can take a job.*web page/)),
     ]);
     expect(JSON.stringify(w.it)).toBe(before);
 
@@ -120,7 +121,7 @@ describe('the main agent, in the main topic', () => {
     );
     await w.until(() => w.posts.some((p) => p.includes('Not done')), 'the answer');
     const said = w.posts.find((p) => p.includes('Not done'))!;
-    expect(said).toMatch(/^\*\*Done, as the reply above says\*\*\n- #3 is moved\n- #4 is on the list[^]*\n\n\*\*Not done[^]*only the person can start[^]*there is no #9 on the list[^]*iterate add/);
+    expect(said).toMatch(/^\*\*Done, as the reply above says\*\*\n- #3 is moved\n- #4 is on the list[^]*\n\n\*\*Not done[^]*`iterate resume` is not done from a block[^]*there is no #9 on the list[^]*iterate add/);
     expect(titles(w).slice(0, 3)).toEqual(['#3 c', '#2 b', '#4 The footer is cut off']);
     // What it only shows is not done, and what it did by command and repeats is not done twice.
     const list = titles(w);

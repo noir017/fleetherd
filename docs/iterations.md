@@ -46,18 +46,18 @@ The rest is under **More settings**, and can be changed at any time on the itera
 - **What goes in by itself**: documents (the default), documents and [the paths you
   list](#code-that-goes-in-by-itself), or nothing.
 - **The project's own checks**: types, lint, tests, one command a line. They run before anything goes
-  in. The reviewer leaves them to the gateway, so with none entered here nobody runs them. Only a person
-  can enter a command, here and in the next field.
+  in. The reviewer leaves them to the gateway, so with none entered here nobody runs them. A command an
+  agent suggests, here and in the next field, counts [once you tap its card](#having-an-agent-change-it).
 - **Command that installs what it needs**. It runs about three times for each job: for the worker, for the
   reviewer, and before the project's checks. Each time the copy is emptied first, so that nothing an earlier
   job left there counts for this one. Left empty, the project's own `node_modules` is copied each time. The copies
   are git working trees, in which `.git` is a file: a command that puts something in `.git/hooks` has to ask for the
   place with `git rev-parse --git-path hooks`.
 - **Command once work is in**: none by default. It runs when what you accepted yourself is in, a deployment
-  for one. See [below](#a-command-once-work-is-in). Only a person can enter it.
+  for one. See [below](#a-command-once-work-is-in).
 - **Every job has to keep to** and **Every check has to do**: what holds for all of them, in your words. The first
   goes to the worker with every job, the second to the reviewer with every check, so that nobody has to repeat it.
-  Up to 4,000 characters each, and only a person can write them.
+  Up to 4,000 characters each.
 - **Daily summary at**, and **Wait when an agent's quota is under**: 30% unless you change it, and 0
   never waits.
 - **Direction**: one page on what the project is for, what "better" means here and in what order,
@@ -73,7 +73,8 @@ and it hands the page in again. If no draft comes, the main topic says why; writ
 send `/clear` there to have it tried again.
 
 **Start is your yes to these three agents.** They then start their turns without a card for each job.
-Nobody but you can create, start, change or delete an iteration, or take its work: no command does it.
+Nobody but you takes its work, ends or deletes one. Setting one up, changing it and starting it you can leave to an
+agent, [when you ask it to](#having-an-agent-change-it).
 Sub-agents one of the three proposes still wait for your tap on
 [the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
 conversation. The other way, only the main agent hears another agent, in the main topic
@@ -157,8 +158,7 @@ So where your `AGENTS.md` says to read the `README.md`, a change to a README wai
 
 ### Jobs that are not checked
 
-A typo or a changed sentence may not be worth a second agent. **Check** in the settings has three choices, and only you can
-change it:
+A typo or a changed sentence may not be worth a second agent. **Check** in the settings has three choices:
 
 - **Check every job**, as it is unless you change it.
 - **Not the simple ones, the main agent decides**: it may say of a job it picks that it needs no check, and has to say
@@ -192,8 +192,8 @@ project that nothing else depends on, where the checks say whether a job is any 
 - all of the project's own checks pass, those that failed before this change too.
 
 What agents go by, and everything whose name starts with a dot or is in such a directory (`.github`,
-`.env`), waits for you even if you list it. Only you can change the list, here on the page. Leave off it
-whatever decides what gets in: the scripts your checks run, and their configuration.
+`.env`), waits for you even if you list it. Leave off the list whatever decides what
+gets in: the scripts your checks run, and their configuration.
 
 ### Keeping one to some directories
 
@@ -290,7 +290,7 @@ it. There can be twenty.
 that it is skipped until the next time, and the page says so. What falls into a pause, or into the time before you press
 **Start**, is not made up for.
 
-Only you set any of this. The main agent can put a job on the list, but not say when, and `fleetherd iterate jobs` shows it the
+The time of a job and the routines only you set, on the page. The main agent can put a job on the list, but not say when, and `fleetherd iterate jobs` shows it the
 routines without a way to change them.
 
 ## Following along
@@ -323,7 +323,7 @@ routines without a way to change them.
 An agent anywhere on the gateway can look too, with `fleetherd iterate list`, `iterate show <id>`,
 `iterate page <id>` for what was found out, `iterate jobs <id>` for the list and `iterate records <id>` for the
 jobs so far (`iterate records <id> 12` tells everything about job 12). Only the worker does not get to see its own
-iteration's direction, page, list and records: you may have written there what only the reviewer is to
+iteration's direction, page, settings, list and records: you may have written there what only the reviewer is to
 go by, and the list and a record say how a job is checked. That keeps it from coming across them; it is no lock,
 because the files are on the same machine.
 
@@ -427,6 +427,34 @@ job, move it, cross off what an agent added, pause.
 
 Everything only you can do stays on the page, whoever asks for it.
 
+### Having an agent change it
+
+Everything under **Settings** an agent can change for you, and set up, start or go on with an iteration too. Say it to the
+one you are talking with, in any topic, or to the main agent in the main topic: *two jobs at a time, never wait for quota,
+and let src and test go in by themselves*. It runs
+
+```
+fleetherd iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test
+```
+
+`fleetherd help iterate set` lists all there is, and `fleetherd iterate show <id>` prints what it is now. `iterate new <dir>`
+sets one up with the same options, `iterate start <id>` and `iterate resume <id>` are **Start** and **Go on** on the page.
+
+- **In a turn you wrote something in** it is done at once.
+- **Out of a scheduled run, from a sub-agent or when another agent asked for it** a card comes up in that conversation first, with
+  what each thing was and what it becomes. Only its button counts. No tap within an hour is a no.
+- **Always on such a card**, whoever asks: the commands (what installs, the project's checks, the one once work is in and whether
+  that runs for what goes in by itself) and **Check none**. What is changed with them waits for the same tap.
+- If something on the card was changed elsewhere before you tapped, nothing is done, and you are told.
+- **Never**: those that pick, do and check the jobs, and their sub-agents; agents that come in through the
+  [MCP entrance](external-mcp.md); plugins; private agents. The main agent changes its own iteration alone.
+
+The main topic gets a line for each change: which agent, from which topic, and what became what. The main agent is not
+woken by it.
+
+What an agent is told by a page or a file it reads can mislead it, also in the middle of a turn of yours. It could then
+change a setting you did not ask for, though no command and not **Check none**. The line in the main topic is where you see it.
+
 ### Talking with the main agent
 
 The main topic is for that and nothing else. The work goes on beside your talk, picks and hands out new jobs while you
@@ -434,8 +462,9 @@ write, merges what is finished, and never cuts in. The code the main agent has i
 once it has finished what it is saying.
 
 In that topic the main agent can put a job on the list, move one, cross off one that an agent added or a scheduled task sent, pause, ask you
-something and suggest another direction. It cannot cross off what you added, nor start, go on, take or decline a job,
-set a time or a routine, change the settings, clear or delete anything: those are yours, on the page. An agent that cannot run commands
+something and suggest another direction. [When you ask it to](#having-an-agent-change-it) it changes the settings, starts
+and goes on. It cannot cross off what you added, nor take or decline a job,
+set a time or a routine, clear or delete anything: those are yours, on the page. An agent that cannot run commands
 does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
 it only shows you further up is not done.
 
@@ -508,7 +537,7 @@ service, build a preview.
   and with everything installed. The copy has no remote, and no branch is checked out. `ITERATE_COMMIT` is that commit and `ITERATE_JOBS` the numbers
   of the jobs, with spaces between them. The gateway's secret variables are not there, as in the project's checks.
 - **As whom**: as the user your agents run as, with everything that user can reach: ssh keys, other directories,
-  running services. No agent can write the command, change it or start it. What it calls is another matter: a
+  running services. An agent can write or change the command only with your tap on a card that shows all of it, and none can start it. What it calls is another matter: a
   `./deploy.sh` in the project is a file a job may change. A job you accept you have looked at; one that goes in by itself
   nobody has. So before you tick that box, keep the script out of [the paths that go in by
   themselves](#code-that-goes-in-by-itself), or outside the project.

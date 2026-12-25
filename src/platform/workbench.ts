@@ -1082,7 +1082,7 @@ export type IteratePanelError = { ok: false; error: string; conflict?: true };
 export type IteratePanelResult = { ok: true; detail: IteratePanelDetail } | IteratePanelError;
 export type IteratePanelPageResult = { ok: true; page: IteratePanelPage } | IteratePanelError;
 
-/** Every write here is a person's: no reverse command reaches one (security invariant 6). */
+/** Every write here is a person's: no reverse command reaches the panel (security invariant 6). */
 export interface IteratePanel {
   /** `problems` names state files that could not be read. */
   list(): { rows: IteratePanelRow[]; problems: string[] };

@@ -146,15 +146,37 @@ cannot steer or stop another's.
 **An iteration is the one exception** (`daemon/iterate-service.ts`, decided with the operator on
 2026-12-23). It starts turns of its three agents for days with no card, so the yes is given once, for
 all of it: pressing Start on its page. That covers the agents chosen for its three roles and nothing
-else, and only the person can change who they are, on the page or as the default in `/setting`. What
-keeps it that narrow:
+else, and only the person can change who they are: on the page, as the default in `/setting`, or by an agent they ask
+for it, as below. What keeps it that narrow:
 
-- Creating, starting, changing, going on, accepting, running the command for once work is in again and deleting come from the page's routes only
+- Accepting, turning down, running the command for once work is in again, ending, clearing and deleting, the direction of one that is there and its routines come from the page's routes only
   (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
   (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
   page of what was found out, the main agent's own notes, which nothing but itself goes by: `iterate page` with a
   text is taken from the main agent alone, always for its own iteration. A tool that did more would be an agent saying yes for
-  the person.
+  the person, but for the four below.
+- An agent sets one up, changes its settings, starts it and goes on with it **for the person** (`iterate new | set | start | resume`,
+  `daemon/iterate-asked.ts`; decided with the operator on 2026-12-25, who did not want to do each by hand on the page). Who may:
+
+  | who asks | what comes of it |
+  |---|---|
+  | an agent in a topic of the person's, in a turn they wrote something in (`TurnRunner.askedByPerson`) | it is done at once |
+  | the main agent in the main topic, in such a turn, for its own iteration alone | it is done at once |
+  | a scheduled run, a sub-agent, a turn another agent's message began, anything under a topic an outside caller opened or under the main topic | the person gets a card; no tap, a cancel, a timeout or a card that cannot be shown is a no |
+  | whoever picks, does or checks a job and every sub-agent under them, a caller of the MCP entrance, a plugin's message, a private agent | refused by name, and no card is shown |
+
+  Whoever asks, a card is waited for with what is run on the person's machine (`settings.setup`, `checks`, `after`, `afterAuto`,
+  coming or going) and with `verify: 'none'` (`needsTap`), and everything given in the same command waits with it: never half of
+  it first. The card has each thing whole with what it was and what it becomes, in a block that nothing in it closes, and a command
+  with characters nobody can see is not taken; only its button counts. After the tap all of it is looked at anew, and where one
+  thing the card showed is another by then nothing is done and they are told. What is checked of a change is what the page's
+  is (`daemon/iterate-edit.ts`, `core/iterate-request.ts`), private agents among it. Each one is told in the iteration's
+  main topic, with the agent, the topic and what became what, and logged; that line starts no turn and is no word of the
+  person's. A block at the end of a reply does none of it (`refuse.command`): it is read when the turn is over, and by then nobody can
+  tell who asked. What it costs: an agent that is misled in the middle of the person's own turn can change settings,
+  such as what goes in by itself or what every check has to do, or start an iteration they had set up. It cannot get at a command or do away with
+  the checks without their tap, and the main topic says what was done. Do not add a fifth to the four, do not have a tap count for the next
+  one, and do not take a scheduled run's or another agent's word that the person asked (`daemon/iterate-asked.test.ts`).
 - The list of jobs is the one thing both write (decided with the operator on 2026-12-24). In the topic where the
   person talks to it the main agent may add a job, put them in order, cross one off and pause
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
@@ -170,14 +192,14 @@ keeps it that narrow:
   or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
   page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
-  only stops what they started, so there is no command that goes on again. Starting, going on, taking a job or
-  turning it down, the settings, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
+  only stops what they started, and going on again is one of the four above. Taking a job or
+  turning it down, the direction, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
   that the person does that on the page, or it would look for another way. What a reply only shows
   is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
   to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
   it. What was not taken is said to the person in the topic, never to the agent.
-- When it works is the person's alone, on the page: how jobs are looked for and up to how many (`settings.look`), its hours,
-  the time of a job and its routines (`IteratePanelOp` `when`, `routine`, `routineDrop`). A routine starts agents again
+- The time of a job and its routines are the person's alone, on the page (`IteratePanelOp` `when`, `routine`, `routineDrop`);
+  how jobs are looked for and up to how many (`settings.look`) and its hours are settings like the others. A routine starts agents again
   and again on what is written in it, so no command, block or tool reaches one, not even for the main agent to add one
   the person asked for (`refuse.persons`); `iterate jobs` shows them. What the main agent finds by itself beyond the limit is refused as
   it is handed in (`core/iterate-picking.ts` `beyondRoom`), not only asked of it.
@@ -197,7 +219,7 @@ keeps it that narrow:
   and is never the person's word: it is under a gateway sender, so `personWrote` does not see it, it answers no question, is
   not among what they said and changes no direction (event `passed`), and after a clearing it has how things stand before it
   under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`), so
-  starting, going on, taking a job, the settings and the direction stay the person's whoever asks. What is left: an agent
+  taking a job and the direction stay the person's whoever asks, and the settings, starting and going on wait for their tap: such a turn is not one they wrote in. What is left: an agent
   misled in the middle of the person's turn can have a job added, the order changed or the loop paused. All of that is in the
   main topic and can be undone, and code still waits to be taken unless they said otherwise.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
@@ -226,16 +248,16 @@ keeps it that narrow:
   where they list paths on the page (`settings.paths`, 2026-12-24), a change of which every file is under one
   of them or is documentation, and only with every check of the project passing. What agents are run by, a
   skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
-  rules or the project's CI. No command, tool or hand-in reaches the list.
-- How many jobs are done at a time (`settings.lines`, 2026-12-25) is set on the page alone, like every other setting: each line is two
+  rules or the project's CI. The list is changed on the page or by `iterate set`, as above; no hand-in reaches it.
+- How many jobs are done at a time (`settings.lines`, 2026-12-25) is a setting like the others, and no hand-in's to change: each line is two
   more agents that nobody is asked about, and quota spent as much faster.
-- What its jobs may change at all (`settings.only`, 2026-12-25) is the person's to say as well, on the page alone, and
-  reaches no command, tool or hand-in (`core/iterate-only.test.ts`). It is held against every commit before that is checked,
+- What its jobs may change at all (`settings.only`, 2026-12-25) is the person's to say as well, on the page or by `iterate set`,
+  and no hand-in reaches it (`core/iterate-only.test.ts`). It is held against every commit before that is checked,
   or goes to its merge without a check (`core/iterate-reduce.ts` `committedAt`), by the names git has for what was changed,
   and once more against what a merge comes to, which does not go in without the person if it is anywhere else. It bounds
   what is committed, not what an agent can write to: do not describe it as a sandbox.
-- The command that runs once work is in (`settings.after`, 2026-12-24) is written, switched on for what goes in
-  by itself (`afterAuto`, off by default) and run again on the page alone. No reverse command, hand-in or block has a field for it,
+- The command that runs once work is in (`settings.after`, 2026-12-24) is written and switched on for what goes in
+  by itself (`afterAuto`, off by default) on the page, or by `iterate set` once the person tapped a card that shows it whole, and run again on the page alone. No hand-in or block has a field for it,
   and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets
   at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
   credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
@@ -243,10 +265,10 @@ keeps it that narrow:
   unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at, which is one that
 was not checked and went in by itself, `afterAuto` or not (`owesAfter`). It is started once. `Iteration.after.ran` is on the disk before
   that, and a gateway that finds it without a result calls the run failed and starts nothing.
-- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`), for one (`EntryBase.check`), or by
+- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`; by `iterate set` too, and none of them only with a tap), for one (`EntryBase.check`), or by
   letting the main agent say it of a simple job it hands in, with its reason (`verify: 'some'`). `needsCheck`
   (`core/iterate-check.ts`) is the one place that decides, and what the main agent said counts only while they let it. The
-  worker, the checker and everybody else have no way to it: no command, block or hand-in, and nothing that is said of a job which is
+  worker, the checker and everybody under them have no way to it: no command, block or hand-in, and nothing that is said of a job which is
   under way. A job without a check is on record as that, and never as one that passed (`core/iterate-check.test.ts` and
   `daemon/iterate-check.test.ts`, "nobody else"). Do not take an agent's word for a check, and do not have a check left out because
   its agent cannot be started, broke off or gave no verdict.

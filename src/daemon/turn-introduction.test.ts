@@ -148,6 +148,7 @@ describe('what goes before a person\'s words', () => {
       one.registry.route(inbound(text));
       await one.until(1);
       expect(one.registry.askedByPerson(key), text).toBe(theirs);
+      expect(one.registry.askedByPlugin(key), text).toBe(!theirs);
       one.registry.dispose();
     }
   });

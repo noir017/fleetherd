@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from '../core/i18n/iterate.js';
 import { handInBlocks, pageRefusal, parseHandIn } from '../core/iterate-hand-in.js';
+import { TYPED } from '../core/iterate-typed.js';
 import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';
@@ -265,6 +266,17 @@ describe('iterate on the command line', () => {
     expect(parse(['iterate', 'records', '--all'], iterateSpec)).toEqual({ kind: 'iterate-records', all: true });
   });
 
+  it('reads one long setting from stdin, and gives each the name the settings have for it', async () => {
+    for (const option of ['work-rules', 'check-rules', 'setup', 'checks', 'after']) {
+      expect(await parseAsync(['iterate', 'set', 'a1b2c3', `--${option}`, '-', '--lines', '2'], iterateSpec, piped('one\ntwo\n')), option).toEqual({ kind: 'iterate-set', id: 'a1b2c3', typed: { lines: '2', [option]: 'one\ntwo\n' } });
+    }
+    expect(await parseAsync(['iterate', 'new', '/srv/app', '--direction', '-'], iterateSpec, piped('Faster.\n'))).toEqual({ kind: 'iterate-new', dir: '/srv/app', direction: 'Faster.\n', typed: {} });
+    await expect(async () => parseAsync(['iterate', 'set', 'a1b2c3', '--setup', '-', '--after', '-'], iterateSpec, piped('x'))).rejects.toThrow(/only one argument may read from stdin/);
+    // Every one there is comes through commander, and the daemon knows it.
+    const all = Object.fromEntries(TYPED.map((name) => [name, `a ${name}`]));
+    expect(parse(['iterate', 'set', 'a1b2c3', ...TYPED.flatMap((name) => [`--${name}`, `a ${name}`])], iterateSpec)).toEqual({ kind: 'iterate-set', id: 'a1b2c3', typed: all });
+  });
+
   // The agents are told the command in core/i18n/iterate.ts, which cannot see this catalog.
   it.each(['en', 'zh-CN'] as const)('takes every command the %s messages show, and what they show is a hand-in or a page', async (locale) => {
     const shown = (['pick.handIn', 'pick.old', 'main.draft', 'main.pageHow', 'reviewer.handIn'] as const).flatMap((key) => [
@@ -328,12 +340,12 @@ describe('iterate on the command line', () => {
         kinds.push(parsed.ok ? parsed.hand.kind : `${command}: ${parsed.error}`);
       }
       // Named in a sentence, whole.
-      for (const [, command] of tIterate(locale, key).matchAll(/`fleetherd (iterate (?:move|jobs|records)[^`]*)`/g)) kinds.push(parse(command!.split(' '), iterateSpec).kind);
+      for (const [, command] of tIterate(locale, key).matchAll(/`fleetherd (iterate (?:move|jobs|records|set --|show|start|resume)[^`]*)`/g)) kinds.push(parse(command!.split(' '), iterateSpec).kind);
       return kinds;
     };
     expect(await read('pick.handIn')).toEqual(['next', 'decline', 'ask', 'iterate-page-write', 'none']);
     expect(await read('pick.old')).toEqual(['add']);
-    expect(await read('chat.how')).toEqual(['add', 'iterate-hand-in', 'iterate-jobs', 'iterate-jobs', 'iterate-records']);
+    expect(await read('chat.how')).toEqual(['add', 'iterate-hand-in', 'iterate-jobs', 'iterate-jobs', 'iterate-records', 'iterate-set', 'iterate-show', 'iterate-start', 'iterate-resume']);
     expect(await read('work.how')).toEqual(['unneeded']);
   });
 });
