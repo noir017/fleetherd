@@ -73,8 +73,8 @@ them there.) What it can do beyond answering reaches it the way any capability d
   session's agent (`sessions send <target> <text>`, see [Past conversations](conversation-history.md#sending-to-another-session)). A second
   skill, `super`, is linked beside it: how to split a job across [sub-agents](sub-agents.md) when
   you write `/super`. `iterate list` and `iterate show` read how an [iteration](iterations.md)
-  stands; the rest of `iterate` is how its three agents hand in their part. No command starts or
-  changes one.
+  stands; `iterate set`, `new`, `start` and `resume` [change one for you](iterations.md#having-an-agent-change-it) when you ask
+  for it, and the rest of `iterate` is how its three agents hand in their part.
 
 Antigravity (`agy`) has the tools too, because it runs as `agy acp`. See
 [`src/ipc/README.md`](../src/ipc/README.md) for why exactly these tools, and how the prompt injection
