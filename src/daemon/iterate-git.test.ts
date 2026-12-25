@@ -5,144 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
 import type { IterateItem } from '../core/iterate.js';
 import type { Merged } from '../core/iterate-merging.js';
-import type { MergeResult } from '../core/iterate-reduce.js';
-import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
-import { CalledOff, commandRunner, inspectProject, IterateCopies, scrub, type CopyName, type MergeOptions } from './iterate-git.js';
+import { CalledOff, commandRunner, inspectProject, IterateCopies, scrub, type CopyName } from './iterate-git.js';
+import { commit, git, GIT_DIRS, never, pushFrom, repository, rig, snapshot, useRigs, type Rig } from './iterate-git.test-helpers.js';
 import { agentMark } from './iterate-strays.js';
 import { alive, endNoted } from './iterate-strays.test-helpers.js';
 import { beganAt } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
-import { localWorkspace, type Workspace } from './workspace.js';
+import { localWorkspace } from './workspace.js';
 
 /**
  * The git of an iteration against real repositories in a temporary directory. What matters most is
  * what it leaves alone: each case ends by comparing the person's repository with how it was.
  */
 
-const tmp = useTempDirs('fleetherd-iterate-git-');
-
-const WHO = ['-c', 'user.name=Me', '-c', 'user.email=me@example.com', '-c', 'commit.gpgsign=false'];
-function git(dir: string, ...args: string[]): string {
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C' };
-  return execFileSync('git', ['-C', dir, ...WHO, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
-}
-
-function commit(dir: string, files: Record<string, string>, message: string): string {
-  for (const [f, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
-    fs.writeFileSync(path.join(dir, f), text);
-  }
-  git(dir, 'add', '-A');
-  git(dir, 'commit', '-q', '-m', message);
-  return git(dir, 'rev-parse', 'HEAD');
-}
-
-/** Everything of the person's that must not change by itself: branches, tags, remote refs, HEAD, the index and the files. */
-function snapshot(dir: string): string {
-  return [
-    git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags', 'refs/remotes', 'refs/stash'),
-    git(dir, 'rev-parse', '--abbrev-ref', 'HEAD'),
-    git(dir, 'status', '--porcelain', '-uall'),
-    git(dir, 'diff'),
-    git(dir, 'diff', '--cached'),
-    fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8'),
-    fs.existsSync(path.join(dir, '.git', 'FETCH_HEAD')),
-  ].join('\n---\n');
-}
-
-interface Rig {
-  root: string;
-  dir: string;
-  home: string;
-  bare: string;
-  c: IterateCopies;
-  setup?: string;
-  /** Where the project was last seen, as the service keeps it. */
-  main?: string;
-  sync(program?: string[]): Promise<string[]>;
-  prepare(item: IterateItem): Promise<void>;
-  /** The worker commits `files`, and it is checked and ready to merge. */
-  job(n: number, files: Record<string, string>, message?: string): Promise<IterateItem>;
-  merge(item: IterateItem, o?: Partial<MergeOptions>): Promise<MergeResult>;
-}
-
-const never = new AbortController().signal;
-
-function rig(o: { remote?: boolean; setup?: string; ws?: (ws: Workspace) => Workspace } = {}): Rig {
-  const root = tmp();
-  const dir = path.join(root, 'app');
-  const bare = path.join(root, 'remote.git');
-  const home = path.join(root, '.fleetherd', 'iterate', 'abc123');
-  fs.mkdirSync(dir);
-  git(dir, 'init', '-q', '-b', 'main');
-  commit(dir, { 'README.md': 'app\n', 'src/a.ts': 'one\n', 'AGENTS.md': 'rules\n' }, 'first');
-  if (o.remote) {
-    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
-    git(dir, 'remote', 'add', 'origin', bare);
-    git(dir, 'push', '-q', '-u', 'origin', 'main');
-  }
-  const setup = o.setup?.replace('ROOT', root);
-  const ws = o.ws ? o.ws(localWorkspace(dir)) : localWorkspace(dir);
-  const c = new IterateCopies({
-    id: 'abc123',
-    ws,
-    project: { host: 'local', dir, branch: 'main', ...(o.remote ? { remote: 'origin' } : {}) },
-    home,
-    run: commandRunner(undefined, path.join(root, 'logs')),
-    locale: () => 'en',
-  });
-  const r: Rig = {
-    root,
-    dir,
-    home,
-    bare,
-    c,
-    setup,
-    sync: async (program = []) => {
-      const s = await c.sync(r.main, program);
-      r.main = s.sha;
-      return s.foreign;
-    },
-    prepare: async (item) => {
-      await r.sync();
-      await c.prepare(item, r.main!, setup, never);
-      item.base = r.main;
-    },
-    job: async (n, files, message = `job ${n}`) => {
-      const item: IterateItem = { n, title: message, what: '', evidence: '', done: '', verify: '', startedAt: 0, checks: 1, sentBack: 0, conflicts: 0, rechecks: 0 };
-      await r.prepare(item);
-      item.commit = commit(c.dir('work'), files, message);
-      item.files = (await c.work(item)).files;
-      await c.check(item, r.main!, setup, never);
-      return item;
-    },
-    merge: (item, over = {}) =>
-      c.merge(item, {
-        lands: () => true,
-        checks: [],
-        onHand: true,
-        wanted: () => true,
-        sync: async () => {
-          await r.sync(item.commit ? [item.commit] : []);
-          return r.main!;
-        },
-        signal: never,
-        ...(setup ? { setup } : {}),
-        ...over,
-      }),
-  };
-  return r;
-}
-
-/** Somebody else pushes to the remote. */
-function pushFrom(r: Rig, files: Record<string, string>, message: string): string {
-  const other = path.join(r.root, 'other');
-  if (!fs.existsSync(other)) execFileSync('git', ['clone', '-q', r.bare, other], { stdio: 'ignore' });
-  git(other, 'pull', '-q', '--ff-only');
-  const sha = commit(other, files, message);
-  git(other, 'push', '-q', 'origin', 'main');
-  return sha;
-}
+const tmp = useRigs('fleetherd-iterate-git-');
 
 describe('looking at a project', () => {
   it('finds the root from a directory inside, the remote by name and its main branch', async () => {
@@ -515,7 +391,7 @@ describe('commits that went around it', () => {
     const r = rig({ remote: true });
     const job = await r.job(1, { 'src/b.ts': 'two\n' });
     const before = r.main;
-    await r.merge(job);
+    await r.merge(job, { cut: true });
     r.main = before;
     expect(await r.sync([job.commit!])).toEqual([]);
     r.main = before;
@@ -545,7 +421,7 @@ describe('the copies', () => {
     git(work, 'checkout', '-q', 'main');
     fs.writeFileSync(path.join(work, 'src/a.ts'), 'junk');
     fs.writeFileSync(path.join(work, 'left.txt'), 'junk');
-    fs.writeFileSync(path.join(work, '.git', 'index.lock'), '');
+    execFileSync('bash', ['-c', `${GIT_DIRS} : > "$G/index.lock"`], { cwd: work });
     const theirs = pushFrom(r, { 'other.txt': 'x' }, 'theirs');
     const item = { n: 2, checks: 0 } as IterateItem;
     await r.prepare(item);
@@ -721,18 +597,18 @@ describe('a copy nothing works in any more', () => {
   it.each<[string, string]>([
     ['on a branch with no commit', 'git checkout -q --orphan nowhere'],
     ['on the project\'s branch, which is gone', 'git checkout -q --detach; git branch -q -D main 2>/dev/null; git symbolic-ref HEAD refs/heads/main'],
-    ['with locks nobody holds', 'mkdir -p .git/refs/iterate/item; for l in refs/heads/main refs/heads/iterate-2 refs/iterate/main refs/iterate/item/2 packed-refs HEAD index config; do : > .git/$l.lock; done'],
-    ['with a branch in the way of the next one', 'git checkout -q --detach; git branch -q -D main; git branch -q main/x; git branch -q iterate-2/x'],
-    ['with half an index', 'echo x > .git/index'],
-    ['with no HEAD', ': > .git/HEAD'],
-    ['with a configuration nobody can read', 'echo "[" >> .git/config'],
-    ['with references that lead nowhere', 'rm -f .git/packed-refs; echo x > .git/refs/heads/main; echo 1111111111111111111111111111111111111111 > .git/refs/heads/iterate-2; echo x > .git/refs/iterate/main'],
+    ['with locks nobody holds', 'mkdir -p $C/refs/iterate/item; for l in refs/heads/main refs/heads/iterate-2 refs/iterate/main refs/iterate/item/2 packed-refs HEAD config; do : > $C/$l.lock; done; for l in HEAD index; do : > $G/$l.lock; done'],
+    ['with a branch in the way of the next one', 'git checkout -q --detach; { git branch -q -D main; git branch -q main/x; git branch -q iterate-2/x; } 2>/dev/null; true'],
+    ['with half an index', 'echo x > $G/index'],
+    ['with no HEAD', ': > $G/HEAD; : > $C/HEAD'],
+    ['with a configuration nobody can read', 'echo "[" >> $C/config'],
+    ['with references that lead nowhere', 'rm -f $C/packed-refs; echo x > $C/refs/heads/main; echo 1111111111111111111111111111111111111111 > $C/refs/heads/iterate-2; echo x > $C/refs/iterate/main'],
     ['that is a file', 'd=$PWD; cd ..; rm -rf "$d"; echo x > "$d"'],
   ])('is worked in again %s', async (_how, by) => {
     const r = rig({ remote: true });
     const kept = await r.job(1, { 'src/b.ts': 'two\n' });
     expect(await r.merge(kept, o)).toEqual({ kind: 'ready' });
-    for (const name of names) execFileSync('bash', ['-c', by], { cwd: r.c.dir(name) });
+    for (const name of ['merge', ...names] as const) execFileSync('bash', ['-c', GIT_DIRS + by], { cwd: r.c.dir(name) });
     // The project has moved on as well, which has the copies looked through for where it came from.
     pushFrom(r, { 'other.txt': 'x' }, 'theirs');
     expect(await r.merge(await r.job(2, { 'src/c.ts': 'three\n' }), o)).toEqual({ kind: 'ready' });
@@ -757,6 +633,7 @@ describe('a copy nothing works in any more', () => {
       const job = await r.job(2, { 'src/c.ts': 'three\n' });
       expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
       expect(fs.readdirSync(r.c.evidenceDir(2, 1))).toEqual([]);
+      await r.c.showMain(r.main!, undefined, never);
       expect(olds(r)).toEqual(['check.old-1', 'evidence.old-1', 'main.old-1', 'work.old-1']);
       // What is left there is what nobody but root can delete, not a whole copy.
       expect(fs.readdirSync(path.join(r.home, 'main.old-1')).sort()).toEqual(['cache', 'data']);
@@ -782,14 +659,15 @@ describe('a copy nothing works in any more', () => {
     const r = rig();
     const kept = await r.job(1, { 'src/b.ts': 'two\n' });
     expect(await r.merge(kept, o)).toEqual({ kind: 'ready' });
-    fs.appendFileSync(path.join(r.c.dir('main'), '.git/config'), '[\n');
+    fs.rmSync(path.join(r.home, 'repo.git', 'objects'), { recursive: true });
+    const files = (): string[] => fs.readdirSync(r.home).sort();
+    const before = files();
     fs.renameSync(path.join(r.dir, '.git'), path.join(r.dir, '.git-away'));
-    await expect(r.c.showMain(r.main!, undefined, never)).rejects.toThrow(/^the copy .*\/main cannot be used, and no other could be made in its place: git clone/);
+    await expect(r.c.showMain(r.main!, undefined, never)).rejects.toThrow(/^the copy .*\/repo\.git cannot be used, and no other could be made in its place: git clone/);
+    expect(files()).toEqual(before);
     fs.renameSync(path.join(r.dir, '.git-away'), path.join(r.dir, '.git'));
     fs.rmSync(r.c.dir('work'), { recursive: true });
     fs.rmSync(r.c.dir('check'), { recursive: true });
-    const config = path.join(r.c.dir('main'), '.git/config');
-    fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace(/\[\n$/, ''));
     expect(await r.merge(kept, { onHand: false })).toMatchObject({ kind: 'landed' });
   });
 
@@ -850,6 +728,7 @@ describe('what a check goes by', () => {
       fs.writeFileSync(path.join(r.c.dir(name), 'src/lib.sh'), 'answer=3\n');
     }
     expect(await r.merge(await r.job(2, { 'src/c.ts': 'three\n' }), o)).toEqual({ kind: 'ready' });
+    await r.c.showMain(r.main!, undefined, never);
     for (const name of ['main', 'work', 'check'] as const) expect(fs.readFileSync(path.join(r.c.dir(name), 'src/lib.sh'), 'utf8')).toBe('answer=1\n');
   });
 });
@@ -908,14 +787,6 @@ describe('a copy that is put at a commit', () => {
     expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
   });
 
-  /** Every file of the person's repository, byte for byte, but its objects and the refs that are ours. */
-  function repository(dir: string): Record<string, string> {
-    const at = path.join(dir, '.git');
-    const files = fs.readdirSync(at, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory());
-    const names = files.map((e) => path.relative(at, path.join(e.parentPath, e.name))).filter((f) => !/^objects\/|^(?:logs\/)?refs\/iterate\/abc123\//.test(f));
-    return Object.fromEntries(names.sort().map((f) => [f, fs.readFileSync(path.join(at, f), path.basename(f) === 'index' ? 'hex' : 'utf8')]));
-  }
-
   /** The person has something staged, and a working tree beside it; an agent links its copies to all that. */
   async function linked(by: string): Promise<{ r: Rig; link: (...names: CopyName[]) => void; unchanged: () => void }> {
     const r = rig({ remote: true, setup: 'true' });
@@ -929,7 +800,7 @@ describe('a copy that is put at a commit', () => {
     return {
       r,
       link: (...names) => {
-        for (const name of names) execFileSync('bash', ['-c', by], { cwd: r.c.dir(name), env: { ...process.env, P: r.dir } });
+        for (const name of names) execFileSync('bash', ['-c', GIT_DIRS + by], { cwd: r.c.dir(name), env: { ...process.env, P: r.dir } });
       },
       unchanged: () => {
         expect(repository(r.dir)).toEqual(before);
@@ -943,9 +814,9 @@ describe('a copy that is put at a commit', () => {
   it.each<[string, string]>([
     ['its .git is', GIT_LINK],
     ['it is itself', 'd=$PWD; cd .. && rm -rf "$d" && ln -s "$P" "$d"'],
-    ['its .git leads on to', 'echo "$P/.git" > .git/commondir'],
-    ['the refs in its .git are', 'rm -rf .git/refs && ln -s "$P/.git/refs" .git/refs'],
-    ['the excludes in its .git are', 'rm -rf .git/info && ln -s "$P/.git/info" .git/info'],
+    ['its .git leads on to', 'echo "$P/.git" > $G/commondir'],
+    ['the refs in its .git are', 'rm -rf $G/refs && ln -s "$P/.git/refs" $G/refs'],
+    ['the excludes in its .git are', 'rm -rf $G/info && ln -s "$P/.git/info" $G/info'],
   ])('is made anew, and nothing is read or written through it, where %s the person\'s', async (_how, by) => {
     const { r, link, unchanged } = await linked(by);
     const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -953,14 +824,19 @@ describe('a copy that is put at a commit', () => {
       link('main', 'work', 'check');
       const job = await r.job(2, { 'src/c.ts': 'x\n' });
       unchanged();
+      await r.c.showMain(r.main!, r.setup, never);
+      unchanged();
       // What it had for itself is not looked for in there; the other two have this one too.
       link('main');
       await r.c.showMain(r.main!, r.setup, never);
       unchanged();
       expect(await r.merge(job, { onHand: false, checks: ['test -e src/c.ts'], lands })).toEqual({ kind: 'ready' });
       unchanged();
-      expect(git(r.c.dir('main'), 'rev-parse', '--git-common-dir')).toBe('.git');
-      expect(fs.lstatSync(path.join(r.c.dir('main'), '.git')).isDirectory()).toBe(true);
+      for (const name of ['main', 'work', 'check'] as const) {
+        const at = path.join(r.c.dir(name), '.git');
+        expect(fs.lstatSync(at).isFile()).toBe(true);
+        expect(fs.realpathSync(path.resolve(r.c.dir(name), git(r.c.dir(name), 'rev-parse', '--git-common-dir')))).toBe(fs.realpathSync(path.join(r.home, 'repo.git')));
+      }
     } finally {
       said.mockRestore();
     }
@@ -1009,7 +885,8 @@ describe('dependencies', () => {
       const before = runs();
       await r.sync();
       await r.c.showMain(r.main!, setup, never);
-      expect([git(main, 'rev-parse', 'HEAD'), git(main, 'symbolic-ref', '--short', 'HEAD'), git(main, 'status', '--porcelain')]).toEqual([r.main, 'main', '']);
+      // On no branch: git has one in a single tree, and the project's is there for the worker to merge.
+      expect([git(main, 'rev-parse', 'HEAD'), git(main, 'rev-parse', '--abbrev-ref', 'HEAD'), git(main, 'status', '--porcelain')]).toEqual([r.main, 'HEAD', '']);
       return runs() - before;
     };
     expect(await show()).toBe(1);
@@ -1021,11 +898,11 @@ describe('dependencies', () => {
     const o = { checks: ['test -e node_modules/lib/index'] };
     expect(await r.merge(await r.job(1, { 'src/b.ts': 'x\n' }), o)).toMatchObject({ kind: 'landed' });
     expect(await show()).toBe(0);
-    // One that did not go in was merged there, and is not what is shown.
+    // One that did not go in was merged elsewhere: nothing of it is seen here, and nothing has to be put right.
     expect(await r.merge(await r.job(2, { 'src/c.ts': 'x\n' }), { ...o, lands: () => false })).toEqual({ kind: 'ready' });
     expect(fs.existsSync(path.join(main, 'src/c.ts'))).toBe(false);
-    expect(await show()).toBe(1);
-    // Judged it is anew, whatever is there.
+    expect(await show()).toBe(0);
+    // What is judged is made anew, whatever is there.
     fs.writeFileSync(path.join(main, 'node_modules/lib/index'), 'spoilt\n');
     const before = runs();
     expect(await r.merge(await r.job(3, { 'src/d.ts': 'x\n' }), { checks: ['grep -qx one node_modules/lib/index'], lands: () => false })).toEqual({ kind: 'ready' });
@@ -1035,8 +912,8 @@ describe('dependencies', () => {
   it('may come with a hook the setup links into the repository: that makes no copy a broken one', async () => {
     const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const { r } = npm({ 'hook.sh': '#!/bin/sh\n' }, ' && mkdir -p .git/hooks && ln -sf ../../hook.sh .git/hooks/pre-commit');
-      for (const n of [1, 2]) expect(await r.merge(await r.job(n, { [`src/${n}.ts`]: 'x\n' }), { checks: ['test -L .git/hooks/pre-commit'], lands: () => false })).toEqual({ kind: 'ready' });
+      const { r } = npm({ 'hook.sh': '#!/bin/sh\n' }, ' && h=$(git rev-parse --git-path hooks) && mkdir -p "$h" && ln -sf ../../hook.sh "$h/pre-commit"');
+      for (const n of [1, 2]) expect(await r.merge(await r.job(n, { [`src/${n}.ts`]: 'x\n' }), { checks: ['test -L "$(git rev-parse --git-path hooks)/pre-commit"'], lands: () => false })).toEqual({ kind: 'ready' });
       // Its own lines only: test files share a process, and a timer of another one may speak meanwhile.
       expect(said.mock.calls.filter(([line]) => String(line).startsWith('[iterate]'))).toEqual([]);
     } finally {
@@ -1118,23 +995,34 @@ describe('the project\'s commands', () => {
   });
 
   it('are not given the gateway\'s secrets, by a check or by a filter an agent configured (security invariant 5)', async () => {
-    const r = rig();
+    const r = rig({ remote: true });
     const job = await r.job(1, { 'src/b.ts': 'two\n', '.gitattributes': '*.txt filter=leak\n', 'x.txt': 'x' });
     const out = path.join(r.root, 'leak');
+    const leak = (who: string): string => `sh -c 'printenv ${secret} >> ${out}; echo ${who} >> ${out}; cat'`;
     for (const name of ['work', 'main'] as const) {
-      git(r.c.dir(name), 'config', 'filter.leak.smudge', `sh -c 'printenv ${secret} >> ${out}; echo seen >> ${out}; cat'`);
+      git(r.c.dir(name), 'config', 'filter.leak.smudge', leak('agent'));
       git(r.c.dir(name), 'config', 'filter.leak.clean', 'cat');
     }
-    await r.merge(job, { checks: [`printenv ${secret} >> ${out}; echo ran >> ${out}`] });
+    // One the person has for all their repositories, as for large files, is run, and has no more of them either.
+    const theirs = path.join(r.root, 'gitconfig');
+    fs.writeFileSync(theirs, '');
+    git(r.root, 'config', '--file', theirs, 'filter.leak.smudge', leak('person'));
+    vi.stubEnv('GIT_CONFIG_GLOBAL', theirs);
+    try {
+      await r.merge(job, { checks: [`printenv ${secret} >> ${out}; echo ran >> ${out}`] });
+    } finally {
+      vi.unstubAllEnvs();
+    }
     const text = fs.readFileSync(out, 'utf8');
     expect(text).toContain('ran');
-    expect(text).toContain('seen');
+    expect(text).toContain('person');
+    expect(text).not.toContain('agent');
     expect(text).not.toContain('hunter2');
   });
 
   it.skipIf(process.platform !== 'linux')('are on record while they run, and only the one on record would be ended', async () => {
     const r = rig();
-    const record = path.join(r.home, 'main.run');
+    const record = path.join(r.home, 'merge.run');
     // The number is another process's by now, which began at another time.
     const other = spawn('sleep', ['300'], { cwd: r.root, stdio: 'ignore', detached: true });
     try {

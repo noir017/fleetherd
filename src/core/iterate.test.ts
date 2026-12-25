@@ -728,7 +728,9 @@ describe('the shelf', () => {
     const l = running().finish('aaa1').finish('aaa2').picks();
     l.send({ type: 'accept', n: 1 });
     expect(landingOf(l.it, {})?.n).toBe(1);
-    for (const desk of ['main', 'pick'] as const) expect(landingOf(l.it, { busy: { [desk]: true } })).toBeUndefined();
+    // Whoever is at work in a copy, the gateway merges in one of its own.
+    for (const desk of ['main', 'pick', 'worker', 'reviewer'] as const) expect(landingOf(l.it, { busy: { [desk]: true } } as Facts)?.n).toBe(1);
+    expect(landingOf(l.it, { offline: true })).toBeUndefined();
     l.send({ type: 'merged', n: 1, result: { kind: 'landed', sha: 'mmm1' } });
     expect(l.flat.shelf.map((i) => i.n)).toEqual([2]);
     expect(l.flat.phase).toBe('prepare');
@@ -854,7 +856,7 @@ describe('waiting', () => {
     expect(quotaHold([{ id: 'a', remaining: 0, readAt: T0 - ITERATE.quotaRecheckMs }], 10, T0)).toBeUndefined();
   });
 
-  it('waits for the machine, for a busy agent, and for the copy the main agent reads', () => {
+  it('waits for the machine, for a busy agent, and for nobody to merge: that is done in a copy of the gateway\'s own', () => {
     const l = running();
     expect(l.step({ offline: true })).toEqual({ do: 'wait', why: 'machine' });
     // Not at its other desk either: the copy it reads is put at the latest commit for whoever picks.
@@ -862,7 +864,7 @@ describe('waiting', () => {
     l.picks();
     expect(l.step({ busy: { worker: true } })).toMatchObject({ do: 'wait', why: 'busy', role: 'worker' });
     l.prepared().commits().judged('pass');
-    for (const desk of ['main', 'pick'] as const) expect(l.step({ busy: { [desk]: true } })).toMatchObject({ do: 'wait', why: 'busy', role: 'main' });
+    for (const desk of ['main', 'pick'] as const) expect(l.step({ busy: { [desk]: true } })).toMatchObject({ do: 'merge', n: 1 });
   });
 
   it('tries a failing step after 1, 5 and 15 minutes, gives the job up, and pauses after five in a row', () => {

@@ -80,8 +80,9 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `iterate-service.ts` | [Iterations](#iterations): asks `core/iterate.ts` what is due, does it, feeds the answer back; the hooks that tell it a turn is over, the messages to its three agents, their hand-ins |
 | `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged. A file of an older version is written in this one's shape as it is loaded, and kept beside it as it was (`<id>.json.v2`): once, never written over, gone with the iteration |
-| `iterate-git.ts` | The three copies an iteration works in on the project's machine, merging, the project's own checks, landing, and commits that went around it |
-| `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
+| `iterate-git.ts` | What an iteration does with the copies it works in on the project's machine: putting them at a commit, merging, the project's own checks, landing, keeping what passed, and commits that went around it |
+| `iterate-repo.ts` | The one repository those copies are working trees of: the way in for every command, making it, making it anew, and what an older version left |
+| `iterate-tree.ts` | The names of the copies (`copyDir`), and the scripts for them and their repository |
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
 | `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
 | `iterate-topics.ts` | Whose topic is which: every one an iteration has or had, opening those of a job as its agents are needed, and the jobs' cards in the main one |
@@ -877,7 +878,7 @@ the `gen` it was started under and is dropped once that has moved on.
 ```
 hook, command, click, timer ─► poke ─► pump ─┬─ a turn that was owed is over ─► collect ─► reduce
                                              └─ stepsOf ─► send │ pick │ begin │ prepare │ merge ─► reduce
-a job the person took ─► land, beside it, one at a time in the copies
+a job the person took ─► land, beside it, one at a time in the copy the gateway merges in
 ```
 
 **When a turn is over** is the question that goes wrong first. A hook fires before its turn has
@@ -896,10 +897,14 @@ left running does so only while nothing is committed or handed in. A hand-in end
 - **A machine that is away is waited for**, with nothing counted, and neither is a copy that cannot be
   read in the first five minutes: a link takes that long to be known as down. A machine or an agent
   that is gone from the configuration is a pause, because it does not come back by itself.
-- **The copies are used by one at a time** (`inCopies`). Preparing, checking, merging, landing an
-  accepted job and handing whoever picks its opening share one queue. A step in it is called off when
-  what is due changes under it; a job being landed is not. The main agent reads the copy that is merged
-  in, at both its desks, so nothing is merged while it is at work at either.
+- **Each copy is used by one at a time, and no copy waits for another** (`inCopy`). Preparing has `work/`, a check
+  `check/`, merging and landing `merge/`, and showing the main agent the project `main/`, with the message to whoever
+  picks. So a merge waits for nobody's turn: `merge/` is the gateway's alone. A step is called off when what is due
+  changes under it; a job being landed is not. Two things have a queue across all of them: the look at the project
+  (`sync`), or two would report the same commit twice, and what is written that all copies go by, which
+  `IterateRepo` sees to itself (`shared`).
+- **What went in is shown to the main agent as soon as nobody is at work in `main/`** (`catchUp`): not by the merge, as
+  it was when both used one copy, and never under an agent that is reading there.
 - **Picking goes on beside a job, the gateway's own steps do not.** One pump does them one after another, a job's before
   the picking's. Three things are waited for each by itself, and none calls another off.
 - **The main topic is put in the project with the first picking** (`seatMain`), without a word: nothing is asked there
@@ -907,7 +912,7 @@ left running does so only while nothing is committed or handed in. A hand-in end
   there was a draft its agent is there already, and stays.
 - **After Start no turn of the loop's runs in the main topic**, and nothing of the loop waits for the talk there to go quiet: it picks
   and hands out while the main agent answers. That agent reads the copy in `main/`, so a picking that begins
-  meanwhile takes it as it is (`showMain`), and a merge waits for the end of that turn, not of the talk.
+  meanwhile takes it as it is (`showMain`).
 - **Only the person clears the main topic** (`clearChat`), at once, with no turn before it or after it. The state says
   what is still to be done (`Iteration.chat`): `clear` until the conversation is a new one with the role's settings, which
   the next gateway process does if this one goes away, and `brief` until the agent has been told how things stand,
@@ -927,13 +932,68 @@ left running does so only while nothing is committed or handed in. A hand-in end
 **What it may do to the project** (`iterate-git.ts`, where each rule stands beside its command). The
 person's repository is read, and written in three places: refs of its own under `refs/iterate/<id>/`, the
 branch on the remote, and the branch in the repository when there is no remote. Never by force, never
-over changes, never through a hook or a setting of theirs. Everything else happens in three clones
-without a remote under `~/.fleetherd/iterate/<id>/` on the project's machine. An agent there can still
-read the machine's git credentials. The clones keep it from pushing by accident; commits that came from
-one and went in around the program are found afterwards, and pause it.
+over changes, never through a hook or a setting of theirs. Everything else happens in one repository
+without a remote on the project's machine, and in working trees of it:
+
+```
+~/.fleetherd/iterate/<id>/
+  repo.git                    bare; its objects are hard links to the project's
+  repo.git/fleetherd/         the same repository as the gateway goes by it, with a configuration of its own
+  repo.git/worktrees/fleetherd-<copy>/   what git keeps of one copy; any other name in there is a tree an agent added
+  main                        read by the main agent, at both its desks
+  merge                       the gateway's alone: merging, and the project's checks on the result
+  work, check                 the worker's and the reviewer's; work-2 and check-2, work-3 and check-3 for further lines
+```
+
+`copyDir(name, line)` is the one place that makes these names, and `COPY_DIRS` has all of them. An agent there can still
+read the machine's git credentials. That there is no remote keeps it from pushing by accident; commits that came from
+there and went in around the program are found afterwards, and pause it.
+
+**All copies share what git keeps, and an agent can write to it from any of them.** What follows from that:
+
+- **The gateway's git goes by none of an agent's settings.** `git config` in one copy sets it for all, and so do hooks.
+  `GIT_COMMON_DIR` is `repo.git/fleetherd` for every command of the gateway's: links to all of the repository but its
+  configuration and its hooks. What an agent set stays set, for the agents. Only where nobody can read that
+  configuration any more is it written over with the one beside it.
+- **Every job has a branch of its own, and the project's branch is checked out nowhere.** git has a branch in one tree
+  only, and moving one under a tree that has it makes all that is new look like changes of whoever sits there. So `main/`
+  is at a commit on no branch, and before the gateway moves a branch, whoever has that checked out is put at the
+  commit it was at (`MOVE`). The project's branch moves when a job is prepared or handed back, never in between: what a
+  worker merges is then what its job is compared with. **With several lines it will move under the others**, and the
+  files of a job have to be told from where it left the project's branch last, not from its `base` alone.
+- **Clearing away for one copy must not reach into another** (`SETTLE`). A lock is deleted when it is the same one two
+  seconds later, since git holds none for that long; one that comes and goes is somebody at work. A working tree an agent
+  added goes when nobody of the iteration is at work, when its own files are gone, or with the copy it stands in: the
+  agents are told to compare with the old code in such a tree, and one may be in the middle of that. Those of the
+  gateway's are never dropped, and are locked against `git worktree prune`.
+- **What a setup left beside the commit is ignored in all copies** (`INSTALLED`), by one file in which each copy has a
+  part of its own, written anew with each install. Lines that somebody else put there stay.
+- **`git stash` is shared**, which the worker is told.
+
+**Commits that went around it** (`foreignIn`) cannot be told by which copy has them any more, since every commit is in all
+of them. So it goes by who put one there (`MADE`): what is on any branch or on record in any copy counts as an agent's,
+and what does not is the gateway's own doing, its merges (`refs/iterate/landing` and all that `merge/` was ever at) and the
+project's commits. That takes in what is committed in `main/`, which it did not before. When a tree, a clone or a whole
+repository goes, the commits made there go on record in `repo.git/logs/HEAD` first (`NOTE`), or nothing would know them
+when they turn up; a job's commit has a ref of its own as well (`refs/iterate/item/<n>`), for good.
+
+**What passed its check is in the person's repository**, as `refs/iterate/<id>/job/<n>`, from before its merge is tried
+until its job is off the list (`keepResults`). It is the only copy that no agent works in, so all of
+`~/.fleetherd/iterate/<id>/` can go and what waits for the person can still be taken. It is looked at with every look
+at the project, for what is missing and for what is over, so a gateway that went away in between is made up for, and a
+job that is under way again keeps its earlier one. Where one cannot be kept (a full disk, a directory of another
+user's), the job is not held up: it goes in if it may. If it would wait, it is on the shelf as blocked, with the
+reason, so that the person knows it is in one place only, and it is tried again each time.
+
+**An iteration of 3.117.0 or before has three clones**, and goes on without a pause. The order is what makes it safe to be cut off
+anywhere: first what waits for the person is kept in their repository, and nothing is touched while that fails; then
+`repo.git` is made beside the clones; then each clone becomes a working tree when it is next put at a commit. Until
+then a clone is used as it is, so a worker in the middle of a job notices nothing (`at` in `iterate-tree.ts` tells one
+from the other). What was committed in a clone goes on record before it is deleted. One that is broken, or leads
+elsewhere, is not read, and what only that had is said to be lost in the log.
 
 **A copy holds a commit, what was installed for it, and nothing else** (`IterateCopies.place`). Each time
-one is put at a commit, everything in it but `.git` is deleted, the commit is checked out, and the setup
+one is put at a commit, everything in it is deleted, what git kept of it is written anew, the commit is checked out, and the setup
 command runs from its start: what a check says, or the checker sees, must not depend on what the copy was
 used for before. A build directory of the job before made a broken job pass and a good one fail
 (2026-12-23). What was installed is no exception. An older version kept it for as long as it could tell that
@@ -942,8 +1002,9 @@ nothing had changed, and was wrong in one more way each time it was looked at: `
 into a submodule, and a setup that only starts something leaves no file to go by. So do not bring that back;
 what makes an install quick is the package manager's own cache. A job has it run three times (worker,
 checker, merged result), and once more for each time its checks are run without it. The one that is not done
-over is for the main agent to read `main/` at the commit it is at already (`stands`), a job that has just
-gone in above all; what is judged there always begins with `place`.
+over is for the main agent to read `main/` at the commit it is at already (`stands`); nothing is judged there. What was
+installed takes most of the room, so it goes when it is not needed: from `merge/` with the merge, from `work/` and
+`check/` when their job is over (`leave`), which leaves the code there and what nobody committed.
 
 Within one run the checks share what they make, so a check that is run again is run with those before it.
 Nothing outside the copy is cleared: a global cache, a database, `/tmp`, a server that a check left running.
@@ -952,23 +1013,27 @@ without the job, there and then. An install that fails is judged the same way (`
 doing only when the project installs without it at that moment and it fails once more, or a network that was
 away for a minute would cost a job.
 
-**Nothing goes into a copy that is none** (`guarded`). An agent can put a link to the project in the place of
-its copy, of the `.git` in there, or of something git writes to in that, and `commondir` does the same without
-a link. What is done to the copy is done to the person's repository then: their `config` and `HEAD` were
+**Nothing goes into what is not the iteration's own** (`guarded`). An agent can put a link to the project in the place of
+its copy, of the repository, or of something git writes to in that, and a `.git` file, `commondir` or `alternates` do the
+same without a link. What is done to the copy is done to the person's repository then: their `config` and `HEAD` were
 written over that way, and their index deleted. So every git command and every script for a copy runs behind
-one check that all of these are its own (`OWN`, `iterate-tree.ts`). One that is not is put aside as it stands,
-and nothing is read from it, not even what waits on the shelf. Links in `.git/hooks` are left alone: many a
-project's own setup makes them.
+one check that all of it is its own (`OWN` and `at`, `iterate-tree.ts`): a copy's `.git` may lead to this iteration's `repo.git`
+and nowhere else, and that may have objects from elsewhere only where the project itself does. A repository that is not is
+put aside as it stands, and nothing is read from it. A copy that is not is put aside alone. Links in `hooks` are left
+alone: many a project's own setup makes them. A setup that writes to `.git/hooks` by that name fails, since `.git` is a
+file in a working tree; `git rev-parse --git-path hooks` names the place in either.
 
-**A copy that cannot be used is made anew** (`mended`), the first time that check, git or a deletion fails in
-it: a branch without a commit, a configuration nobody can read, files of root's that a container left. Trying
-again later would meet the same, and the ways an agent can leave one in are more than can be put right
-one by one. The new one is whole before it takes the old one's place, so a project that cannot be cloned
-at the moment costs nothing. It takes along what only the old one had (the jobs on the shelf are kept in
-`main/`), and what cannot be deleted of that stays beside it as `<copy>.old-<n>`, named in the log. When
-no other can be made the step fails with a sentence for the person (`copy.stuck`), which its record and
-the pause after five of those show. Deleting an iteration never waits for a file it cannot delete, nor for
-a project that is gone: the page says what is left, and where.
+**A repository nothing works in any more is made anew, all of it** (`mended`), when that check, git or a deletion fails in
+it for the second time: the first may have been an agent's git at the same reference. Trying again later would meet the
+same, and the ways an agent can leave one in are more than can be put right one by one. The new one is whole before it
+takes the old one's place, so a project that cannot be cloned at the moment costs nothing. The copies follow into it
+(`FOLLOW`): each keeps its files, its branch and its commit, though nothing is staged any more, so an agent at
+work in one goes on. When the old one is gone altogether there is nothing to follow, and a job that was under way is
+lost like one whose agent broke down; what passed its check is not. A single copy needs none of that, since each is made
+anew every time it is put at a commit. What cannot be deleted of it, as files of root's that a container left, stays
+beside it as `<copy>.old-<n>`, named in the log. When no repository can be made the step fails with a sentence for the
+person (`copy.stuck`), which its record and the pause after five of those show. Deleting an iteration never waits for a file it
+cannot delete, nor for a project that is gone: the page says what is left, and where.
 
 **What an agent leaves running** (`iterate-strays.ts`) is written to the log and left alone. The gateway sends
 no signal to a process it found by looking. The first agent to need a tunnel, a build daemon or a terminal
@@ -1068,7 +1133,9 @@ the files are its own user's.
 `iterate-service*.test.ts` run the loop against real repositories with scripted agents, and take the
 gateway away in every phase. They are several files because the tests of one run one after another; what they share is
 `iterate-world.test-helpers.ts`; `iterate-flow.test.ts` is about picking several jobs beside one that is done, and
-`iterate-chat.test.ts` about the main topic. `iterate.integration.test.ts` does the copies through the real helper.
+`iterate-chat.test.ts` about the main topic. The copies have three: what one has to be is in `iterate-git.test.ts`, what they
+share in `iterate-repo.test.ts`, and how three clones become that in `iterate-moved.test.ts`.
+`iterate.integration.test.ts` does them through the real helper.
 
 ## `TurnRunner`
 

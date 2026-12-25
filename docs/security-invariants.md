@@ -208,13 +208,16 @@ keeps it that narrow:
   skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
   rules or the project's CI. No command, tool or hand-in reaches the list.
 - The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
-  evidence, or about another commit than the one checked, does not merge.
+  evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
+  git settings of its own (`daemon/iterate-repo.ts`), and takes a job by the id of its commit from the state, never by a
+  name: neither a branch of the repository all copies share nor `refs/iterate/<id>/job/<n>` in the person's can be moved
+  to have something else merged.
 
 **That last part guards against mistakes, not against intent.** The three run as the same system user
 as every other agent on their machine: any of them can read that user's git credentials and push
 itself. The gateway notices afterwards. Each time it looks at the project's branch it compares the new
-commits, by id and by patch, with what was committed in its copies, and pauses the iteration over one
-it did not merge itself. A change altered first, or pushed to another branch or repository, goes
+commits, by id and by patch, with what was committed in any of its copies, the main agent's included, and pauses the
+iteration over one it did not merge itself. A change altered first, or pushed to another branch or repository, goes
 unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. The same
 goes for the worker and the direction, the page, the list and the records: the commands do not show it those of
 its own iteration, the files are there to be read. Tell

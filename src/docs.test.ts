@@ -19,7 +19,7 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
   1: ['src/daemon/agent-acp.ts', 'src/core/permission-levels.ts', 'src/core/settings.ts'],
   2: ['src/ipc/protocol.ts', 'src/ipc/server.ts', 'src/daemon/handover.ts', 'src/daemon/conversation-token-registry.ts'],
   3: ['src/daemon/attachment-io.ts'],
-  4: ['src/config/load.ts', 'src/daemon/settings-store.ts', 'src/daemon/iterate-git.ts'],
+  4: ['src/config/load.ts', 'src/daemon/settings-store.ts', 'src/daemon/iterate-repo.ts'],
   5: [
     'src/remote/binaries.ts',
     'src/daemon/remote-hosts.ts',

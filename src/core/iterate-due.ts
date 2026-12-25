@@ -62,7 +62,7 @@ export function stepsOf(it: Iteration, facts: Facts, now: number): Steps {
   return { main: clearStep(it, facts), line: lineStep(it, facts, now), pick: pickStep(it, facts, now) };
 }
 
-/** What to do next of them. A job goes before the picking of others: they share a copy, and the picking has it for long. */
+/** What to do next of them. A job goes before the picking of others, which takes long and needs nothing of it. */
 export function firstOf(steps: Steps): Step {
   return [steps.main, steps.line, steps.pick].find((s) => s.do !== 'wait') ?? waitNow(steps);
 }
@@ -76,16 +76,12 @@ export function waitNow({ main, line, pick }: Steps): Step {
   return [line, pick, main].find((s) => s.do !== 'wait' || !(s.why === 'turn' && s.role === undefined)) ?? line;
 }
 
-/** The copy the gateway merges in is the one the main agent reads, at either of its desks. */
-const readsMain = (facts: Facts): boolean => facts.busy?.main === true || facts.busy?.pick === true;
-
 /**
- * The accepted job to land next, whatever the loop is doing: it needs only the gateway's own copy.
- * Answer: `merged` without a `gen`, or nothing, and it is tried again.
+ * The accepted job to land next, whatever the loop is doing and whoever is at work: it needs only the copy that is the
+ * gateway's own. Answer: `merged` without a `gen`, or nothing, and it is tried again.
  */
-export function landingOf(it: Iteration, facts: Facts): IterateEntry | undefined {
-  if (it.status === 'draft' || facts.offline || readsMain(facts)) return undefined;
-  return shelfOf(it).find((i) => i.shelf === 'accepted');
+export function landingOf(it: Iteration, facts: Pick<Facts, 'offline'>): IterateEntry | undefined {
+  return it.status === 'draft' || facts.offline ? undefined : shelfOf(it).find((i) => i.shelf === 'accepted');
 }
 
 /** Not before the topic was put in the project: that begins it anew by itself. */
@@ -127,8 +123,8 @@ function copyStep(it: Iteration, phase: LinePhase & ('prepare' | 'merge'), facts
   const { notBefore, gen, n } = it.lines[0]!;
   if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: 'retry', until: notBefore };
   if (!jobOf(it)) return { do: 'wait', why: 'turn' };
-  // Each works in a copy an agent may still be busy in: the worker's, or the one the main agent reads.
-  if (phase === 'prepare' ? facts.busy?.worker : readsMain(facts)) return { do: 'wait', why: 'busy', role: phase === 'prepare' ? 'worker' : 'main' };
+  // Only that is done in a copy an agent may still be busy in. The gateway has one of its own to merge in.
+  if (phase === 'prepare' && facts.busy?.worker) return { do: 'wait', why: 'busy', role: 'worker' };
   return { do: phase, gen, n };
 }
 
