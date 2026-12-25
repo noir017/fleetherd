@@ -310,7 +310,7 @@ describe('a change', () => {
     const said = await d.run('notes', set({ lines: '2', 'work-rules': 'a\nb', worker: 'alpha' }, w.id));
     expect(said).toBe(`changed in "app" (${w.id}), and said so in its main topic:\n- worker: default → alpha\n- lines: 1 → 2\n- work-rules: "" → a ⏎ b`);
     expect(w.posts.slice(posts)).toEqual([
-      '**Settings changed** by alpha in [My  notes ](?t=notes), when you asked for it there\n\n**Worker**: the default (`beta,small`) → `alpha`\n\n**Jobs at a time**: 1 → 2\n\n**For every job**, was:\n```\nnone\n```\nbecomes:\n```\na\nb\n```',
+      '**Settings changed** by alpha in [My  notes ](?t=notes), when you asked for it\n\n**Worker**: the default (`beta,small`) → `alpha`\n\n**Jobs at a time**: 1 → 2\n\n**For every job**, was:\n```\nnone\n```\nbecomes:\n```\na\nb\n```',
     ]);
     expect(log.mock.calls.map(String).filter((l) => l.includes(': set by '))).toEqual([
       `[iterate] ${w.id}: set by alpha in web#main#notes, asked by the person: worker "default" → "alpha", lines "1" → "2", work-rules "" → "a\\nb"`,
@@ -386,7 +386,7 @@ describe('one that is set up and started so', () => {
     w.says('main', 'start it', async () => (said = await d.run(main, { kind: 'iterate-start' })));
     await w.until(() => w.to('pick').length > 0, 'jobs are picked');
     expect([said, w.stopped]).toEqual([`"app" (${id}) is started`, []]);
-    expect(w.posts.some((p) => p.startsWith('**Started** by The main agent, here'))).toBe(true);
+    expect(w.posts.some((p) => p.startsWith('**Started** by the main agent here, when you asked for it'))).toBe(true);
   }, LONG);
 });
 
