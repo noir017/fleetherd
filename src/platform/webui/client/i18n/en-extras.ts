@@ -690,7 +690,7 @@ export const enExtras = {
   'iterate.when.always': 'Whenever hardly any is left',
   'iterate.when.atTimes': 'At set times',
   'iterate.when.never': 'Never, only do what comes from elsewhere',
-  'iterate.when.alwaysHint': 'Once only one is lined up, the main agent looks for more. What you add, routines and what scheduled tasks bring do not count towards the limit.',
+  'iterate.when.alwaysHint': 'Once hardly any is lined up, the main agent looks for more. What you add, routines and what scheduled tasks bring do not count towards the limit.',
   'iterate.when.atTimesHint': 'Each time it looks once, until as many are lined up as you say. A time that is missed is made up for within an hour. What you add does not wait for it.',
   'iterate.when.neverHint': 'What you add is still worked out and done, and so are routines and what scheduled tasks bring.',
   'iterate.when.perDay': 'New jobs a day, at most',

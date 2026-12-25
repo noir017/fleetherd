@@ -109,6 +109,53 @@ describe('several iterations of one project', () => {
     await w.until(() => landed(w, a) === 1, 'the first in');
   }, LONG);
 
+  it.each([1, 2] as const)('do what else there is to do while one waits to merge: %i at a time', async (lines) => {
+    const w = new World();
+    const held = gate();
+    const [a, b] = [await make(w, 'one', { ...LANDS, checks: ['check'] }), await make(w, 'two', { merge: 'ask', lines })] as const;
+    let checks = 0;
+    w.command = async () => {
+      checks++;
+      await held.wait;
+      return 0;
+    };
+    team(w, 1, ({ name }, n) => ({ [`src/${name}-${n}.ts`]: 'x\n' }));
+    await start(w, a);
+    await w.until(() => checks === 1, 'the first in its checks');
+    const pick = w.acts.pick;
+    w.acts.pick = async (turn, n) => {
+      if (of(w, b).items < 2) for (const i of [1, 2]) await hand(w, b, 'pick', ['next'], `what: Job ${i}\nevidence: e\ndone: d\nverify: v\ntouches: src/two-${i}.ts`);
+      return pick(turn, n);
+    };
+    w.acts.worker = (turn) => {
+      const { home, name } = of(w, b);
+      w.commit(path.join(home, turn.n === 1 || lines === 1 ? 'work' : 'work-2'), { [`src/${name}-${turn.n}.ts`]: 'x\n' }, `${name} ${turn.n}`);
+    };
+    w.acts.reviewer = ({ n }) => {
+      fs.writeFileSync(path.join(of(w, b).home, 'evidence', `${n}-1`, 'seen.txt'), 'it works\n');
+      return `${'```'}iterate verdict pass\nit works\n${'```'}`;
+    };
+    await start(w, b);
+    const merging = (): number => of(w, b).lines.filter((l) => l.phase === 'merge').length;
+    await w.until(() => merging() === lines, 'all there is room for passed its check');
+    await vi.waitFor(() => expect(row(w, b).lines.map((l) => l.wait?.why)).toEqual(Array(lines).fill('queue')));
+
+    const picked = w.sent.filter((s) => s.id === b && s.role === 'pick').length;
+    expect(await w.panel.op(b, { op: 'add', text: 'theirs' })).toMatchObject({ ok: true });
+    await w.until(() => w.sent.filter((s) => s.id === b && s.role === 'pick').length > picked && !of(w, b).pick, 'that written out');
+    const main = w.service.keyOf(of(w, b), 'main')!;
+    w.turn(main, () => `${'```'}iterate add\nmore of it\n${'```'}`);
+    w.service.personWrote(main, { text: 'more', attachments: [] });
+    await w.until(() => of(w, b).talk === undefined, 'what was said taken');
+    expect(of(w, b).entries.some((e) => (e.words ?? e.title).includes('more of it'))).toBe(true);
+    expect([merging(), of(w, b).status, landed(w, a)]).toEqual([lines, 'running', 0]);
+
+    held.open();
+    await w.until(() => landed(w, a) === 1 && [1, 2].every((n) => of(w, b).entries.find((e) => e.n === n)?.shelf === 'waiting'), 'all of them through');
+    // Nothing was done twice for it.
+    expect(w.sent.filter((s) => s.id === b && s.role === 'worker' && s.n! < 3)).toHaveLength(2);
+  }, LONG);
+
   it('say of one the person took that it waits for another iteration too, and it goes in after a restart', async () => {
     const w = new World();
     const held = gate();

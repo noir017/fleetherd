@@ -690,7 +690,7 @@ export const zhCNExtras = {
   'iterate.when.always': '一直找，快做完就再找',
   'iterate.when.atTimes': '按时间找',
   'iterate.when.never': '不找，只做别处来的',
-  'iterate.when.alwaysHint': '排着的只剩一件时，主 agent 就再去找。上限只管它自己新找的；你加的、例行活、定时任务送来的都不算。',
+  'iterate.when.alwaysHint': '排着的快没了，主 agent 就再去找。上限只管它自己新找的；你加的、例行活、定时任务送来的都不算。',
   'iterate.when.atTimesHint': '到点找一次，排够你写的件数为止。错过的一小时内会补。你加的活不用等到那时。',
   'iterate.when.neverHint': '你加的照样补全、照样做，例行活和定时任务送来的也一样。',
   'iterate.when.perDay': '每天最多新找几件',

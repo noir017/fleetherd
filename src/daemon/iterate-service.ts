@@ -35,7 +35,7 @@ import {
 import { afterOwed } from '../core/iterate-after.js';
 import { judged } from '../core/iterate-check.js';
 import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
-import { firstOf, landingOf, quotaHold, quotaNear, stepsIn, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
+import { landingOf, quotaHold, quotaNear, stepsIn, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, handInBlocks, listRefusal, noCheckText, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
@@ -143,8 +143,8 @@ export interface IterateDeps {
 interface Pump {
   running: boolean;
   again: boolean;
-  /** With several lines, whose steps are being done beside it (`laneOf`), and how many each has had without waiting for anybody. */
-  doing: Set<number>;
+  /** The steps that are being done beside it, each by its lane (`laneOf`), and how many each lane has had without waiting for anybody. */
+  doing: Map<number, DueStep['do']>;
   inARow: Map<number, number>;
   timer?: { cancel(): void; at: number };
 }
@@ -735,7 +735,7 @@ export class IterateService {
   }
 
   private pumpOf(id: string): Pump {
-    const p = this.pumps.get(id) ?? { running: false, again: false, doing: new Set(), inARow: new Map() };
+    const p = this.pumps.get(id) ?? { running: false, again: false, doing: new Map(), inARow: new Map() };
     this.pumps.set(id, p);
     return p;
   }
@@ -794,20 +794,18 @@ export class IterateService {
   }
 
   /**
-   * With one line what is due is done one after another. With several each has its own: one that installs or is
-   * checked for half an hour holds up none of the others, nor do they hold up what is no line's. False: there is
-   * nothing to begin now.
+   * With one line what is due is done one after another, but for a merge, which can wait for another iteration's and
+   * have checks that take half an hour: whoever picks or talks has nothing to do with that. With several each line has
+   * its own, and holds up neither the others nor what is no line's. False: there is nothing to begin now.
    */
   private async takeNext(it: Iteration, steps: Steps): Promise<boolean> {
-    const p = this.pumpOf(it.id);
-    if (!several(it)) {
-      const step = firstOf(steps);
-      // What is left of several is let finish first.
-      return step.do !== 'wait' && !p.doing.size && this.take(it, step);
-    }
-    for (const lane of [0, ...it.lines.map((l) => l.n)]) if (!p.doing.has(lane) && stepsIn(steps).every((s) => laneOf(s) !== lane || s.do === 'wait')) p.inARow.delete(lane);
-    const next = stepsIn(steps).find((s): s is DueStep => s.do !== 'wait' && !p.doing.has(laneOf(s)));
+    const { doing, inARow } = this.pumpOf(it.id);
+    const all = stepsIn(steps);
+    for (const lane of [0, ...it.lines.map((l) => l.n)]) if (!doing.has(lane) && all.every((s) => laneOf(s) !== lane || s.do === 'wait')) inARow.delete(lane);
+    const next = all.find((s): s is DueStep => s.do !== 'wait' && !doing.has(laneOf(s)));
     if (!next) return false;
+    // What is left of several lines is let finish first.
+    if (!several(it) && next.do !== 'merge') return [...doing.values()].every((d) => d === 'merge') && this.take(it, next);
     if (next.do === 'begin' || next.do === 'pick') return this.take(it, next);
     this.takeBeside(it, next);
     return true;
@@ -818,7 +816,7 @@ export class IterateService {
     const lane = laneOf(step);
     const times = (p.inARow.get(lane) ?? 0) + 1;
     p.inARow.set(lane, times);
-    p.doing.add(lane);
+    p.doing.set(lane, step.do);
     const over = (more: boolean): void => {
       p.doing.delete(lane);
       if (more && this.deps.store.get(it.id)) this.poke(it.id);

@@ -177,7 +177,7 @@
 .it-check-of .fh-switch .fh-switch-thumb{width:11px;height:11px}
 .it-check-of .fh-switch.is-checked .fh-switch-thumb{transform:translateX(11px)}
 .it-next>.it-check-of{grid-area:1/2;align-self:center}
-.it-now-sub .it-check-of{margin-left:auto}
+.it-now-sub .it-check-of{flex:none;margin-left:auto}
 .it-grip{flex:none;display:flex;align-items:center;justify-content:center;width:24px;height:28px;margin-left:-4px;padding:0;border:0;border-radius:var(--fh-radius-ctrl);background:none;color:var(--fh-fg-dim);cursor:grab;touch-action:none;user-select:none}
 .it-grip:hover{background:var(--fh-act-hover);color:var(--fh-fg-hi)}
 .it-grip:focus-visible,.it-fold:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
@@ -385,6 +385,9 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-nowcard .it-item-title,.it-next .it-item-title{min-height:44px;padding:0;align-items:center}
   .it-now-head{align-items:center}
   .it-now-head .tp-kv-link{min-height:44px}
+  .it-now-sub{flex-wrap:wrap;column-gap:12px;row-gap:0}
+  .it-now-sub>.it-now-acts{margin-left:auto}
+  .it-now-sub>.it-check-of+.it-now-acts{margin-left:0}
   .it-over{padding:10px 12px}
   :is(.it-over-acts,.it-after) .fh-btn{height:44px;min-width:72px;border-radius:10px}
   .it-task{min-height:44px;margin:-13px -4px;padding:13px 4px}

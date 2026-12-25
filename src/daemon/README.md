@@ -922,6 +922,9 @@ left running does so only while nothing is committed or handed in. A hand-in end
   another lane has just opened looks like one that a crash left over (`leftOpen`).
 - **Picking goes on beside a job, the gateway's own steps do not, while there is one line.** One pump does them one after another, a job's before
   the picking's. Three things are waited for each by itself, and none calls another off.
+- **A merge holds up nothing but its own line, with one line too** (`takeNext`): it has the project's checks to run and can be behind
+  another iteration's, which may be hours. Jobs are picked meanwhile, what was said in the main topic is taken, and
+  other lines go on. It is the one step that is done beside the pump there.
 - **The main topic is put in the project with the first picking** (`seatMain`), without a word: nothing is asked there
   any more, and what a person writes in a topic no agent was put in gets the default one, in its own directory. Where
   there was a draft its agent is there already, and stays.

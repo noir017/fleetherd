@@ -219,7 +219,7 @@ overlap, and best keep each to directories of its own: otherwise two may find th
 
 - **They merge one at a time**, in the order their jobs get there, with the project's checks and [the command once work is
   in](#a-command-once-work-is-in). One that has to wait says **Waits for another iteration to finish merging**;
-  what its agents are in the middle of goes on.
+  its agents go on meanwhile, with picking, with other jobs and with your talk.
 - **When two changed the same place**, the one that comes second goes back to its worker, is brought together with the
   first and checked again, as it is with changes of yours.
 - **Ending or deleting one** leaves the others alone.
@@ -245,8 +245,8 @@ turn that breaks off, an agent at its usage limit, a job that is sent back.
   beside **Drop this job…**. **Pause** is for all of them: turns under way finish, and nothing new starts.
 - **With a smaller number** the jobs under way are finished first. After that the copies nobody needs any more are deleted.
 
-It is quicker only where the machine can take it. Two builds or two test runs at once on a small machine each take about twice as
-long, and a check that has a time limit may fail for that alone. Begin with two and watch. Quota is spent as much faster.
+It is quicker only where the machine can take it. On one with four cores, two builds at once each took a third longer than
+alone, and two thirds longer where the build uses every core. A check that has a time limit may fail for that alone. Begin with two and watch. Quota is spent as much faster.
 
 ## When it works
 
