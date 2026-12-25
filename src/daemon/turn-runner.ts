@@ -2527,8 +2527,8 @@ export class TurnRunner {
     platform: PlatformAdapter,
     agentId: string
   ): Promise<{ prompt: string; images: TurnImage[]; files: TurnFile[] }> {
-    const base = this.mergePrompt(batch);
-    if (!this.config.attachments.enabled) return { prompt: base, images: [], files: [] };
+    const typed = this.mergePrompt(batch);
+    if (!this.config.attachments.enabled) return { prompt: typed, images: [], files: [] };
 
     // Collect all attachments in the batch (order-preserving); return early if none.
     const atts: AttachmentInput[] = [];
@@ -2540,7 +2540,7 @@ export class TurnRunner {
         if (!atts.some((b) => b.url === a.url)) atts.push(a);
       }
     }
-    if (atts.length === 0) return { prompt: base, images: [], files: [] };
+    if (atts.length === 0) return { prompt: typed, images: [], files: [] };
 
     try {
       // The platform fetches its own private media (Lark `internal:` URLs); everything else
@@ -2560,7 +2560,7 @@ export class TurnRunner {
         },
         deps
       );
-      const said = this.mergePrompt(batch.map((m) => (m.linkedText === undefined ? m : { ...m, content: m.linkedText })));
+      const base = this.mergePrompt(batch.map((m) => (m.linkedText === undefined ? m : { ...m, content: m.linkedText })));
       for (const h of heldBack) {
         console.log(`[turn] attachment ${h.name} goes to the agent by path only: ${h.reason}`);
       }
@@ -2575,12 +2575,12 @@ export class TurnRunner {
         mimeType: f.mimeType,
         data: Buffer.from(f.bytes).toString('base64'),
       }));
-      if (!promptText) return { prompt: said, images: turnImages, files: turnFiles };
-      return { prompt: `${said}\n\n---\nAttachments:\n${promptText}`, images: turnImages, files: turnFiles };
+      if (!promptText) return { prompt: base, images: turnImages, files: turnFiles };
+      return { prompt: `${base}\n\n---\nAttachments:\n${promptText}`, images: turnImages, files: turnFiles };
     } catch (e) {
       // best-effort: attachment injection failure never blocks the turn.
       console.error('[turn] attachment injection failed:', e instanceof Error ? e.message : e);
-      return { prompt: base, images: [], files: [] };
+      return { prompt: typed, images: [], files: [] };
     }
   }
 }
