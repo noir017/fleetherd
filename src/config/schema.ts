@@ -957,6 +957,24 @@ export const ConfigSchema = z
       })
       .prefault({}),
 
+    /** Scheduled tasks (`daemon/schedule-service.ts`). */
+    schedule: z
+      .object({
+        /**
+         * A prompt an agent schedules into an existing conversation (`--session fixed`) is refused once
+         * when it runs longer than this after the last run, or after it was registered: use a new session,
+         * or say why not (core/schedule.ts withReason). 0 = never. About as long as the models' own prompt
+         * caches last: past that the run pays full price to read the whole conversation again.
+         *
+         * 50 minutes rather than the 60 a cache lasts at Anthropic: measured on 2026-12-25 over a month of
+         * Claude Code sessions, all 15 runs within 50 minutes hit the cache and all 5 past 62 missed it, at
+         * 73,000 tokens written again on average, and Claude Code compacts a long idle session by itself at
+         * about 54 (docs/agents.md, "Compacting while idle"). One value for every agent, not one per harness.
+         */
+        keepContextMs: z.number().int().nonnegative().default(3_000_000),
+      })
+      .prefault({}),
+
     /**
      * Who does what in an iteration that names no agent of its own (core/iterate.ts resolveRole). A
      * role left out goes to `routing.default`. An id no agent has is not refused here but when the

@@ -56,6 +56,8 @@ const RELOAD_KIND = {
   // Live: Delegation.propose reads it per task-new, so a /reload that flips it lands on the next
   // proposal — the same place /setting applies it.
   delegation: 'live',
+  // Live: ScheduleService reads it for each task an agent adds or edits.
+  schedule: 'live',
   // Live: read whenever one of an iteration's agents starts a session.
   iterate: 'live',
   // Live: the external MCP entrance reads its callers on every request, so a caller removed by a

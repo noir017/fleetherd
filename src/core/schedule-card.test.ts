@@ -344,3 +344,16 @@ describe('the iteration a task sends its results to', () => {
     expect(taskCard(plain, 'registered', NOW).rows.some((r) => r.key === 'iterate')).toBe(false);
   });
 });
+
+describe('why a prompt runs in its conversation although it comes long after', () => {
+  it('is on the card, in both languages, and an update says that it changed', () => {
+    const longGap = { limitMs: 50 * 60_000, asker: 'agent' } as const;
+    const task = built({ at: '+3h', prompt: 'look again', keepContext: 'it needs the numbers above' }, ctx({ longGap }));
+    expect(taskCardText(task, 'registered', NOW)).toContain('\n• Why in this conversation: it needs the numbers above\n');
+    expect(taskCard(task, 'registered', NOW, 'zh-CN').rows).toContainEqual({ key: 'keepContext', label: '为什么在这个对话里跑', value: 'it needs the numbers above' });
+    const r = editTask(task, { keepContext: 'another' }, ctx({ longGap }));
+    if (!r.ok) throw new Error(r.error);
+    expect(taskChanges(task, r.task)).toEqual(['keepContext']);
+    expect(taskCardText(built({ at: '+3h', prompt: 'x' }), 'registered', NOW)).not.toContain('Why in this');
+  });
+});

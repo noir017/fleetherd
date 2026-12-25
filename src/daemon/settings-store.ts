@@ -249,6 +249,10 @@ function applyToConfig(cfg: Config, row: SettingRow, value: string | number | bo
     case 'idle':
       cfg.session.idleTimeoutMs = Number(value);
       return;
+    case 'keep-context':
+      // Live: ScheduleService reads it for each task an agent adds or edits.
+      cfg.schedule.keepContextMs = Number(value);
+      return;
     case 'scope':
       // Narrowed by parseSettingValue (only the four SessionScope literals reach here) and
       // re-checked by the ConfigSchema pass in apply() before anything is written.
@@ -361,6 +365,7 @@ function candidateOf(config: Config): Config {
     routing: { ...config.routing },
     session: { ...config.session },
     delegation: { ...config.delegation },
+    schedule: { ...config.schedule },
     agents: config.agents.map((a) => ({ ...a })),
     ...(config.review ? { review: { ...config.review } } : {}),
     ...(config.podModels ? { podModels: { ...config.podModels } } : {}),

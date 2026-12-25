@@ -221,6 +221,18 @@ tell the user the task would fire early. A daily-session task keys its topic on
 `formatDay(planned, tz)`: the task's own calendar day of the run's PLANNED time, so a catch-up
 after midnight still joins the day it was meant for.
 
+`withReason` is the rule on a prompt that comes back to a conversation long after its last turn: by then the
+model's cache of it has most likely expired, and the run pays for the whole conversation again. A
+fixed-session prompt with a gap over the context's `longGap.limitMs` (`schedule.keepContextMs`) — up to its
+first run, or between two in its window — is refused once, with a new session as the way out and
+`--keep-context "<why>"` as the way through; a reason is kept on the task (`keepContext`) for the card and
+`schedule show` for as long as there is such a gap. It looks at times alone: no harness, no agent's cache
+figures. `asker` says who gave the task: a person is never refused, and a caller from outside, which has no
+command line, is not told of the option. `editTask` asks again only when the edit changes the time, the
+session, the kind or the target, or gives a reason (`editedReason`), so renaming an old task never fails over
+it; a reason given before carries over within one conversation. `longGapOf` leaps from run to run by the limit
+rather than through every one, because croner costs about 1 ms a run and `* * * * *` has 1440 of them.
+
 `countsAsFailure` says which runs ask for a person: a command that never finished always does, an exit
 code only where `--notify` names no condition, a notice when the run failed or was missed, and nothing
 under `--notify never`, once a person stopped it, or when an agent's turn reports it.
@@ -242,7 +254,7 @@ timeout, output rule, wake prompt) are in the data and left out of the text.
 
 An update is told against the task the edit started from. `taskChanges` names every field an edit
 can change that differs — text, time, name, kind, agent, model, session, target, notify targets,
-tags, directory, machine, timeout, output rule, wake settings, window — and never run state. The
+tags, directory, machine, timeout, output rule, wake settings, window, the reason for a long gap — and never run state. The
 card lists them under its header, marks each row changed (with its old value) or not, and for a
 changed text carries `lineDiff`: removed lines before added ones, two lines of context, longer
 unchanged runs as one `skip`, and past 250k cells the middle said as all removed then all added.
@@ -1044,6 +1056,7 @@ The editable set is deliberately narrow (`model` expands to one row per configur
 | `permissions` / `permissions.<agent>` | `agents[<id>].permissions` (`podPermissions` for a pod's) | the levels its harness has a mode for | **now** — the runtime reads the level per request, and `onPermissionsChanged` moves running sessions to its mode |
 | `delegation` | `delegation.confirm` | `on` / `first` / `off` | **now** — read per `task-new`; `first` asks once per agent per conversation and keeps that in memory, `off` starts each sub-task at once and posts a card without buttons; both only in a conversation with no parent |
 | `idle` | `session.idleTimeoutMs` | `off`, `<n>m`, `<n>h` | **now** — the sweeper is re-armed |
+| `keep-context` | `schedule.keepContextMs` | `off`, `<n>m`, `<n>h` | **now** — `ScheduleService` reads it for each task an agent adds or edits. `/setting schedule` is the task list, hence the name |
 | `scope` | `session.scope` | the four `SessionScope` values | **on restart** — file only |
 | `stream` | `stream.enabled` | `on` / `off` | **now** — `TurnRunner` resolves the delivery mode per turn |
 | `voice` | `voice.confirm` | `on` / `off` | **now** — read when each transcript is ready. A row only where a `voice:` block exists |

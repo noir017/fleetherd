@@ -22,6 +22,8 @@ export interface ReverseOption {
   description?: string;
   /** Value parser (e.g. parse --limit to number). */
   parse?: (value: string) => unknown;
+  /** Left out of the native tool made from the command (tools.ts): every request pays for a parameter there. */
+  cliOnly?: true;
 }
 
 /** A positional or option slot whose CLI value `-` reads long text from stdin. */
@@ -138,6 +140,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'When the time, the time zone, or where the output should go is not clear from what the user said, ask before adding. The gateway posts a card with the task\'s details when it is registered, changed or deleted — in this conversation and in the one the task posts to, with the prompt in full — and the user can list, pause and delete tasks with /setting schedule.',
       '`background --bash <command>` runs a command now, outside your session, and wakes you in this conversation with its exit code and the end of its output when it ends — for anything longer than this turn can wait (a build, a backup, a batch job), instead of a background process of your own that you poll or that dies with the session. It is a one-time waking --bash task (`--at +1s --wake`) with --timeout 1h unless given, so `show`, `log` and the web UI list it like one; it also takes --name, --tag, --priority, --cwd, --host, --wake-prompt and --channel. While it runs, the web UI shows it in the conversation\'s background tasks, and `show <id>` says how long it has been going. End your turn after starting it; do not poll.',
       '--prompt with --session fixed (the default): each run is a turn in THIS conversation (or the one --channel names), with the agent answering it — context accumulates and the user can follow up in place. A fixed-session task lives 24h from registration, then expires; anything longer needs --session new.',
+      '--keep-context "<why>" (on --prompt with --session fixed): a run that comes long after the last turn finds the model\'s cache of the conversation expired, and the whole conversation is read again at full price. So a fixed-session prompt whose first run is further away than a limit the person sets (50m by default), or two of whose runs in its 24h are further apart than that, is refused without a reason: use --session new instead (or daily, when it recurs), with the background it needs written into the prompt, since a new session cannot see this conversation. When it really has to run in this conversation, say why in at most 200 characters: it is registered and runs as any other, and the reason is shown on its card and in `show`. On edit this is asked only when the time, the session, the conversation or the kind of task changes, and a reason given before stands while the task stays in its conversation. A schedule tool has no such parameter: give it here, on the command line.',
       '--prompt with --session new: every run is a fresh session, in a new topic where the platform can open one without a message (web UI, Telegram forum groups), otherwise posted straight into the chat. --agent picks who answers; --cwd where it starts.',
       '--prompt with --session daily: the first run of each day opens a new topic, and later runs that day join it — one conversation per day, named with the date. The day is counted in --tz, by each run\'s planned time, so a catch-up after midnight joins the day it was meant for. Needs --cron and a platform that can open a topic with no message to reply to (web UI, Telegram forum groups); --agent and --cwd work as with new.',
       '--model names the model a --session new or daily task\'s conversations use. A fixed-session task runs in this conversation and keeps the model /model set here, so --model there is refused. The id must be in the agent\'s own /model list — `fleetherd task-agents <agent>` prints it, so read it there rather than guessing: a name it does not offer is refused when the task is added, with the list, and a run that cannot apply the model fails with the reason instead of quietly using another.',
@@ -926,6 +929,7 @@ const SCHEDULE_ADD_KEYS = [
   'wakeOn',
   'wakeMax',
   'wakePrompt',
+  'keepContext',
 ] as const;
 
 /** What `schedule edit` may set: every one of add's options, `--channel` included (see buildScheduleEdit). */
@@ -1001,6 +1005,7 @@ function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
     wakeOn: str(opts.wakeOn),
     wakeMax: typeof opts.wakeMax === 'number' ? opts.wakeMax : undefined,
     wakePrompt: str(opts.wakePrompt),
+    keepContext: str(opts.keepContext),
   };
 }
 
@@ -1047,11 +1052,12 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
     wakeOn: str(opts.wakeOn),
     wakeMax: typeof opts.wakeMax === 'number' ? opts.wakeMax : undefined,
     wakePrompt: str(opts.wakePrompt),
+    keepContext: str(opts.keepContext),
   };
   const changed = SCHEDULE_EDIT_KEYS.some((k) => opts[k] !== undefined) || str(opts.channel) !== undefined;
   if (!changed) {
     throw new Error(
-      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --priority, --timeout, --notify, --notify-channel, --wake, --wake-on, --wake-max, --wake-prompt or --channel'
+      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --priority, --timeout, --notify, --notify-channel, --wake, --wake-on, --wake-max, --wake-prompt, --keep-context or --channel'
     );
   }
   return action;
@@ -1986,6 +1992,12 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       {
         flags: '--wake-prompt <text>',
         description: 'add/edit/background: --bash wake instruction appended after the command output when waking the agent',
+      },
+      {
+        flags: '--keep-context <why>',
+        description:
+          'add/edit: --prompt with --session fixed only — why it has to run in its conversation although it comes long after the last run (at most 200 characters); without it such a task is refused',
+        cliOnly: true,
       },
       {
         flags: '--wait [duration]',

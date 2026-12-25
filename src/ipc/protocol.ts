@@ -233,6 +233,8 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       wakeOn: z.string().min(1).max(100).optional(),
       wakeMax: z.number().int().positive().max(100).optional(),
       wakePrompt: z.string().min(1).max(20_000).optional(),
+      // Shape only: core/schedule.ts withReason reads a blank one as none, and says how long one may be.
+      keepContext: z.string().max(20_000).optional(),
     })
     .strict(),
   // The same fields as schedule-add, plus the task's id. `channelId` moves the task: it is where its
@@ -265,6 +267,8 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       wakeOn: z.string().min(1).max(100).optional(),
       wakeMax: z.number().int().positive().max(100).optional(),
       wakePrompt: z.string().min(1).max(20_000).optional(),
+      // Shape only: core/schedule.ts withReason reads a blank one as none, and says how long one may be.
+      keepContext: z.string().max(20_000).optional(),
     })
     .strict(),
   z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional(), archived: z.number().int().min(1).max(MAX_ARCHIVED_ROWS).optional() }).strict(),
@@ -557,6 +561,7 @@ export type IpcAction =
       wakeOn?: string;
       wakeMax?: number;
       wakePrompt?: string;
+      keepContext?: string;
     }
   | {
       kind: 'schedule-edit';
@@ -582,6 +587,7 @@ export type IpcAction =
       wakeOn?: string;
       wakeMax?: number;
       wakePrompt?: string;
+      keepContext?: string;
     }
   | { kind: 'schedule-list'; id?: string; /** The newest this many archived tasks, instead of the list. */ archived?: number }
   | { kind: 'schedule-log'; id: string; run?: number }
@@ -802,6 +808,8 @@ export interface ScheduleTaskView {
   wakeAgent?: string;
   wakePrompt?: string;
   wakes?: number;
+  /** Why a fixed-session prompt runs in its conversation although it comes long after (`--keep-context`). */
+  keepContext?: string;
   cwd?: string;
   /** `show` only: the last runs, newest first (core/schedule.ts MAX_RUN_HISTORY). */
   history?: ScheduleRunView[];

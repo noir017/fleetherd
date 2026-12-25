@@ -557,6 +557,17 @@ describe('schedule <action> [id]', () => {
     expect(() => schedule(['background'], { bash: 'true', archived: true })).toThrow(/--archived only applies/);
   });
 
+  it('takes --keep-context on add and edit alone, a blank one left for the daemon to judge', () => {
+    expect(schedule(['add'], { at: '+3h', prompt: 'x', keepContext: 'why' })).toMatchObject({ kind: 'schedule-add', keepContext: 'why' });
+    expect(schedule(['edit', 'a1b2c3'], { keepContext: '' })).toMatchObject({ kind: 'schedule-edit', id: 'a1b2c3', keepContext: '' });
+    expect(() => schedule(['background'], { bash: 'make', keepContext: 'why' })).toThrow(/--keep-context does not apply to `schedule background`/);
+    expect(() => schedule(['pause', 'a1b2c3'], { keepContext: 'why' })).toThrow(/--keep-context only applies to `schedule add` and `schedule edit`/);
+    for (const page of [renderHelpTopic('schedule')!, renderHelpCommand('schedule', 'add')!, renderHelpCommand('schedule', 'edit')!]) {
+      expect(page).toContain('      --keep-context <why>  add/edit:');
+      expect(page).toMatch(/refused without a reason: use --session new instead/);
+    }
+  });
+
   it('parses schedule log with optional --run and refuses stray flags', () => {
     expect(schedule(['log', 'a1b2c3'], { run: 3 })).toEqual({ kind: 'schedule-log', id: 'a1b2c3', run: 3 });
     expect(() => schedule(['log'])).toThrow(/needs a task id/);

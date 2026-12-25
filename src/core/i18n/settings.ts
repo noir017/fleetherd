@@ -17,6 +17,7 @@ export const en = {
   'row.permissions.label': 'Permissions · {target}',
   'row.delegation.label': 'Confirm sub-agent starts',
   'row.idle.label': 'Idle reclaim',
+  'row.keepContext.label': 'Scheduled prompts: new session past',
   'row.scope.label': 'Conversation scope',
   'row.stream.label': 'Live streaming',
   'row.voice.label': 'Confirm voice transcripts',
@@ -84,6 +85,8 @@ export const en = {
     'command reaches it.',
   'desc.idle':
     'How long a conversation may sit quiet before its agent child is stopped. It resumes on the next message.',
+  'desc.keepContext':
+    'Advise an agent to use a new session for a scheduled prompt that runs longer than this after the last one. Set it to about how long the model’s cache lasts.',
   'desc.scope':
     'What counts as one conversation — a thread, a channel, a person, or the whole deployment.',
   'desc.stream':
@@ -183,6 +186,8 @@ export const en = {
   'option.review.offDetail': 'no automatic reviews',
   'option.idle.never': 'off (never reclaim)',
   'option.idle.neverDetail': 'never reclaim',
+  'option.keepContext.off': 'off (never ask)',
+  'option.keepContext.offDetail': 'never ask',
   'option.scope.perThread': 'a topic / thread is its own conversation',
   'option.scope.perChannel': 'every lane of a channel shares one',
   'option.scope.perUser': 'one conversation per person, anywhere',
@@ -240,6 +245,7 @@ export const zhCN: DictOf<typeof en> = {
   'row.permissions.label': '权限档位 · {target}',
   'row.delegation.label': '子代理启动确认',
   'row.idle.label': '空闲回收时间',
+  'row.keepContext.label': '定时任务：隔多久劝用新会话',
   'row.scope.label': '会话共享范围',
   'row.stream.label': '打字机流式输出',
   'row.voice.label': '语音识别结果确认',
@@ -294,6 +300,7 @@ export const zhCN: DictOf<typeof en> = {
   'desc.delegation':
     '在 `task-new` 派发子任务时何时等待你在卡片上点击“启动”：始终等待（`on`，默认）、每个会话中每个代理首次询问（`first`）或从不等待（`off`，立即启动各任务并发送卡片记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认，同一会话下的子代理共用这份记录。`first` 与 `off` 对你直接对话的会话及其开出的子代理生效；子代理的子代理再派任务时始终会询问。此项仅人工可修改，代理命令无法变更。',
   'desc.idle': '会话静默多久后回收其子代理进程。收到新消息时自动恢复。',
+  'desc.keepContext': '隔多久以上的定时任务，劝 agent 用新会话；模型那边的缓存留多久，就设多久左右。',
   'desc.scope': '划分独立会话的维度——话题/线程、频道、人员或整个网关共享。',
   'desc.stream':
     '回复是逐字编辑同一条消息流式输出（`on`），还是各部分生成完毕后整段发送（`off`，默认）。关闭时不消耗编辑次数，长回复不会触碰平台的单条消息编辑上限；无论哪种方式，工具调用的边界均会发送分段。',
@@ -377,6 +384,8 @@ export const zhCN: DictOf<typeof en> = {
   'option.review.offDetail': '不执行自动复盘',
   'option.idle.never': '关闭 (从不回收)',
   'option.idle.neverDetail': '从不回收',
+  'option.keepContext.off': '关闭 (隔多久都不管)',
+  'option.keepContext.offDetail': '隔多久都不管',
   'option.scope.perThread': '每个话题/线程独立会话',
   'option.scope.perChannel': '频道内所有子分支共享同一会话',
   'option.scope.perUser': '每位用户跨位置共享同一会话',

@@ -10,6 +10,7 @@ import {
   decide,
   editTask,
   FIXED_SESSION_WINDOW_MS,
+  KEEP_CONTEXT_MAX,
   formatDay,
   formatInZone,
   formatWakeOn,
@@ -1298,5 +1299,137 @@ describe('countsAsFailure', () => {
       for (const status of ['ok', 'refused', 'interrupted', 'skipped'] as const) expect(countsAsFailure(r, { kind: 'notice', status })).toBe(false);
     }
     expect(countsAsFailure(run('never'), { kind: 'notice', status: 'missed' })).toBe(false);
+  });
+});
+
+describe('a prompt that comes back to a conversation long after', () => {
+  const LIMIT = 50 * MIN;
+  type LongGap = NonNullable<NewTaskContext['longGap']>;
+  const under = (over: Partial<LongGap> = {}, more: Partial<NewTaskContext> = {}): NewTaskContext => ctx({ longGap: { limitMs: LIMIT, asker: 'agent', ...over }, ...more });
+  const p = { prompt: 'look again' };
+
+  it('is one whose first run, or two of whose runs in its 24 hours, are further apart than the limit', () => {
+    const near = [{ at: '+30m' }, { at: '+50m' }, { cron: '*/30 * * * *' }, { cron: '* * * * *' }, { cron: '*/50 * * * *' }];
+    // From 10:00: the last run is at 11:30, and the next after it only once the task has expired.
+    near.push({ cron: '30 10 * * *; 0 11 * * *; 30 11 * * *' });
+    for (const when of near) expect(buildTask({ ...p, ...when }, under()), JSON.stringify(when)).toMatchObject({ ok: true });
+
+    expect(refusal({ ...p, at: '+3h' }, under())).toMatch(/^not registered: its first run is 3h away, over the 50m set here/);
+    expect(refusal({ ...p, at: '+51m' }, under())).toMatch(/its first run is 51m away/);
+    expect(refusal({ ...p, cron: '0 */3 * * *' }, under())).toMatch(/its first run is 2h away/);
+    // Soon at first, then a night: the gap is between two of its runs.
+    expect(refusal({ ...p, cron: '*/30 10-12 * * *' }, under({}, { now: NOW + 5 * MIN }))).toMatch(/two of its runs are 21h30m apart/);
+    expect(refusal({ ...p, cron: '15 * * * *' }, under())).toMatch(/two of its runs are 1h apart/);
+    // Just over the limit does not read as the limit itself.
+    expect(refusal({ ...p, at: '+65s' }, under({ limitMs: MIN }))).toMatch(/its first run is 2m away, over the 1m set here/);
+  });
+
+  it('finds the same gaps as going through every run would', () => {
+    const crons = ['7 * * * *', '*/20 * * * *', '*/45 * * * *', '*/20 8-20 * * *', '0,10,50 * * * *', '0 */2 * * *; 40 1-23/2 * * *', '5 10,11,13 * * *'];
+    for (const cron of crons) {
+      for (const limitMs of [10 * MIN, 20 * MIN, 39 * MIN, 40 * MIN, HOUR, 80 * MIN, 12 * HOUR]) {
+        const task = built({ ...p, cron });
+        let from = NOW;
+        let over = false;
+        for (let at = nextRunOf(task, NOW); at !== undefined && !over; at = nextRunOf(task, at)) {
+          over = at - from > limitMs;
+          from = at;
+        }
+        expect(buildTask({ ...p, cron }, under({ limitMs })).ok, `${cron} at ${limitMs / MIN}m`).toBe(!over);
+      }
+    }
+  });
+
+  it('says what it costs, the new session to use instead, and the command that registers it all the same', () => {
+    const said = refusal({ ...p, at: '+3h' }, under());
+    expect(said).toMatch(/cache of that conversation has most likely expired.*read again at full price/);
+    expect(said).toMatch(/Use --session new instead, and write the background it needs into the prompt: a new session cannot see this conversation/);
+    expect(said).toMatch(/on the command line, with the same options and the reason: fleetherd schedule add --at \+3h --prompt "<the prompt>" --keep-context "<why>"$/);
+    // A day's worth of runs can share one new session, where the platform can open it.
+    const cron = { ...p, cron: '0 */3 * * *', tz: SH };
+    expect(refusal(cron, under())).toMatch(/--session new \(or daily\).*schedule add --cron '0 \*\/3 \* \* \*' --tz Asia\/Shanghai --prompt/);
+    expect(refusal(cron, under({}, { canOpenTopic: false }))).not.toContain('daily');
+  });
+
+  it('tells a caller from outside, which has no command line, of the new session alone', () => {
+    const said = refusal({ ...p, at: '+3h' }, under({ asker: 'external' }));
+    expect(said).toMatch(/Use --session new instead.*cannot see this conversation\.$/);
+    expect(said).not.toMatch(/keep-context|command line/);
+  });
+
+  it('goes through with a reason, which stays on the task and in show, on one line', () => {
+    const task = built({ ...p, at: '+3h', keepContext: ' the numbers\n  above are needed ' }, under());
+    expect(task).toMatchObject({ keepContext: 'the numbers above are needed', conversation: 'web#main#t1', run: { session: 'fixed' } });
+    expect(taskView(task, NOW, { detail: true })).toMatchObject({ keepContext: 'the numbers above are needed' });
+    expect(taskView(task, NOW)).not.toHaveProperty('keepContext');
+    expect(refusal({ ...p, at: '+3h', keepContext: ' \n ' }, under())).toMatch(/^not registered/);
+    expect(built({ ...p, at: '+3h', keepContext: '数'.repeat(KEEP_CONTEXT_MAX) }, under()).keepContext).toHaveLength(200);
+    expect(refusal({ ...p, at: '+3h', keepContext: 'x'.repeat(201) }, under())).toBe('--keep-context takes at most 200 characters, got 201');
+  });
+
+  it('takes a reason nobody asked for and does not keep it', () => {
+    expect(built({ ...p, at: '+30m', keepContext: 'why not' }, under())).not.toHaveProperty('keepContext');
+    expect(built({ ...p, at: '+3h', keepContext: 'why not' }, under({ limitMs: 0 }))).not.toHaveProperty('keepContext');
+  });
+
+  it('refuses a reason where there is no conversation to keep, as any option out of place', () => {
+    const cron = '0 8 * * *';
+    for (const other of [{ ...p, cron, session: 'new' }, { ...p, cron, session: 'daily' }, { cron, bash: 'ls' }, { at: '+1h', bash: 'ls', wake: true }] as const) {
+      expect(refusal({ ...other, keepContext: 'why' }, under())).toMatch(/^--keep-context is for a --prompt task with --session fixed/);
+      expect(buildTask(other, under()).ok).toBe(true);
+    }
+  });
+
+  it('asks nothing under a longer limit, with none at all, or of a person', () => {
+    expect(buildTask({ ...p, at: '+3h' }, under({ limitMs: 4 * HOUR })).ok).toBe(true);
+    expect(buildTask({ ...p, at: '+23h' }, under({ limitMs: 0 })).ok).toBe(true);
+    expect(buildTask({ ...p, at: '+23h' }, under({ asker: 'person' })).ok).toBe(true);
+  });
+
+  describe('on an edit', () => {
+    const editUnder = (over: Partial<NewTaskContext> = {}): NewTaskContext => under({}, { from: { key: 'web#main#t1', platform: 'web', agent: 'cc' }, ...over });
+    const elsewhere = { target: { platform: 'web', address: { channel: 'main', thread: 't2' } }, targetConversation: { key: 'web#main#t2', agent: 'cc' } };
+    /** Registered before there was the rule. */
+    const old = built({ ...p, cron: '0 */3 * * *' });
+
+    it('is asked only when the time, the session, the place or the kind changes', () => {
+      for (const input of [{ name: 'other' }, { tags: ['ci'] }, { prompt: 'look elsewhere' }, { priority: 3 }, { cron: '0 */3 * * *' }, { session: 'fixed' as const }]) {
+        expect(editTask(old, input, editUnder()), JSON.stringify(input)).toMatchObject({ ok: true });
+      }
+      const command = built({ at: '+3h', bash: 'ls' });
+      const fresh = built({ ...p, at: '+3h', session: 'new' });
+      const changes: Array<[ScheduleTask, Parameters<typeof editTask>[1], NewTaskContext]> = [
+        [old, { cron: '0 */4 * * *' }, editUnder()],
+        [old, { at: '+3h' }, editUnder()],
+        [old, {}, editUnder(elsewhere)],
+        [fresh, { session: 'fixed' }, editUnder()],
+        [command, { prompt: 'look again' }, editUnder()],
+      ];
+      for (const [task, input, c] of changes) {
+        expect(editTask(task, input, c), JSON.stringify(input)).toMatchObject({ ok: false, error: expect.stringMatching(/^nothing was changed: .*fleetherd schedule edit a1b2c3 .*--keep-context "<why>"$/) });
+        expect(editTask(task, { ...input, keepContext: 'why' }, c)).toMatchObject({ ok: true, task: { keepContext: 'why' } });
+      }
+      expect(editTask(old, { cron: '*/30 * * * *' }, editUnder())).toMatchObject({ ok: true });
+    });
+
+    it('lets a reason given before stand in the same conversation, and drops it with what it was for', () => {
+      const kept = built({ ...p, at: '+3h', keepContext: 'why' }, under());
+      expect(editTask(kept, { name: 'other' }, editUnder())).toMatchObject({ ok: true, task: { keepContext: 'why' } });
+      expect(editTask(kept, { at: '+5h' }, editUnder())).toMatchObject({ ok: true, task: { keepContext: 'why' } });
+      expect(editTask(kept, { keepContext: 'a better one' }, editUnder())).toMatchObject({ ok: true, task: { keepContext: 'a better one' } });
+      expect(editTask(kept, {}, editUnder(elsewhere))).toMatchObject({ ok: false });
+      for (const input of [{ at: '+10m' }, { session: 'new' as const }, { bash: 'ls' }]) {
+        const r = editTask(kept, input, editUnder());
+        if (!r.ok) throw new Error(r.error);
+        expect(r.task, JSON.stringify(input)).not.toHaveProperty('keepContext');
+      }
+      expect(editTask(kept, { session: 'new', keepContext: 'why' }, editUnder())).toMatchObject({ ok: false, error: expect.stringMatching(/^--keep-context is for/) });
+    });
+
+    it('never refuses a person', () => {
+      const person = editUnder({ longGap: { limitMs: LIMIT, asker: 'person' } });
+      expect(editTask(old, { at: '+3h' }, person)).toMatchObject({ ok: true });
+      expect(editTask(old, {}, { ...person, ...elsewhere })).toMatchObject({ ok: true });
+    });
   });
 });

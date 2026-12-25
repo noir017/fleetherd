@@ -81,6 +81,9 @@ const CLI_LOG_MAX_BYTES = 64 * 1024;
  * bash one — so output that arrives unasked always says which task produced it.
  */
 
+/** Who gives a task, as the rule on long gaps tells them apart (core/schedule.ts withReason). */
+type Asker = NonNullable<NewTaskContext['longGap']>['asker'];
+
 /** What the service needs from the registry: the scheduled-run entry points and a few read views. */
 type Registry = Pick<
   ConversationRegistry,
@@ -248,7 +251,7 @@ export class ScheduleService {
     const host = this.hostOfCaller(caller);
     if (host) Object.assign(from, { host });
     const notifyTargets = this.resolveNotifyTargets(input.notifyChannels, target.platform);
-    const built = buildTask(input, this.newContext(from, target, platform, notifyTargets));
+    const built = buildTask(input, this.newContext(from, target, platform, asked.external ? 'external' : 'agent', notifyTargets));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -289,7 +292,7 @@ export class ScheduleService {
       agent: this.config.routing.default,
     };
     const notifyTargets = this.resolveNotifyTargets(input.notifyChannels, target.platform);
-    const built = buildTask(input, this.newContext(from, target, platform, notifyTargets));
+    const built = buildTask(input, this.newContext(from, target, platform, 'person', notifyTargets));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -303,6 +306,7 @@ export class ScheduleService {
     from: NewTaskContext['from'],
     target: Destination,
     platform: PlatformAdapter,
+    asker: Asker,
     notifyTargets?: Destination[]
   ): NewTaskContext {
     const targetConversation = this.registry.conversationAt(target.platform, target.address);
@@ -316,7 +320,13 @@ export class ScheduleService {
       ...(notifyTargets ? { notifyTargets } : {}),
       canOpenTopic: canOpenTopic(platform),
       ...(targetConversation ? { targetConversation } : {}),
+      longGap: this.longGap(asker),
     };
+  }
+
+  /** Read from the config each time, so `/setting` and a reload hold for the next task. */
+  private longGap(asker: Asker): NonNullable<NewTaskContext['longGap']> {
+    return { limitMs: this.config.schedule.keepContextMs, asker };
   }
 
   private resolveNotifyTargets(rawChannels: readonly string[] | undefined, defaultPlatform: string): Destination[] | undefined {
@@ -450,7 +460,7 @@ export class ScheduleService {
   async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: Destination, external = false): Promise<ScheduleTaskView> {
     const input = this.withMachine(given);
     const task = this.editableTask(id);
-    const built = editTask(task, input, this.editContext(task, target, input.notifyChannels));
+    const built = editTask(task, input, this.editContext(task, target, external ? 'external' : 'agent', input.notifyChannels));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -479,7 +489,7 @@ export class ScheduleService {
   async editFromPanel(id: string, input: EditTaskInput, target?: Destination, iterate?: string | null): Promise<ScheduleTask> {
     const task = this.editableTask(id);
     this.assertOpenIteration(iterate, task.iterate);
-    const built = editTask(task, input, this.editContext(task, target, input.notifyChannels));
+    const built = editTask(task, input, this.editContext(task, target, 'person', input.notifyChannels));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -559,6 +569,7 @@ export class ScheduleService {
   private editContext(
     task: ScheduleTask,
     moveTo: Destination | undefined,
+    asker: Asker,
     notifyChannels?: readonly string[]
   ): NewTaskContext {
     const own = { platform: task.target.platform, address: targetAddress(task) };
@@ -591,6 +602,7 @@ export class ScheduleService {
       ...(notifyTargets ? { notifyTargets } : {}),
       canOpenTopic: platform !== undefined ? canOpenTopic(platform) : true,
       ...optional('targetConversation', this.fixedConversation(task, moved, target)),
+      longGap: this.longGap(asker),
     };
   }
 

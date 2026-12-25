@@ -709,6 +709,16 @@ What each piece is shaped by, one line each:
   schedule talks into forever grows a context nobody reads. `--at` beyond the window, or a cron with
   no run inside it, is refused at registration; at the end it is marked `expired` and kept (visible,
   deletable, not resumable), and a line says so where it ran.
+- **A fixed-session prompt that comes long after is refused once** (`core/schedule.ts` `withReason`, limit
+  `schedule.keepContextMs`, 50 min): the model's cache of the conversation has expired by then, and the run pays for all
+  of it again. `add` and `edit` say so to every agent alike, here or on a host, through the CLI or the tool, and store
+  nothing; `--keep-context "<why>"` goes through. The service adds only who asks (`Asker`): `addFromPanel` and
+  `editFromPanel` are a person and are never refused, and a caller of the external entrance is not told of an option
+  it has no command line for. The limit is read from the config for every task, so `/setting keep-context` and a reload
+  hold at once, and no reverse command reaches it. Waking commands and `schedule background` are not looked at: they
+  go on with work in hand. Measured 2026-12-25 on a month of Claude Code sessions: 15 of 15 scheduled runs within
+  50 minutes hit the cache; 5 of 5 past 62 minutes missed it and wrote 73,000 tokens again on average, against about
+  24,000 for the first request of a new session.
 - **A topic keeps its agent** — so a fixed-session task for another agent is refused at registration,
   and a run that finds the topic answered by someone else (after `/new`) is skipped with a line,
   never rebinds.

@@ -43,6 +43,7 @@ const ROW_KEY = {
   name: 'schedule.field.name',
   when: 'schedule.field.when',
   runs: 'schedule.field.runs',
+  keepContext: 'schedule.field.keepContext',
   postsTo: 'schedule.field.postsTo',
   iterate: 'schedule.field.iterate',
   notifyChannels: 'schedule.field.notifyChannels',
@@ -60,6 +61,7 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
   'name',
   'when',
   'runs',
+  'keepContext',
   'postsTo',
   'iterate',
   'notifyChannels',
@@ -73,7 +75,7 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
 ];
 
 /** The rows the text card prints above the task's text; tags and priority come after it, the rest only on a page. */
-const TEXT_HEAD_ROWS: readonly ScheduleCardRowKey[] = ['when', 'runs', 'postsTo', 'iterate', 'notifyChannels'];
+const TEXT_HEAD_ROWS: readonly ScheduleCardRowKey[] = ['when', 'runs', 'keepContext', 'postsTo', 'iterate', 'notifyChannels'];
 
 /** The value of a setting an update took away or added. */
 const NONE = '—';
@@ -94,6 +96,7 @@ export type TaskField =
   | 'agent'
   | 'model'
   | 'session'
+  | 'keepContext'
   | 'postsTo'
   | 'iterate'
   | 'notifyChannels'
@@ -114,6 +117,7 @@ const FIELD_KEY = {
   agent: 'schedule.field.agent',
   model: 'schedule.field.model',
   session: 'schedule.field.session',
+  keepContext: 'schedule.field.keepContext',
   postsTo: 'schedule.field.postsTo',
   iterate: 'schedule.field.iterate',
   notifyChannels: 'schedule.field.notifyChannels',
@@ -140,6 +144,7 @@ function fieldKeys(task: ScheduleTask): Record<TaskField, string> {
     agent: run.kind === 'agent' ? run.agent : '',
     model: run.kind === 'agent' ? (run.model ?? '') : '',
     session: run.session ?? 'fixed',
+    keepContext: task.keepContext ?? '',
     postsTo: targetId(task.target),
     iterate: task.iterate ?? '',
     notifyChannels: (task.notifyChannels ?? []).map(targetId).join('\n'),
@@ -360,6 +365,7 @@ function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics:
     name: task.name,
     when: `${describeWhen(task.when, false, locale)}${nextSuffix(task, now, locale)}`,
     runs: `${describeRun(task.run, locale)}${until}`,
+    ...(task.keepContext !== undefined ? { keepContext: task.keepContext } : {}),
     postsTo: postsTo(task, opensTopics, locale),
     ...(task.iterate !== undefined ? { iterate: iterateName(task.iterate) } : {}),
     ...(task.notifyChannels?.length ? { notifyChannels: codes(task.notifyChannels.map(targetId)) } : {}),
