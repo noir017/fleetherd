@@ -117,8 +117,11 @@ one under that. They are opened as the agents are needed.
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
 
-It does one job at a time, and picks the next ones beside it whenever fewer than three are queued. Nobody is told
-how a job came out; whoever picks next sees it. Only the merge waits for the main agent to be done reading: both use the same copy.
+It does one job at a time. Once only one is left in the queue, or none, the main agent is woken to bring it up to three
+again, beside the job under way: about once for every two jobs, since it has everything to read anew each time. It is
+woken at once when you have added a sentence, and also when everything queued has to wait for something, a job you have not
+taken for example, and nothing would be done meanwhile, unless three are queued already. Nobody is told how a job came
+out; whoever picks next sees it. Only the merge waits for the main agent to be done reading: both use the same copy.
 
 When it finds nothing more, it looks again after half an hour, then two hours, then every six; what is queued
 is done meanwhile. A sentence you add is written out at once all the same. Where all that is queued waits for jobs you

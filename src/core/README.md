@@ -296,9 +296,12 @@ of them.
   person sees what it waits for. Nobody is told how a job came out: whoever picks next has the records.
 - **Jobs are picked beside the one being done** (`pickStep`), one picking at a time, for one of two reasons. Something
   was put on the list as a sentence since the last picking began (`round.items`, a number and no time, so that two
-  events in one moment cannot be confused): then at once, whatever else is waited for. Or fewer than three are queued:
-  then not in the wait after none were found (`rest`) or after jobs that came to nothing (`slow`). A sentence the last
-  picking left as it was is no reason by itself, or it would be asked about it over and over.
+  events in one moment cannot be confused): then at once, whatever else is waited for. Or one is left in the queue, or
+  none (`isShort`): then up to three again (`LOW_STOCK`, `STOCK`), since whoever picks reads everything anew and would
+  else be woken for each job. So it is where all that is queued waits for something of its own and the line would be
+  idle, while there are fewer than three. This is not done in the wait after none were found (`rest`) or after jobs
+  that came to nothing (`slow`). A sentence the last picking left as it was is no reason by itself, or it would be asked
+  about it over and over.
 - **What the person says has jobs picked, but not with every sentence** (`heard`). The answer to a question does at once.
   Anything else ends the wait after nothing was found half an hour after that began, and has a sentence that was left
   as it was looked at again as late. Nobody waits for them to be quiet: what is decided in a talk the main agent puts on the

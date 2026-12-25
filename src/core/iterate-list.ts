@@ -5,8 +5,10 @@ import { projectPath } from './project-path.js';
  * waits for, and who may change it. Pure rules over the entries; iterate.ts keeps them.
  */
 
-/** Queued jobs the picking agent keeps in stock. */
+/** Queued jobs there are after a picking. */
 export const STOCK = 3;
+/** With so many left, or fewer, others are picked. */
+export const LOW_STOCK = 1;
 
 export type EntryState =
   /** A small thing a check came across. */

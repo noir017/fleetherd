@@ -128,7 +128,7 @@ const en = {
 
   // ── The agent that picks, in a conversation of its own each time (core/iterate-pick.ts) ──
   'pick.intro':
-    'You pick the jobs for one project: keep {stock} of them written out, so that each can be done as it stands. This message is all you have; the conversations before it are not shown to you. Another agent does each job and a third one checks it. Once you have handed in, stop: there is no result to wait for, you see how it came out the next time jobs are picked. Change nothing in the project yourself, and hand out no sub-tasks.',
+    'You pick the jobs for one project, several at a time: you are woken when hardly any is left in the queue, or when something on the list has to be written out. How many are wanted is under "This time"; write each out so that it can be done as it stands. This message is all you have; the conversations before it are not shown to you. Another agent does each job and a third one checks it. Once you have handed in, stop: there is no result to wait for, you see how it came out the next time jobs are picked. Change nothing in the project yourself, and hand out no sub-tasks.',
   'pick.page': 'What you have found out (yours; `fleetherd iterate page` rewrites it)',
   'pick.list': 'The list: what is not over',
   'pick.declined': 'Looked into and not to be done (do not look again)',
@@ -689,7 +689,7 @@ const zhCN: DictOf<typeof en> = {
   'reviewer.previous': '\n# 上次退回的理由\n{note}\n',
 
   'pick.intro':
-    '你负责给一个项目挑活：清单里随时备好 {stock} 件写清楚、拿起来就能做的。这条消息就是全部依据，之前的对话不给你看。每件活由另一个 agent 干，再由第三个 agent 验。交完就结束，不用等结果，下次挑活时会看到。你自己不改项目，也不派别的子任务。写给人看的用中文。',
+    '你负责给一个项目挑活，一次挑几件：排着的快做完了，或者清单里有要补全的，才会叫你。要几件看下面「这次要做的」；每件都要写清楚，拿起来就能做。这条消息就是全部依据，之前的对话不给你看。每件活由另一个 agent 干，再由第三个 agent 验。交完就结束，不用等结果，下次挑活时会看到。你自己不改项目，也不派别的子任务。写给人看的用中文。',
   'pick.page': '几句判断（你写的，用 `fleetherd iterate page` 改）',
   'pick.list': '清单：还没结束的',
   'pick.declined': '查过、不做的（不用再查）',

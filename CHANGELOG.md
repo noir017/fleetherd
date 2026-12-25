@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration wakes its main agent about half as often to pick jobs.** It was woken as soon as fewer than three jobs
+  were queued, which after the first picking was with every job: 13 times for twelve jobs, each time to read the
+  direction, the list and the project anew for one more. Now it is woken when one is left in the queue or none, and brings
+  it up to three again: 7 times for the same twelve. A sentence you add has it woken at once as before, and so does a queue in which
+  everything waits for something else while nothing is being done.
+
 ## [3.117.0] - 2026-12-25
 
 ### Changed

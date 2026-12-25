@@ -1,5 +1,5 @@
 import type { QuotaPool } from '../types.js';
-import { byAgent, nextUp, STOCK, type WaitFacts } from './iterate-list.js';
+import { byAgent, LOW_STOCK, nextUp, STOCK, type WaitFacts } from './iterate-list.js';
 import { docsOnly } from './iterate-merging.js';
 import {
   ITERATE,
@@ -135,9 +135,11 @@ function copyStep(it: Iteration, phase: LinePhase & ('prepare' | 'merge'), facts
 /** The loop takes its time after jobs that came to nothing, until then or until the person says something. */
 const slowed = (it: Iteration, now: number): number | undefined => (it.slow && it.slow.until > now && (it.lastSaidAt ?? -Infinity) <= it.slow.at ? it.slow.until : undefined);
 
+const isDoc = (f: string): boolean => docsOnly([f]);
+
 function handOut(it: Iteration, now: number): Pick<WaitFacts, 'now' | 'isDoc' | 'slowUntil'> {
   const slowUntil = slowed(it, now);
-  return { now, isDoc: (f) => docsOnly([f]), ...(slowUntil !== undefined ? { slowUntil } : {}) };
+  return { now, isDoc, ...(slowUntil !== undefined ? { slowUntil } : {}) };
 }
 
 /** What each job on the list waits for goes by this, for the person and for the agents: the same that hands them out. `quotaUntil`: the worker's. */
@@ -153,11 +155,14 @@ export function waitFacts(it: Iteration, now: number, quotaUntil: number | undef
   };
 }
 
+/** One the person took that has to be done over: before anything on the list. */
+const reworked = (it: Iteration): IterateEntry | undefined => it.entries.find((e) => e.shelf === 'rework');
+
 /** For a line that is free: one the person took and that has to be done over, or the next on the list. */
 function nextJob(it: Iteration, facts: Facts, now: number): Step {
   const slow = slowed(it, now);
   const queued = it.entries.filter((e) => e.state === 'queued');
-  const next = it.entries.find((e) => e.shelf === 'rework') ?? nextUp(it.entries, handOut(it, now));
+  const next = reworked(it) ?? nextUp(it.entries, handOut(it, now));
   const quota = facts.quotaUntil?.worker;
   if (next && quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: 'worker', until: quota };
   if (next) return { do: 'begin', n: next.n };
@@ -169,11 +174,17 @@ function nextJob(it: Iteration, facts: Facts, now: number): Step {
 
 const count = (it: Iteration, state: IterateEntry['state']): number => it.entries.filter((e) => e.state === state).length;
 
-/** Fewer jobs are queued than there should be. */
-const isShort = (it: Iteration): boolean => count(it, 'queued') < STOCK;
+const hasRoom = (it: Iteration): boolean => count(it, 'queued') < STOCK;
+
+/**
+ * Others are to be picked: hardly any is queued, or a line would be idle until something happens to what is. Not as
+ * soon as one is missing: the one who picks would be woken for each job, and has it all to read again every time.
+ */
+const isShort = (it: Iteration, now: number): boolean =>
+  count(it, 'queued') <= LOW_STOCK || (hasRoom(it) && lineFree(it) && !reworked(it) && !nextUp(it.entries, { now, isDoc }));
 
 /** There is something to pick, or to write out, whatever else there is to wait for. */
-export const toPick = (it: Iteration): boolean => isShort(it) || count(it, 'rough') > 0;
+export const toPick = (it: Iteration): boolean => hasRoom(it) || count(it, 'rough') > 0;
 
 /**
  * From when on what the person said since `at` has jobs picked; undefined where they said nothing. The answer to a
@@ -189,7 +200,7 @@ function pickStep(it: Iteration, facts: Facts, now: number): Step {
   if (it.pick) return it.pick.turn ? turnStep(it, it.pick.turn, facts, now) : { do: 'wait', why: 'turn' };
   // Put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.
   const fresh = it.entries.some((e) => e.state === 'rough' && e.n > it.round.items && e.pickedIn === undefined);
-  const from = fresh || isShort(it) ? now : count(it, 'rough') > 0 ? heard(it, it.round.at) : undefined;
+  const from = fresh || isShort(it, now) ? now : count(it, 'rough') > 0 ? heard(it, it.round.at) : undefined;
   if (from === undefined) return { do: 'wait', why: 'turn' };
   const rest = restNow(it, fresh, now);
   if (rest) return { do: 'wait', ...rest };
