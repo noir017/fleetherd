@@ -1,5 +1,6 @@
 import type { IterateTyped } from '../types.js';
 import type { Locale } from './i18n/index.js';
+import { inlineCode } from './code-fence.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { IterateName, IterateRoles, IterateSettingsFields } from './iterate-request.js';
 import { clip } from './iterate-record.js';
@@ -228,9 +229,13 @@ export const isBlock = (option: TypedName): boolean => BLOCKS.has(option);
 export function valueText(option: TypedName, value: string, locale: Locale = 'en'): string {
   const said = VALUE_TEXTS[`${option}=${value}`];
   if (said) return tIterate(locale, said);
-  if (option === 'merge') return tIterate(locale, 'value.merge.paths', { paths: value });
-  return option === 'quota-floor' ? `${value}%` : value;
+  if (option === 'merge') return tIterate(locale, 'value.merge.paths', { paths: inlineCode(value) });
+  if (option === 'quota-floor') return `${value}%`;
+  return NAMES.has(option) ? inlineCode(value) : value;
 }
+
+/** Written by whoever set them: a path such as `src/__tests__` is not to lose anything to markdown. */
+const NAMES: ReadonlySet<TypedName> = new Set(['name', 'main', 'worker', 'reviewer', 'look', 'only']);
 
 const VALUE_TEXTS: Readonly<Record<string, IterateMessageKey>> = {
   'main=default': 'value.default', 'worker=default': 'value.default', 'reviewer=default': 'value.default',

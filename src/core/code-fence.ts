@@ -39,6 +39,14 @@ export function fenced(text: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
+/** `text`, of one line, as code within a sentence: nothing in it is markdown, and nothing closes it. */
+export function inlineCode(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const mark = '`'.repeat(longest + 1);
+  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+  return `${mark}${pad}${text}${pad}${mark}`;
+}
+
 const OPENER_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const CLOSER_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 

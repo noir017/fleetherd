@@ -1,5 +1,5 @@
 import { findAgent, type Config } from '../config/schema.js';
-import { fenced } from '../core/code-fence.js';
+import { fenced, inlineCode } from '../core/code-fence.js';
 import { formatTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
@@ -101,13 +101,13 @@ function leaveOf(ctx: AskedDeps, source: CrossSessionSource, say: SayErr): Leave
   if (from === undefined) throw new Error('cannot tell which conversation this came from (conversation expired?)');
   const asked = registry.askedByPerson(from);
   const seat = iterates.roleOf(from);
-  if (seat && (seat.role !== 'main' || !iterates.topics.sits(seat, from))) no('asked.role');
   const above = ancestors(source);
   const over = seat ?? firstOf(above, (at) => {
     const key = registry.conversationAt(platformId, at)?.key;
     return key === undefined ? undefined : iterates.roleOf(key);
   });
-  if (over && over.role !== 'main') no('asked.role');
+  // A main topic that another took the place of is nobody's desk any more.
+  if (over && (over.role !== 'main' || (seat && !iterates.topics.sits(seat, from)))) no('asked.role');
   if (!asked && registry.askedByPlugin(from)) no('asked.plugin');
   // Its words would go to agents that are not private, as with a message or a sub-task of its own.
   if (findAgent(ctx.config, agentOf(ctx, source))?.private) no('asked.private');
@@ -223,7 +223,7 @@ async function planNew(ctx: AskedDeps, action: Extract<IterateAskedAction, { kin
   const changes = changesOf({ ...blank, name: it.name }, it);
   // Which agents it will have is said whether they were chosen or not.
   const rows = [
-    { label: labelOf('name', localeOf(ctx.config)), to: it.name },
+    settingRow(ctx, 'name', it.name),
     ...ROLES.map((role) => ({ label: labelOf(role, localeOf(ctx.config)), to: roleText(ctx, it, role) })),
     ...changes.filter(({ option }) => !(ROLES as readonly TypedName[]).includes(option)).map(({ option, to }) => settingRow(ctx, option, to)),
     directionRow(it, say),
@@ -298,7 +298,8 @@ function roleText(ctx: AskedDeps, it: Pick<Iteration, 'roles' | 'project'>, role
   const locale = localeOf(ctx.config);
   const typed = typedOf({ name: '', roles: it.roles, settings: DEFAULT_ITERATE_SETTINGS })[role];
   const now = ctx.iterates.roleNow(it, role);
-  return typed === now ? now : tIterate(locale, 'value.now', { value: valueText(role, typed, locale), now });
+  const value = valueText(role, typed, locale);
+  return typed === now ? value : tIterate(locale, 'value.now', { value, now: inlineCode(now) });
 }
 
 function rowOf(ctx: AskedDeps, it: Iteration, { option, from, to }: Changed, edit: SettingsEdit): Row {
@@ -317,10 +318,31 @@ const directionRow = (it: Pick<Iteration, 'direction'>, say: SayErr): Row => ({ 
 
 /** What others wrote cannot pass for a line of the card: a text stands in a block nothing in it closes, and the rest on one line. */
 function rowLines(rows: readonly Row[], say: SayErr): string[] {
-  return rows.map(({ label, from, to, block }) => {
+  const lines = rows.map(({ label, from, to, block }) => {
     if (!block) return `**${label}**: ${from === undefined ? '' : `${flat(from)} → `}${flat(to)}`;
-    return from === undefined ? `**${label}**:\n${fenced(to)}` : `**${label}**, ${say('asked.was')}:\n${fenced(from)}\n${say('asked.becomes')}:\n${fenced(to)}`;
+    return from === undefined ? `**${label}**:\n${shown(to)}` : `**${label}**, ${say('asked.was')}:\n${shown(from)}\n${say('asked.becomes')}:\n${shown(to)}`;
   });
+  const folded = rows.some(({ from = '', to, block }) => block && (folds(from) !== from || folds(to) !== to));
+  return folded ? [...lines, say('asked.goesOn')] : lines;
+}
+
+const shown = (text: string): string => fenced(folds(text));
+
+/** How wide a line of a block may be. */
+const COLUMNS = 60;
+
+/** A block does not wrap, and nobody says yes to what is out of sight to its right: a long line goes on in the next, under a mark. */
+function folds(text: string): string {
+  return text.split('\n').map((line) => {
+    let [out, at] = ['', 0];
+    for (const ch of line) {
+      const wide = ch === '\t' ? 4 : ch > '\u2e7f' ? 2 : 1;
+      if (at + wide > COLUMNS) [out, at] = [`${out}\n↪ `, 2];
+      out += ch;
+      at += wide;
+    }
+    return out;
+  }).join('\n');
 }
 
 const flat = (text: string): string => text.replace(/\s*\n\s*/g, ' ⏎ ') || '""';

@@ -121,6 +121,7 @@ describe('settings as they are typed', () => {
     for (const locale of ['en', 'zh-CN'] as const) {
       const names = TYPED.map((option) => labelOf(option, locale));
       expect(new Set(names).size).toBe(TYPED.length);
+      expect([valueText('only', 'src/__tests__', locale), valueText('name', 'a `b`', locale)]).toEqual(['`src/__tests__`', '`` a `b` ``']);
       expect([valueText('verify', 'none', locale), valueText('merge', 'src, test', locale), valueText('after', '', locale)].join()).not.toMatch(/value\.|\{/);
     }
   });
