@@ -74,6 +74,13 @@ function commandOf(p: { name: string; command: string }): string {
   return text.length > COMMAND_CHARS ? `${text.slice(0, COMMAND_CHARS - 1)}…` : text;
 }
 
+/** Why a result is not in the person's repository; `lost`: nobody has it. */
+class Unkept extends CopyError {
+  constructor(text: string, own?: true, readonly lost?: true) {
+    super(text, own);
+  }
+}
+
 /** The step was called off while it ran: the job is not wanted any more, or the gateway is stopping. */
 export class CalledOff extends Error {
   constructor() {
@@ -130,12 +137,14 @@ export interface CopiesOptions {
   home: string;
   run: RunCommand;
   locale: () => Locale;
-  /** The jobs on the list, each that passed its check with the commit that did. */
+  /** The jobs on the list, and for each that has come to its check, its commit. */
   jobs?: () => ReadonlyArray<{ n: number; commit?: string }>;
   /** A turn is under way in one of the copies, or something else of an agent's. */
   atWork?: () => boolean;
   /** A copy was put aside and another is in its place: whatever works in it is in a directory that is gone. */
   replaced?: (name: CopyName, line: number) => void;
+  /** The main agent's copy is none until it is shown the project again. */
+  adrift?: () => void;
 }
 
 /** The status page as it was read. */
@@ -349,27 +358,40 @@ export class IterateCopies {
   /** The clones of an older version are about to be replaced: nothing goes on in them, and what they alone have for the person is safe. */
   private async beforeMoving(): Promise<void> {
     for (const copy of COPY_DIRS) await this.endCommand(copy);
-    const [failed] = await this.keepResults();
-    if (failed) throw new Error(`job ${failed[0]} could not be kept in ${this.o.project.dir}: ${failed[1]}`);
+    for (const [n, { message, lost }] of await this.saveResults()) if (!lost) throw new Error(`job ${n} could not be kept in ${this.o.project.dir}: ${message}`);
   }
 
   /**
-   * Has the commit of every job that waits, or is merged, in a ref of its own in the person's repository, and none of one
-   * that is off the list. It is what is left when all of this directory is gone. Asked at each look at the project, so
-   * that a gateway that went away before it got to that is made up for. The answer is what could not be kept, by job.
+   * Has the commit of every job from its check on in a ref of its own in the person's repository, and none of one
+   * that is off the list. It is what is left when all of this directory is gone, and whoever checks a job has their hands
+   * on it. Asked at each look at the project, so that a gateway that went away before it got to that is made up for. The
+   * answer is what could not be kept, by job.
    */
-  keepResults(): Promise<Map<number, string>> {
+  async keepResults(): Promise<Map<number, string>> {
+    let kept = await this.saveResults();
+    const own = (): Unkept | undefined => [...kept.values()].find((e) => e.own);
+    if (own() && this.latest) {
+      const again = async (): Promise<void> => {
+        kept = await this.saveResults();
+        const e = own();
+        if (e) throw e;
+      };
+      await this.repo.mended(this.latest, again).catch((e: Error) => this.repo.warn(e.message));
+    }
+    for (const [n, { message, lost }] of kept) this.tellUnkept(n, `job ${n} ${lost ? message : `could not be kept in ${this.o.project.dir}: ${message}`}`);
+    return new Map([...kept].map(([n, e]) => [n, e.message]));
+  }
+
+  private saveResults(): Promise<Map<number, Unkept>> {
     return this.saving(async () => {
-      const failed = new Map<number, string>();
+      const failed = new Map<number, Unkept>();
       const jobs = this.o.jobs?.() ?? [];
       const at = `${this.base}/job/`;
       const there = new Map(lines((await this.project(['for-each-ref', '--format=%(refname) %(objectname)', at])).out).map((l) => [l.slice(at.length).split(' ')[0]!, l.split(' ')[1]!]));
       for (const { n, commit } of jobs) {
         if (commit === undefined || there.get(String(n)) === commit) continue;
-        const why = await this.keepResult(n, commit);
-        if (why === undefined) continue;
-        failed.set(n, why);
-        this.tellUnkept(n, `job ${n} passed its check and could not be kept in ${this.o.project.dir}: ${why}`);
+        const e = await this.saveResult(commit, `${at}${n}`);
+        if (e) failed.set(n, e);
       }
       const over = [...there.keys()].filter((n) => !jobs.some((j) => String(j.n) === n));
       if (over.length) await this.project(['update-ref', '--stdin'], { stdin: over.map((n) => `delete ${at}${n}\n`).join('') });
@@ -377,17 +399,15 @@ export class IterateCopies {
     });
   }
 
-  private async keepResult(n: number, commit: string): Promise<string | undefined> {
+  private async saveResult(commit: string, ref: string): Promise<Unkept | undefined> {
     const from = await this.sourceOf(commit);
-    if (from === undefined) {
-      this.tellUnkept(n, `job ${n} passed its check, and its commit ${commit.slice(0, 9)} is in none of the copies any more`);
-      return undefined;
-    }
+    if (from === undefined) return new Unkept(`has its commit ${commit.slice(0, 9)} in none of the copies any more`, undefined, true);
     try {
-      await this.project(['fetch', '-q', ...FETCH, from, `+${commit}:${this.base}/job/${n}`], { timeoutMs: NET_MS });
+      if (from === this.repo.view) await this.repo.give(`+${commit}`, ref);
+      else await this.project(['fetch', '-q', ...FETCH, from, `+${commit}:${ref}`], { timeoutMs: NET_MS });
       return undefined;
     } catch (e) {
-      return (e as Error).message;
+      return new Unkept((e as Error).message, e instanceof CopyError ? e.own : undefined);
     }
   }
 
@@ -466,6 +486,7 @@ export class IterateCopies {
     const patches = await this.patches(undefined, added);
     const found = foreignCommits(added.map((sha) => ({ sha, patch: patches.get(sha) })), { landed, own, ownPatches });
     if (!found.length) return [];
+    await this.repo.wentAround(found).catch((e: Error) => this.repo.warn(e.message));
     const shown = await this.project(['log', '--no-walk=unsorted', '--format=%h %s', ...found.slice(0, 10)]);
     return [...lines(shown.out), ...(found.length > 10 ? [`and ${found.length - 10} more`] : [])];
   }
@@ -547,8 +568,27 @@ export class IterateCopies {
     await this.repo.move(copy, this.o.project.branch, main);
   }
 
+  /**
+   * Where the worker's copy stands. An agent in any of them can have wrecked what git keeps of all: this one is given its
+   * place again then, with its files as they are, on the last commit that is known.
+   */
   async work(item: IterateItem, line = 1): Promise<WorkState> {
     const copy = copyDir('work', line);
+    const at = item.commit ?? item.base;
+    return this.workIn(copy, item).catch((e: Error) => {
+      if (!(e instanceof CopyError && e.own) || at === undefined) throw e;
+      return this.repo.mended(this.latest || at, async () => {
+        if (!(await this.repo.stands(copy))) {
+          if (!(await this.o.ws.stat(this.file(copy))).dir) throw new Error(`${this.file(copy)} is gone`);
+          await this.bring(at);
+          await this.repo.hold(copy, at, this.branchOf(item.n));
+        }
+        return this.workIn(copy, item);
+      });
+    });
+  }
+
+  private async workIn(copy: string, item: IterateItem): Promise<WorkState> {
     // On a branch without a commit it has committed nothing.
     const head = (await this.git(copy, ['rev-parse', '-q', '--verify', 'HEAD'], { codes: [0, 1] })).out.trim() || (item.base ?? '');
     const status = await this.git(copy, ['status', '--porcelain', '-z', '--untracked-files=normal']);
@@ -574,6 +614,7 @@ export class IterateCopies {
     this.latest = main;
     await this.tellStrays('check', line);
     await this.pin(item);
+    await this.keepResults();
     this.warn(await this.equip(copy, commit, main, setup, signal), copy);
     const at = (await this.git(copy, ['rev-parse', 'HEAD'])).out.trim();
     if (at !== commit) throw new Error(`${this.file(copy)} is at ${at}, not at ${commit}`);
@@ -589,6 +630,15 @@ export class IterateCopies {
   async rules(name: CopyName, line = 1): Promise<string[]> {
     const tree = lines((await this.git(copyDir(name, line), ['ls-tree', 'HEAD', '--', ...RULE_FILES])).out);
     return tree.flatMap((l) => (/^100/.test(l) ? [l.replace(/^.*?\t/, '')] : []));
+  }
+
+  /** Those for a worker, who goes on in its copy whatever became of the repository meanwhile. */
+  async workRules(item: IterateItem, line = 1): Promise<string[]> {
+    return this.rules('work', line).catch(async (e: Error) => {
+      if (!(e instanceof CopyError && e.own)) throw e;
+      await this.work(item, line);
+      return this.rules('work', line);
+    });
   }
 
   /** What the project's agents go by as of `commit`: which files, and every line of theirs that may name a document, with the one before it. A link counts for what it leads to. */
@@ -727,14 +777,14 @@ export class IterateCopies {
     const at = await this.checkedOutAt(branch);
     if (at) return this.forwardTree(at, sha, branch);
     // Refused by git itself when the branch is checked out after all, or is not behind; with -q it would not say which.
-    const r = await this.project(['fetch', '--no-progress', ...FETCH, this.repo.view, `refs/iterate/landing:refs/heads/${branch}`], { codes: [0, 1, 128] });
+    const r = await this.repo.give('refs/iterate/landing', `refs/heads/${branch}`, { flags: ['--no-progress'], codes: [1, 128] });
     if (r.code === 0) return { kind: 'landed' };
     return /non-fast-forward/.test(r.err) ? { kind: 'moved' } : this.blocked('forward', { why: r.err.trim() });
   }
 
   /** By the person's own remote and credentials, and never by force: what the remote does not take, it does not get. */
   private async push(sha: string, remote: string, branch: string): Promise<{ kind: 'landed' } | { kind: 'moved' } | { kind: 'blocked'; note: string }> {
-    await this.project(['fetch', '-q', ...FETCH, this.repo.view, `+refs/iterate/landing:${this.base}/landing`]);
+    await this.repo.give('+refs/iterate/landing', `${this.base}/landing`);
     const there = (await this.project(['rev-parse', `${this.base}/landing`])).out.trim();
     if (there !== sha) throw new Error(`the merge to push is ${there}, not ${sha}`);
     const args = ['push', '--porcelain', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', remote, `${this.base}/landing:refs/heads/${branch}`];
@@ -764,7 +814,7 @@ export class IterateCopies {
     if (!(await ws.stat(dir)).dir) return this.blocked('gone', { dir });
     const status = await gitIn(ws, dir, ['status', '--porcelain', '--untracked-files=no']);
     if (status.out.trim()) return this.blocked('dirty', { dir });
-    await this.project(['fetch', '-q', ...FETCH, this.repo.view, `+refs/iterate/landing:${this.base}/landing`]);
+    await this.repo.give('+refs/iterate/landing', `${this.base}/landing`);
     const r = await gitIn(ws, dir, ['merge', '-q', '--ff-only', '--no-overwrite-ignore', '--no-verify', '--no-stat', '--no-autostash', `${this.base}/landing`], { codes: [0, 1, 128], timeoutMs: COPY_MS });
     const at = (await this.project(['rev-parse', `refs/heads/${branch}`])).out.trim();
     if (r.code === 0 && at === sha) return { kind: 'landed' };

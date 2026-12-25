@@ -918,8 +918,12 @@ there and went in around the program are found afterwards, and pause it.
 
 - **The gateway's git goes by none of an agent's settings.** `git config` in one copy sets it for all, and so do hooks.
   `GIT_COMMON_DIR` is `repo.git/fleetherd` for every command of the gateway's: links to all of the repository but its
-  configuration and its hooks. What an agent set stays set, for the agents. Only where nobody can read that
-  configuration any more is it written over with the one beside it.
+  configuration and its hooks.
+- **Nor does the next job.** Where a worker or a checker begins, the agents' settings and hooks are put back to what the
+  repository was made with (`SETTLE`), and the setup that runs next makes the project's own again. In between, what they set
+  stays, unless nobody can read it any more. That configuration does not say that the repository is bare: with
+  `extensions.worktreeConfig`, which git's own message tells an agent to set, that went for every copy, none of them had
+  a working tree any more, and each job after that came to nothing.
 - **Every job has a branch of its own, and the project's branch is checked out nowhere.** git has a branch in one tree
   only, and moving one under a tree that has it makes all that is new look like changes of whoever sits there. So `main/`
   is at a commit on no branch, and before the gateway moves a branch, whoever has that checked out is put at the
@@ -936,18 +940,26 @@ there and went in around the program are found afterwards, and pause it.
 - **`git stash` is shared**, which the worker is told.
 
 **Commits that went around it** (`foreignIn`) cannot be told by which copy has them any more, since every commit is in all
-of them. So it goes by who put one there (`MADE`): what is on any branch or on record in any copy counts as an agent's,
-and what does not is the gateway's own doing, its merges (`refs/iterate/landing` and all that `merge/` was ever at) and the
-project's commits. That takes in what is committed in `main/`, which it did not before. When a tree, a clone or a whole
-repository goes, the commits made there go on record in `repo.git/logs/HEAD` first (`NOTE`), or nothing would know them
-when they turn up; a job's commit has a ref of its own as well (`refs/iterate/item/<n>`), for good.
+of them. So it goes by who put one there (`MADE`). What is on any branch or on record in any copy counts as an agent's, but
 
-**What passed its check is in the person's repository**, as `refs/iterate/<id>/job/<n>`, from before its merge is tried
-until its job is off the list (`keepResults`). It is the only copy that no agent works in, so all of
-`~/.fleetherd/iterate/<id>/` can go and what waits for the person can still be taken. It is looked at with every look
-at the project, for what is missing and for what is over, so a gateway that went away in between is made up for, and a
-job that is under way again keeps its earlier one. Where one cannot be kept (a full disk, a directory of another
-user's), the job is not held up: it goes in if it may. If it would wait, it is on the shelf as blocked, with the
+- the gateway's own merges: `refs/iterate/landing`, and all that `merge/` was ever at,
+- all the project was ever seen at (`fleetherd/mains`, a line for each). A copy stands at a commit of the person's until it
+  is next used, and its record names that for months. Whoever takes theirs back, words it better and puts it there again
+  was reported for it while only the project's latest commit was left out.
+
+What was once found in the project of an agent's is on record too (`fleetherd/around`): it is among those the project was
+seen at, and has to be found again when the person took it out and it is back. This takes in what is committed in
+`main/`, which it did not with three clones. When a tree, a clone or a whole repository goes, the commits made there go on
+record in `repo.git/logs/HEAD` first (`NOTE`), or nothing would know them when they turn up; a job's commit has a ref of its
+own as well (`refs/iterate/item/<n>`), for good.
+
+**What is checked is in the person's repository**, as `refs/iterate/<id>/job/<n>`, from before its checker begins until its
+job is off the list (`keepResults`). It is the only copy that no agent works in. All of `~/.fleetherd/iterate/<id>/` can go
+and what waits for the person can still be taken, and a checker that wrecks the repository and passes the job costs
+nothing. It is looked at with every look at the project, for what is missing and for what is over, so a gateway that went away
+in between is made up for, and once when a gateway starts, for the iterations that rest, are paused or are over and do not
+look at theirs. A job that is under way again keeps its earlier one. Where one cannot be kept (a full disk, a directory of
+another user's), the job is not held up: it goes in if it may. If it would wait, it is on the shelf as blocked, with the
 reason, so that the person knows it is in one place only, and it is tried again each time.
 
 **An iteration of 3.117.0 or before has three clones**, and goes on without a pause. The order is what makes it safe to be cut off
@@ -984,19 +996,25 @@ same without a link. What is done to the copy is done to the person's repository
 written over that way, and their index deleted. So every git command and every script for a copy runs behind
 one check that all of it is its own (`OWN` and `at`, `iterate-tree.ts`): a copy's `.git` may lead to this iteration's `repo.git`
 and nowhere else, and that may have objects from elsewhere only where the project itself does. A repository that is not is
-put aside as it stands, and nothing is read from it. A copy that is not is put aside alone. Links in `hooks` are left
-alone: many a project's own setup makes them. A setup that writes to `.git/hooks` by that name fails, since `.git` is a
+given up, and before anything is read from it for the new one, all that leads elsewhere is taken out of it (`SALVAGE`): the
+link, never what is behind it. A copy that is not costs that copy alone. Links in `hooks` are left alone: many a project's own setup makes them. A setup that writes to `.git/hooks` by that name fails, since `.git` is a
 file in a working tree; `git rev-parse --git-path hooks` names the place in either.
 
 **A repository nothing works in any more is made anew, all of it** (`mended`), when that check, git or a deletion fails in
 it for the second time: the first may have been an agent's git at the same reference. Trying again later would meet the
 same, and the ways an agent can leave one in are more than can be put right one by one. The new one is whole before it
-takes the old one's place, so a project that cannot be cloned at the moment costs nothing. The copies follow into it
-(`FOLLOW`): each keeps its files, its branch and its commit, though nothing is staged any more, so an agent at
-work in one goes on. When the old one is gone altogether there is nothing to follow, and a job that was under way is
-lost like one whose agent broke down; what passed its check is not. A single copy needs none of that, since each is made
-anew every time it is put at a commit. What cannot be deleted of it, as files of root's that a container left, stays
-beside it as `<copy>.old-<n>`, named in the log. When no repository can be made the step fails with a sentence for the
+takes the old one's place, so a project that cannot be cloned at the moment costs nothing. What the person's repository
+cannot fetch from it counts too, if a look says that it cannot be read (`give`, `SOUND`): one damaged object of one
+job would keep all others from going in. Of what is damaged, each commit that can be had is brought along by itself.
+
+The copies follow into the new one (`FOLLOW`): each keeps its files, its branch and its commit, though nothing is staged any
+more, so an agent at work in one goes on. A gateway that goes away before that is done leaves the old one beside it, and
+the next process does it then (`settleIn`, once in each). Where nothing of the old one is left, the worker's copy gets
+its place again at the commit that was checked last, or the one the job began from, with its files as they are
+(`IterateCopies.work`): what it had committed since is there to be committed once more. So a job under way is lost with its
+files alone. The checker's copy needs none of that, since it is made anew every time it is put at a commit, and the main
+agent's is shown the project again (`adrift`). What cannot be deleted of a copy, as files of root's that a container left,
+stays beside it as `<copy>.old-<n>`, named in the log. When no repository can be made the step fails with a sentence for the
 person (`copy.stuck`), which its record and the pause after five of those show. Deleting an iteration never waits for a file it
 cannot delete, nor for a project that is gone: the page says what is left, and where.
 

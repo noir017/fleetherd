@@ -321,8 +321,8 @@ its title for what was asked and why, each step, and the files changed.
 To look at the code of a job that waits, ask your own repository on the project's machine: it is there as
 `refs/iterate/<id>/job/<number>`. `git show refs/iterate/6n63lb/job/12` has its last commit, and
 `git diff main...refs/iterate/6n63lb/job/12` all it changes. It is kept there and not only in the iteration's
-directory, so that you can lose that without losing what waits for you. Once the job is in or turned down, the name
-goes. Where it cannot be written (the disk is full, say), a job that would wait says so under **Needs you**.
+directory, so that you can lose that without losing what waits for you. It is there from when a job goes to its check,
+and once the job is in or turned down, the name goes. Where it cannot be written (the disk is full, say), a job that would wait says so under **Needs you**.
 
 Each job is one merge commit, so `git revert -m 1 <commit>` takes one back.
 
