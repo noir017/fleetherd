@@ -40,6 +40,7 @@ export interface CacheStoredRecord {
   readonly stale?: boolean;
   readonly hasMore?: boolean;
   readonly oldestSeq?: number;
+  readonly placed?: boolean;
 }
 
 export interface CacheOpenResult {
@@ -181,6 +182,30 @@ function metaOf(c: CacheCopy): CacheMeta {
     ...(c.hasMore ? { hasMore: true } : {}),
     ...(c.oldestSeq ? { oldestSeq: c.oldestSeq } : {}),
   };
+}
+
+/**
+ * A record's messages; null when their order cannot be trusted, and the daemon sends the topic again. Pages
+ * from before `placed` could keep old messages after the newest, or at the top with holes (webui README).
+ */
+function messagesOf(rec: CacheStoredRecord): CacheMessage[] | null {
+  let list: unknown = null;
+  try {
+    list = JSON.parse(rec.json);
+  } catch {
+    // Read as no record.
+  }
+  if (!Array.isArray(list)) return null;
+  const msgs = list as CacheMessage[];
+  if (rec.placed) return msgs;
+  if (rec.hasMore) return null;
+  let newest = 0;
+  for (const m of msgs) {
+    if (m._local || typeof m.at !== 'number') continue;
+    if (m.at < newest) return null;
+    newest = m.at;
+  }
+  return msgs;
 }
 
 export function collectCacheableMessages(
@@ -461,21 +486,14 @@ class CacheServiceImpl implements CacheService {
     return this._tx<CacheStoredRecord | undefined>('readonly', (store) => store.get(tId)).then(
       (r) => {
         const v = r.ok ? r.value : null;
-        let list: unknown = null;
-        if (v && v.json) {
-          try {
-            list = JSON.parse(v.json);
-          } catch {
-            list = null;
-          }
-        }
-        if (!v || !Array.isArray(list)) {
+        const msgs = v?.json ? messagesOf(v) : null;
+        if (!v || !msgs) {
           if (r.ok) this.noteVersion(tId, '', 0);
           return null;
         }
         this.noteVersion(tId, v.last, v.epoch);
         return {
-          msgs: list as CacheMessage[],
+          msgs,
           epoch: v.epoch || 0,
           last: v.last || '',
           stale: Boolean(v.stale),
@@ -490,7 +508,8 @@ class CacheServiceImpl implements CacheService {
     return this._tx<CacheStoredRecord | undefined>('readonly', (store) => store.get(tId)).then(
       (r) => {
         const v = r.ok && r.value && r.value.json ? r.value : null;
-        this.noteVersion(tId, v ? v.last : '', v ? v.epoch : 0);
+        const usable = v && (v.placed || messagesOf(v)) ? v : null;
+        this.noteVersion(tId, usable ? usable.last : '', usable ? usable.epoch : 0);
       },
     );
   }

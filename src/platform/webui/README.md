@@ -2302,6 +2302,12 @@ longest and 87K in the median, so whole topics cost a few megabytes. Writing the
 too: streaming 10 s into a 1000-message topic under 4× CPU throttling blocked the main thread 548 ms
 against 490 ms with 200-message records — about 2 ms a write.
 
+**A record from before `placed` is not trusted with its order**. It may hold old
+messages after the newest, or, once a later sync had moved them, at the top with holes between them; and
+a page left open over the update writes it again under the new run, so it would be resumed as it is. Only
+a topic longer than a window can be hit, so a record without the mark is taken when it says the daemon
+holds no more and stands in order (`messagesOf`), and is otherwise no copy: a sync brings the topic.
+
 **Topics no pane shows are followed by the same stream** (`stream-set.ts`, `main.ts` `streamTopics`).
 With several agents working at once, entering any of them used to wait on a stream reopened for it —
 on a link far from the gateway, a second or more of a pane that had stopped moving. Now the one event
@@ -2444,6 +2450,17 @@ Server→client events are **upsert by id**: a message the page already holds is
 event kind rather than separate send/edit kinds, because a client that reconnects mid-turn
 receives an "edit" for an id it has never seen, and would have to treat it as an append
 anyway.
+
+**A change to a message the topic already had says where that message stands**: `seq` on the event, which
+only a new message goes without (`emitChange`; one posted and edited while the page was away is new in
+the replay). A page holds the tail of a long topic, so an id it has never seen may be far above what it
+loaded: `/clear`, `/new` and `/cd` change every message a rewind could go back to, and through 3.119
+each of those from before the window was added after the newest one. A change to a message that is not
+loaded and stands before `oldestSeq` is left to paging, which reads the message as it is by then
+(`isBeforeLoaded`: one rule for a pane, a followed topic's copy and a `?since=` answer). One that comes
+while an older page is on its way is applied once that page is in (`olderChanges`). The id cannot say
+it: a queued message has its id from when it was sent, and is posted below newer ones. A sync replays no
+change, so it says whether anything before its window can still be gone back to (`rewindAbove`).
 
 Two consequences worth knowing:
 

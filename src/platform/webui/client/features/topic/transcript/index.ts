@@ -146,7 +146,7 @@ export interface TranscriptController extends Disposable {
   syncRewindButtons(busy?: boolean): void;
   reconcile(
     list: readonly TranscriptMessage[],
-    opts?: { readonly partial?: boolean; readonly dropDisconnected?: boolean },
+    opts?: { readonly partial?: boolean; readonly dropDisconnected?: boolean; readonly rewindAbove?: boolean },
   ): void;
   prependOlder(list: readonly TranscriptMessage[]): number;
   setOlderState(state: OlderPagingState): void;
@@ -585,6 +585,18 @@ class TranscriptControllerImpl implements TranscriptController {
     }
   }
 
+  /** The mark taken off what the sync did not carry: cleared while the page was away, too long ago to be told. */
+  private _clearRewindMarks(keep: Readonly<Record<string, 1>>): void {
+    const data = this._deps.getData();
+    for (const k of Object.keys(this._deps.getEls())) {
+      const m = data[k];
+      if (keep[k] || !m || m._local || m.rewindTurn === undefined) continue;
+      const { rewindTurn: _cleared, ...rest } = m;
+      data[k] = rest;
+      this.paint(k);
+    }
+  }
+
   private _insertBatch(frag: DocumentFragment | null, at: ChildNode | null): void {
     if (!frag || frag.childNodes.length === 0) return;
     if (at && at.parentNode === this._deps.log) this._deps.log.insertBefore(frag, at);
@@ -594,7 +606,7 @@ class TranscriptControllerImpl implements TranscriptController {
 
   reconcile(
     list: readonly TranscriptMessage[],
-    opts?: { readonly partial?: boolean; readonly dropDisconnected?: boolean },
+    opts?: { readonly partial?: boolean; readonly dropDisconnected?: boolean; readonly rewindAbove?: boolean },
   ): void {
     this.banners.clearSkeleton();
     this.banners.clearSyncing();
@@ -637,6 +649,7 @@ class TranscriptControllerImpl implements TranscriptController {
       windowFirstEpoch,
       Boolean(opts?.dropDisconnected),
     );
+    if (!opts?.rewindAbove) this._clearRewindMarks(keep);
     if (!areNodesContiguousInParent(this._deps.log, orderedEls)) moveToEnd(this._deps.log, orderedEls, this._card());
     this.sinkLocals();
     if (bulk) this.codeBlocks.scheduleSweep();

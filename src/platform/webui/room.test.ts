@@ -4338,6 +4338,54 @@ describe('WebRoom: agent handoff action', () => {
 });
 
 describe('WebRoom: windowed sync, older message paging, and multiplexed topic list dedup', () => {
+  it('says where a changed message stands, and nothing of a new one, live and in a replay', () => {
+    const { room, topic, seen, off } = attached();
+    const place = (list: Seen[]): unknown[] =>
+      list.flatMap(({ ev }) => (ev.t === 'msg' ? [[ev.msg.id, 'seq' in ev ? ev.seq : 'new']] : []));
+    const ask = room.post(topic, { own: true, html: '<p>ask</p>' }, 'ask').id;
+    const card = room.post(topic, { own: false, html: '', kind: 'subagent', series: 'call' }, '').id;
+    const reply = room.post(topic, { own: false, html: '' }, '').id;
+    const lastId = room.snapshot(topic)!.last;
+    room.markRewindTurn(topic, ask, 1);
+    room.attachTurnChanges(topic, { turn: 1, files: 1, additions: 1, deletions: 0 }, reply);
+    room.setBackgroundTasks(topic, {
+      tasks: [],
+      settled: [{ id: 'a', kind: 'agent', title: 'a', toolCallId: 'call', status: 'completed', startedAt: 1, lastAt: 2, endedAt: 2 }],
+    } as unknown as Parameters<WebRoom['setBackgroundTasks']>[1]);
+    room.revise(topic, reply, 'said', []);
+    room.clearRewindTurns(topic);
+    const next = room.post(topic, { own: false, html: '' }, '').id;
+    room.revise(topic, next, 'edited at once', []);
+    off();
+    expect(place(seen)).toEqual([
+      [ask, 'new'], [card, 'new'], [reply, 'new'],
+      [ask, 1], [reply, 3], [card, 2], [reply, 3], [ask, 1],
+      [next, 'new'], [next, 4],
+    ]);
+
+    // Posted and edited while the page was away is still new to it; what it had is a change.
+    const resumed: Seen[] = [];
+    room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
+    expect(place(resumed)).toEqual([[ask, 1], [reply, 3], [card, 2], [next, 'new']]);
+  });
+
+  it('says in a sync whether anything before its window can still be gone back to', () => {
+    const { room, topic } = attached();
+    const synced = (): Extract<WebEvent, { t: 'sync' }> => {
+      const seen: Seen[] = [];
+      room.subscribe(topic, (id, ev) => seen.push({ id, ev }))();
+      return seen.find((s) => s.ev.t === 'sync')?.ev as Extract<WebEvent, { t: 'sync' }>;
+    };
+    for (let i = 1; i <= SYNC_WINDOW_MESSAGES; i += 1) room.post(topic, { own: true, html: '' }, '', `w${i}`);
+    room.markRewindTurn(topic, 'w1', 1);
+    // In the window it says so itself.
+    expect(synced()).not.toHaveProperty('rewindAbove');
+    room.post(topic, { own: false, html: '' }, '', 'w99');
+    expect(synced().rewindAbove).toBe(true);
+    room.clearRewindTurns(topic);
+    expect(synced()).not.toHaveProperty('rewindAbove');
+  });
+
   it('windows initial sync and snapshot to the latest tail', () => {
     const { room, topic } = attached();
     for (let i = 1; i <= 120; i += 1) {

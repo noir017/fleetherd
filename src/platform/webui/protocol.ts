@@ -858,6 +858,11 @@ export type WebEvent =
       hasMore?: boolean;
       /** Monotonic room-local sequence cursor of `messages[0]` for `GET /api/messages?before=`. */
       oldestSeq?: number;
+      /**
+       * Some message before `messages[0]` can still be gone back to (`rewindTurn`). Absent, that mark goes
+       * from whatever the page holds up there: it was cleared further back than the backlog reaches.
+       */
+      rewindAbove?: true;
       /** Send nonces confirmed in messages older than the tail window, so `settleUnsure` does not misclassify them. */
       recentNonces?: string[];
       /**
@@ -899,7 +904,12 @@ export type WebEvent =
       /** The topic's background tasks as of this sync; absent when it has none, live or ended. */
       bgtasks?: BackgroundTasksView;
     }
-  | { t: 'msg'; topic?: string; msg: WebMessage }
+  /**
+   * A message: a new one, or, with `seq`, a change to one the topic already had. `seq` is where that
+   * one stands (the `oldestSeq` cursor): a page that has not loaded that far back leaves the change to
+   * paging, or it would add an old message after the newest one.
+   */
+  | { t: 'msg'; topic?: string; msg: WebMessage; seq?: number }
   | { t: 'del'; topic?: string; id: string }
   | { t: 'react'; topic?: string; id: string; emoji: string; on: boolean }
   | { t: 'typing'; topic?: string; on: boolean }

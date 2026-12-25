@@ -568,7 +568,7 @@ interface Client {
  */
 interface BacklogEntry {
   seq: number;
-  ev: Exclude<WebEvent, { t: 'msg' }> | { t: 'msg'; id: string };
+  ev: Exclude<WebEvent, { t: 'msg' }> | { t: 'msg'; id: string; seq?: number };
 }
 
 /** One topic's live state. Created on demand for any topic the store knows. */
@@ -1539,7 +1539,7 @@ export class WebRoom {
     const rec = room.stored.get(messageId);
     if (!rec || rec.msg.own || rec.msg.turnChanges) return;
     rec.msg = { ...rec.msg, turnChanges: entry };
-    this.emit(topicId, { t: 'msg', msg: rec.msg });
+    this.emitChange(topicId, rec);
     this.keep(topicId);
   }
 
@@ -1554,7 +1554,7 @@ export class WebRoom {
     }
     if (!rec.msg.own || rec.msg.rewindTurn === turn) return;
     rec.msg = { ...rec.msg, rewindTurn: turn };
-    this.emit(topicId, { t: 'msg', msg: rec.msg });
+    this.emitChange(topicId, rec);
     this.keep(topicId);
   }
 
@@ -1569,7 +1569,7 @@ export class WebRoom {
       if (rec.msg.rewindTurn === undefined) continue;
       const { rewindTurn: _drop, ...rest } = rec.msg;
       rec.msg = rest;
-      this.emit(topicId, { t: 'msg', msg: rec.msg });
+      this.emitChange(topicId, rec);
       changed = true;
     }
     if (changed) this.keep(topicId);
@@ -1586,11 +1586,11 @@ export class WebRoom {
     const first = entries[idx]![1];
     const fromKey = `${first.msg.g ?? this.startedAt}:${first.msg.id}`;
     const drop = new Set<string>();
-    const cards: WebMessage[] = [];
+    const cards: Stored[] = [];
     for (let i = idx; i < entries.length; i += 1) {
-      const [id, { msg }] = entries[i]!;
-      if (msg.card !== undefined) {
-        cards.push(msg);
+      const [id, rec] = entries[i]!;
+      if (rec.msg.card !== undefined) {
+        cards.push(rec);
         continue;
       }
       drop.add(id);
@@ -1601,7 +1601,7 @@ export class WebRoom {
     this.keep(topicId);
     this.emit(topicId, { t: 'rewound', topic: topicId, fromKey, turn, text });
     // The page drops everything from there on.
-    for (const msg of cards) this.emit(topicId, { t: 'msg', msg });
+    for (const rec of cards) this.emitChange(topicId, rec);
     this.announceTopics();
     return true;
   }
@@ -2603,10 +2603,14 @@ export class WebRoom {
   /** `topics` is the list as it was just announced to everyone else (see `subscribe`). */
   private syncEvent(topicId: string, room: Room, topics: Topic[], includeGlobals = true): WebEvent {
     const agents = this.catalogFor(topicId, room);
+    const state = this.roomState(topicId, room);
+    const from = state.hasMore ? (state.oldestSeq ?? 0) : 0;
+    const rewindAbove = [...room.stored.values()].some((rec) => rec.seq < from && rec.msg.rewindTurn !== undefined);
     return {
       t: 'sync',
       topic: topicId,
-      ...this.roomState(topicId, room),
+      ...state,
+      ...(rewindAbove ? { rewindAbove } : {}),
       ...(includeGlobals ? { commands: this.commands, topics, tv: this.topicsVer } : {}),
       ...(room.status ? { status: room.status } : {}),
       ...(room.pending.length > 0 ? { pending: room.pending } : {}),
@@ -2698,7 +2702,10 @@ export class WebRoom {
   private emit(topicId: string, ev: WebEvent): void {
     const room = this.roomOf(topicId);
     room.seq += 1;
-    room.backlog.push({ seq: room.seq, ev: ev.t === 'msg' ? { t: 'msg', id: ev.msg.id } : ev });
+    room.backlog.push({
+      seq: room.seq,
+      ev: ev.t === 'msg' ? { t: 'msg', id: ev.msg.id, ...(ev.seq !== undefined ? { seq: ev.seq } : {}) } : ev,
+    });
     if (room.backlog.length > MAX_BACKLOG) room.backlog.shift();
     let data: string | undefined;
     let muxData: string | undefined;
@@ -2714,6 +2721,11 @@ export class WebRoom {
     }
     // The row's `last` just moved. Held briefly so a burst is one list (see `TOPIC_LIST_MS`).
     this.scheduleTopics();
+  }
+
+  /** Announce a message the topic already had, as it is now. Only `post` announces one without its place. */
+  private emitChange(topicId: string, rec: Stored): void {
+    this.emit(topicId, { t: 'msg', msg: rec.msg, seq: rec.seq });
   }
 
   /**
@@ -2781,7 +2793,7 @@ export class WebRoom {
     const queued = room.queue.splice(0);
     for (const id of queued) {
       const rec = room.stored.get(id);
-      if (rec) this.emit(topicId, { t: 'msg', msg: rec.msg });
+      if (rec) this.emitChange(topicId, rec);
     }
   }
 
@@ -3966,7 +3978,7 @@ function withBodies(room: Room, entries: readonly BacklogEntry[]): Array<{ seq: 
       continue;
     }
     const rec = room.stored.get(ev.id);
-    if (rec) out.push({ seq, ev: { t: 'msg', msg: rec.msg } });
+    if (rec) out.push({ seq, ev: { t: 'msg', msg: rec.msg, ...(ev.seq !== undefined ? { seq: ev.seq } : {}) } });
   }
   return out;
 }
@@ -3984,7 +3996,8 @@ function withBodies(room: Room, entries: readonly BacklogEntry[]): Array<{ seq: 
  *   is an event in its own right and keeps its place and order.
  * - The survivor stays where the message FIRST appeared, because a later non-message event may
  *   describe it (`del`, a reaction) and moving it below that event would apply it out of order.
- * - It carries the content of its LAST entry, which is what the room holds now.
+ * - It carries the content of its LAST entry, which is what the room holds now, and stays new when
+ *   its first entry was: a message posted and edited in the gap is one the page has never had.
  * - The last event sent carries the newest number in the replay. The page takes its resume point
  *   from the SSE id of the last event it received, and a folded message is no longer at the end:
  *   without this, resuming right after a replay would ask for events the page already has, or
@@ -3997,9 +4010,10 @@ export function mergeReplay(entries: ReadonlyArray<{ seq: number; ev: WebEvent }
   for (const entry of entries) {
     if (entry.ev.t === 'msg') {
       const at = seen.get(entry.ev.msg.id);
-      if (at !== undefined) {
+      const first = at === undefined ? undefined : out[at];
+      if (at !== undefined && first?.ev.t === 'msg') {
         // Same place, newest body: the message as the room holds it, without a second copy.
-        out[at] = { ...out[at]!, ev: entry.ev };
+        out[at] = { ...first, ev: { ...first.ev, msg: entry.ev.msg } };
         continue;
       }
       seen.set(entry.ev.msg.id, out.length);

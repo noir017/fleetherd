@@ -308,6 +308,43 @@ describe('services/cache', () => {
     expect(cache.getVersion('corrupt')).toEqual({ last: '', epoch: 0 });
   });
 
+  it('takes a copy from before `placed` only when it is a whole topic in order', async () => {
+    const msgs = (...at: number[]): string => JSON.stringify(at.map((n) => ({ id: `w${n}`, _g: 1, at: n })));
+    const rec = (topic: string, json: string, more: Partial<CacheStoredRecord> = {}): CacheStoredRecord => ({
+      topic, at: 1, json, epoch: 1, last: `${topic}.1.9`, ...more,
+    });
+    const local = JSON.stringify([{ id: 'w5', at: 5 }, { id: 'n1', at: 1, _local: true }, { id: 'w6', at: 6 }]);
+    const initial = {
+      whole: rec('whole', msgs(1, 2, 2, 3)),
+      unsent: rec('unsent', local),
+      strays: rec('strays', msgs(1, 3, 4, 2, 5)),
+      // Its strays may have been moved to the top since, where they are in order with a hole after each.
+      windowed: rec('windowed', msgs(2, 4, 5, 6), { hasMore: true, oldestSeq: 5 }),
+      placed: rec('placed', msgs(4, 5, 6), { hasMore: true, oldestSeq: 4, placed: true }),
+    };
+    const make = () =>
+      createCacheService({
+        core,
+        getIndexedDB: () => createFakeIdb({ initial }).factory,
+        getTopic: () => 't1',
+        getEpoch: () => 1,
+        isSynced: () => true,
+        isStale: () => false,
+        getLastEventId: () => '',
+        collectScreenMessages: () => [],
+      });
+    const read = make();
+    expect((await read.get('whole'))?.msgs).toHaveLength(4);
+    expect((await read.get('unsent'))?.msgs).toHaveLength(3);
+    expect(await read.get('strays')).toBeNull();
+    expect(await read.get('windowed')).toBeNull();
+    expect(await read.get('placed')).toMatchObject({ last: 'placed.1.9', hasMore: true, oldestSeq: 4 });
+    // Not resumed from either: its version is that of no copy.
+    const peeked = make();
+    for (const id of Object.keys(initial)) await peeked.peek(id);
+    expect(Object.keys(initial).map((id) => peeked.getVersion(id)?.last)).toEqual(['whole.1.9', 'unsent.1.9', '', '', 'placed.1.9']);
+  });
+
   it('retries write once after evicting other topics on quota error, then disables on second failure', async () => {
     const warnings: unknown[] = [];
     const idbRecover = createFakeIdb({
