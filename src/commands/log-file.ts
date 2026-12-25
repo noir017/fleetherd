@@ -168,12 +168,29 @@ export function teeStream(stream: WritableLike, log?: LogSink, redact: (text: st
 }
 
 /**
+ * Without a listener a failed write (`| head -1` took its line, the terminal closed) is an uncaughtException,
+ * and logging that writes to the same stream again, forever. Node's own guard in `console.*` holds for the
+ * first failure only (24.22, 2026-12-25). Writes go on being tried: a named pipe can get a new reader.
+ */
+function surviveFailedWrites(name: string, stream: NodeJS.WriteStream): () => void {
+  let said = false;
+  const onError = (e: Error): void => {
+    if (said) return;
+    said = true;
+    console.error(`[log] cannot write to ${name}: ${e.message} — carrying on, and not saying so again`);
+  };
+  stream.on('error', onError);
+  return () => void stream.off('error', onError);
+}
+
+/**
  * Mask secrets in everything this process prints, and start the file copy at `<dir>/daemon.log`.
  * Returns a flush-and-restore function (also worth registering on `process.once('exit')`, which is
  * where a daemon stopped by a signal ends up). A directory that cannot be written costs only the
  * file: a gateway on a read-only config volume still has to start.
  */
 export function installDaemonLog(dir: string): () => void {
+  const guards = [surviveFailedWrites('stdout', process.stdout), surviveFailedWrites('stderr', process.stderr)];
   let log: RotatingLog | undefined;
   try {
     log = new RotatingLog(path.join(dir, 'daemon.log'));
@@ -188,5 +205,6 @@ export function installDaemonLog(dir: string): () => void {
     done = true;
     restoreOut();
     restoreErr();
+    for (const drop of guards) drop();
   };
 }

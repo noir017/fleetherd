@@ -83,6 +83,10 @@ written to stdout or stderr has its secrets masked (`config/redact.ts`), and is 
 file, five files kept. `docker logs` is the live view but dies with the container, and the incidents
 worth reading about are the ones around a restart (docs/docker.md).
 
+A stream that can no longer be written costs only that stream: `installDaemonLog` listens for `error` on
+both, says so once for each, and the file goes on. Without that listener every failed write is an
+`uncaughtException`, whose handler writes to the same stream again.
+
 `start` is **lazy-imported** by `cli.ts` (`import('./commands/start.js')`) because it
 pulls in the whole Koishi + ACP SDK stack. Keeping it off the eager path is what makes
 `--help`, `setup`, `doctor`, and every reverse command start fast — and reverse commands
@@ -139,7 +143,8 @@ lists it in every ACP session, and the harness starts one per session as its own
 
 ## Tests
 
-`mcp.test.ts` drives `handleMcpMessage` with the daemon faked at the IpcAction boundary. The rest
+`mcp.test.ts` drives `handleMcpMessage` with the daemon faked at the IpcAction boundary.
+`start.test.ts` starts a real gateway in a throwaway home and takes its output away. The rest
 of the module has no test files: its logic is thin dispatch over `config/`, `ipc/`, and
 `daemon/`, all of which are tested directly, and the remainder (inquirer prompts, live
 credential probes, process signal handling) has no meaningful unit-test seam.
