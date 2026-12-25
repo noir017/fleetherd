@@ -659,6 +659,16 @@ describe('the check', () => {
     expect(l.records.at(-1)).toMatchObject({ outcome: 'trouble' });
   });
 
+  it('stands when the worker\'s copy is back where the job began: that is no commit to take for the job\'s', () => {
+    const l = running().picks().prepared().commits('aaa1').judged('pass', 'seen', 'base1');
+    expect(l.flat).toMatchObject({ phase: 'merge', item: { commit: 'aaa1', checks: 1, verdict: { commit: 'aaa1' } } });
+    // Sent back it is sent back for what was checked, and with nothing handed in it is asked for as ever.
+    const redo = running().picks().prepared().commits('aaa1').judged('redo', 'the list jumps', 'base1');
+    expect(redo.flat).toMatchObject({ phase: 'work', item: { commit: 'aaa1', sentBack: 1 }, turn: { kind: 'redo' } });
+    const none = running().picks().prepared().commits('aaa1').deliver().send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'base1' });
+    expect(none.flat).toMatchObject({ phase: 'check', item: { commit: 'aaa1', checks: 1 }, turn: { kind: 'nudge', nudge: 'verdict' } });
+  });
+
   it('is shown the job, the direction and the change, and never what the worker said', () => {
     const l = running().picks().prepared();
     l.deliver().send({ type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'aaa1', reply: 'trust me, it works' });

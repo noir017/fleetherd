@@ -898,7 +898,8 @@ function checkOrNot(d: Draft, item: IterateEntry | undefined): void {
 
 function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, item: IterateEntry): void {
   const at = ev.at ?? d.now;
-  if (ev.head !== undefined && ev.head !== item.commit) {
+  // A copy that somebody put back to where the job began has no other commit to check: the one that was checked stands.
+  if (ev.head !== undefined && committed(item, ev)) {
     stepOver(item, at, 'moved');
     return checkAgain(d, item, ev.head, ev.files);
   }

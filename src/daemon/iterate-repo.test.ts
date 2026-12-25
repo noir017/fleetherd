@@ -16,7 +16,7 @@ import { localWorkspace } from './workspace.js';
  * iterate-git.test.ts, and how the three clones of before become this in iterate-moved.test.ts.
  */
 
-useRigs('fleetherd-iterate-repo-');
+const tmp = useRigs('fleetherd-iterate-repo-');
 
 const FOUR = ['main', 'merge', 'work', 'check'] as const;
 const repo = (r: Rig): string => path.join(r.home, 'repo.git');
@@ -523,6 +523,93 @@ describe('what an agent does to the repository it shares', () => {
     expect(stale.filter((f) => fs.existsSync(f))).toEqual([]);
     expect(fs.existsSync(held)).toBe(true);
   }, 30_000);
+
+  it('has no lock of theirs deleted that is taken again and again, though the next one looks just like it', async () => {
+    const r = rig();
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    const held = path.join(repo(r), 'refs/heads/theirs.lock');
+    fs.writeFileSync(held, '');
+    let lost = 0;
+    // The next one gets the number of the one that is gone, as file systems have it.
+    const turn = setInterval(() => {
+      if (!fs.existsSync(held)) {
+        lost += 1;
+        return fs.writeFileSync(held, '');
+      }
+      fs.renameSync(held, `${held}.gone`);
+      fs.renameSync(`${held}.gone`, held);
+      fs.utimesSync(held, new Date(), new Date());
+    }, 300);
+    try {
+      await r.job(2, { 'src/c.ts': 'x\n' });
+    } finally {
+      clearInterval(turn);
+    }
+    expect(lost).toBe(0);
+  }, 30_000);
+
+  it('keeps what the project\'s setup made there for whoever is at work while another line begins', async () => {
+    const r = rig({ remote: true });
+    const wait = path.join(r.root, 'wait');
+    const setup = `git config setup.ran yes; printf '#!/bin/sh\\n' > "$(git rev-parse --git-path hooks)/pre-commit"; while [ -e '${wait}' ]; do sleep 0.05; done; [ ! -e '${wait}.fail' ]`;
+    await r.sync();
+    await r.c.prepare({ n: 1, checks: 0 } as IterateItem, r.main!, setup, never);
+    const work = r.c.dir('work');
+    const seen = (): string[] => [
+      execFileSync('bash', ['-c', 'git config setup.ran || true; git config gpg.program || true'], { cwd: work }).toString().trim(),
+      ...fs.readdirSync(path.join(repo(r), 'hooks')),
+    ];
+    expect(seen()).toEqual(['yes', 'pre-commit']);
+    r.atWork = true;
+    git(work, 'config', 'gpg.program', 'false');
+    for (const f of [wait, `${wait}.fail`]) fs.writeFileSync(f, '');
+    // Its install takes a while, and comes to nothing in the end.
+    const second = r.c.prepare({ n: 2, checks: 0 } as IterateItem, r.main!, setup.replace('git config setup.ran yes', ':').replace(/printf [^;]*;/, ''), never, 2).catch((e: Error) => e.message);
+    while (!fs.existsSync(path.join(r.c.dir('work', 2), 'README.md'))) await new Promise((done) => setTimeout(done, 5));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(seen()).toEqual(['yes', 'pre-commit']);
+    fs.rmSync(wait);
+    expect(await second).toMatch(/the setup command failed/);
+    expect(seen()).toEqual(['yes', 'pre-commit']);
+    // With nobody at work it is all begun from the start again.
+    r.atWork = false;
+    await r.c.prepare({ n: 3, checks: 0 } as IterateItem, r.main!, 'true', never);
+    expect(seen()).toEqual(['']);
+  }, 30_000);
+
+  it('has no HEAD written over while its agent goes to another branch', async () => {
+    const shim = path.join(tmp(), 'bin');
+    const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+    const r = rig({ remote: true, ws: (ws) => ({ ...ws, run: (argv, o) => ws.run(argv, { ...o, env: { ...o?.env, PATH: `${shim}:${process.env.PATH}` } }) }) });
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    const [check, mark] = [r.c.dir('check'), path.join(r.root, 'left')];
+    git(check, 'branch', 'theirs');
+    git(check, 'checkout', '-q', 'main');
+    const head = fs.readFileSync(path.join(check, '.git'), 'utf8').replace(/^gitdir: (.*)\n$/, '$1/HEAD');
+    fs.mkdirSync(shim);
+    // As soon as the gateway looked where that branch is, the agent leaves it.
+    fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh
+case "$*" in *"--verify refs/heads/main^{commit}"*) if [ ! -e '${mark}' ]; then : > '${mark}'
+  env -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE '${real}' -C '${check}' -c core.filesRefLockTimeout=9000 checkout -q theirs >/dev/null 2>&1 &
+  n=0; while [ $n -lt 20 ] && [ "$(cat '${head}')" = 'ref: refs/heads/main' ]; do sleep 0.05; n=$((n+1)); done
+fi ;; esac
+exec '${real}' "$@"
+`, { mode: 0o755 });
+    pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    await r.prepare({ n: 2, checks: 0 } as IterateItem);
+    expect(fs.existsSync(mark)).toBe(true);
+    for (let i = 0; i < 100 && git(check, 'rev-parse', '--abbrev-ref', 'HEAD') !== 'theirs'; i++) await new Promise((done) => setTimeout(done, 20));
+    expect(git(check, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('theirs');
+    // One that nobody holds any more is no reason to give up.
+    git(check, 'checkout', '-q', '--ignore-other-worktrees', 'main');
+    fs.writeFileSync(`${head}.lock`, '');
+    pushFrom(r, { 'other.txt': 'y' }, 'theirs again');
+    const at = fs.statSync(repo(r)).ino;
+    await r.prepare({ n: 3, checks: 0 } as IterateItem);
+    expect(git(check, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
+    expect(git(check, 'log', '-1', '--format=%s')).toBe('theirs');
+    expect(fs.statSync(repo(r)).ino).toBe(at);
+  }, 40_000);
 
   it('has it made anew when nothing works in it any more, with every other copy as its agent left it', async () => {
     const r = rig({ remote: true });

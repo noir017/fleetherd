@@ -108,6 +108,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **An iteration never says that a job is merged when nothing of it went in.** An agent that put the worker's copy back to
+  where the job began, to compare with the code of before for one, had the gateway take that for the job's new commit. It
+  was found in the project, naturally, and the job was off the list as merged, without you and without its changes. Now the
+  commit that was checked stands and goes on its way. A job is down as merged when the gateway merged it, or when you
+  put it in the project yourself and accept it.
+
 - **Every command run on a task's page opens its topic.** The list had a dash there: the gateway did not know where a
   topic was until an agent had answered in it. A prompt that could not use its model, or whose machine was offline, now
   leads to where that was said, and `schedule log` names the conversation of a command's run too.

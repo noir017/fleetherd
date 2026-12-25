@@ -54,6 +54,8 @@ export interface WorkspaceRunOptions {
   /** Set on top of the environment the command would otherwise get on that machine. */
   env?: Record<string, string>;
   stdin?: Buffer | string;
+  /** On this machine only: told the number of the process once there is one. */
+  onSpawn?: (pid: number) => void;
 }
 
 export interface WorkspaceRunResult {
@@ -638,6 +640,7 @@ function runLocal(argv: readonly string[], o: WorkspaceRunOptions): Promise<Work
       env: { ...process.env, ...o.env },
       stdio: [o.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
+    if (child.pid !== undefined) o.onSpawn?.(child.pid);
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGKILL');

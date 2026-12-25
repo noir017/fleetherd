@@ -81,6 +81,29 @@ describe('whether what waits still goes onto the project', () => {
     return item;
   }
 
+  it('is told by a gateway that has only just started, in the repository there is', async () => {
+    const r = rig({ remote: true });
+    const item = await waiting(r, { 'src/b.ts': 'mine\n' });
+    // Where they are is no business of the iteration's.
+    git(r.dir, 'checkout', '-q', '-b', 'private');
+    commit(r.dir, { 'private.txt': 'x\n' }, 'private');
+    const repo = path.join(r.home, 'repo.git');
+    const at = fs.statSync(repo).ino;
+    expect([await r.another().goesOnto(item, r.main!), await r.another().collides(item, r.main!)]).toEqual([true, undefined]);
+    expect(fs.statSync(repo).ino).toBe(at);
+    expect(git(r.c.dir('work'), 'rev-parse', 'refs/iterate/main')).toBe(r.main);
+  });
+
+  it('does not take a job\'s commit for the project\'s when the repository has to be made anew after a restart', async () => {
+    const r = rig({ remote: true });
+    const item = await r.job(1, { 'src/b.ts': 'mine\n' });
+    const repo = path.join(r.home, 'repo.git');
+    fs.rmSync(path.join(repo, 'fleetherd'), { recursive: true });
+    expect(await r.another().work(item)).toEqual({ head: item.commit, files: ['src/b.ts'], dirty: [] });
+    expect(git(r.c.dir('work'), 'rev-parse', 'refs/iterate/main')).toBe(r.main);
+    expect(fs.readFileSync(path.join(repo, 'fleetherd', 'mains'), 'utf8')).toBe(`${r.main}\n`);
+  });
+
   it('is told without touching anything of the person\'s, with what brought it about', async () => {
     const r = rig({ remote: true });
     const item = await waiting(r, { 'src/a.ts': 'mine\n', 'src/b.ts': 'mine\n' });

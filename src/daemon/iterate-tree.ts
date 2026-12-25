@@ -4,15 +4,17 @@
  * `HOME/repo.git` is the repository, `HOME/<copy>` a working tree of it, and `repo.git/worktrees/fleetherd-<copy>`
  * what git keeps of that one: called so that no tree an agent adds, which git names after its directory, is taken for it.
  * `repo.git/fleetherd` is the same repository as the gateway goes by it, with a configuration that no agent's `git config`
- * writes to, and beside that `agents`, the configuration theirs begins with, `mains`, every commit the project was seen
- * at, and `around`, the agents' commits that were found there. A copy that has a repository of its own in it is one of
- * 3.117.0 or before.
+ * writes to, and beside that `agents`, the configuration theirs begins with, `setup`, what the project's setup last made of
+ * that, `mains`, every commit the project was seen at, and `around`, the agents' commits that were found there. A copy
+ * that has a repository of its own in it is one of 3.117.0 or before.
  */
 
 export type CopyName = 'main' | 'merge' | 'work' | 'check';
 
 /** The directory of a copy, beside the repository. Each line of jobs has a `work` and a `check`, the first by the plain name. */
 export const copyDir = (name: CopyName, line = 1): string => (line > 1 && (name === 'work' || name === 'check') ? `${name}-${line}` : name);
+/** Whether it is one that a worker or a checker begins in. */
+export const begins = (copy: string): boolean => /^(?:work|check)/.test(copy);
 /** The highest number a line of jobs has. */
 export const LINES = 3;
 /** All there can be. */
@@ -51,7 +53,7 @@ own_repo() {
   [ ! -e "$1/commondir" ] || no "$1 leads on to another repository" || return 1
   unlinked "$1" || return 1
   dir_of_its_own "$1/fleetherd" && [ -f "$1/fleetherd/config" ] || no "$1 was never finished" || return 1
-  for l in config HEAD alternates agents mains around; do [ ! -L "$1/fleetherd/$l" ] || no "$1/fleetherd/$l is a link" || return 1; done
+  for l in config HEAD alternates agents mains around looked; do [ ! -L "$1/fleetherd/$l" ] || no "$1/fleetherd/$l is a link" || return 1; done
   for l in ${SHARED}; do
     [ "$1/fleetherd/$l" -ef "$1/$l" ] || { [ ! -e "$1/fleetherd/$l" ] && [ "$(readlink "$1/fleetherd/$l")" = "../$l" ]; } || no "$1/fleetherd/$l does not lead to $1/$l" || return 1
   done
@@ -301,20 +303,26 @@ while IFS= read -r c; do printf '%s %s fleetherd <fleetherd@localhost> %s +0000\
 
 /**
  * `HOME COPY ALONE FRESH`: what stands in the way of the next use of a copy goes from the repository. Agents may be at
- * work in the others. So a lock only goes when it is the same one a moment later, since git holds none for that long,
- * and a working tree an agent added only when nobody is at work (`ALONE` is 1) who may have it, or when its files are
- * gone or in this copy. What was committed in it stays on record. `FRESH` is 1 where a worker or a checker begins: the
- * settings and hooks are as the repository was made with, and the setup that runs next puts the project's there again.
+ * work in the others. So a lock only goes when nobody took it for two seconds, since git holds none for that long, and
+ * that is told by its time: the next one of that name gets the same inode. A working tree an agent added only goes when
+ * nobody is at work (`ALONE` is 1) who may have it, or when its files are gone or in this copy. What was committed in it
+ * stays on record. `FRESH` is 1 where a worker or a checker begins: the settings and hooks are as the repository was made
+ * with, and the setup that runs next puts the project's there again. While somebody is at work they are as the setup
+ * before that one left them: that agent goes by them, and an install can take long, or fail.
  */
 export const SETTLE = `
 home=$1; copy=$2; alone=$3; fresh=$4; repo=$home/repo.git
-locks() {
-  find "$repo" \\( -path "$repo/objects" -o -path "$repo/worktrees" -o -path "$repo/fleetherd" \\) -prune -o -name '*.lock' ! -type d -exec ls -di {} + 2>/dev/null | while read -r i f; do printf '%s %s\\n' "$i" "$f"; done
-}
-was=$(locks)
-[ -z "$was" ] || { sleep 2; locks | while IFS= read -r l; do if printf '%s\\n' "$was" | grep -qxF -e "$l"; then rm -f "\${l#* }"; fi; done; }
-if [ "$fresh" = 1 ]; then rm -rf "$repo/hooks" "$repo/config.worktree" "$repo/info/attributes" && mkdir "$repo/hooks" && cmp -s "$repo/config" "$repo/fleetherd/agents"; else git config --file "$repo/config" --list >/dev/null 2>&1; fi ||
-  { cp "$repo/fleetherd/agents" "$repo/config.new" && mv "$repo/config.new" "$repo/config"; } || exit 1
+looked=$repo/fleetherd/looked; made=$repo/fleetherd/setup; config=$repo/fleetherd/agents
+locks() { find "$repo" \\( -path "$repo/objects" -o -path "$repo/worktrees" -o -path "$repo/fleetherd" \\) -prune -o -name '*.lock' ! -type d "$@" 2>/dev/null; }
+[ -z "$(locks -print)" ] || { : > "$looked" && sleep 2 && locks ! -newer "$looked" -exec rm -f {} +; }
+if [ "$fresh" = 1 ]; then
+  rm -rf "$repo/hooks.new" "$repo/config.worktree"
+  if [ "$alone" != 1 ] && [ -d "$made/hooks" ] && git config --file "$made/config" --list >/dev/null 2>&1; then
+    config=$made/config; cp -RP "$made/hooks" "$repo/hooks.new"
+  else mkdir "$repo/hooks.new" && rm -f "$repo/info/attributes"; fi && rm -rf "$repo/hooks" && mv "$repo/hooks.new" "$repo/hooks" || exit 1
+  cmp -s "$repo/config" "$config"
+else git config --file "$repo/config" --list >/dev/null 2>&1; fi ||
+  { cp "$config" "$repo/config.new" && mv "$repo/config.new" "$repo/config"; } || exit 1
 [ -s "$repo/HEAD" ] || cp "$repo/fleetherd/HEAD" "$repo/HEAD" || exit 1
 here=$(cd "$home/$copy" 2>/dev/null && pwd -P) || here=/dev/null
 for w in "$repo"/worktrees/*/; do
@@ -367,14 +375,18 @@ rm -rf "$GIT_DIR"/rebase-merge "$GIT_DIR"/rebase-apply "$GIT_DIR"/sequencer
 
 /**
  * `BRANCH COMMIT`, behind GUARD: moves a branch. Whoever has it checked out keeps the commit they are at, on no
- * branch: moved under them, all that is new would look like changes of theirs, and git has a branch in one tree only.
+ * branch: moved under them, all that is new would look like changes of theirs, and git has a branch in one tree only. Their
+ * HEAD is written as git does it, holding its lock: they may be committing there, or on their way to another branch. One that
+ * is still held after three seconds is left over.
  */
 export const MOVE = `
 b=refs/heads/$1; r=\${GIT_COMMON_DIR:-$GIT_DIR}
 g() { git -c core.hooksPath=/dev/null "$@"; }
+on() { [ "$(cat "$1" 2>/dev/null)" = "ref: $b" ]; }
 for h in "$GIT_DIR/HEAD" "$r"/worktrees/*/HEAD; do
-  [ ! -L "\${h%/HEAD}" ] && [ ! -L "$h" ] && [ "$(cat "$h" 2>/dev/null)" = "ref: $b" ] || continue
-  if at=$(g rev-parse -q --verify "$b^{commit}"); then printf '%s\\n' "$at" > "$h.new" && mv "$h.new" "$h" || exit 1; fi
+  [ ! -L "\${h%/HEAD}" ] && [ ! -L "$h" ] && on "$h" || continue
+  n=0; until ( set -C; : > "$h.lock" ) 2>/dev/null; do n=$((n+1)); [ $n -le 5 ] || exit 1; [ $n -ne 4 ] || rm -f "$h.lock"; sleep 1; done
+  if on "$h" && at=$(g rev-parse -q --verify "$b^{commit}") && printf '%s\\n' "$at" > "$h.lock"; then mv "$h.lock" "$h" || exit 1; else rm -f "$h.lock"; fi
 done
 g update-ref "$b" "$2" 2>/dev/null || { rm -f "$r/$b" 2>/dev/null; g update-ref "$b" "$2"; }
 `;
@@ -418,9 +430,10 @@ cp -a --reflink=auto "$@" "$TO/" 2>/dev/null || { rm -rf "$TO" && mkdir -p "$TO"
 `;
 
 /**
- * `COPY`, behind GUARD, after an install: what it did to the commit's own files is undone, and what it left beside them
- * that the project does not ignore is ignored here, not the worker's to commit. All copies go by one file for that, in
- * which each has its own part.
+ * `COPY KEEP`, behind GUARD, after an install: what it did to the commit's own files is undone, and what it left beside
+ * them that the project does not ignore is ignored here, not the worker's to commit. All copies go by one file for that,
+ * in which each has its own part. With `KEEP` being 1 SETTLE goes by the settings and hooks there are now, while somebody
+ * is at work.
  */
 export const INSTALLED = `${OPEN_UP}
 g() { git -c core.quotePath=false -c core.fsmonitor=false "$@"; }
@@ -430,5 +443,10 @@ x=$GIT_COMMON_DIR/info/exclude
 {
   sed "/^# $1 {\\$/,/^# }\\$/d" "$x" 2>/dev/null
   printf '# %s {\\n' "$1"; g ls-files -o --directory --exclude-per-directory=.gitignore | sed 's/[][\\\\*?!# ]/\\\\&/g; s/^/\\//'; printf '# }\\n'
-} > "$x.new" && mv "$x.new" "$x"
+} > "$x.new" && mv "$x.new" "$x" || exit 1
+[ "$2" = 1 ] || exit 0
+made=$GIT_COMMON_DIR/setup; r=\${GIT_COMMON_DIR%/*}
+rm -rf "$made" "$made.new"
+[ -d "$r/hooks" ] || mkdir "$r/hooks"
+mkdir "$made.new" && cp "$r/config" "$made.new/config" && cp -RP "$r/hooks" "$made.new/hooks" && mv "$made.new" "$made"
 `;

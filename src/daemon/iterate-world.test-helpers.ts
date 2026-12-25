@@ -16,7 +16,7 @@ import { commandRunner } from './iterate-git.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
 import { IterateStore } from './iterate-store.js';
-import { localWorkspace } from './workspace.js';
+import { localWorkspace, type Workspace } from './workspace.js';
 
 /**
  * What the `iterate-*.test.ts` that run the loop from end to end have in common: a real repository, three
@@ -92,6 +92,9 @@ export class World {
   hooks = true;
   /** Runs in place of the project's commands, when set. */
   command?: (command: string, signal: AbortSignal) => Promise<number>;
+  /** Comes between a command of the gateway's and the next one of that step; `process` counts the gateways there have been. */
+  between?: (argv: readonly string[], process: number) => Promise<void> | void;
+  private processes = 0;
   now = Date.UTC(2026, 0, 5, 8, 0);
   service!: IterateService;
   panel!: IteratePanel;
@@ -156,6 +159,12 @@ export class World {
     this.service.clearAsked();
     early?.();
     this.service.start();
+  }
+
+  /** Until nothing goes on any more in the copies for a gateway there was before. */
+  async through(service: IterateService): Promise<void> {
+    const { locks } = service as unknown as { locks: Map<string, unknown> };
+    while (locks.size > 0) await new Promise((r) => setTimeout(r, 1));
   }
 
   /** Killed at this point: nothing it had under way gets a word in any more. */
@@ -254,7 +263,12 @@ export class World {
   }
 
   private deps(): IterateDeps {
-    const machine = { ws: localWorkspace, home: async () => this.root };
+    const process = ++this.processes;
+    const ws = (root: string): Workspace => {
+      const local = localWorkspace(root);
+      return { ...local, run: async (argv, o) => local.run(argv, o).finally(() => this.between?.(argv, process)) };
+    };
+    const machine = { ws, home: async () => this.root };
     const adapter = {
       platform: 'web',
       platformType: 'webui',

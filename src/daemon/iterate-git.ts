@@ -7,13 +7,15 @@ import type { MergeResult } from '../core/iterate-reduce.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
+import { CalledOff, unlessCalledOff } from './iterate-gateway.js';
 import { COPY_MS, CopyError, FETCH, GIT_LOCATION, GitError, gitIn, inTurn, IterateRepo, lines, NET_MS, scrub, type GitOpts, type Out } from './iterate-repo.js';
 import { findStrays } from './iterate-strays.js';
-import { COPY_DEPS, copyDir, COPY_DIRS, DELETE, DROP, EMPTY, INSTALLED, LEAVE, STILL, type CopyName } from './iterate-tree.js';
+import { begins, COPY_DEPS, copyDir, COPY_DIRS, DELETE, DROP, EMPTY, INSTALLED, LEAVE, STILL, type CopyName } from './iterate-tree.js';
 import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, unfinishedOver, type BashRunResult } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace, WorkspaceWriteExpect } from './workspace.js';
 
+export { CalledOff } from './iterate-gateway.js';
 export { GitError, scrub } from './iterate-repo.js';
 export type { CopyName } from './iterate-tree.js';
 
@@ -85,14 +87,6 @@ class Unkept extends CopyError {
   }
 }
 
-/** The step was called off while it ran: the job is not wanted any more, or the gateway is stopping. */
-export class CalledOff extends Error {
-  constructor() {
-    super('called off');
-    this.name = 'CalledOff';
-  }
-}
-
 const nulls = (text: string): string[] => text.split('\0').filter(Boolean);
 
 // ───────────────────────────── the project ─────────────────────────────
@@ -135,9 +129,11 @@ async function localBranch(ws: Workspace, dir: string): Promise<string | undefin
 
 export interface CopiesOptions {
   id: string;
-  /** Rooted at the project's directory. */
+  /** Rooted at the project's directory, and of this gateway process alone (`oneGateway`). */
   ws: Workspace;
   project: IterateProject;
+  /** Its latest commit as it is on record: what an earlier gateway process saw last. */
+  main?: string;
   home: string;
   run: RunCommand;
   locale: () => Locale;
@@ -213,7 +209,7 @@ export class IterateCopies {
   /** The results that could not be kept and are in the log already. */
   private readonly toldUnkept = new Set<string>();
   /** The project's latest commit as it was last given: what a repository is made anew on. */
-  private latest = '';
+  private latest: string;
   /** The commit and the setup command `main` was last put at and got through; none while it is anything else. */
   private shown?: string;
   private seq = 0;
@@ -221,6 +217,7 @@ export class IterateCopies {
   private readonly saving = inTurn();
 
   constructor(private readonly o: CopiesOptions) {
+    this.latest = o.main ?? '';
     const replaced = (copy: string): void => {
       const [, name, line] = /^([a-z]+)(?:-(\d))?$/.exec(copy) ?? [];
       o.replaced?.(name as CopyName, Number(line ?? 1));
@@ -244,7 +241,7 @@ export class IterateCopies {
     return `refs/iterate/${this.o.id}`;
   }
 
-  private blocked(why: 'moving' | 'dirty' | 'gone' | 'forward' | 'refused' | 'unkept', params: Record<string, string> = {}): { kind: 'blocked'; note: string } {
+  private blocked(why: 'moving' | 'dirty' | 'gone' | 'forward' | 'refused' | 'unkept' | 'empty', params: Record<string, string> = {}): { kind: 'blocked'; note: string } {
     return { kind: 'blocked', note: scrub(tIterate(this.o.locale(), `blocked.${why}`, { main: this.o.project.branch, ...params })) };
   }
 
@@ -291,6 +288,7 @@ export class IterateCopies {
       for (const p of news.slice(0, LEFT_LINES)) console.log(`[iterate] ${this.o.id}: ${p.name} (${p.pid}) was left running in ${dir}: ${commandOf(p)}`);
       if (news.length > LEFT_LINES) console.log(`[iterate] ${this.o.id}: ${news.length - LEFT_LINES} more were left running in ${dir}`);
     } catch (e) {
+      if (e instanceof CalledOff) throw e;
       console.warn(`[iterate] ${this.o.id}: what was left running in ${dir} could not be looked for: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
@@ -367,7 +365,7 @@ export class IterateCopies {
       }
     }
     const what = `what was installed in ${this.file(name)} could not be told from the commit`;
-    await this.repo.shared(() => this.repo.sh(INSTALLED, [name], { what, timeoutMs: COPY_MS, copy: name }));
+    await this.repo.shared(() => this.repo.sh(INSTALLED, [name, begins(name) ? '1' : '0'], { what, timeoutMs: COPY_MS, copy: name }));
     if (name === 'main') this.shown = shownAs(at, setup);
     return undefined;
   }
@@ -380,7 +378,7 @@ export class IterateCopies {
 
   private async trim(script: string, copy: string): Promise<void> {
     const what = `${this.file(copy)} could not be cleared`;
-    await this.repo.sh(script, [], { what, timeoutMs: COPY_MS, copy }).catch((e: Error) => this.repo.warn(e.message));
+    await this.repo.sh(script, [], { what, timeoutMs: COPY_MS, copy }).catch(unlessCalledOff((e) => this.repo.warn(e.message)));
   }
 
   // ── what passed its check ──
@@ -406,7 +404,7 @@ export class IterateCopies {
         const e = own();
         if (e) throw e;
       };
-      await this.repo.mended(this.latest, again).catch((e: Error) => this.repo.warn(e.message));
+      await this.repo.mended(this.latest, again).catch(unlessCalledOff((e) => this.repo.warn(e.message)));
     }
     for (const [n, { message, lost }] of kept) this.tellUnkept(n, `job ${n} ${lost ? message : `could not be kept in ${this.o.project.dir}: ${message}`}`);
     return new Map([...kept].map(([n, e]) => [n, e.message]));
@@ -437,6 +435,7 @@ export class IterateCopies {
       else await this.project(['fetch', '-q', ...FETCH, from, `+${commit}:${ref}`], { timeoutMs: NET_MS });
       return undefined;
     } catch (e) {
+      if (e instanceof CalledOff) throw e;
       return new Unkept((e as Error).message, e instanceof CopyError ? e.own : undefined);
     }
   }
@@ -519,7 +518,7 @@ export class IterateCopies {
     const theirs = like.length ? await this.broughtBeside(from, to, beside) : new Set<string>();
     const found = like.filter((sha) => !theirs.has(sha));
     if (!found.length) return [];
-    await this.repo.wentAround(found).catch((e: Error) => this.repo.warn(e.message));
+    await this.repo.wentAround(found).catch(unlessCalledOff((e) => this.repo.warn(e.message)));
     const shown = await this.project(['log', '--no-walk=unsorted', '--format=%h %s', ...found.slice(0, 10)]);
     return [...lines(shown.out), ...(found.length > 10 ? [`and ${found.length - 10} more`] : [])];
   }
@@ -609,10 +608,11 @@ export class IterateCopies {
     this.warn(await this.equip(copy, start, main, setup, signal, this.branchOf(item.n)), copy);
   }
 
-  /** The latest commit for the worker, as the project's branch, without moving what is checked out; its copy anew if that is gone. */
+  /** The latest commit for the worker, as the project's branch, without moving what is checked out; its copy anew if that is gone, or the job's commit is not in it. */
   private async handBack(item: IterateItem, main: string, o: MergeOptions): Promise<void> {
     const copy = copyDir('work', o.line);
-    if (!(await this.repo.stands(copy))) this.warn(await this.equip(copy, item.commit ?? main, main, o.setup, o.signal, this.branchOf(item.n)), copy);
+    const there = (await this.repo.stands(copy)) && (item.commit === undefined || (await this.git(copy, ['merge-base', '--is-ancestor', item.commit, 'HEAD'], { codes: [0, 1, 128] })).code === 0);
+    if (!there) this.warn(await this.equip(copy, item.commit ?? main, main, o.setup, o.signal, this.branchOf(item.n)), copy);
     const newest = await this.newest(main);
     await this.repo.takeMain(copy, newest);
     await this.repo.move(copy, this.o.project.branch, newest);
@@ -627,7 +627,7 @@ export class IterateCopies {
     const at = item.commit ?? item.base;
     return this.workIn(copy, item).catch((e: Error) => {
       if (!(e instanceof CopyError && e.own) || at === undefined) throw e;
-      return this.repo.mended(this.latest || at, async () => {
+      return this.repo.mended(this.latest || (item.base ?? at), async () => {
         if (!(await this.repo.stands(copy))) {
           if (!(await this.o.ws.stat(this.file(copy))).dir) throw new Error(`${this.file(copy)} is gone`);
           await this.bring(at);
@@ -728,13 +728,14 @@ export class IterateCopies {
 
   /**
    * A checked job onto the project's latest commit, through its checks, and in when it may be. Safe
-   * to do again from the start: a commit that is already in is found there and left alone.
+   * to do again from the start: a commit that is already in is found there and left alone (`foundIn`).
    */
   async merge(item: IterateItem, o: MergeOptions): Promise<MergeResult> {
     if (o.onHand) {
       // Of one whose copy is gone the commit that passed is known all the same.
       const work = await this.work(item, o.line).catch((e: Error) => (e instanceof CopyError && e.own ? undefined : Promise.reject(e)));
-      if (work && work.head !== item.commit) return { kind: 'moved', head: work.head, files: work.files };
+      // … and so it is of one that somebody put back to where the job began: that is no commit in its place.
+      if (work && work.head !== item.commit && work.head !== item.base) return { kind: 'moved', head: work.head, files: work.files };
     }
     for (let i = 0; i < PUSH_TRIES; i++) {
       const main = await o.sync();
@@ -760,9 +761,8 @@ export class IterateCopies {
   private async mergeOnce(item: IterateItem, main: string, o: MergeOptions): Promise<MergeResult | undefined> {
     const commit = item.commit ?? '';
     await this.place('merge', main);
-    if ((await this.git('merge', ['merge-base', '--is-ancestor', commit, main], { codes: [0, 1] })).code === 0) {
-      return { kind: 'landed', sha: await this.mergeOf(commit, main) };
-    }
+    const found = await this.foundIn(item, main);
+    if (found) return found;
     const conflict = await this.mergeHere(commit);
     if (conflict) {
       if (o.onHand) await this.handBack(item, main, o);
@@ -783,6 +783,21 @@ export class IterateCopies {
     const out = await this.land(sha);
     if (out.kind === 'moved') return undefined;
     return out.kind === 'landed' ? { kind: 'landed', sha, ...extra } : { kind: 'blocked', note: out.note };
+  }
+
+  /**
+   * What there is to say of a job whose commit the project has already. The gateway was cut off after it had put it in, or the
+   * person put it there and took it. Anything else is no merge: an agent can leave its copy at a commit of the project's, and
+   * that is then the job's as far as anybody knows. One from before the job began has nothing of the job's in it.
+   */
+  private async foundIn(item: IterateItem, main: string): Promise<MergeResult | undefined> {
+    const commit = item.commit ?? '';
+    const within = async (of: string, codes: readonly number[]): Promise<boolean> => (await this.git('merge', ['merge-base', '--is-ancestor', commit, of], { codes })).code === 0;
+    if (!(await within(main, [0, 1]))) return undefined;
+    if (item.base !== undefined && (await within(item.base, [0, 1, 128]))) return this.blocked('empty', { commit: commit.slice(0, 9) });
+    const sha = await this.mergeOf(commit, main);
+    const second = (await this.git('merge', ['rev-parse', '-q', '--verify', `${sha}^2`], { codes: [0, 1, 128] })).out.trim();
+    return item.accepted || second === commit ? { kind: 'landed', sha } : { kind: 'ready' };
   }
 
   /** Merge `commit` onto what is there, with no branch checked out; the files that collide, when they do. */
@@ -969,17 +984,19 @@ export class IterateCopies {
    * before 2.38 cannot tell without a working tree, and what `.gitattributes` says of merging is not looked at here.
    */
   async goesOnto(item: IterateItem, main: string): Promise<boolean> {
+    await this.newest(main);
     await this.pin(item);
-    await this.repo.mended(this.latest || main, () => this.bring(main));
+    await this.repo.mended(this.latest, () => this.bring(main));
     return (await this.git('', ['merge-tree', '--write-tree', '--name-only', '--no-messages', main, item.commit ?? ''], { codes: [0, 1, 128, 129], timeoutMs: COPY_MS })).code === 0;
   }
 
   /** The files of a job that collide with that commit of the project's, and which of its commits brought that there since; found by merging it, in the copy for that. No check is run. */
   async collides(item: IterateItem, main: string): Promise<{ files: string[]; because: string[] } | undefined> {
     const commit = item.commit ?? '';
+    await this.newest(main);
     await this.pin(item);
     try {
-      return await this.repo.mended(this.latest || main, async () => {
+      return await this.repo.mended(this.latest, async () => {
         await this.place('merge', main);
         if ((await this.git('merge', ['merge-base', '--is-ancestor', commit, main], { codes: [0, 1] })).code === 0) return undefined;
         const files = await this.mergeHere(commit);
