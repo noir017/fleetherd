@@ -40,6 +40,7 @@ import {
   type NewTaskContext,
   type NewTaskInput,
   type ScheduleDaySession,
+  type ScheduleGoing,
   type ScheduleRunRecord,
   type ScheduleRunStatus,
   type ScheduleTarget,
@@ -57,7 +58,7 @@ import type { ScheduleLogResult } from '../ipc/protocol.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { CarriedRun } from './handover.js';
 import type { IterateService } from './iterate-service.js';
-import { resumeRemoteBashCommand, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import { cutBashResult, resumeRemoteBashCommand, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { ScheduledRunBoard } from './scheduled-runs.js';
 import { remoteHosts } from './remote-hosts.js';
 import { reachable, ScheduleOutbox, type Destination, type Outgoing } from './schedule-outbox.js';
@@ -128,6 +129,12 @@ interface ClaimedRun {
   abort: AbortController;
 }
 
+/** A command here that was cut off with the gateway that ran it: there is only its end to tell. */
+interface CutRun {
+  cut: BashEnd;
+  woke: boolean;
+}
+
 export class ScheduleService {
   readonly scheduler: Scheduler;
   private readonly defaultTz: string;
@@ -150,6 +157,8 @@ export class ScheduleService {
   private readonly onHost = new Map<string, { host: string; rid: string; planned: number }>();
   /** Prompt runs waiting for their agent's host: no turn yet, so a restart has to be told of them here. */
   private waitingForHost = 0;
+  /** Runs that were cut off and are being told: a restart now would lose the wake they owe. */
+  private tellingCut = 0;
   /** Task → the last wake it has for an agent whose host is away, until that is back (wakeOrHold). In memory only. */
   private readonly heldWakes = new Map<string, { host: RemoteHost; wake: () => Promise<unknown>; release: () => void }>();
   /** What the previous process handed over (takeBack), until resumeCarried() puts it in flight. */
@@ -204,7 +213,7 @@ export class ScheduleService {
           return;
         }
         if (notice.event === 'wake-cap') {
-          void this.outbox.send(task, destinationOf(task), { kind: 'notice', what: 'wake-cap notice', text: taskWakeCapText(task, locale) });
+          this.sayWakeCap(task);
           return;
         }
         // Skipped and missed: the run that never was. Nothing else in the gateway says a word about
@@ -1074,7 +1083,7 @@ export class ScheduleService {
 
   /** Runs a restart has to wait for: a command on this machine or not yet on its host, a prompt whose agent's host is away. */
   runsHoldingRestart(): number {
-    return this.scheduler.inFlightBash((id) => !this.onHost.has(id)) + this.waitingForHost;
+    return this.scheduler.inFlightBash((id) => !this.onHost.has(id)) + this.waitingForHost + this.tellingCut;
   }
 
   /**
@@ -1137,17 +1146,73 @@ export class ScheduleService {
   }
 
   /**
-   * The runs of connected tasks that no gateway saw the end of: what they came to is lost, and their record says so.
-   * One that is on the list all the same was cut off right after that.
+   * The runs no gateway saw the end of, of commands here (`going`) and of connected tasks (`bringing`): what they came to
+   * is lost, and their record says so. One that is on the list all the same was cut off right after that.
    */
   private recordCutRuns(): void {
     const t = (key: 'schedule.iterate.cut' | 'schedule.iterate.stopped', iteration = ''): string => tWorkflows(localeOf(this.config), key, { iteration });
     for (const task of this.store.list()) {
-      const { bringing: at, iterate: id } = task;
-      if (at === undefined) continue;
-      const there = id === undefined || this.iterates()?.hasBrought(id, task.id, at) === true;
-      this.scheduler.recordCut(task, there ? undefined : `${t('schedule.iterate.cut')}; ${t('schedule.iterate.stopped', this.iterationName(id))}`);
+      const { bringing, going, iterate: id } = task;
+      const at = going?.at ?? bringing;
+      if (at === undefined || this.scheduler.isRunning(task.id)) continue;
+      if (going?.ended) {
+        const last = this.scheduler.recordCut(task, going.ended, { manual: going.manual === true, woke: going.woke === true });
+        if (last) this.sayWakeCap(this.store.get(task.id)!);
+        continue;
+      }
+      const owed = bringing !== undefined && id !== undefined;
+      const there = owed && this.iterates()?.hasBrought(id, task.id, at) === true;
+      const unsent = owed && !there ? t('schedule.iterate.stopped', this.iterationName(id)) : undefined;
+      if (going && !there) void this.settleCut(task, going, unsent);
+      else this.scheduler.recordCut(task, unsent === undefined ? undefined : { at, status: 'interrupted', error: `${t('schedule.iterate.cut')}; ${unsent}` });
     }
+  }
+
+  /**
+   * A command here that was cut off. On record before anybody is told, so that another restart neither says it nor wakes
+   * an agent again; and outside `Scheduler.running`, so that a time that fell due meanwhile is run and not skipped.
+   */
+  private async settleCut(task: ScheduleTask, going: ScheduleGoing, unsent: string | undefined): Promise<void> {
+    const { run } = task;
+    const stamp = logStamp(going.planned);
+    const outcome = cutBashResult(path.join(this.runsDir, task.id), stamp);
+    const { status, error: why = '' } = bashStatus(outcome, 0);
+    const woke = run.kind === 'bash' && run.wake !== undefined && shouldWake(run.wake.on, outcome);
+    const record = { at: going.at, status, error: withNote(why, unsent), ...bashRunOutputFields(outcome, stamp, outcome.logFile) };
+    const last = this.scheduler.recordCut(task, record, { manual: going.manual === true, woke });
+    const platform = this.platforms.get(task.target.platform);
+    // An edit can have made it a prompt while it ran: nothing says any more who was to hear of a command.
+    if (run.kind !== 'bash' || !platform) return;
+    this.tellingCut++;
+    try {
+      this.assertNotCoordinationTopic(task);
+      this.assertNotIteration(task);
+      const cut: CutRun = { cut: { outcome, stamp, logFile: outcome.logFile }, woke };
+      const told = await this.runBash(task, run, platform, going.planned, new AbortController().signal, cut);
+      const said = told.error?.endsWith(why) ? told.error : withNote(told.error, why);
+      this.amendRun(task.id, going.at, { error: capped([said, unsent, told.note].filter(Boolean).join('; ')), ...optional('conversation', told.conversation) });
+    } catch (e) {
+      warn('end of a run that was cut off', e);
+    } finally {
+      this.tellingCut--;
+    }
+    if (last) this.sayWakeCap(this.store.get(task.id) ?? task);
+  }
+
+  private sayWakeCap(task: ScheduleTask): void {
+    void this.outbox.send(task, destinationOf(task), { kind: 'notice', what: 'wake-cap notice', text: taskWakeCapText(task, localeOf(this.config)) });
+  }
+
+  /** Adds to a run already on record what came of telling it. */
+  private amendRun(id: string, at: number, { error, conversation }: { error: string; conversation?: string }): void {
+    const current = this.store.get(id);
+    if (!current) return;
+    const { lastRun, history } = current;
+    this.store.put({
+      ...current,
+      ...(lastRun?.at === at ? { lastRun: { ...lastRun, error } } : {}),
+      ...(history ? { history: history.map((r) => (r.at === at ? { ...r, error, ...optional('conversation', conversation) } : r)) } : {}),
+    });
   }
 
   private async runCarried(task: ScheduleTask, claimed: ClaimedRun, signal: AbortSignal): Promise<ScheduleRunResult> {
@@ -1206,11 +1271,15 @@ export class ScheduleService {
     platform: PlatformAdapter,
     planned: number,
     signal: AbortSignal,
-    claimed?: ClaimedRun
+    prior?: ClaimedRun | CutRun
   ): Promise<ScheduleRunResult> {
     const wake: BashProgress = { started: false };
     try {
-      const result = { ...(await this.bashRun(task, run, platform, planned, signal, claimed, wake)), ...optional('note', wake.note) };
+      const ended =
+        prior && 'cut' in prior
+          ? await this.announce(task, run, platform, prior.cut, { planned, signal, wake, woke: prior.woke, stoppedHere: false })
+          : await this.bashRun(task, run, platform, planned, signal, prior, wake);
+      const result = { ...ended, ...optional('note', wake.note) };
       const day = this.store.get(task.id)?.daySession;
       if (result.status === 'ok' && day?.day === formatDay(planned, task.when.tz)) {
         this.outbox.recovered({ platform: task.target.platform, address: day.address });
@@ -1233,29 +1302,44 @@ export class ScheduleService {
     wake: BashProgress
   ): Promise<ScheduleRunResult> {
     const started = claimed?.run.startedAt ?? this.clock.now();
-    const stamp = new Date(planned).toISOString().replace(/[:.]/g, '-');
+    const stamp = logStamp(planned);
     const ran = await this.execBash(task, run, { stamp, planned, started, signal, claimed });
     if ('error' in ran) return { status: 'failed', error: ran.error };
     const r = ran.result;
-    const outcome = { ...r, durationMs: this.clock.now() - started };
-    const { status, error } = bashStatus(outcome, run.timeoutMs);
-    const end: BashEnd = { outcome, stamp, logFile: r.logFile };
+    const durationMs = this.clock.now() - started;
+    const outcome = { ...r, durationMs };
     wake.note = this.bring(task.id, { text: commandResult(outcome, run.timeoutMs, localeOf(this.config)), stopped: r.aborted });
-    const hasWake = run.wake !== undefined;
-    const woke = !ran.stoppedHere && hasWake && shouldWake(run.wake!.on, outcome);
+    const { stoppedHere } = ran;
+    const woke = !stoppedHere && run.wake !== undefined && shouldWake(run.wake.on, outcome);
+    const { status, error } = this.endOf(outcome, run, stoppedHere);
+    this.scheduler.commandOver(task.id, { status, durationMs, ...optional('error', withNote(error, wake.note)), ...bashRunOutputFields(r, stamp, r.logFile) }, woke);
+    return this.announce(task, run, platform, { outcome, stamp, logFile: r.logFile }, { planned, signal, wake, woke, stoppedHere });
+  }
+
+  /** How a command's run stands on record. */
+  private endOf(outcome: BashOutcome, run: Extract<ScheduleTask['run'], { kind: 'bash' }>, stoppedHere: boolean): Pick<ScheduleRunResult, 'status' | 'error'> {
+    return stoppedHere ? { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere') } : bashStatus(outcome, run.timeoutMs);
+  }
+
+  /** Tell whoever is to hear of a command's end, or leave it where it can be looked up; the run's result from that. */
+  private async announce(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter,
+    end: BashEnd,
+    at: { planned: number; signal: AbortSignal; wake: BashProgress; woke: boolean; stoppedHere: boolean }
+  ): Promise<ScheduleRunResult> {
+    const { outcome, stamp } = end;
+    const { planned, signal, wake, woke, stoppedHere } = at;
     // The person who stopped it is looking at it: no result card, and no turn for the agent.
-    const notify = !ran.stoppedHere && shouldNotifyBash(run.notify, outcome, woke, hasWake);
+    const notify = !stoppedHere && shouldNotifyBash(run.notify, outcome, woke, run.wake !== undefined);
     if (notify || woke) {
-      return { ...(await this.tellBash(task, run, platform, end, { planned, signal, wake, notify, woke })), ...bashRunOutputFields(r, stamp) };
+      return { ...(await this.tellBash(task, run, platform, end, { planned, signal, wake, notify, woke })), ...bashRunOutputFields(outcome, stamp, end.logFile) };
     }
-    // Cut off by the gateway's own shutdown, the page may be closed already: its topic would stay empty.
-    const cut = r.aborted && !r.lost && !ran.stoppedHere;
-    const kept = cut ? undefined : await this.keepQuietly(task, run, platform, { planned, wake }, end);
-    return {
-      ...(ran.stoppedHere ? { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere') } : { status, ...optional('error', error) }),
-      ...optional('conversation', kept),
-      ...bashRunOutputFields(r, stamp),
-    };
+    // Stopped by the gateway's own shutdown, the page may be closed already: its topic would stay empty.
+    const closing = outcome.aborted && !outcome.lost && !stoppedHere;
+    const kept = closing ? undefined : await this.keepQuietly(task, run, platform, { planned, wake }, end);
+    return { ...this.endOf(outcome, run, stoppedHere), ...optional('conversation', kept), ...bashRunOutputFields(outcome, stamp, end.logFile) };
   }
 
   /** Post a command's result, wake whom it wakes, or both; the run's result from that. */
@@ -1951,10 +2035,7 @@ export class ScheduleService {
   /** A run that did not happen at all (skipped, missed): the scheduler recorded it, the chat hears it. */
   private async reportMissed(task: ScheduleTask, verb: 'failed' | 'skipped' | 'missed', why: string, notice: ScheduleNotice): Promise<void> {
     const lost = await this.reportFailure(task, targetAddress(task), verb, why, notice.planned ?? notice.at, { status: verb });
-    const current = lost === undefined ? undefined : this.store.get(task.id);
-    if (!current) return;
-    const noted = <R extends { at: number }>(r: R): R => (r.at === notice.at ? { ...r, error: capped(withNote(lost, why)) } : r);
-    this.store.put({ ...current, ...(current.lastRun ? { lastRun: noted(current.lastRun) } : {}), ...(current.history ? { history: current.history.map(noted) } : {}) });
+    if (lost !== undefined) this.amendRun(task.id, notice.at, { error: capped(withNote(lost, why)) });
   }
 
   /**
@@ -2289,14 +2370,18 @@ function taskModelTarget(task: ScheduleTask): { agent: string; model: string } |
   return undefined;
 }
 
+/** What the log of the run planned for `planned` is called. */
+const logStamp = (planned: number): string => new Date(planned).toISOString().replace(/[:.]/g, '-');
+
 function bashRunOutputFields(
-  r: BashRunResult,
-  stamp: string
+  r: Pick<BashRunResult, 'exitCode' | 'tail'>,
+  stamp: string,
+  logFile: string | undefined
 ): { exitCode?: number; log?: string; tail?: string } {
   const rawTail = r.tail.replace(/\s+$/, '');
   return {
     ...optional('exitCode', r.exitCode ?? undefined),
-    ...optional('log', r.logFile ? stamp : undefined),
+    ...optional('log', logFile ? stamp : undefined),
     ...optional('tail', rawTail ? truncateTailUtf8(rawTail) : undefined),
   };
 }

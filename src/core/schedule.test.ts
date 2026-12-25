@@ -1082,6 +1082,17 @@ describe('waking bash tasks', () => {
     expect(bashResultText(t, lost, 60_000).text).toContain('⏹ lost in the gateway restart');
   });
 
+  it('takes one cut off here with the gateway as news too, with what it had said by then and no time it took', () => {
+    const t = built({ at: '+5m', bash: 'make', name: 'build', wake: true });
+    const cut: BashOutcome = { exitCode: null, timedOut: false, aborted: false, cut: true, tail: '', bytes: 0 };
+    const why = 'the gateway went down while it ran, so the result is unknown; this run is not made again';
+    expect((['any', 'nonzero', 'nonempty', 'zero', [0, 1]] as Array<'any'>).map((rule) => shouldWake(rule, cut))).toEqual([true, true, true, false, false]);
+    expect(bashStatus(cut, 60_000)).toEqual({ status: 'interrupted', error: why });
+    expect(bashWakeText(t, { ...cut, tail: 'half\n' }, 60_000)).toBe(`↳ Scheduled task "build" · interrupted: ${why}\n\nhalf`);
+    expect(bashResultText(t, cut, 60_000).text).toBe(`⏰ \`#${t.id}\` **build** · ⏹ ${why}\n(no output)`);
+    expect(bashResultText(t, cut, 60_000, 'zh-CN').text).toMatch(/⏹ 这次没跑完：[^·]*\n/);
+  });
+
   it('formats the wake turn with only the source label and output tail', () => {
     const t = built({ at: '+5m', bash: 'echo hi', name: 'watch PR #42', wake: true });
     const text = bashWakeText(t, { exitCode: 0, timedOut: false, aborted: false, tail: 'all green\n', bytes: 10, durationMs: 1_500 }, 60_000);

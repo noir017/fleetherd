@@ -118,12 +118,15 @@ export function formatBashNotify(notify: BashNotify): string {
   return Array.isArray(notify) ? notify.join(',') : notify;
 }
 
+/** It came to no exit code, for a reason that is news even without any output. */
+const endedUnseen = ({ spawnError, lost, hostAway, cut }: BashOutcome): boolean => Boolean(spawnError ?? lost ?? hostAway ?? cut);
+
 export function matchesBashCondition(rule: BashCondition, outcome: BashOutcome): boolean {
   if (outcome.aborted && !outcome.lost) return false;
   if (rule === 'any') return true;
   if (rule === 'zero') return outcome.exitCode === 0 && !outcome.timedOut && !outcome.spawnError;
   if (rule === 'nonzero') return outcome.exitCode !== 0 || outcome.timedOut || Boolean(outcome.spawnError);
-  if (rule === 'nonempty') return outcome.tail.trim().length > 0 || outcome.timedOut || Boolean(outcome.spawnError ?? outcome.lost ?? outcome.hostAway);
+  if (rule === 'nonempty') return outcome.tail.trim().length > 0 || outcome.timedOut || endedUnseen(outcome);
   return outcome.exitCode !== null && !outcome.timedOut && !outcome.spawnError && rule.includes(outcome.exitCode);
 }
 
@@ -351,6 +354,21 @@ export function truncateTailUtf8(text: string, maxBytes = RUN_TAIL_BYTES): strin
   return buf.subarray(start).toString('utf8');
 }
 
+/**
+ * A command going now on the gateway's own machine, where no later gateway can take it back: one that is still here when
+ * the gateway starts was cut off, and is recorded and told then (daemon/schedule-service.ts `recordCutRuns`).
+ */
+export interface ScheduleGoing {
+  at: number;
+  planned: number;
+  /** `run now`: a one-time task still has its run to come. */
+  manual?: true;
+  /** What the command came to, once it is over: all that is owed then is this record, whoever else was still to hear of it. */
+  ended?: ScheduleRunRecord;
+  /** With `ended`: it wakes the agent, which counts against `--wake-max`. */
+  woke?: true;
+}
+
 export interface ScheduleTask {
   id: string;
   name: string;
@@ -374,6 +392,7 @@ export interface ScheduleTask {
    * cut off, and its record has to say that nothing was sent.
    */
   bringing?: number;
+  going?: ScheduleGoing;
   /** Additional channels that also receive notifications when a run posts output (deduped against `target`). */
   notifyChannels?: ScheduleTarget[];
   /** The conversation a fixed-session task runs in. */
@@ -1210,7 +1229,7 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
 
 /**
  * Rebase an edit onto the task's latest runtime state (runs, history, lastRun, lastPlannedAt,
- * state, daySession, alertTopic, the iteration its results go to) so edits while a run is in flight or finishing never clobber run records.
+ * state, daySession, alertTopic, the run going now, the iteration its results go to) so edits while a run is in flight or finishing never clobber run records.
  */
 export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: ScheduleTask): Built {
   const locked = editLockOf(current);
@@ -1220,7 +1239,7 @@ export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: 
     : current.lastPlannedAt !== undefined && edited.lastPlannedAt !== undefined
       ? Math.max(edited.lastPlannedAt, current.lastPlannedAt)
       : (edited.lastPlannedAt ?? current.lastPlannedAt);
-  const { lastRun: _lr, history: _h, lastPlannedAt: _lp, daySession: _ds, iterate: _i, bringing: _b, ...config } = edited;
+  const { lastRun: _lr, history: _h, lastPlannedAt: _lp, daySession: _ds, iterate: _i, bringing: _b, going: _g, ...config } = edited;
   const merged: ScheduleTask = {
     ...config,
     state: current.state,
@@ -1231,7 +1250,7 @@ export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: 
     ...(lastPlannedAt !== undefined ? { lastPlannedAt } : {}),
     ...(current.daySession !== undefined ? { daySession: current.daySession } : {}),
     ...(current.alertTopic !== undefined ? { alertTopic: current.alertTopic } : {}),
-    ...linkOf(current),
+    ...notTheEdits(current),
   };
   return { ok: true, task: withoutStaleDayTopic(current, merged) };
 }
@@ -1299,14 +1318,15 @@ function preserveTask(task: ScheduleTask, built: ScheduleTask): ScheduleTask {
     ...(task.lastPlannedAt !== undefined ? { lastPlannedAt: task.lastPlannedAt } : {}),
     ...(task.daySession !== undefined ? { daySession: task.daySession } : {}),
     ...(task.alertTopic !== undefined ? { alertTopic: task.alertTopic } : {}),
-    ...linkOf(task),
+    ...notTheEdits(task),
   };
 }
 
-/** What a task has of the iteration its results go to: as it is now, whatever an edit began from. */
-const linkOf = ({ iterate, bringing }: ScheduleTask): Pick<ScheduleTask, 'iterate' | 'bringing'> => ({
+/** The iteration a task's results go to, and its run going now: as they are, whatever an edit began from. */
+const notTheEdits = ({ iterate, bringing, going }: ScheduleTask): Pick<ScheduleTask, 'iterate' | 'bringing' | 'going'> => ({
   ...(iterate !== undefined ? { iterate } : {}),
   ...(bringing !== undefined ? { bringing } : {}),
+  ...(going !== undefined ? { going } : {}),
 });
 
 /** Whether two tasks do the same: what runs, who does it and where, and not when, for how long or who hears of it. A turn answers out of the conversation it is in. */
@@ -1780,19 +1800,25 @@ export interface BashOutcome {
   /** With `aborted`: a gateway restart lost the run, and why. A stop wakes nobody; this still does. */
   lost?: string;
   hostAway?: HostAway;
-  durationMs: number;
+  /** The gateway went down while it ran on this machine: nobody saw its end. */
+  cut?: true;
+  /** Absent where nobody saw its end. */
+  durationMs?: number;
 }
 
 /** Map a bash outcome onto a run status, with the reason worth keeping in the task's record. */
 export function bashStatus(r: BashOutcome, timeoutMs: number, locale: Locale = 'en'): { status: 'ok' | 'failed' | 'interrupted'; error?: string } {
   if (r.spawnError) return { status: 'failed', error: r.spawnError };
   if (r.hostAway) return { status: 'failed', error: hostAwayText(r.hostAway, locale) };
+  if (r.cut) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.cut') };
   if (r.lost) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.lost', { why: r.lost }) };
   if (r.aborted) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.stopped') };
   if (r.timedOut) return { status: 'failed', error: tWorkflows(locale, 'schedule.bash.timedOut', { duration: formatDuration(timeoutMs) }) };
   if (r.exitCode !== 0) return { status: 'failed', error: `exit ${r.exitCode ?? 'signal'}` };
   return { status: 'ok' };
 }
+
+const took = ({ durationMs }: BashOutcome): string => (durationMs === undefined ? '' : ` · ${formatDuration(durationMs)}`);
 
 export function formatDuration(ms: number): string {
   if (ms < 1_000) return `${ms}ms`;
@@ -1809,7 +1835,7 @@ export function formatDuration(ms: number): string {
 export function bashResultText(task: ScheduleTask, r: BashOutcome, timeoutMs: number, locale: Locale = 'en'): { text: string; attach: boolean } {
   const { status, error } = bashStatus(r, timeoutMs, locale);
   const mark = status === 'ok' ? '✅' : status === 'interrupted' ? '⏹' : '❌';
-  const head = `⏰ \`#${task.id}\` **${task.name}** · ${mark} ${error ?? `exit ${r.exitCode}`} · ${formatDuration(r.durationMs)}`;
+  const head = `⏰ \`#${task.id}\` **${task.name}** · ${mark} ${error ?? `exit ${r.exitCode}`}${took(r)}`;
   const out = r.tail.replace(/\s+$/, '');
   if (!out) return { text: `${head}\n${tWorkflows(locale, 'schedule.bash.noOutput')}`, attach: false };
   const cut = out.length > BASH_INLINE_LIMIT || r.bytes > Buffer.byteLength(r.tail);
@@ -1823,7 +1849,7 @@ export function bashResultText(task: ScheduleTask, r: BashOutcome, timeoutMs: nu
  * source-label line and the same output tail the chat card shows — nothing else from the gateway.
  */
 export function bashWakeText(task: ScheduleTask, r: BashOutcome, timeoutMs: number): string {
-  const noEnd = r.spawnError ?? (r.hostAway && hostAwayText(r.hostAway));
+  const noEnd = r.spawnError ?? (r.hostAway && hostAwayText(r.hostAway)) ?? (r.cut && `interrupted: ${tWorkflows('en', 'schedule.bash.cut')}`);
   const status = noEnd
     ? noEnd
     : r.aborted
@@ -1833,7 +1859,7 @@ export function bashWakeText(task: ScheduleTask, r: BashOutcome, timeoutMs: numb
         : r.exitCode === null
           ? 'signal'
           : `exit ${r.exitCode}`;
-  const head = `↳ Scheduled task "${task.name}" · ${status} · ${formatDuration(r.durationMs)}`;
+  const head = `↳ Scheduled task "${task.name}" · ${status}${took(r)}`;
   const out = r.tail.replace(/\s+$/, '');
   const shown = out.length > BASH_INLINE_LIMIT ? out.slice(out.length - BASH_INLINE_LIMIT) : out;
   const base = shown ? `${head}\n\n${shown}` : head;

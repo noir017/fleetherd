@@ -18,7 +18,9 @@ import type { ScheduleStore } from './schedule-store.js';
  * ── The order of the bookkeeping is the point ─────────────────────────────────────────────────
  * `lastPlannedAt` is written BEFORE a run starts. If the daemon dies mid-run, the run is not made
  * again on restart — an at-most-once promise, which for "post the morning brief" and "run this
- * backup" is the right one. The outcome is written when the run ends.
+ * backup" is the right one. The outcome is written when the run ends. For a command on this machine
+ * the same write leaves `going`, which the last one takes away: what is still there at a start was
+ * cut off (`recordCut`).
  */
 
 /** How a run ended, as the executor reports it. The scheduler adds timing. */
@@ -365,9 +367,15 @@ export class Scheduler {
 
   private execute(task: ScheduleTask, planned: number, opts: { manual: boolean }): Promise<ScheduleRunRecord | undefined> {
     const started = this.clock.now();
+    const here = task.run.kind === 'bash' && task.run.host === undefined;
     // Written before the run so a crash mid-run does not make it again (see the file header).
-    if (!opts.manual || task.iterate !== undefined) {
-      this.store.put({ ...task, ...(opts.manual ? {} : { lastPlannedAt: planned }), ...(task.iterate !== undefined ? { bringing: started } : {}) });
+    if (!opts.manual || task.iterate !== undefined || here) {
+      this.store.put({
+        ...task,
+        ...(opts.manual ? {} : { lastPlannedAt: planned }),
+        ...(task.iterate !== undefined ? { bringing: started } : {}),
+        ...(here ? { going: { at: started, planned, ...(opts.manual ? { manual: true as const } : {}) } } : {}),
+      });
     }
     console.log(`[schedule] #${task.id} "${task.name}" running${opts.manual ? ' (run now)' : ''}`);
     return this.track(task.id, started, opts.manual, (signal) => this.executor.run(task, planned, signal));
@@ -395,18 +403,34 @@ export class Scheduler {
     return this.finishRun(current, started, result, manual);
   }
 
-  /**
-   * Write down a run that a gateway before this one did not see the end of; `note` undefined where all there was to do
-   * for it was done.
-   */
-  recordCut(task: ScheduleTask, note: string | undefined): void {
-    const { bringing: at, ...rest } = task;
-    if (at === undefined || this.running.has(task.id)) return;
-    const lastRun = { at, status: 'interrupted' as const, error: capped(note ?? '') };
-    this.store.put(note === undefined ? rest : { ...rest, runs: task.runs + 1, lastRun, history: withRun(task.history, lastRun) });
+  /** The command of the run of `id` going here is over: what goes on record should the gateway go down before the run is. */
+  commandOver(id: string, end: Omit<ScheduleRunRecord, 'at'>, woke: boolean): void {
+    const task = this.store.get(id);
+    if (!task?.going) return;
+    const { at } = task.going;
+    this.store.put({ ...task, going: { ...task.going, ended: { ...end, at }, ...(woke ? { woke: true as const } : {}) } });
   }
 
-  private finishRun({ bringing: _over, ...current }: ScheduleTask, started: number, result: ScheduleRunResult, manual: boolean): ScheduleRunRecord {
+  /**
+   * Write down a run that a gateway before this one did not see the end of; `record` undefined where all there was to do
+   * for it was done. Answers whether that was the last wake of a task that is over with it.
+   */
+  recordCut(task: ScheduleTask, record: ScheduleRunRecord | undefined, end: RunEnding = { manual: true, woke: false }): boolean {
+    if (this.running.has(task.id)) return false;
+    const { bringing: _sent, going: _over, ...rest } = task;
+    if (!record) {
+      this.store.put(rest);
+      return false;
+    }
+    const kept = record.error === undefined ? record : { ...record, error: capped(record.error) };
+    const { conversation: _in, log: _log, tail: _tail, ...lastRun } = kept;
+    const { saved, wokeLast } = withEnded(rest, lastRun, kept, end);
+    this.store.put(saved);
+    console.log(`[schedule] #${task.id} "${task.name}": the gateway went down before this run was over; recorded as ${kept.status}`);
+    return wokeLast;
+  }
+
+  private finishRun({ bringing: _sent, going: _over, ...current }: ScheduleTask, started: number, result: ScheduleRunResult, manual: boolean): ScheduleRunRecord {
     const durationMs = this.clock.now() - started;
     const error = result.error && capped(result.error);
     const lastRun: NonNullable<ScheduleTask['lastRun']> = {
@@ -423,19 +447,9 @@ export class Scheduler {
       ...(result.log !== undefined ? { log: result.log } : {}),
       ...(result.tail !== undefined ? { tail: result.tail } : {}),
     };
-    const wakes = result.woke ? (current.wakes ?? 0) + 1 : current.wakes;
-    const oneShotDone = !manual && 'at' in current.when;
-    const hitWakeCap = isWakeCapReached(current, result.woke, wakes);
-    const saved: ScheduleTask = {
-      ...current,
-      runs: current.runs + 1,
-      ...(wakes !== undefined ? { wakes } : {}),
-      lastRun,
-      history: withRun(current.history, record),
-      ...(oneShotDone || hitWakeCap ? { state: 'done' as const } : {}),
-    };
+    const { saved, wokeLast } = withEnded(current, lastRun, record, { manual, woke: result.woke === true });
     this.store.put(saved);
-    if (hitWakeCap && !oneShotDone) this.executor.notify?.(saved, { event: 'wake-cap', at: this.clock.now() });
+    if (wokeLast) this.executor.notify?.(saved, { event: 'wake-cap', at: this.clock.now() });
     console.log(`[schedule] #${current.id} finished: ${result.status}${error ? ` (${error})` : ''} in ${durationMs}ms`);
     this.look();
     return record;
@@ -444,6 +458,33 @@ export class Scheduler {
   nextRun(task: ScheduleTask): number | undefined {
     return nextRunOf(task, this.clock.now());
   }
+}
+
+/** What of a run's end decides how its task goes on. */
+interface RunEnding {
+  manual: boolean;
+  woke: boolean;
+}
+
+/** `task` with a run of it on record: over, when that was its one run or (`wokeLast`) its last wake. */
+function withEnded(
+  task: ScheduleTask,
+  lastRun: NonNullable<ScheduleTask['lastRun']>,
+  record: ScheduleRunRecord,
+  { manual, woke }: RunEnding
+): { saved: ScheduleTask; wokeLast: boolean } {
+  const wakes = woke ? (task.wakes ?? 0) + 1 : task.wakes;
+  const oneShotDone = !manual && 'at' in task.when;
+  const hitWakeCap = isWakeCapReached(task, woke, wakes);
+  const saved: ScheduleTask = {
+    ...task,
+    runs: task.runs + 1,
+    ...(wakes !== undefined ? { wakes } : {}),
+    lastRun,
+    history: withRun(task.history, record),
+    ...(oneShotDone || hitWakeCap ? { state: 'done' as const } : {}),
+  };
+  return { saved, wokeLast: hitWakeCap && !oneShotDone };
 }
 
 /** What a run failed with, and what else there is to say of it. */

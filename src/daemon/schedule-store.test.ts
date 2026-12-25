@@ -47,6 +47,18 @@ describe('ScheduleStore', () => {
     expect(warn.mock.calls.map(([m]) => String(m))).toEqual([expect.stringMatching(/#b1b2c3: dropped iterate/), expect.stringMatching(/#b1b2c3: dropped bringing/)]);
   });
 
+  it('keeps the mark of a command that was running when the file was written, and drops a bad one without the task', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const run = { kind: 'bash', command: 'make', timeoutMs: 1000 };
+    const over = { at: 7, planned: 6, manual: true, ended: { at: 7, status: 'ok', durationMs: 1, exitCode: 0, tail: 'x' }, woke: true };
+    const good = [{ at: 7, planned: 6 }, over];
+    const bad = [{ at: 7 }, 'now', { at: 7, planned: 1e300 }, { at: 7, planned: 6, ended: { status: 'fine' } }];
+    const file = fileWith([...good, ...bad].map((going, i) => ({ ...base, id: `a1b2c${i}`, run, going })));
+    const store = new ScheduleStore(file);
+    expect(store.list().map((t) => t.going)).toEqual([...good, ...bad.map(() => undefined)]);
+    expect(warn.mock.calls.map(([m]) => String(m))).toEqual(bad.map((_, i) => expect.stringMatching(new RegExp(`#a1b2c${i + 2}: dropped going`))));
+  });
+
   it('loads a task written before daily sessions existed, with nothing added', () => {
     const store = new ScheduleStore(
       fileWith([{ ...base, run: { kind: 'agent', agent: 'cc', prompt: 'x', session: 'new' } }])
