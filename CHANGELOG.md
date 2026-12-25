@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.119.0] - 2026-12-25
+
 ### Added
 
 - **An iteration can do jobs without a check.** Every job had a second agent try it out, also a typo in a README, which cost a
