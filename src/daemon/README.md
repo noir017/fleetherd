@@ -54,7 +54,8 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `status-board.ts` | Each conversation's live agent status, pushed (deduped, throttled) to a platform that can show one — the web UI's strip |
 | `air-meta.ts` | `_meta.jetbrains.air`, where claude-agent-acp puts what it tells an AIR client; since 0.82.0 that includes the goal and the compaction sizes |
 | `acp-compaction.ts` | ACP `compaction_update`, carried past an SDK that does not know it yet (see [Compaction](#compaction-acp-compactionts)) |
-| `acp-elicitation.ts` | What each option of an agent's question means, carried past an SDK that strips it (see [Asking the user something](#asking-the-user-something-acp-elicitation)) |
+| `acp-elicitation.ts` | What each option of an agent's question means, carried past an SDK that strips it, and a text field's `format` taken off where that SDK would refuse the whole form over it (see [Asking the user something](#asking-the-user-something-acp-elicitation)) |
+| `elicit-form.ts` | A form that is filled in (`AgentElicitation.fields`), all of it pure: what a value is checked for, the card and its words, and one field's question and buttons where the platform draws no form |
 | `compaction-notices.ts` | The line a compaction gets in the chat: one message per compaction, edited from running to how it ended |
 | `compaction-points.ts` | Where each agent last compacted by itself, per model (`<configDir>/compaction-points.json`), for the context meter's mark |
 | `claude-transcript.ts` | claude's prompt-cache expiry, read off Claude Code's own transcript (headless Claude Code runs no status line) |
@@ -2398,6 +2399,31 @@ copies it into the option's `_meta` under `fleetherd/optionDescription`, beside 
 put there, for a single-select (`oneOf`) and a multi-select (`items.anyOf`) alike.
 `parseFormElicitation` reads the option's own field first and that key otherwise. Once the SDK knows
 the field, the first test in `acp-elicitation.test.ts` fails, and the relay and the key can go.
+The same relay leaves out a text field's `format` unless it is `email`, `uri`, `date` or `date-time`: those are
+all SDK 0.29.0 knows, and one it does not (`password`) has the whole request refused, form and all. A test of its
+own fails once that is no longer so.
+
+**A form with anything to fill in is one card, answered once** (`elicit-form.ts`). As soon as one property is a
+free text, a number or a checkbox, `parseFormElicitation` hands the whole form over as `fields`, in the agent's
+order and with its questions among them, and `questions` is empty. claude's `question_<n>_custom` is not such a
+field: it is an optional text beside a question. A property that cannot be put in a form (a multi-select, a
+question with no usable option) is left out with a log line, unless it is required: then the form is
+`cancel`led, because an answer without it is none.
+
+- Where the platform draws forms (`capabilities.forms`) one message has two buttons, submit (index 0) and cancel
+  (index 1), and the card with the fields. It is a `PendingAsk` like any question, so waiting, the reminder,
+  the timeout, `/stop` and a restart are the ones above. Submit is a click with `ButtonInteraction.form`.
+  `checkForm` holds it against the fields; if it does not pass, or came with no values, the card stays open and is drawn again
+  with one sentence in `problem`. An accepted one goes to the agent with only what was filled in, each value in its own type.
+- Elsewhere `askFields` asks a field at a time: text and numbers are typed, a checkbox and a choice are tapped, an
+  optional field can be skipped, and every step has a button that calls the form off. What cannot be the answer
+  is asked for again with the reason. A platform without buttons cannot be asked at all, as with any question.
+- What is typed while a form card is up goes to the agent, as beside a permission request: the card takes its
+  values from its own fields. `ElicitGap.acceptsText` is set by hand for it, since `every` over no questions is true, and that
+  used to hold the first message back and drop it.
+- What is filled in never goes into this module's log lines, a password among it: a problem names the field and not
+  the value, and a parked answer nobody took is logged by its length. (The `[in]` line every message gets in
+  `src/platform/` has the first 50 characters of one typed in a chat app.) It is shown on the answered card like any other text.
 
 **A question can also be answered by typing.** claude declares a free-text `question_<n>_custom`
 field beside every question (its "Other" box) and prefers it over the enum, so a message typed while

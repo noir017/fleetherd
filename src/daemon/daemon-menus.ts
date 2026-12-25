@@ -104,7 +104,9 @@ import type {
   ConversationId,
   EffortSelector,
   ElicitAnswer,
+  ElicitField,
   ElicitQuestion,
+  FormValues,
   InboundMessage,
   MessageRef,
   ModelSelector,
@@ -114,6 +116,19 @@ import type {
   WorkdirScreen,
 } from '../types.js';
 import type { AskButtonsOptions, AskOutcome, DaemonContext } from './daemon-context.js';
+import {
+  checkForm,
+  composeFieldPrompt,
+  composeFormPrompt,
+  fieldButtons,
+  formCard,
+  isTyped,
+  problemText,
+  readTyped,
+  submittedText,
+  type FormPick,
+  type FormProblem,
+} from './elicit-form.js';
 
 const DEFAULT_ASK_TIMEOUT_MS = PROTOCOL_DEFAULT_ASK_TIMEOUT_MS;
 // Discord caps messages at 25 components (5×5); commands past this cap are listed as text rather than dropped.
@@ -222,14 +237,19 @@ export function questionCard(prompt: string, labels: string[]): AskCard {
 /** How a question that got no answer ended, for its card. */
 export type AskClose = { state: 'replaced' } | { state: 'cancelled'; reason?: string };
 
-export function settledCard(card: AskCard, outcome: AskOutcome | null, labels: string[], close: AskClose): AskCard {
-  const { picked: _picked, emptyDone: _empty, ...base } = card;
+/** What ends a posted question: an answer to one, or a form submitted whole. */
+type AskSettled = AskOutcome | { kind: 'form'; values: FormValues };
+
+export function settledCard(card: AskCard, outcome: AskSettled | null, labels: string[], close: AskClose): AskCard {
+  const { picked: _picked, emptyDone: _empty, problem: _problem, ...base } = card;
   if (outcome === null) return { ...base, ...close };
   switch (outcome.kind) {
     case 'option':
       return { ...base, state: 'answered', picked: outcome.labels.map((l) => labels.indexOf(l)).filter((i) => i >= 0) };
     case 'text':
       return { ...base, state: 'answered', typed: echoOf(outcome.text) };
+    case 'form':
+      return { ...base, state: 'answered', submitted: outcome.values };
     case 'timeout':
       return { ...base, state: 'timeout' };
     default: {
@@ -276,8 +296,15 @@ interface ElicitGap {
   cancelled?: string;
 }
 
+/** Where a question is put. */
+interface AskPlace {
+  conversationId: ConversationId;
+  platform: PlatformAdapter;
+  address: ConversationAddress;
+}
+
 interface PendingAsk {
-  resolve: (outcome: AskOutcome | null) => void;
+  resolve: (outcome: AskSettled | null) => void;
   timer: NodeJS.Timeout;
   reminderTimer?: NodeJS.Timeout;
   ref: MessageRef;
@@ -288,6 +315,8 @@ interface PendingAsk {
   conversationId?: ConversationId;
   selected?: Set<number>;
   card?: AskCard;
+  /** The buttons are a form's, submit and cancel: what a submit is checked against. */
+  form?: ElicitField[];
 }
 
 // Stores command names by index: Telegram caps callback_data at 64 bytes and hashes longer ids lossily.
@@ -453,6 +482,19 @@ export class DaemonMenus {
     conversationId?: ConversationId,
     opts: AskButtonsOptions = {}
   ): Promise<AskOutcome | null> {
+    // Only a form's own ask (askForm) ends as one.
+    return this.postAsk(platform, address, prompt, labels, timeoutMs, conversationId, opts).then((o) => (o?.kind === 'form' ? null : o));
+  }
+
+  private postAsk(
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    prompt: string,
+    labels: string[],
+    timeoutMs: number,
+    conversationId: ConversationId | undefined,
+    opts: AskButtonsOptions & { form?: ElicitField[] }
+  ): Promise<AskSettled | null> {
     const locale = localeOf(this.ctx.config);
     const reqId = randomUUID().slice(0, 8);
     const acceptsText = opts.acceptsText ?? true;
@@ -471,7 +513,7 @@ export class DaemonMenus {
       sendOpts
     ).then(
       (ref) =>
-        new Promise<AskOutcome | null>((resolve) => {
+        new Promise<AskSettled | null>((resolve) => {
           const timeoutNote = opts.timeoutNote ?? tMenus(locale, 'ask_outcome_timeout');
           const replacedNote = tMenus(locale, 'ask_outcome_replaced');
           const timer = setTimeout(() => {
@@ -485,7 +527,7 @@ export class DaemonMenus {
             timeoutMs > DEFAULT_ASK_REMINDER_MS
               ? setTimeout(() => {
                   void platform
-                    .sendMessage(address, tMenus(locale, 'elicit_reminder_text'))
+                    .sendMessage(address, opts.reminderNote ?? tMenus(locale, 'elicit_reminder_text'))
                     .catch((err) =>
                       console.warn(
                         `[ask] ${conversationId ?? reqId}: failed to send reminder notice:`,
@@ -506,6 +548,7 @@ export class DaemonMenus {
             conversationId,
             ...(selected ? { selected } : {}),
             ...(card ? { card } : {}),
+            ...(opts.form ? { form: opts.form } : {}),
           });
           const replaced: AskClose = { state: 'replaced' };
           opts.signal?.addEventListener('abort', () => this.settleAsk(reqId, null, replacedNote, replaced), { once: true });
@@ -520,7 +563,7 @@ export class DaemonMenus {
 
   private settleAsk(
     reqId: string,
-    outcome: AskOutcome | null,
+    outcome: AskSettled | null,
     shown: string,
     close: AskClose = { state: 'cancelled' }
   ): boolean {
@@ -629,17 +672,79 @@ export class DaemonMenus {
     address: ConversationAddress,
     request: AgentElicitation
   ): Promise<ElicitAnswer> {
+    const { fields } = request;
+    // A form has no questions, and `every` of none is true: what is typed beside one is a message.
     const gap: ElicitGap = {
-      acceptsText: request.questions.every((q) => q.customKey !== undefined),
+      acceptsText: !fields && request.questions.every((q) => q.customKey !== undefined),
     };
     this.elicitGaps.set(conversationId, gap);
     try {
-      return await this.askRounds(conversationId, platform, address, request);
+      if (!fields) return await this.askRounds(conversationId, platform, address, request);
+      const place = { conversationId, platform, address };
+      const values = platform.capabilities.forms
+        ? await this.askForm(place, request.message, fields)
+        : await this.askFields(place, request.message, fields, gap);
+      console.log(`[elicit] ${conversationId}: form ${values ? `answered, ${Object.keys(values).length} of ${fields.length} fields filled in` : 'not answered; cancelling'}`);
+      return values ? { action: 'accept', content: values } : { action: 'cancel' };
     } finally {
       this.elicitGaps.delete(conversationId);
       if (gap.parked !== undefined) {
-        console.warn(`[ask] ${conversationId}: a parked answer was never delivered: ${gap.parked}`);
+        console.warn(`[ask] ${conversationId}: a parked answer was never delivered (${gap.parked.length} chars)`);
       }
+    }
+  }
+
+  /** The whole form in one card; null when it was called off or nobody answered. */
+  private async askForm({ conversationId, platform, address }: AskPlace, message: string, fields: ElicitField[]): Promise<FormValues | null> {
+    const locale = localeOf(this.ctx.config);
+    const outcome = await this.postAsk(
+      platform,
+      address,
+      composeFormPrompt(message, fields, locale),
+      [tMenus(locale, 'form_submit_btn'), tMenus(locale, 'form_cancel_btn')],
+      DEFAULT_ASK_TIMEOUT_MS,
+      conversationId,
+      { acceptsText: false, card: formCard(message, fields), form: fields, reminderNote: tMenus(locale, 'form_reminder') }
+    );
+    return outcome?.kind === 'form' ? outcome.values : null;
+  }
+
+  /** The form a field at a time, where the platform draws none; null as in askForm. */
+  private async askFields(place: AskPlace, message: string, fields: ElicitField[], gap: ElicitGap): Promise<FormValues | null> {
+    const values: Array<[string, FormValues[string]]> = [];
+    for (const [i, field] of fields.entries()) {
+      const pick = await this.askField(place, message, fields, i, gap);
+      if (pick === 'cancel') return null;
+      if (pick !== 'skip') values.push([field.key, pick.value]);
+    }
+    return Object.fromEntries(values);
+  }
+
+  /** One field's question, put again for as long as what is typed cannot be its answer. */
+  private async askField(
+    { conversationId, platform, address }: AskPlace,
+    message: string,
+    fields: ElicitField[],
+    index: number,
+    gap: ElicitGap
+  ): Promise<FormPick> {
+    const locale = localeOf(this.ctx.config);
+    const field = fields[index]!;
+    const buttons = fieldButtons(field, locale);
+    const labels = buttons.map((b) => b.label);
+    const acceptsText = isTyped(field);
+    let problem: FormProblem | undefined;
+    for (;;) {
+      // Words typed while this question is on its way are its answer only if it takes any.
+      gap.acceptsText = acceptsText;
+      const prompt = composeFieldPrompt(message, fields, index, locale, problem);
+      const card = { ...questionCard(prompt, labels), acceptsText };
+      const answer = await this.askButtons(platform, address, prompt, labels, DEFAULT_ASK_TIMEOUT_MS, conversationId, { acceptsText, card });
+      if (answer === null || answer.kind === 'timeout') return 'cancel';
+      if (answer.kind === 'option') return buttons.find((b) => b.label === answer.labels[0])?.pick ?? 'cancel';
+      const read = readTyped(field, answer.text);
+      if ('value' in read) return read;
+      problem = read.problem;
     }
   }
 
@@ -746,7 +851,23 @@ export class DaemonMenus {
     if (!parsed) return;
     const pending = this.pendingAsks.get(parsed.reqId);
     if (!pending) return;
-    this.onAskClick(parsed.reqId, parsed.index, pending);
+    if (pending.form) this.onFormClick(parsed.reqId, parsed.index, pending, pending.form, ev.form);
+    else this.onAskClick(parsed.reqId, parsed.index, pending);
+  }
+
+  /** A form's two buttons: submit, which ends it only when every value holds, and cancel. */
+  private onFormClick(reqId: string, index: number, pending: PendingAsk, fields: ElicitField[], form: FormValues | undefined): void {
+    const locale = localeOf(this.ctx.config);
+    if (index === 1) this.settleAsk(reqId, null, tMenus(locale, 'ask_outcome_cancelled'));
+    if (index !== 0) return;
+    const checked = form ? checkForm(fields, form) : { problem: { key: 'form_problem_nothing' as const } };
+    if ('values' in checked) {
+      this.settleAsk(reqId, { kind: 'form', values: checked.values }, submittedText(fields, checked.values, locale, echoOf));
+      return;
+    }
+    const problem = problemText(locale, checked.problem);
+    console.log(`[elicit] ${pending.conversationId ?? reqId}: form not taken: ${problem}`);
+    this.repaintAsk(reqId, pending, `${pending.prompt}\n\n⚠️ ${problem}`, pending.card && { ...pending.card, problem });
   }
 
   private onAskClick(reqId: string, index: number, pending: PendingAsk): void {
@@ -782,11 +903,17 @@ export class DaemonMenus {
       picked: [...(pending.selected ?? [])].sort((a, b) => a - b),
       ...(empty ? { emptyDone: true } : {}),
     };
+    this.repaintAsk(reqId, pending, body, card);
+  }
+
+  /** Draw an open question again, with its buttons. */
+  private repaintAsk(reqId: string, pending: PendingAsk, body: string, card: AskCard | undefined): void {
+    const locale = localeOf(this.ctx.config);
     void pending.adapter
       .editButtons(pending.ref, body, buildAskButtons(reqId, pending.labels, pending.selected, locale), undefined, card ? { ask: card } : undefined)
       .catch((err) =>
         console.warn(
-          `[ask] ${pending.conversationId ?? reqId}: failed to repaint the selection:`,
+          `[ask] ${pending.conversationId ?? reqId}: failed to repaint the question:`,
           err instanceof Error ? err.message : err
         )
       );

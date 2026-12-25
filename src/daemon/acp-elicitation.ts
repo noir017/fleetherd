@@ -5,10 +5,13 @@ type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
 /** Where the relay leaves an option's description in the option's `_meta`; read by `readOptionDescription`. */
 const DESCRIPTION_KEY = 'fleetherd/optionDescription';
 
+/** SDK 0.29.0's `zStringFormat`: a text field with any other (`password`) has the whole request refused. */
+const KNOWN_FORMATS: ReadonlySet<unknown> = new Set(['email', 'uri', 'date', 'date-time', null, undefined]);
+
 /**
- * An `elicitation/create` whose options keep their `description` past SDK 0.29.0, whose `zEnumOption`
- * has only `const`, `title` and `_meta` and strips the rest. acp-elicitation.test.ts fails once the
- * SDK lets the field through: this file can go then.
+ * An `elicitation/create` as SDK 0.29.0 takes it without loss: an option's `description`, which its
+ * `zEnumOption` strips, is kept in the option's `_meta`, and a `format` it does not know is left out.
+ * acp-elicitation.test.ts fails for each once the SDK lets it through: that half can go then.
  */
 export function elicitationInbound(msg: Message): Message {
   if (!('method' in msg) || msg.method !== 'elicitation/create' || !isRecord(msg.params)) return msg;
@@ -18,7 +21,7 @@ export function elicitationInbound(msg: Message): Message {
   return { ...msg, params: { ...msg.params, requestedSchema: { ...schema, properties } } };
 }
 
-/** The stream an ACP connection reads, with option descriptions where the SDK leaves them alone. */
+/** The stream an ACP connection reads, with every form as the SDK takes it (elicitationInbound). */
 export function relayElicitations(stream: Stream): Stream {
   const readable = stream.readable.pipeThrough(
     new TransformStream<Message, Message>({
@@ -39,9 +42,10 @@ export function readOptionDescription(meta: unknown): string | undefined {
 /** A single-select holds its options under `oneOf`, a multi-select under `items.anyOf`. */
 function stampField(field: unknown): unknown {
   if (!isRecord(field)) return field;
+  const { format, ...rest } = field;
   const { oneOf, items } = field;
   return {
-    ...field,
+    ...(KNOWN_FORMATS.has(format) ? field : rest),
     ...(Array.isArray(oneOf) ? { oneOf: oneOf.map(stampOption) } : {}),
     ...(isRecord(items) && Array.isArray(items.anyOf) ? { items: { ...items, anyOf: items.anyOf.map(stampOption) } } : {}),
   };
