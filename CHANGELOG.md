@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **You can have an agent change an iteration for you.** Tell the one you are talking with, in any topic, "two jobs at a
+  time, and let src go in by itself", and it changes just that (`fleetherd iterate set`); it can set one up, start it and
+  make it go on as well (`iterate new`, `start`, `resume`), and `iterate show` prints the settings. In a turn you wrote
+  something in it is done at once. Commands that run on your machine and "Check none" always wait for your tap on a
+  card, and so does all of it from a scheduled run or a sub-agent. The iteration's own agents that pick, do or check jobs,
+  plugins and callers of the MCP entrance are refused. The main topic says who changed what. Taking a finished job,
+  the direction, routines, ending and deleting are still yours alone. An agent that is misled in the middle of your turn
+  can change a setting you did not ask for; that line in the main topic is there for you to notice.
+
 ## [3.120.0] - 2026-12-25
 
 ### Added
