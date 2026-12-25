@@ -4277,13 +4277,15 @@ describe('a published file, for whoever acts from a topic', () => {
       return { room, topic, got };
     };
 
-    it('goes with the message, whatever address the link has, and leaves the words as typed', () => {
+    it('goes with the message, whatever address the link has, and only its name is left of the link', () => {
       const { room, topic, got } = inbox();
       const plan = room.publish('/work/plan.md', 'a&b.md');
       const shot = room.publish('/work/shot.png', 'shot.png');
       const text = `看 https://gw.example/sub/${plan}，和 http://127.0.0.1:8787/${room.viewUrl(shot)}?x=1 再看 ${plan}`;
       room.submit({ topic, text });
+      // As typed for `/btw`, an answer and a rewind; the agent that gets the files reads the other.
       expect(got[0]?.content).toBe(text);
+      expect(got[0]?.linkedText).toBe('看 a&b.md，和 shot.png 再看 a&b.md');
       expect(got[0]?.linkedFiles).toEqual([
         { type: 'file', url: plan, name: 'a&b.md' },
         { type: 'image', url: shot, name: 'shot.png' },
@@ -4291,8 +4293,27 @@ describe('a published file, for whoever acts from a topic', () => {
       // Apart from attachments: `/btw`, an answer to a question and a voice message go by those.
       expect(got[0]?.attachments).toBeUndefined();
       const mine = room.snapshot(topic)?.messages.at(-1)?.html;
+      expect(mine).toContain('<div class="raw">看 a&amp;b.md，和 shot.png 再看 a&amp;b.md</div>');
       expect(mine).toContain('<span class="chip">a&amp;b.md</span><span class="chip">shot.png</span>');
       expect(mine).toContain(`<img class="shot" src="${shot}" alt="shot.png"`);
+    });
+
+    it('names the topic by the file, not by the link, and is still shown there for fetch-file', () => {
+      const { room, topic, got } = inbox();
+      const plan = room.publish('/work/plan.md', 'plan.md');
+      room.submit({ topic, text: `https://gw.example/${plan}` });
+      expect(got[0]?.linkedText).toBe('');
+      expect(room.topics.get(topic)?.title).toBe('plan.md');
+      expect(room.snapshot(topic)?.messages.at(-1)?.html).toBe('<div class="raw"></div><div class="files"><span class="chip">plan.md</span></div>');
+      expect(room.publishedIn(topic, plan.slice(2))).toMatchObject({ name: 'plan.md' });
+    });
+
+    it('stays in a command as it is shown: `/btw` hands on the words', () => {
+      const { room, topic, got } = inbox();
+      const text = `/btw is https://gw.example/${room.publish('/work/plan.md', 'plan.md')} old?`;
+      room.submit({ topic, text });
+      expect(got[0]?.content).toBe(text);
+      expect(room.snapshot(topic)?.messages.at(-1)?.html).toContain(`<div class="raw">${text}</div>`);
     });
 
     it('is left out when the page does not serve it, and past the most one message brings', () => {
@@ -4307,6 +4328,7 @@ describe('a published file, for whoever acts from a topic', () => {
       const many = Array.from({ length: 12 }, (_, i) => room.publish(`/work/${i}.md`, `${i}.md`));
       room.submit({ topic, text: many.join('\n') });
       expect(got[1]?.linkedFiles?.map((f) => f.url)).toEqual(many.slice(0, 10));
+      expect(got[1]?.linkedText).toBe(many.slice(10).join('\n'));
       expect(warned).toHaveBeenCalledWith(expect.stringContaining('links to 12 files'));
       warned.mockRestore();
     });
