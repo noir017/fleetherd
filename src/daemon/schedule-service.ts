@@ -48,6 +48,7 @@ import {
 import { cardText, taskCard, type TaskCardVerb } from '../core/schedule-card.js';
 import { commandResult, replyResult } from '../core/schedule-result.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
+import { TopicsFullError } from '../core/outbound-errors.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost, RunResult } from '../remote/host.js';
 import type { ConversationId } from '../types.js';
@@ -1251,7 +1252,7 @@ export class ScheduleService {
     }
     // Cut off by the gateway's own shutdown, the page may be closed already: its topic would stay empty.
     const cut = r.aborted && !r.lost && !ran.stoppedHere;
-    const kept = cut ? undefined : await this.keepQuietly(task, run, platform, planned, end);
+    const kept = cut ? undefined : await this.keepQuietly(task, run, platform, { planned, wake }, end);
     return {
       ...(ran.stoppedHere ? { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere') } : { status, ...optional('error', error) }),
       ...optional('conversation', kept),
@@ -1288,7 +1289,7 @@ export class ScheduleService {
         }
         return { status, ...optional('error', withNote(lost ?? wakeResult.lost, error)), conversation: dest.key, woke: wake.held !== 'again' };
       }
-      const copy = opened ? undefined : await this.keepQuietly(task, run, platform, planned, end);
+      const copy = opened ? undefined : await this.keepQuietly(task, run, platform, { planned, wake }, end);
       return { status, ...optional('error', withNote(lost, error)), ...optional('conversation', copy ?? dest.key ?? this.saidIn(task, platform, dest.address)) };
     } finally {
       if (dest.ephemeral && dest.key && !wake.held) this.registry.releaseScheduled(dest.key);
@@ -1409,14 +1410,14 @@ export class ScheduleService {
    * the run's topic or the day's, and for a task that posts into a topic somebody named, in a copy a day.
    * Answers the conversation for the record. A run its own conversation waits for opens nothing.
    *
-   * Without a topic to be had there is still the record, with its log: that is no failure of the run,
-   * and nobody is told.
+   * Without a topic to be had there is still the record, with its log, and `at.wake.note` says there why: that
+   * is no failure of the run, and nobody is told.
    */
   private async keepQuietly(
     task: ScheduleTask,
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
     platform: PlatformAdapter,
-    planned: number,
+    at: { planned: number; wake: BashProgress },
     end: BashEnd
   ): Promise<string | undefined> {
     if (platform.capabilities.quietTopics !== true) return undefined;
@@ -1425,12 +1426,15 @@ export class ScheduleService {
     try {
       const to =
         session === 'new'
-          ? await this.newRunTopic(task, this.bashTopicAgent(task, run), run.cwd, planned, { mustOpen: true, quiet: true })
-          : await this.bashDayTopic(task, run, platform, planned, true);
+          ? await this.newRunTopic(task, this.bashTopicAgent(task, run), run.cwd, at.planned, { mustOpen: true, quiet: true })
+          : await this.bashDayTopic(task, run, platform, at.planned, true);
       await this.leaveQuietly(task, run, to.address, end);
       return to.key;
     } catch (e) {
       warn('result nobody is told of', e);
+      const locale = localeOf(this.config);
+      const why = e instanceof TopicsFullError ? tWorkflows(locale, 'schedule.noTopic.full') : e instanceof Error ? e.message : String(e);
+      at.wake.note = withNote(at.wake.note, tWorkflows(locale, 'schedule.noTopic', { why }));
       return undefined;
     }
   }

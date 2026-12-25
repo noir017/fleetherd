@@ -82,6 +82,8 @@ const en = {
     '⏹ Scheduled task `#{id}` **{name}** reached its wake limit ({wakes}/{max}) and ended.',
   'schedule.alertTopic': '⏰ {name} · alerts',
   'schedule.undelivered': 'the result was not delivered: {why}',
+  'schedule.noTopic': 'not under Sessions: {why}',
+  'schedule.noTopic.full': 'the topic list is full, and no older run in it could make way',
   'schedule.missedLine': 'missed at {time}: the gateway was not running at the time',
 
   // Schedule - Bash Result
@@ -302,6 +304,8 @@ const zhCN: DictOf<typeof en> = {
     '⏹ 定时任务 `#{id}` **{name}** 已达到唤醒上限（{wakes}/{max}）并结束。',
   'schedule.alertTopic': '⏰ {name} · 提醒',
   'schedule.undelivered': '结果没送到：{why}',
+  'schedule.noTopic': '「会话」里没有这一次：{why}',
+  'schedule.noTopic.full': '话题列表满了，又没有能让出位置的旧运行',
   'schedule.missedLine': '错过了 {time} 的运行：当时网关没有运行',
 
   // Schedule - Bash Result

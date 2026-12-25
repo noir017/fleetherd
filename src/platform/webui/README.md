@@ -185,9 +185,13 @@ saying so rather than doing nothing.
 `quiet` sets it, and the first message that is news, or the person's own, takes it off (`TopicStore.heard`); a message
 sent `quiet` is not news (`unread.ts`), which holds after a restart too. While it is on and nobody opened or starred the
 topic (`untouched`) it is the first to be given up, and a task keeps 30 of them (`QUIET_KEPT`, trimmed as another opens).
-Opened means `api/seen`: the page reports a quiet topic on screen once, though there is nothing in it to read. To make
-room for a scheduled run only topics of runs nobody spoke in are taken while there are any, and for a quiet one never
-another: a task due every minute would otherwise turn over the whole list in a day. Its log goes with it, and in the
+To make room for a scheduled run, topics of runs the person never spoke in are taken while there are any: a task due every
+minute would otherwise turn over the whole list in a day (`runToSpare`). For a quiet run that is one that was read and did
+not fail, or none; for one the person is told of, one that waits for nobody and then any. None of them while another topic
+is under it, which would stand at the top of the list on its own. `Topic.spoken` says whether the person spoke, on the row,
+since the transcript holds a thousand messages and a daily run has more; a row from before it is settled from the transcript
+at start, and what that cannot tell counts as spoken in. Read means `seenAt` after the last thing said, so the page reports
+every scheduled run it has on screen (`_reportable` in `reads.ts`), a command's too, which leaves nothing to read. A log goes with its quiet topic, and in the
 download table it never takes another file's place (`publishCopy`).
 
 The star is persisted beside the title, and only when true — a topic file from before stars, or
@@ -697,7 +701,7 @@ only when the topic on screen is in `review`, `failed` or an unread `decide` and
 A topic behind another tab of its editor group — a file, a settings section — is not on screen
 (`visibleTopicIds`), even when it is the last one the person was in.
 It is compared with a turn's end, which is the daemon's time, and a phone's clock is nothing to
-compare a server's with. Posting only on those keeps the traffic to one request per outcome read.
+compare a server's with. Posting only on those, and on a scheduled run that said something since, keeps the traffic to one request per outcome read.
 
 **On screen is what counts as read, not "the topic last in front"** (`readsService.onScreen`, which
 the list is drawn with). A result or a failure in front of the person asks for nothing; one behind a

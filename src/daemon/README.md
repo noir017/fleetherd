@@ -804,7 +804,8 @@ What each piece is shaped by, one line each:
   and no `--notify-channel` hears of it. A task that posts into a topic somebody named leaves a quiet copy a day as well,
   always quiet since the message there is the notice; that topic is the task's `daySession`, so what holds for a daily
   one (restart, deletion, edits: `sameDailyTopicScope`) holds for it. A command its own conversation waits for opens
-  none, and its record names that conversation. A quiet run that can have no topic is not a failure and is said nowhere.
+  none, and its record names that conversation. A quiet run that can have no topic is not a failure and nobody is told;
+  its record says why (`schedule.noTopic`).
   A topic the page clears away to make room is told to the daemon (`useQuietGone` → `forgetUnused`), or every run would
   leave a record in `conversations.json` for good; one that ever had a turn keeps its own. No turn records the lane of a
   command's topic, so the task's page finds it by the key (`ConversationRegistry.placeOf`).

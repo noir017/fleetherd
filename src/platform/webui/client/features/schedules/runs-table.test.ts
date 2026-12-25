@@ -164,6 +164,11 @@ describe('features/schedules run history table', () => {
     ).toEqual({ text: 'Timeout waiting for runner (退出码 1)', isError: true });
   });
 
+  it('says what is noted of a run that went well as no error', () => {
+    const run = { at: 1, atText: '2026-11-24 08:00', status: 'ok' as const, exitCode: 0, error: 'not under Sessions: the topic list is full' };
+    expect(formatRunSummary(run, { i18n: { t: (k: string) => k } } as never)).toEqual({ text: run.error, isError: false });
+  });
+
   it('renders structured table with status filter, summary, session jump, and empty state', async () => {
     const registry = new ContributionRegistry();
     const events = new WebuiEventBus();
