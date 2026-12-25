@@ -36,8 +36,11 @@ export type WordsOf = 'person' | 'agent';
 
 /** Whether a person typed it: not the gateway, and not a web UI plugin, whose text says so (security invariant 12). */
 export function isPersons(m: InboundMessage): boolean {
-  return !GATEWAY_SENDERS.has(m.conversation.user) && !/^\[plugin:[^\]]+\] /.test(m.content);
+  return !GATEWAY_SENDERS.has(m.conversation.user) && !isPlugins(m);
 }
+
+/** Whether a web UI plugin sent it (security invariant 12: its text says so). */
+export const isPlugins = (m: InboundMessage): boolean => /^\[plugin:[^\]]+\] /.test(m.content);
 
 /** What goes to the agent in place of a person's own words, with them at its end, and what is told to whoever wrote the rest. */
 export interface Introduction {

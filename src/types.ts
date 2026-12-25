@@ -1347,3 +1347,12 @@ export interface BackgroundTaskOutput {
   /** The file's size in bytes, when the machine said. */
   bytes?: number;
 }
+
+/** An iteration's settings as they are typed, by option (`fleetherd iterate set`): core/iterate-typed.ts reads them. An empty text takes away what may be absent. */
+export type IterateTyped = Partial<
+  Record<
+    | 'name' | 'main' | 'worker' | 'reviewer' | 'look' | 'look-max' | 'hours' | 'lines' | 'verify' | 'merge' | 'only'
+    | 'work-rules' | 'check-rules' | 'setup' | 'checks' | 'after' | 'after-auto' | 'card-at' | 'quota-floor',
+    string
+  >
+>;

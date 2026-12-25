@@ -807,11 +807,45 @@ describe('iterate <action> [arg] [text]', () => {
   });
 
   // `pause` is the one the main agent has, decided with the operator on 2026-12-24: it can only stop what the person started.
-  it('offers nothing that sets up, starts, goes on, changes, accepts or deletes one (security invariant 6)', () => {
-    for (const word of ['new', 'create', 'start', 'resume', 'continue', 'go', 'unpause', 'end', 'edit', 'set', 'settings', 'rules', 'accept', 'take', 'merge', 'refuse', 'skip', 'delete', 'rm', 'after']) {
-      expect(() => iterate([word, 'a1b2c3']), word).toThrow(/there is no `iterate \w+`: only the person can .*start it, make it go on, take a job.*on its web page/);
+  // `set`, `new`, `start` and `resume` are for whoever they ask, decided on 2026-12-25; the rest is theirs still.
+  it('offers nothing that accepts, turns down, ends, clears or deletes one, or changes its direction or routines (security invariant 6)', () => {
+    for (const word of ['create', 'continue', 'go', 'unpause', 'end', 'edit', 'settings', 'rules', 'accept', 'take', 'merge', 'refuse', 'skip', 'delete', 'rm', 'after', 'clear', 'direction', 'routine', 'when']) {
+      expect(() => iterate([word, 'a1b2c3']), word).toThrow(/there is no `iterate \w+`: only the person can .*take a job.*on its web page/);
     }
-    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show']);
+    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show', 'set', 'new', 'start', 'resume']);
+  });
+
+  it('changes the settings that are given and no other, sets one up, starts it and goes on with it', () => {
+    expect(iterate(['set', 'a1b2c3'], { lines: '2', quotaFloor: '0', merge: 'src,test' })).toEqual({ kind: 'iterate-set', id: 'a1b2c3', typed: { lines: '2', 'quota-floor': '0', merge: 'src,test' } });
+    // The main agent leaves the id out; what is emptied is given all the same.
+    expect(iterate(['set'], { workRules: '', afterAuto: 'on' })).toEqual({ kind: 'iterate-set', typed: { 'work-rules': '', 'after-auto': 'on' } });
+    expect(iterate(['new', '/srv/app'], { host: 'laptop', direction: 'Faster.', worker: 'cx,gpt-5' })).toEqual({ kind: 'iterate-new', dir: '/srv/app', host: 'laptop', direction: 'Faster.', typed: { worker: 'cx,gpt-5' } });
+    expect(iterate(['new', '~/app'])).toEqual({ kind: 'iterate-new', dir: '~/app', typed: {} });
+    expect([iterate(['start', 'a1b2c3']), iterate(['resume'])]).toEqual([{ kind: 'iterate-start', id: 'a1b2c3' }, { kind: 'iterate-resume' }]);
+    for (const [args, opts] of [[['set', 'a1b2c3'], { lines: '2' }], [['new', '/srv/app'], {}], [['start'], {}], [['resume', 'a1b2c3'], {}]] as const) expect(parseIpcRequest({ token: 't', action: iterate([...args], opts) }), args.join()).toMatchObject({ ok: true });
+    expect(parseIpcRequest({ token: 't', action: { kind: 'iterate-set', typed: { lines: '2', direction: 'x' } } })).toMatchObject({ ok: false });
+  });
+
+  it('says what those need, and has their options go with nothing else', () => {
+    expect(() => iterate(['set', 'a1b2c3'])).toThrow(/needs what is to change.*help iterate set/);
+    expect(() => iterate(['set', 'lines', '2'], { lines: '2' })).toThrow(/what changes as options/);
+    expect(() => iterate(['set', 'a1b2c3'], { direction: 'x' })).toThrow(/direction of one that is there only the person changes/);
+    expect(() => iterate(['set', 'a1b2c3'], { lines: '2', host: 'x' })).toThrow(/--host is for `iterate new`/);
+    for (const args of [['new'], ['new', '/a', '/b']]) expect(() => iterate(args)).toThrow(/takes the project's directory/);
+    for (const args of [['start', 'a1b2c3', 'now'], ['resume', 'the one']]) expect(() => iterate(args)).toThrow(/takes an iteration's id/);
+    for (const args of [['show', 'a1b2c3'], ['start', 'a1b2c3'], ['pause'], ['add', 'x'], ['list']]) expect(() => iterate(args, { lines: '2' }), args.join()).toThrow(/--lines does not apply to `iterate \w+`/);
+  });
+
+  it('has a page for whoever changes one the first time: every option, what it takes, an example, and who may', () => {
+    const page = renderHelpCommand('iterate', 'set')!;
+    for (const flag of ['name', 'main', 'worker', 'reviewer', 'look', 'look-max', 'hours', 'lines', 'verify', 'merge', 'only', 'work-rules', 'check-rules', 'setup', 'checks', 'after', 'after-auto', 'card-at', 'quota-floor']) {
+      expect(page).toMatch(new RegExp(`^ +--${flag} <[^>]+>  set/new: \\S`, 'm'));
+    }
+    expect(page).toContain('fleetherd iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test');
+    expect(page).toMatch(/they get a card in this conversation/);
+    expect(page).not.toMatch(/--all|--host <id>|verdict pass/);
+    expect(renderHelpCommand('iterate', 'new')).toMatch(/--host <id>[^]*--direction <text>[^]*--lines <n>/);
+    for (const word of ['start', 'resume']) expect(renderHelpCommand('iterate', word), word).toMatch(/for when the person asks you/);
   });
 
   it('refuses --channel', () => {

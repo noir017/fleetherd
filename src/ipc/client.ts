@@ -39,6 +39,9 @@ const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set([
   'iterate-page-write',
 ]);
 
+/** The ones that may wait for a tap. */
+const CONFIRMED_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set(['sessions-send', 'iterate-set', 'iterate-new', 'iterate-start', 'iterate-resume']);
+
 /** The `skills` actions that write — each one ends in a commit, and the repository round trip. */
 const SKILLS_WRITES: ReadonlySet<string> = new Set([
   'create',
@@ -61,8 +64,8 @@ const SKILLS_WRITES: ReadonlySet<string> = new Set([
  */
 export function clientTimeoutFor(action: IpcAction): number | undefined {
   if (action.kind === 'ask') return (action.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS) + ASK_CLIENT_TIMEOUT_MARGIN_MS;
-  // `sessions-send` may block waiting for a human confirmation card (same timeout as `ask`).
-  if (action.kind === 'sessions-send') return DEFAULT_ASK_TIMEOUT_MS + ASK_CLIENT_TIMEOUT_MARGIN_MS;
+  // These may block waiting for a human confirmation card (same timeout as `ask`).
+  if (CONFIRMED_ACTIONS.has(action.kind)) return DEFAULT_ASK_TIMEOUT_MS + ASK_CLIENT_TIMEOUT_MARGIN_MS;
   if (action.kind === 'skills' && SKILLS_WRITES.has(action.action)) return SLOW_ACTION_TIMEOUT_MS;
   // `schedule run --wait`: the daemon answers when the run ends, so the client has to outlast the
   // wait it asked for. The margin is the daemon's own answer time on top of it.

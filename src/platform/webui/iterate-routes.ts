@@ -1,7 +1,7 @@
 /**
  * The iteration page's routes (daemon/iterate-panel.ts is what they call). Everything here is a
  * person's: Start on this page is the yes for the agents chosen on it, and no reverse command
- * reaches one of these (security invariant 6).
+ * reaches one of these (security invariant 6; what an agent does for them has a way of its own, daemon/iterate-asked.ts).
  *
  * An evidence file was written by an agent, so it is served as itself only when it is on a closed
  * list: file-kinds.ts's pictures and recordings. Anything else is a download,

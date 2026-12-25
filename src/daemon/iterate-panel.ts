@@ -56,8 +56,9 @@ const WORDS_CHARS = 200;
 type TaskName = (id: string) => string | undefined;
 
 /**
- * The only way to create, start, change, accept or delete an iteration, for the web UI's routes
- * alone: no reverse command, tool or schedule may reach it (AGENTS.md security invariant 6).
+ * What a person does with an iteration, for the web UI's routes alone: no reverse command, tool or schedule may reach
+ * it (AGENTS.md security invariant 6). The part an agent may do for them too is in iterate-edit.ts, and who may in
+ * iterate-asked.ts.
  */
 export function buildIteratePanel(service: IterateService, platform: string, taskName: TaskName = () => undefined): IteratePanel {
   const say = (key: IterateMessageKey, params?: Record<string, string | number>): string => tIterate(localeOf(service.deps.config), key, params);

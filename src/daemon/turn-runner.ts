@@ -53,6 +53,7 @@ import {
   DELEGATE_SENDER,
   GATEWAY_SENDERS,
   isPersons,
+  isPlugins,
   RECONNECT_SENDER,
   SCHEDULED_SENDER,
   UPDATE_SENDER,
@@ -1299,6 +1300,11 @@ export class TurnRunner {
   /** Whether a person wrote any of what the turn running here was asked: what its agent does is done with them there. */
   askedByPerson(conversationId: ConversationId): boolean {
     return this.running.get(conversationId)?.input.some(isPersons) ?? false;
+  }
+
+  /** Whether a plugin wrote any of it. */
+  askedByPlugin(conversationId: ConversationId): boolean {
+    return this.running.get(conversationId)?.input.some(isPlugins) ?? false;
   }
 
   canSteer(conversationId: ConversationId): boolean {

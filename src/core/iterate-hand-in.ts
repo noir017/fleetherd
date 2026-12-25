@@ -42,14 +42,20 @@ const VERDICTS: ReadonlyMap<string, VerdictWord> = new Map([['pass', 'pass'], ['
 export function parseHandIn(words: readonly string[], body: string, locale: Locale = 'en'): ParsedHandIn {
   const [word = '', ...args] = commandOf(words);
   const reader = READERS.get(word.toLowerCase());
-  const hand = reader ? reader(args, body.trim()) : wrong(PERSONS.test(word) ? 'refuse.persons' : 'refuse.action', { word: clip(word.toLowerCase(), 40) });
+  const hand = reader ? reader(args, body.trim()) : wrong(COMMANDS.test(word) ? 'refuse.command' : PERSONS.test(word) ? 'refuse.persons' : 'refuse.action', { word: clip(word.toLowerCase(), 40) });
   if ('refused' in hand) return { ok: false, error: tIterate(locale, hand.refused, hand.params) };
   const long = tooLong(hand);
   return long ? { ok: false, error: tIterate(locale, 'refuse.tooLong', long) } : { ok: true, hand };
 }
 
+/**
+ * What an agent does for the person by command alone (daemon/iterate-asked.ts): a block at the end of a reply is read when
+ * the turn is over, and who asked for it can be told only while that runs (security invariant 6).
+ */
+const COMMANDS = /^(?:new|start|resume|set)$/i;
+
 /** What an agent may take for a command, and only the person can do, on the page (security invariant 6). As ipc/commands.ts has them, which no import reaches from here. */
-const PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction|after|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/i;
+const PERSONS = /^(?:restart|continue|unpause|go|accept|take|merge|refuse|reject|settings?|edit|rules|delete|remove|rm|end|stop|skip|clear|create|direction|after|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/i;
 
 interface Wrong {
   refused: IterateMessageKey;
@@ -398,7 +404,7 @@ function named(lines: readonly string[], i: number): Opening | undefined {
 
 function personsWord(line = ''): string | undefined {
   const [, words, word = ''] = NO_COMMAND.exec(line) ?? [];
-  return PERSONS.test(word) ? words : undefined;
+  return PERSONS.test(word) || COMMANDS.test(word) ? words : undefined;
 }
 
 /** … or, where they are missing, by the part it begins with. */

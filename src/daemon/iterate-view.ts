@@ -2,8 +2,9 @@ import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
+import { settingLines } from '../core/iterate-typed.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
-import { jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole } from '../core/iterate.js';
+import { jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
 import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
@@ -22,6 +23,7 @@ export interface IterateSource {
     readonly clock: { now(): number };
   };
   stepsNow(it: Iteration): Steps;
+  roleNow(it: Iteration, role: Role): string;
   /** What it has to merge waits for another iteration of the project. */
   waitsToMerge(id: string): boolean;
 }
@@ -125,12 +127,18 @@ export function listResult(source: IterateSource): IterateListResult {
   return { iterations: source.deps.store.list().map((it) => listRow(source, it)) };
 }
 
-/** `withheld`: why whoever asks does not get to see the direction and the status page. */
+/** `withheld`: why whoever asks does not get to see the direction, the status page and the settings, which say how its work is checked. */
 export function showResult(source: IterateSource, it: Iteration, withheld?: string): IterateShowResult {
   const record = (r: IterateRecord): string => `${r.key.startsWith('r') ? r.key : `#${r.key}`} ${r.outcome}: ${r.title}`;
   return {
     iteration: listRow(source, it),
-    ...(withheld ? { withheld } : { direction: it.direction.text, page: it.page?.text ?? '' }),
+    ...(withheld
+      ? { withheld }
+      : {
+          direction: it.direction.text,
+          page: it.page?.text ?? '',
+          settings: settingLines(it, { main: source.roleNow(it, 'main'), worker: source.roleNow(it, 'worker'), reviewer: source.roleNow(it, 'reviewer') }),
+        }),
     usage: totalUsageLines(it.spent, localeOf(source.deps.config), source.deps.tz),
     shelf: waitingItems(it).map((i) => `#${i.n} ${i.title}`),
     records: [...it.recent].reverse().map(record),
