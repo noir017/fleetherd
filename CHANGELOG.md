@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration's state is kept as version 4, and an older gateway does not read it.** Only what an iteration can pause
+  for has changed, so whatever it is at goes on as it was. As before, the file is kept as it was beside the new one in
+  `iterate/` in the gateway's configuration directory, as `<id>.json.v3`. A gateway that is rolled back to 3.117.0
+  leaves the new file alone and says so; to go on with the old one there, stop it and put that copy back as `<id>.json`.
+
 ## [3.117.0] - 2026-12-25
 
 ### Changed

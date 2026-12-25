@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { refilled } from '../core/iterate-record.js';
 import { STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
-import { fromOlder, type OlderIteration } from '../core/iterate-older.js';
+import { fromLast, fromOlder, type LastIteration, type OlderIteration } from '../core/iterate-older.js';
 
 /**
  * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
@@ -162,6 +162,9 @@ const TurnSchema = z
 
 const OwedShape = { turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), gen: z.number().int() };
 
+const PAUSES = ['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic'] as const;
+const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict().optional();
+
 const IterationSchema = z
   .object({
     v: z.literal(STATE_VERSION),
@@ -186,14 +189,7 @@ const IterationSchema = z
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
-    pause: z
-      .object({
-        why: z.enum(['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic']),
-        note: z.string().optional(),
-        at: z.number(),
-      })
-      .strict()
-      .optional(),
+    pause: pauseFor(z.enum([...PAUSES, 'after'])),
     direction: z.object({ text: z.string(), version: z.number().int(), at: z.number(), by: z.enum(['person', 'main']) }).strict(),
     page: z.object({ text: z.string(), at: z.number() }).strict().optional(),
     pageSeen: z.object({ main: z.string().optional(), pick: z.string().optional() }).strict().optional(),
@@ -279,7 +275,9 @@ const IterationSchema = z
   })
   .strict();
 
-const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
+const LastSchema = IterationSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)) });
+
+const OlderSchema = LastSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),
   clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
   topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
@@ -318,12 +316,13 @@ const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: tru
 type _Aligned = [
   z.infer<typeof IterationSchema> extends Iteration ? true : never,
   Iteration extends z.infer<typeof IterationSchema> ? true : never,
+  z.infer<typeof LastSchema> extends LastIteration ? true : never,
   z.infer<typeof OlderSchema> extends OlderIteration ? true : never,
   OlderIteration extends z.infer<typeof OlderSchema> ? true : never,
   z.infer<typeof RecordSchema> extends IterateRecord ? true : never,
   IterateRecord extends z.infer<typeof RecordSchema> ? true : never,
 ];
-const _aligned: _Aligned = [true, true, true, true, true, true];
+const _aligned: _Aligned = [true, true, true, true, true, true, true];
 
 /** `older`: the file as it was, and the version it is of. */
 type Read = { ok: true; it: Iteration; older?: { v: number; bytes: Buffer } } | { ok: false; error: string; newer?: true };
@@ -341,6 +340,10 @@ function readState(file: string): Read {
   if (v === 1 || v === 2) {
     const older = OlderSchema.safeParse(raw);
     return older.success ? { ok: true, it: fromOlder(older.data), older: { v, bytes } } : unread(older.error, v);
+  }
+  if (v === 3) {
+    const last = LastSchema.safeParse(raw);
+    return last.success ? { ok: true, it: fromLast(last.data), older: { v, bytes } } : unread(last.error, v);
   }
   const parsed = IterationSchema.safeParse(raw);
   return parsed.success ? { ok: true, it: parsed.data } : unread(parsed.error, v);
@@ -396,7 +399,8 @@ export class IterateStore {
     let first: boolean;
     try {
       first = keepOnce(copy, was.bytes);
-      if (it.page) this.keepPage(it.id, it.page.text);
+      // From version 3 on it is not the status page of before there was a list.
+      if (it.page && was.v < 3) this.keepPage(it.id, it.page.text);
     } catch (e) {
       return this.problem(`${file} is of version ${was.v} and is left as it is, because no copy of it could be kept: ${message(e)}`);
     }

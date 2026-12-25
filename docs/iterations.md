@@ -384,7 +384,8 @@ stays in either way.
 
 On the project's machine everything of it is in `~/.fleetherd/iterate/<id>/`; its state, its records and
 the evidence are in `iterate/` in the gateway's configuration directory. When an update keeps the state in
-another shape, the file as it was stays beside it, as `<id>.json.v2`, until you delete the iteration. The status
+another shape, the file as it was stays beside it under the number it had, as `<id>.json.v3`, until you delete the
+iteration. The status
 page of an iteration from 3.116.0 or before is kept whole too, as `<id>/page-before-list.md`, and the first picking after the
 update puts the jobs that were noted on it on the list and boils the rest down to a few sentences.
 Evidence of a job that did not get in is deleted after 30 days. In your repository it writes only its own

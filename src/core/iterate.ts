@@ -395,8 +395,8 @@ export interface IterateLine extends Owed {
 }
 
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
-/** `main`: the main agent, from the topic where it talks with the person. */
-export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic';
+/** `main`: the main agent, from the topic where it talks with the person. `after`: the command that runs once work is in failed. */
+export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic' | 'after';
 
 export interface IteratePage {
   text: string;
@@ -408,7 +408,7 @@ export interface IteratePage {
  * gateway that is rolled back leaves a file of a higher one where it is, and sets one with a value it does
  * not know aside as damaged. A new field needs no other number.
  */
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 
 export interface Iteration extends Owed {
   v: typeof STATE_VERSION;

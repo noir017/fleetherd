@@ -321,7 +321,9 @@ of them.
 - **An older state is made into this one's shape when it is read** (`fromOlder`), so nothing else has to know that
   there was another. A job goes on from where it was; of the main agent's part what it had handed in is on the list, and
   the rest is done over by the first picking: `iterate-store.test.ts` has states that gateways of
-  3.109.0, 3.113.0 and 3.115.0 wrote in every phase (`daemon/fixtures/`). A new version of the state needs its own.
+  3.109.0, 3.113.0, 3.115.0 and 3.117.0 wrote in every phase (`daemon/fixtures/`). A new version of the state needs its
+  own. Version 3 differs from this one by a reason to pause alone (`fromLast`), and its schema does not take that:
+  a file that has it is damaged.
 - **A job carries what is its own**: the topics it is done and checked in (`topics`, by address) and what
   happened to it so far (`steps`). They stay with it on the shelf and when it is taken up again. Once nothing
   more happens to it, its topics are in `gone` until they are off the list (`cleared`), its steps in `over`
