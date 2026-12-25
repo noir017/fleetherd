@@ -5,7 +5,7 @@ import type { CodeViewApi, EditorHandle, EditorOptions } from '../../../codeview
 import { Emitter } from '../../base/event.js';
 import { PluginManager } from '../../plugins/host.js';
 import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from '../../plugins/registry.js';
-import type { ApiClient } from '../../services/api.js';
+import { type ApiClient, ApiError } from '../../services/api.js';
 import { StorageService, type StorageLike } from '../../services/storage.js';
 import {
   CMD_SKILLS_NEW,
@@ -138,10 +138,15 @@ function createHarness(opts: HarnessOptions = {}) {
       if (opts.listResponse) return (await opts.listResponse()) as T;
       return { enabled: true, skills: defaultSkills, searches: null } as T;
     },
-    async postJson<T>(_path: string, body: unknown): Promise<T> {
+    async postJson<T>(path: string, body: unknown): Promise<T> {
       const op = body as SkillPanelOp;
       opCalls.push(op);
-      if (opts.opHandler) return (await opts.opHandler(op)) as T;
+      if (opts.opHandler) {
+        const answer = await opts.opHandler(op);
+        // As server.ts answers: what the store refused is a 400 that carries the reason.
+        if (!answer.ok) throw new ApiError(`POST ${path} failed (400)`, 400, answer);
+        return answer as T;
+      }
       const found = defaultSkills.find((s) => s.name === op.name) ?? defaultSkills[0]!;
       return { ok: true, skills: defaultSkills, detail: makeDetail(found) } as T;
     },
@@ -210,10 +215,11 @@ async function openSkillEditor(pluginDeps: SkillsPluginDeps = {}) {
   const asked: string[] = [];
   const held: { go: () => void }[] = [];
   const holding = new Set<string>();
-  const state = { answer: false };
+  const state: { answer: boolean; fail?: () => SkillOpResponse } = { answer: false };
   const h = createHarness({
     // A held request has reached the store; its answer is still on the way.
     opHandler: async (op) => {
+      if (state.fail) return state.fail();
       const result = store.run(op);
       if (holding.has(op.action)) await new Promise<void>((go) => held.push({ go }));
       return result;
@@ -249,9 +255,10 @@ async function openSkillEditor(pluginDeps: SkillsPluginDeps = {}) {
     box,
     $,
     type: (value: string) => fill(box, value),
+    typeCategory: (value: string) => fill($<HTMLInputElement>('[data-sop="category-input"]'), value),
     typePath: (value: string) => fill($<HTMLInputElement>('#fh-skill-ed-path'), value),
     openFile: () => $('.fh-skill-ed-box-name')?.textContent ?? null,
-    error: () => $('.fh-notice--err')?.textContent ?? null,
+    error: () => $('.fh-notice--err .fh-notice-msg')?.textContent ?? null,
     async click(sel: string) {
       $<HTMLButtonElement>(sel).click();
       await flushMicrotasks();
@@ -1128,5 +1135,80 @@ describe('features/skills editor: text that is not saved', () => {
     expect(e.openFile()).toBe('SKILL.md');
     expect(e.asked).toEqual([]);
     e.cleanup();
+  });
+});
+
+const REASON = 'version mismatch: "beta-library" is at aabbccddeeff, not 0123456789ab.';
+const refused = (): SkillOpResponse => ({ ok: false, error: REASON });
+const offline = (): SkillOpResponse => {
+  throw new TypeError('Failed to fetch');
+};
+const FAILURES = [
+  { how: 'refused', fail: refused, says: REASON },
+  { how: 'not reached', fail: offline, says: 'Could not reach the daemon: Failed to fetch' },
+];
+
+describe.each(FAILURES)('features/skills: an operation $how by the gateway', ({ fail, says }) => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it.each<[string, SkillPanelOp['action'], (e: Awaited<ReturnType<typeof openSkillEditor>>) => Promise<void>]>([
+    ['opening', 'show', (e) => e.clickInList()],
+    ['saving', 'patch', (e) => e.click(SAVE)],
+    ['pinning', 'pin', (e) => e.click(PIN)],
+    ['turning off', 'archive', (e) => e.click('button[role="switch"]')],
+    ['making resident', 'resident', (e) => e.click('[data-seg-value="resident"]')],
+    [
+      'setting the category',
+      'category',
+      (e) => {
+        e.typeCategory('docs');
+        return e.click('[data-sop="category-apply"]');
+      },
+    ],
+  ])('says why in the editor and keeps the unsaved text: %s', async (_what, action, go) => {
+    const e = await openSkillEditor();
+    e.type('typed and not saved');
+    e.state.fail = fail;
+    await go(e);
+    expect(e.h.opCalls.at(-1)?.action).toBe(action);
+    expect(e.error()).toBe(says);
+    expect(e.box.value).toBe('typed and not saved');
+    expect(e.editor.unsaved!()).not.toBeNull();
+    e.cleanup();
+  });
+
+  it('says why in the dialog of a new skill, which stays open', async () => {
+    const h = createHarness({ opHandler: async () => fail() });
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+    await h.registry.executeCommand(CMD_SKILLS_NEW);
+    for (const [id, value] of [['name', 'log-parser'], ['desc', 'Parse structured logs']] as const) {
+      const field = document.querySelector<HTMLInputElement>(`#fh-skill-new-${id}`)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    document.querySelector<HTMLButtonElement>('[data-dialog-action="confirm"]')!.click();
+    await flushMicrotasks();
+    expect(document.querySelector('.fh-dialog-err .fh-notice-msg')?.textContent).toBe(says);
+    expect(h.openEditor).not.toHaveBeenCalled();
+    h.cleanup();
+  });
+
+  it('says why above the list, where the row goes back to what it was', async () => {
+    const h = createHarness({ opHandler: async () => fail() });
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+    const panel = h.registry.getView(SKILLS_VIEW_ID)!.component();
+    document.body.appendChild(panel.element);
+    panel.init({}, makePanelInitCtx('skills-view').ctx);
+    await flushMicrotasks();
+    const row = () => panel.element.querySelector('[data-skill-name="beta-library"]');
+    row()!.querySelector<HTMLButtonElement>('[data-seg-value="resident"]')!.click();
+    await flushMicrotasks();
+    expect(h.opCalls).toEqual([{ action: 'resident', name: 'beta-library', resident: true }]);
+    expect(panel.element.querySelector('.fh-notice--err .fh-notice-msg')?.textContent).toBe(says);
+    expect(row()).not.toBeNull();
+    panel.dispose();
+    h.cleanup();
   });
 });

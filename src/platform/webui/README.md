@@ -1013,7 +1013,9 @@ read, so a stale edit is refused rather than overwriting a newer one; extra file
 calls, and passes `notifySkillArchived` so an archive made here tells the conversation that created
 the skill exactly as one made from a chat does. Two routes carry it: `GET api/skills` and
 `POST api/skills/op`, the latter validated by `SkillOpRequestSchema` — a discriminated union with
-no `delete` arm, so a body the page could not have sent is refused before it reaches the store.
+no `delete` arm, so a body the page could not have sent is refused before it reaches the store. A
+refusal is a 400 with the store's own sentence, which the page shows as it is (`failureText`); a test's fake
+API has to throw it as `ApiError`, as `postJson` does, or it proves nothing about what the page says.
 
 **The page is a window, not a column.** `#skills` is one node with two views inside it (the list
 and the open skill), opened from the sidebar footer and closed by the ×, Escape, or the backdrop.
@@ -1292,6 +1294,11 @@ matters here is the page's half:
   The check is at draw time, so a page served without that panel shows no entry at all rather than a
   button that does nothing; the two URLs it hands over are `api/turn-changes/status` and
   `api/turn-changes/file`, and the window appends `&path=<the URL-encoded path>` to `fileUrl`.
+- **Side by side** (`transcript/turn-diff.ts`): the row's second button opens the turn's files as diff
+  tabs beside the topic, the first `MAX_SIDE_DIFF_FILES` of them. A press that opened nothing, or not
+  every file, leaves a line in the row (`TurnDiffOutcome`, `.tc-note`): the daemon's reason, or how many
+  of how many. It is kept by the transcript and not on the message, so a repaint keeps it, and the next
+  press, leaving the topic or a reload drops it.
 - **Only where something can show it.** The daemon snapshots for a platform that provides
   `adapter.workbench` (`attachTurnChanges`), which is this one; every chat platform skips the work for free.
 - **A turn is read on the machine its record names**, not on the one the topic is on now: `/agent` moves

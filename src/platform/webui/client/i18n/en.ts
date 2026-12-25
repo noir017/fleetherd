@@ -292,6 +292,10 @@ export const en = {
   'msg.turnFilesOne': '1 file changed',
   'msg.turnFilesMany': '{count} files changed',
   'msg.turnChangesTitle': 'Turn {turn} changes',
+  'msg.turnDiffFailed': 'Nothing was opened: the list of changed files could not be fetched.',
+  'msg.turnDiffFailedWhy': 'Nothing was opened: {reason}',
+  'msg.turnDiffPartial':
+    'Opened {opened} of {total} changed files. See the rest in the Changes panel, under Commits if they are committed.',
   'msg.turnMachineOffline': 'This turn ran on {host}, which does not answer right now.',
   'msg.turnMachineRemoved': 'This turn ran on {host}, which is no longer in the gateway’s configuration.',
   'msg.turnSnapshotsUnread': 'The snapshots of this turn could not be read on {host}.',

@@ -371,6 +371,9 @@ button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
 .tc .tc-split{background:var(--fh-bg-widget);color:var(--fh-fg)}
 .tc .tc-split:hover:not(:disabled){border-color:var(--fh-accent);color:var(--fh-fg-hi)}
 .tc .tc-split.busy{opacity:.65;cursor:wait}
+/* What the button could not open: a line of its own under both, whatever the width. */
+.tc .tc-note{flex:0 0 100%;min-width:0;font-size:var(--fh-fs-sm);line-height:1.5;color:var(--fh-fg-dim);overflow-wrap:anywhere}
+.tc .tc-note.err{color:var(--err-warn)}
 .tc .add{color:var(--ok)}
 .tc .del{color:var(--err)}
 /* Lightweight hover/focus message action bar, anchored above the top-right edge so it never covers body text. */

@@ -652,6 +652,9 @@ carries the version the page read, so an edit made elsewhere is refused instead 
 The page writes through the same store as `fleetherd skills`, and an archive made here still tells
 the conversation that created the skill.
 
+When the gateway refuses something you do here, the page shows the reason it gives, and what you typed
+stays where it is. "Could not reach the daemon" is kept for when it did not answer.
+
 The name is what an agent is told in a chat, so every row and the skill's own page carry a copy
 button for it. The window keeps the list it last drew in this browser: the next open shows it at once and asks the
 daemon again behind it, and the list is redrawn only if the answer changed. A failure behind it
@@ -743,6 +746,13 @@ work tree is taken just before the agent is asked and another when the turn ends
 ends with a line — `3 files changed +12 -4`. A turn that changed nothing gets no line.
 Tapping it opens that turn's diff, file by file,
 in the git window; the list is also how you get from "something changed" to the file that did.
+
+**Open Diff Side-by-Side**, at the end of that line, opens each changed file as a diff tab beside the
+conversation, the first 8 of them. When a turn changed more, a line under the button says how many of
+how many were opened; the rest are in [Changes](#changes), under **Commits** if the agent has committed
+them, as they are now rather than as that turn left them. When the list of files cannot be read, because the
+machine is unreachable or the record is gone, the same place says that nothing was opened and gives the
+gateway's reason where there is one; press the button again to retry.
 
 The snapshots are the daemon's own, under `~/.fleetherd/snapshots/<hash of the repository root>`
 on the machine the agent runs on, and the project's `.git` is never touched. `.gitignore` decides
