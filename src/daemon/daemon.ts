@@ -490,6 +490,8 @@ export class Daemon {
       platforms: this.platforms,
       topics: this.externalTopics,
       conversationAt: (platform, address) => this.registry.conversationAt(platform, address),
+      runningTurns: () => this.registry.runningTurns(),
+      about: (key) => ({ title: this.registry.conversationTitle(key), asked: this.history?.lastAsked(key) }),
       delegation: this.delegation,
       skills: this.skillLibrary,
       sessions: (action) => this.reverse.handleSessionsQuery(action),

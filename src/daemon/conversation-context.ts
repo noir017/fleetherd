@@ -67,6 +67,12 @@ export interface ConversationLane {
   platformId: string;
 }
 
+/** A conversation with a turn going, since when (epoch ms). */
+export interface RunningTurn extends ConversationLane {
+  key: ConversationId;
+  since: number;
+}
+
 export interface SwitchRefusal {
   text: string;
   handoff?: AgentHandoffAction;

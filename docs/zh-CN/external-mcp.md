@@ -52,7 +52,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
   | `open` | 在网页端开一个它自己的话题，名为 `[<调用方>] <标题>`；返回话题 id |
   | `agents` | 哪些智能体能接子任务，各自能在哪些目录启动；带 `agent` 时列出那一个的全部信息——模型、每个设置的取值和说明、权限级别、忙闲（会起一个它的会话来问，不跑任何提示词） |
   | `new` | 在那个话题里提议一个子任务：`topic`、`agent`、`text`（另有 `cwd`、`title`、`model`、`option`——智能体自己的设置，写成 `key=value`，多个用逗号隔开，如 `account=alice@example.com`） |
-  | `list` | 带 `topic` 时列出它的子任务和各自进度；不带时列出调用方自己的话题 |
+  | `list` | 带 `topic` 时列出它的子任务和各自进度；不带时列出调用方自己的话题，以及 `agents:` 里的智能体此刻正在回答的话题 |
   | `status` / `read` / `stop` | 某个子任务，用 `list` 打印的话题 id；`read` 加 `reply: true` 是它的结论 |
 
   没有办法往正在跑的子任务里插话、发文件或建定时任务。
@@ -75,7 +75,8 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 `gemini-task@<host>`；也支持通配 `*` 与排除 `!<名称>`，如 `agents: ["*", "!muse"]`，排除项无论顺序如何都优先），
 跑在真实话题里的 `connect` 智能体可以直接把当前话题 id 传给 `tasks new` / `list`，
 无需先调 `open` 新建空协调话题。子任务提议仍必弹 Start 确认卡、仍禁用 `task-send`，但子任务会直接挂在当前对话下，
-完成后也会自动唤醒该智能体汇报结果。
+完成后也会自动唤醒该智能体汇报结果。话题 id 只在它的第一条消息里告诉它；网页压缩过对话、它不记得了，就不带 `topic`
+调 `tasks list`，会列出这些智能体此刻正在回答的话题和标题；调用方同时有 `sessions` 时，还带上正在回答的那句话。
 
 `agents:` 同时也是网关判断一个 `connect` 智能体到底有没有这个调用方工具的唯一依据：只有被某个调用方列出的
 智能体，才会在 `initialize` 里收到它所在的话题（给 `tasks` 和 `schedule` 用）和常驻技能（给 `skills` 用）

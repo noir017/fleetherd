@@ -328,6 +328,17 @@ describe('HistoryStore', () => {
       store.close();
     });
 
+    it('says what a conversation\'s agent was last given, not what it answered', () => {
+      const { store } = tempStore();
+      const id = seed(store);
+      expect(store.lastAsked('webui#main#abcdef12')).toBe('帮我实现跨会话查询');
+      store.message(id, { ts: Date.UTC(2026, 10, 1, 9, 5), role: 'user', kind: 'normal', text: '发回本话题' });
+      store.message(id, { ts: Date.UTC(2026, 10, 1, 9, 6), role: 'tool', kind: 'normal', text: 'tasks: list' });
+      expect(store.lastAsked('webui#main#abcdef12')).toBe('发回本话题');
+      expect(store.lastAsked('nope')).toBeUndefined();
+      store.close();
+    });
+
     it('counts only the person\'s own turns and leaves scheduled and sub-agent ones out', () => {
       const { store } = tempStore();
       seeded(store);

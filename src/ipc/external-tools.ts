@@ -68,7 +68,7 @@ export type ExternalAction =
   | { kind: 'sessions'; action: SessionsCommand }
   /** Open a coordination topic in the web UI, titled for the caller. */
   | { kind: 'open'; title?: string }
-  /** The coordination topics this caller opened (`list` without a topic). */
+  /** The coordination topics this caller opened, and the hosted ones answering now (`list` without a topic). */
   | { kind: 'topics' }
   /**
    * A sub-agent command. `in` is the coordination topic it acts from, for `new` and `list`; the
@@ -144,12 +144,12 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
   action: {
     description:
       'open: a topic of your own in the web UI to propose sub-tasks in (returns its topic id). agents: who can take a sub-task; with agent, that one in full. ' +
-      'new: propose/start one sub-task under your topic. send (trusted): follow up on an existing sub-task. list: with topic, its sub-tasks; without, your topics. ' +
+      'new: propose/start one sub-task under your topic. send (trusted): follow up on an existing sub-task. list: with topic, its sub-tasks; without, your topics and the one you are in. ' +
       'status / read / stop: one sub-task, by the topic id list printed.',
   },
   topic: {
     description:
-      'new, list: the topic id open returned (or your hosted topic). send, status, read, stop: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
+      'new, list: the topic you are in (list without a topic shows it), or the id open returned. send, status, read, stop: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
   },
   text: { description: 'new: the whole task (the agent sees nothing else). send: the follow-up message to send to that sub-task.' },
   agent: {
@@ -181,13 +181,14 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
 
 const TASKS_DESCRIPTION =
   'Hand work to the agents behind this gateway, each in a topic of its own in its web UI, and follow it. ' +
-  'open a topic first; new proposes one sub-task there, and nothing starts until the person taps Start on the card it ' +
+  'Act from the topic you are in (list without a topic shows it when you do not know it), or open one when you are in none; ' +
+  'new proposes one sub-task there, and nothing starts until the person taps Start on the card it ' +
   'puts up. Nobody tells you when a sub-task ends: check with list, then read (reply: true for what it concluded). ' +
   'You see and stop only sub-tasks under topics you opened.';
 
 const TRUSTED_TASKS_DESCRIPTION =
   'Hand work to the agents behind this gateway, each in a topic of its own in its web UI, and follow or steer it. ' +
-  'Pass your hosted topic (or open one) to new/list; use send to continue, interrupt, or forward a review to an existing sub-task; ' +
+  'Pass the topic you are in to new/list (list without a topic shows it when you do not know it), or open one when you are in none; use send to continue, interrupt, or forward a review to an existing sub-task; ' +
   'use reviewBy/review on new for automatic review loops. Check progress with list/status and read results with read (reply: true).';
 
 const MESSAGES_ACTIONS = {
@@ -258,7 +259,7 @@ const FETCH_FILE_DESCRIPTION =
 const FETCH_FILE_SCHEMA = {
   type: 'object',
   properties: {
-    topic: { type: 'string', description: 'the topic open returned, your hosted topic, or a sub-task\'s topic under one (web:main/3a9f0c12).' },
+    topic: { type: 'string', description: 'the topic you are in, one open returned, or a sub-task\'s topic under one (web:main/3a9f0c12).' },
     file: { type: 'string', description: 'the file: an f/<id> link as shown, the page URL ending in it, or the 32-character id.' },
   },
   required: ['topic', 'file'],
@@ -485,7 +486,7 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
           toolInputSchema(tool),
           'the topic you are in (web:main/<id>). Pass it with every background, add, edit, pause, resume and rm, also when channel is given: ' +
             'the card that shows the person the change is posted there, and without it they may see none. channel is only where the task posts ' +
-            '(the topic itself when left out). fail needs it: it reports the scheduled run going on there. Leave it out only when you are in no topic'
+            '(the topic itself when left out). fail needs it: it reports the scheduled run going on there. When you do not know it, the tasks tool\'s list without a topic shows it. Leave it out only when you are in no topic'
         ),
         annotations: TASKS_ANNOTATIONS,
       };
@@ -638,7 +639,7 @@ function tasksAction(args: unknown, trusted: boolean): ExternalAction {
     }
     case 'new': {
       const topic = str('topic');
-      if (topic === undefined) throw new Error('tasks: new needs topic — the id open returned');
+      if (topic === undefined) throw new Error('tasks: new needs topic — the one you are in (list without a topic shows it), or the id open returned');
       if (!trusted && str('agent') === undefined) throw new Error('tasks: new needs agent — an id from the agents action');
       return { kind: 'task', in: topic, action: build(spec, without(given, 'topic')) };
     }
@@ -663,7 +664,7 @@ function fileAction(args: unknown): ExternalAction {
   const stray = Object.keys(rest).filter((k) => rest[k] !== undefined && rest[k] !== null && rest[k] !== '');
   if (stray.length) throw new Error(`fetch_file: ${stray.join(', ')} ${stray.length === 1 ? 'does' : 'do'} not apply; it takes topic and file`);
   if (typeof topic !== 'string' || !topic.trim()) {
-    throw new Error('fetch_file: topic is required — the topic open returned, your hosted topic, or a sub-task under one');
+    throw new Error('fetch_file: topic is required — the topic you are in, one open returned, or a sub-task under one');
   }
   if (typeof file !== 'string' || !file.trim()) throw new Error('fetch_file: file is required — an f/<id> link, the page URL, or the id');
   const token = publishedFileToken(file);

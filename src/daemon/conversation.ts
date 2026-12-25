@@ -52,6 +52,7 @@ import type {
   ConversationHooks,
   ConversationLane,
   ConversationState,
+  RunningTurn,
   SwitchRefusal,
 } from './conversation-context.js';
 import { ConversationControls } from './conversation-controls.js';
@@ -649,6 +650,17 @@ export class ConversationRegistry {
   isBusy(key: ConversationId): boolean {
     const state = this.conversations.get(key);
     return state !== undefined && !state.merger.isIdle();
+  }
+
+  /** Every conversation with a turn going and where it writes, the newest first. */
+  runningTurns(): RunningTurn[] {
+    const out: RunningTurn[] = [];
+    for (const [key, state] of this.conversations) {
+      const since = state.merger.runningSince();
+      const lane = this.laneOf(key);
+      if (since !== undefined && lane) out.push({ key, ...lane, since });
+    }
+    return out.sort((a, b) => b.since - a.since);
   }
 
   isAsking(key: ConversationId): boolean {

@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A web agent that forgot which topic it is in can find it again.** An agent on a web page is told its topic in its
+  first message, and the page drops that when it shortens a long conversation. Asked to have a scheduled task post in
+  the topic, such an agent looked for it, was told that it had none and should open one, opened a second topic where no
+  task may post, and said that your conversation does not exist here. When it asks for its topics (`tasks`, `list`), it
+  now also gets the ones where an agent of its kind is answering right now, each with the message it is answering, and
+  can tell which one it is in.
+
 ## [3.119.1] - 2026-12-25
 
 ### Fixed

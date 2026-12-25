@@ -39,6 +39,8 @@ function rig(
     taskList?: TaskListResult;
     sharedKey?: boolean;
     boundAgents?: Record<string, string>;
+    /** Threads with a turn going now, the newest first, and what the person said there. */
+    running?: Record<string, string>;
     /** Published files by token: the thread that shows each, as the web UI's tree walk would find it. */
     files?: Record<string, { thread: string; name: string; bytes: Buffer }>;
   } = {}
@@ -96,6 +98,14 @@ function rig(
       const agent = a.thread ? opts.boundAgents?.[a.thread] : undefined;
       return { key, ...(agent ? { agent } : {}) };
     },
+    runningTurns: () =>
+      Object.keys(opts.running ?? {}).map((thread, i) => ({
+        key: keyOf({ channel: 'main', thread }),
+        platformId: 'web',
+        address: { channel: 'main', thread },
+        since: Date.UTC(2026, 11, 25, 8, 40 - i),
+      })),
+    about: (key) => ({ title: `title of ${key}`, asked: opts.running?.[key.split('#')[2] ?? ''] }),
     delegation: {
       handleExternal: async (key, action, _at, callOpts) => {
         handled.push({ key, kind: action.kind, ...(callOpts?.hosted ? { hosted: true } : {}) });
@@ -266,6 +276,69 @@ describe('ExternalCalls: ownership', () => {
     await expect(
       r.calls.call(GEM, { kind: 'task', in: 'web:main/aaaaaaaa', action: { kind: 'task-list' } })
     ).rejects.toThrow(/is not a topic you opened, or a sub-task under one/);
+  });
+});
+
+/**
+ * A web agent is told its topic once, in its first message; when the page shortened its context it
+ * asked for its topics, read "you have no topics here; open one first", and opened a coordination
+ * topic, where no scheduled task may post (2026-12-25).
+ */
+describe('ExternalCalls: an agent that lost its topic finds it', () => {
+  const HOSTED: ExternalCaller = { name: 'gem', tools: ['tasks', 'sessions'], agents: ['gwt'] };
+  type Listed = { count?: number; note?: string; answering?: Array<Record<string, string>>; topics?: Array<{ topic: string }>; help?: string[] };
+  const list = async (r: ReturnType<typeof rig>, caller: ExternalCaller): Promise<Listed> =>
+    decode(await r.calls.call(caller, { kind: 'topics' })) as Listed;
+  const busy = (extra: Parameters<typeof rig>[0] = {}): ReturnType<typeof rig> => {
+    const r = rig({
+      boundAgents: { aaaaaaaa: 'gwt@far', bbbbbbbb: 'gwt@far', cccccccc: 'cc@far' },
+      running: { aaaaaaaa: 'post the task\n  to this topic', bbbbbbbb: 'x'.repeat(500), cccccccc: 'for another agent' },
+      ...extra,
+    });
+    for (const t of ['aaaaaaaa', 'bbbbbbbb', 'cccccccc']) r.threads.add(t);
+    return r;
+  };
+
+  it('lists the topics its agents are answering in, each with what it was asked, and does not send it to open one', async () => {
+    const r = busy();
+    const out = await list(r, HOSTED);
+    expect(out.answering).toEqual([
+      { topic: 'web:main/aaaaaaaa', agent: 'gwt@far', title: 'title of web#main#aaaaaaaa', asked: 'post the task to this topic', since: '2026-12-25T08:40:00.000Z' },
+      { topic: 'web:main/bbbbbbbb', agent: 'gwt@far', title: 'title of web#main#bbbbbbbb', asked: `${'x'.repeat(199)}…`, since: '2026-12-25T08:39:00.000Z' },
+    ]);
+    expect(out).not.toHaveProperty('note');
+    expect(out.help!.join(' ')).toMatch(/pass it as topic, and open no other/);
+    // What it finds there is one it can act from.
+    await r.calls.call(HOSTED, { kind: 'task', in: out.answering![0]!.topic, action: { kind: 'task-list' } });
+    expect(r.handled).toEqual([{ key: 'web#main#aaaaaaaa', kind: 'task-list', hosted: true }]);
+  });
+
+  it('names nothing to a caller that could not act there: no agents, another agent\'s, or a topic that is gone', async () => {
+    const nothing = { count: 0, note: 'you have no topics here; open one first' };
+    expect(await list(busy(), { name: 'gem', tools: ['tasks', 'sessions'] })).toEqual(nothing);
+    expect(await list(busy(), { ...HOSTED, agents: ['muse'] })).toEqual(nothing);
+    const r = busy();
+    r.threads.delete('aaaaaaaa');
+    expect((await list(r, HOSTED)).answering!.map((t) => t.topic)).toEqual(['web:main/bbbbbbbb']);
+  });
+
+  it('shows what was said there only to a caller that can read conversations', async () => {
+    const out = await list(busy(), { ...HOSTED, tools: ['tasks'] });
+    expect(out.answering!.map((t) => t.topic)).toEqual(['web:main/aaaaaaaa', 'web:main/bbbbbbbb']);
+    expect(JSON.stringify(out)).not.toMatch(/post the task|xxx/);
+  });
+
+  it('lists the topics it opened beside them, and those alone when none of its agents is answering', async () => {
+    const r = busy();
+    const opened = await open(r, HOSTED, 'job');
+    const both = await list(r, HOSTED);
+    expect(both.topics!.map((t) => t.topic)).toEqual([opened]);
+    expect(both.answering).toHaveLength(2);
+    const quiet = busy({ running: {} });
+    await open(quiet, HOSTED, 'job');
+    const alone = await list(quiet, HOSTED);
+    expect(alone).not.toHaveProperty('answering');
+    expect(alone.help).toEqual(['list with a topic shows its sub-tasks.']);
   });
 });
 
