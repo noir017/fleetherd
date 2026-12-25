@@ -10,7 +10,7 @@ import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
 import { findStrays } from './iterate-strays.js';
 import { CLEAR, COPY_DEPS, DELETE, EMPTY, FIT, GUARD, INSTALLED, NOT_OWN, OLD_ONES, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
-import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, unfinishedOver, type BashRunResult } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace, WorkspaceWriteExpect } from './workspace.js';
 
@@ -34,6 +34,8 @@ export type CopyName = 'main' | 'work' | 'check';
 /** One that is being made, and takes the place of that name when it is whole. */
 type AnyCopy = CopyName | `${CopyName}.part`;
 const COPIES: readonly CopyName[] = ['main', 'work', 'check'];
+/** Where the person's command for once work is in runs. */
+const AFTER_IN: CopyName = 'main';
 
 const GIT_MS = 60_000;
 const NET_MS = 2 * 60_000;
@@ -876,24 +878,31 @@ export class IterateCopies {
    * dependencies. Whatever is thrown before `begins` was asked, the command did not run.
    */
   async after(sha: string, o: AfterOptions): Promise<CheckRun> {
-    const copy: CopyName = 'main';
     const { branch } = this.o.project;
-    await this.open(copy, o.main);
-    const failed = await this.dependencies(copy, sha, o.setup, o.signal, branch);
+    await this.open(AFTER_IN, o.main);
+    const failed = await this.dependencies(AFTER_IN, sha, o.setup, o.signal, branch);
     if (failed) throw new Error(`${failed.command}\n${failed.output}`);
     try {
       const command = o.begins();
-      const r = await this.bash(command, copy, o.signal, o.env);
+      const r = await this.bash(command, AFTER_IN, o.signal, o.env);
       const ok = r.exitCode === 0 && !r.timedOut;
-      const how = r.timedOut || !r.tail.trim() ? '' : `${r.exitCode === null ? 'ended by a signal' : `exit ${r.exitCode}`}\n`;
+      const how = r.timedOut || !r.tail.trim() ? '' : `${endOf(r)}\n`;
       return { command, ok, output: ok ? '' : `${how}${outputOf(r)}` };
     } finally {
       // As after a merge: the main agent reads there, and what the command left lying about is not the project.
       const back = async (): Promise<void> => {
-        if (!(await this.stands(o.main, o.setup))) await this.place(copy, o.main, branch);
+        if (!(await this.stands(o.main, o.setup))) await this.place(AFTER_IN, o.main, branch);
       };
       if (!o.signal.aborted) await back().catch((e: Error) => console.warn(`[iterate] ${this.o.id}: ${e.message}`));
     }
+  }
+
+  /** The run of it that an earlier gateway process began, until that is over, for `ms` at most. Whatever is done in the copy before that would end it in the middle. */
+  async afterLeft(ms: number, signal: AbortSignal): Promise<void> {
+    const record = this.recordOf(AFTER_IN);
+    if (record) await unfinishedOver(record, ms, signal);
+    if (signal.aborted) throw new CalledOff();
+    await this.endCommand(AFTER_IN);
   }
 
   // ── landing ──
@@ -992,5 +1001,7 @@ const shownAs = (at: string, setup: string | undefined): string => `${at}\0${set
 
 function outputOf(r: BashRunResult): string {
   const tail = scrub(r.tail.trim()).slice(-CHECK_TAIL);
-  return r.timedOut ? `(stopped after ${COMMAND_MS / 60_000} minutes)\n${tail}` : tail || `exit ${r.exitCode}`;
+  return r.timedOut ? `(stopped after ${COMMAND_MS / 60_000} minutes)\n${tail}` : tail || endOf(r);
 }
+
+const endOf = (r: BashRunResult): string => (r.exitCode === null ? 'ended by a signal' : `exit ${r.exitCode}`);

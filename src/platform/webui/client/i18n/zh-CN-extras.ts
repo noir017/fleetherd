@@ -777,6 +777,7 @@ export const zhCNExtras = {
   'iterate.after.runs': '正在跑合并后的命令（{jobs}）· {time}。要用副本的都先等它跑完。',
   'iterate.after.failed': '合并后的命令没跑成（{jobs}）。',
   'iterate.after.failedPaused': '合并后的命令没跑成（{jobs}）。再跑成了，迭代就接着做。',
+  'iterate.after.failedOver': '合并后的命令没跑成（{jobs}）。迭代在这之前就停着，再跑成了也不会自己接着做。',
   'iterate.after.again': '再跑一次',
   'iterate.after.stepFailed': '没跑成',
   'iterate.after.stepOwed': '马上跑',

@@ -26,8 +26,10 @@ export function renderAfterNow({ row, recent, settings }: IteratePanelDetail, no
   }
   const last = settings.after ? failedAfter({ recent }) : undefined;
   if (!last) return nothing;
+  const { why, over } = row.pause ?? {};
+  const text = why !== 'after' ? 'iterate.after.failed' : over ? 'iterate.after.failedOver' : 'iterate.after.failedPaused';
   return html`<div class="it-after is-bad" data-it-after="failed">
-    <span>${tr(row.status === 'paused' && row.pause?.why === 'after' ? 'iterate.after.failedPaused' : 'iterate.after.failed', { jobs: names(last.jobs) })}</span>
+    <span>${tr(text, { jobs: names(last.jobs) })}</span>
     <button type="button" class="fh-btn fh-btn--secondary" data-it-act="after" ?disabled=${busy} @click=${again}>${tr('iterate.after.again')}</button>
   </div>`;
 }

@@ -236,6 +236,23 @@ export function beganAt(pid: number): string | undefined {
 
 /** How long a killed command gets to be gone. */
 const GONE_MS = 3_000;
+const LOOK_MS = 250;
+
+/** The command an earlier gateway process left on `record`, while its shell is still the process that is on it. */
+async function leftOn(record: string): Promise<{ pid: number; runs: () => boolean } | undefined> {
+  const [, digits, began] = /^(\d+) (\S+)$/.exec(await fs.promises.readFile(record, 'utf8').catch(() => '')) ?? [];
+  const pid = Number(digits);
+  const runs = (): boolean => pid > 1 && beganAt(pid) === began;
+  return runs() ? { pid, runs } : undefined;
+}
+
+/** Until the command an earlier gateway process left on `record` is over by itself, for `ms` at most, or this is called off. */
+export async function unfinishedOver(record: string, ms: number, signal: AbortSignal): Promise<void> {
+  const left = await leftOn(record);
+  if (!left) return;
+  console.log(`[iterate] ${record}: a command the last gateway process started is still running (${left.pid}), and is waited for`);
+  for (const until = Date.now() + ms; left.runs() && Date.now() < until && !signal.aborted; ) await new Promise((r) => setTimeout(r, LOOK_MS));
+}
 
 /**
  * Ends the command whose `record` an earlier gateway process left: that one's process group, and only while its
@@ -243,16 +260,15 @@ const GONE_MS = 3_000;
  * the rest of its group from a later one of the same number.
  */
 export async function endUnfinished(record: string, kill: (pid: number, signal: NodeJS.Signals) => void = process.kill): Promise<void> {
-  const [, pid, began] = /^(\d+) (\S+)$/.exec(await fs.promises.readFile(record, 'utf8').catch(() => '')) ?? [];
-  const runs = (): boolean => pid !== undefined && Number(pid) > 1 && beganAt(Number(pid)) === began;
-  if (runs()) {
-    console.log(`[iterate] ${record}: a command the last gateway process started was still running (${pid}), and is ended`);
+  const left = await leftOn(record);
+  if (left) {
+    console.log(`[iterate] ${record}: a command the last gateway process started was still running (${left.pid}), and is ended`);
     try {
-      kill(-Number(pid), 'SIGKILL');
+      kill(-left.pid, 'SIGKILL');
     } catch {
       // over in the meantime
     }
-    for (const until = Date.now() + GONE_MS; runs() && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
+    for (const until = Date.now() + GONE_MS; left.runs() && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
   }
   await fs.promises.rm(record, { force: true });
 }

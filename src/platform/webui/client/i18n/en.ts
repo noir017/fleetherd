@@ -419,6 +419,7 @@ export const en = {
   'iter.pause.agent': 'one of its agents cannot be used',
   'iter.pause.topic': 'its topic was deleted',
   'iter.pause.after': 'the command that runs once work is in did not go through',
+  'iter.pause.over': '{why}. Paused already before that: {before}',
   'iter.wait.machine': 'Its machine cannot be reached',
   'iter.wait.busy': 'Waiting for {who} to finish something',
   'iter.wait.quota': '{who} is short of quota, goes on at {time}',

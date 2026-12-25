@@ -421,6 +421,7 @@ export const zhCN = {
   'iter.pause.agent': '有个 agent 用不了',
   'iter.pause.topic': '它的话题被删了',
   'iter.pause.after': '合并后的命令没跑成',
+  'iter.pause.over': '{why}。在这之前就停着了：{before}',
   'iter.wait.machine': '机器连不上',
   'iter.wait.busy': '等 {who} 忙完手上的事',
   'iter.wait.quota': '{who} 的额度不够，{time} 继续',

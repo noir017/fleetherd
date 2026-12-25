@@ -407,6 +407,12 @@ export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
 /** `main`: the main agent, from the topic where it talks with the person. `after`: the command that runs once work is in failed. */
 export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic' | 'after';
 
+export interface IteratePause {
+  why: PauseWhy;
+  note?: string;
+  at: number;
+}
+
 export interface IteratePage {
   text: string;
   at: number;
@@ -432,7 +438,8 @@ export interface Iteration extends Owed {
   roles: Record<Role, RoleChoice>;
   settings: IterateSettings;
   status: IterateStatus;
-  pause?: { why: PauseWhy; note?: string; at: number };
+  /** `over`: the one that stood when the person's command failed, and stands again once that goes through. */
+  pause?: IteratePause & { over?: IteratePause };
   /** The one that counts; the file beside the copies is written from it every round. */
   direction: { text: string; version: number; at: number; by: 'person' | 'main' };
   /** The page of what was found out, as it was last read. The file is the only copy that counts. */
