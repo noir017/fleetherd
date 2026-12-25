@@ -240,7 +240,8 @@ for the default. On a narrow screen it becomes a drawer. Above the list, a searc
 **Filter** narrow it: the search matches the title, the agent, the directory name, its full
 path and the machine, word by word, and a row of four state chips under the search — **Needs
 you**, **Running** (a turn in progress, or background tasks the agent left going after it),
-**Idle**, **No agent** — is always on screen; the list's group headings use the same states, and an
+**Idle** (its agent process is up with nothing to do), **Stopped** (no agent process) — is always on
+screen; the list's group headings use the same states, and an
 [iteration](iterations.md) that is on, which has a heading of its own, counts as **Running**. **Filter** holds the rest: star,
 agent and host. Several values in one group widen the result, values in different groups narrow
 it. When the column is too narrow for the state words, the chips keep their icon and count and
@@ -407,11 +408,15 @@ agent that opened it, so it is never moved up, and its finished turn keeps the o
 dot instead of the green one. Its questions (amber) and its work (blue) are unchanged, and the
 topic that started it is what turns green when the answer is waiting for you.
 
-Below that group, a topic with no title yet comes first — a new conversation is where you are
-about to work — and the rest is ordered by what each topic is doing: working, then the
-[iterations](iterations.md) that are on, then an agent that is up with nothing to do, then one with no
-process behind it. **Iterations** is a section of its own, with how many it holds, and one that rests
-until its next round stays in it. The directory menu a new topic shows
+Below that group, a topic with no title yet comes first, under **New** — a new conversation is where
+you are about to work — and the rest is ordered by what each topic is doing: **Running**, then
+**Idle** (an agent that is up with nothing to do), then **Iterations** (the
+[iterations](iterations.md) that are on), then **Stopped** (no agent process). **Iterations** says how
+many it holds, and one that rests until its next round stays in it. **Idle** and **Stopped** are in the
+order of the time on their rows, the latest first, and a topic moves by itself when its turn ends or its
+agent is ended. Starred topics come first in every section, the ones that need you included. A
+[fork](chat-commands.md#forking-a-topic-fork) stands below the topic it was made from while both belong in
+the same place, and in its own section otherwise. The directory menu a new topic shows
 after you pick its agent is not one of these: it is a control for your own next step rather than
 something an agent is blocked on, so a topic you leave half set up keeps its place and sends no
 notification.
@@ -1068,9 +1073,9 @@ in the middle of.
 were kept this way; an unstarred topic from then shows what your browser had of it, or nothing.)
 A **starred** topic (a lit star at the end of its row) is never removed to make room for a new one, and "Clear
 unstarred topics" leaves it alone. Starred topics also have a list of their own, **Starred**, behind
-the star below **Topics** on the left activity bar (on a phone, a tab of the drawer's bottom bar); one
-whose agent is not running is listed only there. With the [file window](#files) on, bookmarked files
-and folders are listed below them.
+the star below **Topics** on the left activity bar (on a phone, a tab of the drawer's bottom bar), under
+the same headings as in the topic list, where they come first in their sections. With the
+[file window](#files) on, bookmarked files and folders are listed below them.
 
 ### If the topic list cannot be read
 

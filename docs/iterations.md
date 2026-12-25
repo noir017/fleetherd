@@ -299,7 +299,7 @@ routines without a way to change them.
   again at 14:30*. Under the main topic the list has the job on hand and the ones that wait for you. The
   topics of the others go off it, and what was said in them stays in the [history](web-ui.md#history). One
   you have open is not taken away while you read it, and one you star is kept.
-- **Iterations** is a section of the topic list, under **Running**, with the ones that are on, one that
+- **Iterations** is a section of the topic list, under **Idle**, with the ones that are on, one that
   waits to look for jobs again included. One that needs you is at the top of the list instead, and one that is
   paused, being drafted or ended is among the other topics.
 - **A card for each job**, in the main topic: one message that is kept up to date. It says how long the work

@@ -119,6 +119,11 @@ export function topicAge(t: Topic, topics: readonly Topic[]): TopicAgeInfo | nul
   return at ? { at, run: false } : null;
 }
 
+/** When a topic was last active: the time its row says, so that a list in this order reads as one. A row that says none goes by `lastAt`. */
+export function lastActive(t: Topic, topics: readonly Topic[]): number {
+  return topicAge(t, topics)?.at ?? t.lastAt;
+}
+
 export function ageHtml(t: Topic, topics: readonly Topic[], now = Date.now()): string {
   const a = topicAge(t, topics);
   if (!a) return '';

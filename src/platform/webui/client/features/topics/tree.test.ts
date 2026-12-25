@@ -13,6 +13,7 @@ import {
   idleTopics,
   iterateOn,
   listRank,
+  listSection,
   needsGroup,
   needsYou,
   nextWaiting,
@@ -309,29 +310,162 @@ describe('topics/tree', () => {
       return buildTopicRows(buildTabForest(buildTopicForest(view), tab), view, {}, null).rows.map((r) => r.t.id);
     };
 
-    it('comes after the running topics and before the starred and idle ones, at rest too', () => {
-      expect(ids([idle, star, rests, works, busy, makeTopic({ id: 'new', title: '' })])).toEqual(['new', 'busy', 'rests', 'works', 'star', 'idle']);
+    it('comes after the running and the idle topics and before the stopped ones, at rest too', () => {
+      const stopped = makeTopic({ id: 'stopped', title: 'Stopped' });
+      expect(ids([stopped, idle, star, rests, works, busy, makeTopic({ id: 'new', title: '' })])).toEqual(['new', 'busy', 'star', 'idle', 'rests', 'works', 'stopped']);
       expect(iterateOn(rests, [rests])).toBe(true);
       // Running, for the filter: it is neither idle nor without an agent while it waits for its next round.
       expect(stateRank(rests, viewOf([rests]))).toBe(1);
     });
 
     it('stays with the others when starred, and its starred row leads them', () => {
-      expect(ids([busy, works, star, { ...rests, starred: true }])).toEqual(['busy', 'rests', 'works', 'star']);
+      expect(ids([busy, works, star, { ...rests, starred: true }])).toEqual(['busy', 'star', 'rests', 'works']);
       expect(ids([busy, { ...rests, starred: true }], 'starred')).toEqual(['rests']);
     });
 
     it('goes up when it needs the person, and to its old place when it is not running', () => {
       expect(ids([busy, works, { ...rests, stage: 'answer' }])).toEqual(['rests', 'busy', 'works']);
       const off = ['paused', 'draft', 'ended'].map((status) => iterate(status, { status }));
-      expect(ids([...off, busy, works])).toEqual(['busy', 'works', 'paused', 'draft', 'ended']);
+      expect(ids([...off, busy, works])).toEqual(['busy', 'paused', 'draft', 'ended', 'works']);
       expect(off.some((t) => iterateOn(t, off))).toBe(false);
     });
 
     it('is only its main topic: a job left at the top, or a fork, goes by its own state', () => {
       const job = makeTopic({ id: 'job', title: 'Job', live: true, running: true, iterate: { id: 'works', role: 'worker', job: 1 } });
       const fork = makeTopic({ id: 'fork', title: 'Fork', live: true, forkOf: 'works' });
-      expect(ids([works, fork, job, rests])).toEqual(['job', 'works', 'rests', 'fork']);
+      expect(ids([works, fork, job, rests])).toEqual(['job', 'fork', 'works', 'rests']);
+    });
+  });
+
+  describe('the sections, and the order in each', () => {
+    const MIN = 60_000;
+    const said = (id: string, minutesAgo: number, over: Partial<Topic> = {}): Topic =>
+      makeTopic({ id, title: id, msgCount: 2, lastAt: NOW - minutesAgo * MIN, ...over });
+    /** A turn that ended `endedAgo` minutes ago and edited one message all along, posted `postedAgo` minutes ago. */
+    const worked = (id: string, postedAgo: number, endedAgo: number, over: Partial<Topic> = {}): Topic =>
+      said(id, postedAgo, { outcome: { kind: 'done', at: NOW - endedAgo * MIN }, ...over });
+    /** The daemon's order, which is by the last message posted. */
+    const listed = (topics: Topic[], over: Partial<ListView> = {}): ListView => viewOf([...topics].sort((a, b) => b.lastAt - a.lastAt), over);
+    const ids = (view: ListView, tab = 'topics', folded = {}): string[] =>
+      buildTopicRows(buildTabForest(buildTopicForest(view), tab), view, folded, null).rows.map((r) => `${'>'.repeat(r.depth)}${r.t.id}`);
+    const live = { live: true };
+    const star = { starred: true };
+
+    it('goes from what needs the person to what is stopped, and says so in one place', () => {
+      const main = { id: 'i', role: 'main', row: { status: 'running', phase: 'rest', asks: [] } } as unknown as Topic['iterate'];
+      const all = [
+        said('stopped', 1),
+        said('iterate', 2, { iterate: main }),
+        said('idle', 3, live),
+        said('running', 4, { running: true, ...live }),
+        makeTopic({ id: 'new', title: '', lastAt: NOW - 5 * MIN }),
+        said('review', 6, { stage: 'review' }),
+        said('failed', 7, { stage: 'failed' }),
+        said('decide', 8, { stage: 'answer' }),
+      ];
+      const view = listed(all);
+      const order = ['decide', 'failed', 'review', 'new', 'running', 'idle', 'iterate', 'stopped'];
+      expect(ids(view)).toEqual(order);
+      expect(order.map((id) => listSection(all.find((t) => t.id === id)!, view))).toEqual(order);
+    });
+
+    it('orders the idle and the stopped by the time their rows say, not by the last message posted', () => {
+      const view = listed([
+        worked('idle-short', 30, 29, live),
+        worked('idle-long-turn', 180, 1, live),
+        worked('stopped-star-old', 5000, 4999, star),
+        worked('stopped-short', 60, 59),
+        worked('stopped-long-turn', 300, 5),
+      ]);
+      expect(ids(view)).toEqual(['idle-long-turn', 'idle-short', 'stopped-star-old', 'stopped-long-turn', 'stopped-short']);
+    });
+
+    it('puts the starred first in both, each part from the latest to the oldest, and goes by lastAt where a row says no time', () => {
+      const of = (p: string, over: Partial<Topic>): Topic[] => [
+        worked(`${p}-1`, 200, 10, over),
+        worked(`${p}-2`, 20, 19, over),
+        makeTopic({ id: `${p}-silent`, title: 'Silent', lastAt: NOW - 15 * MIN, ...over }),
+        worked(`${p}-star-old`, 900, 800, { ...over, ...star }),
+        worked(`${p}-star-late`, 1000, 700, { ...over, ...star }),
+      ];
+      const view = listed([...of('s', {}), ...of('i', live)]);
+      const each = (p: string): string[] => [`${p}-star-late`, `${p}-star-old`, `${p}-1`, `${p}-silent`, `${p}-2`];
+      expect(ids(view)).toEqual([...each('i'), ...each('s')]);
+      expect(ids(view, 'starred')).toEqual(['i-star-late', 'i-star-old', 's-star-late', 's-star-old']);
+    });
+
+    it('keeps the order it was given among the new, the running and the iterations, but for the starred', () => {
+      const main = (id: string, over: Partial<Topic> = {}): Topic =>
+        worked(id, 1, 90, { iterate: { id, role: 'main', row: { status: 'running', phase: 'rest', asks: [] } } as unknown as Topic['iterate'], ...over });
+      const run = (id: string, since: number, over: Partial<Topic> = {}): Topic => said(id, 1, { running: true, runningSince: NOW - since * MIN, ...live, ...over });
+      const view = viewOf([
+        run('r1', 1), run('r2', 50), run('r3', 9, star),
+        main('i1'), main('i2', { outcome: { kind: 'done', at: NOW } }), main('i3', star),
+        makeTopic({ id: 'n1', title: '', lastAt: 1 }), makeTopic({ id: 'n2', title: '', lastAt: 9 }), makeTopic({ id: 'n3', title: '', lastAt: 5, ...star }),
+      ]);
+      expect(ids(view)).toEqual(['n3', 'n1', 'n2', 'r3', 'r1', 'r2', 'i3', 'i1', 'i2']);
+    });
+
+    it('puts the starred first in each section that needs the person, and "Next one waiting" goes the same way', () => {
+      const old = { stage: 'decide', lastAt: NOW - PROPOSAL_FRESH_MS - 1 } as const;
+      const all = [
+        said('ask', 9, { stage: 'answer' }),
+        said('plan', 1, { stage: 'decide' }),
+        said('plan-star', 5, { stage: 'decide', ...star }),
+        said('ask-star', 8, { stage: 'answer', ...star }),
+        said('broke', 1, { stage: 'failed' }),
+        said('broke-star', 7, { stage: 'failed', ...star }),
+        said('done', 1, { stage: 'review' }),
+        said('done-star', 6, { stage: 'review', ...star }),
+        said('old', 0, old),
+        said('old-star', 0, { ...old, ...star }),
+      ];
+      const view = listed(all);
+      const waiting = ['ask-star', 'plan-star', 'ask', 'plan', 'broke-star', 'broke'];
+      const shut = buildTopicRows(buildTopicForest(view), view, {}, null);
+      expect(shut.rows.map((r) => r.t.id)).toEqual([...waiting, 'done-star', 'done']);
+      expect(shut.older).toEqual({ count: 2, at: 4, open: false });
+      expect(waitingTopics(view).map((t) => t.id)).toEqual(waiting);
+      const open = buildTopicRows(buildTopicForest(view), view, {}, null, true);
+      expect(open.rows.map((r) => r.t.id).slice(0, 6)).toEqual(['ask-star', 'plan-star', 'ask', 'plan', 'old-star', 'old']);
+    });
+
+    it('lists a stopped starred topic with the rest, and counts it', () => {
+      const view = listed([said('s', 1), said('star', 90, star), said('i', 2, live)]);
+      const forest = buildTabForest(buildTopicForest(view), 'topics');
+      const { groups, total } = buildTopicFilterGroups(forest, 'topics');
+      expect(total).toBe(3);
+      expect(groups[0]!.options.map((o) => [o.value, o.label, o.short, o.count])).toEqual([
+        ['needs', 'Needs you', 'Needs', 0],
+        ['running', 'Running', 'Run', 0],
+        ['idle', 'Idle', 'Idle', 1],
+        ['none', 'Stopped', 'Stopped', 2],
+      ]);
+      const none = buildTopicRows(forest, view, {}, { q: '', sel: { state: ['none'] }, sort: '', dir: '', open: false });
+      expect(none.rows.map((r) => r.t.id)).toEqual(['star', 's']);
+      expect([none.matched, none.total]).toEqual([2, 3]);
+      setLocale('zh-CN');
+      expect(buildTopicFilterGroups(forest, 'topics').groups[0]!.options[3]).toMatchObject({ label: '已停止', short: '已停止' });
+    });
+
+    it('draws a fork after its source where both belong, and where it belongs itself when that is elsewhere', () => {
+      const source = worked('source', 100, 100, live);
+      const other = worked('other', 50, 50, live);
+      const fork = (over: Partial<Topic>): string[] => ids(listed([source, other, worked('gone', 10, 10), worked('fork', 200, 200, { forkOf: 'source', ...over })]));
+      expect(fork(live)).toEqual(['other', 'source', 'fork', 'gone']);
+      // Its agent ended, a turn runs in it, or the person starred it: under its source it would cut Idle in two.
+      expect(fork({})).toEqual(['other', 'source', 'gone', 'fork']);
+      expect(fork({ running: true, ...live })).toEqual(['fork', 'other', 'source', 'gone']);
+      expect(fork({ ...live, ...star })).toEqual(['fork', 'other', 'source', 'gone']);
+    });
+
+    it('keeps a sub-agent, and a fork of one, under the topic that opened it whatever its state', () => {
+      const parent = worked('parent', 100, 100, live);
+      const kid = worked('kid', 1, 1, { parent: 'parent' });
+      const forked = worked('forked', 1, 1, { forkOf: 'kid', ...live, ...star });
+      const view = listed([parent, kid, forked, worked('other', 50, 50, live)]);
+      expect(ids(view)).toEqual(['other', 'parent']);
+      expect(ids(view, 'topics', { parent: false })).toEqual(['other', 'parent', '>kid', '>forked']);
     });
   });
 
@@ -345,8 +479,8 @@ describe('topics/tree', () => {
     const topicsTab = buildTabForest(full, 'topics');
     const starredTab = buildTabForest(full, 'starred');
 
-    // Cold starred (rank >= 3) lives only in Starred tab; active starred stays in both
-    expect(topicsTab.convOrder).toEqual(['as', 'p']);
+    // Every topic is in the list, a starred one with no agent too; the starred view is a second list of those.
+    expect(topicsTab.convOrder).toEqual(['as', 'cs', 'p']);
     expect(starredTab.convOrder).toEqual(['as', 'cs']);
 
     const fg = buildTopicFilterGroups(topicsTab, 'topics');

@@ -73,6 +73,9 @@ export interface ListView {
 /** The three sections of topics that need the person, in the order they are drawn. */
 export type NeedsGroup = 'decide' | 'failed' | 'review';
 
+/** The sections of the topic list, each under a heading of its own. */
+export type ListSection = NeedsGroup | 'new' | 'running' | 'idle' | 'iterate' | 'stopped';
+
 /** Proposals nobody has touched for days, folded at the end of their section. */
 export interface OlderProposals {
   readonly count: number;

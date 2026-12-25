@@ -1,12 +1,13 @@
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { iterateJobs, iterateOnLine, iterateRowOf } from '../iterate/words.js';
-import { subtreeRun } from './age.js';
+import { lastActive, subtreeRun } from './age.js';
 import type {
   DraftTopic,
   FilterBarGroup,
   FilterBarOption,
   FilterBarState,
+  ListSection,
   ListView,
   NeedsGroup,
   OlderProposals,
@@ -280,10 +281,16 @@ export function isOlderProposal(t: Topic, now: number): boolean {
   return t.stage === 'decide' && now - (t.lastAt || t.outcome?.at || 0) > PROPOSAL_FRESH_MS;
 }
 
-/** Topics that need the person, first what waits for a decision, then failures, then results; the latest first. */
+const starredFirst = (a: Topic, b: Topic): number => Number(Boolean(b.starred)) - Number(Boolean(a.starred));
+
+/**
+ * Topics that need the person, first what waits for a decision, then failures, then results. In each the
+ * starred lead, then questions, then the latest; proposals gone old end the decisions, starred or not.
+ */
 export function byNeed(now: number): (a: Topic, b: Topic) => number {
-  const order = (t: Topic): number => (NEEDS_ORDER[t.stage ?? ''] ?? 99) + (isOlderProposal(t, now) ? 0.5 : 0);
-  return (a, b) => order(a) - order(b) || (b.lastAt || 0) - (a.lastAt || 0);
+  const stage = (t: Topic): number => NEEDS_ORDER[t.stage ?? ''] ?? 99;
+  const section = (t: Topic): number => (isOlderProposal(t, now) ? 1.5 : Math.max(1, stage(t)));
+  return (a, b) => section(a) - section(b) || starredFirst(a, b) || stage(a) - stage(b) || (b.lastAt || 0) - (a.lastAt || 0);
 }
 
 /** What the badges count: decisions and failures, not results to read nor proposals gone old. */
@@ -312,13 +319,30 @@ export function stateRank(t: Topic, view: ListView): number {
   return t.live ? 2 : 3;
 }
 
-/** The order of the sections: what needs the person, new, running, iterations, then with an agent and without. */
+/** The section a topic stands in: `idle` has an agent process with nothing to do, `stopped` has none. */
+export function listSection(t: Topic, view: ListView): ListSection {
+  const needs = needsGroup(t, view);
+  if (needs) return needs;
+  if (!t.title) return 'new';
+  const rank = stateRank(t, view);
+  if (rank === 1) return iterateOn(t, view.topics) ? 'iterate' : 'running';
+  return rank === 2 ? 'idle' : 'stopped';
+}
+
+/** The order of the sections from top to bottom; the three that need the person are put in theirs by `byNeed`. */
+const SECTION_RANK: Readonly<Record<ListSection, number>> = {
+  decide: 0,
+  failed: 0,
+  review: 0,
+  new: 1,
+  running: 2,
+  idle: 3,
+  iterate: 4,
+  stopped: 5,
+};
+
 export function listRank(t: Topic, view: ListView): number {
-  const r = stateRank(t, view);
-  if (r === 0) return 0;
-  if (!t.title) return 1;
-  if (r === 1) return iterateOn(t, view.topics) ? 3 : 2;
-  return r + 2;
+  return SECTION_RANK[listSection(t, view)];
 }
 
 export function splitTitle(title: string): SplitTitleResult {
@@ -412,7 +436,7 @@ export function buildTopicForest(view: ListView): TopicForest {
 }
 
 export function buildTabForest(full: TopicForest, tab: string): TopicForest {
-  const isStarredTab = tab === 'starred';
+  if (tab !== 'starred') return full;
   const convs: Record<string, TopicConversation> = {};
   const convOrder: string[] = [];
   const keepId: Record<string, boolean> = {};
@@ -420,8 +444,7 @@ export function buildTabForest(full: TopicForest, tab: string): TopicForest {
 
   for (const cid of full.convOrder) {
     const c = full.convs[cid];
-    if (!c) continue;
-    if (isStarredTab ? !c.starred : c.starred && c.rank >= 3) continue;
+    if (!c?.starred) continue;
     convs[cid] = c;
     convOrder.push(cid);
     for (const member of c.members) {
@@ -477,7 +500,7 @@ export function buildTopicFilterGroups(
     { value: 'needs', label: tr('filter.needsYou'), short: tr('filter.needsShort'), icon: 'bell', count: 0 },
     { value: 'running', label: tr('filter.running'), short: tr('filter.runShort'), icon: 'play', count: 0 },
     { value: 'idle', label: tr('filter.idle'), short: tr('filter.idle'), icon: 'dot', count: 0 },
-    { value: 'none', label: tr('filter.noAgent'), short: tr('filter.noneShort'), icon: 'offline', count: 0 },
+    { value: 'none', label: tr('filter.stopped'), short: tr('filter.stopped'), icon: 'offline', count: 0 },
   ];
   const starredOpts: FilterBarOption[] = [
     { value: 'starred', label: tr('filter.starred'), icon: 'star', count: 0 },
@@ -568,18 +591,46 @@ function filterForestConversations(
   return { keep, matched, filtering: true };
 }
 
+/** Drawn under the topic that opened it, or after one that is: it stands in no section of its own. */
+function isNested(t: Topic, byId: Readonly<Record<string, Topic>>): boolean {
+  let cur: Topic | undefined = t;
+  for (let hops = 0; cur && hops < 32; hops++) {
+    if (cur.parent && byId[cur.parent]) return true;
+    cur = cur.forkOf ? byId[cur.forkOf] : undefined;
+  }
+  return false;
+}
+
 /**
- * The forks of topics that need the person, or of iterations, let go of their source: drawn after it,
- * as forks are, they would sit in a section they do not belong to and cut its heading in two.
+ * The forks that let go of their source: all of a topic that needs the person, and any that belongs elsewhere
+ * than its source does, in another section or, only one of the two being starred, another part of the same.
+ * Drawn after the source, as forks are, it would stand under the wrong heading and cut that section in two.
  */
-function releaseForks(forest: TopicForest, sources: readonly Topic[]): { forks: TopicForest['forks']; loose: Topic[] } {
+function releaseForks(forest: TopicForest, pinned: readonly Topic[], view: ListView): { forks: TopicForest['forks']; loose: Topic[] } {
   const forks = { ...forest.forks };
   const loose: Topic[] = [];
-  for (const p of sources) {
-    loose.push(...(forks[p.id] ?? []));
-    delete forks[p.id];
+  const letGo = (source: Topic, goes: (fork: Topic) => boolean): void => {
+    const own = forks[source.id];
+    if (!own) return;
+    loose.push(...own.filter(goes));
+    forks[source.id] = own.filter((fork) => !goes(fork));
+  };
+  for (const source of pinned) letGo(source, () => true);
+  for (const source of forest.visible) {
+    if (!forks[source.id]?.length || isNested(source, forest.byId)) continue;
+    const section = listSection(source, view);
+    letGo(source, (fork) => listSection(fork, view) !== section || starredFirst(fork, source) !== 0);
   }
   return { forks, loose };
+}
+
+/** Roots by section, the starred first in each. The idle and the stopped go by the time their rows say, the rest as given. */
+function bySection(roots: readonly Topic[], view: ListView): Topic[] {
+  const placed = roots.map((t) => {
+    const section = listSection(t, view);
+    return { t, rank: SECTION_RANK[section], at: section === 'idle' || section === 'stopped' ? lastActive(t, view.topics) : 0 };
+  });
+  return placed.sort((a, b) => a.rank - b.rank || starredFirst(a.t, b.t) || b.at - a.at).map((p) => p.t);
 }
 
 export function buildTopicRows(
@@ -598,7 +649,7 @@ export function buildTopicRows(
   // A search shows what it found, and the topic the person is in is never hidden from them.
   const open = olderOpen || filtering;
   const hidden = open ? [] : olderIds.filter((id) => id !== view.activeTopicId);
-  const { forks, loose } = releaseForks(forest, [...pinned, ...forest.visible.filter((t) => iterateOn(t, view.topics))]);
+  const { forks, loose } = releaseForks(forest, pinned, view);
   const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden);
   let older: OlderProposals | null = null;
   for (const p of pinned) {
@@ -609,10 +660,7 @@ export function buildTopicRows(
   }
 
   const afterPinned = walker.rows.length;
-  const ordered = [...forest.roots, ...loose].filter(kept).sort((a, b) => {
-    return listRank(a, view) - listRank(b, view) || (b.starred ? 1 : 0) - (a.starred ? 1 : 0);
-  });
-  for (const r of ordered) walker.walk(r, 0);
+  for (const r of bySection([...forest.roots, ...loose].filter(kept), view)) walker.walk(r, 0);
   walker.rest(keep);
 
   if (afterPinned && afterPinned < walker.rows.length) dividers[afterPinned] = true;

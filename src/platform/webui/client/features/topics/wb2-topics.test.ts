@@ -126,7 +126,7 @@ describe('wb2 topics alignment', () => {
     vi.useRealTimers();
   });
 
-  it('renders group headers (Needs your decision, New, Running, Starred, Idle) and inline harness pills', async () => {
+  it('renders group headers (Needs your decision, New, Running, Idle, Stopped) and inline harness pills', async () => {
     const tNeeds = makeTopic({
       id: 'n1',
       title: 'Deploy notes',
@@ -150,7 +150,7 @@ describe('wb2 topics alignment', () => {
     const view = await h.mountView();
 
     const groups = Array.from(view.element.querySelectorAll('.wb-topics-grp')).map((el) => el.textContent);
-    expect(groups).toEqual(['Needs your decision 1', 'New', 'Running 1', 'Starred', 'Idle']);
+    expect(groups).toEqual(['Needs your decision 1', 'New', 'Running 1', 'Idle', 'Stopped']);
 
     const needsRow = view.element.querySelector('[data-topic="n1"]')!;
     expect(needsRow.querySelector('.topic-hc.h-claude')?.textContent).toBe('claude');
@@ -191,7 +191,7 @@ describe('wb2 topics alignment', () => {
     h.cleanup();
   });
 
-  it('gives the iterations that are on a counted section of their own under Running, which counts them no more', async () => {
+  it('gives the iterations that are on a counted section of their own under Idle, and Running counts them no more', async () => {
     const iterate = (id: string, row: object, over: Partial<Topic> = {}): Topic =>
       makeTopic({ id, title: id, live: true, iterate: { id, role: 'main', row: { topics: {}, asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, ...row } } as unknown as Topic['iterate'], ...over });
     const topics = [
@@ -202,13 +202,14 @@ describe('wb2 topics alignment', () => {
       makeTopic({ id: 'job', title: 'Job 3', parent: 'works', live: true, running: true, iterate: { id: 'works', role: 'worker', job: 3 } }),
       makeTopic({ id: 'r1', title: 'Refactor panels', running: true, live: true }),
       makeTopic({ id: 's1', title: 'Pinned work', live: true, starred: true }),
+      makeTopic({ id: 'x1', title: 'Ended work' }),
     ];
     const heads = (el: HTMLElement): (string | null)[] => Array.from(el.querySelectorAll('.wb-topics-grp'), (g) => g.textContent);
     const h = setupWorkbenchTopics(topics, 'job');
     const view = await h.mountView();
-    expect(heads(view.element)).toEqual(['Running 1', 'Iterations 2', 'Starred', 'Idle']);
+    expect(heads(view.element)).toEqual(['Running 1', 'Idle', 'Iterations 2', 'Stopped']);
     const order = Array.from(view.element.querySelectorAll<HTMLElement>('[data-topic]'), (r) => r.dataset.topic);
-    expect(order).toEqual(['r1', 'rests', 'works', 'job', 's1', 'i1', 'paused']);
+    expect(order).toEqual(['r1', 's1', 'i1', 'paused', 'rests', 'works', 'job', 'x1']);
     expect(view.element.querySelector('[data-topic="job"]')?.classList.contains('sub')).toBe(true);
     view.dispose();
 
@@ -216,7 +217,7 @@ describe('wb2 topics alignment', () => {
     const zh = h.registry.getView('topics')!.component();
     document.getElementById('mount')!.appendChild(zh.element);
     zh.init(undefined, makePanelInitCtx('topics'));
-    expect(heads(zh.element)).toEqual(['进行中 1', '迭代 2', '收藏', '空闲']);
+    expect(heads(zh.element)).toEqual(['进行中 1', '空闲', '迭代 2', '已停止']);
     zh.dispose();
     h.cleanup();
   });

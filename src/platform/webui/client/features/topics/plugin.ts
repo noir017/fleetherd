@@ -48,26 +48,23 @@ import {
   countWaiting,
   isDraftTopic,
   isOlderProposal,
-  iterateOn,
+  listSection,
   NEEDS_WHAT,
-  needsGroup,
   needsYou,
   nextWaiting,
-  rowBusy,
   runOwners,
   subtreeOf,
   toMarkRead,
 } from './tree.js';
 import type {
   FilterBarGroup,
+  ListSection,
   ListView,
-  NeedsGroup,
   OlderProposals,
   Topic,
   TopicForest,
   TopicIcons,
   TopicRowsResult,
-  TreeRow,
 } from './types.js';
 
 export type TopicsPluginTab = 'topics' | 'starred';
@@ -288,39 +285,33 @@ async function confirmAction(
   });
 }
 
-const NEEDS_TITLE: Readonly<Record<NeedsGroup, MessageKey>> = {
+const SECTION_TITLE: Readonly<Record<ListSection, MessageKey>> = {
   decide: 'topics.groupDecide',
   failed: 'topics.groupFailed',
   review: 'topics.groupReview',
+  new: 'topics.groupNew',
+  running: 'topics.groupRunning',
+  idle: 'topics.groupIdle',
+  iterate: 'topics.groupIterate',
+  stopped: 'topics.groupStopped',
 };
 
 /** The sections whose heading says how many are in it. */
-const COUNTED: ReadonlySet<MessageKey> = new Set<MessageKey>([...Object.values(NEEDS_TITLE), 'topics.groupRunning', 'topics.groupIterate']);
-
-function groupKeyForRow(row: TreeRow, view: ListView, tab: TopicsPluginTab): MessageKey {
-  const t = row.t;
-  const needs = needsGroup(t, view);
-  if (needs) return NEEDS_TITLE[needs];
-  if (!t.title) return 'topics.groupNew';
-  if (iterateOn(t, view.topics)) return 'topics.groupIterate';
-  if (rowBusy(t, view.topics)) return 'topics.groupRunning';
-  if (tab === 'starred' || t.starred) return 'topics.groupStarred';
-  return 'topics.groupIdle';
-}
+const COUNTED: ReadonlySet<ListSection> = new Set<ListSection>(['decide', 'failed', 'review', 'running', 'iterate']);
 
 /** How many rows each counted section holds; proposals under the "older" fold are on its own line. */
-function countGroups(painted: TopicRowsResult, view: ListView, tab: TopicsPluginTab): Map<MessageKey, number> {
-  const counts = new Map<MessageKey, number>();
+function countSections(painted: TopicRowsResult, view: ListView): Map<ListSection, number> {
+  const counts = new Map<ListSection, number>();
   for (const row of painted.rows) {
     if (row.depth > 0 || (painted.older && isOlderProposal(row.t, view.now))) continue;
-    const key = groupKeyForRow(row, view, tab);
-    if (COUNTED.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    const section = listSection(row.t, view);
+    if (COUNTED.has(section)) counts.set(section, (counts.get(section) ?? 0) + 1);
   }
   return counts;
 }
 
-function groupHeadHtml(key: MessageKey, count: number | undefined): string {
-  return `<div class="wb-topics-grp" role="presentation">${text(tr(key))}${count ? ` ${count}` : ''}</div>`;
+function sectionHeadHtml(section: ListSection, count: number | undefined): string {
+  return `<div class="wb-topics-grp" role="presentation">${text(tr(SECTION_TITLE[section]))}${count ? ` ${count}` : ''}</div>`;
 }
 
 function olderHtml(older: OlderProposals, icons: TopicIcons): string {
@@ -347,7 +338,7 @@ function renderTopicRowsHtml(
   const { topics } = view;
   const runs = runOwners(topics);
   const painted = buildTopicRows(tabForest, view, rt.folded, filterState, rt.olderOpen);
-  const counts = countGroups(painted, view, tab);
+  const counts = countSections(painted, view);
   const unreadOf = rt.deps.unreadOf ?? (() => 0);
   const offSince = rt.deps.offSince ?? (() => 0);
   const offTitle = rt.deps.offTitle ?? ((host: string) => host);
@@ -365,15 +356,15 @@ function renderTopicRowsHtml(
     now: view.now,
   };
   const items: RenderedTopicItem[] = [];
-  let currentGroup: MessageKey | null = null;
-  const head = (key: MessageKey): void => {
-    if (key === currentGroup) return;
-    currentGroup = key;
-    items.push({ html: groupHeadHtml(key, counts.get(key)) });
+  let current: ListSection | null = null;
+  const head = (section: ListSection): void => {
+    if (section === current) return;
+    current = section;
+    items.push({ html: sectionHeadHtml(section, counts.get(section)) });
   };
   const olderAt = (i: number): void => {
     if (painted.older?.at !== i) return;
-    head(NEEDS_TITLE.decide);
+    head('decide');
     items.push({ html: olderHtml(painted.older, icons) });
   };
   for (let i = 0; i < painted.rows.length; i++) {
@@ -381,7 +372,7 @@ function renderTopicRowsHtml(
     if (!row) continue;
     const t = row.t;
     olderAt(i);
-    if (row.depth === 0) head(groupKeyForRow(row, view, tab));
+    if (row.depth === 0) head(listSection(t, view));
     const needs = needsYou(t, view);
     const whatKey = t.stage ? NEEDS_WHAT[t.stage] : undefined;
     const attrs = needs && whatKey ? ` title="${text(`${tr(whatKey)}${t.line ? `: ${t.line}` : ''}`)}"` : '';
