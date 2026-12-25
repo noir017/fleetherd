@@ -14,6 +14,7 @@ and restarting the gateway.
 | an agent's [permission level](agents.md#permission-levels) | `agents[].permissions`, or `podPermissions` for an agent a host's pod declares | the levels that agent's harness has a mode for: `plan`, `ask`, `edits`, `auto`, `full` | immediately — running sessions switch mode, and the next request is answered the new way |
 | confirm sub-agent starts | `delegation.confirm` | `on`, `first`, `off` (default `on`) | immediately — the next `task-new` in a topic you talk to directly. `first` asks once per agent per conversation and remembers in memory only, so a restart, another conversation, or a change of tier asks again; a sub-agent's topic still confirms every time |
 | idle reclaim window | `session.idleTimeoutMs` | `off`, `15m`, `4h`, … | immediately |
+| [how long after which](scheduled-tasks.md#when-the-next-run-is-a-long-way-off) an agent is advised to use a new session for a scheduled prompt | `schedule.keepContextMs` | `5m`, `15m`, `30m`, `50m`, `2h`, any other duration, or `off` (default `50m`) | immediately — the next task an agent registers or changes |
 | conversation scope | `session.scope` | `per_thread`, `per_channel`, `per_user`, `shared` | after a restart |
 | live streaming | `stream.enabled` | `on`, `off` (default `off`) | immediately — the next reply |
 | confirm voice transcripts | `voice.confirm` | `on`, `off` (default `on`; only with a `voice:` block) | immediately — the next voice message |
@@ -27,6 +28,7 @@ and restarting the gateway.
 /setting                       →  the whole screen (a settings page in the web UI, buttons elsewhere)
 /setting idle                  →  what that one accepts, and its current value
 /setting idle 4h               →  set it, on any platform
+/setting keep-context 2h       →  how long after which a scheduled prompt should get a new session
 /setting model.cc opus         →  the model an agent starts its sessions with
 /setting permissions.cx ask    →  how much an agent may do without you
 /setting iterate.worker.agent cx   →  who does the work in an iteration
@@ -45,7 +47,7 @@ each row is changed in place with the control that fits it:
 
 - **on/off** (sub-agent confirmation, live streaming, the two voice switches) is a
   switch: one tap writes it;
-- **a short list** is a segmented control (idle reclaim: off, 15m, 1h, 4h, 12h) or a
+- **a short list** is a segmented control (idle reclaim: off, 15m, 1h, 4h, 12h; any other duration is typed, as `/setting idle 90m`) or a
   dropdown (default agent, conversation scope), written as soon as you pick;
 - **the agents** are cards under **Agents**, one per agent, under a heading per
   machine when they run on more than one. A card shows the agent's id, its harness

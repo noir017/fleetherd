@@ -13,6 +13,7 @@
 | 某个智能体的[权限等级](agents.md#权限等级) | `agents[].permissions`；主机 pod 声明的智能体写 `podPermissions` | 它的 harness 有对应模式的等级：`plan`、`ask`、`edits`、`auto`、`full` | 立即生效——运行中的会话马上切模式，下一个请求按新等级处理 |
 | 确认子代理开跑 | `delegation.confirm` | `on`、`first`、`off`（默认 `on`） | 立即 —— 你自己直接对话的话题里，下一个 `task-new` 生效。`first` 在每个对话里对每个智能体只问一次，且只记在内存里，重启、换一个对话或改动档位都会重新确认；子代理的话题每次都仍要确认 |
 | 空闲回收窗口 | `session.idleTimeoutMs` | `off`、`15m`、`4h` …… | 立即 |
+| [隔多久以上](scheduled-tasks.md#隔很久才运行时)的定时任务，劝智能体用新会话 | `schedule.keepContextMs` | `5m`、`15m`、`30m`、`50m`、`2h`、别的时长，或 `off`（默认 `50m`） | 立即 —— 智能体之后登记或修改的任务 |
 | 会话粒度 | `session.scope` | `per_thread`、`per_channel`、`per_user`、`shared` | 重启后 |
 | 流式输出 | `stream.enabled` | `on`、`off`（默认 `off`） | 立即 —— 下一条回复生效 |
 | 确认语音识别结果 | `voice.confirm` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |
@@ -26,6 +27,7 @@
 /setting                       →  整个设置面板（Web UI 是设置页，其他平台是按钮）
 /setting idle                  →  这一项当前是什么、接受什么
 /setting idle 4h               →  直接设，所有平台都能用
+/setting keep-context 2h       →  隔多久以上的定时任务，劝智能体用新会话
 /setting model.cc opus         →  某个智能体开新会话时用的模型
 /setting permissions.cx ask    →  智能体不经你同意能做多少事
 /setting iterate.worker.agent cx   →  迭代里由谁干活
@@ -41,7 +43,7 @@ Web UI 里 `/setting` 是一个设置页：话题列表底部 ⚙ 菜单里的 *
 Replies、Voice、Reviews、Iterations、General —— 每一行用适合它的控件就地修改：
 
 - **开关类**（确认子代理开跑、流式输出、两个语音开关）是开关，点一下就写入；
-- **短列表**是分段按钮（空闲回收：off、15m、1h、4h、12h）或下拉框（默认智能体、
+- **短列表**是分段按钮（空闲回收：off、15m、1h、4h、12h；别的时长直接输入，如 `/setting idle 90m`）或下拉框（默认智能体、
   会话粒度），选中即写入；
 - **智能体**在 **Agents** 下是一张张卡片，每个智能体一张；分布在多台机器上时按机器分组。
   卡片上是 id、harness（每种 harness 一个颜色，同种 harness 的卡片颜色相同）、模型和权限等级；

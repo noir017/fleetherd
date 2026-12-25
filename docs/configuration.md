@@ -51,6 +51,9 @@ session:
   scope: per_thread           # per_thread|per_channel|per_user|shared
   idleTimeoutMs: 3600000      # stop an idle conversation's agent process after 1h; 0 = never
 
+schedule:                     # optional
+  keepContextMs: 3000000      # a prompt an agent schedules into an existing conversation more than 50m after its last run: turned down once, a new session advised; 0 = never
+
 access:
   allowFrom: ["discord-main:123456"]   # <instanceId>:userId; empty = anyone
 
