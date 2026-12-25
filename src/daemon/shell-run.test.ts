@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
 import { loadConfig, readConfig } from '../config/load.js';
-import { beganAt, endUnfinished, runBashCommand } from './shell-run.js';
+import { beganAt, endUnfinished, runBashCommand, unfinishedOver } from './shell-run.js';
 
 /**
  * A scheduled command that runs on the gateway's own machine gets the gateway's environment, minus
@@ -119,6 +119,32 @@ describe.skipIf(process.platform !== 'linux')('a command that a gateway process 
     expect(`${pid}\n`).toBe(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
     expect(began).toMatch(/^\d+@[0-9a-f-]{36}$/);
     expect(fs.existsSync(record)).toBe(false);
+  });
+
+  it('is waited for until it is over, its time is up or nobody wants to any more, and is never touched by that', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const child = spawn('sleep', ['300'], { stdio: 'ignore', detached: true });
+    const over = new Promise((r) => child.on('exit', r));
+    const line = `${child.pid} ${beganAt(child.pid!)}`;
+    const [none, long] = [new AbortController().signal, 60_000];
+    try {
+      fs.writeFileSync(record, `${line}0`);
+      await unfinishedOver(record, long, none);
+      fs.writeFileSync(record, line);
+      await unfinishedOver(record, 50, none);
+      await unfinishedOver(record, long, AbortSignal.timeout(50));
+      expect([beganAt(child.pid!), fs.readFileSync(record, 'utf8')]).toEqual([line.split(' ')[1], line]);
+      let waits = true;
+      const waited = unfinishedOver(record, long, none).then(() => (waits = false));
+      await new Promise((r) => setTimeout(r, 400));
+      expect(waits).toBe(true);
+      child.kill('SIGKILL');
+      await waited;
+    } finally {
+      child.kill('SIGKILL');
+      await over;
+      vi.restoreAllMocks();
+    }
   });
 
   it('is ended by its own process group, and only while the process on record is still that one', async () => {

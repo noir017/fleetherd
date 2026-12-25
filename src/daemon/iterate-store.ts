@@ -187,7 +187,8 @@ const RoutineSchema = z
   .strict();
 
 const PAUSES = ['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic'] as const;
-const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict().optional();
+const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict();
+const PauseSchema = pauseFor(z.enum([...PAUSES, 'after']));
 
 const IterationSchema = z
   .object({
@@ -217,7 +218,7 @@ const IterationSchema = z
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
-    pause: pauseFor(z.enum([...PAUSES, 'after'])),
+    pause: PauseSchema.extend({ over: PauseSchema.optional() }).optional(),
     direction: z.object({ text: z.string(), version: z.number().int(), at: z.number(), by: z.enum(['person', 'main']) }).strict(),
     page: z.object({ text: z.string(), at: z.number() }).strict().optional(),
     pageSeen: z.object({ main: z.string().optional(), pick: z.string().optional() }).strict().optional(),
@@ -312,7 +313,7 @@ const IterationSchema = z
   })
   .strict();
 
-const LastSchema = IterationSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)) });
+const LastSchema = IterationSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)).optional() });
 
 const OlderSchema = LastSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),

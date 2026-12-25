@@ -1136,10 +1136,10 @@ function owesAfter(d: Draft, n: number, sha: string, taken: boolean): void {
   d.it.after = { sha, jobs: [...(owed?.jobs ?? []), n], at: owed?.at ?? d.now };
 }
 
-/** A failure is a pause, also over one there is: the person has to hear of it. One that goes through ends the pause for the last. */
+/** A failure is a pause, also over one there is: the person has to hear of it. One that goes through ends that pause and no other. */
 function afterOver(d: Draft, { ok, note }: Extract<IterateEvent, { type: 'afterOver' }>): void {
   const { it, now } = d;
-  const { after } = it;
+  const { after, pause: was } = it;
   if (!after) return;
   delete it.after;
   const result = { ok, at: after.ran ?? now, end: now, ...(note ? { note: clip(note, ITERATE.noteChars) } : {}) };
@@ -1147,9 +1147,16 @@ function afterOver(d: Draft, { ok, note }: Extract<IterateEvent, { type: 'afterO
     const rec = it.recent.find((r) => r.key === String(n));
     if (rec) log(d, { ...rec, after: result });
   }
-  if (ok) return it.status === 'paused' && it.pause?.why === 'after' ? resume(d) : undefined;
-  if (it.status === 'ended') d.say.push({ kind: 'afterFailed', note: result.note ?? '' });
-  else pause(d, 'after', result.note);
+  if (ok) {
+    if (was?.why !== 'after') return;
+    if (!was.over) return resume(d);
+    it.pause = was.over;
+    return;
+  }
+  if (it.status === 'ended') return void d.say.push({ kind: 'afterFailed', note: result.note ?? '' });
+  pause(d, 'after', result.note);
+  const over = was?.why === 'after' ? was.over : was;
+  if (over) it.pause!.over = over;
 }
 
 function shelve(d: Draft, item: IterateEntry, state: ShelfState, note?: string): void {

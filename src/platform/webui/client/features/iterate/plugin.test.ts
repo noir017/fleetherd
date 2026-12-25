@@ -1696,6 +1696,11 @@ describe('what the jobs took', () => {
     await moves(9);
     expect(now()).toContain('did not go through, for #12. Once it does, the iteration goes on.');
     expect(p.el.textContent).toMatch(/Paused: the command that runs once work is in did not go through[^]*no route/);
+    // It was paused before that for something else, which running it again does not settle.
+    r.panel.change('abc123', (d) => void (d.row.pause!.over = { why: 'foreign', at: NOW - MIN }));
+    await moves(10);
+    expect(now()).toContain('The iteration was paused before that, and stays paused when it does.');
+    expect(p.el.textContent).toMatch(/did not go through\. Paused already before that: a change got into main around it/);
     await p.tap('[data-it-over] [data-it-act="after"]');
     expect(r.panel.calls.at(-1)).toBe('after abc123 {"op":"after"}');
     expect(now()).toBe('The command once work is in is up next, for #12.');
@@ -1704,7 +1709,7 @@ describe('what the jobs took', () => {
       delete d.row.after;
       delete d.settings.after;
     });
-    await moves(10);
+    await moves(11);
     expect(p.$('[data-it-after]')).toBeNull();
   });
 

@@ -3,6 +3,7 @@ import type {
   EvidenceFile,
   IterateAsk,
   IterateEntry,
+  IteratePause,
   IterateRecord,
   IterateRoutine,
   IterateSettings,
@@ -10,7 +11,6 @@ import type {
   IterateStatus,
   Iteration,
   JobTopics,
-  PauseWhy,
   Phase,
   Role,
   RoleChoice,
@@ -881,7 +881,7 @@ export interface IteratePanelRow {
   phase: Phase;
   /** Why nothing moves, and until when. `turn` is an agent at work: `role` says whose. */
   wait?: { why: WaitWhy; role?: Role; until?: number };
-  pause?: { why: PauseWhy; note?: string; at: number };
+  pause?: IteratePause & { over?: IteratePause };
   item?: { n: number; title: string; sentBack: number; since: number };
   /** Finished jobs waiting for the person. */
   waiting: number;

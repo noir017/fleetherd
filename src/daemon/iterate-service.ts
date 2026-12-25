@@ -45,7 +45,7 @@ import type { ConversationId, TurnUsage, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
-import { CalledOff, commandRunner, IterateCopies, scrub, type CopyName, type RunCommand } from './iterate-git.js';
+import { CalledOff, COMMAND_MS, commandRunner, IterateCopies, scrub, type CopyName, type RunCommand } from './iterate-git.js';
 import { pageResult, recordsResult, savePage, writePageResult } from './iterate-page.js';
 import type { IterateStore } from './iterate-store.js';
 import { IterateTopics, type Seat } from './iterate-topics.js';
@@ -222,8 +222,8 @@ export class IterateService {
 
   start(): void {
     for (const it of this.deps.store.list()) {
-      // Started by the process before this one, which did not live to say what came of it. Never again without the person.
-      if (it.after?.ran !== undefined) this.dispatch(it.id, { type: 'afterOver', ok: false, note: tIterate(localeOf(this.deps.config), 'after.restart') });
+      // First in line for the copy it runs in.
+      if (it.after?.ran !== undefined) void this.afterLeft(it, it.after.ran);
       this.poke(it.id);
       void this.topics.paint(it.id);
     }
@@ -1391,6 +1391,21 @@ export class IterateService {
     }
   }
 
+  /**
+   * Begun by the process before this one, which did not live to say what came of it: never again without the
+   * person. It may go on without that process, and until it is over it is one that runs like any other.
+   */
+  private async afterLeft(it: Iteration, ran: number): Promise<void> {
+    try {
+      await this.inCopy(it.id, 'merge', undefined, (signal) => this.copiesOf(it).afterLeft(ran + COMMAND_MS - this.deps.clock.now(), signal));
+    } catch (e) {
+      // The next process's to tell of, or `remove`'s.
+      if (e instanceof CalledOff) return;
+      console.warn(`[iterate] ${it.id}: the command that ran when the gateway went away could not be looked for: ${messageOf(e)}`);
+    }
+    this.afterEnds(it.id, false, tIterate(localeOf(this.deps.config), 'after.restart'));
+  }
+
   private afterEnds(id: string, ok: boolean, note: string): void {
     this.afterTries.delete(id);
     if (!ok) console.warn(`[iterate] ${id}: the command that runs once work is in did not go through: ${note.slice(-500)}`);
@@ -1657,6 +1672,8 @@ export class IterateService {
       }
       for (const a of this.aborts.values()) if (a.id === id) a.ctl.abort();
       await Promise.allSettled([...this.locks].filter(([key]) => key.startsWith(`${id}/`)).map(([, run]) => run));
+      // Called off by that. Not told of once the rest is done: with the machine away that is a long wait, or comes to nothing.
+      if (this.deps.store.get(id)?.after?.ran !== undefined) this.afterEnds(id, false, tIterate(localeOf(this.deps.config), 'after.deleted'));
       await this.letGo(this.deps.store.get(id) ?? over);
       let left: string | undefined;
       if (this.deps.machine(it.project.host)) left = await this.copiesOf(it).remove();

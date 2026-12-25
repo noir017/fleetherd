@@ -10,7 +10,7 @@ import type { RemoteHost } from '../remote/host.js';
 import { COPY_MS, CopyError, FETCH, GIT_LOCATION, GitError, gitIn, inTurn, IterateRepo, lines, NET_MS, scrub, type GitOpts, type Out } from './iterate-repo.js';
 import { findStrays } from './iterate-strays.js';
 import { COPY_DEPS, copyDir, COPY_DIRS, DELETE, EMPTY, INSTALLED, LEAVE, STILL, type CopyName } from './iterate-tree.js';
-import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, unfinishedOver, type BashRunResult } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace, WorkspaceWriteExpect } from './workspace.js';
 
@@ -29,6 +29,8 @@ export type { CopyName } from './iterate-tree.js';
  * for each line of jobs `work` and `check`.
  */
 
+/** Where the person's command for once work is in runs. */
+const AFTER_IN: CopyName = 'merge';
 export const COMMAND_MS = 30 * 60_000;
 /** Times the project's branch may move between the merge and the push before the job goes to the shelf. */
 const PUSH_TRIES = 3;
@@ -736,16 +738,24 @@ export class IterateCopies {
   async after(sha: string, o: AfterOptions): Promise<CheckRun> {
     this.latest = o.main;
     try {
-      const failed = await this.dependencies('merge', sha, o.setup, o.signal);
+      const failed = await this.dependencies(AFTER_IN, sha, o.setup, o.signal);
       if (failed) throw new Error(`${failed.command}\n${failed.output}`);
       const command = o.begins();
-      const r = await this.bash(command, 'merge', o.signal, o.env);
+      const r = await this.bash(command, AFTER_IN, o.signal, o.env);
       const ok = r.exitCode === 0 && !r.timedOut;
-      const how = r.timedOut || !r.tail.trim() ? '' : `${r.exitCode === null ? 'ended by a signal' : `exit ${r.exitCode}`}\n`;
+      const how = r.timedOut || !r.tail.trim() ? '' : `${endOf(r)}\n`;
       return { command, ok, output: ok ? '' : `${how}${outputOf(r)}` };
     } finally {
-      if (!o.signal.aborted) await this.trim(EMPTY, 'merge');
+      if (!o.signal.aborted) await this.trim(EMPTY, AFTER_IN);
     }
+  }
+
+  /** The run of it that an earlier gateway process began, until that is over, for `ms` at most. Whatever is done in the copy before that would end it in the middle. */
+  async afterLeft(ms: number, signal: AbortSignal): Promise<void> {
+    const record = this.recordOf(AFTER_IN);
+    if (record) await unfinishedOver(record, ms, signal);
+    if (signal.aborted) throw new CalledOff();
+    await this.endCommand(AFTER_IN);
   }
 
   // ── landing ──
@@ -840,5 +850,7 @@ const shownAs = (at: string, setup: string | undefined): string => `${at}\0${set
 
 function outputOf(r: BashRunResult): string {
   const tail = scrub(r.tail.trim()).slice(-CHECK_TAIL);
-  return r.timedOut ? `(stopped after ${COMMAND_MS / 60_000} minutes)\n${tail}` : tail || `exit ${r.exitCode}`;
+  return r.timedOut ? `(stopped after ${COMMAND_MS / 60_000} minutes)\n${tail}` : tail || endOf(r);
 }
+
+const endOf = (r: BashRunResult): string => (r.exitCode === null ? 'ended by a signal' : `exit ${r.exitCode}`);

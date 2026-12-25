@@ -405,15 +405,26 @@ service, build a preview.
   **Delete…** stops it.
 - **When it fails**, by any exit code but 0 or because its time is up, the iteration pauses and notifies you, with the end
   of what it printed. **Go on** does not run it again. **Run it again** does: for the same jobs, at the same commit, with
-  the command as it is in **Settings** now. Once it goes through, the iteration goes on.
+  the command as it is in **Settings** now. Once it goes through, the iteration goes on, unless it was paused for
+  something else before the failure. It then stays paused for that, and the page names both reasons.
 - **It never runs twice by itself.** A restart or an update of the gateway waits for it, half an hour at most. When the
   gateway is gone in the middle all the same, nobody knows how far it got: that counts as failed, so look before you
-  run it again. Only when it could not be started, because installing failed, is it tried again after 1, 5 and 15 minutes.
+  run it again. Where the command goes on without the gateway, it is let finish first, and the page says until then that it
+  runs. Only when it could not be started, because installing failed, is it tried again after 1, 5 and 15 minutes.
 
 Tap a job under **Done** to see whether it ran for that one, for how long, and what it printed when it failed.
 
-A command that restarts the gateway itself has to let that go on without it, or each waits for the other:
-`setsid ./update.sh > update.log 2>&1 < /dev/null &`.
+What is to go on after the command, a server or a script that restarts the gateway itself, has to be let go of:
+
+```bash
+cd ~/app; setsid ./update.sh > ~/update.log 2>&1 < /dev/null &
+```
+
+- **Its output has to go somewhere else.** With a plain `./server &` on the gateway's own machine, the command is not over
+  before the server is: everything waits until the 30 minutes are up, the server is stopped, and that counts as failed.
+  And a command that waits for the gateway to restart is waited for by the gateway.
+- **The script, the directory it works in and its log have to be outside the copy**, which is cleared as soon as the
+  command is over.
 
 ## When something is wrong
 

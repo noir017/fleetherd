@@ -122,6 +122,29 @@ describe('the command for once work is in', () => {
     expect(after(it, { type: 'after' }).it, 'nothing to run again').not.toHaveProperty('after');
   });
 
+  const stands = (it: Iteration): unknown => [it.status, it.pause];
+
+  it.each<[string, IterateEvent]>([
+    ['commits that went around it', { type: 'problem', why: 'foreign', note: 'abc1234 sneaked in' }],
+    ['the person', { type: 'pause' }],
+    ['the main agent', { type: 'handIn', hand: { kind: 'pause', why: 'they asked for it' }, from: 'main' }],
+  ])('gives back the pause it came on top of once it goes through, however often it failed: %s', (_who, ev) => {
+    const paused = after(iteration(2), ev).it;
+    const failed = after(paused, ...accept(1), lands(1), RUN, broke, { type: 'after' }, RUN, broke).it;
+    expect(failed.pause).toMatchObject({ why: 'after', over: paused.pause });
+    const { it, say } = after(failed, { type: 'after' }, RUN, went);
+    expect([stands(it), say]).toEqual([['paused', paused.pause], []]);
+    // To go on is the person's word, for all that stands there.
+    for (const from of [it, failed]) expect(stands(after(from, { type: 'resume' }).it)).toEqual(['running', undefined]);
+  });
+
+  it('goes on by itself where what it was paused for before that is settled by then', () => {
+    const failed = after(iteration(ITERATE.shelfMax + 1), ...accept(1), lands(1), RUN, broke).it;
+    expect(failed.pause).toMatchObject({ why: 'after', over: { why: 'shelf' } });
+    expect(after(failed, { type: 'after' }, RUN, went).it.pause).toEqual(failed.pause!.over);
+    expect(stands(after(failed, ...accept(2), lands(2), RUN, went).it)).toEqual(['running', undefined]);
+  });
+
   it('does not end a pause for anything else', () => {
     const { it } = after(iteration(1), ...accept(1), lands(1), RUN, { type: 'pause' }, went);
     expect([it.status, it.pause?.why]).toEqual(['paused', 'person']);

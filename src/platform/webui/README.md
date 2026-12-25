@@ -1602,7 +1602,8 @@ next is there. A job that is listed above has a line in the log already, and is 
 **The command for once work is in** (`after.ts`) is told of from `IteratePanelRow.after`, the daemon's own state: owed, or running
 since `ran`. That it failed, and can be run again, is worked out from the records by the function the daemon asks
 too (`core/iterate-after.ts` `failedAfter`), and so is the last step of a job's record. The end of an output is what
-counts, so a long one is drawn from there, there and in the notice of a pause (`column-reverse` in `iterate.css`).
+counts, so a long one is drawn from there, there and in the notice of a pause (`column-reverse` in `iterate.css`), and the
+line in the list of topics has how it ended and the last line of it (`iterate-stage.ts` `commandLine`).
 
 **A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
 `WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is

@@ -935,17 +935,17 @@ left running does so only while nothing is committed or handed in. A hand-in end
 
 **The person's command for once work is in** (`settings.after`; `runAfter`) comes right after the landings, in the same queue
 for `merge/`, so nothing is merged while it runs, and nothing else waits for it. Where it runs is said in one place,
-`IterateCopies.after`: put at the commit with its dependencies like anything that is judged there, and emptied afterwards.
+`AFTER_IN` of `iterate-git.ts`: put at the commit with its dependencies like anything that is judged there, and emptied afterwards.
 
 - **Until `begins` was asked it did not run**, and whatever went wrong is tried again like a landing (`afterFails`): the
   machine is waited for, an install that fails is tried again three times, and a job taken meanwhile goes in first.
 - **From there on it is never started again by the gateway.** That it is begun has to be on the disk first, and synced
   (`IterateStore.holds`), or it is not. An answer that does not come is a failure that says so: the
-  link to the host is gone for good, or the process is. The next process finds `ran` with no result (`start`). What was cut off
-  with a killed gateway may still be running. It is let finish, and ended only when its copy is used again (`endUnfinished`),
-  so never are there two.
+  link to the host is gone for good, or the process is. The next process finds `ran` with no result (`start`). One that goes on
+  without its gateway is waited for first (`afterLeft`), at the head of the queue for the copies and shown as running: whoever
+  opens a copy next ends what still runs there (`endUnfinished`), in the middle of a deployment too.
 - **A restart waits for it** (`commandsRunning`, `restart-drain.ts`), as for a scheduled command on this machine: a check can
-  be done over, this cannot. Deleting the iteration ends it; pausing and ending do not. An iteration that has ended has nothing to pause: there a failure
+  be done over, this cannot. Deleting the iteration ends it, which goes on record at once (`remove`), because the deletion can hang on a machine that is away, or fail; pausing and ending do not. An iteration that has ended has nothing to pause: there a failure
   is told in the main topic alone.
 
 **What it may do to the project** (`iterate-git.ts`, where each rule stands beside its command). The

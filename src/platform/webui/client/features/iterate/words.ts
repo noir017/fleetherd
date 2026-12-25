@@ -131,7 +131,10 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
 };
 
 export function pauseText(row: IteratePanelRow): string {
-  return row.pause ? tr(PAUSES[row.pause.why], { branch: row.project.branch }) : '';
+  const { pause } = row;
+  if (!pause) return '';
+  const say = (why: keyof typeof PAUSES): string => tr(PAUSES[why], { branch: row.project.branch });
+  return pause.over ? tr('iter.pause.over', { why: say(pause.why), before: say(pause.over.why) }) : say(pause.why);
 }
 
 function waitText(row: IteratePanelRow, now: number): string | undefined {

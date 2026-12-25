@@ -862,6 +862,7 @@ export const enExtras = {
   'iterate.after.runs': 'The command once work is in is running, for {jobs} · {time}. What needs a copy of the project waits for it.',
   'iterate.after.failed': 'The command once work is in did not go through, for {jobs}.',
   'iterate.after.failedPaused': 'The command once work is in did not go through, for {jobs}. Once it does, the iteration goes on.',
+  'iterate.after.failedOver': 'The command once work is in did not go through, for {jobs}. The iteration was paused before that, and stays paused when it does.',
   'iterate.after.again': 'Run it again',
   'iterate.after.stepFailed': 'did not go through',
   'iterate.after.stepOwed': 'up next',
