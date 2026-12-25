@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.120.0] - 2026-12-25
+
 ### Added
 
 - **Ask for a job on an iteration's list from any topic.** Until now a job got there only if you went to the iteration's page
