@@ -288,7 +288,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'When a sub-agent finishes, fails or asks something, you are told here in a message beginning `[sub-agent updates]`, which says how many are still working. Its questions are the person\'s to answer in its topic unless they are only about what your task meant.',
       'A topic is the id `tasks` and the updates print. task-send, task-read, task-status and task-stop act only on topics this conversation opened.',
       '`tasks` shows what a working sub-agent is doing now: the tool it is running, its step count, how long the turn has gone and its context. `task-status` is one topic in detail, with its last three tool calls. `task-read <topic>` reads its messages from the conversation library (newest 10 by default; `--limit <n>` for more), cut at 1500 characters each; `--tail 20` keeps the last 20 lines of each message, `--full` raises the cut, `--role`/`--turn`/`--turns`/`--since`/`--grep` select rows as they do for `sessions read`.',
-      '`task-read <topic> --reply` is the last turn that ended normally, its reply whole — what a finished sub-agent concluded. `--turn <n>` is one turn\'s record, including the whole error when it failed. A cut update card names the turn it quoted (`--turn <n>`): read that one, not `--turn last` — the topic may have run again since.',
+      '`task-read <topic> --reply` is the last turn that ended normally and said something, its reply whole — what a finished sub-agent concluded, whatever tools it ran by itself afterwards. `--turn <n>` is one turn\'s record, including the whole error when it failed. A cut update card names the turn it quoted (`--turn <n>`): read that one, not `--turn last` — the topic may have run again since.',
       'task-send only reaches a turn that is still running when the harness accepts input mid-turn (claude and codex do; agy does not). The answer says which happened: joined, queued behind the turn, or started. To redirect a harness that is not listening, `--interrupt` stops the turn and sends the message as the next one — its context is kept.',
       '`task-send <topic> --forward <other>` sends <text> with <other>\'s last normally-ended reply attached whole, under a heading naming the topic and its turn: a review verdict reaches the agent that must act on it without being retyped. Both topics must be ones this conversation opened; a topic with no normally-ended reply yet is refused.',
       '`task-new --review-by <agent> --review "<what to check>"` gives a part that changes code a review that runs without you: whenever one of its turns ends with new commits in its directory, the reviewer gets your --review text (the first time), the author\'s reply and the commit range, in a topic of its own beside it. The reviewer ends its turn with `fleetherd task-verdict pass|nits|changes`: pass ends the loop; nits sends its reply to the author to fix, with no further review; changes sends it back, and the author\'s fix returns to the same reviewer — at most --rounds times (default 3). You are told once, when it passes or when the loop stops: a turn that ends with no new commits, a review with no verdict, the rounds used up, a failure or question, the person writing in either topic, task-stop. Leave --review-by out for parts that change nothing or need no review. The reviewer must be on the author\'s machine; the person confirms both on one card.',
@@ -716,7 +716,7 @@ export const READ_FILTER_OPTIONS: ReverseOption[] = [
   {
     flags: '--turn <which>',
     description:
-      'last | done (the newest turn of this agent and generation that ended normally) | a turn number (1 = the first)',
+      'last | done (the last turn of this agent and generation that ended normally and said something) | a turn number (1 = the first)',
   },
   {
     flags: '--turns <n>',
@@ -1153,7 +1153,7 @@ function buildScheduleLog(id: string, opts: Record<string, unknown>): IpcAction 
 }
 
 /**
- * `sessions read --reply`: task-read's name for "the last turn that ended normally, and its reply",
+ * `sessions read --reply`: task-read's name for "the last turn that ended normally and said something",
  * as the selection it is made of. Stands alone, like task-read's own — a filter beside it would
  * name a different answer.
  */
@@ -1924,7 +1924,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--around <message>', description: 'read: a message id from a search hit, to read around', parse: idArg('--around') },
       { flags: '--window <n>', description: 'read: messages on each side of --around (default 10)', parse: intArg('--window') },
       { flags: '--full', description: 'read: accepted for task-read\'s sake; a read is already whole' },
-      { flags: '--reply', description: 'read: the last turn that ended normally, and its reply — the same as --turn done --role agent' },
+      { flags: '--reply', description: 'read: the reply of the last turn that ended normally and said something — the same as --turn done --role agent' },
       // Shared with task-read, which has no actions; here they are read's, and say so.
       ...READ_FILTER_OPTIONS.map((o) => ({ ...o, description: `read: ${o.description ?? ''}` })),
       SESSIONS_READ_TAIL,
@@ -2173,7 +2173,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--tail <n>', description: 'the last n lines of each message — what it is doing now, without the earlier ones', parse: intArg('--tail') },
       {
         flags: '--reply',
-        description: 'the last turn that ended normally, and its reply whole (stands alone: it selects the turn itself)',
+        description: 'the reply of the last turn that ended normally and said something, whole (stands alone: it selects the turn itself)',
       },
       ...READ_FILTER_OPTIONS,
     ],

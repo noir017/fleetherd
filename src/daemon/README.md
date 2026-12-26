@@ -1560,7 +1560,8 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   Start opens each part with `ConversationRegistry.openTask` (`createThread` with `under`), whose
   `handTo` shows the text under a `↳ From [parent]` header and ingests it with `DELEGATE_SENDER`.
   `task-send --forward <topic>` resolves that topic through `child` too, reads its last
-  normally-ended reply (the turn `task-read --reply` answers with), posts it first as a `report`
+  normally-ended reply (the turn `task-read --reply` answers with: background turns that said nothing
+  after it are passed over), posts it first as a `report`
   bubble — line-based, so the page folds it — and appends it, under a heading naming the topic and
   turn, to what the agent reads. Both topics must be ones this conversation opened.
 - The review loop (`task-new --review-by`, `ReviewLoop` in delegation.ts) takes over the ends of
@@ -1571,7 +1572,8 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   recorded during it. New commits open the reviewer (`openTask` with `forward`) or hand it the
   increment (`handTo` with no text, only the forward); the verdict goes back the same way. The parent
   is told through the ordinary `queueUpdates` — once at the end, about both topics, or with a `note`
-  when the loop holds (no commit, no reply). `personWrote`, `task-stop`, `/stop` and "End agent"
+  when the loop holds (no commit, no reply in the turn that ended — `forwardable`'s `latest`: the
+  last round's words never go out as this round's). `personWrote`, `task-stop`, `/stop` and "End agent"
   disarm it. Persisted atomically (0600) in `<configDir>/review-loops.json` (`review-loop-store.ts`)
   and restored at startup (dropping loops whose topics no longer exist, and re-arming `owed` for
   active loops so post-restart turns still advance the loop).
@@ -1619,7 +1621,9 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   `failed` end whose kept turn is no later is settled off the card, unless the person wrote there.
 - `task-read` reads the library, not the platform's own history: the same rows and the same
   `READ_FILTER_OPTIONS` as `sessions read`, plus its own `--tail` (the last lines of each message)
-  and `--reply` (the last normally-ended turn's reply, whole). `--turn` carries that turn's record,
+  and `--reply` (the reply of the last turn that ended normally and said something, whole; a turn
+  asked for after it that was refused or ended without a word is named in the note, `askedSince`).
+  `--turn` carries that turn's record,
   including the failure detail, which is why `history` is a Delegation dep.
 
 `/super` is not the daemon's: it is the bundled `super` skill (`skill-super/`), linked beside

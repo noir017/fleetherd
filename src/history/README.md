@@ -102,14 +102,18 @@ exclusive), `grep` (text, this conversation only), `tail` (newest n tool lines, 
 `role: 'tool'`, or newest n matching rows for any role / unfiltered) and `limit` (the newest n rows, any role — `task-read`'s default 10). They combine
 with AND, except `since` with `turn`/`turns`/`tail`/`limit`: those read from the newest end and
 `since` resumes forward from an id, so the combination is refused rather than given one of the two
-meanings. `done`
-means the newest normally-ended turn of the conversation's CURRENT context, which the daemon
-passes as `current(key)` — the live binding and the generation `/new`/`/cd` last set. Inferring
-it from the newest turn row is wrong exactly after `/new`: that row is the generation the person
-just discarded. A `/new` followed by an agent switch starts a new context, and its "last
-completed turn" must not be the previous agent's answer; when nothing has finished there yet the
-read is empty with a note saying so. Explicit `turn` numbers and `turns` are not scoped — they
-ask for a turn, not for "the last one". A filtered result adds each row's turn number, that
+meanings. `done` means the last turn that ended normally and said something (an `agent` row) in the
+conversation's CURRENT context, which the daemon passes as `current(key)` — the live binding and the
+generation `/new`/`/cd` last set. Inferring it from the newest turn row is wrong exactly after
+`/new`: that row is the generation the person just discarded. A `/new` followed by an agent switch
+starts a new context, and its "last completed turn" must not be the previous agent's answer; when
+nothing has finished there yet the read is empty with a note saying so. Turns that said nothing are
+passed over because an agent goes on by itself after its reply — a background task ends, it runs a
+tool — and every such burst is a turn: `--reply` came back empty while the conclusion stood one turn
+earlier (2026-12-25). When no turn said anything, `done` is the one that ended last, with a note.
+`lastAskedTurn` is the newest turn that is not `background`: what tells a caller of `done` that
+something was asked after the reply it got. Explicit `turn` numbers and `turns` are not scoped —
+they ask for a turn, not for "the last one". A filtered result adds each row's turn number, that
 turn's outcome and agent; the unfiltered result keeps its original five fields because
 `sessions read <id>` must not change under anyone.
 

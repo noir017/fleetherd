@@ -72,12 +72,13 @@ function seedTurn(
   key: string,
   rows: Array<{ role: 'user' | 'agent' | 'tool'; text: string }>,
   outcome: 'done' | 'refused' | 'failed' | 'stopped' | 'running' = 'done',
-  detail = ''
+  detail = '',
+  trigger: 'delegate' | 'background' = 'delegate'
 ): number {
   const at = seedClock;
   seedClock += 60_000;
   const sid = store.session({ key, platform: 'web', agent: 'cc', at })!;
-  const turn = store.startTurn(sid, { agent: 'cc', generation: 0, trigger: 'delegate', at })!;
+  const turn = store.startTurn(sid, { agent: 'cc', generation: 0, trigger, at })!;
   rows.forEach((row, i) =>
     store.message(sid, { ts: at + i * 1_000, role: row.role, kind: 'subagent', text: row.text, turn })
   );
@@ -85,6 +86,12 @@ function seedTurn(
     store.endTurn(turn, { outcome, at: at + rows.length * 1_000, ...(detail ? { detail } : {}) });
   }
   return turn;
+}
+
+/** What an agent does by itself after its reply: one tool call, and `said` when it says something too. */
+function seedBurst(store: HistoryStore, key: string, said?: string): number {
+  const rows = [{ role: 'tool' as const, text: 'Bash: tail build.log' }, ...(said === undefined ? [] : [{ role: 'agent' as const, text: said }])];
+  return seedTurn(store, key, rows, 'done', '', 'background');
 }
 
 const P = 'web#main#aaaaaaaa';
@@ -1308,6 +1315,17 @@ describe('Delegation: acting on the topics it opened, and only those', () => {
     ).rejects.toThrow(/nothing to forward from "c2000000"/);
   });
 
+  it('--forward carries the reply --reply reads, past the background turns that said nothing after it', async () => {
+    const r = await withTwoChildren();
+    seedTurn(r.history, 'web#main#c2000000', [{ role: 'agent', text: 'Verdict: merge.' }]);
+    seedBurst(r.history, 'web#main#c2000000');
+    const read = (await r.d.handle(P, { kind: 'task-read', topic: 'c2000000', reply: true })) as TaskReadResult;
+    await r.d.handle(P, { kind: 'task-send', topic: 'c1000000', text: 'Go.', forward: 'c2000000' });
+    const call = r.calls.find(([c]) => c === 'handTo')![1] as { forward?: { heading: string; text: string } };
+    expect(call.forward).toMatchObject({ heading: '↳ Forwarded from "part" · web:main/c2000000 · turn 1', text: 'Verdict: merge.' });
+    expect(read.reply).toMatchObject({ turn: 1, text: call.forward!.text });
+  });
+
   it('--forward says the library is unavailable rather than forwarding nothing', async () => {
     const r = rig({ noHistory: true });
     await r.d.handle(P, task('cc', 'a'));
@@ -1560,6 +1578,56 @@ describe('Delegation: seeing what a sub-agent is doing', () => {
     const read = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', turn: '2' })) as TaskReadResult;
     expect(read.messages.map((m) => m.outcome)).toEqual(['refused']);
     expect(read.turn).toMatchObject({ turn: 2, outcome: 'refused' });
+  });
+
+  it('--reply passes over the background turns that said nothing after the reply', async () => {
+    const r = await withChild();
+    const key = 'web#main#c1000000';
+    const long = `结论 甲\n${'r'.repeat(30_000)}`;
+    const read = async () => (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', reply: true })) as TaskReadResult;
+    seedTurn(r.history, key, [{ role: 'user', text: 'go' }, { role: 'agent', text: long }]);
+    seedBurst(r.history, key);
+    expect(await read()).toEqual({ topic: 'c1000000', messages: [], reply: { turn: 1, at: expect.any(String), text: long } });
+    seedBurst(r.history, key);
+    seedBurst(r.history, key);
+    expect((await read()).reply).toMatchObject({ turn: 1, text: long });
+    // One that spoke is the newest reply.
+    seedBurst(r.history, key, 'The build is green.');
+    seedBurst(r.history, key);
+    expect((await read()).reply).toMatchObject({ turn: 5, text: 'The build is green.' });
+  });
+
+  it('--reply still names a refusal, and a turn asked for that said nothing, behind a background turn', async () => {
+    const r = await withChild();
+    const key = 'web#main#c1000000';
+    const read = async () => (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', reply: true })) as TaskReadResult;
+    seedTurn(r.history, key, [{ role: 'agent', text: 'This request was blocked.' }], 'refused');
+    seedBurst(r.history, key);
+    const none = await read();
+    expect(none.reply).toBeUndefined();
+    expect(none.note).toMatch(/^turn 1 was refused by the model .* turn 2 ended normally without a reply$/);
+
+    seedTurn(r.history, key, [{ role: 'agent', text: 'first reply' }]);
+    seedTurn(r.history, key, [{ role: 'agent', text: 'This request was blocked.' }], 'refused');
+    seedBurst(r.history, key);
+    const older = await read();
+    expect(older.reply).toMatchObject({ turn: 3, text: 'first reply' });
+    expect(older.note).toMatch(/^turn 4 was refused by the model/);
+
+    // Asked again, and it ended with nothing said: the older reply is not its answer.
+    seedTurn(r.history, key, [{ role: 'user', text: 'again' }]);
+    seedBurst(r.history, key);
+    const silent = await read();
+    expect(silent.reply).toMatchObject({ turn: 3, text: 'first reply' });
+    expect(silent.note).toBe('turn 6 ended normally without a reply; this one is from before it');
+  });
+
+  it('--reply says there is none when no turn that ended normally said anything', async () => {
+    const r = await withChild();
+    seedTurn(r.history, 'web#main#c1000000', [{ role: 'user', text: 'go' }]);
+    seedBurst(r.history, 'web#main#c1000000');
+    const reply = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', reply: true })) as TaskReadResult;
+    expect(reply).toEqual({ topic: 'c1000000', messages: [], note: 'turn 2 ended normally without a reply' });
   });
 
   it('--turn last carries a failed turn’s whole error, which the card could not', async () => {
@@ -3326,6 +3394,40 @@ describe('Delegation: the review loop (task-new --review-by)', () => {
     r.clock.advance(CARD_DELAY_MS);
     expect(prompts(r)).toHaveLength(2);
     expect(prompts(r)[1]).toContain('reviews web:main/c1000000: passed');
+  });
+
+  it('acts on a verdict whose reviewer ran a background turn after it, saying nothing', async () => {
+    const { r, heads } = await loopRig();
+    heads.set(W, sha('b'));
+    await ends(r, W, 'Built.');
+    await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
+    seedTurn(r.history, R, [{ role: 'agent', text: 'Changes: rename the flag.' }]);
+    seedBurst(r.history, R);
+    r.replies.set(R, 'Changes: rename the flag.');
+    r.activity.set(R, { outcome: { kind: 'done', at: 99, line: 'Changes: rename the flag.' } });
+    await fire(r, R);
+    expect(handTos(r).at(-1)).toMatchObject({ key: W, forward: { text: 'Changes: rename the flag.' } });
+  });
+
+  it('never sends the last round\'s words for a review that ended without a reply', async () => {
+    const { r, heads } = await loopRig();
+    heads.set(W, sha('b'));
+    await ends(r, W, 'Built.');
+    await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
+    await ends(r, R, 'Changes: rename the flag.');
+    heads.set(W, sha('c'));
+    await ends(r, W, 'Renamed it.');
+    const sent = handTos(r).length;
+    // Round 2: a verdict, then the stream broke before a word of the reply.
+    await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
+    seedTurn(r.history, R, [{ role: 'user', text: 'go' }]);
+    seedBurst(r.history, R);
+    r.replies.delete(R);
+    r.activity.set(R, { outcome: { kind: 'done', at: 99 } });
+    await fire(r, R);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(handTos(r)).toHaveLength(sent);
+    expect(prompts(r).at(-1)).toContain('its verdict was not acted on — nothing to forward from');
   });
 
   it('stops when the person writes in either topic, or the agent stops one', async () => {

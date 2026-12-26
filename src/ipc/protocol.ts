@@ -1028,7 +1028,7 @@ export interface TaskReadResult {
     turn?: number | null;
     outcome?: string | null;
   }>;
-  /** With `--reply`: the last turn that ended normally, and its reply whole. */
+  /** With `--reply`: the last turn that ended normally and said something, and its reply whole. */
   reply?: { turn: number; at: string; text: string };
   /** With `--turn`: that turn's record, with a failure's whole error in `detail`. */
   turn?: { turn: number; at: string; outcome: string; agent: string; detail?: string };
