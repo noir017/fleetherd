@@ -53,6 +53,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
 import type { ConversationId, QuotaPool, TurnUsage, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
+import type { CallOffReason } from './conversation-context.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
 import { oneGateway } from './iterate-gateway.js';
@@ -2026,7 +2027,7 @@ export class IterateService {
   }
 
   /** Even with no turn running: a failed one may be about to be continued by itself (`hooks.turnFailed`). */
-  private stopTurn(key: ConversationId, why: string): void {
+  private stopTurn(key: ConversationId, why: CallOffReason): void {
     this.deps.registry.stopWithPending(key, why);
     this.seen.delete(key);
   }

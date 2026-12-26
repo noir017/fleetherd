@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ButtonSpec, PlatformAdapter, SendOptions } from '../platform/adapter.js';
 import type { AgentElicitation, AgentPermissionRequest, AskCard, ButtonInteraction, ElicitAnswer, MessageRef } from '../types.js';
+import type { CallOffReason } from './conversation-context.js';
 import { DaemonMenus, elicitCard, permissionCard, questionCard, settledCard, type MenuDeps } from './daemon-menus.js';
 
 /**
@@ -18,7 +19,7 @@ interface Post {
   opts?: SendOptions;
 }
 
-function rig(caps: { editButtons?: boolean } = {}) {
+function rig(caps: { editButtons?: boolean; forms?: boolean; locale?: 'en' | 'zh-CN' } = {}) {
   const sends: Post[] = [];
   const edits: Post[] = [];
   const textEdits: string[] = [];
@@ -26,7 +27,7 @@ function rig(caps: { editButtons?: boolean } = {}) {
   const adapter = {
     platform: 'web',
     platformType: 'webui',
-    capabilities: { buttons: true, editButtons: caps.editButtons ?? true, editMessage: true },
+    capabilities: { buttons: true, editButtons: caps.editButtons ?? true, editMessage: true, forms: caps.forms ?? false },
     sendButtons: async (_a: unknown, text: string, buttons: ButtonSpec[], _s: unknown, opts?: SendOptions) => {
       sends.push({ text, buttons, ...(opts ? { opts } : {}) });
       return { address: ADDRESS, messageId: `m${++n}` } as MessageRef;
@@ -40,7 +41,7 @@ function rig(caps: { editButtons?: boolean } = {}) {
     sendMessage: async () => ({ address: ADDRESS, messageId: `m${++n}` }),
   } as unknown as PlatformAdapter;
   const menus = new DaemonMenus({
-    config: { locale: 'en' },
+    config: { locale: caps.locale ?? 'en' },
     platforms: new Map([['web', adapter]]),
     registry: { reclaimAfterAskTimeout: () => {} },
     voice: { onClick: () => false },
@@ -186,7 +187,7 @@ describe('ask cards', () => {
     await settle();
     expect(r.menus.cancelPendingAsks(CONV, 'stopped')).toBe(1);
     await expect(asked).resolves.toBeNull();
-    expect(r.lastCard(r.edits)).toMatchObject({ state: 'cancelled', reason: 'stopped' });
+    expect(r.lastCard(r.edits)).toMatchObject({ state: 'cancelled', reason: 'The agent was stopped' });
   });
 
   it('hands back the way to draw a tapped card once more, buttons gone, and no way where there is no card', async () => {
@@ -222,6 +223,78 @@ describe('ask cards', () => {
     plain.click(plain.sends[0]!.buttons[0]!.id);
     await expect(asked).resolves.toEqual({ kind: 'option', labels: ['Yes'] });
     expect(plain.textEdits).toEqual(['Go?\n\n→ Selected: Yes']);
+  });
+});
+
+describe('what is called off says why in the language of the gateway', () => {
+  const WHY: Record<CallOffReason, { en: string; 'zh-CN': string }> = {
+    stopped: { en: 'The agent was stopped', 'zh-CN': 'Agent 被停止了' },
+    interrupted: { en: 'The agent was interrupted', 'zh-CN': 'Agent 被打断了' },
+    rewound: { en: 'The conversation was rewound', 'zh-CN': '对话被回退了' },
+    'agent process ended': { en: 'The agent process was ended', 'zh-CN': 'Agent 进程被结束了' },
+    'context cleared': { en: 'The context was cleared', 'zh-CN': '上下文被清除了' },
+    'stopped from the topic that opened it': { en: 'The agent was stopped from the topic that opened this one', 'zh-CN': 'Agent 随上级话题一起被停止了' },
+    'stopped from the iteration page': { en: 'The agent was stopped from the iteration page', 'zh-CN': 'Agent 在迭代页面上被停止了' },
+    'its job is over': { en: 'The job this topic was working on is over', 'zh-CN': '这个话题负责的活已经结束了' },
+    'its conversation is cleared': { en: 'The context was cleared', 'zh-CN': '上下文被清除了' },
+    'its check is called off': { en: 'The check this topic was doing was called off', 'zh-CN': '这个话题负责的检查被取消了' },
+    'the iteration moved on': { en: 'The iteration has moved on', 'zh-CN': '迭代已经往下走了' },
+    'its iteration is deleted': { en: 'The iteration was deleted', 'zh-CN': '迭代被删除了' },
+  };
+  const reasons = Object.keys(WHY) as CallOffReason[];
+  const RELAY: AskCard = {
+    ...questionCard('It is done', ['Send', 'Cancel']),
+    variant: 'relay',
+    target: { title: 'Icons', agent: 'cc' },
+    acceptsText: false,
+  };
+  /** Each kind of card as it is asked, and what its agent is told once it is called off. */
+  const KINDS: Record<AskCard['variant'], { ask: (r: ReturnType<typeof rig>) => Promise<unknown>; told: unknown }> = {
+    question: { ask: (r) => r.menus.askButtons(r.adapter, ADDRESS, 'Go on?', ['Yes'], 60_000, CONV, { card: questionCard('Go on?', ['Yes']) }), told: null },
+    relay: { ask: (r) => r.menus.askButtons(r.adapter, ADDRESS, 'Send?', ['Send', 'Cancel'], 60_000, CONV, { acceptsText: false, card: RELAY }), told: null },
+    permission: { ask: (r) => r.menus.onPermissionRequest(CONV, r.adapter, ADDRESS, PERMISSION), told: { kind: 'cancelled' } },
+    form: {
+      ask: (r) => r.menus.onElicitRequest(CONV, r.adapter, ADDRESS, { message: 'Sign in', questions: [], fields: [{ key: 'account', label: 'Account', required: true, kind: 'text' }] }),
+      told: { action: 'cancel' },
+    },
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe.each(['en', 'zh-CN'] as const)('%s', (locale) => {
+    it.each(Object.keys(KINDS) as Array<AskCard['variant']>)('on the card of a %s and in the text beside it; the log and the agent get what they got', async (variant) => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      for (const reason of reasons) {
+        const r = rig({ locale, forms: true });
+        const asked = KINDS[variant].ask(r);
+        await settle();
+        expect(r.menus.cancelPendingAsks(CONV, reason)).toBe(1);
+        await expect(asked).resolves.toEqual(KINDS[variant].told);
+        const why = WHY[reason][locale];
+        expect(r.lastCard(r.edits)).toMatchObject({ variant, state: 'cancelled', reason: why });
+        expect(r.edits.at(-1)?.text).toBe(`${r.sends[0]!.text}\n\n(${why})`);
+        expect(log).toHaveBeenCalledWith(`[ask] ${CONV}: 1 question(s) called off (${reason})`);
+      }
+    });
+
+    it('for a round that was still being posted, and where a message can only have its text edited', async () => {
+      const r = rig({ locale });
+      const answer = r.menus.onElicitRequest(CONV, r.adapter, ADDRESS, FORM);
+      await settle();
+      r.click(r.sends[0]!.buttons[0]!.id);
+      // The second question is on its way: nothing is on screen to call off.
+      expect(r.menus.cancelPendingAsks(CONV, 'stopped')).toBe(0);
+      await expect(answer).resolves.toEqual({ action: 'cancel' });
+      expect(r.lastCard(r.edits)).toMatchObject({ step: { n: 2, of: 2 }, state: 'cancelled', reason: WHY.stopped[locale] });
+
+      const plain = rig({ locale, editButtons: false });
+      void plain.menus.askButtons(plain.adapter, ADDRESS, 'Go on?', ['Yes'], 60_000, CONV);
+      await settle();
+      plain.menus.cancelPendingAsks(CONV, 'rewound');
+      expect(plain.textEdits).toEqual([`Go on?\n\n(${WHY.rewound[locale]})`]);
+    });
   });
 });
 

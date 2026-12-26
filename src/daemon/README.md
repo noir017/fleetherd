@@ -2737,6 +2737,9 @@ out, and the next message would be read as its answer. The clearing goes through
 text, [])` rather than a text-only `editMessage` for the reason given at `editModelMenu` — only
 Discord and Telegram drop components on a plain edit.
 
+Why one was called off has two forms. `CallOffReason` is what the log says; the card, and the line under the text on a
+chat platform, say `CALL_OFF_NOTES` (`daemon-menus.ts`) in the gateway's language. A new reason does not compile until it has both.
+
 **An agent can take back what it asked** (`$/cancel_request`), a permission request too: what it waited for
 settled itself. `withdrawalOf` (`agent-acp-translate.ts`) turns that into the `withdrawn` signal that goes with the
 request through `onElicit` / `onPermission` to `postAsk` (`AskButtonsOptions.signal` with `signalMeans: 'withdrawn'`).

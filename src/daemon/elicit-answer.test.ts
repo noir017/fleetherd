@@ -69,7 +69,7 @@ const TWO_QUESTIONS: AgentElicitation = {
   ],
 };
 
-function rig(caps: { editButtons?: boolean } = {}) {
+function rig(caps: { editButtons?: boolean; locale?: 'zh-CN' } = {}) {
   const prompts: string[] = [];
   const sent: string[] = [];
   const edits: Array<{ messageId: string; text: string }> = [];
@@ -147,7 +147,7 @@ function rig(caps: { editButtons?: boolean } = {}) {
     measureRendered: (t: string) => t.length,
   } as unknown as PlatformAdapter;
 
-  const daemon = new Daemon(cfg, new Map([['tg', platform]]), agents, '/tmp/aa-elicit-test.sock');
+  const daemon = new Daemon({ ...cfg, ...(caps.locale ? { locale: caps.locale } : {}) }, new Map([['tg', platform]]), agents, '/tmp/aa-elicit-test.sock');
   daemons.push(daemon);
   const d = daemon as unknown as {
     onInbound(m: InboundMessage): void;
@@ -321,7 +321,7 @@ describe('the window between two rounds, where nothing is on screen yet', () => 
     await release();
     expect(r.answers).toEqual([{ action: 'cancel' }]);
     // Retired the moment it appeared, rather than sitting there clickable for ten minutes.
-    expect(r.buttonEdits.at(-1)).toEqual({ text: '(2/2) 部署到哪里？\n\n(stopped)', buttons: [] });
+    expect(r.buttonEdits.at(-1)).toEqual({ text: '(2/2) 部署到哪里？\n\n(The agent was stopped)', buttons: [] });
   });
 });
 
@@ -334,7 +334,7 @@ describe('calling a question off', () => {
 
     expect(r.answers).toEqual([{ action: 'cancel' }]);
     expect(r.buttonEdits.at(-1)).toEqual({
-      text: '(1/2) 用哪个数据库？\n\n**PostgreSQL** — 你已经在跑 pgvector。\n\n(stopped)',
+      text: '(1/2) 用哪个数据库？\n\n**PostgreSQL** — 你已经在跑 pgvector。\n\n(The agent was stopped)',
       buttons: [],
     });
 
@@ -350,7 +350,20 @@ describe('calling a question off', () => {
     await r.send('/new');
 
     expect(r.answers).toEqual([{ action: 'cancel' }]);
-    expect(r.buttonEdits.at(-1)!.text).toContain('(context cleared)');
+    expect(r.buttonEdits.at(-1)!.text).toContain('(The context was cleared)');
+  });
+
+  it.each([
+    ['/stop', '(Agent 被停止了)'],
+    ['/new', '(上下文被清除了)'],
+  ])('%s says why in Chinese where the gateway speaks it', async (command, why) => {
+    const r = rig({ locale: 'zh-CN' });
+    r.ask(TWO_QUESTIONS);
+    await r.send('帮我搭个后端');
+    await r.send(command);
+
+    expect(r.answers).toEqual([{ action: 'cancel' }]);
+    expect(r.buttonEdits.at(-1)!.text.split('\n').at(-1)).toBe(why);
   });
 });
 

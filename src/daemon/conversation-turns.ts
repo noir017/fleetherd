@@ -11,7 +11,7 @@ import type { BackgroundTasksView, ConversationId, InboundMessage, PendingQueueI
 import { atWorkUnasked } from './agent.js';
 import { resolveAgentCwd } from './agent-common.js';
 import type { RespawnCounts } from './config-reload.js';
-import type { ConversationContext, ConversationLane, ConversationState } from './conversation-context.js';
+import type { CallOffReason, ConversationContext, ConversationLane, ConversationState } from './conversation-context.js';
 import type { ConversationControls } from './conversation-controls.js';
 import type { ConversationHistory } from './conversation-history.js';
 import { deliveryIdOf, FailedInputs, type RetryRecord } from './failed-input.js';
@@ -490,7 +490,7 @@ export class ConversationTurns {
   }
 
   /** What `/stop` does, silently; public for Delegation.stopOpened, which must leave no question live either. */
-  stopWithPending(key: ConversationId, reason: string): StopResult & { calledOff: number; transcripts: number } {
+  stopWithPending(key: ConversationId, reason: CallOffReason): StopResult & { calledOff: number; transcripts: number } {
     const calledOff = this.ctx.hooks?.cancelPendingAsks?.(key, reason) ?? 0;
     // Transcripts are called off, not kept: nobody has approved those words yet.
     const transcripts = this.ctx.hooks?.cancelPendingVoice?.(key, reason) ?? 0;

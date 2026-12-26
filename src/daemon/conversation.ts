@@ -47,6 +47,7 @@ import { runAgyCliCommand } from './agy-cli.js';
 import type { RespawnCounts } from './config-reload.js';
 import { ConversationCommands } from './conversation-commands.js';
 import type {
+  CallOffReason,
   ConversationClock,
   ConversationContext,
   ConversationHooks,
@@ -1126,7 +1127,7 @@ export class ConversationRegistry {
     this.turns.beginDrain();
   }
 
-  stopWithPending(key: ConversationId, reason: string): StopResult & { calledOff: number; transcripts: number } {
+  stopWithPending(key: ConversationId, reason: CallOffReason): StopResult & { calledOff: number; transcripts: number } {
     return this.turns.stopWithPending(key, reason);
   }
 

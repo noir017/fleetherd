@@ -115,6 +115,7 @@ import type {
   SlashCommandSpec,
   WorkdirScreen,
 } from '../types.js';
+import type { CallOffReason } from './conversation-context.js';
 import { GatewayStopping, type AskButtonsOptions, type AskOutcome, type DaemonContext } from './daemon-context.js';
 import {
   checkForm,
@@ -249,6 +250,21 @@ function closeOf(means: keyof typeof SIGNAL_NOTES, locale: Locale): { note: stri
   return means === 'stopped' ? { note: `(${said})`, close: { state: 'cancelled', reason: said } } : { note: said, close: { state: means } };
 }
 
+const CALL_OFF_NOTES = {
+  stopped: 'ask_off_stopped',
+  interrupted: 'ask_off_interrupted',
+  rewound: 'ask_off_rewound',
+  'agent process ended': 'ask_off_process_ended',
+  'context cleared': 'ask_off_cleared',
+  'stopped from the topic that opened it': 'ask_off_opener',
+  'stopped from the iteration page': 'ask_off_iteration',
+  'its job is over': 'ask_off_job_over',
+  'its conversation is cleared': 'ask_off_cleared',
+  'its check is called off': 'ask_off_check',
+  'the iteration moved on': 'ask_off_moved_on',
+  'its iteration is deleted': 'ask_off_iteration_gone',
+} as const satisfies Record<CallOffReason, MenusMessageKey>;
+
 /** What ends a posted question: an answer to one, or a form submitted whole. */
 type AskSettled = AskOutcome | { kind: 'form'; values: FormValues };
 
@@ -305,7 +321,7 @@ export function buildAskButtons(
 interface ElicitGap {
   acceptsText: boolean;
   parked?: { text: string; asMessage?: () => void };
-  cancelled?: string;
+  cancelled?: CallOffReason;
   withdrawn?: AbortSignal;
 }
 
@@ -635,12 +651,17 @@ export class DaemonMenus {
     return true;
   }
 
+  private callOff(reqId: string, reason: CallOffReason): boolean {
+    const why = tMenus(localeOf(this.ctx.config), CALL_OFF_NOTES[reason]);
+    return this.settleAsk(reqId, null, `(${why})`, { state: 'cancelled', reason: why });
+  }
+
   // Replay any answer or cancellation that arrived while the next elicitation round was in flight (see elicitGaps).
   private settleFromGap(reqId: string, conversationId: ConversationId, acceptsText: boolean): void {
     const gap = this.elicitGaps.get(conversationId);
     if (!gap) return;
     if (gap.cancelled !== undefined) {
-      this.settleAsk(reqId, null, `(${gap.cancelled})`, { state: 'cancelled', reason: gap.cancelled });
+      this.callOff(reqId, gap.cancelled);
       return;
     }
     if (acceptsText && gap.parked !== undefined) {
@@ -678,7 +699,7 @@ export class DaemonMenus {
     return true;
   }
 
-  cancelPendingAsks(conversationId: ConversationId, reason: string): number {
+  cancelPendingAsks(conversationId: ConversationId, reason: CallOffReason): number {
     const gap = this.elicitGaps.get(conversationId);
     if (gap && gap.cancelled === undefined) {
       gap.cancelled = reason;
@@ -687,7 +708,7 @@ export class DaemonMenus {
     let cancelled = 0;
     for (const [reqId, pending] of [...this.pendingAsks]) {
       if (pending.conversationId !== conversationId) continue;
-      if (this.settleAsk(reqId, null, `(${reason})`, { state: 'cancelled', reason })) cancelled++;
+      if (this.callOff(reqId, reason)) cancelled++;
     }
     if (cancelled > 0) console.log(`[ask] ${conversationId}: ${cancelled} question(s) called off (${reason})`);
     return cancelled;

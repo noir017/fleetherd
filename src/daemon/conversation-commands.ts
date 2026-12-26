@@ -47,7 +47,7 @@ import type { AgentHandoffAction, ConversationId, InboundMessage, MessageRef } f
 import { SideQuestionDropped, SideQuestionRefused } from './agent.js';
 import { resolveConversationCwd } from './agent-common.js';
 import { formatAgyCliOutput, runAgyCliFor } from './agy-cli.js';
-import type { ConversationContext, ConversationState } from './conversation-context.js';
+import type { CallOffReason, ConversationContext, ConversationState } from './conversation-context.js';
 import type { ConversationControls } from './conversation-controls.js';
 import { withInputNote, type ConversationTurns } from './conversation-turns.js';
 import { commandSurface } from './delegation-surface.js';
@@ -287,7 +287,7 @@ export class ConversationCommands {
   }
 
   /** Call off everything waiting on the user here — questions and voice transcripts alike. */
-  private callOffPending(key: ConversationId, reason: string): void {
+  private callOffPending(key: ConversationId, reason: CallOffReason): void {
     this.ctx.hooks?.cancelPendingAsks?.(key, reason);
     this.ctx.hooks?.cancelPendingVoice?.(key, reason);
   }

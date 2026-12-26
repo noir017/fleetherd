@@ -57,6 +57,21 @@ export interface ConversationState {
   turnCompleted?: boolean;
 }
 
+/** Why what waits on the person was called off, as the log says it; a card has words of its own for each (daemon-menus.ts `CALL_OFF_NOTES`). */
+export type CallOffReason =
+  | 'stopped'
+  | 'interrupted'
+  | 'rewound'
+  | 'agent process ended'
+  | 'context cleared'
+  | 'stopped from the topic that opened it'
+  | 'stopped from the iteration page'
+  | 'its job is over'
+  | 'its conversation is cleared'
+  | 'its check is called off'
+  | 'the iteration moved on'
+  | 'its iteration is deleted';
+
 export interface ConversationClock {
   now(): number;
   schedule(fn: () => void, ms: number): () => void;
@@ -139,7 +154,7 @@ export interface ConversationHooks {
    * `asMessage` sends the words to the agent after all: held for a question still being posted, which it then took back.
    */
   answerPendingAsk?(id: ConversationId, text: string, asMessage?: () => void): boolean;
-  cancelPendingAsks?(id: ConversationId, reason: string): number;
+  cancelPendingAsks?(id: ConversationId, reason: CallOffReason): number;
   takeVoice?(id: ConversationId, msg: InboundMessage): boolean;
   supersedeVoice?(id: ConversationId): number;
   supersedeProposals?(id: ConversationId): void;

@@ -52,6 +52,7 @@ function setup(opts: {
 
   const sent: string[] = [];
   const rewoundCalls: Array<{ address: ConversationAddress; turn: number; text: string }> = [];
+  const calledOff: string[] = [];
   const markedTurns: Array<{ address: ConversationAddress; messageId: string; turn: number }> = [];
   const clearedRewind: ConversationAddress[] = [];
   const menuRequests: Array<{ turns: number[] }> = [];
@@ -166,6 +167,7 @@ function setup(opts: {
       onRewindMenuRequest: (_id, _conv, turns) => {
         menuRequests.push({ turns: turns.map((t) => t.turn) });
       },
+      cancelPendingAsks: (_id, reason) => calledOff.push(reason),
       hasActiveSubAgents: () =>
         typeof opts.hasActiveSubAgents === 'function' ? opts.hasActiveSubAgents() : opts.hasActiveSubAgents === true,
     },
@@ -221,6 +223,7 @@ function setup(opts: {
     address,
     sent,
     rewoundCalls,
+    calledOff,
     markedTurns,
     clearedRewind,
     menuRequests,
@@ -250,6 +253,7 @@ describe('/rewind and /fork <N>', () => {
       ]);
       expect(h.store.agentSession(h.key, 'a1')).toBe('rewound-session-id');
       expect(h.rewoundCalls).toEqual([{ address: h.address, turn: 2, text: 'turn two question\nturn two extra' }]);
+      expect(h.calledOff).toEqual(['rewound']);
       expect(h.sent).toEqual([]);
       expect(h.history.turnRecord(h.key, 'last')?.turn).toBe(1);
     } finally {
@@ -279,6 +283,7 @@ describe('/rewind and /fork <N>', () => {
       expect(h.store.agentSession(h.key, 'a1')).toBeUndefined();
       expect(h.store.conversationGeneration(h.key)).toBe(1);
       expect(h.rewoundCalls).toEqual([{ address: h.address, turn: 1, text: 'turn one question' }]);
+      expect(h.calledOff).toEqual(['rewound']);
       expect(h.sent).toEqual([]);
     } finally {
       h.cleanup();

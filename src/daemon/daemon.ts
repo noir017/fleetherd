@@ -89,6 +89,7 @@ import { encode } from '@toon-format/toon';
 import type { ScheduleStore } from './schedule-store.js';
 import { countOf, DRAIN_LIMIT_MS, describeInProgress, nothingInProgress, whenIdle, type InProgress } from './restart-drain.js';
 import { envOf } from '../legacy-name.js';
+import type { CallOffReason } from './conversation-context.js';
 import { RELOAD_POD_TIMEOUT_MS, type AskOutcome, type DaemonContext } from './daemon-context.js';
 import { localWorkspace, remoteWorkspace } from './workspace.js';
 import {
@@ -329,7 +330,7 @@ export class Daemon {
       hasPendingWork: (id: ConversationId) => this.menus.hasPendingWork(id),
       answerPendingAsk: (id: ConversationId, text: string, asMessage?: () => void) =>
         this.menus.answerPendingAskWithText(id, text, asMessage),
-      cancelPendingAsks: (id: ConversationId, reason: string) => this.menus.cancelPendingAsks(id, reason),
+      cancelPendingAsks: (id: ConversationId, reason: CallOffReason) => this.menus.cancelPendingAsks(id, reason),
       supersedeProposals: (id: ConversationId) => {
         this.delegation.personSpoke(id);
         this.crossSessionGuard.resetFor(id);

@@ -201,7 +201,7 @@ describe('a form on a platform that draws it', () => {
     await stopped.say('log me in');
     await stopped.say('/stop');
     expect(stopped.answers).toEqual([{ action: 'cancel' }]);
-    expect(stopped.card(stopped.edits)).toMatchObject({ state: 'cancelled', reason: 'stopped' });
+    expect(stopped.card(stopped.edits)).toMatchObject({ state: 'cancelled', reason: 'The agent was stopped' });
 
     vi.useFakeTimers();
     const late = rig(FORM);
