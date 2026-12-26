@@ -428,5 +428,64 @@ describe('topics/row-render', () => {
       expect(html).not.toContain('All green.');
       expect(html).toContain('topic-badge');
     });
+
+    it('lights the amber asking dot for stage === answer even without asking, and keeps the green review dot on an iteration main topic while background work runs', () => {
+      const now = 1_700_000_000_000;
+      const iterRow = {
+        id: 'abc123', name: 'sample-app', status: 'running', topics: { main: 'm', worker: 'w' }, round: 3, phase: 'work',
+        project: { dir: '/home/me/projects/sample-app', branch: 'main' },
+        wait: { why: 'turn', role: 'worker' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 0, asks: [],
+      } as unknown as IteratePanelRow;
+      const renderDot = (t: Topic, all: readonly Topic[]): string => {
+        const html = wbTopicRowHtml(
+          { t, depth: 0, kids: 0, shut: false, under: '' },
+          { attr: 'data-topic', menu: 'topic', needs: true },
+          {
+            activeTopicId: '',
+            topics: all,
+            rowMenuKey: null,
+            icons: ICONS,
+            unreadOf: () => 0,
+            topicById: (id) => all.find((x) => x.id === id) ?? null,
+            offSince: () => 0,
+            offTitle: () => '',
+            now,
+          },
+        );
+        return /<span class="(topic-dot[^"]*)">/.exec(html)![1]!;
+      };
+
+      // Iteration paused / asking: stage is 'answer', asking is false, idle or running -> amber asking dot.
+      const pausedMain = makeTopic({
+        id: 'm',
+        stage: 'answer',
+        asking: false,
+        live: true,
+        iterate: { id: 'abc123', role: 'main', row: { ...iterRow, status: 'paused', pause: { why: 'foreign', at: 1 } } },
+      });
+      expect(renderDot(pausedMain, [pausedMain])).toBe('topic-dot asking');
+
+      const askingWhileRunning = makeTopic({
+        id: 'm',
+        stage: 'answer',
+        asking: false,
+        iterate: { id: 'abc123', role: 'main', row: iterRow },
+      });
+      const busyWorker = makeTopic({ id: 'w', parent: 'm', running: true, iterate: { id: 'abc123', role: 'worker', job: 9 } });
+      expect(renderDot(askingWhileRunning, [askingWhileRunning, busyWorker])).toBe('topic-dot asking');
+
+      // Iteration main topic replied to the person (stage: 'review') while background worker runs -> green review dot.
+      const reviewMain = makeTopic({
+        id: 'm',
+        stage: 'review',
+        iterate: { id: 'abc123', role: 'main', row: iterRow },
+      });
+      expect(renderDot(reviewMain, [reviewMain, busyWorker])).toBe('topic-dot review');
+
+      // Non-iterate parent with a running child still shows running, not review.
+      const regularParent = makeTopic({ id: 'p', stage: 'review' });
+      const regularChild = makeTopic({ id: 'c', parent: 'p', running: true });
+      expect(renderDot(regularParent, [regularParent, regularChild])).toBe('topic-dot running');
+    });
   });
 });

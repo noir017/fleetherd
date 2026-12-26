@@ -71,7 +71,8 @@ export interface TreeRowRenderContext {
 }
 
 function dotClassFor(t: Topic, isRunning: boolean): string {
-  if (t.asking) return 'topic-dot asking';
+  if (t.asking || t.stage === 'answer') return 'topic-dot asking';
+  if (t.stage === 'review' && !t.parent && t.iterate?.role === 'main') return 'topic-dot review';
   if (isRunning) return 'topic-dot running';
   if (t.stage === 'decide') return 'topic-dot decide';
   if (isMonitoring(t)) return 'topic-dot monitoring';
