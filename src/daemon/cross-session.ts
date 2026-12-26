@@ -376,22 +376,16 @@ async function confirmDelivery(ctx: CrossSessionDeps, source: CrossSessionSource
   if (!source.address.channel || !source.adapter.capabilities.buttons) {
     throw new Error('cross-session send requires confirmation, but the source conversation cannot display confirmation buttons');
   }
-  const zh = localeOf(ctx.config) === 'zh-CN';
+  const locale = localeOf(ctx.config);
+  const zh = locale === 'zh-CN';
   const sendLabel = zh ? '发送' : 'Send';
   const cancelLabel = zh ? '取消' : 'Cancel';
-  const prompt = zh
-    ? [
-        '**跨会话投递确认**',
-        `目标：${info.targetTitle} (\`${info.targetId}\` · ${info.targetAgentId})`,
-        '',
-        info.text,
-      ].join('\n')
-    : [
-        '**Confirm cross-session send**',
-        `Target: ${info.targetTitle} (\`${info.targetId}\` · ${info.targetAgentId})`,
-        '',
-        info.text,
-      ].join('\n');
+  const prompt = [
+    `**${tMenus(locale, 'relay_heading')}**`,
+    `${zh ? '目标：' : 'Target: '}${info.targetTitle} (\`${info.targetId}\` · ${info.targetAgentId})`,
+    '',
+    info.text,
+  ].join('\n');
   // Buttons only (acceptsText: false): typed replies in chat never confirm cross-session delivery.
   const outcome = await ctx.askButtons(
     source.adapter,

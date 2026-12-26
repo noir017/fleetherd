@@ -285,7 +285,7 @@ describe('webui page: the card of a message to another topic', () => {
     try {
       const before = run();
       const topic = before.topics.create('asked').id;
-      const ends: Array<Partial<AskCard>> = [{ state: 'sent', picked: [0] }, { state: 'failed', picked: [0], reason: 'gone' }, { state: 'answered', picked: [1] }, { state: 'timeout' }, {}, SENDING];
+      const ends: Array<Partial<AskCard>> = [{ state: 'sent', picked: [0] }, { state: 'failed', picked: [0], reason: 'gone' }, { state: 'answered', picked: [1] }, { state: 'timeout' }, {}, SENDING, { state: 'cancelled', reason: 'agent process ended' }];
       for (const over of ends) {
         const { ask, html, buttons: on } = relay('x', over) as { ask: AskCard; html: string; buttons: typeof buttons };
         before.post(topic, { own: false, html, ask, buttons: on }, ask.prompt);
@@ -302,6 +302,8 @@ describe('webui page: the card of a message to another topic', () => {
         ['Timed out, not sent', ''],
         ['Not sent', ''],
         ['Maybe sent', 'You tapped Send, and the gateway restarted before it noted the outcome. Look in that topic.'],
+        // As cards said it before 2026-12-26: what is on disk is drawn as it is.
+        ['Cancelled', 'agent process ended'],
       ]);
       expect(tappable(h)).toBe(0);
     } finally {

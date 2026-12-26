@@ -8,6 +8,8 @@ import { newIteration } from '../core/iterate.js';
 import { reduce, type IterateEvent } from '../core/iterate-reduce.js';
 import { HistoryStore } from '../history/store.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
+import { en } from '../platform/webui/client/i18n/en.js';
+import { zhCN } from '../platform/webui/client/i18n/zh-CN.js';
 import type { AskCard, ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { GatewayRestarting } from './conversation-delegation.js';
@@ -536,9 +538,18 @@ describe('deliverCrossSession', () => {
       const { r, card, drawn } = await tapped({ sourcePlatformType: 'telegram' });
       expect(card).toBeUndefined();
       expect(r.askCalls).toEqual([
-        { prompt: `**Confirm cross-session send**\nTarget: Target Topic (\`web:main/bbbbbbbb\` · codex)\n\n${TEXT}`, labels: ['Send', 'Cancel'], opts: { acceptsText: false } },
+        { prompt: `**Message to another topic**\nTarget: Target Topic (\`web:main/bbbbbbbb\` · codex)\n\n${TEXT}`, labels: ['Send', 'Cancel'], opts: { acceptsText: false } },
       ]);
       expect(drawn).toEqual([{ state: 'sent' }]);
+    });
+
+    // The topic's row and its notification take the heading of the text (WebRoom), the card takes the page's own words.
+    it.each([
+      ['en', en],
+      ['zh-CN', zhCN],
+    ] as const)('goes by one name in %s: the heading of its text is the title of its card', async (locale, page) => {
+      const { r } = await tapped({ locale });
+      expect(r.askCalls[0]!.prompt.split('\n')[0]).toBe(`**${page['msg.askRelay']}**`);
     });
   });
 });

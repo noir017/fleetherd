@@ -37,6 +37,7 @@ import type {
 } from '../types.js';
 import { CARD_ITEM_CHARS, CARD_TOTAL_CHARS, commandSurface } from './delegation-surface.js';
 import { resolveAgentCwd } from './agent-common.js';
+import type { CallOffReason } from './conversation-context.js';
 import { type Resolved, type TaskChoice, taskDirectory } from './conversation-delegation.js';
 import type { GitHead } from './git-head.js';
 import type { LiveTurn } from './turn-progress.js';
@@ -287,7 +288,7 @@ export interface DelegationRegistry {
   };
   stopWithPending: (
     key: ConversationId,
-    reason: string
+    reason: CallOffReason
   ) => {
     outcome: 'running' | 'collecting' | 'background' | 'idle';
     kept: InboundMessage[];
