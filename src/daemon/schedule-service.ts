@@ -1193,7 +1193,7 @@ export class ScheduleService {
     const { run } = task;
     const stamp = logStamp(going.planned);
     const outcome = cutBashResult(path.join(this.runsDir, task.id), stamp);
-    const { status, error: why = '' } = bashStatus(outcome, 0);
+    const { status, error: why = '' } = bashStatus(outcome, 0, localeOf(this.config));
     const woke = run.kind === 'bash' && run.wake !== undefined && shouldWake(run.wake.on, outcome);
     const record = { at: going.at, status, error: withNote(why, unsent), ...bashRunOutputFields(outcome, stamp, outcome.logFile) };
     const last = this.scheduler.recordCut(task, record, { manual: going.manual === true, woke });
@@ -1334,7 +1334,7 @@ export class ScheduleService {
 
   /** How a command's run stands on record. */
   private endOf(outcome: BashOutcome, run: Extract<ScheduleTask['run'], { kind: 'bash' }>): Pick<ScheduleRunResult, 'status' | 'error'> {
-    return bashStatus(outcome, run.timeoutMs, outcome.stoppedHere ? localeOf(this.config) : 'en');
+    return bashStatus(outcome, run.timeoutMs, localeOf(this.config));
   }
 
   /** Tell whoever is to hear of a command's end, or leave it where it can be looked up; the run's result from that. */
@@ -1367,7 +1367,7 @@ export class ScheduleService {
     at: { planned: number; signal: AbortSignal; wake: BashProgress; notify: boolean; woke: boolean }
   ): Promise<ScheduleRunResult> {
     const { outcome } = end;
-    const { status, error } = bashStatus(outcome, run.timeoutMs);
+    const { status, error } = this.endOf(outcome, run);
     const { planned, signal, wake, notify, woke } = at;
     const dest = await this.openBashDestination(task, run, platform, planned);
     if ('error' in dest) return { status: 'failed', error: dest.error };
@@ -1736,9 +1736,10 @@ export class ScheduleService {
     if (at.wake.held === 'again') return {};
     void this.wakeOnceBack(task, host);
     if (run.notify === 'never') return {};
-    const say = (locale: Locale): string => tWorkflows(locale, 'schedule.host.wakeWaits', { host: host.id, agent: agentId });
-    const mark = { own: true, said: say(localeOf(this.config)) };
-    return optional('lost', await this.reportFailure(task, dest.address, 'failed', say('en'), at.planned, mark));
+    const locale = localeOf(this.config);
+    const say = (l: Locale): string => tWorkflows(l, 'schedule.host.wakeWaits', { host: host.id, agent: agentId });
+    const also = locale === 'en' ? undefined : say('en');
+    return optional('lost', await this.reportFailure(task, dest.address, 'failed', say(locale), at.planned, { own: true, ...optional('also', also) }));
   }
 
   private async wakeOnceBack(task: ScheduleTask, host: RemoteHost): Promise<void> {
@@ -1801,17 +1802,18 @@ export class ScheduleService {
   ): Promise<ScheduleRunResult | undefined> {
     this.waitingForHost++;
     const host = await this.awayHost(run.agent, HOST_WAIT_MS, signal).finally(() => this.waitingForHost--);
-    if (signal.aborted) return { status: 'interrupted', error: tWorkflows('en', 'schedule.bash.stopped') };
+    const locale = localeOf(this.config);
+    if (signal.aborted) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.stopped') };
     // Ten minutes on, the topic can have become another's.
     this.assertNotCoordinationTopic(task);
     this.assertNotIteration(task);
     if (!host) return undefined;
     const away: HostAway = { host: host.id, sent: false };
-    const why = hostAwayText(away);
+    const why = hostAwayText(away, locale);
     const own = this.ownTopicNow(task, platform, planned);
     const address = own ?? (platform.capabilities.topicOnly === true ? { channel: task.target.channel } : targetAddress(task));
-    const mark = { own: own !== undefined, said: hostAwayText(away, localeOf(this.config)) };
-    const error = withNote(await this.reportFailure(task, address, 'failed', why, planned, mark), why);
+    const also = locale === 'en' ? undefined : hostAwayText(away, 'en');
+    const error = withNote(await this.reportFailure(task, address, 'failed', why, planned, { own: own !== undefined, ...optional('also', also) }), why);
     return { status: 'failed', error, ...optional('conversation', this.saidIn(task, platform, own)) };
   }
 
@@ -2019,7 +2021,7 @@ export class ScheduleService {
    *
    * `mark.status` is how the run's record reads where `verb` does not say: a run not made because its
    * topic has another agent is `skipped` to the chat and `failed` on record. `mark.own` as Outgoing's.
-   * `mark.said` is `why` in the gateway's language, where it has one; the record and the comparison keep `why`.
+   * `mark.also` is the English phrasing of `why` when the gateway uses another locale, so upgrading from an older English record does not repeat an alert.
    */
   private async reportFailure(
     task: ScheduleTask,
@@ -2027,9 +2029,9 @@ export class ScheduleService {
     verb: 'failed' | 'refused' | 'skipped' | 'missed' | 'interrupted',
     why: string,
     at: number,
-    mark: { status?: ScheduleRunStatus; own?: boolean; said?: string } = {}
+    mark: { status?: ScheduleRunStatus; own?: boolean; also?: string } = {}
   ): Promise<string | undefined> {
-    if (saidLastTime(task, why)) return undefined;
+    if (saidLastTime(task, why, mark.also)) return undefined;
     const locale = localeOf(this.config);
     const verbKey =
       verb === 'failed'
@@ -2040,9 +2042,9 @@ export class ScheduleService {
         ? 'schedule.status.skippedVerb'
         : 'schedule.status.missedVerb';
     const time = formatInZone(at, task.when.tz);
-    const text = tWorkflows(locale, 'schedule.service.missedNotice', { id: task.id, name: task.name, verb: tWorkflows(locale, verbKey), time, why: mark.said ?? why });
+    const text = tWorkflows(locale, 'schedule.service.missedNotice', { id: task.id, name: task.name, verb: tWorkflows(locale, verbKey), time, why });
     const status = mark.status ?? (verb === 'skipped' ? 'failed' : verb);
-    const line = status === 'missed' ? tWorkflows(locale, 'schedule.missedLine', { time }) : (mark.said ?? why);
+    const line = status === 'missed' ? tWorkflows(locale, 'schedule.missedLine', { time }) : why;
     const failed = countsAsFailure(task.run, { kind: 'notice', status }) ? line : undefined;
     const to = { platform: task.target.platform, address };
     return this.outbox.send(task, to, { kind: 'notice', what: `${verb} notice`, text, ...optional('failed', failed), ...optional('own', mark.own) });
@@ -2336,18 +2338,19 @@ function withNote(note: string | undefined, error: string | undefined): string |
  * A task due more often than HOST_WAIT_MS alternates two reasons for as long as its host is away, the
  * run that waited and the ones skipped meanwhile: each is news once, not every time after the other.
  */
-function saidLastTime(task: ScheduleTask, why: string | undefined): boolean {
+function saidLastTime(task: ScheduleTask, why: string | undefined, also?: string): boolean {
   if (why === undefined) return false;
-  const said = capped(why);
-  if (task.lastRun?.error === said) return true;
+  const same = (error: string | undefined): boolean =>
+    error !== undefined && (error === capped(why) || (also !== undefined && error === capped(also)));
+  if (same(task.lastRun?.error)) return true;
   const ofOutage = (error: string | undefined): boolean => error === STILL_GOING || (error !== undefined && HOST_OFFLINE_RE.test(error));
   const runs = task.history ?? [];
   const before = runs.findIndex((r) => !ofOutage(r.error));
-  return ofOutage(said) && runs.slice(0, before < 0 ? undefined : before).some((r) => r.error === said);
+  return ofOutage(capped(why)) && runs.slice(0, before < 0 ? undefined : before).some((r) => same(r.error));
 }
 
-/** `hostAwayText` of a run that was not made, as a record keeps it. */
-const HOST_OFFLINE_RE = /^host ".+" is offline: /;
+/** `hostAwayText` of a run that was not made, as a record keeps it (in any gateway locale). */
+const HOST_OFFLINE_RE = /^(?:host ".+" is offline: |主机 .+ 离线，)/;
 
 /**
  * What a command's end marks failed: the topic its result lands in, and why; and, should no turn run
@@ -2362,8 +2365,10 @@ function commandMarks(
   locale: Locale
 ): { result: Pick<Outgoing, 'failed' | 'own'>; unwoken: { noModel: boolean; refused: boolean } } {
   const fails = (woke: boolean): boolean => countsAsFailure(run, { kind: 'command', outcome, stopped: at.stopped, woke });
-  const isNews = !saidLastTime(task, bashStatus(outcome, run.timeoutMs).error);
-  const why = isNews && fails(at.woke) ? bashStatus(outcome, run.timeoutMs, locale).error : undefined;
+  const error = bashStatus(outcome, run.timeoutMs, locale).error;
+  const also = locale === 'en' ? undefined : bashStatus(outcome, run.timeoutMs, 'en').error;
+  const isNews = !saidLastTime(task, error, also);
+  const why = isNews && fails(at.woke) ? error : undefined;
   const unwoken = at.opened && fails(false);
   return { result: { own: at.opened, ...optional('failed', why) }, unwoken: { noModel: unwoken, refused: unwoken && isNews } };
 }
