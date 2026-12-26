@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_ITERATE_SETTINGS, type IterateSettings } from '../../../../../core/iterate.js';
-import { labelOf, TYPED, type TypedName } from '../../../../../core/iterate-typed.js';
+import { labelOf, TYPED, type TypedName, valueText } from '../../../../../core/iterate-typed.js';
+import { tIterate } from '../../../../../core/i18n/iterate.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import { sampleIteration } from '../../../iterate.test-helpers.js';
 import { setLocale } from '../../i18n/index.js';
@@ -134,6 +135,33 @@ describe('the page of the settings', () => {
     };
     expect([work, check, auto, perDay, max]).not.toContain('');
     expect(Object.fromEntries(TYPED.map((option) => [option, labelOf(option, locale)]))).toEqual(page);
+  });
+
+  it.each<[TypedName, string, string, Partial<IterateSettings>]>([
+    ['look', 'always', 'look', {}],
+    ['look', 'never', 'look', { look: { when: 'never' } }],
+    ['hours', 'always', 'hours', {}],
+    ['verify', 'all', 'check', {}],
+    ['verify', 'none', 'check', { verify: 'none' }],
+    ['merge', 'docs', 'merge', {}],
+    ['merge', 'ask', 'merge', { merge: 'ask' }],
+    ['setup', '', 'setup', {}],
+  ])('says what a card says of %s when it is %j, in both languages', async (option, typed, id, over) => {
+    const p = await withSettings(over);
+    const said = (['en', 'zh-CN'] as const).map((locale) => {
+      setLocale(locale);
+      // The page has the person speak, and a card speaks to them.
+      return [valueText(option, typed, locale).replaceAll('**', ''), value(p, id).toLowerCase().replace(/\bme$/, 'you').replace('我', '你')];
+    });
+    expect(said.map(([card]) => card)).toEqual(said.map(([, page]) => page));
+  });
+
+  it.each(['en', 'zh-CN'] as const)('says of a role by default what a card says, and has the names of what limits the jobs that are found (%s)', async (locale) => {
+    const p = await start();
+    setLocale(locale);
+    expect(tIterate(locale, 'value.now', { value: valueText('worker', 'default', locale), now: 'alpha' })).toBe(value(p, 'worker').toLowerCase());
+    const beyond = tIterate(locale, 'say.beyond', { list: '' });
+    for (const option of ['look', 'look-max'] as const) expect(beyond).toContain(labelOf(option, locale));
   });
 
   it('has a row of a name the gateway gave as unchanged', async () => {
