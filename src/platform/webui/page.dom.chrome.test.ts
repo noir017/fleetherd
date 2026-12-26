@@ -1791,6 +1791,27 @@ describe('webui page: what needs you, and sub-agent topics', () => {
     expect(drawn()).toEqual(['Idle', D, C, 'Stopped', A, B]);
   });
 
+  it('moves a topic up with its fork when a turn of the fork ends, without a reload, each row with its own time', async () => {
+    const now = Date.now();
+    const ago = (minutes: number): number => now - minutes * 60_000;
+    const row = (id: string, minutes: number, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+      id, title: `T ${id}`, lastAt: ago(minutes), msgCount: 1, stage: 'idle', live: true, outcome: { kind: 'done', at: ago(minutes) }, ...over,
+    });
+    const h = await open({ url: `http://localhost:8787/?t=${D}` });
+    await h.emit(sync(D, [], [D]));
+    const drawn = (): string[] =>
+      Array.from(h.el('topics').querySelectorAll<HTMLElement>('.wb-topics-grp, [data-topic]')).map((el) => el.dataset.topic ?? el.textContent ?? '');
+    const age = (id: string): number => Number(h.el('topics').querySelector(`[data-topic="${id}"] .topic-age`)?.getAttribute('data-age'));
+    await h.emit({ t: 'topics', tv: 1, topics: [row(A, 30), row(B, 600), row(D, 4000, { forkOf: C }), row(C, 4320)] });
+    expect(drawn()).toEqual(['Idle', A, B, C, D]);
+
+    await h.emit({ t: 'topic-rows', tv: 2, rows: [row(D, 0, { forkOf: C, stage: 'working', running: true, runningSince: now, outcome: undefined })] });
+    expect(drawn()).toEqual(['Running 1', D, 'Idle', A, B, C]);
+    await h.emit({ t: 'topic-rows', tv: 3, rows: [row(D, 0, { forkOf: C })] });
+    expect(drawn()).toEqual(['Idle', C, D, A, B]);
+    expect([C, D, A].map(age)).toEqual([ago(4320), now, ago(30)]);
+  });
+
   it('puts a topic with no title yet below what needs you and above every state', async () => {
     const U = 'a9b8c7d6';
     const h = await open({ url: `http://localhost:8787/?t=${A}` });

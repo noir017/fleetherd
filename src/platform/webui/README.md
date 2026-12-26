@@ -751,7 +751,8 @@ delete or sweep, so the × on a parent never takes its children with it. The pag
 (`buildTopicRows`: what needs you first, then each root by section — no title yet, working, resident,
 iterations, no agent (`listSection`) — with a starred row leading its unstarred peers inside each section, those
 that need you included; the resident and the stopped go by the time their rows say (`lastActive`), not by
-`lastAt`, which a turn that edits one message for hours leaves where it was. Each is
+`lastAt`, which a turn that edits one message for hours leaves where it was, and a root with the forks that
+follow it by the latest of theirs (`groupActive`; what an agent opened under them does not count). Each is
 followed by what it opened, depth-first, and by its forks that belong in the same place (`releaseForks`);
 drawn as `sub d1`–`d3` classes rather than a `--depth` in a style attribute, which the CSP refuses)
 and folds them per browser, folded by default (`aa_folded` in localStorage; `false` is an opened

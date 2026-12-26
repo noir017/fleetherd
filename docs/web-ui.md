@@ -417,7 +417,10 @@ many it holds, and one that rests until its next round stays in it. **Idle** and
 order of the time on their rows, the latest first, and a topic moves by itself when its turn ends or its
 agent is ended. Starred topics come first in every section, the ones that need you included. A
 [fork](chat-commands.md#forking-a-topic-fork) stands below the topic it was made from while both belong in
-the same place, and in its own section otherwise. The directory menu a new topic shows
+the same place, and in its own section otherwise. In **Idle** and **Stopped** a topic and the forks below
+it move together, to where the latest time among them belongs: a fork that has just finished brings its
+source up with it, and each row still says its own time. A sub-agent's topic that finishes does not. The
+directory menu a new topic shows
 after you pick its agent is not one of these: it is a control for your own next step rather than
 something an agent is blocked on, so a topic you leave half set up keeps its place and sends no
 notification.
