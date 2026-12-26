@@ -539,7 +539,9 @@ an agent started with `schedule background` — is a row with a clock while its 
 name, how long it has run and its time limit (**3m 05s / 1h 00m**). Opened, it shows the task's id,
 the machine and the command; its output is posted into the conversation when it ends, which is also
 when the agent is woken with it. **Stop** ends that run: it is recorded as stopped from the web UI,
-and nothing is posted and no agent is woken — you are the one who stopped it.
+and nothing is posted and no agent is woken — you are the one who stopped it. Where the run leaves a
+[quiet copy](scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui) under **Sessions**, that says the
+same, with the output up to then.
 
 **Sub-agent traffic.** A bubble that is about a sub-agent rather than a reply is marked at its
 top with **Sub-agent task** or **Sub-agent report**, and gets a rail in a colour of its own. A

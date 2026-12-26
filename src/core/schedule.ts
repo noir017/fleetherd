@@ -1933,12 +1933,15 @@ export interface BashOutcome {
   hostAway?: HostAway;
   /** The gateway went down while it ran on this machine: nobody saw its end. */
   cut?: true;
+  /** A person stopped it on the web page: said before whatever else it came to. */
+  stoppedHere?: true;
   /** Absent where nobody saw its end. */
   durationMs?: number;
 }
 
 /** Map a bash outcome onto a run status, with the reason worth keeping in the task's record. */
 export function bashStatus(r: BashOutcome, timeoutMs: number, locale: Locale = 'en'): { status: 'ok' | 'failed' | 'interrupted'; error?: string } {
+  if (r.stoppedHere) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.stoppedHere') };
   if (r.spawnError) return { status: 'failed', error: r.spawnError };
   if (r.hostAway) return { status: 'failed', error: hostAwayText(r.hostAway, locale) };
   if (r.cut) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.cut') };

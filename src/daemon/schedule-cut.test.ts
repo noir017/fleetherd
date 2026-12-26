@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
+import type { Locale } from '../core/i18n/index.js';
 import { buildTask, type NewTaskInput, type ScheduleTask } from '../core/schedule.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import { ScheduleService } from './schedule-service.js';
@@ -44,7 +45,8 @@ class Gateway {
   constructor(
     readonly dir: string,
     /** What every command here appends a line to: how often it ran, whichever process ran it. */
-    readonly ran: string
+    readonly ran: string,
+    locale: Locale = 'en'
   ) {
     let topics = 0;
     const platform = {
@@ -78,6 +80,7 @@ class Gateway {
       hosts: { box: { ssh: 'u@box.example' } },
       agents: [{ id: 'cc', harness: 'claude' }],
       routing: { default: 'cc' },
+      locale,
     });
     this.store = new ScheduleStore(path.join(dir, 'schedules.json'));
     this.service = new ScheduleService(
@@ -149,10 +152,10 @@ class Gateway {
   }
 }
 
-const gateway = (): Gateway => new Gateway(tmp(), path.join(tmp(), 'ran'));
+const gateway = (locale?: Locale): Gateway => new Gateway(tmp(), path.join(tmp(), 'ran'), locale);
 /** One whose task's command is under way, by its time or by hand. */
-async function atWork(input: (g: Gateway) => NewTaskInput, more: Partial<ScheduleTask> = {}, byHand = false): Promise<Gateway> {
-  const g = gateway();
+async function atWork(input: (g: Gateway) => NewTaskInput, more: Partial<ScheduleTask> = {}, byHand = false, locale?: Locale): Promise<Gateway> {
+  const g = gateway(locale);
   g.task(input(g), more);
   if (byHand) await g.service.runTask(ID, undefined, undefined);
   else g.start();
@@ -277,6 +280,44 @@ describe('a gateway killed once the command is over', () => {
     expect(next.saved.history).toMatchObject([{ status: 'failed', exitCode: 3, tail: 'done', log: '2026-12-25T00-00-00-000Z', durationMs: 0 }]);
     expect(next.saved).not.toHaveProperty('going');
     expect([next.posted, next.turns, next.timesRun]).toEqual([[], [], 1]);
+  });
+});
+
+describe('a command a person stops in the topic it shows in', () => {
+  const stop = (g: Gateway): unknown => g.service.stopRun({ platform: 'web', channel: 'main', thread: 't1', kind: 'direct' } as never, `schedule:${ID}`);
+  const result = (why: string): string => `⏰ \`#${ID}\` **nightly** · ⏹ ${why} · 0ms\n\`\`\`\nbegin\n\`\`\``;
+
+  // Through 3.121.0 the topic said the gateway had stopped, and the record that a person had stopped the run.
+  it.each([
+    ['en', 'stopped from the web UI', 'the gateway stopped while it ran'],
+    ['zh-CN', '已在网页上停止', '网关在运行期间已停止'],
+  ] as const)('is said to be that in its own topic as on record, and nobody is told or woken (%s)', async (locale, byHand, byGateway) => {
+    const quiet = [{ thread: 'run1', text: result(byHand), quiet: true }];
+    const cases: Array<[Partial<NewTaskInput>, { conversation: string; posted: typeof quiet }]> = [
+      [{}, { conversation: 'web#main#run1', posted: quiet }],
+      [{ notify: 'always' }, { conversation: 'web#main#run1', posted: quiet }],
+      // Its conversation waits for it, and a quiet run opens no topic then.
+      [{ wake: true }, { conversation: 'web#main#t1', posted: [] }],
+    ];
+    await Promise.all(
+      cases.map(async ([how, { conversation, posted }]) => {
+        const g = await atWork((x) => ({ cron: '*/5 * * * *', bash: x.long, ...how }), {}, true, locale);
+        expect(stop(g)).toEqual({ ok: true, stopped: true });
+        await until(() => g.runs.length > 0);
+        await settled();
+        expect(g.saved.history).toMatchObject([{ status: 'interrupted', error: byHand, tail: 'begin', conversation }]);
+        expect(g.saved.lastRun).toMatchObject({ status: 'interrupted', error: byHand });
+        expect([how, g.posted, g.turns]).toEqual([how, posted, []]);
+      })
+    );
+
+    const g = await atWork((x) => ({ cron: '*/5 * * * *', bash: x.long }), {}, true, locale);
+    g.service.scheduler.stop();
+    await until(() => g.runs.length > 0);
+    expect(g.posted).toEqual([
+      { thread: 't1', text: result(byGateway), quiet: false },
+      { thread: 'run1', text: result(byGateway), quiet: true },
+    ]);
   });
 });
 
