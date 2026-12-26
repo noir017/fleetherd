@@ -116,7 +116,7 @@ import type {
   WorkdirScreen,
 } from '../types.js';
 import type { CallOffReason } from './conversation-context.js';
-import type { AskButtonsOptions, AskOutcome, DaemonContext } from './daemon-context.js';
+import { GatewayStopping, type AskButtonsOptions, type AskOutcome, type DaemonContext } from './daemon-context.js';
 import {
   checkForm,
   composeFieldPrompt,
@@ -238,7 +238,17 @@ export function questionCard(prompt: string, labels: string[]): AskCard {
 /** How a question that got no answer ended, for its card. */
 export type AskClose = { state: 'replaced' | 'withdrawn' } | { state: 'cancelled'; reason?: string };
 
-const SIGNAL_NOTES = { replaced: 'ask_outcome_replaced', withdrawn: 'ask_outcome_withdrawn' } as const satisfies Record<string, MenusMessageKey>;
+const SIGNAL_NOTES = {
+  replaced: 'ask_outcome_replaced',
+  withdrawn: 'ask_outcome_withdrawn',
+  stopped: 'ask_outcome_stopped',
+} as const satisfies Record<NonNullable<AskButtonsOptions['signalMeans']>, MenusMessageKey>;
+
+/** What a card closed by its signal says under the question, and how it is shown to have ended. */
+function closeOf(means: keyof typeof SIGNAL_NOTES, locale: Locale): { note: string; close: AskClose } {
+  const said = tMenus(locale, SIGNAL_NOTES[means]);
+  return means === 'stopped' ? { note: `(${said})`, close: { state: 'cancelled', reason: said } } : { note: said, close: { state: means } };
+}
 
 const CALL_OFF_NOTES = {
   stopped: 'ask_off_stopped',
@@ -442,6 +452,8 @@ export type MenuDeps = Pick<
 /** Owns all eight pending menu/ask tables, their expiry/retirement, and button click handling. */
 export class DaemonMenus {
   private pendingAsks = new Map<string, PendingAsk>();
+  private readonly commandAsks = new AbortController();
+  private commandsAsking = 0;
   // Holds answers or /stop arriving in the network gap between multi-round elicitations so they don't abort the form.
   private elicitGaps = new Map<ConversationId, ElicitGap>();
   private agentCommands = new Map<string, AgentCommand[]>();
@@ -496,6 +508,34 @@ export class DaemonMenus {
       }
     }
     this.pendingAsks.clear();
+  }
+
+  /**
+   * End what commands wait on over IPC, which stop() has to do before it waits for their connections. The questions of the
+   * agents themselves are left alone: a restart hands those over unanswered (clearAsks ends what is left). True: some waited.
+   */
+  stopCommandAsks(): boolean {
+    this.commandAsks.abort();
+    return this.commandsAsking > 0;
+  }
+
+  /** askButtons for a command: at the stop it is let go at once, a card still on its way to a slow chat or not. */
+  async askForCommand(...[platform, address, prompt, labels, timeoutMs, conversationId, opts]: Parameters<DaemonContext['askButtons']>): Promise<AskOutcome | null> {
+    const { signal } = this.commandAsks;
+    if (signal.aborted) throw new GatewayStopping();
+    let letGo = (): void => {};
+    const stopping = new Promise<never>((_, reject) => (letGo = () => reject(new GatewayStopping())));
+    signal.addEventListener('abort', letGo, { once: true });
+    this.commandsAsking++;
+    try {
+      return await Promise.race([
+        this.askButtons(platform, address, prompt, labels, timeoutMs, conversationId, { ...opts, signal, signalMeans: 'stopped' }),
+        stopping,
+      ]);
+    } finally {
+      this.commandsAsking--;
+      signal.removeEventListener('abort', letGo);
+    }
   }
 
   askButtons(
@@ -562,8 +602,13 @@ export class DaemonMenus {
                     );
                 }, DEFAULT_ASK_REMINDER_MS)
               : undefined;
+          const { note, close } = closeOf(signalMeans, locale);
+          const closeBySignal = (): void => void this.settleAsk(reqId, null, note, close);
           this.pendingAsks.set(reqId, {
-            resolve,
+            resolve: (outcome) => {
+              opts.signal?.removeEventListener('abort', closeBySignal);
+              resolve(outcome);
+            },
             timer,
             reminderTimer,
             ref,
@@ -576,7 +621,6 @@ export class DaemonMenus {
             ...(card ? { card } : {}),
             ...(opts.form ? { form: opts.form } : {}),
           });
-          const closeBySignal = (): void => void this.settleAsk(reqId, null, tMenus(locale, SIGNAL_NOTES[signalMeans]), { state: signalMeans });
           opts.signal?.addEventListener('abort', closeBySignal, { once: true });
           if (opts.signal?.aborted) closeBySignal();
           if (conversationId !== undefined && this.pendingAsks.has(reqId)) {

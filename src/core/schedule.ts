@@ -710,9 +710,10 @@ export interface NewTaskContext {
   /**
    * The rule on prompts that come back to a conversation long after (withReason): how long is too long
    * (0 = no rule), and who asks. A person is never refused; a caller from outside has no command line,
-   * so it is not told of the way around. Absent: no rule.
+   * so it is not told of the way around. `given`: the `--channel` as it was typed, for the refusal to repeat, and
+   * the conversation that typed it. Absent: no rule.
    */
-  longGap?: { limitMs: number; asker: 'agent' | 'external' | 'person' };
+  longGap?: { limitMs: number; asker: 'agent' | 'external' | 'person'; given?: { channel: string; caller: string } };
 }
 
 const NAME_LIMIT = 48;
@@ -1110,7 +1111,11 @@ function withReason(task: ScheduleTask, input: Pick<EditTaskInput, TimeOrShape>,
   const reason = reasonGiven(input) ?? own;
   if (reason === undefined) {
     if (ctx.longGap?.asker === 'person') return { ok: true, task: rest };
-    return fail(longGapRefusal(gap, limitMs, 'cron' in task.when && ctx.canOpenTopic, ctx.longGap?.asker === 'external' ? undefined : reasonCommand(input, edited), edited));
+    const daily = 'cron' in task.when && ctx.canOpenTopic;
+    if (ctx.longGap?.asker === 'external') return fail(longGapRefusal(gap, limitMs, daily, undefined, edited));
+    const given = ctx.longGap?.given;
+    const there = given === undefined || task.conversation === given.caller ? undefined : targetId(task.target);
+    return fail(longGapRefusal(gap, limitMs, daily, { line: reasonCommand(input, edited, given?.channel), there }, edited));
   }
   const length = [...reason].length;
   if (length > KEEP_CONTEXT_MAX) return fail(`--keep-context takes at most ${KEEP_CONTEXT_MAX} characters, got ${length}`);
@@ -1123,13 +1128,15 @@ const reasonGiven = ({ keepContext }: Pick<EditTaskInput, 'keepContext'>): strin
 /** What the refusal's command line repeats of what was asked for. */
 type TimeOrShape = 'cron' | 'at' | 'tz' | 'session' | 'prompt' | 'keepContext';
 
-function longGapRefusal(gap: LongGap, limitMs: number, daily: boolean, command: string | undefined, edited: string | undefined): string {
+/** `there`: the conversation the task was to run in, when `--channel` named another than the one that asks. */
+function longGapRefusal(gap: LongGap, limitMs: number, daily: boolean, command: { line: string; there?: string } | undefined, edited: string | undefined): string {
+  const there = command?.there;
   const when = gap.first ? `its first run is ${toTheMinute(gap.ms)} away` : `two of its runs are ${toTheMinute(gap.ms)} apart`;
   return (
     `${edited === undefined ? 'not registered' : 'nothing was changed'}: ${when}, over the ${toTheMinute(limitMs)} set here for a prompt that runs in an existing conversation. ` +
     `By then the model's cache of that conversation has most likely expired, and the whole conversation is read again at full price. ` +
-    `Use --session new${daily ? ' (or daily)' : ''} instead, and write the background it needs into the prompt: a new session cannot see this conversation.` +
-    (command === undefined ? '' : ` If it really has to run in this conversation, do it on the command line, with the same options and the reason: ${command}`)
+    `Use --session new${daily ? ' (or daily)' : ''} instead, and write the background it needs into the prompt: a new session cannot see ${there === undefined ? 'this conversation' : `${there}, the conversation it was to run in`}.` +
+    (command === undefined ? '' : ` If it really has to run in ${there ?? 'this conversation'}, do it on the command line, with the same options and the reason: ${command.line}`)
   );
 }
 
@@ -1140,10 +1147,11 @@ function toTheMinute(ms: number): string {
   return `${h > 0 ? `${h}h` : ''}${m > 0 || h === 0 ? `${m}m` : ''}`;
 }
 
-function reasonCommand(input: Pick<EditTaskInput, TimeOrShape>, edited: string | undefined): string {
+function reasonCommand(input: Pick<EditTaskInput, TimeOrShape>, edited: string | undefined, channel: string | undefined): string {
   return [
     'fleetherd schedule',
     edited === undefined ? 'add' : `edit ${edited}`,
+    ...(channel === undefined ? [] : [`--channel ${shellWord(channel)}`]),
     ...(['cron', 'at', 'tz', 'session'] as const).flatMap((k) => (input[k] === undefined ? [] : [`--${k} ${shellWord(input[k])}`])),
     ...(input.prompt === undefined ? [] : ['--prompt "<the prompt>"']),
     '--keep-context "<why>"',

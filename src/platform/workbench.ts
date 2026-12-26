@@ -879,7 +879,12 @@ export interface IteratePanelRow {
   id: string;
   name: string;
   /** `host` is absent for the gateway's own machine. */
-  project: { host?: string; dir: string; branch: string };
+  /** Without a `branch` its jobs are done in the directory itself. */
+  project: { host?: string; dir: string; branch?: string };
+  /** In place: the job nothing else is begun before, until the person has said what becomes of it. `note`: why it got no further. */
+  held?: { n: number; title: string; at: number; note?: string };
+  /** A draft that can be started without a direction: nobody has to go by one. */
+  ready?: true;
   status: IterateStatus;
   /** Topic ids: the main one, and those of the job under way. One is absent until it is opened, and once it was deleted. */
   topics: Partial<Record<Role, string>>;
@@ -1037,6 +1042,8 @@ export interface IteratePanelNew {
   host?: string;
   /** Any directory in the repository, absolute on that machine. */
   dir: string;
+  /** Its jobs are done in that directory itself, whatever it is: no copies, nothing to merge. It stays so. */
+  inPlace?: boolean;
   roles?: Partial<Record<Role, RoleChoice>>;
   settings?: IterateSettingsChange;
   /** Left out, the main agent drafts it. */
@@ -1059,11 +1066,13 @@ export type IteratePanelOp =
   | { op: 'skip'; item?: number; reason?: string }
   | { op: 'accept'; items: number[] }
   | { op: 'refuse'; item: number; reason: string }
+  /** One that waits goes back to its worker, with what is to be different. */
+  | { op: 'back'; item: number; text: string }
   /** `version` is the one the person edited; a newer one is a conflict. */
   | { op: 'direction'; text: string; version: number }
   | { op: 'dismiss'; ask: number; agree: boolean }
-  /** One sentence is enough. `at`: not to be begun before then. */
-  | { op: 'add'; text: string; at?: number }
+  /** One sentence is enough. `at`: not to be begun before then. `each`: every line is a job. */
+  | { op: 'add'; text: string; at?: number; each?: boolean }
   /** The same of one that nobody has begun; `null`: as soon as it is its turn. */
   | { op: 'when'; item: number; at: number | null }
   /** A new one, or with its `id` one that is there, written anew. */

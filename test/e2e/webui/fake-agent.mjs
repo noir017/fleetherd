@@ -1,6 +1,6 @@
 // Minimal ACP agent over stdio for Web UI e2e tests.
 // Behavior per request is read from $FAKE_MODE: ok | rich | slow | prompt-error | permission | form | relay | refuse | hang.
-// While a permission request or a form of its own is open, `withdraw` has it taken back ($/cancel_request).
+// While a permission request or a form of its own is open, `withdraw` has it taken back ($/cancel_request) and `exit` ends the process.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -60,6 +60,7 @@ const FORM = {
 
 function withdrawWhenTold(requestId, waiting) {
   const timer = setInterval(() => {
+    if (waiting.has(requestId) && readMode() === 'exit') process.exit(1);
     if (waiting.has(requestId) && readMode() !== 'withdraw') return;
     clearInterval(timer);
     if (waiting.has(requestId)) send({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId } });

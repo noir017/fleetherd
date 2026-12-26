@@ -239,10 +239,16 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._syncTabActions(topic);
     const running = Boolean(topic?.running);
     this.els.typingEl.hidden = !running;
-    this.els.stopBtn.hidden = !running;
+    this._syncStopButton(running);
     this.els.composerForm.classList.toggle('is-running', running);
     this._transcript?.syncRewindButtons?.(running || Boolean(topic?.asking));
     this._syncStatusRow(topic?.dir, topic?.live, topic?.agent?.harness);
+  }
+
+  private _syncStopButton(running: boolean): void {
+    const below = !running && Boolean(this._topicId && this._deps.hasTurnsBelow?.(this._topicId));
+    this.els.stopBtn.hidden = !running && !below;
+    this.els.stopBtn.title = tr(below ? 'composer.stopSubTitle' : 'composer.stopTitle');
   }
 
   /** What is drawn from the topic rows rather than from the stream: the cards under the log, an iteration's strip. */

@@ -1,21 +1,22 @@
 import type { ConversationAddress } from '../types.js';
 import { titleOf } from './iterate-text.js';
 import { addUp, NO_TURNS, type Tally } from './iterate-usage.js';
-import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateItem, type IterateTurn, type Iteration, type Owed, type PauseWhy, type Phase, type Role } from './iterate.js';
+import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateItem, type IterateTurn, type Iteration, type MergedProject, type Owed, type PauseWhy, type Phase, type Role } from './iterate.js';
 
 /**
  * The state as the versions before have it, and what becomes of it.
  *
- * Version 3 is this one, but for a reason to pause that it does not know. In versions 1 and 2 the loop did one thing
+ * Versions 3 and 4 are this one without what came later: 3 has no reason to pause for a command that failed, and
+ * neither has a project whose jobs are done in place. In versions 1 and 2 the loop did one thing
  * at a time: the main agent picked one job in its only topic, was told how it came out and wrote its page, and began
  * again. A job goes on from where it is. Nothing of the main agent's part does: what it had handed in is on the list,
  * and whatever else it was at is done over by the first picking, in a topic of its own. A clearing of its conversation
  * goes through without the page it was to write first, which has a copy as it is.
  */
 
-export interface LastIteration extends Omit<Iteration, 'v' | 'pause'> {
-  v: 3;
-  pause?: { why: Exclude<PauseWhy, 'after'>; note?: string; at: number };
+export interface LastIteration extends Omit<Iteration, 'v' | 'project'> {
+  v: 3 | 4;
+  project: MergedProject;
 }
 export const fromLast = (was: LastIteration): Iteration => ({ ...was, v: STATE_VERSION });
 
@@ -28,8 +29,10 @@ export interface OlderTurn extends Omit<IterateTurn, 'role' | 'kind' | 'took' | 
 }
 
 export interface OlderIteration
-  extends Omit<LastIteration, 'v' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'chat' | 'gone' | 'fresh'> {
+  extends Omit<Iteration, 'v' | 'pause' | 'project' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'chat' | 'gone' | 'fresh'> {
   v: 1 | 2;
+  project: MergedProject;
+  pause?: { why: Exclude<PauseWhy, 'after'>; note?: string; at: number };
   /** The main agent's conversation is being cleared: `page`, once it has brought its page up to date; `open` and sent, it was, and had been told how things stand. */
   clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
   /** Before each job had topics of its own there were two for all of them, beside the main one. */

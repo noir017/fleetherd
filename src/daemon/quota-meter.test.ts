@@ -16,11 +16,12 @@ describe('claudeProbeInterval', () => {
 });
 
 describe('hasQuotaSource', () => {
-  it('is a harness with a source of its own (agy, claude), or any harness with a quotaCommand', () => {
+  it('is a harness with a source of its own (agy, claude, codex), or any harness with a quotaCommand', () => {
     expect(hasQuotaSource({ harness: 'agy' })).toBe(true);
     expect(hasQuotaSource({ harness: 'claude' })).toBe(true);
-    expect(hasQuotaSource({ harness: 'codex' })).toBe(false);
-    expect(hasQuotaSource({ harness: 'codex', quotaCommand: 'cpa-quota' })).toBe(true);
+    expect(hasQuotaSource({ harness: 'codex' })).toBe(true);
+    expect(hasQuotaSource({ harness: 'opencode' })).toBe(false);
+    expect(hasQuotaSource({ harness: 'opencode', quotaCommand: 'cpa-quota' })).toBe(true);
   });
 });
 

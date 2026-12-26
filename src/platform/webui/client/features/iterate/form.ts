@@ -2,7 +2,7 @@ import type { IterateSettings, IterateSettingsChange, Role, RoleChoice } from '.
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelRow } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import type { LaunchGroup } from '../../components/agentpicker/index.js';
-import { renderNotice, type FhDropdownElement } from '../../components/index.js';
+import { renderNotice, renderSegmented, type FhDropdownElement } from '../../components/index.js';
 import type { WorkdirFieldController } from '../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { CheckRule } from './check.js';
@@ -10,6 +10,8 @@ import { whenGiven, whenSettings, whenValues, type WhenValues } from './when-fie
 
 /** An iteration and its settings as the page has them: strings as they are typed, `agent` empty for a role that follows the default. */
 export interface IterateFormValues extends WhenValues {
+  /** Its jobs are done in the directory itself. */
+  readonly inPlace: boolean;
   readonly host: string;
   readonly dir: string;
   readonly name: string;
@@ -39,7 +41,7 @@ export const LINES = [1, 2, 3] as const satisfies ReadonlyArray<IterateSettings[
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
   choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
 
-export const settingValues = (s: IterateSettings | Required<IterateSettingsChange>): Omit<IterateFormValues, 'host' | 'dir' | 'name' | 'direction' | 'roles'> => ({
+export const settingValues = (s: IterateSettings | Required<IterateSettingsChange>): Omit<IterateFormValues, 'inPlace' | 'host' | 'dir' | 'name' | 'direction' | 'roles'> => ({
   ...whenValues(s),
   merge: s.merge,
   paths: (s.paths ?? []).join('\n'),
@@ -60,6 +62,7 @@ export const settingValues = (s: IterateSettings | Required<IterateSettingsChang
 export function newValues(form: IteratePanelForm): IterateFormValues {
   const follow: RoleChoice = { follow: true };
   return {
+    inPlace: false,
     host: hostOf(form, form.defaults.main.agent) ?? LOCAL,
     dir: '',
     name: '',
@@ -69,9 +72,16 @@ export function newValues(form: IteratePanelForm): IterateFormValues {
   };
 }
 
+/** What those are for one whose jobs are done in place, and for one with copies: what the other has says nothing there. */
+export const kindValues = (inPlace: boolean, form: IteratePanelForm): Partial<IterateFormValues> => {
+  const { merge, paths, only, checks, setup, after, afterAuto, lines, verify, look } = settingValues(form.settings);
+  return { inPlace, paths, only, checks, setup, after, afterAuto, lines, ...(inPlace ? { merge: 'all', verify: 'none', look: 'never' } : { merge, verify, look }) };
+};
+
 export function valuesOf(detail: IteratePanelDetail): IterateFormValues {
   const { row, roles, settings, direction } = detail;
   return {
+    inPlace: row.project.branch === undefined,
     host: row.project.host ?? LOCAL,
     dir: row.project.dir,
     name: row.name,
@@ -153,15 +163,26 @@ export function newProblem(form: IteratePanelForm, v: IterateFormValues): string
   return role && tr('iterate.needAgent', { role: tr(ROLE_NAME[role]) });
 }
 
-export function newRequest(v: IterateFormValues): IteratePanelNew {
+/** What is set for one whose jobs are done in place: nothing of what is about copies. */
+function placeSettings(v: IterateFormValues): IterateSettingsChange {
+  const { merge, verify, look, rules, quotaFloor, cardAt } = settingsOf(v);
+  return { merge, verify, look, quotaFloor, cardAt, ...(rules?.work || rules?.check ? { rules } : {}), ...(v.inHours ? { hours: whenGiven(v).hours } : {}) };
+}
+
+function copySettings(v: IterateFormValues): IterateSettingsChange {
   const { setup, paths, only, rules, after, afterAuto, verify, lines, look: _look, hours: _hours, ...settings } = settingsOf(v);
+  return { ...settings, ...(paths?.length ? { paths } : {}), ...(only?.length ? { only } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...(verify === 'all' ? {} : { verify }), ...(lines && lines > 1 ? { lines } : {}), ...whenGiven(v) };
+}
+
+export function newRequest(v: IterateFormValues): IteratePanelNew {
   return {
     dir: v.dir.trim(),
+    ...(v.inPlace ? { inPlace: true } : {}),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(only?.length ? { only } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...(verify === 'all' ? {} : { verify }), ...(lines && lines > 1 ? { lines } : {}), ...whenGiven(v) },
+    settings: v.inPlace ? placeSettings(v) : copySettings(v),
   };
 }
 
@@ -256,6 +277,24 @@ function pathField(view: NewFormView): TemplateResult {
   </div>`;
 }
 
+/** First of all: the settings below are other ones for each. It cannot be changed later. */
+export function kindField({ form, values, patch }: NewFormView): TemplateResult {
+  return html`<div class="fh-fld" data-it-kind>
+    <span class="fh-fld-label">${tr('iterate.kind')}</span>
+    ${renderSegmented({
+      kind: 'value',
+      value: values.inPlace ? 'place' : 'copies',
+      ariaLabel: tr('iterate.kind'),
+      options: [
+        { value: 'place', label: tr('iterate.kind.place') },
+        { value: 'copies', label: tr('iterate.kind.copies') },
+      ],
+      onChange: (kind) => patch(kindValues(kind === 'place', form)),
+    })}
+    <div class="tp-hint">${tr(values.inPlace ? 'iterate.kind.placeHint' : 'iterate.kind.copiesHint')}</div>
+  </div>`;
+}
+
 export function projectFields(view: NewFormView): TemplateResult {
   const { form, values, patch } = view;
   const machines = machinesOf(form);
@@ -277,7 +316,7 @@ export function projectFields(view: NewFormView): TemplateResult {
       : nothing}
     <label class="fh-fld-label" for=${fieldId('', 'dir')}>${tr('iterate.dir')}</label>
     <div class="it-dir" role="group" aria-label=${tr('iterate.dir')}>${view.dir.isOpen ? pathField(view) : nothing}${folders}</div>
-    <div class="tp-hint">${tr('iterate.dirHint')}</div>
+    <div class="tp-hint">${tr(values.inPlace ? 'iterate.here.dirHint' : 'iterate.dirHint')}</div>
   </div>`;
 }
 
@@ -291,7 +330,7 @@ export function directionField({ values, patch }: NewFormView): TemplateResult {
       class="it-field"
       rows="4"
       maxlength="8000"
-      placeholder=${tr('iterate.firstHint')}
+      placeholder=${tr(values.inPlace && values.look === 'never' ? 'iterate.here.firstHint' : 'iterate.firstHint')}
       .value=${values.direction}
       @input=${(ev: Event) => patch({ direction: valueOf(ev) })}
     ></textarea>

@@ -10,7 +10,7 @@ import { type DoingActions, renderDoing } from './doing.js';
 import { renderDone } from './done.js';
 import type { EvidenceState } from './evidence.js';
 import { type NeedsActions, type NeedsView, refusalId, renderNeeds } from './needs.js';
-import { addId, type Adding, crossId, isLinedUp, type QueueActions, type QueueState, type QueueView, renderQueue, timeId } from './queue.js';
+import { addId, type Adding, crossId, isLinedUp, jobsIn, type QueueActions, type QueueState, type QueueView, renderQueue, timeId } from './queue.js';
 import { RecordList } from './record-list.js';
 import { draftOf, mergedRoutine, NEW_ROUTINE, type RoutineActions, type RoutineEdit, routineOp, sameRoutine } from './routines.js';
 import { type Move, moved, RowDrag, step } from './sorting.js';
@@ -273,6 +273,7 @@ export class IterateList implements Disposable {
       retry: this._retry,
       accept: (items) => void this._settle(items, { op: 'accept', items: [...items] }).then(paint),
       refuse: (n, reason) => void over(n, { op: 'refuse', item: n, reason }),
+      back: (n, text) => void over(n, { op: 'back', item: n, text }),
       reason: (value) => this._reason('_refusing', value, (n) => refusalId(this.id, n)),
       dismiss: (ask) => void run({ op: 'dismiss', ask, agree: false }),
       toTopic: (id) => ctx.topics.open(id),
@@ -397,7 +398,7 @@ export class IterateList implements Disposable {
     const moment = when === 'at' ? momentOf(at, this._host.detail()?.row.tz ?? '') : undefined;
     this._adding = { ...this._adding, sending: true };
     this._host.paint();
-    const ok = await this._host.run(when === 'again' ? routineOp({ ...routine, what: text }) : { op: 'add', text: text.trim(), ...(moment !== undefined ? { at: moment } : {}) });
+    const ok = await this._host.run(when === 'again' ? routineOp({ ...routine, what: text }) : { op: 'add', text: text.trim(), ...(moment !== undefined ? { at: moment } : {}), ...(jobsIn(this._adding, this._host.detail()?.row.project.branch ?? undefined) > 1 ? { each: true } : {}) });
     // What was typed meanwhile is the next one, and that is for as soon as it is its turn again.
     const { text: now } = this._adding;
     this._adding = ok ? { ...NOTHING_ADDED, text: now.startsWith(text) ? now.slice(text.length).trimStart() : now } : { ...this._adding, sending: false };
@@ -516,6 +517,7 @@ export class IterateList implements Disposable {
     const { item, target } = this._drag;
     const queue: QueueView = {
       id: this.id,
+      branch: detail.row.project.branch,
       entries: detail.entries,
       next: this._drag.list ?? this._next(),
       opened,

@@ -136,18 +136,21 @@ export function resolveRole(
 export interface IterateProject {
   /** `local`, or a configured host's id. */
   host: string;
-  /** The repository's root there. */
+  /** The repository's root there, or any directory where there is no `branch`. */
   dir: string;
-  /** The branch finished work lands on. */
-  branch: string;
+  /** The branch finished work lands on. Absent where jobs are done in the directory itself (`inPlace`): no copies, no commits, nothing to merge. */
+  branch?: string;
   /** The remote's name in the project's own repository; absent for one that has none. */
   remote?: string;
 }
 
+/** One whose jobs are done in copies of it and merged. */
+export type MergedProject = IterateProject & { branch: string };
+
 /** Theirs to set, every one: on the page, or by an agent they ask for it (daemon/iterate-asked.ts). Nothing that is handed in changes one. */
 export interface IterateSettings {
-  /** What lands without the person: documentation, that and what is in `paths`, or nothing. */
-  merge: 'docs' | 'paths' | 'ask';
+  /** What lands without the person: documentation, that and what is in `paths`, or nothing. In place it is whether they look at each job before the next is begun: `ask`, or `all` where they do not. */
+  merge: 'docs' | 'paths' | 'ask' | 'all';
   /** Files and directories of the project (`projectPath`). */
   paths?: string[];
   /** All its jobs may change, documentation too, written as `paths` are: a job that changed anything else goes back to its worker. Absent: the whole project. */
@@ -229,7 +232,7 @@ export type JobRole = Exclude<Role, 'main'>;
 export interface IterateItem {
   n: number;
   title: string;
-  /** The four parts of what is asked, all of them or none: a candidate and a rough one have none yet (`askedOf`). */
+  /** The four parts of what is asked, all of them or none: a candidate and a rough one have none yet (`askedOf`). In place all but the first may be empty. */
   what?: string;
   evidence?: string;
   done?: string;
@@ -242,8 +245,10 @@ export interface IterateItem {
   startedAt?: number;
   /** The project's commit the work started from, or was last brought up to. */
   base?: string;
-  /** The commit under check, and once that passed the one that is merged. */
+  /** The commit under check, and once that passed the one that is merged. In place it is which of its worker's hand-ins that is (`handedAt`). */
   commit?: string;
+  /** In place: how often its worker handed it in, and what it said the last time. */
+  handed?: { n: number; text: string };
   files?: string[];
   verdict?: Verdict;
   /** What its worker says it tried, while it is being checked: with the check called off, that is all there is. No agent is shown it. */
@@ -261,8 +266,8 @@ export interface IterateItem {
   oldFailures?: string[];
   /** The person took it: it lands once it can, without asking again. */
   accepted?: true;
-  /** Taken off the shelf because of this; its worker starts from a clean conversation. */
-  rework?: 'conflict' | 'broken';
+  /** Taken off the shelf because of this. `back`: the person wants it otherwise. Its worker starts from a clean conversation, but for `back` in place. */
+  rework?: 'conflict' | 'broken' | 'back';
   /** What passed its check, while it is done over without the person having asked for that: should nothing come of it, they have this again. */
   passed?: { commit: string; files?: string[]; verdict?: Verdict; why: string };
   shelf?: ShelfState;
@@ -403,7 +408,7 @@ export type LinePhase =
 export type Phase = MainPhase | LinePhase;
 
 /** `page`: the draft is there, and the page that came with it could not be saved. */
-export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'outside' | 'page';
+export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'outside' | 'page' | 'back';
 export type NudgeWhy = 'result' | 'commit' | 'dirty' | 'broke' | 'verdict' | 'evidence';
 
 /** The message an agent owes an answer to. */
@@ -498,7 +503,7 @@ export interface IteratePage {
  * gateway that is rolled back leaves a file of a higher one where it is, and sets one with a value it does
  * not know aside as damaged. A new field needs no other number.
  */
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;
 
 export interface Iteration extends Owed {
   v: typeof STATE_VERSION;
@@ -609,10 +614,11 @@ export interface NewIteration {
   direction?: string;
 }
 
-/** A new iteration. With no direction given, its main agent is asked to draft one. */
+/** A new iteration. With no direction given, its main agent is asked to draft one, unless it can do without. */
 export function newIteration(input: NewIteration, now: number): Iteration {
   const follow: RoleChoice = { follow: true };
-  const drafts = !input.direction?.trim();
+  const settings = settingsFor(input.project, settingsWith(inPlace(input) ? { ...DEFAULT_ITERATE_SETTINGS, ...IN_PLACE_SETTINGS } : DEFAULT_ITERATE_SETTINGS, input.settings));
+  const drafts = !input.direction?.trim() && needsDirection({ project: input.project, settings });
   return {
     v: STATE_VERSION,
     id: input.id,
@@ -622,7 +628,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
     platform: input.platform,
     topics: {},
     roles: { main: input.roles?.main ?? follow, worker: input.roles?.worker ?? follow, reviewer: input.roles?.reviewer ?? follow },
-    settings: settingsWith(DEFAULT_ITERATE_SETTINGS, input.settings),
+    settings,
     status: 'draft',
     direction: { text: input.direction?.trim() ?? '', version: 1, at: now, by: 'person' },
     round: { n: 0, at: now, items: 0 },
@@ -665,12 +671,34 @@ export function settingsWith(now: IterateSettings, change: IterateSettingsChange
   };
 }
 
+/** In place each job goes on by itself, unchecked, and nobody looks for more, until the person has it otherwise. */
+const IN_PLACE_SETTINGS = { merge: 'all', verify: 'none', look: { when: 'never' } } as const satisfies Partial<IterateSettings>;
+
+/** Without what says nothing where the jobs of that project are done. One at a time in place: there is one directory. */
+export function settingsFor(project: IterateProject, settings: IterateSettings): IterateSettings {
+  if (!inPlace({ project })) return settings.merge === 'all' ? { ...settings, merge: 'ask' } : settings;
+  const { paths: _paths, only: _only, setup: _setup, after: _after, afterAuto: _auto, lines: _lines, ...rest } = settings;
+  return { ...rest, merge: settings.merge === 'ask' ? 'ask' : 'all', checks: [] };
+}
+
 function hoursWith({ from, to, days: on = [] }: IterateHours): IterateHours {
   const days = [...new Set(on)].sort();
   return { from, to, ...(days.length > 0 && days.length < 7 ? { days } : {}) };
 }
 
 // ── What is read of it ──
+
+/** Its jobs are done in the project's directory itself, and what is done there counts at once: no copies, no commits, nothing to merge. */
+export const inPlace = ({ project }: Pick<Iteration, 'project'>): boolean => project.branch === undefined;
+
+/** Nobody can pick jobs without one. In place the person may add all there are to be. */
+export const needsDirection = ({ project, settings }: Pick<Iteration, 'project' | 'settings'>): boolean => !inPlace({ project }) || settings.look?.when !== 'never';
+
+/** What its worker handed in last, as a commit stands for it elsewhere: each has a name of its own. */
+export const handedAt = ({ handed }: Pick<IterateItem, 'handed'>): string | undefined => handed && `hand-in ${handed.n}`;
+
+/** The job that holds up all others in place: it is done, or stuck, and the person has not said what becomes of it. */
+export const holdsAll = (it: Iteration): IterateEntry | undefined => (inPlace(it) ? it.entries.find((e) => e.state === 'waiting' && e.shelf !== 'rework') : undefined);
 
 /** How many jobs may be done at a time. */
 export const linesOf = ({ settings }: Pick<Iteration, 'settings'>): number => settings.lines ?? 1;
@@ -777,7 +805,9 @@ export type HandIn =
   | { kind: 'move'; n: number; to: 'first' | 'last' | { before: number } }
   | { kind: 'pause'; why?: string }
   /** The worker found nothing to change. */
-  | { kind: 'unneeded'; why: string };
+  | { kind: 'unneeded'; why: string }
+  /** The worker is done, where there is no commit to say so (`inPlace`). */
+  | { kind: 'done'; text: string };
 
 /** As the state takes it. The notes of a verdict stand in its reason too. */
 export type TakenHandIn = Exclude<HandIn, { kind: 'verdict' }> | (Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'> & { notes?: string[] });

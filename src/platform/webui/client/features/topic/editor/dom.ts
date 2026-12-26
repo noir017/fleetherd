@@ -1,4 +1,4 @@
-import { t as tr } from '../../../i18n/index.js';
+import { type MessageKey, t as tr } from '../../../i18n/index.js';
 import { icon } from '../../../../icons.js';
 import type { TopicEditorElements, TopicEditorIcons } from './types.js';
 
@@ -53,15 +53,11 @@ function buildHeaderDom(doc: Document, icons: TopicEditorIcons) {
   assignIdIfAbsent(doc, menuBtn, 'expand-sidebar');
   menuBtn.type = 'button';
   menuBtn.dataset.mobileDrawerToggle = '1';
-  menuBtn.title = tr('sidebar.showTopics');
-  menuBtn.setAttribute('aria-label', tr('sidebar.showTopics'));
   menuBtn.innerHTML = icons.menu ?? DEFAULT_TOPIC_EDITOR_ICONS.menu ?? '';
 
   const backBtn = el(doc, 'button', 'wb-icon-btn wb-topic-back');
   backBtn.type = 'button';
   backBtn.hidden = true;
-  backBtn.title = tr('common.back');
-  backBtn.setAttribute('aria-label', tr('common.back'));
   backBtn.innerHTML = icons.back;
 
   const statusDotHost = el(doc, 'span', 'wb-topic-dot');
@@ -78,8 +74,6 @@ function buildHeaderDom(doc: Document, icons: TopicEditorIcons) {
 
   const moreBtn = el(doc, 'button', 'wb-icon-btn wb-topic-more');
   moreBtn.type = 'button';
-  moreBtn.title = tr('topic.topicActions');
-  moreBtn.setAttribute('aria-label', tr('topic.topicActions'));
   moreBtn.setAttribute('aria-haspopup', 'menu');
   moreBtn.setAttribute('aria-expanded', 'false');
   moreBtn.innerHTML = icons.more;
@@ -104,8 +98,6 @@ function buildBtwAndModelPopDom(doc: Document, icons: TopicEditorIcons) {
   const btwClose = el(doc, 'button', 'wb-icon-btn wb-btw-close');
   assignIdIfAbsent(doc, btwClose, 'btw-close');
   btwClose.type = 'button';
-  btwClose.title = tr('common.closeEsc');
-  btwClose.setAttribute('aria-label', tr('common.close'));
   btwClose.innerHTML = icons.cross;
   btwHead.append(btwTag, btwQ, btwClose);
   const btwBody = el(doc, 'div', 'wb-btw-body');
@@ -122,23 +114,18 @@ function buildBtwAndModelPopDom(doc: Document, icons: TopicEditorIcons) {
   const mpTitle = el(doc, 'div', 'mp-title');
   const mpHeading = el(doc, 'b', 'wb-mp-heading');
   assignIdIfAbsent(doc, mpHeading, 'mp-heading');
-  mpHeading.textContent = tr('modelPop.headingModel');
   const mpAgent = el(doc, 'span', 'wb-mp-agent');
   assignIdIfAbsent(doc, mpAgent, 'mp-agent');
   mpTitle.append(mpHeading, mpAgent);
   const mpClose = el(doc, 'button', 'wb-icon-btn wb-mp-close');
   assignIdIfAbsent(doc, mpClose, 'mp-close');
   mpClose.type = 'button';
-  mpClose.title = tr('common.closeEsc');
-  mpClose.setAttribute('aria-label', tr('common.close'));
   mpClose.innerHTML = icons.cross;
   mpHead.append(mpTitle, mpClose);
 
   const mpFilter = el(doc, 'input', 'wb-mp-filter');
   assignIdIfAbsent(doc, mpFilter, 'mp-filter');
   mpFilter.type = 'text';
-  mpFilter.placeholder = tr('modelPop.filterModels');
-  mpFilter.setAttribute('aria-label', tr('modelPop.filterModels'));
   mpFilter.autocomplete = 'off';
   mpFilter.spellcheck = false;
 
@@ -167,7 +154,6 @@ function buildComposerDom(doc: Document, icons: TopicEditorIcons) {
   const input = el(doc, 'textarea', 'wb-topic-input');
   assignIdIfAbsent(doc, input, 'input');
   input.rows = 1;
-  input.placeholder = tr('composer.placeholder');
   input.autocomplete = 'off';
 
   const picker = el(doc, 'input', 'wb-topic-picker');
@@ -179,26 +165,19 @@ function buildComposerDom(doc: Document, icons: TopicEditorIcons) {
   const attachBtn = el(doc, 'button', 'wb-icon-btn wb-topic-attach');
   assignIdIfAbsent(doc, attachBtn, 'attach');
   attachBtn.type = 'button';
-  attachBtn.title = tr('composer.attachTitle');
-  attachBtn.setAttribute('aria-label', tr('composer.attachTitle'));
   attachBtn.innerHTML = icons.plus;
 
   const micBtn = el(doc, 'button', 'wb-icon-btn wb-topic-mic');
   assignIdIfAbsent(doc, micBtn, 'mic');
   micBtn.type = 'button';
   micBtn.hidden = true;
-  micBtn.title = tr('composer.micTitle');
-  micBtn.setAttribute('aria-label', tr('composer.micTitle'));
   micBtn.innerHTML = icons.mic;
 
   const stopBtn = el(doc, 'button', 'wb-topic-stop');
   assignIdIfAbsent(doc, stopBtn, 'stop-turn');
   stopBtn.type = 'button';
   stopBtn.hidden = true;
-  stopBtn.title = tr('composer.stopTitle');
-  stopBtn.setAttribute('aria-label', tr('composer.stopTitle'));
   const stopLabel = el(doc, 'span', 'wb-send-label');
-  stopLabel.textContent = tr('composer.stop');
   const stopIcon = el(doc, 'span', 'wb-send-icon');
   stopIcon.setAttribute('aria-hidden', 'true');
   stopIcon.innerHTML = icons.stop;
@@ -206,10 +185,7 @@ function buildComposerDom(doc: Document, icons: TopicEditorIcons) {
 
   const sendBtn = el(doc, 'button', 'wb-topic-send send');
   sendBtn.type = 'submit';
-  sendBtn.title = tr('composer.sendTitle');
-  sendBtn.setAttribute('aria-label', tr('composer.sendTitle'));
   const sendLabel = el(doc, 'span', 'wb-send-label');
-  sendLabel.textContent = tr('composer.send');
   const sendIcon = el(doc, 'span', 'wb-send-icon');
   sendIcon.setAttribute('aria-hidden', 'true');
   sendIcon.innerHTML = icons.send ?? DEFAULT_TOPIC_EDITOR_ICONS.send ?? '';
@@ -219,6 +195,35 @@ function buildComposerDom(doc: Document, icons: TopicEditorIcons) {
   composerForm.append(row);
 
   return { hints, chips, composerForm, input, picker, attachBtn, micBtn, stopBtn, sendBtn };
+}
+
+/** The editor's fixed texts, all of them: written as it is built, and again when the language changes. */
+export function paintTopicEditorTexts(els: TopicEditorElements): void {
+  const name = (node: HTMLElement, title: MessageKey, spoken: MessageKey = title): void => {
+    node.title = tr(title);
+    node.setAttribute('aria-label', tr(spoken));
+  };
+  name(els.menuBtn, 'sidebar.showTopics');
+  name(els.backBtn, 'common.back');
+  name(els.moreBtn, 'topic.topicActions');
+  name(els.powerBtn, 'topic.endAgent');
+  name(els.btwClose, 'common.closeEsc', 'common.close');
+  name(els.mpClose, 'common.closeEsc', 'common.close');
+  name(els.attachBtn, 'composer.attachTitle');
+  name(els.micBtn, 'composer.micTitle');
+  name(els.stopBtn, 'composer.stopTitle');
+  name(els.sendBtn, 'composer.sendTitle');
+  els.stopBtn.querySelector('.wb-send-label')!.textContent = tr('composer.stop');
+  els.sendBtn.querySelector('.wb-send-label')!.textContent = tr('composer.send');
+  els.input.placeholder = tr('composer.placeholder');
+  els.mpHeading.textContent = tr('modelPop.headingModel');
+  els.mpFilter.placeholder = tr('modelPop.filterModels');
+  els.mpFilter.setAttribute('aria-label', tr('modelPop.filterModels'));
+  els.pendingQueueEl.setAttribute('aria-label', tr('pending.aria'));
+  els.subagentTrayEl.setAttribute('aria-label', tr('subagents.aria'));
+  els.planEl.setAttribute('aria-label', tr('plan.label'));
+  els.iterateEl.setAttribute('aria-label', tr('iter.title'));
+  els.statusEl.title = tr('status.tapDetails');
 }
 
 export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): TopicEditorElements {
@@ -244,7 +249,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   const pendingQueueEl = el(doc, 'div', 'wb-topic-pending-queue');
   assignIdIfAbsent(doc, pendingQueueEl, 'pending-queue');
   pendingQueueEl.hidden = true;
-  pendingQueueEl.setAttribute('aria-label', tr('pending.aria'));
 
   const machineNoteEl = el(doc, 'div', 'wb-topic-machine-note');
   assignIdIfAbsent(doc, machineNoteEl, 'machine-note');
@@ -255,13 +259,11 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   assignIdIfAbsent(doc, subagentTrayEl, 'subagents');
   subagentTrayEl.hidden = true;
   subagentTrayEl.setAttribute('role', 'region');
-  subagentTrayEl.setAttribute('aria-label', tr('subagents.aria'));
 
   const planEl = el(doc, 'div', 'wb-topic-plan');
   assignIdIfAbsent(doc, planEl, 'plan');
   planEl.hidden = true;
   planEl.setAttribute('role', 'region');
-  planEl.setAttribute('aria-label', tr('plan.label'));
   const goalEl = el(doc, 'div', 'wb-topic-goal');
   assignIdIfAbsent(doc, goalEl, 'goal');
   goalEl.hidden = true;
@@ -272,7 +274,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   assignIdIfAbsent(doc, iterateEl, 'iterate-strip');
   iterateEl.hidden = true;
   iterateEl.setAttribute('role', 'group');
-  iterateEl.setAttribute('aria-label', tr('iter.title'));
   const iterateCostEl = el(doc, 'div', 'wb-topic-cost');
   assignIdIfAbsent(doc, iterateCostEl, 'iterate-cost');
   iterateCostEl.hidden = true;
@@ -282,7 +283,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   const statusEl = el(doc, 'div', 'wb-topic-status status');
   assignIdIfAbsent(doc, statusEl, 'status');
   statusEl.hidden = true;
-  statusEl.title = tr('status.tapDetails');
   const dirEl = el(doc, 'span', 'wb-topic-dir');
   dirEl.hidden = true;
   // The chip shows the last folder of the path; the whole path is its title, and the hidden text
@@ -295,8 +295,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   const powerBtn = el(doc, 'button', 'wb-icon-btn wb-topic-power');
   powerBtn.type = 'button';
   powerBtn.hidden = true;
-  powerBtn.title = tr('topic.endAgent');
-  powerBtn.setAttribute('aria-label', tr('topic.endAgent'));
   powerBtn.innerHTML = icons.power;
   statusRowEl.append(statusEl, dirEl, powerBtn);
 
@@ -321,7 +319,7 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
 
   root.append(head.header, forkNote, log, typingEl, noteEl, barEl);
 
-  return {
+  const els: TopicEditorElements = {
     root,
     ...head,
     forkNote,
@@ -345,4 +343,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     ...popups,
     ...composer,
   };
+  paintTopicEditorTexts(els);
+  return els;
 }

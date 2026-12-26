@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type FakeAgentMode = 'ok' | 'rich' | 'slow' | 'prompt-error' | 'permission' | 'form' | 'withdraw' | 'relay' | 'refuse' | 'hang';
+export type FakeAgentMode = 'ok' | 'rich' | 'slow' | 'prompt-error' | 'permission' | 'form' | 'withdraw' | 'exit' | 'relay' | 'refuse' | 'hang';
 
 export const TEST_SECRET = 'e2e-test-secret-token';
 

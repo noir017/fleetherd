@@ -84,6 +84,9 @@ const CLI_LOG_MAX_BYTES = 64 * 1024;
 /** Who gives a task, as the rule on long gaps tells them apart (core/schedule.ts withReason). */
 type Asker = NonNullable<NewTaskContext['longGap']>['asker'];
 
+/** Where a command sends a task; `typed` is the `--channel` that named it, as it was given. */
+type AskedTarget = Destination & { typed?: string };
+
 /** What the service needs from the registry: the scheduled-run entry points and a few read views. */
 type Registry = Pick<
   ConversationRegistry,
@@ -237,7 +240,7 @@ export class ScheduleService {
   async add(
     given: NewTaskInput,
     caller: ConversationId,
-    target: Destination,
+    target: AskedTarget,
     asked: { channel: boolean; external?: boolean } = { channel: true }
   ): Promise<ScheduleTaskView> {
     const input = withAddDefaults(this.withMachine(given), asked);
@@ -304,7 +307,7 @@ export class ScheduleService {
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
   private newContext(
     from: NewTaskContext['from'],
-    target: Destination,
+    target: AskedTarget,
     platform: PlatformAdapter,
     asker: Asker,
     notifyTargets?: Destination[]
@@ -320,13 +323,14 @@ export class ScheduleService {
       ...(notifyTargets ? { notifyTargets } : {}),
       canOpenTopic: canOpenTopic(platform),
       ...(targetConversation ? { targetConversation } : {}),
-      longGap: this.longGap(asker),
+      longGap: this.longGap(asker, target.typed, from.key),
     };
   }
 
   /** Read from the config each time, so `/setting` and a reload hold for the next task. */
-  private longGap(asker: Asker): NonNullable<NewTaskContext['longGap']> {
-    return { limitMs: this.config.schedule.keepContextMs, asker };
+  private longGap(asker: Asker, channel?: string, caller?: string): NonNullable<NewTaskContext['longGap']> {
+    const given = channel !== undefined && caller !== undefined ? { channel, caller } : undefined;
+    return { limitMs: this.config.schedule.keepContextMs, asker, ...optional('given', given) };
   }
 
   private resolveNotifyTargets(rawChannels: readonly string[] | undefined, defaultPlatform: string): Destination[] | undefined {
@@ -457,10 +461,10 @@ export class ScheduleService {
    * model list, which is read only after the shape is valid. `target` is the `--channel` the edit
    * gave, when it moves the task; without one the task keeps posting where it did. `external` as add's.
    */
-  async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: Destination, external = false): Promise<ScheduleTaskView> {
+  async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: AskedTarget, external = false): Promise<ScheduleTaskView> {
     const input = this.withMachine(given);
     const task = this.editableTask(id);
-    const built = editTask(task, input, this.editContext(task, target, external ? 'external' : 'agent', input.notifyChannels));
+    const built = editTask(task, input, this.editContext(task, target, external ? 'external' : 'agent', input.notifyChannels, caller));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -568,9 +572,10 @@ export class ScheduleService {
    */
   private editContext(
     task: ScheduleTask,
-    moveTo: Destination | undefined,
+    moveTo: AskedTarget | undefined,
     asker: Asker,
-    notifyChannels?: readonly string[]
+    notifyChannels?: readonly string[],
+    caller?: ConversationId
   ): NewTaskContext {
     const own = { platform: task.target.platform, address: targetAddress(task) };
     const target = moveTo ?? own;
@@ -602,7 +607,7 @@ export class ScheduleService {
       ...(notifyTargets ? { notifyTargets } : {}),
       canOpenTopic: platform !== undefined ? canOpenTopic(platform) : true,
       ...optional('targetConversation', this.fixedConversation(task, moved, target)),
-      longGap: this.longGap(asker),
+      longGap: this.longGap(asker, moveTo?.typed, caller),
     };
   }
 

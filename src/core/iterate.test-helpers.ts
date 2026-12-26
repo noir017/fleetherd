@@ -12,7 +12,7 @@ export function asVersion2(it: Iteration): OlderIteration {
   const jobsOnly = gone?.flatMap(({ role, ...g }) => (role === 'pick' ? [] : [{ role, ...g }]));
   const three = fresh?.flatMap((r) => (r === 'main' || r === 'worker' || r === 'reviewer' ? [r] : []));
   return {
-    ...kept,
+    ...(kept as typeof kept & Pick<OlderIteration, 'project'>),
     ...(pause ? { pause: pause as OlderIteration['pause'] } : {}),
     v: 2,
     round: { n: round.n, at: round.at },

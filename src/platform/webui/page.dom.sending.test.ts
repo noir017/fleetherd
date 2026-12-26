@@ -533,6 +533,32 @@ describe('webui page: stopping the agent', () => {
     expect(h.el('log').textContent).toContain('/stop');
   });
 
+  it('Stop stays for a sub-agent still working under an idle topic when only the list is repainted', async () => {
+    const h = await open();
+    await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4']));
+    const row = (id: string, more: Record<string, unknown>): Record<string, unknown> => ({ id, title: id, lastAt: 1000, msgCount: 0, live: true, ...more });
+    const topics = (running: boolean): Record<string, unknown> => ({
+      t: 'topics',
+      topics: [
+        row('a1b2c3d4', {}),
+        row('b1b2c3d4', { parent: 'a1b2c3d4', running }),
+        row('c1b2c3d4', { parent: 'a1b2c3d4' }),
+      ],
+    });
+    await h.emit(topics(true));
+    expect(h.el('stop-turn').hidden).toBe(false);
+
+    // A turn in a topic no pane shows repaints the list and nothing else.
+    await h.emit({ t: 'typing', topic: 'c1b2c3d4', on: true });
+    expect(h.el('stop-turn').hidden).toBe(false);
+    expect(h.el('stop-turn').title).toContain('sub-agents it started');
+    expect(h.el('typing').hidden).toBe(true);
+    await h.emit({ t: 'typing', topic: 'c1b2c3d4', on: false });
+    expect(h.el('stop-turn').hidden).toBe(false);
+
+    await h.emit(topics(false));
+    expect(h.el('stop-turn').hidden).toBe(true);
+  });
 });
 
 describe('webui page: the local transcript cache', () => {

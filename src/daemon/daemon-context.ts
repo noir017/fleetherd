@@ -28,11 +28,18 @@ export interface AskButtonsOptions {
   /** Said when half of the wait is over, in place of the words for a question. */
   reminderNote?: string;
   signal?: AbortSignal;
-  /** What the card says once `signal` closes it: another card stands for it (the default), or the agent took it back. */
-  signalMeans?: 'replaced' | 'withdrawn';
+  /** What the card says once `signal` closes it: another card stands for it (the default), the agent took it back, or the gateway stops. */
+  signalMeans?: 'replaced' | 'withdrawn' | 'stopped';
   kind?: MessageKind;
   /** The question as data (SendOptions.ask), kept in step with the message until it is settled. */
   card?: AskCard;
+}
+
+/** What a command waiting on the person is told when the gateway stops first: no answer, and so never a yes. */
+export class GatewayStopping extends Error {
+  constructor() {
+    super('the gateway is stopping and nobody had answered yet. That is no answer, not a yes: nothing was done. Run this again once the gateway is back');
+  }
 }
 
 export const RELOAD_POD_TIMEOUT_MS = 20_000;
@@ -53,6 +60,7 @@ export interface DaemonContext {
   readonly skillsRepo: SkillsRepo;
   readonly skillLibrary: SkillLibrary;
   offlineNames: () => ReadonlySet<string>;
+  /** For what a command waits on over IPC; rejects with GatewayStopping once the gateway stops. */
   askButtons: (
     platform: PlatformAdapter,
     address: ConversationAddress,

@@ -3,10 +3,13 @@ import path from 'node:path';
 import { findAgent } from '../config/schema.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
+import { labelOf, notThere } from '../core/iterate-typed.js';
 import { cronProblem, nextLook } from '../core/iterate-when.js';
 import {
   DEFAULT_ITERATE_SETTINGS,
+  inPlace,
   ITERATE,
+  needsDirection,
   newIteration,
   ROLES,
   type IterateRules,
@@ -41,7 +44,13 @@ async function findProject(service: IterateService, input: IteratePanelNew, say:
   if (host !== 'local' && !deps.hostUp(host)) return say('err.machine', { host });
   try {
     const home = await machine.home();
-    const found = await inspectProject(machine.ws(input.dir.replace(/^~(?=\/|$)/, home)));
+    const at = input.dir.replace(/^~(?=\/|$)/, home);
+    if (input.inPlace) {
+      const dir = path.posix.resolve('/', at);
+      const st = await machine.ws(dir).stat(dir);
+      return st.exists && st.dir ? { project: { host, dir }, home } : say('err.noDir', { dir });
+    }
+    const found = await inspectProject(machine.ws(at));
     if (!found.ok) return say(found.why, found.params);
     return { project: { host, dir: found.dir, branch: found.branch, ...(found.remote ? { remote: found.remote } : {}) }, home };
   } catch (e) {
@@ -70,7 +79,7 @@ function filled(settings: IterateSettingsChange): IterateSettingsChange {
 export async function planIteration(service: IterateService, platform: string, input: IteratePanelNew, say: SayErr): Promise<Iteration | string> {
   const { deps } = service;
   if (!deps.platforms.get(platform)?.capabilities.thread) return say('err.noTopics');
-  const never = timesProblem(service, DEFAULT_ITERATE_SETTINGS, input.settings, say);
+  const never = timesProblem(service, DEFAULT_ITERATE_SETTINGS, input.settings, say) ?? kindProblem(input.inPlace === true, input.settings, service, say);
   if (never) return never;
   const direction = input.direction?.trim() ?? '';
   if (direction.length > ITERATE.directionChars) return say('err.longDirection', { length: direction.length, max: ITERATE.directionChars });
@@ -90,7 +99,7 @@ export async function planIteration(service: IterateService, platform: string, i
     },
     deps.clock.now()
   );
-  return rolesProblem(service, it, { roles: it.roles, settings: input.settings }) ?? it;
+  return rolesProblem(service, it, { roles: it.roles, settings: { verify: it.settings.verify ?? 'all' } }) ?? it;
 }
 
 /** There it is, with its main topic; or why not, and then nothing of it is left. */
@@ -108,7 +117,13 @@ export async function addIteration(service: IterateService, it: Iteration): Prom
 
 /** Why it cannot be changed so, or undefined. */
 export const editProblem = (service: IterateService, it: Iteration, change: IteratePanelEdit, say: SayErr): string | undefined =>
-  rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change, it.settings.verify) ?? timesProblem(service, it.settings, change.settings, say);
+  rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change, it.settings.verify) ?? timesProblem(service, it.settings, change.settings, say) ?? kindProblem(inPlace(it), change.settings, service, say);
+
+/** Why such a change says nothing where its jobs are done, or undefined. */
+function kindProblem(here: boolean, change: IterateSettingsChange | undefined, service: IterateService, say: SayErr): string | undefined {
+  const option = notThere(here, change);
+  return option && say(here ? 'err.notInPlace' : 'err.onlyInPlace', { setting: labelOf(option, localeOf(service.deps.config)) });
+}
 
 /** Once `editProblem` has nothing against it. */
 export function editIteration(service: IterateService, id: string, change: IteratePanelEdit): void {
@@ -119,7 +134,7 @@ export function editIteration(service: IterateService, id: string, change: Itera
 /** Why it cannot be started now, or undefined. */
 export function startProblem(it: Iteration, say: SayErr): string | undefined {
   if (it.status !== 'draft') return say('err.status');
-  return it.direction.text ? undefined : say('err.noDirection');
+  return it.direction.text || !needsDirection(it) ? undefined : say('err.noDirection');
 }
 
 /** Once `startProblem` has nothing against it. `from`: the conversation it is started from, whose own turn is not cut off for that. */

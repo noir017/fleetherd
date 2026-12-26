@@ -8,6 +8,7 @@ import { remoteBinary } from '../remote/binaries.js';
 import { RemoteHost } from '../remote/host.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
 import { commandRunner, IterateCopies } from './iterate-git.js';
+import { IteratePlace } from './iterate-place.js';
 import { agentLeaves, alive, endNoted } from './iterate-strays.test-helpers.js';
 import { remoteWorkspace, WorkspaceConflictError } from './workspace.js';
 
@@ -101,6 +102,30 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     expect(git(p.dir, 'status', '--porcelain')).toBe('M README.md');
     await c.remove();
     expect(fs.existsSync(path.join(p.home, '.fleetherd/iterate/abc123'))).toBe(false);
+  }, 60_000);
+
+  it('has its jobs done in place there: pages beside the directory, evidence, and nothing of it left but what was made', async () => {
+    const home = local.newHome();
+    const dir = path.join(home, 'book');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, '1.txt'), 'once\n');
+    const own = path.join(home, '.fleetherd/iterate/abc123');
+    const place = new IteratePlace({ ws: remoteWorkspace(connect(home), dir), project: { host: 'myhost', dir }, home: own });
+    expect([place.dir(), await place.statusPage()]).toEqual([dir, { text: '', version: { missing: true } }]);
+    await place.showMain();
+    await place.writePage('direction.md', 'Write it.\n');
+    await place.writeStatusPage('first\n', { missing: true });
+    const { text, version } = await place.statusPage();
+    expect([text, fs.statSync(own).mode & 0o777]).toEqual(['first\n', 0o700]);
+    fs.writeFileSync(path.join(own, 'status.md'), 'the agent wrote this meanwhile\n');
+    await expect(place.writeStatusPage('second\n', version as never)).rejects.toThrow(WorkspaceConflictError);
+    const item = { n: 1, checks: 1, base: '', handed: { n: 2, text: 'x' } } as IterateItem;
+    await place.check(item);
+    expect([fs.readdirSync(path.join(own, 'evidence')), (await place.work(item)).head]).toEqual([['1-1'], 'hand-in 2']);
+    expect(await place.remove()).toBeUndefined();
+    expect([fs.existsSync(own), fs.readdirSync(dir)]).toEqual([false, ['1.txt']]);
+    fs.rmSync(dir, { recursive: true });
+    await expect(place.workRules()).rejects.toThrow('is gone');
   }, 60_000);
 
   it('still has what waits for the person when all of its directory there is gone', async () => {

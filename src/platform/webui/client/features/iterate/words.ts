@@ -79,9 +79,9 @@ export function iterateBadge(rows: readonly IteratePanelRow[]): number | null {
   return rows.reduce((n, r) => n + r.waiting + r.asks.length + (r.status === 'paused' && iterateNeeds(r) && !r.asks.length ? 1 : 0), 0) || null;
 }
 
-/** It waits for a word from the person: a question, or a pause that is not their own. */
+/** It waits for a word from the person: a question, a pause that is not their own, or a job nothing goes on without. */
 export function iterateNeeds(row: IteratePanelRow): boolean {
-  return row.asks.length > 0 || (row.status === 'paused' && row.pause?.why !== 'person');
+  return row.asks.length > 0 || row.held !== undefined || (row.status === 'paused' && row.pause?.why !== 'person');
 }
 
 /** It only waits for a time that a person can cut short (core/iterate.ts `go`): not for a quota, nor for the person to finish. */
@@ -150,10 +150,24 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
   turn: 'iter.when.job',
 };
 
+/** What is said otherwise where jobs are done in the directory itself, which has no branch. What only the page says of it is in in-place.ts: this is in the first script. */
+const IN_PLACE: Readonly<Partial<Record<MessageKey, MessageKey>>> = {
+  'iter.out.landed': 'iter.here.done',
+  'iter.state.waiting': 'iter.here.waiting',
+  'iter.state.accepted': 'iter.here.done',
+  'iter.state.blocked': 'iter.here.blocked',
+  'iter.state.rework': 'iter.here.rework',
+  'iter.wait.entry': 'iter.here.entry',
+  'iter.waiting': 'iter.here.count',
+};
+
+/** Something that is said of an iteration, by the branch its work goes into: none where there is none. */
+export const trOn = (branch: string | undefined, key: MessageKey, params: Readonly<Record<string, string | number>> = {}): string => tr(branch === undefined ? (IN_PLACE[key] ?? key) : key, { branch: branch ?? '', ...params });
+
 export function pauseText(row: IteratePanelRow): string {
   const { pause } = row;
   if (!pause) return '';
-  const say = (why: keyof typeof PAUSES): string => tr(PAUSES[why], { branch: row.project.branch });
+  const say = (why: keyof typeof PAUSES): string => trOn(row.project.branch, PAUSES[why]);
   return pause.over ? tr('iter.pause.over', { why: say(pause.why), before: say(pause.over.why) }) : say(pause.why);
 }
 
@@ -171,7 +185,7 @@ function waitText(row: IteratePanelRow, now: number): string | undefined {
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
   if (why === 'look' && until === undefined) return tr('iter.when.never');
   const time = until !== undefined && until > now ? iterateTime(until, now, row.tz) : undefined;
-  if (why === 'entry') return time === undefined ? tr('iter.wait.entry') : tr('iter.wait.entryRest', { time });
+  if (why === 'entry') return time === undefined || row.project.branch === undefined ? trOn(row.project.branch, 'iter.wait.entry') : tr('iter.wait.entryRest', { time });
   const key = why && time !== undefined ? WAITS[why] : undefined;
   return key && time !== undefined ? tr(key, { who: iterateRole(role), time }) : undefined;
 }
@@ -185,7 +199,7 @@ function draftState(row: IteratePanelRow, now: number): { tone: IterateTone; tex
   const waits = waitText(row, now);
   if (waits) return { tone: 'wait', text: waits };
   const drafting = iterateDrafting(row);
-  return { tone: drafting ? 'run' : 'attn', text: tr(drafting ? 'iter.drafting' : 'iter.draftReady') };
+  return { tone: drafting ? 'run' : 'attn', text: tr(drafting ? 'iter.drafting' : row.ready ? 'iter.here.ready' : 'iter.draftReady') };
 }
 
 /** Where it stands, in a few words: `Being checked`, `Paused: you paused it`. */
@@ -212,23 +226,23 @@ const DONE = {
 
 /** Where the job of a topic stands, or in the main topic the iteration. */
 export function iterateStateHere({ row, done }: IterateHere, now: number): { tone: IterateTone; text: string } {
-  return done ? { tone: DONE[done.state].tone, text: tr(DONE[done.state].text, { branch: row.project.branch }) } : iterateState(row, now);
+  return done ? { tone: DONE[done.state].tone, text: trOn(row.project.branch, DONE[done.state].text) } : iterateState(row, now);
 }
 
 /** What came of a job, or of a round without one. */
-export function iterateOutcome(outcome: Outcome, branch: string): string {
-  return tr(`iter.out.${outcome}`, { branch });
+export function iterateOutcome(outcome: Outcome, branch: string | undefined): string {
+  return trOn(branch, `iter.out.${outcome}`);
 }
 
 /** The same of a record: where nobody checked it, it cannot have failed that. */
-export const iterateCameTo = ({ outcome, unchecked }: Pick<IterateRecord, 'outcome' | 'unchecked'>, branch: string): string => (unchecked && outcome === 'rejected' ? tr('iterate.check.rejected') : iterateOutcome(outcome, branch));
+export const iterateCameTo = ({ outcome, unchecked }: Pick<IterateRecord, 'outcome' | 'unchecked'>, branch: string | undefined): string => (unchecked && outcome === 'rejected' ? tr('iterate.check.rejected') : iterateOutcome(outcome, branch));
 
 export function iterateJob(row: IteratePanelRow): string {
   return row.item && !several(row) ? tr('iter.job', { n: row.item.n }) : '';
 }
 
 export function iterateWaiting(row: IteratePanelRow): string {
-  return row.waiting > 0 ? tr('iter.waiting', { count: row.waiting }) : '';
+  return row.waiting > 0 ? trOn(row.project.branch, 'iter.waiting', { count: row.waiting }) : '';
 }
 
 /** One line for a row of a list: the job, where it stands, and how many wait to be taken. */

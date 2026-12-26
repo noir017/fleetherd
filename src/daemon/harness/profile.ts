@@ -154,8 +154,8 @@ export type QuotaReading =
 
 /** A harness's own way to read an agent's quota (HarnessProfile.quota). */
 export interface HarnessQuota {
-  /** Read the pools where the agent runs, with its environment. Never throws. */
-  read(def: AgentDef, cwd: string): Promise<QuotaReading>;
+  /** Read the pools where the agent runs, with its environment. Never throws. Absent for push-only sources. */
+  read?(def: AgentDef, cwd: string): Promise<QuotaReading>;
   /** Whose quota a reading is: agents with one key share it. Default: the agent's home. */
   key?(def: AgentDef): string;
   /** Least time from one read to the next, after `failures` failed in a row. Default: 10 s. */

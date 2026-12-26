@@ -19,7 +19,12 @@ import type { LocalBubbleMessage } from './features/topic/composer/index.js';
 import { NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
 import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
-import type { TopicEditorElements, TopicEditorHandle, TopicEditorToolDescriptor } from './features/topic/editor/index.js';
+import {
+  paintTopicEditorTexts,
+  type TopicEditorElements,
+  type TopicEditorHandle,
+  type TopicEditorToolDescriptor,
+} from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
 import type { IterateRecordsResponse } from './features/iterate/types.js';
 import { iterateHere } from './features/iterate/words.js';
@@ -2803,7 +2808,6 @@ function applySyncToSession(
     transcript.scroll.clearView();
   }
   editor.refreshHeader();
-  syncSessionStopButton(rt, session);
 }
 
 function adoptCachedTopicMessages(rt: AppRuntime, session: TopicEditorSession, topicId: string): void {
@@ -2899,41 +2903,8 @@ function handleTopicsEvent(
     else void createTopic(rt);
   }
   rt.registry.refreshActivityBadges();
-  for (const session of state.sessions.values()) {
-    session.editor?.refreshHeader();
-    syncSessionStopButton(rt, session);
-  }
+  for (const session of state.sessions.values()) session.editor?.refreshHeader();
   scheduleStreamPlan(rt);
-}
-
-function syncSessionStopButton(rt: AppRuntime, session: TopicEditorSession): void {
-  const editor = session.editor;
-  if (!editor || !session.topicId) return;
-  const cur = topicById(rt.state, session.topicId);
-  const childRunning = hasRunningDescendant(rt.state.topics, session.topicId);
-  const showStop = Boolean(cur?.running || childRunning);
-  editor.els.stopBtn.hidden = !showStop;
-  if (childRunning && !cur?.running) {
-    editor.els.stopBtn.title = tr('composer.stopSubTitle');
-  } else {
-    editor.els.stopBtn.title = tr('composer.stopTitle');
-  }
-}
-
-function hasRunningDescendant(topics: readonly Topic[], rootId: string): boolean {
-  const seen = new Set<string>([rootId]);
-  let added = true;
-  while (added) {
-    added = false;
-    for (const t of topics) {
-      if (t.parent && seen.has(t.parent) && !seen.has(t.id)) {
-        if (t.running) return true;
-        seen.add(t.id);
-        added = true;
-      }
-    }
-  }
-  return false;
 }
 
 function handleReactEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'react' }>): void {
@@ -2960,7 +2931,6 @@ function handleTypingEvent(rt: AppRuntime, on: boolean, evTopic?: string): void 
     const editor = session.editor;
     if (!on) editor?.transcript?.codeBlocks.sweep();
     editor?.refreshHeader();
-    syncSessionStopButton(rt, session);
   }
   if (!on) rt.events.emit('topic.turnEnd', { topicId: targetTopic });
 }
@@ -3016,7 +2986,6 @@ function finishSessionResume(rt: AppRuntime, session: TopicEditorSession, visibl
   }
   syncOlderIndicator(session);
   rt.cacheService.scheduleSave(session.topicId);
-  syncSessionStopButton(rt, session);
   consumePendingJump(rt, session);
   maybeFillShortViewport(rt, session);
 }
@@ -3500,7 +3469,7 @@ function syncMobileMoreState(rt: AppRuntime): void {
       const b = a.badge?.();
       return {
         id: a.id,
-        title: a.title,
+        title: titleText(a.title),
         icon: a.icon,
         view: a.view,
         badge: typeof b === 'number' && b > 0 ? String(b) : undefined,
@@ -3900,7 +3869,7 @@ function startBootstrapStream(
 function sideViewDescriptors(shell: WorkbenchShell): TopicEditorToolDescriptor[] {
   return shell.panelActivities().map(({ item, open }) => ({
     id: item.view,
-    title: item.title,
+    title: titleText(item.title),
     icon: item.icon,
     active: open,
     badge: item.badge?.() ?? null,
@@ -3943,6 +3912,8 @@ function wireShellEventsAndLocale(rt: AppRuntime): void {
     applyDomI18n(document);
     events.emit('locale.change', { locale });
     for (const s of state.sessions.values()) {
+      // First: the controllers after it write their own text over some of these.
+      if (s.editor) paintTopicEditorTexts(s.editor.els);
       s.editor?.transcript?.refreshI18n();
       s.editor?.composer?.onLocaleChange();
       s.editor?.status?.onLocaleChange();

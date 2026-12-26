@@ -59,7 +59,8 @@ Changes, Files, Terminal, Reader, and Status):
 - **Responsive breakpoints**: desktop (`≥ 1024px`) shows the full multi-pane workbench, and a
   narrower window comes out of the editor, not the side bars; when the editor would drop below 640px it narrows the secondary sidebar first (down to 264px) and collapses
   the primary sidebar only when that is not enough, giving both back as the window widens — so a
-  1280px laptop keeps the topic list, the scheduled tasks and the conversation side by side.
+  1280px laptop keeps the topic list, the scheduled tasks and the conversation side by side. An
+  edge you drag past that 640px stays where you left it until the window gets narrower.
   Tablet (`640–1023px`) turns sidebars into slide-over drawers, one at a time; mobile (`< 640px`)
   keeps the topic view as the main screen and slides the sidebar drawer in over it via the header
   menu button or a swipe from the left edge, with a bottom tab bar of the left rail's first four
@@ -77,8 +78,9 @@ Changes, Files, Terminal, Reader, and Status):
   drag). Views in the primary sidebar, secondary sidebar, and bottom panel can be dragged between
   parts or moved via the **⋯** (**Move view**) button in each part header. Layout state is saved
   automatically in this browser (`localStorage['aa_layout']`) and restored on reload (corrupt state
-  falls back to the default layout). On tablet widths (`640–1023px`), editor splitting is disabled
-  while tab reordering stays enabled.
+  falls back to the default layout). That includes the side bars' widths, saved as you let an edge
+  go: the ones you set, not the narrower ones a small window makes of them. On tablet widths
+  (`640–1023px`), editor splitting is disabled while tab reordering stays enabled.
 - **Closing a tab**: its ×, a middle click on it, or **Close Active Editor** in the command palette
   (`Ctrl/Cmd+Shift+P`). A file, skill, instruction file, scheduled task or iteration with something
   you have not saved asks before it is thrown away; with nothing unsaved the tab closes at once.
@@ -291,7 +293,8 @@ page had), and the one on the folder card lists that folder again.
 
 **Stopping it.** While a reply is streaming, **Stop** beside Send ends the turn
 (`/stop`) — and the same goes for an agent that goes on by itself when background work ends
-after its turn: the topic shows as running from then on, before it says anything. While an agent process is up
+after its turn: the topic shows as running from then on, before it says anything. **Stop** also stays while
+a [sub-agent](sub-agents.md#talking-to-a-sub-agent) the topic started is still working, after the topic's own turn has ended. While an agent process is up
 behind the topic, the power button beside its title ends the process (`/kill`) — the
 conversation is kept, and the next message picks up where it left off. Both simply
 send the command, so a draft in the composer is left where it is.
@@ -590,7 +593,9 @@ waiting for came out by itself. The card then closes at once and reads **No long
 question, a form and a permission request alike, and the agent goes on. A permission request taken back
 counts as not given. If you were filling in a form, what you had typed stays on its card, a line per
 field, for you to select and copy. It was not sent to anyone and is only in this page: reloading
-clears it. A field the agent marked as a password is not kept.
+clears it. A field the agent marked as a password is not kept. The card closes the same way when the
+agent's process ends before you answered (it crashed, or its host went down). The turn then fails, and
+**Retry** or your next message starts the agent again.
 
 **A message to another topic.** When an agent wants to [send another topic something](conversation-history.md#sending-to-another-session)
 and that waits for your yes, a card shows where it goes (tap the name to look there) and the message, folded past six

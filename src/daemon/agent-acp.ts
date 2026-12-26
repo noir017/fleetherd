@@ -42,6 +42,7 @@ import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
 import { relayElicitations } from './acp-elicitation.js';
+import { ACP_QUOTA_STATUS_METHOD, acpQuotaPools, relayQuotaUpdates } from './acp-quota.js';
 import { agentOf, endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
@@ -383,6 +384,8 @@ class AcpSession implements AgentSession {
   private proc: AgentChild | undefined;
   private conn: ClientConnection | undefined;
   private active: ActiveSession | undefined;
+  /** Aborted once that process is gone: nobody is left to take the answer to what it asked. Handed over, it is not. */
+  private gone: AbortController | undefined;
   /** The last `session/cancel` sent, until it is written: a connect agent's teardown waits for it. */
   private cancelSent: Promise<void> | undefined;
   private pump: Promise<void> | undefined;
@@ -470,6 +473,8 @@ class AcpSession implements AgentSession {
   private readonly options: AcpOptionState;
   private readonly agyMeter: AgyMeterHelper;
   private readonly quota: SessionQuota;
+  /** Set when `initialize` advertised `agentCapabilities.quota` (observed on the wire by `relayQuotaUpdates`). */
+  private acpQuotaSupported = false;
   private disposeRelay: (() => void) | undefined;
   /** Its relay's header-watcher tag, which the agent's environment names (relay.ts openAgentRelay). */
   private relayTag: string | undefined;
@@ -516,8 +521,8 @@ class AcpSession implements AgentSession {
 
   /**
    * Answer an ACP `elicitation/create`: put the agent's question to the user and block until they
-   * pick, or the agent takes it back. Anything unrenderable (no turn open, url mode, no options) is
-   * cancelled honestly.
+   * pick, or the agent takes it back or goes away. Anything unrenderable (no turn open, url mode, no
+   * options) is cancelled honestly.
    */
   private async answerElicitation(params: CreateElicitationRequest, withdrawn: AbortSignal): Promise<CreateElicitationResponse> {
     if (this.takeover) await this.takeover.ready;
@@ -535,7 +540,7 @@ class AcpSession implements AgentSession {
     this.awaitingUser++;
     try {
       const answer = await ask(parsed, withdrawn);
-      if (withdrawn.aborted) console.log(`[acp] ${this.conversationId}: the agent took its question back`);
+      if (withdrawn.aborted) console.log(`[acp] ${this.conversationId}: its question needs no answer any more: ${whyWithdrawn(withdrawn)}`);
       return answer.action === 'accept'
         ? { action: 'accept', content: answer.content }
         : { action: answer.action };
@@ -549,8 +554,8 @@ class AcpSession implements AgentSession {
 
   /**
    * Answer an ACP `session/request_permission` (Security invariant #1): approve under a level that
-   * does not ask, or put it to the user under `plan` / `ask` / `edits`. A failure to ask, an
-   * unanswered request and one the agent took back are always declined, never approved.
+   * does not ask, or put it to the user under `plan` / `ask` / `edits`. A failure to ask, an unanswered
+   * request and one whose agent took it back or went away are always declined, never approved.
    */
   private async answerPermission(params: RequestPermissionRequest, withdrawn: AbortSignal): Promise<RequestPermissionResponse> {
     if (!asksPerson(this.permissionLevel())) return decidePermission(params);
@@ -570,7 +575,7 @@ class AcpSession implements AgentSession {
       }
     }
     if (withdrawn.aborted) answer = { kind: 'cancelled' };
-    const became = withdrawn.aborted ? 'taken back by the agent' : answer.kind;
+    const became = withdrawn.aborted ? whyWithdrawn(withdrawn) : answer.kind;
     console.log(`[acp] ${this.conversationId}: permission for ${JSON.stringify(request.title)} → ${became}`);
     return permissionResponse(params, answer);
   }
@@ -617,6 +622,8 @@ class AcpSession implements AgentSession {
     this.conn = undefined;
     this.active = undefined;
     this.pump = undefined;
+    this.gone?.abort(AGENT_GONE);
+    this.gone = undefined;
     this.disposeRelay?.();
     this.disposeRelay = undefined;
     this.cancelCompaction?.();
@@ -816,6 +823,15 @@ class AcpSession implements AgentSession {
     this.imagePrompts = initResult.agentCapabilities?.promptCapabilities?.image === true;
     this.embeddedContext = initResult.agentCapabilities?.promptCapabilities?.embeddedContext === true;
     [this.forkSupport, this.forkKnown] = [forkSupportOf(initResult), true];
+    if (this.acpQuotaSupported && !this.def.quotaCommand) {
+      void ctx
+        .request(ACP_QUOTA_STATUS_METHOD, {})
+        .then((res) => {
+          const pools = acpQuotaPools(res);
+          if (pools.length > 0) this.quota.record(pools);
+        })
+        .catch(() => {});
+    }
 
     if (this.forkSeed !== undefined) {
       return this.startAsFork(ctx, this.forkSeed, mcpServers, progress);
@@ -898,30 +914,43 @@ class AcpSession implements AgentSession {
   } {
     this.proc = child;
     this.ledger = ledger;
+    const gone = new AbortController();
+    this.gone = gone;
+    // Its own per process: a request still read after the exit finds it aborted, and puts up no card.
+    const withdrawnOf = (signal: AbortSignal): AbortSignal => AbortSignal.any([withdrawalOf(signal), gone.signal]);
     const { spawnError, stderrTail } = adoptAcpChild(
       this.def,
       child,
       () => this.proc === child,
       () => this.resetHandles()
     );
-    const stream = relayElicitations(
-      relayAsyncTasks(
-        relayCompactions(
-          relayNativeSubagents(
-            ledger.wrap(
-              ndJsonStream(
-                Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
-                Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
-              )
-            ),
-            this.subagentRuns
+    this.acpQuotaSupported = false;
+    const stream = relayQuotaUpdates(
+      relayElicitations(
+        relayAsyncTasks(
+          relayCompactions(
+            relayNativeSubagents(
+              ledger.wrap(
+                ndJsonStream(
+                  Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
+                  Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+                )
+              ),
+              this.subagentRuns
+            )
           )
         )
-      )
+      ),
+      {
+        onQuota: (pools) => this.quota.record(pools),
+        onCapability: () => {
+          this.acpQuotaSupported = true;
+        },
+      }
     );
     const app = client()
-      .onRequest('session/request_permission', ({ params, signal }): Promise<RequestPermissionResponse> => this.answerPermission(params, withdrawalOf(signal)))
-      .onRequest('elicitation/create', ({ params, signal }): Promise<CreateElicitationResponse> => this.answerElicitation(params, withdrawalOf(signal)));
+      .onRequest('session/request_permission', ({ params, signal }): Promise<RequestPermissionResponse> => this.answerPermission(params, withdrawnOf(signal)))
+      .onRequest('elicitation/create', ({ params, signal }): Promise<CreateElicitationResponse> => this.answerElicitation(params, withdrawnOf(signal)));
     const connection = app.connect(stream);
     this.conn = connection;
     return { connection, spawnError, stderrTail };
@@ -962,6 +991,8 @@ class AcpSession implements AgentSession {
     this.cancelRunningLimit?.();
     this.disposeRelay?.();
     [this.proc, this.conn, this.active, this.pump, this.disposeRelay] = [undefined, undefined, undefined, undefined, undefined];
+    // Not aborted: what it asked is still waited for, and asked again by the next process.
+    this.gone = undefined;
     return {
       hostId,
       childId: child.id,
@@ -2036,6 +2067,11 @@ class AcpSession implements AgentSession {
     this.disposeChild();
   }
 }
+
+/** What an agent's asks are withdrawn with when its process ends (AcpSession.gone), as the log says it. */
+const AGENT_GONE = 'the agent went away';
+
+const whyWithdrawn = (withdrawn: AbortSignal): string => (withdrawn.reason === AGENT_GONE ? AGENT_GONE : 'taken back by the agent');
 
 /** `work`, or a PreLaunchCancelled as soon as `signal` trips; `work` itself goes on. */
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {

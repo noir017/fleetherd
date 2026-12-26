@@ -33,6 +33,9 @@ export interface TopicIcons {
   readonly [key: string]: string | undefined;
 }
 
+/** What a walk below a topic reads of each row. */
+export type RunRow = Pick<Topic, 'id' | 'parent' | 'running' | 'runningSince' | 'bg'>;
+
 export interface SubtreeRunInfo {
   /** A turn running below, or background work a topic below is waiting on (its `bg`). */
   readonly busy: boolean;

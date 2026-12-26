@@ -304,7 +304,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       ["fleetherd iterate decline 12 - <<'EOF'", 'main agent: #12 is not to be done, and why; without a number, something it looked at'],
       ["fleetherd iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:; none - when nothing is worth doing'],
       ["fleetherd iterate add - <<'EOF'", 'main agent, talking with the person: a job for the list; move 12 before 7 orders it, pause begins nothing new'],
-      ["fleetherd iterate unneeded - <<'EOF'", 'the agent doing the job: nothing needs changing, and why; without a commit'],
+      ["fleetherd iterate unneeded - <<'EOF'", 'the agent doing the job: nothing needs changing, and why; without a commit. done - where there are no commits: it is done'],
       ["fleetherd iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
       ['fleetherd iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test', 'the person asked for it: change these settings and no other; new <dir>, start <id> and resume <id> likewise'],
       ['fleetherd iterate jobs', 'what is not over, and what it waits for; jobs 12 is all of #12. records is the same for what is over'],
@@ -321,7 +321,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`page` with a text replaces the whole page of what was found out, at most 1500 characters; only the main agent writes it. If it was changed since the main agent last saw it, by the person on the web UI say, nothing is saved and the answer holds the page as it is now: work the change in and send it again.',
       '`records` prints one line per job, newest first, the latest 50 unless `--all` is given (which goes well with grep). `records 12` is everything about job #12: what was asked, word for word, how long each step took and every reason it was sent back for, how it ended, its commits, the evidence, what it used. `r3` stands for the third round, where that found nothing to do.',
       'The agents of an iteration leave the id out of `page`, `records` and `show`; any other conversation gives it, as in `records <id> 12`. The agent doing the job is not shown the direction, the status page or the records: what only its check goes by may be on them.',
-      'The agent doing the job hands in by committing with git; the one command it has is `unneeded`, for when nothing needs changing, and that is refused once there is a commit. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, decline 12, verdict pass, page) on the first line in it, the same text under it, and a block for each when there are several.',
+      'In an iteration set up with `new <dir> --in-place` the jobs are done in that directory itself, whatever is in it: no copies, no commits, nothing to merge, one job at a time. The agent doing one hands it in with `done`, saying what it did and where to look at it. A job there needs no more than `what:`, `add` queues it as it stands, and a verdict needs no evidence. One that gets no further waits for the person, and so do all after it. --lines, --only, --setup, --checks, --after and paths in --merge say nothing there; `--merge ask` has each job wait for the person, `--merge all` none.',
+      'Everywhere else the agent doing the job hands in by committing with git; the one command it has is `unneeded`, for when nothing needs changing, and that is refused once there is a commit. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, decline 12, verdict pass, page) on the first line in it, the same text under it, and a block for each when there are several.',
       '`jobs` lists what is not over, in the order it is done in, with where each stands; `jobs 12` prints one whole, with what the person wrote. Like the records, it is not shown to the agent doing a job.',
       'Any other agent has a job put on the list by telling the main agent in words, when the person asks for it: `fleetherd sessions send <topic> <text>`, with the topic from `iterate list`. Say what is wrong, where you saw it and how soon it is wanted; it answers in its own topic.',
       '`set`, `new`, `start` and `resume` are for when the person asks you for it. In a turn they wrote something in it is done at once; in any other (a scheduled run, a sub-agent, a turn another agent began) they get a card in this conversation and it is done once they tap it: a card that is cancelled, that nobody taps for an hour or that cannot be shown is a no, and nothing is done. What the machine is made to run (`--setup`, `--checks`, `--after`, `--after-auto`) and `--verify none` always wait for that card, and whatever is given with them waits too. Each change is told in the iteration\'s main topic, with who made it. The command answers only then, so give it time or run it in the background.',
@@ -1320,7 +1321,7 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
         );
       }
       throw new Error(
-        `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id] | set [id] <options> | new <dir> [options] | start [id] | resume [id]`
+        `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | done <text> | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id] | set [id] <options> | new <dir> [options] | start [id] | resume [id]`
       );
   }
 }
@@ -1339,7 +1340,7 @@ const ITERATE_SETTINGS: ReadonlyArray<readonly [name: keyof IterateTyped, value:
   ['hours', '<from-to [days]>', 'work only then, such as 22:00-07:00 or "22:00-07:00 mon-fri"; always for around the clock'],
   ['lines', '<n>', 'jobs done at a time: 1, 2 or 3'],
   ['verify', '<which>', 'jobs another agent checks before they go in: all, some (the main agent may leave out simple ones) or none; none waits for the person\'s tap'],
-  ['merge', '<what>', 'what goes in without the person taking it: ask (nothing), docs (documentation), or files and directories by commas, such as src,test (these and documentation). A directory called docs is docs/'],
+  ['merge', '<what>', 'what goes in without the person taking it: ask (nothing), all (in place only: the next job begins at once), docs (documentation), or files and directories by commas, such as src,test (these and documentation). A directory called docs is docs/'],
   ['only', '<places>', 'the only files and directories a job may change, by commas; "" for the whole project'],
   ['work-rules', '<text>', 'what every job has to keep to; - reads stdin'],
   ['check-rules', '<text>', 'what every check has to do; - reads stdin'],
@@ -1355,19 +1356,19 @@ const optionKey = (name: string): string => name.replace(/-(\w)/g, (_, c: string
 const typedOption = ([name, value, description]: (typeof ITERATE_SETTINGS)[number]): ReverseOption => ({ flags: `--${name} ${value}`, description: `set/new: ${description}` });
 const ITERATE_LONG: ReadonlyArray<keyof IterateTyped> = ['work-rules', 'check-rules', 'setup', 'checks', 'after'];
 
-function buildNew([dir, ...more]: string[], typed: IterateTyped, host: string | undefined, direction: string | undefined): IpcAction {
+function buildNew([dir, ...more]: string[], typed: IterateTyped, host: string | undefined, direction: string | undefined, inPlace: boolean): IpcAction {
   if (!dir?.trim() || more.length) throw new Error('iterate new takes the project\'s directory, absolute on its machine: `iterate new /srv/app --direction "…"`');
-  return { kind: 'iterate-new', dir: dir.trim(), ...(host !== undefined ? { host } : {}), ...(direction !== undefined ? { direction } : {}), typed };
+  return { kind: 'iterate-new', dir: dir.trim(), ...(host !== undefined ? { host } : {}), ...(direction !== undefined ? { direction } : {}), ...(inPlace ? { inPlace: true } : {}), typed };
 }
 
 /** What the person asked for, or undefined for another action. Whether it is done at once, waits for them or is refused is daemon/iterate-asked.ts's to say (security invariant 6). */
 function buildAsked(action: string, args: string[], opts: Record<string, unknown>): IpcAction | undefined {
   const typed = Object.fromEntries(ITERATE_SETTINGS.flatMap(([name]) => (typeof opts[optionKey(name)] === 'string' ? [[name, opts[optionKey(name)]]] : []))) as IterateTyped;
-  const given = [...Object.keys(typed), ...['host', 'direction'].filter((name) => opts[name] !== undefined)];
+  const given = [...Object.keys(typed), ...['host', 'direction'].filter((name) => opts[name] !== undefined), ...(opts.inPlace ? ['in-place'] : [])];
   const refuse = (names: readonly string[], why: string): void => {
     if (names.length) throw new Error(`--${names[0]} ${why}`);
   };
-  if (action === 'new') return buildNew(args, typed, str(opts.host), str(opts.direction));
+  if (action === 'new') return buildNew(args, typed, str(opts.host), str(opts.direction), opts.inPlace === true);
   if (action !== 'set') refuse(given, `does not apply to \`iterate ${action}\`; it goes with \`iterate set\` or \`iterate new\``);
   if (action !== 'set' && action !== 'start' && action !== 'resume') return undefined;
   const [id, ...more] = args;
@@ -1376,6 +1377,7 @@ function buildAsked(action: string, args: string[], opts: Record<string, unknown
   }
   if (action !== 'set') return { kind: `iterate-${action}`, ...(id !== undefined ? { id } : {}) };
   refuse(given.filter((name) => name === 'host'), 'is for `iterate new`: an iteration stays on the machine of its project');
+  refuse(given.filter((name) => name === 'in-place'), 'is for `iterate new`: where the jobs of an iteration are done stays as it is');
   refuse(given.filter((name) => name === 'direction'), 'is for `iterate new`: the direction of one that is there only the person changes, on its web page');
   if (!given.length) throw new Error('iterate set needs what is to change, such as `iterate set a1b2c3 --lines 2`; `fleetherd help iterate set` lists all there is');
   return { kind: 'iterate-set', ...(id !== undefined ? { id } : {}), typed };
@@ -1395,6 +1397,7 @@ function buildHandIn(action: string, args: string[]): IpcAction | undefined {
     case 'ask':
     case 'none':
     case 'add':
+    case 'done':
     case 'unneeded':
       return withText([action], oneText(args));
     case 'pause':
@@ -2207,15 +2210,16 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     topic: 'iterate',
     channel: false,
     description:
-      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> (first | last | before <m>) | pause [text] | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id] | set [id] [options] | new <dir> [options] | start [id] | resume [id]',
+      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> (first | last | before <m>) | pause [text] | done <text> | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id] | set [id] [options] | new <dir> [options] | start [id] | resume [id]',
     stdin: [
-      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'decline', 'add', 'pause', 'unneeded', 'page'] },
+      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'decline', 'add', 'pause', 'done', 'unneeded', 'page'] },
       { kind: 'positional', index: 2, label: '<text>', actions: ['next', 'decline', 'verdict'] },
       ...[...ITERATE_LONG, 'direction'].map((name) => ({ kind: 'option' as const, key: optionKey(name), flag: `--${name}`, actions: name === 'direction' ? ['new'] : ['set', 'new'] })),
     ],
     options: [
       { flags: '--all', description: 'records: every job, not only the latest 50' },
       { flags: '--host <id>', description: 'new: the machine the project is on, gateway for the gateway\'s own (default: the one your agent runs on)' },
+      { flags: '--in-place', description: 'new: do the jobs in the directory itself, which need not be a git repository: no copies, no commits, nothing to merge; waits for the person\'s tap' },
       { flags: '--direction <text>', description: 'new: what it is to work towards, at most 8000 characters; - reads stdin (default: its main agent drafts it)' },
       ...ITERATE_SETTINGS.map(typedOption),
     ],
