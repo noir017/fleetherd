@@ -1478,6 +1478,14 @@ export class WorkbenchShell implements Disposable {
     });
   }
 
+  /** The count starts over with the page, and a restored layout brings back tabs numbered before it did. */
+  private _newEditorId(kind: string): string {
+    let id: string;
+    do id = `editor:${kind}:${++this._editorSeq}`;
+    while (this.dock.getPanel(id));
+    return id;
+  }
+
   private _openEditor(
     kind: string,
     input: unknown,
@@ -1486,7 +1494,7 @@ export class WorkbenchShell implements Disposable {
     this._applyPendingSavedLayout();
     const editor = this._editors.get(kind);
     if (!editor) return undefined;
-    const id = opts?.id ?? `editor:${kind}:${++this._editorSeq}`;
+    const id = opts?.id ?? this._newEditorId(kind);
     const activeGroup = this.dock.getActiveGroupId() ?? MAIN_GROUP_ID;
     const ref = this.dock.addPanel({
       id,
