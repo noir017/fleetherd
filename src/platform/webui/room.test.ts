@@ -1567,10 +1567,12 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
       drop: (topicId) => void kept.delete(topicId),
     };
   };
-  const memoryDownloads = (): DownloadStore & { kept: KeptDownload[]; saves: number } => {
+  const memoryDownloads = (): DownloadStore & { kept: KeptDownload[]; saves: number; whole: boolean } => {
     const store = {
       kept: [] as KeptDownload[],
       saves: 0,
+      whole: true,
+      intact: () => store.whole,
       load: () => structuredClone(store.kept),
       save: (entries: KeptDownload[]) => {
         store.saves += 1;
@@ -1667,6 +1669,28 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
 
     const after = run(d);
     expect(after.resolveDownload(tokenOf(url))).toBeUndefined();
+    expect(d.uploads.discarded).toEqual(['/uploads/copy-1']);
+    expect(d.downloads.kept).toEqual([]);
+  });
+
+  it('keeps a file no message shows for as long as a damaged table is not dealt with', async () => {
+    // A table repaired by hand may have the wrong token beside a file: that is put right, not deleted.
+    const d = disks();
+    const before = run(d);
+    const topic = before.topics.create('files').id;
+    const url = await before.publishCopy('/work/a.md', 'a.md');
+    before.post(topic, { own: false, html: '', file: { name: 'a.md', url } }, '');
+    before.dispose();
+    const typed = 'f'.repeat(32);
+    d.downloads.kept = d.downloads.kept.map((k) => ({ ...k, token: typed }));
+
+    d.downloads.whole = false;
+    run(d).dispose();
+    expect(d.uploads.discarded).toEqual([]);
+    expect(d.downloads.kept.map((k) => k.token)).toEqual([typed]);
+
+    d.downloads.whole = true;
+    run(d).dispose();
     expect(d.uploads.discarded).toEqual(['/uploads/copy-1']);
     expect(d.downloads.kept).toEqual([]);
   });

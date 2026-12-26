@@ -1097,3 +1097,33 @@ task opened. To get those back:
 Do the last step even if you do not repair anything: while a damaged file is there, transcripts and
 uploads that no topic uses are not cleared away, and `maxTopics` allows twice its number, so that no
 topic whose star was lost is evicted before you get to it.
+
+### If the table of sent files cannot be read
+
+The pictures you send and the files an agent sends are kept in `webui-uploads-<instance>/` in the config
+directory, under names of the gateway's own. Which link opens which file is in one more file beside it,
+`webui-downloads-<instance>.json`. If the gateway cannot read that at start — cut short, empty, edited
+wrong by hand, owned by another user — it deletes none of the files and starts all the same:
+
+- The table is renamed to `webui-downloads-<instance>.json.damaged-<time>`, its content unchanged. The log
+  says which file, why, and the new name.
+- Links and pictures from before do not open until the table is repaired. What is sent from then on works
+  as usual.
+- If the table cannot be renamed, it is left as it is and nothing is written over it. Files sent since then
+  open only until the next restart. The log says that too.
+
+To get the old links back:
+
+1. Stop the gateway; a running one writes over the file you put back.
+2. Repair the `.damaged-…` file: fix its owner or mode, or complete the JSON. Each entry has a `token` (the
+   end of its link), a `file` (its name in `webui-uploads-<instance>/`), a `name` and the time it was sent.
+   An entry that is lost cannot be made again, but its file is still in that directory.
+3. To keep the links to files sent in the meantime, copy the entries from the `files` list of the current
+   `webui-downloads-<instance>.json` to the end of the repaired one.
+4. **Copy** the repaired file to `webui-downloads-<instance>.json`, leaving the damaged one where it is, and
+   start the gateway.
+5. Once the links open, delete the damaged file.
+
+Do the last step even if you do not repair anything: while a damaged file is there, no start clears away
+the files that are past their 30 days or that no message shows. The first start after it does, and that
+includes every file the table does not name.

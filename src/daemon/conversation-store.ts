@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import type { ConversationChoice } from './agent.js';
-import { StateFile } from './state-file.js';
+import { StateFile } from '../platform/state-file.js';
 
 /**
  * Persistent conversation state (`<configDir>/conversations.json`).

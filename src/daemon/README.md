@@ -74,7 +74,6 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `voice.ts` | Voice messages: download, transcribe (Gemini `generateContent`), the Send/Cancel card, re-entry as text, `voice-log.jsonl` |
 | `scheduler.ts` | Scheduled tasks' timing: one re-armed timer, what is due, the bookkeeping that keeps a restart from repeating or losing a run |
 | `schedule-store.ts` | `<configDir>/schedules.json`: 0600, atomic writes; a bad entry is dropped loudly, and the original kept |
-| `state-file.ts` | What `conversations.json` and `schedules.json` share on disk: the read, the atomic write, and setting aside a file that could not be read |
 | `schedule-archive.ts` | tasks that ended a day ago, `task.json` beside their run logs in `<configDir>/schedule-runs/<id>/` |
 | `schedule-service.ts` | Scheduled tasks wired to the rest: a run as a bash process or a turn, the agent's `schedule` commands, the cards |
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
@@ -371,7 +370,7 @@ place — at start, so a second start finds a good file and makes no second copy
 renamed, nothing is written until it can. The log says which file, why and where it went, never what a
 record holds; `JSON.parse`'s own message quotes the text, so it is not printed. Agent histories are
 untouched throughout. Repairing one: `docs/conversation-history.md`. All of this is `StateFile`'s
-(`state-file.ts`), and `schedules.json` goes through it too.
+(`platform/state-file.ts`), and `schedules.json` goes through it too.
 
 `/stop` is the narrow sibling of `/new` and touches none of this: it cancels the running
 turn through `InboundMerger.interrupt()`, leaving the context, the session ids, the binding and
