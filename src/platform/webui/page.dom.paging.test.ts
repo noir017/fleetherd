@@ -152,6 +152,7 @@ describe('webui page: windowed sync and upward history paging', () => {
     const again = await open({
       url: `http://localhost:8787/?t=${T}`,
       idb: first.idb,
+      waitForCache: true,
       replies: {
         [`api/messages?t=${T}&before=41&limit=50`]: {
           topic: T,
@@ -187,6 +188,7 @@ describe('webui page: windowed sync and upward history paging', () => {
     const again = await open({
       url: `http://localhost:8787/?t=${T}`,
       idb: first.idb,
+      waitForCache: true,
       replies: {
         [`api/options?peek=1&t=${T}`]: {
           agent: 'alpha',
@@ -291,6 +293,7 @@ describe('webui page: windowed sync and upward history paging', () => {
     const again = await open({
       url: `http://localhost:8787/?t=${T}`,
       idb: first.idb,
+      waitForCache: true,
       replies: {
         [`api/messages?t=${T}&before=41&limit=50`]: {
           topic: T,

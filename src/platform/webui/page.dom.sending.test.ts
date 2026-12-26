@@ -709,7 +709,7 @@ describe('webui page: the local transcript cache', () => {
     await saved();
 
     // Reload directly on the same topic URL: the initial stream must carry ?last= from aa_cache.
-    const again = await open({ url: `http://localhost:8787/?t=${T}`, idb: first.idb });
+    const again = await open({ url: `http://localhost:8787/?t=${T}`, idb: first.idb, waitForCache: true });
     const streamUrl = new URL(again.live().url, 'http://localhost:8787');
     expect(streamUrl.searchParams.get('t')).toBe(T);
     expect(streamUrl.searchParams.get('last')).toBe(`${T}.16.2`);
