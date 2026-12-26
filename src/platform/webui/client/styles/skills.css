@@ -43,7 +43,7 @@
 .skill-seg{display:inline-flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
 .skill-seg button{background:var(--field);border:0;color:var(--dim);font:inherit;font-size:var(--fh-fs-sm);padding:4px 9px;cursor:pointer}
 .skill-seg button+button{border-left:1px solid var(--line)}
-.skill-seg button:hover:not(:disabled){color:var(--fg);background:var(--hover-3)}
+.skill-seg button:hover:not(:disabled,[aria-pressed="true"]){color:var(--fg);background:var(--hover-3)}
 .skill-seg button[aria-pressed="true"]{background:var(--accent-tint-seg);color:var(--accent-seg);cursor:default}
 .skill-seg button:disabled{opacity:.45;cursor:default}
 .skill-switch{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:4px 0;color:var(--dim);font:inherit;font-size:var(--fh-fs-sm);cursor:pointer;min-width:58px}

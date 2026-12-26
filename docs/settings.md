@@ -47,7 +47,7 @@ each row is changed in place with the control that fits it:
 
 - **on/off** (sub-agent confirmation, live streaming, the two voice switches) is a
   switch: one tap writes it;
-- **a short list** is a segmented control (idle reclaim: off, 15m, 1h, 4h, 12h; any other duration is typed, as `/setting idle 90m`) or a
+- **a short list** is a segmented control with the current value in white on blue (idle reclaim: off, 15m, 1h, 4h, 12h; any other duration is typed, as `/setting idle 90m`) or a
   dropdown (default agent, conversation scope), written as soon as you pick;
 - **the agents** are cards under **Agents**, one per agent, under a heading per
   machine when they run on more than one. A card shows the agent's id, its harness
