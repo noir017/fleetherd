@@ -442,8 +442,10 @@ poll skips itself while no browser is attached and sends only when a flag actual
 
 **The two stop controls read the same flags as the dot.** The power button beside the title is
 shown while `live` and sends `/kill` (end the process, keep the conversation); Stop beside Send is
-shown while `running` — `asking` implies it — and sends `/stop` (end the turn, or the background
-work reporting in after one). Both post the
+shown while `running` — `asking` implies it — or while a turn runs in a topic below, at any depth
+(`turnsBelow`), and sends `/stop` (end the turn, or the background work reporting in after one, and
+the sub-agents' turns). `TopicEditorPanel.refreshHeader` alone decides it: every repaint of the list
+goes through there, so a second place that sets the button is undone by the next one. Both post the
 typed command through `api/send` with the same nonce, bubble and echo as typing it, so the daemon
 has one way to be told, the transcript records the command like any other, and this module gains
 no route. They leave the composer alone: a half-written prompt is exactly what someone reaching
@@ -451,7 +453,7 @@ for Stop mid-reply has in there. The power button does not wait out the poll to 
 daemon ends the child synchronously before it sends the ack (`answerDaemonCommand`), and the ack
 is a posted message, which announces the list.
 
-**The "…" above the composer is the row's `running` too**, set where the header's dot and Stop are
+**The "…" above the composer is the row's own `running` only**, set where the header's dot and Stop are
 (`TopicEditorPanel.refreshHeader`), never from the `typing` event itself: a page that comes back to a
 whole sync gets no such event for a turn that ended, or began, while it was away.
 

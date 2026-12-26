@@ -176,6 +176,49 @@ describe('features/topic/plugin', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps Stop up over a topic list update while a sub-agent of an idle topic works, at any depth', async () => {
+    const parent: TopicInfo = { id: 't-parent', title: 'Parent', lastAt: 1000, live: true };
+    const child: TopicInfo = { id: 't-child', title: 'Child', lastAt: 1000, live: true, parent: 't-parent' };
+    const grandchild: TopicInfo = { id: 't-grand', title: 'Grandchild', lastAt: 1000, live: true, parent: 't-child' };
+    const h = makeHarness([parent, { ...child, running: true }, grandchild]);
+    h.manager.register(createTopicPlugin({ registry: h.registry, overlays: h.overlays }), { builtin: true });
+    await h.manager.activate(TOPIC_PLUGIN_ID);
+    const panel = h.registry.getEditor(TOPIC_EDITOR_KIND)!.component() as TopicEditorHandle;
+    document.body.appendChild(panel.element);
+    panel.init({ topicId: 't-parent' }, makePanelInitContext('editor-stop').ctx);
+    const { stopBtn, typingEl, composerForm } = panel.els;
+    const list = (...topics: TopicInfo[]): void => {
+      h.topics = topics;
+      h.events.emit('topic.list', { topics });
+    };
+
+    list(parent, { ...child, running: true }, grandchild);
+    expect(stopBtn.hidden).toBe(false);
+    expect(stopBtn.title).toBe('Stop this topic and the sub-agents it started — their conversations are kept (/stop)');
+    // The "…" is this topic's own turn.
+    expect(typingEl.hidden).toBe(true);
+    expect(composerForm.classList.contains('is-running')).toBe(false);
+
+    list(parent, child, { ...grandchild, running: true });
+    expect(stopBtn.hidden).toBe(false);
+
+    list({ ...parent, running: true }, child, { ...grandchild, running: true });
+    expect(stopBtn.hidden).toBe(false);
+    expect(stopBtn.title).toBe('Stop what the agent is doing — the conversation is kept (/stop)');
+    expect(typingEl.hidden).toBe(false);
+
+    list(parent, child, grandchild);
+    expect(stopBtn.hidden).toBe(true);
+    // Another topic's turn is not this one's to stop.
+    list(parent, child, grandchild, { id: 't-other', title: 'Other', lastAt: 1000, live: true, running: true });
+    expect(stopBtn.hidden).toBe(true);
+
+    panel.dispose();
+    h.manager.dispose();
+    h.registry.dispose();
+    h.events.dispose();
+  });
+
   it('registers editor, menus, and commands via PluginManager and opens with live title updates', async () => {
     const t1: TopicInfo = {
       id: 't-alpha',

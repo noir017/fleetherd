@@ -4,6 +4,7 @@ import { t as tr } from '../../i18n/index.js';
 import { definePlugin, type PluginContext, type TopicInfo, type WebuiPlugin } from '../../plugins/api.js';
 import { type ContributionRegistry, titleText } from '../../plugins/registry.js';
 import type { OverlayManager } from '../../services/overlays.js';
+import { turnsBelow } from '../topics/tree.js';
 import { copyText as copyTextToClipboard } from './composer/clipboard.js';
 import {
   createTopicEditorPanel,
@@ -546,6 +547,7 @@ function registerTopicEditor(
     component: () =>
       createTopicEditorPanel({
         getTopicInfo: (id) => resolveTopicById(ctx, id),
+        hasTurnsBelow: (id) => turnsBelow(id, ctx.topics.list()),
         getStreamState: state.getStreamState,
         getTopicTools: resolveTools,
         onToggleTopicTool: deps.onToggleTopicTool,
