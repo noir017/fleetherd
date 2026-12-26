@@ -7,7 +7,8 @@ import type { Workspace, WorkspaceWriteExpect } from './workspace.js';
 
 /**
  * Where the jobs of an iteration are done, as the loop sees it (iterate-service.ts). The loop asks for the same steps
- * whatever the place is; what each comes to is the place's own: copies that are merged (iterate-git.ts).
+ * whatever the place is; what each comes to is the place's own: copies that are merged (iterate-git.ts), or the project's
+ * directory itself (iterate-place.ts).
  */
 
 const STATUS_BYTES = 64 * 1024;
@@ -68,42 +69,20 @@ export interface AfterOptions {
   signal: AbortSignal;
 }
 
+/** What there is wherever jobs are done. */
 export interface IterateSite {
   /** Where whoever has that part works, on that line. */
   dir(name: CopyName, line?: number): string;
   /** Where the checker of a job puts what it saw. */
   evidenceDir(n: number, check: number): string;
-  /** The worker's branch for a job. */
-  branchOf(n: number): string;
-
-  /** The project as it is now. `from`: as it was when last looked at, `program`: the commits that are the gateway's doing. */
-  sync(from: string | undefined, program: readonly string[], beside?: Beside): Promise<Synced>;
-  /** Have the main agent see it. */
+  /** Have the main agent see the project as it is now. */
   showMain(main: string, setup: string | undefined, signal: AbortSignal): Promise<void>;
-  /** Ready for the worker to begin. */
-  prepare(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal, line?: number): Promise<void>;
   /** How far the worker is. */
   work(item: IterateItem, line?: number): Promise<WorkState>;
   /** The project's own rules, by file, for a worker. */
   workRules(item: IterateItem, line?: number): Promise<string[]>;
   /** Ready for the checker: what there is to check, and the project's own rules. */
   check(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal, line?: number): Promise<{ change: string; rules: string[] }>;
-  /** A job that is done goes in, or waits. Safe to do again from the start. */
-  merge(item: IterateItem, o: MergeOptions): Promise<MergeResult>;
-
-  /** What waits for the person is kept where no agent works. */
-  keepResults(): Promise<unknown>;
-  goesOnto(item: IterateItem, main: string): Promise<boolean>;
-  collides(item: IterateItem, main: string): Promise<{ files: string[]; because: string[] } | undefined>;
-  /** The person's command for once work is in. */
-  after(sha: string, o: AfterOptions): Promise<CheckRun>;
-  afterLeft(ms: number, signal: AbortSignal): Promise<void>;
-
-  /** What an agent left running there goes to the log. */
-  tellStrays(name: CopyName, line?: number): Promise<void>;
-  /** Nobody works there any more for now. */
-  leave(name: CopyName, line?: number): Promise<void>;
-  drop(copy: string): Promise<void>;
   /** All that is the iteration's own on that machine; what could not be deleted is the answer. */
   remove(): Promise<string | undefined>;
 
@@ -113,6 +92,30 @@ export interface IterateSite {
   statusPage(max?: number): Promise<StatusPage>;
   /** The one way that page is written, by either of them: over the version they read, and no other (security invariant 9). */
   writeStatusPage(text: string, expect: WorkspaceWriteExpect): Promise<void>;
+}
+
+/** … and what there is more where they are done in copies, and merged. */
+export interface MergingSite extends IterateSite {
+  /** The worker's branch for a job. */
+  branchOf(n: number): string;
+  /** The project as it is now. `from`: as it was when last looked at, `program`: the commits that are the gateway's doing. */
+  sync(from: string | undefined, program: readonly string[], beside?: Beside): Promise<Synced>;
+  /** Ready for the worker to begin. */
+  prepare(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal, line?: number): Promise<void>;
+  /** A job that is done goes in, or waits. Safe to do again from the start. */
+  merge(item: IterateItem, o: MergeOptions): Promise<MergeResult>;
+  /** What waits for the person is kept where no agent works. */
+  keepResults(): Promise<unknown>;
+  goesOnto(item: IterateItem, main: string): Promise<boolean>;
+  collides(item: IterateItem, main: string): Promise<{ files: string[]; because: string[] } | undefined>;
+  /** The person's command for once work is in. */
+  after(sha: string, o: AfterOptions): Promise<CheckRun>;
+  afterLeft(ms: number, signal: AbortSignal): Promise<void>;
+  /** What an agent left running there goes to the log. */
+  tellStrays(name: CopyName, line?: number): Promise<void>;
+  /** Nobody works there any more for now. */
+  leave(name: CopyName, line?: number): Promise<void>;
+  drop(copy: string): Promise<void>;
 }
 
 export async function writePageIn(ws: Workspace, file: string, text: string): Promise<void> {

@@ -261,7 +261,7 @@ async function readPage(service: IterateService, it: Iteration): Promise<Iterate
   const last = it.page ? { text: it.page.text, at: it.page.at } : {};
   if (service.offline(it)) return { ok: false, error: tIterate(localeOf(service.deps.config), 'err.machine', { host: it.project.host }), ...last };
   try {
-    const { text, version, cut } = await service.copiesOf(it).statusPage();
+    const { text, version, cut } = await service.siteOf(it).statusPage();
     // Saved from there, a part of it would replace the whole.
     if (cut) return { ok: false, error: `status.md is longer than the ${text.length} characters that can be read of it`, ...last };
     return { ok: true, text, ...version };
@@ -276,7 +276,7 @@ async function readPage(service: IterateService, it: Iteration): Promise<Iterate
 async function writePage(service: IterateService, it: Iteration, text: string, expect: FilesPanelExpect, say: SayErr): Promise<IteratePanelPageResult> {
   if (service.offline(it)) return { ok: false, error: say('err.machine', { host: it.project.host }) };
   try {
-    await service.copiesOf(it).writeStatusPage(text, expect);
+    await service.siteOf(it).writeStatusPage(text, expect);
   } catch (e) {
     if (e instanceof WorkspaceConflictError) return { ok: false, error: say('err.stale'), conflict: true };
     return { ok: false, error: scrub(message(e)) };
@@ -287,10 +287,10 @@ async function writePage(service: IterateService, it: Iteration, text: string, e
 }
 
 type Op = Exclude<IteratePanelOp, { op: 'delete' }>;
-type JobOp = Extract<Op, { op: 'skip' | 'accept' | 'refuse' | 'direction' | 'dismiss' }>;
+type JobOp = Extract<Op, { op: 'skip' | 'accept' | 'refuse' | 'back' | 'direction' | 'dismiss' }>;
 type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' | 'when' | 'verify' }>;
 type RoutineOp = Extract<Op, { op: 'routine' | 'routineDrop' }>;
-const isJobOp = (op: Op): op is JobOp => op.op === 'skip' || op.op === 'accept' || op.op === 'refuse' || op.op === 'direction' || op.op === 'dismiss';
+const isJobOp = (op: Op): op is JobOp => op.op === 'skip' || op.op === 'accept' || op.op === 'refuse' || op.op === 'back' || op.op === 'direction' || op.op === 'dismiss';
 const isListOp = (op: Op): op is ListOp => op.op === 'add' || op.op === 'move' || op.op === 'cross' || op.op === 'when' || op.op === 'verify';
 const isRoutineOp = (op: Op): op is RoutineOp => op.op === 'routine' || op.op === 'routineDrop';
 
@@ -360,7 +360,8 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
   };
   switch (op.op) {
     case 'add':
-      return act({ type: 'add', text: op.text.trim(), ...(op.at !== undefined ? { at: op.at } : {}) });
+      for (const text of op.each ? op.text.split('\n') : [op.text]) if (text.trim()) act({ type: 'add', text: text.trim(), ...(op.at !== undefined ? { at: op.at } : {}) });
+      return undefined;
     case 'when':
       return refusal(op.item, 'move') ?? act({ type: 'when', n: op.item, at: op.at });
     case 'verify':
@@ -422,6 +423,11 @@ function performOnJob(service: IterateService, it: Iteration, op: JobOp, say: Sa
       if (!op.reason.trim()) return no('err.reason');
       if (!waitingItems(it).some((i) => i.n === op.item)) return no('err.notWaiting', { n: op.item });
       return act({ type: 'refuse', n: op.item, reason: op.reason.trim() });
+    case 'back':
+      if (!op.text.trim()) return no('err.backText');
+      if (it.status === 'ended') return no('err.status');
+      if (!waitingItems(it).some((i) => i.n === op.item)) return { ...no('err.notWaiting', { n: op.item }), conflict: true };
+      return act({ type: 'back', n: op.item, text: op.text.trim() });
     case 'direction':
       if (!op.text.trim()) return no('err.noDirection');
       if (op.text.length > ITERATE.directionChars) return no('err.longDirection', { length: op.text.length, max: ITERATE.directionChars });

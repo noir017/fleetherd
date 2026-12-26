@@ -36,6 +36,10 @@ function waitOf(step: Step, queued: boolean): Waits {
   return { wait: { why: step.why, ...(step.role ? { role: roleAt(step.role) } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } };
 }
 
+function projectOf({ project: { host, dir, branch } }: Iteration): IteratePanelRow['project'] {
+  return { ...(host !== 'local' ? { host } : {}), dir, ...(branch !== undefined ? { branch } : {}) };
+}
+
 export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const topics: IteratePanelRow['topics'] = {};
   const tree = source.deps.platforms.get(it.platform)?.topics;
@@ -52,7 +56,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   return {
     id: it.id,
     name: it.name,
-    project: { ...(it.project.host !== 'local' ? { host: it.project.host } : {}), dir: it.project.dir, branch: it.project.branch },
+    project: projectOf(it),
     status: it.status,
     topics,
     round: it.round.n,

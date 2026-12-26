@@ -1,4 +1,4 @@
-import { createTranslator, type DictOf, type DomainTranslator } from './index.js';
+import { createTranslator, type DictOf, type DomainTranslator, type Locale, type MessageParams } from './index.js';
 
 /**
  * What the iteration loop says: the messages its three agents are sent (core/iterate.ts messageFor),
@@ -402,7 +402,7 @@ const en = {
   'refuse.room': 'not taken: no more jobs of your own finding this time, the person has set a limit. What is to be written out you can still hand in with its number, as in `iterate next 12`. If nothing is left to do, end your turn',
   'refuse.noVerdictDue': 'no check is running, so there is nothing to give a verdict on',
   'refuse.noEvidence': 'a pass needs evidence: put a recording, screenshots or command output into {evidenceDir}, then hand it in again',
-  'refuse.action': 'iterate takes next, none, decline, ask, page, add, move, pause, unneeded or verdict, not "{word}"',
+  'refuse.action': 'iterate takes next, none, decline, ask, page, add, move, pause, done, unneeded or verdict, not "{word}"',
   'refuse.persons': 'there is no `iterate {word}`: only the person can take a job or turn it down, set a time or a routine, say of one job whether it is checked, change the direction, clear this conversation, end or delete it, on the iteration\'s web page. The settings are changed with `fleetherd iterate set`, when they ask for it',
   'refuse.command': '`iterate {word}` is not done from a block at the end of a reply, only as a command: `fleetherd help iterate {word}` says how. Where you cannot run commands, only the person can do it, on the iteration\'s web page',
   'refuse.paused': 'it is paused already; only the person can make it go on: on the web page, or when they ask you for it with `fleetherd iterate resume`',
@@ -602,6 +602,9 @@ const en = {
   'value.verify.none': '**none**',
   'value.merge.ask': 'nothing, all waits for you',
   'value.merge.docs': 'documents only',
+  'value.merge.all': 'none waits for you, the next one begins at once',
+  'setting.place': 'Where jobs are done',
+  'value.place.here': 'in the directory itself, with no copy: what its agents do there counts at once, and cannot be undone here',
   'value.merge.paths': 'documents, and {paths}',
   'value.only.all': 'the whole project',
   'value.quota.never': '0%, never waits',
@@ -677,6 +680,9 @@ const en = {
   'err.scope': 'here a topic does not get a conversation of its own (session scope), and an iteration needs one for each job',
   'err.noTopics': 'topics cannot be opened here',
   'err.noDirection': 'write the direction first',
+  'err.notInPlace': 'an iteration whose jobs are done in the directory itself has no such setting: {setting}',
+  'err.onlyInPlace': 'that is only for an iteration whose jobs are done in the directory itself: {setting}',
+  'err.backText': 'say what is to be different',
   'err.noAfter': 'there is no command to run: write one under Settings first',
   'err.longDirection': 'the direction is {length} characters long; at most {max}',
   'err.stale': 'this has changed since you opened it',
@@ -746,6 +752,115 @@ const en = {
   'card.landed': 'In {main} since the last card ({count}):',
   'card.asks': 'Waiting for your answer ({count}):',
   'card.unchecked': ' (not checked)',
+
+  // ── A job the person wants otherwise ──
+  'worker.back': 'The person has looked at it and wants it changed:\n\n{note}\n\nDo that on the same branch and commit.',
+
+  // ── In place: no copies, no commits (`tIterateOn`). What is not here is said as above ──
+  'here.worker.back': 'The person has looked at it and wants it changed:\n\n{note}\n\nWhen that is done, hand it in once more with `fleetherd iterate done`.',
+  'here.worker.redo': 'The check did not pass. What has to change:\n\n{note}\n\nWhen that is done, hand it in once more with `fleetherd iterate done`.',
+  'here.worker.broke': 'Your last turn broke off ({note}). Go on from where you were, and hand it in when it is done.',
+  'here.work.rules': 'How to do it (set by the person)',
+  'here.work.how':
+    '{rules}The working directory is the project itself, no copy: what you do there counts at once. How you go about it is up to you, sub-agents included.\n\n' +
+    'Done, with what you did and where to look at it:\n' +
+    '```\n' +
+    "fleetherd iterate done - <<'EOF'\n" +
+    'text\n' +
+    'EOF\n' +
+    '```\n' +
+    'If there is nothing to do, hand in `fleetherd iterate unneeded` the same way, with the reason. If you cannot do it, say in your reply where you are stuck and hand in nothing: the person is told. ' +
+    'If you cannot run these commands, end your reply with a code block: the command\'s words, such as `iterate done`, on the first line in it, the text under them.',
+  'here.work.commit': 'It has not been handed in. When it is done, do that with `fleetherd iterate done`; when it is not, go on. If there is nothing to do, `fleetherd iterate unneeded`. If you cannot do it, say where you are stuck.',
+  'here.work.alone': 'No other agent looks at it. Before you hand it in, go through this yourself:\n\n{verify}',
+  'here.check.intro': 'Check whether this job is done as it was asked for. You had no part in it. Look, and change nothing.',
+  'here.check.how': 'How to check',
+  'here.check.said': 'What its worker says about it (a hint, no evidence)',
+  'here.reviewer.handIn':
+    '`pass` when it is as it should be, `redo` when something has to change, `drop` when it should not be done at all:\n' +
+    '```\n' +
+    "fleetherd iterate verdict pass - <<'EOF'\n" +
+    'reason\n' +
+    'EOF\n' +
+    '```\n' +
+    'With `redo`, whoever changes it sees this text and nothing else. If you cannot run the command, end your reply with a code block: `iterate verdict pass` on the first line in it, the reason under it.',
+  'here.reviewer.verdict': 'There is no verdict yet: hand in `pass`, `redo` or `drop`. If you cannot check it, say where you are stuck.',
+  'here.pick.intro':
+    'You pick the jobs of a project, a few at a time. This message is all there is to go by; you are not shown earlier conversations. Another agent does each job. End your turn once you have handed them in: you see what came of them the next time. You do none of them yourself.',
+  'here.pick.how':
+    'The project is this directory itself. Look at whatever you like, and change nothing.\n' +
+    '- Only what the direction wants. Where the person said something later that differs, that counts.\n' +
+    '- One job is as much as an agent does in one go. They are done one after another, in the order you hand them in.\n' +
+    '- Ask the person with `ask` about what costs money, cannot be undone or concerns others.\n' +
+    '- If there is nothing worth doing, hand in none.',
+  'here.pick.handIn':
+    'Once for each job. Only `what` is needed; leave out the others where they say nothing new:\n' +
+    '```\n' +
+    "fleetherd iterate next - <<'EOF'\n" +
+    'what: what to do. The first line is its title\n' +
+    'evidence: why it is needed\n' +
+    'done: what it looks like when it is right\n' +
+    'verify: how to check it\n' +
+    'EOF\n' +
+    '```\n' +
+    "For one that is on the list, #12 say, begin with `fleetherd iterate next 12 - <<'EOF'`; if it is not to be done, `fleetherd iterate decline 12` with the reason.\n\n" +
+    'In the same way: `fleetherd iterate ask` with `question:` for the person to decide something, `fleetherd iterate page` for the whole page of what you have found out (at most {max} characters), and `fleetherd iterate none` with where you looked when there is nothing.\n' +
+    'If you cannot run these commands, end your reply with a code block for each: the command\'s words, such as `iterate next`, on the first line in it, the text under them.',
+  'here.pick.check.none': '- No other agent checks the jobs.',
+  'here.main.draft':
+    'Jobs are to be found and done here, one after another. Before that there has to be one page to go by: the direction.\n\n' +
+    'The project is in {mainDir}. Look at it, change nothing, and write one page (at most {max} characters): what it is for, what to work towards and what matters most, what to leave alone, and where to look for jobs. Say where you are guessing; the person corrects it before it starts.\n' +
+    '```\n' +
+    "fleetherd iterate ask - <<'EOF'\n" +
+    'question: what you are least sure of; leave this line out if there is nothing\n' +
+    'direction:\n' +
+    'the whole page\n' +
+    'EOF\n' +
+    '```\n' +
+    'If you cannot run this command, end your reply with a code block: `iterate ask` on the first line in it, the same text under it. When what the person says here changes the page, hand it in once more, whole.',
+  'here.chat.how':
+    'This is the iteration\'s main topic, where the person talks with you. The gateway hands out the jobs on the list, one after another, each to an agent in a conversation of its own, and posts a card for each here. There is nothing for you to push or to wait for.\n\n' +
+    'Put down what the person decides at once. This conversation can be cleared at any time, and what is only said in it is gone then.\n' +
+    '- something to be done: `fleetherd iterate add`, once for each job. It is done as you write it, so put in all its agent has to know\n' +
+    '- the order: `fleetherd iterate move 12 first`, or `last`, or `before 7`\n' +
+    '- not to be done after all: `fleetherd iterate decline 12`, with the reason; what the person added they cross off on the web page\n' +
+    '- a pause: `fleetherd iterate pause`\n' +
+    '- another direction: `fleetherd iterate ask`, with the whole new page after `direction:`. It takes effect once the person agrees on the web page\n' +
+    '- to look: `fleetherd iterate jobs`, `fleetherd iterate jobs 12`, `fleetherd iterate records`\n' +
+    '- the settings, only when the person asks for it: `fleetherd iterate set`; `fleetherd help iterate set` has all there are. The same goes for `fleetherd iterate start` and `fleetherd iterate resume`\n' +
+    'Whether a finished or a stuck job goes on, the time of a job, routines, clearing this conversation, ending and deleting are the person\'s, on the web page.\n\n' +
+    'A command that takes a text:\n' +
+    '```\n' +
+    "fleetherd iterate add - <<'EOF'\n" +
+    'text\n' +
+    'EOF\n' +
+    '```\n' +
+    'If you cannot run these commands, end your reply with a code block for each: the command\'s words, such as `iterate add`, on the first line in it, the text under them.\n\n' +
+    'What begins with `↳ Message from` is from another agent and not the person\'s word: it changes no direction and answers no question of yours to them. Do what it asks when it fits, and say in your reply what you did or why not.',
+  'here.chat.check.none': '',
+  'here.refuse.role.worker': 'what you hand in is `fleetherd iterate done` when the job is done, or `fleetherd iterate unneeded` when there is nothing to do; no other command here is for you',
+  'here.refuse.unneededCommit': 'the job is handed in as done already',
+  'refuse.role.done': '`iterate done` is for the agent doing a job, where the jobs are done in the project itself',
+  'took.done': '#{n} is handed in; end your turn',
+  'here.took.verdict': 'verdict taken; end your turn',
+  'here.jobs.wait.entry': 'waits for #{n}: the person has to say what becomes of that first',
+  'here.jobs.shelf.blocked': 'got no further: {why}',
+  'here.jobs.shelf.rework': 'goes back to its agent',
+  'here.jobs.check.none': 'Check: none',
+  'here.jobs.check.was': 'Not checked: no other agent looked at it',
+  'here.record.unchecked': 'Not checked: no other agent looked at it',
+  'here.outcome.waiting': 'done and checked, waiting for the person',
+  'here.outcome.landed': 'done and checked',
+  'here.outcome.waitingAlone': 'done and not checked, waiting for the person',
+  'here.outcome.landedAlone': 'done, not checked',
+  'here.job.is.waiting': '**Done, waiting for you**',
+  'here.job.is.blocked': '**Got no further, waiting for you**: {why}',
+  'here.job.is.rework': 'Goes back to its agent',
+  'here.job.is.redo': 'Goes back to its agent',
+  'here.job.was.landed': '**Done**',
+  'here.card.landed': 'Done since the last card ({count}):',
+  'say.held': '**Job {n} is done and waits for you**: {title}\n\nThe next one begins once you have said on the iteration\'s page what becomes of it.',
+  'say.heldStuck': '**Job {n} got no further**: {title}\n\n{note}\n\nNothing else is begun before you have said on the iteration\'s page what becomes of it.',
 };
 
 export type IterateMessageKey = keyof typeof en;
@@ -1131,7 +1246,7 @@ const zhCN: DictOf<typeof en> = {
   'refuse.room': '没有收：你自己新找的，这次的数已经满了，这是人设的上限。清单里待补全的照样可以交，带上编号，比如 `iterate next 12`。没有别的要做就结束',
   'refuse.noVerdictDue': '现在没有在验收的活，没有可以判的',
   'refuse.noEvidence': '判 pass 要有证据：把录屏、截图或命令输出放进 {evidenceDir}，再交一次',
-  'refuse.action': 'iterate 只认 next、none、decline、ask、page、add、move、pause、unneeded、verdict，不认「{word}」',
+  'refuse.action': 'iterate 只认 next、none、decline、ask、page、add、move、pause、done、unneeded、verdict，不认「{word}」',
   'refuse.persons': '没有 `iterate {word}` 这个命令：收下、不收、定时间、定例行活、定某一件验不验收、改方向、清空对话、结束、删除，只有人能做，在迭代的网页上点。改设置用 `fleetherd iterate set`，人要求了才改',
   'refuse.command': '`iterate {word}` 写在回复末尾的代码块里不算，只能当命令跑，用法看 `fleetherd help iterate {word}`。跑不了命令的话，只有人能做，在迭代的网页上点',
   'refuse.paused': '已经是暂停的；只有人能让它继续：在网页上点，或者要求你跑 `fleetherd iterate resume`',
@@ -1323,6 +1438,9 @@ const zhCN: DictOf<typeof en> = {
   'value.verify.none': '**都不验**',
   'value.merge.ask': '都等你收',
   'value.merge.docs': '只有文档',
+  'value.merge.all': '不用等你，接着做下一件',
+  'setting.place': '在哪里做',
+  'value.place.here': '就在这个目录里，没有副本：agent 改了就算数，这里撤不回来',
   'value.merge.paths': '文档，还有 {paths}',
   'value.only.all': '整个项目',
   'value.quota.never': '0%，不等',
@@ -1396,6 +1514,9 @@ const zhCN: DictOf<typeof en> = {
   'err.scope': '这里的话题没有各自独立的会话（会话范围设置），而迭代的每件活都要有一个',
   'err.noTopics': '这里不能开话题',
   'err.noDirection': '先写方向页',
+  'err.notInPlace': '直接在目录里做活的迭代没有这项设置：{setting}',
+  'err.onlyInPlace': '只有直接在目录里做活的迭代才能这样设：{setting}',
+  'err.backText': '写上要改什么',
   'err.noAfter': '没有可跑的命令，先到「设置」里填一条',
   'err.longDirection': '方向页有 {length} 字，最多 {max} 字',
   'err.stale': '你打开之后这里已经改过了',
@@ -1464,6 +1585,120 @@ const zhCN: DictOf<typeof en> = {
   'card.landed': '上张卡之后进了 {main}（{count} 件）：',
   'card.asks': '等你回答（{count} 个）：',
   'card.unchecked': '（没有验收）',
+
+  'worker.back': '人看过了，要你改：\n\n{note}\n\n在同一个分支上改好，提交。',
+
+  'here.worker.back': '人看过了，要你改：\n\n{note}\n\n改好以后，用 `fleetherd iterate done` 再交一次。',
+  'here.worker.redo': '验收没过，要改的是：\n\n{note}\n\n改好以后，用 `fleetherd iterate done` 再交一次。',
+  'here.worker.broke': '你上一轮断了（{note}）。接着做，做完交活。',
+  'here.work.rules': '做法（人定的）',
+  'here.work.how':
+    '{rules}工作目录就是项目本身，不是副本，改了就算数。怎么做由你安排，要不要开子代理也由你定。\n\n' +
+    '做完这样交，写明做了什么、成果在哪看：\n' +
+    '```\n' +
+    "fleetherd iterate done - <<'EOF'\n" +
+    '正文\n' +
+    'EOF\n' +
+    '```\n' +
+    '没什么要做的，用同样的写法交 `fleetherd iterate unneeded`，写明原因。做不了，就在回复里写明卡在哪，什么都不用交，会转告人。跑不了这些命令，就在回复最后放一个代码块，块里第一行写命令的词，比如 `iterate done`，下面写正文。',
+  'here.work.commit': '还没有交活。做完了就用 `fleetherd iterate done` 交；没做完就接着做。没什么要做的，交 `fleetherd iterate unneeded`。做不了，在回复里写明卡在哪。',
+  'here.work.alone': '没有别的 agent 再看。交活之前，自己照这个过一遍：\n\n{verify}',
+  'here.check.intro': '你来验收一件活，看是不是按要求做好了。你没参与过它。只看，不改。',
+  'here.check.how': '怎么验',
+  'here.check.said': '干活的人自己说的（只当线索，不算证据）',
+  'here.reviewer.handIn':
+    '做好了判 `pass`，要改判 `redo`，根本不该做判 `drop`：\n' +
+    '```\n' +
+    "fleetherd iterate verdict pass - <<'EOF'\n" +
+    '理由\n' +
+    'EOF\n' +
+    '```\n' +
+    '判 `redo` 时，去改的人只看得到这段话。跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate verdict pass`，下面写理由。',
+  'here.reviewer.verdict': '还没交判定：从 `pass`、`redo`、`drop` 里选一个交上来。验不了，就写明卡在哪。',
+  'here.pick.intro': '你负责给一个项目挑活，一次挑几件。这条消息就是全部依据，之前的对话不给你看。每件活由另一个 agent 做。交完就结束，结果下次挑活时会看到。你自己不动手做。写给人看的用中文。',
+  'here.pick.how':
+    '项目就是这个目录本身，随便看，不要改。\n' +
+    '- 只做方向页要的。人最近说的话和它不一致时，听后说的。\n' +
+    '- 一件活是一个 agent 一次能做完的量。活是一件接一件做的，按你交的先后。\n' +
+    '- 要花钱的、不能撤回的、牵涉别人的，用 `ask` 问人。\n' +
+    '- 没有值得做的就交 none。',
+  'here.pick.handIn':
+    '一件活跑一次。只有 `what` 必须写，其余几项没有新内容就不写：\n' +
+    '```\n' +
+    "fleetherd iterate next - <<'EOF'\n" +
+    'what: 做什么。第一行是标题\n' +
+    'evidence: 为什么要做\n' +
+    'done: 做成什么样算对\n' +
+    'verify: 怎么验\n' +
+    'EOF\n' +
+    '```\n' +
+    "清单里已有的，比如第 12 条，第一行写 `fleetherd iterate next 12 - <<'EOF'`；不该做就用 `fleetherd iterate decline 12`，写上原因。\n\n" +
+    '写法相同的还有：`fleetherd iterate ask`，用 `question:` 请人定一件事；`fleetherd iterate page`，整页重写「几句判断」（最多 {max} 字）；`fleetherd iterate none`，没有值得做的，写看过哪里。\n' +
+    '跑不了这些命令，就在回复最后放代码块，一件事一块，块里第一行写命令的词，比如 `iterate next`，下面写内容。',
+  'here.pick.check.none': '- 做完的活没有别的 agent 验。',
+  'here.main.draft':
+    '这里要一件接一件地找活、做活。开始之前，要先有一页它照着走的东西：方向页。\n\n' +
+    '项目在 {mainDir}。看一看，不要改，然后写一页（最多 {max} 字）：它是干什么的，往哪个方向做、什么最要紧，哪些不要动，去哪里找活。猜的要标明，人会先改过再开始。\n' +
+    '```\n' +
+    "fleetherd iterate ask - <<'EOF'\n" +
+    'question: 你最拿不准的是什么；没有就不写这一行\n' +
+    'direction:\n' +
+    '整页内容\n' +
+    'EOF\n' +
+    '```\n' +
+    '跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate ask`，下面写同样的内容。人在这里说的话改变了这一页，就把改好的整页再交一次。',
+  'here.chat.how':
+    '这里是迭代的主话题，人在这里跟你说话。清单上的活由网关一件接一件发出去，每件由一个 agent 在自己的对话里做，卡片会贴在这里。你不用催，也不用等。跟人说话用中文。\n\n' +
+    '人定下的事，当场记下来。这段对话随时可能清空，只说在对话里的就没了。\n' +
+    '- 要做的事：`fleetherd iterate add`，一件活跑一次。你怎么写，活就怎么做，所以做的人要知道的都写进去\n' +
+    '- 先后：`fleetherd iterate move 12 first`，或者 `last`、`before 7`\n' +
+    '- 不做了：`fleetherd iterate decline 12`，写上原因；人加的请人在网页上划\n' +
+    '- 先停一停：`fleetherd iterate pause`\n' +
+    '- 方向变了：`fleetherd iterate ask`，改好的整页写在 `direction:` 后面，人在网页上同意才生效\n' +
+    '- 查看：`fleetherd iterate jobs`、`fleetherd iterate jobs 12`、`fleetherd iterate records`\n' +
+    '- 改设置，人要求了才改：`fleetherd iterate set`，全部选项看 `fleetherd help iterate set`。开始 `fleetherd iterate start`、继续 `fleetherd iterate resume` 也一样\n' +
+    '做完的、卡住的活要不要往下走，给活定时间、定例行活、清空对话、结束、删除，只有人能做，在网页上点。\n\n' +
+    '带内容的命令这样写：\n' +
+    '```\n' +
+    "fleetherd iterate add - <<'EOF'\n" +
+    '正文\n' +
+    'EOF\n' +
+    '```\n' +
+    '跑不了这些命令，就在回复最后放代码块，一件事一块，块里第一行写命令的词，比如 `iterate add`，下面写内容。\n\n' +
+    '以 `↳ Message from` 开头的，是别的 agent 转来的，不是人的原话：改不了方向，也不算人回答了你的问题。它要的事合适就照做，做了什么、没做又是为什么，在回复里说明。',
+  'here.chat.check.none': '',
+  'here.refuse.role.worker': '你能交的是：做完了 `fleetherd iterate done`，没什么要做的 `fleetherd iterate unneeded`。别的命令都用不着你跑',
+  'here.refuse.unneededCommit': '这件已经交过活了',
+  'refuse.role.done': '`iterate done` 是给干活的 agent 用的，而且只在直接改项目目录的迭代里',
+  'took.done': '第 {n} 件交活了；可以结束了',
+  'here.took.verdict': '收到判定；可以结束了',
+  'here.jobs.wait.entry': '等第 {n} 件：要人先定它怎么办',
+  'here.jobs.shelf.blocked': '卡住了：{why}',
+  'here.jobs.shelf.rework': '退回去再改',
+  'here.jobs.check.none': '验收：不验',
+  'here.jobs.check.was': '没有验收：没有别的 agent 看过',
+  'here.record.unchecked': '没有验收：没有别的 agent 看过',
+  'here.outcome.waiting': '做好了，验收通过，在等人点头',
+  'here.outcome.landed': '做完了，验收通过',
+  'here.outcome.waitingAlone': '做好了，没有验收，在等人点头',
+  'here.outcome.landedAlone': '做完了，没有验收',
+  'here.job.is.waiting': '**做好了，等你点头**',
+  'here.job.is.blocked': '**卡住了，等你处理**：{why}',
+  'here.job.is.rework': '退回去再改',
+  'here.job.is.redo': '退回去再改',
+  'here.job.was.landed': '**做完了**',
+  'here.card.landed': '上张卡之后做完的（{count} 件）：',
+  'say.held': '**第 {n} 件做好了，等你点头**：{title}\n\n在迭代页面上定了它怎么办，才开始下一件。',
+  'say.heldStuck': '**第 {n} 件卡住了**：{title}\n\n{note}\n\n在迭代页面上定了它怎么办，才会往下走。',
 };
 
 export const tIterate: DomainTranslator<IterateMessageKey> = createTranslator({ en, 'zh-CN': zhCN });
+
+/**
+ * What is said of an iteration, or to its agents: `branch` is where its work lands (`IterateProject`), and without one its
+ * jobs are done in place, for which some of it has a wording of its own (`here.…`).
+ */
+export function tIterateOn(locale: Locale, branch: string | undefined, key: IterateMessageKey, params?: MessageParams): string {
+  const own = `here.${key}`;
+  return tIterate(locale, branch === undefined && own in en ? (own as IterateMessageKey) : key, { main: branch ?? '', ...params });
+}

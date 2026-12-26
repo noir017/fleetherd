@@ -407,6 +407,34 @@ describe('Delegation: an iteration’s topics (security invariant 6)', () => {
     expect(opened(r)).toHaveLength(1);
   });
 
+  it('goes by the switch where the jobs are done in place, counted from its agents: two topics below one there is the card again', async () => {
+    const r = iterationRig();
+    r.deps.freeHand = () => true;
+    r.deps.config.delegation.confirm = false;
+    // The checker's topic is under the worker's.
+    r.parents.set(CHECKER, WORKER);
+    const [one, two] = ['web#main#dddddddd', 'web#main#eeeeeeee'];
+    for (const [key, under] of [[one, CHECKER], [two, one]] as const) {
+      r.parents.set(key, under);
+      r.bound.set(key, 'cc');
+    }
+    for (const from of [WORKER, CHECKER, one]) await r.d.handle(from, task('cx', 'do it'));
+    await settle();
+    expect(opened(r)).toHaveLength(3);
+    void r.d.handle(two, task('cx', 'do it'));
+    await settle();
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    expect(r.pending.map((p) => p.conversation)).toEqual([two]);
+    // With the switch on, they are asked like any other.
+    r.deps.config.delegation.confirm = true;
+    void r.d.handle(WORKER, task('cx', 'do it'));
+    await settle();
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    expect(r.pending.map((p) => p.conversation)).toContain(WORKER);
+  });
+
   it('keeps the main agent off the worker and the checker: neither listed nor written to, read or stopped', async () => {
     const r = iterationRig();
     expect(((await r.d.handle(MAIN, { kind: 'task-list' })) as TaskListResult).tasks).toEqual([]);

@@ -241,7 +241,7 @@ describe('the iteration routes', () => {
     ['a pattern for a path', '/api/iterate/edit', { id: 'abc123', settings: { paths: ['src/*.ts'] } }],
     ['a way out of the project to keep to', '/api/iterate/edit', { id: 'abc123', settings: { only: ['src', '../other'] } }],
     ['a pattern to keep to', '/api/iterate/edit', { id: 'abc123', settings: { only: ['src/*'] } }],
-    ['a rule for merging that is none', '/api/iterate/edit', { id: 'abc123', settings: { merge: 'all' } }],
+    ['a rule for merging that is none', '/api/iterate/edit', { id: 'abc123', settings: { merge: 'any' } }],
     ['a floor over 90', '/api/iterate/edit', { id: 'abc123', settings: { quotaFloor: 91 } }],
     ['a role that half follows', '/api/iterate/new', { dir: '/x', roles: { main: { follow: true, model: 'm' } } }],
     ['a page with no version to check', '/api/iterate/page', { id: 'abc123', text: 'x' }],

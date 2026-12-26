@@ -59,7 +59,7 @@ export interface Merged {
  */
 export function landsItself(it: Iteration, item: IterateItem, merged: Merged = {}): boolean {
   const files = item.files ?? [];
-  if (item.accepted) return true;
+  if (item.accepted || it.settings.merge === 'all') return true;
   if (it.settings.merge === 'ask' || !files.length) return false;
   const rules = merged.rules ?? NO_RULES;
   if (docsOnly(files, rules)) return true;

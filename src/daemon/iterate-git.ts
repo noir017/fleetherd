@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { secrets } from '../config/redact.js';
-import type { IterateItem, IterateProject } from '../core/iterate.js';
+import type { IterateItem, MergedProject } from '../core/iterate.js';
 import { agentFile, foreignCommits, judgeChecks, type AgentRules, type CheckRun } from '../core/iterate-merging.js';
 import type { MergeResult } from '../core/iterate-reduce.js';
 import type { Locale } from '../core/i18n/index.js';
@@ -8,7 +8,7 @@ import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
 import { CalledOff, unlessCalledOff } from './iterate-gateway.js';
 import { COPY_MS, CopyError, FETCH, GIT_LOCATION, GitError, gitIn, inTurn, IterateRepo, lines, NET_MS, scrub, type GitOpts, type Out } from './iterate-repo.js';
-import { readStatusPage, writePageIn, type AfterOptions, type Beside, type IterateSite, type MergeOptions, type StatusPage, type Synced, type WorkState } from './iterate-site.js';
+import { readStatusPage, writePageIn, type AfterOptions, type Beside, type MergeOptions, type MergingSite, type StatusPage, type Synced, type WorkState } from './iterate-site.js';
 import { findStrays } from './iterate-strays.js';
 import { begins, COPY_DEPS, copyDir, COPY_DIRS, DELETE, DROP, EMPTY, INSTALLED, LEAVE, STILL, type CopyName } from './iterate-tree.js';
 import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, unfinishedOver, type BashRunResult } from './shell-run.js';
@@ -131,7 +131,7 @@ export interface CopiesOptions {
   id: string;
   /** Rooted at the project's directory, and of this gateway process alone (`oneGateway`). */
   ws: Workspace;
-  project: IterateProject;
+  project: MergedProject;
   /** Its latest commit as it is on record: what an earlier gateway process saw last. */
   main?: string;
   home: string;
@@ -148,7 +148,7 @@ export interface CopiesOptions {
 }
 
 /** The place of a project whose jobs are done in copies of it and merged. */
-export class IterateCopies implements IterateSite {
+export class IterateCopies implements MergingSite {
   /** What was left running and is in the log already, by its number and when it began. */
   private readonly toldLeft = new Set<string>();
   /** The results that could not be kept and are in the log already. */

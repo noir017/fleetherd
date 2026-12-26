@@ -13,7 +13,7 @@ import type { AgentModelChoices } from '../../services/agent-models.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { ageClock } from '../topics/age.js';
 import type { IterateActions } from './actions.js';
-import { besideNote, besideOf, directionField, fieldId, type IterateFormValues, newProblem, newRequest, newValues, projectFields, valuesOf, withEdit } from './form.js';
+import { besideNote, besideOf, directionField, fieldId, type IterateFormValues, kindField, newProblem, newRequest, newValues, projectFields, valuesOf, withEdit } from './form.js';
 import { IterateList, keepPlace } from './list.js';
 import { type PageActions, type PageDraft, renderDirection, renderStatusPage } from './pages.js';
 import { ProjectDirs } from './project-dirs.js';
@@ -686,7 +686,7 @@ class IterateEditor implements IterateEditorController {
       patch: (change: Partial<IterateFormValues>) => this._patch(change),
     };
     return html`<form class="fh-task-form it-form" novalidate @submit=${(ev: Event) => this._submit(ev)}>
-      ${projectFields(view)}${besideNote(view)}${directionField(view)}${this._settingsRows()}
+      ${kindField(view)}${projectFields(view)}${besideNote(view)}${directionField(view)}${this._settingsRows()}
       <div class="it-savebar">
         <span class="it-savenote"></span>
         <button type="button" class="fh-btn fh-btn--secondary" @click=${() => this._api?.requestClose?.()}>${tr('common.cancel')}</button>

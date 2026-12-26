@@ -4,7 +4,7 @@ import { inlineCode } from './code-fence.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { IterateName, IterateRoles, IterateSettingsFields } from './iterate-request.js';
 import { clip } from './iterate-record.js';
-import { settingsWith, type IterateHours, type IterateLook, type IterateRules, type IterateSettings, type IterateSettingsChange, type Iteration, type Role, type RoleChoice } from './iterate.js';
+import { inPlace, settingsWith, type IterateHours, type IterateLook, type IterateRules, type IterateSettings, type IterateSettingsChange, type Iteration, type Role, type RoleChoice } from './iterate.js';
 
 /**
  * An iteration's settings as they are typed (`fleetherd iterate set` and `new`), as `iterate show` prints them, and
@@ -115,7 +115,7 @@ const READ: Record<Exclude<TypedName, 'name' | Role>, Read> = {
   lines: (text) => ({ lines: number('lines', text) as 1 | 2 | 3 }),
   verify: (text) => ({ verify: text.toLowerCase() as 'all' }),
   merge: (text) => {
-    if (/^(?:ask|docs)$/i.test(text)) return { merge: text.toLowerCase() as 'ask' };
+    if (/^(?:ask|docs|all)$/i.test(text)) return { merge: text.toLowerCase() as 'ask' };
     const paths = listOf(text, /[,\n]/);
     // The word for it on the wire: whoever writes it has not said which.
     if (!paths.length || /^paths$/i.test(text)) throw new Mistyped('merge', text);
@@ -192,7 +192,7 @@ function typedLook(look: IterateLook = { when: 'always' }): Record<'look' | 'loo
 const typedHours = ({ from, to, days }: IterateHours): string => [`${from}-${to}`, ...(days ? [days.map((d) => DAYS[d]).join(',')] : [])].join(' ');
 
 /** A directory that is called what stands for something else is told from it by its slash. */
-const asPlace = (path: string): string => (/^(?:ask|docs|paths)$/i.test(path) ? `${path}/` : path);
+const asPlace = (path: string): string => (/^(?:ask|docs|paths|all)$/i.test(path) ? `${path}/` : path);
 const placesOf = (paths: readonly string[] = []): string => paths.map(asPlace).join(', ');
 const typedRules = ({ work = '', check = '' }: IterateRules = {}): Record<'work-rules' | 'check-rules', string> => ({ 'work-rules': work, 'check-rules': check });
 
@@ -241,18 +241,30 @@ const VALUE_TEXTS: Readonly<Record<string, IterateMessageKey>> = {
   'main=default': 'value.default', 'worker=default': 'value.default', 'reviewer=default': 'value.default',
   'look=always': 'value.look.always', 'look=never': 'value.look.never', 'look-max=none': 'value.noLimit', 'hours=always': 'value.hours.always',
   'verify=all': 'value.verify.all', 'verify=some': 'value.verify.some', 'verify=none': 'value.verify.none',
-  'merge=ask': 'value.merge.ask', 'merge=docs': 'value.merge.docs', 'only=': 'value.only.all',
+  'merge=ask': 'value.merge.ask', 'merge=docs': 'value.merge.docs', 'merge=all': 'value.merge.all', 'only=': 'value.only.all',
   'work-rules=': 'value.none', 'check-rules=': 'value.none', 'setup=': 'value.setup.asIs', 'checks=': 'value.none', 'after=': 'value.none',
   'after-auto=on': 'value.on', 'after-auto=off': 'value.off', 'quota-floor=0': 'value.quota.never',
 };
 
 export const labelOf = (option: TypedName, locale: Locale = 'en'): string => tIterate(locale, `setting.${option}`);
 
+/** Say nothing where jobs are done in place: there is one directory, and nothing goes into it but by the agents. */
+export const OF_COPIES: ReadonlySet<TypedName> = new Set(['lines', 'only', 'setup', 'checks', 'after', 'after-auto']);
+
+/** The first setting of a change that an iteration in place, or one with copies, does not have. */
+export function notThere(here: boolean, { merge, paths, only, setup, checks, after, afterAuto, lines }: IterateSettingsChange = {}): TypedName | undefined {
+  if (!here) return merge === 'all' ? 'merge' : undefined;
+  if (merge === 'docs' || merge === 'paths' || paths?.length) return 'merge';
+  const given: Partial<Record<TypedName, boolean>> = { only: !!only?.length, setup: !!setup?.trim(), checks: !!checks?.length, after: !!after?.trim(), 'after-auto': afterAuto === true, lines: (lines ?? 1) > 1 };
+  return TYPED.find((option) => given[option]);
+}
+
 /** For `iterate show`: every setting there is, by its option. `now`: who that is at the moment, or why nobody. */
-export function settingLines(it: Settled, now: Readonly<Record<Role, string>>): string[] {
+export function settingLines(it: Settled & Partial<Pick<Iteration, 'project'>>, now: Readonly<Record<Role, string>>): string[] {
   const typed = typedOf(it);
+  const here = it.project !== undefined && inPlace({ project: it.project });
   return TYPED.flatMap((option) => {
-    if (option === 'name') return [];
+    if (option === 'name' || (here && OF_COPIES.has(option))) return [];
     const value = typed[option];
     if (option === 'main' || option === 'worker' || option === 'reviewer') return [`${option}: ${value}${value === now[option] ? '' : ` (${now[option]})`}`];
     return [value.includes('\n') ? `${option}: |\n${value.replace(/^/gm, '    ')}` : `${option}: ${value || '""'}`];

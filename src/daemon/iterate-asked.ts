@@ -3,8 +3,8 @@ import { fenced, inlineCode } from '../core/code-fence.js';
 import { formatTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
-import { changesOf, isBlock, labelOf, needsTap, readTyped, settledWith, typedOf, TYPED, valueText, type Changed, type SettingsEdit, type TypedName } from '../core/iterate-typed.js';
-import { DEFAULT_ITERATE_SETTINGS, ROLES, type Iteration, type Role } from '../core/iterate.js';
+import { changesOf, isBlock, labelOf, needsTap, OF_COPIES, readTyped, settledWith, typedOf, TYPED, valueText, type Changed, type SettingsEdit, type TypedName } from '../core/iterate-typed.js';
+import { DEFAULT_ITERATE_SETTINGS, inPlace, ROLES, type Iteration, type Role } from '../core/iterate.js';
 import { DEFAULT_ASK_TIMEOUT_MS, type IterateAskedAction, type IterateTextResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IterateTyped } from '../types.js';
@@ -216,8 +216,9 @@ async function planNew(ctx: AskedDeps, action: Extract<IterateAskedAction, { kin
   if (platform === undefined) throw new Error(say('err.noTopics'));
   const blank = { name: '', roles: { main: { follow: true }, worker: { follow: true }, reviewer: { follow: true } }, settings: DEFAULT_ITERATE_SETTINGS } as const;
   const edit = read(action.typed, blank, ctx);
+  const here = action.inPlace === true;
   const host = action.host ?? findAgent(ctx.config, agentOf(ctx, source))?.host ?? 'local';
-  const input = { ...edit, dir: action.dir, ...(host !== 'local' && host !== 'gateway' ? { host } : {}), ...(action.direction !== undefined ? { direction: action.direction.replace(/\r/g, '') } : {}) };
+  const input = { ...edit, dir: action.dir, ...(here ? { inPlace: true } : {}), ...(host !== 'local' && host !== 'gateway' ? { host } : {}), ...(action.direction !== undefined ? { direction: action.direction.replace(/\r/g, '') } : {}) };
   const checked = await planIteration(iterates, platform, input, say);
   if (typeof checked === 'string') throw new Error(checked);
   const it = { ...checked, roles: { ...checked.roles, ...(await models(edit)).roles } };
@@ -225,6 +226,7 @@ async function planNew(ctx: AskedDeps, action: Extract<IterateAskedAction, { kin
   // Which agents it will have is said whether they were chosen or not.
   const rows = [
     settingRow(ctx, 'name', it.name),
+    ...(here ? [placeRow(say)] : []),
     ...ROLES.map((role) => ({ label: labelOf(role, localeOf(ctx.config)), to: roleText(ctx, it, role) })),
     ...changes.filter(({ option }) => !(ROLES as readonly TypedName[]).includes(option)).map(({ option, to }) => settingRow(ctx, option, to)),
     directionRow(it, say),
@@ -233,7 +235,8 @@ async function planNew(ctx: AskedDeps, action: Extract<IterateAskedAction, { kin
     name: it.name,
     at: placeOf(it),
     rows,
-    tap: needsTap(changes),
+    // Nothing its agents do there waits for the person, or can be taken back.
+    tap: here || needsTap(changes),
     carryOut: async () => {
       const error = await addIteration(iterates, it);
       if (error) throw new Error(error);
@@ -252,8 +255,9 @@ function planStart(ctx: AskedDeps, it: Iteration, source: CrossSessionSource, sa
     name: it.name,
     at: placeOf(it),
     rows: [
+      ...(inPlace(it) ? [placeRow(say)] : []),
       ...ROLES.map((role) => ({ label: labelOf(role, localeOf(ctx.config)), to: roleText(ctx, it, role) })),
-      ...TYPED.filter((option) => option !== 'name' && !(ROLES as readonly TypedName[]).includes(option)).map((option) => settingRow(ctx, option, typed[option])),
+      ...TYPED.filter((option) => option !== 'name' && !(inPlace(it) && OF_COPIES.has(option)) && !(ROLES as readonly TypedName[]).includes(option)).map((option) => settingRow(ctx, option, typed[option])),
       directionRow(it, say),
     ],
     tap: false,
@@ -314,6 +318,8 @@ function rowOf(ctx: AskedDeps, it: Iteration, { option, from, to }: Changed, edi
 const said = (ctx: AskedDeps, option: TypedName, value: string): string => (isBlock(option) && value ? value : valueText(option, value, localeOf(ctx.config)));
 
 const settingRow = (ctx: AskedDeps, option: TypedName, to: string): Row => ({ label: labelOf(option, localeOf(ctx.config)), to: said(ctx, option, to), ...(isBlock(option) ? { block: true as const } : {}) });
+
+const placeRow = (say: SayErr): Row => ({ label: say('setting.place'), to: say('value.place.here') });
 
 const directionRow = (it: Pick<Iteration, 'direction'>, say: SayErr): Row => ({ label: say('asked.direction'), to: it.direction.text || say('asked.direction.none'), block: true });
 

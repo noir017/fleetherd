@@ -150,10 +150,33 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
   turn: 'iter.when.job',
 };
 
+/** What is said otherwise where jobs are done in the directory itself, which has no branch. */
+const IN_PLACE: Readonly<Partial<Record<MessageKey, MessageKey>>> = {
+  'iter.out.landed': 'iter.here.done',
+  'iter.out.waiting': 'iter.here.waiting',
+  'iter.state.waiting': 'iter.here.waiting',
+  'iter.state.accepted': 'iter.here.done',
+  'iter.state.blocked': 'iter.here.blocked',
+  'iter.state.rework': 'iter.here.rework',
+  'iter.wait.entry': 'iter.here.entry',
+  'iterate.accept': 'iterate.here.accept',
+  'iterate.again': 'iterate.here.again',
+  'iterate.acceptPicked': 'iterate.here.acceptPicked',
+  'iterate.refuse': 'iterate.here.refuse',
+  'iterate.refuseDo': 'iterate.here.refuse',
+  'iterate.refuseWhy': 'iterate.here.refuseWhy',
+  'iterate.deleteBody': 'iterate.here.deleteBody',
+  'iterate.deleteWaiting': 'iterate.here.deleteWaiting',
+  'iterate.addHint': 'iterate.here.addHint',
+};
+
+/** Something that is said of an iteration, by the branch its work goes into: none where there is none. */
+export const trOn = (branch: string | undefined, key: MessageKey, params: Readonly<Record<string, string | number>> = {}): string => tr(branch === undefined ? (IN_PLACE[key] ?? key) : key, { branch: branch ?? '', ...params });
+
 export function pauseText(row: IteratePanelRow): string {
   const { pause } = row;
   if (!pause) return '';
-  const say = (why: keyof typeof PAUSES): string => tr(PAUSES[why], { branch: row.project.branch });
+  const say = (why: keyof typeof PAUSES): string => trOn(row.project.branch, PAUSES[why]);
   return pause.over ? tr('iter.pause.over', { why: say(pause.why), before: say(pause.over.why) }) : say(pause.why);
 }
 
@@ -171,7 +194,7 @@ function waitText(row: IteratePanelRow, now: number): string | undefined {
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
   if (why === 'look' && until === undefined) return tr('iter.when.never');
   const time = until !== undefined && until > now ? iterateTime(until, now, row.tz) : undefined;
-  if (why === 'entry') return time === undefined ? tr('iter.wait.entry') : tr('iter.wait.entryRest', { time });
+  if (why === 'entry') return time === undefined || row.project.branch === undefined ? trOn(row.project.branch, 'iter.wait.entry') : tr('iter.wait.entryRest', { time });
   const key = why && time !== undefined ? WAITS[why] : undefined;
   return key && time !== undefined ? tr(key, { who: iterateRole(role), time }) : undefined;
 }
@@ -212,16 +235,16 @@ const DONE = {
 
 /** Where the job of a topic stands, or in the main topic the iteration. */
 export function iterateStateHere({ row, done }: IterateHere, now: number): { tone: IterateTone; text: string } {
-  return done ? { tone: DONE[done.state].tone, text: tr(DONE[done.state].text, { branch: row.project.branch }) } : iterateState(row, now);
+  return done ? { tone: DONE[done.state].tone, text: trOn(row.project.branch, DONE[done.state].text) } : iterateState(row, now);
 }
 
 /** What came of a job, or of a round without one. */
-export function iterateOutcome(outcome: Outcome, branch: string): string {
-  return tr(`iter.out.${outcome}`, { branch });
+export function iterateOutcome(outcome: Outcome, branch: string | undefined): string {
+  return trOn(branch, `iter.out.${outcome}`);
 }
 
 /** The same of a record: where nobody checked it, it cannot have failed that. */
-export const iterateCameTo = ({ outcome, unchecked }: Pick<IterateRecord, 'outcome' | 'unchecked'>, branch: string): string => (unchecked && outcome === 'rejected' ? tr('iterate.check.rejected') : iterateOutcome(outcome, branch));
+export const iterateCameTo = ({ outcome, unchecked }: Pick<IterateRecord, 'outcome' | 'unchecked'>, branch: string | undefined): string => (unchecked && outcome === 'rejected' ? tr('iterate.check.rejected') : iterateOutcome(outcome, branch));
 
 export function iterateJob(row: IteratePanelRow): string {
   return row.item && !several(row) ? tr('iter.job', { n: row.item.n }) : '';

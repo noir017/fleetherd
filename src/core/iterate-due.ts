@@ -3,7 +3,9 @@ import { byAgent, handedOut, lowStock, redoBeside, waitOf, type HandOutFacts, ty
 import { docsOnly } from './iterate-merging.js';
 import { closedUntil, lookingOf, roomFor, type Looking } from './iterate-when.js';
 import {
+  holdsAll,
   idle,
+  inPlace,
   ITERATE,
   jobOf,
   lineNo,
@@ -125,7 +127,9 @@ function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number, j
   const owed = owedOf(it, role, job?.n)!;
   if (turn.sent) return { do: 'wait', why: 'turn', role };
   if (facts.busy?.[postOf(role, lineNo(job))]) return { do: 'wait', why: 'busy', role };
-  const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (turn.kind === job?.rework && role === 'worker');
+  const over = turn.kind === job?.rework && role === 'worker';
+  // In place nobody worked where it did since: it goes on in the conversation it had.
+  const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (over && !inPlace(it));
   // The main topic is put in the project with it, the first time, which would cut off whoever is at something there.
   if (role === 'pick' && it.mainSince === undefined && facts.busy?.main) return { do: 'wait', why: 'busy', role: 'main' };
   return until(it, turn, owed.notBefore, facts, now) ?? { do: 'send', gen: owed.gen, role, ...(job ? { n: job.n } : {}), kind: turn.kind, fresh };
@@ -165,7 +169,8 @@ const isDoc = (f: string): boolean => docsOnly([f]);
 function handOut(it: Iteration, now: number, tz: string): HandOutFacts {
   const slowUntil = slowed(it, now);
   const closed = closedUntil(it.settings.hours, tz, now);
-  return { now, isDoc, ...(slowUntil !== undefined ? { slowUntil } : {}), ...(closed !== undefined ? { closedUntil: closed } : {}), ...(several(it) ? { several: true } : {}) };
+  const behind = holdsAll(it)?.n;
+  return { now, isDoc, ...(behind !== undefined ? { behind } : {}), ...(slowUntil !== undefined ? { slowUntil } : {}), ...(closed !== undefined ? { closedUntil: closed } : {}), ...(several(it) ? { several: true } : {}) };
 }
 
 /** A line has nothing to do, and may: with little quota left there is one job at a time, and with too many that wait for the person none beside those there are. */
@@ -231,6 +236,8 @@ const hasRoom = (it: Iteration): boolean => roomFor(it) > 0;
 function isShort(it: Iteration, facts: Facts, now: number): boolean {
   if (count(it, 'queued') <= lowStock(linesOf(it))) return true;
   if (!hasRoom(it) || !lineFree(it, facts.quotaNear === true)) return false;
+  // Others would only wait for the person as well.
+  if (holdsAll(it)) return false;
   const { next, alone } = takenUp(it, { now, isDoc, several: several(it) });
   return !next && !alone;
 }
