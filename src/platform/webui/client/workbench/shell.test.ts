@@ -981,6 +981,68 @@ describe('workbench/shell', () => {
   });
 });
 
+describe('the title over a view', () => {
+  const SIZE = { initialWidth: 1600, initialHeight: 900 };
+  let lang: 'en' | 'zh' = 'en';
+  const say = (en: string, zh: string) => () => (lang === 'en' ? en : zh);
+
+  /** A shell with a view, a topic tool, a plugin's view that names itself, and an editor. */
+  function build(storage: StorageService): { shell: WorkbenchShell; root: HTMLElement } {
+    const root = document.createElement('div');
+    document.body.replaceChildren(root);
+    const shell = new WorkbenchShell({ root, storage, ...SIZE });
+    shell.views.register({ id: 'topics', title: say('Topics', '话题'), part: 'sidebar', component: () => makePanel('topics') });
+    shell.views.register({
+      id: 'weather',
+      title: 'Weather',
+      part: 'secondary',
+      component: () => ({ ...makePanel('weather'), init: (_params, ctx) => ctx.api.setTitle('Weather: rain') }),
+    });
+    shell.tools.register({
+      id: 'terminal',
+      title: say('Terminal', '终端'),
+      icon: 'terminal',
+      defaultPart: 'panel',
+      available: () => true,
+      component: () => makePanel('terminal'),
+    });
+    shell.editors.register({ kind: 'topic', title: () => 'Topics', component: () => makePanel('topic') });
+    return { shell, root };
+  }
+  const shown = (root: HTMLElement) => ({
+    topics: root.querySelector('.wb-sidebar .wb-part-title')?.textContent,
+    weather: root.querySelector('.wb-secondary .wb-part-title')?.textContent,
+    terminal: root.querySelector('.wb-panel .wb-part-tab')?.textContent,
+    editor: root.querySelector('.wb-tab-label')?.textContent,
+  });
+  const ZH = { topics: '话题', weather: 'Weather: rain', terminal: '终端', editor: 'Topics' };
+
+  it('is asked for again when the language changes and when a stored layout comes back; no other title is', () => {
+    lang = 'en';
+    const storage = makeMemoryStorage();
+    const { shell, root } = build(storage);
+    shell.views.reveal('topics');
+    shell.views.reveal('weather');
+    shell.tools.open('terminal');
+    shell.editors.open('topic', { topicId: 't1' }, { id: 'ed:t1' });
+    expect(shown(root)).toEqual({ ...ZH, topics: 'Topics', terminal: 'Terminal' });
+    const stored = storage.getRaw(LAYOUT_STORAGE_KEY)!;
+
+    lang = 'zh';
+    shell.refreshViewTitles();
+    expect(shown(root)).toEqual(ZH);
+    expect(JSON.parse(storage.getRaw(LAYOUT_STORAGE_KEY)!)).toEqual(
+      JSON.parse(stored.replace('"title":"Topics"', '"title":"话题"').replace('"title":"Terminal"', '"title":"终端"')),
+    );
+    shell.dispose();
+
+    const again = build(makeMemoryStorage({ [LAYOUT_STORAGE_KEY]: stored }));
+    expect(again.shell.restoreLayout()).toBe(true);
+    expect(shown(again.root)).toEqual(ZH);
+    again.shell.dispose();
+  });
+});
+
 describe('leaving the page', () => {
   /** What the browser is told as it is about to reload or close: true when it is to ask first. */
   const wouldAsk = (): boolean => {

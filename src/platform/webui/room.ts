@@ -634,6 +634,8 @@ interface Room {
   >;
   /** Rewind turn numbers assigned before `recordWithId` posts the draft message. */
   pendingRewindTurns: Map<string, number>;
+  /** What the gateway posts while the daemon is being handed a message, kept to stand below it (`handOver`). */
+  behind?: Array<{ msg: WebMessage; text: string }>;
 }
 
 export class WebRoom {
@@ -2821,7 +2823,6 @@ export class WebRoom {
     explicitId?: string
   ): WebMessage {
     const room = this.roomOf(topicId);
-    this.flush(room, topicId);
     const handoff = part.handoff ? this.enrichHandoff(topicId, part.handoff) : undefined;
     // A card painted a moment after its subagent ended, or one that outgrew its message there.
     const ended = part.series !== undefined ? room.bg?.settled.find((t) => t.toolCallId === part.series) : undefined;
@@ -2838,6 +2839,15 @@ export class WebRoom {
       buttons: part.buttons ?? [],
       reactions: [],
     };
+    if (room.behind && !msg.own) room.behind.push({ msg, text });
+    else this.place(topicId, msg, text);
+    return msg;
+  }
+
+  /** Put a message at the end of its topic, and tell everyone. */
+  private place(topicId: string, msg: WebMessage, text: string): void {
+    const room = this.roomOf(topicId);
+    this.flush(room, topicId);
     if (room.stored.size >= MAX_MESSAGES) {
       const oldest = room.stored.keys().next().value;
       if (oldest !== undefined) {
@@ -2872,7 +2882,6 @@ export class WebRoom {
     this.keep(topicId);
     this.announceTopics();
     this.notifyRoomListeners('message', { topicId, message: msg, text });
-    return msg;
   }
 
   /**
@@ -3656,12 +3665,34 @@ export class WebRoom {
       }
     }
     console.log(`[in] ${describeConversation(inbound.conversation)} @${OWNER}: ${text.slice(0, 50).replace(/\n/g, ' ')}${filesNote(shown.length, linked.length)}`);
-    this.onMsg?.(inbound);
-    const heldInPending = !quiet && room.pending.some((p) => p.id === id);
-    if (!quiet && !heldInPending && room.pendingDrafts.delete(id)) {
-      this.recordWithId(id, req, shown);
-    }
+    this.handOver(req.topic, inbound, () => {
+      const heldInPending = !quiet && room.pending.some((p) => p.id === id);
+      if (!quiet && !heldInPending && room.pendingDrafts.delete(id)) {
+        this.recordWithId(id, req, shown);
+      }
+    });
     this.dirCache.delete(req.topic);
+  }
+
+  /**
+   * Give the daemon a message, then `record` it. A command is answered before this returns, and only
+   * then is it known whether the message goes into the transcript or waits in `pending`: so what the
+   * gateway posts meanwhile is held, and goes in below it.
+   */
+  private handOver(topicId: string, inbound: InboundMessage, record: () => void): void {
+    const room = this.roomOf(topicId);
+    const behind: NonNullable<Room['behind']> = (room.behind = []);
+    try {
+      this.onMsg?.(inbound);
+      record();
+    } finally {
+      delete room.behind;
+      for (const { msg, text } of behind) {
+        // Not older than the message above it: the page drops a kept topic whose times go back (cache.ts `messagesOf`).
+        msg.at = Date.now();
+        this.place(topicId, msg, text);
+      }
+    }
   }
 
   /** The files this page serves that a person's text links to, each once. A link it no longer serves stays words. */

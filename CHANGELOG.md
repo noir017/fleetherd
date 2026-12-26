@@ -5,15 +5,6 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
-### Changed
-
-- **An agent that wants to send another topic a message now asks you on a card.** It was bold text and two loose buttons that
-  ran into what the agent says, with the topic's id in the middle. The web UI now draws it like a permission request:
-  which topic it goes to, by name and one tap away, the message in a frame of its own, folded past six lines on your screen,
-  and how long it waits. Once you tap, the buttons go and the card says how it ended, and still does after a reload or a
-  restart. "Sent" appears only when the message has arrived; if it is refused after your tap, the card says so and why.
-  Who has to confirm, and how often an agent may send, are as before, and chat apps show the same text and buttons.
-
 ## [3.121.0] - 2026-12-25
 
 ### Added

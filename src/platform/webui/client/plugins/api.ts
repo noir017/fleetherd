@@ -55,9 +55,12 @@ export interface WebuiEvents {
   [key: `plugin:${string}:${string}`]: unknown;
 }
 
+/** A function is asked again when the page's language changes and when a stored layout comes back. */
+export type ContributionTitle = string | (() => string);
+
 export interface ViewContribution {
   readonly id: string;
-  readonly title: string;
+  readonly title: ContributionTitle;
   readonly icon?: string;
   readonly part: PartId;
   component(): PanelComponent;
@@ -78,7 +81,7 @@ export interface OpenEditorOptions {
 
 export interface TopicToolContribution {
   readonly id: string;
-  readonly title: string;
+  readonly title: ContributionTitle;
   readonly icon: string;
   readonly defaultPart: PartId;
   available(topic: TopicInfo): boolean;
