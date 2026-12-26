@@ -19,7 +19,7 @@ export interface AskCard {
   readonly multi: boolean;
   readonly acceptsText: boolean;
   readonly timeoutMin?: number;
-  readonly state: 'open' | 'answered' | 'timeout' | 'replaced' | 'cancelled';
+  readonly state: 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled';
   readonly picked?: readonly number[];
   readonly typed?: string;
   readonly reason?: string;

@@ -118,17 +118,20 @@ export interface AgentStreamHandlers {
    * Optional, and absent means "cancel it": a client that cannot render the question must say so
    * rather than answer for the user. On the `claude` harness the model then reports the question
    * as unanswered instead of proceeding on a guess.
+   *
+   * `withdrawn` aborts when the agent takes the question back: the card is closed as no longer
+   * needed, and the answer is `cancel`.
    */
-  onElicit?(request: AgentElicitation): Promise<ElicitAnswer>;
+  onElicit?(request: AgentElicitation, withdrawn?: AbortSignal): Promise<ElicitAnswer>;
   /**
    * The agent asks leave to run a tool, and its permission level asks (`plan`, `ask`, `edits`): put
-   * it to the user and resolve with what became of it (see PermissionAnswer). Same lane and same
-   * blocking contract as onElicit.
+   * it to the user and resolve with what became of it (see PermissionAnswer). Same lane, same
+   * blocking contract and same `withdrawn` as onElicit.
    *
    * Absent means nobody can be asked, and the runtime declines with the agent told why — never
    * approves, since a level that asks is a promise that nothing it asks about runs unseen.
    */
-  onPermission?(request: AgentPermissionRequest): Promise<PermissionAnswer>;
+  onPermission?(request: AgentPermissionRequest, withdrawn?: AbortSignal): Promise<PermissionAnswer>;
   /**
    * Something worth saying about this turn that is not part of the agent's reply: the harness
    * logged an error and is retrying (see harness-log.ts), or reported a retry, an advisory or a

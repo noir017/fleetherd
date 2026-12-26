@@ -302,7 +302,11 @@ export class ConversationCommands {
     if (answer.length === 0) return false;
     const command = parseTextCommand(answer);
     if (command && isGenericCommand(command.name)) return false;
-    return this.ctx.hooks?.answerPendingAsk?.(key, answer) ?? false;
+    const asMessage = (): void => {
+      const state = this.ctx.conversations.get(key);
+      if (state) this.turns.forward(key, state, msg);
+    };
+    return this.ctx.hooks?.answerPendingAsk?.(key, answer, asMessage) ?? false;
   }
 
   /** A topic with a session keeps its agent: refuse an explicit switch and hand over what the next agent needs. */

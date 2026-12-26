@@ -1959,12 +1959,18 @@ minutes while the topic goes on, so three things hold it:
 Drafts are in memory only and go when the card is settled: a password may be among them, so nothing of
 them may reach localStorage or the transcript cache.
 
+**A form its agent took back is the exception** (`withdrawn`): the person may have been in the middle of it, so
+its card lists what they had changed, a line per field, to select and copy (`leftInFormHtml`). It is drawn from the
+draft into the finished markup (`_showLeft`), so it is in no message, and gone with a reload. A field the
+agent called a password (`ElicitField.secret`) is dropped from the draft there and then.
+
 The buttons stay disabled from the tap until the card is drawn again, and eight seconds at most: a
 refusal in the same words is the same markup, which `paint` would skip. Enter is the browser's own
 implicit submission, which an IME's confirming Enter never reaches; a `keydown` listener would have to
 tell the two apart. While a field has the focus, following the newest line keeps that field on the
 screen instead (`ScrollManager`), or a phone's keyboard would leave the form behind.
-`test/e2e/webui/form-card.spec.ts` holds the focus, the IME and the phone's sizes in a real browser.
+`test/e2e/webui/form-card.spec.ts` holds the focus, the IME and the phone's sizes in a real browser, and
+`form-withdrawn.spec.ts` a form and a permission request taken back, through a real gateway.
 
 ## Choosing an agent or a folder
 

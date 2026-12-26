@@ -20,8 +20,8 @@ or `full`, the daemon approves every ACP `session/request_permission`, and the o
 operator's machine. `loadConfig` and `doctor` warn loudly about this; keep the warning. An agent at
 a level that asks — `plan`, `ask`, `edits` (`core/permission-levels.ts`) — puts each request to the
 user instead, scheduled runs included (an agent can schedule its own prompts), and a request that
-cannot be put to anyone — or that nobody answers — is declined, never approved
-(`daemon/agent-acp.ts` answerPermission). Keep that direction: a failure to ask must never turn into
+cannot be put to anyone — or that nobody answers, or that the agent took back (`$/cancel_request`) —
+is declined, never approved (`daemon/agent-acp.ts` answerPermission). Keep that direction: a failure to ask must never turn into
 a yes.
 
 The level is the one in force when the request arrives, looked up by agent id

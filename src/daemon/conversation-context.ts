@@ -88,13 +88,15 @@ export interface ConversationHooks {
     id: ConversationId,
     platform: PlatformAdapter,
     address: ConversationAddress,
-    request: AgentElicitation
+    request: AgentElicitation,
+    withdrawn?: AbortSignal
   ): Promise<ElicitAnswer>;
   onPermissionRequest?(
     id: ConversationId,
     platform: PlatformAdapter,
     address: ConversationAddress,
-    request: AgentPermissionRequest
+    request: AgentPermissionRequest,
+    withdrawn?: AbortSignal
   ): Promise<PermissionAnswer>;
   onPickerRequest?(id: ConversationId, agentId: string, msg: InboundMessage): void;
   onSkillsRequest?(id: ConversationId, agentId: string, msg: InboundMessage): void;
@@ -132,8 +134,11 @@ export interface ConversationHooks {
   offlinePlaces?(): ReadonlySet<string>;
   /** Work held outside a turn (a blocked `ask`). A query, not pin/unpin: a leaked pin would keep a child forever. */
   hasPendingWork?(id: ConversationId): boolean;
-  /** Placed in route() past access, gate and daemon commands but before the merger, which would cancel the asking turn. */
-  answerPendingAsk?(id: ConversationId, text: string): boolean;
+  /**
+   * Placed in route() past access, gate and daemon commands but before the merger, which would cancel the asking turn.
+   * `asMessage` sends the words to the agent after all: held for a question still being posted, which it then took back.
+   */
+  answerPendingAsk?(id: ConversationId, text: string, asMessage?: () => void): boolean;
   cancelPendingAsks?(id: ConversationId, reason: string): number;
   takeVoice?(id: ConversationId, msg: InboundMessage): boolean;
   supersedeVoice?(id: ConversationId): number;

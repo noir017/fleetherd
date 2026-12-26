@@ -96,6 +96,20 @@ describe('a form being sent', () => {
   });
 });
 
+describe('a form its agent took back', () => {
+  it('has its password dropped from memory too, and its draft is no other form’s', () => {
+    const h = setup();
+    const id = [...h.drafts.keys()][0]!;
+    const [draft] = h.drafts.values();
+    draft!.raw = ['ada', 'hunter2'];
+    draft!.orphan = true;
+    const fields: AskCard['fields'] = [...ASK.fields!, { key: 'pass', label: 'Pass', required: false, kind: 'text', secret: true }];
+    h.forms.painted(KEY, { ...MESSAGE, buttons: [], ask: { ...ASK, fields, state: 'withdrawn' } }, false);
+    expect([...h.drafts.keys()]).toEqual([id]);
+    expect(h.drafts.get(id)).toMatchObject({ raw: ['ada', ''], orphan: false, at: undefined, sending: undefined });
+  });
+});
+
 describe('a settled form', () => {
   it('lists only what was sent, by its own names even where an object has them already', () => {
     const fields: AskCard['fields'] = ['toString', 'constructor', '__proto__'].map((key) => ({ key, label: key, required: false, kind: 'text' }));

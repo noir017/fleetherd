@@ -675,6 +675,7 @@ describe('webui adapter: where a topic keeps its transcript', () => {
     variant: 'form', prompt: 'Sign in', options: [], multi: false, acceptsText: false,
     fields: [
       { key: 'user', label: 'User', description: 'As on the site', required: true, kind: 'text', default: 'ada', minLength: 1, maxLength: 9 },
+      { key: 'pass', label: 'Password', required: false, kind: 'text', secret: true },
       { key: 'port', label: 'Port', required: false, kind: 'number', integer: true, default: 443, min: 1, max: 65_535 },
       { key: 'save', label: 'Save', required: false, kind: 'boolean', default: true },
       { key: 'region', label: 'Region', required: false, kind: 'choice', default: 'eu', options: [{ label: 'Europe', value: 'eu', description: 'Near' }] },
@@ -687,6 +688,7 @@ describe('webui adapter: where a topic keeps its transcript', () => {
       { ...QUESTION, state: 'answered', typed: 'Green' },
       { ...QUESTION, state: 'timeout' },
       { ...QUESTION, state: 'replaced' },
+      { ...QUESTION, state: 'withdrawn' },
       { ...QUESTION, state: 'cancelled', reason: 'stopped' },
       { ...QUESTION, multi: true, state: 'open', picked: [], emptyDone: true },
       { ...PERMISSION, state: 'answered', picked: [0] },

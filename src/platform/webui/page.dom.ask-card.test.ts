@@ -129,6 +129,19 @@ describe('webui page: a question\'s card', () => {
     expect(options(h)).toEqual(['[cross]Reject']);
   });
 
+  it('a question or a permission request its agent took back says no answer is needed, with nothing to tap', async () => {
+    const h = await open();
+    await h.emit(sync(T, [asked('m1', QUESTION), asked('m2', PERMISSION)], [T]));
+    for (const [id, ask] of [['m1', QUESTION], ['m2', PERMISSION]] as const) await h.emit({ t: 'msg', msg: asked(id, { ...ask, state: 'withdrawn' }) });
+    const cards = Array.from(h.doc.querySelectorAll<HTMLElement>('#log .ask'));
+    expect(cards.map((c) => [c.dataset.st, face(c.querySelector('.ask-st')), face(c.querySelector('.ask-f'))])).toEqual([
+      ['withdrawn', 'No longer needed', 'The agent no longer needs an answer'],
+      ['withdrawn', 'No longer needed', 'The agent no longer needs an answer'],
+    ]);
+    expect(h.doc.querySelector('#log .ask button[data-btn]')).toBeNull();
+    expect(options(h)).toEqual(['AppleCrisp', 'Pear', 'Allow', 'Reject']);
+  });
+
   it('a question left open by a gateway that is gone reads as unanswered, with nothing to tap', async () => {
     const h = await open();
     await h.emit(sync(T, [asked('m1', QUESTION, [])], [T]));
@@ -466,6 +479,109 @@ describe('webui page: a form\'s card', () => {
       expect(field(h, 0).value).toBe('');
       expect(field(h, 1).value).toBe('');
     }
+  });
+
+  describe('taken back by its agent', () => {
+    const SECRET = LOGIN.map((f): ElicitField => (f.kind === 'text' && f.key === 'password' ? { ...f, secret: true } : f));
+    const over: Partial<AskCard> = { fields: SECRET };
+    const taken = (id = 'm1'): Record<string, unknown> => form(id, { ...over, state: 'withdrawn' });
+    const left = (h: Harness): string[] => Array.from(h.doc.querySelectorAll('#log .ask-v')).map((v) => v.textContent ?? '');
+    const LEFT = ['Account: ada@example.com', 'Stay signed in: Yes', 'Region: Asia'];
+    async function typedIn(): Promise<Harness> {
+      const h = await open();
+      await h.emit(sync(T, [message('m0', '<p>before</p>'), form('m1', over)], [T, OTHER]));
+      type(h, 0, 'ada@example.com');
+      field(h, 3).click();
+      rows(h)[4]!.querySelectorAll('input')[1]!.click();
+      type(h, 1, 's3cret');
+      return h;
+    }
+
+    it('says it needs no answer, takes none, and keeps what was filled in to copy, but for the password', async () => {
+      const h = await typedIn();
+      await h.emit({ t: 'msg', msg: taken() });
+      expect(h.doc.querySelector<HTMLElement>('#log .ask')?.dataset.st).toBe('withdrawn');
+      expect(face(h.doc.querySelector('#log .ask-st'))).toBe('No longer needed');
+      expect(h.doc.querySelector('#log .ask')?.textContent).toContain('The agent no longer needs an answer');
+      expect(h.doc.querySelector('#log .ask')?.querySelector('input, button, form, fh-dropdown, [contenteditable]')).toBeNull();
+      // Not the port, which came filled in and was left alone.
+      expect(left(h)).toEqual(LEFT);
+      expect(h.doc.body.innerHTML).not.toContain('s3cret');
+      expect(clicks(h)).toEqual([]);
+    });
+
+    it('still has it after a redraw, another topic and a reconnect, and never told anyone or wrote it down', async () => {
+      const h = await typedIn();
+      await h.emit({ t: 'msg', msg: taken() });
+      await h.emit({ t: 'msg', msg: { ...taken(), reactions: ['👀'] } });
+      expect(left(h)).toEqual(LEFT);
+      await h.click(`[data-topic="${OTHER}"]`);
+      await h.emit(sync(OTHER, [taken()], [T, OTHER]));
+      expect(left(h)).toEqual([]);
+      await h.click(`[data-topic="${T}"]`);
+      await h.emit(sync(T, [message('m0', '<p>before</p>'), taken(), message('m2', '<p>on</p>')], [T, OTHER]));
+      expect(left(h)).toEqual(LEFT);
+      await saved();
+      const kept = JSON.stringify([await h.cached(T), { ...h.window.localStorage }, { ...h.window.sessionStorage }, h.calls]);
+      expect(kept).toContain('m1');
+      expect(kept).not.toMatch(/ada@example|s3cret/);
+    });
+
+    it('was taken back while another topic was open: the same', async () => {
+      const h = await typedIn();
+      await h.click(`[data-topic="${OTHER}"]`);
+      await h.emit(sync(OTHER, [], [T, OTHER]));
+      await h.click(`[data-topic="${T}"]`);
+      await h.emit(sync(T, [message('m0', '<p>before</p>'), taken()], [T, OTHER]));
+      expect(left(h)).toEqual(LEFT);
+    });
+
+    it('lists what it asked for when nothing was filled in, or only a password', async () => {
+      const h = await open();
+      await h.emit(sync(T, [form('m1', over)], [T]));
+      type(h, 1, 's3cret');
+      await h.emit({ t: 'msg', msg: taken() });
+      expect(left(h)).toEqual([]);
+      expect(Array.from(h.doc.querySelectorAll('#log .ask-o')).map((o) => face(o))).toEqual(['AccountYour e-mail', 'Password', 'Port', 'Stay signed in', 'Region']);
+      expect(h.doc.body.innerHTML).not.toContain('s3cret');
+    });
+
+    it('as it was being sent does not read as submitted, whatever the request comes to', async () => {
+      let answer = (): void => {};
+      const h = await open({ held: { 'api/click': new Promise<void>((r) => (answer = r)) } });
+      await h.emit(sync(T, [form('m1', over)], [T]));
+      type(h, 0, 'ada');
+      type(h, 1, 's3cret');
+      rows(h)[4]!.querySelector('input')!.click();
+      await submit(h);
+      await h.emit({ t: 'msg', msg: taken() });
+      answer();
+      await tick();
+      expect(face(h.doc.querySelector('#log .ask-st'))).toBe('No longer needed');
+      expect(left(h)).toEqual(['Account: ada', 'Region: Europe']);
+    });
+
+    it('shows a changed default, a choice from a list and hostile words as they are', async () => {
+      const h = await open();
+      const options = Array.from({ length: 7 }, (_, i) => ({ label: `Zone ${i}`, value: `z${i}` }));
+      const fields: ElicitField[] = [
+        { key: 'a', label: HOSTILE, required: true, kind: 'text' },
+        { key: 'b', label: 'Port', required: false, kind: 'number', integer: true, default: 443 },
+        { key: 'c', label: 'Zone', required: false, kind: 'choice', options, default: 'z2' },
+        { key: 'd', label: 'Same zone', required: false, kind: 'choice', options, default: 'z2' },
+        { key: 'e', label: 'Keep', required: false, kind: 'boolean', default: true },
+      ];
+      await h.emit(sync(T, [form('m1', { fields })], [T]));
+      type(h, 0, HOSTILE);
+      type(h, 1, '80x');
+      const zone = h.doc.querySelector<FhDropdownElement>('#log fh-dropdown')!;
+      zone.value = '6';
+      zone.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+      field(h, 4).click();
+      await h.emit({ t: 'msg', msg: form('m1', { fields, state: 'withdrawn' }) });
+      expect(left(h)).toEqual([`${HOSTILE}: ${HOSTILE}`, 'Port: 80x', 'Zone: Zone 6', 'Keep: No']);
+      expect(h.doc.querySelector('#log .ask img, #log .ask [onerror]')).toBeNull();
+    });
   });
 
   it('while it is being sent takes no second tap; a refusal in the same words frees the buttons again', async () => {

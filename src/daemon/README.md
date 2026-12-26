@@ -2653,7 +2653,9 @@ put there, for a single-select (`oneOf`) and a multi-select (`items.anyOf`) alik
 the field, the first test in `acp-elicitation.test.ts` fails, and the relay and the key can go.
 The same relay leaves out a text field's `format` unless it is `email`, `uri`, `date` or `date-time`: those are
 all SDK 0.29.0 knows, and one it does not (`password`) has the whole request refused, form and all. A test of its
-own fails once that is no longer so.
+own fails once that is no longer so. `password` leaves a mark in the field's `_meta` (`fleetherd/secret`), which
+becomes `ElicitField.secret`. Only the agent's own word sets it, never a field's name, and only one thing reads it:
+the page, which drops that field from what it keeps of a form taken back.
 
 **A form with anything to fill in is one card, answered once** (`elicit-form.ts`). As soon as one property is a
 free text, a number or a checkbox, `parseFormElicitation` hands the whole form over as `fields`, in the agent's
@@ -2702,12 +2704,28 @@ true; elsewhere the round degrades to one tap and the body says so, pointing at 
 genuinely works, since a typed answer travels under the free-text field the harness prefers anyway.
 
 Questions are retired — buttons cleared, outcome written onto the bubble — on every exit: a tap, a
-typed answer, a timeout, `/stop`, `/new`, and any cancel of the turn (`abortTurn`, the one
-choke point every cancellation passes through). Leaving one behind is not cosmetic: its buttons stay
+typed answer, a timeout, `/stop`, `/new`, the agent taking it back (below), and any cancel of the turn
+(`abortTurn`, the one choke point every cancellation passes through). Leaving one behind is not cosmetic: its buttons stay
 live against a request that no longer exists, `hasPendingWork` pins the child until the ask times
 out, and the next message would be read as its answer. The clearing goes through `editButtons(ref,
 text, [])` rather than a text-only `editMessage` for the reason given at `editModelMenu` — only
 Discord and Telegram drop components on a plain edit.
+
+**An agent can take back what it asked** (`$/cancel_request`), a permission request too: what it waited for
+settled itself. `withdrawalOf` (`agent-acp-translate.ts`) turns that into the `withdrawn` signal that goes with the
+request through `onElicit` / `onPermission` to `postAsk` (`AskButtonsOptions.signal` with `signalMeans: 'withdrawn'`).
+It is not the SDK's own `signal`, which is aborted for every open request when the connection closes as well: an agent
+that dies and a gateway that stops take nothing back.
+
+- The card closes as `withdrawn` and says no answer is needed, the turn goes on, and nothing more of the same form is
+  asked: not the next question, not the next field. A card still being posted closes as it lands, and one not yet sent
+  is not sent. An answer and a withdrawal that cross come to whichever settled the ask first (`settleAsk`).
+- The agent is answered `cancel`, and a permission request `cancelled`, whatever the handler came back with
+  (security invariant 1).
+- Words typed from then on are a message. Words held for a question on its way (`ElicitGap.parked`) become one
+  too: `asMessage` sends them on.
+- The web UI keeps what was typed into the form on its card, in the page's memory only
+  ([webui README](../platform/webui/README.md#a-form-to-fill-in)).
 
 Two things this costs elsewhere: the turn's silence watchdog treats a pending elicitation
 as "blocked on a human, not hung" and re-arms instead of aborting (`awaitingUser`), and
