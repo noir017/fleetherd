@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An iteration can do jobs of any kind, in any directory.** So far it took a git project and nothing else: work that ended up
+  elsewhere, a chapter written through a tool that saves it on a server for one, was taken for nothing done and thrown away.
+  Choose **In the directory** when you set one up, and the gateway keeps to handing out the jobs on your list in their order,
+  waiting until each is said to be done, and keeping the records. How a job is done is yours to write and the agent's to
+  arrange: sub-agents as it likes, by `delegation.confirm` like everywhere, and the iteration waits for them. A line is a job,
+  and a pasted list is as many. A check by another agent is a step you can turn on, with instructions of its own. Nothing is
+  thrown away: a job that gets no further waits for you with a notification, and what comes after it waits too. There is no copy in
+  this kind, so what the agents change counts at once and cannot be undone here. Iterations you have are code projects and stay as they are.
+- **Send a finished job back with a word on what is to be different.** Until now you could only accept or decline it, and
+  declining threw the work away.
+
+### Fixed
+
+- **An iteration waits for sub-agents its agents handed work to.** It counted only what an agent runs in its own process, so one that
+  handed out work with `fleetherd task-new` and ended its turn was reminded twice and its job dropped.
+
 ## [3.121.0] - 2026-12-25
 
 ### Added

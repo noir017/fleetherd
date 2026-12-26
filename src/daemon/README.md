@@ -908,12 +908,19 @@ hook, command, click, timer ─► poke ─► pump ─┬─ a turn that was ow
 a job the person took ─► land, beside it, one at a time in the copy the gateway merges in
 ```
 
+**Where jobs are done** is an `IterateSite` (`iterate-site.ts`): copies that are merged (`iterate-git.ts`), or the project's
+directory itself (`iterate-place.ts`, `inPlace`). The second gets nothing ready and merges nothing, and the gateway never looks
+at what is in it: `reduce` takes a job from `work` to `check` or straight to its end, so none of the steps, queues and looks at
+the project below is there for one. `siteOf` is either, `copiesOf` the first alone. Its agents all stand in one directory, so
+there is one line, and a job that is not over (`holdsAll`) holds up the rest.
+
 **When a turn is over** is the question that goes wrong first. A hook fires before its turn has
 unwound, one can be missed, and a restart forgets them all. So a hook only means "look in three
 seconds", everything is looked at again once a minute, and what decides is the registry: no turn, no
 open question, no automatic continue waiting, nothing being said out of turn. An agent's own
 background work is waited for half an hour at most, and only while the turn has nothing to show for
-itself. Work the agent waits on (`BackgroundTask.holds`) keeps its turn open. A server or a build it
+itself. Work the agent waits on (`BackgroundTask.holds`) keeps its turn open, and so do sub-agents it handed work to, without an end: it has a turn
+of its own when it is told of theirs (`Delegation.awaitsSubAgents`). A server or a build it
 left running does so only while nothing is committed or handed in. A hand-in ends the wait.
 
 - **A failed turn is that turn's failure, not the job's.** It is tried again after 1, 5 and 15 minutes.

@@ -149,7 +149,7 @@ all of it: pressing Start on its page. That covers the agents chosen for its thr
 else, and only the person can change who they are: on the page, as the default in `/setting`, or by an agent they ask
 for it, as below. What keeps it that narrow:
 
-- Accepting, turning down, running the command for once work is in again, ending, clearing and deleting, the direction of one that is there and its routines come from the page's routes only
+- Accepting, sending back, turning down, running the command for once work is in again, ending, clearing and deleting, the direction of one that is there and its routines come from the page's routes only
   (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
   (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
   page of what was found out, the main agent's own notes, which nothing but itself goes by: `iterate page` with a
@@ -222,9 +222,21 @@ for it, as below. What keeps it that narrow:
   taking a job and the direction stay the person's whoever asks, and the settings, starting and going on wait for their tap: such a turn is not one they wrote in. What is left: an agent
   misled in the middle of the person's turn can have a job added, the order changed or the loop paused. All of that is in the
   main topic and can be undone, and code still waits to be taken unless they said otherwise.
-- `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
+- `Delegation.startsAtOnce` answers no for a conversation of an iteration that merges and for every one under it, so
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
   from one waits for the person too: it starts work in another agent's session.
+- **An iteration whose jobs are done in place** (`core/iterate.ts` `inPlace`, no `project.branch`; decided with the operator on
+  2026-12-26, who wants a framework that leaves the work to the agents) differs in three things, and in nothing else of this section:
+  - Its agents' sub-agents follow `delegation.confirm` like those of any conversation (`IterateService.freeHand`), with `SWITCH_DEPTH`
+    counted from the iteration's agent. With the switch off nobody is asked, and it runs with nobody watching: that is what they
+    lowered the switch for, and an agent that has no sub-agents of its own could otherwise not do a job in several steps.
+  - What its agents change counts at once, whatever file it is, what agents are run by among it. There is no copy, so there is
+    nothing to hold back and nothing to undo. So nobody has one without the person: the page's form, or `iterate new --in-place`, which
+    waits for a tap whoever asks (`iterate-asked.ts` `planNew`). The kind is in no change of the settings, and one that
+    merges cannot be told to let everything in (`settingsFor`, `notThere`: `merge: 'all'` is refused there).
+  - A check may pass without evidence, and is off unless they turn it on. What nobody checked is marked as ever.
+  None of the person's commands is run for one (`setup`, `checks`, `after`): it has none of these settings. Accepting, sending back, turning down, the
+  direction, routines, ending and deleting are the page's alone here too.
 - `Delegation.child` refuses an iteration's topics as a target, and so does `daemon/cross-session.ts` but for the main one (above):
   the one jobs are picked in, new each time (2026-12-25), and the two each job has. Words passed to whoever
   picks would be another agent choosing what is done. What they ask, `IterateService.roleOf`, knows every topic

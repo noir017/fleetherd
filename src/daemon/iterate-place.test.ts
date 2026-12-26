@@ -101,6 +101,8 @@ describe('jobs done in the directory itself', () => {
     };
     await held(1);
     expect(w.to('worker')).toHaveLength(3);
+    const row = async () => (await w.panel.detail(w.id))!.row;
+    expect(await row()).toMatchObject({ held: { n: 1, title: 'Chapter 1', note: 'The outline does not say how it goes on.' }, counts: { doneToday: 0 } });
     await w.op({ op: 'accept', items: [1] });
     await held(2);
     stuck.delete(2);

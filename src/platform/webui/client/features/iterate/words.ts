@@ -79,9 +79,9 @@ export function iterateBadge(rows: readonly IteratePanelRow[]): number | null {
   return rows.reduce((n, r) => n + r.waiting + r.asks.length + (r.status === 'paused' && iterateNeeds(r) && !r.asks.length ? 1 : 0), 0) || null;
 }
 
-/** It waits for a word from the person: a question, or a pause that is not their own. */
+/** It waits for a word from the person: a question, a pause that is not their own, or a job nothing goes on without. */
 export function iterateNeeds(row: IteratePanelRow): boolean {
-  return row.asks.length > 0 || (row.status === 'paused' && row.pause?.why !== 'person');
+  return row.asks.length > 0 || row.held !== undefined || (row.status === 'paused' && row.pause?.why !== 'person');
 }
 
 /** It only waits for a time that a person can cut short (core/iterate.ts `go`): not for a quota, nor for the person to finish. */
@@ -159,6 +159,7 @@ const IN_PLACE: Readonly<Partial<Record<MessageKey, MessageKey>>> = {
   'iter.state.blocked': 'iter.here.blocked',
   'iter.state.rework': 'iter.here.rework',
   'iter.wait.entry': 'iter.here.entry',
+  'iter.waiting': 'iter.here.count',
   'iterate.accept': 'iterate.here.accept',
   'iterate.again': 'iterate.here.again',
   'iterate.acceptPicked': 'iterate.here.acceptPicked',
@@ -251,7 +252,7 @@ export function iterateJob(row: IteratePanelRow): string {
 }
 
 export function iterateWaiting(row: IteratePanelRow): string {
-  return row.waiting > 0 ? tr('iter.waiting', { count: row.waiting }) : '';
+  return row.waiting > 0 ? trOn(row.project.branch, 'iter.waiting', { count: row.waiting }) : '';
 }
 
 /** One line for a row of a list: the job, where it stands, and how many wait to be taken. */

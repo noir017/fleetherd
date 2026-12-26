@@ -177,6 +177,8 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
   const waitOf = (d: IteratePanelDetail, e: IteratePanelEntry, taken: readonly IteratePanelEntry[]): EntryWait => {
     if (d.row.status === 'paused') return { why: 'paused' };
     if (d.row.status === 'draft') return { why: 'draft' };
+    const held = d.row.project.branch === undefined ? d.shelf.find((i) => i.state === 'waiting' || i.state === 'blocked') : undefined;
+    if (held) return { why: 'entry', n: held.n };
     const under = (a: string, b: string): boolean => a === b || (b.endsWith('/') && a.startsWith(b));
     const hit = taken.find((t) => (t.item?.changed ?? t.touches ?? []).some((a) => e.touches?.some((b) => under(a, b) || under(b, a))));
     return hit ? { why: 'entry', n: hit.n } : { why: 'line' };

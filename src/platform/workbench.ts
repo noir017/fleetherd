@@ -881,6 +881,8 @@ export interface IteratePanelRow {
   /** `host` is absent for the gateway's own machine. */
   /** Without a `branch` its jobs are done in the directory itself. */
   project: { host?: string; dir: string; branch?: string };
+  /** In place: the job nothing else is begun before, until the person has said what becomes of it. `note`: why it got no further. */
+  held?: { n: number; title: string; at: number; note?: string };
   status: IterateStatus;
   /** Topic ids: the main one, and those of the job under way. One is absent until it is opened, and once it was deleted. */
   topics: Partial<Record<Role, string>>;

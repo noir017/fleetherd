@@ -491,6 +491,7 @@ export const zhCN = {
   'iter.state.over': '已经结束',
   'iter.out.landed': '已进 {branch}',
   'iter.here.done': '做完了',
+  'iter.here.count': '{count} 件等你',
   'iter.here.waiting': '做好了，等你点头',
   'iter.here.blocked': '卡住了，等你处理',
   'iter.here.rework': '退回去再改',

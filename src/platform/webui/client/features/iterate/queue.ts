@@ -101,7 +101,7 @@ function dueText(e: IteratePanelEntry | undefined): MessageKey {
 }
 
 /** What one waits for, in words. */
-export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: readonly IteratePanelEntry[], now: number, tz: string, branch: string | undefined = ''): string {
+export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: readonly IteratePanelEntry[], now: number, tz: string, branch: string | undefined): string {
   switch (wait.why) {
     case 'line':
       return tr('iterate.wait.line');

@@ -4,7 +4,7 @@ import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { settingLines } from '../core/iterate-typed.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
-import { jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
+import { holdsAll, jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
 import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
@@ -36,6 +36,11 @@ function waitOf(step: Step, queued: boolean): Waits {
   return { wait: { why: step.why, ...(step.role ? { role: roleAt(step.role) } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } };
 }
 
+function heldOf(it: Iteration): Pick<IteratePanelRow, 'held'> {
+  const e = it.status === 'running' ? holdsAll(it) : undefined;
+  return e ? { held: { n: e.n, title: e.title, at: e.doneAt ?? e.at, ...(e.shelf === 'blocked' && e.note ? { note: e.note } : {}) } } : {};
+}
+
 function projectOf({ project: { host, dir, branch } }: Iteration): IteratePanelRow['project'] {
   return { ...(host !== 'local' ? { host } : {}), dir, ...(branch !== undefined ? { branch } : {}) };
 }
@@ -65,6 +70,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...(it.pause ? { pause: it.pause } : {}),
     ...(job ? { item: { n: job.n, title: job.title, sentBack: job.sentBack, since: job.startedAt ?? job.at } } : {}),
     waiting: waitingItems(it).length,
+    ...heldOf(it),
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
     lines: linesNow(it, steps, source.waitsToMerge(it.id), there),
@@ -107,7 +113,10 @@ function doneToday({ deps }: IterateSource, it: Iteration): number {
   const [y = 0, m = 0, day = 0] = formatDay(deps.clock.now(), deps.tz).split('-').map(Number);
   // Asked again with every change, of records that go into the thousands: one number to hold each against.
   const midnight = zonedToEpoch(y, m, day, 0, 0, 0, deps.tz);
-  return deps.store.records(it.id).filter((r) => r.at >= midnight && (r.outcome === 'landed' || r.outcome === 'waiting')).length;
+  // In place one that waits may have got nowhere.
+  const held = holdsAll(it);
+  const stuck = held?.shelf === 'blocked' ? String(held.n) : undefined;
+  return deps.store.records(it.id).filter((r) => r.at >= midnight && (r.outcome === 'landed' || (r.outcome === 'waiting' && r.key !== stuck))).length;
 }
 
 function listRow(source: IterateSource, it: Iteration): IterateRow {

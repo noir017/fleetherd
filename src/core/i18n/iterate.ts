@@ -859,6 +859,7 @@ const en = {
   'here.job.is.redo': 'Goes back to its agent',
   'here.job.was.landed': '**Done**',
   'here.card.landed': 'Done since the last card ({count}):',
+  'here.card.waiting': 'Yours to decide ({count}):',
   'say.held': '**Job {n} is done and waits for you**: {title}\n\nThe next one begins once you have said on the iteration\'s page what becomes of it.',
   'say.heldStuck': '**Job {n} got no further**: {title}\n\n{note}\n\nNothing else is begun before you have said on the iteration\'s page what becomes of it.',
 };
@@ -1688,6 +1689,7 @@ const zhCN: DictOf<typeof en> = {
   'here.job.is.redo': '退回去再改',
   'here.job.was.landed': '**做完了**',
   'here.card.landed': '上张卡之后做完的（{count} 件）：',
+  'here.card.waiting': '等你定怎么办（{count} 件）：',
   'say.held': '**第 {n} 件做好了，等你点头**：{title}\n\n在迭代页面上定了它怎么办，才开始下一件。',
   'say.heldStuck': '**第 {n} 件卡住了**：{title}\n\n{note}\n\n在迭代页面上定了它怎么办，才会往下走。',
 };
