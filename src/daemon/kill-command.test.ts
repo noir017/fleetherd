@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConversationRegistry } from './conversation.js';
 import { parseConfig, type Config } from '../config/schema.js';
+import type { Locale } from '../core/i18n/index.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession, ReclaimState } from './agent.js';
 import type { InboundMessage } from '../types.js';
@@ -37,14 +38,16 @@ function inbound(content: string, messageId: string): InboundMessage {
 /** per_thread key: the trailing field is the empty lane. */
 const KEY = 'discord#c1#';
 
-function killRig(opts: { resumable?: boolean } = {}) {
+function killRig(opts: { resumable?: boolean; locale?: Locale; mergeWindowMs?: number } = {}) {
   const parsed = parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
     agents: [{ id: 'cc', harness: 'claude' }],
     routing: { default: 'cc', pipeline: [] },
     display: { header: { enabled: false } },
+    ...(opts.locale ? { locale: opts.locale } : {}),
   });
-  const cfg: Config = { ...parsed, inbound: { ...parsed.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 } };
+  const windowMs = opts.mergeWindowMs ?? 1;
+  const cfg: Config = { ...parsed, inbound: { ...parsed.inbound, mergeWindowMs: windowMs, maxMergeWindowMs: windowMs } };
 
   const sent: string[] = [];
   const platform = {
@@ -64,6 +67,7 @@ function killRig(opts: { resumable?: boolean } = {}) {
   const factoryDisposed: string[] = [];
   const sessions = new Map<string, AgentSession>();
   let turns = 0;
+  let hasBackground = false;
   // What the stub's child is doing. 'no-child' until a turn spawns one, like both real runtimes.
   let child: ReclaimState = 'no-child';
   // A turn that settles only when something ends it — the wedged harness `/kill` is for. Both
@@ -92,6 +96,11 @@ function killRig(opts: { resumable?: boolean } = {}) {
             endTurn?.();
           },
           reclaimState: () => child,
+          stopBackground: () => {
+            if (!hasBackground) return false;
+            hasBackground = false;
+            return true;
+          },
         };
         sessions.set(conversationId, s);
       }
@@ -111,7 +120,19 @@ function killRig(opts: { resumable?: boolean } = {}) {
       return 0;
     },
   });
-  return { reg, sent, log, created, factoryDisposed, calledOff, turns: () => turns, peek: () => sessions.get(KEY) };
+  return {
+    reg,
+    sent,
+    log,
+    created,
+    factoryDisposed,
+    calledOff,
+    turns: () => turns,
+    peek: () => sessions.get(KEY),
+    setBackground: (v: boolean) => {
+      hasBackground = v;
+    },
+  };
 }
 
 describe('ConversationRegistry /kill', () => {
@@ -208,5 +229,109 @@ describe('ConversationRegistry /kill', () => {
     await drain();
 
     expect(r.turns()).toBe(0);
+  });
+
+  it('collecting and background outcomes keep their English acks when locale is en', async () => {
+    const wait = (ms: number): Promise<void> => new Promise((res) => setTimeout(res, ms));
+    const r = killRig({ locale: 'en', mergeWindowMs: 50 });
+    r.reg.route(inbound('hi', 'm1'));
+    await wait(80);
+    r.reg.route(inbound('/stop', 'm2'));
+    await drain();
+    r.sent.length = 0;
+
+    r.reg.route(inbound('buffered', 'm3'));
+    r.reg.route(inbound('/kill', 'm4'));
+    await drain();
+    expect(r.sent.at(-1)).toMatch(
+      /^🔌 Stopped before the turn started, and ended the agent process\. The conversation is kept — the next message resumes it\.\nDropped this message — the agent never saw it:\n> buffered$/
+    );
+
+    const rBg = killRig({ locale: 'en' });
+    rBg.reg.route(inbound('hi', 'm1'));
+    await drain();
+    rBg.reg.route(inbound('/stop', 'm2'));
+    await drain();
+    rBg.sent.length = 0;
+    rBg.setBackground(true);
+
+    rBg.reg.route(inbound('/kill', 'm3'));
+    await drain();
+    expect(rBg.sent).toEqual([
+      '🔌 Stopped the background work and ended the agent process. The conversation is kept — the next message starts a new process that picks up where this one left off.',
+    ]);
+  });
+
+  describe('zh-CN locale', () => {
+    it('replies in Chinese for all six kill outcomes', async () => {
+      const wait = (ms: number): Promise<void> => new Promise((res) => setTimeout(res, ms));
+
+      // 1. no-child
+      const rNoChild = killRig({ locale: 'zh-CN' });
+      rNoChild.reg.route(inbound('/kill', 'm1'));
+      await drain();
+      expect(rNoChild.sent).toEqual(['当前没有运行中的 Agent 进程 — 无需结束。']);
+
+      // 2. running
+      const rRun = killRig({ locale: 'zh-CN' });
+      rRun.reg.route(inbound('long task', 'm1'));
+      await drain();
+      rRun.reg.route(inbound('/kill', 'm2'));
+      await drain();
+      expect(rRun.sent).toContain(
+        '🔌 已停止本轮并结束 Agent 进程。对话记录已保留 — 发送下一条消息将启动新进程，接着之前的位置继续。'
+      );
+
+      // 3. collecting
+      const rCollect = killRig({ locale: 'zh-CN', mergeWindowMs: 50 });
+      rCollect.reg.route(inbound('hi', 'm1'));
+      await wait(80);
+      rCollect.reg.route(inbound('/stop', 'm2'));
+      await drain();
+      rCollect.sent.length = 0;
+      rCollect.reg.route(inbound('draft message', 'm3'));
+      rCollect.reg.route(inbound('/kill', 'm4'));
+      await drain();
+      expect(rCollect.sent.at(-1)).toBe(
+        '🔌 已在本轮开始前停止，并结束了 Agent 进程。对话记录已保留 — 发送下一条消息即可恢复。\n已丢弃此消息 — Agent 未曾处理过它：\n> draft message'
+      );
+
+      // 4. background
+      const rBg = killRig({ locale: 'zh-CN' });
+      rBg.reg.route(inbound('hi', 'm1'));
+      await drain();
+      rBg.reg.route(inbound('/stop', 'm2'));
+      await drain();
+      rBg.sent.length = 0;
+      rBg.setBackground(true);
+      rBg.reg.route(inbound('/kill', 'm3'));
+      await drain();
+      expect(rBg.sent).toEqual([
+        '🔌 已停止后台工作并结束 Agent 进程。对话记录已保留 — 发送下一条消息将启动新进程，接着之前的位置继续。',
+      ]);
+
+      // 5. idle
+      const rIdle = killRig({ locale: 'zh-CN' });
+      rIdle.reg.route(inbound('hi', 'm1'));
+      await drain();
+      rIdle.reg.route(inbound('/stop', 'm2'));
+      await drain();
+      rIdle.sent.length = 0;
+      rIdle.reg.route(inbound('/kill', 'm3'));
+      await drain();
+      expect(rIdle.sent).toEqual([
+        '🔌 已结束 Agent 进程。对话记录已保留 — 发送下一条消息将启动新进程，接着之前的位置继续。',
+      ]);
+
+      // 6. unresumable
+      const rUnresumable = killRig({ locale: 'zh-CN', resumable: false });
+      rUnresumable.reg.route(inbound('long task', 'm1'));
+      await drain();
+      rUnresumable.reg.route(inbound('/kill', 'm2'));
+      await drain();
+      expect(rUnresumable.sent).toContain(
+        '未结束：此 Agent 无法恢复已保存的会话，结束进程将丢失当前对话。`/stop` 可停止本轮；`/new` 可结束进程并开始新对话。'
+      );
+    });
   });
 });

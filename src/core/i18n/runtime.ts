@@ -128,6 +128,21 @@ const en = {
   stopAckIdle: 'Nothing is running here.',
   stopAckQuestion: '⏹ Called off the question above. Nothing else was running.',
   stopAckVoice: '⏹ Called off the voice transcript — nothing was sent. Nothing else was running.',
+
+  // ── kill acks ──
+  killAckRunning:
+    '🔌 Stopped the turn and ended the agent process. The conversation is kept — the next message starts a new process that picks up where this one left off.',
+  killAckCollecting:
+    '🔌 Stopped before the turn started, and ended the agent process. The conversation is kept — the next message resumes it.',
+  killAckBackground:
+    '🔌 Stopped the background work and ended the agent process. The conversation is kept — the next message starts a new process that picks up where this one left off.',
+  killAckIdle:
+    '🔌 Ended the agent process. The conversation is kept — the next message starts a new one that picks up where it left off.',
+  killAckNoChild: 'No agent process is running here — nothing to end.',
+  killAckUnresumable:
+    'Not ended: this agent cannot resume a stored session, so ending its process would lose the conversation. ' +
+    '`/stop` ends the turn; `/new` ends the process and starts fresh.',
+
   recallEmpty: 'No pending messages to recall.',
   recallSingle: '↩ Recalled this message before it reached the agent:',
   recallMultiple: '↩ Recalled these {count} messages before they reached the agent:',
@@ -259,6 +274,20 @@ const zhCN: DictOf<typeof en> = {
   stopAckIdle: '当前没有运行中的任务。',
   stopAckQuestion: '⏹ 已取消上方的提问。没有其他正在运行的任务。',
   stopAckVoice: '⏹ 已取消语音转写 — 未发送任何内容。没有其他正在运行的任务。',
+
+  // ── kill acks ──
+  killAckRunning:
+    '🔌 已停止本轮并结束 Agent 进程。对话记录已保留 — 发送下一条消息将启动新进程，接着之前的位置继续。',
+  killAckCollecting:
+    '🔌 已在本轮开始前停止，并结束了 Agent 进程。对话记录已保留 — 发送下一条消息即可恢复。',
+  killAckBackground:
+    '🔌 已停止后台工作并结束 Agent 进程。对话记录已保留 — 发送下一条消息将启动新进程，接着之前的位置继续。',
+  killAckIdle:
+    '🔌 已结束 Agent 进程。对话记录已保留 — 发送下一条消息将启动新进程，接着之前的位置继续。',
+  killAckNoChild: '当前没有运行中的 Agent 进程 — 无需结束。',
+  killAckUnresumable:
+    '未结束：此 Agent 无法恢复已保存的会话，结束进程将丢失当前对话。`/stop` 可停止本轮；`/new` 可结束进程并开始新对话。',
+
   recallEmpty: '当前没有可撤回的排队消息。',
   recallSingle: '↩ 已撤回此条尚未送达 Agent 的消息：',
   recallMultiple: '↩ 已撤回这 {count} 条尚未送达 Agent 的消息：',
