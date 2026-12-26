@@ -10,6 +10,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IterateTyped } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { CrossSessionDeps, CrossSessionSource } from './cross-session.js';
+import { GatewayStopping } from './daemon-context.js';
 import type { ExternalTopics } from './external-topics.js';
 import { addIteration, editIteration, editProblem, planIteration, resumeIteration, resumeProblem, startIteration, startProblem, type SayErr } from './iterate-edit.js';
 import type { IterateService } from './iterate-service.js';
@@ -366,6 +367,7 @@ async function tapped(ctx: AskedDeps, source: CrossSessionSource, card: string, 
   const { adapter, address, conversationId } = source;
   if (!address.channel || !adapter.capabilities.buttons) throw new Error(say('asked.noCard', { why: '' }));
   const outcome = await ctx.askButtons(adapter, address, card, [yes, say('asked.cancel')], DEFAULT_ASK_TIMEOUT_MS, conversationId, { acceptsText: false }).catch((e: unknown) => {
+    if (e instanceof GatewayStopping) throw e;
     throw new Error(say('asked.noCard', { why: `: ${messageOf(e)}` }));
   });
   if (outcome?.kind === 'option' && outcome.labels[0] === yes) return;

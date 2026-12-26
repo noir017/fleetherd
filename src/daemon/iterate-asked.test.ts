@@ -3,6 +3,7 @@ import type { ConversationAddress } from '../core/conversation.js';
 import type { IterateAskedAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
+import { GatewayStopping } from './daemon-context.js';
 import { askIteration, type AskedDeps } from './iterate-asked.js';
 import { DOCS, JOB, LONG, useWorlds, willing, World } from './iterate-world.test-helpers.js';
 
@@ -10,7 +11,7 @@ import { DOCS, JOB, LONG, useWorlds, willing, World } from './iterate-world.test
 
 useWorlds();
 
-type Answer = 'yes' | 'no' | 'late' | 'typed' | 'gone' | 'broken';
+type Answer = 'yes' | 'no' | 'late' | 'typed' | 'gone' | 'broken' | 'stopping';
 interface Card {
   text: string;
   labels: string[];
@@ -55,6 +56,7 @@ class Desk {
         this.cards.push({ text, labels, acceptsText: opts?.acceptsText, thread: address.thread });
         await this.meanwhile?.();
         if (this.answer === 'broken') throw new Error('message is too long');
+        if (this.answer === 'stopping') throw new GatewayStopping();
         if (this.answer === 'late') return { kind: 'timeout' };
         if (this.answer === 'typed') return { kind: 'text', text: labels[0]! };
         return this.answer === 'gone' ? null : { kind: 'option', labels: [labels[this.answer === 'yes' ? 0 : 1]!] };
@@ -126,6 +128,12 @@ describe('who may', () => {
     expect(await d.try('notes', { kind: 'iterate-new', dir: w.dir, typed: { name: 'second' } })).toBe('now');
     expect(w.service.deps.store.list().map((it) => [it.name, it.status])).toEqual([['app', 'running'], ['second', 'draft']]);
     expect(d.cards).toEqual([]);
+  }, LONG);
+
+  it('is nobody once the gateway stops while the card waits, and what asked is told that, not that no card can be shown', async () => {
+    const { d, id } = await drafted();
+    d.answer = 'stopping';
+    expect(await d.try('nightly', set({ lines: '2' }, id))).toMatch(/^card, then: the gateway is stopping.*not a yes/);
   }, LONG);
 
   it('is, in a turn nobody wrote anything in, the person who taps the card, and without that nobody', async () => {

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -74,6 +74,8 @@ export class RemoteHosts {
   private connectionListener: ((id: string, up: boolean) => void) | undefined;
   /** Serves a host's `fleetherd mcp` in this process; unset, it is spawned like any command. */
   private mcp: InProcessMcp | undefined;
+  /** The commands of agents on hosts running here (runCli). */
+  private readonly commands = new Set<ChildProcess>();
   /** How a host is reached and what is installed there: ssh and this package's builds, but in tests. */
   private reach: HostReach = {
     transport: (def) =>
@@ -209,6 +211,12 @@ export class RemoteHosts {
     await Promise.all([...this.hosts.values()].map(({ host }) => host.holdIncoming()));
   }
 
+  /** The commands running here for agents on hosts have ended, and their hosts were told; or `ms` is over. */
+  async commandsOver(ms: number): Promise<void> {
+    const over = [...this.commands].map((c) => new Promise<void>((r) => c.once('close', () => r())));
+    await Promise.race([Promise.all(over), new Promise((r) => setTimeout(r, ms).unref())]);
+  }
+
   /** After the sessions took theirs back: stop what nobody did (RemoteHost.endUntaken). */
   endUntaken(): void {
     for (const [id, { host }] of this.hosts) {
@@ -277,7 +285,11 @@ export class RemoteHosts {
       io.out(2, Buffer.from(`fleetherd: ${e.message}\n`));
       io.exit(127);
     });
-    child.on('close', (code) => io.exit(code ?? 1));
+    this.commands.add(child);
+    child.on('close', (code) => {
+      this.commands.delete(child);
+      io.exit(code ?? 1);
+    });
     return {
       write: (d) => child.stdin.write(d),
       end: () => child.stdin.end(),

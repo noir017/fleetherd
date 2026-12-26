@@ -2840,9 +2840,17 @@ caps `callback_data` at 64 bytes and a longer id degrades to a lossy hash. On re
 timeout the buttons are stripped and the message annotated. On 1 h timeout, the resident agent
 child process is automatically reclaimed to free system resources (either immediately if idle, or as
 soon as the turn settles). When the user later responds, the session is resumed seamlessly via
-ACP `session/load`. On shutdown every pending ask is resolved `null` so no
-caller hangs forever. While pending, an ask also holds its conversation against idle reclaim
+ACP `session/load`. While pending, an ask also holds its conversation against idle reclaim
 (`hasPendingWork`) until the ask timeout fires.
+
+**At a stop, what a command waits on ends first.** `IpcServer.stop()` waits for every connection, and a
+command's stays open until its question ends, so `stop()` calls `DaemonMenus.stopCommandAsks()` before it:
+the command (`ask`, the confirmation of `sessions send`, `iterate set` and the like) gets `GatewayStopping`,
+an error and never a yes, and its card says so. Whatever a command waits on goes through
+`DaemonContext.askButtons`, which is what puts it under this. For an agent on a host, `stop()` then waits up to
+two seconds for the command to exit (`RemoteHosts.commandsOver`): one still open at the handover is run again by
+the next process. What an agent asks itself (a permission, an elicitation) must not end here: a restart hands
+it over unanswered, and `clearAsks()` ends what is left once the platforms are down.
 
 **Harness pickers** — the bare form of an agent command (`/cc`, `/oc`) — post the agent's
 *reported* commands as buttons, never a guessed list. Names already reachable through the
