@@ -1403,10 +1403,10 @@ describe('a prompt that comes back to a conversation long after', () => {
     expect(said).not.toMatch(/keep-context|command line/);
   });
 
-  it('goes through with a reason, which stays on the task and in show, on one line', () => {
-    const task = built({ ...p, at: '+3h', keepContext: ' the numbers\n  above are needed ' }, under());
-    expect(task).toMatchObject({ keepContext: 'the numbers above are needed', conversation: 'web#main#t1', run: { session: 'fixed' } });
-    expect(taskView(task, NOW, { detail: true })).toMatchObject({ keepContext: 'the numbers above are needed' });
+  it('goes through with a reason, which stays on the task and in show as it was written', () => {
+    const task = built({ ...p, at: '+3h', keepContext: ' the <numbers>\r\n  above are needed\n' }, under());
+    expect(task).toMatchObject({ keepContext: 'the <numbers>\n  above are needed', conversation: 'web#main#t1', run: { session: 'fixed' } });
+    expect(taskView(task, NOW, { detail: true })).toMatchObject({ keepContext: 'the <numbers>\n  above are needed' });
     expect(taskView(task, NOW)).not.toHaveProperty('keepContext');
     expect(refusal({ ...p, at: '+3h', keepContext: ' \n ' }, under())).toMatch(/^not registered/);
     expect(built({ ...p, at: '+3h', keepContext: '数'.repeat(KEEP_CONTEXT_MAX) }, under()).keepContext).toHaveLength(200);

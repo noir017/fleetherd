@@ -1550,6 +1550,8 @@ prompt or command as escaped text, never markdown, so what is shown is what the 
   `SCHEDULE_DIFF_LINES`) above the new text whole. A text the card is not about — one the update left
   alone, or a paused, resumed or removed task's — is folded shut (`.sc-shut`) behind the same row;
   an update that changed nothing is the header and one sentence.
+- **An agent's reason is its own words.** The other rows are the gateway's inline markdown; the reason for a
+  long gap (`keepContext`) is shown as it was written, escaped, with its lines.
 - **The gateway's language.** Labels and values come from core in the gateway's locale, as the text
   card's do; only the toggle follows the page's language.
 - **The History tab has no card.** The conversation library records turns, and a card is not one.

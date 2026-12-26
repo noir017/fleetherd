@@ -97,6 +97,7 @@ const SAMPLE_DETAIL: SchedulePanelTaskDetail = {
   channels: [{ id: 'chat:ops', title: 'Ops Channel' }],
   shapes: SAMPLE_SHAPES,
   tz: 'UTC',
+  keepContextMs: 0,
   agent: 'coder',
   fields: {
     name: 'nightly-ci-report',
@@ -523,6 +524,128 @@ describe('features/schedules plugin', () => {
       await registry.executeCommand('schedules.open', 'task-1', 'nightly-ci-report');
       expect(openEditor).toHaveBeenCalledWith('schedule', { id: 'task-1', mode: 'view', title: 'nightly-ci-report' }, { id: 'schedule:task-1' });
       manager.dispose();
+    });
+  });
+
+  describe('a prompt that comes back to its topic long after the last turn', () => {
+    const NOW = Date.UTC(2026, 8, 30, 2, 0, 0);
+    const LATE = /expired.*full price.*use a new session/;
+
+    /** A form opened at 02:00 UTC; `limit` is the gateway's, and may change while the form is open. */
+    async function form(o: { mode: 'new' | 'view'; limitMs?: number }) {
+      const limit = { ms: o.limitMs ?? 50 * 60_000 };
+      const h = makeHarness({
+        getJson: async (path: string) => {
+          if (path === '/api/schedules') return { enabled: true, tasks: [SAMPLE_TASK] };
+          if (path.startsWith('/api/schedules/task?')) return { ok: true, detail: { ...structuredClone(SAMPLE_DETAIL), keepContextMs: limit.ms } };
+          if (path === '/api/schedules/form') {
+            return { ok: true, form: { agents: ['coder'], agentHosts: {}, hosts: [], channels: [], shapes: SAMPLE_SHAPES, tz: 'UTC', agent: 'coder', keepContextMs: limit.ms } };
+          }
+          return {};
+        },
+      });
+      h.manager.register(createSchedulesPlugin({ now: () => NOW }), { builtin: true });
+      await h.manager.activateAll();
+      const editor = h.registry.getEditor('schedule')!.component();
+      document.body.appendChild(editor.element);
+      const init = makePanelInitContext('schedule:task-1');
+      editor.init({ id: o.mode === 'new' ? null : 'task-1', mode: o.mode }, init.ctx);
+      await flushMicrotasks();
+      const press = (label: string): void =>
+        [...editor.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === label)!.click();
+      return {
+        ...h,
+        editor,
+        limit,
+        visibility: init.visibility,
+        press,
+        edit: () => editor.element.querySelector<HTMLButtonElement>('[data-tp-act="edit"]')!.click(),
+        type: (id: string, value: string): void => {
+          const el = editor.element.querySelector<HTMLInputElement>(id)!;
+          el.value = value;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        },
+        said: (): string | undefined => editor.element.querySelector('.tp-late')?.textContent ?? undefined,
+        save: async () => {
+          editor.element.querySelector<HTMLFormElement>('#tp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await flushMicrotasks();
+          return h.postJson.mock.calls.at(-1);
+        },
+        stop: () => {
+          editor.dispose();
+          h.manager.dispose();
+          h.events.dispose();
+          h.registry.dispose();
+        },
+      };
+    }
+
+    it('is told what it costs under the fixed session’s own words, until the time or the session says otherwise', async () => {
+      const f = await form({ mode: 'new' });
+      f.type('#tp-text', 'Look again.');
+      f.press('Once');
+      f.type('#tp-at', '2026-09-30T05:00');
+      expect(f.said()).toBeUndefined();
+      f.press('In its topic');
+      expect(f.said()).toMatch(LATE);
+      expect(f.editor.element.querySelector('.tp-late')!.previousElementSibling!.textContent).toContain('for 24 hours');
+      f.type('#tp-at', '2026-09-30T02:10');
+      expect(f.said()).toBeUndefined();
+      f.type('#tp-at', '2026-09-30T05:00');
+      expect(f.said()).toMatch(LATE);
+      setLocale('zh-CN');
+      f.type('#tp-name', 'x');
+      expect(f.said()).toMatch(/缓存多半已经过期，整段对话要按全价重读。没有特别的理由，就用新会话/);
+      setLocale('en');
+      f.press('New each run');
+      expect(f.said()).toBeUndefined();
+      f.stop();
+    });
+
+    it('is saved all the same, and nobody is asked', async () => {
+      const f = await form({ mode: 'new' });
+      f.type('#tp-text', 'Look again.');
+      f.press('In its topic');
+      f.type('#tp-cron', '*/30 * * * *');
+      expect(f.said()).toBeUndefined();
+      f.type('#tp-cron', '0 */3 * * *');
+      expect(f.said()).toMatch(LATE);
+      expect(await f.save()).toEqual(['/api/schedules/add', { task: expect.objectContaining({ prompt: 'Look again.', session: 'fixed', cron: '0 */3 * * *' }) }]);
+      expect(document.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull();
+      expect(f.editor.element.querySelector('#tp-form')).toBeNull();
+      f.stop();
+    });
+
+    it('follows the gateway’s setting: when the form is opened again, and when it is looked at again', async () => {
+      const f = await form({ mode: 'view' });
+      f.edit();
+      await flushMicrotasks();
+      f.press('In its topic');
+      f.type('#tp-cron', '0 */3 * * *');
+      expect(f.said()).toMatch(LATE);
+
+      f.limit.ms = 4 * 3_600_000;
+      f.visibility.fire(false);
+      f.visibility.fire(true);
+      await flushMicrotasks();
+      expect(f.said()).toBeUndefined();
+      expect(f.editor.element.querySelector<HTMLInputElement>('#tp-cron')!.value).toBe('0 */3 * * *');
+      f.stop();
+
+      const page = await form({ mode: 'view', limitMs: 4 * 3_600_000 });
+      page.limit.ms = 50 * 60_000;
+      page.edit();
+      await flushMicrotasks();
+      page.press('In its topic');
+      page.type('#tp-cron', '0 */3 * * *');
+      expect(page.said()).toMatch(LATE);
+      page.stop();
+
+      const off = await form({ mode: 'new', limitMs: 0 });
+      off.press('In its topic');
+      off.type('#tp-cron', '0 */3 * * *');
+      expect(off.said()).toBeUndefined();
+      off.stop();
     });
   });
 

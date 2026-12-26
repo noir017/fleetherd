@@ -355,5 +355,9 @@ describe('why a prompt runs in its conversation although it comes long after', (
     if (!r.ok) throw new Error(r.error);
     expect(taskChanges(task, r.task)).toEqual(['keepContext']);
     expect(taskCardText(built({ at: '+3h', prompt: 'x' }), 'registered', NOW)).not.toContain('Why in this');
+    // The data has it line for line; a chat message gives a fact one line.
+    const lines = built({ at: '+3h', prompt: 'look again', keepContext: 'first\n  second' }, ctx({ longGap }));
+    expect(taskCard(lines, 'registered', NOW).rows).toContainEqual({ key: 'keepContext', label: 'Why in this conversation', value: 'first\n  second' });
+    expect(taskCardText(lines, 'registered', NOW)).toContain('\n• Why in this conversation: first second\n');
   });
 });

@@ -3700,6 +3700,7 @@ describe('WebRoom: the scheduled-task panel', () => {
     shapes: { bash: ['cwd', 'host', 'timeout', 'at'], fixed: ['agent', 'at'], new: ['agent', 'model', 'cwd', 'at'], daily: ['agent', 'model', 'cwd'] },
     tz: 'Asia/Shanghai',
     agent: 'cc',
+    keepContextMs: 0,
   };
   const NO_DETAIL: Pick<SchedulePanel, 'detail' | 'edit' | 'add' | 'form'> = {
     detail: () => undefined,

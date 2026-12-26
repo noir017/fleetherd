@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/schema.js';
-import type { WorkbenchHost } from '../platform/workbench.js';
+import type { SchedulePanel, WorkbenchHost } from '../platform/workbench.js';
 import { attachWorkbench, filesMachines, type WorkbenchWiringDeps } from './workbench-wiring.js';
 
 function makeWorkbench() {
@@ -128,6 +128,26 @@ describe('attachWorkbench — opt-in write panels (security invariants 9 & 10)',
     );
     expect(wb.useFilesPanel).not.toHaveBeenCalled();
     expect(wb.useInstructionsPanel).not.toHaveBeenCalled();
+  });
+});
+
+describe('the task form', () => {
+  it('has the limit on long gaps as it is set now', () => {
+    const wb = makeWorkbench();
+    const deps = makeDeps('web', {
+      platforms: { web: { type: 'webui', token: 'secret-token-for-test' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    attachWorkbench(wb, {
+      ...deps,
+      registry: { listChannels: () => ({ channels: [] }) } as unknown as WorkbenchWiringDeps['registry'],
+      schedules: { defaultZone: () => 'UTC' } as unknown as WorkbenchWiringDeps['schedules'],
+    });
+    const panel = wb.useSchedulePanel.mock.calls[0]?.[0] as SchedulePanel;
+    expect(panel.form().keepContextMs).toBe(3_000_000);
+    deps.config().schedule.keepContextMs = 4 * 3_600_000;
+    expect(panel.form().keepContextMs).toBe(14_400_000);
   });
 });
 

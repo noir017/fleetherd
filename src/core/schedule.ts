@@ -933,8 +933,8 @@ function withReason(task: ScheduleTask, input: Pick<EditTaskInput, TimeOrShape>,
   return { ok: true, task: { ...rest, keepContext: reason } };
 }
 
-/** On one line, as the card prints it; a blank one is none. */
-const reasonGiven = ({ keepContext }: Pick<EditTaskInput, 'keepContext'>): string | undefined => keepContext?.replace(/\s+/g, ' ').trim() || undefined;
+/** As it was written, lines and all; a blank one is none. */
+const reasonGiven = ({ keepContext }: Pick<EditTaskInput, 'keepContext'>): string | undefined => keepContext?.replace(/\r\n?/g, '\n').trim() || undefined;
 
 /** What the refusal's command line repeats of what was asked for. */
 type TimeOrShape = 'cron' | 'at' | 'tz' | 'session' | 'prompt' | 'keepContext';

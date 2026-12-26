@@ -131,6 +131,7 @@ function rawShapeOf(task: ScheduleTask): Partial<SchedulePanelTask> {
     tz: task.when.tz,
     ...shape,
     ...(task.expiresAt !== undefined ? { expiresAt: task.expiresAt } : {}),
+    ...(task.keepContext !== undefined ? { keepContext: task.keepContext } : {}),
   };
 }
 
@@ -173,6 +174,7 @@ export interface PanelFormSource {
   iterations?: ReadonlyArray<Pick<Iteration, 'id' | 'name' | 'project' | 'status' | 'platform'>>;
   tz: string;
   agent: string;
+  keepContextMs: number;
 }
 
 /**
@@ -195,6 +197,7 @@ export function panelForm(src: PanelFormSource): SchedulePanelFormContext {
     ...(iterates.length ? { iterates } : {}),
     tz: src.tz,
     agent: src.agent,
+    keepContextMs: src.keepContextMs,
   };
 }
 

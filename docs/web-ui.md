@@ -364,7 +364,9 @@ the topic it posted into; its **Edit** changes the task in place — see
 [Scheduled tasks](scheduled-tasks.md). The row's ⋯ holds **Pause** or **Resume**, **Run now** and
 **Edit** (both greyed while a run is in flight, with the reason) and **Delete**, which asks once,
 like deleting a topic. The **+** in the panel's head adds a task on the same form **Edit** uses —
-or ask an agent in a topic, which registers one the same way.
+or ask an agent in a topic, which registers one the same way. When a prompt set to run **In its topic** would come back
+to it [long after the last turn](scheduled-tasks.md#when-the-next-run-is-a-long-way-off), the form says that this costs
+more; it is saved all the same. A task an agent gave a reason for keeping there has that reason on its page.
 
 **Iterations.** **Iterations** on the right activity bar lists the projects three agents keep
 improving job by job (see [Iterations](iterations.md)), each with the job it is on, where that stands
