@@ -1983,7 +1983,8 @@ merged. Such a row never counts toward the agent's restart, idle reclaim or resp
 scheduler's own `inFlightBash` holds a restart for it — and its Stop is the schedule's
 (`ScheduleService.stopRun`, checked against the topic the row is in): the run ends `interrupted`,
 `stopped from the web UI`, with no result card and no turn for the agent, since the person who
-stopped it is the one looking.
+stopped it is the one looking. That a person did it is on the outcome (`BashOutcome.stoppedHere`), so
+the record and the run's quiet topic say the same.
 
 The `claude` adapter is **bundled** as a dependency and resolved via
 `resolveClaudeAdapterEntry`, so it needs no separate install. Every other harness —

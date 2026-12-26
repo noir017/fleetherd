@@ -904,6 +904,9 @@ describe('bashResultText', () => {
     [{ exitCode: 2 }, '❌ exit 2'],
     [{ exitCode: null, timedOut: true }, '❌ timed out after 10m'],
     [{ exitCode: null, aborted: true }, '⏹ the gateway stopped while it ran'],
+    [{ exitCode: null, aborted: true, stoppedHere: true as const }, '⏹ stopped from the web UI'],
+    // It came to its end just as it was stopped: the record has it as stopped, and so has this.
+    [{ stoppedHere: true as const }, '⏹ stopped from the web UI'],
     [{ exitCode: null, spawnError: 'working directory /x does not exist' }, '❌ working directory /x does not exist'],
   ])('reports %j as %j', (over, head) => {
     expect(bashResultText(t(), outcome(over), 600_000).text.split('\n')[0]).toContain(head);
