@@ -241,11 +241,11 @@ describe('what waits for the tap whoever asks', () => {
 
   it('is shown whole: which iteration, each thing with what it was and what it becomes, and no text can pass for the card\'s own', async () => {
     const { w, d, id } = await drafted({ settings: { after: 'old' } });
-    const long = `./deploy ${'x'.repeat(3000)}\n\`\`\`\n**Check**: every job\n; rm -rf /tail`;
+    const long = `./deploy ${'x'.repeat(3000)}\n\`\`\`\n**What is checked**: every job\n; rm -rf /tail`;
     await d.run('notes', set({ after: long, lines: '2', worker: 'beta,Big One' }, id));
     const [{ text, labels }] = d.cards as [Card];
     expect(text).toMatch(new RegExp(`^\\*\\*alpha wants to change the settings of the iteration “app”\\*\\* \\(\`${w.dir}\`\\)`));
-    expect(text).toContain('**Jobs at a time**: 1 → 2');
+    expect(text).toContain('**At a time**: 1 → 2');
     // By default it was the one of the config; a model that was typed by its title is kept by its id.
     expect(text).toContain('**Worker**: the default (`beta,small`) → `beta,big-1`');
     // Every character of it, and none out of sight beside the block, which does not wrap.
@@ -310,7 +310,7 @@ describe('a change', () => {
     const said = await d.run('notes', set({ lines: '2', 'work-rules': 'a\nb', worker: 'alpha' }, w.id));
     expect(said).toBe(`changed in "app" (${w.id}), and said so in its main topic:\n- worker: default → alpha\n- lines: 1 → 2\n- work-rules: "" → a ⏎ b`);
     expect(w.posts.slice(posts)).toEqual([
-      '**Settings changed** by alpha in [My  notes ](?t=notes), when you asked for it\n\n**Worker**: the default (`beta,small`) → `alpha`\n\n**Jobs at a time**: 1 → 2\n\n**For every job**, was:\n```\nnone\n```\nbecomes:\n```\na\nb\n```',
+      '**Settings changed** by alpha in [My  notes ](?t=notes), when you asked for it\n\n**Worker**: the default (`beta,small`) → `alpha`\n\n**At a time**: 1 → 2\n\n**For every job**, was:\n```\nnone\n```\nbecomes:\n```\na\nb\n```',
     ]);
     expect(log.mock.calls.map(String).filter((l) => l.includes(': set by '))).toEqual([
       `[iterate] ${w.id}: set by alpha in web#main#notes, asked by the person: worker "default" → "alpha", lines "1" → "2", work-rules "" → "a\\nb"`,
@@ -361,11 +361,11 @@ describe('one that is set up and started so', () => {
     const said = await d.run('nightly', { kind: 'iterate-new', dir: w.dir, host: 'gateway', direction: 'Say what it does.\n', typed: { name: 'mine', verify: 'some', setup: 'true', reviewer: 'alpha' } });
     expect(said).toMatch(new RegExp(`^"mine" is set up, its id is ${w.id}, for ${w.dir}; its main topic is web:main/t1\\. .*fleetherd iterate start ${w.id}`));
     const [card] = d.cards as [Card];
-    for (const part of ['**Name**: `mine`', '**Main agent**: the default (`alpha`)', '**Worker**: the default (`beta,small`)', '**Reviewer**: `alpha`', '**Check**: not the simple ones', '**Command that installs what it needs**:\n```\ntrue\n```', '**Direction**:\n```\nSay what it does.\n```']) expect(card.text).toContain(part);
+    for (const part of ['**Name**: `mine`', '**Main agent**: the default (`alpha`)', '**Worker**: the default (`beta,small`)', '**Reviewer**: `alpha`', '**What is checked**: not the simple ones', '**Install dependencies**:\n```\ntrue\n```', '**Direction**:\n```\nSay what it does.\n```']) expect(card.text).toContain(part);
     expect(w.posts[0]).toMatch(/^\*\*Set up\*\* by alpha in \[My {2}notes \]\(\?t=nightly\), after a tap on its card/);
     expect(w.it).toMatchObject({ status: 'draft', name: 'mine', direction: { text: 'Say what it does.' }, settings: { verify: 'some', setup: 'true' } });
     await d.run('nightly', { kind: 'iterate-start', id: w.id });
-    expect(d.cards[1]!.text).toMatch(/That is your yes for these three agents[^]*\*\*Wait when an agent's quota is under\*\*: 30%[^]*Say what it does\./);
+    expect(d.cards[1]!.text).toMatch(/That is your yes for these three agents[^]*\*\*Stop when quota is down to\*\*: 30%[^]*Say what it does\./);
     await w.until(() => w.landed(1), 'a job is in');
   }, LONG);
 
