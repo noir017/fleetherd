@@ -694,7 +694,7 @@ export const zhCNExtras = {
   'iterate.when.badCount': '{field}：填 1 到 {max} 的数，或者留空。',
   'iterate.when.needCron': '写明时间：分 时 日 月 星期。',
   'iterate.when.needHours': '时段的开始和结束都要填。',
-  'iterate.when.sameHours': '开始和结束是同一个时刻。要全天都干，就把时段关掉；要某几天整天都干，写 00:00 到 23:59。',
+  'iterate.when.sameHours': '开始和结束是同一个时刻。要全天都干，就选「全天」；要某几天整天都干，写 00:00 到 23:59。',
   'iterate.when.needWhat': '写明要做什么。',
   'iterate.when.needVerify': '写明怎么验。',
   'iterate.when.lineNever': '自己不找活',

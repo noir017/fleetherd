@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { IterateSettings } from '../../../../../core/iterate.js';
-import { setLocale } from '../../i18n/index.js';
+import { setLocale, t as tr } from '../../i18n/index.js';
 import { againOf, cronText, localOf, momentOf } from './when.js';
 import { whenGiven, whenLine, whenProblem, whenSettings, whenValues } from './when-fields.js';
 
@@ -65,10 +65,21 @@ describe('when it works, in the settings', () => {
     expect(whenProblem({ ...v, look: 'cron', max: '21' })).toContain('from 1 to 20');
     expect(whenProblem({ ...v, look: 'cron', lookCron: ' ' })).toContain('Say when');
     expect(whenProblem({ ...v, inHours: true, to: '' })).toContain('both ends');
-    for (const days of ['0123456', '1']) expect(whenProblem({ ...v, inHours: true, from: '09:00', to: '09:00', days }), days).toBe('The hours begin and end at the same time. Switch them off for around the clock; for all of some days set 00:00 to 23:59.');
+    for (const days of ['0123456', '1']) expect(whenProblem({ ...v, inHours: true, from: '09:00', to: '09:00', days }), days).toBe('The hours begin and end at the same time. To let it work at any hour choose “Around the clock”; for all of some days set 00:00 to 23:59.');
     expect(whenProblem({ ...v, inHours: false, from: '09:00', to: '09:00' })).toBeUndefined();
     // What is not in use may hold anything.
     expect(whenProblem({ ...v, look: 'never', perDay: 'x', max: 'y', from: '' })).toBeUndefined();
+  });
+
+  it('names the choice that has no hours as the page does, in either language, where both ends are the same', () => {
+    const said = (['en', 'zh-CN'] as const).map((locale) => {
+      setLocale(locale);
+      return [whenProblem({ ...whenValues({}), inHours: true, from: '09:00', to: '09:00' }), tr('iterate.set.allDay')];
+    });
+    expect(said).toEqual([
+      [expect.stringContaining('“Around the clock”'), 'Around the clock'],
+      ['开始和结束是同一个时刻。要全天都干，就选「全天」；要某几天整天都干，写 00:00 到 23:59。', '全天'],
+    ]);
   });
 
   it('is said in a line, and not at all where nothing is limited', () => {

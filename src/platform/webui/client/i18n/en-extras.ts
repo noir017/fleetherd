@@ -694,7 +694,7 @@ export const enExtras = {
   'iterate.when.badCount': '{field}: write a number from 1 to {max}, or leave it empty.',
   'iterate.when.needCron': 'Say when: minute, hour, day of the month, month, day of the week.',
   'iterate.when.needHours': 'Fill in both ends of the hours.',
-  'iterate.when.sameHours': 'The hours begin and end at the same time. Switch them off for around the clock; for all of some days set 00:00 to 23:59.',
+  'iterate.when.sameHours': 'The hours begin and end at the same time. To let it work at any hour choose “Around the clock”; for all of some days set 00:00 to 23:59.',
   'iterate.when.needWhat': 'Say what is to be done.',
   'iterate.when.needVerify': 'Say how to check it.',
   'iterate.when.lineNever': 'does not look for jobs by itself',
