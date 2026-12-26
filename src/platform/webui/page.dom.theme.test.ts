@@ -340,4 +340,26 @@ describe('webui page: theme system', () => {
     expect(STYLE_SOURCE).toContain('font-size:var(--fh-fs-ui);line-height:var(--fh-lh-ui)');
     expect(STYLE_SOURCE).toContain('font-size:var(--fh-fs-body);line-height:var(--fh-lh-body)');
   });
+
+  it('styles .fh-btn--primary (including inside .tp-acts) with accent tokens after .fh-btn grey rules', () => {
+    const themeStart = STYLE_SOURCE.indexOf('/* ── §4.2 Buttons:');
+    const themeEnd = STYLE_SOURCE.indexOf('/* ── §4.2 Segmented Controls');
+    expect(themeStart).toBeGreaterThan(-1);
+    expect(themeEnd).toBeGreaterThan(themeStart);
+    const buttonsBlock = STYLE_SOURCE.slice(themeStart, themeEnd);
+
+    const greyIdx = buttonsBlock.indexOf('.fh-btn,');
+    const primaryIdx = buttonsBlock.indexOf('.fh-btn--primary,');
+    const primaryHoverIdx = buttonsBlock.indexOf('.fh-btn--primary:hover:not(:disabled),');
+    expect(greyIdx).toBeGreaterThan(-1);
+    expect(primaryIdx).toBeGreaterThan(greyIdx);
+    expect(primaryHoverIdx).toBeGreaterThan(primaryIdx);
+    expect(buttonsBlock).not.toContain('.fh-btn-primary');
+    expect(buttonsBlock).toContain('.tp-acts button.fh-btn--primary{');
+    expect(buttonsBlock).toContain('.tp-acts button.fh-btn--primary:hover:not(:disabled){');
+    expect(buttonsBlock.slice(primaryIdx, primaryHoverIdx)).toContain('background:var(--fh-accent);');
+    expect(buttonsBlock.slice(primaryIdx, primaryHoverIdx)).toContain('color:var(--fh-on-accent);');
+    expect(buttonsBlock.slice(primaryHoverIdx)).toContain('background:var(--fh-accent-hover);');
+    expect(buttonsBlock.slice(primaryHoverIdx)).toContain('border-color:var(--fh-accent-hover);');
+  });
 });
