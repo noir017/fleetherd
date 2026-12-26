@@ -15,6 +15,8 @@ import { PluginManager } from './client/plugins/host.js';
 import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from './client/plugins/registry.js';
 import type { ApiClient } from './client/services/api.js';
 import { StorageService, type StorageLike } from './client/services/storage.js';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { WorkbenchShell } from './client/workbench/shell.js';
 
 function makeStorage(): StorageLike {
@@ -277,5 +279,30 @@ describe('wb2-sched workbench alignment', () => {
     manager.dispose();
     events.dispose();
     registry.dispose();
+  });
+
+  it('gives .sched-empty comfortable horizontal padding in schedules view without altering other views', () => {
+    const css = readFileSync(resolve(import.meta.dirname, 'client/styles/schedules.css'), 'utf8');
+    // Base .sched-empty stays unchanged so reviews and other callers keep their existing spacing.
+    expect(css).toContain('.sched-empty{padding:8px 2px;');
+
+    // Desktop schedules view aligns .sched-empty with .sched-row (14px) while excluding .it-view.
+    expect(css).toMatch(/\.fh-schedules-view:not\(\.it-view\)\s+\.sched-empty\{[^}]*padding:\s*12px\s+14px/);
+
+    // Mobile drawer aligns .sched-empty with mobile .sched-row (16px) inside @media(max-width:639px).
+    const mobileIdx = css.indexOf('@media(max-width:639px){');
+    expect(mobileIdx).toBeGreaterThan(-1);
+    const mobileBlock = css.slice(mobileIdx);
+    expect(mobileBlock).toMatch(/\.fh-schedules-view:not\(\.it-view\)\s+\.sched-empty\{[^}]*padding:\s*14px\s+16px/);
+
+    // Verify selector matching: matches schedules view empty state, does not match iterate or reviews.
+    const host = document.createElement('div');
+    host.innerHTML =
+      '<div class="fh-schedules-view"><div class="fh-schedules-body"><div class="sched-empty" id="s"></div></div></div>' +
+      '<div class="fh-schedules-view it-view"><div class="fh-schedules-body"><div class="sched-empty it-pad" id="i"></div></div></div>' +
+      '<div class="fh-reviews-view"><div class="fh-reviews-list"><div class="sched-empty" id="r"></div></div></div>';
+    document.body.appendChild(host);
+    const matched = Array.from(host.querySelectorAll('.fh-schedules-view:not(.it-view) .sched-empty')).map((el) => el.id);
+    expect(matched).toEqual(['s']);
   });
 });
