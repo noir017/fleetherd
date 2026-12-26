@@ -12,7 +12,8 @@ import { detailRow, type RecordView, renderFailed, renderJobRecord } from './job
 import { type RoutineDraft, renderRoutineFields, renderRoutines, routineProblem, type RoutinesView } from './routines.js';
 import { inZone, localOf, momentOf, renderMoment, stamp } from './when.js';
 import type { Opened } from './wholes.js';
-import { iterateTime, trOn } from './words.js';
+import { trPage } from './in-place.js';
+import { iterateTime } from './words.js';
 
 /** What comes next: a box to add to it, what is lined up in its order, and what a check came across, folded. */
 
@@ -167,7 +168,7 @@ function renderAdd({ id, branch, state: { adding }, actions, narrow, tz }: Queue
         rows="1"
         maxlength="4000"
         aria-label=${tr('iterate.add')}
-        placeholder=${when === 'again' ? tr('iterate.when.whatHint') : trOn(branch, 'iterate.addHint')}
+        placeholder=${when === 'again' ? tr('iterate.when.whatHint') : trPage(branch, 'iterate.addHint')}
         .value=${text}
         @input=${(ev: Event) => {
           const box = ev.currentTarget as HTMLTextAreaElement;

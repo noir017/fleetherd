@@ -13,7 +13,7 @@ import { type RecordView, renderFailed, renderFiles, renderJobRecord } from './j
 import { type JobTalks, renderTalks } from './talks.js';
 import { renderTook } from './took.js';
 import type { Opened } from './wholes.js';
-import { trOn } from './words.js';
+import { trPage } from './in-place.js';
 
 /** What the person has done to the jobs that wait for them and not sent yet. */
 export interface NeedsState extends EvidenceState {
@@ -86,7 +86,7 @@ export const refusalId = (iteration: string, n: number): string => `it-${iterati
 
 function renderRefusal(id: string, item: IteratePanelItem, { reason, back }: NonNullable<NeedsState['refusing']>, busy: boolean, branch: string | undefined, actions: NeedsActions): TemplateResult {
   return html`<div class="it-refuse">
-    <label class="tp-hint" for=${id}>${back ? tr('iterate.backWhy') : trOn(branch, 'iterate.refuseWhy')}</label>
+    <label class="tp-hint" for=${id}>${back ? tr('iterate.backWhy') : trPage(branch, 'iterate.refuseWhy')}</label>
     <textarea
       id=${id}
       class="it-field"
@@ -99,13 +99,13 @@ function renderRefusal(id: string, item: IteratePanelItem, { reason, back }: Non
       <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => actions.reason(null)}>${tr('common.cancel')}</button>
       ${back
         ? html`<button type="button" class="fh-btn fh-btn--primary" data-it-act="back" ?disabled=${busy || !reason.trim()} @click=${() => actions.back(item.n, reason.trim())}>${tr('iterate.back')}</button>`
-        : html`<button type="button" class="fh-btn fh-btn--danger" data-it-act="refuse" ?disabled=${busy || !reason.trim()} @click=${() => actions.refuse(item.n, reason.trim())}>${trOn(branch, 'iterate.refuseDo')}</button>`}
+        : html`<button type="button" class="fh-btn fh-btn--danger" data-it-act="refuse" ?disabled=${busy || !reason.trim()} @click=${() => actions.refuse(item.n, reason.trim())}>${trPage(branch, 'iterate.refuseDo')}</button>`}
     </div>
   </div>`;
 }
 
 /** What went in meanwhile and is in the way of a job: which files, and the commits that changed them. */
-export const renderCollided = (why: string, branch: string | undefined): TemplateResult => html`<p class="it-note" data-it-collided>${trOn(branch, 'iterate.collided', { why })}</p>`;
+export const renderCollided = (why: string, branch: string | undefined): TemplateResult => html`<p class="it-note" data-it-collided>${trPage(branch, 'iterate.collided', { why })}</p>`;
 
 function renderNotes(item: IteratePanelItem, branch: string | undefined): TemplateResult {
   return html`${item.state === 'rework' && item.collided ? renderCollided(item.collided, branch) : item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
@@ -147,7 +147,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
       <button type="button" class="it-item-title" aria-expanded=${open ? 'true' : 'false'} @click=${() => actions.open(item.n)}>
         <span class="it-item-name"><b>${tr('iter.job', { n: item.n })}</b> ${item.title}</span>
         ${renderUnchecked(item.unchecked)}
-        ${pill ? html`<span class=${`fh-pill ${pill.cls}`}>${trOn(branch, pill.label)}</span>` : nothing}
+        ${pill ? html`<span class=${`fh-pill ${pill.cls}`}>${trPage(branch, pill.label)}</span>` : nothing}
         <span class="it-item-age">${schedAgo(item.doneAt, now)}</span>
         ${unsafeHTML(icon('chevronDown'))}
       </button>
@@ -161,13 +161,13 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
         ${waits && !refusing
           ? html`<div class="it-acts">
               <button type="button" class="fh-btn fh-btn--secondary" data-it-act="no" ?disabled=${busy} @click=${() => actions.reason({ n: item.n, reason: '' })}>
-                ${trOn(branch, 'iterate.refuse')}
+                ${trPage(branch, 'iterate.refuse')}
               </button>
               <button type="button" class="fh-btn fh-btn--secondary" data-it-act="send-back" ?disabled=${busy || detail.row.status === 'ended'} @click=${() => actions.reason({ n: item.n, reason: '', back: true })}>
                 ${tr('iterate.back')}
               </button>
               <button type="button" class="fh-btn fh-btn--primary" data-it-act="accept" ?disabled=${busy} @click=${() => actions.accept([item.n])}>
-                ${trOn(branch, item.state === 'blocked' ? 'iterate.again' : 'iterate.accept')}
+                ${trPage(branch, item.state === 'blocked' ? 'iterate.again' : 'iterate.accept')}
               </button>
             </div>`
           : nothing}
@@ -207,7 +207,7 @@ export function renderNeeds(view: NeedsView): TemplateResult {
             data-it-act="accept-picked"
             ?disabled=${picked.some((i) => state.sending.has(i.n))}
             @click=${() => actions.accept(picked.map((i) => i.n))}
-          >${trOn(detail.row.project.branch, 'iterate.acceptPicked', { count: picked.length })}</button>`
+          >${trPage(detail.row.project.branch, 'iterate.acceptPicked', { count: picked.length })}</button>`
         : nothing}
     </div>
     ${waiting.length ? html`<div class="it-list">${repeat(waiting, (i) => i.n, (i) => renderItem(view, i))}</div>` : nothing}

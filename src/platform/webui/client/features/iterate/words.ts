@@ -150,25 +150,15 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
   turn: 'iter.when.job',
 };
 
-/** What is said otherwise where jobs are done in the directory itself, which has no branch. */
+/** What is said otherwise where jobs are done in the directory itself, which has no branch. What only the page says of it is in in-place.ts: this is in the first script. */
 const IN_PLACE: Readonly<Partial<Record<MessageKey, MessageKey>>> = {
   'iter.out.landed': 'iter.here.done',
-  'iter.out.waiting': 'iter.here.waiting',
   'iter.state.waiting': 'iter.here.waiting',
   'iter.state.accepted': 'iter.here.done',
   'iter.state.blocked': 'iter.here.blocked',
   'iter.state.rework': 'iter.here.rework',
   'iter.wait.entry': 'iter.here.entry',
   'iter.waiting': 'iter.here.count',
-  'iterate.accept': 'iterate.here.accept',
-  'iterate.again': 'iterate.here.again',
-  'iterate.acceptPicked': 'iterate.here.acceptPicked',
-  'iterate.refuse': 'iterate.here.refuse',
-  'iterate.refuseDo': 'iterate.here.refuse',
-  'iterate.refuseWhy': 'iterate.here.refuseWhy',
-  'iterate.deleteBody': 'iterate.here.deleteBody',
-  'iterate.deleteWaiting': 'iterate.here.deleteWaiting',
-  'iterate.addHint': 'iterate.here.addHint',
 };
 
 /** Something that is said of an iteration, by the branch its work goes into: none where there is none. */

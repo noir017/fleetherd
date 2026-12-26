@@ -6,7 +6,8 @@ import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import type { IterateStore } from './store.js';
 import { ITERATE_EDITOR_KIND, type IteratePluginDeps } from './types.js';
-import { iterateCanGo, iterateDrafting, iterateGo, iterateJobs, trOn } from './words.js';
+import { iterateCanGo, iterateDrafting, iterateGo, iterateJobs } from './words.js';
+import { trPage } from './in-place.js';
 
 /**
  * What a person can do to an iteration, once: the list's row menu, the strip over the composer and
@@ -99,15 +100,15 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     const { shelf } = found.detail;
     const jobs = shelf.filter(isWaiting);
     const branch = row.project.branch;
-    const body: TemplateResult = html`${changed ? html`<p class="it-dlg-warn is-first">${tr('iterate.deleteChanged')}</p>` : ''}<p class="it-dlg-text">${trOn(branch, 'iterate.deleteBody')}</p>
+    const body: TemplateResult = html`${changed ? html`<p class="it-dlg-warn is-first">${tr('iterate.deleteChanged')}</p>` : ''}<p class="it-dlg-text">${trPage(branch, 'iterate.deleteBody')}</p>
       ${jobs.length
-        ? html`<p class="it-dlg-warn">${trOn(branch, 'iterate.deleteWaiting', { count: jobs.length })}</p>
+        ? html`<p class="it-dlg-warn">${trPage(branch, 'iterate.deleteWaiting', { count: jobs.length })}</p>
             <ul class="it-dlg-list">
               ${jobs.map((i) => html`<li><b>${tr('iter.job', { n: i.n })}</b> ${i.title}</li>`)}
             </ul>`
         : ''}
       ${row.after?.ran !== undefined ? html`<p class="it-dlg-warn">${tr('iterate.after.deleted')}</p>` : ''}
-      ${shelf.length > jobs.length ? html`<p class="it-dlg-warn">${trOn(branch, 'iterate.deleteTaken', { count: shelf.length - jobs.length })}</p>` : ''}`;
+      ${shelf.length > jobs.length ? html`<p class="it-dlg-warn">${trPage(branch, 'iterate.deleteTaken', { count: shelf.length - jobs.length })}</p>` : ''}`;
     openDialog({
       ...dialog,
       title: tr('iterate.deleteTitle', { name: row.name }),
