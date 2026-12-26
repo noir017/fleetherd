@@ -50,17 +50,26 @@ export interface StopResult {
 
 export type KillOutcome = StopOutcome | 'no-child' | 'unresumable';
 
-const KILL_ACK: Record<KillOutcome, string> = {
-  running: '🔌 Stopped the turn and ended the agent process. The conversation is kept — the next message starts a new process that picks up where this one left off.',
-  collecting: '🔌 Stopped before the turn started, and ended the agent process. The conversation is kept — the next message resumes it.',
-  background:
-    '🔌 Stopped the background work and ended the agent process. The conversation is kept — the next message starts a new process that picks up where this one left off.',
-  idle: '🔌 Ended the agent process. The conversation is kept — the next message starts a new one that picks up where it left off.',
-  'no-child': 'No agent process is running here — nothing to end.',
-  unresumable:
-    'Not ended: this agent cannot resume a stored session, so ending its process would lose the conversation. ' +
-    '`/stop` ends the turn; `/new` ends the process and starts fresh.',
-};
+function killAck(outcome: KillOutcome, locale: Locale = 'en'): string {
+  switch (outcome) {
+    case 'running':
+      return tRuntime(locale, 'killAckRunning');
+    case 'collecting':
+      return tRuntime(locale, 'killAckCollecting');
+    case 'background':
+      return tRuntime(locale, 'killAckBackground');
+    case 'idle':
+      return tRuntime(locale, 'killAckIdle');
+    case 'no-child':
+      return tRuntime(locale, 'killAckNoChild');
+    case 'unresumable':
+      return tRuntime(locale, 'killAckUnresumable');
+    default: {
+      const _exhaustive: never = outcome;
+      return _exhaustive;
+    }
+  }
+}
 
 export function withInputNote(
   ack: string,
@@ -500,7 +509,7 @@ export class ConversationTurns {
   killAndReport(key: ConversationId, conv: ConversationRef): string {
     const { outcome, kept, dropped } = this.killWithInput(key);
     console.log(`[conversation] ${key} /kill by ${conv.platform}:${conv.user} → ${outcome}`);
-    return withInputNote(KILL_ACK[outcome], kept, dropped, this.locale);
+    return withInputNote(killAck(outcome, this.locale), kept, dropped, this.locale);
   }
 
   /** Cancel the running turn, keeping context, session ids, binding and child; says what was kept in the lane. */
