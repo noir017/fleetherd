@@ -1129,7 +1129,7 @@ export class IterateService {
   private answerTo(it: Iteration, was: Iteration, hand: HandIn, job: number | undefined, left: readonly string[]): { text: string; not?: string } {
     const locale = localeOf(this.deps.config);
     const waived = noCheckText(was, hand, locale);
-    const n = hand.kind === 'unneeded' || hand.kind === 'verdict' ? job : 'n' in hand ? hand.n : undefined;
+    const n = hand.kind === 'unneeded' || hand.kind === 'done' || hand.kind === 'verdict' ? job : 'n' in hand ? hand.n : undefined;
     const more = left.length ? [tIterate(locale, 'took.evidenceLeft', { files: left.join(', ') })] : [];
     return { text: [tookText(it, hand, n ?? it.items, locale, was), ...more].join('\n'), ...(waived?.not ? { not: waived.text } : {}) };
   }

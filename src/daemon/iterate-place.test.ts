@@ -17,7 +17,7 @@ async function writing(settings: Record<string, unknown> = {}, jobs = ['Chapter 
   await w.create({ dir: `${book(w)}/`, direction: '', inPlace: true, settings });
   w.acts.worker = async (t) => {
     fs.writeFileSync(book(w, `${t.n}.txt`), 'once\n');
-    await w.handIn('worker', ['done'], DONE(t.n!));
+    expect((await w.handIn('worker', ['done'], DONE(t.n!))).text).toBe(`#${t.n} is handed in; end your turn`);
   };
   // Added before it is started, as on the page.
   await w.op({ op: 'add', text: jobs.join('\n'), each: true });
