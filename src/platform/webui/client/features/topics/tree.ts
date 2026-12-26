@@ -624,11 +624,19 @@ function releaseForks(forest: TopicForest, pinned: readonly Topic[], view: ListV
   return { forks, loose };
 }
 
-/** Roots by section, the starred first in each. The idle and the stopped go by the time their rows say, the rest as given. */
-function bySection(roots: readonly Topic[], view: ListView): Topic[] {
+/** When a topic, or any of the forks drawn after it, was last active. What hangs under them by `parent` does not count. */
+function groupActive(t: Topic, forks: TopicForest['forks'], topics: readonly Topic[]): number {
+  return Math.max(lastActive(t, topics), ...(forks[t.id] ?? []).map((fork) => groupActive(fork, forks, topics)));
+}
+
+/**
+ * Roots by section, the starred first in each. The idle and the stopped go by the time their rows say, a root with
+ * the `forks` that follow it by the latest of theirs; the rest as given.
+ */
+function bySection(roots: readonly Topic[], forks: TopicForest['forks'], view: ListView): Topic[] {
   const placed = roots.map((t) => {
     const section = listSection(t, view);
-    return { t, rank: SECTION_RANK[section], at: section === 'idle' || section === 'stopped' ? lastActive(t, view.topics) : 0 };
+    return { t, rank: SECTION_RANK[section], at: section === 'idle' || section === 'stopped' ? groupActive(t, forks, view.topics) : 0 };
   });
   return placed.sort((a, b) => a.rank - b.rank || starredFirst(a.t, b.t) || b.at - a.at).map((p) => p.t);
 }
@@ -660,7 +668,7 @@ export function buildTopicRows(
   }
 
   const afterPinned = walker.rows.length;
-  for (const r of bySection([...forest.roots, ...loose].filter(kept), view)) walker.walk(r, 0);
+  for (const r of bySection([...forest.roots, ...loose].filter(kept), forks, view)) walker.walk(r, 0);
   walker.rest(keep);
 
   if (afterPinned && afterPinned < walker.rows.length) dividers[afterPinned] = true;

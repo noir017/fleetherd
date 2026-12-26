@@ -467,6 +467,90 @@ describe('topics/tree', () => {
       expect(ids(view)).toEqual(['other', 'parent']);
       expect(ids(view, 'topics', { parent: false })).toEqual(['other', 'parent', '>kid', '>forked']);
     });
+
+    describe('a topic and the forks that follow it', () => {
+      const HOUR = 60;
+      const of = (id: string, minutesAgo: number, over: Partial<Topic> = {}): Topic => worked(id, minutesAgo, minutesAgo, over);
+      const states: [string, Partial<Topic>][] = [['idle', live], ['stopped', {}]];
+
+      it.each(states)('stand among the %s where the last active of them does, the source first', (_, state) => {
+        const a = of('a', 30, state);
+        const b = of('b', 10 * HOUR, state);
+        const c = of('c', 48 * HOUR, state);
+        const source = of('source', 72 * HOUR, state);
+        const fork = (minutesAgo: number, id = 'fork', from = 'source'): Topic => of(id, minutesAgo, { ...state, forkOf: from });
+        expect(ids(listed([a, b, c, source, fork(1)]))).toEqual(['source', 'fork', 'a', 'b', 'c']);
+        expect(ids(listed([a, b, c, source, fork(20 * HOUR)]))).toEqual(['a', 'b', 'source', 'fork', 'c']);
+        expect(ids(listed([a, b, c, { ...source, ...of('source', 1, state) }, fork(72 * HOUR)]))).toEqual(['source', 'fork', 'a', 'b', 'c']);
+        // A fork of a fork is one of them.
+        expect(ids(listed([a, b, source, fork(4000), fork(1, 'again', 'fork')]))).toEqual(['source', 'fork', 'again', 'a', 'b']);
+      });
+
+      it.each(states)('keep the order they had among themselves, and move by the time the %s rows say', (_, state) => {
+        const view = listed([
+          of('a', 30, state),
+          of('source', 500, state),
+          // Listed by the last message posted, as the daemon does; the second fork's long turn ended last.
+          worked('f1', 40, 39, { ...state, forkOf: 'source' }),
+          worked('f2', 300, 2, { ...state, forkOf: 'source' }),
+          of('f3', 400, { ...state, forkOf: 'source' }),
+          worked('b', 90, 3, state),
+        ]);
+        expect(ids(view)).toEqual(['source', 'f1', 'f2', 'f3', 'b', 'a']);
+      });
+
+      it.each(states)('come first among the %s when starred, and only by the starred are they passed', (_, state) => {
+        const starred = { ...state, ...star };
+        const all = [of('a', 5, state), of('star', 30, starred), of('source', 72 * HOUR, starred), of('fork', 1, { ...starred, forkOf: 'source' })];
+        expect(ids(listed(all))).toEqual(['source', 'fork', 'star', 'a']);
+        expect(ids(listed(all), 'starred')).toEqual(['source', 'fork', 'star']);
+        const plain = [of('star', 90 * HOUR, starred), of('a', 5, state), of('source', 72 * HOUR, state), of('fork', 1, { ...state, forkOf: 'source' })];
+        expect(ids(listed(plain))).toEqual(['star', 'source', 'fork', 'a']);
+      });
+
+      it('are not the forks that stand elsewhere: those leave the source where it was', () => {
+        const others = [of('a', 30, live), of('b', 60, live), of('off', 45)];
+        const source = of('source', 50, live);
+        const order = (over: Partial<Topic>, more: Topic[] = []): string[] => ids(listed([...others, source, of('fork', 1, { forkOf: 'source', ...over }), ...more]));
+        expect(order({})).toEqual(['a', 'source', 'b', 'fork', 'off']);
+        expect(order({ ...live, ...star })).toEqual(['fork', 'a', 'source', 'b', 'off']);
+        expect(order({ ...live, running: true, runningSince: NOW })).toEqual(['fork', 'a', 'source', 'b', 'off']);
+        for (const stage of ['answer', 'decide', 'failed', 'review'] as const) expect(order({ ...live, stage })).toEqual(['fork', 'a', 'source', 'b', 'off']);
+        // The source is the one that is starred, or waits for the person.
+        expect(ids(listed([...others, { ...source, ...star }, of('star', 40, { ...live, ...star }), of('fork', 1, { ...live, forkOf: 'source' })]))).toEqual(['star', 'source', 'fork', 'a', 'b', 'off']);
+        expect(ids(listed([...others, { ...source, stage: 'review' }, of('fork', 40, { ...live, forkOf: 'source' })]))).toEqual(['source', 'a', 'fork', 'b', 'off']);
+        // One that went elsewhere takes its own forks along, and is placed with them there.
+        const again = of('again', 2, { forkOf: 'fork' });
+        expect(ids(listed([...others, source, of('fork', 100, { forkOf: 'source' }), again]))).toEqual(['a', 'source', 'b', 'fork', 'again', 'off']);
+      });
+
+      it('are not the sub-agents under it, nor the forks of those', () => {
+        const kid = of('kid', 1, { parent: 'source' });
+        const all = [
+          of('a', 30, live), of('b', 100, live),
+          of('source', 72 * HOUR, live), of('fork', 60, { ...live, forkOf: 'source' }),
+          kid, of('kid-fork', 1, { ...live, forkOf: 'kid' }), of('fork-kid', 1, { ...live, parent: 'fork' }),
+        ];
+        expect(ids(listed(all))).toEqual(['a', 'source', 'fork', 'b']);
+        expect(ids(listed(all), 'topics', { source: false, fork: false })).toEqual(['a', 'source', '>kid', '>kid-fork', 'fork', '>fork-kid', 'b']);
+      });
+
+      it('keep their place in the other sections, and under a search', () => {
+        const run = { ...live, running: true };
+        const running = (id: string, since: number, over: Partial<Topic> = {}): Topic => said(id, 1, { ...run, runningSince: NOW - since * MIN, ...over });
+        const fresh = (id: string, over: Partial<Topic> = {}): Topic => makeTopic({ id, title: '', lastAt: 1, ...over });
+        const view = viewOf([
+          running('r1', 9), running('r2', 50), running('r2-fork', 1, { forkOf: 'r2' }),
+          fresh('n1'), fresh('n2'), fresh('n2-fork', { lastAt: NOW, forkOf: 'n2' }),
+          of('a', 30, live), of('source', 500, live), of('fork', 1, { ...live, forkOf: 'source' }),
+        ]);
+        expect(ids(view)).toEqual(['n1', 'n2', 'n2-fork', 'r1', 'r2', 'r2-fork', 'source', 'fork', 'a']);
+        const found = buildTopicRows(buildTopicForest(view), view, {}, { q: '', sel: { state: ['idle'] }, sort: '', dir: '', open: false });
+        expect(found.rows.map((r) => r.t.id)).toEqual(['source', 'fork', 'a']);
+        // The source and its fork are one conversation in the counts, as they were.
+        expect([found.matched, found.total]).toEqual([2, 6]);
+      });
+    });
   });
 
   it('splits topics vs starred tabs and builds filter groups and matches', () => {
