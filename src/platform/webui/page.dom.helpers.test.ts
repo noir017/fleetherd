@@ -2,7 +2,7 @@ import v8 from 'node:v8';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
-import { open, within, withinAsync } from './page.dom.test-helpers.js';
+import { IDBFactory, message, open, saved, sync, within, withinAsync } from './page.dom.test-helpers.js';
 
 /** Hold the thread, as a busy machine does to a test process: no timer fires and no promise settles. */
 function stall(ms: number): void {
@@ -32,6 +32,30 @@ describe('page test helpers: waiting by the clock', () => {
     await expect(within('nothing', 100, () => false)).rejects.toThrow('never happened within 100 ms: nothing');
     await expect(withinAsync('no read', 100, () => Promise.resolve(false))).rejects.toThrow('never happened within 100 ms: no read');
     expect(Date.now() - start).toBeGreaterThanOrEqual(190);
+  });
+});
+
+describe('page test helpers: a reload that waits for its own copy', () => {
+  it('resumes from the copy though the process was held for longer than the page gives the read', async () => {
+    const url = 'http://localhost:8787/?t=a1b2c3d4';
+    const first = await open({ url });
+    first.live().onmessage?.({
+      data: JSON.stringify(sync('a1b2c3d4', [message('m1', '<p>kept</p>')], ['a1b2c3d4'])),
+      lastEventId: 'a1b2c3d4.1.5',
+    });
+    await saved();
+
+    const idb = new IDBFactory();
+    let held = 0;
+    idb.open = (...args) => {
+      held++;
+      stall(1000);
+      return first.idb!.open(...args);
+    };
+    const again = await open({ url, idb, waitForCache: true });
+
+    expect(held).toBeGreaterThan(0);
+    expect(again.live().url).toContain('last=a1b2c3d4.1.5');
   });
 });
 

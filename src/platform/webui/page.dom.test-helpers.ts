@@ -341,6 +341,9 @@ export async function until(what: string, ok: () => boolean): Promise<void> {
 
 const POLL_MS = 25;
 
+/** `LOCAL_CACHE_WAIT_MS` in client/main.ts; page.dom.helpers.test.ts fails when the two part. */
+const CACHE_WAIT_MS = 300;
+
 /**
  * `until`, for a wait that really is wall-clock. The page's own back-off between two attempts at a
  * send is 700 ms, which a count of macrotask turns cannot stand in for.
@@ -601,6 +604,13 @@ export async function open(
      * a test that takes 15 seconds. Off by default: only the tests about those limits want it.
      */
     shortenLong?: boolean;
+    /**
+     * Let the page wait for its own copy as long as the read takes. It gives the database
+     * `CACHE_WAIT_MS` by the clock and then opens its stream without `?last=`, so a machine that
+     * holds the process that long fails a test about the resume. A read that never ends still
+     * fails here, as `initial stream`. For the tests that look at what a reload resumes from.
+     */
+    waitForCache?: boolean;
     /** A browser that can do Web Push (see installPush). Absent = jsdom as it is: no notifications offered. */
     push?: { permission?: string; answer?: string; subscribed?: boolean };
     /**
@@ -656,6 +666,7 @@ export async function open(
     badJson = [],
     held = {},
     shortenLong = false,
+    waitForCache = false,
     push,
     photos,
     codeView,
@@ -788,6 +799,10 @@ export async function open(
           longTimers.push(ms);
           return real(fn, 30);
         };
+      }
+      if (waitForCache) {
+        const real = w.setTimeout.bind(w) as (fn: () => void, ms: number) => number;
+        (w as any).setTimeout = (fn: () => void, ms: number): number => real(fn, ms === CACHE_WAIT_MS ? 60_000 : ms);
       }
       (w as any).fetch = (path: string, init: { body?: unknown; signal?: AbortSignal; method?: string; headers?: Record<string, string> } = {}) => {
         // A GET (the file reader's) carries no body; recorded as an empty one.
