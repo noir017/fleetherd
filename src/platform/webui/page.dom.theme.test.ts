@@ -362,4 +362,16 @@ describe('webui page: theme system', () => {
     expect(buttonsBlock.slice(primaryHoverIdx)).toContain('background:var(--fh-accent-hover);');
     expect(buttonsBlock.slice(primaryHoverIdx)).toContain('border-color:var(--fh-accent-hover);');
   });
+
+  it('keeps mobile .wb-topic-row.needs on --fh-bg when unselected and --fh-sel when selected while preserving desktop --fh-bg-side', () => {
+    expect(STYLE_SOURCE).toContain(
+      '#topics.wb-topics-list .wb-topic-row.needs,.wb-topics-list .wb-topic-row.needs{--row-bg:var(--fh-bg-side);background:var(--row-bg)}',
+    );
+    expect(STYLE_SOURCE).toContain(
+      '.wb-root[data-wb-mode="mobile"] #topics.wb-topics-list .wb-topic-row.needs,.wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.needs{--row-bg:var(--fh-bg);background:var(--row-bg)}',
+    );
+    expect(STYLE_SOURCE).toContain(
+      '.wb-root[data-wb-mode="mobile"] #topics.wb-topics-list .wb-topic-row.needs.on,.wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.needs.on{--row-bg:var(--fh-sel);background:var(--row-bg)}',
+    );
+  });
 });
