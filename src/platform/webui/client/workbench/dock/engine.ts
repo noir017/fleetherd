@@ -1045,7 +1045,7 @@ export class DynamicDockEngine implements DockEngine {
       this._parts[targetPart].visible = true;
       this._parts[targetPart].activePanel = panel.id;
       if (targetPart === 'sidebar' || targetPart === 'secondary') {
-        this._splitView?.setPaneVisible(targetPart, true);
+        this._splitView?.setPaneVisible(targetPart, true, false);
       }
     }
 

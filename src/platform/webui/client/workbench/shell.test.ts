@@ -1030,6 +1030,189 @@ describe('workbench/shell', () => {
   });
 });
 
+describe('the side bars\' widths', () => {
+  /** A page over one browser's storage: opened again at another width, it is the same browser. */
+  function openPage(store: Map<string, string>, width: number, writes: string[] = []) {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = new StorageService('', {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => {
+        writes.push(k);
+        store.set(k, v);
+      },
+      removeItem: (k) => void store.delete(k),
+    });
+    const shell = new WorkbenchShell({ root, storage, initialWidth: width, initialHeight: 900 });
+    shell.views.register({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => makePanel('t') });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    shell.activity.register({ id: 'topics', title: 'Topics', icon: 'chat', view: 'topics', order: 10 });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
+    const restored = shell.restoreLayout();
+    shell.views.reveal('topics', { openPart: !restored && shell.getMode() === 'desktop' });
+
+    const sashes = root.querySelectorAll<HTMLElement>('.wb-splitview > .wb-sash');
+    const edge = { left: sashes[0]!, right: sashes[1]! };
+    const at = (type: string, clientX: number): MouseEvent => new MouseEvent(type, { bubbles: true, clientX });
+    return {
+      shell,
+      /** Primary side bar, editor, secondary side bar, as drawn; 0 for a closed one. */
+      widths: (): number[] =>
+        [shell.sidebar.element, root.querySelector<HTMLElement>('.wb-center')!, shell.secondary.element].map((el) =>
+          el.hidden ? 0 : parseInt(el.style.width, 10),
+        ),
+      drag(side: 'left' | 'right', dx: number, beforeRelease?: () => void): void {
+        edge[side].dispatchEvent(at('pointerdown', 700));
+        for (let i = 1; i <= 10; i++) window.dispatchEvent(at('pointermove', 700 + (dx * i) / 10));
+        beforeRelease?.();
+        window.dispatchEvent(at('pointerup', 700 + dx));
+      },
+      doubleClick: (side: 'left' | 'right') => edge[side].dispatchEvent(at('dblclick', 700)),
+      close(): void {
+        shell.dispose();
+        root.remove();
+      },
+    };
+  }
+
+  function reopened(store: Map<string, string>, page: { close(): void }, width: number) {
+    page.close();
+    return openPage(store, width);
+  }
+
+  it('are saved as the edge is let go, once and not on every move, and come back on a reload', () => {
+    const store = new Map<string, string>();
+    const writes: string[] = [];
+    let page = openPage(store, 1400, writes);
+    writes.length = 0;
+    page.drag('left', 110, () => expect(writes).toEqual([]));
+    expect(writes.filter((k) => k === LAYOUT_STORAGE_KEY)).toHaveLength(1);
+    expect(page.widths()).toEqual([374, 974, 0]);
+    page = reopened(store, page, 1400);
+    expect(page.widths()).toEqual([374, 974, 0]);
+    page.close();
+  });
+
+  // 1400 − 2 × 52 leaves 1296 for the three, so every one of these ends with the secondary narrowed or
+  // the editor under 640px: what the window would arrange by itself is not what the person left.
+  it.each([
+    ['the primary wider', 'left', 110, [374, 530, 392]],
+    ['the primary so wide that opening the page would fold it', 'left', 176, [440, 464, 392]],
+    ['the primary narrower', 'left', -64, [200, 704, 392]],
+    ['the secondary wider', 'right', -100, [264, 540, 492]],
+    ['the secondary narrower', 'right', 90, [264, 730, 302]],
+  ] as const)('come back as they were left with both open: %s', (_name, side, dx, left) => {
+    const store = new Map<string, string>();
+    let page = openPage(store, 1400);
+    page.shell.toggleView('schedules');
+    expect(page.widths()).toEqual([264, 640, 392]);
+    page.drag(side, dx);
+    expect(page.widths()).toEqual(left);
+    page = reopened(store, page, 1400);
+    expect(page.widths()).toEqual(left);
+    page.shell.layout(1400, 700);
+    expect(page.widths()).toEqual(left);
+    page.close();
+  });
+
+  it('go back to the default on a double-click, whichever side of it they were, and stay there', () => {
+    const store = new Map<string, string>();
+    let page = openPage(store, 1700);
+    page.shell.toggleView('schedules');
+    for (const dx of [110, -64]) {
+      page.drag('left', dx);
+      page.doubleClick('left');
+      expect(page.widths()).toEqual([264, 852, 480]);
+      page = reopened(store, page, 1700);
+      expect(page.widths()).toEqual([264, 852, 480]);
+    }
+    page.drag('right', 180);
+    expect(page.widths()).toEqual([264, 1032, 300]);
+    page.doubleClick('right');
+    page = reopened(store, page, 1700);
+    expect(page.widths()).toEqual([264, 852, 480]);
+    page.close();
+  });
+
+  it('are not the narrower ones a small window shows, saved or not, and are back when it widens', () => {
+    const store = new Map<string, string>();
+    let page = openPage(store, 1700);
+    page.shell.toggleView('schedules');
+    page.drag('right', -120);
+    expect(page.widths()).toEqual([264, 732, 600]);
+
+    page.shell.layout(1400, 900);
+    expect(page.widths()).toEqual([264, 640, 392]);
+    // Neither saving there, nor a click on the edge, nor moving the other edge makes 392 the person's.
+    page.shell.saveLayout();
+    page.drag('right', 0);
+    page.drag('left', 36);
+    expect(page.widths()).toEqual([300, 604, 392]);
+    page = reopened(store, page, 1400);
+    expect(page.widths()).toEqual([300, 604, 392]);
+    page.shell.layout(1700, 900);
+    expect(page.widths()).toEqual([300, 696, 600]);
+
+    // Narrower than the window they were set in: the editor's 640px again, then the primary folds.
+    page.shell.layout(1360, 900);
+    expect(page.widths()).toEqual([300, 640, 316]);
+    page.shell.layout(1300, 900);
+    expect(page.widths()).toEqual([0, 596, 600]);
+    page.shell.layout(1700, 900);
+    expect(page.widths()).toEqual([300, 696, 600]);
+    page.close();
+  });
+
+  it('survive a window too small for them and the editor, where the primary folds or is opened anyway', () => {
+    const store = new Map<string, string>();
+    const page = openPage(store, 1100);
+    page.shell.toggleView('schedules');
+    expect(page.widths()).toEqual([0, 516, 480]);
+    page.shell.toggleView('schedules');
+    expect(page.widths()).toEqual([264, 784, 0]);
+
+    page.shell.layout(1800, 900);
+    page.shell.toggleView('schedules');
+    page.drag('left', 200);
+    page.drag('right', -200);
+    expect(page.widths()).toEqual([464, 552, 680]);
+    page.shell.layout(1024, 900);
+    expect(page.widths()).toEqual([0, 320, 600]);
+    page.shell.setPartVisible('sidebar', true);
+    expect(page.widths()).toEqual([336, 320, 264]);
+    page.shell.layout(1800, 900);
+    expect(page.widths()).toEqual([464, 552, 680]);
+    page.close();
+
+    // A view moved across opens the other side without the shell being asked for the room.
+    const other = openPage(new Map(), 1100);
+    other.shell.dock.movePanel('topics', { part: 'secondary' });
+    other.shell.layout(1700, 900);
+    expect(other.widths()).toEqual([264, 852, 480]);
+    other.close();
+  });
+
+  it('are left alone by the same browser at a phone\'s width, drawers opened and all', () => {
+    const store = new Map<string, string>();
+    let page = openPage(store, 1700);
+    page.shell.toggleView('schedules');
+    page.drag('left', 110);
+    page.drag('right', -40);
+    expect(page.widths()).toEqual([374, 702, 520]);
+
+    page = reopened(store, page, 390);
+    for (const part of ['sidebar', 'secondary'] as const) {
+      page.shell.setPartVisible(part, true);
+      page.shell.setPartVisible(part, false);
+    }
+    page = reopened(store, page, 1700);
+    page.shell.setPartVisible('sidebar', true);
+    page.shell.setPartVisible('secondary', true);
+    expect(page.widths()).toEqual([374, 702, 520]);
+    page.close();
+  });
+});
+
 describe('the title over a view', () => {
   const SIZE = { initialWidth: 1600, initialHeight: 900 };
   let lang: 'en' | 'zh' = 'en';
