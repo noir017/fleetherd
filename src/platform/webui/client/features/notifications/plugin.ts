@@ -42,7 +42,7 @@ export function createNotificationsPlugin(deps: NotificationsPluginDeps = {}): W
 
       ctx.views.register({
         id: NOTIFICATIONS_VIEW_ID,
-        title: tr('notifications.title'),
+        title: () => tr('notifications.title'),
         icon: 'bell',
         part: 'secondary',
         component: () => {

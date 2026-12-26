@@ -1105,14 +1105,14 @@ function registerTopicCommands(rt: TopicsRuntime): void {
 function registerTopicsViews(rt: TopicsRuntime): void {
   rt.ctx.views.register({
     id: 'topics',
-    title: tr('sidebar.topics'),
+    title: () => tr('sidebar.topics'),
     icon: 'chat',
     part: 'sidebar',
     component: () => createTopicsView(rt, 'topics'),
   });
   rt.ctx.views.register({
     id: STARRED_VIEW_ID,
-    title: tr('sidebar.starred'),
+    title: () => tr('sidebar.starred'),
     icon: 'star',
     part: 'sidebar',
     component: () => createTopicsView(rt, 'starred'),

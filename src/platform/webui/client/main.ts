@@ -52,7 +52,7 @@ import {
 import { PluginManager } from './plugins/host.js';
 import { ExternalPluginLoader, type PluginLoadFailure } from './plugins/loader.js';
 import { createExtrasLoader } from './plugins/lazy-extras.js';
-import { ContributionRegistry, WebuiEventBus } from './plugins/registry.js';
+import { ContributionRegistry, titleText, WebuiEventBus } from './plugins/registry.js';
 import { createApiClient, pageFetch, post, setUnauthorizedListener, type ApiClient } from './services/api.js';
 import { readBootConfig, type BootConfig } from './services/boot.js';
 import {
@@ -2349,7 +2349,7 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       getTopicTools: (topic) =>
         registry.listAvailableTopicTools(topic).map((tool) => ({
           id: tool.id,
-          title: tool.title,
+          title: titleText(tool.title),
           icon: tool.icon,
           active:
             shell.isPartVisible(tool.defaultPart) &&
@@ -3949,6 +3949,7 @@ function wireShellEventsAndLocale(rt: AppRuntime): void {
       s.editor?.refreshHeader();
     }
     shell.statusBarApi.refresh();
+    shell.refreshViewTitles();
     shell.refreshMobileTabs();
     syncMobileMoreState(rt);
   });
