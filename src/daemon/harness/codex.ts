@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { instructionsHome } from '../../config/instructions.js';
 import { tCli } from '../../core/i18n/cli.js';
-import { parseEnvJsonObject, type HarnessProfile, type SkillHome } from './profile.js';
+import { agentHome, parseEnvJsonObject, type HarnessProfile, type SkillHome } from './profile.js';
 
 /** The codex features that are a shell. Off, codex has no way to read or run anything (AGENTS.md invariant 8). */
 const CODEX_NO_SHELL = { shell_tool: false, unified_exec: false };
@@ -17,6 +17,15 @@ export const codexProfile: HarnessProfile = {
   launch: (def) => ({ command: 'codex-acp', args: [...def.args] }),
   supportsTruncatedFork: true,
   compactionUpdates: true,
+  quota: {
+    // Push-only over ACP (`quota/status_update` / `quota/status`), keyed by the Codex home (its auth.json).
+    key: (def) => {
+      const codexHome = def.env['CODEX_HOME']?.trim();
+      if (codexHome) return def.host ? `${def.host}:${codexHome}` : codexHome;
+      const home = def.host ? `${def.host}:${def.env['HOME'] ?? '~'}` : agentHome(def);
+      return `${home}\0codex`;
+    },
+  },
   reviewIsolation: {
     kind: 'acp',
     build: (def, base) => {

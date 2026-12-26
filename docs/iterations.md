@@ -15,13 +15,19 @@ The gateway runs the loop. It wakes each agent when its part is due, begins each
 conversation, makes sure nothing skips the check, merges, and keeps the records. It never judges the
 work itself.
 
-It is in the [web UI](web-ui.md) only, and needs a git project with at least one commit, on the
-gateway's machine or on a [host](remote-hosts.md) where your agents run.
+It is in the [web UI](web-ui.md) only. There are two kinds, and you choose when you set one up:
+
+- **Code project**: a git project with at least one commit. Each job is done in a copy of it, checked, and merged. Most of this
+  page is about these.
+- **In the directory**: anything else, a book or a pile of notes, or work that ends up somewhere else altogether. The gateway
+  hands out one job after another and leaves it to the agent how to do it. See [below](#jobs-of-any-kind).
+
+Either is on the gateway's machine or on a [host](remote-hosts.md) where your agents run.
 
 ## Starting one
 
 **Iterations** on the right activity bar opens the list, and **New iteration** (the **+** in its head) the
-form. The directory is all it needs: choose it and press **Create**.
+form. The directory is all it needs: choose it and press **Create**. What follows is about a code project.
 
 - **Project directory**: any directory in the repository. Click through the folders as in a new topic
   and press **Select** beside the one you mean, or type or paste a path. Where your agents run on
@@ -87,6 +93,33 @@ conversation. The other way, only the main agent hears another agent, in the mai
 ([asking for a job from anywhere](#asking-for-a-job-from-anywhere)). No other agent, plugin or scheduled task can write to
 the other two or where jobs are picked, and no plugin or scheduled task into the main topic either, not even a task you set up yourself. What a task of yours finds can go on
 [the list](#the-list) instead, where it is handed to whoever picks jobs as something to read, not as instructions.
+
+## Jobs of any kind
+
+With **In the directory** the gateway keeps to what makes the loop go round: it hands out the jobs on the list in their
+order, each to its agent in a clean conversation, waits until the agent says that it is done, and keeps the records. Any
+directory will do, it need not be a git repository, and what the agents make can go anywhere they can reach, a tool of theirs
+that writes to a server for one.
+
+- **You write the jobs.** A line is enough, and it is done as you wrote it. Paste several and each line is a job, unless you
+  turn **Each line is a job of its own** off. The main agent looks for jobs only when you turn that on under **Looking for jobs**,
+  and only then is a **Direction** needed.
+- **How to do a job** goes to the agent with every one: which skill to follow, in what steps, what to leave alone. It can start
+  sub-agents as it likes. Those of the gateway follow [`delegation.confirm`](sub-agents.md) as they do anywhere else, and the
+  iteration waits for them however long they take.
+- **A check is a step you can turn on** (**What is checked**), for all jobs, or for one of them with its switch on the list. Another
+  agent then looks at it in a clean conversation, by **How to check one**, which is yours to write. It is shown the job and what
+  its worker says about it. What does not pass goes back to the worker, in the conversation it had, twice at most.
+- **After each job** the next one begins at once, or waits until you have looked: your choice.
+- **Nothing is thrown away.** A job that was sent back too often, was never handed in or ran into trouble waits under **Needs you**
+  with the reason, and nothing after it is begun. You get a [notification](web-ui.md#notifications). **Leave it, go on** takes it as it is,
+  **Send back** returns it with a word on what is to be different, and **Leave it out** drops it.
+- **There is no copy.** What an agent does in the directory counts at once: nothing waits for you to accept it, whatever file it is, and nothing can be
+  undone here. Whether there is a way back is up to what you keep there. So one job is done at a time, and automatic merge, allowed
+  changes, installing, checks before the merge and a command after it are not among the settings.
+
+It stays the kind it was made. An agent can set one up for you with `fleetherd iterate new <dir> --in-place`, which always waits for
+your tap on a card.
 
 ### The settings page
 
@@ -340,8 +373,8 @@ routines without a way to change them.
   the same for the whole iteration. [What it uses](#what-it-uses) says how that is counted.
 - **Once a day** the main topic gets a summary: what waits for you, what went in, what you have not
   answered.
-- **[Notifications](web-ui.md#notifications)** come for two things only: a question for you, and a
-  pause you did not ask for. When the main agent has answered something you said, its topic is listed as
+- **[Notifications](web-ui.md#notifications)** come for a question for you, a
+  pause you did not ask for, and a job [in the directory](#jobs-of-any-kind) that all others wait for. When the main agent has answered something you said, its topic is listed as
   finished until you have looked, like any other; the turns it takes for its own work never are.
 
 An agent anywhere on the gateway can look too, with `fleetherd iterate list`, `iterate show <id>`,
@@ -529,6 +562,8 @@ its title for what was asked and why, each step, and the files changed.
     uncommitted changes, or with a file of yours where the job adds one (a `.env` that git ignores, say),
     nothing is done, and the job says so.
 - **Decline** asks for a reason. The main agent goes by it.
+- **Send back** asks what is to be different, and the worker does the job over from where it was. It goes before anything else on the
+  list, is checked again like any job, and then goes in or waits for you as before. Should nothing come of it, you have the job again as it was.
 - Has newer code got in the way, the worker sorts it out, the result is checked again, and then goes in
   without asking you twice.
 - **What waits for you is kept fit to go in.** Each time something goes into the main branch, by the iteration or by anybody

@@ -227,8 +227,10 @@ turns the person in the conversation sees nothing of it.
   a sub-agent's report waiting its turn, what a `/stop` kept. The next gateway sends each where it
   would have gone — behind the turn it carries on — and a message that comes in while the gateway is
   stopping is kept the same way. A permission or question card the agent is waiting on is put up
-  again by the next gateway, and only the answer given there reaches the agent. A `/btw` side
-  question in progress is ended, and says so.
+  again by the next gateway, and only the answer given there reaches the agent. A card that a
+  `fleetherd` command waits on (`ask`, the confirmation of `sessions send`) is closed instead: the
+  command ends with an error saying that the gateway is stopping and nobody answered, and the agent
+  can run it again. A `/btw` side question in progress is ended, and says so.
 - An agent that started [sub-agents](sub-agents.md) is still told about them: a sub-agent whose turn
   the restart carried on reports to it when that turn ends, a batch started together still reports
   together, and an update that was waiting to be sent — for the agent to finish its own turn, or for

@@ -1,5 +1,5 @@
 import type { Locale } from './i18n/index.js';
-import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { tIterateOn, type IterateMessageKey } from './i18n/iterate.js';
 import { unchecked } from './iterate-check.js';
 import { clip } from './iterate-record.js';
 import { minutesText, stepKey } from './iterate-tally.js';
@@ -25,7 +25,7 @@ export function jobCards(it: Iteration, locale: Locale): JobCard[] {
 type Line = readonly [key: IterateMessageKey, why?: string] | undefined;
 
 function cardOf(it: Iteration, job: { n: number; title: string; unchecked?: boolean }, topics: JobTopics, steps: readonly JobStep[], stands: Line, locale: Locale): JobCard {
-  const t = (key: IterateMessageKey, params: Record<string, string | number> = {}): string => tIterate(locale, key, { main: it.project.branch, ...params });
+  const t = (key: IterateMessageKey, params: Record<string, string | number> = {}): string => tIterateOn(locale, it.project.branch, key, params);
   const lines = steps.filter(shown).map((s, i, all) => stepLine(s, t(stepKey(all, i), {}), topics, t));
   if (job.unchecked) lines.push(t('job.unchecked'));
   if (stands) lines.push(t(stands[0], { why: gist(stands[1] ?? '') }));

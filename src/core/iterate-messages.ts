@@ -1,8 +1,9 @@
 import { fenced } from './code-fence.js';
 import type { Locale } from './i18n/index.js';
-import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { tIterate, tIterateOn, type IterateMessageKey } from './i18n/iterate.js';
 import {
   askedOf,
+  inPlace,
   ITERATE,
   jobOf,
   knownPage,
@@ -23,7 +24,7 @@ import type { Say } from './iterate-reduce.js';
 import { noteOf } from './iterate-tally.js';
 import { joined, oneLine, section } from './iterate-text.js';
 import { jobUsageText } from './iterate-usage.js';
-import { added, aloneText, checkMessage, placesText, workMessage, workNudge } from './iterate-work.js';
+import { added, aloneText, checkHere, checkMessage, placesText, workMessage } from './iterate-work.js';
 import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
 
 /**
@@ -50,8 +51,7 @@ type Say1 = (key: IterateMessageKey, params?: Record<string, string | number>) =
 /** The whole text an agent is handed for a `send` step. */
 export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; n?: number; kind: TurnKind }, ctx: MessageContext): string {
   const t: Say1 = (key, params) =>
-    tIterate(ctx.locale, key, {
-      main: it.project.branch,
+    tIterateOn(ctx.locale, it.project.branch, key, {
       max: ITERATE.pageChars,
       mainDir: ctx.mainDir,
       evidenceDir: ctx.evidenceDir,
@@ -115,17 +115,18 @@ function workerMessage(it: Iteration, { n, kind }: { n?: number; kind: TurnKind 
   const { only } = it.settings;
   const job = askedOf(item);
   const task = workMessage({ job, added: sentOf(item), files: ctx.rules, rules: it.settings.rules?.work, only, alone, itemBranch: ctx.itemBranch, branch, locale: ctx.locale });
-  if (kind === 'nudge') return joined([nudgeText(it, item, ctx, t), alone ? t('work.again') : '']);
-  if (kind !== 'redo' && kind !== 'outside' && kind !== 'conflict' && kind !== 'broken') return task;
+  const here = inPlace(it);
+  if (kind === 'nudge') return joined([nudgeText(it, item, ctx, t), alone && !here ? t('work.again') : '']);
+  if (kind !== 'redo' && kind !== 'outside' && kind !== 'conflict' && kind !== 'broken' && kind !== 'back') return task;
   const note = workNote(it, item);
   const over = overText(kind, item, { note, only: placesText(only ?? []) }, t);
   // Taken back off the shelf: a clean conversation, which has not seen the job.
-  if (item.rework && kind !== 'redo' && kind !== 'outside') return joined([task, '---', over]);
-  return joined([over, alone ? aloneText(job.verify, ctx.locale) : '']);
+  if (item.rework && kind !== 'redo' && kind !== 'outside' && !here) return joined([task, '---', over]);
+  return joined([over, alone && !here ? aloneText(job.verify, ctx.locale) : '']);
 }
 
 /** Why it has the job back. */
-function overText(kind: 'redo' | 'outside' | 'conflict' | 'broken', item: IterateItem, { note, only }: { note: string; only: string }, t: Say1): string {
+function overText(kind: 'redo' | 'outside' | 'conflict' | 'broken' | 'back', item: IterateItem, { note, only }: { note: string; only: string }, t: Say1): string {
   if (kind === 'redo') return t('worker.redo', { note: withoutNotes(note) });
   if (kind === 'outside') return t('worker.outside', { note, only, base: item.base ?? '' });
   return t(kind === 'broken' && unchecked(item) ? 'work.broken' : `worker.${kind}`, { note });
@@ -135,10 +136,14 @@ const workNote = (it: Iteration, item: IterateItem): string => turnOf(it, 'worke
 
 function nudgeText(it: Iteration, item: IterateItem, ctx: MessageContext, t: Say1): string {
   const nudge = turnOf(it, 'worker')?.nudge;
-  return nudge === 'dirty' || nudge === 'broke' ? t(`worker.${nudge}`, { note: workNote(it, item) }) : workNudge(ctx.locale);
+  return nudge === 'dirty' || nudge === 'broke' ? t(`worker.${nudge}`, { note: workNote(it, item) }) : t('work.commit');
 }
 
 const sentOf = (item: IterateItem): string[] | undefined => item.added?.slice(-ITERATE.records).map((text) => clip(text, ITERATE.wordChars));
+
+function checkInPlace(it: Iteration, item: IterateItem, handIn: string, t: Say1): string {
+  return checkHere({ job: askedOf(item), added: sentOf(item), direction: it.direction.text, rules: it.settings.rules?.check, said: item.handed?.text, previous: item.redo && withoutNotes(item.redo), handIn }, t);
+}
 
 function reviewerMessage(it: Iteration, { n, kind }: { n?: number; kind: TurnKind }, ctx: MessageContext, t: Say1): string {
   const item = jobOf(it, n);
@@ -149,6 +154,7 @@ function reviewerMessage(it: Iteration, { n, kind }: { n?: number; kind: TurnKin
     const turn = turnOf(it, 'reviewer', item.n);
     return joined([turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), turn?.note ?? '', handIn]);
   }
+  if (inPlace(it)) return checkInPlace(it, item, handIn, t);
   const body = t('reviewer.body', {
     task: joined([section(t('worker.what'), what, 2), section(t('worker.evidence'), evidence, 2), section(t('worker.done'), done, 2), added(sentOf(item), t, 2)]),
     direction: it.direction.text || t('main.directionEmpty'),
@@ -179,7 +185,8 @@ export function sayText(it: Iteration, say: Say, locale: Locale): string {
     });
   }
   if (say.kind === 'draftFailed' || say.kind === 'afterFailed') return tIterate(locale, `say.${say.kind}`, { note: say.note });
-  const why = tIterate(locale, `pause.${say.why}`, { count: say.count ?? 0, main: it.project.branch });
+  if (say.kind === 'held') return tIterate(locale, say.note === undefined ? 'say.held' : 'say.heldStuck', { n: say.n, title: say.title, note: say.note ?? '' });
+  const why = tIterateOn(locale, it.project.branch, `pause.${say.why}`, { count: say.count ?? 0 });
   return tIterate(locale, 'say.paused', { why, note: say.note ? `\n\n${say.note}` : '' });
 }
 
@@ -209,8 +216,8 @@ export function recordLine(r: IterateRecord, t: Say1, name = r.key.startsWith('r
 const outcomeKey = ({ outcome, unchecked: alone }: IterateRecord): IterateMessageKey => (alone && (outcome === 'waiting' || outcome === 'landed' || outcome === 'rejected') ? `outcome.${outcome}Alone` : `outcome.${outcome}`);
 
 /** `iterate records`: one line each, newest first; the older ones only with `all`. `id` is what the command was given. */
-export function recordsText(records: readonly IterateRecord[], o: { branch: string; locale: Locale; all?: boolean; id?: string }): string {
-  const t: Say1 = (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
+export function recordsText(records: readonly IterateRecord[], o: { branch: string | undefined; locale: Locale; all?: boolean; id?: string }): string {
+  const t: Say1 = (key, params) => tIterateOn(o.locale, o.branch, key, params);
   const newest = [...records].reverse();
   const listed = o.all ? newest : newest.slice(0, ITERATE.recordsListed);
   const left = newest.length - listed.length;
@@ -219,8 +226,8 @@ export function recordsText(records: readonly IterateRecord[], o: { branch: stri
 }
 
 /** `iterate records 12`: everything there is about one. */
-export function recordText(r: IterateRecord, o: { branch: string; locale: Locale; tz: string; evidenceDir: string; reason?: string }): string {
-  const t: Say1 = (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
+export function recordText(r: IterateRecord, o: { branch: string | undefined; locale: Locale; tz: string; evidenceDir: string; reason?: string }): string {
+  const t: Say1 = (key, params) => tIterateOn(o.locale, o.branch, key, params);
   const { reason, from } = reasonOf(r, o.reason);
   const facts = [
     t('record.outcome', { outcome: t(outcomeKey(r)) }),
@@ -314,7 +321,7 @@ export function cardDue(it: Iteration, now: number, tz: string): string | undefi
 export function cardText(it: Iteration, day: string, locale: Locale): string | undefined {
   const since = it.card?.at ?? it.createdAt;
   const list = (key: IterateMessageKey, lines: string[]): string =>
-    lines.length ? `${tIterate(locale, key, { count: lines.length, main: it.project.branch })}\n${lines.join('\n')}` : '';
+    lines.length ? `${tIterateOn(locale, it.project.branch, key, { count: lines.length })}\n${lines.join('\n')}` : '';
   const alone = (is = false): string => (is ? tIterate(locale, 'card.unchecked') : '');
   const body = joined([
     list('card.waiting', waitingItems(it).map((i) => `- #${i.n} ${i.title}${alone(unchecked(i))}`)),

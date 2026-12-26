@@ -1,18 +1,22 @@
 import type { ConversationAddress, TurnUsage } from '../types.js';
 import {
   askedOf,
+  handedAt,
   ITERATE,
   idle,
+  inPlace,
   jobOf,
   knownPage,
   lineNo,
   lineOf,
   linesOf,
+  needsDirection,
   outOfPlace,
   owedAt,
   owedOf,
   postOf,
   roleAt,
+  settingsFor,
   settingsWith,
   several,
   topicIds,
@@ -36,6 +40,7 @@ import {
   type Iteration,
   type JobPlaces,
   type JobRole,
+  type JobText,
   type LinePhase,
   type MainDesk,
   type NudgeWhy,
@@ -54,6 +59,7 @@ import { toPick } from './iterate-due.js';
 import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, tellList, timeEntry, type Brought, type Draft as ListDraft } from './iterate-entries.js';
 import { triedOf } from './iterate-hand-in.js';
 import { byAgent } from './iterate-list.js';
+import { landsItself } from './iterate-merging.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { cameIn, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { dropRoutine, fromNow, setRoutine, takeDue, type DueNow } from './iterate-routine.js';
@@ -100,6 +106,8 @@ export type IterateEvent =
   | { type: 'skip'; n?: number; reason?: string }
   | { type: 'accept'; n: number }
   | { type: 'refuse'; n: number; reason: string }
+  /** Not as it is: one that waits for the person goes back to its worker with what they say. */
+  | { type: 'back'; n: number; text: string }
   | { type: 'direction'; text: string }
   /** The answer to a suggested direction; any other question is put aside. */
   | { type: 'dismiss'; ask: number; agree: boolean }
@@ -204,7 +212,9 @@ export type Say =
   /** Nobody is waited for any more: the person writes the direction, or asks again. */
   | { kind: 'draftFailed'; note: string }
   /** Of an iteration that has ended, which has nothing to pause. */
-  | { kind: 'afterFailed'; note: string };
+  | { kind: 'afterFailed'; note: string }
+  /** In place, where nothing else is begun until the person has said what becomes of that job: it is done, or with a `note` it got no further. */
+  | { kind: 'held'; n: number; title: string; note?: string };
 
 export interface Reduced {
   it: Iteration;
@@ -229,7 +239,7 @@ export function reduce(it: Iteration, ev: IterateEvent, now: number): Reduced {
 
 const ON: Handlers = {
   start: (d) => {
-    if (d.it.status !== 'draft' || !d.it.direction.text) return;
+    if (d.it.status !== 'draft' || (!d.it.direction.text && needsDirection(d.it))) return;
     d.it.status = 'running';
     // What the draft was unsure of: the person has been through the page.
     d.it.asks = [];
@@ -278,6 +288,7 @@ const ON: Handlers = {
     const item = waitingItems(d.it).find((i) => i.n === ev.n);
     if (!item) return;
     waitOver(item, d.now);
+    if (inPlace(d.it)) return doneHere(d, item);
     item.shelf = 'accepted';
     item.accepted = true;
     delete item.note;
@@ -291,6 +302,16 @@ const ON: Handlers = {
     record(d, item, 'refused', ev.reason);
     finished(d, item, 'refused', ev.reason);
     if (d.it.rest?.why === 'none') delete d.it.rest;
+  },
+  back: (d, ev) => {
+    const item = waitingItems(d.it).find((i) => i.n === ev.n);
+    if (!item) return;
+    said(d, { at: d.now, text: ev.text, role: 'worker', about: { kind: 'item', n: item.n } });
+    waitOver(item, d.now);
+    Object.assign(item, withAdded(item, ev.text), { shelf: 'rework', rework: 'back', note: clip(ev.text, ITERATE.noteChars), redo: clip(ev.text, ITERATE.noteChars), sentBack: 0, conflicts: 0, rechecks: 0 });
+    // Should nothing come of it they have this one again, which they could have taken.
+    if (item.commit && !inPlace(d.it)) item.passed = { commit: item.commit, ...(item.files ? { files: item.files } : {}), ...(item.verdict ? { verdict: item.verdict } : {}), why: item.note! };
+    for (const key of ['verdict', 'accepted', 'doneAt'] as const) delete item[key];
   },
   pick: (d, ev) => {
     if (d.it.status === 'running' && !d.it.pick) openPicking(d, ev.may);
@@ -309,7 +330,7 @@ const ON: Handlers = {
     if (ev.agree) setDirection(d, ask.direction, 'main');
     said(d, { at: d.now, text: '', about: { kind: ev.agree ? 'agreed' : 'declined' } });
   },
-  add: (d, ev) => void addEntry(d, { source: 'person', words: ev.text, ...(ev.at !== undefined ? { notBefore: ev.at } : {}) }),
+  add: (d, ev) => void addEntry(d, { source: 'person', ...asGiven(d.it, ev.text), ...(ev.at !== undefined ? { notBefore: ev.at } : {}) }),
   bring: (d, ev) => {
     if (d.it.status !== 'ended') bringEntry(d, ev);
   },
@@ -330,7 +351,7 @@ const ON: Handlers = {
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
     const [was, looked] = [cronOf(d.it), JSON.stringify(d.it.settings.look)];
-    d.it.settings = settingsWith(d.it.settings, ev.settings);
+    d.it.settings = settingsFor(d.it.project, settingsWith(d.it.settings, ev.settings));
     const cron = cronOf(d.it);
     if (cron === undefined) delete d.it.looks;
     else if (cron !== was) d.it.looks = { since: d.now };
@@ -584,7 +605,10 @@ function begin(d: Draft, item: IterateEntry): void {
   toEnd(it, item);
   const under: IterateLine = { n: item.n, phase: 'prepare', fails: 0, gen: 0 };
   it.lines = [...it.lines, under];
-  moved(d, under);
+  // There is nothing to get ready in the project itself.
+  if (!inPlace(it)) return moved(d, under);
+  item.base = '';
+  goOn(d, item, 'work', turnFor('worker', item.rework ?? 'opening'));
 }
 
 /** The line a job is taken up on: where it was before, or else the first that is free. */
@@ -645,7 +669,7 @@ function settle(d: Draft): void {
 // ── What is handed in ──
 
 function takeHandIn(d: Draft, hand: TakenHandIn, { from = 'pick', n, evidence = [] }: Pick<Extract<IterateEvent, { type: 'handIn' }>, 'from' | 'n' | 'evidence'>): void {
-  const { it, now } = d;
+  const { it } = d;
   switch (hand.kind) {
     case 'next':
     case 'none':
@@ -657,17 +681,12 @@ function takeHandIn(d: Draft, hand: TakenHandIn, { from = 'pick', n, evidence = 
       return void moveEntry(d, hand.n, hand.to);
     case 'pause':
       return it.status === 'running' ? pause(d, 'main', hand.why && clip(hand.why, ITERATE.noteChars)) : undefined;
-    case 'unneeded':
-      return unneeded(d, onLine(it, n), hand.why);
     case 'ask':
       return asks(d, hand, from);
-    case 'verdict': {
-      const item = onLine(it, n);
-      if (!item?.commit) return;
-      item.verdict = { commit: item.commit, verdict: hand.verdict, reason: hand.reason, evidence, at: now };
-      addNotes(d, hand.notes ?? []);
-      return;
-    }
+    case 'unneeded':
+    case 'done':
+    case 'verdict':
+      return takeOfJob(d, onLine(it, n), hand, evidence);
     default: {
       const _exhaustive: never = hand;
       throw new Error(`unknown hand-in: ${JSON.stringify(_exhaustive)}`);
@@ -675,12 +694,28 @@ function takeHandIn(d: Draft, hand: TakenHandIn, { from = 'pick', n, evidence = 
   }
 }
 
+/** What its worker or its checker says of a job. */
+function takeOfJob(d: Draft, item: IterateEntry | undefined, hand: Extract<TakenHandIn, { kind: 'unneeded' | 'done' | 'verdict' }>, evidence: EvidenceFile[]): void {
+  if (hand.kind === 'unneeded') return unneeded(d, item, hand.why);
+  if (!item) return;
+  if (hand.kind === 'done') {
+    item.handed = { n: (item.handed?.n ?? 0) + 1, text: clip(hand.text, ITERATE.fieldChars) };
+    return;
+  }
+  if (!item.commit) return;
+  item.verdict = { commit: item.commit, verdict: hand.verdict, reason: hand.reason, evidence, at: d.now };
+  addNotes(d, hand.notes ?? []);
+}
+
 /** From the topic where the main agent talks with the person: no picking has it, and what comes of it is on the list at once. */
 function takeTalked(d: Draft, hand: Extract<HandIn, { kind: 'decline' | 'add' }>): void {
-  if (hand.kind === 'add') addEntry(d, { source: 'main', ...(hand.job ? { job: hand.job } : { words: hand.text ?? '' }) });
+  if (hand.kind === 'add') addEntry(d, { source: 'main', ...(hand.job ? { job: hand.job } : asGiven(d.it, hand.text ?? '')) });
   else if (hand.n === undefined) ruleOut(d, hand);
   else crossEntry(d, hand.n, hand.why);
 }
+
+/** A sentence for the list. In place it is the job as it stands; elsewhere it is written out first. */
+const asGiven = (it: Iteration, text: string): { words: string } | { job: JobText } => (inPlace(it) ? { job: { what: text, evidence: '', done: '', verify: '' } } : { words: text });
 
 function asks(d: Draft, hand: Extract<HandIn, { kind: 'ask' }>, from: MainDesk): void {
   const { it, now } = d;
@@ -801,9 +836,13 @@ const spentRetries = (owed: Owed): boolean => owed.fails >= ITERATE.retryMs.leng
 /** The worker's copy is past where this turn began. */
 export const committed = (job: Pick<IterateItem, 'base' | 'commit'> | undefined, ev: { head?: string }): boolean => ev.head !== undefined && ev.head !== job?.base && ev.head !== job?.commit;
 
-/** What was due from it is on record. Never for the worker: what it committed before its turn broke off may be half of the job. */
+/** Its worker said that it is done, and that is not under check yet. */
+const isDone = (item: IterateItem | undefined): boolean => item?.handed !== undefined && handedAt(item) !== item.commit;
+
+/** What was due from it is on record. For the worker only what it said in so many words: what it committed before its turn broke off may be half of the job. */
 export function handedIn(it: Iteration, desk: Desk, n?: number): boolean {
   if (desk === 'pick') return it.pick?.took !== undefined;
+  if (desk === 'worker') return isDone(jobOf(it, n));
   const item = desk === 'reviewer' ? jobOf(it, n) : undefined;
   return item?.verdict !== undefined && item.verdict.commit === item.commit;
 }
@@ -857,7 +896,7 @@ function workerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, 
   // Reminded once: what is still lying about then is not part of the commit under check.
   if (ev.dirty?.length && turn.nudge !== 'dirty' && turn.nudges < ITERATE.nudges.worker) return remind(d, line, turn, 'dirty', { note: ev.dirty.slice(0, 20).join('\n') });
   const out = outOfPlace(d.it.settings, ev.files).join(', ');
-  stepOver(item, ev.at ?? d.now, out ? 'outside' : undefined, out);
+  stepOver(item, ev.at ?? d.now, out ? 'outside' : undefined, out || item.handed?.text);
   committedAt(d, item, ev.head, ev.files);
   const said = triedOf(ev.reply);
   const phase = lineOf(d.it, item.n)?.phase;
@@ -882,7 +921,31 @@ function committedAt(d: Draft, item: IterateEntry, commit: string, files: string
   const out = outOfPlace(d.it.settings, item.files);
   if (out.length) return sendBack(d, item, 'outside', out.join(', '));
   if (needsCheck(d.it.settings, item)) toCheck(d, item);
-  else goOn(d, item, 'merge');
+  else passOn(d, item);
+}
+
+/** Nothing more is to be found out about it. In place that is all there is to do. */
+function passOn(d: Draft, item: IterateEntry): void {
+  if (!inPlace(d.it)) return goOn(d, item, 'merge');
+  if (landsItself(d.it, item)) return doneHere(d, item);
+  shelve(d, item, 'waiting');
+  d.say.push({ kind: 'held', n: item.n, title: item.title });
+}
+
+/** In place: over, and the next one may begin. */
+function doneHere(d: Draft, item: IterateEntry): void {
+  fruitful(d.it);
+  if (lineOf(d.it, item.n)) return closeItem(d, item, 'landed');
+  takeOff(d.it, item);
+  record(d, item, 'landed');
+  finished(d, item, 'landed');
+}
+
+/** In place what was done of it is there, whatever came of it, and the next one may build on it: nothing goes on before the person has looked. */
+function stuck(d: Draft, item: IterateEntry, note: string | undefined): void {
+  cutShort(item, d.now);
+  shelve(d, item, 'blocked', note?.trim() || '-');
+  d.say.push({ kind: 'held', n: item.n, title: item.title, note: item.note! });
 }
 
 function toCheck(d: Draft, item: IterateEntry): void {
@@ -898,7 +961,7 @@ function checkOrNot(d: Draft, item: IterateEntry | undefined): void {
   cutShort(item, d.now);
   if (phase === 'merge') return toCheck(d, item);
   goesAlone(item);
-  goOn(d, item, 'merge');
+  passOn(d, item);
 }
 
 function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, item: IterateEntry): void {
@@ -914,9 +977,9 @@ function reviewerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn
   if (v.verdict !== 'pass') stepOver(item, at, v.verdict, v.reason);
   if (v.verdict === 'drop') return drop(d, item, 'rejected', v.reason);
   if (v.verdict === 'redo') return sendBack(d, item, 'redo', v.reason);
-  if (v.evidence.length > 0) {
+  if (v.evidence.length > 0 || inPlace(d.it)) {
     stepOver(item, at, undefined, v.reason);
-    return goOn(d, item, 'merge');
+    return passOn(d, item);
   }
   delete item.verdict;
   remind(d, line, turn, 'evidence');
@@ -988,6 +1051,7 @@ function giveUp(d: Draft, owed: Owed, note: string): void {
 /** The job is over without reaching the shelf. */
 function drop(d: Draft, item: IterateEntry | undefined, outcome: 'rejected' | 'empty' | 'skipped' | 'conflict' | 'trouble', note?: string): void {
   if (!item) return;
+  if (inPlace(d.it) && outcome !== 'skipped') return stuck(d, item, note);
   d.it.troubles = outcome === 'trouble' ? d.it.troubles + 1 : outcome === 'skipped' ? d.it.troubles : 0;
   // Called off by the person, it says nothing about how the others came out.
   if (outcome !== 'skipped') fruitless(d);

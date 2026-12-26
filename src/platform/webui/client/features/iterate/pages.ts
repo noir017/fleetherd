@@ -105,7 +105,7 @@ export function renderDirection(view: DirectionView): TemplateResult {
         </section>`
       : nothing}
     <section class="it-sect it-grow" data-it-page="direction">
-      ${empty ? html`<p class="it-lead">${tr(iterateDrafting(row) ? 'iterate.draftingLead' : 'iterate.draftNone')}</p>` : nothing}
+      ${empty ? html`<p class="it-lead">${tr(iterateDrafting(row) ? 'iterate.draftingLead' : row.ready ? 'iterate.here.draftNone' : 'iterate.draftNone')}</p>` : nothing}
       ${editor('direction', draft, tr('iterate.directionHint'), actions, MAX_DIRECTION)}
       ${saveBar(draft, direction.text ? by : '', actions)}
     </section>`;

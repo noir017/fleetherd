@@ -908,12 +908,19 @@ hook, command, click, timer ─► poke ─► pump ─┬─ a turn that was ow
 a job the person took ─► land, beside it, one at a time in the copy the gateway merges in
 ```
 
+**Where jobs are done** is an `IterateSite` (`iterate-site.ts`): copies that are merged (`iterate-git.ts`), or the project's
+directory itself (`iterate-place.ts`, `inPlace`). The second gets nothing ready and merges nothing, and the gateway never looks
+at what is in it: `reduce` takes a job from `work` to `check` or straight to its end, so none of the steps, queues and looks at
+the project below is there for one. `siteOf` is either, `copiesOf` the first alone. Its agents all stand in one directory, so
+there is one line, and a job that is not over (`holdsAll`) holds up the rest.
+
 **When a turn is over** is the question that goes wrong first. A hook fires before its turn has
 unwound, one can be missed, and a restart forgets them all. So a hook only means "look in three
 seconds", everything is looked at again once a minute, and what decides is the registry: no turn, no
 open question, no automatic continue waiting, nothing being said out of turn. An agent's own
 background work is waited for half an hour at most, and only while the turn has nothing to show for
-itself. Work the agent waits on (`BackgroundTask.holds`) keeps its turn open. A server or a build it
+itself. Work the agent waits on (`BackgroundTask.holds`) keeps its turn open, and so do sub-agents it handed work to, without an end: it has a turn
+of its own when it is told of theirs (`Delegation.awaitsSubAgents`). A server or a build it
 left running does so only while nothing is committed or handed in. A hand-in ends the wait.
 
 - **A failed turn is that turn's failure, not the job's.** It is tried again after 1, 5 and 15 minutes.
@@ -1718,6 +1725,19 @@ headers, or an agent with no `ANTHROPIC_BASE_URL`, returns a `final` reading and
 until the agent is redefined. On a host, `ANTHROPIC_BASE_URL` may come from the host's own
 environment rather than the agent's definition, which is why the script, not the gateway, decides
 whether there is a relay.
+
+**codex's quota: pushed over ACP (`acp-quota.ts`).** On a ChatGPT OAuth login, `codex-acp` 2.18.0
+advertises `agentCapabilities.quota` on `initialize`, answers `quota/status` (zero token cost, backed
+by `account/rateLimits/read`), and pushes `quota/status_update` whenever `codex app-server` emits
+`account/rateLimits/updated`. Because `@agentclientprotocol/sdk` 0.29.0 does not yet carry those
+methods in its schemas, `relayQuotaUpdates` intercepts `quota/status_update` on the NDJSON stream and
+observes `agentCapabilities.quota` on the `initialize` response; when present and no `quotaCommand`
+is configured, the session requests `quota/status` once on start and forwards all updates to
+`SessionQuota.record`. Five-hour (`PT5H`) and weekly (`P7D`) windows map to `codex-5h` and
+`codex-weekly`; any USD monthly spend cap (`spend_cap` with `used`/`limit`) maps to `usd-monthly`
+with the dollar figures in `QuotaPool.detail`. The `codex` profile declares a push-only `quota`
+source keyed by `CODEX_HOME` (or the agent's home), so `QuotaHub` never polls it while still sharing
+readings across conversations and arming refill timers.
 
 ## Agent runtimes
 
@@ -2840,9 +2860,17 @@ caps `callback_data` at 64 bytes and a longer id degrades to a lossy hash. On re
 timeout the buttons are stripped and the message annotated. On 1 h timeout, the resident agent
 child process is automatically reclaimed to free system resources (either immediately if idle, or as
 soon as the turn settles). When the user later responds, the session is resumed seamlessly via
-ACP `session/load`. On shutdown every pending ask is resolved `null` so no
-caller hangs forever. While pending, an ask also holds its conversation against idle reclaim
+ACP `session/load`. While pending, an ask also holds its conversation against idle reclaim
 (`hasPendingWork`) until the ask timeout fires.
+
+**At a stop, what a command waits on ends first.** `IpcServer.stop()` waits for every connection, and a
+command's stays open until its question ends, so `stop()` calls `DaemonMenus.stopCommandAsks()` before it:
+the command (`ask`, the confirmation of `sessions send`, `iterate set` and the like) gets `GatewayStopping`,
+an error and never a yes, and its card says so. Whatever a command waits on goes through
+`DaemonContext.askButtons`, which is what puts it under this. For an agent on a host, `stop()` then waits up to
+two seconds for the command to exit (`RemoteHosts.commandsOver`): one still open at the handover is run again by
+the next process. What an agent asks itself (a permission, an elicitation) must not end here: a restart hands
+it over unanswered, and `clearAsks()` ends what is left once the platforms are down.
 
 **Harness pickers** — the bare form of an agent command (`/cc`, `/oc`) — post the agent's
 *reported* commands as buttons, never a guessed list. Names already reachable through the

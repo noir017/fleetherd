@@ -1,8 +1,10 @@
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { IterateAskedAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
+import { GatewayStopping } from './daemon-context.js';
 import { askIteration, type AskedDeps } from './iterate-asked.js';
 import { DOCS, JOB, LONG, useWorlds, willing, World } from './iterate-world.test-helpers.js';
 
@@ -10,7 +12,7 @@ import { DOCS, JOB, LONG, useWorlds, willing, World } from './iterate-world.test
 
 useWorlds();
 
-type Answer = 'yes' | 'no' | 'late' | 'typed' | 'gone' | 'broken';
+type Answer = 'yes' | 'no' | 'late' | 'typed' | 'gone' | 'broken' | 'stopping';
 interface Card {
   text: string;
   labels: string[];
@@ -55,6 +57,7 @@ class Desk {
         this.cards.push({ text, labels, acceptsText: opts?.acceptsText, thread: address.thread });
         await this.meanwhile?.();
         if (this.answer === 'broken') throw new Error('message is too long');
+        if (this.answer === 'stopping') throw new GatewayStopping();
         if (this.answer === 'late') return { kind: 'timeout' };
         if (this.answer === 'typed') return { kind: 'text', text: labels[0]! };
         return this.answer === 'gone' ? null : { kind: 'option', labels: [labels[this.answer === 'yes' ? 0 : 1]!] };
@@ -126,6 +129,12 @@ describe('who may', () => {
     expect(await d.try('notes', { kind: 'iterate-new', dir: w.dir, typed: { name: 'second' } })).toBe('now');
     expect(w.service.deps.store.list().map((it) => [it.name, it.status])).toEqual([['app', 'running'], ['second', 'draft']]);
     expect(d.cards).toEqual([]);
+  }, LONG);
+
+  it('is nobody once the gateway stops while the card waits, and what asked is told that, not that no card can be shown', async () => {
+    const { d, id } = await drafted();
+    d.answer = 'stopping';
+    expect(await d.try('nightly', set({ lines: '2' }, id))).toMatch(/^card, then: the gateway is stopping.*not a yes/);
   }, LONG);
 
   it('is, in a turn nobody wrote anything in, the person who taps the card, and without that nobody', async () => {
@@ -222,6 +231,25 @@ describe('who may', () => {
 });
 
 describe('what waits for the tap whoever asks', () => {
+  it('is an iteration whose jobs are done in the directory itself, which no change of the settings makes of another', async () => {
+    const { w, d, id } = await drafted();
+    d.asked.add('notes');
+    const here = { kind: 'iterate-new', dir: path.join(w.root, 'app'), inPlace: true, typed: { name: 'book', verify: 'all' } } as const;
+    d.answer = 'no';
+    const there = w.service.deps.store.list().length;
+    expect(await d.try('notes', here)).toMatch(/^card, then: the person did not say yes/);
+    expect(w.service.deps.store.list()).toHaveLength(there);
+    d.answer = 'yes';
+    expect(await d.try('notes', here)).toBe('card');
+    expect(d.cards.at(-1)!.text).toContain('**Where jobs are done**: in the directory itself, with no copy');
+    const made = w.service.deps.store.list().find((i) => i.name === 'book')!;
+    expect(made).toMatchObject({ project: { host: 'local', dir: w.dir }, settings: { merge: 'all' } });
+    expect(made.project).not.toHaveProperty('branch');
+    // One that merges is never told to let everything in.
+    expect(await d.try('notes', set({ merge: 'all' }, id))).toMatch(/only for an iteration whose jobs are done in the directory itself/);
+    expect(await d.try('notes', set({ setup: 'npm ci' }, made.id))).toMatch(/has no such setting/);
+  }, LONG);
+
   it('is every command, and that nothing is checked; all that is given with it waits too, and is all or nothing', async () => {
     const { w, d, id } = await drafted({ settings: { after: 'old', checks: ['npm test'] } });
     d.asked.add('notes');

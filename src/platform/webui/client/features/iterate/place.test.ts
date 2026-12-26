@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_ITERATE_SETTINGS, type IterateSettings } from '../../../../../core/iterate.js';
+import type { IteratePanelDetail, IteratePanelNew } from '../../../../workbench.js';
+import { sampleIteration } from '../../../iterate.test-helpers.js';
+import { setLocale } from '../../i18n/index.js';
+import { NOW, openSetting, rig, type Rig, settle, text } from './rig.test-helpers.js';
+
+/** The page of an iteration whose jobs are done in the directory itself: no branch, and nothing about one. */
+
+type Page = Awaited<ReturnType<Rig['page']>>;
+let r: Rig;
+const HERE: IterateSettings = { ...DEFAULT_ITERATE_SETTINGS, merge: 'all', verify: 'none', look: { when: 'never' } };
+
+function inPlace(over: Parameters<typeof sampleIteration>[0] = {}): IteratePanelDetail {
+  const d = sampleIteration({ settings: HERE, ...over });
+  d.row.project = { dir: '/srv/book' };
+  return d;
+}
+const start = async (d: IteratePanelDetail, tab?: string): Promise<Page> => {
+  r = await rig();
+  r.panel.put(d);
+  return r.page({ id: 'abc123', ...(tab ? { tab } : {}) });
+};
+const rows = (p: Page): string[] => p.all('.fh-mgroup-section').flatMap((g) => [`# ${text(g.querySelector('.fh-mgroup-head'))}`, ...[...g.querySelectorAll('.it-set-row')].map((e) => `${text(e.querySelector('.fh-mgroup-label'))}: ${text(e.querySelector('.fh-mgroup-val'))}`)]);
+
+beforeEach(() => setLocale('en'));
+afterEach(async () => {
+  r.stop();
+  document.body.innerHTML = '';
+  await settle();
+});
+
+const item = (n: number, state: 'waiting' | 'blocked', note?: string): IteratePanelDetail['shelf'][number] =>
+  ({ n, title: `Chapter ${n}`, what: `Chapter ${n}`, evidence: '', done: '', verify: '', state, commit: '', changed: [], files: [], reason: 'in the book', doneAt: NOW, unchecked: true, ...(note ? { note } : {}) }) as unknown as IteratePanelDetail['shelf'][number];
+
+describe('an iteration whose jobs are done in place', () => {
+  it('has the settings that say something there, how a job is done first of all and how one is checked apart from it', async () => {
+    const p = await start(inPlace(), 'settings');
+    expect(rows(p)).toEqual([
+      '# How jobs are done', 'How to do a job: None', 'After each job: Go on by itself', 'What is checked: None', 'How to check one: None',
+      '# Who does it', expect.stringContaining('Main agent: Default'), expect.stringContaining('Worker: Default'), 'Reviewer: Not needed',
+      '# Pace', 'Looking for jobs: Never', 'Working hours: Around the clock',
+      '# Other', 'Name: sample-app', expect.stringContaining('Daily summary: 09:00'), 'Stop when quota is down to: 30%',
+    ]);
+    // It has a name of its own, and all else is as it is where nobody changed anything.
+    expect(p.all('.it-set-row.is-own').map((e) => e.dataset.groupItem)).toEqual(['name']);
+    expect(p.$('[data-group-item="check"] .fh-mgroup-note')).toBeNull();
+    const how = await openSetting(p, 'how');
+    how.type('workRule', 'By the skill for it.');
+    await how.save();
+    const check = await openSetting(p, 'how-check');
+    check.type('checkRule', 'Read it as a reader.');
+    await check.save();
+    expect(r.panel.calls.map((c) => JSON.parse(c.slice(c.indexOf('{'))))).toEqual([
+      { settings: { rules: { work: 'By the skill for it.' } } },
+      { settings: { rules: { work: 'By the skill for it.', check: 'Read it as a reader.' } } },
+    ]);
+  });
+
+  it('offers to go on, to send one back with a word on it, or to leave it out, and never speaks of a branch', async () => {
+    const p = await start(inPlace({ shelf: [item(36, 'waiting'), item(37, 'blocked', 'the outline ends here')] }));
+    const needs = p.$('[data-it-part="needs"]')!;
+    const buttons = (n: number): string[] => p.all(`[data-it-item="${n}"] .it-acts button`).map(text);
+    expect([buttons(36), buttons(37)]).toEqual([['Leave it out', 'Send back', 'Go on'], ['Leave it out', 'Send back', 'Leave it, go on']]);
+    expect(text(needs)).toContain('Stuck, waiting for you');
+    expect(text(needs)).toContain('the outline ends here');
+    expect(text(document.body)).not.toMatch(/undefined|\{\w+\}|\bmain\b|merge/i);
+    await p.tap('[data-it-item="37"] [data-it-act="send-back"]');
+    expect(p.$<HTMLButtonElement>('[data-it-item="37"] [data-it-act="back"]')!.disabled).toBe(true);
+    p.type('#it-abc123-why-37', ' They part at the river. ');
+    await p.tap('[data-it-item="37"] [data-it-act="back"]');
+    await p.tap('[data-it-item="36"] [data-it-act="accept"]');
+    expect(r.panel.calls).toEqual(['back abc123 {"op":"back","item":37,"text":"They part at the river."}', 'accept abc123 {"op":"accept","items":[36]}']);
+  });
+
+  it('is started without a direction, from the list, where its jobs are added first', async () => {
+    const d = inPlace({ row: { status: 'draft', wait: { why: 'draft' }, ready: true }, direction: { text: '', version: 1, at: NOW, by: 'person' } });
+    const p = await start(d);
+    expect(p.$('[data-it-part="next"]')).not.toBeNull();
+    expect(text(document.body)).toContain('Add jobs, then start it');
+    const button = p.$<HTMLButtonElement>('[data-it-act="start"]')!;
+    expect(button.disabled).toBe(false);
+    await p.tap('[data-it-act="start"]');
+    expect(r.panel.calls).toEqual(['start abc123 {"op":"start"}']);
+  });
+
+  it('says of what is lined up behind one which that is', async () => {
+    const d = inPlace({ shelf: [item(36, 'blocked', 'no outline')] });
+    d.entries = [{ n: 37, title: 'Chapter 37', state: 'queued', source: 'person', at: NOW, crossable: true, check: { need: false, said: false }, wait: { why: 'entry', n: 36 } }] as unknown as IteratePanelDetail['entries'];
+    const p = await start(d);
+    expect(text(p.$('[data-it-waits]'))).toBe('waits for you to say what becomes of job 36');
+  });
+
+  it('takes a list of jobs, one a line, unless it is said to be one', async () => {
+    const p = await start(inPlace());
+    const add = (): string => text(p.$('[data-it-act="add"]'));
+    p.type('#it-abc123-add', 'Chapter 36');
+    expect([add(), p.$('[data-it-each]')]).toEqual(['Add a job', null]);
+    p.type('#it-abc123-add', 'Chapter 36\n\nChapter 37\nChapter 38');
+    expect(add()).toBe('Add 3 jobs');
+    await p.tap('[data-it-each] button');
+    expect(add()).toBe('Add a job');
+    await p.tap('[data-it-each] button');
+    await p.tap('[data-it-act="add"]');
+    expect(r.panel.calls).toEqual(['add abc123 {"op":"add","text":"Chapter 36\\n\\nChapter 37\\nChapter 38","each":true}']);
+    // The next one is asked about anew.
+    expect(p.$('[data-it-each]')).toBeNull();
+  });
+
+  it('is chosen first in the form of a new one, and sends nothing that is about copies', async () => {
+    r = await rig();
+    const p = await r.page({});
+    p.type('#it-new-dir', '/srv/book');
+    expect(text(document.body)).toContain('Automatic merge');
+    await p.tap('[data-it-kind] [data-seg-value="place"]');
+    expect(rows(p).slice(0, 5)).toEqual(['# How jobs are done', 'How to do a job: None', 'After each job: Go on by itself', 'What is checked: None', 'How to check one: None']);
+    expect(text(document.body)).not.toMatch(/Automatic merge|git repository/);
+    const each = await openSetting(p, 'merge');
+    await each.take('ask');
+    await p.tap('[data-it-act="create"]');
+    expect(r.panel.calls.map((c) => JSON.parse(c.slice('new - '.length)) as IteratePanelNew)).toEqual([
+      { dir: '/srv/book', inPlace: true, roles: { main: { follow: true }, worker: { follow: true }, reviewer: { follow: true } }, settings: { merge: 'ask', verify: 'none', look: { when: 'never' }, quotaFloor: 30, cardAt: '09:00' } },
+    ]);
+  });
+
+  it('goes back to what a code project has when that is chosen after all', async () => {
+    r = await rig();
+    const p = await r.page({});
+    const before = rows(p);
+    await p.tap('[data-it-kind] [data-seg-value="place"]');
+    await p.tap('[data-it-kind] [data-seg-value="copies"]');
+    expect(rows(p)).toEqual(before);
+  });
+});

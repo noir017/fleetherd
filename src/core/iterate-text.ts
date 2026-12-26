@@ -2,8 +2,9 @@ import { clip } from './iterate-record.js';
 
 /** Small pieces of text the loop's messages, reasons and names are made of. */
 
+/** Nothing where there is nothing to say under it. */
 export function section(title: string, body: string, level = 1): string {
-  return `${'#'.repeat(level)} ${title}\n${body.trim()}`;
+  return body.trim() && `${'#'.repeat(level)} ${title}\n${body.trim()}`;
 }
 
 export function joined(parts: readonly string[]): string {

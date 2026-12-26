@@ -352,6 +352,8 @@ export interface DelegationDeps {
   waitingOnBackground?(at: { key: ConversationId; platform: string; address: ConversationAddress }): boolean;
   /** This conversation is one of an iteration's three agents (iterate-service.ts), whose work only the iteration hands out. */
   iterating?(key: ConversationId): boolean;
+  /** … and of one whose agents hand out work of their own like any other conversation (`IterateService.freeHand`). */
+  freeHand?(key: ConversationId): boolean;
   /** Path to `<configDir>/worktrees.json` for persisting gateway-created worktrees; in-memory when omitted. */
   worktreesFile?: string;
   /** Path to `<configDir>/review-loops.json` for persisting active/ended review loops; in-memory when omitted. */
@@ -1072,14 +1074,16 @@ export class Delegation {
     return out;
   }
 
-  private underIteration(here: Place): boolean {
+  /** The nearest of an iteration's agents, itself or above it, and how many topics down from that it is. */
+  private iterationOver(here: Place): { key: ConversationId; down: number } | undefined {
     const { iterating, registry } = this.deps;
-    if (!iterating) return false;
-    if (iterating(here.key)) return true;
-    return this.ancestors(here).some((a) => {
+    if (!iterating) return undefined;
+    if (iterating(here.key)) return { key: here.key, down: 0 };
+    for (const [i, a] of this.ancestors(here).entries()) {
       const key = registry.conversationAt(here.platformId, a)?.key;
-      return key !== undefined && iterating(key);
-    });
+      if (key !== undefined && iterating(key)) return { key, down: i + 1 };
+    }
+    return undefined;
   }
 
   /** The conversation at the top of this one's tree: itself, for the person's own. */
@@ -1095,12 +1099,14 @@ export class Delegation {
    * Never at SWITCH_DEPTH or deeper, whatever the switch says (AGENTS.md invariant 6): a chain of
    * agents cannot spend the operator's machines without a tap. Nor in an external caller's topic
    * (invariant 11): the switch is about agents the person already talks to, and a caller outside the
-   * gateway reads pages and mail nobody vetted. Nor anywhere under an iteration (invariant 6): Start
-   * on its page was the yes for its own three agents, and it runs with nobody watching.
+   * gateway reads pages and mail nobody vetted. Nor anywhere under an iteration that merges (invariant 6):
+   * Start on its page was the yes for its own three agents, and it runs with nobody watching. Under one whose
+   * jobs are done in place the switch holds, and its depth is counted from the iteration's agent.
    */
   private startsAtOnce(here: Place, agent: string): boolean {
-    if (this.underIteration(here)) return false;
-    if (this.externalOf(here) || this.ancestors(here, SWITCH_DEPTH).length >= SWITCH_DEPTH) return false;
+    const over = this.iterationOver(here);
+    if (over && !this.deps.freeHand?.(over.key)) return false;
+    if (this.externalOf(here) || (over?.down ?? this.ancestors(here, SWITCH_DEPTH).length) >= SWITCH_DEPTH) return false;
     const confirm = this.deps.config.delegation.confirm;
     if (confirm === false) return true;
     return confirm === 'first' && this.confirmedOnce.get(this.rootOf(here))?.has(agent) === true;
@@ -1717,6 +1723,18 @@ export class Delegation {
       if (this.hasActiveSubAgents(c.key, seen, { platform: c.platformId, address: c.address })) return true;
     }
     return false;
+  }
+
+  /**
+   * It will have a turn of its own again for the sake of its sub-agents: one is at work, or the card on what became of
+   * it is on its way (gathered, or kept for a batch or a usage limit), or the person has yet to say yes to one.
+   */
+  awaitsSubAgents(key: ConversationId): boolean {
+    const here = this.place(key);
+    if (!here) return false;
+    const card = this.cardKey(here);
+    if (this.updates.has(card) || this.held.has(card) || this.gathering.has(card) || this.batches.get(card)?.some((b) => b.held.size > 0)) return true;
+    return this.hasActiveSubAgents(key);
   }
 
   /**

@@ -5,6 +5,7 @@ import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import {
   DESKS,
+  inPlace,
   ITERATE,
   jobOf,
   lineNo,
@@ -55,7 +56,9 @@ import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
 import { oneGateway } from './iterate-gateway.js';
-import { CalledOff, COMMAND_MS, commandRunner, IterateCopies, scrub, type Beside, type CopyName, type RunCommand } from './iterate-git.js';
+import { CalledOff, COMMAND_MS, commandRunner, IterateCopies, scrub, type CopyName, type RunCommand } from './iterate-git.js';
+import { IteratePlace } from './iterate-place.js';
+import type { Beside, IterateSite, MergingSite } from './iterate-site.js';
 import { copyDir, LINES } from './iterate-tree.js';
 import { pageResult, recordsResult, savePage, writePageResult } from './iterate-page.js';
 import type { IterateStore } from './iterate-store.js';
@@ -137,6 +140,8 @@ export interface IterateDeps {
   replySince(key: ConversationId, since: number): string | undefined;
   /** Work going on there with no turn running: something the agent waits for and is woken by, or only something it left running. */
   backgroundOf(at: { key: ConversationId; platform: string; address: ConversationAddress }): 'awaited' | 'left' | undefined;
+  /** It handed out work of its own, and will be told of the end of that. */
+  awaitsSubAgents?(key: ConversationId): boolean;
   tz: string;
   /** Tests only. */
   runner?: (it: Iteration) => RunCommand;
@@ -219,7 +224,7 @@ class ForeignCommits extends Error {}
 export class IterateService {
   readonly topics: IterateTopics;
   private readonly pumps = new Map<string, Pump>();
-  private readonly copies = new Map<string, { made: IterateCopies; remote: RemoteHost | undefined }>();
+  private readonly copies = new Map<string, { made: IterateSite; remote: RemoteHost | undefined }>();
   /** What goes on, or is to, in each copy of an iteration (`inCopy`), and with its project: one thing at a time in each. */
   private readonly locks = new Map<string, Promise<unknown>>();
   /** What runs in a copy, and the step it is for: absent for what the loop moving on does not call off, a job being landed above all. */
@@ -595,15 +600,23 @@ export class IterateService {
     return this.topics.keyOf(it, desk, n);
   }
 
-  copiesOf(it: Iteration): IterateCopies {
+  /** Where the jobs of an iteration are merged from. There is none for one that has them done in place. */
+  copiesOf(it: Iteration): MergingSite {
+    if (inPlace(it)) throw new Error(`${it.id} has its jobs done in place`);
+    return this.siteOf(it) as MergingSite;
+  }
+
+  siteOf(it: Iteration): IterateSite {
     const machine = this.machineOf(it);
     const had = this.copies.get(it.id);
     // A reload that changed the host's entry connects to it anew: the old link never comes back.
     if (had && had.remote === machine.remote) return had.made;
-    const made = new IterateCopies({
+    const ws = oneGateway(machine.ws(it.project.dir), { stopping: this.stopping.signal, running: path.join(this.deps.store.dirOf(it.id), 'running') });
+    const { branch } = it.project;
+    const made = branch === undefined ? new IteratePlace({ ws, project: it.project, home: it.home }) : new IterateCopies({
       id: it.id,
-      ws: oneGateway(machine.ws(it.project.dir), { stopping: this.stopping.signal, running: path.join(this.deps.store.dirOf(it.id), 'running') }),
-      project: it.project,
+      ws,
+      project: { ...it.project, branch },
       main: (this.deps.store.get(it.id) ?? it).mainSha,
       home: it.home,
       // Commands only a person wrote, run without the gateway's secrets (security invariant 5).
@@ -728,7 +741,7 @@ export class IterateService {
 
   private turning(key: ConversationId): boolean {
     const { registry } = this.deps;
-    return registry.isBusy(key) || registry.isAsking(key) || registry.backgroundActive(key);
+    return registry.isBusy(key) || registry.isAsking(key) || registry.backgroundActive(key) || this.deps.awaitsSubAgents?.(key) === true;
   }
 
   /** What still goes on in the background there, for as long as that is waited for. */
@@ -963,7 +976,7 @@ export class IterateService {
   private async factsOf(it: Iteration, { desk: role, n, line }: Place, key: ConversationId): Promise<Partial<EndedEvent> | undefined> {
     try {
       const job = jobOf(it, n);
-      const facts = role === 'main' || role === 'pick' ? await this.pageFacts(it) : job ? await this.copiesOf(it).work(job, line) : {};
+      const facts = role === 'main' || role === 'pick' ? await this.pageFacts(it) : job ? await this.siteOf(it).work(job, line) : {};
       this.unread.delete(key);
       return facts;
     } catch (e) {
@@ -1029,7 +1042,7 @@ export class IterateService {
    */
   private async takeAll(it: Iteration, desk: 'main' | 'pick', reply: string, broke: boolean, seen: Seen): Promise<Pick<Blocks, 'took' | 'wrong'>> {
     const chat = desk === 'main';
-    const { hands, wrong, shown = [] } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
+    const { hands, wrong, shown = [] } = handInBlocks(reply, localeOf(this.deps.config), broke, chat, inPlace(it));
     const did = (hand: HandIn): boolean =>
       (seen.handed ?? []).some((h) => sameDeed(h, hand)) || repeats(this.deps.store.get(it.id) ?? it, hand, this.deps.store.records(it.id), !chat);
     const took: string[] = [];
@@ -1066,7 +1079,7 @@ export class IterateService {
   private async takeBlock(it: Iteration, at: Place, reply: string, broke: boolean): Promise<string | undefined> {
     const block = handInBlock(reply);
     if (!block || (broke && !block.closed)) return undefined;
-    const parsed = parseHandIn(block.words, block.body, localeOf(this.deps.config));
+    const parsed = parseHandIn(block.words, block.body, localeOf(this.deps.config), inPlace(it));
     if (!parsed.ok) return parsed.error;
     return this.accept(it, at, parsed.hand).then(
       (r) => r.refused,
@@ -1083,7 +1096,7 @@ export class IterateService {
   }
 
   private async pageFacts(it: Iteration): Promise<Pick<EndedEvent, 'page'>> {
-    const { text, version } = await this.copiesOf(it).statusPage();
+    const { text, version } = await this.siteOf(it).statusPage();
     // As it was last seen by now: the person may have saved it from the page meanwhile.
     const before = this.deps.store.get(it.id)?.page?.text ?? '';
     return 'missing' in version ? {} : { page: { text, changed: text !== before } };
@@ -1116,7 +1129,7 @@ export class IterateService {
   private answerTo(it: Iteration, was: Iteration, hand: HandIn, job: number | undefined, left: readonly string[]): { text: string; not?: string } {
     const locale = localeOf(this.deps.config);
     const waived = noCheckText(was, hand, locale);
-    const n = hand.kind === 'unneeded' || hand.kind === 'verdict' ? job : 'n' in hand ? hand.n : undefined;
+    const n = hand.kind === 'unneeded' || hand.kind === 'done' || hand.kind === 'verdict' ? job : 'n' in hand ? hand.n : undefined;
     const more = left.length ? [tIterate(locale, 'took.evidenceLeft', { files: left.join(', ') })] : [];
     return { text: [tookText(it, hand, n ?? it.items, locale, was), ...more].join('\n'), ...(waived?.not ? { not: waived.text } : {}) };
   }
@@ -1125,7 +1138,7 @@ export class IterateService {
   private async proofOf(it: Iteration, { desk, n }: Place, hand: HandIn): Promise<{ item?: IterateItem; evidenceDir: string; proof: Awaited<ReturnType<typeof takeEvidence>> }> {
     const item = hand.kind === 'verdict' && desk === 'reviewer' && lineOf(it, n)?.phase === 'check' ? jobOf(it, n) : undefined;
     if (!item) return { evidenceDir: '', proof: { files: [], left: [] } };
-    const evidenceDir = this.copiesOf(it).evidenceDir(item.n, item.checks);
+    const evidenceDir = this.siteOf(it).evidenceDir(item.n, item.checks);
     return { item, evidenceDir, proof: await this.takeEvidence(it, item, evidenceDir) };
   }
 
@@ -1138,10 +1151,17 @@ export class IterateService {
     return desk === 'pick' && beyondRoom(it, hand) ? { refused: tIterate(locale, 'refuse.room'), beyond: true } : undefined;
   }
 
+  /** Whether its agents may hand out work of their own as the setting for sub-agents has it (security invariant 6). */
+  freeHand(key: ConversationId): boolean {
+    const seat = this.roleOf(key);
+    const it = seat && this.deps.store.get(seat.id);
+    return it !== undefined && inPlace(it);
+  }
+
   /** Whether its worker's copy is past where the job began: with that the job is handed in as done. */
   private async hasCommits(it: Iteration, { n, line }: Place): Promise<boolean> {
     const job = jobOf(it, n);
-    return job !== undefined && (await this.copiesOf(it).work(job, line)).head !== job.base;
+    return job !== undefined && (await this.siteOf(it).work(job, line)).head !== job.base;
   }
 
   private evidenceAt(id: string): string {
@@ -1183,7 +1203,7 @@ export class IterateService {
     if (!at || !it || (at.role === 'main' && !sits)) throw new Error(tIterate(locale, 'refuse.notHere'));
     // Its verdict was about a job that is over; the one under check now is another's to judge. Nor is a picking open any more once the next has begun.
     if (!sits && at.role !== 'worker') throw new Error(tIterate(locale, at.role === 'pick' ? 'refuse.notAsked' : 'refuse.noVerdictDue'));
-    const parsed = parseHandIn(action.words, action.text, locale);
+    const parsed = parseHandIn(action.words, action.text, locale, inPlace(it));
     if (!parsed.ok) throw new Error(parsed.error);
     // The job under way now is another's to say this of.
     if (!sits && parsed.hand.kind === 'unneeded') throw new Error(tIterate(locale, 'refuse.noJobDue'));
@@ -1277,7 +1297,7 @@ export class IterateService {
       return true;
     }
     try {
-      const copies = this.copiesOf(it);
+      const copies = this.siteOf(it);
       await this.inCopy(it.id, 'main', undefined, async (signal) => {
         await this.showMain(it, copies, signal);
         await copies.writePage('direction.md', it.direction.text);
@@ -1369,6 +1389,7 @@ export class IterateService {
     return this.inTurn(`${id}/project`, async () => {
       const it = this.deps.store.get(id);
       if (!it) throw new CalledOff();
+      if (inPlace(it)) return '';
       const ours = [...goingIn(it), ...it.recent.flatMap((r) => (r.outcome === 'landed' && r.commit ? [r.commit] : []))];
       const { sha, foreign } = await this.copiesOf(it).sync(it.mainSha, ours, this.besideOf(it));
       this.synced.set(id, this.deps.clock.now());
@@ -1402,7 +1423,7 @@ export class IterateService {
 
   /** Once for each iteration and process: one that rests or is over does not look at its project, and may have results only an older version kept. */
   private keepOnce(it: Iteration): void {
-    if (this.held || this.lookedAt.has(it.id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
+    if (inPlace(it) || this.held || this.lookedAt.has(it.id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
     this.lookedAt.add(it.id);
     if (!this.resultsOf(it.id).some((j) => j.commit !== undefined)) return;
     this.inTurn(`${it.id}/project`, () => this.copiesOf(it).keepResults()).catch((e) => {
@@ -1414,7 +1435,7 @@ export class IterateService {
   /** A job with a result is off the list. Where this does not get through, the next look at the project does it. */
   private letResultsGo(id: string): void {
     const it = this.deps.store.get(id);
-    if (!it || this.held || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
+    if (!it || inPlace(it) || this.held || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
     void this.copiesOf(it)
       .keepResults()
       .catch((e) => {
@@ -1543,6 +1564,7 @@ export class IterateService {
       const phase = lineOf(it, job?.n)?.phase;
       if (role === 'worker' ? phase === 'prepare' || phase === 'work' : phase === 'check') return;
       if (!this.putDown(id, role, line)) return again();
+      if (inPlace(it)) return;
       const copies = this.copiesOf(it);
       await copies.tellStrays(name, line);
       if (!job) await copies.leave(name, line);
@@ -1557,7 +1579,7 @@ export class IterateService {
    */
   private dropLines(id: string): void {
     const it = this.deps.store.get(id);
-    if (!it || !this.spare.has(id) || this.held || this.removing.has(id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
+    if (!it || inPlace(it) || !this.spare.has(id) || this.held || this.removing.has(id) || this.offline(it) || this.deps.machine(it.project.host) === undefined) return;
     this.spare.delete(id);
     const none = (now: Iteration | undefined, line: 1 | FurtherLine): boolean => now !== undefined && line > linesOf(now) && !onLine(now, line);
     for (const line of [2, 3] as const) {
@@ -1623,7 +1645,7 @@ export class IterateService {
 
   /** What the person or others put in the project is found by the next step that needs its latest commit; where none does, by this. */
   private watchProject(it: Iteration): void {
-    if (it.status !== 'running' || this.held || this.removing.has(it.id) || this.offline(it) || this.deps.machine(it.project.host) === undefined || !waitingItems(it).length) return;
+    if (inPlace(it) || it.status !== 'running' || this.held || this.removing.has(it.id) || this.offline(it) || this.deps.machine(it.project.host) === undefined || !waitingItems(it).length) return;
     if (this.watching.has(it.id) || this.deps.clock.now() - (this.synced.get(it.id) ?? -Infinity) < ITERATE.shelfLookMs) return;
     this.watching.add(it.id);
     this.sync(it.id)
@@ -1802,7 +1824,7 @@ export class IterateService {
       this.dispatch(was.id, { type: 'problem', why: 'agent', note });
       return;
     }
-    const copies = this.copiesOf(was);
+    const copies = this.siteOf(was);
     const key = this.keyOf(was, step.role, step.n);
     // After somebody's /clear a reminder alone would mean nothing to it, and nothing at all in a topic that has to be opened.
     const lane: Lane = { who: who.value, fresh: step.fresh || !key || !this.topics.stands(was, step.role, step.n) || !this.deps.registry.hasSession(key) };
@@ -1830,7 +1852,7 @@ export class IterateService {
   }
 
   /** The copy that is read, at the project's latest commit; as it is while the main agent reads it for the person, who may talk with it for long. */
-  private async showMain(it: Iteration, copies: IterateCopies, signal: AbortSignal): Promise<void> {
+  private async showMain(it: Iteration, copies: IterateSite, signal: AbortSignal): Promise<void> {
     const main = await this.sync(it.id);
     if (it.mainSince !== undefined && this.busyAt(this.deps.store.get(it.id) ?? it, 'main')) {
       console.log(`[iterate] ${it.id}: jobs are picked from ${copies.dir('main')} as it is, the main agent is at work in it`);
@@ -1867,7 +1889,7 @@ export class IterateService {
   }
 
   private cwdOf(it: Iteration, desk: Desk, n?: number): string {
-    return this.copiesOf(it).dir(desk === 'worker' ? 'work' : desk === 'reviewer' ? 'check' : 'main', lineNo(jobOf(it, n)));
+    return this.siteOf(it).dir(desk === 'worker' ? 'work' : desk === 'reviewer' ? 'check' : 'main', lineNo(jobOf(it, n)));
   }
 
   /**
@@ -1875,7 +1897,7 @@ export class IterateService {
    * it. Not before all of it is in the copy that is kept: a failure here is tried again like any other.
    */
   private async oldPage(it: Iteration): Promise<string | undefined> {
-    const { text, cut } = await this.copiesOf(it).statusPage(OLD_PAGE_BYTES);
+    const { text, cut } = await this.siteOf(it).statusPage(OLD_PAGE_BYTES);
     if (cut) throw new Error(`${it.home}/status.md is too long to be kept a copy of; make it shorter`);
     if (it.oldPage === 'here') {
       this.deps.store.keepPage(it.id, text);
@@ -1884,13 +1906,13 @@ export class IterateService {
     return text.trim() ? text : undefined;
   }
 
-  private contextOf(it: Iteration, copies: IterateCopies, n: number | undefined): MessageContext {
+  private contextOf(it: Iteration, copies: IterateSite, n: number | undefined): MessageContext {
     const item = jobOf(it, n);
     return {
       mainDir: copies.dir('main'),
       checkDir: copies.dir('check', lineNo(item)),
       evidenceDir: item ? copies.evidenceDir(item.n, item.checks) : '',
-      itemBranch: item ? copies.branchOf(item.n) : '',
+      itemBranch: item && !inPlace(it) ? this.copiesOf(it).branchOf(item.n) : '',
       rules: [],
       locale: localeOf(this.deps.config),
     };
@@ -2025,7 +2047,7 @@ export class IterateService {
       if (this.deps.store.get(id)?.after?.ran !== undefined) this.afterEnds(id, false, tIterate(localeOf(this.deps.config), 'after.deleted'));
       await this.letGo(this.deps.store.get(id) ?? over);
       let left: string | undefined;
-      if (this.deps.machine(it.project.host)) left = await this.copiesOf(it).remove();
+      if (this.deps.machine(it.project.host)) left = await this.siteOf(it).remove();
       else console.warn(`[iterate] ${id}: no machine "${it.project.host}" is configured any more; ${it.home} stays there`);
       this.forget(it);
       return left;

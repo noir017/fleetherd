@@ -90,7 +90,7 @@ export interface TopicToolContribution {
 
 export interface ActivityContribution {
   readonly id: string;
-  readonly title: string;
+  readonly title: ContributionTitle;
   readonly icon: string;
   readonly view: string;
   badge?(): number | 'dot' | null;

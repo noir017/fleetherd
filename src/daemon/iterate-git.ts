@@ -1,14 +1,14 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { secrets } from '../config/redact.js';
-import type { IterateItem, IterateProject } from '../core/iterate.js';
-import { agentFile, foreignCommits, judgeChecks, type AgentRules, type CheckRun, type Merged } from '../core/iterate-merging.js';
+import type { IterateItem, MergedProject } from '../core/iterate.js';
+import { agentFile, foreignCommits, judgeChecks, type AgentRules, type CheckRun } from '../core/iterate-merging.js';
 import type { MergeResult } from '../core/iterate-reduce.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
 import { CalledOff, unlessCalledOff } from './iterate-gateway.js';
 import { COPY_MS, CopyError, FETCH, GIT_LOCATION, GitError, gitIn, inTurn, IterateRepo, lines, NET_MS, scrub, type GitOpts, type Out } from './iterate-repo.js';
+import { readStatusPage, writePageIn, type AfterOptions, type Beside, type MergeOptions, type MergingSite, type StatusPage, type Synced, type WorkState } from './iterate-site.js';
 import { findStrays } from './iterate-strays.js';
 import { begins, COPY_DEPS, copyDir, COPY_DIRS, DELETE, DROP, EMPTY, INSTALLED, LEAVE, STILL, type CopyName } from './iterate-tree.js';
 import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, unfinishedOver, type BashRunResult } from './shell-run.js';
@@ -17,6 +17,7 @@ import type { Workspace, WorkspaceWriteExpect } from './workspace.js';
 
 export { CalledOff } from './iterate-gateway.js';
 export { GitError, scrub } from './iterate-repo.js';
+export type { AfterOptions, Beside, MergeOptions, StatusPage, Synced, WorkState } from './iterate-site.js';
 export type { CopyName } from './iterate-tree.js';
 
 /**
@@ -43,7 +44,6 @@ const LEFT_LINES = 10;
 const COMMAND_CHARS = 120;
 /** Of a commit that got in the way of a job. */
 const SUBJECT_CHARS = 100;
-const STATUS_BYTES = 64 * 1024;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CODEBUDDY.md', 'CONTRIBUTING.md'];
@@ -131,7 +131,7 @@ export interface CopiesOptions {
   id: string;
   /** Rooted at the project's directory, and of this gateway process alone (`oneGateway`). */
   ws: Workspace;
-  project: IterateProject;
+  project: MergedProject;
   /** Its latest commit as it is on record: what an earlier gateway process saw last. */
   main?: string;
   home: string;
@@ -147,63 +147,8 @@ export interface CopiesOptions {
   adrift?: () => void;
 }
 
-/** The status page as it was read. */
-export interface StatusPage {
-  text: string;
-  /** What a write that replaces exactly this expects (Workspace.writeFile). */
-  version: { missing: true } | { mtimeMs?: number; size?: number; sha256?: string };
-  /** The file is longer than what was read of it. */
-  cut?: true;
-}
-
-/** Where the worker's copy stands. */
-export interface WorkState {
-  head: string;
-  /** Changed since the job's base. */
-  files: string[];
-  /** Not committed. */
-  dirty: string[];
-}
-
-export interface Synced {
-  sha: string;
-  /** Commits that came from the copies and that nobody but the program should have put there, one a line. */
-  foreign: string[];
-}
-
-/** Of the project's other iterations: the merges the gateway made for them, and the commits of the jobs it is merging now. */
-export interface Beside {
-  merges: readonly string[];
-  jobs: readonly string[];
-}
-
-export interface MergeOptions {
-  /** Whether it goes in once it merges and passes; asked with the files the merge really changes, and once more with what the project's agents go by. */
-  lands(files: string[], merged: Merged): boolean;
-  setup?: string;
-  checks: readonly string[];
-  /** The job on hand, whose worker's copy must still be at the checked commit and is given a new main to work on. */
-  onHand: boolean;
-  /** Of the job on hand: whose copy that is. */
-  line?: number;
-  /** Asked right before anything leaves the copies. */
-  wanted(): boolean;
-  /** The project's latest commit, looked at again before every try. */
-  sync(): Promise<string>;
-  signal: AbortSignal;
-}
-
-export interface AfterOptions {
-  /** Told right before the command starts, for the command to run: from there on nobody can say that it did not. Throws to call it off. */
-  begins(): string;
-  env: Record<string, string>;
-  setup?: string;
-  /** The project's latest commit: what the repository is made anew on, should it have to be. */
-  main: string;
-  signal: AbortSignal;
-}
-
-export class IterateCopies {
+/** The place of a project whose jobs are done in copies of it and merged. */
+export class IterateCopies implements MergingSite {
   /** What was left running and is in the log already, by its number and when it began. */
   private readonly toldLeft = new Set<string>();
   /** The results that could not be kept and are in the log already. */
@@ -564,28 +509,15 @@ export class IterateCopies {
     if (failed) this.repo.warn(`${failed.command} failed in ${this.file(name)}: ${failed.output.slice(-500)}`);
   }
 
-  /** The pages beside the copies: what an agent changed in them is written over. */
   async writePage(name: string, text: string): Promise<void> {
-    await this.o.ws.writeFile(this.file(name), Buffer.from(text, 'utf8'), { force: true });
+    await writePageIn(this.o.ws, this.file(name), text);
   }
 
-  /** The main agent's page, which the person edits too. */
-  async statusPage(max = STATUS_BYTES): Promise<StatusPage> {
-    const file = this.file('status.md');
-    const { exists, mtimeMs, size } = await this.o.ws.stat(file);
-    if (!exists) return { text: '', version: { missing: true } };
-    const parts: Uint8Array[] = [];
-    for await (const piece of this.o.ws.readPieces(file, max)) parts.push(piece);
-    const bytes = Buffer.concat(parts);
-    const cut = size !== undefined && size > bytes.length;
-    return {
-      text: bytes.toString('utf8'),
-      version: { mtimeMs, size, ...(cut ? {} : { sha256: createHash('sha256').update(bytes).digest('hex') }) },
-      ...(cut ? { cut } : {}),
-    };
+  async statusPage(max?: number): Promise<StatusPage> {
+    return readStatusPage(this.o.ws, this.file('status.md'), max);
   }
 
-  /** The one way the status page is written, by either of them: over the version they read, and no other (security invariant 9). */
+  /** Over the version they read, and no other (security invariant 9). */
   async writeStatusPage(text: string, expect: WorkspaceWriteExpect): Promise<void> {
     await this.repo.makeHome();
     await this.o.ws.writeFile(this.file('status.md'), Buffer.from(text, 'utf8'), expect);

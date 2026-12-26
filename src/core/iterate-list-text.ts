@@ -1,6 +1,6 @@
 import { fenced } from './code-fence.js';
 import type { Locale } from './i18n/index.js';
-import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { tIterate, tIterateOn, type IterateMessageKey } from './i18n/iterate.js';
 import { needsCheck, unchecked } from './iterate-check.js';
 import type { IterateItem, IterateRoutine, IterateSettings } from './iterate.js';
 import { inOrder, waitOf, type EntryBase, type EntryState, type EntryWait, type WaitFacts } from './iterate-list.js';
@@ -17,7 +17,8 @@ export type ListedEntry = EntryBase & Partial<Pick<IterateItem, 'what' | 'eviden
 export interface ListOptions {
   /** What `waitOf` goes by. */
   facts: WaitFacts;
-  branch: string;
+  /** Where its work lands; none where jobs are done in place. */
+  branch: string | undefined;
   locale: Locale;
   tz: string;
   /** Which jobs are checked. */
@@ -38,7 +39,7 @@ const ALL_WORDS_CHARS = 12_000;
 const BEGINNING_CHARS = 120;
 
 type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
-const sayer = (o: ListOptions): Say => (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
+const sayer = (o: ListOptions): Say => (key, params) => tIterateOn(o.locale, o.branch, key, params);
 
 /**
  * One section for each state there is something in. `toWrite` is for whoever writes them out: with the whole of
@@ -206,7 +207,7 @@ export function jobText(e: ListedEntry, all: readonly ListedEntry[], o: ListOpti
     e.notBefore === undefined ? '' : at('jobs.notBefore', e.notBefore),
     e.touches?.length ? t('jobs.willChange', { files: e.touches.join(t('jobs.comma')) }) : '',
     e.files?.length ? t('jobs.didChange', { files: e.files.join(t('jobs.comma')) }) : '',
-    e.commit ? t('record.commit', { commit: e.commit }) : '',
+    e.commit && o.branch !== undefined ? t('record.commit', { commit: e.commit }) : '',
     e.sentBack ? t('record.sentBack', { count: e.sentBack }) : '',
     checkLine(e, o, t),
   ];

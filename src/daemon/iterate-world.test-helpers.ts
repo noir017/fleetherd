@@ -84,6 +84,8 @@ export class World {
   readonly stops = new Map<string, () => void>();
   readonly stopped: string[] = [];
   readonly background = new Map<string, 'awaited' | 'left'>();
+  /** Those that handed out work and are told of its end. */
+  readonly subAgents = new Set<string>();
   readonly killed: string[] = [];
   readonly waking = new Set<string>();
   readonly asking = new Set<string>();
@@ -313,6 +315,7 @@ export class World {
         return r && r.at >= since ? r.text : undefined;
       },
       backgroundOf: ({ key }) => this.background.get(key),
+      awaitsSubAgents: (key) => this.subAgents.has(key),
       tz: 'UTC',
       runner: (it) => (o) =>
         this.command

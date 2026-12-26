@@ -9,7 +9,7 @@ import { docsOnly } from './iterate-merging.js';
 import { messageFor, recordsText, recordText } from './iterate-messages.js';
 import { chatMessage, openedIn, pickContext, pickMessage, pickNudge, type PickContext } from './iterate-pick.js';
 import { reduce } from './iterate-reduce.js';
-import { checkMessage, workMessage, workNudge } from './iterate-work.js';
+import { checkMessage, workMessage } from './iterate-work.js';
 
 const NOW = Date.UTC(2026, 0, 5, 10);
 const PARTS = { what: 'a', evidence: 'b', done: 'c', verify: 'only the checker reads this' };
@@ -33,6 +33,7 @@ const ctx = (more: Partial<PickContext> = {}): PickContext => ({
   ...more,
 });
 const BOTH = ['en', 'zh-CN'] as const;
+const workNudge = (locale: (typeof BOTH)[number]): string => tIterate(locale, 'work.commit');
 
 describe('what the one that picks is told', () => {
   it('is everything it goes by', () => {

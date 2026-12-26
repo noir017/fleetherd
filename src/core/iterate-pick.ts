@@ -1,5 +1,5 @@
 import type { Locale } from './i18n/index.js';
-import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { tIterate, tIterateOn, type IterateMessageKey } from './i18n/iterate.js';
 import { ITERATE, linesOf, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
 import { STOCK, stockFor } from './iterate-list.js';
 import { listSections, routineLines, type ListedEntry, type ListOptions } from './iterate-list-text.js';
@@ -80,7 +80,7 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
   };
 }
 
-const sayer = (o: { locale: Locale; branch: string }, more: Record<string, string | number> = {}): Say => (key, params) => tIterate(o.locale, key, { main: o.branch, stock: STOCK, max: ITERATE.pageChars, ...more, ...params });
+const sayer = (o: { locale: Locale; branch: string | undefined }, more: Record<string, string | number> = {}): Say => (key, params) => tIterateOn(o.locale, o.branch, key, { stock: STOCK, max: ITERATE.pageChars, ...more, ...params });
 
 /** A text as the first of a conversation: over it, where its agent has been put (iterate-service.ts `compose`). */
 export function openedIn(dir: string, text: string, locale: Locale): string {
@@ -150,7 +150,7 @@ function fullSection({ count, paths }: NonNullable<PickContext['full']>, t: Say)
  * changed on the page since it saw that, or a page it writes would be refused first.
  */
 export function pickNudge({ took = [], wrong = [] }: { took?: readonly string[]; wrong?: readonly string[] }, locale: Locale, it?: Iteration): string {
-  const t = sayer({ locale, branch: '' });
+  const t = sayer({ locale, branch: it ? it.project.branch : '' });
   const list = (items: readonly string[]): string => items.map((item) => `- ${item}`).join('\n');
   const what = took.length ? [`${t('pick.took')}\n${list(took)}`, `${t('pick.notTaken')}\n${list(wrong)}`] : [t('pick.nudge'), ...wrong];
   return joined([...what, it ? unseenPage(it, 'pick', t) : '', section(t('main.handInTitle'), t('pick.handIn'))]);

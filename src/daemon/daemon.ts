@@ -123,6 +123,8 @@ const DEDUP_TTL_MS = 15_000;
 const STARTUP_POD_TIMEOUT_MS = 60_000;
 /** How long a restart waits for the turns it hands over to put their output so far on screen. */
 const HANDOVER_FLUSH_MS = 3_000;
+/** How long a command whose question was ended at the stop has to say so and exit. */
+const COMMANDS_OVER_MS = 2_000;
 
 export function buildRegisteredSpecs(cfg: Pick<Config, 'agents' | 'routing'>, surface?: CommandSurface): SlashCommandSpec[] {
   const specs = [...DAEMON_COMMANDS, ...genericCommandSpecs(surface), ...agentCommandSpecs(cfg), ...routeCommandSpecs(cfg)];
@@ -421,6 +423,7 @@ export class Daemon {
       replySince: (key, since) => (history ? lastReplyIn(history, key, since) : this.registry.replyOf(key)?.text),
       // A command of the gateway's posting there wakes the agent when it ends.
       backgroundOf: ({ key, platform, address }) => ((this.schedules?.runsIn(platform, address) ?? 0) > 0 ? 'awaited' : this.registry.backgroundOf(key)),
+      awaitsSubAgents: (key) => this.delegation.awaitsSubAgents(key),
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     });
   }
@@ -442,6 +445,7 @@ export class Daemon {
       },
       questionOf: (id) => this.menus.questionOf(id),
       iterating: (id) => this.iterates?.roleOf(id) !== undefined,
+      freeHand: (id) => this.iterates?.freeHand(id) === true,
       externalOf: (platform, address) => this.externalOwner(platform, address),
       headOf: async (id) => {
         const ws = this.registry.workspaceOf(id);
@@ -480,8 +484,7 @@ export class Daemon {
       skillsRepo: this.skillsRepo,
       skillLibrary: this.skillLibrary,
       offlineNames: () => this.offlineNames,
-      askButtons: (platform, address, prompt, labels, timeoutMs, conversationId, opts) =>
-        this.menus.askButtons(platform, address, prompt, labels, timeoutMs, conversationId, opts),
+      askButtons: (...asked) => this.menus.askForCommand(...asked),
       notifySkillArchived: (skill, reason) => this.notifySkillArchived(skill, reason),
       reloadAll: () => this.reloadAll(),
       podList: () => this.podList(),
@@ -743,7 +746,7 @@ export class Daemon {
     const schedules = this.schedules;
     schedules?.scheduler.stop(this.handOverOnStop ? (id) => schedules.crossesRestart(id) : undefined);
     await this.externalMcp.stop();
-    await this.ipc.stop();
+    await this.stopCommands();
     // While the platforms are still up: from here on, what an agent on a host says is the next
     // process's to receive, and what it already said is put on screen by this one.
     const { handed, runs } = this.handOverOnStop ? await this.letGoOfAgents() : { handed: [], runs: [] };
@@ -765,7 +768,7 @@ export class Daemon {
     const inbox = this.handOverOnStop ? this.registry.carriedInbox() : [];
     this.menus.clearMenus();
     this.voice.dispose();
-    // Clear pending asks after IPC/platforms stop and resolve null so blocked CLI callers do not hang forever.
+    // Not with the commands' above: what an agent itself asks is handed over still open, and only what is left is ended here.
     this.menus.clearAsks();
     const owed = this.handOverOnStop ? this.delegation.carry() : undefined;
     this.delegation.dispose();
@@ -779,6 +782,14 @@ export class Daemon {
     await remoteHosts.flushAll(2_000);
     remoteHosts.closeAll();
     this.availability.stop();
+  }
+
+  private async stopCommands(): Promise<void> {
+    // First, since the IPC server waits for every connection, and a command's stays open until its question ends.
+    const cutOff = this.menus.stopCommandAsks();
+    await this.ipc.stop();
+    // One of an agent on a host that is still open at the handover is run again by the next process: it would ask once more.
+    if (cutOff) await remoteHosts.commandsOver(COMMANDS_OVER_MS);
   }
 
   private async letGoOfAgents(): Promise<{ handed: HandedOverConversation[]; runs: CarriedRun[] }> {

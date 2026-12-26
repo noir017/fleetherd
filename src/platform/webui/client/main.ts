@@ -19,7 +19,12 @@ import type { LocalBubbleMessage } from './features/topic/composer/index.js';
 import { NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
 import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
-import type { TopicEditorElements, TopicEditorHandle, TopicEditorToolDescriptor } from './features/topic/editor/index.js';
+import {
+  paintTopicEditorTexts,
+  type TopicEditorElements,
+  type TopicEditorHandle,
+  type TopicEditorToolDescriptor,
+} from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
 import type { IterateRecordsResponse } from './features/iterate/types.js';
 import { iterateHere } from './features/iterate/words.js';
@@ -3464,7 +3469,7 @@ function syncMobileMoreState(rt: AppRuntime): void {
       const b = a.badge?.();
       return {
         id: a.id,
-        title: a.title,
+        title: titleText(a.title),
         icon: a.icon,
         view: a.view,
         badge: typeof b === 'number' && b > 0 ? String(b) : undefined,
@@ -3864,7 +3869,7 @@ function startBootstrapStream(
 function sideViewDescriptors(shell: WorkbenchShell): TopicEditorToolDescriptor[] {
   return shell.panelActivities().map(({ item, open }) => ({
     id: item.view,
-    title: item.title,
+    title: titleText(item.title),
     icon: item.icon,
     active: open,
     badge: item.badge?.() ?? null,
@@ -3907,6 +3912,8 @@ function wireShellEventsAndLocale(rt: AppRuntime): void {
     applyDomI18n(document);
     events.emit('locale.change', { locale });
     for (const s of state.sessions.values()) {
+      // First: the controllers after it write their own text over some of these.
+      if (s.editor) paintTopicEditorTexts(s.editor.els);
       s.editor?.transcript?.refreshI18n();
       s.editor?.composer?.onLocaleChange();
       s.editor?.status?.onLocaleChange();

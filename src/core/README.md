@@ -372,12 +372,19 @@ of them.
   its own, `r5`. After a restart that is all there is to know a topic by that is off the list (security invariant 6).
 - **"Nothing to change" ends a job on the spot** (`unneeded`), without a check. An agent could make it easy for itself with
   that, so a job an agent picked counts as one that came to nothing; the person's does not.
+- **In place a hand-in stands where a commit does** (`inPlace`, `handedAt`). The worker says that it is done (`iterate done`), each
+  time under a new number, and that is `commit`: what is under check, what a verdict is about, and whether a turn brought
+  anything are told by it like elsewhere. There is no `prepare` and no `merge`. Nothing is dropped (`stuck`): what was done of a
+  job is there, and the next may build on it, so it waits for the person and `holdsAll` holds up what comes after. What is said
+  otherwise there has a text of its own under the same key with `here.` before it (`tIterateOn`).
+- **A job that waits goes back to its worker when the person says so** (`back`), in either kind. It is a `rework` like one that
+  collided, but in place in the conversation it had. With a commit it is kept as it was (`passed`), should nothing come of that.
 - **An older state is made into this one's shape when it is read** (`fromOlder`), so nothing else has to know that
   there was another. A job goes on from where it was; of the main agent's part what it had handed in is on the list, and
   the rest is done over by the first picking: `iterate-store.test.ts` has states that gateways of
   3.109.0, 3.113.0, 3.115.0 and 3.117.0 wrote in every phase (`daemon/fixtures/`). A new version of the state needs its
-  own. Version 3 differs from this one by a reason to pause alone (`fromLast`), and its schema does not take that:
-  a file that has it is damaged.
+  own. Versions 3 and 4 differ from this one only by what they do not know (`fromLast`): 3 a reason to pause, both a project without
+  a branch and what goes with that. A file of theirs that has it is damaged.
 - **A job carries what is its own**: the topics it is done and checked in (`topics`, by address) and what
   happened to it so far (`steps`). They stay with it on the shelf and when it is taken up again. Once nothing
   more happens to it, its topics are in `gone` until they are off the list (`cleared`), its steps in `over`
