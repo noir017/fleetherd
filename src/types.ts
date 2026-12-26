@@ -1260,7 +1260,7 @@ export interface AskCardOption {
 }
 
 /**
- * `withdrawn`: the agent that asked took it back. `replaced`: a newer card of the gateway's stands for it.
+ * `withdrawn`: the agent that asked took it back or went away. `replaced`: a newer card of the gateway's stands for it.
  * `sent`, `failed`: what became of a relayed message the person let go; until then it is `answered`, which says no such thing.
  */
 export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled' | 'sent' | 'failed';

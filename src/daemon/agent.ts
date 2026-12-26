@@ -119,8 +119,8 @@ export interface AgentStreamHandlers {
    * rather than answer for the user. On the `claude` harness the model then reports the question
    * as unanswered instead of proceeding on a guess.
    *
-   * `withdrawn` aborts when the agent takes the question back: the card is closed as no longer
-   * needed, and the answer is `cancel`.
+   * `withdrawn` aborts when the agent takes the question back, or its process ends: the card is
+   * closed as no longer needed, and the answer is `cancel`.
    */
   onElicit?(request: AgentElicitation, withdrawn?: AbortSignal): Promise<ElicitAnswer>;
   /**

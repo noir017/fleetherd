@@ -10,7 +10,10 @@ import { createAcpAgentFactory } from './agent-acp.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers } from './agent.js';
 import { Daemon } from './daemon.js';
 
-/** An agent taking back a question, form or permission request of its own (`$/cancel_request`), while its card is up or on its way. */
+/**
+ * An agent taking back a question, form or permission request of its own (`$/cancel_request`), or going
+ * away without its answer, while its card is up or on its way.
+ */
 
 const makeTempDir = useTempDirs();
 const CONVERSATION = { platform: 'tg', channel: 'c1', kind: 'direct' as const, user: 'u1' };
@@ -32,7 +35,7 @@ afterEach(async () => {
 
 const configFor = (agent: Record<string, unknown>) => {
   const parsed = parseConfig({ platforms: { tg: { type: 'telegram', token: 't' } }, agents: [{ id: 'cc', ...agent }], routing: { default: 'cc' } });
-  return { ...parsed, inbound: { ...parsed.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 } };
+  return { ...parsed, inbound: { ...parsed.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 }, outbound: { ...parsed.outbound, ratePerSec: 1000 } };
 };
 
 /** A daemon over `agents` on a chat that records what is posted and edited. */
@@ -77,9 +80,9 @@ function chat(cfg: ReturnType<typeof configFor>, agents: AgentFactory, forms = t
   let n = 0;
   return {
     daemon, sends, edits, said, drain,
-    waiting: () => d.menus.hasPendingWork(KEY),
-    say: async (content: string) => {
-      d.onInbound({ conversation: CONVERSATION, messageId: `in${++n}`, content, timestamp: Date.now(), mentionedSelf: true });
+    waiting: (key = KEY) => d.menus.hasPendingWork(key),
+    say: async (content: string, channel = CONVERSATION.channel) => {
+      d.onInbound({ conversation: { ...CONVERSATION, channel }, messageId: `in${++n}`, content, timestamp: Date.now(), mentionedSelf: true });
       await drain();
     },
     tap: (card: number, index: number, values?: FormValues) =>
@@ -98,7 +101,8 @@ function chat(cfg: ReturnType<typeof configFor>, agents: AgentFactory, forms = t
 /**
  * `ask <name>` sends the request in <dir>/<name>.json, `later <name>` sends it once the turn is over,
  * and after `hang <name>` nothing more is heard of the turn.
- * <dir>/told is what it does meanwhile: `withdraw` or `exit`. Each answer is a line of <dir>/answers.
+ * <dir>/told is what it does meanwhile: `withdraw` or `exit`, or `exit <name>` for the one that asked that.
+ * Each answer is a line of <dir>/answers.
  */
 const FAKE_AGENT = /* js */ `
 const fs = require('node:fs');
@@ -114,7 +118,7 @@ const ask = (name) => new Promise((resolve) => {
   send({ id, ...JSON.parse(fs.readFileSync(path.join(dir, name + '.json'), 'utf8')) });
   const timer = setInterval(() => {
     if (!open.has(id)) return clearInterval(timer);
-    if (told() === 'exit') process.exit(3);
+    if (told() === 'exit' || told() === 'exit ' + name) process.exit(3);
     if (told() !== 'withdraw') return;
     clearInterval(timer);
     send({ method: '$/cancel_request', params: { requestId: id } });
@@ -173,7 +177,7 @@ function realAgent(forms = true, session: Record<string, unknown> = {}) {
   const read = (name: string): string => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '');
   return {
     ...c,
-    tell: (what: 'withdraw' | 'exit' | '') => writeFileSync(join(dir, 'told'), what),
+    tell: (what: 'withdraw' | 'exit' | `exit ${string}` | '') => writeFileSync(join(dir, 'told'), what),
     answers: (): unknown[] => read('answers').split('\n').filter(Boolean).map((l) => JSON.parse(l) as unknown),
   };
 }
@@ -237,15 +241,13 @@ describe('an agent that takes its request back over ACP', () => {
   }, 15_000);
 
   // The SDK aborts what is still open when the connection closes, too.
-  it('did not take anything back by going away, nor by the gateway stopping', async () => {
-    const [gone, stopped] = [realAgent(), realAgent()];
-    await Promise.all([gone.say('ask form'), stopped.say('ask form')]);
-    await until(() => expect([gone.sends.length, stopped.sends.length]).toEqual([1, 1]));
-    gone.tell('exit');
-    await until(() => expect(gone.sends.at(-1)!.text).toContain('❌'));
-    await stopped.daemon.stop();
-    await gone.drain();
-    expect([...gone.edits, ...stopped.edits].filter((e) => e.ask?.state === 'withdrawn' || e.text.includes(NOTE))).toEqual([]);
+  it('did not take anything back by the gateway stopping', async () => {
+    const r = realAgent();
+    await r.say('ask form');
+    await until(() => expect(r.sends).toHaveLength(1));
+    await r.daemon.stop();
+    await r.drain();
+    expect(r.edits.filter((e) => e.ask?.state === 'withdrawn' || e.text.includes(NOTE))).toEqual([]);
   }, 15_000);
 
   it('is timed for silence again from there', async () => {
@@ -259,6 +261,101 @@ describe('an agent that takes its request back over ACP', () => {
     await until(() => expect(r.sends.at(-1)!.text).toContain('sent no update for 300ms'));
     expect(r.answers()).toEqual([{ action: 'cancel' }]);
   }, 15_000);
+});
+
+describe('an agent whose process ends while it waits for an answer', () => {
+  const failed = (r: ReturnType<typeof realAgent>): Post => r.sends.find((p) => p.text.includes('❌'))!;
+
+  it.each([
+    ['form', 'form'],
+    ['questions', 'question'],
+    ['permission', 'permission'],
+  ])('has its %s closed as no longer needed, and asks again once started by Retry', async (name, variant) => {
+    const r = realAgent();
+    await r.say(`ask ${name}`);
+    await until(() => expect(r.sends).toHaveLength(1));
+    expect(r.sends[0]!.ask).toMatchObject({ variant, state: 'open' });
+
+    r.tell('exit');
+    await until(() => expect(r.edits).toHaveLength(1));
+    expect(r.edits[0]).toMatchObject({ buttons: [], ask: { variant, state: 'withdrawn' } });
+    expect(r.edits[0]!.text).toContain(NOTE);
+    expect(r.waiting()).toBe(false);
+    await until(() => expect(failed(r)).toBeDefined());
+
+    r.tell('');
+    const retry = failed(r).buttons.findIndex((b) => b.id.startsWith('rty:'));
+    r.tap(r.sends.indexOf(failed(r)), retry);
+    await until(() => expect(r.sends.at(-1)!.ask).toMatchObject({ variant, state: 'open' }));
+    // The new process numbers its requests from the start again: a late tap on the old card must not answer the new one.
+    const again = r.sends.length - 1;
+    r.tap(0, 0, { user: 'late' });
+    await r.drain();
+    expect(r.answers()).toEqual([]);
+    expect(r.edits.filter((e) => e.ask?.state === 'answered')).toEqual([]);
+    expect(r.waiting()).toBe(true);
+    if (name === 'questions') {
+      r.tap(again, 1);
+      await until(() => expect(r.sends).toHaveLength(again + 2));
+      r.tap(again + 1, 0);
+      await until(() => expect(r.sends).toHaveLength(again + 3));
+      r.tap(again + 2, 0);
+    } else r.tap(again, 0, { user: 'ada' });
+    const answer = {
+      form: { action: 'accept', content: { user: 'ada' } },
+      questions: { action: 'accept', content: { question_0: 'b', question_1: 'a', question_2: 'a' } },
+      permission: { outcome: { outcome: 'selected', optionId: 'allow-once' } },
+    }[name];
+    await until(() => expect(r.answers()).toEqual([answer]));
+    await until(() => expect(r.said.join('\n')).toContain('went on after ask'));
+  }, 20_000);
+
+  it('never has its permission request turned into a yes, asked in a turn or after one', async () => {
+    const log = vi.spyOn(console, 'log');
+    for (const how of ['ask', 'later']) {
+      const r = realAgent();
+      await r.say(`${how} permission`);
+      await until(() => expect(r.sends).toHaveLength(1));
+      r.tell('exit');
+      await until(() => expect(r.edits).toHaveLength(1));
+      r.tap(0, 0);
+      await r.drain();
+      expect(r.edits.map((e) => [e.ask?.state, e.buttons.length])).toEqual([['withdrawn', 0]]);
+      expect(r.answers()).toEqual([]);
+      expect(r.waiting()).toBe(false);
+    }
+    const said = log.mock.calls.flat().filter((l) => String(l).includes('permission for "rm -rf build"'));
+    expect(said).toEqual([expect.stringMatching(/→ the agent went away$/), expect.stringMatching(/→ the agent went away$/)]);
+  }, 20_000);
+
+  it('has the card still on its way closed as it lands, and what is typed next goes to it as a message', async () => {
+    const debug = vi.spyOn(console, 'debug');
+    const r = realAgent();
+    const land = r.hold();
+    await r.say('ask questions');
+    r.tell('exit');
+    await until(() => expect(debug.mock.calls.flat().join('\n')).toContain('child process exited'));
+    expect(r.sends).toEqual([]);
+    await land();
+    await until(() => expect(r.edits.map((e) => [e.ask?.state, e.buttons.length])).toEqual([['withdrawn', 0]]));
+    expect(r.waiting()).toBe(false);
+    r.tell('');
+    await r.say('never mind');
+    await until(() => expect(r.said.join('\n')).toContain('went on after never'));
+  }, 20_000);
+
+  it('leaves alone what another conversation of the same agent is asked', async () => {
+    const r = realAgent();
+    await r.say('ask form');
+    await r.say('ask permission', 'c2');
+    await until(() => expect(r.sends.map((p) => p.ask?.variant).sort()).toEqual(['form', 'permission']));
+    r.tell('exit form');
+    await until(() => expect(failed(r)).toBeDefined());
+    await until(() => expect(r.edits.map((e) => [e.ask?.variant, e.ask?.state])).toEqual([['form', 'withdrawn']]));
+    expect([r.waiting(), r.waiting('tg#c2#')]).toEqual([false, true]);
+    r.tap(r.sends.findIndex((p) => p.ask?.variant === 'permission'), 0);
+    await until(() => expect(r.answers()).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow-once' } }]));
+  }, 20_000);
 });
 
 // ─────────────────────────────── the moments between, with a scripted session ───────────────────────────────

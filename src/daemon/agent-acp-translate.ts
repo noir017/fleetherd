@@ -221,7 +221,7 @@ const REQUEST_CANCELLED_CODE = -32800;
 /**
  * Aborts when the agent takes back a request of its own (`$/cancel_request`). Not the SDK's `signal`
  * itself: that one is aborted for every request still open when the connection closes, too, which is
- * the agent or this gateway going away.
+ * the agent or this gateway going away; which of the two is AcpSession's to say (`gone`).
  */
 export function withdrawalOf(signal: AbortSignal): AbortSignal {
   const withdrawn = new AbortController();

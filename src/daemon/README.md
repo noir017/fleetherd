@@ -2720,8 +2720,8 @@ Discord and Telegram drop components on a plain edit.
 **An agent can take back what it asked** (`$/cancel_request`), a permission request too: what it waited for
 settled itself. `withdrawalOf` (`agent-acp-translate.ts`) turns that into the `withdrawn` signal that goes with the
 request through `onElicit` / `onPermission` to `postAsk` (`AskButtonsOptions.signal` with `signalMeans: 'withdrawn'`).
-It is not the SDK's own `signal`, which is aborted for every open request when the connection closes as well: an agent
-that dies and a gateway that stops take nothing back.
+It is not the SDK's own `signal`, which is aborted for every open request when the connection closes as well: a gateway
+that stops takes nothing back.
 
 - The card closes as `withdrawn` and says no answer is needed, the turn goes on, and nothing more of the same form is
   asked: not the next question, not the next field. A card still being posted closes as it lands, and one not yet sent
@@ -2732,6 +2732,11 @@ that dies and a gateway that stops take nothing back.
   too: `asMessage` sends them on.
 - The web UI keeps what was typed into the form on its card, in the page's memory only
   ([webui README](../platform/webui/README.md#a-form-to-fill-in)).
+
+**An agent that goes away with something asked closes it the same way**, though its turn fails: nobody is left to take
+the answer. The signal is joined with `AcpSession.gone`, one per process, which `resetHandles` aborts when the process
+ended or is being ended. `handOver` drops it without aborting: an agent left running for the next gateway process still
+waits, and is asked for again there.
 
 Two things this costs elsewhere: the turn's silence watchdog treats a pending elicitation
 as "blocked on a human, not hung" and re-arms instead of aborting (`awaitingUser`), and
