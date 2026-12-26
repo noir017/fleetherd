@@ -388,10 +388,11 @@ button.primary:hover:not(:disabled),
   box-shadow:none;
 }
 
-.fh-seg button:hover:not(:disabled),
-.set-seg button:hover:not(:disabled),
+/* The chosen cell of a value control is left out: this weighs more than the rule that makes it white on the accent. */
+.fh-seg button:hover:not(:disabled,[aria-checked="true"]),
+.set-seg button:hover:not(:disabled,[aria-checked="true"]),
 .git-mode:hover:not(:disabled),
-.skill-seg button:hover:not(:disabled),
+.skill-seg button:hover:not(:disabled,[aria-pressed="true"]),
 .sched-subtab:hover:not(:disabled){
   color:var(--fh-fg-hi);
 }
