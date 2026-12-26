@@ -45,6 +45,35 @@ async function closesOnlyWithAYes(page: Page, open: () => Promise<void>, type: (
   await expect(tabs).toHaveCount(before);
 }
 
+/** Cancel under the form of a new iteration, on a phone right beside Create, is one more way to close its tab. */
+async function cancelsOnlyWithAYes(page: Page): Promise<void> {
+  const tabs = page.locator('.wb-tab');
+  const before = await tabs.count();
+  const direction = page.locator('#it-new-direction:visible');
+  const cancel = page.locator('.it-savebar:visible').getByRole('button', { name: 'Cancel', exact: true });
+  const open = async () => {
+    await page.locator('.wb-secondary-head [data-action-id="iterate.new"]').click();
+    await expect(direction).toBeVisible();
+    await expect(tabs).toHaveCount(before + 1);
+  };
+  await open();
+  await cancel.click();
+  await expect(tabs).toHaveCount(before);
+  await expect(dialog(page)).toHaveCount(0);
+
+  await open();
+  await direction.fill(TYPED);
+  await cancel.click();
+  await expect(dialog(page)).toHaveText(/Discard this new iteration\?/);
+  await answer(page, 'cancel');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(direction).toHaveValue(TYPED);
+  await cancel.click();
+  await answer(page, 'confirm');
+  await expect(tabs).toHaveCount(before);
+  await expect(dialog(page)).toHaveCount(0);
+}
+
 interface EditorSteps {
   /** Brings the list it is opened from on screen. */
   show(): Promise<void>;
@@ -202,6 +231,7 @@ test.describe('a tab with something unsaved', () => {
       () => field('#it-new-dir').inputValue(),
       /Discard this new iteration\?/,
     );
+    await cancelsOnlyWithAYes(page);
     for (const [tab, box] of [
       ['direction', 'textarea[name=direction]'],
       ['direction', 'textarea[name=status]'],

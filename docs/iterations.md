@@ -34,7 +34,8 @@ form. The directory is all it needs: choose it and press **Create**.
 
 Under these two is a row for each setting, the same as on the [settings page](#the-settings-page), where you can change
 them at any time. They have their defaults; tap a row to change one. Nothing is sent before you press **Create**, and
-when that fails it says why and all you set is still there.
+when that fails it says why and all you set is still there. **Cancel** closes the form, and asks first once you have filled
+something in, as closing its tab does.
 
 - **Main agent**, **Worker** and **Reviewer**: each follows the default, and its row says which agent that is. Tap
   it to choose one here, with its model and thinking effort. All three have to be on the project's machine, because they

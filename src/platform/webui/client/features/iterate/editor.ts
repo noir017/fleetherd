@@ -689,7 +689,7 @@ class IterateEditor implements IterateEditorController {
       ${projectFields(view)}${besideNote(view)}${directionField(view)}${this._settingsRows()}
       <div class="it-savebar">
         <span class="it-savenote"></span>
-        <button type="button" class="fh-btn fh-btn--secondary" @click=${() => this._api?.close()}>${tr('common.cancel')}</button>
+        <button type="button" class="fh-btn fh-btn--secondary" @click=${() => this._api?.requestClose?.()}>${tr('common.cancel')}</button>
         <button type="submit" class="fh-btn fh-btn--primary" data-it-act="create" ?disabled=${this._busy}>${tr(this._busy ? 'iterate.creating' : 'iterate.create')}</button>
       </div>
     </form>`;
