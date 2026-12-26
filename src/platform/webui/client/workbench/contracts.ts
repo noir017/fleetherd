@@ -100,6 +100,8 @@ export interface LayoutState {
   readonly panels: Record<string, PanelLayoutState>;
   readonly activeGroup?: string;
   readonly maximizedGroup?: string;
+  /** Where a person last left the edges with both side bars open: the width the three shared, and the editor's part of it. */
+  readonly split?: { readonly room: number; readonly editor: number };
 }
 
 export interface DockEngine extends Disposable {

@@ -118,4 +118,30 @@ describe('workbench/dock/splitview (SplitView DOM controller)', () => {
 
     sv.dispose();
   });
+
+  it('gives a double-clicked edge its default width out of the center, never out of the other side', () => {
+    const container = document.createElement('div');
+    const pane = (id: string, minSize: number, defaultSize: number, priority: 'low' | 'normal' | 'high') => ({
+      id,
+      element: document.createElement('div'),
+      minSize,
+      defaultSize,
+      priority,
+    });
+    const sv = new SplitView({
+      container,
+      orientation: 'horizontal',
+      panes: [pane('sidebar', 180, 264, 'low'), pane('center', 320, 640, 'high'), pane('secondary', 264, 480, 'normal')],
+    });
+    const sashes = container.querySelectorAll('.wb-sash');
+    sv.setPaneSizes({ sidebar: 200, center: 796, secondary: 300 });
+    sv.layout(1296);
+
+    sashes[0]!.dispatchEvent(new MouseEvent('dblclick'));
+    expect(sv.getSizes()).toEqual([264, 732, 300]);
+    sashes[1]!.dispatchEvent(new MouseEvent('dblclick'));
+    expect(sv.getSizes()).toEqual([264, 552, 480]);
+
+    sv.dispose();
+  });
 });
