@@ -1,10 +1,13 @@
 import { addDisposableListener } from '../../base/dom.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
+import { t as tr } from '../../i18n/index.js';
+import type { ContributionTitle } from '../../plugins/api.js';
+import { titleText } from '../../plugins/registry.js';
 
 export interface ActivityBarItem {
   readonly id: string;
-  readonly title: string;
+  readonly title: ContributionTitle;
   readonly icon: string;
   readonly view: string;
   readonly badge?: () => number | 'dot' | null;
@@ -64,7 +67,7 @@ export class ActivityBarPart implements Disposable {
     this.element = this._doc.createElement('nav');
     this.element.className =
       this._side === 'secondary' ? 'wb-activity-bar wb-activity-bar--secondary' : 'wb-activity-bar';
-    this.element.setAttribute('aria-label', this._side === 'secondary' ? 'Secondary activity bar' : 'Activity bar');
+    this._paintBarName();
     this._disposables.add(this._onDidSelect);
     this._disposables.add(this._renderDisposables);
     this._render();
@@ -128,6 +131,15 @@ export class ActivityBarPart implements Disposable {
   /** Re-applies `accepts`, redrawing only when the set of shown items changed. */
   refresh(): void {
     if (this._signature(this._shownItems()) !== this._shownSig) this._render();
+  }
+
+  /** After a language change: the same buttons, so none loses the focus or its badge. */
+  refreshTitles(): void {
+    this._paintBarName();
+    for (const [id, btn] of this._buttons) {
+      const entry = this._items.get(id);
+      if (entry) this._paintTitle(btn, entry.item);
+    }
   }
 
   refreshBadges(): void {
@@ -200,8 +212,6 @@ export class ActivityBarPart implements Disposable {
     btn.className = `wb-activity-item${item.id === this._activeId ? ' is-active' : ''}`;
     btn.dataset.activityId = item.id;
     btn.dataset.viewId = item.view;
-    btn.title = item.title;
-    btn.setAttribute('aria-label', item.title);
     if (item.id === this._activeId) btn.setAttribute('aria-current', 'page');
     this._paintOpen(btn, item);
 
@@ -213,8 +223,8 @@ export class ActivityBarPart implements Disposable {
 
     const label = this._doc.createElement('span');
     label.className = 'wb-activity-label';
-    label.textContent = item.title;
     btn.appendChild(label);
+    this._paintTitle(btn, item);
 
     this._paintBadge(btn, item.badge?.() ?? null);
     this._renderDisposables.add(
@@ -224,6 +234,17 @@ export class ActivityBarPart implements Disposable {
     );
     this._buttons.set(item.id, btn);
     return btn;
+  }
+
+  private _paintBarName(): void {
+    this.element.setAttribute('aria-label', tr(this._side === 'secondary' ? 'wb.nav.right' : 'wb.nav.left'));
+  }
+
+  private _paintTitle(btn: HTMLButtonElement, item: ActivityBarItem): void {
+    const title = titleText(item.title);
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.querySelector('.wb-activity-label')!.textContent = title;
   }
 
   private _paintOpen(btn: HTMLButtonElement, item: ActivityBarItem): void {

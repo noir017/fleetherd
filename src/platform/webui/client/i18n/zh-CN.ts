@@ -596,6 +596,10 @@ export const zhCN = {
   'gate.subtitle': '输入登录密钥',
   'gate.note': '密钥由运维写在网关配置里',
   // Workbench chrome
+  'wb.nav.left': '左侧导航条',
+  'wb.nav.right': '右侧导航条',
+  'wb.nav.phone': '底部导航',
+  'wb.nav.phoneRight': '右侧底部导航',
   'wb.secondarySide.open': '打开右侧栏',
   'wb.secondarySide.close': '关闭右侧栏',
   'wb.closeTab.title': '关闭标签',

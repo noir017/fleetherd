@@ -357,7 +357,7 @@ interface LazyToolSpec {
 
 interface LazyActivitySpec {
   readonly id: string;
-  readonly title: string;
+  readonly title: () => string;
   readonly icon: string;
   readonly view: string;
   readonly order?: number;
@@ -532,7 +532,7 @@ export function createLazyHistoryPlugin(loader: ExtrasLoader, deps?: HistoryPlug
   return createLazyPluginShell(loader, {
     id: 'history',
     loadPlugin: async () => (await loader())?.createHistoryPlugin(deps) ?? null,
-    activities: [{ id: 'history', title: tr('sidebar.history'), icon: 'history', view: 'history', order: 50 }],
+    activities: [{ id: 'history', title: () => tr('sidebar.history'), icon: 'history', view: 'history', order: 50 }],
     views: [{ id: 'history', title: () => tr('sidebar.history'), icon: 'history', part: 'sidebar' }],
     editors: [
       {
@@ -552,10 +552,10 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
     id: 'schedules',
     loadPlugin: async () => (await loader())?.createSchedulesPlugin(deps) ?? null,
     activities: [
-      { id: 'schedules', title: tr('sideTasks.tabScheduled'), icon: 'clock', view: 'schedules', order: 20, hasBadge: true },
+      { id: 'schedules', title: () => tr('sideTasks.tabScheduled'), icon: 'clock', view: 'schedules', order: 20, hasBadge: true },
       {
         id: SCHEDULE_SESSIONS_VIEW_ID,
-        title: tr('sideTasks.sessions'),
+        title: () => tr('sideTasks.sessions'),
         icon: 'chats',
         view: SCHEDULE_SESSIONS_VIEW_ID,
         order: 21,
@@ -593,7 +593,7 @@ export function createLazyIteratePlugin(loader: ExtrasLoader, deps?: IteratePlug
     activities: [
       {
         id: 'iterate',
-        title: tr('iter.title'),
+        title: () => tr('iter.title'),
         icon: 'iterate',
         view: 'iterate',
         order: 22,
@@ -620,7 +620,7 @@ export function createLazyReviewsPlugin(loader: ExtrasLoader, deps?: ReviewsPlug
     id: 'reviews',
     loadPlugin: async () => (await loader())?.createReviewsPlugin(deps) ?? null,
     activities: [
-      { id: 'reviews', title: tr('sideTasks.tabReviews'), icon: 'eye', view: 'reviews', order: 40, hasBadge: true },
+      { id: 'reviews', title: () => tr('sideTasks.tabReviews'), icon: 'eye', view: 'reviews', order: 40, hasBadge: true },
     ],
     views: [{ id: 'reviews', title: () => tr('sideTasks.tabReviews'), icon: 'eye', part: 'sidebar' }],
     editors: [
@@ -658,7 +658,7 @@ export function createLazySettingsPlugin(loader: ExtrasLoader, deps: SettingsPlu
   return createLazyPluginShell(loader, {
     id: 'settings',
     loadPlugin: async () => (await loader())?.createSettingsPlugin(wrappedDeps) ?? null,
-    activities: [{ id: 'settings', title: tr('settings.title'), icon: 'gear', view: 'settings', order: 100 }],
+    activities: [{ id: 'settings', title: () => tr('settings.title'), icon: 'gear', view: 'settings', order: 100 }],
     views: [{ id: 'settings', title: () => tr('settings.title'), icon: 'gear', part: 'sidebar' }],
     editors: [
       { kind: 'settings', title: (input) => stringField(input, 'title') ?? tr('settings.title') },
@@ -695,7 +695,7 @@ export function createLazySkillsPlugin(loader: ExtrasLoader, deps?: SkillsPlugin
     id: 'skills',
     loadPlugin: async () => (await loader())?.createSkillsPlugin(deps) ?? null,
     activities: [
-      { id: 'skills', title: tr('skills.title'), icon: 'book', view: 'skills', order: deps?.activityOrder ?? 30 },
+      { id: 'skills', title: () => tr('skills.title'), icon: 'book', view: 'skills', order: deps?.activityOrder ?? 30 },
     ],
     views: [{ id: 'skills', title: () => tr('skills.title'), icon: 'book', part: 'sidebar', when: deps?.enabled }],
     editors: [{ kind: 'skill', title: (input) => stringField(input, 'name') ?? tr('skills.title') }],
@@ -710,7 +710,7 @@ export function createLazyChangesPlugin(loader: ExtrasLoader, deps?: ChangesPlug
   return createLazyPluginShell(loader, {
     id: 'changes',
     loadPlugin: async () => (await loader())?.createChangesPlugin(deps) ?? null,
-    activities: [{ id: 'changes', title: tr('git.title'), icon: 'git', view: 'changes', order: 18 }],
+    activities: [{ id: 'changes', title: () => tr('git.title'), icon: 'git', view: 'changes', order: 18 }],
     views: [{ id: 'changes', title: () => tr('git.title'), icon: 'git', part: 'secondary' }],
     editors: [{ kind: 'diff', title: (input) => stringField(input, 'path') ?? tr('git.title') }],
     commands: [{ id: 'changes.openDiff' }],
@@ -724,7 +724,7 @@ export function createLazyFilesPlugin(loader: ExtrasLoader, deps?: FilesPluginDe
     id: 'files',
     loadPlugin: async () => (await loader())?.createFilesPlugin(deps) ?? null,
     // Security invariant 9: with files.enabled off there is no view and no button.
-    activities: isEnabled() ? [{ id: 'files', title: tr('files.title'), icon: 'folder', view: 'files', order: 15 }] : [],
+    activities: isEnabled() ? [{ id: 'files', title: () => tr('files.title'), icon: 'folder', view: 'files', order: 15 }] : [],
     views: [{ id: 'files', title: () => tr('files.title'), icon: 'folder', part: 'sidebar', when: isEnabled }],
     editors: [{ kind: 'file', title: (input) => stringField(input, 'path') ?? tr('files.title') }],
     commands: [
