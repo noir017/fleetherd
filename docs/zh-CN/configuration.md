@@ -50,6 +50,9 @@ session:
   scope: per_thread           # per_thread|per_channel|per_user|shared
   idleTimeoutMs: 3600000      # 闲置 1 小时后停掉该会话的智能体进程；0 = 从不
 
+schedule:                     # 可选
+  keepContextMs: 3000000      # 智能体往旧对话里登记、离上一次运行超过 50 分钟的提示词，先退回一次，劝用新会话；0 = 不管
+
 access:
   allowFrom: ["discord-main:123456"]   # <实例id>:userId；留空 = 任何人
 

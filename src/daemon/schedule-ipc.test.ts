@@ -12,6 +12,7 @@ import type { IpcAction, ScheduleListResult, ScheduleOpResult, ScheduleTaskView 
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession } from './agent.js';
 import type { BackgroundTasksView, InboundMessage } from '../types.js';
+import { NATIVE_TOOLS, toolAction } from '../ipc/tools.js';
 
 /**
  * Scheduled tasks end to end: registered over the real socket the way an agent does it, then run
@@ -985,7 +986,7 @@ describe('schedule fail over IPC', () => {
   it('posts the card of an external change with no topic in the conversation the task posts to', async () => {
     const r = await rig();
     await r.inbound(WEB, 'hello');
-    const task = await added(r, { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x' });
+    const task = await added(r, { kind: 'schedule-add', cron: '*/30 * * * *', prompt: 'x' });
     r.sent.length = 0;
     const none = { platformId: 'web', address: { channel: '' } };
     const paused = (await r.external({ kind: 'schedule-op', id: task.id, op: 'pause' }, none)) as ScheduleOpResult;
@@ -1464,7 +1465,7 @@ describe('schedule runs: what the chat hears', () => {
   it('reports the same skip reason once, not on every run', async () => {
     const r = await rig();
     await r.inbound(WEB, 'hello');
-    const task = await added(r, { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'brief', name: 'brief' });
+    const task = await added(r, { kind: 'schedule-add', cron: '*/30 * * * *', prompt: 'brief', name: 'brief' });
     // The topic now has another agent, so every run is skipped — and the run's record says
     // `failed`, which is why the deduplication is keyed on the reason and not on the status.
     await r.inbound(WEB, '/agent oc');
@@ -1802,5 +1803,95 @@ describe('scheduled tasks under /setting', () => {
     expect(r.sent.at(-1)!.text).toMatch(/^⏰ Scheduled task paused — `#\w+` \*\*typed\*\*/);
     await r.inbound(TG_DM, '/setting');
     expect(r.sent.at(-1)!.text).toContain('⏰ `/setting schedule` — 1 scheduled task(s)');
+  });
+});
+
+/**
+ * A prompt an agent sends back into a conversation long after its last turn: refused once, with the way
+ * around it, whoever's agent asks and however (core/schedule.ts withReason has the rule itself).
+ */
+describe('a fixed-session prompt that comes long after, over IPC', () => {
+  const later = { kind: 'schedule-add', at: '+3h', prompt: 'look again', name: 'later' } as const;
+  const ownLimit = (base = cfg, keepContextMs = base.schedule.keepContextMs) => ({ ...base, schedule: { keepContextMs } });
+  const errorOf = (resp: { ok: boolean }): string => (resp.ok ? '' : (resp as unknown as { error: string }).error);
+
+  it('is stored and shown nowhere without a reason, and with one runs in the conversation with the reason on its card and in show', async () => {
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    r.sent.length = 0;
+    const said = errorOf(await r.call(later));
+    expect(said).toMatch(/full price.*--session new.*fleetherd schedule add --at \+3h --prompt "<the prompt>" --keep-context "<why>"$/);
+    expect(saved(r)).toEqual([]);
+    expect(r.sent).toEqual([]);
+
+    const task = await added(r, { ...later, keepContext: 'the numbers above' });
+    expect(saved(r)).toEqual([expect.objectContaining({ keepContext: 'the numbers above', conversation: WEB_KEY })]);
+    await vi.waitFor(() => expect(r.sent.map((s) => s.text)).toEqual([expect.stringContaining('Why in this conversation: the numbers above')]), WAIT);
+    const shown = (await r.call({ kind: 'schedule-list', id: task.id })) as { data: ScheduleListResult };
+    expect(shown.data.tasks[0]).toMatchObject({ keepContext: 'the numbers above', prompt: 'look again' });
+    await r.call({ kind: 'schedule-op', id: task.id, op: 'run', waitMs: 5_000 });
+    expect(r.turns.at(-1)).toMatchObject({ conversation: WEB_KEY, prompt: 'look again' });
+    expect((await r.call({ ...later, at: '+30m' })).ok).toBe(true);
+  });
+
+  it('is one rule for the native tool, an agent on a host and a caller from outside, which hears of no command line', async () => {
+    const r = await rig(undefined, undefined, { config: cfgHosts });
+    await r.inbound(WEB, 'hello');
+    await onBox(r);
+    const tool = NATIVE_TOOLS.find((t) => t.name === 'schedule')!;
+    const here = errorOf(await r.callFrom(WEB_KEY, toolAction(tool, { action: 'add', at: '+3h', prompt: 'look again' })));
+    expect(here).toMatch(/--keep-context/);
+    expect(errorOf(await r.callFrom(BOX_KEY, later))).toBe(here);
+    const outside = r.external(later, { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' } });
+    await expect(outside).rejects.toThrow(/Use --session new instead[^]*cannot see this conversation\.$/);
+    expect(saved(r)).toEqual([]);
+    expect((await r.callFrom(BOX_KEY, { ...later, keepContext: 'why' })).ok).toBe(true);
+    expect((await r.callFrom(WEB_KEY, { ...later, keepContext: 'why' })).ok).toBe(true);
+  });
+
+  it('follows the setting for the next task, with no restart', async () => {
+    const config = ownLimit();
+    const r = await rig(undefined, undefined, { config });
+    await r.inbound(WEB, 'hello');
+    expect((await r.call(later)).ok).toBe(false);
+    config.schedule.keepContextMs = 4 * 3_600_000;
+    expect((await r.call(later)).ok).toBe(true);
+    expect((await r.call({ ...later, at: '+5h' })).ok).toBe(false);
+    config.schedule.keepContextMs = 0;
+    expect((await r.call({ ...later, at: '+20h' })).ok).toBe(true);
+  });
+
+  it('asks nothing of a rename of a task registered long ago, and refuses a new time whole', async () => {
+    const config = ownLimit(cfg, 0);
+    const r = await rig(undefined, undefined, { config });
+    await r.inbound(WEB, 'hello');
+    const task = await added(r, { kind: 'schedule-add', cron: '0 */3 * * *', prompt: 'look again', name: 'old' });
+    config.schedule.keepContextMs = 3_000_000;
+    expect((await r.call({ kind: 'schedule-edit', id: task.id, name: 'new' })).ok).toBe(true);
+    const before = saved(r);
+    expect(errorOf(await r.call({ kind: 'schedule-edit', id: task.id, cron: '0 */4 * * *' }))).toMatch(new RegExp(`^nothing was changed: .*schedule edit ${task.id} --cron '0 \\*/4 \\* \\* \\*' --keep-context`));
+    expect(saved(r)).toEqual(before);
+  });
+
+  it('leaves alone what goes on with work in hand, and what has a session of its own', async () => {
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    for (const action of [
+      { kind: 'schedule-add', at: '+3h', bash: 'true', wake: true },
+      { kind: 'schedule-add', at: '+3h', prompt: 'x', session: 'new' },
+      { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x', session: 'daily' },
+    ] as IpcAction[]) {
+      expect(await r.call(action), JSON.stringify(action)).toMatchObject({ ok: true });
+    }
+  });
+
+  it('cannot be turned off by an agent: what it schedules is a prompt, `/setting` or not', async () => {
+    const config = ownLimit();
+    const r = await rig(undefined, undefined, { config });
+    await r.inbound(WEB, 'hello');
+    const task = await added(r, { kind: 'schedule-add', at: '+10m', prompt: '/setting keep-context off' });
+    await r.call({ kind: 'schedule-op', id: task.id, op: 'run', waitMs: 5_000 });
+    expect(r.turns.at(-1)).toMatchObject({ conversation: WEB_KEY, prompt: '/setting keep-context off' });
+    expect(config.schedule.keepContextMs).toBe(3_000_000);
   });
 });

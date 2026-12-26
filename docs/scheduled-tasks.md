@@ -30,6 +30,33 @@ it. On an edit's card each changed detail is marked and shown old → new, the r
 changed prompt is shown as a line diff above the new text in full; a prompt the edit left alone is
 folded away.
 
+### When the next run is a long way off
+
+A model keeps a conversation it has just read in a cache for a while, commonly up to an hour. A prompt that runs in the same
+conversation after that pays full price to read all of it again. So when an agent registers a **fixed-session** prompt whose
+first run is more than **50 minutes** away, or two of whose runs in its 24 hours are further apart than that, the gateway
+turns it down once and says what to do instead: use `--session new` (or `daily`, when it recurs) and write the background
+into the prompt, because a new session cannot see the conversation. `--at +30m` and `*/30 * * * *` are not affected; `--at +3h`
+and `0 */3 * * *` are.
+
+It is advice, not a ban. When the task does need the conversation, the agent says why on the command line, and it is registered
+and runs there like any other:
+
+```bash
+fleetherd schedule add --at +3h --prompt "Compare with the numbers above" --keep-context "it needs the table we just worked out"
+```
+
+The reason, at most 200 characters, is on the task's card and in `schedule show`. The `schedule` tool has no such parameter, so
+an agent that used it is told the command; a program on the [MCP entrance](external-mcp.md) has no command line and is told only
+of the new session. An edit is checked the same way when it changes the time, the session, where the task posts, or turns a
+command into a prompt, and a reason given before stands while the task stays in its conversation. Tasks registered earlier are
+left as they are, and so is what you add or change on the web page. `--bash --wake` and `schedule background` are not checked:
+they go on with work already in hand.
+
+Change the 50 minutes under `/setting keep-context` or on the settings page (`schedule.keepContextMs` in
+[config.yaml](configuration.md)); `off` checks nothing. Set it to about how long your model's cache lasts. It is one value for
+every agent.
+
 ### When there is no topic to post in
 
 In the web UI only a topic takes messages; `web:main`, the channel itself, does not. A task may still

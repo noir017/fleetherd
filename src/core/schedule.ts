@@ -39,6 +39,9 @@ import { tWorkflows, type WorkflowMessageKey } from './i18n/workflows.js';
 /** How long a fixed-session task stays live after it is registered (operator's rule, 2026-09-30). */
 export const FIXED_SESSION_WINDOW_MS = 24 * 3_600_000;
 
+/** The longest `--keep-context` reason, in characters. */
+export const KEEP_CONTEXT_MAX = 200;
+
 /**
  * How late a run may still be made. A run missed by less than this — the daemon was down across
  * the moment, typically for an image update — is made once as soon as it can be; later than this it
@@ -397,6 +400,8 @@ export interface ScheduleTask {
   notifyChannels?: ScheduleTarget[];
   /** The conversation a fixed-session task runs in. */
   conversation?: string;
+  /** Why a fixed-session prompt that leaves its conversation alone for long runs there all the same (withReason). */
+  keepContext?: string;
   /** The topic the current day's runs share: a daily session's, or the copy of what a command posts into a topic somebody named. */
   daySession?: ScheduleDaySession;
   /**
@@ -553,7 +558,10 @@ function cronsFor(expr: string, tz: string): Cron[] {
 /** The first planned time strictly after `after`, ignoring state and window. */
 function plannedAfter(when: ScheduleWhen, after: number): number | undefined {
   if ('at' in when) return when.at > after ? when.at : undefined;
-  const crons = cronsFor(when.cron, when.tz);
+  return cronsAfter(cronsFor(when.cron, when.tz), after);
+}
+
+function cronsAfter(crons: readonly Cron[], after: number): number | undefined {
   const afterDate = new Date(after);
   let earliest: number | undefined;
   for (const c of crons) {
@@ -657,6 +665,8 @@ export interface NewTaskInput {
   wakeOn?: string;
   wakeMax?: number;
   wakePrompt?: string;
+  /** Why a fixed-session prompt has to run in its conversation although it comes long after (withReason). */
+  keepContext?: string;
 }
 
 /**
@@ -697,6 +707,12 @@ export interface NewTaskContext {
    * there (if any). Undefined when the scope cannot name one conversation for an address.
    */
   targetConversation?: { key: string; agent?: string };
+  /**
+   * The rule on prompts that come back to a conversation long after (withReason): how long is too long
+   * (0 = no rule), and who asks. A person is never refused; a caller from outside has no command line,
+   * so it is not told of the way around. Absent: no rule.
+   */
+  longGap?: { limitMs: number; asker: 'agent' | 'external' | 'person' };
 }
 
 const NAME_LIMIT = 48;
@@ -757,6 +773,7 @@ function buildTaskBase(input: NewTaskInput, ctx: NewTaskContext): { ok: true; ba
   if ('error' in priority) return fail(priority.error);
   const notifyChannels = taskNotifyChannels(ctx.target, ctx.notifyTargets);
   if ('error' in notifyChannels) return fail(notifyChannels.error);
+  if (input.keepContext !== undefined && !isFixedPrompt(input)) return fail(KEEP_CONTEXT_MISPLACED);
   return {
     ok: true,
     base: {
@@ -1040,8 +1057,100 @@ function buildFixedTask(input: NewTaskInput, prompt: string, ctx: NewTaskContext
     const tz = task.when.tz;
     return fail(`a fixed-session task only lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h (until ${formatInZone(expiresAt, tz)} ${tz}) and this schedule has no run before then; use --session new for a longer-lived one`);
   }
-  return { ok: true, task };
+  return withReason(task, input, ctx);
 }
+
+const KEEP_CONTEXT_MISPLACED =
+  '--keep-context is for a --prompt task with --session fixed (the default), and says why it has to run in its conversation; a --bash task and --session new or daily take none';
+
+const isFixedPrompt = (input: NewTaskInput): boolean => input.bash === undefined && (input.session ?? 'fixed') === 'fixed';
+
+interface LongGap {
+  ms: number;
+  /** Up to the first run, rather than between two. */
+  first: boolean;
+}
+
+/** The first stretch over `limitMs` in which a fixed-session task leaves its conversation alone: from `now` to a run, or between two in its window. */
+function longGapOf(task: ScheduleTask, now: number, limitMs: number): LongGap | undefined {
+  const until = task.expiresAt ?? Infinity;
+  const first = nextRunOf({ ...task, state: 'active' }, now);
+  if (first === undefined) return undefined;
+  if (first - now > limitMs) return { ms: first - now, first: true };
+  if ('at' in task.when) return undefined;
+  const crons = cronsFor(task.when.cron, task.when.tz);
+  // Leaps from a run to the last one within the limit of it: a cron costs about 1 ms a run, and going through all
+  // 1440 of `* * * * *` held the gateway for 1.8 s (2026-12-26). croner reads whole seconds, hence the one more.
+  for (let from = first; from < until; ) {
+    const within = crons.map((c) => c.previousRuns(1, new Date(from + limitMs + 1_000))[0]?.getTime() ?? from);
+    const last = Math.max(...within);
+    if (last > from) {
+      from = last;
+      continue;
+    }
+    const next = cronsAfter(crons, from);
+    if (next === undefined || next > until) return undefined;
+    if (next - from > limitMs) return { ms: next - from, first: false };
+    from = next;
+  }
+  return undefined;
+}
+
+/**
+ * A prompt that comes back to a conversation long after its last turn most likely finds the model's cache of it
+ * expired, and the whole conversation is paid for again. So an agent is refused once, with the way around it,
+ * and a reason lets it through. Only the times are looked at: which agent it is, and how long its cache lasts, is
+ * not asked. The reason is kept while there is such a gap. `edited`: the task's id, on an edit.
+ */
+function withReason(task: ScheduleTask, input: Pick<EditTaskInput, TimeOrShape>, ctx: NewTaskContext, edited?: string): Built {
+  const { keepContext: own, ...rest } = task;
+  const limitMs = ctx.longGap?.limitMs ?? 0;
+  const gap = limitMs > 0 && shapeOf(task.run) === 'fixed' ? longGapOf(task, ctx.now, limitMs) : undefined;
+  if (!gap) return { ok: true, task: rest };
+  const reason = reasonGiven(input) ?? own;
+  if (reason === undefined) {
+    if (ctx.longGap?.asker === 'person') return { ok: true, task: rest };
+    return fail(longGapRefusal(gap, limitMs, 'cron' in task.when && ctx.canOpenTopic, ctx.longGap?.asker === 'external' ? undefined : reasonCommand(input, edited), edited));
+  }
+  const length = [...reason].length;
+  if (length > KEEP_CONTEXT_MAX) return fail(`--keep-context takes at most ${KEEP_CONTEXT_MAX} characters, got ${length}`);
+  return { ok: true, task: { ...rest, keepContext: reason } };
+}
+
+/** On one line, as the card prints it; a blank one is none. */
+const reasonGiven = ({ keepContext }: Pick<EditTaskInput, 'keepContext'>): string | undefined => keepContext?.replace(/\s+/g, ' ').trim() || undefined;
+
+/** What the refusal's command line repeats of what was asked for. */
+type TimeOrShape = 'cron' | 'at' | 'tz' | 'session' | 'prompt' | 'keepContext';
+
+function longGapRefusal(gap: LongGap, limitMs: number, daily: boolean, command: string | undefined, edited: string | undefined): string {
+  const when = gap.first ? `its first run is ${toTheMinute(gap.ms)} away` : `two of its runs are ${toTheMinute(gap.ms)} apart`;
+  return (
+    `${edited === undefined ? 'not registered' : 'nothing was changed'}: ${when}, over the ${toTheMinute(limitMs)} set here for a prompt that runs in an existing conversation. ` +
+    `By then the model's cache of that conversation has most likely expired, and the whole conversation is read again at full price. ` +
+    `Use --session new${daily ? ' (or daily)' : ''} instead, and write the background it needs into the prompt: a new session cannot see this conversation.` +
+    (command === undefined ? '' : ` If it really has to run in this conversation, do it on the command line, with the same options and the reason: ${command}`)
+  );
+}
+
+/** `2h36m`, rounded up: formatDuration would print a gap just over the limit as the limit itself. */
+function toTheMinute(ms: number): string {
+  const minutes = Math.ceil(ms / 60_000);
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60];
+  return `${h > 0 ? `${h}h` : ''}${m > 0 || h === 0 ? `${m}m` : ''}`;
+}
+
+function reasonCommand(input: Pick<EditTaskInput, TimeOrShape>, edited: string | undefined): string {
+  return [
+    'fleetherd schedule',
+    edited === undefined ? 'add' : `edit ${edited}`,
+    ...(['cron', 'at', 'tz', 'session'] as const).flatMap((k) => (input[k] === undefined ? [] : [`--${k} ${shellWord(input[k])}`])),
+    ...(input.prompt === undefined ? [] : ['--prompt "<the prompt>"']),
+    '--keep-context "<why>"',
+  ].join(' ');
+}
+
+const shellWord = (word: string): string => (/^[\w+:.,/@-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
 
 /**
  * Where a `new` or `daily` task starts.
@@ -1180,6 +1289,8 @@ export interface EditTaskInput {
   wakeMax?: number | null;
   /** `null` clears the wake prompt on a waking bash task. */
   wakePrompt?: string | null;
+  /** See NewTaskInput.keepContext. */
+  keepContext?: string;
 }
 
 /**
@@ -1202,6 +1313,7 @@ export interface EditTaskInput {
  *   another mode, or pointed at another conversation — starts talking into that conversation now,
  *   and gets the 24 hours `add` would give it there; one that stops being fixed has no window at all.
  * - a daily task's topic for today (daySession): see withoutStaleDayTopic.
+ * - the reason a fixed session gave for a long gap (keepContext): see editedReason.
  *
  * A refusal is a value, not a throw, and nothing is written: the caller still holds the old task.
  */
@@ -1209,7 +1321,9 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
   const blocked = editRefusal(task, input);
   if (blocked) return fail(blocked);
 
-  const built = buildTask(mergedInput(task, input), ctx);
+  // The rule on long gaps is for the task as it is after the edit, its own window and all (editedReason).
+  const { longGap: _later, ...plain } = ctx;
+  const built = buildTask(mergedInput(task, input), plain);
   if (!built.ok) return built;
 
   const edited = preserveTask(task, built.task);
@@ -1224,7 +1338,19 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
   if (next.run.kind === 'bash' && next.run.wake?.max !== undefined && (next.wakes ?? 0) >= next.run.wake.max) {
     return fail(`#${task.id} has already woken ${next.wakes} time(s); raise --wake-max above ${next.wakes}`);
   }
-  return { ok: true, task: withoutStaleDayTopic(task, next) };
+  return editedReason(task, withoutStaleDayTopic(task, next), input, ctx);
+}
+
+/**
+ * The rule on long gaps (withReason) for an edit. It is asked again only when the edit changes when the task runs,
+ * its session, its kind or where it goes, or gives a reason: renaming a task registered long ago must not fail
+ * over it. A reason given before stands while the task stays a fixed session in the same conversation.
+ */
+function editedReason(task: ScheduleTask, next: ScheduleTask, input: EditTaskInput, ctx: NewTaskContext): Built {
+  const same = shapeOf(task.run) === shapeOf(next.run) && task.conversation === next.conversation;
+  const kept = same && task.keepContext !== undefined ? { ...next, keepContext: task.keepContext } : next;
+  const untouched = same && sameWhen(task.when, next.when) && sameTarget(task.target, next.target);
+  return untouched && reasonGiven(input) === undefined ? { ok: true, task: kept } : withReason(kept, input, ctx, task.id);
 }
 
 /**
@@ -1508,6 +1634,7 @@ function givenInput(input: EditTaskInput): NewTaskInput {
     ...(typeof input.wakeOn === 'string' ? { wakeOn: input.wakeOn } : {}),
     ...(typeof input.wakeMax === 'number' ? { wakeMax: input.wakeMax } : {}),
     ...(typeof input.wakePrompt === 'string' ? { wakePrompt: input.wakePrompt } : {}),
+    ...(input.keepContext !== undefined ? { keepContext: input.keepContext } : {}),
   };
 }
 
@@ -1735,7 +1862,11 @@ export function runningText(task: ScheduleTask, since: number, now: number): str
 
 function taskDetailFields(task: ScheduleTask) {
   if (task.run.kind !== 'bash') {
-    return { prompt: task.run.prompt, ...(task.run.model ? { model: task.run.model } : {}) };
+    return {
+      prompt: task.run.prompt,
+      ...(task.run.model ? { model: task.run.model } : {}),
+      ...(task.keepContext !== undefined ? { keepContext: task.keepContext } : {}),
+    };
   }
   const wake = task.run.wake;
   return {

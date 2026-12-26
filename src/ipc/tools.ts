@@ -30,8 +30,9 @@ import { CHANNEL_OPTION, REVERSE_COMMANDS, channelOptionOf, type ReverseCommandS
  * the command's positionals and options, their descriptions are the option descriptions, and the
  * arguments go through the spec's own `build` — so a tool call is validated exactly as the same
  * command typed into a shell would be, and a new option reaches the tool without anyone remembering
- * to add it. What a tool adds is only what a shell user does not need spelled out: a description
- * written for a model, and the closed sets a few values are checked against anyway.
+ * to add it (one marked `cliOnly` never does). What a tool adds is only what a shell user does not
+ * need spelled out: a description written for a model, and the closed sets a few values are checked
+ * against anyway.
  *
  * Every parameter is a string. Values are passed to the option's `parse` exactly as commander would
  * pass them (a number the model sends is stringified first), which keeps one parser per option. A
@@ -148,7 +149,7 @@ export function optionKey(opt: ReverseOption): string {
 }
 
 function optionsOf(spec: ReverseCommandSpec, tool?: NativeTool): ReverseOption[] {
-  const all = [...spec.options, channelOptionOf(spec) ?? CHANNEL_OPTION];
+  const all = [...spec.options.filter((o) => !o.cliOnly), channelOptionOf(spec) ?? CHANNEL_OPTION];
   return tool?.options ? all.filter((o) => tool.options!.includes(optionKey(o))) : all;
 }
 

@@ -119,6 +119,12 @@ agent can neither do without nor guess exists:
   the same rule as every other description here. A search that finds nothing answers with the
   same line (`daemon/skill-library.ts`), so a miss names what there is instead of counting it.
 
+A command's option becomes a tool parameter by itself, except one marked `cliOnly` (`ReverseOption`): `schedule
+--keep-context`, which an agent needs only after a refusal that spells the command out (`core/schedule.ts`
+`withReason`). A parameter would be paid for in every request to say what that sentence says when it matters, so the
+option is on the help page and in the refusal, and nowhere in the tool, whose description and schema a test holds free
+of it (`tools.test.ts`).
+
 Every native tool carries `_meta: {"anthropic/alwaysLoad": true}` (`commands/mcp.ts`). Claude Code
 defers MCP tools behind its ToolSearch, which kept these three — and the library line — out of the
 first turn; with that key (2.1.330, measured) it loads them up front. A harness that does not know

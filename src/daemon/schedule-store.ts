@@ -105,6 +105,7 @@ const TaskSchema = z
     target: TargetSchema,
     notifyChannels: z.array(TargetSchema).optional(),
     conversation: z.string().min(1).optional(),
+    keepContext: z.string().min(1).optional(),
     // Absent in every file written before daily sessions existed, and absent on a daily task
     // until its first run of a day — optional is the migration.
     daySession: z
@@ -211,13 +212,14 @@ function repairedPriority(entry: unknown): unknown {
   return rest;
 }
 
-/** Where its results go besides is not worth the task either, nor is a run that was going. */
+/** Where its results go besides is not worth the task either, nor is a run that was going or why it runs where it does. */
 function repairedLink(entry: unknown): unknown {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
   const kept = { ...(entry as Record<string, unknown>) };
   const id = typeof kept.id === 'string' ? `#${kept.id}` : '(no id)';
   const checks = [
     ['iterate', typeof kept.iterate === 'string' && kept.iterate !== ''],
+    ['keepContext', typeof kept.keepContext === 'string' && kept.keepContext !== ''],
     ['bringing', Number.isFinite(kept.bringing)],
     ['going', GoingSchema.safeParse(kept.going).success],
   ] as const;

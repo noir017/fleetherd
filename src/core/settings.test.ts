@@ -96,6 +96,7 @@ describe('the settings screen', () => {
       'permissions.own',
       'delegation',
       'idle',
+      'keep-context',
       'scope',
       'stream',
       'review.agent',
@@ -162,6 +163,7 @@ describe('the settings screen', () => {
       ['own', 'own', 'Agents'],
       ['Confirm sub-agent starts', undefined, 'Sub-agents'],
       ['Idle reclaim', undefined, 'Conversations'],
+      ['Scheduled prompts: new session past', undefined, 'Conversations'],
       ['Conversation scope', undefined, 'Conversations'],
       ['Live streaming', undefined, 'Replies'],
       ['Auto review', undefined, 'Reviews'],
@@ -187,8 +189,8 @@ describe('the settings screen', () => {
     expect(screen.groups[0]!.note).toContain('next session');
     expect(screen.groups[0]!.note).toContain('permission level');
     expect(screen.rows[1]!.effectLabel).toBeUndefined();
-    expect(screen.rows[6]!.effectLabel).toBe('after restart');
-    expect(screen.rows[6]!.effectDetail).toContain('daemon restarts');
+    expect(screen.rows[7]!.effectLabel).toBe('after restart');
+    expect(screen.rows[7]!.effectDetail).toContain('daemon restarts');
     // The screen and the buttons are two views of one list: a tap on a row or a field must post
     // the id the button for that setting carries.
     const posted = screen.rows
@@ -295,9 +297,9 @@ describe('the settings screen', () => {
     if (view.screen?.level !== 'list') throw new Error('no list screen');
     expect(view.buttons.filter((b) => b.id.startsWith('stg:'))).toHaveLength(20);
     // Each of the 24 agents is one row now (model and permission merged), plus the default agent
-    // the seven global rows and an iteration's three roles — every row, past the chat menu's
+    // the eight global rows and an iteration's three roles — every row, past the chat menu's
     // 20-button cap.
-    expect(view.screen.rows).toHaveLength(1 + 24 + 7 + 3);
+    expect(view.screen.rows).toHaveLength(1 + 24 + 8 + 3);
     expect(view.screen.rows.at(-2)?.buttonId).toBe(`stg:r9:${settingsRows(many).length - 1}`);
   });
 
@@ -903,6 +905,25 @@ describe("an agent's default model", () => {
       agentId: 'oc',
       key: 'model',
     });
+  });
+});
+
+describe('how long after which a scheduled prompt is steered to a new session', () => {
+  it('starts at 50 minutes, offers its presets, and is named as it is typed or as the file has it', () => {
+    expect(row('keep-context').value).toBe('50m');
+    for (const key of ['keepContext', 'schedule.keepContextMs']) expect(settingKeyOf(row(key))).toBe('keep-context');
+    const options = settingOptions(row('keep-context'), cfg, ctx);
+    expect(options.map((o) => o.raw)).toEqual(['5m', '15m', '30m', '50m', '2h', 'off']);
+    for (const o of options) expect(parseSettingValue(row('keep-context'), o.raw, cfg, ctx)).toMatchObject({ kind: 'value', display: o.raw });
+    expect(settingLocation(row('keep-context'))).toEqual({ kind: 'path', path: ['schedule', 'keepContextMs'] });
+  });
+
+  it('takes a typed duration, `off` as 0, and no bare number', () => {
+    expect(parseSettingValue(row('keep-context'), '4h', cfg, ctx)).toMatchObject({ value: 14_400_000 });
+    expect(parseSettingValue(row('keep-context'), '45 minutes', cfg, ctx)).toMatchObject({ value: 2_700_000, display: '45m' });
+    expect(parseSettingValue(row('keep-context'), 'off', cfg, ctx)).toMatchObject({ value: 0, display: 'off' });
+    expect(parseSettingValue(row('keep-context'), '30', cfg, ctx).kind).toBe('invalid');
+    expect(parseSettingValue(row('keep-context'), '999h', cfg, ctx)).toMatchObject({ kind: 'invalid', reason: 'At most 30 days (`720h`). Use `off` to never ask.' });
   });
 });
 

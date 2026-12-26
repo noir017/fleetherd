@@ -69,6 +69,15 @@ describe('toolInputSchema', () => {
     expect(toolInputSchema(tool('schedule')).required).toEqual(['action']);
   });
 
+  it('leaves --keep-context to the command line: a parameter is paid for in every request', () => {
+    // The person decided it (2026-12-25): the refusal says how, when it is needed (core/schedule.ts withReason).
+    const flags = REVERSE_COMMANDS.find((c) => c.usage.startsWith('schedule'))!.options.map((o) => o.flags);
+    expect(flags).toContain('--keep-context <why>');
+    expect(props('schedule')).not.toHaveProperty('keepContext');
+    for (const t of NATIVE_TOOLS) expect(JSON.stringify([t.description, toolInputSchema(t)])).not.toMatch(/keep.?context/i);
+    expect(() => toolAction(tool('schedule'), { action: 'add', at: '+3h', prompt: 'x', keepContext: 'why' })).toThrow(/unknown parameter\(s\) keepContext/);
+  });
+
   it('has no parameter that reads a file: the gateway runs this CLI, so a path is a gateway path', () => {
     // `--prompt-file` was removed rather than fixed. An agent on a host runs the gateway's own CLI
     // (remote-hosts.ts runCli), so the file would have been read here — any path on the gateway,

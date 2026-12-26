@@ -384,6 +384,8 @@ describe('ScheduleService.addFromPanel', () => {
         probes.push([agent, model, from]);
         return model === 'nope' ? { ok: false, error: 'unknown model "nope"; choose one of: m1' } : { ok: true, value: model };
       },
+      platformFor: () => 'web',
+      workdirOf: () => undefined,
     };
     const service = new ScheduleService(
       config,
@@ -415,6 +417,17 @@ describe('ScheduleService.addFromPanel', () => {
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({ platform: 'web', address: { channel: 'main', thread: 't1' } });
     expect(posted[0]!.text).toContain('registered');
+  });
+
+  it('asks a person for no reason when a prompt comes back to a conversation long after, on add or edit', async () => {
+    const { service, store } = addFixture();
+    const daily = { cron: '0 8 * * *', prompt: 'brief me' };
+    await expect(service.add(daily, 'web#main#t1', WEB_T1)).rejects.toThrow(/^not registered: /);
+    const task = await service.addFromPanel(daily, WEB_T1);
+    expect(task).toMatchObject({ run: { session: 'fixed' }, conversation: 'web#main#t1' });
+    await expect(service.edit(task.id, { cron: '0 9 * * *' }, 'web#main#t1')).rejects.toThrow(/^nothing was changed: /);
+    expect((await service.editFromPanel(task.id, { cron: '0 9 * * *' })).when).toMatchObject({ cron: '0 9 * * *' });
+    expect(store.get(task.id)).not.toHaveProperty('keepContext');
   });
 
   it("refuses what add refuses, in add's words, and stores nothing", async () => {

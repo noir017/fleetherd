@@ -47,6 +47,17 @@ describe('ScheduleStore', () => {
     expect(warn.mock.calls.map(([m]) => String(m))).toEqual([expect.stringMatching(/#b1b2c3: dropped iterate/), expect.stringMatching(/#b1b2c3: dropped bringing/)]);
   });
 
+  it('keeps why a prompt runs in its conversation, and drops a bad one without the task', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const run = { kind: 'agent', agent: 'cc', prompt: 'x', session: 'fixed' };
+    const fixed = { ...base, run, conversation: 'web#main#t1' };
+    const store = new ScheduleStore(fileWith([{ ...fixed, keepContext: 'why' }, { ...fixed, id: 'b1b2c3', keepContext: 7 }]));
+    expect(store.get('a1b2c3')).toMatchObject({ keepContext: 'why' });
+    expect(store.get('b1b2c3')).toMatchObject({ run });
+    expect(store.get('b1b2c3')).not.toHaveProperty('keepContext');
+    expect(warn.mock.calls.map(([m]) => String(m))).toEqual([expect.stringMatching(/#b1b2c3: dropped keepContext/)]);
+  });
+
   it('keeps the mark of a command that was running when the file was written, and drops a bad one without the task', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const run = { kind: 'bash', command: 'make', timeoutMs: 1000 };

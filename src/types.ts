@@ -1176,6 +1176,7 @@ export type ScheduleCardRowKey =
   | 'name'
   | 'when'
   | 'runs'
+  | 'keepContext'
   | 'postsTo'
   | 'iterate'
   | 'notifyChannels'

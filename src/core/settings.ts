@@ -112,6 +112,7 @@ export type SettingId =
   | 'permissions'
   | 'delegation'
   | 'idle'
+  | 'keep-context'
   | 'scope'
   | 'stream'
   | 'voice'
@@ -315,8 +316,11 @@ const SCOPE_OPTIONS = [
  */
 const IDLE_PRESETS = ['off', '15m', '1h', '4h', '12h'] as const;
 
-/** Upper bound on a typed idle window: past a month the value is a typo, not a policy. */
-const MAX_IDLE_MS = 30 * 24 * 3_600_000;
+/** Around how long the models' prompt caches last: 5 minutes, half an hour, an hour. */
+const KEEP_CONTEXT_PRESETS = ['5m', '15m', '30m', '50m', '2h', 'off'] as const;
+
+/** Upper bound on a typed duration: past a month the value is a typo, not a policy. */
+const MAX_DURATION_MS = 30 * 24 * 3_600_000;
 
 /** Tokens that clear an optional field back to its default (`agents[].model`). */
 const CLEAR_TOKENS = new Set(['-', 'default', 'unset', 'clear', 'none']);
@@ -415,6 +419,10 @@ const KEY_ALIASES: Record<string, SettingId> = {
   idle: 'idle',
   idletimeout: 'idle',
   'session.idletimeoutms': 'idle',
+  // `schedule` alone is the task list (conversation-commands.ts).
+  'keep-context': 'keep-context',
+  keepcontext: 'keep-context',
+  'schedule.keepcontextms': 'keep-context',
   stream: 'stream',
   streaming: 'stream',
   'stream.enabled': 'stream',
@@ -534,6 +542,12 @@ export function settingsRows(
       id: 'idle',
       label: tSettings(locale, 'row.idle.label'),
       value: formatIdle(cfg.session.idleTimeoutMs),
+      effect: 'live',
+    },
+    {
+      id: 'keep-context',
+      label: tSettings(locale, 'row.keepContext.label'),
+      value: formatIdle(cfg.schedule.keepContextMs),
       effect: 'live',
     },
     {
@@ -689,6 +703,8 @@ export function settingDescription(row: SettingRow, locale: Locale = 'en'): stri
       return tSettings(locale, 'desc.delegation');
     case 'idle':
       return tSettings(locale, 'desc.idle');
+    case 'keep-context':
+      return tSettings(locale, 'desc.keepContext');
     case 'scope':
       return tSettings(locale, 'desc.scope');
     case 'stream':
@@ -783,6 +799,7 @@ function settingGroup(row: SettingRow, locale: Locale = 'en'): string {
     case 'delegation':
       return tSettings(locale, 'group.subagents');
     case 'idle':
+    case 'keep-context':
     case 'scope':
       return tSettings(locale, 'group.conversations');
     case 'stream':
@@ -841,6 +858,8 @@ function settingHint(row: SettingRow, locale: Locale = 'en'): string | undefined
       return tSettings(locale, 'hint.delegation');
     case 'idle':
       return tSettings(locale, 'hint.idle');
+    case 'keep-context':
+      return tSettings(locale, 'desc.keepContext');
     case 'scope':
       return tSettings(locale, 'hint.scope');
     case 'stream':
@@ -883,6 +902,7 @@ export function settingControl(row: SettingRow): 'switch' | 'choice' | 'list' {
     case 'permissions':
     case 'delegation':
     case 'idle':
+    case 'keep-context':
     case 'scope':
     case 'review.agent':
     case 'iterate.agent':
@@ -1041,6 +1061,11 @@ function effortList(row: SettingRow, cfg: Config, ctx: SettingsContext): EffortS
   return known?.kind === 'list' ? known.options : [];
 }
 
+/** Durations as buttons; `off` alone needs saying what it means. */
+function durationOptions(presets: readonly string[], offLabel: string, offDetail: string): SettingOption[] {
+  return presets.map((p) => (p === 'off' ? { raw: p, label: offLabel, title: p, detail: offDetail } : { raw: p, label: p, title: p }));
+}
+
 function delegationOptions(locale: Locale): SettingOption[] {
   return [
     {
@@ -1071,11 +1096,9 @@ export function settingOptions(
   ctx: SettingsContext,
   locale: Locale = localeOf(cfg)
 ): SettingOption[] {
-  switch (row.id) {
-    case 'iterate.agent':
-    case 'iterate.model':
-    case 'iterate.effort':
-      return iterateOptions(row, cfg, ctx, locale);
+  const { id } = row;
+  if (isIterateId(id)) return iterateOptions(row, cfg, ctx, locale);
+  switch (id) {
     case 'locale':
       return SUPPORTED_LOCALES.map((l) => ({
         raw: l.code,
@@ -1110,12 +1133,9 @@ export function settingOptions(
     case 'review.model':
       return reviewModelOptions(row, cfg, ctx, locale);
     case 'idle':
-      return IDLE_PRESETS.map((p) => ({
-        raw: p,
-        label: p === 'off' ? tSettings(locale, 'option.idle.never') : p,
-        title: p,
-        ...(p === 'off' ? { detail: tSettings(locale, 'option.idle.neverDetail') } : {}),
-      }));
+      return durationOptions(IDLE_PRESETS, tSettings(locale, 'option.idle.never'), tSettings(locale, 'option.idle.neverDetail'));
+    case 'keep-context':
+      return durationOptions(KEEP_CONTEXT_PRESETS, tSettings(locale, 'option.keepContext.off'), tSettings(locale, 'option.keepContext.offDetail'));
     case 'delegation':
       return delegationOptions(locale);
     case 'scope':
@@ -1182,7 +1202,7 @@ export function settingOptions(
         },
       ];
     default: {
-      const _exhaustive: never = row.id;
+      const _exhaustive: never = id;
       return _exhaustive;
     }
   }
@@ -1349,7 +1369,9 @@ export function parseSettingValue(
 ): ParsedSettingValue {
   const input = raw.trim();
   if (!input) return { kind: 'invalid', reason: 'No value given.' };
-  switch (row.id) {
+  const { id } = row;
+  if (isIterateId(id)) return parseIterateValue(input, row, cfg, ctx, locale);
+  switch (id) {
     case 'locale':
       return parseLocaleSetting(input, locale);
     case 'agent':
@@ -1362,14 +1384,12 @@ export function parseSettingValue(
       return parseReviewAgentValue(input, cfg);
     case 'review.model':
       return parseReviewModelValue(input, row, cfg, ctx, locale);
-    case 'iterate.agent':
-    case 'iterate.model':
-    case 'iterate.effort':
-      return parseIterateValue(input, row, cfg, ctx, locale);
     case 'delegation':
       return parseDelegationValue(input);
     case 'idle':
-      return parseIdleValue(input);
+      return parseDurationValue(input, 'never reclaim');
+    case 'keep-context':
+      return parseDurationValue(input, 'never ask');
     case 'scope':
       return parseScopeValue(input);
     case 'stream':
@@ -1377,7 +1397,7 @@ export function parseSettingValue(
     case 'cleanup':
       return parseBooleanValue(input);
     default: {
-      const _exhaustive: never = row.id;
+      const _exhaustive: never = id;
       return { kind: 'invalid', reason: String(_exhaustive) };
     }
   }
@@ -1550,7 +1570,6 @@ function parseReviewModelValue(
   );
 }
 
-/** A duration for `session.idleTimeoutMs`: `off`, or a number with a unit. */
 /**
  * A permission level. Refused when the agent's modes are known and its harness has none for it —
  * the same rule that keeps it off the screen, so typing cannot set what a tap could not — unless
@@ -1601,7 +1620,8 @@ function parsePermissionsValue(
   return { kind: 'value', value: level, display: level };
 }
 
-function parseIdleValue(input: string): ParsedSettingValue {
+/** A duration in milliseconds: `off` (0), or a number with a unit. `off` says what that means for the setting. */
+function parseDurationValue(input: string, off: string): ParsedSettingValue {
   const lower = input.toLowerCase();
   if (lower === 'off' || lower === 'never' || lower === '0') {
     return { kind: 'value', value: 0, display: 'off' };
@@ -1617,15 +1637,17 @@ function parseIdleValue(input: string): ParsedSettingValue {
   }
   const n = Number(m[1]);
   const ms = m[2]!.startsWith('h') ? n * 3_600_000 : n * 60_000;
-  if (ms > MAX_IDLE_MS) {
-    return { kind: 'invalid', reason: 'At most 30 days (`720h`). Use `off` to never reclaim.' };
+  if (ms > MAX_DURATION_MS) {
+    return { kind: 'invalid', reason: `At most 30 days (\`720h\`). Use \`off\` to ${off}.` };
   }
   return { kind: 'value', value: ms, display: formatIdle(ms) };
 }
 
 /** Where this row's value is stored. The writer resolves an agent index against the file. */
 export function settingLocation(row: SettingRow): SettingLocation {
-  switch (row.id) {
+  const { id } = row;
+  if (isIterateId(id)) return { kind: 'path', path: ['iterate', row.target!, id.slice('iterate.'.length)] };
+  switch (id) {
     case 'agent':
       return { kind: 'path', path: ['routing', 'default'] };
     case 'model':
@@ -1640,6 +1662,8 @@ export function settingLocation(row: SettingRow): SettingLocation {
       return { kind: 'path', path: ['delegation', 'confirm'] };
     case 'idle':
       return { kind: 'path', path: ['session', 'idleTimeoutMs'] };
+    case 'keep-context':
+      return { kind: 'path', path: ['schedule', 'keepContextMs'] };
     case 'scope':
       return { kind: 'path', path: ['session', 'scope'] };
     case 'stream':
@@ -1655,14 +1679,10 @@ export function settingLocation(row: SettingRow): SettingLocation {
       return { kind: 'path', path: ['review', 'agent'] };
     case 'review.model':
       return { kind: 'path', path: ['review', 'model'] };
-    case 'iterate.agent':
-    case 'iterate.model':
-    case 'iterate.effort':
-      return { kind: 'path', path: ['iterate', row.target!, row.id.slice('iterate.'.length)] };
     case 'locale':
       return { kind: 'path', path: ['locale'] };
     default: {
-      const _exhaustive: never = row.id;
+      const _exhaustive: never = id;
       return _exhaustive;
     }
   }
@@ -1730,7 +1750,9 @@ function readVoiceSetting(id: 'voice' | 'cleanup', cfg: Config): boolean | undef
  * "already that" without touching the file.
  */
 export function readSettingValue(row: SettingRow, cfg: Config): string | number | boolean | undefined {
-  switch (row.id) {
+  const { id } = row;
+  if (isIterateId(id)) return storedIterate(row, cfg);
+  switch (id) {
     case 'agent':
       return cfg.routing.default;
     case 'model':
@@ -1741,25 +1763,23 @@ export function readSettingValue(row: SettingRow, cfg: Config): string | number 
       return cfg.delegation.confirm;
     case 'idle':
       return cfg.session.idleTimeoutMs;
+    case 'keep-context':
+      return cfg.schedule.keepContextMs;
     case 'scope':
       return cfg.session.scope;
     case 'stream':
       return cfg.stream.enabled;
     case 'voice':
     case 'cleanup':
-      return readVoiceSetting(row.id, cfg);
+      return readVoiceSetting(id, cfg);
     case 'review.agent':
       return storedReviewer(cfg);
     case 'review.model':
       return cfg.review ? cfg.review.model : undefined;
-    case 'iterate.agent':
-    case 'iterate.model':
-    case 'iterate.effort':
-      return storedIterate(row, cfg);
     case 'locale':
       return cfg.locale ?? 'en';
     default: {
-      const _exhaustive: never = row.id;
+      const _exhaustive: never = id;
       return _exhaustive;
     }
   }

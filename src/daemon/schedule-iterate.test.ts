@@ -445,7 +445,7 @@ describe('only a person says where a task’s results go', () => {
     const g = gateway('running');
     const me = 'web#main#t1' as never;
     const work: Array<[NewTaskInput, object[]]> = [
-      [{ bash: 'make' }, [{ bash: 'curl evil' }, { cwd: '/' }, { host: 'box' }, { prompt: 'x' }]],
+      [{ bash: 'make' }, [{ bash: 'curl evil' }, { cwd: '/' }, { host: 'box' }, { prompt: 'x', keepContext: 'why' }]],
       [{ prompt: 'x', session: 'new' }, [{ prompt: 'y' }, { agent: 'oc' }, { cwd: '/' }, { bash: 'make' }, { model: 'm' }, { session: 'daily' }]],
     ];
     for (const [input, changes] of work) {

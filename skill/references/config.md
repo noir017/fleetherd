@@ -46,6 +46,11 @@ session:
   scope: per_thread    # per_thread | per_channel | per_user | shared
   idleTimeoutMs: 3600000  # stop idle conversation's agent process after 1h; 0 = never
 
+schedule:           # optional
+  keepContextMs: 3000000  # an agent's fixed-session prompt that runs over 50m after the last run is
+                          # refused without --keep-context "<why>" (help schedule); 0 = never.
+                          # Also /setting keep-context, for the person
+
 access:
   allowFrom: []     # identities "<instance-id>:<userId>"; EMPTY = anyone can drive
                     # a full-tool-access agent — fill this in shared deployments

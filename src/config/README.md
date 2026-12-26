@@ -117,6 +117,10 @@ and a workstation genuinely want different numbers. The turn-level guardrail nex
 per deployment. See [`daemon/README.md`](../daemon/README.md#conversation-lifetime) for
 what reclaim does and the four conditions it requires.
 
+`schedule.keepContextMs` is on the user side because the right value is the model provider's: about as long as its prompt
+cache lasts. One value for every agent, not one per harness (see `withReason` in
+[`core/README.md`](../core/README.md#schedulets-and-schedule-menuts)).
+
 `display.reactions.enabled` cannot live next to the emoji it controls: anything nested
 under a key `EXPERIENCE` owns gets overwritten by `withExperienceDefaults`. That is why
 the toggle is under `display` and the emoji stay in `inbound.reactions`.
@@ -205,7 +209,7 @@ Three writers, in increasing order of how much they claim:
 `/setting` is the one that changed the assumption that this file is only ever
 hand-edited: config.yaml is now written **while the daemon is running**, from a chat
 message. What is reachable that way is the table in `core/settings.ts` (the default agent, an agent's
-model and permission level, `delegation.confirm`, the idle window, the scope, streaming, the two voice
+model and permission level, `delegation.confirm`, the idle window, the limit on long gaps in scheduled prompts, the scope, streaming, the two voice
 switches, the reviewer, an iteration's roles, the language), and the rest is refused by name — see
 [`core/settings.ts`](../core/README.md#settingsts) for the table and
 [`daemon/settings-store.ts`](../daemon/README.md#settings-storets) for the order the write

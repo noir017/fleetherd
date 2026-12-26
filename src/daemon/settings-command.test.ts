@@ -512,6 +512,22 @@ describe('the idle reclaim window', () => {
   });
 });
 
+describe('how long after which a scheduled prompt is steered to a new session', () => {
+  it('is written to the file and in force at once, off included, and leaves `/setting schedule` the task list', async () => {
+    const r = textRig();
+    expect(r.cfg.schedule.keepContextMs).toBe(3_000_000);
+    await r.send('/setting keep-context 4h');
+    expect(r.replies().at(-1)).toContain('in effect now');
+    expect(r.cfg.schedule.keepContextMs).toBe(14_400_000);
+    expect(onDisk()['schedule']).toEqual({ keepContextMs: 14_400_000 });
+    await r.send('/setting schedule.keepContextMs off');
+    expect(r.cfg.schedule.keepContextMs).toBe(0);
+    expect(loadConfig().schedule.keepContextMs).toBe(0);
+    await r.send('/setting schedule');
+    expect(r.replies().at(-1)).not.toContain('new session past');
+  });
+});
+
 describe("an agent's default model", () => {
   it('writes to the entry with that id and says it lands on the next session', async () => {
     const r = textRig();
@@ -662,7 +678,7 @@ describe('the button menu', () => {
     expect(r.buttonSends).toHaveLength(1);
     expect(r.replies()).toEqual([]); // the text surface must not also fire
     expect(r.menu().text).toContain('saved to config.yaml');
-    expect(r.ids('stg:')).toHaveLength(15); // agent + 2 models + 2 permissions + 4 rows + auto review's 2 + locale
+    expect(r.ids('stg:')).toHaveLength(16); // agent + 2 models + 2 permissions + 5 rows + auto review's 2 + locale
   });
 
   it('labels each row with its current value', async () => {
@@ -713,7 +729,7 @@ describe('the button menu', () => {
   it('opens a setting on the same message, with a way back', async () => {
     const r = rig();
     await r.send('/setting');
-    await r.click(r.ids('stg:')[7]!); // scope
+    await r.click(r.ids('stg:')[8]!); // scope
     expect(r.buttonSends).toHaveLength(1); // edited, not reposted
     expect(r.buttonEdits).toHaveLength(1);
     expect(r.buttonEdits[0]!.messageId).toBe(MENU_MSG);
@@ -753,10 +769,10 @@ describe('the button menu', () => {
     const r = rig();
     const before = text();
     await r.send('/setting');
-    await r.click(r.ids('stg:')[7]!);
+    await r.click(r.ids('stg:')[8]!);
     await r.click(r.ids('stb:')[0]!);
     expect(r.screen().text).toContain('saved to config.yaml');
-    expect(r.ids('stg:')).toHaveLength(15);
+    expect(r.ids('stg:')).toHaveLength(16);
     expect(text()).toBe(before);
   });
 
@@ -775,7 +791,7 @@ describe('the button menu', () => {
     // Tapping the ● value writes nothing, and a level change would suggest otherwise.
     const r = rig();
     await r.send('/setting');
-    await r.click(r.ids('stg:')[7]!); // scope
+    await r.click(r.ids('stg:')[8]!); // scope
     await r.click(r.ids('stv:')[0]!); // per_thread — already the value
     expect(r.screen().text).toContain('already');
     expect(r.ids('stv:').length).toBeGreaterThan(0);

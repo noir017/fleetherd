@@ -70,6 +70,7 @@ describe('the Agents group', () => {
       ['cbc@uniagent', 'cbc@uniagent', 'Agents'],
       ['Confirm sub-agent starts', undefined, 'Sub-agents'],
       ['Idle reclaim', undefined, 'Conversations'],
+      ['Scheduled prompts: new session past', undefined, 'Conversations'],
       ['Conversation scope', undefined, 'Conversations'],
       ['Live streaming', undefined, 'Replies'],
       ['Auto review', undefined, 'Reviews'],
