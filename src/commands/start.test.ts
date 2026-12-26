@@ -1,30 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { spawn, type ChildProcess } from 'node:child_process';
-import fs from 'node:fs';
-import net from 'node:net';
-import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
+import { configOn, freePort, useGateways } from './start.test-helpers.js';
 
-const REPO = path.resolve(import.meta.dirname, '../..');
 const makeTempDir = useTempDirs();
-const running = new Set<ChildProcess>();
-
-afterEach(async () => {
-  for (const child of running) {
-    const gone = new Promise((resolve) => child.once('exit', resolve));
-    if (child.kill('SIGKILL')) await gone;
-  }
-  running.clear();
-});
-
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = net.createServer().once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as net.AddressInfo;
-      server.close(() => resolve(port));
-    });
-  });
+const start = useGateways();
 
 /** On SIGUSR2 the gateway prints a line to each stream, then throws where nothing catches it. */
 const PRINT_AND_THROW = `process.on('SIGUSR2', () => {
@@ -36,31 +15,13 @@ const PRINT_AND_THROW = `process.on('SIGUSR2', () => {
 async function startGateway() {
   const dir = makeTempDir('fh-start-');
   const port = await freePort();
-  const config = path.join(dir, 'config.yaml');
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      version: 1,
-      platforms: { web: { type: 'webui', token: 'a-token-for-this-test-only', host: '127.0.0.1', port } },
-      agents: [{ id: 'alpha', harness: 'custom', command: 'node', cwd: dir }],
-      routing: { default: 'alpha' },
-    })
-  );
-  const preload = `data:text/javascript,${encodeURIComponent(PRINT_AND_THROW)}`;
-  const child = spawn(process.execPath, ['--import', 'tsx', '--import', preload, 'src/cli.ts', 'start'], {
-    cwd: REPO,
-    env: { ...process.env, HOME: dir, FLEETHERD_CONFIG_FILE: config, FLEETHERD_NO_SKILL_LINK: '1', FLEETHERD_NO_AGY_STATUSLINE: '1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  running.add(child);
-  const seen = { stdout: '', stderr: '' };
-  for (const name of ['stdout', 'stderr'] as const) child[name].on('data', (d: Buffer) => (seen[name] += d.toString('utf8')));
+  const { child, seen, log } = start(dir, configOn(dir, port), { preload: PRINT_AND_THROW });
   await vi.waitFor(() => expect(seen.stdout).toContain('daemon is running'), { timeout: 15_000 });
   return {
     child,
     seen,
     page: async () => (await fetch(`http://127.0.0.1:${port}/`)).status,
-    log: () => fs.readFileSync(path.join(dir, 'logs', 'daemon.log'), 'utf8'),
+    log,
   };
 }
 
@@ -71,7 +32,7 @@ describe('start, when what reads its output goes away', () => {
     'keeps serving and says so once per stream: $lost',
     async ({ lost }) => {
       const gateway = await startGateway();
-      for (const name of lost) gateway.child[name].destroy();
+      for (const name of lost) gateway.child[name]!.destroy();
 
       for (let n = 1; n <= 3; n++) {
         gateway.child.kill('SIGUSR2');

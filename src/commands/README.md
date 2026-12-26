@@ -78,6 +78,11 @@ Two deliberate choices:
   long-running daemon; an occasional network blip — a transient TLS drop while sending a
   reaction — must not take down the process. Log and keep running.
 
+**A start that fails is fatal** (`exitFailedStart` in `cli.ts`): the error is printed, and the process exits with 1
+once stdout and stderr have taken it, after 5 s at most. Setting `exitCode` is not enough, because what was open by
+then keeps the process alive, and `restart:` and `Restart=` wait for an exit. It does not go through `Daemon.stop()`,
+which removes `daemon.sock`: when a second gateway is started by mistake, that is the running one's.
+
 `start` also installs the daemon's log file (`log-file.ts`) before anything else: every line
 written to stdout or stderr has its secrets masked (`config/redact.ts`), and is copied, timestamped, to `<configDir>/logs/daemon.log` — 10 MB per
 file, five files kept. `docker logs` is the live view but dies with the container, and the incidents
@@ -144,7 +149,8 @@ lists it in every ACP session, and the harness starts one per session as its own
 ## Tests
 
 `mcp.test.ts` drives `handleMcpMessage` with the daemon faked at the IpcAction boundary.
-`start.test.ts` starts a real gateway in a throwaway home and takes its output away. The rest
+`start.test.ts` starts a real gateway in a throwaway home and takes its output away;
+`start-failure.test.ts` starts one that cannot start. The rest
 of the module has no test files: its logic is thin dispatch over `config/`, `ipc/`, and
 `daemon/`, all of which are tested directly, and the remainder (inquirer prompts, live
 credential probes, process signal handling) has no meaningful unit-test seam.

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createRequire } from 'node:module';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { encode } from '@toon-format/toon';
 import { runReverse } from './commands/reverse.js';
 import { registerReverseCommand } from './commands/reverse-cli.js';
@@ -25,6 +26,23 @@ const runStart = () => import('./commands/start.js').then((m) => m.runStart());
 // difference is the gateway's memory, once per command in flight.
 const runSetup = () => import('./commands/setup.js').then((m) => m.runSetup());
 const runDoctor = (opts: { migrateConfig?: boolean }) => import('./commands/doctor.js').then((m) => m.runDoctor(opts));
+
+// AXI §6: structured error on stdout (not stderr) so an invoking agent can read and act on it.
+const printError = (e: unknown): void => console.log(encode({ error: e instanceof Error ? e.message : String(e) }));
+
+/** How long a failed start waits for its output to be read: a reader that has stopped must not keep it. */
+const OUTPUT_WAIT_MS = 5_000;
+
+/**
+ * What `start` opened before it failed (history, hosts, a platform) would keep the process, and whatever restarts it
+ * waits for it to exit. Not before the output is out: process.exit drops what a pipe has not taken yet.
+ */
+async function exitFailedStart(e: unknown): Promise<never> {
+  printError(e);
+  const giveUp = performance.now() + OUTPUT_WAIT_MS;
+  while (process.stdout.writableLength + process.stderr.writableLength > 0 && performance.now() < giveUp) await sleep(20);
+  process.exit(1);
+}
 
 /**
  * The real installed version, read from package.json at runtime.
@@ -62,7 +80,7 @@ program
   .description('Run environment self-checks (default when no command is given)')
   .option('--migrate-config', 'rewrite a v0 config file to the v1 `platforms:` map format (backs up to config.yaml.bak first)')
   .action((opts: { migrateConfig?: boolean }) => runDoctor({ migrateConfig: opts.migrateConfig }));
-program.command('start').description('Start the daemon').action(runStart);
+program.command('start').description('Start the daemon').action(() => runStart().catch(exitFailedStart));
 
 // --- Reverse commands (run by the agent in a shell; located by FLEETHERD_TURN_TOKEN) ---
 // All derived from the single REVERSE_COMMANDS source, keeping cli, help pages, tools and IPC protocol consistent.
@@ -144,7 +162,6 @@ program
   });
 
 program.parseAsync(process.argv).catch((e) => {
-  // AXI §6: structured error on stdout (not stderr) so an invoking agent can read and act on it.
-  console.log(encode({ error: e instanceof Error ? e.message : String(e) }));
+  printError(e);
   process.exitCode = 1;
 });

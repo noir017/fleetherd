@@ -18,6 +18,8 @@ export class FakeHost {
   /** How long each command takes, and what it ends with. */
   takesMs = 0;
   result: { code: number; output: string } = { code: 0, output: 'done\n' };
+  /** What its files hold, by path; any other reads as empty. */
+  readonly files = new Map<string, string>();
 
   private readonly link = new ReliableLink();
   private readonly running = new Map<string, { bash: string; timer: ReturnType<typeof setTimeout> }>();
@@ -74,6 +76,9 @@ export class FakeHost {
         this.link.send({ t: 'rpc-ok', rid, res: { code: this.result.code } }, Buffer.from(this.result.output));
       };
       this.running.set(rid, { bash, timer: setTimeout(end, this.takesMs) });
+    } else if (h.t === 'rpc' && h.op === 'readFile') {
+      const body = Buffer.from(this.files.get(h.path ?? '') ?? '');
+      this.link.send({ t: 'rpc-ok', rid, res: { exists: true, dir: true, size: body.length } }, body);
     } else if (h.t === 'rpc') {
       this.link.send({ t: 'rpc-ok', rid, res: { exists: true, dir: true } });
     } else if (h.t === 'rpc-cancel') {
