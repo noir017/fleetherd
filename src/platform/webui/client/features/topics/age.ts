@@ -3,7 +3,7 @@ import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import { getLocale, t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { zonedParts } from '../schedules/describe.js';
-import type { SubtreeRunInfo, Topic, TopicAgeInfo } from './types.js';
+import type { RunRow, SubtreeRunInfo, Topic, TopicAgeInfo } from './types.js';
 
 export const AGE_TICK_MS = 30000;
 
@@ -63,12 +63,12 @@ export function ageClock(at: number, now = new Date(), tz?: string): string {
   return `${d.year === today.year ? day : `${day}, ${d.year}`} ${hm}`;
 }
 
-const childrenIndexCache = new WeakMap<readonly Topic[], { len: number; byParent: Map<string, Topic[]> }>();
+const childrenIndexCache = new WeakMap<readonly RunRow[], { len: number; byParent: Map<string, RunRow[]> }>();
 
-function childrenByParent(topics: readonly Topic[]): Map<string, Topic[]> {
+function childrenByParent(topics: readonly RunRow[]): Map<string, RunRow[]> {
   const cached = childrenIndexCache.get(topics);
   if (cached && cached.len === topics.length) return cached.byParent;
-  const byParent = new Map<string, Topic[]>();
+  const byParent = new Map<string, RunRow[]>();
   for (const t of topics) {
     if (!t.parent) continue;
     let list = byParent.get(t.parent);
@@ -82,7 +82,7 @@ function childrenByParent(topics: readonly Topic[]): Map<string, Topic[]> {
   return byParent;
 }
 
-export function subtreeRun(id: string, topics: readonly Topic[]): SubtreeRunInfo {
+export function subtreeRun(id: string, topics: readonly RunRow[]): SubtreeRunInfo {
   const byParent = childrenByParent(topics);
   if (!byParent.has(id)) return { busy: false, turns: false, since: 0 };
   let turns = false;
@@ -90,8 +90,7 @@ export function subtreeRun(id: string, topics: readonly Topic[]): SubtreeRunInfo
   let since = 0;
   const stack: string[] = [id];
   const seen: Record<string, boolean> = {};
-  let steps = 0;
-  while (stack.length && steps++ < 256) {
+  while (stack.length) {
     const p = stack.pop();
     if (!p || seen[p]) continue;
     seen[p] = true;

@@ -291,7 +291,8 @@ page had), and the one on the folder card lists that folder again.
 
 **Stopping it.** While a reply is streaming, **Stop** beside Send ends the turn
 (`/stop`) — and the same goes for an agent that goes on by itself when background work ends
-after its turn: the topic shows as running from then on, before it says anything. While an agent process is up
+after its turn: the topic shows as running from then on, before it says anything. **Stop** also stays while
+a [sub-agent](sub-agents.md#talking-to-a-sub-agent) the topic started is still working, after the topic's own turn has ended. While an agent process is up
 behind the topic, the power button beside its title ends the process (`/kill`) — the
 conversation is kept, and the next message picks up where it left off. Both simply
 send the command, so a draft in the composer is left where it is.
