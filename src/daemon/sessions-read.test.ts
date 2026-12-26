@@ -74,6 +74,46 @@ describe('sessions read over the daemon', () => {
     history.close();
   });
 
+  it('answers --reply with the last turn that said something, and not past /new', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-sessions-reply-'));
+    dirs.push(dir);
+    const history = new HistoryStore(path.join(dir, 'history.db'));
+    const store = new ConversationStore(path.join(dir, 'conversations.json'));
+    const at = Date.UTC(2026, 10, 5, 9, 0);
+    const key = 'web#main#c962cd3f';
+    const session = history.session({ key, platform: 'web', agent: 'cc', at })!;
+    const turn = (from: number, generation: number, trigger: 'person' | 'background', role: 'agent' | 'tool', text: string): void => {
+      const id = history.startTurn(session, { agent: 'cc', generation, trigger, at: from })!;
+      history.message(session, { ts: from, role, kind: 'normal', text, turn: id });
+      history.endTurn(id, { outcome: 'done', at: from + 1 });
+    };
+    turn(at, 0, 'person', 'agent', '结论 甲');
+    turn(at + 10, 0, 'background', 'tool', 'Bash: tail build.log');
+
+    const cfg = parseConfig({
+      platforms: { web: { type: 'webui', token: 't' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const daemon = new Daemon(cfg, new Map(), factory, path.join(dir, 'd.sock'), store, undefined, undefined, history);
+    daemons.push(daemon);
+    // The action `sessions read <topic> --reply` builds (ipc/commands.test.ts).
+    const reply = () =>
+      (daemon as unknown as { handleSessionsQuery(action: IpcAction): unknown }).handleSessionsQuery({
+        kind: 'sessions-read',
+        session: 'web:main/c962cd3f',
+        role: 'agent',
+        turn: 'done',
+      }) as { messages: Array<{ turn: number; text: string }>; note?: string };
+    expect(reply().messages.map((m) => [m.turn, m.text])).toEqual([[1, '结论 甲']]);
+
+    store.setGeneration(key, 'cc', 1);
+    turn(at + 20, 1, 'background', 'tool', 'Bash: tail build.log');
+    expect(reply().messages).toEqual([]);
+    expect(reply().note).toMatch(/said anything; turn 3 ended last/);
+    history.close();
+  });
+
   it('reads the topic id every other command prints, and still the key', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-sessions-topic-'));
     dirs.push(dir);

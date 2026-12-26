@@ -169,7 +169,7 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
   interrupt: { description: 'send (trusted): stop the sub-agent\'s running turn first, then send text as its next turn.', type: 'boolean' },
   forward: { description: 'send (trusted): attach another sub-task topic\'s last normally-ended reply whole.' },
   limit: { description: 'list: how many (default 30). read: how many messages (default 10).' },
-  reply: { description: 'read: the last turn that ended normally, its reply whole — what a finished sub-task concluded.', type: 'boolean' },
+  reply: { description: 'read: the reply of the last turn that ended normally and said something, whole — what a finished sub-task concluded.', type: 'boolean' },
   turn: { description: 'read: one turn, by number (or last, done).' },
   turns: { description: 'read (trusted): the last n turns (at most 100).' },
   role: { description: 'read (trusted): only user, agent, or tool rows.', enum: ['user', 'agent', 'tool'] },
@@ -342,13 +342,13 @@ const SESSIONS_PARAMS: Record<string, ParamSpec> = {
   around: { description: 'read: a message #id from a search hit, to read messages around it.' },
   window: { description: 'read: messages on each side of around (default 10, max 100).' },
   role: { description: 'read: only user, agent, or tool rows.', enum: ['user', 'agent', 'tool'] },
-  turn: { description: 'read: one turn — last, done (last normally-ended turn), or a 1-based turn number.' },
+  turn: { description: 'read: one turn — last, done (the last that ended normally and said something), or a 1-based turn number.' },
   turns: { description: 'read: the last n turns (at most 100).' },
   since: { description: 'read: rows after this message #id, oldest first (not combinable with turn/turns/tail; with limit, the first n after it).' },
   grep: { description: 'read: only rows of this conversation containing this text.' },
   tail: { description: 'read: newest n matching messages, oldest first (max 500).' },
   full: { description: 'read: accepted for parity with task read; a session read is already whole.', type: 'boolean' },
-  reply: { description: 'read: the last turn that ended normally, and its reply whole (stands alone).', type: 'boolean' },
+  reply: { description: 'read: the reply of the last turn that ended normally and said something, whole (stands alone).', type: 'boolean' },
 };
 
 const SESSIONS_DESCRIPTION =

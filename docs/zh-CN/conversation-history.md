@@ -77,8 +77,9 @@ fleetherd sessions read '#12' --reply
 ```
 
 - `--role user|agent|tool`：只看这个角色的行。
-- `--turn last|done|<n>`：最近一轮、**当前 agent 和代次**里最近一个正常结束的轮、这个会话里的第 `n` 轮
-  （从 1 数）。`--turns <n>` 取最近 `n` 轮（最多 100 轮，截断时 note 会说明）。刚 `/new` 完、新代次
+- `--turn last|done|<n>`：最近一轮、**当前 agent 和代次**里最近一个正常结束而且说了话的轮、这个会话里的
+  第 `n` 轮（从 1 数）。agent 答完以后可能又自己接着跑，只调工具不说话；`done` 会跳过这样的轮，`last`
+  不会。正常结束的轮都没说过话时，`done` 取最后结束的那一轮，并在 note 里说明。`--turns <n>` 取最近 `n` 轮（最多 100 轮，截断时 note 会说明）。刚 `/new` 完、新代次
   还没有结束的轮时，`--turn done` 返回空，并在 note 里说明。
 - `--since <消息>`：这条消息 id 之后（不含）的行，id 来自上一次读。按写入顺序（id，也就是续读用的
   那个坐标）返回，所以后来导入的转录可能不按时间排列。碰到上限时，note 会给出下一次 `--since`
@@ -88,7 +89,7 @@ fleetherd sessions read '#12' --reply
 - `--grep <文字>`：只在这个会话里找包含这段文字的行。
 - `--tail <n>`：取最近 `n` 条匹配消息，按从旧到新排列（语义同 `--limit`；配合 `--role tool` 时取最近 `n` 行工具调用），不能与 `--since` 或 `--limit` 同时使用。
 - `--limit <n>`：取最近 `n` 条消息；和 `--since` 一起用时，改为取那个 id 之后的前 `n` 条。
-- `--reply`：最近一个正常结束的轮及其回复，等同于 `--turn done --role agent`——同一个词在
+- `--reply`：最近一个正常结束而且说了话的轮的回复，等同于 `--turn done --role agent`——同一个词在
   `task-read` 里也是这个意思。
 - `--full`：接受但什么都不改变：读本来就是全文。
 

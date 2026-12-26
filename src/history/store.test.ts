@@ -741,6 +741,63 @@ describe('HistoryStore turns', () => {
     store.close();
   });
 
+  /** A background burst that only ran a tool, or said `text` as well. */
+  const burst = (store: HistoryStore, session: number, at: number, text?: string, generation = 0): void => {
+    const turn = store.startTurn(session, { agent: 'cc', generation, trigger: 'background', at })!;
+    store.message(session, { ts: at + 1, role: 'tool', kind: 'background', text: 'Bash: tail build.log', turn });
+    if (text !== undefined) store.message(session, { ts: at + 2, role: 'agent', kind: 'background', text, turn });
+    store.endTurn(turn, { outcome: 'done', at: at + 3 });
+  };
+
+  it('passes over the turns after the answer that said nothing for `done`, however many', () => {
+    const { store } = tempStore();
+    const { session } = seedThreeTurns(store);
+    const at = Date.UTC(2026, 10, 2, 10, 0);
+    burst(store, session, at);
+    burst(store, session, at + 1_000);
+    const said = store.read(String(session), { turn: 'done', role: 'agent' });
+    expect(said.messages.map((m) => [m.turn, m.text])).toEqual([[3, '第三轮回答']]);
+    expect(said.note).toBeUndefined();
+    // The same turn whatever rows of it are asked for, and for its record.
+    expect(store.read(String(session), { turn: 'done' }).messages.map((m) => m.turn)).toEqual([3, 3]);
+    expect(store.turnRecord(String(session), 'done')?.turn).toBe(3);
+    // `last` and a number go on naming a turn, silent or not.
+    expect(store.turnRecord(String(session), 'last')?.turn).toBe(5);
+    expect(store.read(String(session), { turn: 'last' }).messages.map((m) => [m.turn, m.role])).toEqual([[5, 'tool']]);
+    expect(store.read(String(session), { turn: '4' }).messages.map((m) => [m.turn, m.role])).toEqual([[4, 'tool']]);
+
+    burst(store, session, at + 2_000, '构建完了');
+    burst(store, session, at + 3_000);
+    const later = store.read(String(session), { turn: 'done', role: 'agent' });
+    expect(later.messages.map((m) => [m.turn, m.text])).toEqual([[6, '构建完了']]);
+    store.close();
+  });
+
+  it('says so when no turn that ended normally said anything, and never reaches past /new for one', () => {
+    const { store } = tempStore();
+    const { session } = seedThreeTurns(store);
+    const at = Date.UTC(2026, 10, 2, 10, 0);
+    burst(store, session, at, undefined, 1);
+    burst(store, session, at + 1_000, undefined, 1);
+    const none = store.read(String(session), { turn: 'done', role: 'agent' });
+    expect(none.messages).toEqual([]);
+    expect(none.note).toMatch(/no turn of conversation \d+ that ended normally for agent cc in generation 1 said anything; turn 5 ended last/);
+    // Without a role the turn that ended last is still there to read.
+    expect(store.read(String(session), { turn: 'done' }).messages.map((m) => [m.turn, m.role])).toEqual([[5, 'tool']]);
+    store.close();
+  });
+
+  it('knows the last turn somebody asked for from the background ones after it', () => {
+    const { store } = tempStore();
+    const { session } = seedThreeTurns(store);
+    burst(store, session, Date.UTC(2026, 10, 2, 10, 0));
+    expect(store.lastAskedTurn('tg#three#')).toMatchObject({ turn: 3, outcome: 'done' });
+    store.session({ key: 'tg#fresh#', platform: 'tg', agent: 'cc', at: 5 });
+    expect(store.lastAskedTurn('tg#fresh#')).toBeUndefined();
+    expect(store.lastAskedTurn('tg#nowhere#')).toBeUndefined();
+    store.close();
+  });
+
   it('takes the newest n rows with limit, oldest first, without a cut note', () => {
     const { store } = tempStore();
     const { session } = seedThreeTurns(store);

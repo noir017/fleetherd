@@ -322,7 +322,7 @@ export interface DelegationDeps {
    * node:sqlite, or a daemon started without one), and the command says so rather than answering
    * from a different source with different rows.
    */
-  history?: Pick<HistoryStore, 'read' | 'turnRecord' | 'sessionOf'>;
+  history?: Pick<HistoryStore, 'read' | 'turnRecord' | 'lastAskedTurn' | 'sessionOf'>;
   /**
    * The conversation's live context — the agent bound now and the generation `/new`/`/cd` last
    * set — which `--turn done` is defined against. The library cannot infer it from its own rows
@@ -1475,9 +1475,11 @@ export class Delegation {
   /**
    * The forward for one topic, or why there is none — `forwardOf`'s, and the review loop's, which
    * passes the commit range or the verdict as `label`: a source label like the rest of the heading,
-   * not words of the gateway's about the work (see "The review loop").
+   * not words of the gateway's about the work (see "The review loop"). The loop acts on the end of
+   * one turn, so it also asks for `latest`: a turn that ended without a reply has none to forward,
+   * and an earlier one's would go out as the answer to this round.
    */
-  private forwardable(c: Place, topic: string, label?: string): Forward | { problem: string } {
+  private forwardable(c: Place, topic: string, label?: string, latest = false): Forward | { problem: string } {
     const history = this.deps.history;
     if (!history) {
       return { problem: 'the conversation library is unavailable, and --forward reads it; `task-status` shows the live turn' };
@@ -1488,8 +1490,12 @@ export class Delegation {
     const got = this.replyOfTurn(c, topic, history);
     if (!got.reply) {
       return {
-        problem: `nothing to forward from "${topic}": no turn there has ended normally in the current generation yet — \`task-read ${topic} --reply\` says why`,
+        problem: `nothing to forward from "${topic}": no turn there has ended normally with a reply in the current generation yet — \`task-read ${topic} --reply\` says why`,
       };
+    }
+    const asked = latest ? history.lastAskedTurn(c.key) : undefined;
+    if (asked?.outcome === 'done' && got.reply.turn < asked.turn) {
+      return { problem: `nothing to forward from "${topic}": turn ${asked.turn} there ended normally without a reply` };
     }
     const title = subjectOf(this.titleOf(c.key, c));
     const id = topicOf(c.platformId, c.address);
@@ -1589,8 +1595,8 @@ export class Delegation {
   }
 
   /**
-   * `--reply`: the last turn that ended normally, and the reply it ended on — whole, because the
-   * card that sent the parent here carried only its first 4,000 characters.
+   * `--reply`: the last turn that ended normally and said something, and the reply it ended on —
+   * whole, because the card that sent the parent here carried only its first 4,000 characters.
    *
    * The turn is selected the way `sessions read --turn done` selects it (this agent, this
    * generation, so a `/new` in the topic does not answer with the answer it discarded). The reply
@@ -1599,22 +1605,26 @@ export class Delegation {
   private replyOfTurn(
     c: Place,
     topic: string,
-    history: Pick<HistoryStore, 'read' | 'turnRecord' | 'sessionOf'>,
+    history: Pick<HistoryStore, 'read' | 'turnRecord' | 'lastAskedTurn' | 'sessionOf'>,
     external = false
   ): TaskReadResult {
     const record = history.turnRecord(c.key, 'done', this.deps.currentContext);
-    const refused = refusedAfter(history.turnRecord(c.key, 'last'), record);
+    const asked = history.lastAskedTurn(c.key);
     if (!record) {
       const none = external
         ? 'no turn in this topic has ended normally yet — nothing to reply with; status shows where it is, and read reply: true again once it has answered'
         : 'no turn in this topic has ended normally in the current generation yet — nothing to reply with; ' +
           '--turn last is not scoped to the generation, so after /new it may show the turn before the reset';
-      return { topic, messages: [], note: refused ? `${refused} ${none}` : none };
+      return { topic, messages: [], note: [askedSince(asked), none].filter(Boolean).join(' ') };
     }
     const read = history.read(c.key, { turn: String(record.turn), role: 'agent' });
     const last = read.messages[read.messages.length - 1];
-    if (!last) return { topic, messages: [], note: `turn ${record.turn} ended normally without a reply` };
-    return { topic, messages: [], reply: { turn: record.turn, at: last.at, text: last.text }, ...(refused ? { note: refused } : {}) };
+    if (!last) {
+      const none = `turn ${record.turn} ended normally without a reply`;
+      return { topic, messages: [], note: [askedSince(asked), none].filter(Boolean).join(' ') };
+    }
+    const note = askedSince(asked, record);
+    return { topic, messages: [], reply: { turn: record.turn, at: last.at, text: last.text }, ...(note ? { note } : {}) };
   }
 
   /** One sub-agent topic in detail: its live row, its last tool calls, and its last reply. */
@@ -2644,7 +2654,7 @@ export class Delegation {
     if (!head) return this.hold(loop, parent, 'no review started — no git commit could be read in its directory');
     if (head.sha === loop.reviewed) return this.hold(loop, parent, `no review started — no new commit since ${short(head.sha)}`);
     const range = loop.reviewed ? `${short(loop.reviewed)}..${short(head.sha)}` : short(head.sha);
-    const forward = this.forwardable(work, loop.workTopic, `commits ${range}${head.branch ? ` on ${head.branch}` : ''}`);
+    const forward = this.forwardable(work, loop.workTopic, `commits ${range}${head.branch ? ` on ${head.branch}` : ''}`, true);
     if ('problem' in forward) return this.hold(loop, parent, `no review started — ${forward.problem}`);
     loop.pending = head.sha;
     loop.phase = 'review';
@@ -2687,7 +2697,7 @@ export class Delegation {
     const verdict = loop.verdict;
     // The reply first: a turn cut off before it said anything (an upstream stream that broke — the
     // cbc "no reply" ends of 2026-11-14..20) is held for a continue, not judged as a missing verdict.
-    const reply = this.forwardable(review, loop.review.topic, verdict ? `verdict: ${verdict}` : undefined);
+    const reply = this.forwardable(review, loop.review.topic, verdict ? `verdict: ${verdict}` : undefined, true);
     if ('problem' in reply) return this.hold(loop, parent, `its verdict was not acted on — ${reply.problem}`, loop.review.key);
     if (!verdict) return this.finish(loop, parent, false, 'stopped: the review ended without `fleetherd task-verdict`');
     loop.verdict = undefined;
@@ -3281,12 +3291,17 @@ function oneLine(text: string, max = LINE_MAX): string {
 }
 
 /**
- * What `--reply` says when the newest turn was refused: that turn is not a reply (`--turn done` skips
- * it), so without this the parent reads an older answer, or none, as the topic's last word.
+ * What `--reply` says when the last turn asked for has no reply in it — refused, or over without a
+ * word: `--turn done` skips both, so without this the parent reads an older answer, or none, as the
+ * topic's last word.
  */
-function refusedAfter(last: HistoryTurnRow | undefined, done: HistoryTurnRow | undefined): string | undefined {
-  if (last?.outcome !== 'refused' || (done && done.turn >= last.turn)) return undefined;
-  return `turn ${last.turn} was refused by the model — not a failure of the work; hand it out again (task-send, or task-new to another agent).`;
+function askedSince(asked: HistoryTurnRow | undefined, replied?: HistoryTurnRow): string | undefined {
+  if (!asked || (replied && replied.turn >= asked.turn)) return undefined;
+  if (asked.outcome === 'refused') {
+    return `turn ${asked.turn} was refused by the model — not a failure of the work; hand it out again (task-send, or task-new to another agent).`;
+  }
+  if (replied && asked.outcome === 'done') return `turn ${asked.turn} ended normally without a reply; this one is from before it`;
+  return undefined;
 }
 
 /** A turn that ended normally on the model declining (TurnOutcome.refused): `review` to the stage, `refused` to the parent. */

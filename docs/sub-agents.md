@@ -100,8 +100,10 @@ The agent that started a sub-agent can see what it is doing without opening its 
 the tool it is running, how many steps into the turn it is, how long that turn has run, and the
 context it has used; `task-status` gives one topic's last three tool calls. `task-read <topic>` reads
 the topic from the conversation library — the same rows `sessions read` reads, with the same
-`--role`/`--turn`/`--turns`/`--since`/`--grep` filters. `--reply` gives the last turn that ended
-normally, its reply whole; `--full` raises the per-message cut and `--tail <n>` keeps the last `n` lines of each message,
+`--role`/`--turn`/`--turns`/`--since`/`--grep` filters. `--reply` gives the reply of the
+last turn that ended normally and said something, whole: turns the sub-agent then ran by itself without
+a word are passed over, and a later turn that was refused or ended without a reply is named beside it.
+`--full` raises the per-message cut and `--tail <n>` keeps the last `n` lines of each message,
 so an hour-long turn is not a black box.
 
 When a sub-agent is going the wrong way, `task-send --interrupt` stops the turn it is running and
@@ -111,7 +113,7 @@ input mid-turn; elsewhere it waits for the turn to end, and the agent is told wh
 
 A review verdict reaches the agent that must act on it without being retyped: `task-send <topic>
 --forward <review topic> "<what to fix>"` attaches the review topic's last normally-ended reply
-whole, under a heading that names the topic and its turn. Both topics must be ones that
+(the one `--reply` reads) whole, under a heading that names the topic and its turn. Both topics must be ones that
 conversation opened. In the target topic the reply is shown as a folded **Sub-agent report** bubble
 (one row per line, tap to open); the agent receives it whole. Like the other `task-*` commands,
 this is web UI only.

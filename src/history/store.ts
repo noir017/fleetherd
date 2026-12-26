@@ -387,7 +387,7 @@ export interface HistoryReadOptions {
   window?: number;
   /** Only rows of this role. */
   role?: HistoryRole;
-  /** `last` | `done` (the newest turn that ended normally) | a turn number, 1-based. */
+  /** `last` | `done` (the last turn that ended normally and said something) | a turn number, 1-based. */
   turn?: string;
   /** The last n turns. */
   turns?: number;
@@ -1195,14 +1195,22 @@ export class HistoryStore {
     const row = this.requireDb()
       .prepare('SELECT seq, agent, started_at, ended_at, outcome, detail FROM turns WHERE id = ?')
       .get(id) as Record<string, unknown> | undefined;
-    if (!row) return undefined;
-    return {
-      turn: Number(row.seq),
-      at: iso(Number(row.ended_at ?? row.started_at)),
-      outcome: row.outcome === null || row.outcome === undefined ? 'running' : String(row.outcome),
-      agent: String(row.agent ?? ''),
-      detail: String(row.detail ?? ''),
-    };
+    return row && turnRow(row);
+  }
+
+  /**
+   * The newest turn somebody asked for: not a `background` one, which an agent runs by itself after
+   * its reply. A reader of `done` compares the two, to tell a reply from what was asked after it.
+   */
+  lastAskedTurn(key: string): HistoryTurnRow | undefined {
+    const session = this.findSession(key);
+    if (!session) return undefined;
+    const row = this.requireDb()
+      .prepare(
+        "SELECT seq, agent, started_at, ended_at, outcome, detail FROM turns WHERE session_id = ? AND trigger != 'background' AND rolled_back_at IS NULL ORDER BY seq DESC LIMIT 1"
+      )
+      .get(session.id) as Record<string, unknown> | undefined;
+    return row && turnRow(row);
   }
 
   /**
@@ -1520,6 +1528,11 @@ export class HistoryStore {
     return { ids: [Number(row.id)] };
   }
 
+  /**
+   * The last turn that ended normally and said something: an agent goes on by itself after its reply
+   * (a background task ends, it runs a tool), and such a turn often says nothing. When none said
+   * anything it is the one that ended last, with a note.
+   */
   private doneTurn(
     session: HistorySessionRow,
     current: HistoryReadOptions['current']
@@ -1538,13 +1551,14 @@ export class HistoryStore {
     const live = current?.(session.key);
     const agent = live?.agent ?? newest.agent;
     const generation = live?.generation ?? Number(newest.generation);
-    const row = db
+    const ended = db
       .prepare(
-        // By end, not start: a background turn can begin and end inside a longer one, saying nothing.
-        "SELECT id FROM turns WHERE session_id = ? AND agent = ? AND generation = ? AND outcome = 'done' AND rolled_back_at IS NULL ORDER BY ended_at DESC, seq DESC LIMIT 1"
+        // By end, not start: a background turn can begin and end inside a longer one.
+        "SELECT id, seq FROM turns WHERE session_id = ? AND agent = ? AND generation = ? AND outcome = 'done' AND rolled_back_at IS NULL ORDER BY ended_at DESC, seq DESC"
       )
-      .get(session.id, agent, generation) as { id: number | bigint } | undefined;
-    if (!row) {
+      .all(session.id, agent, generation) as Array<{ id: number | bigint; seq: number | bigint }>;
+    const newestEnd = ended[0];
+    if (!newestEnd) {
       // Nothing has finished here yet — a fresh `/new` is the normal case. An empty answer with
       // this note tells the agent that, where an error would read as a broken request.
       const behind =
@@ -1556,7 +1570,13 @@ export class HistoryStore {
         note: `no turn of conversation ${session.id} has ended normally for agent ${agent} in generation ${generation} yet${behind}`,
       };
     }
-    return { ids: [Number(row.id)] };
+    const words = db.prepare("SELECT 1 AS yes FROM messages WHERE session_id = ? AND turn = ? AND role = 'agent' LIMIT 1");
+    const spoke = ended.find((t) => words.get(session.id, t.id) !== undefined);
+    if (spoke) return { ids: [Number(spoke.id)] };
+    return {
+      ids: [Number(newestEnd.id)],
+      note: `no turn of conversation ${session.id} that ended normally for agent ${agent} in generation ${generation} said anything; turn ${Number(newestEnd.seq)} ended last`,
+    };
   }
 
   private numberedTurn(session: HistorySessionRow, which: string, count: number): TurnSelection {
@@ -1941,6 +1961,16 @@ export class HistoryStore {
     }
     return undefined;
   }
+}
+
+function turnRow(row: Record<string, unknown>): HistoryTurnRow {
+  return {
+    turn: Number(row.seq),
+    at: iso(Number(row.ended_at ?? row.started_at)),
+    outcome: row.outcome === null || row.outcome === undefined ? 'running' : String(row.outcome),
+    agent: String(row.agent ?? ''),
+    detail: String(row.detail ?? ''),
+  };
 }
 
 function messageRow(row: Record<string, unknown>): HistoryReadMessage {

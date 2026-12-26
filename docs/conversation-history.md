@@ -92,8 +92,11 @@ fleetherd sessions read '#12' --reply
 ```
 
 - `--role user|agent|tool` — only rows of that role.
-- `--turn last|done|<n>` — the newest turn, the newest turn **of the current agent and
-  generation** that ended normally, or turn number `n` counted from 1 in that conversation.
+- `--turn last|done|<n>` — the newest turn, the last turn **of the current agent and
+  generation** that ended normally and said something, or turn number `n` counted from 1 in that
+  conversation. After its reply an agent can go on by itself and only run tools; `done` passes over
+  those turns, `last` does not. When no turn that ended normally said anything, `done` is the one
+  that ended last, and the note says so.
   `--turns <n>` takes the last `n` (at most 100; the note says when it cut). Right after `/new`
   there is no finished turn in the new generation yet, so `--turn done` answers empty with a
   note saying so.
@@ -107,7 +110,7 @@ fleetherd sessions read '#12' --reply
 - `--grep <text>` — rows containing this text, in this conversation only.
 - `--tail <n>` — the newest `n` matching messages, oldest first (same as `--limit`; with `--role tool`, the newest `n` tool lines). Cannot be combined with `--since` or `--limit`.
 - `--limit <n>` — the newest `n` messages; with `--since`, the first `n` after that id instead.
-- `--reply` — the last turn that ended normally and its reply: the same selection as
+- `--reply` — the reply of the last turn that ended normally and said something: the same selection as
   `--turn done --role agent`, so one word means the same thing here and in `task-read`.
 - `--full` — accepted and changes nothing: a read is already whole.
 
