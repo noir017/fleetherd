@@ -4,7 +4,7 @@
 // markers replaced before bundling with `clientIcons()` (`icons.ts`) and `CACHE_CORE` (`cache-script.ts`).
 
 import type { BackgroundTasksView, OfflineMachine, SlashCommandSpec } from '../../../types.js';
-import type { WebEvent, WebMessage } from '../protocol.js';
+import type { WebEvent, WebMessage, WebPendingAsk } from '../protocol.js';
 import type { Topic } from '../topics.js';
 import { countsAsNews } from '../unread.js';
 import { Emitter } from './base/event.js';
@@ -169,6 +169,7 @@ interface AppState {
   /** Each topic's agent status and queued messages as last pushed, shown in a pane or not. */
   readonly topicStatus: Map<string, TopicStatus>;
   readonly topicPending: Map<string, TopicPending>;
+  readonly topicAsks: Map<string, readonly WebPendingAsk[]>;
   /** The topics the event stream was last opened on (`streamTopics`): the panes', then the ones it follows. */
   streamSet: string[];
   /** The daemon said it is restarting, and no event of the new run has arrived: copies resume nothing yet. */
@@ -557,6 +558,7 @@ function resetSessionView(session: TopicEditorSession, id: string): void {
     editor.status?.closeModelPop();
     editor.status?.setStatus(null);
     editor.status?.setPending([]);
+    editor.status?.setAsks([], true);
   }
 }
 
@@ -645,6 +647,7 @@ async function loadOlderPage(
     const page = (await res.json()) as OlderMessagesPage;
     if (token !== session.enterToken || topicId !== session.topicId) return false;
     placeOlderPage(session, page, changes, rt.state.epoch);
+    session.editor?.status?.refreshAskBar();
     rt.cacheService.scheduleSave(topicId);
     return true;
   } catch {
@@ -730,6 +733,7 @@ function enterFollowed(rt: AppRuntime, session: TopicEditorSession, id: string):
   editor?.status?.setStatus(state.topicStatus.get(id));
   editor?.status?.setPending(state.topicPending.get(id) || []);
   finishSessionResume(rt, session);
+  editor?.status?.setAsks(state.topicAsks.get(id) || [], true);
   scheduleStreamPlan(rt);
   return true;
 }
@@ -2171,6 +2175,12 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
     goalEl: els.goalEl,
     iterate: iterateStripDeps(rt, els),
     pendingQueueEl: els.pendingQueueEl,
+    askBar: {
+      el: els.askBarEl,
+      log: els.log,
+      findMessageEl: (msgId: string) => session.editor?.transcript?.findMessageEl(msgId) ?? null,
+      onJump: (msgId: string) => jumpToMessage(rt, session, msgId),
+    },
     modelPopEls: {
       modelPop: els.modelPop,
       mpList: els.mpList,
@@ -2715,6 +2725,7 @@ function adoptSync(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): void {
   setTopicBgTasks(rt, ev.topic, ev.bgtasks);
   state.topicStatus.set(ev.topic, ev.status);
   state.topicPending.set(ev.topic, ev.pending || []);
+  state.topicAsks.set(ev.topic, ev.asks || []);
   for (const session of targets) {
     const overlaps = !epochChanged && windowOverlapsSession(session, ev, state.epoch);
     session.autoFillPages = 0;
@@ -2797,15 +2808,16 @@ function applySyncToSession(
     if (transcript.btw.isOpen()) transcript.btw.render(false);
   }
   rt.cacheService.scheduleSave(session.topicId);
-  if (status) {
-    status.setStatus(ev.status);
-    status.setPending(ev.pending || []);
-  }
   editor.els.noteEl.textContent = '';
   if (transcript) {
     if (arriving) transcript.scroll.land(session.els);
     else if (stick) transcript.scroll.toBottom();
     transcript.scroll.clearView();
+  }
+  if (status) {
+    status.setStatus(ev.status);
+    status.setPending(ev.pending);
+    status.setAsks(ev.asks, arriving);
   }
   editor.refreshHeader();
 }
@@ -2865,6 +2877,7 @@ function handleMessageEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'msg' }>)
   if (all.length > 0 && state.settingsBridge?.handleMessage(msg)) return;
   const taken = all.filter((s) => takeMessage(s, ev, state.epoch));
   if (all.length > 0 && taken.length === 0) return;
+  for (const s of taken) s.editor?.status?.refreshAskBar();
   rt.cacheService.scheduleSave(targetTopic);
   if (countsAsNews(msg)) {
     if (visibleTopicIds(rt).includes(targetTopic)) rt.readsService.increment(targetTopic);
@@ -2887,7 +2900,7 @@ function handleTopicsEvent(
   rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
   rt.readsService.reportSeen();
   const known = new Set(state.topics.map((t) => t.id));
-  for (const map of [state.topicStatus, state.topicPending, state.warmTried]) {
+  for (const map of [state.topicStatus, state.topicPending, state.topicAsks, state.warmTried]) {
     for (const id of map.keys()) if (!known.has(id)) map.delete(id);
   }
   keepReadingGone(rt, was);
@@ -3006,6 +3019,7 @@ function handleResumedEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'resumed'
     rt.events.emit('topic.active', { id: activeId, topic: topicById(state, activeId) as unknown as TopicInfo | undefined });
   }
   rt.readsService.reportSeen();
+  for (const s of sessionsForTopic(state, targetTopic)) s.editor?.status?.refreshAskBar();
   rt.registry.refreshActivityBadges();
 }
 
@@ -3102,6 +3116,7 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
       const targetTopic = eventTargetTopic(state, e.topic);
       for (const s of sessionsForTopic(state, targetTopic)) {
         s.editor?.transcript?.drop(`${state.epoch}:${e.id}`);
+        s.editor?.status?.refreshAskBar();
       }
       rt.cacheService.scheduleSave(targetTopic);
     },
@@ -3126,6 +3141,12 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
       const targetTopic = eventTargetTopic(state, e.topic);
       state.topicPending.set(targetTopic, e.items || []);
       for (const s of sessionsForTopic(state, targetTopic)) s.editor?.status?.setPending(e.items || []);
+    },
+    asks: () => {
+      const e = ev as Extract<WebEvent, { t: 'asks' }>;
+      const targetTopic = eventTargetTopic(state, e.topic);
+      state.topicAsks.set(targetTopic, e.items || []);
+      for (const s of sessionsForTopic(state, targetTopic)) s.editor?.status?.setAsks(e.items || []);
     },
     bgtasks: () => {
       const e = ev as Extract<WebEvent, { t: 'bgtasks' }>;
@@ -3242,6 +3263,7 @@ function followSync(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>, topic:
   if (hasGlobals) rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
   state.topicStatus.set(topic, ev.status);
   state.topicPending.set(topic, ev.pending || []);
+  state.topicAsks.set(topic, ev.asks || []);
   setTopicBgTasks(rt, topic, ev.bgtasks);
   const last = rt.streamClient.getLastEventId(topic);
   if (!ev.epoch || !last.startsWith(`${topic}.`)) return;
@@ -3295,6 +3317,9 @@ function handlePanelessEvent(rt: AppRuntime, ev: WebEvent, topic: string): boole
       return true;
     case 'pending':
       state.topicPending.set(topic, ev.items || []);
+      return true;
+    case 'asks':
+      state.topicAsks.set(topic, ev.items || []);
       return true;
     case 'bgtasks':
       setTopicBgTasks(rt, topic, ev.tasks);
@@ -3666,6 +3691,7 @@ function bootstrap(): void {
     bgTasks: new Map(),
     topicStatus: new Map(),
     topicPending: new Map(),
+    topicAsks: new Map(),
     streamSet: [],
     restarting: false,
     planTimer: undefined,

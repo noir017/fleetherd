@@ -539,6 +539,11 @@ export type PendingActionRequest = z.infer<typeof PendingActionRequestSchema>;
 export interface WebPendingItem extends PendingQueueItem {
   nonce?: string;
 }
+/** One unanswered ask card in a topic, oldest first, for the composer jump bar. */
+export interface WebPendingAsk {
+  id: string;
+  line: string;
+}
 export type ScheduleOpRequest = z.infer<typeof ScheduleOpRequestSchema>;
 export type ScheduleEditRequest = z.infer<typeof ScheduleEditRequestSchema>;
 export type ModelChooseRequest = z.infer<typeof ModelChooseRequestSchema>;
@@ -851,6 +856,8 @@ export type WebEvent =
       offline?: OfflineMachine[];
       /** Messages currently held in the gateway's mid-turn pending queue for this topic. */
       pending?: WebPendingItem[];
+      /** Unanswered ask cards in this topic (oldest first); absent when none. */
+      asks?: WebPendingAsk[];
       /** The topic's background tasks as of this sync; absent when it has none, live or ended. */
       bgtasks?: BackgroundTasksView;
     }
@@ -872,6 +879,8 @@ export type WebEvent =
    */
   | { t: 'status'; topic?: string; status?: AgentStatus }
   | { t: 'pending'; topic?: string; items: WebPendingItem[] }
+  /** Unanswered ask cards changed (STATE, never sequenced; also sent on resume). */
+  | { t: 'asks'; topic?: string; items: WebPendingAsk[] }
   /**
    * The topic's background tasks changed (the tray above the status line). STATE like `status`:
    * never sequenced or kept in the backlog, and handed to a resumed stream after its replay.
@@ -972,6 +981,8 @@ export interface TopicSnapshot {
   hasMore?: boolean;
   oldestSeq?: number;
   recentNonces?: string[];
+  /** Unanswered ask cards in this topic (oldest first); absent when none. */
+  asks?: WebPendingAsk[];
   /**
    * The answer to `?since=<last>`: `messages` are only those added, edited or reacted to after
    * `since`, as the room holds them now and in its order, and `gone` the ids removed since. The

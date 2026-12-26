@@ -745,6 +745,14 @@ question, opening `/setting` or leaving a setup menu pinned the topic to the top
 `answer`. `awaiting` itself still holds it, because `inUse` must not evict a topic with a clickable
 menu and idle reclaim must not close the agent under one. Unrecognised buttons count as a question,
 so a new kind of ask is announced rather than silently missed.
+`awaitingRecords` is the single predicate shared by `awaitingQuestion`, `pendingAsk`, and
+`pendingAsks` (oldest first by `seq`), so the sidebar, notifications and the composer jump bar
+(`status/ask-bar.ts`) always agree. `pendingAsks` travels in `sync`, `snapshot`, and the unsequenced
+STATE event `asks` (delivered on resume like `pending`/`bgtasks`), allowing the jump bar to surface
+unanswered cards even past `SYNC_WINDOW_MESSAGES` and load older pages via `jumpToMessage` on click.
+When the operator sends a message (`place`, `msg.own`), text-answerable asks and ignored menus still
+clear from `room.awaiting`, whereas button-only cards (`Stored.buttonsOnly` from `SendOptions.acceptsText === false`
+or `AskCard.acceptsText === false`) remain awaiting until settled or removed.
 
 **Sub-agent topics** (daemon/delegation.ts) carry `parent`, the topic whose agent opened them —
 persisted, and the only record of the relation (`adapter.topics.parentOf` / `childrenOf` read it back).

@@ -397,6 +397,13 @@ permission request wants to run, the question, or the first line of a finished r
 usually the conclusion. A finished reply and a failed turn go back to their place once they have
 been on screen; a topic behind a file or a settings tab is not on screen. A question stays in its
 section until it is answered, even with its topic open.
+When an unanswered question, permission request or form scrolls out of view — or sits above the
+messages currently loaded — a bar stays fixed above the composer showing how many items are waiting
+and the first line of the oldest one. Clicking it jumps straight to that card (loading older pages
+first if needed) and cycles through the rest when there is more than one; the bar hides on its own
+whenever every unanswered card is in view. Button-only confirmations (permissions, forms, relays)
+stay waiting even if you type another message into the topic, until you tap a button or the card
+closes.
 
 The number on **Topics**, on the phone's menu button and in front of the page's title counts the
 first two sections only: a result to read can wait. A reply given while the topic's own sub-agents

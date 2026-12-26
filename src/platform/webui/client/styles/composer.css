@@ -77,6 +77,15 @@ button:disabled{opacity:.5;cursor:default}
 .wb-topic-editor #note{max-width:none;width:100%;margin:0;padding-left:max(24px,calc((100% - 760px)/2));padding-right:max(24px,calc((100% - 760px)/2))}
 .wb-topic-editor .wb-topic-pending-queue,
 .wb-topic-editor #pending-queue{max-width:none;width:100%;margin:0 0 8px;padding:0}
+.wb-topic-ask-bar{display:flex;align-items:center;gap:6px;width:100%;min-width:0;margin:0 0 8px;padding:6px 10px;border:1px solid var(--warn-border);border-left:3px solid var(--fh-warn);border-radius:var(--fh-radius-card);background:var(--warn-tint);color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-sm);line-height:1.4;text-align:left;cursor:pointer}
+.wb-topic-ask-bar[hidden]{display:none}
+.wb-topic-ask-bar:hover{background:var(--warn-tint-2);border-color:var(--warn-border-2)}
+.wb-topic-ask-bar:focus-visible{outline:1px solid var(--fh-warn);outline-offset:1px}
+.wb-topic-ask-bar .ab-dot{width:7px;height:7px;border-radius:50%;background:var(--fh-warn);flex:none}
+.wb-topic-ask-bar .ab-lead{flex:none;color:var(--fh-warn);font-weight:600;white-space:nowrap}
+.wb-topic-ask-bar .ab-line{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg)}
+.wb-topic-ask-bar .ab-ic{display:inline-flex;align-items:center;flex:none;margin-left:auto;color:var(--fh-warn)}
+.wb-topic-ask-bar .ab-ic .ic{width:14px;height:14px}
 .wb-topic-editor .wb-topic-bar,
 .wb-topic-editor #bar{max-width:none;width:100%;margin:0;border-top:1px solid var(--fh-line);padding:8px max(24px,calc((100% - 760px)/2)) 14px;background:var(--fh-bg)}
 

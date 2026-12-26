@@ -279,6 +279,8 @@ export interface SendOptions {
   schedule?: ScheduleCard;
   /** The question this message is, as data (AskCard); a platform that does not draw it shows the text. */
   ask?: AskCard;
+  /** When false, typing in the topic does not answer or clear this button message (button-only confirmation/form/permission). */
+  acceptsText?: boolean;
   /**
    * The name of a card that is kept up to date in its topic: sent again under the same one, it says the
    * new text where it stands, or is posted anew where it is gone. It is about the conversation, not of

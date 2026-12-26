@@ -246,6 +246,10 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
 
   const barEl = el(doc, 'div', 'wb-topic-bar bar');
   assignIdIfAbsent(doc, barEl, 'bar');
+  const askBarEl = el(doc, 'button', 'wb-topic-ask-bar');
+  assignIdIfAbsent(doc, askBarEl, 'ask-bar');
+  askBarEl.type = 'button';
+  askBarEl.hidden = true;
   const pendingQueueEl = el(doc, 'div', 'wb-topic-pending-queue');
   assignIdIfAbsent(doc, pendingQueueEl, 'pending-queue');
   pendingQueueEl.hidden = true;
@@ -302,6 +306,7 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   const composer = buildComposerDom(doc, icons);
 
   barEl.append(
+    askBarEl,
     pendingQueueEl,
     machineNoteEl,
     iterateEl,
@@ -327,6 +332,7 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     typingEl,
     noteEl,
     barEl,
+    askBarEl,
     pendingQueueEl,
     machineNoteEl,
     subagentTrayEl,

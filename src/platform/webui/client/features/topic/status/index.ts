@@ -9,6 +9,7 @@ import { createIterateCost, type IterateCost } from './iterate-cost.js';
 import { createIterateStrip, type IterateStrip, type IterateStripActions, type IterateStripDeps } from './iterate-strip.js';
 import { createModelPopController, EFFORT_OPT_ID, PERM_OPT_ID, type ModelPopElements } from './model-pop.js';
 import { createPendingQueueController } from './pending-queue.js';
+import { createAskBarController, type AskBarController, type AskBarDeps } from './ask-bar.js';
 import type {
   AgentStatus,
   LocalPendingItem,
@@ -16,11 +17,13 @@ import type {
   StatusIcons,
   StatusOption,
   StatusPermissions,
+  WebPendingAsk,
   WebPendingItem,
 } from './types.js';
 
 export * from './types.js';
 export * from './format.js';
+export * from './ask-bar.js';
 export * from './pending-queue.js';
 export * from './model-pop.js';
 export * from './plan-card.js';
@@ -48,6 +51,8 @@ export interface TopicStatusDeps {
     readonly clear: (id: string) => void;
   };
   readonly pendingQueueEl: HTMLElement | null;
+  /** Jump bar above the composer for off-screen / unloaded unanswered ask cards. */
+  readonly askBar?: AskBarDeps;
   readonly modelPopEls: ModelPopElements;
   readonly doc?: Document;
   readonly getTopic: () => string;
@@ -86,6 +91,8 @@ export interface TopicStatusController extends Disposable {
   closeModelPop(): void;
   setPending(items: readonly WebPendingItem[] | null | undefined): void;
   paintPending(): void;
+  setAsks(items: readonly WebPendingAsk[] | null | undefined, resetCursor?: boolean): void;
+  refreshAskBar(): void;
   /** The topic rows changed: draw the iteration's strip as they say. */
   syncIterate(): void;
   addLocalPending(item: LocalPendingItem): void;
@@ -114,6 +121,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private readonly listeners = new DisposableStore();
   private readonly pop: ReturnType<typeof createModelPopController>;
   private readonly pendingQueue: ReturnType<typeof createPendingQueueController>;
+  private readonly askBar: AskBarController | undefined;
   private readonly goal: GoalBanner;
   private readonly iterate: IterateStrip | undefined;
   private readonly cost: IterateCost | undefined;
@@ -199,6 +207,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
       onRecallContent: deps.onRecallContent,
       postFn: deps.postFn,
     });
+    this.askBar = deps.askBar ? createAskBarController(deps.askBar) : undefined;
   }
 
   private opkFor(t: string): readonly StatusOption[] {
@@ -475,6 +484,14 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.pendingQueue.paint();
   }
 
+  setAsks(items: readonly WebPendingAsk[] | null | undefined, resetCursor?: boolean): void {
+    this.askBar?.setItems(items, resetCursor);
+  }
+
+  refreshAskBar(): void {
+    this.askBar?.refresh();
+  }
+
   syncIterate(): void {
     this.iterate?.sync();
     this.cost?.sync();
@@ -500,6 +517,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.goal.repaint();
     this.iterate?.repaint();
     this.cost?.repaint();
+    this.askBar?.repaint();
     this.pop.refreshI18n();
   }
 
@@ -562,6 +580,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   attach(): void {
     const statusEl = this.deps.statusEl;
     this.listeners.add(this.pendingQueue.attach());
+    if (this.askBar) this.listeners.add(this.askBar.attach());
     this.listeners.add(this.pop.attach());
     if (statusEl) {
       this.listeners.add(
@@ -584,6 +603,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
         this.armStatusTick();
         this.goal.repaint();
         this.iterate?.sync();
+        this.askBar?.refresh();
       }),
     );
   }

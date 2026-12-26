@@ -151,6 +151,7 @@ export interface TranscriptController extends Disposable {
   ): void;
   prependOlder(list: readonly TranscriptMessage[]): number;
   setOlderState(state: OlderPagingState): void;
+  findMessageEl(msgId: string): HTMLElement | null;
   scrollToMessage(msgId: string): HTMLElement | null;
   sinkLocals(): void;
   repaintHistory(): void;
@@ -725,19 +726,19 @@ class TranscriptControllerImpl implements TranscriptController {
     }
   }
 
-  scrollToMessage(msgId: string): HTMLElement | null {
+  findMessageEl(msgId: string): HTMLElement | null {
     const els = this._deps.getEls();
     const exact = els[`${this._deps.getEpoch()}:${msgId}`];
-    let target = exact ?? null;
-    if (!target) {
-      const suffix = `:${msgId}`;
-      for (const k of Object.keys(els)) {
-        if (k === msgId || k.endsWith(suffix)) {
-          target = els[k] ?? null;
-          break;
-        }
-      }
+    if (exact) return exact;
+    const suffix = `:${msgId}`;
+    for (const k of Object.keys(els)) {
+      if (k === msgId || k.endsWith(suffix)) return els[k] ?? null;
     }
+    return null;
+  }
+
+  scrollToMessage(msgId: string): HTMLElement | null {
+    const target = this.findMessageEl(msgId);
     if (!target) return null;
     if (typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ block: 'center' });
