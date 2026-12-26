@@ -8,7 +8,8 @@ import { recordsText, recordText, staleText } from '../core/iterate-messages.js'
 import type { IterateEvent } from '../core/iterate-reduce.js';
 import { formatInZone } from '../core/schedule.js';
 import type { IterateTextResult } from '../ipc/protocol.js';
-import { scrub, type StatusPage } from './iterate-git.js';
+import { scrub } from './iterate-git.js';
+import type { StatusPage } from './iterate-site.js';
 import type { IterateStore } from './iterate-store.js';
 import { WorkspaceConflictError, type WorkspaceWriteExpect } from './workspace.js';
 

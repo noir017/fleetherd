@@ -55,7 +55,8 @@ import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
 import { oneGateway } from './iterate-gateway.js';
-import { CalledOff, COMMAND_MS, commandRunner, IterateCopies, scrub, type Beside, type CopyName, type RunCommand } from './iterate-git.js';
+import { CalledOff, COMMAND_MS, commandRunner, IterateCopies, scrub, type CopyName, type RunCommand } from './iterate-git.js';
+import type { Beside, IterateSite } from './iterate-site.js';
 import { copyDir, LINES } from './iterate-tree.js';
 import { pageResult, recordsResult, savePage, writePageResult } from './iterate-page.js';
 import type { IterateStore } from './iterate-store.js';
@@ -219,7 +220,7 @@ class ForeignCommits extends Error {}
 export class IterateService {
   readonly topics: IterateTopics;
   private readonly pumps = new Map<string, Pump>();
-  private readonly copies = new Map<string, { made: IterateCopies; remote: RemoteHost | undefined }>();
+  private readonly copies = new Map<string, { made: IterateSite; remote: RemoteHost | undefined }>();
   /** What goes on, or is to, in each copy of an iteration (`inCopy`), and with its project: one thing at a time in each. */
   private readonly locks = new Map<string, Promise<unknown>>();
   /** What runs in a copy, and the step it is for: absent for what the loop moving on does not call off, a job being landed above all. */
@@ -595,7 +596,7 @@ export class IterateService {
     return this.topics.keyOf(it, desk, n);
   }
 
-  copiesOf(it: Iteration): IterateCopies {
+  copiesOf(it: Iteration): IterateSite {
     const machine = this.machineOf(it);
     const had = this.copies.get(it.id);
     // A reload that changed the host's entry connects to it anew: the old link never comes back.
@@ -1830,7 +1831,7 @@ export class IterateService {
   }
 
   /** The copy that is read, at the project's latest commit; as it is while the main agent reads it for the person, who may talk with it for long. */
-  private async showMain(it: Iteration, copies: IterateCopies, signal: AbortSignal): Promise<void> {
+  private async showMain(it: Iteration, copies: IterateSite, signal: AbortSignal): Promise<void> {
     const main = await this.sync(it.id);
     if (it.mainSince !== undefined && this.busyAt(this.deps.store.get(it.id) ?? it, 'main')) {
       console.log(`[iterate] ${it.id}: jobs are picked from ${copies.dir('main')} as it is, the main agent is at work in it`);
@@ -1884,7 +1885,7 @@ export class IterateService {
     return text.trim() ? text : undefined;
   }
 
-  private contextOf(it: Iteration, copies: IterateCopies, n: number | undefined): MessageContext {
+  private contextOf(it: Iteration, copies: IterateSite, n: number | undefined): MessageContext {
     const item = jobOf(it, n);
     return {
       mainDir: copies.dir('main'),
