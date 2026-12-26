@@ -337,7 +337,7 @@ export class TurnOutcomes {
         }
       }
       this.deps.onUnseenEnd?.(id, agent, startedAt);
-      this.failed(id, 'restart', 'the gateway restarted mid-turn', this.deps.clock.now());
+      this.failed(id, 'restart', tRuntime(this.locale, 'reasonRestart'), this.deps.clock.now());
     }
     return found;
   }
