@@ -845,6 +845,7 @@ export const enExtras = {
   'iterate.kind.placeHint': 'One after another, in the directory itself. Any directory will do. What the agents do there counts at once and cannot be undone here.',
   'iterate.kind.copiesHint': 'Each job in a copy of its own, then checked and merged. Needs a git repository.',
   'iterate.here.dirHint': 'Any directory.',
+  'iterate.here.draftNone': 'This may stay empty. Whoever checks a job, and the main agent, go by it where there is one.',
   'iterate.here.firstHint': 'What it is for and what matters. May be left empty',
   'iterate.here.accept': 'Go on',
   'iterate.here.again': 'Leave it, go on',

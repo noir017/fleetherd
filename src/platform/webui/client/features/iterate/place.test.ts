@@ -74,6 +74,17 @@ describe('an iteration whose jobs are done in place', () => {
     expect(r.panel.calls).toEqual(['back abc123 {"op":"back","item":37,"text":"They part at the river."}', 'accept abc123 {"op":"accept","items":[36]}']);
   });
 
+  it('is started without a direction, from the list, where its jobs are added first', async () => {
+    const d = inPlace({ row: { status: 'draft', wait: { why: 'draft' }, ready: true }, direction: { text: '', version: 1, at: NOW, by: 'person' } });
+    const p = await start(d);
+    expect(p.$('[data-it-part="next"]')).not.toBeNull();
+    expect(text(document.body)).toContain('Add jobs, then start it');
+    const button = p.$<HTMLButtonElement>('[data-it-act="start"]')!;
+    expect(button.disabled).toBe(false);
+    await p.tap('[data-it-act="start"]');
+    expect(r.panel.calls).toEqual(['start abc123 {"op":"start"}']);
+  });
+
   it('says of what is lined up behind one which that is', async () => {
     const d = inPlace({ shelf: [item(36, 'blocked', 'no outline')] });
     d.entries = [{ n: 37, title: 'Chapter 37', state: 'queued', source: 'person', at: NOW, crossable: true, check: { need: false, said: false }, wait: { why: 'entry', n: 36 } }] as unknown as IteratePanelDetail['entries'];

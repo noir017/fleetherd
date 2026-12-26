@@ -4,7 +4,7 @@ import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { settingLines } from '../core/iterate-typed.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
-import { holdsAll, jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
+import { holdsAll, needsDirection, jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
 import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
@@ -36,7 +36,9 @@ function waitOf(step: Step, queued: boolean): Waits {
   return { wait: { why: step.why, ...(step.role ? { role: roleAt(step.role) } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } };
 }
 
-function heldOf(it: Iteration): Pick<IteratePanelRow, 'held'> {
+/** What in place takes the place of the direction and of the merge. */
+function placeOfOwn(it: Iteration): Pick<IteratePanelRow, 'held' | 'ready'> {
+  if (it.status === 'draft') return needsDirection(it) ? {} : { ready: true };
   const e = it.status === 'running' ? holdsAll(it) : undefined;
   return e ? { held: { n: e.n, title: e.title, at: e.doneAt ?? e.at, ...(e.shelf === 'blocked' && e.note ? { note: e.note } : {}) } } : {};
 }
@@ -70,7 +72,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...(it.pause ? { pause: it.pause } : {}),
     ...(job ? { item: { n: job.n, title: job.title, sentBack: job.sentBack, since: job.startedAt ?? job.at } } : {}),
     waiting: waitingItems(it).length,
-    ...heldOf(it),
+    ...placeOfOwn(it),
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
     lines: linesNow(it, steps, source.waitsToMerge(it.id), there),

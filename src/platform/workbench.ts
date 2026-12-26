@@ -883,6 +883,8 @@ export interface IteratePanelRow {
   project: { host?: string; dir: string; branch?: string };
   /** In place: the job nothing else is begun before, until the person has said what becomes of it. `note`: why it got no further. */
   held?: { n: number; title: string; at: number; note?: string };
+  /** A draft that can be started without a direction: nobody has to go by one. */
+  ready?: true;
   status: IterateStatus;
   /** Topic ids: the main one, and those of the job under way. One is absent until it is opened, and once it was deleted. */
   topics: Partial<Record<Role, string>>;

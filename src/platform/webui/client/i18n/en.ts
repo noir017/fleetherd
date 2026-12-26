@@ -490,6 +490,7 @@ export const en = {
   'iter.state.over': 'Over',
   'iter.out.landed': 'In {branch}',
   'iter.here.done': 'Done',
+  'iter.here.ready': 'Add jobs, then start it',
   'iter.here.count': '{count} for you',
   'iter.here.waiting': 'Done, waiting for you',
   'iter.here.blocked': 'Stuck, waiting for you',

@@ -19,8 +19,10 @@ async function writing(settings: Record<string, unknown> = {}, jobs = ['Chapter 
     fs.writeFileSync(book(w, `${t.n}.txt`), 'once\n');
     await w.handIn('worker', ['done'], DONE(t.n!));
   };
-  await w.op({ op: 'start' });
+  // Added before it is started, as on the page.
   await w.op({ op: 'add', text: jobs.join('\n'), each: true });
+  expect((await w.panel.detail(w.id))!.row).toMatchObject({ status: 'draft', ready: true });
+  await w.op({ op: 'start' });
   return w;
 }
 /** What was posted in the main topic, but for the card of each day. */

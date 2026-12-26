@@ -845,6 +845,7 @@ export const zhCNExtras = {
   'iterate.kind.placeHint': '直接在目录里一件接一件做，什么目录都行。agent 改了就算数，这里撤不回来。',
   'iterate.kind.copiesHint': '每件活在单独的副本里做，验过再合并。要在一个 git 仓库里。',
   'iterate.here.dirHint': '什么目录都行。',
+  'iterate.here.draftNone': '这页可以不写。写了的话，主 agent 和验收的会照着它来。',
   'iterate.here.firstHint': '它是干什么的、什么要紧。可以不写',
   'iterate.here.accept': '往下走',
   'iterate.here.again': '就这样，往下走',

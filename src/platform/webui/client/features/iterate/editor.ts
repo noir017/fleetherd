@@ -273,7 +273,7 @@ class IterateEditor implements IterateEditorController {
     if (!result.ok) return this._paint();
     const first = this._detail === null;
     this._take(result.detail);
-    if (first && this._choose && result.detail.row.status === 'draft') this._tab = 'direction';
+    if (first && this._choose && result.detail.row.status === 'draft' && !result.detail.row.ready) this._tab = 'direction';
     this._enter();
     this._paint();
     if (this._part) this.element.querySelector(`[data-it-part="${this._part}"]`)?.scrollIntoView?.({ block: 'start' });
@@ -595,13 +595,13 @@ class IterateEditor implements IterateEditorController {
     this._formDirty = false;
     // Its own tab, so that the next one is made in this one's place.
     this._api?.close();
-    this._actions.open(result.detail.row.id, 'direction');
+    this._actions.open(result.detail.row.id, result.detail.row.ready ? 'list' : 'direction');
   }
 
   // ── Drawing ──
 
   private _headButtons(row: IteratePanelRow): TemplateResult {
-    const empty = !this._direction.text.trim();
+    const empty = !row.ready && !this._direction.text.trim();
     return html`<div class="it-head-acts">
       ${row.status === 'draft'
         ? html`<button type="button" class="fh-btn fh-btn--primary" data-it-act="start" ?disabled=${this._busy || empty} @click=${() => void this._start()}>${tr('iterate.start')}</button>`

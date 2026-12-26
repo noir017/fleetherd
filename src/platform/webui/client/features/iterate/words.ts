@@ -209,7 +209,7 @@ function draftState(row: IteratePanelRow, now: number): { tone: IterateTone; tex
   const waits = waitText(row, now);
   if (waits) return { tone: 'wait', text: waits };
   const drafting = iterateDrafting(row);
-  return { tone: drafting ? 'run' : 'attn', text: tr(drafting ? 'iter.drafting' : 'iter.draftReady') };
+  return { tone: drafting ? 'run' : 'attn', text: tr(drafting ? 'iter.drafting' : row.ready ? 'iter.here.ready' : 'iter.draftReady') };
 }
 
 /** Where it stands, in a few words: `Being checked`, `Paused: you paused it`. */
