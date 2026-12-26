@@ -67,10 +67,7 @@ export function createAskBarController(deps: AskBarDeps): AskBarController {
     const startIdx = Math.max(0, items.findIndex((it) => it.id === cursorId));
     for (let step = 0; step < items.length; step += 1) {
       const candidate = items[(startIdx + step) % items.length]!;
-      if (!isItemVisible(candidate.id)) {
-        cursorId = candidate.id;
-        return candidate;
-      }
+      if (!isItemVisible(candidate.id)) return candidate;
     }
     return null;
   }

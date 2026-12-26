@@ -149,4 +149,33 @@ describe('features/topic/status/ask-bar', () => {
     expect(el.hidden).toBe(true);
     sub.dispose();
   });
+
+  it('starts from the oldest ask after cache resume lands at bottom even if oldest was briefly visible at top', async () => {
+    const { log, el, ctrl, sub, putCard, jumped } = setup();
+    // Simulate cached transcript hydrated at scroll top before `resumed` scrolls to bottom:
+    // oldest card (w1) is briefly visible while w2 is below the viewport.
+    putCard('w1', 40, 80);
+    putCard('w2', 520, 80);
+    ctrl.setItems([
+      { id: 'w1', line: 'Oldest command' },
+      { id: 'w2', line: 'Newer confirm' },
+    ]);
+    expect(el.hidden).toBe(false);
+    expect(el.textContent).toBe('有 2 件事等你定：Newer confirm');
+
+    // Now the transcript lands at bottom so both cards are above the viewport.
+    putCard('w1', -900, 80);
+    putCard('w2', -500, 80);
+    ctrl.refresh();
+    log.dispatchEvent(new Event('scroll'));
+
+    expect(el.hidden).toBe(false);
+    expect(el.textContent).toBe('有 2 件事等你定：Oldest command');
+
+    el.click();
+    await Promise.resolve();
+    expect(jumped).toEqual(['w1']);
+    expect(el.textContent).toBe('有 2 件事等你定：Newer confirm');
+    sub.dispose();
+  });
 });
