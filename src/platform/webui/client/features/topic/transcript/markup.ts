@@ -6,6 +6,7 @@ import { text } from '../../../services/api.js';
 import { askFormHtml, settledFormHtml } from './ask-form-markup.js';
 import { btwAsked } from './btw.js';
 import { messageActionsMarkup, polishLabel } from './message-actions.js';
+import { relayAsked, relayFace } from './relay-card.js';
 import { turnAwayText, type TurnDiffOutcome } from './turn-diff.js';
 import type {
   AskCard,
@@ -314,8 +315,11 @@ export function renderMenu(m: TranscriptMessage, icons: TranscriptIcons): string
   );
 }
 
-/** What a question card says it is: its state, or `stale` for one left open by a process that is gone. */
-type AskFace = AskCard['state'] | 'stale';
+/**
+ * What a question card says it is: its state, or `stale` for one left open by a process that is gone. A relayed
+ * message let go is `sending`, and `unsure` when that process went before saying what became of it.
+ */
+export type AskFace = AskCard['state'] | 'stale' | 'sending' | 'unsure';
 
 const ASK_STATE: Readonly<Record<AskFace, MessageKey>> = {
   open: 'msg.askWaiting',
@@ -325,7 +329,20 @@ const ASK_STATE: Readonly<Record<AskFace, MessageKey>> = {
   withdrawn: 'msg.askWithdrawn',
   cancelled: 'msg.askCancelled',
   stale: 'msg.askUnanswered',
+  sending: 'msg.relaySending',
+  sent: 'msg.relaySent',
+  failed: 'msg.relayFailed',
+  unsure: 'msg.relayUnsure',
 };
+
+const RELAY_STATE: Partial<Record<AskFace, MessageKey>> = {
+  timeout: 'msg.relayTimedOut',
+  cancelled: 'msg.relayCancelled',
+  stale: 'msg.relayNeverSent',
+};
+
+/** Two or three short buttons side by side, rather than a list to choose from. */
+const inRow = (ask: AskCard): string => (ask.variant === 'permission' || ask.variant === 'relay' ? ' row' : '');
 
 function askOptionText(o: AskCardOption): string {
   return (
@@ -357,7 +374,7 @@ function askLiveOptions(m: TranscriptMessage, ask: AskCard, icons: TranscriptIco
       (ask.multi ? ` aria-pressed="${on}"` : '') +
       `>${mark}${askOptionText(o)}</button>`;
   }
-  return `<div class="ask-os${ask.variant === 'permission' ? ' row' : ''}">${rows}</div>`;
+  return `<div class="ask-os${inRow(ask)}">${rows}</div>`;
 }
 
 function askSettledOptions(ask: AskCard, face: AskFace, icons: TranscriptIcons): string {
@@ -375,7 +392,7 @@ function askSettledOptions(ask: AskCard, face: AskFace, icons: TranscriptIcons):
   }
   // Nobody chose: what was offered stays readable, dimmed, with nothing to tap.
   const rows = ask.options.map((o) => `<div class="ask-o">${askOptionText(o)}</div>`).join('');
-  return `<div class="ask-os${ask.variant === 'permission' ? ' row' : ''}">${rows}</div>`;
+  return `<div class="ask-os${inRow(ask)}">${rows}</div>`;
 }
 
 function askNotes(ask: AskCard, face: AskFace): string[] {
@@ -385,12 +402,13 @@ function askNotes(ask: AskCard, face: AskFace): string[] {
     if (ask.emptyDone) notes.push(`<span class="ask-warn">${text(tr('msg.askPickFirst'))}</span>`);
     else if (ask.multi) notes.push(text(tr('msg.askPickMany')));
     if (ask.acceptsText) notes.push(text(tr('msg.askOrType')));
-    if (ask.timeoutMin) notes.push(text(tr('msg.askAutoDecline', { minutes: ask.timeoutMin })));
+    if (ask.timeoutMin) notes.push(text(tr(ask.variant === 'relay' ? 'msg.relayDeadline' : 'msg.askAutoDecline', { minutes: ask.timeoutMin })));
     return notes;
   }
   if (face === 'timeout' && ask.variant === 'permission') return [text(tr('msg.askDeclined'))];
   if (face === 'withdrawn') return [text(tr('msg.askWithdrawnNote'))];
-  if (face === 'cancelled' && ask.reason) return [text(ask.reason)];
+  if (face === 'unsure') return [text(tr('msg.relayUnsureNote'))];
+  if ((face === 'cancelled' || face === 'failed') && ask.reason) return [text(ask.reason)];
   return [];
 }
 
@@ -411,21 +429,26 @@ const ASK_KIND: Readonly<Record<AskCard['variant'], { readonly icon: string; rea
   question: { icon: 'question', title: 'msg.askQuestion' },
   permission: { icon: 'shield', title: 'msg.askPermission' },
   form: { icon: 'pencil', title: 'msg.askForm' },
+  relay: { icon: 'subagent', title: 'msg.askRelay' },
 };
 
 /** What the person answers with, or what is left of it once the card is settled. */
 function askBody(m: TranscriptMessage, ask: AskCard, face: AskFace, icons: TranscriptIcons): string | null {
   if (ask.variant === 'form') return face === 'open' ? askFormHtml(m, ask) : settledFormHtml(ask, face === 'answered');
-  return face === 'open' ? askLiveOptions(m, ask, icons) : askSettledOptions(ask, face, icons);
+  if (face === 'open') return askLiveOptions(m, ask, icons);
+  return ask.variant === 'relay' ? '' : askSettledOptions(ask, face, icons);
 }
 
 /**
- * A question, permission request or form drawn from its data (protocol.ts WebMessage.ask) around the
- * question the server rendered. Null when the posted buttons do not line up with its options, and
+ * A question, permission request, form or message to another topic drawn from its data (protocol.ts
+ * WebMessage.ask) around the question the server rendered. Null when the posted buttons do not line up with its options, and
  * the message is drawn as a plain menu rather than as a card that could send the wrong answer.
  */
-export function askCard(m: TranscriptMessage, ask: AskCard, live: boolean, icons: TranscriptIcons): string | null {
-  const face: AskFace = ask.state === 'open' && !live ? 'stale' : ask.state;
+export function askCard(key: string, m: TranscriptMessage, ask: AskCard, hist: boolean, ctx: Pick<MsgMarkupContext, 'icons' | 'opened'>): string | null {
+  const { icons } = ctx;
+  const live = !hist && Boolean(m.buttons?.length);
+  const relay = ask.variant === 'relay';
+  const face: AskFace = ask.state === 'open' && !live ? 'stale' : relay ? relayFace(ask, hist) : ask.state;
   const body = askBody(m, ask, face, icons);
   if (body === null) return null;
   const kind = ASK_KIND[ask.variant];
@@ -433,10 +456,11 @@ export function askCard(m: TranscriptMessage, ask: AskCard, live: boolean, icons
     `<div class="ask-h"><span class="ask-ic">${icons.icon[kind.icon] ?? ''}</span>` +
     `<span class="ask-t">${text(tr(kind.title))}</span>` +
     (ask.step ? `<span class="ask-step">${ask.step.n}/${ask.step.of}</span>` : '') +
-    `<span class="ask-st">${text(tr(ASK_STATE[face]))}</span></div>`;
+    `<span class="ask-st">${text(tr((relay && RELAY_STATE[face]) || ASK_STATE[face]))}</span></div>`;
+  const asked = `<div class="b ask-q">${m.html}</div>`;
   return (
     `<div class="ask${ask.variant === 'permission' ? ' perm' : ''}" data-st="${face}">${head}` +
-    `<div class="b ask-q">${m.html}</div>${body}${askFoot(m, ask, face)}</div>`
+    `${relay ? relayAsked(key, ask, asked, Boolean(ctx.opened[key]?.all)) : asked}${body}${askFoot(m, ask, face)}</div>`
   );
 }
 
@@ -531,7 +555,7 @@ function msgBodyHtml(
   ctx: MsgMarkupContext,
 ): string {
   if (!hist && m.workdir) return workdirPicker(m, ctx.icons);
-  const card = m.ask ? askCard(m, m.ask, !hist && Boolean(m.buttons?.length), ctx.icons) : null;
+  const card = m.ask ? askCard(key, m, m.ask, hist, ctx) : null;
   if (card !== null) return card;
   let h = bubbleHtml(key, m, folded, ctx);
   if (m.file) h += renderFileAttachment(m);

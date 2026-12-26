@@ -181,6 +181,13 @@ export const en = {
   ask_outcome_selected: '→ Selected: {selection}',
   ask_outcome_cancelled: '(cancelled)',
 
+  // Why a message to another topic did not go after the person let it (its card, web UI)
+  relay_failed_rate: 'This topic has already sent {count} messages to other topics in the last {seconds} seconds, which is the limit',
+  relay_failed_hops: 'These two topics have already sent each other {count} messages in a row with nobody writing in either, which is the limit',
+  relay_failed_refused: 'That topic does not take messages from this one any more',
+  relay_failed_gone: 'That topic is gone',
+  relay_failed_restarting: 'The gateway is restarting; have it sent again in a minute',
+
   // A form that is filled in
   form_submit_btn: 'Submit',
   form_cancel_btn: 'Cancel',
@@ -488,6 +495,13 @@ export const zhCN: DictOf<typeof en> = {
   ask_outcome_answered: '→ 已回复：{echo}',
   ask_outcome_selected: '→ 已选择：{selection}',
   ask_outcome_cancelled: '(已取消)',
+
+  // 人点了发送，给另一个话题的消息还是没发成的原因（网页卡片上）
+  relay_failed_rate: '这个话题 {seconds} 秒内已经给别的话题发过 {count} 条消息，到上限了',
+  relay_failed_hops: '这两个话题已经连着互发了 {count} 条，中间没有人说过话，到上限了',
+  relay_failed_refused: '那个话题现在不收这里发去的消息',
+  relay_failed_gone: '那个话题已经不在了',
+  relay_failed_restarting: '网关正在重启，过一分钟再让它发一次',
 
   // 要填写的表单
   form_submit_btn: '提交',

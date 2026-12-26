@@ -296,8 +296,8 @@
 /* A finger, not a pointer: the cells keep roughly the height they had as loose buttons, and the
    gap between two choices is what a near miss lands in. */
 @media(hover:none){.btns{--gap:6px}.btns button{padding:8px 10px}.btns .nav button{padding:7px 14px}}
-/* A question put to the person (markup.ts askCard), an elicitation, `fleetherd ask` or a permission
-   request. Amber while it waits — the colour the topic list gives a topic that is waiting on you —
+/* A question put to the person (markup.ts askCard), an elicitation, `fleetherd ask`, a permission
+   request or a message for another topic. Amber while it waits — the colour the topic list gives a topic that is waiting on you —
    and quiet once settled: what was chosen stays, what was not goes. */
 .ask{max-width:640px;border:1px solid var(--fh-line);border-left:3px solid var(--fh-warn);border-radius:var(--fh-radius-card);background:var(--fh-bg-side);padding:9px 12px 10px;font-size:var(--fh-fs-sm);line-height:1.5}
 .ask:not([data-st="open"]){border-left-color:var(--fh-input-line)}
@@ -308,14 +308,19 @@
 .ask-t{font-weight:600;color:var(--fh-fg)}
 .ask-step{padding:0 6px;border-radius:var(--fh-radius-pill);background:var(--fh-btn2);color:var(--fh-fg);font-variant-numeric:tabular-nums;line-height:1.6}
 .ask-st{margin-left:auto;padding:1px 7px;border-radius:3px;white-space:nowrap;background:var(--warn-tint-2);color:var(--fh-warn)}
-.ask[data-st="answered"] .ask-st{background:var(--fh-ok-bg);color:var(--fh-ok)}
-.ask:not([data-st="open"]):not([data-st="answered"]) .ask-st{background:var(--fh-hover);color:var(--fh-fg-dim)}
+.ask:is([data-st="answered"],[data-st="sent"]) .ask-st{background:var(--fh-ok-bg);color:var(--fh-ok)}
+.ask:not([data-st="open"],[data-st="answered"],[data-st="sent"]) .ask-st{background:var(--fh-hover);color:var(--fh-fg-dim)}
 .ask-q{font-size:var(--fh-fs-body);color:var(--fh-fg-hi)}
 .ask:not([data-st="open"]):not([data-st="answered"]) .ask-q{color:var(--fh-fg)}
 .ask-q>:first-child{margin-top:0}
 .ask-q>:last-child{margin-bottom:0}
 /* What is asked for is read whole before it is allowed: no part of a command behind a sideways scroll. */
 .b.ask-q .cb pre{white-space:pre-wrap;overflow-wrap:anywhere}
+/* A message for another topic (relay-card.ts, which sets the height it is cut at): framed, so nothing in it reads as the card's own. */
+.ask-to{margin-bottom:8px;overflow-wrap:anywhere}
+.ask-to a{color:var(--accent-link);font-weight:600}
+.ask-msg{padding:8px 10px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-bg)}
+.ask-fold.cut{overflow:hidden;-webkit-mask-image:linear-gradient(to top,transparent,black 2.4em);mask-image:linear-gradient(to top,transparent,black 2.4em)}
 .ask-os{display:flex;flex-direction:column;gap:4px;margin-top:10px}
 .ask-os.row{flex-direction:row;flex-wrap:wrap;gap:6px}
 .ask-o{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;padding:7px 10px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-card);background:var(--fh-bg);color:var(--fh-fg);text-align:left;font:inherit;line-height:1.45;transition:border-color .12s,background .12s}

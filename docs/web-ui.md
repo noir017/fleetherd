@@ -592,6 +592,12 @@ counts as not given. If you were filling in a form, what you had typed stays on 
 field, for you to select and copy. It was not sent to anyone and is only in this page: reloading
 clears it. A field the agent marked as a password is not kept.
 
+**A message to another topic.** When an agent wants to [send another topic something](conversation-history.md#sending-to-another-session)
+and that waits for your yes, a card shows where it goes (tap the name to look there) and the message, folded past six
+lines on your screen. Only its **Send** button sends it; what you type meanwhile goes to the agent as usual. The buttons
+go once you tap, and the card then says how it ended: **Sent**, once it has arrived there, **Cancelled**, **Timed out, not
+sent**, or **Could not be sent** and why. It reads **Not sent** when the gateway restarted before you tapped.
+
 **Pictures.** Paste a screenshot (Ctrl-V) or attach one and it shows as a thumbnail in the
 composer, with an × to take it back off the message. Once sent, your message shows it too, and a
 tap fills the screen with it. The gateway keeps that copy on its disk, so the picture is still

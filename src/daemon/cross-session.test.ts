@@ -8,8 +8,9 @@ import { newIteration } from '../core/iterate.js';
 import { reduce, type IterateEvent } from '../core/iterate-reduce.js';
 import { HistoryStore } from '../history/store.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { ConversationId } from '../types.js';
+import type { AskCard, ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
+import { GatewayRestarting } from './conversation-delegation.js';
 import type { ConversationStore } from './conversation-store.js';
 import {
   CrossSessionGuard,
@@ -430,7 +431,7 @@ describe('deliverCrossSession', () => {
       deliverCrossSession(cancelled.ctx, { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'hello' }, cancelled.source)
     ).rejects.toThrow(/cancelled by the user/);
     expect(cancelled.handToCalls).toHaveLength(0);
-    expect(cancelled.askCalls[0]!.opts).toEqual({ acceptsText: false });
+    expect(cancelled.askCalls[0]!.opts).toMatchObject({ acceptsText: false });
 
     // confirm: true — Timeout aborts clearly.
     const timedOut = createRig({ confirm: true, askOutcome: { kind: 'timeout' } });
@@ -461,5 +462,83 @@ describe('deliverCrossSession', () => {
     await expect(
       deliverCrossSession(noButtons.ctx, { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'hello' }, noButtons.source)
     ).rejects.toThrow(/cannot display confirmation buttons/);
+  });
+
+  describe('the card it is confirmed on', () => {
+    const TEXT = '# Heads up\n<b>it is done</b>';
+    /** Sends with a card that is tapped; `meanwhile` is what happens before the tap. Returns every state the card was then redrawn to. */
+    async function tapped(opts: RigOptions, meanwhile: (r: ReturnType<typeof createRig>) => void = () => {}) {
+      const r = createRig({ confirm: true, ...opts });
+      const drawn: Array<Partial<AskCard>> = [];
+      const ask = r.ctx.askButtons;
+      r.ctx.askButtons = async (...args) => {
+        const outcome = await ask(...args);
+        meanwhile(r);
+        return outcome?.kind === 'option' ? { ...outcome, redraw: (change) => drawn.push(change) } : outcome;
+      };
+      const sent = await deliverCrossSession(r.ctx, { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: TEXT }, r.source).catch((e: Error) => e);
+      return { r, drawn, sent, card: (r.askCalls[0]?.opts as { card?: AskCard }).card };
+    }
+
+    it('is data: where it goes, the message as it is, how long it waits; and it says sent only once it was', async () => {
+      let before: number | undefined;
+      const { r, drawn, card } = await tapped({}, (rig) => (before = rig.handToCalls.length));
+      expect(card).toEqual({
+        variant: 'relay',
+        prompt: TEXT,
+        target: { title: 'Target Topic', agent: 'codex', topic: 'bbbbbbbb' },
+        options: [{ label: 'Send', allows: true }, { label: 'Cancel', allows: false }],
+        multi: false,
+        acceptsText: false,
+        timeoutMin: 60,
+        state: 'open',
+      });
+      expect([before, r.handToCalls.length]).toEqual([0, 1]);
+      expect(drawn).toEqual([{ state: 'sent' }]);
+      expect(r.sentMessages).toEqual([]);
+    });
+
+    it('says why it did not go after the tap, in the language of the gateway, and the agent gets its own words', async () => {
+      const failing = (error: Error) => (r: ReturnType<typeof createRig>) => void vi.mocked(r.ctx.registry.handTo).mockRejectedValueOnce(error);
+      const cases: Array<[(r: ReturnType<typeof createRig>) => void, RegExp, RegExp]> = [
+        [(r) => [1, 2, 3, 4, 5].forEach((n) => r.crossSessionGuard.record(r.sourceKey, `other-${n}`)), /60 秒内已经给别的话题发过 5 条/, /^rate limit reached/],
+        [(r) => [1, 2, 3].forEach(() => r.crossSessionGuard.record(r.targetKey, r.sourceKey)), /连着互发了 3 条/, /hop limit reached/],
+        [failing(new GatewayRestarting('the gateway is restarting')), /网关正在重启/, /^the gateway is restarting$/],
+        [failing(new Error('HTTP 502')), /^HTTP 502$/, /^HTTP 502$/],
+      ];
+      for (const [meanwhile, onCard, toAgent] of cases) {
+        const { drawn, sent } = await tapped({ locale: 'zh-CN' }, meanwhile);
+        expect(drawn).toEqual([{ state: 'failed', reason: expect.stringMatching(onCard) }]);
+        expect((sent as Error).message).toMatch(toAgent);
+      }
+    });
+
+    it('takes the name the person sees where the gateway has none, and says so of a topic that is gone', async () => {
+      const r = createRig({ confirm: true });
+      Object.assign(r.ctx.registry, { conversationTitle: () => undefined });
+      Object.assign(r.ctx.platforms.get('web')!, { topics: { titleOf: () => 'Named here', hasThread: () => false } });
+      vi.mocked(r.ctx.registry.handTo).mockRejectedValueOnce(new Error('[webui] no such topic'));
+      const drawn: Array<Partial<AskCard>> = [];
+      const ask = r.ctx.askButtons;
+      r.ctx.askButtons = async (...args) => ({ ...((await ask(...args)) as { kind: 'option'; labels: string[] }), redraw: (change) => drawn.push(change) });
+      await expect(deliverCrossSession(r.ctx, { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'x' }, r.source)).rejects.toThrow('no such topic');
+      expect((r.askCalls[0]!.opts as { card: AskCard }).card.target?.title).toBe('Named here');
+      // The words other platforms are sent stay as they were.
+      expect(r.askCalls[0]!.prompt).toContain('Target: web:main/bbbbbbbb (`web:main/bbbbbbbb` · codex)');
+      expect(drawn).toEqual([{ state: 'failed', reason: 'That topic is gone' }]);
+    });
+
+    it('links no topic of another platform, and leaves a chat platform its words and buttons alone', async () => {
+      const far = createRig({ confirm: true });
+      await deliverCrossSession(far.ctx, { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'x' }, { ...far.source, platformId: 'web2' });
+      expect((far.askCalls[0]!.opts as { card: AskCard }).card.target).toEqual({ title: 'Target Topic', agent: 'codex' });
+
+      const { r, card, drawn } = await tapped({ sourcePlatformType: 'telegram' });
+      expect(card).toBeUndefined();
+      expect(r.askCalls).toEqual([
+        { prompt: `**Confirm cross-session send**\nTarget: Target Topic (\`web:main/bbbbbbbb\` · codex)\n\n${TEXT}`, labels: ['Send', 'Cancel'], opts: { acceptsText: false } },
+      ]);
+      expect(drawn).toEqual([{ state: 'sent' }]);
+    });
   });
 });

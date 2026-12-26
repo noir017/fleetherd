@@ -323,6 +323,9 @@ describe('WebRoom: push notifications', () => {
     ask(permission, { variant: 'permission', prompt: 'kubectl  apply -f `cat x`__y__', options: [{ label: 'Allow', allows: true }] }, 'The agent wants to run…');
     const question = open('login');
     ask(question, { prompt: 'Where should the **session** live?', options: [{ label: 'Cookie' }, { label: 'Redis' }] });
+    const relay = open('icons');
+    const heading = '**Confirm cross-session send**\nTarget: Logo (`web:main/b2c3d4e5` · cc)\n\nDrop the old set.';
+    ask(relay, { variant: 'relay', prompt: 'Drop the old set.', target: { title: 'Logo', agent: 'cc' }, options: [{ label: 'Send', allows: true }, { label: 'Cancel', allows: false }] }, heading);
     const form = open('billing');
     const fields: AskCard['fields'] = [
       { key: 'account', label: 'Account', required: true, kind: 'text' },
@@ -340,6 +343,8 @@ describe('WebRoom: push notifications', () => {
     expect(sent).toEqual([
       { topic: permission, title: 'Needs your approval · release', body: 'kubectl apply -f `cat x`__y__' },
       { topic: question, title: 'Question for you · login', body: 'Where should the session live? (Cookie / Redis)' },
+      // Never the message alone, which would read as said to the person.
+      { topic: relay, title: 'Question for you · icons', body: 'Confirm cross-session send (Send / Cancel)' },
       { topic: form, title: 'Form to fill in · billing', body: 'Sign in to example.com (Account and Port)' },
       { topic: proposal, title: 'Needs your decision · checkout', body: '改 4 个文件。' },
       { topic: failed, title: 'Failed · import', body: 'the model provider failed' },

@@ -1942,6 +1942,16 @@ registers them in each jsdom file's window, and a test that makes a `new JSDOM()
 `defineDropdownElements(dom.window)` — without it the elements stay unknown tags and `value` is a
 plain property.
 
+## A message to another topic
+
+`ask.variant: 'relay'` is the card `fleetherd sessions send` waits on (`daemon/cross-session.ts`); its markup and its fold are
+`transcript/relay-card.ts`. A tap on Send only makes it `answered`, drawn as **Sending…**: **Sent** is a state of its own,
+which the daemon draws once the message is there, so never read `answered` as delivered. Restored from disk in that state, the
+card says it is not known. The message stands in a frame, since its author is an agent and it may look like anything. It is
+cut after six lines as laid out (`RELAY_LINES`, measured on the text's own boxes and again on every resize), not by line
+breaks, which say nothing of a phone. The topic's row and its notification take the text's heading, not `ask.prompt`: the
+message is not said to the person.
+
 ## A form to fill in
 
 A message with `ask.variant: 'form'` is drawn as a card with a control per field (`AskCard.fields`):
