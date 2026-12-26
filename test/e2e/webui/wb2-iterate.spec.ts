@@ -840,20 +840,29 @@ test.describe('The form of an iteration', () => {
     await expect(form.locator('.wd-path')).toHaveText('/home/me/projects/not-a-repo');
     await expect(form.locator('.wd-row')).toHaveCount(0);
 
-    const worker = form.locator('[data-role="worker"]');
-    await expect(worker.locator('.ap-chosen')).toHaveText('Follow the default (alpha)');
+    // The directory is all it takes: the button is in sight, and the name is the directory's.
+    await expect(page.locator('[data-it-act="create"]')).toBeInViewport({ ratio: 1 });
+    await expect(setting(page, 'name')).toContainText('not-a-repo');
+    await expect(setting(page, 'worker')).toContainText('Default · alpha');
+    await setting(page, 'worker').focus();
+    await page.keyboard.press('Enter');
+    const worker = page.getByRole('dialog', { name: 'Worker' });
     await page.locator('#it-new-worker').focus();
     await page.keyboard.press('Enter');
     await expect(worker.locator('.agent-card.def')).toHaveText(/Follow the default \(alpha\)/);
-    // A redraw of the form in between (the name below) leaves it open.
-    await form.locator('.it-rest summary').click();
-    await page.locator('#it-new-name').fill('first');
-    await expect(worker.locator('[data-agent="beta"]')).toBeVisible();
     await worker.locator('[data-agent="beta"]').focus();
     await page.keyboard.press('Space');
     await expect(worker.locator('.ap-chosen')).toHaveText('beta');
     await expect(page.locator('#it-new-worker')).toBeFocused();
     await expect(worker.locator('.agent-card')).toHaveCount(0);
+    await saveSetting(page);
+    await expect(setting(page, 'worker')).toBeFocused();
+    await expect(setting(page, 'worker')).toContainText('beta');
+    await setting(page, 'name').click();
+    await page.locator('#it-new-name').fill('first');
+    await page.keyboard.press('Enter');
+    await expect(setting(page, 'name')).toContainText('first');
+    expect(asked()).toEqual([]);
 
     await page.locator('[data-it-act="create"]').click();
     await expect(page.locator('.it-noticebar')).toContainText('is not in a git repository');
@@ -862,6 +871,34 @@ test.describe('The form of an iteration', () => {
       dir: '/home/me/projects/not-a-repo',
       name: 'first',
       roles: { main: { follow: true }, worker: { follow: false, agent: 'beta' }, reviewer: { follow: true } },
+    });
+  });
+
+  for (const [lang] of LANGUAGES) test(`is the directory, the direction and a line for each setting on a phone, with the button in sight (${lang})`, async ({ browser }) => {
+    await onPhone(browser, async (page) => {
+      await page.addInitScript((to) => localStorage.setItem('fh_lang', to), lang);
+      await open(page, web.topics.main, true);
+      await page.locator('.wb-topic-secondary-btn').click();
+      await page.locator('.wb-secondary .wb-stack-tab[data-tab-id="iterate"]').click();
+      await page.locator('.wb-secondary [data-action-id="iterate.new"]').click();
+      await expect(page.locator('.it-form .it-set-row')).toHaveCount(16);
+      expect.soft(await crooked(page)).toEqual([]);
+      for (const width of [360, 390, 412]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), String(width)).toBeLessThanOrEqual(0);
+        await expect(page.locator('[data-it-act="create"]')).toBeInViewport({ ratio: 1 });
+      }
+      await setting(page, 'check').click();
+      await page.locator('.fh-sheet [data-radio-value="some"]').click();
+      await expect(page.locator('.fh-sheet')).toHaveCount(0);
+      await setting(page, 'checks').click();
+      await page.locator('#it-new-checks').fill('npm test');
+      await page.goBack();
+      await page.locator('.fh-dialog-foot [data-dialog-action="confirm"]').click();
+      await expect(page.locator('.fh-sheet')).toHaveCount(0);
+      await expect(setting(page, 'check')).toHaveClass(/\bis-own\b/);
+      await expect(setting(page, 'checks')).not.toHaveClass(/\bis-own\b/);
+      expect(asked()).toEqual([]);
     });
   });
 });

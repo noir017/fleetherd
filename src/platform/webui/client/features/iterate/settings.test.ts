@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_ITERATE_SETTINGS, type IterateSettings } from '../../../../../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm } from '../../../../workbench.js';
+import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import { sampleIteration } from '../../../iterate.test-helpers.js';
 import { setLocale } from '../../i18n/index.js';
 import { OverlayManager } from '../../services/overlays.js';
-import { rig, type Rig, settle } from './rig.test-helpers.js';
+import { openSetting as open, rig, type Rig, settle, type Sheet, sheets, text } from './rig.test-helpers.js';
 
 type Page = Awaited<ReturnType<Rig['page']>>;
 
@@ -21,47 +21,11 @@ const start = async (details: IteratePanelDetail[] = [sampleIteration()], opts?:
 };
 const withSettings = (over: Partial<IterateSettings>, form?: Partial<IteratePanelForm>): Promise<Page> => start([sampleIteration({ settings: { ...DEFAULT_ITERATE_SETTINGS, ...over } })], form ? { form } : undefined);
 
-const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 const row = (p: Page, id: string): HTMLElement => p.$(`[data-group-item="${id}"]`)!;
 const value = (p: Page, id: string): string => text(row(p, id).querySelector('.fh-mgroup-val'));
 const changed = (p: Page): string[] => p.all('.it-set-row.is-own').map((e) => e.dataset.groupItem!);
 
-/** The sheet that was opened last: with two pages in one document there can be two. */
-const sheets = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('.it-set')];
 const isOpen = (): boolean => sheets().length > 0;
-/** What is in one sheet, whatever else is on the page. */
-const sheetOf = (el: HTMLElement) => {
-  const $ = <T extends HTMLElement>(sel: string): T | null => el.querySelector<T>(sel);
-  const press = async (sel: string): Promise<void> => {
-    const at = $(sel);
-    if (!at) throw new Error(`nothing at ${sel} in ${el.innerHTML.slice(0, 1500)}`);
-    at.click();
-    await settle();
-  };
-  return {
-    el,
-    $,
-    press,
-    there: () => el.isConnected,
-    field: (name: string): string => $<HTMLInputElement>(`[id$="-${name}"]`)!.value,
-    type: (name: string, to: string): void => {
-      const at = $<HTMLInputElement>(`[id$="-${name}"]`)!;
-      at.value = to;
-      at.dispatchEvent(new Event('input', { bubbles: true }));
-    },
-    take: (choice: string) => press(`[data-radio-value="${choice}"]`),
-    taken: () => $('[role="radio"][aria-checked="true"]')?.dataset.radioValue,
-    hint: (choice: string) => text($(`[data-radio-value="${choice}"] .fh-mgroup-sub`)),
-    save: () => press('[data-it-act="save"]'),
-    bad: () => text($('.it-set-bad')),
-    notice: () => text($('.fh-notice')),
-  };
-};
-type Sheet = ReturnType<typeof sheetOf>;
-const open = async (p: Page, id: string): Promise<Sheet> => {
-  await p.tap(`[data-group-item="${id}"]`);
-  return sheetOf(sheets().at(-1)!);
-};
 
 const sent = (): IteratePanelEdit[] => r.panel.calls.map((c) => JSON.parse(c.slice(c.indexOf('{'))) as IteratePanelEdit);
 const there = (): IterateSettings => r.panel.all.get('abc123')!.settings;
@@ -702,5 +666,157 @@ describe('the settings without a mouse', () => {
     await escape();
     const s = await open(p, 'name');
     expect(document.activeElement).toBe(s.$('[id$="-name"]'));
+  });
+});
+
+describe('the settings of a new one', () => {
+  const DIR = '/home/me/projects/app';
+  const fresh = async (details: IteratePanelDetail[] = [], form: Partial<IteratePanelForm> = FORM): Promise<Page> => {
+    r = await rig({ form });
+    for (const d of details) r.panel.put(d);
+    return r.page({});
+  };
+  const create = (p: Page): Promise<void> => p.tap('[data-it-act="create"]');
+  /** What the gateway was sent, each time. */
+  const made = (): IteratePanelNew[] => r.panel.calls.map((c) => JSON.parse(c.slice('new - '.length)) as IteratePanelNew);
+  const rows = (p: Page): Record<string, string> => Object.fromEntries(p.all('.it-set-row').map((e) => [e.dataset.groupItem!, value(p, e.dataset.groupItem!)]));
+  const fill = async (p: Page, id: string, change: (s: Sheet) => Promise<void> | void): Promise<void> => {
+    const s = await open(p, id);
+    await change(s);
+    await s.save();
+  };
+
+  it('are the same rows, under the directory and the direction, with nothing folded and nothing else to read', async () => {
+    const p = await fresh([sampleIteration()], {});
+    const there = await r.page({ id: 'abc123', tab: 'settings' });
+    const groups = (of: Page) => of.all('.fh-mgroup-section').map((g) => [text(g.querySelector('.fh-mgroup-head')), [...g.querySelectorAll('.it-set-row')].map((e) => text(e.querySelector('.fh-mgroup-label')))]);
+    expect(groups(p)).toHaveLength(5);
+    expect(groups(p)).toEqual(groups(there));
+    expect({ ...rows(p), name: '' }).toEqual({ ...rows(there), name: '' });
+    expect(p.all('.fh-fld-label, .fh-mgroup-head').map(text)).toEqual(['Project directory', 'Direction', 'Who does it', 'Pace', 'What gets in', 'Project commands', 'Other']);
+    expect(p.$<HTMLTextAreaElement>('#it-new-direction')!.placeholder).toBe('Leave it empty and the main agent drafts it');
+    expect(p.all('details, .fh-mgroup-note')).toEqual([]);
+    expect(p.all('.tp-hint').map(text)).toEqual(['A directory in a git repository.']);
+    expect(changed(p)).toEqual([]);
+  });
+
+  it('can all be set, go nowhere before it is made, and are what it is then made with', async () => {
+    const p = await fresh();
+    p.type('#it-new-dir', DIR);
+    p.type('#it-new-direction', 'Start with the tests.');
+    const read = r.asked('/api/iterate/').length;
+    await fill(p, 'main', (s) => s.chooseAgent('main', 'beta'));
+    await fill(p, 'worker', async (s) => { await s.chooseAgent('worker', 'beta'); s.type('worker-model', 'large'); await s.press('[data-seg-value="high"]'); });
+    await fill(p, 'reviewer', (s) => s.chooseAgent('reviewer', 'alpha'));
+    await fill(p, 'look', async (s) => { await s.take('cron'); s.type('look-at-time', '18:00'); s.type('look-max', '4'); });
+    await fill(p, 'hours', async (s) => { await s.take('some'); s.type('from', '22:00'); s.type('to', '06:00'); });
+    await (await open(p, 'lines')).take('2');
+    await (await open(p, 'check')).take('some');
+    await fill(p, 'merge', async (s) => { await s.take('paths'); s.type('paths', ' src/lab \n\nweb'); });
+    await fill(p, 'only', async (s) => { await s.take('some'); s.type('only', 'src/lab'); });
+    await fill(p, 'rules', (s) => { s.type('workRule', 'Run the tests.'); s.type('checkRule', 'Try 390 px.'); });
+    await fill(p, 'setup', (s) => s.type('setup', ' npm ci '));
+    await fill(p, 'checks', (s) => s.type('checks', 'npm test\nnpm run lint'));
+    await fill(p, 'after', async (s) => { s.type('after', './deploy.sh'); await s.press('[role="switch"]'); });
+    await fill(p, 'name', (s) => s.type('name', ' nightly '));
+    await fill(p, 'card', (s) => s.type('card', '21:30'));
+    await fill(p, 'quota', (s) => s.type('quota', '0'));
+    expect([r.panel.calls, r.asked('/api/iterate/').length]).toEqual([[], read]);
+    expect(changed(p)).toHaveLength(16);
+    const shown = rows(p);
+    await create(p);
+    expect(made()).toEqual([
+      {
+        dir: DIR,
+        name: 'nightly',
+        direction: 'Start with the tests.',
+        roles: { main: { follow: false, agent: 'beta' }, worker: { follow: false, agent: 'beta', model: 'large', effort: 'high' }, reviewer: { follow: false, agent: 'alpha' } },
+        settings: {
+          look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: { from: '22:00', to: '06:00' }, lines: 2, verify: 'some', merge: 'paths', paths: ['src/lab', 'web'], only: ['src/lab'],
+          rules: { work: 'Run the tests.', check: 'Try 390 px.' }, setup: 'npm ci', checks: ['npm test', 'npm run lint'], after: './deploy.sh', afterAuto: true, cardAt: '21:30', quotaFloor: 0,
+        },
+      },
+    ]);
+    expect(rows(await r.page({ id: 'new000', tab: 'settings' }))).toEqual(shown);
+  });
+
+  it('are what was chosen last, without what was tried on the way there', async () => {
+    const p = await fresh();
+    p.type('#it-new-dir', DIR);
+    const tries: Array<[string, (s: Sheet) => Promise<void>, string]> = [
+      ['merge', async (s) => { await s.take('paths'); s.type('paths', '../other'); }, 'docs'],
+      ['only', async (s) => { await s.take('some'); s.type('only', '/etc'); }, 'all'],
+      ['hours', async (s) => { await s.take('some'); s.type('to', ''); }, 'all'],
+      ['look', async (s) => { await s.take('capped'); s.type('per-day', '99'); }, 'never'],
+    ];
+    for (const [id, half, then] of tries) {
+      const s = await open(p, id);
+      await half(s);
+      await s.save();
+      expect([id, s.there(), s.bad() !== '']).toEqual([id, true, true]);
+      await s.take(then);
+      expect([id, isOpen()]).toEqual([id, false]);
+    }
+    expect(changed(p)).toEqual(['look']);
+    await create(p);
+    expect(made()[0]!.settings).toEqual({ merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], look: { when: 'never' } });
+  });
+
+  it('have the directory for a name until there is one, as if nobody had chosen it', async () => {
+    const p = await fresh();
+    const name = (): Array<string | boolean> => [value(p, 'name'), changed(p).includes('name')];
+    expect(name()).toEqual(['As the project', false]);
+    for (const [dir, says] of [[DIR, 'app'], ['~/projects/other/', 'other']] as const) {
+      p.type('#it-new-dir', dir);
+      expect(name()).toEqual([says, false]);
+    }
+    const s = await open(p, 'name');
+    expect([s.field('name'), s.$<HTMLInputElement>('#it-new-name')!.placeholder]).toEqual(['', 'The project’s name if left empty']);
+    s.type('name', 'nightly');
+    await s.save();
+    expect(name()).toEqual(['nightly', true]);
+    await fill(p, 'name', (again) => again.type('name', ' '));
+    expect(name()).toEqual(['other', false]);
+    await create(p);
+    expect(made()[0]).not.toHaveProperty('name');
+  });
+
+  it('are all there still when it could not be made, with the reason, and go with the next try', async () => {
+    const p = await fresh();
+    p.type('#it-new-dir', '/home/me/not-a-repo');
+    p.type('#it-new-direction', 'Start with the tests.');
+    await (await open(p, 'lines')).take('3');
+    await fill(p, 'worker', (s) => s.chooseAgent('worker', 'beta'));
+    const shown = rows(p);
+    await create(p);
+    expect(text(p.$('.it-noticebar'))).toContain('/home/me/not-a-repo is not in a git repository');
+    expect([rows(p), p.$<HTMLTextAreaElement>('#it-new-direction')!.value]).toEqual([shown, 'Start with the tests.']);
+    expect([p.close.mock.calls.length, p.component.unsaved!()]).toEqual([0, 'Discard this new iteration?']);
+    p.type('#it-new-dir', DIR);
+    await create(p);
+    expect(made()[1]).toMatchObject({ dir: DIR, direction: 'Start with the tests.', roles: { worker: { follow: false, agent: 'beta' } }, settings: { lines: 3 } });
+  });
+
+  it('are something to lose once one is not as it was, in the open sheet too', async () => {
+    const p = await fresh();
+    await (await open(p, 'check')).take('some');
+    expect(p.component.unsaved!()).toBe('Discard this new iteration?');
+    await (await open(p, 'check')).take('all');
+    expect(p.component.unsaved!()).toBeNull();
+    const s = await open(p, 'checks');
+    s.type('checks', 'npm test');
+    expect(p.component.unsaved!()).toBe('Discard this new iteration?');
+    await escape();
+    await answer('confirm');
+    expect([isOpen(), value(p, 'checks'), p.component.unsaved!(), document.activeElement === row(p, 'checks')]).toEqual([false, 'None', null, true]);
+  });
+
+  it('say of an agent only what holds for one that has not begun', async () => {
+    const p = await fresh();
+    expect(text((await open(p, 'worker')).el)).not.toContain('starts with the next job');
+    await escape();
+    await (await open(p, 'check')).take('none');
+    expect(value(p, 'reviewer')).toBe('Not needed');
+    expect(text((await open(p, 'reviewer')).el)).toContain('No job is checked now');
   });
 });

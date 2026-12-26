@@ -26,7 +26,8 @@ import { inZone } from './when.js';
 
 /**
  * What an iteration can be told, a row each: what the row says, what the sheet it opens has, and what a change
- * of it sends. Nothing here knows whether the iteration is there already or is being made (`setting-sheet.ts`).
+ * of it sends. One that is there and one that is being made have the same; where a change goes is not known here
+ * (`SettingsHost` in `setting-sheet.ts`).
  */
 
 /** One of a few answers. Without `fields` it is saved as it is taken. */
@@ -65,6 +66,8 @@ export interface Setting {
   readonly apart?: ReadonlyArray<keyof IterateFormValues>;
 }
 
+const isNew = ({ id }: SettingsNow): boolean => id === '';
+
 const send =
   (...keys: ReadonlyArray<keyof IterateSettingsChange>) =>
   (values: IterateFormValues): IteratePanelEdit => {
@@ -89,9 +92,14 @@ function placesProblem(at: string, text: string, none: MessageKey): FieldProblem
 const usedBy = ({ form, values }: SettingsNow, role: Role): string | undefined => agentOf(form, values, role);
 const isIdle = (role: Role, { verify }: IterateFormValues): boolean => role === 'reviewer' && verify === 'none';
 
+/** The default cannot work where the project of a new one is. Of one that is there the gateway says what is wrong (`problem`). */
+const lacksAgent = (now: SettingsNow, role: Role): boolean => isNew(now) && !isIdle(role, now.values) && !usedBy(now, role);
+
 /** `cc · opus · high`, the default told as one. */
-function agentText({ form, values }: SettingsNow, role: Role): string {
+function agentText(now: SettingsNow, role: Role): string {
+  const { form, values } = now;
   const { agent, model, effort } = values.roles[role];
+  if (lacksAgent(now, role)) return tr('iterate.set.chooseOne');
   return agent ? [agent, model, effort].filter(Boolean).join(' · ') : tr('iterate.set.default', { agent: defaultName(form, role) });
 }
 
@@ -101,17 +109,18 @@ const roleSetting = (role: Role, name: MessageKey, title: MessageKey): Setting =
   title,
   text: (now) => (isIdle(role, now.values) ? tr('iterate.set.idle') : agentText(now, role)),
   whole: (now) => agentText(now, role),
-  untouched: ({ values }) => !values.roles[role].agent,
+  untouched: (now) => !now.values.roles[role].agent && !lacksAgent(now, role),
   idle: (values) => isIdle(role, values),
   note: (now) => {
     const problem = now.roles?.[role].problem;
     if (problem) return { tone: 'err', text: problem };
+    if (lacksAgent(now, role)) return { tone: 'err', text: tr('iterate.followElsewhere', { agent: defaultName(now.form, role) }) };
     const used = usedBy(now, role);
     const asks = !isIdle(role, now.values) && now.form.agents.find((a) => a.id === used)?.asks === true;
     return asks ? { tone: 'warn', text: tr('iterate.agentAsks', { agent: used ?? '' }) } : undefined;
   },
   fields: (view) => agentFields(view, role),
-  foot: ({ values }) => tr(isIdle(role, values) ? 'iterate.set.idleHint' : 'iterate.settingsWhen'),
+  foot: (now) => (isIdle(role, now.values) ? tr('iterate.set.idleHint') : isNew(now) ? '' : tr('iterate.settingsWhen')),
   problem: (values, now) => (usedBy({ ...now, values }, role) ? undefined : { at: role, text: tr('iterate.needAgent', { role: tr(title) }) }),
   edit: ({ roles }) => ({ roles: { [role]: roleChoice(roles[role]) } }),
 });
@@ -285,19 +294,21 @@ const AFTER: Setting = {
 
 // ── The rest ──
 
+const lastOf = (dir: string): string => dir.trim().replace(/\/+$/, '').split('/').at(-1) ?? '';
+
 /** What the gateway calls one that is given no name, with a number where another has that already. */
 function isGivenName({ name, dir }: IterateFormValues): boolean {
-  const base = dir.replace(/\/+$/, '').split('/').at(-1) ?? '';
-  return name === base || (name.startsWith(`${base} `) && /^\d+$/.test(name.slice(base.length + 1)));
+  const base = lastOf(dir);
+  return !name || name === base || (name.startsWith(`${base} `) && /^\d+$/.test(name.slice(base.length + 1)));
 }
 
 const NAME: Setting = {
   id: 'name',
   name: 'taskPage.name',
-  text: ({ values }) => values.name,
+  text: ({ values: { name, dir } }) => name || lastOf(dir) || tr('iterate.set.asProject'),
   untouched: ({ values }) => isGivenName(values),
-  fields: (view) => lineField(view, 'name', { max: 100 }),
-  problem: ({ name }) => (name.trim() ? undefined : { at: 'name', text: tr('iterate.set.needName') }),
+  fields: (view) => lineField(view, 'name', { max: 100, ...(isNew(view.now) ? { placeholder: tr('iterate.nameHint') } : {}) }),
+  problem: ({ name }, now) => (name.trim() || isNew(now) ? undefined : { at: 'name', text: tr('iterate.set.needName') }),
   edit: ({ name }) => ({ name: name.trim() }),
 };
 

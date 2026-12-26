@@ -7,7 +7,7 @@ import { renderSegmented, renderSwitch } from '../../components/index.js';
 import type { IconSet } from '../../components/shared.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
-import { agentOf, comboField, defaultFor, defaultName, EFFORTS, groupsOn, type IterateFormValues } from './form.js';
+import { agentOf, comboField, defaultFor, defaultName, groupsOn, type IterateFormValues } from './form.js';
 import { countField, hoursFields, PER_DAY, timesFields } from './when-fields.js';
 
 /** What a setting's sheet has to fill in, for those that are more than a choice (`settings.ts`). */
@@ -168,6 +168,7 @@ export const hoursField = (view: FieldView): TemplateResult =>
 
 // ── An agent, its model and its effort ──
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const EFFORT_NAME: Readonly<Record<string, MessageKey>> = { low: 'iterate.set.effort.low', medium: 'iterate.set.effort.medium', high: 'iterate.set.effort.high', xhigh: 'iterate.set.effort.xhigh', max: 'iterate.set.effort.max' };
 const OWN = 'own';
 

@@ -21,52 +21,54 @@ gateway's machine or on a [host](remote-hosts.md) where your agents run.
 ## Starting one
 
 **Iterations** on the right activity bar opens the list, and **New iteration** (the **+** in its head) the
-form. It asks for two things:
+form. The directory is all it needs: choose it and press **Create**.
 
 - **Project directory**: any directory in the repository. Click through the folders as in a new topic
   and press **Select** beside the one you mean, or type or paste a path. Where your agents run on
   several machines, the machine is chosen above it. Neither can be changed later. When other iterations work on
   that project already the form names them: see [several on one project](#several-iterations-on-one-project).
-- **The three agents**: each follows the default, and its line says which agent that is. **Change**
-  opens the cards a new topic has, to choose one here, with its model and thinking effort. All three
-  have to be on the project's machine, because they work in directories there. A reviewer from another
-  vendor than the worker finds more; for a project with a web page it also needs a browser it can drive
-  on that machine, such as `playwright-cli`. An agent whose [permission
-  level](agents.md#permission-levels) asks you first works too, but waits all night for an answer,
-  unless the agent is set to allow everything on its own side.
-- **Check**: every job, all but the simple ones, or [none](#jobs-that-are-not-checked). With none, no reviewer has to be
-  there, and you can start without one.
-
-The rest is under **More settings**, and can be changed at any time on the iteration's own [settings
-page](#the-settings-page). Some have a shorter name there, given in brackets:
-
-- **Looking for jobs** and **Only work at certain hours** (**Working hours**): see [when it
-  works](#when-it-works). Unless you change them it looks whenever hardly any job is left, around the clock.
-- **Only change files in** (**Allowed changes**): the files and directories its jobs may change, one a line;
-  the whole project when it is empty. See [below](#keeping-one-to-some-directories).
-- **What goes in by itself** (**Automatic merge**): documents (the default), documents and [the paths you
-  list](#code-that-goes-in-by-itself), or nothing.
-- **The project's own checks** (**Checks before the merge**): types, lint, tests, one command a line. They run
-  before anything goes in. The reviewer leaves them to the gateway, so with none entered here nobody runs
-  them. A command an agent suggests, here and in the next field, counts [once
-  you tap its card](#having-an-agent-change-it).
-- **Command that installs what it needs** (**Install dependencies**). It runs about three times for each job:
-  for the worker, for the reviewer, and before the project's checks. Each time the copy is emptied first, so
-  that nothing an earlier job left there counts for this one. Left empty, the project's own `node_modules` is
-  copied each time. The copies are git working trees, in which `.git` is a file: a command that puts something
-  in `.git/hooks` has to ask for the place with `git rev-parse --git-path hooks`.
-- **Command once work is in**: none by default. It runs when what you accepted yourself is in, a deployment
-  for one. See [below](#a-command-once-work-is-in).
-- **Every job has to keep to** and **Every check has to do** (one there, **Standing rules**): what holds for
-  all of them, in your words. The first goes to the worker with every job, the second to the reviewer with
-  every check, so that nobody has to repeat it. Up to 4,000 characters each.
-- **Daily summary at** (**Daily summary**).
-- **Wait when an agent's quota is under** (**Stop when quota is down to**): 30% unless you change it, and 0
-  never waits.
 - **Direction**: one page on what the project is for, what "better" means here and in what order,
   what to leave alone, and what to ask about first. The reviewer is shown it too, so it is also the place
   to say how the project is started, if its own documents do not. Leave it empty and the main agent drafts
   it.
+
+Under these two is a row for each setting, the same as on the [settings page](#the-settings-page), where you can change
+them at any time. They have their defaults; tap a row to change one. Nothing is sent before you press **Create**, and
+when that fails it says why and all you set is still there.
+
+- **Main agent**, **Worker** and **Reviewer**: each follows the default, and its row says which agent that is. Tap
+  it to choose one here, with its model and thinking effort. All three have to be on the project's machine, because they
+  work in directories there; where the default is on another, the row says **Choose one**, and it cannot be created
+  before you do. Changing the machine puts all three back to the default. A reviewer from another
+  vendor than the worker finds more; for a project with a web page it also needs a browser it can drive
+  on that machine, such as `playwright-cli`. An agent whose [permission
+  level](agents.md#permission-levels) asks you first works too, but waits all night for an answer,
+  unless the agent is set to allow everything on its own side.
+- **Looking for jobs** and **Working hours**: see [when it works](#when-it-works). Unless you change them it looks
+  whenever hardly any job is left, around the clock.
+- **At a time**: one job, or [several](#several-jobs-at-a-time).
+- **What is checked**: every job, all but the simple ones, or [none](#jobs-that-are-not-checked). With none, no reviewer has
+  to be there, and you can start without one.
+- **Automatic merge**: documents (the default), documents and [what you
+  list](#code-that-goes-in-by-itself), or nothing.
+- **Allowed changes**: the whole project, or the files and directories its jobs may change, one a line. See
+  [below](#keeping-one-to-some-directories).
+- **Standing rules**: what holds for all jobs, in your words. The first part goes to the worker with every job, the second to
+  the reviewer with every check, so that nobody has to repeat it. Up to 4,000 characters each.
+- **Install dependencies**: the command that does. It runs about three times for each job:
+  for the worker, for the reviewer, and before the project's checks. Each time the copy is emptied first, so
+  that nothing an earlier job left there counts for this one. Left empty, the project's own `node_modules` is
+  copied each time. The copies are git working trees, in which `.git` is a file: a command that puts something
+  in `.git/hooks` has to ask for the place with `git rev-parse --git-path hooks`.
+- **Checks before the merge**: the project's own, such as types, lint and tests, one command a line. They run
+  before anything goes in. The reviewer leaves them to the gateway, so with none entered here nobody runs
+  them. A command an agent suggests, here and for the dependencies, counts [once
+  you tap its card](#having-an-agent-change-it).
+- **Command once work is in**: none by default. It runs when what you accepted yourself is in, a deployment
+  for one. See [below](#a-command-once-work-is-in).
+- **Name**: the directory's unless you give it one, with a number where another iteration has that already.
+- **Daily summary**: at what time it comes.
+- **Stop when quota is down to**: 30% unless you change it, and 0 never stops.
 
 **Create** opens the main topic and shows the **Direction**. If you left it empty, the main agent reads
 the project now and the draft appears there. In its topic it also lists the commands the project checks

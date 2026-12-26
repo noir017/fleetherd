@@ -1,13 +1,12 @@
 import type { IterateHours, IterateLook, IterateSettings, IterateSettingsChange } from '../../../../../core/iterate.js';
 import { STOCK } from '../../../../../core/iterate-list.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { type FhDropdownElement, renderSwitch } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { againOf, cronText, daysText, inZone, renderAgain, renderDays, runOfDays } from './when.js';
 
 /** The part of the settings that says when it works: how jobs are looked for, and its hours. */
 
-/** As the form has them: strings as they are typed, and a day of the week as its digit. */
+/** As the page has them: strings as they are typed, and a day of the week as its digit. */
 export interface WhenValues {
   readonly look: IterateLook['when'];
   readonly perDay: string;
@@ -27,7 +26,7 @@ const ALL_DAYS = '0123456';
 const digits = (days: readonly number[]): string => [...days].sort().join('');
 const numbers = (days: string): number[] => [...days].map(Number);
 
-export function whenValues({ look, hours }: Pick<IterateSettings, 'look' | 'hours'>): WhenValues {
+export function whenValues({ look, hours }: Pick<IterateSettingsChange, 'look' | 'hours'>): WhenValues {
   const cron = look?.when === 'cron' ? look.cron : '0 9 * * 1-5';
   return {
     look: look?.when ?? 'always',
@@ -35,7 +34,7 @@ export function whenValues({ look, hours }: Pick<IterateSettings, 'look' | 'hour
     lookCron: cron,
     lookRaw: againOf(cron).raw,
     max: look?.when === 'cron' ? String(look.max ?? '') : '',
-    inHours: hours !== undefined,
+    inHours: Boolean(hours),
     from: hours?.from ?? '09:00',
     to: hours?.to ?? '18:00',
     days: digits(hours?.days ?? numbers(ALL_DAYS)),
@@ -69,10 +68,6 @@ export function whenProblem(v: WhenValues): string | undefined {
   if (!v.from || !v.to) return tr('iterate.when.needHours');
   return v.from === v.to ? tr('iterate.when.sameHours') : undefined;
 }
-
-const LOOKS = ['always', 'cron', 'never'] as const satisfies ReadonlyArray<IterateLook['when']>;
-const LOOK_NAME = { always: 'iterate.when.always', cron: 'iterate.when.atTimes', never: 'iterate.when.never' } as const satisfies Record<IterateLook['when'], MessageKey>;
-const LOOK_HINT = { always: 'iterate.when.alwaysHint', cron: 'iterate.when.atTimesHint', never: 'iterate.when.neverHint' } as const satisfies Record<IterateLook['when'], MessageKey>;
 
 export interface WhenView {
   /** The id of a field of this form. */
@@ -108,31 +103,7 @@ export function hoursFields({ id, values, patch }: WhenView): TemplateResult {
     ${renderDays(numbers(values.days), tr('iterate.when.days'), (days) => patch({ days: digits(days) }))}`;
 }
 
-export function whenFields(view: WhenView): TemplateResult {
-  const { id, values, tz, patch } = view;
-  return html`<div class="fh-fld" data-it-when>
-    <h3 class="it-h">${tr('iterate.when.title')}</h3>
-    <label class="fh-fld-label" for=${id('look')}>${tr('iterate.when.look')}</label>
-    <fh-dropdown
-      id=${id('look')}
-      class="skill-field"
-      .value=${values.look}
-      @change=${(ev: Event) => patch({ look: LOOKS.find((l) => l === (ev.currentTarget as FhDropdownElement).value) ?? 'always' })}
-    >
-      ${LOOKS.map((l) => html`<option value=${l} ?selected=${values.look === l}>${tr(LOOK_NAME[l])}</option>`)}
-    </fh-dropdown>
-    ${values.look === 'always' ? countField(id('per-day'), 'iterate.when.perDay', values.perDay, { max: PER_DAY, none: tr('iterate.when.noLimit') }, (perDay) => patch({ perDay })) : nothing}
-    ${values.look === 'cron' ? timesFields(view) : nothing}
-    <div class="tp-hint">${tr(LOOK_HINT[values.look])}</div>
-    <div class="it-when-hours">
-      ${renderSwitch({ id: id('hours'), checked: values.inHours, label: tr('iterate.when.hours'), onChange: (inHours) => patch({ inHours }) })}
-      ${values.inHours ? hoursFields(view) : nothing}
-      <div class="tp-hint">${tr('iterate.when.hoursHint')}${values.inHours ? html` ${tr('iterate.when.zone', { tz })}` : nothing}</div>
-    </div>
-  </div>`;
-}
-
-/** The same in a few words, for the folded settings of a new one and the top of the list. Empty where nothing is limited. */
+/** The same in a few words, for the top of the list. Empty where nothing is limited. */
 export function whenLine({ look, hours }: Pick<IterateSettings, 'look' | 'hours'>): string[] {
   const looks =
     look?.when === 'never'

@@ -26,7 +26,6 @@ export interface AgentFieldState {
 export interface AgentFieldController extends Disposable {
   readonly el: HTMLElement;
   update(state: AgentFieldState): HTMLElement;
-  reset(): void;
 }
 
 class AgentField implements AgentFieldController {
@@ -72,10 +71,6 @@ class AgentField implements AgentFieldController {
     this._state = state;
     this._draw();
     return this.el;
-  }
-
-  reset(): void {
-    this._open = false;
   }
 
   dispose(): void {

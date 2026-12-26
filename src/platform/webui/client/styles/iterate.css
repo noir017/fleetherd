@@ -118,7 +118,6 @@
 .it-bar .fh-btn{margin-left:auto}
 .it-tick{flex:none;display:flex;align-items:center;gap:10px;min-width:16px;cursor:pointer}
 .it-check{flex:none;width:16px;height:16px;margin:0;accent-color:var(--fh-accent)}
-.it-tick-line{margin-top:8px;font-size:var(--fh-fs-sm);color:var(--fh-fg)}
 .it-item{scroll-margin-top:52px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .it-item-head{display:flex;align-items:center;gap:10px;padding-left:12px}
 .it-bar>.it-tick{margin-left:13px}
@@ -195,9 +194,9 @@
 .it-next-acts .it-shift{display:none}
 
 /* Times: when a job is to be done, what comes again and again, and when jobs are looked for. */
-:is(.it-when-row,.it-again,.it-routine-form,.it-when-hours){display:flex;gap:8px;min-width:0}
+:is(.it-when-row,.it-again,.it-routine-form){display:flex;gap:8px;min-width:0}
 .it-when-row{flex-wrap:wrap;align-items:center}
-:is(.it-again,.it-routine-form,.it-when-hours){flex-direction:column}
+:is(.it-again,.it-routine-form){flex-direction:column}
 .it-again>.fh-seg{align-self:flex-start;max-width:100%}
 .it-when-row .tp-hint{margin:0}
 :is(.it-editor,.it-set) .it-when-row .skill-field{width:auto;min-height:32px;margin:0;padding:4px 8px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-input);color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-ui);box-sizing:border-box}
@@ -207,10 +206,6 @@
 .it-routine-form{padding:10px 12px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .it-refuse .it-routine-form{padding:0;border:0;background:none}
 .it-routine-form .tp-label{margin:2px 0 -4px}
-.it-form [data-it-when]>:is(.it-when-row,.it-again){margin-top:10px}
-[data-it-when]>.it-h{margin-bottom:8px}
-.it-when-hours{margin-top:14px}
-.it-when-hours>.fh-switch{align-self:flex-start}
 .it-days{display:flex;flex-wrap:wrap;gap:4px}
 .it-day{min-width:40px;height:28px;padding:0 8px;border:1px solid var(--fh-input-line);border-radius:14px;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);cursor:pointer}
 .it-day:hover{color:var(--fh-fg-hi)}
@@ -328,24 +323,14 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-check-of .fh-switch{min-height:44px;padding:0 7px}
 }
 
-.it-form .it-lead{margin:-3px 0 2px}
 .it-form .fh-fld{margin-bottom:16px}
+/* A directory is enough: the button is in sight however far down the settings go. */
+.it-form>.it-savebar{position:sticky;bottom:0;padding:10px 0;background:var(--fh-bg)}
 .it-form .it-host{margin-bottom:12px}
-.it-form .it-code{min-height:64px}
 .it-path{display:flex;gap:8px;margin-bottom:8px}
 .it-path>fh-combobox{flex:1;margin-top:0}
-.it-role .it-lead+.fh-pick{margin-top:6px}
 .it-warn{color:var(--fh-warn)}
-.it-role.is-idle .it-role-of{opacity:.45}
-.it-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.it-unit{display:flex;align-items:center;gap:6px;margin-top:4px}
-.it-form .it-unit .skill-field{margin-top:0}
-.it-pair .skill-field{height:32px}
-.it-rest{padding:12px 14px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
-.it-rest>summary{cursor:pointer}
-.it-rest>summary .fh-fld-label{display:inline}
-.it-rest>summary .tp-hint{display:block;margin:4px 0 0}
-.it-rest[open]>summary{margin-bottom:14px}
+.it-unit{display:flex;align-items:center;gap:6px}
 
 /* The settings: a row each, with what is set on its right. What was changed is bright, the rest is dim. */
 .it-settings .fh-mgroup-section:first-child{margin-top:0}
@@ -376,7 +361,7 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
 .it-set-fields{display:flex;flex-direction:column;gap:12px}
 .it-set-field{min-width:0}
 .it-set-field>label{display:block;margin-bottom:6px;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
-.it-set-field :is(.skill-field,.tp-text,fh-combobox,.agent-picker,.it-unit){margin-top:0}
+.it-set-field :is(.skill-field,.tp-text,fh-combobox,.agent-picker){margin-top:0}
 .it-set-field :is(input,textarea)[aria-invalid="true"]{border-color:var(--fh-err)}
 .it-set .it-code{min-height:92px}
 .it-set-field>.fh-seg{display:flex;flex-wrap:wrap}
@@ -471,7 +456,6 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-why{max-height:50vh}
   .it-rec-title{flex:1 1 100%;order:3}
   .it-rec-head .it-item-age{margin-left:auto}
-  .it-pair{grid-template-columns:minmax(0,1fr)}
   .it-settings .fh-mgroup-head{padding-top:14px}
   .it-set-row{font-size:var(--fh-fs-body)}
   .it-set-field>.fh-seg .fh-seg-item{min-height:44px}
@@ -486,8 +470,7 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   :is(.it-editor,.it-set) .it-when-row .skill-field{min-height:44px;font-size:var(--fh-fs-lg)}
   .it-editor .it-when-row .it-when-at{flex:1 1 100%}
   .it-days{flex:1 1 100%;gap:6px}
-  .it-when-hours>.fh-switch,.it-routine-form :is(.it-field,.skill-field){min-height:44px}
+  .it-routine-form :is(.it-field,.skill-field){min-height:44px}
   .it-day{flex:1;min-width:0;height:44px;padding:0;border-radius:10px;font-size:var(--fh-fs-sm)}
   :is(.it-form,.it-set) :is(.skill-field,.launch-choice-change){min-height:44px}
-  .it-form .it-rest .fh-fld{padding:0;border:0;background:none}
 }

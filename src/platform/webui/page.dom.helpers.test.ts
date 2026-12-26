@@ -1,6 +1,8 @@
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
-import { within, withinAsync } from './page.dom.test-helpers.js';
+import { open, within, withinAsync } from './page.dom.test-helpers.js';
 
 /** Hold the thread, as a busy machine does to a test process: no timer fires and no promise settles. */
 function stall(ms: number): void {
@@ -30,5 +32,41 @@ describe('page test helpers: waiting by the clock', () => {
     await expect(within('nothing', 100, () => false)).rejects.toThrow('never happened within 100 ms: nothing');
     await expect(withinAsync('no read', 100, () => Promise.resolve(false))).rejects.toThrow('never happened within 100 ms: no read');
     expect(Date.now() - start).toBeGreaterThanOrEqual(190);
+  });
+});
+
+describe('page test helpers: what a test leaves behind', () => {
+  v8.setFlagsFromString('--expose-gc');
+  const collect = vm.runInNewContext('gc') as () => void;
+  const turns = async (until: () => boolean): Promise<void> => {
+    for (let i = 0; i < 50 && !until(); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      collect();
+    }
+  };
+  let page: WeakRef<object> | undefined;
+
+  it('opens a page, which is closed when this test ends', async () => {
+    page = new WeakRef((await open()).window);
+    expect(page.deref()).toBeDefined();
+  });
+
+  it('is not that page: a file of a hundred of them would not fit in a small machine', async () => {
+    await turns(() => !page?.deref());
+    expect(page).toBeDefined();
+    expect(page?.deref() === undefined).toBe(true);
+  });
+
+  it('is a timer that still runs, for the setup to stop after the file', async () => {
+    let beats = 0;
+    setInterval(() => beats++, 5);
+    await turns(() => beats > 5);
+    const { __fileTimers: held } = globalThis as unknown as { __fileTimers: Set<WeakRef<NodeJS.Timeout>> };
+    const running = [...held].flatMap((t) => t.deref() ?? []).filter((t) => t.hasRef());
+    expect(running.length).toBeGreaterThan(0);
+    for (const timer of running) timer.close();
+    const then = beats;
+    await new Promise((r) => setTimeout(r, 30));
+    expect([then > 0, beats]).toEqual([true, then]);
   });
 });

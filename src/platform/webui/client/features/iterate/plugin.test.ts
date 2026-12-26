@@ -6,7 +6,7 @@ import type { IteratePanelDetail, IteratePanelForm, IteratePanelNew } from '../.
 import type { FhDropdownElement } from '../../components/index.js';
 import { setLocale } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
-import { MIN, NOW, rig, type Rig, settle } from './rig.test-helpers.js';
+import { MIN, NOW, openSetting, rig, type Rig, settle, text as textOf } from './rig.test-helpers.js';
 import { iterateHere, iterateLine, iterateStateHere } from './words.js';
 
 let r: Rig;
@@ -306,11 +306,13 @@ describe('the list of iterations', () => {
   });
 });
 
-/** What a role's closed field says, and choosing from its cards the way a person does. */
-const chosen = (p: Awaited<ReturnType<Rig['page']>>, role: string): string | null | undefined => p.$(`[data-role="${role}"] .ap-chosen`)?.textContent;
-const chooseAgent = async (p: Awaited<ReturnType<Rig['page']>>, form: string, role: string, agent: string): Promise<void> => {
-  await p.tap(`#it-${form}-${role}`);
-  await p.tap(`[data-role="${role}"] [data-agent="${agent}"]`);
+/** What is set, as its row says it, and what the row has to tell besides. */
+const rowOf = (p: Awaited<ReturnType<Rig['page']>>, id: string): string => textOf(p.$(`[data-group-item="${id}"] .fh-mgroup-val`));
+const noteOf = (p: Awaited<ReturnType<Rig['page']>>, id: string): string => textOf(p.$(`[data-group-item="${id}"] .fh-mgroup-note`));
+const chooseAgent = async (p: Awaited<ReturnType<Rig['page']>>, role: string, agent: string): Promise<void> => {
+  const s = await openSetting(p, role);
+  await s.chooseAgent(role, agent);
+  await s.save();
 };
 
 describe('a new iteration', () => {
@@ -329,9 +331,8 @@ describe('a new iteration', () => {
   it('needs only a directory: everything else is filled in and follows the defaults', async () => {
     await start([], { form: FORM });
     const p = await r.page({});
-    expect(chosen(p, 'main')).toBe('Follow the default (alpha · large)');
+    expect([rowOf(p, 'main'), rowOf(p, 'merge')]).toEqual(['Default · alpha · large', 'Documents only']);
     expect(p.$('.agent-card')).toBeNull();
-    expect(p.$('.it-rest summary')?.textContent).toContain('Documents go in, the rest waits for you');
     await p.tap('[data-it-act="create"]');
     expect(p.$('.it-noticebar')?.textContent).toContain('Choose the project directory.');
     p.type('#it-new-dir', ' /home/me/projects/app ');
@@ -350,13 +351,18 @@ describe('a new iteration', () => {
     await start([], { form: FORM });
     const p = await r.page({});
     p.type('#it-new-dir', '/home/me/projects/app');
-    expect(p.$('#it-new-worker-model')).toBeNull();
-    await chooseAgent(p, 'new', 'worker', 'beta');
-    expect(chosen(p, 'worker')).toBe('beta');
-    expect(p.$('[data-role="worker"]')?.textContent).toContain('beta is set to ask before it acts; ignore this if');
-    expect(p.$('[data-role="reviewer"]')?.textContent).toContain('The same agent as the worker.');
-    p.type('#it-new-worker-model', 'large');
-    p.type('#it-new-worker-effort', 'high');
+    const s = await openSetting(p, 'worker');
+    expect(s.$('#it-new-worker-model')).toBeNull();
+    await s.chooseAgent('worker', 'beta');
+    expect(textOf(s.$('.ap-chosen'))).toBe('beta');
+    s.type('worker-model', 'large');
+    await s.press('[data-seg-value="high"]');
+    await s.save();
+    expect(rowOf(p, 'worker')).toBe('beta · large · high');
+    expect(noteOf(p, 'worker')).toContain('beta is set to ask before it acts; ignore this if');
+    const reviewer = await openSetting(p, 'reviewer');
+    expect(textOf(reviewer.el)).toContain('The same agent as the worker.');
+    await reviewer.save();
     await p.tap('[data-it-act="create"]');
     expect(JSON.parse(r.panel.calls[0]!.slice('new - '.length)).roles.worker).toEqual({ follow: false, agent: 'beta', model: 'large', effort: 'high' });
   });
@@ -365,15 +371,22 @@ describe('a new iteration', () => {
     await start([], { form: FORM });
     const p = await r.page({});
     await chooseHost(p, 'myhost');
-    expect(chosen(p, 'main')).toBe('The default (alpha · large) is on another machine');
-    await p.tap('#it-new-main');
-    expect(p.$<HTMLButtonElement>('[data-role="main"] [data-agent=""]')?.disabled).toBe(true);
-    expect(p.all('[data-role="main"] [data-agent]').map((b) => b.dataset.agent)).toEqual(['', 'gamma']);
-    await p.tap('#it-new-main');
+    expect([rowOf(p, 'main'), noteOf(p, 'main')]).toEqual(['Choose one', 'The default (alpha · large) is on another machine']);
+    expect(p.$('[data-group-item="main"]')?.classList.contains('is-own')).toBe(true);
+    const s = await openSetting(p, 'main');
+    await s.press('#it-new-main');
+    expect(s.$<HTMLButtonElement>('[data-agent=""]')?.disabled).toBe(true);
+    expect([...s.el.querySelectorAll<HTMLElement>('[data-agent]')].map((b) => b.dataset.agent)).toEqual(['', 'gamma']);
+    await s.save();
+    expect(s.bad()).toBe('Main agent: choose one on the project’s machine.');
+    await s.press('[data-agent="gamma"]');
+    await s.save();
+    expect([rowOf(p, 'main'), noteOf(p, 'main')]).toEqual(['gamma', '']);
     p.type('#it-new-dir', '/srv/app');
     await p.tap('[data-it-act="create"]');
-    expect(p.$('.it-noticebar')?.textContent).toContain('Main agent: choose one on the project’s machine.');
-    for (const role of ['main', 'worker', 'reviewer']) await chooseAgent(p, 'new', role, 'gamma');
+    expect(p.$('.it-noticebar')?.textContent).toContain('Worker: choose one on the project’s machine.');
+    expect(r.panel.calls).toEqual([]);
+    for (const role of ['worker', 'reviewer']) await chooseAgent(p, role, 'gamma');
     await p.tap('[data-it-act="create"]');
     expect(JSON.parse(r.panel.calls[0]!.slice('new - '.length))).toMatchObject({ host: 'myhost', dir: '/srv/app' });
   });
@@ -405,16 +418,24 @@ describe('a new iteration', () => {
     expect(JSON.parse(r.panel.calls[0]!.slice('new - '.length))).toMatchObject({ dir: '/srv/typed' });
   });
 
-  it('forgets the directory and the three choices with the machine they were on', async () => {
+  it('forgets the directory and the three choices with the machine they were on, and nothing else', async () => {
     await start([], { form: FORM });
     const p = await r.page({});
     await p.tap('.wd-row [data-wd-pick="/home/me/projects/listed"]');
-    await chooseAgent(p, 'new', 'worker', 'beta');
+    await chooseAgent(p, 'worker', 'beta');
+    p.type('#it-new-direction', 'Start with the tests.');
+    await (await openSetting(p, 'lines')).take('2');
+    const setup = await openSetting(p, 'setup');
+    setup.type('setup', 'npm ci');
+    await setup.save();
     await chooseHost(p, 'myhost');
     expect(p.$('.wd-path')).toBeNull();
     expect(p.$('.wd-picker')?.getAttribute('data-wd-agent')).toBe('gamma');
     expect(p.$<HTMLInputElement>('#it-new-dir')?.value).toBe('');
-    expect(chosen(p, 'worker')).toBe('The default (alpha) is on another machine');
+    expect([rowOf(p, 'worker'), noteOf(p, 'worker')]).toEqual(['Choose one', 'The default (alpha) is on another machine']);
+    expect([p.$<HTMLTextAreaElement>('#it-new-direction')?.value, rowOf(p, 'lines'), rowOf(p, 'setup')]).toEqual(['Start with the tests.', '2 jobs', 'npm ci']);
+    await chooseHost(p, '');
+    expect([rowOf(p, 'worker'), noteOf(p, 'worker')]).toEqual(['Default · alpha', '']);
   });
 
   it('keeps open what is open, and what is typed, through everything that redraws the form', async () => {
@@ -423,13 +444,14 @@ describe('a new iteration', () => {
     const input = p.$<HTMLInputElement>('#it-new-dir')!;
     input.focus();
     p.type('#it-new-dir', '/home/me/pro');
-    await p.tap('#it-new-worker');
-    const card = p.$('[data-role="worker"] [data-agent="beta"]')!;
+    const s = await openSetting(p, 'worker');
+    await s.press('#it-new-worker');
+    const card = s.$('[data-agent="beta"]')!;
     const row = p.$('.wd-row')!;
     card.focus();
     r.setTopics([{ id: 't9', title: 'x', lastAt: 0, dir: { name: 'new', path: '/home/me/new' } } as TopicInfo]);
     await r.registry.executeCommand('iterate.refresh');
-    p.type('.it-rest input', 'another name');
+    p.type('#it-new-direction', 'Start with the tests.');
     await settle();
     expect(document.activeElement).toBe(card);
     expect(p.$('.wd-row')).toBe(row);
@@ -1705,12 +1727,13 @@ describe('several iterations of one project', () => {
     for (const dir of ['', '/home/me/projects', '/home/me/projects/sample-app-3', '/home/me/projects/sample']) {
       p.type('#it-new-dir', dir);
       await settle();
-      expect([dir, note()]).toEqual([dir, '']);
+      expect([dir, note(), noteOf(p, 'only')]).toEqual([dir, '', '']);
     }
     for (const dir of ['/home/me/projects/sample-app', '/home/me/projects/sample-app/', '/home/me/projects/sample-app/src', '~/projects/sample-app']) {
       p.type('#it-new-dir', dir);
       await settle();
-      expect([dir, note()]).toEqual([dir, 'speed, docs already work on this project. Give each a direction of its own, and best keep this one to some directories under “Only change files in”.']);
+      expect([dir, note()]).toEqual([dir, 'speed, docs already work on this project. Give each a direction of its own.']);
+      expect([dir, noteOf(p, 'only')]).toEqual([dir, 'speed, docs also at work on this project: best keep each to directories of its own']);
     }
     p.type('#it-new-dir', '/home/me/projects/sample-app-2');
     await settle();
@@ -1730,15 +1753,16 @@ describe('several iterations of one project', () => {
 });
 
 describe('the directories an iteration is kept to', () => {
-
-  it('go with a new one, whose folded settings name them, and are left out where there are none', async () => {
+  it('go with a new one, whose row says so, and are left out where there are none', async () => {
     await start([]);
     const p = await r.page({});
     p.type('#it-new-dir', '/home/me/projects/app');
-    expect(p.$('.it-rest summary')?.textContent).not.toContain('only');
-    p.type('#it-new-only', 'src/lab\ndocs/lab');
-    await settle();
-    expect(p.$('.it-rest summary')?.textContent).toContain('only src/lab, docs/lab');
+    expect(rowOf(p, 'only')).toBe('Whole project');
+    const s = await openSetting(p, 'only');
+    await s.take('some');
+    s.type('only', 'src/lab\ndocs/lab');
+    await s.save();
+    expect(rowOf(p, 'only')).toBe('Only 2 places');
     await p.tap('[data-it-act="create"]');
     const { settings } = JSON.parse(r.panel.calls[0]!.replace(/^\S+ \S* ?/, '')) as IteratePanelNew;
     expect(settings).toMatchObject({ only: ['src/lab', 'docs/lab'] });
@@ -2169,7 +2193,8 @@ describe('whether jobs are checked', () => {
     await p.tap('[data-it-act="create"]');
     expect(text(p, '.it-noticebar')).toContain('Reviewer');
     expect(r.panel.calls).toEqual([]);
-    await choose(p, 'it-new-check', 'none');
+    await (await openSetting(p, 'check')).take('none');
+    expect([rowOf(p, 'reviewer'), noteOf(p, 'reviewer')]).toEqual(['Not needed', '']);
     await p.tap('[data-it-act="create"]');
     expect(last('new')).toMatchObject({ settings: { verify: 'none' }, roles: { reviewer: { follow: true } } });
   });
