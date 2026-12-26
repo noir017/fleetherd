@@ -20,8 +20,9 @@ import { TurnOutcomes } from './turn-outcomes.js';
 const ID = 'web#main#aa';
 const LANE = { address: { channel: 'main', thread: 'aa' } as ConversationAddress, platformId: 'web' };
 
-function config(continueBlock?: Record<string, unknown>): Config {
+function config(continueBlock?: Record<string, unknown>, locale?: 'en' | 'zh-CN'): Config {
   return parseConfig({
+    ...(locale ? { locale } : {}),
     platforms: { web: { type: 'webui', token: 't' } },
     agents: [{ id: 'cc', harness: 'claude', ...(continueBlock ? { hooks: { turnFailed: { continue: continueBlock } } } : {}) }],
     routing: { default: 'cc', pipeline: [] },
@@ -518,5 +519,32 @@ describe('TurnOutcomes — turns the last daemon never finished', () => {
     expect(r.last()?.outcome).toBeUndefined();
     expect(r.unseen).toEqual([]);
     expect(new ConversationStore(file).entries()[0]?.[1].inFlight).toBeUndefined();
+  });
+
+  it('localizes the interrupted-turn failure line and reason for zh-CN while keeping en unchanged', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'outcomes-'));
+    const zhFile = path.join(dir, 'zh.json');
+    const zhBefore = new ConversationStore(zhFile);
+    zhBefore.bind(ID, 'cc');
+    zhBefore.recordLane(ID, 'cc', 'web', LANE.address, 500);
+    zhBefore.setInFlight(ID, 600);
+
+    const zh = rig(config(undefined, 'zh-CN'), new ConversationStore(zhFile));
+    expect(zh.outcomes.recoverInterrupted(() => true)).toBe(1);
+    expect(zh.said[0]).toContain('网关在本轮结束前已重启');
+    expect(zh.last()?.outcome).toMatchObject({ kind: 'failed', reason: 'restart', line: '网关在中途重启' });
+    expect(zh.outcomes.failureOf(ID)?.text).toBe('网关在中途重启');
+
+    const enFile = path.join(dir, 'en.json');
+    const enBefore = new ConversationStore(enFile);
+    enBefore.bind(ID, 'cc');
+    enBefore.recordLane(ID, 'cc', 'web', LANE.address, 500);
+    enBefore.setInFlight(ID, 600);
+
+    const en = rig(config(undefined, 'en'), new ConversationStore(enFile));
+    expect(en.outcomes.recoverInterrupted(() => true)).toBe(1);
+    expect(en.said[0]).toContain('The gateway restarted before this turn finished');
+    expect(en.last()?.outcome).toMatchObject({ kind: 'failed', reason: 'restart', line: 'the gateway restarted mid-turn' });
+    expect(en.outcomes.failureOf(ID)?.text).toBe('the gateway restarted mid-turn');
   });
 });
