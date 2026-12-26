@@ -308,6 +308,14 @@ describe('webui page', () => {
     expect(html).toContain('.b .raw{white-space:pre-wrap');
   });
 
+  it('keeps the Reset of a changed setting on one line beside a control as wide as a phone', () => {
+    // Asserted as text: jsdom has no layout. Without both, the control squeezes the button and Chinese,
+    // which may break between any two characters, puts one above the other.
+    const rule = /\.wb-set-reset-btn\{([^}]*)\}/.exec(html)?.[1]?.split(';') ?? [];
+    expect(rule).toContain('flex:none');
+    expect(rule).toContain('white-space:nowrap');
+  });
+
   it('takes a file off the clipboard and names it before it can collide', () => {
     expect(COMPOSER_ATTACHMENTS_SOURCE).toContain("'paste'");
     expect(COMPOSER_ATTACHMENTS_SOURCE).toContain('getAsFile()');
