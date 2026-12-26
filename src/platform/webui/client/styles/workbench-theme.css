@@ -316,7 +316,7 @@ button,
 }
 
 .fh-btn,
-.fh-btn-secondary,
+.fh-btn--secondary,
 #git-comment-acts button,
 #files-actions button,
 #skills-new,
@@ -330,7 +330,7 @@ button,
 }
 
 .fh-btn:hover:not(:disabled),
-.fh-btn-secondary:hover:not(:disabled),
+.fh-btn--secondary:hover:not(:disabled),
 #git-comment-acts button:hover:not(:disabled),
 #files-actions button:hover:not(:disabled),
 #skills-new:hover:not(:disabled),
@@ -340,26 +340,28 @@ button,
   background:var(--fh-btn2-hover);
 }
 
-.fh-btn-primary,
+.fh-btn--primary,
 .fh-btn.primary,
 button.primary,
 #row button[type="submit"],
 #login button[type="submit"],
 #git-comment-acts button.primary,
-.tp-acts button.primary{
+.tp-acts button.primary,
+.tp-acts button.fh-btn--primary{
   background:var(--fh-accent);
   border:1px solid var(--fh-accent);
   color:var(--fh-on-accent);
   box-shadow:none;
 }
 
-.fh-btn-primary:hover:not(:disabled),
+.fh-btn--primary:hover:not(:disabled),
 .fh-btn.primary:hover:not(:disabled),
 button.primary:hover:not(:disabled),
 #row button[type="submit"]:hover:not(:disabled),
 #login button[type="submit"]:hover:not(:disabled),
 #git-comment-acts button.primary:hover:not(:disabled),
-.tp-acts button.primary:hover:not(:disabled){
+.tp-acts button.primary:hover:not(:disabled),
+.tp-acts button.fh-btn--primary:hover:not(:disabled){
   background:var(--fh-accent-hover);
   border-color:var(--fh-accent-hover);
 }
