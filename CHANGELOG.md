@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.122.0] - 2026-12-26
+
 ### Added
 
 - **An iteration can do jobs of any kind, in any directory.** So far it took a git project and nothing else: work that ended up
