@@ -223,7 +223,10 @@ export interface AgentElicitation {
   fields?: ElicitField[];
 }
 
-/** One field of a form that is filled in. What a password is typed into is a text field like any other. */
+/**
+ * One field of a form that is filled in. What a password is typed into is a text field like any other;
+ * `secret` is the agent's own word for it, and only keeps it off the card of a form it took back.
+ */
 export type ElicitField = {
   /** Wire field key the value is returned under. */
   key: string;
@@ -231,7 +234,7 @@ export type ElicitField = {
   description?: string;
   required: boolean;
 } & (
-  | { kind: 'text'; default?: string; minLength?: number; maxLength?: number }
+  | { kind: 'text'; default?: string; minLength?: number; maxLength?: number; secret?: boolean }
   | { kind: 'number'; integer: boolean; default?: number; min?: number; max?: number }
   | { kind: 'boolean'; default?: boolean }
   | { kind: 'choice'; options: ElicitOption[]; default?: string }
@@ -337,7 +340,7 @@ export type PermissionAnswer =
   | { kind: 'unanswered'; waitedMs: number }
   /** It could not be put to anyone (`why` says why: a platform without buttons, no lane, …). */
   | { kind: 'unavailable'; why: string }
-  /** Called off with its turn (`/stop`, `/new`). */
+  /** Called off with its turn (`/stop`, `/new`), or taken back by the agent. */
   | { kind: 'cancelled' };
 
 /**
@@ -1254,7 +1257,8 @@ export interface AskCardOption {
   always?: boolean;
 }
 
-export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'cancelled';
+/** `withdrawn`: the agent that asked took it back. `replaced`: a newer card of the gateway's stands for it. */
+export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled';
 
 /**
  * One topic in an "end this topic and everything under it" answer, from

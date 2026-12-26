@@ -731,7 +731,8 @@ export class TurnRunner {
         id: ConversationId,
         platform: PlatformAdapter,
         address: ConversationAddress,
-        request: AgentElicitation
+        request: AgentElicitation,
+        withdrawn?: AbortSignal
       ): Promise<ElicitAnswer>;
       /**
        * An agent whose permission level asks (plan, ask, edits) asks leave to run a tool. Same lane rule as
@@ -741,7 +742,8 @@ export class TurnRunner {
         id: ConversationId,
         platform: PlatformAdapter,
         address: ConversationAddress,
-        request: AgentPermissionRequest
+        request: AgentPermissionRequest,
+        withdrawn?: AbortSignal
       ): Promise<PermissionAnswer>;
     }
   ) {}
@@ -1507,19 +1509,19 @@ export class TurnRunner {
        * With no hook wired (tests, a daemon built without one) the answer is `cancel`: the agent
        * learns nobody answered, rather than waiting on a promise that never settles.
        */
-      onElicit: async (request) => {
+      onElicit: async (request, withdrawn) => {
         const ask = this.hooks?.onElicitRequest;
         if (!ask) return { action: 'cancel' };
         return askBelowText({ sealSegment, enqueue }, () =>
-          ask(conversationId, platform, address, request).catch((e: unknown) => {
+          ask(conversationId, platform, address, request, withdrawn).catch((e: unknown) => {
             console.error('[turn] onElicitRequest hook failed:', e instanceof Error ? e.message : e);
             return { action: 'cancel' as const };
           })
         );
       },
       // Off the effects chain for the reason onElicit is: the wait can be an hour.
-      onPermission: (request) =>
-        askBelowText({ sealSegment, enqueue }, () => this.askPermission(conversationId, platform, address, request)),
+      onPermission: (request, withdrawn) =>
+        askBelowText({ sealSegment, enqueue }, () => this.askPermission(conversationId, platform, address, request, withdrawn)),
       onImage: (image) => this.sendImage(conversationId, image, ++pictures, { ref, makeStream, tools, enqueue, platform, address }),
       onFile: (file) => this.sendAgentFile(conversationId, file, ++files, { ref, makeStream, tools, enqueue, platform, address }),
     };
@@ -2012,9 +2014,9 @@ export class TurnRunner {
       onSegmentBreak: () => {
         breakPending = true;
       },
-      onPermission: (request) => {
+      onPermission: (request, withdrawn) => {
         open();
-        return this.askPermission(conversationId, platform, address, request);
+        return this.askPermission(conversationId, platform, address, request, withdrawn);
       },
       onNotice: (text) => {
         sendAside(platform, address, asked, text).catch((e) =>
@@ -2161,7 +2163,7 @@ export class TurnRunner {
       },
       // Background work asking leave (a task the agent left running after its turn): asked in the
       // conversation's lane like a notice, and — like a notice — without opening the burst's message.
-      onPermission: async (request) => {
+      onPermission: async (request, withdrawn) => {
         const target = this.deps.followUpTarget?.(conversationId);
         const platform = target && this.platforms.get(target.platformId);
         if (!target || !platform) {
@@ -2170,7 +2172,7 @@ export class TurnRunner {
         try {
           const live = peek();
           if (live) await deliverSegment(live);
-          return await this.askPermission(conversationId, platform, target.address, request);
+          return await this.askPermission(conversationId, platform, target.address, request, withdrawn);
         } finally {
           peek()?.sealSegment();
         }
@@ -2202,12 +2204,13 @@ export class TurnRunner {
     conversationId: ConversationId,
     platform: PlatformAdapter,
     address: ConversationAddress,
-    request: AgentPermissionRequest
+    request: AgentPermissionRequest,
+    withdrawn: AbortSignal | undefined
   ): Promise<PermissionAnswer> {
     const ask = this.hooks?.onPermissionRequest;
     if (!ask) return { kind: 'unavailable', why: 'this gateway has no way to ask' };
     try {
-      return await ask(conversationId, platform, address, request);
+      return await ask(conversationId, platform, address, request, withdrawn);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       console.error(`[turn] ${conversationId}: could not put a permission request to the user: ${why}`);

@@ -539,7 +539,9 @@ an agent started with `schedule background` — is a row with a clock while its 
 name, how long it has run and its time limit (**3m 05s / 1h 00m**). Opened, it shows the task's id,
 the machine and the command; its output is posted into the conversation when it ends, which is also
 when the agent is woken with it. **Stop** ends that run: it is recorded as stopped from the web UI,
-and nothing is posted and no agent is woken — you are the one who stopped it.
+and nothing is posted and no agent is woken — you are the one who stopped it. Where the run leaves a
+[quiet copy](scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui) under **Sessions**, that says the
+same, with the output up to then.
 
 **Sub-agent traffic.** A bubble that is about a sub-agent rather than a reply is marked at its
 top with **Sub-agent task** or **Sub-agent report**, and gets a rail in a colour of its own. A
@@ -579,6 +581,13 @@ you send the question and follows the answer as it is written. × or Escape puts
 stays shut while the rest of that answer arrives); the line opens it again. An answer from before
 this version, or one whose question is no longer in the topic, is still drawn in the transcript,
 marked **Side question** with a dashed rail.
+
+**A question the agent takes back.** An agent can find that it no longer needs your answer: what it was
+waiting for came out by itself. The card then closes at once and reads **No longer needed**, for a
+question, a form and a permission request alike, and the agent goes on. A permission request taken back
+counts as not given. If you were filling in a form, what you had typed stays on its card, a line per
+field, for you to select and copy. It was not sent to anyone and is only in this page: reloading
+clears it. A field the agent marked as a password is not kept.
 
 **Pictures.** Paste a screenshot (Ctrl-V) or attach one and it shows as a thumbnail in the
 composer, with an × to take it back off the message. Once sent, your message shows it too, and a

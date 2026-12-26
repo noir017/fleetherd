@@ -313,17 +313,20 @@ export class Daemon {
         id: ConversationId,
         platform: PlatformAdapter,
         address: ConversationAddress,
-        request: Parameters<DaemonMenus['onElicitRequest']>[3]
-      ) => this.menus.onElicitRequest(id, platform, address, request),
+        request: Parameters<DaemonMenus['onElicitRequest']>[3],
+        withdrawn?: AbortSignal
+      ) => this.menus.onElicitRequest(id, platform, address, request, withdrawn),
       onPermissionRequest: (
         id: ConversationId,
         platform: PlatformAdapter,
         address: ConversationAddress,
-        request: Parameters<DaemonMenus['onPermissionRequest']>[3]
-      ) => this.menus.onPermissionRequest(id, platform, address, request),
+        request: Parameters<DaemonMenus['onPermissionRequest']>[3],
+        withdrawn?: AbortSignal
+      ) => this.menus.onPermissionRequest(id, platform, address, request, withdrawn),
       // Idle reclaim guard: a pending `ask` holds work outside any turn while a CLI process sits blocked on a button.
       hasPendingWork: (id: ConversationId) => this.menus.hasPendingWork(id),
-      answerPendingAsk: (id: ConversationId, text: string) => this.menus.answerPendingAskWithText(id, text),
+      answerPendingAsk: (id: ConversationId, text: string, asMessage?: () => void) =>
+        this.menus.answerPendingAskWithText(id, text, asMessage),
       cancelPendingAsks: (id: ConversationId, reason: string) => this.menus.cancelPendingAsks(id, reason),
       supersedeProposals: (id: ConversationId) => {
         this.delegation.personSpoke(id);

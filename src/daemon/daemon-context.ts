@@ -27,6 +27,8 @@ export interface AskButtonsOptions {
   /** Said when half of the wait is over, in place of the words for a question. */
   reminderNote?: string;
   signal?: AbortSignal;
+  /** What the card says once `signal` closes it: another card stands for it (the default), or the agent took it back. */
+  signalMeans?: 'replaced' | 'withdrawn';
   kind?: MessageKind;
   /** The question as data (SendOptions.ask), kept in step with the message until it is settled. */
   card?: AskCard;

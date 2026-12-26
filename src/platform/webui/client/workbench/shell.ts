@@ -3,12 +3,13 @@ import { Emitter, type Event } from '../base/event.js';
 import { type Disposable, DisposableStore, toDisposable } from '../base/lifecycle.js';
 import { createMenu, type MenuController } from '../components/menu/index.js';
 import type {
+  ContributionTitle,
   EditorContribution,
   OpenEditorOptions,
   TopicToolContribution,
   ViewContribution,
 } from '../plugins/api.js';
-import type { ContributionRegistry } from '../plugins/registry.js';
+import { type ContributionRegistry, titleText } from '../plugins/registry.js';
 import type { CommandRegistry } from '../services/commands.js';
 import type { KeybindingService } from '../services/keybindings.js';
 import type { OverlayManager } from '../services/overlays.js';
@@ -543,6 +544,13 @@ export class WorkbenchShell implements Disposable {
     this._morePanel.setState(next);
   }
 
+  /** After a language change. A title given as a string stays: its panel may have set another since. */
+  refreshViewTitles(): void {
+    for (const [panelId, title] of this._contributedTitles()) {
+      if (typeof title === 'function') this.dock.getPanel(panelId)?.setTitle(title());
+    }
+  }
+
   refreshMobileTabs(): void {
     this._syncMobileTabs();
     this._morePanel.paint();
@@ -767,7 +775,7 @@ export class WorkbenchShell implements Disposable {
     this._disposables.add(
       this._registerView({
         id: 'more',
-        title: tr('mobile.more'),
+        title: () => tr('mobile.more'),
         icon: 'more',
         part: 'sidebar',
         component: () => this._morePanel.component,
@@ -862,7 +870,7 @@ export class WorkbenchShell implements Disposable {
     const prevSuppress = this._suppressAutoSave;
     this._suppressAutoSave = true;
     try {
-      this.dock.fromJSON(saved);
+      this.dock.fromJSON(this._withCurrentTitles(saved));
       const panelHeight = this.dock.getPartSize('panel');
       if (panelHeight > 0) this.panel.setHeight(panelHeight);
       if (isDrawerMode(this._mode)) {
@@ -876,6 +884,24 @@ export class WorkbenchShell implements Disposable {
     } finally {
       this._suppressAutoSave = prevSuppress;
     }
+  }
+
+  /** The titles of views and topic tools, by panel id. */
+  private _contributedTitles(): [string, ContributionTitle][] {
+    return [
+      ...[...this._views.values()].map((v): [string, ContributionTitle] => [v.id, v.title]),
+      ...[...this._tools.values()].map((t): [string, ContributionTitle] => [`tool:${t.id}`, t.title]),
+    ];
+  }
+
+  /** A stored view title is in the language it was stored in; an editor's is a name, and stays. */
+  private _withCurrentTitles(saved: LayoutState): LayoutState {
+    const panels = { ...saved.panels };
+    for (const [panelId, title] of this._contributedTitles()) {
+      const panel = panels[panelId];
+      if (panel) panels[panelId] = { ...panel, title: titleText(title) };
+    }
+    return { ...saved, panels };
   }
 
   private _attachLayoutCommands(
@@ -1435,7 +1461,7 @@ export class WorkbenchShell implements Disposable {
     const ref = this.dock.addPanel({
       id: view!.id,
       component: `view:${view!.id}`,
-      title: view!.title,
+      title: titleText(view!.title),
       position: { part },
     });
     if (part === 'sidebar') this.activityBar.setActive(view!.id);
@@ -1501,7 +1527,7 @@ export class WorkbenchShell implements Disposable {
     return this.dock.addPanel({
       id: panelId,
       component: `tool:${tool.id}`,
-      title: tool.title,
+      title: titleText(tool.title),
       params,
       position: { part: tool.defaultPart },
     });

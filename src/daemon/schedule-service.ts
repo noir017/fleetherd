@@ -1289,7 +1289,7 @@ export class ScheduleService {
     try {
       const ended =
         prior && 'cut' in prior
-          ? await this.announce(task, run, platform, prior.cut, { planned, signal, wake, woke: prior.woke, stoppedHere: false })
+          ? await this.announce(task, run, platform, prior.cut, { planned, signal, wake, woke: prior.woke })
           : await this.bashRun(task, run, platform, planned, signal, prior, wake);
       const result = { ...ended, ...optional('note', wake.note) };
       const day = this.store.get(task.id)?.daySession;
@@ -1317,20 +1317,19 @@ export class ScheduleService {
     const stamp = logStamp(planned);
     const ran = await this.execBash(task, run, { stamp, planned, started, signal, claimed });
     if ('error' in ran) return { status: 'failed', error: ran.error };
-    const r = ran.result;
+    const { result: r, stoppedHere } = ran;
     const durationMs = this.clock.now() - started;
-    const outcome = { ...r, durationMs };
-    wake.note = this.bring(task.id, { text: commandResult(outcome, run.timeoutMs, localeOf(this.config)), stopped: r.aborted });
-    const { stoppedHere } = ran;
+    const outcome: BashOutcome = { ...r, durationMs, ...(stoppedHere ? { stoppedHere } : {}) };
+    wake.note = this.bring(task.id, { text: commandResult(r, run.timeoutMs, localeOf(this.config)), stopped: r.aborted });
     const woke = !stoppedHere && run.wake !== undefined && shouldWake(run.wake.on, outcome);
-    const { status, error } = this.endOf(outcome, run, stoppedHere);
+    const { status, error } = this.endOf(outcome, run);
     this.scheduler.commandOver(task.id, { status, durationMs, ...optional('error', withNote(error, wake.note)), ...bashRunOutputFields(r, stamp, r.logFile) }, woke);
-    return this.announce(task, run, platform, { outcome, stamp, logFile: r.logFile }, { planned, signal, wake, woke, stoppedHere });
+    return this.announce(task, run, platform, { outcome, stamp, logFile: r.logFile }, { planned, signal, wake, woke });
   }
 
   /** How a command's run stands on record. */
-  private endOf(outcome: BashOutcome, run: Extract<ScheduleTask['run'], { kind: 'bash' }>, stoppedHere: boolean): Pick<ScheduleRunResult, 'status' | 'error'> {
-    return stoppedHere ? { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere') } : bashStatus(outcome, run.timeoutMs);
+  private endOf(outcome: BashOutcome, run: Extract<ScheduleTask['run'], { kind: 'bash' }>): Pick<ScheduleRunResult, 'status' | 'error'> {
+    return bashStatus(outcome, run.timeoutMs, outcome.stoppedHere ? localeOf(this.config) : 'en');
   }
 
   /** Tell whoever is to hear of a command's end, or leave it where it can be looked up; the run's result from that. */
@@ -1339,19 +1338,19 @@ export class ScheduleService {
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
     platform: PlatformAdapter,
     end: BashEnd,
-    at: { planned: number; signal: AbortSignal; wake: BashProgress; woke: boolean; stoppedHere: boolean }
+    at: { planned: number; signal: AbortSignal; wake: BashProgress; woke: boolean }
   ): Promise<ScheduleRunResult> {
     const { outcome, stamp } = end;
-    const { planned, signal, wake, woke, stoppedHere } = at;
+    const { planned, signal, wake, woke } = at;
     // The person who stopped it is looking at it: no result card, and no turn for the agent.
-    const notify = !stoppedHere && shouldNotifyBash(run.notify, outcome, woke, run.wake !== undefined);
+    const notify = !outcome.stoppedHere && shouldNotifyBash(run.notify, outcome, woke, run.wake !== undefined);
     if (notify || woke) {
       return { ...(await this.tellBash(task, run, platform, end, { planned, signal, wake, notify, woke })), ...bashRunOutputFields(outcome, stamp, end.logFile) };
     }
     // Stopped by the gateway's own shutdown, the page may be closed already: its topic would stay empty.
-    const closing = outcome.aborted && !outcome.lost && !stoppedHere;
+    const closing = outcome.aborted && !outcome.lost && !outcome.stoppedHere;
     const kept = closing ? undefined : await this.keepQuietly(task, run, platform, { planned, wake }, end);
-    return { ...this.endOf(outcome, run, stoppedHere), ...optional('conversation', kept), ...bashRunOutputFields(outcome, stamp, end.logFile) };
+    return { ...this.endOf(outcome, run), ...optional('conversation', kept), ...bashRunOutputFields(outcome, stamp, end.logFile) };
   }
 
   /** Post a command's result, wake whom it wakes, or both; the run's result from that. */

@@ -466,9 +466,10 @@ sets one up with the same options, `iterate start <id>` and `iterate resume <id>
 
 - **In a turn you wrote something in** it is done at once.
 - **Out of a scheduled run, from a sub-agent or when another agent asked for it** a card comes up in that conversation first, with
-  what each thing was and what it becomes. Only its button counts. No tap within an hour is a no.
-- **Always on such a card**, whoever asks: the commands (what installs, the project's checks, the one once work is in and whether
-  that runs for what goes in by itself) and having [no job checked](#jobs-that-are-not-checked). What is changed with them waits for the same tap.
+  what each setting was and what it becomes, by its name on the [settings page](#the-settings-page). Only its button counts. No tap within an hour is a no.
+- **Always on such a card**, whoever asks: the commands (**Install dependencies**, **Checks before the merge**, **Command once work
+  is in** and its **Also after an automatic merge**), and **What is checked** set to [**None**](#jobs-that-are-not-checked). What is
+  changed with them waits for the same tap.
 - If something on the card was changed elsewhere before you tapped, nothing is done, and you are told.
 - **Never**: those that pick, do and check the jobs, and their sub-agents; agents that come in through the
   [MCP entrance](external-mcp.md); plugins; private agents. The main agent changes its own iteration alone.

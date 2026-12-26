@@ -2,7 +2,7 @@ import { toDisposable } from '../../base/lifecycle.js';
 import { openConfirmDialog } from '../../components/dialog/index.js';
 import { t as tr } from '../../i18n/index.js';
 import { definePlugin, type PluginContext, type TopicInfo, type WebuiPlugin } from '../../plugins/api.js';
-import type { ContributionRegistry } from '../../plugins/registry.js';
+import { type ContributionRegistry, titleText } from '../../plugins/registry.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import { copyText as copyTextToClipboard } from './composer/clipboard.js';
 import {
@@ -519,7 +519,7 @@ function registerTopicEditor(
     if (!deps.registry) return [];
     return deps.registry.listAvailableTopicTools(topic).map((tool) => ({
       id: tool.id,
-      title: tool.title,
+      title: titleText(tool.title),
       icon: tool.icon,
       active: deps.isToolActive?.(tool.id, topic.id) ?? false,
       badge: deps.getToolBadge?.(tool.id, topic.id) ?? null,

@@ -3,6 +3,9 @@ import { t as tr } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import type { AskCard, TranscriptMessage } from './types.js';
 
+/** What a field's control holds: typed text, a tick, or the index of an option (`''` for none). */
+export type Raw = string | boolean;
+
 /** Up to this many options are rows to tap, as on the settings page; more are a list to open. */
 const ROWS_MAX = 5;
 
@@ -71,6 +74,28 @@ function shownValue(f: ElicitField, value: FormValues[string]): string {
   return (f.kind === 'choice' ? f.options.find((o) => o.value === value)?.label : undefined) ?? String(value);
 }
 
+const valuesHtml = (rows: ReadonlyArray<readonly [label: string, value: string]>): string =>
+  `<div class="ask-vs">${rows
+    .map(([label, value]) => `<div class="ask-v"><span class="ask-vk">${text(tr('msg.askFormName', { label }))}</span><span class="ask-vv">${text(value)}</span></div>`)
+    .join('')}</div>`;
+
+/** What the field's control holds before anyone touches it. */
+function untouched(f: ElicitField): Raw {
+  if (f.kind === 'boolean') return Boolean(f.default);
+  if (f.default === undefined) return '';
+  return String(f.kind === 'choice' ? f.options.findIndex((o) => o.value === f.default) : f.default);
+}
+
+/** What the person had put into a form its agent took back, to read and copy: `''` when that is nothing. A password is never in it. */
+export function leftInFormHtml(fields: readonly ElicitField[], raw: readonly Raw[]): string {
+  const rows = fields.flatMap((f, i): Array<[string, string]> => {
+    const v = raw[i] ?? '';
+    if (v === '' || v === untouched(f) || (f.kind === 'text' && f.secret)) return [];
+    return [[f.label, f.kind === 'choice' ? (f.options[Number(v)]?.label ?? '') : shownValue(f, v)]];
+  });
+  return rows.length ? `${valuesHtml(rows)}<div class="ask-f">${text(tr('msg.askFormLeft'))}</div>` : '';
+}
+
 /** A form nobody can fill in any more: what it was sent with, or what it asked for. */
 export function settledFormHtml(ask: AskCard, answered: boolean): string {
   const fields = ask.fields ?? [];
@@ -78,10 +103,9 @@ export function settledFormHtml(ask: AskCard, answered: boolean): string {
     return `<div class="ask-os">${fields.map((f) => `<div class="ask-o"><span class="ask-ot"><span class="ask-l">${text(f.label)}</span>${described(f.description)}</span></div>`).join('')}</div>`;
   }
   const sent = new Map(Object.entries(ask.submitted ?? {}));
-  const rows = fields.flatMap((f) => {
+  const rows = fields.flatMap((f): Array<[string, string]> => {
     const value = sent.get(f.key);
-    if (value === undefined) return [];
-    return [`<div class="ask-v"><span class="ask-vk">${text(tr('msg.askFormName', { label: f.label }))}</span><span class="ask-vv">${text(shownValue(f, value))}</span></div>`];
+    return value === undefined ? [] : [[f.label, shownValue(f, value)]];
   });
-  return rows.length ? `<div class="ask-vs">${rows.join('')}</div>` : '';
+  return rows.length ? valuesHtml(rows) : '';
 }

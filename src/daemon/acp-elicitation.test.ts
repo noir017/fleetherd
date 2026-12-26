@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { CreateElicitationRequest, Stream } from '@agentclientprotocol/sdk';
-import { elicitationInbound, readOptionDescription, relayElicitations } from './acp-elicitation.js';
+import { elicitationInbound, isSecretField, readOptionDescription, relayElicitations } from './acp-elicitation.js';
 import { parseFormElicitation } from './agent-acp-translate.js';
 
 type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
@@ -97,7 +97,26 @@ describe('elicitation/create past the SDK’s validation', () => {
       ['date-time', 'date-time'],
       ['null', null],
     ]);
-    expect(properties.password).toEqual({ type: 'string', title: 'T', maxLength: 9 });
+    expect(properties.password).toMatchObject({ type: 'string', title: 'T', maxLength: 9 });
+  });
+
+  it('says of a field that it is a password only where the agent did, beside what its _meta held', () => {
+    const fields = {
+      secret: { type: 'string', format: 'password', _meta: { x: 1 } },
+      password: { type: 'string', title: 'Password' },
+      host: { type: 'string', format: 'hostname' },
+      mail: { type: 'string', format: 'email' },
+    };
+    const params = zCreateElicitationRequest.parse(paramsOf(elicitationInbound(form(fields))));
+    const { properties } = (params as unknown as { requestedSchema: { properties: Record<string, { _meta?: Record<string, unknown> }> } }).requestedSchema;
+    expect(properties.secret!._meta).toMatchObject({ x: 1 });
+    expect(Object.keys(properties).filter((key) => isSecretField(properties[key]!._meta))).toEqual(['secret']);
+    expect(parseFormElicitation(params)!.fields!.map((f) => [f.key, f.kind === 'text' && f.secret])).toEqual([
+      ['secret', true],
+      ['password', undefined],
+      ['host', undefined],
+      ['mail', undefined],
+    ]);
   });
 
   it('changes nothing else in the form', () => {

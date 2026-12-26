@@ -10,6 +10,7 @@ import type { PartId } from '../workbench/contracts.js';
 import type {
   ActivityContribution,
   CommandMeta,
+  ContributionTitle,
   EditorContribution,
   MenuItem,
   MenuLocation,
@@ -78,6 +79,10 @@ export const DEFAULT_PUBLIC_READONLY_API_PATHS: ReadonlySet<string> = new Set<st
   '/api/turn-changes/status',
   '/api/turn-changes/file',
 ]);
+
+export function titleText(title: ContributionTitle): string {
+  return typeof title === 'function' ? title() : title;
+}
 
 function assertNonEmpty(value: string, label: string): void {
   if (!value || !value.trim()) {
