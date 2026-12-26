@@ -2499,6 +2499,13 @@ while an older page is on its way is applied once that page is in (`olderChanges
 it: a queued message has its id from when it was sent, and is posted below newer ones. A sync replays no
 change, so it says whether anything before its window can still be gone back to (`rewindAbove`).
 
+**What answers a message at once stands below it.** The daemon answers a command (`/new`, `/help`,
+`/stop`) before `onMsg` returns, and whether a message goes into the transcript or waits in `pending` is
+known only then. So `handOver` holds what the gateway posts to that topic meanwhile, records the message
+or leaves it waiting, and then posts what it held, in order. Through 3.121 the answer was stored first:
+the page that had sent the command showed it in its place, because its own bubble was already there, and
+every reload showed the two the other way round.
+
 Two consequences worth knowing:
 
 - **`sendMessage` resolves whether or not anybody is watching.** The ring is the

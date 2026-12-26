@@ -14,6 +14,7 @@ import type {
   SchedulePanelTaskDetail,
   SkillPanelEntry,
 } from '../workbench.js';
+import type { ButtonSpec } from '../adapter.js';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import {
   CHANNEL,
@@ -4235,6 +4236,123 @@ describe('WebRoom: pending mid-turn queue', () => {
     room.setPendingQueue(topic, []);
     room.markPendingDelivered(topic, [heldId]);
     expect(seen.some((e) => e.ev.t === 'msg' && e.ev.msg.id === heldId && e.ev.msg.nonce === 'n-requeue-1')).toBe(true);
+  });
+});
+
+describe('WebRoom: what the gateway answers at once', () => {
+  /** The transcript as a page that was just reloaded is given it. */
+  function reloaded(room: WebRoom, topic: string): WebMessage[] {
+    let messages: WebMessage[] = [];
+    room.subscribe(topic, (_id, ev) => {
+      if (ev.t === 'sync') messages = ev.messages;
+    })();
+    return messages;
+  }
+  const said = (room: WebRoom, topic: string): string[] => room.history(topic, {}).map((m) => m.content);
+  const receipt = (room: WebRoom, topic: string, text: string, buttons?: ButtonSpec[]): string =>
+    room.post(topic, { own: false, html: text, ...(buttons ? { buttons } : {}) }, text).id;
+  const queue = (room: WebRoom, topic: string, m: InboundMessage): void =>
+    room.setPendingQueue(topic, [{ id: m.messageId, content: m.content, at: m.timestamp, canSendNow: false, reason: 'turn' }]);
+
+  it('stands below the command it answers: as it happens, after a reload and in what is kept', () => {
+    const { room, topic, seen } = attached();
+    const kept = new Map<string, Kept[]>();
+    room.useTranscripts({
+      load: () => new Map(),
+      save: async () => {},
+      saveNow: (id, messages) => void kept.set(id, messages),
+      drop: () => {},
+    });
+    room.onMessage((m) => {
+      receipt(room, topic, `first answer to ${m.content}`);
+      receipt(room, topic, `second answer to ${m.content}`);
+    });
+    seen.length = 0;
+    for (const text of ['/new', '/help']) room.submit({ topic, text, nonce: `n-${text}` });
+
+    const order = ['/new', 'first answer to /new', 'second answer to /new', '/help', 'first answer to /help', 'second answer to /help'];
+    expect(said(room, topic)).toEqual(order);
+    const messages = reloaded(room, topic);
+    expect(messages.map((m) => m.own)).toEqual([true, false, false, true, false, false]);
+    expect(seen.flatMap(({ ev }) => (ev.t === 'msg' ? [ev.msg.id] : []))).toEqual(messages.map((m) => m.id));
+    room.dispose();
+    expect(kept.get(topic)?.map((k) => k.text)).toEqual(order);
+  });
+
+  it('is never dated before the command, or the page would not trust the order it keeps', () => {
+    const { room, topic } = attached();
+    let now = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1));
+    try {
+      room.onMessage(() => void receipt(room, topic, 'cleared'));
+      room.submit({ topic, text: '/new', nonce: 'n-dated' });
+      const [own, answer] = reloaded(room, topic);
+      expect(own?.own).toBe(true);
+      expect(answer!.at).toBeGreaterThanOrEqual(own!.at);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('leaves a message that has to wait out of the transcript, whatever was said before it was queued', () => {
+    const { room, topic } = attached();
+    let heldId = '';
+    room.onMessage((m) => {
+      heldId = m.messageId;
+      receipt(room, topic, 'a header');
+      queue(room, topic, m);
+    });
+    room.submit({ topic, text: 'and the docs', nonce: 'n-wait' });
+    expect(said(room, topic)).toEqual(['a header']);
+
+    receipt(room, topic, 'the running turn');
+    room.setPendingQueue(topic, []);
+    room.markPendingDelivered(topic, [heldId]);
+    receipt(room, topic, 'its answer');
+    expect(said(room, topic)).toEqual(['a header', 'the running turn', 'and the docs', 'its answer']);
+  });
+
+  it('puts a waiting message above a command it was delivered by', () => {
+    const { room, topic } = attached();
+    let heldId = '';
+    room.onMessage((m) => {
+      if (m.content !== '/sendnow') {
+        heldId = m.messageId;
+        return queue(room, topic, m);
+      }
+      receipt(room, topic, 'sent');
+      room.setPendingQueue(topic, []);
+      room.markPendingDelivered(topic, [heldId]);
+    });
+    room.submit({ topic, text: 'and the docs', nonce: 'n-1' });
+    room.submit({ topic, text: '/sendnow', nonce: 'n-2' });
+    expect(said(room, topic)).toEqual(['and the docs', '/sendnow', 'sent']);
+  });
+
+  it('is there once, and alone for a send that leaves no trace or a daemon that failed', () => {
+    const { room, topic } = attached();
+    room.onMessage((m) => {
+      receipt(room, topic, `answer to ${m.content}`);
+      if (m.content === 'break') throw new Error('no');
+    });
+    room.submit({ topic, text: '/setting', nonce: 'n-quiet', quiet: true });
+    expect(said(room, topic)).toEqual(['answer to /setting']);
+
+    expect(room.submit({ topic, text: '/help', nonce: 'n-twice' })).toBe('accepted');
+    expect(room.submit({ topic, text: '/help', nonce: 'n-twice' })).toBe('duplicate');
+    expect(said(room, topic)).toEqual(['answer to /setting', '/help', 'answer to /help']);
+
+    expect(() => room.submit({ topic, text: 'break', nonce: 'n-break' })).toThrow('no');
+    receipt(room, topic, 'later');
+    expect(said(room, topic).slice(3)).toEqual(['answer to break', 'later']);
+  });
+
+  it('counts a question it asks as one that waits for the person', () => {
+    const { room, topic, list } = attached();
+    room.onMessage(() => void receipt(room, topic, 'Which one?', [{ id: 'ask:1:0', label: 'This' }]));
+    room.submit({ topic, text: '/pick', nonce: 'n-ask' });
+    room.setTyping(topic, true);
+    expect(list().find((t) => t.id === topic)?.asking).toBe(true);
   });
 });
 

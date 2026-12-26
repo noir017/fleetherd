@@ -1,3 +1,5 @@
+import type { Locator, Page } from '@playwright/test';
+
 import { test, expect, loginViaUi } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
@@ -70,6 +72,48 @@ test.describe('wb2-chat topic editor alignment', () => {
     await expect(editor.locator('> .wb-topic-header')).toBeVisible();
     await expect(editor.locator('.wb-topic-attach')).toBeVisible();
     await expect(editor.locator('.wb-topic-send')).toBeVisible();
+  });
+
+  test('/new stands above its answer: live, after a reload, back from another topic and in another browser', async ({ page, browser }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginViaUi(page, gateway.baseUrl, gateway.secret);
+    const row = (title: string): Locator => page.locator(`#topics .topic-item[data-topic="${seededIds[title]}"]`);
+    const logOf = (p: Page): Locator => p.locator('.wb-topic-editor #log');
+    const inOrder = async (p: Page): Promise<void> => {
+      await expect(logOf(p)).toContainText('Context cleared');
+      const texts = await logOf(p).locator('.m').allInnerTexts();
+      const said = texts.flatMap((t) => /^(hello there|echo\(alpha\)|\/new|Context cleared)/.exec(t.trim())?.[0] ?? []);
+      expect(said).toEqual(['hello there', 'echo(alpha)', '/new', 'Context cleared']);
+    };
+    const send = async (text: string): Promise<void> => {
+      await page.locator('.wb-topic-editor #input').fill(text);
+      await page.locator('.wb-topic-editor .wb-topic-send').click();
+    };
+
+    await row(NEW_TOPIC).click();
+    await send('hello there');
+    await expect(logOf(page)).toContainText('echo(alpha): hello there');
+    await send('/new');
+    await inOrder(page);
+
+    await row(RICH_TOPIC).click();
+    await expect(logOf(page)).not.toContainText('Context cleared');
+    await row(NEW_TOPIC).click();
+    await inOrder(page);
+
+    await page.reload();
+    await inOrder(page);
+
+    // This page may still go by the order it saw live; one with no copy of its own shows the order that was stored.
+    const elsewhere = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      await elsewhere.addCookies(await page.context().cookies());
+      const other = await elsewhere.newPage();
+      await other.goto(`${gateway.baseUrl}/?t=${seededIds[NEW_TOPIC]}`);
+      await inOrder(other);
+    } finally {
+      await elsewhere.close();
+    }
   });
 
   test('send-now with interrupt keeps the sent message visible in transcript live and after reload', async ({ page }) => {
