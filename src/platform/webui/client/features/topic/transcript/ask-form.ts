@@ -6,21 +6,19 @@ import type { FhDropdownElement } from '../../../components/dropdown/index.js';
 import { setWorkdirMarkup } from '../../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { post } from '../../../services/api.js';
+import { leftInFormHtml, type Raw } from './ask-form-markup.js';
 import type { TranscriptMessage } from './types.js';
 
 /**
  * What the person has typed so far into the forms of a log (ask-form-markup.ts). The log is redrawn
  * from markup: a redraw goes around a form whose own markup is the same, and a form drawn anew is
- * filled in from its draft.
+ * filled in from its draft. A form the agent took back keeps what was typed on its card, from here too.
  */
 
 const FORM = 'form.ask-form';
 const POST_LIMIT_MS = 15_000;
 /** How long the buttons wait for the card to change once the gateway has the click. */
 export const TAKEN_MS = 8_000;
-
-/** What a field's control holds: typed text, a tick, or the index of an option (`''` for none). */
-type Raw = string | boolean;
 
 function readValues(fields: readonly ElicitField[], raw: readonly Raw[]): { values: FormValues; wrong: Map<number, MessageKey> } {
   const wrong = new Map<number, MessageKey>();
@@ -63,7 +61,7 @@ export interface AskFormDraft {
   orphan?: boolean;
 }
 
-/** By topic and message key. In memory only: a password may be among what is typed. */
+/** By topic and message key. In memory only, never sent, cached or logged: a password may be among what is typed. */
 export type AskFormDrafts = Map<string, AskFormDraft>;
 
 export interface AskFormsDeps {
@@ -166,6 +164,7 @@ class AskFormsImpl implements AskForms {
     const old = el.querySelector<HTMLFormElement>(FORM);
     if (!old && !html.includes('ask-form')) {
       setWorkdirMarkup(el, html);
+      this._showLeft(el, key);
       return;
     }
     const next = el.ownerDocument.createElement('template');
@@ -183,6 +182,7 @@ class AskFormsImpl implements AskForms {
     const had = Boolean(old?.contains(el.ownerDocument.activeElement));
     this.leave(el);
     setWorkdirMarkup(el, html);
+    this._showLeft(el, key);
     const form = el.querySelector<HTMLFormElement>(FORM);
     if (form) this._mount(form, key, source, had);
   }
@@ -191,7 +191,9 @@ class AskFormsImpl implements AskForms {
     const id = this._id(key);
     const d = this._deps.drafts.get(id);
     if (!d) return;
-    if (m.ask?.state !== 'open') {
+    if (m.ask?.state === 'withdrawn') {
+      this._letGo(d, m.ask.fields ?? []);
+    } else if (m.ask?.state !== 'open') {
       this._deps.drafts.delete(id);
     } else if (hist || !m.buttons?.length) {
       d.orphan = true;
@@ -312,6 +314,28 @@ class AskFormsImpl implements AskForms {
     if (!d?.at || !(had || !this._acted || !active || active === form.ownerDocument.body)) return;
     this._due = form;
     this.refocus();
+  }
+
+  /** A form its agent took back lists what was typed into it, in place of what it asked for. */
+  private _showLeft(el: HTMLElement, key: string): void {
+    const ask = this._deps.getMessage(key)?.ask;
+    const d = this._deps.drafts.get(this._id(key));
+    const asked = el.querySelector('.ask[data-st="withdrawn"] > .ask-os');
+    if (!d || ask?.state !== 'withdrawn' || !ask.fields || !asked) return;
+    const left = leftInFormHtml(ask.fields, d.raw);
+    if (left) asked.outerHTML = left;
+  }
+
+  /** Nothing takes this draft any more: it is only there to be read, without what the agent called a password. */
+  private _letGo(d: AskFormDraft, fields: readonly ElicitField[]): void {
+    d.raw = d.raw.map((v, i) => {
+      const f = fields[i];
+      return f?.kind === 'text' && f.secret ? '' : v;
+    });
+    d.at = undefined;
+    d.sending = undefined;
+    d.orphan = false;
+    if (!this._last?.isConnected) this._last = null;
   }
 
   /** The gateway restarted and the agent's form was asked again, as another message. */

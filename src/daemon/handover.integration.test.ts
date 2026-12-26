@@ -57,8 +57,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (msg.method === 'session/prompt') {
     const sid = msg.params.sessionId;
     const words = msg.params.prompt.map((b) => b.text || '').join(' ');
-    if (words === 'ASK') {
+    if (words.startsWith('ASK')) {
       asking = { sid, id: msg.id };
+      const back = /^ASK BACK:(\\d+)$/.exec(words);
+      if (back) setTimeout(() => send({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 'ask-1' } }), Number(back[1]));
       send({ jsonrpc: '2.0', id: 'ask-1', method: 'session/request_permission', params: {
         sessionId: sid,
         toolCall: { toolCallId: 't1', title: 'rm -rf build', kind: 'execute', status: 'pending' },
@@ -550,14 +552,17 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     expect(await turn(s2, 'person')).toMatch(/"session\/prompt":3/);
     expect(s2.takesOverTurn?.()).toBe(false);
   }, 60_000);
-  it('a permission the agent waits on is asked again by the next process, and only its answer reaches the agent', async () => {
+  it.each([
+    ['and only its answer reaches the agent', 'ASK', 'allow'],
+    ['and can be taken back there', 'ASK BACK:2000', 'cancelled'],
+  ])('a permission the agent waits on is asked again by the next process, %s', async (_what, prompt, answer) => {
     const cfg = config({}, { permissions: 'ask' });
     const first = gateway(cfg);
     const s1 = first.getOrCreate('conv#1', 'rfake');
     sessions.push(s1);
     await turn(s1, 'hello');
     let answerFirst: ((a: PermissionAnswer) => void) | undefined;
-    void s1.runTurn({ sessionToken: 'tok', prompt: 'ASK' }, { ...collector().handlers, onPermission: () => new Promise((r) => (answerFirst = r)) });
+    void s1.runTurn({ sessionToken: 'tok', prompt }, { ...collector().handlers, onPermission: () => new Promise((r) => (answerFirst = r)) });
     for (let i = 0; i < 100 && !answerFirst; i++) await new Promise((r) => setTimeout(r, 20));
     expect(answerFirst).toBeDefined();
     expect(s1.turnSurvivesRestart?.()).toBe(true);
@@ -579,14 +584,15 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
       { sessionToken: 'tok', prompt: '', reconnect: true },
       {
         ...c2.handlers,
-        onPermission: async (req) => {
+        onPermission: async (req, withdrawn) => {
           asked.push(req.title);
+          if (answer === 'cancelled' && !withdrawn!.aborted) await new Promise((r) => withdrawn!.addEventListener('abort', r));
           return { kind: 'selected', optionId: 'allow' };
         },
       }
     );
     expect(asked).toEqual(['rm -rf build']);
-    expect(c2.text()).toBe('answers=["allow"]');
+    expect(c2.text()).toBe(`answers=["${answer}"]`);
   }, 60_000);
 });
 

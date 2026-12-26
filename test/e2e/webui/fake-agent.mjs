@@ -1,5 +1,6 @@
 // Minimal ACP agent over stdio for Web UI e2e tests.
-// Behavior per request is read from $FAKE_MODE: ok | rich | slow | prompt-error | permission | refuse | hang.
+// Behavior per request is read from $FAKE_MODE: ok | rich | slow | prompt-error | permission | form | refuse | hang.
+// While a permission request or a form of its own is open, `withdraw` has it taken back ($/cancel_request).
 import fs from 'node:fs';
 import readline from 'node:readline';
 
@@ -8,6 +9,7 @@ const modeFile = process.env.FAKE_MODE || '';
 const logFile = process.env.FAKE_LOG || '';
 const activePrompts = new Map();
 const waitingPermissions = new Map();
+const waitingForms = new Map();
 
 function readMode() {
   if (!modeFile) return 'ok';
@@ -43,6 +45,26 @@ function extractPromptText(params) {
     .join('');
 }
 
+const FORM = {
+  type: 'object',
+  properties: {
+    account: { type: 'string', title: 'Account' },
+    secret: { type: 'string', title: 'Password', format: 'password' },
+    port: { type: 'integer', title: 'Port', default: 443 },
+    note: { type: 'string', title: 'Note' },
+  },
+  required: ['account'],
+};
+
+function withdrawWhenTold(requestId, waiting) {
+  const timer = setInterval(() => {
+    if (waiting.has(requestId) && readMode() !== 'withdraw') return;
+    clearInterval(timer);
+    if (waiting.has(requestId)) send({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId } });
+  }, 25);
+  timer.unref();
+}
+
 function handlePrompt(msg, mode) {
   const sessionId = String(msg.params?.sessionId ?? '');
   const prompt = extractPromptText(msg.params);
@@ -71,6 +93,15 @@ function handlePrompt(msg, mode) {
         ],
       },
     });
+    withdrawWhenTold(requestId, waitingPermissions);
+    return;
+  }
+  if (mode === 'form') {
+    // Puts a form up, and says what came back for it.
+    const requestId = `form-${msg.id}`;
+    waitingForms.set(requestId, { sessionId, promptId: msg.id });
+    send({ jsonrpc: '2.0', id: requestId, method: 'elicitation/create', params: { mode: 'form', sessionId, message: 'Sign in to example.com', requestedSchema: FORM } });
+    withdrawWhenTold(requestId, waitingForms);
     return;
   }
   if (mode === 'rich' || mode === 'slow') {
@@ -123,6 +154,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const chosen = msg.result?.outcome?.optionId ?? 'none';
     emitUpdate(permission.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `permission: ${chosen}` } });
     reply(permission.promptId, { stopReason: 'end_turn' });
+    return;
+  }
+  const form = msg.method ? undefined : waitingForms.get(msg.id);
+  if (form) {
+    waitingForms.delete(msg.id);
+    emitUpdate(form.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `form: ${msg.result?.action ?? 'error'}` } });
+    reply(form.promptId, { stopReason: 'end_turn' });
     return;
   }
   if (msg.method === 'initialize') {

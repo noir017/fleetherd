@@ -763,7 +763,7 @@ const KeptAskSchema = z.object({
   multi: z.boolean(),
   acceptsText: z.boolean(),
   timeoutMin: optionalNumber,
-  state: z.enum(['open', 'answered', 'timeout', 'replaced', 'cancelled']),
+  state: z.enum(['open', 'answered', 'timeout', 'replaced', 'withdrawn', 'cancelled']),
   picked: z.array(z.number()).optional(),
   typed: optionalText,
   reason: optionalText,
@@ -777,6 +777,7 @@ const KeptAskSchema = z.object({
           default: optionalText,
           minLength: optionalNumber,
           maxLength: optionalNumber,
+          secret: z.boolean().optional(),
         } satisfies KeptShape<FieldOf<'text'>>),
         z.object({
           ...fieldBase,

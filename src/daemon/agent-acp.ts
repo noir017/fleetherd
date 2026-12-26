@@ -140,6 +140,7 @@ import {
   toolCommandOf,
   trackVisibleOutput,
   translateUpdate,
+  withdrawalOf,
   type TurnState,
 } from './agent-acp-translate.js';
 
@@ -515,9 +516,10 @@ class AcpSession implements AgentSession {
 
   /**
    * Answer an ACP `elicitation/create`: put the agent's question to the user and block until they
-   * pick. Anything unrenderable (no turn open, url mode, no options) is cancelled honestly.
+   * pick, or the agent takes it back. Anything unrenderable (no turn open, url mode, no options) is
+   * cancelled honestly.
    */
-  private async answerElicitation(params: CreateElicitationRequest): Promise<CreateElicitationResponse> {
+  private async answerElicitation(params: CreateElicitationRequest, withdrawn: AbortSignal): Promise<CreateElicitationResponse> {
     if (this.takeover) await this.takeover.ready;
     const side = this.sideAsks.get((params as { sessionId?: string }).sessionId ?? '');
     const ask = side ? side.state.handlers.onElicit : this.turnState?.handlers.onElicit;
@@ -532,7 +534,8 @@ class AcpSession implements AgentSession {
     }
     this.awaitingUser++;
     try {
-      const answer = await ask(parsed);
+      const answer = await ask(parsed, withdrawn);
+      if (withdrawn.aborted) console.log(`[acp] ${this.conversationId}: the agent took its question back`);
       return answer.action === 'accept'
         ? { action: 'accept', content: answer.content }
         : { action: answer.action };
@@ -546,10 +549,10 @@ class AcpSession implements AgentSession {
 
   /**
    * Answer an ACP `session/request_permission` (Security invariant #1): approve under a level that
-   * does not ask, or put it to the user under `plan` / `ask` / `edits`. A failure to ask or an
-   * unanswered request is always declined, never approved.
+   * does not ask, or put it to the user under `plan` / `ask` / `edits`. A failure to ask, an
+   * unanswered request and one the agent took back are always declined, never approved.
    */
-  private async answerPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+  private async answerPermission(params: RequestPermissionRequest, withdrawn: AbortSignal): Promise<RequestPermissionResponse> {
     if (!asksPerson(this.permissionLevel())) return decidePermission(params);
     // Asked between a restart and the turn it belongs to starting here: there is nobody to ask yet.
     if (this.takeover) await this.takeover.ready;
@@ -561,12 +564,14 @@ class AcpSession implements AgentSession {
     } else {
       this.awaitingUser++;
       try {
-        answer = await ask(request);
+        answer = await ask(request, withdrawn);
       } finally {
         this.awaitingUser--;
       }
     }
-    console.log(`[acp] ${this.conversationId}: permission for ${JSON.stringify(request.title)} → ${answer.kind}`);
+    if (withdrawn.aborted) answer = { kind: 'cancelled' };
+    const became = withdrawn.aborted ? 'taken back by the agent' : answer.kind;
+    console.log(`[acp] ${this.conversationId}: permission for ${JSON.stringify(request.title)} → ${became}`);
     return permissionResponse(params, answer);
   }
 
@@ -915,8 +920,8 @@ class AcpSession implements AgentSession {
       )
     );
     const app = client()
-      .onRequest('session/request_permission', ({ params }): Promise<RequestPermissionResponse> => this.answerPermission(params))
-      .onRequest('elicitation/create', ({ params }): Promise<CreateElicitationResponse> => this.answerElicitation(params));
+      .onRequest('session/request_permission', ({ params, signal }): Promise<RequestPermissionResponse> => this.answerPermission(params, withdrawalOf(signal)))
+      .onRequest('elicitation/create', ({ params, signal }): Promise<CreateElicitationResponse> => this.answerElicitation(params, withdrawalOf(signal)));
     const connection = app.connect(stream);
     this.conn = connection;
     return { connection, spawnError, stderrTail };

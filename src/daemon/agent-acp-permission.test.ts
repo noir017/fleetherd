@@ -352,7 +352,11 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   if (msg.method === 'session/new') return send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1' } });
   if (msg.method === 'session/prompt') {
     const text = msg.params.prompt[0].text;
-    if (text === 'ask') await askPermission('s1');
+    if (text === 'ask' || text === 'withdraw') {
+      const answered = askPermission('s1');
+      if (text === 'withdraw') setTimeout(() => send({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 'perm-' + n } }), 20);
+      await answered;
+    }
     send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
     if (text === 'bg') setTimeout(() => askPermission('s1'), 100);
     return;
@@ -387,7 +391,7 @@ function rig(permissions: 'auto' | 'ask', turnTimeoutMs?: number) {
   return { session, answers };
 }
 
-const handlers = (onPermission?: (r: AgentPermissionRequest) => Promise<PermissionAnswer>): AgentStreamHandlers => ({
+const handlers = (onPermission?: AgentStreamHandlers['onPermission']): AgentStreamHandlers => ({
   onText: () => {},
   onToolStart: () => {},
   onToolFinish: () => {},
@@ -413,6 +417,18 @@ describe('the ACP runtime answering session/request_permission', () => {
     );
     expect(seen.map((r) => r.title)).toEqual(['touch probe-file.txt']);
     expect(answers()).toEqual([{ result: { outcome: { outcome: 'selected', optionId: 'reject' } } }]);
+  });
+
+  it('declines one the agent took back, even if a yes comes for it after all', async () => {
+    const { session, answers } = rig('ask');
+    await session.runTurn(
+      { prompt: 'withdraw', sessionToken: 't' },
+      handlers(async (_r, withdrawn) => {
+        await new Promise((resolve) => withdrawn!.addEventListener('abort', resolve));
+        return { kind: 'selected', optionId: 'allow-once' };
+      })
+    );
+    expect(answers()).toEqual([{ result: { outcome: { outcome: 'cancelled' } } }]);
   });
 
   it('declines an unanswered request with an error the agent can read', async () => {

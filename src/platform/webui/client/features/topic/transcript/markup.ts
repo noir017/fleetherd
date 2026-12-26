@@ -322,6 +322,7 @@ const ASK_STATE: Readonly<Record<AskFace, MessageKey>> = {
   answered: 'msg.askAnswered',
   timeout: 'msg.askTimedOut',
   replaced: 'msg.askReplaced',
+  withdrawn: 'msg.askWithdrawn',
   cancelled: 'msg.askCancelled',
   stale: 'msg.askUnanswered',
 };
@@ -388,6 +389,7 @@ function askNotes(ask: AskCard, face: AskFace): string[] {
     return notes;
   }
   if (face === 'timeout' && ask.variant === 'permission') return [text(tr('msg.askDeclined'))];
+  if (face === 'withdrawn') return [text(tr('msg.askWithdrawnNote'))];
   if (face === 'cancelled' && ask.reason) return [text(ask.reason)];
   return [];
 }

@@ -93,7 +93,7 @@ import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
   DEFAULT_ASK_REMINDER_MS,
 } from '../ipc/protocol.js';
-import { tMenus } from '../core/i18n/menus.js';
+import { tMenus, type MenusMessageKey } from '../core/i18n/menus.js';
 import type { ButtonSpec, PlatformAdapter, SendOptions } from '../platform/adapter.js';
 import type {
   AgentCommand,
@@ -235,7 +235,9 @@ export function questionCard(prompt: string, labels: string[]): AskCard {
 }
 
 /** How a question that got no answer ended, for its card. */
-export type AskClose = { state: 'replaced' } | { state: 'cancelled'; reason?: string };
+export type AskClose = { state: 'replaced' | 'withdrawn' } | { state: 'cancelled'; reason?: string };
+
+const SIGNAL_NOTES = { replaced: 'ask_outcome_replaced', withdrawn: 'ask_outcome_withdrawn' } as const satisfies Record<string, MenusMessageKey>;
 
 /** What ends a posted question: an answer to one, or a form submitted whole. */
 type AskSettled = AskOutcome | { kind: 'form'; values: FormValues };
@@ -292,8 +294,9 @@ export function buildAskButtons(
 
 interface ElicitGap {
   acceptsText: boolean;
-  parked?: string;
+  parked?: { text: string; asMessage?: () => void };
   cancelled?: string;
+  withdrawn?: AbortSignal;
 }
 
 /** Where a question is put. */
@@ -301,7 +304,13 @@ interface AskPlace {
   conversationId: ConversationId;
   platform: PlatformAdapter;
   address: ConversationAddress;
+  /** Aborts when the agent takes it back, wherever its rounds are. */
+  withdrawn: AbortSignal | undefined;
 }
+
+/** The options of a question its agent can take back. */
+const takenBackBy = (withdrawn: AbortSignal | undefined): Pick<AskButtonsOptions, 'signal' | 'signalMeans'> =>
+  withdrawn ? { signal: withdrawn, signalMeans: 'withdrawn' } : {};
 
 interface PendingAsk {
   resolve: (outcome: AskSettled | null) => void;
@@ -495,6 +504,8 @@ export class DaemonMenus {
     conversationId: ConversationId | undefined,
     opts: AskButtonsOptions & { form?: ElicitField[] }
   ): Promise<AskSettled | null> {
+    const signalMeans = opts.signalMeans ?? 'replaced';
+    if (signalMeans === 'withdrawn' && opts.signal?.aborted) return Promise.resolve(null);
     const locale = localeOf(this.ctx.config);
     const reqId = randomUUID().slice(0, 8);
     const acceptsText = opts.acceptsText ?? true;
@@ -515,7 +526,6 @@ export class DaemonMenus {
       (ref) =>
         new Promise<AskSettled | null>((resolve) => {
           const timeoutNote = opts.timeoutNote ?? tMenus(locale, 'ask_outcome_timeout');
-          const replacedNote = tMenus(locale, 'ask_outcome_replaced');
           const timer = setTimeout(() => {
             if (this.settleAsk(reqId, { kind: 'timeout' }, timeoutNote)) {
               if (conversationId !== undefined && timeoutMs >= DEFAULT_ASK_TIMEOUT_MS) {
@@ -550,10 +560,10 @@ export class DaemonMenus {
             ...(card ? { card } : {}),
             ...(opts.form ? { form: opts.form } : {}),
           });
-          const replaced: AskClose = { state: 'replaced' };
-          opts.signal?.addEventListener('abort', () => this.settleAsk(reqId, null, replacedNote, replaced), { once: true });
-          if (opts.signal?.aborted) this.settleAsk(reqId, null, replacedNote, replaced);
-          if (conversationId !== undefined) {
+          const closeBySignal = (): void => void this.settleAsk(reqId, null, tMenus(locale, SIGNAL_NOTES[signalMeans]), { state: signalMeans });
+          opts.signal?.addEventListener('abort', closeBySignal, { once: true });
+          if (opts.signal?.aborted) closeBySignal();
+          if (conversationId !== undefined && this.pendingAsks.has(reqId)) {
             this.settleFromGap(reqId, conversationId, acceptsText);
             if (this.pendingAsks.has(reqId)) this.ctx.delegation.childChanged(conversationId);
           }
@@ -588,7 +598,7 @@ export class DaemonMenus {
     if (acceptsText && gap.parked !== undefined) {
       const parked = gap.parked;
       gap.parked = undefined;
-      this.answerPendingAskWithText(conversationId, parked);
+      this.answerPendingAskWithText(conversationId, parked.text, parked.asMessage);
     }
   }
 
@@ -601,7 +611,7 @@ export class DaemonMenus {
     void edit.catch(() => undefined);
   }
 
-  answerPendingAskWithText(conversationId: ConversationId, text: string): boolean {
+  answerPendingAskWithText(conversationId: ConversationId, text: string, asMessage?: () => void): boolean {
     let match: string | undefined;
     for (const [reqId, pending] of this.pendingAsks) {
       if (pending.conversationId === conversationId && pending.acceptsText) match = reqId;
@@ -609,8 +619,8 @@ export class DaemonMenus {
     if (match === undefined) {
       // Park at most one typed answer during a between-rounds gap; a second message is not parked.
       const gap = this.elicitGaps.get(conversationId);
-      if (!gap?.acceptsText || gap.parked !== undefined || gap.cancelled !== undefined) return false;
-      gap.parked = text;
+      if (!gap?.acceptsText || gap.parked !== undefined || gap.cancelled !== undefined || gap.withdrawn?.aborted) return false;
+      gap.parked = { text, ...(asMessage ? { asMessage } : {}) };
       console.log(`[ask] ${conversationId}: answer parked for the question being posted`);
       return true;
     }
@@ -640,7 +650,8 @@ export class DaemonMenus {
     conversationId: ConversationId,
     platform: PlatformAdapter,
     address: ConversationAddress,
-    request: AgentPermissionRequest
+    request: AgentPermissionRequest,
+    withdrawn?: AbortSignal
   ): Promise<PermissionAnswer> {
     const locale = localeOf(this.ctx.config);
     if (!platform.capabilities.buttons) {
@@ -657,6 +668,7 @@ export class DaemonMenus {
         acceptsText: false,
         timeoutNote: tMenus(locale, 'permission_timeout_note'),
         card: permissionCard(request, DEFAULT_ASK_TIMEOUT_MS),
+        ...takenBackBy(withdrawn),
       }
     );
     if (answer === null) return { kind: 'cancelled' };
@@ -670,32 +682,36 @@ export class DaemonMenus {
     conversationId: ConversationId,
     platform: PlatformAdapter,
     address: ConversationAddress,
-    request: AgentElicitation
+    request: AgentElicitation,
+    withdrawn?: AbortSignal
   ): Promise<ElicitAnswer> {
     const { fields } = request;
     // A form has no questions, and `every` of none is true: what is typed beside one is a message.
     const gap: ElicitGap = {
       acceptsText: !fields && request.questions.every((q) => q.customKey !== undefined),
+      withdrawn,
     };
     this.elicitGaps.set(conversationId, gap);
     try {
-      if (!fields) return await this.askRounds(conversationId, platform, address, request);
-      const place = { conversationId, platform, address };
+      const place: AskPlace = { conversationId, platform, address, withdrawn };
+      if (!fields) return await this.askRounds(place, request);
       const values = platform.capabilities.forms
         ? await this.askForm(place, request.message, fields)
         : await this.askFields(place, request.message, fields, gap);
       console.log(`[elicit] ${conversationId}: form ${values ? `answered, ${Object.keys(values).length} of ${fields.length} fields filled in` : 'not answered; cancelling'}`);
       return values ? { action: 'accept', content: values } : { action: 'cancel' };
     } finally {
-      this.elicitGaps.delete(conversationId);
+      // An agent that takes a question back may have asked its next one already: that gap is its own.
+      if (this.elicitGaps.get(conversationId) === gap) this.elicitGaps.delete(conversationId);
       if (gap.parked !== undefined) {
-        console.warn(`[ask] ${conversationId}: a parked answer was never delivered (${gap.parked.length} chars)`);
+        if (withdrawn?.aborted && gap.parked.asMessage) gap.parked.asMessage();
+        else console.warn(`[ask] ${conversationId}: a parked answer was never delivered (${gap.parked.text.length} chars)`);
       }
     }
   }
 
   /** The whole form in one card; null when it was called off or nobody answered. */
-  private async askForm({ conversationId, platform, address }: AskPlace, message: string, fields: ElicitField[]): Promise<FormValues | null> {
+  private async askForm({ conversationId, platform, address, withdrawn }: AskPlace, message: string, fields: ElicitField[]): Promise<FormValues | null> {
     const locale = localeOf(this.ctx.config);
     const outcome = await this.postAsk(
       platform,
@@ -704,7 +720,7 @@ export class DaemonMenus {
       [tMenus(locale, 'form_submit_btn'), tMenus(locale, 'form_cancel_btn')],
       DEFAULT_ASK_TIMEOUT_MS,
       conversationId,
-      { acceptsText: false, card: formCard(message, fields), form: fields, reminderNote: tMenus(locale, 'form_reminder') }
+      { acceptsText: false, card: formCard(message, fields), form: fields, reminderNote: tMenus(locale, 'form_reminder'), ...takenBackBy(withdrawn) }
     );
     return outcome?.kind === 'form' ? outcome.values : null;
   }
@@ -722,7 +738,7 @@ export class DaemonMenus {
 
   /** One field's question, put again for as long as what is typed cannot be its answer. */
   private async askField(
-    { conversationId, platform, address }: AskPlace,
+    { conversationId, platform, address, withdrawn }: AskPlace,
     message: string,
     fields: ElicitField[],
     index: number,
@@ -739,7 +755,7 @@ export class DaemonMenus {
       gap.acceptsText = acceptsText;
       const prompt = composeFieldPrompt(message, fields, index, locale, problem);
       const card = { ...questionCard(prompt, labels), acceptsText };
-      const answer = await this.askButtons(platform, address, prompt, labels, DEFAULT_ASK_TIMEOUT_MS, conversationId, { acceptsText, card });
+      const answer = await this.askButtons(platform, address, prompt, labels, DEFAULT_ASK_TIMEOUT_MS, conversationId, { acceptsText, card, ...takenBackBy(withdrawn) });
       if (answer === null || answer.kind === 'timeout') return 'cancel';
       if (answer.kind === 'option') return buttons.find((b) => b.label === answer.labels[0])?.pick ?? 'cancel';
       const read = readTyped(field, answer.text);
@@ -748,12 +764,7 @@ export class DaemonMenus {
     }
   }
 
-  private async askRounds(
-    conversationId: ConversationId,
-    platform: PlatformAdapter,
-    address: ConversationAddress,
-    request: AgentElicitation
-  ): Promise<ElicitAnswer> {
+  private async askRounds({ conversationId, platform, address, withdrawn }: AskPlace, request: AgentElicitation): Promise<ElicitAnswer> {
     const locale = localeOf(this.ctx.config);
     const content: Record<string, string | string[]> = {};
     for (const [i, q] of request.questions.entries()) {
@@ -770,7 +781,7 @@ export class DaemonMenus {
         q.options.map((o) => o.label),
         DEFAULT_ASK_TIMEOUT_MS,
         conversationId,
-        { acceptsText: q.customKey !== undefined, multi, card: elicitCard(q, i, request.questions.length, multi) }
+        { acceptsText: q.customKey !== undefined, multi, card: elicitCard(q, i, request.questions.length, multi), ...takenBackBy(withdrawn) }
       );
       if (answer === null || answer.kind === 'timeout') {
         console.log(`[elicit] ${conversationId}: question ${i + 1} went unanswered; cancelling`);

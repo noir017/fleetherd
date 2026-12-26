@@ -29,7 +29,7 @@ import { agyAcpToolLabel, agyMcpCall, agyMcpLabel, type AgyTurnWatch } from './a
 import { readPromptRefusal, readSessionFailure, type PromptRefusal, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
 import { readCompactionStamp } from './acp-compaction.js';
-import { readOptionDescription } from './acp-elicitation.js';
+import { isSecretField, readOptionDescription } from './acp-elicitation.js';
 import { fieldProblem } from './elicit-form.js';
 import { readGoal } from './claude-goal.js';
 import { claudeRateLimitPools } from './claude-rate-limit.js';
@@ -214,6 +214,25 @@ export function decidePermission(req: RequestPermissionRequest): RequestPermissi
  * -32002 resource_not_found).
  */
 export const PERMISSION_DECLINED_CODE = -32001;
+
+/** What `$/cancel_request` aborts a request's signal with (SDK 0.29.0 `RequestError.requestCancelled`). */
+const REQUEST_CANCELLED_CODE = -32800;
+
+/**
+ * Aborts when the agent takes back a request of its own (`$/cancel_request`). Not the SDK's `signal`
+ * itself: that one is aborted for every request still open when the connection closes, too, which is
+ * the agent or this gateway going away.
+ */
+export function withdrawalOf(signal: AbortSignal): AbortSignal {
+  const withdrawn = new AbortController();
+  const heard = (): void => {
+    const reason: unknown = signal.reason;
+    if (reason instanceof RequestError && reason.code === REQUEST_CANCELLED_CODE) withdrawn.abort(reason);
+  };
+  if (signal.aborted) heard();
+  else signal.addEventListener('abort', heard, { once: true });
+  return withdrawn.signal;
+}
 
 /** How much of a permission request's change preview reaches the chat. */
 const PERMISSION_DETAIL_MAX = 1200;
@@ -477,6 +496,7 @@ interface ElicitProperty {
   maximum?: number | null;
   oneOf?: unknown;
   enum?: unknown;
+  _meta?: unknown;
 }
 type ElicitProperties = Record<string, ElicitProperty | undefined>;
 
@@ -507,7 +527,13 @@ function parseElicitField(key: string, p: ElicitProperty, required: boolean): El
       case 'string': {
         const options = parseElicitOptions(p);
         if (isPicked(p)) return options.length > 0 ? { ...base, kind: 'choice', options } : undefined;
-        return { ...base, kind: 'text', ...(p.minLength ? { minLength: p.minLength } : {}), ...(p.maxLength != null ? { maxLength: p.maxLength } : {}) };
+        return {
+          ...base,
+          kind: 'text',
+          ...(p.minLength ? { minLength: p.minLength } : {}),
+          ...(p.maxLength != null ? { maxLength: p.maxLength } : {}),
+          ...(isSecretField(p._meta) ? { secret: true } : {}),
+        };
       }
       case 'number':
       case 'integer':
