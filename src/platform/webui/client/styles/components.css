@@ -1120,6 +1120,15 @@ fh-dropdown[aria-expanded="true"] {
   border-top: 1px solid var(--fh-line);
 }
 
+/* workbench-theme.css, loaded later, greys every `.fh-btn`, and more specifically on hover. The phone's rules in
+   responsive.css weigh as much as the second selector here and win by coming later: keep it at four classes. */
+.fh-dialog-foot .fh-btn--danger,
+.fh-dialog-foot .fh-btn--danger:hover:not(:disabled) {
+  border-color: var(--fh-err);
+  background: var(--fh-err);
+  color: var(--fh-on-accent);
+}
+
 /* QuickPick (4px radius) */
 .fh-qp-backdrop {
   position: fixed;

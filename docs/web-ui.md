@@ -230,7 +230,7 @@ gateway cannot reach is marked there, over its agents on a new topic, and above 
 each row a **⋯** button (on hover or keyboard focus; always shown on a touch screen) opens that
 topic's menu without switching to it: **Star**/**Unstar**, **Copy reference** (copies `<title> (<instance>:main/<id>)` so you can paste it into another conversation for an agent to inspect via `fleetherd sessions read`), **Fork** (copy the conversation into a
 new topic beside it — see [`/fork`](chat-commands.md#forking-a-topic-fork)), **End agent**, and
-**Delete topic** (red, with the same confirmation as before). **End agent** ends the process behind this topic and
+**Delete topic** (red; it asks first, and the button that deletes is red there too). **End agent** ends the process behind this topic and
 every sub-agent topic under it as soon as it is clicked — the item reads **End agent + N
 sub-agents** when there are any, so how far it reaches is on screen before you press it, and a
 running turn is interrupted on purpose. Every conversation is kept, and the next message resumes it. On mobile (`< 640px`), swiping a topic row left reveals **Star**/**Unstar**, **Stop** (red, matching **End agent** for the topic and its live sub-agents, and disabled when neither has a live process), and **More** (which opens the bottom action sheet with **Delete topic** and the rest of the row actions; long-pressing the row opens the same sheet). A starred row shows a
