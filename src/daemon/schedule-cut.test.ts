@@ -46,7 +46,7 @@ class Gateway {
     readonly dir: string,
     /** What every command here appends a line to: how often it ran, whichever process ran it. */
     readonly ran: string,
-    locale: Locale = 'en'
+    readonly locale: Locale = 'en'
   ) {
     let topics = 0;
     const platform = {
@@ -136,10 +136,10 @@ class Gateway {
   }
 
   /** Killed now, and another started `later`. */
-  killed(later = 2 * MINUTE): Gateway {
+  killed(later = 2 * MINUTE, locale: Locale = this.locale): Gateway {
     const dir = tmp();
     fs.cpSync(this.dir, dir, { recursive: true });
-    const next = new Gateway(dir, this.ran);
+    const next = new Gateway(dir, this.ran, locale);
     next.now = this.now + later;
     return next;
   }
@@ -314,10 +314,35 @@ describe('a command a person stops in the topic it shows in', () => {
     const g = await atWork((x) => ({ cron: '*/5 * * * *', bash: x.long }), {}, true, locale);
     g.service.scheduler.stop();
     await until(() => g.runs.length > 0);
+    expect(g.saved.lastRun).toMatchObject({ status: 'interrupted', error: byGateway });
+    expect(g.saved.history?.[0]).toMatchObject({ status: 'interrupted', error: byGateway });
     expect(g.posted).toEqual([
       { thread: 't1', text: result(byGateway), quiet: false },
       { thread: 'run1', text: result(byGateway), quiet: true },
     ]);
+  });
+
+  it('records cut and lost-on-restart runs in Chinese on a zh-CN gateway while keeping wake text in English', async () => {
+    const cutZh = '这次没跑完：中途网关停了，结果未知，也不会补跑';
+    const g = await atWork((x) => ({ at: '+60s', bash: x.long, wake: true }), {}, false, 'zh-CN');
+    const next = g.killed();
+    next.start();
+    await until(() => next.turns.length > 0);
+    expect(next.saved.lastRun).toMatchObject({ status: 'interrupted', error: cutZh });
+    expect(next.saved.history?.[0]).toMatchObject({ status: 'interrupted', error: cutZh });
+    expect(next.posted[0]!.text).toContain(`⏹ ${cutZh}`);
+    expect(next.turns[0]!.prompt).toContain(`↳ Scheduled task "nightly" · interrupted: ${CUT}`);
+
+    const lost = gateway('zh-CN');
+    lost.task({ at: '+60s', bash: 'echo hi', host: 'box', wake: true }, { lastPlannedAt: NOW });
+    lost.service.takeBack([{ task: ID, planned: NOW, startedAt: NOW, manual: false, host: 'box', rid: 'r1' }]);
+    lost.start();
+    await until(() => lost.turns.length > 0);
+    const lostZh = '网关重启时丢失：not taken back from host "box"';
+    expect(lost.saved.lastRun).toMatchObject({ status: 'interrupted', error: lostZh });
+    expect(lost.saved.history?.[0]).toMatchObject({ status: 'interrupted', error: lostZh });
+    expect(lost.posted[0]!.text).toContain(`⏹ ${lostZh}`);
+    expect(lost.turns[0]!.prompt).toBe('↳ Scheduled task "nightly" · interrupted · 0ms');
   });
 });
 

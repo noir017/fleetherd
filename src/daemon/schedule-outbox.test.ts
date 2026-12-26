@@ -482,8 +482,28 @@ describe('a run that failed asks for the person', () => {
   it('says why in the language of the gateway', async () => {
     const r = rig({ locale: 'zh-CN' });
     const slow = await r.put({ name: '慢', ...daily, bash: 'sleep 20', timeoutMs: 1_000 }, MAIN);
-    await r.run(slow.id);
+    const rec = await r.run(slow.id);
+    expect(rec.error).toBe('运行超时（超过 1.0s）');
+    expect(r.store.get(slow.id)!.lastRun?.error).toBe('运行超时（超过 1.0s）');
+    expect(r.store.get(slow.id)!.history?.[0]?.error).toBe('运行超时（超过 1.0s）');
     expect(r.row((await last(r)).id)).toEqual({ stage: 'failed', line: '运行超时（超过 1.0s）' });
+
+    // Consecutive identical timeouts do not re-mark the topic.
+    await r.run(slow.id);
+    expect(r.row((await last(r)).id).stage).toBe('idle');
+
+    // Exit codes stay as-is.
+    const bad = await r.put({ name: '坏', ...daily, bash: 'exit 1' }, MAIN);
+    expect((await r.run(bad.id)).error).toBe('exit 1');
+
+    // A pre-upgrade English record on disk is still shown as-is and suppresses a duplicate reminder.
+    const prior = r.store.get(slow.id)!;
+    const legacy = { at: prior.lastRun!.at - 1_000, status: 'failed' as const, error: 'timed out after 1.0s' };
+    r.store.put({ ...prior, lastRun: legacy, history: [legacy] });
+    await r.run(slow.id);
+    expect(r.row((await last(r)).id).stage).toBe('idle');
+    expect(r.store.get(slow.id)!.history?.map((h) => h.error)).toEqual(['运行超时（超过 1.0s）', 'timed out after 1.0s']);
+
     const late = await r.put({ name: '备份', ...daily, bash: 'echo x' }, MAIN, overdue());
     await r.look();
     expect(r.row(r.store.get(late.id)!.alertTopic!.thread!)).toEqual({ stage: 'failed', line: expect.stringMatching(/^错过了 .+ 的运行：当时网关没有运行$/) });

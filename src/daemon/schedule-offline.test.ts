@@ -238,14 +238,51 @@ describe('a command whose host is offline', () => {
     expect(r.last(task.id)).toMatchObject({ status: 'ok', exitCode: 0 });
   });
 
-  it('says so in the language of the gateway, and keeps the record as it is', async () => {
+  it('says so in the language of the gateway, in both the topic and the record, while keeping wake text in English', async () => {
+    const offlineZh = '主机 box 离线，等了 10m 仍没连上，这一次作废';
     const r = await rig({ locale: 'zh-CN' });
-    const task = await r.put(command);
+    const t = await r.topic('cc');
+    const task = await r.put({ ...command, wake: true }, t.id);
     await lose(r.box);
     r.start(task.id);
-    await wait(10 * MINUTE + SECOND);
-    expect(r.opened()[0]!.said[0]).toContain('主机 box 离线，等了 10m 仍没连上，这一次作废');
-    expect(r.last(task.id)!.error).toBe(OFFLINE);
+    await wait(10 * MINUTE + 5 * SECOND);
+    expect(r.said(t.id).at(-1)).toContain(offlineZh);
+    expect(r.last(task.id)!.error).toBe(offlineZh);
+    expect(r.store.get(task.id)!.history?.[0]?.error).toBe(offlineZh);
+    expect(r.turns).toEqual([{ conversation: t.key, agent: 'cc', prompt: `↳ Scheduled task "Job" · ${OFFLINE} · 10m` }]);
+  });
+
+  it('deduplicates outage notices on a zh-CN gateway, including across a pre-upgrade English record', async () => {
+    const offlineZh = '主机 box 离线，等了 10m 仍没连上，这一次作废';
+    const r = await rig({ locale: 'zh-CN' });
+    const t = await r.topic('cc');
+    const task = await r.put({ prompt: 'look', agent: 'far', session: 'new', cron: '*/5 * * * *' }, t.id);
+    r.schedules.scheduler.start();
+    await lose(r.box);
+    await wait(3 * HOUR);
+    const failed = r.store.get(task.id)!.history!.filter((h) => h.status === 'failed');
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.every((h) => h.error === offlineZh)).toBe(true);
+    expect(r.pushed).toHaveLength(1);
+    expect(r.pushed[0]!.body).toBe(offlineZh);
+    const alerts = r.opened().find((o) => o.title.includes('提醒'))!;
+    expect(alerts.said.filter((s) => s.includes(offlineZh))).toHaveLength(1);
+
+    // Pre-upgrade English record on disk: next offline run still deduplicates.
+    const prior = r.store.get(task.id)!;
+    const legacy = { at: prior.lastRun!.at, status: 'failed' as const, error: OFFLINE };
+    r.store.put({ ...prior, lastRun: legacy, history: [legacy] });
+    await wait(20 * MINUTE);
+    expect(r.pushed).toHaveLength(1);
+    expect(alerts.said.filter((s) => s.includes(offlineZh))).toHaveLength(1);
+
+    // Stopping the gateway while a prompt run waits for an offline host records Chinese too.
+    const waiting = await r.put({ prompt: 'brief me', agent: 'far', session: 'new' });
+    r.start(waiting.id);
+    await wait(MINUTE);
+    r.schedules.scheduler.stop();
+    await wait(SECOND);
+    expect(r.last(waiting.id)).toMatchObject({ status: 'interrupted', error: '网关在运行期间已停止' });
   });
 
   it('disturbs nobody with --notify never', async () => {
