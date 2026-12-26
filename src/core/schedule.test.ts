@@ -1354,6 +1354,49 @@ describe('a prompt that comes back to a conversation long after', () => {
     expect(refusal(cron, under({}, { canOpenTopic: false }))).not.toContain('daily');
   });
 
+  describe('named with --channel', () => {
+    const T1 = 'web#main#t1';
+    const there = { target: { platform: 'web', address: { channel: 'main', thread: 't2' } }, targetConversation: { key: 'web#main#t2', agent: 'cc' } };
+    const given = (channel: string, caller = T1): Partial<LongGap> => ({ given: { channel, caller } });
+    const COST =
+      "its first run is 3h away, over the 50m set here for a prompt that runs in an existing conversation. By then the model's cache of that conversation " +
+      'has most likely expired, and the whole conversation is read again at full price. Use --session new instead, and write the background it needs into the prompt: ';
+
+    it('is repeated in the command as it was given, and the conversation it names is told from this one', () => {
+      expect(refusal({ ...p, at: '+3h' }, under(given('main/t2'), there))).toBe(
+        `not registered: ${COST}a new session cannot see web:main/t2, the conversation it was to run in. ` +
+          'If it really has to run in web:main/t2, do it on the command line, with the same options and the reason: ' +
+          'fleetherd schedule add --channel main/t2 --at +3h --prompt "<the prompt>" --keep-context "<why>"'
+      );
+      expect(refusal({ ...p, at: '+3h' }, under(given("web:a b'c"), there))).toContain(`schedule add --channel 'web:a b'\\''c' --at`);
+    });
+
+    it('is repeated on an edit that moves the task, whoever registered it', () => {
+      const old = built({ ...p, at: '+10m' });
+      const said = (over: Partial<LongGap>, more: Partial<NewTaskContext>): string => {
+        const r = editTask(old, { at: '+3h' }, under(over, more));
+        if (r.ok) throw new Error('expected a refusal');
+        return r.error;
+      };
+      const moved = said(given('web:main/t2'), there);
+      expect(moved).toMatch(/^nothing was changed: .*cannot see web:main\/t2, the conversation it was to run in\. If it really has to run in web:main\/t2, /);
+      expect(moved).toMatch(/: fleetherd schedule edit a1b2c3 --channel web:main\/t2 --at \+3h --keep-context "<why>"$/);
+      expect(moved).not.toContain('this conversation');
+      // Asked for from t2, which is then the conversation the asker is in.
+      const here = said(given('web:main/t2', 'web#main#t2'), there);
+      expect(here).toMatch(/cannot see this conversation\. If it really has to run in this conversation, .*edit a1b2c3 --channel web:main\/t2 --at/);
+    });
+
+    it('changes no word where none was given, nor for a caller from outside', () => {
+      const plain = `not registered: ${COST}a new session cannot see this conversation.`;
+      expect(refusal({ ...p, at: '+3h' }, under())).toBe(
+        `${plain} If it really has to run in this conversation, do it on the command line, with the same options and the reason: ` +
+          'fleetherd schedule add --at +3h --prompt "<the prompt>" --keep-context "<why>"'
+      );
+      expect(refusal({ ...p, at: '+3h' }, under({ asker: 'external', ...given('web:main/t2') }, there))).toBe(plain);
+    });
+  });
+
   it('tells a caller from outside, which has no command line, of the new session alone', () => {
     const said = refusal({ ...p, at: '+3h' }, under({ asker: 'external' }));
     expect(said).toMatch(/Use --session new instead.*cannot see this conversation\.$/);
