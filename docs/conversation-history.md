@@ -193,7 +193,8 @@ instructions around it. Six guardrails apply:
 - **Confirmation gating**: reuses `delegation.confirm` (`true` confirms every send with Send /
   Cancel buttons in the source conversation — typed replies never confirm; `'first'` confirms
   once per source conversation; `false` sends directly and posts a concise record line).
-  External MCP callers (`trusted: true`) always wait on the confirmation card.
+  External MCP callers (`trusted: true`) always wait on the confirmation card. On the web UI it is
+  [a card](web-ui.md) that also says what became of the message; a chat app shows the text and two buttons.
 - **No self-delivery or external coordination topics**: sending to the current conversation or
   to an external caller's coordination topic is refused.
 - **Private agent isolation**: private agents cannot send to or receive from other sessions.

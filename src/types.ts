@@ -1208,16 +1208,18 @@ export interface ScheduleCardDiffLine {
 }
 
 /**
- * A question put to the person — an elicitation round, `fleetherd ask`, or a permission request —
- * as data, sent beside its text (SendOptions.ask) on its post and on every edit after it. A
+ * A question put to the person — an elicitation round, `fleetherd ask`, a permission request, or a
+ * message an agent wants to send another topic (`relay`) — as data, sent beside its text (SendOptions.ask) on its post and on every edit after it. A
  * platform that draws it (the web UI) shows a card from it; every other platform shows the text.
  * `options[i]` is the posted button `i`; a multi-select's Done button is the one after the last.
  * Words are the page's own: the card carries facts, not sentences.
  */
 export interface AskCard {
-  variant: 'question' | 'permission' | 'form';
-  /** A question's markdown; a permission request's tool title, already kept from closing a code fence. */
+  variant: 'question' | 'permission' | 'form' | 'relay';
+  /** A question's markdown, or that of the message to relay; a permission request's tool title, already kept from closing a code fence. */
   prompt: string;
+  /** Where a relayed message goes, and which agent answers there; `topic` is its id where the platform that draws the card has it. */
+  target?: { title: string; agent: string; topic?: string };
   /** A permission request's change (diff or command), fenced the same way. */
   detail?: string;
   /** Where this round sits in a form of several questions, 1-based. */
@@ -1226,14 +1228,14 @@ export interface AskCard {
   multi: boolean;
   /** A typed reply answers it. */
   acceptsText: boolean;
-  /** Minutes until a permission request nobody answered is declined. */
+  /** Minutes until a permission request nobody answered is declined, or a message nobody let through is dropped. */
   timeoutMin?: number;
   state: AskCardState;
   /** Ticked so far (an open multi-select) or chosen (answered), by option index. */
   picked?: number[];
   /** The typed reply that answered it. */
   typed?: string;
-  /** Why it was called off (`cancelled`), as the gateway said it. */
+  /** Why it was called off (`cancelled`), or not sent (`failed`), as the gateway said it. */
   reason?: string;
   /** Done was tapped with nothing ticked. */
   emptyDone?: boolean;
@@ -1251,14 +1253,17 @@ export interface AskCard {
 export interface AskCardOption {
   label: string;
   description?: string;
-  /** A permission request's option: whether picking it lets the call run. */
+  /** A permission request's option, or a relayed message's: whether picking it lets the call run, or the message go. */
   allows?: boolean;
   /** An allowing option that also answers the requests after this one. */
   always?: boolean;
 }
 
-/** `withdrawn`: the agent that asked took it back. `replaced`: a newer card of the gateway's stands for it. */
-export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled';
+/**
+ * `withdrawn`: the agent that asked took it back. `replaced`: a newer card of the gateway's stands for it.
+ * `sent`, `failed`: what became of a relayed message the person let go; until then it is `answered`, which says no such thing.
+ */
+export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled' | 'sent' | 'failed';
 
 /**
  * One topic in an "end this topic and everything under it" answer, from

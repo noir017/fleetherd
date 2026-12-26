@@ -747,8 +747,9 @@ const optionalNumber = z.number().optional();
 const fieldBase = { key: z.string(), label: z.string(), description: optionalText, required: z.boolean() };
 
 const KeptAskSchema = z.object({
-  variant: z.enum(['question', 'permission', 'form']),
+  variant: z.enum(['question', 'permission', 'form', 'relay']),
   prompt: z.string(),
+  target: z.object({ title: z.string(), agent: z.string(), topic: optionalText } satisfies KeptShape<NonNullable<AskCard['target']>>).optional(),
   detail: optionalText,
   // Numbers, not merely present: the page writes both into its markup unescaped.
   step: z.object({ n: z.number(), of: z.number() }).optional(),
@@ -763,7 +764,7 @@ const KeptAskSchema = z.object({
   multi: z.boolean(),
   acceptsText: z.boolean(),
   timeoutMin: optionalNumber,
-  state: z.enum(['open', 'answered', 'timeout', 'replaced', 'withdrawn', 'cancelled']),
+  state: z.enum(['open', 'answered', 'timeout', 'replaced', 'withdrawn', 'cancelled', 'sent', 'failed']),
   picked: z.array(z.number()).optional(),
   typed: optionalText,
   reason: optionalText,
@@ -937,6 +938,7 @@ function buildTopicTree(room: WebRoom): TopicTree {
         ? room.childrenOf(address.thread).map((thread) => ({ channel: CHANNEL, thread }))
         : [],
     hasThread: (address) => hasTopic(room.topics, address),
+    titleOf: (address) => (hasTopic(room.topics, address) && room.topics.get(address.thread!)?.title) || undefined,
     removeThread: (address) => hasTopic(room.topics, address) && room.deleteTopic(address.thread!),
     retireThread: (address) => hasTopic(room.topics, address) && room.retireTopic(address.thread!),
     forkThread: async (source, opts) => {

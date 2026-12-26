@@ -1164,12 +1164,14 @@ export class WebRoom {
       if (!rec || isControlMenu(rec.msg)) continue;
       const ask = rec.msg.ask;
       const choices = (ask?.options ?? rec.msg.buttons ?? []).map((o) => o.label).join(' / ');
+      // A relayed message's prompt is for another topic, not a question to the person: what is asked is in the text.
+      const asksItself = ask !== undefined && ask.variant !== 'relay';
       // A form's buttons only send it or call it off: what it asks for is its fields.
       const wants = ask?.fields ? new Intl.ListFormat(this.locale).format(ask.fields.map((f) => f.label)) : choices;
       found =
         ask?.variant === 'permission'
           ? { permission: true, form: false, text: oneLine(ask.prompt), wants }
-          : { permission: false, form: ask?.fields !== undefined, text: replyLine(ask?.prompt ?? rec.text, NOTICE_CHARS) ?? '', wants };
+          : { permission: false, form: ask?.fields !== undefined, text: replyLine(asksItself ? ask.prompt : rec.text, NOTICE_CHARS) ?? '', wants };
     }
     return found;
   }

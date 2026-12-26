@@ -1,12 +1,15 @@
+import { secrets } from '../config/redact.js';
 import { findAgent, type Config } from '../config/schema.js';
 import { laneFromLegacyKey } from '../core/channel-list.js';
 import { formatTarget, parseTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
+import { tMenus, type MenusMessageKey } from '../core/i18n/menus.js';
 import type { HistoryStore } from '../history/store.js';
 import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction, type SessionSendResult } from '../ipc/protocol.js';
 import type { MessageKind, PlatformAdapter } from '../platform/adapter.js';
-import type { ConversationId } from '../types.js';
+import type { AskCard, ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
+import { GatewayRestarting } from './conversation-delegation.js';
 import type { ConversationStore } from './conversation-store.js';
 import type { ExternalTopics } from './external-topics.js';
 import type { IterateService } from './iterate-service.js';
@@ -47,14 +50,27 @@ export class CrossSessionGuard {
 
   /** Check limits without mutating counters (so a cancelled confirmation does not burn quota). */
   check(sourceKey: string, targetKey: string): string | undefined {
+    return this.refusal(sourceKey, targetKey)?.message;
+  }
+
+  /** `check`, with the words for the person's card as well. */
+  refusal(sourceKey: string, targetKey: string): NotSent | undefined {
     const recent = this.pruneWindow(sourceKey);
     if (recent.length >= this.maxPerWindow) {
       const secs = Math.round(this.windowMs / 1000);
-      return `rate limit reached: this conversation already sent ${this.maxPerWindow} cross-session messages in the last ${secs}s; wait a moment before sending more`;
+      return new NotSent(
+        `rate limit reached: this conversation already sent ${this.maxPerWindow} cross-session messages in the last ${secs}s; wait a moment before sending more`,
+        'relay_failed_rate',
+        { count: this.maxPerWindow, seconds: secs }
+      );
     }
     const hops = this.pairHops.get(pairKey(sourceKey, targetKey)) ?? 0;
     if (hops >= this.maxHops) {
-      return `cross-session hop limit reached (${this.maxHops} consecutive messages between these two conversations without human input); wait for the user to reply in either conversation`;
+      return new NotSent(
+        `cross-session hop limit reached (${this.maxHops} consecutive messages between these two conversations without human input); wait for the user to reply in either conversation`,
+        'relay_failed_hops',
+        { count: this.maxHops }
+      );
     }
     return undefined;
   }
@@ -109,9 +125,22 @@ export class CrossSessionGuard {
   }
 }
 
+/** A refused send: `message` is the agent's, `note` what the card says once the person had let it go. */
+class NotSent extends Error {
+  constructor(
+    message: string,
+    readonly note: MenusMessageKey,
+    readonly vars: Record<string, number> = {}
+  ) {
+    super(message);
+  }
+}
+
 function pairKey(a: string, b: string): string {
   return a < b ? `${a}\0${b}` : `${b}\0${a}`;
 }
+
+type Redraw = (change: Partial<AskCard>) => void;
 
 export interface CrossSessionDeps {
   readonly config: Config;
@@ -135,9 +164,10 @@ export interface CrossSessionDeps {
       timeoutNote?: string;
       signal?: AbortSignal;
       kind?: MessageKind;
+      card?: AskCard;
     }
   ) => Promise<
-    | { kind: 'option'; labels: string[] }
+    | { kind: 'option'; labels: string[]; redraw?: Redraw }
     | { kind: 'text'; text: string }
     | { kind: 'timeout' }
     | null
@@ -169,49 +199,73 @@ export async function deliverCrossSession(
 ): Promise<SessionSendResult> {
   if (!action.text.trim()) throw new Error('sessions send needs non-empty <text>');
 
-  const { target, targetId, targetAgentId, sourceAgentId, guardSourceKey, toIteration } = validateCrossSession(ctx, action, source);
+  const checked = validateCrossSession(ctx, action, source);
+  const { target, targetId, targetAgentId, guardSourceKey, toIteration } = checked;
   const targetTitle = titleFor(ctx, target.key, target.platformId, target.address);
   const tap = tapNeeded(ctx, source, guardSourceKey, toIteration);
-  if (tap) {
-    await confirmDelivery(ctx, source, { targetId, targetTitle, targetAgentId, text: action.text });
+  if (!tap) {
+    const sent = await handOver(ctx, action.text, source, checked);
+    if (source.address.channel) {
+      const record = formatRecordLine(localeOf(ctx.config), targetTitle, targetId, targetAgentId, sent.status);
+      void source.adapter
+        .sendMessage(source.address, record)
+        .catch((e) => console.warn('[cross-session] could not post send record:', e instanceof Error ? e.message : e));
+    }
+    return sent;
+  }
+
+  const redraw = await confirmDelivery(ctx, source, { target, targetId, targetTitle, targetAgentId, text: action.text });
+  try {
     if (toIteration) assertHeard(ctx, target.key, targetId, source);
-    const recheck = ctx.crossSessionGuard.check(guardSourceKey, target.key);
-    if (recheck) throw new Error(recheck);
+    const refused = ctx.crossSessionGuard.refusal(guardSourceKey, target.key);
+    if (refused) throw refused;
     if (tap === 'setting' && ctx.config.delegation.confirm === 'first') {
       ctx.crossSessionGuard.markConfirmedOnce(guardSourceKey, 'first');
     }
+    const sent = await handOver(ctx, action.text, source, checked);
+    redraw?.({ state: 'sent' });
+    return sent;
+  } catch (e) {
+    redraw?.({ state: 'failed', reason: reasonOf(ctx, e, target) });
+    throw e;
   }
+}
 
+function reasonOf(ctx: CrossSessionDeps, e: unknown, target: ResolvedTarget): string {
+  const locale = localeOf(ctx.config);
+  if (e instanceof NotSent) return tMenus(locale, e.note, e.vars);
+  if (e instanceof GatewayRestarting) return tMenus(locale, 'relay_failed_restarting');
+  if (ctx.platforms.get(target.platformId)?.topics?.hasThread(target.address) === false) return tMenus(locale, 'relay_failed_gone');
+  return secrets.redact(e instanceof Error ? e.message : String(e));
+}
+
+async function handOver(
+  ctx: CrossSessionDeps,
+  text: string,
+  source: CrossSessionSource,
+  { target, targetId, sourceAgentId, guardSourceKey }: ReturnType<typeof validateCrossSession>
+): Promise<SessionSendResult> {
   ctx.crossSessionGuard.record(guardSourceKey, target.key);
 
-  const { header, promptText } = buildSourceLabels(ctx, source, sourceAgentId, action.text);
+  const { header, promptText } = buildSourceLabels(ctx, source, sourceAgentId, text);
   let messageId: string | undefined;
   // Guard 4: handTo with queue: true pushes directly into InboundMerger.queueBehind under DELEGATE_SENDER,
   // bypassing route() and slash-command parsing, never interrupting a running turn or creating parent/owed links.
-  const how = await ctx.registry.handTo(target.key, target.platformId, target.address, action.text, header, {
+  const how = await ctx.registry.handTo(target.key, target.platformId, target.address, text, header, {
     queue: true,
     promptText,
     onPosted: (id) => {
       messageId = id;
     },
   });
-  const status: 'started' | 'queued' = how === 'started' ? 'started' : 'queued';
-
-  if (!tap && source.address.channel) {
-    const record = formatRecordLine(localeOf(ctx.config), targetTitle, targetId, targetAgentId, status);
-    void source.adapter
-      .sendMessage(source.address, record)
-      .catch((e) => console.warn('[cross-session] could not post send record:', e instanceof Error ? e.message : e));
-  }
-
-  return { target: targetId, status, ...(messageId ? { messageId } : {}) };
+  return { target: targetId, status: how === 'started' ? 'started' : 'queued', ...(messageId ? { messageId } : {}) };
 }
 
 /** Of an iteration only the main agent hears another one: words passed to its checker here would defeat the check (security invariant 6). True: it is one's. */
 function assertHeard(ctx: CrossSessionDeps, key: ConversationId, id: string, source: CrossSessionSource): boolean {
   if (!ctx.iterates?.roleOf(key)) return false;
   const why = source.external ? 'no caller from outside may write to one' : ctx.iterates.notHeard(key, source.conversationId);
-  if (why) throw new Error(`"${id}" belongs to an iteration, and ${why}`);
+  if (why) throw new NotSent(`"${id}" belongs to an iteration, and ${why}`, 'relay_failed_refused');
   return true;
 }
 
@@ -289,11 +343,36 @@ function shouldConfirm(ctx: CrossSessionDeps, sourceKey: string): boolean {
   return !ctx.crossSessionGuard.isConfirmedOnce(sourceKey, tier);
 }
 
-async function confirmDelivery(
-  ctx: CrossSessionDeps,
-  source: CrossSessionSource,
-  info: { targetId: string; targetTitle: string; targetAgentId: string; text: string }
-): Promise<void> {
+interface Relay {
+  target: ResolvedTarget;
+  targetId: string;
+  targetTitle: string;
+  targetAgentId: string;
+  text: string;
+}
+
+/** The confirmation as data for the web UI. The target is a link where the page it is read on has that topic. */
+function relayCard(ctx: CrossSessionDeps, info: Relay, sourcePlatformId: string, [send, cancel]: readonly [string, string], timeoutMs: number): AskCard {
+  const { platformId, address } = info.target;
+  const topic = platformId === sourcePlatformId ? address.thread : undefined;
+  const listed = info.targetTitle === info.targetId ? ctx.platforms.get(platformId)?.topics?.titleOf?.(address) : undefined;
+  return {
+    variant: 'relay',
+    prompt: info.text,
+    target: { title: listed ?? info.targetTitle, agent: info.targetAgentId, ...(topic ? { topic } : {}) },
+    options: [
+      { label: send, allows: true },
+      { label: cancel, allows: false },
+    ],
+    multi: false,
+    acceptsText: false,
+    timeoutMin: Math.round(timeoutMs / 60_000),
+    state: 'open',
+  };
+}
+
+/** Returns once the person tapped Send, with the way to say on the card what became of it: none where no card is drawn. */
+async function confirmDelivery(ctx: CrossSessionDeps, source: CrossSessionSource, info: Relay): Promise<Redraw | undefined> {
   if (!source.address.channel || !source.adapter.capabilities.buttons) {
     throw new Error('cross-session send requires confirmation, but the source conversation cannot display confirmation buttons');
   }
@@ -321,9 +400,13 @@ async function confirmDelivery(
     [sendLabel, cancelLabel],
     DEFAULT_ASK_TIMEOUT_MS,
     source.conversationId,
-    { acceptsText: false }
+    {
+      acceptsText: false,
+      // Nowhere else: the second drawing would be an edit of a chat message to the text it has.
+      ...(source.adapter.platformType === 'webui' ? { card: relayCard(ctx, info, source.platformId, [sendLabel, cancelLabel], DEFAULT_ASK_TIMEOUT_MS) } : {}),
+    }
   );
-  if (outcome?.kind === 'option' && outcome.labels[0] === sendLabel) return;
+  if (outcome?.kind === 'option' && outcome.labels[0] === sendLabel) return outcome.redraw;
   if (outcome?.kind === 'timeout') {
     throw new Error('cross-session send timed out waiting for confirmation');
   }

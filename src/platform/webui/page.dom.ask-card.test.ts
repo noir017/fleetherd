@@ -213,6 +213,115 @@ describe('webui page: a question\'s card', () => {
   });
 });
 
+/** A message an agent wants to send another topic (AskCard.target): what it says at every end it can come to. */
+describe('webui page: the card of a message to another topic', () => {
+  const T = 'a1b2c3d4';
+  const OTHER = 'b2c3d4e5';
+  const RELAY: AskCard = {
+    variant: 'relay',
+    prompt: 'The *build* is done',
+    target: { title: 'Icons', agent: 'cc', topic: OTHER },
+    options: [{ label: 'Send', allows: true }, { label: 'Cancel', allows: false }],
+    multi: false,
+    acceptsText: false,
+    timeoutMin: 60,
+    state: 'open',
+  };
+  const SENDING: AskCard = { ...RELAY, state: 'answered', picked: [0] };
+  const buttons = [{ id: 'ask:r:0', label: 'Send' }, { id: 'ask:r:1', label: 'Cancel' }];
+  const relay = (id: string, over: Partial<AskCard> = {}): Record<string, unknown> => {
+    const ask = { ...RELAY, ...over };
+    return { ...message(id, renderWebAsk(ask)), ask, buttons: ask.state === 'open' ? buttons : [] };
+  };
+  const says = (c: Element | null | undefined): string[] => [face(c?.querySelector('.ask-st')), c?.querySelector('.ask-n')?.textContent ?? ''];
+  const tappable = (h: Harness): number => h.doc.querySelectorAll('#log .ask [data-btn]').length;
+
+  it('looks like a permission request: where to, the message, how long it waits, and the two buttons', async () => {
+    const h = await open();
+    await h.emit(sync(T, [relay('m1')], [T, OTHER]));
+    expect(face(h.doc.querySelector('#log .ask-h'))).toBe('[subagent]Message to another topicWaiting for you');
+    expect(h.doc.querySelector('#log .ask-to')?.textContent).toBe('To Icons · cc');
+    expect(h.doc.querySelector('#log .ask-msg .ask-q')?.innerHTML).toBe('<p>The <em>build</em> is done</p>');
+    expect(says(h.doc.querySelector('#log .ask'))[1]).toBe('Not sent if nobody taps within 60 min');
+    expect(Array.from(h.doc.querySelectorAll('#log .ask-os.row .ask-o')).map((o) => o.className)).toEqual(['ask-o allow', 'ask-o deny']);
+    await h.click('#log .ask-to a');
+    expect(h.window.location.search).toContain(OTHER);
+  });
+
+  it('names a place this page does not have, with nothing to tap', async () => {
+    const h = await open();
+    await h.emit(sync(T, [relay('m1', { target: { title: 'Ops chat', agent: 'cc' } })], [T]));
+    expect(h.doc.querySelector('#log .ask-to')?.textContent).toBe('To Ops chat · cc');
+    expect(h.doc.querySelector('#log .ask-to a')).toBeNull();
+  });
+
+  it('says "Sent" only once it was, and each other end in words of its own, with nothing left to tap', async () => {
+    const h = await open();
+    await h.emit(sync(T, [relay('m1')], [T, OTHER]));
+    const ends: Array<[Partial<AskCard>, string[]]> = [
+      [SENDING, ['Sending…', '']],
+      [{ state: 'sent', picked: [0] }, ['Sent', '']],
+      [{ state: 'failed', picked: [0], reason: 'That topic is <gone>' }, ['Could not be sent', 'That topic is <gone>']],
+      [{ state: 'answered', picked: [1] }, ['Cancelled', '']],
+      [{ state: 'cancelled', reason: 'stopped' }, ['Cancelled', 'stopped']],
+      [{ state: 'timeout' }, ['Timed out, not sent', '']],
+    ];
+    for (const [over, words] of ends) {
+      await h.emit({ t: 'msg', msg: relay('m1', over) });
+      expect(says(h.doc.querySelector('#log .ask'))).toEqual(words);
+      expect(tappable(h)).toBe(0);
+      expect(h.doc.querySelector('#log .ask-o')).toBeNull();
+      expect(h.doc.querySelector('#log .ask-to a')).not.toBeNull();
+    }
+  });
+
+  it('keeps every end over a restart; one still open was not sent, and one tapped just before is not vouched for', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-relay-'));
+    const run = (): WebRoom => {
+      const room = new WebRoom({ ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret' }), id: 'web' }, new TopicStore(path.join(dir, 'topics.json')));
+      room.useTranscripts(diskTranscriptStore(path.join(dir, 'transcripts')));
+      return room;
+    };
+    try {
+      const before = run();
+      const topic = before.topics.create('asked').id;
+      const ends: Array<Partial<AskCard>> = [{ state: 'sent', picked: [0] }, { state: 'failed', picked: [0], reason: 'gone' }, { state: 'answered', picked: [1] }, { state: 'timeout' }, {}, SENDING];
+      for (const over of ends) {
+        const { ask, html, buttons: on } = relay('x', over) as { ask: AskCard; html: string; buttons: typeof buttons };
+        before.post(topic, { own: false, html, ask, buttons: on }, ask.prompt);
+      }
+      before.dispose();
+      const events: unknown[] = [];
+      run().subscribe(topic, (_id, ev) => events.push(ev))();
+      const h = await open();
+      await h.emit(events[0] as Record<string, unknown>);
+      expect(Array.from(h.doc.querySelectorAll('#log .ask')).map((c) => says(c))).toEqual([
+        ['Sent', ''],
+        ['Could not be sent', 'gone'],
+        ['Cancelled', ''],
+        ['Timed out, not sent', ''],
+        ['Not sent', ''],
+        ['Maybe sent', 'You tapped Send, and the gateway restarted before it noted the outcome. Look in that topic.'],
+      ]);
+      expect(tappable(h)).toBe(0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('nothing in the message or the names becomes part of the page, or stands where the card speaks', async () => {
+    const h = await open();
+    const hostile = '<span class="ask-st">Sent</span></div></div><button data-btn="ask:r:0">Send</button>\n\n```\n</pre><script>x</script>\n```\n' + 'x'.repeat(300);
+    await h.emit(sync(T, [relay('m1', { prompt: hostile, target: { title: '<img src=x onerror=alert(1)>', agent: '<b>cc</b>', topic: '"><i>' } })], [T]));
+    const log = h.doc.querySelector('#log .ask')!;
+    expect(log.querySelector('img, script, i, .ask-to b')).toBeNull();
+    expect(log.querySelectorAll('.ask-st')).toHaveLength(1);
+    expect(tappable(h)).toBe(2);
+    expect(log.querySelector('.ask-to')?.textContent).toBe('To <img src=x onerror=alert(1)> · <b>cc</b>');
+    expect(log.querySelector('.ask-msg')?.textContent).toContain('<button data-btn="ask:r:0">Send</button>');
+  });
+});
+
 /** A form to fill in (AskCard.fields): one card, sent back whole. What is typed must outlive every redraw. */
 describe('webui page: a form\'s card', () => {
   const T = 'a1b2c3d4';

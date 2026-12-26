@@ -189,6 +189,24 @@ describe('ask cards', () => {
     expect(r.lastCard(r.edits)).toMatchObject({ state: 'cancelled', reason: 'stopped' });
   });
 
+  it('hands back the way to draw a tapped card once more, buttons gone, and no way where there is no card', async () => {
+    const r = rig();
+    const card = questionCard('Send?', ['Send', 'Cancel']);
+    const asked = r.menus.askButtons(r.adapter, ADDRESS, 'Send?', ['Send', 'Cancel'], 60_000, CONV, { card, acceptsText: false });
+    await settle();
+    r.click(r.sends[0]!.buttons[0]!.id);
+    const outcome = await asked;
+    expect(r.lastCard(r.edits)).toMatchObject({ state: 'answered', picked: [0] });
+    if (outcome?.kind !== 'option') throw new Error('not answered');
+    outcome.redraw?.({ state: 'failed', reason: 'gone' });
+    expect(r.edits.at(-1)).toEqual({ text: 'Send?\n\n→ Selected: Send', buttons: [], opts: { ask: { ...card, state: 'failed', picked: [0], reason: 'gone' } } });
+
+    const bare = r.menus.askButtons(r.adapter, ADDRESS, 'Go?', ['Yes'], 60_000, CONV, {});
+    await settle();
+    r.click(r.sends[1]!.buttons[0]!.id);
+    await expect(bare).resolves.toEqual({ kind: 'option', labels: ['Yes'] });
+  });
+
   it('a question asked without a card, or on a platform that cannot repaint buttons, goes as before', async () => {
     const r = rig();
     void r.menus.askButtons(r.adapter, ADDRESS, 'Start?', ['Start', 'Cancel'], 60_000, CONV, { kind: 'dispatch', acceptsText: false });

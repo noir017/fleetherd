@@ -2574,6 +2574,8 @@ operator's decision, not yours.
    isolation, external-coordination-topic refusal (`COORDINATION_WRITE_ACTIONS`), an iteration's own rule (its main
    topic alone, and a tap unless a person is in the turn: `assertHeard`), internal `handTo`
    queueing (never interrupts, never parses slash commands), and `CrossSessionGuard` rate/hop limits.
+   The web UI gets the confirmation as a card (`relayCard`), drawn once more through the outcome's `redraw` when the
+   message is delivered or was refused after the tap; a chat platform gets the same text and buttons without one.
 7. **A `connect` agent's project context** (`project-context.ts`, 2026-12-01), in the session's
    `_meta.fleetherd`, not in a turn: its harness is a service that does not read the directory it works
    in, so the gateway reads what a local harness would — `projectInstructions` files from the git root

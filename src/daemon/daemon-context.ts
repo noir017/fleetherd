@@ -16,7 +16,8 @@ import type { SkillRecord } from './skills-store.js';
 import type { VoiceIntake } from './voice.js';
 
 export type AskOutcome =
-  | { kind: 'option'; labels: string[] }
+  /** `redraw`, where a card can be drawn again: once more, when what was chosen has come to something. */
+  | { kind: 'option'; labels: string[]; redraw?: (change: Partial<AskCard>) => void }
   | { kind: 'text'; text: string }
   | { kind: 'timeout' };
 
