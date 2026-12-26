@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_ITERATE_SETTINGS, type IterateSettings } from '../../../../../core/iterate.js';
+import { labelOf, TYPED, type TypedName } from '../../../../../core/iterate-typed.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import { sampleIteration } from '../../../iterate.test-helpers.js';
 import { setLocale } from '../../i18n/index.js';
@@ -105,6 +106,34 @@ describe('the page of the settings', () => {
     const follow = { choice: { follow: true as const }, now: { agent: 'alpha' } };
     const p = await start([sampleIteration({ row: { name: 'nightly' }, roles: { main: follow, worker: { choice: { follow: false, agent: 'beta', model: 'opus', effort: 'high' } }, reviewer: follow } })]);
     expect([value(p, 'main'), value(p, 'worker'), changed(p)]).toEqual(['Default · alpha', 'beta · opus · high', ['worker', 'name']]);
+  });
+
+  it.each(['en', 'zh-CN'] as const)('has the names a card has when an agent asks for a change (%s)', async (locale) => {
+    const p = await start();
+    setLocale(locale);
+    await settle();
+    const name = (id: string): string => text(row(p, id).querySelector('.fh-mgroup-label'));
+    const field = (s: Sheet, id: string): string => text(s.$(`label[for$="-${id}"]`));
+    const rules = await open(p, 'rules');
+    const [work, check] = [field(rules, 'workRule'), field(rules, 'checkRule')];
+    await escape();
+    const auto = text((await open(p, 'after')).$('.it-set-switch > span'));
+    await escape();
+    // Its limit is another field each way of looking, and one option for an agent: a card has both names.
+    const look = await open(p, 'look');
+    await look.take('capped');
+    const perDay = field(look, 'per-day');
+    await look.take('cron');
+    const max = field(look, 'look-max');
+    const page: Record<TypedName, string> = {
+      name: name('name'), main: name('main'), worker: name('worker'), reviewer: name('reviewer'),
+      look: name('look'), 'look-max': `${perDay} / ${max}`, hours: name('hours'), lines: name('lines'),
+      verify: name('check'), merge: name('merge'), only: name('only'), 'work-rules': work, 'check-rules': check,
+      setup: name('setup'), checks: name('checks'), after: name('after'), 'after-auto': auto,
+      'card-at': name('card'), 'quota-floor': name('quota'),
+    };
+    expect([work, check, auto, perDay, max]).not.toContain('');
+    expect(Object.fromEntries(TYPED.map((option) => [option, labelOf(option, locale)]))).toEqual(page);
   });
 
   it('has a row of a name the gateway gave as unchanged', async () => {
