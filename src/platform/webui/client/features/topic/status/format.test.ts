@@ -65,8 +65,25 @@ describe('features/topic/status/format', () => {
     expect(poolLabel('claude-weekly')).toBe('Claude wk');
     expect(poolLabel('claude-opus-weekly')).toBe('Claude Opus wk');
     expect(poolLabel('claude-sonnet-weekly')).toBe('Claude Sonnet wk');
+    expect(poolLabel('codex-5h')).toBe('Codex 5h');
+    expect(poolLabel('codex-weekly')).toBe('Codex wk');
+    expect(poolLabel('usd-monthly')).toBe('USD mo');
+    expect(poolLabel('credits-monthly')).toBe('Credits mo');
   });
 
+  it('renders Codex quota pools and includes meter detail (such as USD spend cap) in the tooltip', () => {
+    const now = 1_700_000_000_000;
+    const pools: QuotaPool[] = [
+      { id: 'codex-5h', remaining: 0.59, resetsAt: now + 90 * 60_000 },
+      { id: 'codex-weekly', remaining: 0.94, resetsAt: now + 2 * 86_400_000 },
+      { id: 'usd-monthly', remaining: 0.875, resetsAt: now + 10 * 86_400_000, detail: '$12.50 / $100' },
+    ];
+    const segs = renderQuotaSegments(pools, now, false);
+    expect(segs[0]).toContain('Codex 5h 59% (1h 30m)');
+    expect(segs[1]).toContain('Codex wk 94% (2d)');
+    expect(segs[2]).toContain('USD mo 88% (10d)');
+    expect(segs[2]).toContain('$12.50 / $100');
+  });
   it('renders a Claude subscription’s pools as Claude 5h / Claude wk with their countdowns', () => {
     const now = 1_700_000_000_000;
     const pools: QuotaPool[] = [

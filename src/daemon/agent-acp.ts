@@ -42,6 +42,7 @@ import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
 import { relayElicitations } from './acp-elicitation.js';
+import { ACP_QUOTA_STATUS_METHOD, acpQuotaPools, relayQuotaUpdates } from './acp-quota.js';
 import { agentOf, endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
@@ -472,6 +473,8 @@ class AcpSession implements AgentSession {
   private readonly options: AcpOptionState;
   private readonly agyMeter: AgyMeterHelper;
   private readonly quota: SessionQuota;
+  /** Set when `initialize` advertised `agentCapabilities.quota` (observed on the wire by `relayQuotaUpdates`). */
+  private acpQuotaSupported = false;
   private disposeRelay: (() => void) | undefined;
   /** Its relay's header-watcher tag, which the agent's environment names (relay.ts openAgentRelay). */
   private relayTag: string | undefined;
@@ -820,6 +823,15 @@ class AcpSession implements AgentSession {
     this.imagePrompts = initResult.agentCapabilities?.promptCapabilities?.image === true;
     this.embeddedContext = initResult.agentCapabilities?.promptCapabilities?.embeddedContext === true;
     [this.forkSupport, this.forkKnown] = [forkSupportOf(initResult), true];
+    if (this.acpQuotaSupported && !this.def.quotaCommand) {
+      void ctx
+        .request(ACP_QUOTA_STATUS_METHOD, {})
+        .then((res) => {
+          const pools = acpQuotaPools(res);
+          if (pools.length > 0) this.quota.record(pools);
+        })
+        .catch(() => {});
+    }
 
     if (this.forkSeed !== undefined) {
       return this.startAsFork(ctx, this.forkSeed, mcpServers, progress);
@@ -912,20 +924,29 @@ class AcpSession implements AgentSession {
       () => this.proc === child,
       () => this.resetHandles()
     );
-    const stream = relayElicitations(
-      relayAsyncTasks(
-        relayCompactions(
-          relayNativeSubagents(
-            ledger.wrap(
-              ndJsonStream(
-                Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
-                Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
-              )
-            ),
-            this.subagentRuns
+    this.acpQuotaSupported = false;
+    const stream = relayQuotaUpdates(
+      relayElicitations(
+        relayAsyncTasks(
+          relayCompactions(
+            relayNativeSubagents(
+              ledger.wrap(
+                ndJsonStream(
+                  Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
+                  Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+                )
+              ),
+              this.subagentRuns
+            )
           )
         )
-      )
+      ),
+      {
+        onQuota: (pools) => this.quota.record(pools),
+        onCapability: () => {
+          this.acpQuotaSupported = true;
+        },
+      }
     );
     const app = client()
       .onRequest('session/request_permission', ({ params, signal }): Promise<RequestPermissionResponse> => this.answerPermission(params, withdrawnOf(signal)))

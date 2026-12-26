@@ -1726,6 +1726,19 @@ until the agent is redefined. On a host, `ANTHROPIC_BASE_URL` may come from the 
 environment rather than the agent's definition, which is why the script, not the gateway, decides
 whether there is a relay.
 
+**codex's quota: pushed over ACP (`acp-quota.ts`).** On a ChatGPT OAuth login, `codex-acp` 2.18.0
+advertises `agentCapabilities.quota` on `initialize`, answers `quota/status` (zero token cost, backed
+by `account/rateLimits/read`), and pushes `quota/status_update` whenever `codex app-server` emits
+`account/rateLimits/updated`. Because `@agentclientprotocol/sdk` 0.29.0 does not yet carry those
+methods in its schemas, `relayQuotaUpdates` intercepts `quota/status_update` on the NDJSON stream and
+observes `agentCapabilities.quota` on the `initialize` response; when present and no `quotaCommand`
+is configured, the session requests `quota/status` once on start and forwards all updates to
+`SessionQuota.record`. Five-hour (`PT5H`) and weekly (`P7D`) windows map to `codex-5h` and
+`codex-weekly`; any USD monthly spend cap (`spend_cap` with `used`/`limit`) maps to `usd-monthly`
+with the dollar figures in `QuotaPool.detail`. The `codex` profile declares a push-only `quota`
+source keyed by `CODEX_HOME` (or the agent's home), so `QuotaHub` never polls it while still sharing
+readings across conversations and arming refill timers.
+
 ## Agent runtimes
 
 ```

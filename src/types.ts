@@ -558,6 +558,8 @@ export interface QuotaPool {
    * response header (`quotaAccountHeader`) while keeping `account` human-readable for tooltips.
    */
   accountKey?: string;
+  /** Optional human-readable meter detail shown in the status tooltip (e.g. `$12.50 / $100`). */
+  detail?: string;
 }
 
 /**
@@ -567,7 +569,7 @@ export interface QuotaPool {
  * Every field but `agent` is optional because every harness reports a different subset, and an
  * absent field is rendered as nothing rather than as a zero: claude reports cost and (through its
  * transcript) a prompt-cache expiry but no quota on an API key, agy reports quota but no cost,
- * codex reports context alone. A guessed value here would be read as a measurement.
+ * codex reports context and (on ChatGPT OAuth) quota. A guessed value here would be read as a measurement.
  */
 export interface AgentStatus {
   /** Agent id as configured (`cc`, `agy`). */

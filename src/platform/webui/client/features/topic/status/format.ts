@@ -62,7 +62,7 @@ export function stClock(at: number): string {
   return `${hh < 10 ? '0' : ''}${hh}:${mm < 10 ? '0' : ''}${mm}`;
 }
 
-const POOL_FAMILIES: Readonly<Record<string, string>> = { '3p': '3P', gemini: 'Gemini', claude: 'Claude' };
+const POOL_FAMILIES: Readonly<Record<string, string>> = { '3p': '3P', gemini: 'Gemini', claude: 'Claude', codex: 'Codex', usd: 'USD', credits: 'Credits' };
 
 const WINDOW_SHORT: Readonly<Record<string, string>> = { weekly: 'wk', daily: 'day', monthly: 'mo' };
 
@@ -271,7 +271,7 @@ function quotaSegment(p: QuotaPool, now: number, multiAcct: boolean, off: boolea
     ? tr(refilled ? 'status.refilled' : 'status.refills', { when: new Date(p.resetsAt).toLocaleString() })
     : '';
   const read = p.readAt ? tr('status.quotaReadAt', { ago: stLeft(now - p.readAt) }) : '';
-  const tip = [p.account, when, read].filter(Boolean).join(' \u00b7 ');
+  const tip = [p.account, p.detail, when, read].filter(Boolean).join(' \u00b7 ');
   const level = rp <= 15 ? 'bad' : rp <= 40 ? 'warn' : '';
   return seg(`${level}${off ? ' off' : ''}`, tip, text(`${acctPrefix}${poolLabel(p.id)} ${rp}%${reset}`));
 }

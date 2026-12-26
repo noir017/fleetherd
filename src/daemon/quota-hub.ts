@@ -229,7 +229,7 @@ class Hub implements QuotaHub {
 
   private async readOnce(def: AgentDef, cwd: string): Promise<QuotaReading> {
     try {
-      if (!def.quotaCommand) return (await this.own(def)?.read(def, cwd)) ?? { ok: false, final: true, reason: 'no quota source' };
+      if (!def.quotaCommand) return (await this.own(def)?.read?.(def, cwd)) ?? { ok: false, final: true, reason: 'no quota source' };
       const r = await runQuotaCommandFor(def, cwd, this.command);
       if (!r.ok) return { ok: false, reason: r.error };
       const pools = parseQuotaOutput(r.output);
@@ -242,7 +242,7 @@ class Hub implements QuotaHub {
   /** `force` skips the interval — not a failure's backoff. */
   private read(s: Source, def: AgentDef, cwd: string, force = false): Promise<void> {
     if (s.pending) return s.pending;
-    if (s.pushed || s.off === def) return Promise.resolve();
+    if (s.pushed || s.off === def || (!def.quotaCommand && !this.own(def)?.read)) return Promise.resolve();
     if (this.clock.now() < s.next && !(force && s.failures === 0)) return Promise.resolve();
     const started = this.clock.now();
     const gap = (): number => this.own(def)?.interval?.(s.failures) ?? QUOTA_REUSE_MS;
@@ -269,6 +269,7 @@ class Hub implements QuotaHub {
 
   private armTick(s: Source): void {
     if (s.tick || s.busy.size === 0) return;
+    if (s.def && !s.def.quotaCommand && !this.own(s.def)?.read) return;
     const wait = Math.max(BUSY_READ_MS[0] + this.random() * BUSY_READ_MS[1], s.next - this.clock.now());
     s.tick = this.clock.schedule(() => {
       s.tick = undefined;

@@ -222,7 +222,7 @@ describe('createQuotaHub: a window that resets', () => {
   const reading = (): Promise<QuotaReading> =>
     Promise.resolve({ ok: true, pools: [{ id: 'claude-5h', remaining: 0.01, resetsAt: soon }, { id: 'claude-weekly', remaining: 0.5, resetsAt: T0 + 7 * 24 * 60 * MIN }] });
   const rig = () => {
-    const read = vi.fn<HarnessQuota['read']>(reading);
+    const read = vi.fn<NonNullable<HarnessQuota['read']>>(reading);
     const source: HarnessQuota = { read, key: (d) => `agent:${d.id}`, interval: (f) => claudeProbeInterval(f, () => 0.5) };
     const clock = fakeClock();
     const hub = createQuotaHub({ harnessQuota: (d) => (d.harness === 'claude' ? source : undefined), clock, random: () => 0.99 });
@@ -259,7 +259,7 @@ describe('createQuotaHub: a harness source with an interval of its own (claudeâ€
   const later = Date.parse('2099-01-01T00:00:00Z');
   const POOLS: QuotaPool[] = [{ id: 'claude-5h', remaining: 0.6, resetsAt: later }];
   const rig = (reading: () => Promise<QuotaReading>) => {
-    const read = vi.fn<HarnessQuota['read']>(reading);
+    const read = vi.fn<NonNullable<HarnessQuota['read']>>(reading);
     const source: HarnessQuota = { read, key: (d) => `agent:${d.id}`, interval: (f) => claudeProbeInterval(f, () => 0.5) };
     const clock = fakeClock();
     return { read, clock, hub: createQuotaHub({ harnessQuota: (d) => (d.harness === 'claude' ? source : undefined), clock, random: () => 0 }) };
@@ -356,6 +356,26 @@ describe('createQuotaHub: a harness source with an interval of its own (claudeâ€
     expect(hub.view(withCommand, 'c1', T0)).toBeUndefined();
     await hub.demand(withCommand, '/w');
     expect(hub.view(withCommand, 'c1', T0)?.map((p) => p.id)).toEqual(['gemini-weekly']);
+  });
+
+  it('handles a push-only harness source without polling or warning, and still announces refills', async () => {
+    const { warn } = quiet();
+    const clock = fakeClock();
+    const codex = def({ id: 'cx', harness: 'codex' });
+    const hub = createQuotaHub({ harnessQuota: (d) => (d.harness === 'codex' ? { key: () => 'codex-home' } : undefined), clock });
+    const heard: string[] = [];
+    hub.subscribe((k) => heard.push(k));
+    await hub.demand(codex, '/w');
+    hub.busy(codex, '/w', 'c1', true);
+    expect(clock.timers()).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+    const resetsAt = T0 + 30 * MIN;
+    hub.record(codex, [{ id: 'codex-5h', remaining: 0.4, resetsAt }]);
+    expect(heard).toEqual(['codex-home']);
+    expect(hub.view(codex, 'c1', T0)).toEqual([{ id: 'codex-5h', remaining: 0.4, resetsAt, readAt: T0 }]);
+    await clock.advance(30 * MIN + REFILL_GRACE_MS);
+    expect(heard).toEqual(['codex-home', 'codex-home']);
+    expect(hub.view(codex, 'c1', clock.now())?.[0]?.remaining).toBe(1);
   });
 });
 
