@@ -54,7 +54,7 @@ describe('no jobs are looked for', () => {
     await w.until(() => w.it.round.n === 1 && w.it.pick === undefined, 'the picking over');
     expect(w.to('pick')).toHaveLength(1);
     expect(w.to('pick')[0]!.text).toContain('Of jobs you find yourself, 1 at most this time');
-    expect(w.said.map((s) => s.text)).toContainEqual('**Not put on the list: more than you let it find this time**\n- Say who made it');
+    expect(w.said.map((s) => s.text)).toContainEqual('**Not put on the list: more than “Looking for jobs” allows (New jobs a day, at most / Lined up after that, at most)**\n- Say who made it');
     expect(w.it.items).toBe(1);
     // None more today, and one tomorrow.
     await w.pass(HOUR);

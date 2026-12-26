@@ -242,7 +242,7 @@ const VALUE_TEXTS: Readonly<Record<string, IterateMessageKey>> = {
   'look=always': 'value.look.always', 'look=never': 'value.look.never', 'look-max=none': 'value.noLimit', 'hours=always': 'value.hours.always',
   'verify=all': 'value.verify.all', 'verify=some': 'value.verify.some', 'verify=none': 'value.verify.none',
   'merge=ask': 'value.merge.ask', 'merge=docs': 'value.merge.docs', 'only=': 'value.only.all',
-  'work-rules=': 'value.none', 'check-rules=': 'value.none', 'setup=': 'value.none', 'checks=': 'value.none', 'after=': 'value.none',
+  'work-rules=': 'value.none', 'check-rules=': 'value.none', 'setup=': 'value.setup.asIs', 'checks=': 'value.none', 'after=': 'value.none',
   'after-auto=on': 'value.on', 'after-auto=off': 'value.off', 'quota-floor=0': 'value.quota.never',
 };
 
