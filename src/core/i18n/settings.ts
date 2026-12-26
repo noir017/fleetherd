@@ -86,7 +86,7 @@ export const en = {
   'desc.idle':
     'How long a conversation may sit quiet before its agent child is stopped. It resumes on the next message.',
   'desc.keepContext':
-    'Advise an agent to use a new session for a scheduled prompt that runs longer than this after the last one. Set it to about how long the model’s cache lasts.',
+    'Advise an agent to use a new session for a scheduled prompt that runs longer than this after the last one, and show a reminder in the web task form when choosing a fixed session (In its topic). Set it to about how long the model’s cache lasts.',
   'desc.scope':
     'What counts as one conversation — a thread, a channel, a person, or the whole deployment.',
   'desc.stream':
@@ -300,7 +300,8 @@ export const zhCN: DictOf<typeof en> = {
   'desc.delegation':
     '在 `task-new` 派发子任务时何时等待你在卡片上点击“启动”：始终等待（`on`，默认）、每个会话中每个代理首次询问（`first`）或从不等待（`off`，立即启动各任务并发送卡片记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认，同一会话下的子代理共用这份记录。`first` 与 `off` 对你直接对话的会话及其开出的子代理生效；子代理的子代理再派任务时始终会询问。此项仅人工可修改，代理命令无法变更。',
   'desc.idle': '会话静默多久后回收其子代理进程。收到新消息时自动恢复。',
-  'desc.keepContext': '隔多久以上的定时任务，劝 agent 用新会话；模型那边的缓存留多久，就设多久左右。',
+  'desc.keepContext':
+    '隔多久以上的定时任务，劝 agent 用新会话；网页任务表单选「固定话题」时的长间隔提醒也按这个时长生效。模型那边的缓存留多久，就设多久左右。',
   'desc.scope': '划分独立会话的维度——话题/线程、频道、人员或整个网关共享。',
   'desc.stream':
     '回复是逐字编辑同一条消息流式输出（`on`），还是各部分生成完毕后整段发送（`off`，默认）。关闭时不消耗编辑次数，长回复不会触碰平台的单条消息编辑上限；无论哪种方式，工具调用的边界均会发送分段。',

@@ -13,7 +13,7 @@
 | 某个智能体的[权限等级](agents.md#权限等级) | `agents[].permissions`；主机 pod 声明的智能体写 `podPermissions` | 它的 harness 有对应模式的等级：`plan`、`ask`、`edits`、`auto`、`full` | 立即生效——运行中的会话马上切模式，下一个请求按新等级处理 |
 | 确认子代理开跑 | `delegation.confirm` | `on`、`first`、`off`（默认 `on`） | 立即 —— 你自己直接对话的话题里，下一个 `task-new` 生效。`first` 在每个对话里对每个智能体只问一次，且只记在内存里，重启、换一个对话或改动档位都会重新确认；子代理的话题每次都仍要确认 |
 | 空闲回收窗口 | `session.idleTimeoutMs` | `off`、`15m`、`4h` …… | 立即 |
-| [隔多久以上](scheduled-tasks.md#隔很久才运行时)的定时任务，劝智能体用新会话 | `schedule.keepContextMs` | `5m`、`15m`、`30m`、`50m`、`2h`、别的时长，或 `off`（默认 `50m`） | 立即 —— 智能体之后登记或修改的任务 |
+| [隔多久以上](scheduled-tasks.md#隔很久才运行时)的定时任务，劝智能体用新会话（网页任务表单选「固定话题」时的长间隔提醒也按这个时长） | `schedule.keepContextMs` | `5m`、`15m`、`30m`、`50m`、`2h`、别的时长，或 `off`（默认 `50m`） | 立即 —— 智能体之后登记或修改的任务，以及之后打开的网页任务表单 |
 | 会话粒度 | `session.scope` | `per_thread`、`per_channel`、`per_user`、`shared` | 重启后 |
 | 流式输出 | `stream.enabled` | `on`、`off`（默认 `off`） | 立即 —— 下一条回复生效 |
 | 确认语音识别结果 | `voice.confirm` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |

@@ -925,6 +925,34 @@ describe('how long after which a scheduled prompt is steered to a new session', 
     expect(parseSettingValue(row('keep-context'), '30', cfg, ctx).kind).toBe('invalid');
     expect(parseSettingValue(row('keep-context'), '999h', cfg, ctx)).toMatchObject({ kind: 'invalid', reason: 'At most 30 days (`720h`). Use `off` to never ask.' });
   });
+
+  it('explains in both locales that the threshold covers agent advice and the web task form reminder', () => {
+    const enDesc = settingDescription(row('keep-context'), 'en');
+    expect(enDesc).toMatch(/agent/i);
+    expect(enDesc).toMatch(/new session/i);
+    expect(enDesc).toMatch(/web task form/i);
+    expect(enDesc).toMatch(/fixed session|In its topic/i);
+
+    const zhDesc = settingDescription(row('keep-context'), 'zh-CN');
+    expect(zhDesc).toContain('agent');
+    expect(zhDesc).toContain('新会话');
+    expect(zhDesc).toContain('网页任务表单');
+    expect(zhDesc).toContain('提醒');
+
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const rows = settingsRows(cfg, undefined, undefined, locale);
+      const view = buildSettingsMenu({
+        reqId: 'req1',
+        rows,
+        screen: { cfg, options: (r) => settingOptions(r, cfg, ctx, locale), locale },
+        locale,
+      });
+      if (view.screen?.level !== 'list') throw new Error('expected list screen');
+      const keepRow = rows.find((r) => r.id === 'keep-context')!;
+      const item = view.screen.rows.find((r) => r.label === keepRow.label);
+      expect(item?.hint).toBe(settingDescription(keepRow, locale));
+    }
+  });
 });
 
 describe('the idle reclaim window', () => {
