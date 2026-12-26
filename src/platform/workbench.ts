@@ -1125,6 +1125,8 @@ export interface TopicTree {
   childrenOf: (address: ConversationAddress) => ConversationAddress[];
   /** Whether the lane still exists. When `adapter.topics` is absent, the daemon assumes the lane is still there. */
   hasThread: (address: ConversationAddress) => boolean;
+  /** What the person sees the lane called, where the daemon has no title of its own for it. */
+  titleOf?: (address: ConversationAddress) => string | undefined;
   /** Deletes the lane as its × does. Only for a person's own "delete" of what opened it. */
   removeThread?: (address: ConversationAddress) => boolean;
   /** Takes a lane off the list that the daemon opened and is done with. False while a page may have it open, or it is starred: ask again later. */

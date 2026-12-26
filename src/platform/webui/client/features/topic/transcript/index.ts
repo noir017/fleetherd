@@ -18,6 +18,7 @@ import {
   formatQuoteReply,
   polishLabel,
 } from './message-actions.js';
+import { createRelayFolds } from './relay-card.js';
 import { createScrollManager, type ScrollManager } from './scroll.js';
 import type { TurnDiffOutcome } from './turn-diff.js';
 import type {
@@ -211,6 +212,7 @@ class TranscriptControllerImpl implements TranscriptController {
   private _olderBar: HTMLElement | null = null;
   private _olderState: OlderPagingState = { hasMore: false, loading: false };
   private _actionsOpenKey: string | null = null;
+  private readonly _relays = createRelayFolds();
   readonly scroll: ScrollManager;
   readonly codeBlocks: CodeBlocksController;
   readonly btw: BtwController;
@@ -371,6 +373,7 @@ class TranscriptControllerImpl implements TranscriptController {
       el.className = cls;
       this.forms.draw(el, key, out.h);
       this._sig[key] = out.h;
+      this._relays.painted(el, m);
       this.codeBlocks.enhance(
         el,
         deferHighlight ? { defer: true, skipHighlight, liveEl: null } : undefined,
@@ -601,6 +604,7 @@ class TranscriptControllerImpl implements TranscriptController {
     if (!frag || frag.childNodes.length === 0) return;
     if (at && at.parentNode === this._deps.log) this._deps.log.insertBefore(frag, at);
     else this._deps.log.appendChild(frag);
+    this._relays.attached();
     this.forms.refocus();
   }
 
@@ -1048,6 +1052,7 @@ class TranscriptControllerImpl implements TranscriptController {
     this.subagents.dispose();
     this.decision.dispose();
     this.iterateAsks.dispose();
+    this._relays.dispose();
     this._disposables.dispose();
   }
 }

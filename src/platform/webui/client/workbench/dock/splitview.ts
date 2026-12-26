@@ -392,13 +392,15 @@ export class SplitView implements Disposable {
   private _resetSash(index: number): void {
     const left = this._panes[index];
     const right = this._panes[index + 1];
+    // Through setPaneSize, which takes the room from the editor: layout() would squeeze a side bar for it.
+    const reset = (pane: MutablePane): void => this.setPaneSize(pane.id, pane.defaultSize, false, false);
     if (left && left.visible && !left.fixed && left.priority !== 'high') {
-      left.size = left.defaultSize;
+      reset(left);
     } else if (right && right.visible && !right.fixed && right.priority !== 'high') {
-      right.size = right.defaultSize;
+      reset(right);
     } else {
-      if (left && !left.fixed) left.size = left.defaultSize;
-      if (right && !right.fixed) right.size = right.defaultSize;
+      if (left && !left.fixed) reset(left);
+      if (right && !right.fixed) reset(right);
     }
     this.layout(this._totalSize || this._measureContainer());
     this._savePersisted();

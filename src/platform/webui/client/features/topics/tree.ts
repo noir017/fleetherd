@@ -11,6 +11,7 @@ import type {
   ListView,
   NeedsGroup,
   OlderProposals,
+  RunRow,
   SplitTitleResult,
   Topic,
   TopicAgentDisplay,
@@ -213,7 +214,7 @@ export function busyBelow(id: string, topics: readonly Topic[]): boolean {
 }
 
 /** A turn running below: unlike `busyBelow`, not background work, which Stop does not reach. */
-export function turnsBelow(id: string, topics: readonly Topic[]): boolean {
+export function turnsBelow(id: string, topics: readonly RunRow[]): boolean {
   return subtreeRun(id, topics).turns;
 }
 

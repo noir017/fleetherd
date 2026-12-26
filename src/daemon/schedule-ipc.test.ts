@@ -12,7 +12,8 @@ import type { IpcAction, ScheduleListResult, ScheduleOpResult, ScheduleTaskView 
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession } from './agent.js';
 import type { BackgroundTasksView, InboundMessage } from '../types.js';
-import { NATIVE_TOOLS, toolAction } from '../ipc/tools.js';
+import { NATIVE_TOOLS, optionKey, toolAction } from '../ipc/tools.js';
+import { CHANNEL_OPTION, REVERSE_COMMANDS } from '../ipc/commands.js';
 
 /**
  * Scheduled tasks end to end: registered over the real socket the way an agent does it, then run
@@ -1832,6 +1833,57 @@ describe('a fixed-session prompt that comes long after, over IPC', () => {
     await r.call({ kind: 'schedule-op', id: task.id, op: 'run', waitMs: 5_000 });
     expect(r.turns.at(-1)).toMatchObject({ conversation: WEB_KEY, prompt: 'look again' });
     expect((await r.call({ ...later, at: '+30m' })).ok).toBe(true);
+  });
+
+  describe('named with --channel', () => {
+    const T2_KEY = 'web#main#t2';
+    /** The command a refusal ends with, as the shell and the CLI read it when it is copied word for word. */
+    const copied = (said: string): IpcAction => {
+      const line = said.slice(said.indexOf('fleetherd schedule ') + 'fleetherd schedule '.length);
+      const words = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+      const from = words.findIndex((w) => w.startsWith('--'));
+      const spec = REVERSE_COMMANDS.find((c) => c.usage.split(' ')[0] === 'schedule')!;
+      const opts: Record<string, string> = {};
+      for (let i = from; i < words.length; i += 2) {
+        const option = [...spec.options, CHANNEL_OPTION].find((o) => o.flags.split(' ').includes(words[i]!));
+        if (!option) throw new Error(`schedule has no option ${words[i]}`);
+        opts[optionKey(option)] = words[i + 1]!;
+      }
+      return spec.build(words.slice(0, from), opts);
+    };
+
+    it('is registered there by the command the refusal gives, copied as it is', async () => {
+      const r = await rig();
+      await r.inbound(WEB, 'hello');
+      const said = errorOf(await r.call({ ...later, channelId: 'main/t2' }));
+      expect(said).toMatch(/If it really has to run in web:main\/t2, .*fleetherd schedule add --channel main\/t2 --at \+3h /);
+      expect(said).not.toContain('this conversation');
+      expect(await r.call(copied(said))).toMatchObject({ ok: true });
+      expect(saved(r)).toEqual([expect.objectContaining({ conversation: T2_KEY, keepContext: '<why>' })]);
+    });
+
+    it('is moved there by the command an edit is refused with, copied as it is', async () => {
+      const r = await rig();
+      await r.inbound(WEB, 'hello');
+      const task = await added(r, { ...later, at: '+10m' });
+      const said = errorOf(await r.call({ kind: 'schedule-edit', id: task.id, at: '+3h', channelId: 'web:main/t2' }));
+      expect(said).toMatch(new RegExp(`If it really has to run in web:main/t2, .*fleetherd schedule edit ${task.id} --channel web:main/t2 --at \\+3h `));
+      expect(said).not.toContain('this conversation');
+      expect(saved(r)).toEqual([expect.objectContaining({ conversation: WEB_KEY })]);
+      expect(await r.call(copied(said))).toMatchObject({ ok: true });
+      expect(saved(r)).toEqual([expect.objectContaining({ id: task.id, conversation: T2_KEY, keepContext: '<why>' })]);
+    });
+
+    it('is this conversation when it names the one that asks, also for a task another registered', async () => {
+      const r = await rig(undefined, undefined, { config: cfgHosts });
+      await r.inbound(WEB, 'hello');
+      await onBox(r);
+      const mine = errorOf(await r.callFrom(WEB_KEY, { ...later, channelId: 'web:main/t1' }));
+      expect(mine).toMatch(/If it really has to run in this conversation, .*schedule add --channel web:main\/t1 /);
+      const task = await added(r, { ...later, at: '+10m' });
+      const taken = errorOf(await r.callFrom(BOX_KEY, { kind: 'schedule-edit', id: task.id, at: '+3h', agent: 'remote', channelId: 'web:main/tb' }));
+      expect(taken).toMatch(/If it really has to run in this conversation, .* --channel web:main\/tb /);
+    });
   });
 
   it('is one rule for the native tool, an agent on a host and a caller from outside, which hears of no command line', async () => {

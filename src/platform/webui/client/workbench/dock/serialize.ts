@@ -188,6 +188,12 @@ function validateGridNode(
   }
 }
 
+function validateSplit(raw: unknown): LayoutState['split'] {
+  if (!isPlainObject(raw) || typeof raw.room !== 'number' || typeof raw.editor !== 'number') return undefined;
+  const { room, editor } = raw;
+  return Number.isFinite(room) && editor > 0 && editor <= room ? { room, editor } : undefined;
+}
+
 export function validateLayoutState(raw: unknown): LayoutState | null {
   if (!isPlainObject(raw) || raw.v !== LAYOUT_SCHEMA_VERSION) return null;
 
@@ -214,6 +220,8 @@ export function validateLayoutState(raw: unknown): LayoutState | null {
     maximizedGroup = raw.maximizedGroup;
   }
 
+  const split = validateSplit(raw.split);
+
   return {
     v: LAYOUT_SCHEMA_VERSION,
     parts,
@@ -221,6 +229,7 @@ export function validateLayoutState(raw: unknown): LayoutState | null {
     panels,
     ...(activeGroup !== undefined ? { activeGroup } : {}),
     ...(maximizedGroup !== undefined ? { maximizedGroup } : {}),
+    ...(split ? { split } : {}),
   };
 }
 

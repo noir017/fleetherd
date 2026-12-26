@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type FakeAgentMode = 'ok' | 'rich' | 'slow' | 'prompt-error' | 'permission' | 'form' | 'withdraw' | 'exit' | 'refuse' | 'hang';
+export type FakeAgentMode = 'ok' | 'rich' | 'slow' | 'prompt-error' | 'permission' | 'form' | 'withdraw' | 'exit' | 'relay' | 'refuse' | 'hang';
 
 export const TEST_SECRET = 'e2e-test-secret-token';
 
@@ -24,6 +24,8 @@ export interface GatewayOptions {
   decide?: readonly string[];
   /** agents[].permissions of both agents: with `ask`, mode `permission` puts its request to the person. */
   permissions?: string;
+  /** The language of what the gateway itself writes. */
+  locale?: 'en' | 'zh-CN';
 }
 
 export interface GatewayHandle {
@@ -36,6 +38,8 @@ export interface GatewayHandle {
   readonly promptLogFile: string;
   setMode(mode: FakeAgentMode): void;
   readLogs(): string;
+  /** The same gateway, port and state in a new process. */
+  restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -131,6 +135,7 @@ function buildConfigYaml(params: {
   plugins?: readonly GatewayPluginOption[];
   decide?: readonly string[];
   permissions?: string;
+  locale?: string;
 }): string {
   const quote = (value: string): string => JSON.stringify(value);
   const pluginLines: string[] = [];
@@ -146,6 +151,7 @@ function buildConfigYaml(params: {
   const permissions = params.permissions ? [`    permissions: ${params.permissions}`] : [];
   return [
     'version: 1',
+    ...(params.locale ? [`locale: ${params.locale}`] : []),
     'platforms:',
     '  web:',
     '    type: webui',
@@ -272,19 +278,22 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
       plugins: options.plugins,
       decide: options.decide,
       permissions: options.permissions,
+      locale: options.locale,
     })
   );
 
   const logs: string[] = [];
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'start'], {
-    cwd: REPO_ROOT,
-    env: buildIsolatedEnv(homeDir, configPath),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  child.stdout?.on('data', (chunk: Buffer) => logs.push(chunk.toString('utf8')));
-  child.stderr?.on('data', (chunk: Buffer) => logs.push(chunk.toString('utf8')));
-
-  const tracked = { child, rootDir };
+  const run = (): ChildProcess => {
+    const started = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'start'], {
+      cwd: REPO_ROOT,
+      env: buildIsolatedEnv(homeDir, configPath),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    started.stdout?.on('data', (chunk: Buffer) => logs.push(chunk.toString('utf8')));
+    started.stderr?.on('data', (chunk: Buffer) => logs.push(chunk.toString('utf8')));
+    return started;
+  };
+  const tracked = { child: run(), rootDir };
   activeChildren.add(tracked);
 
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -292,12 +301,17 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
 
   const stop = async (): Promise<void> => {
     activeChildren.delete(tracked);
-    await stopChild(child);
+    await stopChild(tracked.child);
     fs.rmSync(rootDir, { recursive: true, force: true });
+  };
+  const restart = async (): Promise<void> => {
+    await stopChild(tracked.child);
+    tracked.child = run();
+    await waitForReady(baseUrl, tracked.child, readLogs, readyTimeoutMs);
   };
 
   try {
-    await waitForReady(baseUrl, child, readLogs, readyTimeoutMs);
+    await waitForReady(baseUrl, tracked.child, readLogs, readyTimeoutMs);
   } catch (err) {
     await stop();
     throw err;
@@ -313,6 +327,7 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
     promptLogFile,
     setMode: (mode: FakeAgentMode) => fs.writeFileSync(modeFile, mode),
     readLogs,
+    restart,
     stop,
   };
 }

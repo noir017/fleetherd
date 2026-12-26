@@ -11,15 +11,16 @@ export interface ButtonSpec {
 
 /** protocol.ts WebMessage.ask — mirrors src/types.ts AskCard. */
 export interface AskCard {
-  readonly variant: 'question' | 'permission' | 'form';
+  readonly variant: 'question' | 'permission' | 'form' | 'relay';
   readonly prompt: string;
+  readonly target?: { readonly title: string; readonly agent: string; readonly topic?: string };
   readonly detail?: string;
   readonly step?: { readonly n: number; readonly of: number };
   readonly options: readonly AskCardOption[];
   readonly multi: boolean;
   readonly acceptsText: boolean;
   readonly timeoutMin?: number;
-  readonly state: 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled';
+  readonly state: 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled' | 'sent' | 'failed';
   readonly picked?: readonly number[];
   readonly typed?: string;
   readonly reason?: string;

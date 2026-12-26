@@ -151,6 +151,8 @@ export interface TopicEditorQuickPickAdapter {
 
 export interface TopicEditorDeps {
   readonly getTopicInfo: (id: string) => TopicInfo | undefined;
+  /** A turn running in a topic under this one, at any depth: Stop ends those too. */
+  readonly hasTurnsBelow?: (id: string) => boolean;
   readonly getStreamState?: () => TopicStreamState;
   readonly getTopicTools?: (topic: TopicInfo) => readonly TopicEditorToolDescriptor[];
   readonly onToggleTopicTool?: (toolId: string, topicId: string) => void;

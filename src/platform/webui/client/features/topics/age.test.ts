@@ -85,6 +85,16 @@ describe('topics/age', () => {
     expect(topicAge(topics[0]!, topics)).toEqual({ at: 3000, run: true });
   });
 
+  it('finds a turn however many topics there are below, and ends on a loop', () => {
+    const topics: Topic[] = [
+      makeTopic({ id: 'root', parent: 'k0' }),
+      makeTopic({ id: 'k0', parent: 'root' }),
+      makeTopic({ id: 'deep', parent: 'k0', running: true, runningSince: 5000 }),
+      ...Array.from({ length: 400 }, (_, i) => makeTopic({ id: `k${i + 1}`, parent: 'root' })),
+    ];
+    expect(subtreeRun('root', topics)).toEqual({ busy: true, turns: true, since: 5000 });
+  });
+
   it('counts a topic below waiting on background work as busy, but not as a turn', () => {
     const topics: Topic[] = [
       makeTopic({ id: 'root' }),

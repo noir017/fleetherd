@@ -25,6 +25,7 @@ import {
   LAYOUT_STORAGE_KEY as SERIALIZE_LAYOUT_KEY,
   loadSavedLayout,
   resetSavedLayout,
+  saveLayout as writeSavedLayout,
 } from './dock/serialize.js';
 import { SplitView } from './dock/splitview.js';
 import { ActivityBarPart, type ActivityBarItem } from './parts/activity-bar.js';
@@ -51,6 +52,10 @@ export const MIN_EDITOR_WIDTH = 640;
 // The primary side bar's default width: a 1280px window with both activity bars still fits
 // 52 + 264 + 640 + 264 + 52 with the topic list kept open.
 export const SECONDARY_MIN_WIDTH = 264;
+/** What a drag, or a window too narrow for MIN_EDITOR_WIDTH, still leaves the editor. */
+const CENTER_MIN_WIDTH = 320;
+type SidePart = 'sidebar' | 'secondary';
+const DEFAULT_SIDE_WIDTHS: Readonly<Record<SidePart, number>> = { sidebar: 264, secondary: 480 };
 export const ACTIVITY_BAR_WIDTH = 52;
 export const STATUS_BAR_HEIGHT = 22;
 
@@ -188,7 +193,11 @@ export class WorkbenchShell implements Disposable {
   private _height: number;
   private _sidebarAutoCollapsed = false;
   private _dockReady = false;
-  private _secondaryNarrowedFrom: number | undefined;
+  /** The side bars' widths as a person set them, and as saved; a window short of room shows less and leaves these alone. */
+  private _sideWidths: Record<SidePart, number>;
+  /** What the last layout gave them, so that a width that differs is one somebody set since. */
+  private _shownWidths: Record<SidePart, number>;
+  private _split: LayoutState['split'];
   private _mobileNavSig = '';
   private _sideButtonsSig = '';
   private readonly _onDidChangeMobileNav = new Emitter<void>();
@@ -335,14 +344,14 @@ export class WorkbenchShell implements Disposable {
           element: this.sidebar.element,
           minSize: 180,
           maxSize: 480,
-          defaultSize: 264,
+          defaultSize: DEFAULT_SIDE_WIDTHS.sidebar,
           visible: true,
           priority: 'low',
         },
         {
           id: 'center',
           element: this._centerEl,
-          minSize: 320,
+          minSize: CENTER_MIN_WIDTH,
           defaultSize: 640,
           visible: true,
           priority: 'high',
@@ -352,12 +361,15 @@ export class WorkbenchShell implements Disposable {
           element: this.secondary.element,
           minSize: SECONDARY_MIN_WIDTH,
           maxSize: 720,
-          defaultSize: 480,
+          defaultSize: DEFAULT_SIDE_WIDTHS.secondary,
           visible: false,
           priority: 'normal',
         },
       ],
     });
+    const preferred = (part: SidePart): number => this._splitView.getPreferredPaneSize(part);
+    this._sideWidths = { sidebar: preferred('sidebar'), secondary: preferred('secondary') };
+    this._shownWidths = { ...this._sideWidths };
 
     this.dock = new DynamicDockEngine({
       doc: this._doc,
@@ -380,11 +392,7 @@ export class WorkbenchShell implements Disposable {
         secondary: this.secondary,
         panel: this.panel,
       },
-      partSizes: {
-        sidebar: this._splitView.getPreferredPaneSize('sidebar') || 264,
-        secondary: this._splitView.getPreferredPaneSize('secondary') || 480,
-        panel: this.panel.getHeight(),
-      },
+      partSizes: { ...this._sideWidths, panel: this.panel.getHeight() },
     });
     this.dock.getDndController().setEnabled(this._mode !== 'mobile');
     this._dockReady = true;
@@ -648,7 +656,8 @@ export class WorkbenchShell implements Disposable {
         this.dock.setPartVisible('secondary', true);
         this._fitDesktopSides();
       } else {
-        this._restoreSecondaryWidth();
+        // The dock remembers the width it closes a part at: the person's, not a narrowed one.
+        this._splitView.setPaneSize('secondary', this._sideWidths.secondary, false, false);
         this.dock.setPartVisible('secondary', false);
         this._maybeRestoreSidebar();
       }
@@ -697,7 +706,18 @@ export class WorkbenchShell implements Disposable {
   }
 
   saveLayout(): void {
-    this.dock.saveToStorage(this._storage);
+    const { parts, ...rest } = this.dock.toJSON();
+    const { sidebar, secondary } = this._sideWidths;
+    const state: LayoutState = {
+      ...rest,
+      parts: {
+        ...parts,
+        sidebar: { ...parts.sidebar, size: sidebar },
+        secondary: { ...parts.secondary, size: secondary },
+      },
+      ...(this._split ? { split: this._split } : {}),
+    };
+    writeSavedLayout(this._storage, state, LAYOUT_STORAGE_KEY);
   }
 
   restoreLayout(): boolean {
@@ -723,8 +743,9 @@ export class WorkbenchShell implements Disposable {
       resetSavedLayout(this._storage, LAYOUT_STORAGE_KEY);
       this._storage.remove(SPLIT_STORAGE_KEY);
       this._sidebarAutoCollapsed = false;
-      this._secondaryNarrowedFrom = undefined;
       this._splitView.resetSizes();
+      this._sideWidths = { ...DEFAULT_SIDE_WIDTHS };
+      this._split = undefined;
       this.dock.exitMaximized();
       this._collapseExtraGroups();
       this._restoreDefaultViewParts();
@@ -870,6 +891,8 @@ export class WorkbenchShell implements Disposable {
     const prevSuppress = this._suppressAutoSave;
     this._suppressAutoSave = true;
     try {
+      this._sideWidths = { sidebar: saved.parts.sidebar.size, secondary: saved.parts.secondary.size };
+      this._split = saved.split;
       this.dock.fromJSON(this._withCurrentTitles(saved));
       const panelHeight = this.dock.getPartSize('panel');
       if (panelHeight > 0) this.panel.setHeight(panelHeight);
@@ -1079,27 +1102,13 @@ export class WorkbenchShell implements Disposable {
     this._disposables.add(
       this.dock.onDidLayoutChange(() => {
         this._syncLayout();
-        if (this._autoSaveLayout && !this._suppressAutoSave && !this._pendingSavedLayout) {
-          this.saveLayout();
-        }
+        this._autoSave();
       }),
     );
 
-    this._disposables.add(
-      this._splitView.onDidUserResize(() => {
-        this._secondaryNarrowedFrom = undefined;
-      }),
-    );
-
-    this._disposables.add(
-      this._splitView.onDidChange(() => {
-        if (this._mode !== 'desktop') return;
-        const sb = this._splitView.getPreferredPaneSize('sidebar');
-        const sec = this._splitView.getPreferredPaneSize('secondary');
-        if (sb > 0) this.dock.setPartSize('sidebar', sb);
-        if (sec > 0) this.dock.setPartSize('secondary', sec);
-      }),
-    );
+    this._disposables.add(this._splitView.onDidChange(() => this._takeSetWidths()));
+    // Once, as the edge is let go: a drag fires onDidChange on every move.
+    this._disposables.add(this._splitView.onDidUserResize(() => this._autoSave()));
 
     this._disposables.add(
       addDisposableListener(this._backdrop, 'click', () => {
@@ -1162,30 +1171,46 @@ export class WorkbenchShell implements Disposable {
       }),
     );
   }
+
+  private _autoSave(): void {
+    if (this._autoSaveLayout && !this._suppressAutoSave && !this._pendingSavedLayout) this.saveLayout();
+  }
+
+  // Every layout but a drag's, a double-click's or setPartSize's goes through _syncLayout, so a width
+  // that changed outside it is one somebody set. The other side's, narrowed or not, is as it was.
+  private _takeSetWidths(): void {
+    if (this._mode !== 'desktop' || this._syncingLayout) return;
+    const [sidebar = 0, editor = 0, secondary = 0] = this._splitView.getSizes();
+    const now: Record<SidePart, number> = { sidebar, secondary };
+    let changed = false;
+    for (const part of ['sidebar', 'secondary'] as const) {
+      if (now[part] === 0 || now[part] === this._shownWidths[part]) continue;
+      this._sideWidths[part] = now[part];
+      this._shownWidths[part] = now[part];
+      changed = true;
+    }
+    if (!changed) return;
+    this._split = sidebar > 0 && secondary > 0 ? { room: sidebar + editor + secondary, editor } : undefined;
+  }
+
   /**
-   * Desktop with the secondary open: keep the editor at MIN_EDITOR_WIDTH by narrowing the secondary
-   * first (to its minimum) and collapsing the sidebar only when that is not enough; both come back
-   * as room returns. A sidebar the person just opened is never collapsed again (allowCollapse).
+   * Desktop with the secondary open: the editor keeps `_editorMin`, first by narrowing the secondary
+   * (`_fittedWidths`), and here by collapsing the sidebar when even its minimum is not enough; both
+   * come back as room returns. A sidebar the person just opened is never collapsed again (allowCollapse).
    */
   private _fitDesktopSides(allowCollapse = true): void {
     if (this._mode !== 'desktop' || !this.dock.isPartVisible('secondary')) return;
-    const wanted = this._secondaryNarrowedFrom ?? this._secondaryWidth();
-    const avail = Math.max(0, this._width - this._activityBarsWidth());
-    const roomBeside = avail - this._sidebarWidth() - MIN_EDITOR_WIDTH;
-    let width = wanted;
-    if (this.dock.isPartVisible('sidebar') || this._sidebarAutoCollapsed) {
-      if (roomBeside >= SECONDARY_MIN_WIDTH || !allowCollapse) {
-        if (this._sidebarAutoCollapsed) {
-          this._sidebarAutoCollapsed = false;
-          this.dock.setPartVisible('sidebar', true);
-        }
-        width = Math.max(SECONDARY_MIN_WIDTH, Math.min(wanted, roomBeside));
-      } else if (!this._sidebarAutoCollapsed) {
-        this._sidebarAutoCollapsed = true;
-        this.dock.setPartVisible('sidebar', false);
-      }
+    if (!this.dock.isPartVisible('sidebar') && !this._sidebarAutoCollapsed) return;
+    const room = Math.max(0, this._width - this._activityBarsWidth());
+    const fits = room - this._sideWidths.sidebar - this._editorMin(room) >= SECONDARY_MIN_WIDTH;
+    if (fits || !allowCollapse) {
+      if (!this._sidebarAutoCollapsed) return;
+      this._sidebarAutoCollapsed = false;
+      this.dock.setPartVisible('sidebar', true);
+    } else if (!this._sidebarAutoCollapsed) {
+      this._sidebarAutoCollapsed = true;
+      this.dock.setPartVisible('sidebar', false);
     }
-    this._setSecondaryWidth(width, wanted);
   }
 
   private _activityBarsWidth(): number {
@@ -1193,28 +1218,24 @@ export class WorkbenchShell implements Disposable {
     return this.isSecondaryActivityBarShown() ? 2 * ACTIVITY_BAR_WIDTH : ACTIVITY_BAR_WIDTH;
   }
 
-  private _sidebarWidth(): number {
-    return this._splitView.getPreferredPaneSize('sidebar') || this.dock.getPartSize('sidebar');
+  /**
+   * What the editor keeps beside both side bars: MIN_EDITOR_WIDTH, unless a person dragged it narrower
+   * and the window has not shrunk since. In a window of the very width they did it in, what they left it.
+   */
+  private _editorMin(room: number): number {
+    const split = this._split;
+    if (!split || room < split.room) return MIN_EDITOR_WIDTH;
+    return room === split.room ? split.editor : Math.min(split.editor, MIN_EDITOR_WIDTH);
   }
 
-  private _secondaryWidth(): number {
-    return this._splitView.getPreferredPaneSize('secondary') || this.dock.getPartSize('secondary');
-  }
-
-  private _setSecondaryWidth(width: number, wanted: number): void {
-    const next = Math.round(width);
-    this._secondaryNarrowedFrom = next < Math.round(wanted) ? Math.round(wanted) : undefined;
-    if (next !== Math.round(this._secondaryWidth())) {
-      this._splitView.setPaneSize('secondary', next, false, false);
-    }
-  }
-
-  // Before the dock hides the part, so the width it remembers is the person's, not the narrowed one.
-  private _restoreSecondaryWidth(): void {
-    const wanted = this._secondaryNarrowedFrom;
-    if (wanted === undefined) return;
-    this._secondaryNarrowedFrom = undefined;
-    this._splitView.setPaneSize('secondary', wanted, false, false);
+  /** The side widths a window with this much room shows; a closed side's is its own. */
+  private _fittedWidths(room: number, sbVisible: boolean, secVisible: boolean): Record<SidePart, number> {
+    const { sidebar, secondary } = this._sideWidths;
+    if (!secVisible) return { sidebar, secondary };
+    if (!sbVisible) return { sidebar, secondary: Math.min(secondary, room - CENTER_MIN_WIDTH) };
+    const left = Math.min(sidebar, room - SECONDARY_MIN_WIDTH - CENTER_MIN_WIDTH);
+    const beside = room - left - this._editorMin(room);
+    return { sidebar: left, secondary: Math.max(SECONDARY_MIN_WIDTH, Math.min(secondary, beside)) };
   }
 
   private _maybeRestoreSidebar(): void {
@@ -1252,9 +1273,11 @@ export class WorkbenchShell implements Disposable {
         this._splitView.setPaneVisible('secondary', secVisible, false);
         // The split view shrinks its low-priority panes first, so a window that narrowed would
         // squeeze the side bars while the editor kept its width: the editor takes what is left.
-        const sides = (sbVisible ? this._sidebarWidth() : 0) + (secVisible ? this._secondaryWidth() : 0);
-        this._splitView.setPaneSizes({ center: workW - sides });
+        const widths = this._fittedWidths(workW, sbVisible, secVisible);
+        const sides = (sbVisible ? widths.sidebar : 0) + (secVisible ? widths.secondary : 0);
+        this._splitView.setPaneSizes({ ...widths, center: workW - sides });
         this._splitView.layout(workW);
+        this._shownWidths = widths;
       }
 
       this._desktopShell.classList.toggle('is-sidebar-open', drawer && sbVisible);

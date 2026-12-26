@@ -289,6 +289,16 @@ describe('workbench/dock/serialize (pure node)', () => {
     expect(pruned.maximizedGroup).toBe('g1');
   });
 
+  it('keeps where the edges were left, and drops a split that makes no sense without dropping the layout', () => {
+    const mem = createMemoryStorage();
+    const sample = { ...makeSampleLayout(), split: { room: 1296, editor: 540 } };
+    expect(saveLayout(mem, sample)).toBe(true);
+    expect(loadSavedLayout(mem)).toEqual(sample);
+    for (const split of [null, 'x', { room: 1296 }, { room: 1296, editor: 0 }, { room: 500, editor: 540 }]) {
+      expect(validateLayoutState({ ...sample, split })).toEqual(makeSampleLayout());
+    }
+  });
+
   it('saves, loads, prunes, and resets layout under aa_layout for both StorageLike and StorageService', () => {
     const mem = createMemoryStorage();
     const sample = makeSampleLayout();

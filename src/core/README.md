@@ -228,10 +228,12 @@ first run, or between two in its window — is refused once, with a new session 
 `--keep-context "<why>"` as the way through; a reason is kept on the task (`keepContext`) for the card and
 `schedule show` for as long as there is such a gap. It looks at times alone: no harness, no agent's cache
 figures. `asker` says who gave the task: a person is never refused, and a caller from outside, which has no
-command line, is not told of the option. `editTask` asks again only when the edit changes the time, the
-session, the kind or the target, or gives a reason (`editedReason`), so renaming an old task never fails over
-it; a reason given before carries over within one conversation. `longGapOf` leaps from run to run by the limit
-rather than through every one, because croner costs about 1 ms a run and `* * * * *` has 1440 of them.
+command line, is not told of the option. The command it gives repeats the `--channel` as typed
+(`longGap.given`), and the sentence names the conversation meant when that is not the asker's own. `editTask`
+asks again only when the edit changes the time, the session, the kind or the target, or gives a reason
+(`editedReason`), so renaming an old task never fails over it; a reason given before carries over within one
+conversation. `longGapOf` leaps from run to run by the limit rather than through every one, because croner costs
+about 1 ms a run and `* * * * *` has 1440 of them.
 
 `countsAsFailure` says which runs ask for a person: a command that never finished always does, an exit
 code only where `--notify` names no condition, a notice when the run failed or was missed, and nothing

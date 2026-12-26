@@ -582,8 +582,12 @@ export class DaemonMenus {
     clearTimeout(pending.timer);
     if (pending.reminderTimer) clearTimeout(pending.reminderTimer);
     this.pendingAsks.delete(reqId);
-    pending.resolve(outcome);
-    this.retireAsk(pending, shown, pending.card && settledCard(pending.card, outcome, pending.labels, close));
+    const card = pending.card && settledCard(pending.card, outcome, pending.labels, close);
+    const redrawn = card !== undefined && pending.adapter.capabilities.editButtons;
+    pending.resolve(
+      redrawn && outcome?.kind === 'option' ? { ...outcome, redraw: (change) => this.retireAsk(pending, shown, { ...card, ...change }) } : outcome
+    );
+    this.retireAsk(pending, shown, card);
     return true;
   }
 

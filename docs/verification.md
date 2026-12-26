@@ -62,7 +62,7 @@ module's neighbours from the [index](#4-module-index), plus the E2E spec for the
 npm run build:assets
 npx playwright test -c test/e2e/webui/playwright.config.ts smoke.spec.ts   # 4 tests, ~22 s
 
-Specs live in `test/e2e/webui/` (`smoke`, `workbench`, `topic-window`, `split-topics`, `dock`,
+Specs live in `test/e2e/webui/` (`smoke`, `workbench`, `topic-window`, `split-topics`, `dock`, `side-widths`,
 `plugins`, `i18n-extras`, `wb2-*`); the whole suite is `npm run test:e2e` (one worker). A change to
 `src/remote/` also runs `npx vitest run src/remote/` with Go installed (33 tests, ~32 s).
 

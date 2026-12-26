@@ -1,8 +1,10 @@
 // Minimal ACP agent over stdio for Web UI e2e tests.
-// Behavior per request is read from $FAKE_MODE: ok | rich | slow | prompt-error | permission | form | refuse | hang.
+// Behavior per request is read from $FAKE_MODE: ok | rich | slow | prompt-error | permission | form | relay | refuse | hang.
 // While a permission request or a form of its own is open, `withdraw` has it taken back ($/cancel_request) and `exit` ends the process.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
 const agentId = process.env.FAKE_AGENT || 'alpha';
 const modeFile = process.env.FAKE_MODE || '';
@@ -103,6 +105,20 @@ function handlePrompt(msg, mode) {
     waitingForms.set(requestId, { sessionId, promptId: msg.id });
     send({ jsonrpc: '2.0', id: requestId, method: 'elicitation/create', params: { mode: 'form', sessionId, message: 'Sign in to example.com', requestedSchema: FORM } });
     withdrawWhenTold(requestId, waitingForms);
+    return;
+  }
+  if (mode === 'relay') {
+    // Sends what follows the first line to the topic that line names, and says what the command answered.
+    const [to, ...message] = prompt.split('\n');
+    const cli = fileURLToPath(new URL('../../../src/cli.ts', import.meta.url));
+    const run = spawn(process.execPath, ['--import', 'tsx', cli, 'sessions', 'send', to, '-'], { cwd: fileURLToPath(new URL('../../..', import.meta.url)) });
+    let said = '';
+    for (const out of [run.stdout, run.stderr]) out.on('data', (chunk) => (said += chunk));
+    run.stdin.end(message.join('\n'));
+    run.on('close', (code) => {
+      emitUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `relay (${code}): ${said.trim()}` } });
+      reply(msg.id, { stopReason: 'end_turn' });
+    });
     return;
   }
   if (mode === 'rich' || mode === 'slow') {

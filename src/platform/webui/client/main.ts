@@ -2803,7 +2803,6 @@ function applySyncToSession(
     transcript.scroll.clearView();
   }
   editor.refreshHeader();
-  syncSessionStopButton(rt, session);
 }
 
 function adoptCachedTopicMessages(rt: AppRuntime, session: TopicEditorSession, topicId: string): void {
@@ -2899,41 +2898,8 @@ function handleTopicsEvent(
     else void createTopic(rt);
   }
   rt.registry.refreshActivityBadges();
-  for (const session of state.sessions.values()) {
-    session.editor?.refreshHeader();
-    syncSessionStopButton(rt, session);
-  }
+  for (const session of state.sessions.values()) session.editor?.refreshHeader();
   scheduleStreamPlan(rt);
-}
-
-function syncSessionStopButton(rt: AppRuntime, session: TopicEditorSession): void {
-  const editor = session.editor;
-  if (!editor || !session.topicId) return;
-  const cur = topicById(rt.state, session.topicId);
-  const childRunning = hasRunningDescendant(rt.state.topics, session.topicId);
-  const showStop = Boolean(cur?.running || childRunning);
-  editor.els.stopBtn.hidden = !showStop;
-  if (childRunning && !cur?.running) {
-    editor.els.stopBtn.title = tr('composer.stopSubTitle');
-  } else {
-    editor.els.stopBtn.title = tr('composer.stopTitle');
-  }
-}
-
-function hasRunningDescendant(topics: readonly Topic[], rootId: string): boolean {
-  const seen = new Set<string>([rootId]);
-  let added = true;
-  while (added) {
-    added = false;
-    for (const t of topics) {
-      if (t.parent && seen.has(t.parent) && !seen.has(t.id)) {
-        if (t.running) return true;
-        seen.add(t.id);
-        added = true;
-      }
-    }
-  }
-  return false;
 }
 
 function handleReactEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'react' }>): void {
@@ -2960,7 +2926,6 @@ function handleTypingEvent(rt: AppRuntime, on: boolean, evTopic?: string): void 
     const editor = session.editor;
     if (!on) editor?.transcript?.codeBlocks.sweep();
     editor?.refreshHeader();
-    syncSessionStopButton(rt, session);
   }
   if (!on) rt.events.emit('topic.turnEnd', { topicId: targetTopic });
 }
@@ -3016,7 +2981,6 @@ function finishSessionResume(rt: AppRuntime, session: TopicEditorSession, visibl
   }
   syncOlderIndicator(session);
   rt.cacheService.scheduleSave(session.topicId);
-  syncSessionStopButton(rt, session);
   consumePendingJump(rt, session);
   maybeFillShortViewport(rt, session);
 }

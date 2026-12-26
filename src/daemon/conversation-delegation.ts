@@ -442,7 +442,7 @@ export class ConversationDelegation {
     const adapter = this.ctx.platforms.get(platformId);
     if (!adapter) throw new Error(`platform instance "${platformId}" is not running`);
     const state = this.ctx.ensureState(key, platformId, agentId);
-    if (this.turns.draining && state.merger.isIdle()) throw new Error('the gateway is restarting; send it again in a minute');
+    if (this.turns.draining && state.merger.isIdle()) throw new GatewayRestarting('the gateway is restarting; send it again in a minute');
     if (opts.forward) {
       // Posted first and awaited: the person must see the material before a task that refers to it.
       await adapter.sendMessage(address, `${opts.forward.heading}\n${opts.forward.text}`, { kind: 'report' });
@@ -469,6 +469,9 @@ export class ConversationDelegation {
     return !busy ? 'started' : joins ? 'joined' : 'queued';
   }
 }
+
+/** Refused only because the gateway is about to restart: the same call will do later. */
+export class GatewayRestarting extends Error {}
 
 function buildHandToMessage(opts: {
   platformId: string;
