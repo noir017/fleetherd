@@ -74,6 +74,7 @@ function makeDetail(runs: SchedulePanelRun[]): SchedulePanelTaskDetail {
     agentHosts: {},
     hosts: [],
     channels: [],
+    keepContextMs: 0,
     tz: 'UTC',
     shapes: { new: ['agent', 'model', 'cwd', 'timeout', 'at'], daily: ['agent'], fixed: ['agent'], bash: ['host'] },
   };

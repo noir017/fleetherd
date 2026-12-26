@@ -36,10 +36,11 @@ harness 自带的定时工具做不到的。
 fleetherd schedule add --at +3h --prompt "和上面的数字对比一下" --keep-context "要用刚才算出来的那张表"
 ```
 
-理由最多 200 字，写在任务卡片上，`schedule show` 里也有。`schedule` 工具没有这个参数，用工具登记被退回时，会告诉它该用哪条
+理由最多 200 字，写在任务卡片和网页的任务页上，`schedule show` 里也有。`schedule` 工具没有这个参数，用工具登记被退回时，会告诉它该用哪条
 命令，原来给的 `--channel` 也带上；从 [MCP 入口](external-mcp.md)来的程序没有命令行，只会被告知改用新会话。修改任务时，
 只有改了时间、会话方式、投递位置，或把命令改成提示词，才同样检查一次；以前写过的理由，只要任务还在原来的对话里就一直算数。
-早就登记好的任务不动，你自己在网页上新建和修改的也不检查。`--bash --wake` 和 `schedule background` 不在此列：它们是接着手上的活做。
+早就登记好的任务不动，你自己在网页上新建和修改的也不拦：选了**固定话题**、又隔得这么久时，表单只提醒一句会多花钱，照样能保存。
+`--bash --wake` 和 `schedule background` 不在此列：它们是接着手上的活做。
 
 50 分钟可以用 `/setting keep-context` 或在设置页里改（[config.yaml](configuration.md) 里的 `schedule.keepContextMs`），设成
 `off` 就什么都不检查。你用的模型缓存留多久，就设多久左右。所有智能体共用这一个值。

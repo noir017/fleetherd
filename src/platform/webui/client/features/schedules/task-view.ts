@@ -169,6 +169,9 @@ function summaryRows(o: TaskViewOptions): KvRow[] {
   rows.push(...runnerRows(o));
   const session = sessionValue(o);
   if (session) rows.push({ key: 'session', label: tr('taskPage.session'), value: session });
+  if (t.keepContext) {
+    rows.push({ key: 'keepContext', label: tr('taskPage.keepContext'), value: html`<span class="tp-kv-lines">${t.keepContext}</span>` });
+  }
   rows.push({ key: 'target', label: tr('taskPage.postsTo'), value: targetValue(o) });
   if (t.iterate) rows.push({ key: 'iterate', label: tr('taskPage.iterateShort'), value: iterateValue(o, t.iterate) });
   rows.push({

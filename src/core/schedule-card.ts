@@ -420,7 +420,7 @@ const BRIEF_VERBS: ReadonlySet<TaskCardVerb> = new Set(['paused', 'resumed', 're
 export function cardText(card: ScheduleCard, locale: Locale = 'en'): string {
   const row = (key: ScheduleCardRowKey): string[] => {
     const r = card.rows.find((x) => x.key === key);
-    return r ? [rowLine(r.label, r.value, locale)] : [];
+    return r ? [rowLine(r.label, r.value.replace(/\s*\n\s*/g, ' '), locale)] : [];
   };
   const header = `⏰ ${card.title} — \`#${card.id}\` **${card.name}**`;
   if (card.changes?.length === 0) return [header, card.words.noChanges, card.footer].join('\n');

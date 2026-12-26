@@ -105,6 +105,8 @@ export interface SchedulePanelTask {
   wakeMax?: number;
   wakes?: number;
   expiresAt?: number;
+  /** Why a fixed-session prompt runs in its conversation although it comes long after (`--keep-context`). */
+  keepContext?: string;
 }
 
 export type SchedulePanelAction = 'pause' | 'resume' | 'run' | 'remove' | 'tags';
@@ -377,6 +379,8 @@ export interface SchedulePanelFormContext {
   iterates?: Array<{ id: string; name: string; project: string }>;
   tz: string;
   agent: string;
+  /** `schedule.keepContextMs`: past this, the form says what a fixed session costs. 0 never does. */
+  keepContextMs: number;
 }
 
 export interface SchedulePanelTaskDetail extends SchedulePanelFormContext {

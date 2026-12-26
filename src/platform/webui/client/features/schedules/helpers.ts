@@ -9,6 +9,7 @@ import type {
 } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import type { ScheduleTargetRequest } from '../../../protocol.js';
+import { FIXED_SESSION_WINDOW_MS, longGapOf, parseWhen } from '../../../../../core/schedule-time.js';
 import {
   compareIndexLabels,
   type FilterBarGroup,
@@ -899,6 +900,12 @@ function diffBodyAndSession(
   if (isNew || turned || values.session !== prev.session) out.session = values.session;
 }
 
+function targetChanged(detail: TaskPageDetail, target: ScheduleTargetRequest, topics: readonly TopicInfo[]): boolean {
+  if ('channel' in target) return target.channel !== detail.fields.target;
+  const own = detail.task?.targetTopic;
+  return target.topic !== (own && topics.some((t) => t.id === own) ? own : '');
+}
+
 function diffTargetAndTags(
   detail: TaskPageDetail,
   values: TaskFormValues,
@@ -908,10 +915,7 @@ function diffTargetAndTags(
 ): string | null {
   const target = resolveTargetRequest(values);
   if (!target) return tr('taskPage.targetErr');
-  const targetId = detail.task?.targetTopic;
-  const ownTopic = targetId && topics.some((t) => t.id === targetId) ? targetId : '';
-  const targetChanged = 'topic' in target ? target.topic !== ownTopic : target.channel !== detail.fields.target;
-  if (isNew || targetChanged) out.target = target;
+  if (isNew || targetChanged(detail, target, topics)) out.target = target;
 
   const tags = parseTagList(values.tags);
   const prevTags = detail.task?.tags ?? [];
@@ -964,6 +968,22 @@ export function buildTaskEditDiff(
   if (tailErr) return { error: tailErr };
 
   return { edit: out };
+}
+
+/**
+ * Whether the form's prompt comes back to its conversation so long after that all of it is paid for again. The rule is
+ * the gateway's (`longGapOf`), and so is the window it looks at: a task that stays where it is keeps its own.
+ */
+export function comesBackLate(detail: TaskPageDetail, values: TaskFormValues, topics: readonly TopicInfo[], now: number): boolean {
+  // Not `<= 0`: a gateway from before this field sends none.
+  if (!(detail.keepContextMs > 0) || resolveFormShape(values.kind, values.session) !== 'fixed') return false;
+  const when = parseWhen({ tz: values.tz.trim(), ...(values.whenMode === 'at' ? { at: values.at } : { cron: values.cron }) }, { now, defaultTz: detail.tz });
+  if ('error' in when) return false;
+  const task = detail.task;
+  const target = resolveTargetRequest(values);
+  const stays = task?.kind === 'agent' && task.session === 'fixed' && target !== null && !targetChanged(detail, target, topics);
+  const expiresAt = (stays ? task.expiresAt : undefined) ?? now + FIXED_SESSION_WINDOW_MS;
+  return longGapOf({ when, expiresAt }, now, detail.keepContextMs) !== undefined;
 }
 
 export function isFormDirty(

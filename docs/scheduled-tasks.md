@@ -46,11 +46,12 @@ and runs there like any other:
 fleetherd schedule add --at +3h --prompt "Compare with the numbers above" --keep-context "it needs the table we just worked out"
 ```
 
-The reason, at most 200 characters, is on the task's card and in `schedule show`. The `schedule` tool has no such parameter, so
+The reason, at most 200 characters, is on the task's card, on its page in the web UI and in `schedule show`. The `schedule` tool has no such parameter, so
 an agent that used it is told the command, with the `--channel` it gave; a program on the [MCP entrance](external-mcp.md) has
 no command line and is told only of the new session. An edit is checked the same way when it changes the time, the session,
 where the task posts, or turns a command into a prompt, and a reason given before stands while the task stays in its
-conversation. Tasks registered earlier are left as they are, and so is what you add or change on the web page. `--bash --wake`
+conversation. Tasks registered earlier are left as they are, and so is what you add or change on the web page: with **In its topic** and runs that
+far apart, the form says what it costs, and saves the task all the same. `--bash --wake`
 and `schedule background` are not checked: they go on with work already in hand.
 
 Change the 50 minutes under `/setting keep-context` or on the settings page (`schedule.keepContextMs` in

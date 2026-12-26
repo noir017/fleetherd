@@ -43,6 +43,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `schedule-time.ts` | When a task runs, from its cron or one time alone, and the rule on long gaps. The web UI's page bundles it, so it imports nothing a browser has not got |
 | `schedule-result.ts` | What a run of a scheduled task puts on an iteration's list: the end of a command's output, the beginning of an agent's reply |
 | `iterate-list.ts` | What is on an iteration's list, as types: the states and sources of an entry, and what a queued one waits for |
 | `iterate-record.ts` | What stays on record of a job: what was asked, each step with its times and reasons, the short form the state keeps, and the steps as text |
@@ -233,7 +234,8 @@ command line, is not told of the option. The command it gives repeats the `--cha
 asks again only when the edit changes the time, the session, the kind or the target, or gives a reason
 (`editedReason`), so renaming an old task never fails over it; a reason given before carries over within one
 conversation. `longGapOf` leaps from run to run by the limit rather than through every one, because croner costs
-about 1 ms a run and `* * * * *` has 1440 of them.
+about 1 ms a run and `* * * * *` has 1440 of them. It is in `schedule-time.ts` because the task form asks it too, in the
+browser: there a person is told what a long gap costs and saves the task all the same.
 
 `countsAsFailure` says which runs ask for a person: a command that never finished always does, an exit
 code only where `--notify` names no condition, a notice when the run failed or was missed, and nothing

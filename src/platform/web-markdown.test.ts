@@ -513,6 +513,16 @@ describe('web-markdown: a scheduled task\'s card', () => {
     expect(html).not.toContain('/setting');
   });
 
+  it('shows the reason an agent gave for staying in its conversation as it wrote it', () => {
+    const why = 'needs <b>the table</b> & `a*b*c`\n  <script>alert(1)</script> **now**';
+    const label = 'Why in this conversation';
+    const shown = 'needs &lt;b&gt;the table&lt;/b&gt; &amp; `a*b*c`\n  &lt;script&gt;alert(1)&lt;/script&gt; **now**';
+    expect(renderWebScheduleCard(card({ rows: [{ key: 'keepContext', label, value: why }] }))).toContain(`<div class="sc-v">${shown}</div>`);
+    const changed = renderWebScheduleCard(card({ verb: 'updated', changes: [label], rows: [{ key: 'keepContext', label, value: why, changed: true, was: '**x**' }] }));
+    expect(changed).toContain('<span class="sc-was">**x**</span>');
+    expect(changed).toContain(`<span class="sc-now">${shown}</span>`);
+  });
+
   it('escapes every string it was given, and reads no markdown in the text', () => {
     const html = renderWebScheduleCard(
       card({

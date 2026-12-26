@@ -45,6 +45,7 @@ function detail(t: SchedulePanelTask, extra: Partial<SchedulePanelTaskDetail> = 
     channels: [],
     shapes: { new: [], daily: [], fixed: [], bash: [] },
     tz: t.tz ?? 'UTC',
+    keepContextMs: 0,
     agent: 'cc',
     fields: { name: t.name, cron: t.cron, tz: t.tz ?? 'UTC', target: t.target, ...(t.kind === 'bash' ? { command: t.detail } : { prompt: t.detail }) },
     runs: [],
@@ -90,6 +91,18 @@ describe('features/schedules task page view', () => {
   afterEach(() => {
     setLocale('en');
     document.body.innerHTML = '';
+  });
+
+  it('says why a fixed session was kept on, as the agent wrote it, and has no such row without a reason', () => {
+    const why = `needs <b>the table</b>\n  <img src=x onerror=alert(1)> ${'x'.repeat(120)}`;
+    const { root } = paint(detail(task({ session: 'fixed', keepContext: why })));
+    const dd = root.querySelector('.tp-kv [data-kv="keepContext"] dd')!;
+    expect(dd.textContent).toBe(why);
+    expect(dd.querySelector('b, img')).toBeNull();
+    expect(root.querySelector('.tp-kv [data-kv="keepContext"] dt')!.textContent).toBe('Why there');
+    setLocale('zh-CN');
+    expect(paint(detail(task({ session: 'fixed', keepContext: why }))).root.querySelector('[data-kv="keepContext"] dt')!.textContent).toBe('固定的理由');
+    expect(kv(paint(detail(task({ session: 'fixed' }))).root, 'keepContext')).toBeUndefined();
   });
 
   it('sums a task up as label and value pairs, the id line last', () => {

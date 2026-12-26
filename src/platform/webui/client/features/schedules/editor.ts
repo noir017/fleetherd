@@ -36,6 +36,7 @@ import {
 } from './describe.js';
 import {
   buildTaskEditDiff,
+  comesBackLate,
   formatDueIn,
   formatLastRunShort,
   initialFormValues,
@@ -656,6 +657,7 @@ function renderFormContent(
   topics: readonly TopicInfo[],
   timeZones: readonly string[],
   models: ModelField,
+  late: boolean,
   onPatch: (patch: Partial<TaskFormValues>) => void,
   onPresetChange: (next: QuickPresetState) => void,
   onSubmit: () => void,
@@ -734,7 +736,8 @@ function renderFormContent(
                 onChange: (v) => onPatch({ session: v === 'daily' || v === 'fixed' ? v : 'new' }),
               })}
             </div>
-            <div class="tp-hint">${sessionHintText(shape)}</div>`
+            <div class="tp-hint">${sessionHintText(shape)}</div>
+            ${late ? html`<div class="tp-hint tp-late">${tr('taskPage.sessionLateHint')}</div>` : nothing}`
         : nothing}
       ${renderFormRuntimeFields(detail, values, keeps, models, onPatch)}
     </div>
@@ -799,6 +802,8 @@ class ScheduleEditor implements ScheduleEditorController {
   private _disposed = false;
   private _promptOpen = false;
   private readonly _modelLists = new Map<string, AgentModelChoices | 'loading'>();
+  /** The last answer of `comesBackLate`, and what it was asked. */
+  private _late: { readonly asked: string; readonly late: boolean } | null = null;
 
   constructor(ctx: PluginContext, store: SchedulesStore, deps: SchedulesPluginDeps) {
     this._ctx = ctx;
@@ -814,6 +819,11 @@ class ScheduleEditor implements ScheduleEditorController {
 
   init(params: unknown, ctxInit: SchedulePanelInitContext): void {
     this._panelCtx = ctxInit;
+    this._disposables.add(
+      ctxInit.api.onDidVisibilityChange((visible) => {
+        if (visible && this._mode !== 'view' && this._formValues) void this._readChoices();
+      }),
+    );
     this._applyParams(params);
   }
 
@@ -927,13 +937,24 @@ class ScheduleEditor implements ScheduleEditorController {
     this._paint();
   }
 
-  /** The iterations there are by now: the page may have been open since before one was made. Nothing typed is touched. */
-  private async _readIterates(id: string): Promise<void> {
+  /** The iterations and the limit on long gaps as they are by now: the page may have been open since before either changed. Nothing typed is touched. */
+  private async _readChoices(): Promise<void> {
+    const { _taskId: id, _mode: mode } = this;
     const res = await this._store.fetchNewForm();
-    if (this._disposed || !res.ok || !this._detail || this._taskId !== id || this._mode !== 'edit') return;
+    if (this._disposed || !res.ok || !this._detail || this._taskId !== id || this._mode !== mode) return;
     const { iterates: _before, ...detail } = this._detail;
-    this._detail = { ...detail, ...(res.detail.iterates ? { iterates: res.detail.iterates } : {}) };
+    const { iterates, keepContextMs } = res.detail;
+    this._detail = { ...detail, keepContextMs, ...(iterates ? { iterates } : {}) };
     this._paint();
+  }
+
+  /** Remembered for the minute: a cron costs some 15 ms to go through, more on a phone, and every key typed paints. */
+  private _comesBackLate(detail: TaskPageDetail, values: TaskFormValues, topics: readonly TopicInfo[], nowMs: number): boolean {
+    const { kind, session, whenMode, cron, at, tz, targetKind, targetOther } = values;
+    const minute = Math.floor(nowMs / 60_000);
+    const asked = JSON.stringify([detail.keepContextMs, detail.task?.expiresAt, kind, session, whenMode, cron, at, tz, targetKind, targetOther, minute]);
+    if (this._late?.asked !== asked) this._late = { asked, late: comesBackLate(detail, values, topics, nowMs) };
+    return this._late.late;
   }
 
   private async _loadNewForm(): Promise<void> {
@@ -978,7 +999,7 @@ class ScheduleEditor implements ScheduleEditorController {
       if (this._formValues) this._preset = parseQuickPreset(this._formValues.cron);
       this._notice = null;
       this._paint();
-      void this._readIterates(task.id);
+      void this._readChoices();
       return;
     }
     if (action === 'remove') {
@@ -1127,6 +1148,7 @@ class ScheduleEditor implements ScheduleEditorController {
         topics,
         this._timeZones,
         this._modelField(this._formValues.agent),
+        this._comesBackLate(this._detail, this._formValues, topics, nowMs),
         (patch) => {
           if (!this._formValues) return;
           this._formValues = { ...this._formValues, ...patch };

@@ -180,6 +180,7 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       iterations: deps.iterates?.deps.store.list() ?? [],
       tz: schedules.defaultZone(),
       agent: cfg.routing.default,
+      keepContextMs: cfg.schedule.keepContextMs,
     });
   };
   const detail = (id: string): SchedulePanelTaskDetail | undefined => {

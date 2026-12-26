@@ -515,6 +515,8 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
 .sc-r{display:contents}
 .sc-k{color:var(--fh-fg-dim);white-space:nowrap}
 .sc-v{min-width:0;color:var(--fh-fg);overflow-wrap:anywhere}
+.sc-r[data-f="keepContext"]>.sc-v{white-space:pre-wrap}
+@media (max-width:639px){.sc-r[data-f="keepContext"]>*{grid-column:1/-1}}
 .sc-b{padding-top:7px;border-top:1px solid var(--fh-line)}
 .sc-b>.sc-k{margin-bottom:3px}
 .sc-x{color:var(--fh-fg);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}

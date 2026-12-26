@@ -262,12 +262,14 @@ export function renderWebScheduleCard(card: ScheduleCard): string {
 }
 
 function scheduleRow(r: ScheduleCard['rows'][number], changedWord: string): string {
+  // An agent's own words, shown as it wrote them (transcript.css keeps their lines); the rest is the gateway's markdown.
+  const valueOf = r.key === 'keepContext' ? escapeHtml : inlineValue;
   const mark = r.changed === true ? ' chg' : r.changed === false ? ' same' : '';
   const tag = r.changed ? `<span class="sc-tag">${escapeHtml(changedWord)}</span>` : '';
   const value =
     r.was !== undefined
-      ? `<span class="sc-was">${inlineValue(r.was)}</span><span class="sc-arr">${icon('arrowRight')}</span><span class="sc-now">${inlineValue(r.value)}</span>`
-      : inlineValue(r.value);
+      ? `<span class="sc-was">${valueOf(r.was)}</span><span class="sc-arr">${icon('arrowRight')}</span><span class="sc-now">${valueOf(r.value)}</span>`
+      : valueOf(r.value);
   return `<div class="sc-r${mark}" data-f="${escapeHtml(r.key)}"><div class="sc-k">${escapeHtml(r.label)}${tag}</div><div class="sc-v">${value}</div></div>`;
 }
 

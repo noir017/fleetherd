@@ -107,12 +107,18 @@ describe('the web UI task panel', () => {
     expect(view.running).toBe(true);
   });
 
+  it('says why a fixed session comes back to its conversation long after, where a reason was given', () => {
+    const t = task({ cron: '0 8 * * *', prompt: 'x', session: 'new' });
+    expect(panelTask({ ...t, keepContext: 'a\n<b>' }, NOW, false, 'web').keepContext).toBe('a\n<b>');
+    expect(panelTask(t, NOW, false, 'web')).not.toHaveProperty('keepContext');
+  });
+
   it('exposes wake fields on panelTask, panelTaskDetail, and panel input mappers', () => {
     const t = { ...task({ cron: '*/5 * * * *', bash: 'check', wakeOn: 'nonzero', wakeMax: 4 }), wakes: 1 };
     const view = panelTask(t, NOW, false, 'web');
     expect(view.run).toBe('bash · 10m · wake (nonzero, 1/4)');
 
-    const form = panelForm({ agents: [{ id: 'cc' }], hosts: [], channels: [], instance: 'web', tz: 'Asia/Shanghai', agent: 'cc' });
+    const form = panelForm({ agents: [{ id: 'cc' }], hosts: [], channels: [], instance: 'web', tz: 'Asia/Shanghai', agent: 'cc', keepContextMs: 0 });
     const detail = panelTaskDetail(t, { now: NOW, running: false, instance: 'web', form, laneOf: () => undefined });
     expect(detail.fields).toMatchObject({ wake: true, wakeOn: 'nonzero', wakeMax: 4 });
     expect(panelEditInput({ wake: false })).toEqual({ wake: false });
@@ -223,6 +229,7 @@ describe("the web UI task page", () => {
     instance: 'web',
     tz: 'Asia/Shanghai',
     agent: 'cc',
+    keepContextMs: 3_000_000,
   });
   const ctx: PanelDetailContext = { now: NOW, running: false, instance: 'web', form, laneOf: (k) => lanes[k] };
 
@@ -236,7 +243,7 @@ describe("the web UI task page", () => {
       { id: 'web2:main/t1', title: 'another web UI' },
     ]);
     expect(form.shapes).toEqual(SHAPE_SETTINGS);
-    expect(form).toMatchObject({ tz: 'Asia/Shanghai', agent: 'cc' });
+    expect(form).toMatchObject({ tz: 'Asia/Shanghai', agent: 'cc', keepContextMs: 3_000_000 });
   });
 
   it('hands the form the raw values, where the task posts, and the choices', () => {

@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SchedulePanelTask } from '../../../../workbench.js';
+import { buildTask } from '../../../../../core/schedule.js';
+import type { SchedulePanelFormContext, SchedulePanelTask } from '../../../../workbench.js';
 import { setLocale } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
 import {
   aboveFold,
   buildFilterGroups,
   buildTaskEditDiff,
+  comesBackLate,
+  createNewTaskDetail,
   filterAndSortTasks,
   groupSessionsByTask,
   groupTasks,
@@ -14,6 +17,7 @@ import {
   taskAgentOf,
   taskFailStreak,
   taskRecentRuns,
+  type TaskFormValues,
 } from './helpers.js';
 import type { TaskPageDetail } from './types.js';
 
@@ -235,6 +239,68 @@ describe('features/schedules helpers', () => {
     const ids = (dir: 'asc' | 'desc') => filterAndSortTasks(tasks, { q: '', sel: {}, sort: 'priority', dir }, []).map((t) => t.id);
     expect(ids('asc')).toEqual(['b', 'a', 'd', 'c']);
     expect(ids('desc')).toEqual(['c', 'a', 'd', 'b']);
+  });
+
+  describe('a fixed session that comes back to its conversation long after', () => {
+    const NOW = Date.UTC(2026, 8, 30, 2, 0, 0); // 10:00 in Shanghai
+    const HOUR = 3_600_000;
+    const form = {
+      agents: ['cc'],
+      agentHosts: {},
+      hosts: [],
+      channels: [],
+      shapes: { new: ['agent', 'at'], daily: ['agent'], fixed: ['agent', 'at'], bash: ['cwd', 'at'] },
+      tz: 'Asia/Shanghai',
+      agent: 'cc',
+      keepContextMs: 50 * 60_000,
+    } as unknown as SchedulePanelFormContext;
+    const topics = [{ id: 't1', title: 'one', lastAt: NOW }, { id: 't2', title: 'two', lastAt: NOW }] as TopicInfo[];
+    const late = (values: Partial<TaskFormValues>, detail = createNewTaskDetail(form), now = NOW): boolean =>
+      comesBackLate(detail, { ...initialFormValues(detail, topics, 't1'), session: 'fixed', ...values }, topics, now);
+    const at = (wall: string): Partial<TaskFormValues> => ({ whenMode: 'at', at: `2026-09-30T${wall}` });
+
+    it('is what the gateway would ask an agent the reason for', () => {
+      const target = { platform: 'web', address: { channel: 'main', thread: 't1' } };
+      const from = { key: 'web#main#t1', platform: 'web', agent: 'cc' };
+      const asked = (when: { at?: string; cron?: string }): boolean =>
+        !buildTask(
+          { prompt: 'x', ...when },
+          { now: NOW, id: 'a1b2c3', defaultTz: form.tz, agents: ['cc'], from, target, canOpenTopic: true, targetConversation: { key: from.key }, longGap: { limitMs: form.keepContextMs, asker: 'agent' } },
+        ).ok;
+      const crons = ['*/30 * * * *', '* * * * *', '0 */3 * * *', '15 * * * *', '*/30 10-12 * * *', '30 10 * * *; 0 11 * * *; 30 11 * * *', '0 9 * * *'];
+      expect(crons.map((cron) => [cron, late({ cron })])).toEqual(crons.map((cron) => [cron, asked({ cron })]));
+      expect(crons.map((cron) => late({ cron }))).toEqual([false, false, true, true, true, false, true]);
+      const times = ['10:10', '10:50', '10:51', '13:00'];
+      expect(times.map((t) => late(at(t)))).toEqual(times.map((t) => asked({ at: `2026-09-30 ${t}` })));
+      expect(times.map((t) => late(at(t)))).toEqual([false, false, true, true]);
+    });
+
+    it('is read in the zone the form names, and not at all where the time is not one yet', () => {
+      expect(late({ ...at('11:10'), tz: 'Asia/Tokyo' })).toBe(false);
+      expect(late({ ...at('11:10'), tz: 'Asia/Shanghai' })).toBe(true);
+      for (const values of [{ cron: '' }, { cron: '0 */3 *' }, at(''), at('09:00'), { cron: '0 */3 * * *', tz: 'Nowhere' }]) {
+        expect(late(values as Partial<TaskFormValues>), JSON.stringify(values)).toBe(false);
+      }
+    });
+
+    it('is no other session, no command, and nothing under a longer limit or none', () => {
+      const cron = '0 */3 * * *';
+      expect(late({ cron, session: 'new' })).toBe(false);
+      expect(late({ cron, session: 'daily' })).toBe(false);
+      expect(late({ cron, kind: 'bash', bashSession: 'fixed', wake: true })).toBe(false);
+      expect(late(at('13:00'), createNewTaskDetail({ ...form, keepContextMs: 4 * HOUR }))).toBe(false);
+      expect(late(at('13:00'), createNewTaskDetail({ ...form, keepContextMs: 0 }))).toBe(false);
+      const { keepContextMs: _none, ...older } = form;
+      expect(late(at('13:00'), createNewTaskDetail(older as SchedulePanelFormContext))).toBe(false);
+    });
+
+    it('looks at the window the task has left, and at a new one once it is moved', () => {
+      const task = makeTask({ id: 'f1', session: 'fixed', targetTopic: 't1', expiresAt: NOW + 2 * HOUR });
+      const fields = { name: 'f', cron: '*/30 10-12 * * *', tz: form.tz, prompt: 'x', agent: 'cc', session: 'fixed', target: 'web:main/t1' };
+      const detail = { ...createNewTaskDetail(form), task, fields } as TaskPageDetail;
+      expect(late({}, detail)).toBe(false);
+      expect(late({ targetKind: 'topic:t2' }, detail)).toBe(true);
+    });
   });
 
   it('reads the form priority as a whole number, empty as 0, and sends it only when it changed', () => {
