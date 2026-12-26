@@ -63,9 +63,9 @@ If a plugin fails to load, validate, register, or activate, the error is isolate
 Key capabilities on `ctx: PluginContext`:
 
 - `ctx.subscriptions`: `DisposableStore` disposed automatically when the plugin deactivates. Contributions registered through `ctx.*` are tracked here automatically.
-- `ctx.views.register({ id, title, icon?, part, component, when? })`: Register a view in `'sidebar'`, `'secondary'`, or `'panel'`.
+- `ctx.views.register({ id, title, icon?, part, component, when? })`: Register a view in `'sidebar'`, `'secondary'`, or `'panel'`. `title` is a string, or a function returning one, which is asked again when the page's language changes: `title: () => ctx.i18n.t('title')`.
 - `ctx.editors.register({ kind, component, title })` / `ctx.editors.open(kind, input, opts?)`: Register and open custom editors in the center editor area.
-- `ctx.topicTools.register({ id, title, icon, defaultPart, available, component })`: Register a topic-scoped tool that follows the focused topic.
+- `ctx.topicTools.register({ id, title, icon, defaultPart, available, component })`: Register a topic-scoped tool that follows the focused topic. `title` as for a view.
 - `ctx.activity.register({ id, title, icon, view, badge?, quietBadge?, order? })`: Add an icon to the activity bar to reveal a view. With `quietBadge: true` its badge shows on that icon only, never on the button that opens a hidden right bar or on the phone's **More** tab.
 - `ctx.statusBar.register({ id, align, order?, render, onClick? })`: Add a left- or right-aligned status bar item.
 - `ctx.commands.register(id, run, meta?)` / `ctx.commands.execute(id, ...args)`: Register and invoke workbench commands (optionally with `keybinding`).

@@ -63,9 +63,9 @@ platforms:
 `ctx: PluginContext` 核心能力：
 
 - `ctx.subscriptions`：`DisposableStore`，插件停用时自动释放；通过 `ctx.*` 注册的贡献会自动纳入其中。
-- `ctx.views.register({ id, title, icon?, part, component, when? })`：在 `'sidebar'`、`'secondary'` 或 `'panel'` 注册视图。
+- `ctx.views.register({ id, title, icon?, part, component, when? })`：在 `'sidebar'`、`'secondary'` 或 `'panel'` 注册视图。`title` 是字符串，也可以是返回字符串的函数，切换界面语言时会重新取一次：`title: () => ctx.i18n.t('title')`。
 - `ctx.editors.register({ kind, component, title })` / `ctx.editors.open(kind, input, opts?)`：在中间编辑区注册和打开自定义编辑器。
-- `ctx.topicTools.register({ id, title, icon, defaultPart, available, component })`：注册跟随当前聚焦话题的话题工具视图。
+- `ctx.topicTools.register({ id, title, icon, defaultPart, available, component })`：注册跟随当前聚焦话题的话题工具视图。`title` 的写法和视图一样。
 - `ctx.activity.register({ id, title, icon, view, badge?, quietBadge?, order? })`：在导航条注册图标并绑定目标视图。`quietBadge: true` 时角标只显示在这个图标上，不会带到打开隐藏右侧栏的那个按钮或手机的 **More** 标签上。
 - `ctx.statusBar.register({ id, align, order?, render, onClick? })`：在底部状态栏左侧或右侧注册状态项。
 - `ctx.commands.register(id, run, meta?)` / `ctx.commands.execute(id, ...args)`：注册和执行工作台命令（可附带 `keybinding`）。
