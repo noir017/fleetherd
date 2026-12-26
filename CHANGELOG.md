@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.123.0] - 2026-12-27
+
 ### Added
 
 - **Codex agents signed in with ChatGPT now show their 5-hour and weekly quota (and any USD monthly spend cap) in the status strip.** `codex-acp` pushes `quota/status_update` and answers `quota/status` over ACP at zero token cost; the gateway now reads both, shares the reading across conversations using the same Codex home, announces refills automatically, and applies the same quota floor in iterations.
