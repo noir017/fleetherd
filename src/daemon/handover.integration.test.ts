@@ -562,7 +562,8 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     sessions.push(s1);
     await turn(s1, 'hello');
     let answerFirst: ((a: PermissionAnswer) => void) | undefined;
-    void s1.runTurn({ sessionToken: 'tok', prompt }, { ...collector().handlers, onPermission: () => new Promise((r) => (answerFirst = r)) });
+    let calledOff: AbortSignal | undefined;
+    void s1.runTurn({ sessionToken: 'tok', prompt }, { ...collector().handlers, onPermission: (_req, withdrawn) => ((calledOff = withdrawn), new Promise((r) => (answerFirst = r))) });
     for (let i = 0; i < 100 && !answerFirst; i++) await new Promise((r) => setTimeout(r, 20));
     expect(answerFirst).toBeDefined();
     expect(s1.turnSurvivesRestart?.()).toBe(true);
@@ -571,6 +572,9 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     // Too late: the card this process put up goes with it, and whatever it says reaches no one.
     answerFirst!({ kind: 'selected', optionId: 'reject' });
     const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+    // Its agent goes on: letting go of it is not its end.
+    s1.dispose();
+    expect(calledOff!.aborted).toBe(false);
     const { flushed: _f, ...plain } = agent;
 
     const next = gateway(cfg, hosts);
@@ -593,6 +597,28 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     );
     expect(asked).toEqual(['rm -rf build']);
     expect(c2.text()).toBe(`answers=["${answer}"]`);
+  }, 60_000);
+
+  it('a permission the agent waits on is called off once its process on the host ends', async () => {
+    const s = gateway(config({}, { permissions: 'ask' })).getOrCreate('conv#1', 'rfake');
+    sessions.push(s);
+    const pid = Number(/pid=(\d+)/.exec(await turn(s, 'hello'))![1]);
+    let calledOff = false;
+    const asking = s.runTurn(
+      { sessionToken: 'tok', prompt: 'ASK' },
+      {
+        ...collector().handlers,
+        onPermission: async (_req, withdrawn) => {
+          process.kill(pid, 'SIGKILL');
+          await new Promise((r) => withdrawn!.addEventListener('abort', r));
+          calledOff = true;
+          return { kind: 'selected', optionId: 'allow' };
+        },
+      }
+    );
+    await expect(asking).rejects.toThrow();
+    for (let i = 0; i < 100 && !calledOff; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(calledOff).toBe(true);
   }, 60_000);
 });
 

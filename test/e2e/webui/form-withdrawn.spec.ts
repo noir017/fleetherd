@@ -4,7 +4,7 @@ import { expect, loginViaUi, test } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
-/** An agent taking back what it asked (`$/cancel_request`), through a real gateway to the page the person is typing in. */
+/** An agent taking back what it asked (`$/cancel_request`), or gone before it was answered, through a real gateway to the page the person is typing in. */
 test.describe('A request its agent takes back', () => {
   test.describe.configure({ timeout: 60_000 });
   let gateway: GatewayHandle;
@@ -83,5 +83,33 @@ test.describe('A request its agent takes back', () => {
     await expect(card(page)).toHaveAttribute('data-st', 'withdrawn');
     await expect(card(page).locator('button.ask-o')).toHaveCount(0);
     await expect(page.locator('#log')).toContainText('permission: none');
+  });
+
+  test('closes the form of an agent whose process ended, leaves the words, and Retry has it asked again', async ({ page }) => {
+    const { main } = await opened(page, 'form');
+    await expect(dot(page, main)).toHaveClass(/asking/);
+    const account = card(page).locator('input[type="text"]').first();
+    await account.fill('ada-lovelace');
+    await expect(account).toHaveValue('ada-lovelace');
+
+    gateway.setMode('exit');
+    const old = page.locator('#log .ask[data-st="withdrawn"]');
+    await expect(old).toContainText('The agent no longer needs an answer');
+    await expect(old.locator('input, button')).toHaveCount(0);
+    await expect(old.locator('.ask-v')).toHaveText(['Account: ada-lovelace']);
+    await expect(dot(page, main)).not.toHaveClass(/asking/);
+
+    gateway.setMode('form');
+    await page.locator('#log').getByRole('button', { name: 'Retry', exact: true }).click();
+    const again = page.locator('#log .ask[data-st="open"]');
+    await again.locator('input[type="text"]').first().fill('grace-hopper');
+    await again.locator('button', { hasText: 'Submit' }).click();
+    await expect(page.locator('#log')).toContainText('form: accept');
+    await expect(old.locator('.ask-v')).toHaveText(['Account: ada-lovelace']);
+
+    gateway.setMode('ok');
+    await page.locator('#input').fill('and then');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#log')).toContainText('echo(alpha): and then');
   });
 });

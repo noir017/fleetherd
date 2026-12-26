@@ -1257,7 +1257,7 @@ export interface AskCardOption {
   always?: boolean;
 }
 
-/** `withdrawn`: the agent that asked took it back. `replaced`: a newer card of the gateway's stands for it. */
+/** `withdrawn`: the agent that asked took it back or went away. `replaced`: a newer card of the gateway's stands for it. */
 export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled';
 
 /**

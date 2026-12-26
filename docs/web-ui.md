@@ -590,7 +590,9 @@ waiting for came out by itself. The card then closes at once and reads **No long
 question, a form and a permission request alike, and the agent goes on. A permission request taken back
 counts as not given. If you were filling in a form, what you had typed stays on its card, a line per
 field, for you to select and copy. It was not sent to anyone and is only in this page: reloading
-clears it. A field the agent marked as a password is not kept.
+clears it. A field the agent marked as a password is not kept. The card closes the same way when the
+agent's process ends before you answered (it crashed, or its host went down). The turn then fails, and
+**Retry** or your next message starts the agent again.
 
 **Pictures.** Paste a screenshot (Ctrl-V) or attach one and it shows as a thumbnail in the
 composer, with an × to take it back off the message. Once sent, your message shows it too, and a

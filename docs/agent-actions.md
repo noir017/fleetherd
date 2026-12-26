@@ -23,7 +23,8 @@ screen is recorded as the answer to that question instead of starting a new turn
 asks three things still asks all three, even if you answer the second one in your own words. Either
 way the question is edited in place: the buttons come off and what you answered is written onto it.
 `/stop` (or `/new`) calls the question off if you would rather not answer it at all. The agent can take it back as well,
-when it no longer needs the answer: the buttons come off, the message says so, and what you type next is an ordinary message.
+when it no longer needs the answer: the buttons come off, the message says so, and what you type next is an ordinary message. A question also closes
+this way when the agent's process ends before you answered.
 
 In the web UI a question is a card: which question of how many, each option on a row of its own
 with the model's reason under it — a multi-select is ticked and then sent with **Done** — and
