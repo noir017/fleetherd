@@ -140,7 +140,7 @@ export interface MobileNavActivities {
 const MOBILE_PRIMARY_TABS = 4;
 
 function toNavTab(a: ActivityBarItem): MobileNavTab {
-  return { id: a.id, title: a.title, icon: a.icon, view: a.view, badge: a.badge };
+  return { id: a.id, title: titleText(a.title), icon: a.icon, view: a.view, badge: a.badge };
 }
 
 export class WorkbenchShell implements Disposable {
@@ -311,7 +311,7 @@ export class WorkbenchShell implements Disposable {
     this.secondaryTabBar = new MobileTabBar({
       doc: this._doc,
       resolveIcon: this._resolveIcon,
-      label: 'Secondary navigation',
+      label: () => tr('wb.nav.phoneRight'),
     });
     this.secondary.element.appendChild(this.secondaryTabBar.element);
     this._morePanel = createMobileMorePanel({ doc: this._doc, resolveIcon: this._resolveIcon });
@@ -557,6 +557,8 @@ export class WorkbenchShell implements Disposable {
     for (const [panelId, title] of this._contributedTitles()) {
       if (typeof title === 'function') this.dock.getPanel(panelId)?.setTitle(title());
     }
+    this.activityBar.refreshTitles();
+    this.secondaryActivityBar.refreshTitles();
   }
 
   refreshMobileTabs(): void {
@@ -1398,8 +1400,8 @@ export class WorkbenchShell implements Disposable {
       btn.className = `wb-icon-btn wb-group-side-btn${open ? ' is-active' : ''}`;
       btn.dataset.sideView = item.view;
       btn.dataset.dndIgnore = '1';
-      btn.title = item.title;
-      btn.setAttribute('aria-label', item.title);
+      btn.title = titleText(item.title);
+      btn.setAttribute('aria-label', btn.title);
       btn.setAttribute('aria-pressed', String(open));
       btn.innerHTML = this._resolveIcon?.(item.icon) ?? '';
       const badge = item.badge?.() ?? null;

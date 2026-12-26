@@ -55,7 +55,7 @@ export interface MobileMoreState {
 export interface MobileTabBarOptions {
   readonly doc?: Document;
   readonly resolveIcon?: (name: string) => string;
-  readonly label?: string;
+  readonly label?: () => string;
 }
 
 export interface MobileMorePanelController {
@@ -81,6 +81,7 @@ export class MobileTabBar implements Disposable {
   readonly element: HTMLElement;
   private readonly _doc: Document;
   private readonly _resolveIcon: (name: string) => string;
+  private readonly _label: () => string;
   private readonly _tabButtons = new Map<string, HTMLButtonElement>();
   private readonly _disposables = new DisposableStore();
   private readonly _tabDisposables = new DisposableStore();
@@ -95,7 +96,8 @@ export class MobileTabBar implements Disposable {
     this._resolveIcon = options.resolveIcon ?? defaultResolveIcon;
     this.element = this._doc.createElement('nav');
     this.element.className = 'wb-stack-tabbar';
-    this.element.setAttribute('aria-label', options.label ?? 'Mobile navigation');
+    this._label = options.label ?? (() => tr('wb.nav.phone'));
+    this.element.setAttribute('aria-label', this._label());
     this.element.hidden = true;
     this._disposables.add(this._onDidSelectTab);
     this._disposables.add(this._tabDisposables);
@@ -146,6 +148,7 @@ export class MobileTabBar implements Disposable {
   private _render(): void {
     this._tabDisposables.clear();
     this._tabButtons.clear();
+    this.element.setAttribute('aria-label', this._label());
     this.element.replaceChildren();
 
     for (const tab of this._tabs) {

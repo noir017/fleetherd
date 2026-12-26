@@ -1120,7 +1120,7 @@ function registerTopicsViews(rt: TopicsRuntime): void {
 
   rt.ctx.activity.register({
     id: 'topics',
-    title: tr('sidebar.topics'),
+    title: () => tr('sidebar.topics'),
     icon: 'chat',
     view: 'topics',
     order: 10,
@@ -1131,7 +1131,7 @@ function registerTopicsViews(rt: TopicsRuntime): void {
   });
   rt.ctx.activity.register({
     id: STARRED_VIEW_ID,
-    title: tr('sidebar.starred'),
+    title: () => tr('sidebar.starred'),
     icon: 'star',
     view: STARRED_VIEW_ID,
     order: 11,

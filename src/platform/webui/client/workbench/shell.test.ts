@@ -1275,6 +1275,62 @@ describe('the title over a view', () => {
   });
 });
 
+describe('the names of the activities', () => {
+  it("follow the language where they are given as functions; a plugin's own name stays, and so do the badges", () => {
+    let lang: 'en' | 'zh' = 'en';
+    const say = (en: string, zh: string) => () => (lang === 'en' ? en : zh);
+    const root = document.createElement('div');
+    document.body.replaceChildren(root);
+    const registry = new ContributionRegistry();
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), registry, initialWidth: 1600, initialHeight: 900 });
+    const add = (id: string, part: 'sidebar' | 'secondary' | 'panel', title: string | (() => string), badge?: () => number | 'dot') => {
+      registry.registerView({ id, title, part, component: () => makePanel(id) });
+      registry.registerActivity({ id, title, icon: 'chat', view: id, ...(badge ? { badge } : {}) });
+    };
+    add('topics', 'sidebar', say('Topics', '话题'), () => 3);
+    add('weather', 'sidebar', 'Weather');
+    add('changes', 'secondary', say('Changes', '改动'), () => 'dot');
+    add('notes', 'panel', say('Notes', '笔记'));
+    shell.setPartVisible('secondary', true);
+    shell.views.reveal('topics');
+
+    const bar = (side: string) => [...root.querySelectorAll<HTMLButtonElement>(`${side} .wb-activity-item`)];
+    const LEFT = '.wb-activity-bar:not(.wb-activity-bar--secondary)';
+    const RIGHT = '.wb-activity-bar--secondary';
+    const said = (b: HTMLButtonElement) => [b.querySelector('.wb-activity-label')?.textContent, b.title, b.getAttribute('aria-label')];
+    const thrice = (...names: string[]) => names.map((n) => [n, n, n]);
+    const badges = () => [...bar(LEFT), ...bar(RIGHT)].map((b) => b.querySelector('.wb-badge')?.className);
+    expect(bar(LEFT).map(said)).toEqual(thrice('Topics', 'Weather', 'Notes'));
+    expect(bar(RIGHT).map(said)).toEqual(thrice('Changes'));
+    const drawn = [...bar(LEFT), ...bar(RIGHT)];
+    const marked = badges();
+    drawn[1]!.focus();
+
+    lang = 'zh';
+    shell.refreshViewTitles();
+    expect(bar(LEFT).map(said)).toEqual(thrice('话题', 'Weather', '笔记'));
+    expect(bar(RIGHT).map(said)).toEqual(thrice('改动'));
+    // The same buttons, so the one the keyboard is on keeps it.
+    expect([...bar(LEFT), ...bar(RIGHT)]).toEqual(drawn);
+    expect(document.activeElement).toBe(drawn[1]);
+    expect(badges()).toEqual(marked);
+    expect(bar(LEFT)[0]!.getAttribute('aria-current')).toBe('page');
+
+    // A phone: the bottom bar, and the button for a view kept in the panel, which no bar leads to there.
+    shell.layout(390, 844);
+    const tabs = () => [...root.querySelectorAll('.wb-sidebar .wb-stack-tab-label')].map((t) => t.textContent);
+    const side = () => root.querySelector<HTMLButtonElement>('.wb-group-side-btn')?.title;
+    shell.refreshMobileTabs();
+    expect([tabs().slice(0, 2), side()]).toEqual([['话题', 'Weather'], '笔记']);
+    lang = 'en';
+    shell.refreshViewTitles();
+    shell.refreshMobileTabs();
+    expect(tabs().slice(0, 2)).toEqual(['Topics', 'Weather']);
+    shell.dispose();
+    registry.dispose();
+  });
+});
+
 describe('leaving the page', () => {
   /** What the browser is told as it is about to reload or close: true when it is to ask first. */
   const wouldAsk = (): boolean => {
