@@ -823,7 +823,7 @@ describe('iterate <action> [arg] [text]', () => {
     for (const word of ['create', 'continue', 'go', 'unpause', 'end', 'edit', 'settings', 'rules', 'accept', 'take', 'merge', 'refuse', 'skip', 'delete', 'rm', 'after', 'clear', 'direction', 'routine', 'when']) {
       expect(() => iterate([word, 'a1b2c3']), word).toThrow(/there is no `iterate \w+`: only the person can .*take a job.*on its web page/);
     }
-    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show', 'set', 'new', 'start', 'resume']);
+    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'done', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show', 'set', 'new', 'start', 'resume']);
   });
 
   it('changes the settings that are given and no other, sets one up, starts it and goes on with it', () => {
@@ -832,6 +832,10 @@ describe('iterate <action> [arg] [text]', () => {
     expect(iterate(['set'], { workRules: '', afterAuto: 'on' })).toEqual({ kind: 'iterate-set', typed: { 'work-rules': '', 'after-auto': 'on' } });
     expect(iterate(['new', '/srv/app'], { host: 'laptop', direction: 'Faster.', worker: 'cx,gpt-5' })).toEqual({ kind: 'iterate-new', dir: '/srv/app', host: 'laptop', direction: 'Faster.', typed: { worker: 'cx,gpt-5' } });
     expect(iterate(['new', '~/app'])).toEqual({ kind: 'iterate-new', dir: '~/app', typed: {} });
+    expect(iterate(['new', '/srv/book'], { inPlace: true })).toEqual({ kind: 'iterate-new', dir: '/srv/book', inPlace: true, typed: {} });
+    expect(parseIpcRequest({ token: 't', action: iterate(['new', '/srv/book'], { inPlace: true }) })).toMatchObject({ ok: true });
+    expect(() => iterate(['set', 'a1b2c3'], { lines: '2', inPlace: true })).toThrow(/--in-place is for `iterate new`/);
+    expect(iterate(['done', 'it is in the book'])).toEqual({ kind: 'iterate-hand-in', words: ['done'], text: 'it is in the book' });
     expect([iterate(['start', 'a1b2c3']), iterate(['resume'])]).toEqual([{ kind: 'iterate-start', id: 'a1b2c3' }, { kind: 'iterate-resume' }]);
     for (const [args, opts] of [[['set', 'a1b2c3'], { lines: '2' }], [['new', '/srv/app'], {}], [['start'], {}], [['resume', 'a1b2c3'], {}]] as const) expect(parseIpcRequest({ token: 't', action: iterate([...args], opts) }), args.join()).toMatchObject({ ok: true });
     expect(parseIpcRequest({ token: 't', action: { kind: 'iterate-set', typed: { lines: '2', direction: 'x' } } })).toMatchObject({ ok: false });

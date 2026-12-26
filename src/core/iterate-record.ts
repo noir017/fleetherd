@@ -162,13 +162,13 @@ export function withMore(text: string, more: number | undefined, t: Say): string
   return more ? `${text}\n${t('record.cut', { n: whole(more) })}` : text;
 }
 
-function stepText(steps: readonly JobStep[], i: number, said: boolean, o: { branch: string; tz: string }, t: Say): string {
+function stepText(steps: readonly JobStep[], i: number, said: boolean, o: { branch: string | undefined; tz: string }, t: Say): string {
   const s = steps[i]!;
   const what = `${t(stepKey(steps, i))}${spanText(s, o.tz, t)}`;
   const why = said && s.why ? `\n${withMore(s.why, s.whyMore, t).replace(/^(?=.)/gm, '  ')}` : '';
   const wrong = badKey(s);
   if (wrong) {
-    const bad = t(wrong, { main: o.branch, why: '' }).trim();
+    const bad = t(wrong, { main: o.branch ?? '', why: '' }).trim();
     return t('job.bad', { what, why: why ? bad : bad.replace(/[:：]$/, '') }) + why;
   }
   // Only the wait can still be going on in a record, and it neither goes well nor badly.
@@ -176,7 +176,7 @@ function stepText(steps: readonly JobStep[], i: number, said: boolean, o: { bran
 }
 
 /** The steps, one after another, each with why it went wrong; empty for a record that has no times. `but`: words that stand elsewhere. */
-export function stepsText(steps: readonly JobStep[], o: { branch: string; tz: string; locale: Locale; but: JobStep | undefined }): string {
+export function stepsText(steps: readonly JobStep[], o: { branch: string | undefined; tz: string; locale: Locale; but: JobStep | undefined }): string {
   if (!steps.some((s) => s.at !== undefined || s.end !== undefined)) return '';
   const t: Say = (key, params) => tIterate(o.locale, key, params);
   return [t('record.steps', { tz: o.tz }), ...steps.map((s, i) => `- ${stepText(steps, i, s !== o.but, o, t)}`)].join('\n');

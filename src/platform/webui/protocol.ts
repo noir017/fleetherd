@@ -573,6 +573,7 @@ export const IterateNewRequestSchema = z
     name: IterateName.optional(),
     host: z.string().regex(BOOKMARK_HOST, 'not a machine id').optional(),
     dir: z.string().min(1).max(4096),
+    inPlace: z.boolean().optional(),
     roles: IterateRoles.optional(),
     settings: IterateSettingsFields.optional(),
     direction: IterateDirection.optional(),
@@ -606,9 +607,10 @@ export const IterateOpRequestSchema = z.discriminatedUnion('op', [
   z.object({ id: IterateId, op: z.literal('skip'), item: IterateItemNo.optional(), reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('accept'), items: z.array(IterateItemNo).min(1).max(100) }).strict(),
   z.object({ id: IterateId, op: z.literal('refuse'), item: IterateItemNo, reason: IterateReason }).strict(),
+  z.object({ id: IterateId, op: z.literal('back'), item: IterateItemNo, text: IterateReason }).strict(),
   z.object({ id: IterateId, op: z.literal('direction'), text: IterateDirection, version: z.number().int().min(0) }).strict(),
   z.object({ id: IterateId, op: z.literal('dismiss'), ask: z.number().int().min(0), agree: z.boolean() }).strict(),
-  z.object({ id: IterateId, op: z.literal('add'), text: IterateReason, at: IterateTime.optional() }).strict(),
+  z.object({ id: IterateId, op: z.literal('add'), text: IterateReason, at: IterateTime.optional(), each: z.boolean().optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('when'), item: IterateItemNo, at: IterateTime.nullable() }).strict(),
   // `id` is the iteration's here as everywhere, and `routine` the routine's (iterate-routes.ts `opOf`).
   z

@@ -215,15 +215,15 @@ describe('IterateStore', () => {
     const onDisk = (): Record<string, unknown> => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
     new IterateStore(dir).save(state);
     // Up to 3.113.0 a file is left where it is when `v` is over 1, and set aside as damaged for a value like `wait`.
-    expect(onDisk()).toMatchObject({ v: 4, entries: [{ state: 'waiting', steps: [{}, {}, { bad: 'blocked' }, { what: 'wait' }] }, { state: 'queued' }] });
+    expect(onDisk()).toMatchObject({ v: 5, entries: [{ state: 'waiting', steps: [{}, {}, { bad: 'blocked' }, { what: 'wait' }] }, { state: 'queued' }] });
     for (const v of [1, 2]) {
       fs.writeFileSync(file, JSON.stringify({ ...asVersion2(state), v, turn: undefined }));
       expect(new IterateStore(dir).get('abc123')!.entries).toEqual([expect.objectContaining({ n: 1, state: 'waiting', shelf: 'blocked', steps: shelfOf(state)[0]!.steps })]);
-      expect(onDisk().v).toBe(4);
+      expect(onDisk().v).toBe(5);
     }
     expect(said).not.toHaveBeenCalled();
     // So is one of a version after this, whatever is in it.
-    const text = JSON.stringify({ ...onDisk(), v: 5, phase: 'dance' });
+    const text = JSON.stringify({ ...onDisk(), v: 6, phase: 'dance' });
     fs.writeFileSync(file, text);
     expect(new IterateStore(dir).problems[0]).toContain('newer version');
     expect(fs.readFileSync(file, 'utf8')).toBe(text);
@@ -525,14 +525,14 @@ describe('a state of an older version', () => {
     expect(JSON.parse(fs.readFileSync(at, 'utf8'))).toEqual(it);
     expect(fs.readFileSync(`${at}.v${was.v}`, 'utf8')).toBe(text(was));
     for (const f of [at, `${at}.v${was.v}`]) expect(fs.statSync(f).mode & 0o777).toBe(0o600);
-    expect(log.mock.calls.flat()).toEqual([expect.stringMatching(`is of version ${was.v} and is written as version 4 .* kept as ${was.id}.json.v${was.v}$`)]);
+    expect(log.mock.calls.flat()).toEqual([expect.stringMatching(`is of version ${was.v} and is written as version 5 .* kept as ${was.id}.json.v${was.v}$`)]);
     // Read again it is this version's like any other.
     const files = fs.readdirSync(dir).sort();
     expect(new IterateStore(dir).get(was.id)).toEqual(it);
     expect([fs.readdirSync(dir).sort(), log.mock.calls.length]).toEqual([files, 1]);
   });
 
-  /** … the same of version 3, which is as this one but for a reason to pause: nothing of it may change. */
+  /** … the same of versions 3 and 4, which are as this one but for what came later: nothing of them may change. Both were sampled in the same round. */
   const last: Array<[when: string, due: string, list: string]> = [
     ['drafting', 'choose: wait for turn main', ''],
     ['drafted', 'choose: wait for draft', ''],
@@ -555,27 +555,29 @@ describe('a state of an older version', () => {
     ['taken over from version 2, its page not boiled down yet', 'rest: pick', '2 waiting, 3 accepted'],
   ];
   const lasts = samplesOf<LastIteration>(3);
+  const fourths = samplesOf<LastIteration>(4);
 
-  it('is among the ones tried here for every sample of version 3', () => {
+  it('is among the ones tried here for every sample of versions 3 and 4', () => {
     expect(last.map(([when]) => when)).toEqual(lasts.map((s) => s.when));
+    expect(last.map(([when]) => when).slice(0, -1)).toEqual(fourths.map((s) => s.when));
   });
 
-  it.each(last)('of version 3, %s: is the same one, and kept as it was', (when, next, list) => {
+  it.each([...last.map((l) => [3, ...l] as const), ...last.slice(0, -1).map(([when, next, list]) => [4, when, next, when === 'one taken' ? '2 waiting, 5 rough, 6 candidate, 3 accepted, 4 doing' : list] as const)])('of version %i, %s: is the same one, and kept as it was', (v, when, next, list) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const dir = tmp();
-    const was = lasts.find((s) => s.when === when)!.state;
+    const was = (v === 3 ? lasts : fourths).find((s) => s.when === when)!.state;
     const at = put(dir, was);
     const store = new IterateStore(dir);
     expect(store.problems).toEqual([]);
     const it = store.get(was.id)!;
-    expect(it).toEqual({ ...was, v: 4 });
+    expect(it).toEqual({ ...was, v: 5 });
     expect([due(it), it.entries.map((e) => `${e.n} ${e.shelf ?? e.state}`).join(', ')]).toEqual([next, list]);
     expect(JSON.parse(fs.readFileSync(at, 'utf8'))).toEqual(it);
-    expect(fs.readFileSync(`${at}.v3`, 'utf8')).toBe(text(was));
-    for (const f of [at, `${at}.v3`]) expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+    expect(fs.readFileSync(`${at}.v${v}`, 'utf8')).toBe(text(was));
+    for (const f of [at, `${at}.v${v}`]) expect(fs.statSync(f).mode & 0o777).toBe(0o600);
     // The page it has is not the status page of before there was a list, which was kept when that was taken over.
     expect(fs.existsSync(path.join(dir, was.id, 'page-before-list.md'))).toBe(false);
-    expect(log.mock.calls.flat()).toEqual([expect.stringMatching(`is of version 3 and is written as version 4 .* kept as ${was.id}.json.v3$`)]);
+    expect(log.mock.calls.flat()).toEqual([expect.stringMatching(`is of version ${v} and is written as version 5 .* kept as ${was.id}.json.v${v}$`)]);
     expect(new IterateStore(dir).get(was.id)).toEqual(it);
     expect(log).toHaveBeenCalledTimes(1);
   });
@@ -656,7 +658,7 @@ describe('a state of an older version', () => {
     expect(store.problems).toEqual([expect.stringMatching(/is of version 2 and is left as it is.*no space left/)]);
     expect(fs.readFileSync(at, 'utf8')).toBe(text(was));
     expect(said).toHaveBeenCalledTimes(1);
-    expect(new IterateStore(dir).get(was.id)).toMatchObject({ v: 4 });
+    expect(new IterateStore(dir).get(was.id)).toMatchObject({ v: 5 });
     // Nor is one of version 3 written over without a copy.
     const third = put(dir, { ...lasts[0]!.state, id: 'aaaaaa' });
     const full = vi.spyOn(fs, 'fsyncSync').mockImplementation(() => {
@@ -677,7 +679,10 @@ describe('a state of an older version', () => {
     // Version 3 has no such reason to pause: a file that says so was never written by it.
     const third = put(dir, { ...lasts[0]!.state, status: 'paused', pause: { why: 'after' as never, at: 1 } });
     expect(new IterateStore(dir, () => 43).problems[0]).toMatch(/is damaged.*pause/);
-    expect(fs.readdirSync(dir).sort()).toEqual([path.basename(at), path.basename(third)].map((f, i) => `${f}.damaged-${42 + i}`).sort());
+    // Nor a project without a branch before version 5.
+    const fourth = put(dir, { ...fourths[0]!.state, id: 'bbbbbb', project: { host: 'local', dir: '/srv/app' } as never });
+    expect(new IterateStore(dir, () => 44).problems[0]).toMatch(/is damaged.*branch/);
+    expect(fs.readdirSync(dir).sort()).toEqual([at, third, fourth].map((f, i) => `${path.basename(f)}.damaged-${42 + i}`).sort());
   });
 });
 

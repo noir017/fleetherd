@@ -175,7 +175,8 @@ files named here (under `src/`, except `remote/*.go`).
    that card for the commands it runs and for checking nothing; never its pickers, workers, checkers, what is under them, outside
    callers or plugins. What agents are run by never lands without a tap. The command for once work is in runs only for what the
    person took, unless they say more. Only they have a job go in unchecked, or let the main agent say so job by job
-   (`needsCheck`); a pass without evidence is none.
+   (`needsCheck`); a pass without evidence is none. In place (`inPlace`) nothing
+   holds it back: only the person makes one; its sub-agents go by the setting.
    Where it talks with the person the main agent may add, order and pause, and cross off what an
    agent added or a scheduled task brought (`mayDo`); only the person clears that talk.
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds

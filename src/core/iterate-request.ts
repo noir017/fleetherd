@@ -27,7 +27,7 @@ export const ProjectPlace = z.string().max(500).refine((p) => projectPath(p) !==
 
 export const IterateSettingsFields = z
   .object({
-    merge: z.enum(['docs', 'paths', 'ask']),
+    merge: z.enum(['docs', 'paths', 'ask', 'all']),
     /** Empty takes them away. */
     paths: z.array(ProjectPlace).max(50),
     /** Empty takes them away. */

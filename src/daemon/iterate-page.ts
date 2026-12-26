@@ -8,7 +8,8 @@ import { recordsText, recordText, staleText } from '../core/iterate-messages.js'
 import type { IterateEvent } from '../core/iterate-reduce.js';
 import { formatInZone } from '../core/schedule.js';
 import type { IterateTextResult } from '../ipc/protocol.js';
-import { scrub, type StatusPage } from './iterate-git.js';
+import { scrub } from './iterate-git.js';
+import type { StatusPage } from './iterate-site.js';
 import type { IterateStore } from './iterate-store.js';
 import { WorkspaceConflictError, type WorkspaceWriteExpect } from './workspace.js';
 
@@ -17,7 +18,7 @@ import { WorkspaceConflictError, type WorkspaceWriteExpect } from './workspace.j
 export interface PageSource {
   readonly deps: { readonly config: Config; readonly store: IterateStore; readonly tz: string };
   offline(it: Iteration): boolean;
-  copiesOf(it: Iteration): { statusPage(): Promise<StatusPage>; writeStatusPage(text: string, expect: WorkspaceWriteExpect): Promise<void> };
+  siteOf(it: Iteration): { statusPage(): Promise<StatusPage>; writeStatusPage(text: string, expect: WorkspaceWriteExpect): Promise<void> };
   dispatch(id: string, ev: IterateEvent): Iteration | undefined;
 }
 
@@ -49,7 +50,7 @@ export async function savePage(source: PageSource, id: string, body: string, by:
     source.dispatch(id, { type: 'page', text: now });
     return { ok: false, why: say('refuse.page.unseen'), now };
   };
-  const copies = source.copiesOf(it);
+  const copies = source.siteOf(it);
   try {
     for (let tries = 1, saved = false; !saved; tries++) {
       const was = await copies.statusPage();
@@ -91,7 +92,7 @@ export async function pageResult(source: PageSource, it: Iteration, by: MainDesk
   let why: string;
   try {
     if (!source.offline(it)) {
-      const { text, cut } = await source.copiesOf(it).statusPage();
+      const { text, cut } = await source.siteOf(it).statusPage();
       return shown(text, say('page.head', { name: it.name, length: `${text.length}${cut ? '+' : ''}`, max: ITERATE.pageChars }));
     }
     why = say('err.machine', { host: it.project.host });

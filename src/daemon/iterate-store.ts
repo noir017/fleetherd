@@ -68,6 +68,7 @@ const ItemSchema = z
     startedAt: z.number(),
     base: z.string().optional(),
     commit: z.string().optional(),
+    handed: z.object({ n: z.number().int(), text: z.string() }).strict().optional(),
     files: z.array(z.string()).optional(),
     verdict: VerdictSchema.optional(),
     checks: z.number().int(),
@@ -78,7 +79,7 @@ const ItemSchema = z
     redo: z.string().optional(),
     oldFailures: z.array(z.string()).optional(),
     accepted: z.literal(true).optional(),
-    rework: z.enum(['conflict', 'broken']).optional(),
+    rework: z.enum(['conflict', 'broken', 'back']).optional(),
     passed: z.object({ commit: z.string(), files: z.array(z.string()).optional(), verdict: VerdictSchema.optional(), why: z.string() }).strict().optional(),
     shelf: z.enum(['waiting', 'accepted', 'blocked', 'rework']).optional(),
     doneAt: z.number().optional(),
@@ -157,7 +158,7 @@ const WordSchema = z
   })
   .strict();
 
-const TURN_KINDS = ['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'outside', 'page'] as const;
+const TURN_KINDS = ['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'outside', 'page', 'back'] as const;
 const TurnSchema = z
   .object({
     role: z.enum(['main', 'pick', 'worker', 'reviewer']),
@@ -199,21 +200,23 @@ const PAUSES = ['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'fo
 const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict();
 const PauseSchema = pauseFor(z.enum([...PAUSES, 'after']));
 
+const ProjectSchema = z
+  .object({ host: z.string().min(1), dir: z.string().min(1), branch: z.string().min(1).optional(), remote: z.string().min(1).optional() })
+  .strict();
+
 const IterationSchema = z
   .object({
     v: z.literal(STATE_VERSION),
     id: z.string().regex(ID),
     name: z.string().min(1),
-    project: z
-      .object({ host: z.string().min(1), dir: z.string().min(1), branch: z.string().min(1), remote: z.string().min(1).optional() })
-      .strict(),
+    project: ProjectSchema,
     home: z.string().min(1),
     platform: z.string().min(1),
     topics: z.object({ main: AddressSchema.optional() }).strict(),
     roles: z.object({ main: RoleChoiceSchema, worker: RoleChoiceSchema, reviewer: RoleChoiceSchema }).strict(),
     settings: z
       .object({
-        merge: z.enum(['docs', 'paths', 'ask']),
+        merge: z.enum(['docs', 'paths', 'ask', 'all']),
         paths: z.array(z.string().min(1)).optional(),
         only: z.array(z.string().min(1)).optional(),
         quotaFloor: z.number(),
@@ -326,9 +329,11 @@ const IterationSchema = z
   })
   .strict();
 
-const LastSchema = IterationSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)).optional() });
+/** Every project had a branch until then. */
+const FourthSchema = IterationSchema.extend({ v: z.literal(4), project: ProjectSchema.required({ branch: true }) });
+const ThirdSchema = FourthSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)).optional() });
 
-const OlderSchema = LastSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
+const OlderSchema = ThirdSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),
   clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
   topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
@@ -367,7 +372,7 @@ const OlderSchema = LastSchema.omit({ lines: true, entries: true, pick: true, ge
 type _Aligned = [
   z.infer<typeof IterationSchema> extends Iteration ? true : never,
   Iteration extends z.infer<typeof IterationSchema> ? true : never,
-  z.infer<typeof LastSchema> extends LastIteration ? true : never,
+  z.infer<typeof ThirdSchema | typeof FourthSchema> extends LastIteration ? true : never,
   z.infer<typeof OlderSchema> extends OlderIteration ? true : never,
   OlderIteration extends z.infer<typeof OlderSchema> ? true : never,
   z.infer<typeof RecordSchema> extends IterateRecord ? true : never,
@@ -392,8 +397,8 @@ function readState(file: string): Read {
     const older = OlderSchema.safeParse(raw);
     return older.success ? { ok: true, it: fromOlder(older.data), older: { v, bytes } } : unread(older.error, v);
   }
-  if (v === 3) {
-    const last = LastSchema.safeParse(raw);
+  if (v === 3 || v === 4) {
+    const last = (v === 3 ? ThirdSchema : FourthSchema).safeParse(raw);
     return last.success ? { ok: true, it: fromLast(last.data), older: { v, bytes } } : unread(last.error, v);
   }
   const parsed = IterationSchema.safeParse(raw);

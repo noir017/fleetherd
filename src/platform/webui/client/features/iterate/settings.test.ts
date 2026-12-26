@@ -750,10 +750,10 @@ describe('the settings of a new one', () => {
     expect(groups(p)).toHaveLength(5);
     expect(groups(p)).toEqual(groups(there));
     expect({ ...rows(p), name: '' }).toEqual({ ...rows(there), name: '' });
-    expect(p.all('.fh-fld-label, .fh-mgroup-head').map(text)).toEqual(['Project directory', 'Direction', 'Who does it', 'Pace', 'What gets in', 'Project commands', 'Other']);
+    expect(p.all('.fh-fld-label, .fh-mgroup-head').map(text)).toEqual(['How jobs are done', 'Project directory', 'Direction', 'Who does it', 'Pace', 'What gets in', 'Project commands', 'Other']);
     expect(p.$<HTMLTextAreaElement>('#it-new-direction')!.placeholder).toBe('Leave it empty and the main agent drafts it');
     expect(p.all('details, .fh-mgroup-note')).toEqual([]);
-    expect(p.all('.tp-hint').map(text)).toEqual(['A directory in a git repository.']);
+    expect(p.all('.tp-hint').map(text)).toEqual(['Each job in a copy of its own, then checked and merged. Needs a git repository.', 'A directory in a git repository.']);
     expect(changed(p)).toEqual([]);
   });
 

@@ -244,6 +244,6 @@ it('is none of a state from before: every job there is checked', async () => {
   expect([settings, ...entries].filter((x) => 'verify' in x || 'check' in x)).toEqual([]);
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"v": 4', '"v": 3'));
   w.boot();
-  expect(w.it.v).toBe(4);
+  expect(w.it.v).toBe(5);
   expect((await detail(w)).entries.map((e) => e.check)).toEqual((await detail(w)).entries.map(() => ({ need: true, open: true })));
 }, LONG);

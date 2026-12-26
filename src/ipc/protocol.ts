@@ -437,6 +437,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       dir: z.string().min(1).max(4096),
       host: z.string().min(1).max(200).optional(),
       direction: z.string().max(60_000).optional(),
+      inPlace: z.literal(true).optional(),
       typed: IterateTypedSchema,
     })
     .strict(),
@@ -658,7 +659,7 @@ export type IpcAction =
   | { kind: 'iterate-records'; id?: string; job?: string; all?: boolean }
   | { kind: 'iterate-jobs'; id?: string; n?: number }
   | { kind: 'iterate-set'; id?: string; typed: IterateTyped }
-  | { kind: 'iterate-new'; dir: string; host?: string; direction?: string; typed: IterateTyped }
+  | { kind: 'iterate-new'; dir: string; host?: string; direction?: string; inPlace?: true; typed: IterateTyped }
   | { kind: 'iterate-start' | 'iterate-resume'; id?: string }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }

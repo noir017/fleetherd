@@ -5,7 +5,7 @@ import { html, type TemplateResult } from '../../base/html.js';
 import { type GroupedListItem, renderGroupedList } from '../../components/index.js';
 import { getLocale, type Locale, t as tr, type MessageKey } from '../../i18n/index.js';
 import type { CheckRule } from './check.js';
-import { agentOf, defaultName, type IterateFormValues, LINES, linesOf, roleChoice, settingsOf, settingValues } from './form.js';
+import { agentOf, defaultName, type IterateFormValues, kindValues, LINES, linesOf, roleChoice, settingsOf, settingValues } from './form.js';
 import {
   afterFields,
   agentFields,
@@ -16,6 +16,7 @@ import {
   lineField,
   linesField,
   quotaField,
+  ruleField,
   ruleFields,
   type SettingsNow,
   timeField,
@@ -177,6 +178,7 @@ const AT_ONCE: Setting = {
 
 // ── What gets in ──
 
+const CHECK_HINT = (inPlace: boolean): string => tr(inPlace ? 'iterate.here.check.allHint' : 'iterate.set.check.allHint');
 const CHECK_TEXT = { all: 'iterate.set.check.all', some: 'iterate.set.check.some', none: 'iterate.set.check.none' } as const satisfies Record<CheckRule, MessageKey>;
 
 const CHECK: Setting = {
@@ -184,17 +186,17 @@ const CHECK: Setting = {
   name: 'iterate.set.check',
   text: ({ values }) => tr(CHECK_TEXT[values.verify]),
   // Nobody but its worker has seen what goes in then.
-  note: ({ values: { verify, merge } }) => (verify === 'none' && merge !== 'ask' ? { tone: 'warn', text: tr('iterate.set.unseen') } : undefined),
-  choices: () => [
-    { id: 'all', label: tr(CHECK_TEXT.all), hint: tr('iterate.set.check.allHint'), set: { verify: 'all' } },
+  note: ({ values: { verify, merge, inPlace } }) => (verify === 'none' && merge !== 'ask' && !inPlace ? { tone: 'warn', text: tr('iterate.set.unseen') } : undefined),
+  choices: ({ values: { inPlace } }) => [
+    { id: 'all', label: tr(CHECK_TEXT.all), hint: CHECK_HINT(inPlace), set: { verify: 'all' } },
     { id: 'some', label: tr(CHECK_TEXT.some), hint: tr('iterate.set.check.someHint'), set: { verify: 'some' } },
-    { id: 'none', label: tr(CHECK_TEXT.none), hint: tr('iterate.set.check.noneHint'), warn: true, set: { verify: 'none' } },
+    { id: 'none', label: tr(CHECK_TEXT.none), hint: tr('iterate.set.check.noneHint'), ...(inPlace ? {} : { warn: true as const }), set: { verify: 'none' } },
   ],
   chosen: ({ verify }) => verify,
   edit: send('verify'),
 };
 
-const MERGE_TEXT = { ask: 'iterate.set.merge.ask', docs: 'iterate.set.merge.docs', paths: 'iterate.set.merge.paths' } as const satisfies Record<IterateSettings['merge'], MessageKey>;
+const MERGE_TEXT = { ask: 'iterate.set.merge.ask', docs: 'iterate.set.merge.docs', paths: 'iterate.set.merge.paths', all: 'iterate.here.merge.all' } as const satisfies Record<IterateSettings['merge'], MessageKey>;
 
 const MERGE: Setting = {
   id: 'merge',
@@ -212,6 +214,38 @@ const MERGE: Setting = {
   // The places stay for when they are wanted again.
   edit: (values) => send('merge', ...(values.merge === 'paths' ? (['paths'] as const) : []))(values),
 };
+
+/** In place there is nothing to merge: whether the person looks at each job before the next is begun. */
+const AFTER_EACH: Setting = {
+  id: 'merge',
+  name: 'iterate.here.merge',
+  text: ({ values: { merge } }) => tr(merge === 'ask' ? 'iterate.here.merge.ask' : 'iterate.here.merge.all'),
+  untouched: ({ values: { merge } }) => merge !== 'ask',
+  choices: () => [
+    { id: 'all', label: tr('iterate.here.merge.all'), hint: tr('iterate.here.merge.allHint'), set: { merge: 'all' } },
+    { id: 'ask', label: tr('iterate.here.merge.ask'), hint: tr('iterate.here.merge.askHint'), set: { merge: 'ask' } },
+  ],
+  chosen: ({ merge }) => (merge === 'ask' ? 'ask' : 'all'),
+  edit: send('merge'),
+};
+
+const firstLine = (text: string): string => linesOf(text)[0] ?? tr('iterate.set.none');
+
+/** How each job is done, in the person's words, and how one is checked: two things, each in a row of its own. */
+const howSetting = (id: string, key: 'workRule' | 'checkRule', name: MessageKey, hint: MessageKey): Setting => ({
+  id,
+  name,
+  text: ({ values }) => firstLine(values[key]),
+  whole: ({ values }) => values[key].trim() || tr('iterate.set.none'),
+  untouched: ({ values }) => !values[key].trim(),
+  idle: ({ verify }) => key === 'checkRule' && verify === 'none',
+  fields: (view) => ruleField(view, key),
+  foot: ({ values }) => tr(key === 'checkRule' && values.verify === 'none' ? 'iterate.here.checkIdle' : hint),
+  edit: send('rules'),
+  apart: ['workRule', 'checkRule'],
+});
+const HOW = howSetting('how', 'workRule', 'iterate.here.how', 'iterate.here.howHint');
+const HOW_CHECK = howSetting('how-check', 'checkRule', 'iterate.here.check', 'iterate.here.checkHint');
 
 const ONLY: Setting = {
   id: 'only',
@@ -332,28 +366,36 @@ const QUOTA: Setting = {
   edit: send('quotaFloor'),
 };
 
-export const SETTINGS: ReadonlyArray<{ readonly name: MessageKey; readonly settings: readonly Setting[] }> = [
-  {
-    name: 'iterate.set.who',
-    settings: [
-      roleSetting('main', 'iterate.role.main', 'iterate.role.main'),
-      roleSetting('worker', 'iterate.set.worker', 'iterate.role.worker'),
-      roleSetting('reviewer', 'iterate.set.reviewer', 'iterate.role.reviewer'),
-    ],
-  },
+type Settings = ReadonlyArray<{ readonly name: MessageKey; readonly settings: readonly Setting[] }>;
+
+const WHO: Settings[number] = {
+  name: 'iterate.set.who',
+  settings: [
+    roleSetting('main', 'iterate.role.main', 'iterate.role.main'),
+    roleSetting('worker', 'iterate.set.worker', 'iterate.role.worker'),
+    roleSetting('reviewer', 'iterate.set.reviewer', 'iterate.role.reviewer'),
+  ],
+};
+const OTHER: Settings[number] = { name: 'iterate.set.other', settings: [NAME, CARD, QUOTA] };
+
+/** Those of an iteration whose jobs are done in the directory itself. */
+export const IN_PLACE_SETTINGS: Settings = [{ name: 'iterate.kind', settings: [HOW, AFTER_EACH, CHECK, HOW_CHECK] }, WHO, { name: 'iterate.set.pace', settings: [LOOK, HOURS] }, OTHER];
+
+export const SETTINGS: Settings = [
+  WHO,
   { name: 'iterate.set.pace', settings: [LOOK, HOURS, AT_ONCE] },
   { name: 'iterate.set.guard', settings: [CHECK, MERGE, ONLY, RULES] },
   { name: 'iterate.set.commands', settings: [SETUP, CHECKS_ROW, AFTER] },
-  { name: 'iterate.set.other', settings: [NAME, CARD, QUOTA] },
+  OTHER,
 ];
 
 /** As it is where nobody changed anything. */
-const asGiven = (now: SettingsNow): SettingsNow => ({ ...now, values: { ...now.values, ...settingValues(now.form.settings) } });
+const asGiven = (now: SettingsNow): SettingsNow => ({ ...now, values: { ...now.values, ...settingValues(now.form.settings), ...kindValues(now.values.inPlace, now.form) } });
 
 /** A row for each, with what is set and nothing else, but for what there is to be told of it. `open` has its sheet up. */
 export function settingRows(now: SettingsNow, open: (setting: Setting) => void): TemplateResult[] {
   const given = asGiven(now);
-  return SETTINGS.map(({ name, settings }) =>
+  return (now.values.inPlace ? IN_PLACE_SETTINGS : SETTINGS).map(({ name, settings }) =>
     renderGroupedList({
       header: tr(name),
       items: settings.map((s): GroupedListItem => {

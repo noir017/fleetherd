@@ -5,6 +5,128 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An iteration can do jobs of any kind, in any directory.** So far it took a git project and nothing else: work that ended up
+  elsewhere, a chapter written through a tool that saves it on a server for one, was taken for nothing done and thrown away.
+  Choose **In the directory** when you set one up, and the gateway keeps to handing out the jobs on your list in their order,
+  waiting until each is said to be done, and keeping the records. How a job is done is yours to write and the agent's to
+  arrange: sub-agents as it likes, by `delegation.confirm` like everywhere, and the iteration waits for them. A line is a job,
+  and a pasted list is as many. A check by another agent is a step you can turn on, with instructions of its own. Nothing is
+  thrown away: a job that gets no further waits for you with a notification, and what comes after it waits too. There is no copy in
+  this kind, so what the agents change counts at once and cannot be undone here. Iterations you have are code projects and stay as they are.
+- **Send a finished job back with a word on what is to be different.** Until now you could only accept or decline it, and
+  declining threw the work away.
+- **An agent is advised against scheduling a prompt back into a conversation long after it went quiet.** By then the
+  model's cache of the conversation has usually expired, and the whole conversation is paid for again: in a month of
+  Claude Code sessions every scheduled run within 50 minutes hit the cache, and every one past 62 missed it and wrote
+  73,000 tokens again on average. A prompt an agent schedules into an existing conversation, with more than 50 minutes
+  before its first run or between two of its runs, is now turned down once, whichever agent it is: use a new session and
+  write the background into the prompt. When it does need the conversation, `--keep-context "<why>"` on the command line
+  registers it all the same, and the reason is on the task's card and in `schedule show`. Change the 50 minutes, or turn
+  it off, on the settings page or with `/setting keep-context`. What you add or change on the web page is not checked,
+  nor are tasks already registered, waking commands and background commands.
+- **Before an agent's message goes to another topic, the web UI shows it to you on a card of its own.** It says which
+  topic it is for and has the whole message, folded when it is long, and after your tap it says whether it was sent or
+  why not. Until now this was a plain menu in which the topic's id and the message ran into what the agent said.
+
+### Changed
+
+- **An iteration's settings fit on little more than one phone screen, one row each.** Every row shows what is set, dim
+  where it is the default. Tap one to change it: a choice is saved at once, what you type with Save, and only that
+  setting is sent. If it was changed elsewhere meanwhile you are told what it is now before yours goes over it.
+  Several have shorter names there: "Automatic merge", "Allowed changes", "Standing rules", "Stop when quota is down
+  to".
+- **Starting an iteration takes a directory and, if you like, a direction.** Everything else is below them as on the
+  settings page, a line each with its default, and a tap changes it. Before, half of it was in the open and the rest
+  folded away under other names than the settings page has, with the direction last. Nothing is sent before you press
+  Create.
+- **A topic moves up in Idle and Stopped when a fork of it was active.** A topic and the forks below it now stand
+  where the most recent time among them belongs, so a fork that has just finished is no longer buried under a source
+  nobody touched for days. The source stays above its forks and every row still says its own time.
+
+### Fixed
+
+- **An iteration waits for sub-agents its agents handed work to.** It counted only what an agent runs in its own process, so one that
+  handed out work with `fleetherd task-new` and ended its turn was reminded twice and its job dropped.
+- **The "…" above the message box goes away when the turn is over, also after the page reconnects.** A phone that had
+  slept, or a page left open over a gateway restart, could go on showing it with nothing running, or not show it for a
+  turn that began meanwhile; it now always says the same as the dot beside the title.
+- **A damaged table of sent files no longer costs the files.** When the gateway could not read
+  `webui-downloads-<instance>.json` at start, it deleted every picture and file shown in the web UI's topics and wrote
+  an empty table over the original. It now keeps them all, renames the table to
+  `webui-downloads-<instance>.json.damaged-<time>` and says in the log why it could not read it. The old links do not
+  open until the table is repaired and put back; how to do that is in docs/web-ui.md, "If the table of sent files
+  cannot be read". While the damaged copy is there, no file is cleared away at start.
+- **A gateway that cannot start now exits.** When its port was taken, for example, `fleetherd start` printed the error
+  and then stayed without doing anything, so Docker and systemd took it for running and never restarted it. It now
+  exits with code 1 once the error is written, and whatever restarts it brings it up as soon as the port is free.
+- **Reading a sub-agent's last reply no longer comes back empty when it went on working by itself afterwards.**
+  `task-read --reply`, `sessions read --reply` (`--turn done`) and `task-send --forward` take the last turn that ended
+  normally and said something; background turns that only ran tools are passed over.
+- **In a dialog that asks before something is lost, the button that does it is red on a computer again.** It had the
+  same grey as Cancel beside it, in both themes, so nothing but the word told them apart. On a phone it was red all
+  along.
+- **The title over a side bar view changes with the page's language.** Topics, Starred, Skills, Reviews, History,
+  Settings and the other built-in views kept the title of the language they were first opened in, even after a reload,
+  because it was stored with the layout. It is now always in the current language, wherever the view was moved, and a
+  browser with an old title stored needs nothing done. A web UI plugin gets the same by giving `title` as a function.
+- **A scheduled command you stop from its topic is no longer said to have been stopped by the gateway.** The copy of
+  the run under Sessions says "stopped from the web UI", as the task's record does; it used to say "the gateway
+  stopped while it ran", which read like an outage.
+- **Working hours that begin and end at the same time now tell you which choice to take.** The message in an
+  iteration's settings said to switch the hours off, and the page has no such switch; it names "Around the clock" now.
+- **After a reload, a command such as `/new` still stands above its answer.** The web UI stored the answer first, so
+  the topic looked right until it was reloaded or opened in another browser, and then showed "Context cleared" above
+  the `/new` that asked for it. The same went for `/help`, `/stop`, `/cd` and every other command answered at once.
+  Topics written before this keep the order they were stored in.
+- **The chosen option of a segmented control stays readable under the pointer.** In the light theme its white text
+  turned black on blue when hovered, and on a phone right after the tap that chose it, "Thinking effort" for one. It
+  stays white on blue now, in both themes.
+- **On a phone, the Reset beside a setting you changed is on one line again.** In Chinese its two characters stood one
+  above the other, because the control next to it squeezed the button.
+- **When an agent asks to change an iteration's settings, the card names each one as the settings page does.** The
+  page had been given new names and the cards and the lines in the main topic kept the old ones, so what a card said
+  could not be found on the page.
+- **Cancel under a new iteration asks before it throws away what you filled in.** It closed the form at once, whatever
+  was in it, while closing its tab asked. Now both ask the same question, and a form with nothing filled in still
+  closes at once.
+- **Stop stays beside Send for as long as a sub-agent of the topic is working.** Once the topic's own turn had ended,
+  the button could vanish at the next update of the topic list although the sub-agents were still running, and there
+  was nothing to stop them with from there.
+- **After a reload, "Open in new tab" opens a new tab again.** It used to replace a tab that was already open, and
+  showed the topic empty. Files and other tabs opened after a reload no longer take each other's place either.
+- **A scheduled task turned down for its long gap is registered where it was meant to go.** When an agent points a
+  prompt at another conversation with `--channel` and is asked for a reason first, the command it is given now carries
+  that `--channel`, and the message names that conversation. Before, copying the command registered the task in the
+  agent's own conversation, and on an edit it did not move the task.
+- **A question is closed when the agent that asked it is gone.** When an agent's process ended (it crashed, or its
+  host went down) while a question, form or permission request of its own was open, the turn failed but the card
+  stayed, could still be answered, and the topic went on reading as waiting for you. The card now closes at once and
+  says no answer is needed; what you had typed into a form stays on it to copy, a permission counts as not given, and
+  Retry or your next message starts the agent again.
+- **A side bar keeps the width you dragged it to when the page is reloaded.** The width was saved only when a tab or
+  view was next opened, closed or moved, so a reload before that brought the old one back. What is kept is the width
+  you set: one that a small window or a phone narrowed no longer replaces it, and double-clicking an edge gives the
+  default width back even when the side bar was narrower than that.
+- **When an agent asks to change an iteration's settings, the card says what is set in the words of the settings
+  page.** "All the time", "Documents only" or "Use what is there" had other words on the card and in the line about
+  the change, so the two were hard to compare. The line about jobs that did not get on the list now names the limit's
+  setting too.
+- **Stopping or restarting the gateway no longer hangs while an agent waits for your answer.** With `fleetherd ask` or
+  the confirmation of `sessions send` on screen, the gateway waited for the answer and the command waited for the
+  gateway, for up to an hour or until it was killed. The command now ends at once with an error saying nobody
+  answered, which never counts as a yes, and its card is closed.
+- **The names under the icons, the phone's bottom bar, Send and Stop change as soon as you switch the language.** They
+  stayed in the old language, tooltips and screen reader names included, until the page was reloaded. What you are
+  typing, attachments, the scroll position and open tabs are left alone. A web UI plugin gets the same for its icon by
+  giving `title` as a function; a name given as text stays as it is.
+- **A question, form or permission request that the agent takes back is closed at once.** The card stayed open for up
+  to an hour, could still be answered, and then read "Answered" although nobody took the answer. It now says that no
+  answer is needed, and what you had typed stays on it to copy until the page is reloaded.
+- **Going back on a phone closes an open setting the first time.** After a reload, or right after another one was
+  closed, the first try did nothing or closed the next one.
+
 ## [3.121.0] - 2026-12-25
 
 ### Added

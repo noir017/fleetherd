@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { IterateAskedAction } from '../ipc/protocol.js';
@@ -230,6 +231,25 @@ describe('who may', () => {
 });
 
 describe('what waits for the tap whoever asks', () => {
+  it('is an iteration whose jobs are done in the directory itself, which no change of the settings makes of another', async () => {
+    const { w, d, id } = await drafted();
+    d.asked.add('notes');
+    const here = { kind: 'iterate-new', dir: path.join(w.root, 'app'), inPlace: true, typed: { name: 'book', verify: 'all' } } as const;
+    d.answer = 'no';
+    const there = w.service.deps.store.list().length;
+    expect(await d.try('notes', here)).toMatch(/^card, then: the person did not say yes/);
+    expect(w.service.deps.store.list()).toHaveLength(there);
+    d.answer = 'yes';
+    expect(await d.try('notes', here)).toBe('card');
+    expect(d.cards.at(-1)!.text).toContain('**Where jobs are done**: in the directory itself, with no copy');
+    const made = w.service.deps.store.list().find((i) => i.name === 'book')!;
+    expect(made).toMatchObject({ project: { host: 'local', dir: w.dir }, settings: { merge: 'all' } });
+    expect(made.project).not.toHaveProperty('branch');
+    // One that merges is never told to let everything in.
+    expect(await d.try('notes', set({ merge: 'all' }, id))).toMatch(/only for an iteration whose jobs are done in the directory itself/);
+    expect(await d.try('notes', set({ setup: 'npm ci' }, made.id))).toMatch(/has no such setting/);
+  }, LONG);
+
   it('is every command, and that nothing is checked; all that is given with it waits too, and is all or nothing', async () => {
     const { w, d, id } = await drafted({ settings: { after: 'old', checks: ['npm test'] } });
     d.asked.add('notes');

@@ -423,6 +423,7 @@ export class Daemon {
       replySince: (key, since) => (history ? lastReplyIn(history, key, since) : this.registry.replyOf(key)?.text),
       // A command of the gateway's posting there wakes the agent when it ends.
       backgroundOf: ({ key, platform, address }) => ((this.schedules?.runsIn(platform, address) ?? 0) > 0 ? 'awaited' : this.registry.backgroundOf(key)),
+      awaitsSubAgents: (key) => this.delegation.awaitsSubAgents(key),
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     });
   }
@@ -444,6 +445,7 @@ export class Daemon {
       },
       questionOf: (id) => this.menus.questionOf(id),
       iterating: (id) => this.iterates?.roleOf(id) !== undefined,
+      freeHand: (id) => this.iterates?.freeHand(id) === true,
       externalOf: (platform, address) => this.externalOwner(platform, address),
       headOf: async (id) => {
         const ws = this.registry.workspaceOf(id);

@@ -40,7 +40,8 @@ function renderLine(view: NeedsView, actions: DoingActions, line: IteratePanelLi
   const { row } = detail;
   const entry = detail.entries.find((e) => e.n === line.n);
   // One that is not checked has no such step.
-  const steps = STEPS.filter((s) => s.phase !== 'check' || line.phase === 'check' || entry?.check.need !== false);
+  const inCopies = row.project.branch !== undefined;
+  const steps = STEPS.filter((s) => (inCopies || (s.phase !== 'prepare' && s.phase !== 'merge')) && (s.phase !== 'check' || line.phase === 'check' || entry?.check.need !== false));
   const at = steps.findIndex((s) => s.phase === line.phase);
   const mine = iterateOnLine(row, line);
   const collided = entry?.collided;

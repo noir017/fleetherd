@@ -148,6 +148,7 @@
 .it-add{display:flex;flex-direction:column;gap:8px}
 .it-add-what{display:flex;align-items:flex-start;gap:8px}
 .it-add>[data-it-add-when]{display:flex}
+.it-each{display:flex;align-items:center;gap:8px;color:var(--fh-fg-dim)}
 .it-add-what>.it-field{flex:1;min-width:0;min-height:32px;max-height:12em;padding:5px 9px;resize:none}
 .it-add-what>.fh-btn{flex:none;height:32px}
 .it-list[data-it-sort],.it-candidates .it-list{gap:0;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}

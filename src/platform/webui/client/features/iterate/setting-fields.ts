@@ -92,6 +92,8 @@ function textArea(view: FieldView, key: 'paths' | 'only' | 'checks' | 'after' | 
 /** Files, directories or commands, one a line. */
 export const linesField = (view: FieldView, key: 'paths' | 'only' | 'checks', o: { readonly placeholder: string }): TemplateResult => textArea(view, key, { ...o, code: true, rows: 4 });
 
+export const ruleField = (view: FieldView, key: 'workRule' | 'checkRule'): TemplateResult => textArea(view, key, { rows: 8, max: 4000 });
+
 export const ruleFields = (view: FieldView): TemplateResult =>
   html`${textArea(view, 'workRule', { rows: 4, max: 4000, label: 'iterate.set.ruleWork' })}${textArea(view, 'checkRule', { rows: 4, max: 4000, label: 'iterate.set.ruleCheck' })}`;
 

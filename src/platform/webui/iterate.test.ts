@@ -241,7 +241,7 @@ describe('the iteration routes', () => {
     ['a pattern for a path', '/api/iterate/edit', { id: 'abc123', settings: { paths: ['src/*.ts'] } }],
     ['a way out of the project to keep to', '/api/iterate/edit', { id: 'abc123', settings: { only: ['src', '../other'] } }],
     ['a pattern to keep to', '/api/iterate/edit', { id: 'abc123', settings: { only: ['src/*'] } }],
-    ['a rule for merging that is none', '/api/iterate/edit', { id: 'abc123', settings: { merge: 'all' } }],
+    ['a rule for merging that is none', '/api/iterate/edit', { id: 'abc123', settings: { merge: 'any' } }],
     ['a floor over 90', '/api/iterate/edit', { id: 'abc123', settings: { quotaFloor: 91 } }],
     ['a role that half follows', '/api/iterate/new', { dir: '/x', roles: { main: { follow: true, model: 'm' } } }],
     ['a page with no version to check', '/api/iterate/page', { id: 'abc123', text: 'x' }],
@@ -445,6 +445,21 @@ describe('an iteration on the topic rows', () => {
       d.asks = [];
       d.row.pause = { why: 'person', at: 10 };
     });
+    expect(row(main)?.stage).toBe('idle');
+  });
+
+  it('waits for the person over a job that all others wait for, says which and why, and pushes it once', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { row, panel, main, sent } = roomRig('zh-CN');
+    panel.change('abc123', (d) => (d.row.held = { n: 38, title: '第 38 章', at: Date.now(), note: '细纲只写到 37 章' }));
+    expect(row(main)).toMatchObject({ stage: 'answer', line: '第 38 件卡住了：第 38 章 · 细纲只写到 37 章' });
+    vi.advanceTimersByTime(30_000);
+    panel.change('abc123', (d) => (d.row.round += 1));
+    vi.advanceTimersByTime(30_000);
+    expect(sent.map((n) => n.body)).toEqual(['第 38 件卡住了：第 38 章 · 细纲只写到 37 章']);
+    panel.change('abc123', (d) => (d.row.held = { n: 39, title: '第 39 章', at: Date.now() }));
+    expect(row(main)).toMatchObject({ stage: 'answer', line: '第 39 件做好了，等你点头：第 39 章' });
+    panel.change('abc123', (d) => delete d.row.held);
     expect(row(main)?.stage).toBe('idle');
   });
 

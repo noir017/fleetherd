@@ -120,6 +120,8 @@ export interface HandOutFacts {
   closedUntil?: number;
   /** Several are done at a time. */
   several?: boolean;
+  /** This one has to be over before any other is begun, whatever they change (`holdsAll`). */
+  behind?: number;
 }
 
 /** … and what the others wait for. */
@@ -153,8 +155,9 @@ const unsaid = (e: EntryBase): boolean => placesOf({ ...e, state: 'doing' }).len
 const inItsWay = (entry: EntryBase, all: readonly EntryBase[], isDoc: (f: string) => boolean): EntryBase[] => all.filter((e) => e.n !== entry.n && overlaps(entry.touches, placesOf(e), isDoc));
 
 /** What holds this one whatever the others do. */
-function heldBy(entry: EntryBase, all: readonly EntryBase[], { now, isDoc, several }: HandOutFacts): EntryWait | undefined {
+function heldBy(entry: EntryBase, all: readonly EntryBase[], { now, isDoc, several, behind }: HandOutFacts): EntryWait | undefined {
   if (entry.notBefore !== undefined && entry.notBefore > now) return { why: 'time', until: entry.notBefore };
+  if (behind !== undefined && behind !== entry.n) return { why: 'entry', n: behind };
   const [other] = inItsWay(entry, all, isDoc);
   if (other) return { why: 'entry', n: other.n };
   return several ? besides(entry, all) : undefined;

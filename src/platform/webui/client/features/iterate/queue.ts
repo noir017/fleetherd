@@ -2,7 +2,7 @@ import type { EntrySource } from '../../../../../core/iterate-list.js';
 import type { IterateEntry, IteratePanelEntry } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { renderSegmented } from '../../components/index.js';
+import { renderSegmented, renderSwitch } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { schedAgo } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
@@ -12,6 +12,7 @@ import { detailRow, type RecordView, renderFailed, renderJobRecord } from './job
 import { type RoutineDraft, renderRoutineFields, renderRoutines, routineProblem, type RoutinesView } from './routines.js';
 import { inZone, localOf, momentOf, renderMoment, stamp } from './when.js';
 import type { Opened } from './wholes.js';
+import { trPage } from './in-place.js';
 import { iterateTime } from './words.js';
 
 /** What comes next: a box to add to it, what is lined up in its order, and what a check came across, folded. */
@@ -21,6 +22,8 @@ export interface Adding {
   readonly text: string;
   readonly when: 'now' | 'at' | 'again';
   readonly at: string;
+  /** Whether each line of it is a job of its own; undefined while nobody said, and it is as is usual there. */
+  readonly each?: boolean;
   /** All that a routine has besides. */
   readonly routine: RoutineDraft;
   readonly sending: boolean;
@@ -40,7 +43,7 @@ export interface QueueState {
 }
 
 export interface QueueActions {
-  type(change: Partial<Pick<Adding, 'text' | 'when' | 'at' | 'routine'>>): void;
+  type(change: Partial<Pick<Adding, 'text' | 'when' | 'at' | 'each' | 'routine'>>): void;
   add(): void;
   open(n: number): void;
   /** The page of the scheduled task one came from. */
@@ -63,6 +66,7 @@ export interface QueueActions {
 
 export interface QueueView {
   readonly id: string;
+  readonly branch: string | undefined;
   /** All that is not over. */
   readonly entries: readonly IteratePanelEntry[];
   /** What is lined up, as it is drawn now. */
@@ -98,7 +102,7 @@ function dueText(e: IteratePanelEntry | undefined): MessageKey {
 }
 
 /** What one waits for, in words. */
-export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: readonly IteratePanelEntry[], now: number, tz: string): string {
+export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: readonly IteratePanelEntry[], now: number, tz: string, branch: string | undefined): string {
   switch (wait.why) {
     case 'line':
       return tr('iterate.wait.line');
@@ -107,7 +111,7 @@ export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: 
     case 'hours':
       return tr('iterate.when.waitHours', { time: inZone(stamp(wait.until, now, tz), tz) });
     case 'entry':
-      return tr(dueText(entries.find((e) => e.n === wait.n)), { n: wait.n });
+      return tr(branch === undefined ? 'iterate.here.wait' : dueText(entries.find((e) => e.n === wait.n)), { n: wait.n });
     case 'alone':
       return wait.n === undefined ? tr('iterate.wait.alone') : tr('iterate.wait.beside', { n: wait.n });
     case 'quota':
@@ -133,13 +137,21 @@ const WHENS = [
   { value: 'again', label: 'iterate.when.repeat' },
 ] as const satisfies ReadonlyArray<{ value: Adding['when']; label: MessageKey }>;
 
+/** How many jobs the text is, when each of its lines is one. Where a sentence is done as it stands a list of them is most likely that. */
+export function jobsIn({ text, when, each }: Adding, branch: string | undefined): number {
+  const lines = text.split('\n').filter((l) => l.trim()).length;
+  return when !== 'again' && lines > 1 && (each ?? branch === undefined) ? lines : 1;
+}
+
 /** Whether all is there that it takes. */
 export function isReady({ text, when, at, routine }: Adding, tz: string): boolean {
   if (!text.trim()) return false;
   return when === 'now' || (when === 'at' ? momentOf(at, tz) !== undefined : routineProblem({ ...routine, what: text }) === undefined);
 }
 
-function renderAdd({ id, state: { adding }, actions, narrow, tz }: QueueView): TemplateResult {
+function renderAdd({ id, branch, state: { adding }, actions, narrow, tz }: QueueView): TemplateResult {
+  const many = jobsIn(adding, branch);
+  const lines = adding.when !== 'again' && adding.text.split('\n').filter((l) => l.trim()).length > 1;
   const { text, when, at, routine, sending } = adding;
   const ready = isReady(adding, tz) && !sending;
   return html`<form
@@ -156,7 +168,7 @@ function renderAdd({ id, state: { adding }, actions, narrow, tz }: QueueView): T
         rows="1"
         maxlength="4000"
         aria-label=${tr('iterate.add')}
-        placeholder=${tr(when === 'again' ? 'iterate.when.whatHint' : 'iterate.addHint')}
+        placeholder=${when === 'again' ? tr('iterate.when.whatHint') : trPage(branch, 'iterate.addHint')}
         .value=${text}
         @input=${(ev: Event) => {
           const box = ev.currentTarget as HTMLTextAreaElement;
@@ -170,8 +182,9 @@ function renderAdd({ id, state: { adding }, actions, narrow, tz }: QueueView): T
           if (ready) actions.add();
         }}
       ></textarea>
-      <button type="submit" class="fh-btn fh-btn--primary" data-it-act="add" ?disabled=${!ready}>${tr(sending ? 'common.adding' : when === 'again' ? 'iterate.when.addRoutine' : 'iterate.add')}</button>
+      <button type="submit" class="fh-btn fh-btn--primary" data-it-act="add" ?disabled=${!ready}>${many > 1 && !sending ? tr('iterate.addMany', { count: many }) : tr(sending ? 'common.adding' : when === 'again' ? 'iterate.when.addRoutine' : 'iterate.add')}</button>
     </div>
+    ${lines ? html`<div class="it-each" data-it-each>${renderSwitch({ checked: many > 1, ariaLabel: tr('iterate.each'), onChange: (each) => actions.type({ each }) })}<span>${tr('iterate.each')}</span></div>` : nothing}
     <div data-it-add-when>
       ${renderSegmented({
         kind: 'value',
@@ -288,10 +301,10 @@ function dragClass(drag: QueueState['drag'], n: number, last: boolean): string {
   return drag.before === n ? ' is-before' : drag.before === null && last ? ' is-after' : '';
 }
 
-function renderWaits({ entries, now, tz }: QueueView, e: IteratePanelEntry): TemplateResult | typeof nothing {
+function renderWaits({ entries, now, tz, branch }: QueueView, e: IteratePanelEntry): TemplateResult | typeof nothing {
   const { wait } = e;
   const rough = e.notBefore !== undefined && e.notBefore > now ? `${tr('iterate.wait.rough')} · ${tr('iterate.wait.time', { time: inZone(stamp(e.notBefore, now, tz), tz) })}` : tr('iterate.wait.rough');
-  const text = e.state === 'rough' ? rough : wait ? waitText(wait, entries, now, tz) : '';
+  const text = e.state === 'rough' ? rough : wait ? waitText(wait, entries, now, tz, branch) : '';
   return text ? html`<span class=${`it-wait-for${wait && wait.why !== 'line' ? ' is-held-up' : ''}`} data-it-waits>${text}</span> ` : nothing;
 }
 
