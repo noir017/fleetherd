@@ -223,6 +223,40 @@ describe('webui page: split multi-topic live editors', () => {
     expect(h2.doc.querySelector(`.wb-topic-editor[data-topic-id="${B}"]`)).not.toBeNull();
   });
 
+  it('opens a topic in a new tab after a reload: the restored tabs stay, and what it says and its stop button show', async () => {
+    const rows = [A, B, C].map((id) => ({ id, title: `Topic ${id}`, createdAt: 1, lastAt: 2, msgCount: 1, running: id === C }));
+    const h = await open({ width: 1280 });
+    await delivered(h, sync(A, [message('w1', '<p>A msg</p>')], [], { topics: rows }), `${A}.r.1`);
+    ctrlClickTopic(h, B);
+    await until('the stream names B', () => latestStream(h).url.includes(B));
+    await h.emit({ t: 'resumed', topic: A });
+    await delivered(h, sync(B, [message('w2', '<p>B msg</p>')], [], { topics: rows }), `${B}.r.1`);
+    splitActiveEditorRight(h);
+    await until('the layout is stored with both', () => {
+      const saved = JSON.parse(h.window.localStorage.getItem('aa_layout') ?? '{}') as { panels?: Record<string, unknown> };
+      return JSON.stringify(saved.panels ?? {}).includes(B);
+    });
+
+    const h2 = await open({ width: 1280, storage: { ...h.window.localStorage } });
+    await delivered(h2, sync(A, [message('w1', '<p>A msg</p>')], [], { topics: rows }), `${A}.r.2`);
+    await delivered(h2, sync(B, [message('w2', '<p>B msg</p>')], [], { topics: rows }), `${B}.r.2`);
+    const panelOfB = editorFor(h2, B);
+
+    ctrlClickTopic(h2, C);
+    await until('the stream names all three', () => {
+      const asked = new URL(latestStream(h2).url, 'http://localhost').searchParams.getAll('t');
+      return [A, B, C].every((id) => asked.includes(id));
+    });
+    await delivered(h2, sync(C, [message('w3', '<p>C msg</p>')], [], { topics: rows }), `${C}.r.1`);
+
+    expect(h2.doc.querySelectorAll('.wb-topic-editor').length).toBe(3);
+    expect(editorFor(h2, B)).toBe(panelOfB);
+    expect(editorFor(h2, A).querySelector('.log')?.textContent).toContain('A msg');
+    expect(panelOfB.querySelector('.log')?.textContent).toContain('B msg');
+    expect(editorFor(h2, C).querySelector('.log')?.textContent).toContain('C msg');
+    expect(editorFor(h2, C).querySelector<HTMLElement>('.wb-topic-stop')?.hidden).toBe(false);
+  });
+
   it('keeps tablet and mobile single-topic (Ctrl-click does not open a second editor)', async () => {
     const h = await open({ width: 800 });
     await delivered(h, sync(A, [], [A, B]), `${A}.r.1`);

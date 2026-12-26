@@ -724,6 +724,55 @@ describe('workbench/shell', () => {
     commands.dispose();
   });
 
+  it('opens a new tab beside the ones a stored layout brought back, never in the id of one of them', async () => {
+    const storage = makeMemoryStorage();
+    const start = (): WorkbenchShell => {
+      const shell = new WorkbenchShell({
+        root: document.createElement('div'),
+        doc: document,
+        storage,
+        initialWidth: 1440,
+        initialHeight: 900,
+      });
+      for (const kind of ['topic', 'file']) {
+        shell.editors.register({
+          kind,
+          title: (input) => (input as { name: string }).name,
+          component: () => makePanel(kind),
+        });
+      }
+      return shell;
+    };
+    const tabs = (shell: WorkbenchShell): unknown[][] =>
+      shell.dock.getGroups().map((g) => g.getPanelIds().map((id) => (shell.dock.getPanel(id)?.params as { name: string }).name));
+
+    const before = start();
+    before.editors.open('topic', { name: 'main' }, { id: 'topic:active' });
+    before.editors.open('topic', { name: 'a' });
+    before.editors.open('file', { name: 'f' });
+    before.editors.open('topic', { name: 'b' }, { position: { group: before.dock.getActiveGroupId()!, direction: 'right' } });
+    await Promise.resolve();
+    expect(tabs(before)).toEqual([['main', 'a', 'f'], ['b']]);
+    before.dispose();
+
+    const after = start();
+    expect(after.restoreLayout()).toBe(true);
+    const restored = after.dock.getGroups().flatMap((g) => g.getPanelIds());
+    const opened = [
+      after.editors.open('topic', { name: 'c' }),
+      after.editors.open('file', { name: 'g' }),
+      after.editors.open('topic', { name: 'd' }),
+      after.editors.open('topic', { name: 'e' }),
+    ].map((ref) => ref!.id);
+    expect(tabs(after)).toEqual([['main', 'a', 'f'], ['b', 'c', 'g', 'd', 'e']]);
+    expect(new Set([...restored, ...opened]).size).toBe(8);
+
+    // An id the caller gives is still that tab, before and after a reload.
+    after.editors.open('topic', { name: 'other' }, { id: 'topic:active' });
+    expect(tabs(after)).toEqual([['other', 'a', 'f'], ['b', 'c', 'g', 'd', 'e']]);
+    after.dispose();
+  });
+
   it("shows a topic's own window as the editor area alone, and never reads or writes the main window's layout", async () => {
     const storage = makeMemoryStorage();
     const register = (shell: WorkbenchShell): void => {
