@@ -1475,3 +1475,175 @@ describe.each(FAILURES)('features/skills: an operation $how by the gateway', ({ 
     h.cleanup();
   });
 });
+
+describe('features/skills sidebar loading and load-failure states', () => {
+  afterEach(() => {
+    setLocale('en');
+    document.body.innerHTML = '';
+  });
+
+  function mountInSidebar(panel: { element: HTMLElement; init: (p: unknown, ctx: SkillPanelInitContext) => void }) {
+    const sidebar = document.createElement('div');
+    sidebar.className = 'wb-sidebar';
+    const head = document.createElement('div');
+    head.className = 'wb-part-head';
+    const actions = document.createElement('div');
+    actions.className = 'wb-part-actions';
+    head.appendChild(actions);
+    sidebar.append(head, panel.element);
+    document.body.appendChild(sidebar);
+    panel.init({}, makePanelInitCtx('skills-view').ctx);
+    return { sidebar, actions };
+  }
+
+  it.each([
+    {
+      locale: 'en' as const,
+      loading: 'Loading…',
+      empty: 'No managed skills yet',
+      loadErr: 'Could not load skills: HTTP 500',
+      refreshErr: 'Could not refresh skills: HTTP 500',
+    },
+    {
+      locale: 'zh-CN' as const,
+      loading: '加载中…',
+      empty: '暂无托管技能',
+      loadErr: '无法加载技能：HTTP 500',
+      refreshErr: '无法刷新技能：HTTP 500',
+    },
+  ])(
+    'shows loading before first response, avoids empty state on failure and dismiss, and recovers on retry ($locale)',
+    async ({ locale, loading, empty, loadErr }) => {
+      setLocale(locale);
+      let resolveReq: ((res: SkillListResponse) => void) | null = null;
+      let rejectReq: ((err: Error) => void) | null = null;
+      const h = createHarness({
+        listResponse: () =>
+          new Promise<SkillListResponse>((resolve, reject) => {
+            resolveReq = resolve;
+            rejectReq = reject;
+          }),
+      });
+      await h.manager.activate(SKILLS_PLUGIN_ID);
+      const panel = h.registry.getView(SKILLS_VIEW_ID)!.component();
+      const { actions } = mountInSidebar(panel);
+      const refreshBtn = () => actions.querySelector<HTMLButtonElement>('[data-action-id="skills.refresh"]');
+
+      expect(panel.element.querySelector('.fh-empty-title')?.textContent).toBe(loading);
+      expect(panel.element.textContent).not.toContain(empty);
+      expect(panel.element.querySelector('.fh-notice--err')).toBeNull();
+      expect(refreshBtn()?.disabled).toBe(true);
+
+      rejectReq!(new Error('HTTP 500'));
+      await flushMicrotasks();
+
+      expect(panel.element.querySelector('.fh-notice--err .fh-notice-msg')?.textContent).toBe(loadErr);
+      expect(panel.element.textContent).not.toContain(empty);
+      expect(panel.element.textContent).not.toContain(loading);
+      expect(refreshBtn()?.disabled).toBe(false);
+
+      panel.element.querySelector<HTMLButtonElement>('.fh-notice-dismiss')!.click();
+      await flushMicrotasks();
+
+      expect(panel.element.querySelector('.fh-notice--err')).toBeNull();
+      expect(panel.element.textContent).not.toContain(empty);
+
+      refreshBtn()!.click();
+      await flushMicrotasks();
+
+      expect(panel.element.querySelector('.fh-empty-title')?.textContent).toBe(loading);
+      expect(panel.element.textContent).not.toContain(empty);
+      expect(refreshBtn()?.disabled).toBe(true);
+
+      resolveReq!({ enabled: true, skills: [] });
+      await flushMicrotasks();
+
+      expect(panel.element.querySelector('.fh-notice--err')).toBeNull();
+      expect(panel.element.querySelector('.fh-empty-title')?.textContent).toContain(empty);
+      expect(refreshBtn()?.disabled).toBe(false);
+
+      panel.dispose();
+      h.cleanup();
+    },
+  );
+
+  it('shows loaded skills when retry succeeds after initial failure', async () => {
+    let attempt = 0;
+    const h = createHarness({
+      listResponse: async () => {
+        attempt++;
+        if (attempt === 1) throw new Error('HTTP 500');
+        return {
+          enabled: true,
+          skills: [makeSkill({ name: 'beta-library', resident: false })],
+        };
+      },
+    });
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+    const panel = h.registry.getView(SKILLS_VIEW_ID)!.component();
+    const { actions } = mountInSidebar(panel);
+    await flushMicrotasks();
+
+    expect(panel.element.querySelector('.fh-notice--err .fh-notice-msg')?.textContent).toBe(
+      'Could not load skills: HTTP 500',
+    );
+    expect(panel.element.textContent).not.toContain('No managed skills yet');
+
+    actions.querySelector<HTMLButtonElement>('[data-action-id="skills.refresh"]')!.click();
+    await flushMicrotasks();
+
+    expect(panel.element.querySelector('.fh-notice--err')).toBeNull();
+    expect(panel.element.querySelector('[data-skill-name="beta-library"]')).not.toBeNull();
+
+    panel.dispose();
+    h.cleanup();
+  });
+
+  it('keeps existing skills on refresh failure and clears error when retry succeeds', async () => {
+    let attempt = 0;
+    const h = createHarness({
+      listResponse: async () => {
+        attempt++;
+        if (attempt === 1) {
+          return {
+            enabled: true,
+            skills: [makeSkill({ name: 'beta-library', resident: false })],
+          };
+        }
+        if (attempt === 2) throw new Error('HTTP 500');
+        return {
+          enabled: true,
+          skills: [
+            makeSkill({ name: 'beta-library', resident: false }),
+            makeSkill({ name: 'delta-library', resident: false }),
+          ],
+        };
+      },
+    });
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+    const panel = h.registry.getView(SKILLS_VIEW_ID)!.component();
+    mountInSidebar(panel);
+    await flushMicrotasks();
+
+    expect(panel.element.querySelector('[data-skill-name="beta-library"]')).not.toBeNull();
+
+    await h.registry.executeCommand(CMD_SKILLS_REFRESH);
+    await flushMicrotasks();
+
+    expect(panel.element.querySelector('.fh-notice--err .fh-notice-msg')?.textContent).toBe(
+      'Could not refresh skills: HTTP 500',
+    );
+    expect(panel.element.querySelector('[data-skill-name="beta-library"]')).not.toBeNull();
+    expect(panel.element.textContent).not.toContain('No managed skills yet');
+
+    await h.registry.executeCommand(CMD_SKILLS_REFRESH);
+    await flushMicrotasks();
+
+    expect(panel.element.querySelector('.fh-notice--err')).toBeNull();
+    expect(panel.element.querySelector('[data-skill-name="beta-library"]')).not.toBeNull();
+    expect(panel.element.querySelector('[data-skill-name="delta-library"]')).not.toBeNull();
+
+    panel.dispose();
+    h.cleanup();
+  });
+});
