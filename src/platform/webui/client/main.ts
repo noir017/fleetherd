@@ -221,6 +221,7 @@ interface AppRuntime {
   readonly gateForm: HTMLFormElement | null;
   readonly secretInput: HTMLInputElement | null;
   readonly errEl: HTMLElement | null;
+  readonly bootStatus: HTMLElement | null;
   readonly workbenchRoot: HTMLElement;
   readonly notifyBridge: StatusNotifyBridge;
   streamClient: StreamClient;
@@ -3381,14 +3382,31 @@ function noteStreamEpoch(rt: AppRuntime, epoch: number | undefined): void {
   }
 }
 
+function showBootStatus(rt: AppRuntime, state: 'connecting' | 'reconnecting', text: string): void {
+  const el = rt.bootStatus;
+  if (!el || !rt.workbenchRoot.hidden || (rt.gateForm && !rt.gateForm.hidden)) return;
+  if (state === 'connecting' && !el.hidden && el.dataset.state === 'reconnecting') return;
+  el.dataset.state = state;
+  el.textContent = text;
+  el.hidden = false;
+}
+
+function hideBootStatus(rt: AppRuntime): void {
+  if (!rt.bootStatus) return;
+  rt.bootStatus.hidden = true;
+  delete rt.bootStatus.dataset.state;
+}
+
 /** The page gives way to the login gate. It is hidden as it stands: what is typed in it is there after signing in. */
 function showGate(rt: AppRuntime): void {
   rt.signInCheck = undefined;
   // It may well be up still: it was admitted when it was opened, and is not asked again.
   rt.streamClient.close();
+  hideBootStatus(rt);
   rt.workbenchRoot.hidden = true;
   if (rt.gateForm) rt.gateForm.hidden = false;
   if (rt.gate) rt.gate.hidden = false;
+  rt.secretInput?.focus();
   rt.events.emit('stream.state', { state: 'closed' });
 }
 
@@ -3415,6 +3433,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
     isLoggedOut: () => rt.workbenchRoot.hidden && Boolean(rt.gateForm && !rt.gateForm.hidden),
     getBuild: () => boot.build,
     onBeforeConnect: () => {
+      showBootStatus(rt, 'connecting', tr('gate.connecting'));
       rt.events.emit('stream.state', { state: 'connecting' });
       for (const s of state.sessions.values()) {
         // A draft has no sync coming: its launcher (or empty page) stays as it is.
@@ -3423,6 +3442,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
     },
     onOpen: (info) => {
       const fresh = rt.workbenchRoot.hidden || !info.quiet;
+      hideBootStatus(rt);
       if (rt.gateForm) rt.gateForm.hidden = true;
       if (rt.gate) rt.gate.hidden = true;
       rt.workbenchRoot.hidden = false;
@@ -3437,6 +3457,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
       }
     },
     onReconnecting: () => {
+      showBootStatus(rt, 'reconnecting', tr('gate.reconnecting'));
       rt.events.emit('stream.state', { state: 'reconnecting' });
       for (const s of state.sessions.values()) {
         if (s.editor) s.editor.els.noteEl.textContent = tr('chat.reconnecting');
@@ -3444,6 +3465,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
     },
     onRestarting: () => {
       state.restarting = true;
+      showBootStatus(rt, 'reconnecting', tr('chat.restarting'));
       rt.events.emit('stream.state', { state: 'reconnecting' });
       for (const s of state.sessions.values()) {
         if (s.editor) s.editor.els.noteEl.textContent = tr('chat.restarting');
@@ -3774,6 +3796,7 @@ function bootstrap(): void {
     gateForm: document.getElementById('gate') as HTMLFormElement | null,
     secretInput: document.getElementById('secret') as HTMLInputElement | null,
     errEl: document.getElementById('err'),
+    bootStatus: document.getElementById('boot-status'),
     workbenchRoot,
     notifyBridge,
   } as unknown as AppRuntime;

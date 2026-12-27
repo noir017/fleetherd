@@ -47,6 +47,8 @@ export const zhCN = {
   'gate.reload': '重新加载',
   'gate.tooManyAttempts': '尝试次数过多，请稍后再试。',
   'gate.wrongToken': '令牌不正确。',
+  'gate.connecting': '正在连接…',
+  'gate.reconnecting': '无法连接到网关，正在重连…',
 
   // Update banner
   // Sidebar & navigation

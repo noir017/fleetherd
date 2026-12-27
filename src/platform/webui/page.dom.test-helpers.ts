@@ -642,6 +642,8 @@ export async function open(
     styles?: boolean;
     /** Stub window.matchMedia('(prefers-color-scheme: dark)') with the given initial scheme. */
     colorScheme?: 'dark' | 'light';
+    /** Keep new EventSource instances in readyState 0 without firing onopen automatically. */
+    holdStream?: boolean;
   } = {}
 ): Promise<Harness> {
   const {
@@ -673,6 +675,7 @@ export async function open(
     codeviewUrl,
     styles = false,
     colorScheme,
+    holdStream = false,
   } = opts;
   const pushLog: PushLog = { unsubscribed: false, listeners: [] };
   const photoLog: PhotoLog = {
@@ -731,7 +734,7 @@ export async function open(
         },
       });
       class FakeEventSource implements Stream {
-        readyState = 1;
+        readyState = holdStream ? 0 : 1;
         closed = false;
         onmessage: ((e: { data: string; lastEventId?: string }) => void) | null = null;
         onopen: (() => void) | null = null;
@@ -740,7 +743,7 @@ export async function open(
         constructor(readonly url: string) {
           streams.push(this);
           // The script assigns onopen after constructing, so this cannot be synchronous.
-          setTimeout(() => this.onopen?.(), 0);
+          if (!holdStream) setTimeout(() => this.onopen?.(), 0);
         }
         addEventListener(type: string, fn: (e: { data?: string }) => void): void {
           let set = this.listeners.get(type);

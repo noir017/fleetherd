@@ -147,7 +147,10 @@ export function servePage(
     title: escapeHtml(title),
     bootScript: assets.boot == null ? '' : `<script src="${escapeHtml(assets.boot)}"></script>`,
     style: assets.style === null ? '' : `<link rel="stylesheet" href="${escapeHtml(assets.style)}">`,
-    gate: (assets.app === null ? UNBUILT : '') + (password ? passwordGate(escapeHtml(title)) : ssoGate(escapeHtml(title))),
+    gate:
+      (assets.app === null ? UNBUILT : '') +
+      (password ? passwordGate(escapeHtml(title)) : ssoGate(escapeHtml(title))) +
+      (assets.app === null ? '' : BOOT_STATUS),
     boot,
     app: assets.app === null ? '' : `<script src="${escapeHtml(assets.app)}"></script>`,
   });
@@ -182,11 +185,11 @@ function bootConfig(config: Record<string, unknown>): string {
  * Reloading is what re-triggers the provider's sign-in, so that is the button.
  */
 function passwordGate(escapedTitle: string): string {
-  return `<form id="gate" class="fh-login-gate" autocomplete="off"><div id="login" class="fh-login-card">
+  return `<form id="gate" class="fh-login-gate" autocomplete="off" hidden><div id="login" class="fh-login-card" hidden>
 <div class="fh-login-logo" aria-hidden="true">f</div>
 <h1 class="fh-login-title">${escapedTitle}</h1>
 <p class="fh-login-sub" data-i18n="gate.subtitle">Enter login secret</p>
-<input id="secret" class="fh-login-input" type="password" placeholder="Token" data-i18n-placeholder="gate.tokenPlaceholder" autocomplete="current-password" autofocus>
+<input id="secret" class="fh-login-input" type="password" placeholder="Token" data-i18n-placeholder="gate.tokenPlaceholder" autocomplete="current-password">
 <p id="err" class="fh-login-err" role="alert"></p>
 <button type="submit" class="fh-login-submit" data-i18n="gate.enter">Enter</button>
 <p class="fh-login-note" data-i18n="gate.note">The secret is configured in the gateway config</p>
@@ -194,13 +197,15 @@ function passwordGate(escapedTitle: string): string {
 }
 
 function ssoGate(escapedTitle: string): string {
-  return `<form id="gate" class="fh-login-gate" autocomplete="off"><div id="login" class="fh-login-card">
+  return `<form id="gate" class="fh-login-gate" autocomplete="off" hidden><div id="login" class="fh-login-card" hidden>
 <div class="fh-login-logo" aria-hidden="true">f</div>
 <h1 class="fh-login-title">${escapedTitle}</h1>
 <p id="err" class="fh-login-err" role="alert" data-i18n="gate.ssoExpired">Not signed in. Your access session may have expired.</p>
 <button type="submit" class="fh-login-submit" data-i18n="gate.reload">Reload</button>
 </div></form>`;
 }
+
+const BOOT_STATUS = `\n<div id="boot-status" class="fh-boot-status" role="status" aria-live="polite" hidden></div>`;
 
 /**
  * What a daemon with no built script serves above the gate. Without the script nothing on the page

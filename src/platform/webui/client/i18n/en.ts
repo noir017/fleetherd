@@ -45,6 +45,8 @@ export const en = {
   'gate.reload': 'Reload',
   'gate.tooManyAttempts': 'Too many attempts. Wait a minute.',
   'gate.wrongToken': 'That is not the right token.',
+  'gate.connecting': 'Connecting…',
+  'gate.reconnecting': 'Could not reach the gateway. Reconnecting…',
 
   // Update banner
   // Sidebar & navigation
