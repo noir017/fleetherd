@@ -415,6 +415,8 @@ function renderTopicRowsHtml(
     offSince,
     offTitle,
     now: view.now,
+    filtering: painted.filtering,
+    iterFinishedState: (iterId: string) => rt.iterSubagents.stateOf(iterId),
   };
   const items: RenderedTopicItem[] = [];
   let current: ListSection | null = null;

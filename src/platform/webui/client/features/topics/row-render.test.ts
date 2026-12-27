@@ -487,5 +487,77 @@ describe('topics/row-render', () => {
       const regularChild = makeTopic({ id: 'c', parent: 'p', running: true });
       expect(renderDot(regularParent, [regularParent, regularChild])).toBe('topic-dot running');
     });
+
+    it('counts deduplicated direct children and expandable finished sub-agents on an iteration main fold button', () => {
+      const now = 1_700_000_000_000;
+      const makeIterRow = (subagents: { total: number; running: number; finished: number }, extra: Record<string, unknown> = {}) => ({
+        id: 'abc123',
+        name: 'sample-app',
+        status: 'running',
+        topics: { main: 'm', worker: 'next' },
+        round: 3,
+        phase: 'work',
+        project: { dir: '/home/me/projects/sample-app', branch: 'main' },
+        wait: { why: 'turn', role: 'worker' },
+        item: { n: 34, title: 'Say why', sentBack: 0, since: now },
+        waiting: 0,
+        asks: [],
+        subagents,
+        ...extra,
+      }) as unknown as IteratePanelRow;
+
+      const renderFold = (t: Topic, kids: number, shut: boolean, all: readonly Topic[]) => {
+        const html = wbTopicRowHtml(
+          { t, depth: 0, kids, shut, under: '' },
+          { attr: 'data-topic', menu: 'topic' },
+          {
+            activeTopicId: '',
+            topics: all,
+            rowMenuKey: null,
+            icons: ICONS,
+            unreadOf: () => 0,
+            topicById: (id) => all.find((x) => x.id === id) ?? null,
+            offSince: () => 0,
+            offTitle: () => '',
+            now,
+          },
+        );
+        const m = /<button type="button" class="topic-fold[^"]*"[^>]*title="([^"]*)"/.exec(html);
+        return { html, title: m?.[1] };
+      };
+
+      // Mixed case: total 8, running 1, finished 7, 1 starred finished child + 1 live child in tree -> 8 (not 2, not 9).
+      const mixedMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 8, running: 1, finished: 7 }) } });
+      const starredOver = makeTopic({ id: 'w33', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } });
+      const liveChild = makeTopic({ id: 'next', parent: 'm', running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } });
+      const mixedShut = renderFold(mixedMain, 2, true, [mixedMain, starredOver, liveChild]);
+      expect(mixedShut.title).toBe('Show the 8 topics its agent opened');
+      expect(mixedShut.html).toContain('> 8</button>');
+      expect(mixedShut.html).toContain('1 running · 8 total');
+      const mixedOpen = renderFold(mixedMain, 2, false, [mixedMain, starredOver, liveChild]);
+      expect(mixedOpen.title).toBe('Hide the 8 topics its agent opened');
+      expect(mixedOpen.html).toContain('> 8</button>');
+
+      // 1 live + 3 independent finished -> 4.
+      const fourMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 4, running: 1, finished: 3 }) } });
+      const fourRes = renderFold(fourMain, 1, true, [fourMain, liveChild]);
+      expect(fourRes.title).toBe('Show the 4 topics its agent opened');
+      expect(fourRes.html).toContain('> 4</button>');
+
+      // Finished-only -> 2; empty -> no fold button.
+      const historyOnly = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 2, running: 0, finished: 2 }) } });
+      expect(renderFold(historyOnly, 0, true, [historyOnly]).title).toBe('Show the 2 topics its agent opened');
+      const emptyMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 0, running: 0, finished: 0 }) } });
+      expect(renderFold(emptyMain, 0, false, [emptyMain]).html).not.toContain('topic-fold');
+
+      // Single starred finished topic only -> 1 (deduplicated, singular title).
+      const oneMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 1, running: 0, finished: 1 }) } });
+      const oneRes = renderFold(oneMain, 1, true, [oneMain, starredOver]);
+      expect(oneRes.title).toBe('Show the 1 topic its agent opened');
+      expect(oneRes.html).toContain('> 1</button>');
+
+      // Sub-level folding (worker with reviewer child) keeps direct tree child count only.
+      expect(renderFold(liveChild, 1, true, [mixedMain, liveChild]).title).toBe('Show the 1 topic its agent opened');
+    });
   });
 });
