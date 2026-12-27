@@ -3,10 +3,11 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { opencodeSkillDirs } from './harness/opencode.js';
+import { opencodeProfile, opencodeSkillDirs, remoteOpencodeSkillDirs } from './harness/opencode.js';
 import { agentHome } from './harness/profile.js';
 import { scanSkillDirs, skillDirsFor } from './skills-scan.js';
 import type { AgentDef } from '../config/schema.js';
+import type { RemoteHost } from '../remote/host.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
 const makeTempDir = useTempDirs();
@@ -65,14 +66,19 @@ describe('skillDirsFor', () => {
     expect(dirs).toEqual(['/h/.codex/skills', '/h/.agents/skills', '/proj/.codex/skills', '/proj/.agents/skills']);
   });
 
-  it('uses only what opencode’s own config named', () => {
-    // No convention is assumed for opencode: nothing was found that says it has one.
+  it('scans opencode’s default user, project, and configured locations', () => {
     const dirs = skillDirsFor(def({ harness: 'opencode' }), {
       home: '/h',
       cwd: '/proj',
       configured: ['/shared/skills'],
     });
-    expect(dirs).toEqual(['/shared/skills']);
+    expect(dirs).toEqual([
+      '/h/.agents/skills',
+      '/h/.config/opencode/skills',
+      '/proj/.agents/skills',
+      '/proj/.opencode/skills',
+      '/shared/skills',
+    ]);
   });
 
   it('resolves a relative opencode entry against the working directory', () => {
@@ -81,7 +87,29 @@ describe('skillDirsFor', () => {
       cwd: '/proj',
       configured: ['./local-skills'],
     });
-    expect(dirs).toEqual(['/proj/local-skills']);
+    expect(dirs).toEqual([
+      '/h/.agents/skills',
+      '/h/.config/opencode/skills',
+      '/proj/.agents/skills',
+      '/proj/.opencode/skills',
+      '/proj/local-skills',
+    ]);
+  });
+
+  it('scans opencode default directories without configured entries and deduplicates overlaps', () => {
+    expect(skillDirsFor(def({ harness: 'opencode' }), { home: '/h', cwd: '/proj' })).toEqual([
+      '/h/.agents/skills',
+      '/h/.config/opencode/skills',
+      '/proj/.agents/skills',
+      '/proj/.opencode/skills',
+    ]);
+    expect(
+      opencodeProfile.skillScanDirs({
+        home: '/h',
+        cwd: '/h',
+        configured: ['/h/.agents/skills', './.opencode/skills', '/shared/skills', '/shared/skills'],
+      })
+    ).toEqual(['/h/.agents/skills', '/h/.config/opencode/skills', '/h/.opencode/skills', '/shared/skills']);
   });
 
   it('scans agy’s five locations, project copy first', () => {
@@ -200,5 +228,59 @@ describe('opencodeSkillDirs', () => {
 
   it('is silent and empty when opencode is not configured at all', async () => {
     expect(await opencodeSkillDirs(makeTempDir('oc-none-'), {})).toEqual([]);
+  });
+
+  it('reads skills from opencode.jsonc with comments and trailing commas', async () => {
+    const home = makeTempDir('oc-jsonc-');
+    const dir = join(home, '.config', 'opencode');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'opencode.jsonc'),
+      '{\n  // user skills\n  "skills": [\n    "/shared/skills", /* extra */\n  ],\n}\n'
+    );
+    expect(await opencodeSkillDirs(home, {})).toEqual(['/shared/skills']);
+  });
+
+  it('merges and deduplicates skills from both opencode.json and opencode.jsonc', async () => {
+    const home = makeTempDir('oc-both-');
+    const dir = join(home, '.config', 'opencode');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'opencode.json'), JSON.stringify({ skills: ['/a', '/shared'] }));
+    writeFileSync(join(dir, 'opencode.jsonc'), '{ // override\n "skills": ["/shared", "/b",], }');
+    expect(await opencodeSkillDirs(home, {})).toEqual(['/a', '/shared', '/b']);
+  });
+});
+
+describe('remoteOpencodeSkillDirs', () => {
+  function fakeHost(files: Record<string, string>): RemoteHost {
+    return {
+      readFile: async (p: string) => {
+        const text = files[p];
+        if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return Buffer.from(text, 'utf8');
+      },
+    } as unknown as RemoteHost;
+  }
+
+  it('reads skills from remote opencode.jsonc with comments and trailing commas', async () => {
+    const host = fakeHost({
+      '/h/.config/opencode/opencode.jsonc': '{\n  // remote skills\n  "skills": ["/remote/skills",],\n}',
+    });
+    expect(await remoteOpencodeSkillDirs(host, '/h', {})).toEqual(['/remote/skills']);
+  });
+
+  it('honours XDG_CONFIG_HOME and merges remote opencode.json and opencode.jsonc', async () => {
+    const host = fakeHost({
+      '/xdg/opencode/opencode.json': JSON.stringify({ skills: ['/a', '/shared'] }),
+      '/xdg/opencode/opencode.jsonc': '{ /* c */ "skills": ["/shared", "/b",], }',
+    });
+    expect(await remoteOpencodeSkillDirs(host, '/unused', { XDG_CONFIG_HOME: '/xdg' })).toEqual(['/a', '/shared', '/b']);
+  });
+
+  it('returns empty when remote config is missing or malformed', async () => {
+    expect(await remoteOpencodeSkillDirs(fakeHost({}), '/h', {})).toEqual([]);
+    expect(
+      await remoteOpencodeSkillDirs(fakeHost({ '/h/.config/opencode/opencode.jsonc': '{ bad' }), '/h', {})
+    ).toEqual([]);
   });
 });
