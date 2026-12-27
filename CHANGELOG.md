@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-27
+
 ### Added
 
 - **Milestone 4.0.0 release with full backward compatibility.** Marks the promotion of the autonomous multi-agent iteration workflow alongside daily token budgets, OpenCode 2.6.7+ support, and Web UI polish; no breaking config, data, or remote protocol changes.
