@@ -439,6 +439,10 @@ describe('the list of iterations', () => {
     body.scrollTop = 0;
     v.show(false);
     v.show(true);
+    // Simulate a layout/drawer hidden toggle right after visibility=true that resets scrollTop to 0 and fires scroll(0).
+    body.scrollTop = 0;
+    body.dispatchEvent(new Event('scroll'));
+    await new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
     await settle();
     expect(v.$('[data-it-filter="needs"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(v.$('.it-attn-list')).toBeNull();
@@ -450,6 +454,16 @@ describe('the list of iterations', () => {
     expect(v2.$('[data-it-filter="needs"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(v2.$('.it-attn-list')).toBeNull();
     expect(v2.$('.fh-schedules-body')!.scrollTop).toBe(140);
+
+    // Once restoration settles, an intentional user scroll back to 0 is saved.
+    await new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+    const body2 = v2.$('.fh-schedules-body')!;
+    body2.scrollTop = 0;
+    body2.dispatchEvent(new Event('scroll'));
+    v2.show(false);
+    v2.show(true);
+    await new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+    expect(body2.scrollTop).toBe(0);
   });
 
   it('freezes list redraw during pointer interaction so a refresh cannot move the button under the user', async () => {

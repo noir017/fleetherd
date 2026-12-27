@@ -127,8 +127,11 @@ class IterateView implements IterateViewController {
   private _interacting = false;
   private _pendingPaint = false;
   private _interactTimer: ReturnType<typeof setTimeout> | undefined;
+  private _restoringScroll = false;
+  private _restoreRaf: number | undefined;
   private _disposed = false;
   private readonly _doc: Document;
+  private readonly _win: Window;
   private readonly _now: () => number;
 
   constructor(
@@ -140,6 +143,7 @@ class IterateView implements IterateViewController {
     private readonly _state: IterateViewState,
   ) {
     this._doc = deps.doc ?? document;
+    this._win = deps.win ?? window;
     this._now = deps.now ?? Date.now;
     this.element = this._doc.createElement('div');
     this.element.className = 'fh-schedules-view it-view';
@@ -160,7 +164,12 @@ class IterateView implements IterateViewController {
     );
     this._subs.add(
       addDisposableListener(this._list, 'scroll', () => {
-        if (this._visible) this._state.scrollTop = this._list.scrollTop;
+        if (!this._visible) return;
+        if (this._restoringScroll) {
+          if (this._list.scrollTop === 0) return;
+          if (this._list.scrollTop !== this._state.scrollTop) this._cancelRestoreScroll();
+        }
+        this._state.scrollTop = this._list.scrollTop;
       }),
     );
     this._subs.add(
@@ -192,6 +201,7 @@ class IterateView implements IterateViewController {
       dispose: () => {
         clearInterval(timer);
         clearTimeout(this._interactTimer);
+        this._cancelRestoreScroll();
       },
     });
     this._subs.add(
@@ -212,6 +222,8 @@ class IterateView implements IterateViewController {
           this._paint();
           this._restoreScroll();
           void this._store.load();
+        } else {
+          this._cancelRestoreScroll();
         }
       }),
     );
@@ -246,13 +258,41 @@ class IterateView implements IterateViewController {
     }
   }
 
+  private _cancelRestoreScroll(): void {
+    if (this._restoreRaf !== undefined) {
+      this._win.cancelAnimationFrame(this._restoreRaf);
+      this._restoreRaf = undefined;
+    }
+    this._restoringScroll = false;
+  }
+
   private _restoreScroll(): void {
-    if (this._state.scrollTop > 0) this._list.scrollTop = this._state.scrollTop;
+    this._cancelRestoreScroll();
+    const target = this._state.scrollTop;
+    if (target <= 0) return;
+    this._restoringScroll = true;
+    this._list.scrollTop = target;
+    // Re-apply after layout settles: mobile drawer open can briefly toggle hidden and fire scroll(0).
+    this._restoreRaf = this._win.requestAnimationFrame(() => {
+      this._restoreRaf = undefined;
+      if (this._disposed || !this._visible) {
+        this._restoringScroll = false;
+        return;
+      }
+      if (this._state.scrollTop > 0) this._list.scrollTop = this._state.scrollTop;
+      this._restoreRaf = this._win.requestAnimationFrame(() => {
+        this._restoreRaf = undefined;
+        if (!this._disposed && this._visible && this._state.scrollTop > 0 && this._list.scrollTop === 0) {
+          this._list.scrollTop = this._state.scrollTop;
+        }
+        this._restoringScroll = false;
+      });
+    });
   }
 
   private _paint(): void {
     const { enabled, rows, problems, note } = this._store.list();
-    const keepScroll = this._list.scrollTop || this._state.scrollTop;
+    const keepScroll = this._restoringScroll ? this._state.scrollTop : this._list.scrollTop || this._state.scrollTop;
     const command = (id: string, glyph: string, title: string) => ({
       id: `iterate.${id}`,
       icon: glyph,
