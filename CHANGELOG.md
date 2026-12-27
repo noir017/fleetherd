@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-27
+
 ### Added
 
 - **The iteration list shows how many jobs each project finished today and the tokens it used today.** With a daily token budget set, the row shows what is used of it, and stands out once the limit is reached.
