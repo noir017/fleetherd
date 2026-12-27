@@ -199,7 +199,8 @@ day and is then **archived**. `list` leaves archived tasks out and says how many
 `rm` still take an archived task's id, but it cannot run or be changed again: add a new one. The
 archive keeps a task, with its run logs, for 180 days, or less when all of it passes 200 MB — the
 oldest go first. Deleting a task deletes its logs within the hour. A paused task with no time limit
-is never archived.
+is never archived. Resuming a paused one-time task whose scheduled time has already passed is
+refused and leaves it paused so you can edit it to a future time first.
 
 A daily task counts days in **its own time zone**, by each run's planned time: the first run of
 2026-11-04 opens `⏰ name · 2026-11-04`, the rest of that day's runs reply into it, and the first

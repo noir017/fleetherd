@@ -139,6 +139,7 @@ const en = {
   // Schedule Service
   'schedule.service.failedNotice': '⏰ `#{id}` **{name}** failed — {why}.',
   'schedule.service.missedNotice': '⏰ `#{id}` **{name}** {verb} at {time} — {why}.',
+  'schedule.service.resumePastOnce': '#{id} scheduled time has already passed; edit it to a future time before resuming',
 
   // Voice
   'voice.card.header': '🎙️ Voice transcript · {model} · {seconds}s',
@@ -362,6 +363,7 @@ const zhCN: DictOf<typeof en> = {
   // Schedule Service
   'schedule.service.failedNotice': '⏰ `#{id}` **{name}** 执行失败 — {why}。',
   'schedule.service.missedNotice': '⏰ `#{id}` **{name}** 于 {time} {verb} — {why}。',
+  'schedule.service.resumePastOnce': '#{id} 的原定执行时间已过，请先改为未来时间后再恢复',
 
   // Voice
   'voice.card.header': '🎙️ 语音转写 · {model} · {seconds}s',
