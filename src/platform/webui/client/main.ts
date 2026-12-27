@@ -2362,6 +2362,7 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       registry,
       getIcons: () => icons.icon,
       getTopics: () => listedTopics(state),
+      getAllTopics: () => state.topics,
       getActiveTopicId: () => {
         const focused = focusedSession(state);
         return isDraft(focused) ? focused.pending.key : state.topic;

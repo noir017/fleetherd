@@ -32,7 +32,7 @@ import type { ContributionRegistry, ResolvedMenuItem } from '../../plugins/regis
 import { text } from '../../services/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import { StarredFiles, type StarredFilesDeps } from './starred-files.js';
-import { FINISHED_INLINE_MAX, IterateSubagentsStore, renderFinishedSubagentRows } from './iterate-subagents.js';
+import { effectiveFinishedCount, FINISHED_INLINE_MAX, IterateSubagentsStore, renderFinishedSubagentRows } from './iterate-subagents.js';
 import { createTopicPrefetcher, type TopicPrefetchDeps, type TopicPrefetcher } from './prefetch.js';
 import {
   createTopicRowInteraction,
@@ -85,6 +85,8 @@ export interface TopicsPluginDeps {
   readonly refreshActivityBadges?: () => void;
   readonly getIcons?: () => Partial<TopicIcons>;
   readonly getTopics?: () => readonly Topic[];
+  /** Full unfiltered gateway topic list (including hidden `over` topics still present on the gateway). */
+  readonly getAllTopics?: () => readonly Topic[];
   readonly getActiveTopicId?: () => string;
   /** The topics in front of the person now (ListView.onScreen); the active one when absent. */
   readonly getOnScreen?: () => readonly string[];
@@ -335,18 +337,16 @@ function collectShownChildren(
   mainIdx: number,
   baseDepth: number,
   pushTopicRow: (idx: number) => void,
-): { readonly end: number; readonly shownLiveIds: Set<string>; readonly shownOverCount: number } {
+): { readonly end: number; readonly shownLiveIds: Set<string> } {
   const shownLiveIds = new Set<string>();
-  let shownOverCount = 0;
   let end = mainIdx;
   while (end + 1 < rows.length && (rows[end + 1]?.depth ?? 0) > baseDepth) {
     end++;
     const child = rows[end]!;
     shownLiveIds.add(child.t.id);
-    if (child.t.iterate?.state === 'over') shownOverCount++;
     pushTopicRow(end);
   }
-  return { end, shownLiveIds, shownOverCount };
+  return { end, shownLiveIds };
 }
 
 function appendMainFinishedSubagents(
@@ -364,9 +364,9 @@ function appendMainFinishedSubagents(
   const finishedCount = t.iterate?.row?.subagents?.finished ?? 0;
   if (painted.filtering || t.iterate?.role !== 'main' || row.shut || finishedCount <= 0) return mainIdx;
   const iterId = t.iterate.id;
-  const { end, shownLiveIds, shownOverCount } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);
+  const { end, shownLiveIds } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);
   const state = rt.iterSubagents.stateOf(iterId);
-  const effectiveCount = Math.max(0, (state.loaded ? state.total : finishedCount) - shownOverCount);
+  const effectiveCount = effectiveFinishedCount(finishedCount, shownLiveIds, state);
   if (effectiveCount <= FINISHED_INLINE_MAX || state.open) {
     rt.iterSubagents.ensureLoaded(iterId, finishedCount);
   }
@@ -376,7 +376,6 @@ function appendMainFinishedSubagents(
       depth: row.depth + 1,
       expectedFinished: finishedCount,
       shownLiveIds,
-      shownOverCount,
       liveTopicIds,
       state,
       icons,
@@ -404,7 +403,8 @@ function renderTopicRowsHtml(
   const offTitle = rt.deps.offTitle ?? ((host: string) => host);
   const byId = new Map<string, Topic>();
   for (const item of topics) byId.set(item.id, item);
-  const liveTopicIds = new Set(topics.map((item) => item.id));
+  const allTopics = rt.deps.getAllTopics ? rt.deps.getAllTopics() : topics;
+  const liveTopicIds = new Set(allTopics.map((item) => item.id));
   const ctx = {
     activeTopicId: view.activeTopicId,
     topics,

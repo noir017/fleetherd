@@ -1,7 +1,7 @@
 import type { IterateSubagentItem, IterateSubagentPage } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
-import { schedAgo } from './age.js';
+import { ageText } from './age.js';
 import type { TopicIcons } from './types.js';
 
 export const FINISHED_INLINE_MAX = 5;
@@ -173,11 +173,20 @@ export interface RenderFinishedOpts {
   readonly depth: number;
   readonly expectedFinished: number;
   readonly shownLiveIds: ReadonlySet<string>;
-  readonly shownOverCount: number;
   readonly liveTopicIds: ReadonlySet<string>;
   readonly state: FinishedSubagentState;
   readonly icons: TopicIcons;
   readonly now: number;
+}
+
+export function effectiveFinishedCount(
+  expectedFinished: number,
+  shownLiveIds: ReadonlySet<string>,
+  state: FinishedSubagentState,
+): number {
+  const totalFinished = state.loaded ? state.total : expectedFinished;
+  const shownFinished = state.loaded ? state.items.filter((i) => shownLiveIds.has(i.id)).length : 0;
+  return Math.max(0, totalFinished - shownFinished);
 }
 
 function finishedRowHtml(
@@ -188,7 +197,7 @@ function finishedRowHtml(
 ): string {
   const roleLabel = tr(ROLE_LABEL[item.role]);
   const titleText = subagentRowTitle(item);
-  const when = item.finishedAt ? schedAgo(item.finishedAt, now) : '';
+  const when = item.finishedAt ? ageText(Math.max(0, now - item.finishedAt), true) : '';
   const hint = isLive ? `${roleLabel} · ${titleText}` : `${roleLabel} · ${titleText} · ${tr('topics.iterSubagentReadOnly')}`;
   return (
     `<button type="button" class="wb-iter-finished-row" data-iter-subagent="${text(item.id)}"` +
@@ -201,9 +210,8 @@ function finishedRowHtml(
 }
 
 export function renderFinishedSubagentRows(opts: RenderFinishedOpts): { readonly html: string }[] {
-  const { iterId, depth, expectedFinished, shownLiveIds, shownOverCount, liveTopicIds, state, icons, now } = opts;
-  const totalFinished = state.loaded ? state.total : expectedFinished;
-  const effectiveCount = Math.max(0, totalFinished - shownOverCount);
+  const { iterId, depth, expectedFinished, shownLiveIds, liveTopicIds, state, icons, now } = opts;
+  const effectiveCount = effectiveFinishedCount(expectedFinished, shownLiveIds, state);
   if (effectiveCount === 0 && !state.loading) return [];
 
   const out: { readonly html: string }[] = [];
