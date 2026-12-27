@@ -17,9 +17,9 @@ import { createStatusNotifyBridge } from './features/status/notify-bridge.js';
 import type { StatusNotifyBridge, StatusPluginError } from './features/status/types.js';
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
-import { NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
+import { createDraftStore, NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
 import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
-import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
+import type { ComposerAttachment, ComposerTopicStatusBridge, DraftStore } from './features/topic/composer/types.js';
 import {
   paintTopicEditorTexts,
   type TopicEditorElements,
@@ -204,6 +204,7 @@ interface AppRuntime {
   readonly boot: BootConfig;
   readonly icons: ClientIconsBundle;
   readonly storage: StorageService;
+  readonly draftStore: DraftStore;
   readonly overlays: OverlayManager;
   readonly commands: CommandRegistry;
   readonly keybindings: KeybindingService;
@@ -2289,6 +2290,7 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
     },
     overlays,
     instanceId: boot.instance || 'web',
+    drafts: rt.draftStore,
     getTopic: getTopicId,
     holdSend: () => {
       if (!isDraft(session)) return false;
@@ -3821,6 +3823,7 @@ function bootstrap(): void {
     boot,
     icons,
     storage,
+    draftStore: createDraftStore(),
     overlays,
     commands,
     keybindings,

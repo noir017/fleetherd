@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   tick,
   until,
+  within,
   delivered,
   sync,
   message,
@@ -49,6 +50,28 @@ function latestStream(h: Harness) {
   const s = h.streams.at(-1);
   if (!s) throw new Error('no stream opened');
   return s;
+}
+
+function storedDrafts(h: Harness): unknown {
+  return JSON.parse(h.window.localStorage.getItem('aa_drafts') ?? 'null');
+}
+
+function editorInput(editor: HTMLElement): HTMLTextAreaElement {
+  const input = editor.querySelector<HTMLTextAreaElement>('textarea.composer-input, textarea');
+  if (!input) throw new Error('missing composer input in editor');
+  return input;
+}
+
+function closePinnedTab(h: Harness, topicId: string): void {
+  const editor = editorFor(h, topicId);
+  const group = editor.closest<HTMLElement>('.wb-editor-group');
+  const panelEl = editor.closest<HTMLElement>('[data-panel-id]');
+  const panelId = panelEl?.getAttribute('data-panel-id');
+  const btn = panelId
+    ? h.doc.querySelector<HTMLElement>(`.wb-tab[data-panel-id="${panelId}"] .wb-tab-close`)
+    : group?.querySelector<HTMLElement>('.wb-tab.is-active .wb-tab-close');
+  if (!btn) throw new Error(`missing close button for pinned topic tab ${topicId}`);
+  btn.click();
 }
 
 describe('webui page: split multi-topic live editors', () => {
@@ -370,5 +393,118 @@ describe('webui page: split multi-topic live editors', () => {
     expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${A}"]`).length).toBe(1);
     expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${B}"]`).length).toBe(1);
     expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${C}"]`).length).toBe(1);
+  });
+
+  it('does not restore a sent draft when reopening the topic in the main panel after closing its pinned tab', async () => {
+    const h = await open({ width: 1280 });
+    await delivered(h, sync(A, [], [A, B]), `${A}.r.1`);
+
+    // Write a draft for A in the main panel and switch away to B.
+    const mainA = editorInput(editorFor(h, A));
+    mainA.value = 'draft for A';
+    mainA.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    await h.click(`[data-topic="${B}"]`);
+    await delivered(h, sync(B, [], [A, B]), `${B}.r.1`);
+    expect(storedDrafts(h)).toEqual({ [A]: 'draft for A' });
+
+    // Open A in a new pinned tab via Ctrl-click, verify it loads the draft, then send it.
+    const streamsBeforeA = h.streams.length;
+    ctrlClickTopic(h, A);
+    await until('stream reconnects with A', () => h.streams.length > streamsBeforeA);
+    await h.emit({ t: 'resumed', topic: B });
+    await delivered(h, sync(A, [], [A, B]), `${A}.r.2`);
+
+    const tabA = editorFor(h, A);
+    expect(editorInput(tabA).value).toBe('draft for A');
+    const form = tabA.querySelector<HTMLFormElement>('form.composer, form')!;
+    form.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
+    await until('A draft sent', () => sends(h).some((c) => c.body.topic === A && c.body.text === 'draft for A'));
+    expect(editorInput(tabA).value).toBe('');
+    expect(storedDrafts(h)).toEqual({});
+
+    // Close A's pinned tab and reopen A in the main panel: composer must stay empty.
+    closePinnedTab(h, A);
+    await tick();
+    await h.click(`[data-topic="${A}"]`);
+    await tick();
+    expect(editorInput(editorFor(h, A)).value).toBe('');
+
+    // Switching away and back still does not resurrect the sent draft.
+    await h.click(`[data-topic="${B}"]`);
+    await tick();
+    await h.click(`[data-topic="${A}"]`);
+    await tick();
+    expect(editorInput(editorFor(h, A)).value).toBe('');
+    expect(storedDrafts(h)).toEqual({});
+  });
+
+  it('shows the latest draft edited in a pinned tab after closing it and reopening in the main panel', async () => {
+    const h = await open({ width: 1280 });
+    await delivered(h, sync(A, [], [A, B]), `${A}.r.1`);
+
+    const mainA = editorInput(editorFor(h, A));
+    mainA.value = 'initial draft';
+    mainA.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    await h.click(`[data-topic="${B}"]`);
+    await delivered(h, sync(B, [], [A, B]), `${B}.r.1`);
+
+    // Open A in a pinned tab, edit the unsent draft, then close the tab.
+    const streamsBeforeA = h.streams.length;
+    ctrlClickTopic(h, A);
+    await until('stream reconnects with A', () => h.streams.length > streamsBeforeA);
+    await h.emit({ t: 'resumed', topic: B });
+    await delivered(h, sync(A, [], [A, B]), `${A}.r.2`);
+
+    const tabInput = editorInput(editorFor(h, A));
+    expect(tabInput.value).toBe('initial draft');
+    tabInput.value = 'updated in tab';
+    tabInput.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    closePinnedTab(h, A);
+    await tick();
+    expect(storedDrafts(h)).toEqual({ [A]: 'updated in tab' });
+
+    // Reopen A in the main panel: it must show the updated text, not the stale copy.
+    await h.click(`[data-topic="${A}"]`);
+    await tick();
+    expect(editorInput(editorFor(h, A)).value).toBe('updated in tab');
+  });
+
+  it('keeps debounced draft saves independent across split panels and unaffected when another tab closes', async () => {
+    const h = await open({ width: 1280 });
+    await delivered(h, sync(A, [], [A, B]), `${A}.r.1`);
+
+    const streamsBeforeB = h.streams.length;
+    ctrlClickTopic(h, B);
+    await until('stream reconnects with B', () => h.streams.length > streamsBeforeB);
+    await h.emit({ t: 'resumed', topic: A });
+    await delivered(h, sync(B, [], [A, B]), `${B}.r.1`);
+    splitActiveEditorRight(h);
+    await tick();
+
+    const inputA = editorInput(editorFor(h, A));
+    const inputB = editorInput(editorFor(h, B));
+
+    // Alternate typing in A and B quickly without waiting for the idle timer.
+    inputA.value = 'typing in A';
+    inputA.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    inputB.value = 'typing in B';
+    inputB.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+
+    await within('both debounced drafts persist', 3000, () => {
+      const d = storedDrafts(h) as Record<string, string> | null;
+      return d?.[A] === 'typing in A' && d?.[B] === 'typing in B';
+    });
+
+    // Typing in A then closing B's tab before A's timer fires must not cancel A's save.
+    inputA.value = 'still typing A';
+    inputA.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    closePinnedTab(h, B);
+    await tick();
+
+    await within('A draft still persists after B closes', 3000, () => {
+      const d = storedDrafts(h) as Record<string, string> | null;
+      return d?.[A] === 'still typing A';
+    });
+    expect(storedDrafts(h)).toEqual({ [A]: 'still typing A', [B]: 'typing in B' });
   });
 });

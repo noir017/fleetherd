@@ -15,6 +15,23 @@ export interface ComposerDraft {
   files: ComposerAttachment[];
 }
 
+export interface DraftStore {
+  has(id: string): boolean;
+  get(id: string): ComposerDraft | undefined;
+  writeDraft(id: string): void;
+  stash(id: string, text: string, s: number | null, e: number | null, files: ComposerAttachment[]): void;
+  seed(id: string, text: string): void;
+  appendText(id: string, text: string): void;
+  appendFile(id: string, file: ComposerAttachment): void;
+  forget(id: string): void;
+  move(from: string, to: string): void;
+  prune(known: Readonly<Record<string, unknown>>): void;
+  keepOnly(keep: Readonly<Record<string, unknown>>): void;
+  scheduleStash(fn: () => void): void;
+  clearTimer(): void;
+  attachWindowEvents(doc: Document, win: Window, onStash: () => void): Disposable;
+}
+
 export type UnsentState = 'sending' | 'failed' | 'unsure';
 export type LocalBubbleState = UnsentState | 'sent';
 
@@ -132,6 +149,7 @@ export interface ComposerDeps {
   readonly doc?: Document;
   readonly win?: Window;
   readonly storage?: Storage;
+  readonly drafts?: DraftStore;
   readonly getTopic: () => string;
   /**
    * A send with no topic to go to: true when the caller is opening one and will `releaseHeld()`
