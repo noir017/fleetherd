@@ -2417,7 +2417,8 @@ and writes land in cwd (so `--add-dir` is unneeded). What `agy acp` 1.5.1 does i
   `execute`, title `Bash`, and the server and tool only in the input — `agyMcpCall` reads those and
   labels the row `MCP <tool>` with the server as the preview. The same name heads the permission
   card (`permissionRequestOf`), with the server in its title because that card's second block is
-  the change the tool will make, not the tool's arguments.
+  the change the tool will make, not the tool's arguments. codex's MCP calls are kind `execute` too,
+  titled `<server>: <tool>`; `codexMcpCall` reads them and they are drawn the same way.
 
 `/usage` and the other CLI-answered names still go to one-shots (`agy-cli.ts`): `agy acp` survives
 them but hands them to the model as a question.

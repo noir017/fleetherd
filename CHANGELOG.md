@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The iteration list shows how many jobs each project finished today and the tokens it used today.** With a daily token budget set, the row shows what is used of it, and stands out once the limit is reached.
+
+### Fixed
+
+- **A link to a file on the agent's machine now shows the file's path in the web UI.** The page cannot open such a link (`sandbox:/mnt/data/plan.pdf`, `file://…`, a plain path), and used to drop the target without a word, so "Download the PDF" was left with nothing behind it. The path now follows the link's text, unless the text already says it.
+- **Codex's MCP calls are shown by their own name instead of `Bash`.** codex-acp reports them with a shell command's kind, so `send_file` or a memory lookup read as a command with a JSON blob after it. They now read `MCP send_file`, with the server and the arguments beside it.
+
 ## [4.0.0] - 2026-12-27
 
 ### Added

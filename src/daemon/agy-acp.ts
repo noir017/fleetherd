@@ -334,7 +334,7 @@ export function agyAcpToolLabel(title: string | undefined, kind: string | undefi
  * Undefined for every other call, agy's preloaded MCP tools included: their title already names
  * them (`Run mcp_<server>_<tool>`, agyAcpToolLabel).
  */
-export function agyMcpCall(rawInput: unknown): { server: string; tool: string; args: unknown } | undefined {
+export function agyMcpCall(rawInput: unknown): McpCall | undefined {
   if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return undefined;
   const input = rawInput as Record<string, unknown>;
   const server = typeof input.ServerName === 'string' ? input.ServerName.trim() : '';
@@ -343,7 +343,14 @@ export function agyMcpCall(rawInput: unknown): { server: string; tool: string; a
   return { server, tool, args: input.Arguments };
 }
 
-/** The name a `call_mcp_tool` call is drawn under: `MCP <tool>`, truncated like any tool name. */
-export function agyMcpLabel(mcp: { tool: string }): string {
+/** An MCP call whose server and tool are named in its input only. */
+export interface McpCall {
+  server: string;
+  tool: string;
+  args: unknown;
+}
+
+/** The name such a call is drawn under: `MCP <tool>`, truncated like any tool name. */
+export function mcpLabel(mcp: Pick<McpCall, 'tool'>): string {
   return truncateToolName(`MCP ${mcp.tool}`);
 }
