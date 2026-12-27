@@ -1837,4 +1837,141 @@ describe('features/schedules plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it.each([
+    ['zh-CN', '加载中…', '刷新失败：HTTP 500', '重试', '暂无定时任务'],
+    ['en', 'Loading…', 'Could not refresh: HTTP 500', 'Retry', 'No scheduled tasks yet'],
+  ] as const)(
+    'stops showing loading after initial load failure, keeps retry after dismissing notice, and recovers on retry (%s)',
+    async (locale, loadingText, errText, retryText, emptyText) => {
+      setLocale(locale);
+      const pending: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+      const { manager, registry, events } = makeHarness({
+        getJson: (path: string) => {
+          if (path === '/api/schedules') {
+            return new Promise((resolve, reject) => {
+              pending.push({ resolve, reject });
+            });
+          }
+          return Promise.resolve({});
+        },
+      });
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      const view = registry.getView('schedules')!.component();
+      document.body.appendChild(view.element);
+      view.init(undefined, makePanelInitContext('schedules').ctx);
+
+      const body = () => view.element.querySelector('.fh-schedules-body')!;
+      const notice = () => view.element.querySelector<HTMLElement>('.fh-schedules-notice')!;
+      const retryBtn = () => view.element.querySelector<HTMLButtonElement>('[data-sched-retry="1"]');
+
+      // While initial request is in flight: loading is shown, no error notice or retry button.
+      expect(body().textContent).toContain(loadingText);
+      expect(notice().hidden).toBe(true);
+      expect(retryBtn()).toBeNull();
+
+      // First request fails with HTTP 500: show error and in-place retry, not loading or empty-list copy.
+      pending.shift()!.reject(new ApiError('HTTP 500', 500, undefined));
+      await flushMicrotasks();
+      expect(notice().hidden).toBe(false);
+      expect(notice().textContent).toContain(errText);
+      expect(body().textContent).not.toContain(loadingText);
+      expect(body().textContent).not.toContain(emptyText);
+      expect(retryBtn()?.textContent?.trim()).toBe(retryText);
+
+      // Dismissing the error notice does not make the view pretend it is still loading.
+      notice().querySelector<HTMLButtonElement>('.fh-notice-dismiss')!.click();
+      expect(notice().hidden).toBe(true);
+      expect(body().textContent).not.toContain(loadingText);
+      expect(body().textContent).not.toContain(emptyText);
+      expect(retryBtn()?.textContent?.trim()).toBe(retryText);
+
+      // In-place retry shows loading while pending, then renders the empty state on success.
+      retryBtn()!.click();
+      expect(body().textContent).toContain(loadingText);
+      expect(retryBtn()).toBeNull();
+      pending.shift()!.resolve({ enabled: true, tasks: [] });
+      await flushMicrotasks();
+      expect(notice().hidden).toBe(true);
+      expect(body().textContent).not.toContain(loadingText);
+      expect(body().textContent).toContain(emptyText);
+
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    },
+  );
+
+  it('recovers from initial failure to task rows on reconnect, respects latest request, and keeps rows on later refresh failure', async () => {
+    setLocale('en');
+    const pending: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    const { manager, registry, events } = makeHarness({
+      getJson: (path: string) => {
+        if (path === '/api/schedules') {
+          return new Promise((resolve, reject) => {
+            pending.push({ resolve, reject });
+          });
+        }
+        return Promise.resolve({});
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedules')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+
+    const body = () => view.element.querySelector('.fh-schedules-body')!;
+    const notice = () => view.element.querySelector<HTMLElement>('.fh-schedules-notice')!;
+
+    // Initial request fails; switching locale re-renders both error notice and retry button.
+    pending.shift()!.reject(new ApiError('HTTP 500', 500, undefined));
+    await flushMicrotasks();
+    expect(notice().textContent).toContain('Could not refresh: HTTP 500');
+    setLocale('zh-CN');
+    expect(notice().textContent).toContain('刷新失败：HTTP 500');
+    expect(view.element.querySelector('[data-sched-retry="1"]')?.textContent?.trim()).toBe('重试');
+    setLocale('en');
+
+    // Two overlapping retries: older request resolves after newer one fails -> latest failure wins, not loading.
+    events.emit('stream.state', { state: 'open' });
+    const req2 = pending.shift()!;
+    void registry.commands.execute('schedules.refresh');
+    const req3 = pending.shift()!;
+    expect(body().textContent).toContain('Loading…');
+    req3.reject(new ApiError('HTTP 503', 503, undefined));
+    await flushMicrotasks();
+    req2.resolve({ enabled: true, tasks: [SAMPLE_TASK] });
+    await flushMicrotasks();
+    expect(notice().textContent).toContain('Could not refresh: HTTP 503');
+    expect(body().textContent).not.toContain('Loading…');
+    expect(body().textContent).not.toContain('nightly-ci-report');
+    expect(view.element.querySelector('[data-sched-retry="1"]')).not.toBeNull();
+
+    // Auto-retry on reconnect succeeds with tasks: clears old error and renders rows.
+    events.emit('stream.state', { state: 'open' });
+    pending.shift()!.resolve({ enabled: true, tasks: [SAMPLE_TASK] });
+    await flushMicrotasks();
+    expect(notice().hidden).toBe(true);
+    expect(body().textContent).toContain('nightly-ci-report');
+    expect(view.element.querySelector('[data-sched-retry="1"]')).toBeNull();
+
+    // Refresh failure when tasks already exist keeps existing rows and shows warning notice.
+    void registry.commands.execute('schedules.refresh');
+    expect(body().textContent).toContain('nightly-ci-report');
+    pending.shift()!.reject(new ApiError('HTTP 500', 500, undefined));
+    await flushMicrotasks();
+    expect(notice().hidden).toBe(false);
+    expect(notice().textContent).toContain('Could not refresh: HTTP 500');
+    expect(body().textContent).toContain('nightly-ci-report');
+    expect(body().textContent).not.toContain('Loading…');
+    expect(view.element.querySelector('[data-sched-retry="1"]')).toBeNull();
+
+    view.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });
