@@ -2,7 +2,7 @@ import { createDecipheriv, createECDH, createHmac, createPublicKey, verify } fro
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { allowedEndpoint, encryptPayload, fromB64url, vapidToken, WebPush, type PushFetch } from './webpush.js';
 
 /**
@@ -176,5 +176,74 @@ describe('WebPush', () => {
     push.subscribe(sub(1));
     expect(await push.notifyAll({})).toEqual(['failed']);
     expect(push.count).toBe(1);
+  });
+
+  it('does not overwrite an existing key or subscriptions when vapid.json cannot be read, and reuses the key once readable', () => {
+    const first = new WebPush(dir);
+    first.subscribe(sub(1));
+    const keyFile = path.join(dir, 'vapid.json');
+    const subsFile = path.join(dir, 'subscriptions.json');
+    const keyBefore = fs.readFileSync(keyFile, 'utf8');
+    const subsBefore = fs.readFileSync(subsFile, 'utf8');
+
+    const writeSpy = vi.spyOn(fs, 'writeFileSync');
+    fs.chmodSync(keyFile, 0o200);
+    if (process.getuid?.() === 0) {
+      const read = fs.readFileSync;
+      vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof read>) => {
+        if (args[0] === keyFile) throw Object.assign(new Error(`EACCES: permission denied, open '${keyFile}'`), { code: 'EACCES' });
+        return read(...args);
+      }) as typeof read);
+    }
+    try {
+      expect(() => new WebPush(dir)).toThrow(/EACCES/);
+      expect(writeSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      fs.chmodSync(keyFile, 0o600);
+    }
+
+    expect(fs.readFileSync(keyFile, 'utf8')).toBe(keyBefore);
+    expect(fs.readFileSync(subsFile, 'utf8')).toBe(subsBefore);
+    const restored = new WebPush(dir);
+    expect(restored.publicKey).toBe(first.publicKey);
+    expect(restored.has(sub(1).endpoint)).toBe(true);
+  });
+
+  it('throws on push directory creation failure and on first-run vapid.json write failure', () => {
+    const parent = path.join(dir, 'ro-parent');
+    const nested = path.join(parent, 'push');
+    fs.mkdirSync(parent, { mode: 0o500 });
+    if (process.getuid?.() === 0) {
+      const mkdir = fs.mkdirSync;
+      vi.spyOn(fs, 'mkdirSync').mockImplementation(((...args: Parameters<typeof mkdir>) => {
+        if (args[0] === nested) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${nested}'`), { code: 'EACCES' });
+        return mkdir(...args);
+      }) as typeof mkdir);
+    }
+    try {
+      expect(() => new WebPush(nested)).toThrow(/EACCES/);
+    } finally {
+      vi.restoreAllMocks();
+      fs.chmodSync(parent, 0o700);
+    }
+
+    const roDir = path.join(dir, 'ro-push');
+    const roKey = path.join(roDir, 'vapid.json');
+    fs.mkdirSync(roDir, { mode: 0o500 });
+    if (process.getuid?.() === 0) {
+      const write = fs.writeFileSync;
+      vi.spyOn(fs, 'writeFileSync').mockImplementation(((...args: Parameters<typeof write>) => {
+        if (args[0] === roKey) throw Object.assign(new Error(`EACCES: permission denied, open '${roKey}'`), { code: 'EACCES' });
+        return write(...args);
+      }) as typeof write);
+    }
+    try {
+      expect(() => new WebPush(roDir)).toThrow(/EACCES/);
+      expect(fs.existsSync(roKey)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      fs.chmodSync(roDir, 0o700);
+    }
   });
 });

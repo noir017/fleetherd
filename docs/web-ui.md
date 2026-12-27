@@ -862,6 +862,11 @@ on in each browser where you want notifications, and off the same way.
   topic's name and one line.
 - The key and the devices are kept in `~/.config/fleetherd/webui-push-<instance>/`. Deleting the
   directory forgets every device, and each one has to turn notifications on again.
+- If file permissions prevent creating that directory or reading or writing `vapid.json`, the
+  gateway still starts and the web UI works normally, with push notifications unavailable
+  (`GET /api/push` reports `enabled: false`) and the reason logged at startup. Existing keys and
+  subscriptions are kept untouched; fix the permissions and restart the gateway to restore
+  notifications with the same key.
 
 ## Terminal
 

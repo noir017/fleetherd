@@ -1290,3 +1290,203 @@ describe('webui adapter: files outlive a restart', () => {
     }
   });
 });
+
+describe('webui adapter: push storage access errors', () => {
+  const freePort = (): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const probe = net.createServer();
+      probe.once('error', reject);
+      probe.listen(0, '127.0.0.1', () => {
+        const addr = probe.address();
+        probe.close(() => resolve(typeof addr === 'object' && addr ? addr.port : 0));
+      });
+    });
+  const served = (port: number): PlatformAdapter =>
+    createWebuiAdapter({ ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret-login-token' }), id: 'webui', host: '127.0.0.1', port });
+  const signIn = async (base: string): Promise<string> => {
+    const res = await fetch(`${base}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'secret-login-token' }),
+    });
+    expect(res.status).toBe(200);
+    return (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  };
+  const verifyChatWorks = async (a: PlatformAdapter, base: string, cookie: string): Promise<void> => {
+    const pushRes = await fetch(`${base}/api/push`, { headers: { cookie } });
+    expect(pushRes.status).toBe(200);
+    expect(await pushRes.json()).toEqual({ enabled: false });
+
+    const address = await somewhere(a);
+    const sent = await fetch(`${base}/api/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ topic: address.thread, text: 'hello without push' }),
+    });
+    expect(sent.status).toBe(202);
+    await a.sendMessage(address, 'reply without push');
+    const snap = (await (await fetch(`${base}/api/topic?t=${address.thread}`, { headers: { cookie } })).json()) as {
+      messages: Array<{ html: string }>;
+    };
+    expect(snap.messages.some((m) => m.html.includes('hello without push'))).toBe(true);
+    expect(snap.messages.some((m) => m.html.includes('reply without push'))).toBe(true);
+  };
+
+  it('starts without push when the push directory cannot be created', async () => {
+    const pushDir = path.join(dir, 'webui-push-webui');
+    const mkdir = fs.mkdirSync;
+    vi.spyOn(fs, 'mkdirSync').mockImplementation(((...args: Parameters<typeof mkdir>) => {
+      if (args[0] === pushDir) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${pushDir}'`), { code: 'EACCES' });
+      return mkdir(...args);
+    }) as typeof mkdir);
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warns.push(args.map(String).join(' '));
+    });
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    let a: PlatformAdapter | undefined;
+    try {
+      a = served(port);
+      await a.start();
+      const cookie = await signIn(base);
+      await verifyChatWorks(a, base, cookie);
+      const log = warns.join('\n');
+      expect(log).toMatch(/push.*unavailable/i);
+      expect(log).toContain('EACCES');
+      expect(log).not.toContain('secret-login-token');
+    } finally {
+      await a?.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('starts without push when existing vapid.json cannot be read, preserves files, and restores original key once readable', async () => {
+    const pushDir = path.join(dir, 'webui-push-webui');
+    const keyFile = path.join(pushDir, 'vapid.json');
+    const subsFile = path.join(pushDir, 'subscriptions.json');
+    const subEndpoint = 'https://fcm.googleapis.com/fcm/send/device-preserved';
+
+    const port1 = await freePort();
+    const base1 = `http://127.0.0.1:${port1}`;
+    const first = served(port1);
+    await first.start();
+    let originalKey = '';
+    try {
+      const cookie = await signIn(base1);
+      const res = (await (await fetch(`${base1}/api/push`, { headers: { cookie } })).json()) as { enabled: boolean; key?: string };
+      expect(res.enabled).toBe(true);
+      originalKey = res.key ?? '';
+      expect(originalKey.length).toBeGreaterThan(20);
+    } finally {
+      await first.stop();
+    }
+
+    const keyBefore = fs.readFileSync(keyFile, 'utf8');
+    const privateD = (JSON.parse(keyBefore) as { d: string }).d;
+    const subsBefore = JSON.stringify([{ endpoint: subEndpoint, keys: { p256dh: 'p', auth: 'a' } }]);
+    fs.writeFileSync(subsFile, subsBefore, { mode: 0o600 });
+
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warns.push(args.map(String).join(' '));
+    });
+    const writeSpy = vi.spyOn(fs, 'writeFileSync');
+    fs.chmodSync(keyFile, 0o200);
+    if (process.getuid?.() === 0) {
+      const read = fs.readFileSync;
+      vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof read>) => {
+        if (args[0] === keyFile) throw Object.assign(new Error(`EACCES: permission denied, open '${keyFile}'`), { code: 'EACCES' });
+        return read(...args);
+      }) as typeof read);
+    }
+
+    const port2 = await freePort();
+    const base2 = `http://127.0.0.1:${port2}`;
+    let second: PlatformAdapter | undefined;
+    try {
+      second = served(port2);
+      await second.start();
+      const cookie = await signIn(base2);
+      await verifyChatWorks(second, base2, cookie);
+      expect(writeSpy.mock.calls.some((c) => c[0] === keyFile)).toBe(false);
+      const log = warns.join('\n');
+      expect(log).toMatch(/push.*unavailable/i);
+      expect(log).toContain('EACCES');
+      expect(log).not.toContain(privateD);
+      expect(log).not.toContain(originalKey);
+      expect(log).not.toContain(subEndpoint);
+      expect(log).not.toContain('secret-login-token');
+    } finally {
+      await second?.stop();
+      vi.restoreAllMocks();
+      fs.chmodSync(keyFile, 0o600);
+    }
+
+    expect(fs.readFileSync(keyFile, 'utf8')).toBe(keyBefore);
+    expect(fs.readFileSync(subsFile, 'utf8')).toBe(subsBefore);
+
+    const port3 = await freePort();
+    const base3 = `http://127.0.0.1:${port3}`;
+    const third = served(port3);
+    await third.start();
+    try {
+      const cookie = await signIn(base3);
+      const res = (await (await fetch(`${base3}/api/push`, { headers: { cookie } })).json()) as { enabled: boolean; key?: string };
+      expect(res).toEqual({ enabled: true, key: originalKey });
+    } finally {
+      await third.stop();
+    }
+  });
+
+  it('starts without push when vapid.json cannot be written on first start', async () => {
+    const pushDir = path.join(dir, 'webui-push-webui');
+    const keyFile = path.join(pushDir, 'vapid.json');
+    fs.mkdirSync(pushDir, { mode: 0o500 });
+    if (process.getuid?.() === 0) {
+      const write = fs.writeFileSync;
+      vi.spyOn(fs, 'writeFileSync').mockImplementation(((...args: Parameters<typeof write>) => {
+        if (args[0] === keyFile) throw Object.assign(new Error(`EACCES: permission denied, open '${keyFile}'`), { code: 'EACCES' });
+        return write(...args);
+      }) as typeof write);
+    }
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warns.push(args.map(String).join(' '));
+    });
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    let a: PlatformAdapter | undefined;
+    try {
+      a = served(port);
+      await a.start();
+      const cookie = await signIn(base);
+      await verifyChatWorks(a, base, cookie);
+      const log = warns.join('\n');
+      expect(log).toMatch(/push.*unavailable/i);
+      expect(log).toContain('EACCES');
+      expect(log).not.toContain('secret-login-token');
+    } finally {
+      await a?.stop();
+      vi.restoreAllMocks();
+      fs.chmodSync(pushDir, 0o700);
+    }
+  });
+
+  it('does not swallow startup exceptions from non-storage push errors or other modules', () => {
+    const pushDir = path.join(dir, 'webui-push-webui');
+    fs.mkdirSync(pushDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(pushDir, 'vapid.json'), JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'bad', y: 'bad', d: 'bad' }), { mode: 0o600 });
+    expect(() => adapter()).toThrow();
+
+    fs.rmSync(pushDir, { recursive: true, force: true });
+    vi.spyOn(WebRoom.prototype, 'useBookmarks').mockImplementationOnce(() => {
+      throw new Error('bookmark startup failure');
+    });
+    try {
+      expect(() => adapter()).toThrow('bookmark startup failure');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});

@@ -146,6 +146,23 @@ export type PushResult = 'sent' | 'gone' | 'failed';
 /** The fetch this module uses; injected so tests run without a network. */
 export type PushFetch = (url: string, init: { method: string; headers: Record<string, string>; body: Buffer }) => Promise<{ status: number }>;
 
+/** Filesystem access error while creating the push directory or reading/writing `vapid.json`. */
+export class WebPushStorageError extends Error {
+  readonly code: string | undefined;
+
+  constructor(
+    readonly path: string,
+    cause: unknown
+  ) {
+    const raw = cause instanceof Error ? cause.message : String(cause);
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+    const detail = code && !raw.includes(code) ? `${code}: ${raw}` : raw;
+    super(detail, { cause });
+    this.name = 'WebPushStorageError';
+    this.code = code;
+  }
+}
+
 /**
  * The VAPID key pair and the subscriptions, both kept in one directory (0700) as 0600 files, beside
  * the web UI's other per-instance state.
@@ -163,18 +180,34 @@ export class WebPush {
     private readonly dir: string,
     private readonly fetcher: PushFetch = (url, init) => fetch(url, { ...init, body: new Uint8Array(init.body) })
   ) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const keyFile = path.join(dir, 'vapid.json');
-    let jwk: { kty: string; crv: string; x: string; y: string; d: string } | undefined;
     try {
-      jwk = JSON.parse(fs.readFileSync(keyFile, 'utf8')) as typeof jwk;
-    } catch {
-      jwk = undefined;
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    } catch (e) {
+      throw new WebPushStorageError(dir, e);
+    }
+    const keyFile = path.join(dir, 'vapid.json');
+    let rawKey: string | undefined;
+    try {
+      rawKey = fs.readFileSync(keyFile, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new WebPushStorageError(keyFile, e);
+    }
+    let jwk: { kty: string; crv: string; x: string; y: string; d: string } | undefined;
+    if (rawKey !== undefined) {
+      try {
+        jwk = JSON.parse(rawKey) as typeof jwk;
+      } catch {
+        jwk = undefined;
+      }
     }
     if (!jwk?.d) {
       const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
       jwk = pair.privateKey.export({ format: 'jwk' }) as typeof jwk;
-      fs.writeFileSync(keyFile, JSON.stringify(jwk), { mode: 0o600 });
+      try {
+        fs.writeFileSync(keyFile, JSON.stringify(jwk), { mode: 0o600 });
+      } catch (e) {
+        throw new WebPushStorageError(keyFile, e);
+      }
       console.log(`[webui] made a Web Push key in ${keyFile}`);
     }
     this.privateKey = createPrivateKey({ key: jwk as never, format: 'jwk' });
