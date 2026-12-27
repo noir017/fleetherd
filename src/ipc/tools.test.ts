@@ -131,6 +131,19 @@ describe('toolAction', () => {
   it('runs option parsers exactly as commander would (10m → ms)', () => {
     const action = toolAction(tool('schedule'), { action: 'add', at: '+30m', bash: 'backup.sh', timeout: '10m' });
     expect(action).toMatchObject({ kind: 'schedule-add', at: '+30m', bash: 'backup.sh', timeoutMs: 600_000 });
+    expect(toolAction(tool('schedule'), { action: 'add', at: '+30m', bash: 'backup.sh', timeout: '1500ms' })).toMatchObject({ timeoutMs: 1_500 });
+    expect(toolAction(tool('schedule'), { action: 'edit', id: 'k3x9', timeout: '1500s' })).toMatchObject({ timeoutMs: 1_500_000 });
+    expect(toolAction(tool('schedule'), { action: 'background', bash: 'backup.sh', timeout: '1500ms' })).toMatchObject({ timeoutMs: 1_500 });
+    expect(toolAction(tool('schedule'), { action: 'run', id: 'k3x9', wait: '1500' })).toEqual({ kind: 'schedule-op', id: 'k3x9', op: 'run', waitMs: 1_500 });
+  });
+
+  it('refuses unitless schedule timeout values (string or number) across add, edit and background', () => {
+    for (const bad of ['1500', ' 1500 ', 1500]) {
+      expect(() => toolAction(tool('schedule'), { action: 'add', at: '+30m', bash: 'backup.sh', timeout: bad })).toThrow(/unit/i);
+      expect(() => toolAction(tool('schedule'), { action: 'add', at: '+30m', bash: 'backup.sh', timeout: bad })).toThrow(/90s/);
+      expect(() => toolAction(tool('schedule'), { action: 'edit', id: 'k3x9', timeout: bad })).toThrow(/unit/i);
+      expect(() => toolAction(tool('schedule'), { action: 'background', bash: 'backup.sh', timeout: bad })).toThrow(/unit/i);
+    }
   });
 
   it('passes --tag through as a list, the same as the shell command', () => {

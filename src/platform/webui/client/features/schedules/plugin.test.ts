@@ -1800,4 +1800,41 @@ describe('features/schedules plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it('refuses a unitless bash timeout on submit and keeps the form open for correction', async () => {
+    const postJson = vi.fn(async () => ({ ok: true }));
+    const bashDetail = {
+      ...structuredClone(SAMPLE_DETAIL),
+      task: { ...SAMPLE_TASK, id: 'b1', kind: 'bash' as const, timeoutMs: 1_500 },
+      fields: { name: 'disk-check', cron: '0 8 * * *', tz: 'UTC', command: 'df -h', timeoutMs: 1_500, target: 'web:main/t1' },
+    };
+    const { manager, registry, events } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks: [bashDetail.task] };
+        if (path.startsWith('/api/schedules/task?')) return { ok: true, detail: structuredClone(bashDetail) };
+        return {};
+      },
+      postJson,
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ id: 'b1', mode: 'edit' }, makePanelInitContext('schedule:b1').ctx);
+    await flushMicrotasks();
+    const input = editor.element.querySelector<HTMLInputElement>('#tp-timeout')!;
+    expect(input.value).toBe('1500ms');
+    input.value = ' 1500 ';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.element.querySelector<HTMLFormElement>('#tp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+    expect(postJson).not.toHaveBeenCalled();
+    expect(editor.element.querySelector('#tp-form')).not.toBeNull();
+    expect(editor.element.querySelector<HTMLInputElement>('#tp-timeout')!.value).toBe(' 1500 ');
+    expect(editor.element.querySelector('.fh-notice')?.textContent).toMatch(/unit/i);
+    editor.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });

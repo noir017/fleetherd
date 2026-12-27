@@ -139,9 +139,9 @@ export function formatDurationInput(ms: number): string {
 }
 
 export function parseDurationInput(raw: string): number | null {
-  const match = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h)?$/i.exec(String(raw).trim());
+  const match = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h)$/i.exec(String(raw).trim());
   if (!match) return null;
-  const unit = (match[2] || 's').toLowerCase();
+  const unit = match[2]!.toLowerCase();
   const mult: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000 };
   const factor = mult[unit];
   if (!factor) return null;

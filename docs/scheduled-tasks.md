@@ -260,7 +260,7 @@ a command that takes longer than the agent's turn can wait for — a build, a ba
 gateway runs it now, outside the agent's session, and when it ends wakes the agent in the same
 conversation with its exit code and the end of its output, as [below](#waking-the-conversations-agent-from-a-bash-task).
 The agent ends its turn instead of polling, and nothing it started dies with its process. It is a
-one-time waking bash task — `--at +1s --wake` — with a `--timeout` of 1h unless given (at most 6h);
+one-time waking bash task — `--at +1s --wake` — with a `--timeout` of 1h unless given (include a unit: `ms`, `s`, `m`, or `h`, e.g. `90s`, `10m`, `2h`; between 1s and 6h);
 it takes `--name`, `--tag`, `--priority`, `--cwd`, `--host`, `--wake-prompt` and `--channel`, and
 refuses the rest of `add`'s options. While it runs, the web UI lists it among the conversation's
 background tasks, where it can be stopped ([web UI](web-ui.md)); the **Scheduled** list keeps such
@@ -395,7 +395,7 @@ opens the complete log file in a reader tab beside the task, with **Download** f
 form filled from the task. It holds everything `schedule add` takes: what it runs (an agent prompt
 or a bash command), the session (a new topic each run, one topic a day, or a turn in the topic it
 posts to), the agent and the model, the machine a command runs on (the gateway's, or a [remote
-host](remote-hosts.md)), the directory, a command's timeout, the time (a cron, or one run at a date
+host](remote-hosts.md)), the directory, a command's timeout (with a unit such as `90s`, `10m`, or `1h`), the time (a cron, or one run at a date
 and time) and its zone, where it posts, the iteration its [results go to](#sending-the-results-to-an-iteration), the tags and the priority. **Posts to** lists the web UI's topics by name;
 **Another chat…** takes any id `fleetherd channels` prints, so a task can post to Telegram or any
 other chat the gateway has answered in. The form shows only the fields the kind and session you pick
