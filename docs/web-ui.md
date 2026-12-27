@@ -590,7 +590,8 @@ message reveals. Right-clicking a message still opens its full menu on a compute
 sent, another topic — and a sheet offers **Copy link** and **Open** (**Download** for a file with no
 preview). A tap still opens it. On a computer, right-click the link: **Copy link** is at the top of the
 message's menu. A web address in a message you sent is a link as well. The address of a file or a topic
-opens only for someone who can log in to this page.
+opens only for someone who can log in to this page. A link to a file that is only on the agent's machine
+cannot be opened from here, so it is shown as text with the file's path after it.
 
 **Rewinding a turn.** On `claude` and `codex` topics, the message action bar on the opening user
 message of each rewindable turn includes a **Rewind** button (disabled while a turn is running).

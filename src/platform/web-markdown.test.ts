@@ -68,6 +68,38 @@ describe('web-markdown: escaping is unconditional', () => {
     expect(html).toContain('click');
   });
 
+  it.each([
+    ['sandbox:/mnt/data/plan.pdf', '/mnt/data/plan.pdf'],
+    ['file:///srv/app/plan.pdf', '/srv/app/plan.pdf'],
+    ['/srv/app/plan.pdf', '/srv/app/plan.pdf'],
+    ['~/notes/plan.md', '~/notes/plan.md'],
+    ['docs/plan.md#L12', 'docs/plan.md#L12'],
+    ['read.ts:104', 'read.ts:104'],
+    ['</srv/app/plan.pdf>', '/srv/app/plan.pdf'],
+    ['sandbox:/mnt/data/%E6%96%B9%E6%A1%88%20v2.pdf', '/mnt/data/方案 v2.pdf'],
+  ])('shows the path of a file the page cannot open (%s), never as a link', (url, path) => {
+    const html = renderWebMarkdown(`**[the plan](${url})**`);
+    expect(html).toBe(`<p><strong>the plan (<code>${path}</code>)</strong></p>`);
+  });
+
+  it('does not repeat a path the label already says', () => {
+    expect(renderWebMarkdown('[docs/plan.md](docs/plan.md)')).toBe('<p>docs/plan.md</p>');
+    expect(renderWebMarkdown('[`/srv/plan.md`](sandbox:/srv/plan.md)')).toBe('<p><code>/srv/plan.md</code></p>');
+  });
+
+  it('says nothing about a target that is no file', () => {
+    for (const url of ['javascript:alert(1)', 'vbscript:msgbox', 'data:text/plain,x', 'sandbox:', 'file:', 'sandbox:javascript:x', '?a=1', '#top']) {
+      expect(renderWebMarkdown(`[t](${url})`), url).toMatch(/^<p>t\)?<\/p>$/);
+    }
+  });
+
+  it('a path cannot bring markup in, encoded or not', () => {
+    const html = renderWebMarkdown('[t](/a/<img/onerror=x>%3Cscript%3E%22%27.md)');
+    expect(html).not.toMatch(/<img|<script/);
+    expect(html).toContain('&lt;img/onerror=x&gt;%3Cscript%3E%22%27.md');
+    expect(renderWebMarkdown('[t](/a/%FF%80.md)')).toContain('<code>/a/%FF%80.md</code>');
+  });
+
   it.each(['https://e.com/x', 'http://e.com/x', 'mailto:a@e.com'])('links %s', (url) => {
     expect(renderWebMarkdown(`[t](${url})`)).toContain(`<a href="${url}" target="_blank" rel="noopener noreferrer">t</a>`);
   });

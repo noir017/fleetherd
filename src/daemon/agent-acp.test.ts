@@ -1464,6 +1464,25 @@ describe('what the agent is given', () => {
   });
 });
 
+describe('codex MCP calls', () => {
+  // codex-acp 2.18.0's own frames (McpToolReporter), 2026-12-27; names changed.
+  const input = { server: 'chat', tool: 'send_file', arguments: { path: '/srv/plan.pdf' } };
+
+  it('names the tool, with the server and its arguments as the preview, not `Bash`', () => {
+    const { st, events } = recorder();
+    feed(st, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'chat: send_file', kind: 'execute', rawInput: input, status: 'in_progress' });
+    feed(st, { sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'chat: send_file', rawInput: input, status: 'completed' });
+    expect(events).toEqual(['start:MCP send_file|chat /srv/plan.pdf', 'finish:MCP send_file|true']);
+  });
+
+  it('leaves a shell command, and a call that only looks alike, as they were', () => {
+    const { st, events } = recorder();
+    feed(st, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'git status', kind: 'execute', rawInput: { command: 'git status', cwd: '/srv' }, status: 'in_progress' });
+    feed(st, { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'restart it', kind: 'execute', rawInput: { server: 'web', tool: 'restart' }, status: 'in_progress' });
+    expect(events).toEqual(['start:Bash|git status', 'start:Bash|{"server":"web","tool":"restart"}']);
+  });
+});
+
 describe('toolLabel', () => {
   it('names an MCP tool by its own name instead of the bare "Tool" every one would share', () => {
     expect(toolLabel('other', 'mcp__chat__schedule')).toBe('schedule');

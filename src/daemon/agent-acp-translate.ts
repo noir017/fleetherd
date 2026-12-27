@@ -25,7 +25,7 @@ import type {
 import type { AgentStreamHandlers } from './agent.js';
 import { TurnFailure } from './agent.js';
 import { buildInputPreview, isNonEmptyObject, stripCode, truncateToolName } from './agent-common.js';
-import { agyAcpToolLabel, agyMcpCall, agyMcpLabel, type AgyTurnWatch } from './agy-acp.js';
+import { agyAcpToolLabel, agyMcpCall, mcpLabel, type AgyTurnWatch, type McpCall } from './agy-acp.js';
 import { readPromptRefusal, readSessionFailure, type PromptRefusal, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
 import { readCompactionStamp } from './acp-compaction.js';
@@ -390,7 +390,7 @@ export function permissionRequestOf(req: RequestPermissionRequest): AgentPermiss
   const named = metaToolName(req.toolCall._meta) ?? inferToolName(req.toolCall.rawInput);
   const plan = planExitOf(req.toolCall, named);
   const title =
-    (mcp && `${agyMcpLabel(mcp)} — ${mcp.server}`) ||
+    (mcp && `${mcpLabel(mcp)} — ${mcp.server}`) ||
     stripCode(req.toolCall.title ?? '') ||
     plan?.title ||
     (named ? (preview ? `${named}: ${preview}` : named) : preview) ||
@@ -740,6 +740,8 @@ interface ToolRec {
   spawns?: boolean;
   /** The bubble's name when the harness's own tool name says more than `kind` (agy's; see TurnState.agy). */
   label?: string;
+  /** The MCP call this is, when only its input says so (agyMcpCall, codexMcpCall). */
+  mcp?: McpCall;
   /** First seen after the turn was stopped (TurnState.stopped): the harness started it anyway. */
   afterStop?: boolean;
 }
@@ -1074,13 +1076,11 @@ function ingestTool(st: TurnState, id: string, f: ToolFields, meta?: unknown): v
   if (typeof f.title === 'string') rec.title = f.title;
   if (typeof f.kind === 'string') rec.kind = f.kind;
   if (f.rawInput !== undefined) rec.rawInput = f.rawInput;
-  if (st.agy) {
-    rec.label = agyAcpToolLabel(rec.title, rec.kind) ?? rec.label;
-    // agy's generic MCP call is kind `execute` / title `Bash`; only its input names the server and
-    // the tool (agy-acp.ts agyMcpCall). Named here, once, so finishTool draws the same row.
-    const mcp = agyMcpCall(rec.rawInput);
-    if (mcp) rec.label = agyMcpLabel(mcp);
-  }
+  if (st.agy) rec.label = agyAcpToolLabel(rec.title, rec.kind) ?? rec.label;
+  // Both are kind `execute`, a shell command's; only the input names the server and the tool.
+  // Named here, once, so finishTool draws the same row.
+  rec.mcp = (st.agy ? agyMcpCall(rec.rawInput) : codexMcpCall(rec.title, rec.rawInput)) ?? rec.mcp;
+  if (rec.mcp) rec.label = mcpLabel(rec.mcp);
 
   // Read before maybeStartTool below, which is where the bubble is drawn: it has to know whose it is.
   const { parent, spawnsSubagent } = claudeAttribution(meta);
@@ -1198,15 +1198,13 @@ function maybeStartTool(st: TurnState, id: string, force: boolean): void {
 
 /** The row a call would draw now, from everything known about it. */
 function toolStartEvent(st: TurnState, rec: ToolRec): ToolEvent {
-  // agy's `call_mcp_tool` carries the server in its input, not its title; the label names the tool,
-  // so the server and the arguments are the preview (see agyMcpCall).
-  const mcp = st.agy ? agyMcpCall(rec.rawInput) : undefined;
   return {
     // name uses the short ACP kind (aligns with emojiMap); command/path detail only in the truncated preview.
     name: rec.label ?? toolLabel(rec.kind, rec.title),
     inputPreview:
       (rec.spawns && subagentDescription(rec)) ||
-      (mcp && [mcp.server, buildInputPreview(mcp.args)].filter(Boolean).join(' ')) ||
+      // The label names the tool, so the server and the arguments are the preview.
+      (rec.mcp && [rec.mcp.server, buildInputPreview(rec.mcp.args)].filter(Boolean).join(' ')) ||
       buildInputPreview(rec.rawInput) ||
       stripCode(rec.title),
     input: rec.rawInput,
@@ -1325,6 +1323,17 @@ export function flushPendingTools(st: TurnState, ok = true): void {
     if (rec.started || isNonEmptyObject(rec.rawInput)) finishTool(st, id, ok);
   }
   st.toolLedger.clear();
+}
+
+/**
+ * codex's MCP call: codex-acp (2.18.0, seen 2026-12-27) titles it `<server>: <tool>` and puts both in
+ * the input. The title has to match, so another tool with a `server` and a `tool` field is not taken for one.
+ */
+export function codexMcpCall(title: string | undefined, rawInput: unknown): McpCall | undefined {
+  if (!isRecord(rawInput)) return undefined;
+  const { server, tool } = rawInput;
+  if (typeof server !== 'string' || typeof tool !== 'string' || !server || !tool) return undefined;
+  return title === `${server}: ${tool}` ? { server, tool, args: rawInput.arguments } : undefined;
 }
 
 /**

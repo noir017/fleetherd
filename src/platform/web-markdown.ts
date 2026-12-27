@@ -938,9 +938,30 @@ function linkScanner(s: string): (i: number) => Match | null {
 function linkHtml(url: string, label: string): string {
   const topic = TOPIC_LINK_RE.exec(url)?.[1];
   if (topic) return `<a href="?t=${topic}" data-goto="${topic}">${label}</a>`;
-  // An unsafe or relative href is dropped, not rendered as a dead link: the label is kept so
-  // no text is lost, and nothing clickable is produced that this file cannot vouch for.
-  return SAFE_URL_RE.test(url) ? anchor(url, label) : label;
+  if (SAFE_URL_RE.test(url)) return anchor(url, label);
+  // An unsafe or relative href is dropped, not rendered as a dead link: the label is kept, and a
+  // file's path beside it, so no text is lost and nothing clickable is produced that this file cannot vouch for.
+  const path = localPath(url);
+  return path && !label.includes(path) ? `${label} (<code>${path}</code>)` : label;
+}
+
+/** A scheme other than a file's own; `read.ts:104` is a file and a line. */
+const OTHER_SCHEME_RE = /^[a-z][a-z0-9+.-]*:(?!\d)/i;
+
+/**
+ * The file a link names on the agent's machine, undefined for any other target. `url` is escaped
+ * already, so only what cannot be markup is decoded: spaces and characters outside ASCII.
+ */
+function localPath(url: string): string | undefined {
+  const path = url.replace(/^&lt;(.*)&gt;$/, '$1').replace(/^(?:sandbox:|file:(?:\/\/(?:localhost)?(?=\/))?)/i, '');
+  if (!/[/.]/.test(path) || path.includes('://') || /^[?#]/.test(path) || OTHER_SCHEME_RE.test(path)) return undefined;
+  return path.replace(/(?:%20|%[89a-f][0-9a-f])+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
 }
 
 /**
