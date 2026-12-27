@@ -52,7 +52,8 @@ soon as the turn ends — still without stopping anything:
 |---|---|
 | `claude` | joins the running turn |
 | `codex` | joins the running turn |
-| `opencode`, `agy`, `custom` (e.g. CodeBuddy Code) | waits for the turn to end |
+| `opencode` | joins the running turn (2.6.7+; older releases wait for the turn to end) |
+| `agy`, `custom` (e.g. CodeBuddy Code) | waits for the turn to end |
 
 Every other harness waits too — `custom` is any ACP program, and only one that declares it can take
 a message is the exception. Waiting is not a way to stop or redirect a long turn: if it is urgent,

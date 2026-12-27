@@ -208,7 +208,7 @@ it from the start, 33k short of that value. agy's meter already ends where it co
 appears only under a larger `contextWindow`. Only the web UI shows these; a chat platform gets none of
 them.
 
-**When the context is compacted.** `claude` and `codex` say so in the conversation, on every
+**When the context is compacted.** `claude`, `codex` and `opencode` (2.6.7+) say so in the conversation, on every
 platform: one line reading **Compacting the context…** that becomes **Context compacted** when it is
 done, at the point in the reply where it happened. From there on the agent remembers what came earlier
 only as a summary, and the context reading drops. For `claude` the line also has the size before and

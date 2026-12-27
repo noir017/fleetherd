@@ -201,9 +201,9 @@ function rig(
 describe('generic command translation in route()', () => {
   it('rejects a generic command the target harness has no equivalent for, without running a turn', async () => {
     const { send, sent, prompts, headers } = rig();
-    // Probed live: opencode reports only customize-opencode/init/review — no compact.
-    await send('/oc /compact');
-    expect(sent.some((t) => t.includes('does not support /compact'))).toBe(true);
+    // Probed live: opencode has no usage command.
+    await send('/oc /usage');
+    expect(sent.some((t) => t.includes('does not support /usage'))).toBe(true);
     // The two negatives that matter: no turn, and no header announcing one.
     expect(prompts).toEqual([]);
     expect(headers()).toEqual([]);
@@ -224,6 +224,14 @@ describe('generic command translation in route()', () => {
   it('forwards a supported generic command to the routed agent', async () => {
     const { send, prompts } = rig();
     await send('/cc /compact');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.sessionId).toBe(KEY);
+    expect(prompts[0]!.prompt).toContain('/compact');
+  });
+
+  it('forwards /compact to opencode', async () => {
+    const { send, prompts } = rig();
+    await send('/oc /compact');
     expect(prompts).toHaveLength(1);
     expect(prompts[0]!.sessionId).toBe(KEY);
     expect(prompts[0]!.prompt).toContain('/compact');
@@ -477,8 +485,9 @@ describe('/help', () => {
     await send('/help');
     const help = sent.find((t) => t.includes('/new'))!;
     expect(help).toContain('Answering now: **opencode**');
-    // opencode has no compact, so listing it would be a promise the next tap breaks.
-    expect(help).not.toContain('/compact');
+    expect(help).toContain('/compact');
+    // opencode has no usage, so listing it would be a promise the next tap breaks.
+    expect(help).not.toContain('/usage');
   });
 
   it('composes with an agent prefix, like /new does', async () => {

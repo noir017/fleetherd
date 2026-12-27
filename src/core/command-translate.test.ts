@@ -25,7 +25,7 @@ import type { AgentDef, RouteRule } from '../config/schema.js';
  * Pure-function tests for the generic command vocabulary.
  *
  * The values asserted here are the ones captured live from the harnesses this daemon
- * launches (opencode reports exactly customize-opencode/init/review; claude reports
+ * launches (opencode 2.6.7 reports compact/init/review; claude reports
  * compact/context/model/usage/… ), so a table edit that contradicts a real harness
  * fails here rather than in a Telegram thread.
  */
@@ -36,16 +36,15 @@ const agent = (id: string, harness: AgentDef['harness']): AgentDef =>
 describe('translateCommand', () => {
   it('translates a generic command to the harness native name', () => {
     expect(translateCommand('compact', 'claude')).toEqual({ kind: 'translated', native: 'compact' });
+    expect(translateCommand('compact', 'opencode')).toEqual({ kind: 'translated', native: 'compact' });
     // Same meaning, different native spelling — the reason a translation layer exists at all.
     expect(translateCommand('compact', 'gemini')).toEqual({ kind: 'translated', native: 'compress' });
     expect(translateCommand('context', 'gemini')).toEqual({ kind: 'translated', native: 'stats' });
   });
 
   it('rejects a generic command the harness has no equivalent for', () => {
-    // ACP has no compaction method at all (session/cancel|close|fork|list|load|new|prompt|resume|
-    // set_config_option|set_mode) and opencode's is TUI-only, so there is nothing to answer with.
-    expect(translateCommand('compact', 'opencode')).toEqual({ kind: 'unsupported' });
     expect(translateCommand('mcp', 'opencode')).toEqual({ kind: 'unsupported' });
+    expect(translateCommand('usage', 'opencode')).toEqual({ kind: 'unsupported' });
     // codex keeps two deliberate holes, and they are holes for opposite reasons: it never had a
     // /doctor, and it HAD /init until codex-acp 1.12.0 dropped it. Both stay unsupported rather
     // than being aimed at a near-miss command — see the notes at those keys.
@@ -174,7 +173,7 @@ describe('genericNativeNames', () => {
   it('lists the native names already reachable generically', () => {
     expect(genericNativeNames('claude')).toContain('compact');
     expect(genericNativeNames('gemini')).toContain('compress'); // native spelling, not the generic one
-    expect(genericNativeNames('opencode')).toEqual(new Set(['init', 'review', 'super']));
+    expect(genericNativeNames('opencode')).toEqual(new Set(['compact', 'init', 'review', 'super']));
     expect(genericNativeNames('custom')).toEqual(new Set());
   });
 });
@@ -390,13 +389,14 @@ describe('buildHelpText', () => {
   });
 
   it('lists only the generic commands the current harness can actually run', () => {
-    // Listing /compact to an opencode user who will be told "not supported" the moment they tap
+    // Listing /usage or /mcp to an opencode user who will be told "not supported" the moment they tap
     // it is exactly the silent degradation the help text exists to prevent.
     const text = buildHelpText(cfg, { agent: 'oc', harness: 'opencode' });
+    expect(text).toContain('/compact');
     expect(text).toContain('/init');
     expect(text).toContain('/review');
-    expect(text).not.toContain('/compact');
     expect(text).not.toContain('/usage');
+    expect(text).not.toContain('/mcp');
   });
 
   it('lists only supported generic commands for agy (all three via local handlers)', () => {

@@ -35,7 +35,7 @@
 
 填过的内容之后在卡片上仍然看得到，密码也一样。
 
-不实现 elicitation 的 harness——`opencode` 1.18.27 与 `dsh` 0.1.2-rc.1——可以用 `ask` 这条
+不实现 elicitation 的 harness——`dsh`（0.1.2-rc.1）或 2.6.7 之前的 `opencode`——可以用 `ask` 这条
 CLI 给你弹按钮，模型通过内置 skill 找到它；再不行就用纯文本把问题问出来并结束这一轮，
 你在下一条消息里回答即可。
 

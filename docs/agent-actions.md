@@ -43,8 +43,8 @@ what is optional and call the whole form off at any step. Nothing goes to the ag
 
 What you filled in stays readable on the card afterwards, a password too.
 
-Harnesses that do not implement elicitation — `opencode` and `dsh`, as of 1.18.27 and
-0.1.2-rc.1 — can still put buttons in front of you with the `ask` CLI, which their models find
+Harnesses that do not implement elicitation — `dsh` (as of 0.1.2-rc.1), or `opencode`
+before 2.6.7 — can still put buttons in front of you with the `ask` CLI, which their models find
 through the bundled skill. Failing that, the model asks in plain text and ends its turn, and
 you answer in the next message.
 
