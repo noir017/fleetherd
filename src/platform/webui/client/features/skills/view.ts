@@ -1,5 +1,5 @@
 import type { SkillPanelEntry } from '../../../../workbench.js';
-import { html, nothing, type TemplateResult } from '../../base/html.js';
+import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import {
   createActionBar,
@@ -11,13 +11,14 @@ import {
   type FilterBarStorageAdapter,
   type ListGroup,
   type ListItem,
+  renderEmptyState,
   renderSegmented,
   renderTag,
 } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { buildSkillFilterGroups, buildSkillSortDef, filterSkills, groupSkills } from './filtering.js';
-import type { SkillsStore } from './store.js';
+import type { SkillsSnapshot, SkillsStore } from './store.js';
 import {
   formatIsoAgo,
   getSkillIcon,
@@ -171,6 +172,8 @@ class SkillsViewPanel implements SkillPanelComponent {
   private readonly _segmented: SegmentedController;
   private readonly _notice: NoticeController;
   private readonly _filterBar: FilterBarController;
+  private readonly _bodyHost: HTMLElement;
+  private readonly _statusHost: HTMLElement;
   private readonly _list: ListController<SkillPanelEntry>;
   private readonly _disposables = new DisposableStore();
   private readonly _copyTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -197,6 +200,9 @@ class SkillsViewPanel implements SkillPanelComponent {
     filterHost.className = 'fh-skills-view-filter fh-sidebar-filter';
     const bodyHost = doc.createElement('div');
     bodyHost.className = 'fh-skills-view-body';
+    this._bodyHost = bodyHost;
+    this._statusHost = doc.createElement('div');
+    this._statusHost.className = 'fh-skills-view-status';
     this.element.append(segHost, noticeHost, filterHost, bodyHost);
 
     this._actionBar = createActionBar(
@@ -235,7 +241,6 @@ class SkillsViewPanel implements SkillPanelComponent {
     this._disposables.add(this._filterBar);
 
     this._list = this._createList(doc);
-    bodyHost.appendChild(this._list.el);
     this._disposables.add(this._list);
   }
 
@@ -262,6 +267,8 @@ class SkillsViewPanel implements SkillPanelComponent {
     this._disposed = true;
     for (const timer of this._copyTimers.values()) clearTimeout(timer);
     this._copyTimers.clear();
+    render(nothing, this._statusHost);
+    this._statusHost.remove();
     this._disposables.dispose();
     this.element.remove();
   }
@@ -417,6 +424,30 @@ class SkillsViewPanel implements SkillPanelComponent {
     this._actionBar.update(this._buildActionItems(snap.loading));
     this._actionBarHost?.sync();
     this._paintNotice(snap.error, snap.enabled);
+    this._paintBody(snap);
+  }
+
+  private _paintBody(snap: SkillsSnapshot): void {
+    if (snap.fetchedAt === 0 && snap.list.length === 0) {
+      this._filterBar.setCounts(0, 0);
+      this._list.el.remove();
+      if (snap.loading) {
+        if (this._statusHost.parentElement !== this._bodyHost) {
+          this._bodyHost.appendChild(this._statusHost);
+        }
+        render(renderEmptyState({ title: tr('common.loading') }), this._statusHost);
+      } else {
+        render(nothing, this._statusHost);
+        this._statusHost.remove();
+      }
+      return;
+    }
+
+    render(nothing, this._statusHost);
+    this._statusHost.remove();
+    if (this._list.el.parentElement !== this._bodyHost) {
+      this._bodyHost.appendChild(this._list.el);
+    }
 
     const tabSkills = this._skillsForTier(snap.list);
     const filtered = filterSkills(tabSkills, this._filterBar.state());
