@@ -921,4 +921,76 @@ describe('daily token budget setting', () => {
     await clear.save();
     expect(sent().at(-1)).toEqual({ settings: { dailyTokenBudget: null } });
   });
+
+  it.each<
+    [
+      string,
+      Partial<IterateSettings>,
+      IteratePanelDetail['spent'],
+      string,
+      string,
+    ]
+  >([
+    [
+      'uncapped with all tokens unreported today',
+      {},
+      { since: Date.UTC(2026, 5, 10, 8, 0, 0), roles: {}, daily: [{ day: '2026-06-10', spent: { turns: 1, agents: 1, tokensShort: true } }] },
+      'Today at least 0 · Unlimited',
+      '今天至少用 0 · 不限制',
+    ],
+    [
+      'uncapped with no daily record today',
+      {},
+      { since: Date.UTC(2026, 5, 10, 8, 0, 0), roles: {}, daily: [] },
+      'Unlimited',
+      '不限制',
+    ],
+    [
+      'uncapped with complete zero reported today',
+      {},
+      {
+        since: Date.UTC(2026, 5, 10, 8, 0, 0),
+        roles: {},
+        daily: [{ day: '2026-06-10', spent: { turns: 1, agents: 1, tokens: { total: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } }],
+      },
+      'Unlimited',
+      '不限制',
+    ],
+    [
+      'uncapped with complete positive usage today',
+      {},
+      {
+        since: Date.UTC(2026, 5, 10, 8, 0, 0),
+        roles: {},
+        daily: [{ day: '2026-06-10', spent: { turns: 1, agents: 1, tokens: { total: 4, input: 3, output: 1, cacheRead: 0, cacheWrite: 0 } } }],
+      },
+      'Today 4 · Unlimited',
+      '今天已用 4 · 不限制',
+    ],
+    [
+      'uncapped with partial positive usage today',
+      {},
+      {
+        since: Date.UTC(2026, 5, 10, 8, 0, 0),
+        roles: {},
+        daily: [{ day: '2026-06-10', spent: { turns: 2, agents: 1, tokens: { total: 4, input: 3, output: 1, cacheRead: 0, cacheWrite: 0 }, tokensShort: true } }],
+      },
+      'Today at least 4 · Unlimited',
+      '今天至少用 4 · 不限制',
+    ],
+    [
+      'capped with all tokens unreported today',
+      { dailyTokenBudget: 100 },
+      { since: Date.UTC(2026, 5, 10, 8, 0, 0), roles: {}, daily: [{ day: '2026-06-10', spent: { turns: 1, agents: 1, tokensShort: true } }] },
+      'Today at least 0 / 100',
+      '今天至少用 0 / 100',
+    ],
+  ])('formats collapsed budget row for %s in both locales', async (_case, over, spent, enText, zhText) => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 5, 10, 12, 0, 0), shouldAdvanceTime: true });
+    const p = await start([sampleIteration({ settings: { ...DEFAULT_ITERATE_SETTINGS, ...over }, spent })]);
+    expect(value(p, 'budget')).toBe(enText);
+    expect(changed(p).includes('budget')).toBe(over.dailyTokenBudget !== undefined);
+    setLocale('zh-CN');
+    expect(value(p, 'budget')).toBe(zhText);
+  });
 });

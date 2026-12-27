@@ -380,7 +380,7 @@ function budgetRowText(now: SettingsNow): string {
   if (limit !== undefined) {
     return tr(status.incomplete ? 'iterate.set.budgetSummaryShort' : 'iterate.set.budgetSummary', { used: whole(status.used), limit: whole(limit) });
   }
-  if (status.used > 0) {
+  if (status.used > 0 || status.incomplete) {
     return tr(status.incomplete ? 'iterate.set.budgetSummaryNoCapShort' : 'iterate.set.budgetSummaryNoCap', { used: whole(status.used) });
   }
   return tr('iterate.set.budgetUnlimited');
