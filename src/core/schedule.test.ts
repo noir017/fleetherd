@@ -1106,6 +1106,18 @@ describe('waking bash tasks', () => {
     expect(shouldWake([1], lost)).toBe(false);
     expect(bashWakeText(t, lost, 60_000)).toBe('↳ Scheduled task "build" · interrupted · 2m');
     expect(bashResultText(t, lost, 60_000).text).toContain('⏹ lost in the gateway restart');
+
+    const notTakenBack: BashOutcome = { ...lost, lost: { host: 'box' } };
+    expect(bashStatus(notTakenBack, 60_000, 'en')).toEqual({ status: 'interrupted', error: 'lost in the gateway restart: not taken back from host "box"' });
+    expect(bashStatus(notTakenBack, 60_000, 'zh-CN')).toEqual({ status: 'interrupted', error: '网关重启时丢失：未能从主机 box 接回' });
+    expect(bashResultText(t, notTakenBack, 60_000, 'zh-CN').text).toContain('⏹ 网关重启时丢失：未能从主机 box 接回');
+    expect(bashWakeText(t, notTakenBack, 60_000)).toBe('↳ Scheduled task "build" · interrupted · 2m');
+    expect(['any', 'nonzero', 'nonempty'].map((rule) => shouldWake(rule as 'any', notTakenBack))).toEqual([true, true, true]);
+    expect(shouldWake('zero', notTakenBack)).toBe(false);
+    expect(shouldWake([1], notTakenBack)).toBe(false);
+
+    const rawErr: BashOutcome = { ...lost, lost: 'socket closed' };
+    expect(bashStatus(rawErr, 60_000, 'zh-CN')).toEqual({ status: 'interrupted', error: '网关重启时丢失：socket closed' });
   });
 
   it('takes one cut off here with the gateway as news too, with what it had said by then and no time it took', () => {

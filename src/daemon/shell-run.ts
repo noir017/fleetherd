@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
 import { HostAwayError, type RemoteHost, type RunResult } from '../remote/host.js';
-import type { HostAway } from '../core/schedule.js';
+import type { BashLost, HostAway } from '../core/schedule.js';
 import { deleteEnv } from '../legacy-name.js';
 
 /**
@@ -41,7 +41,7 @@ export interface BashRunResult {
   /** Set when the command could not be started at all. */
   spawnError?: string;
   /** Set, with `aborted`, when a gateway restart lost the run: why. Unlike a stop, it still wakes. */
-  lost?: string;
+  lost?: BashLost;
   /** The host was away for longer than `hostWaitMs`: before the command was sent, or with its answer still out. */
   hostAway?: HostAway;
   /** The gateway process that ran it here went down first (`cutBashResult`). */
@@ -351,9 +351,9 @@ export async function runRemoteBashCommand(
  */
 export async function resumeRemoteBashCommand(
   answer: Promise<RunResult> | undefined,
-  opts: { logDir: string; stamp: string; signal: AbortSignal; lostWhy: string }
+  opts: { logDir: string; stamp: string; signal: AbortSignal; lostWhy: BashLost }
 ): Promise<BashRunResult> {
-  const lost = (why: string): BashRunResult => ({ exitCode: null, timedOut: false, aborted: true, tail: '', bytes: 0, lost: why });
+  const lost = (why: BashLost): BashRunResult => ({ exitCode: null, timedOut: false, aborted: true, tail: '', bytes: 0, lost: why });
   if (!answer) return lost(opts.lostWhy);
   let r: RunResult;
   try {

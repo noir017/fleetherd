@@ -1777,6 +1777,14 @@ export function hostAwayText({ host, sent }: HostAway, locale: Locale = 'en'): s
   return tWorkflows(locale, sent ? 'schedule.host.lost' : 'schedule.host.offline', { host, wait: formatDuration(HOST_WAIT_MS) });
 }
 
+/** Why a gateway restart lost a carried remote run: not taken back from its host, or an underlying error. */
+export type BashLost = string | { host: string };
+
+export function bashLostText(lost: BashLost, locale: Locale = 'en'): string {
+  const why = typeof lost === 'string' ? lost : tWorkflows(locale, 'schedule.bash.notTakenBack', { host: lost.host });
+  return tWorkflows(locale, 'schedule.bash.lost', { why });
+}
+
 export interface BashOutcome {
   exitCode: number | null;
   timedOut: boolean;
@@ -1787,7 +1795,7 @@ export interface BashOutcome {
   bytes: number;
   spawnError?: string;
   /** With `aborted`: a gateway restart lost the run, and why. A stop wakes nobody; this still does. */
-  lost?: string;
+  lost?: BashLost;
   hostAway?: HostAway;
   /** The gateway went down while it ran on this machine: nobody saw its end. */
   cut?: true;
@@ -1803,7 +1811,7 @@ export function bashStatus(r: BashOutcome, timeoutMs: number, locale: Locale = '
   if (r.spawnError) return { status: 'failed', error: r.spawnError };
   if (r.hostAway) return { status: 'failed', error: hostAwayText(r.hostAway, locale) };
   if (r.cut) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.cut') };
-  if (r.lost) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.lost', { why: r.lost }) };
+  if (r.lost) return { status: 'interrupted', error: bashLostText(r.lost, locale) };
   if (r.aborted) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.stopped') };
   if (r.timedOut) return { status: 'failed', error: tWorkflows(locale, 'schedule.bash.timedOut', { duration: formatDuration(timeoutMs) }) };
   if (r.exitCode !== 0) return { status: 'failed', error: `exit ${r.exitCode ?? 'signal'}` };

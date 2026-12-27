@@ -1423,7 +1423,7 @@ export class ScheduleService {
       if (at.claimed) {
         const { run: carried, answer } = at.claimed;
         if (answer) onHost(carried.host, carried.rid);
-        result = await resumeRemoteBashCommand(answer, { ...opts, lostWhy: `not taken back from host "${carried.host}"` });
+        result = await resumeRemoteBashCommand(answer, { ...opts, lostWhy: { host: carried.host } });
       } else if (host) {
         result = await runRemoteBashCommand(host, { ...opts, onSent: (rid) => onHost(host.id, rid), hostWaitMs: HOST_WAIT_MS });
       } else {
