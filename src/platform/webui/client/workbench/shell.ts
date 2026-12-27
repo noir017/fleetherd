@@ -14,7 +14,7 @@ import type { CommandRegistry } from '../services/commands.js';
 import type { KeybindingService } from '../services/keybindings.js';
 import type { OverlayManager } from '../services/overlays.js';
 import { memoryStorageBackend, StorageService } from '../services/storage.js';
-import type { DockEngine, LayoutState, PanelRef, PartId } from './contracts.js';
+import type { Direction, DockEngine, LayoutState, PanelPosition, PanelRef, PartId } from './contracts.js';
 import { DynamicDockEngine, extractTopicId, MAIN_GROUP_ID } from './dock/engine.js';
 import {
   buildMoveViewMenuItems,
@@ -1535,6 +1535,38 @@ export class WorkbenchShell implements Disposable {
     return existing;
   }
 
+  private _findTurnDiffGroup(topicId: string, sourceGroupId?: string): string | undefined {
+    for (const group of this.dock.getGroups()) {
+      if (group.id === sourceGroupId) continue;
+      for (const tab of group.getPanels()) {
+        if (tab.componentName !== 'editor:diff') continue;
+        const ref = group.getPanel(tab.id);
+        if (ref && turnDiffTopicId(ref.params) === topicId) return group.id;
+      }
+    }
+    return undefined;
+  }
+
+  private _resolveEditorPosition(
+    kind: string,
+    input: unknown,
+    position: PanelPosition | undefined,
+  ): PanelPosition {
+    if (!position) {
+      return { group: this.dock.getActiveGroupId() ?? MAIN_GROUP_ID };
+    }
+    if (kind === 'diff' && !('part' in position) && isSplitDirection(position.direction)) {
+      const topicId = turnDiffTopicId(input);
+      if (topicId) {
+        const sourceGroupId =
+          'referencePanel' in position ? this.dock.getPanel(position.referencePanel)?.group : position.group;
+        const existingGroup = this._findTurnDiffGroup(topicId, sourceGroupId);
+        if (existingGroup) return { group: existingGroup, direction: 'within' };
+      }
+    }
+    return position;
+  }
+
   private _openEditor(
     kind: string,
     input: unknown,
@@ -1548,13 +1580,12 @@ export class WorkbenchShell implements Disposable {
       if (existing) return existing;
     }
     const id = opts?.id ?? this._newEditorId(kind);
-    const activeGroup = this.dock.getActiveGroupId() ?? MAIN_GROUP_ID;
     const ref = this.dock.addPanel({
       id,
       component: `editor:${kind}`,
       title: editor.title(input),
       params: input,
-      position: opts?.position ?? { group: activeGroup },
+      position: this._resolveEditorPosition(kind, input, opts?.position),
       ...(opts?.activate === false ? { activate: false } : {}),
     });
     if (!opts?.keepDrawers) this.closeMobileDrawers();
@@ -1631,4 +1662,21 @@ export function mountWorkbench(
   const root = doc.getElementById('workbench-root');
   if (!root) return null;
   return new WorkbenchShell({ ...options, root, doc });
+}
+
+const TURN_DIFF_FILE_URL_PREFIX = '/api/turn-changes/file';
+
+function isSplitDirection(direction: Direction | undefined): boolean {
+  return direction === 'left' || direction === 'right' || direction === 'above' || direction === 'below';
+}
+
+function turnDiffTopicId(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const rec = input as Record<string, unknown>;
+  const topicId = typeof rec.topicId === 'string' ? rec.topicId.trim() : '';
+  if (!topicId) return undefined;
+  const source = rec.source;
+  if (!source || typeof source !== 'object') return undefined;
+  const fileUrl = (source as Record<string, unknown>).fileUrl;
+  return typeof fileUrl === 'string' && fileUrl.startsWith(TURN_DIFF_FILE_URL_PREFIX) ? topicId : undefined;
 }

@@ -810,7 +810,9 @@ Tapping it opens that turn's diff, file by file,
 in the git window; the list is also how you get from "something changed" to the file that did.
 
 **Open Diff Side-by-Side**, at the end of that line, opens each changed file as a diff tab beside the
-conversation, the first 8 of them. When a turn changed more, a line under the button says how many of
+conversation, the first 8 of them. Opening another turn of the same topic adds its tabs to that diff
+pane instead of splitting another column; on layouts where splitting is disabled, the tabs open in
+the current group. When a turn changed more, a line under the button says how many of
 how many were opened; the rest are in [Changes](#changes), under **Commits** if the agent has committed
 them, as they are now rather than as that turn left them. When the list of files cannot be read, because the
 machine is unreachable or the record is gone, the same place says that nothing was opened and gives the
