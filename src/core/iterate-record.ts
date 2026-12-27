@@ -62,6 +62,9 @@ interface Told {
   files?: string[];
   filesMore?: number;
   after?: AfterResult;
+  at?: number;
+  topics?: Partial<Record<'worker' | 'reviewer' | 'pick', string>>;
+  priorTopics?: { id: string; role: 'pick' | 'worker' | 'reviewer'; at: number }[];
 }
 
 export function clip(text: string, max: number): string {
@@ -111,13 +114,22 @@ export function briefOf<T extends Told>(rec: T): T {
   } as T;
 }
 
+function withPriorTopics<T extends Told>(rec: T, priorTopics: Told['priorTopics']): T {
+  return priorTopics ? { ...rec, priorTopics } : rec;
+}
+
 /** A record as the log takes it: a short one with what the line before under its key has. Its steps are the same ones. */
 export function refilled<T extends Told>(rec: T, was: T | undefined): T {
-  if (rec.asked || !was) return rec;
+  if (!was) return rec;
+  const mergedPrior = mergePriorTopics(rec, was);
+  if (rec.asked) return withPriorTopics(rec, mergedPrior);
   // Of a picking there is only what it said.
-  if (!was.asked) return was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
+  if (!was.asked) {
+    const base = was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
+    return withPriorTopics(base, mergedPrior);
+  }
   const { asked, note, noteMore, steps, files, filesMore, after } = was;
-  return {
+  return withPriorTopics({
     ...rec,
     ...cameIn(was),
     asked,
@@ -128,7 +140,23 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
     ...(rec.steps ? { steps: rec.steps.map((step, i) => ({ ...step, ...saidOf(steps?.[i]) })) } : {}),
     // Of another run it is not what that one said.
     ...(after && rec.after?.at === after.at && rec.after.ok === after.ok ? { after } : {}),
+  }, mergedPrior);
+}
+
+function mergePriorTopics(rec: Told, was: Told): { id: string; role: 'pick' | 'worker' | 'reviewer'; at: number }[] | undefined {
+  const currentIds = new Set(Object.values(rec.topics ?? {}).filter((x): x is string => Boolean(x)));
+  const seen = new Set<string>();
+  const out: { id: string; role: 'pick' | 'worker' | 'reviewer'; at: number }[] = [];
+  const push = (id: string | undefined, role: 'pick' | 'worker' | 'reviewer', at: number): void => {
+    if (!id || currentIds.has(id) || seen.has(id)) return;
+    seen.add(id);
+    out.push({ id, role, at });
   };
+  for (const p of was.priorTopics ?? []) push(p.id, p.role, p.at);
+  const wasAt = was.at ?? rec.at ?? 0;
+  for (const role of ['pick', 'worker', 'reviewer'] as const) push(was.topics?.[role], role, wasAt);
+  for (const p of rec.priorTopics ?? []) push(p.id, p.role, p.at);
+  return out.length ? out : undefined;
 }
 
 /** Whether its title, the words it came in, what was asked or any reason has `text` in it, in whatever case. */

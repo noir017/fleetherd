@@ -47,6 +47,7 @@ import {
   type Outcome,
   type OverJob,
   type Owed,
+  type PastTopic,
   type PauseWhy,
   type Picking,
   type Role,
@@ -402,7 +403,9 @@ const ON: Handlers = {
     // Called off while it was being opened.
     if (!item) return leave(d, job, ev.n);
     // The check's hangs under the worker's: with that gone, under nothing.
-    leaveJob(d, item, job.worker ? item.topics : { reviewer: item.topics?.reviewer });
+    const replaced = job.worker ? item.topics : { reviewer: item.topics?.reviewer };
+    rememberJobPrior(item, replaced, d.now);
+    leaveJob(d, item, replaced);
     item.topics = job.worker ? job : { ...item.topics, ...job };
     if (job.worker) delete item.fixed;
   },
@@ -589,7 +592,10 @@ function begin(d: Draft, item: IterateEntry): void {
   if (item.shelf === 'rework') {
     delete item.shelf;
     // Its agents had the copies of another line, which is another's by now.
-    if (line !== lineNo(item)) leaveJob(d, item);
+    if (line !== lineNo(item)) {
+      rememberJobPrior(item, item.topics, d.now);
+      leaveJob(d, item);
+    }
     const { worker, reviewer } = item.topics ?? {};
     const going = (a: ConversationAddress | undefined): boolean => a !== undefined && it.gone?.some((g) => samePlace(g.at, a)) === true;
     item.topics = worker && !going(worker) ? { worker, ...(reviewer && !going(reviewer) ? { reviewer } : {}) } : {};
@@ -1124,6 +1130,18 @@ function leave(d: Draft, places: JobPlaces | undefined, n?: number, line?: Furth
 
 const leaveJob = (d: Draft, item: IterateEntry, places = item.topics): void => leave(d, places, item.fixed ? undefined : item.n, item.line);
 
+function rememberPrior(list: PastTopic[] | undefined, role: Exclude<Desk, 'main'>, thread: string | undefined, at: number): PastTopic[] | undefined {
+  if (!thread || list?.some((p) => p.id === thread)) return list;
+  return [...(list ?? []), { id: thread, role, at }];
+}
+
+function rememberJobPrior(item: IterateEntry, places: JobPlaces | undefined, at: number): void {
+  for (const role of ['worker', 'reviewer'] as const) {
+    const next = rememberPrior(item.priorTopics, role, places?.[role]?.thread, at);
+    if (next) item.priorTopics = next;
+  }
+}
+
 /** The main topic is another one: what hung under the last one goes, and is opened anew where it is still needed. */
 function mainOpened(d: Draft, main: ConversationAddress): void {
   const { it } = d;
@@ -1135,7 +1153,10 @@ function mainOpened(d: Draft, main: ConversationAddress): void {
   delete it.over;
   // Nobody was put in this one yet, and whoever is knows nothing.
   if (it.status !== 'draft') it.chat = 'clear';
-  for (const item of it.entries) leaveJob(d, item);
+  for (const item of it.entries) {
+    rememberJobPrior(item, item.topics, d.now);
+    leaveJob(d, item);
+  }
   if (it.pick?.topic) {
     leavePicking(d, it.pick.topic, it.round.n);
     delete it.pick.topic;
@@ -1153,7 +1174,11 @@ function pickOpened(d: Draft, topic: ConversationAddress, n: number | undefined)
   const { it } = d;
   // Called off while it was being opened.
   if (!it.pick || n !== it.round.n) return leavePicking(d, topic, n ?? it.round.n);
-  if (it.pick.topic) leavePicking(d, it.pick.topic, n);
+  if (it.pick.topic) {
+    const next = rememberPrior(it.pick.priorTopics, 'pick', it.pick.topic.thread, d.now);
+    if (next) it.pick.priorTopics = next;
+    leavePicking(d, it.pick.topic, n);
+  }
   it.pick.topic = topic;
 }
 
@@ -1407,6 +1432,7 @@ function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, l
     ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),
     ...(unchecked(item) ? { unchecked: true } : {}),
     ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
+    ...(item.priorTopics?.length ? { priorTopics: item.priorTopics } : {}),
     ...spentOn(item),
   });
 }

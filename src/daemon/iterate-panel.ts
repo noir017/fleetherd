@@ -10,6 +10,7 @@ import { mayDo, waitOf } from '../core/iterate-list.js';
 import { routinesOf } from '../core/iterate-routine.js';
 import { nextLook } from '../core/iterate-when.js';
 import { briefOf, briefSteps, clip, collidedWith, mentions } from '../core/iterate-record.js';
+import { listFinishedSubagents } from '../core/iterate-subagents.js';
 import {
   askedOf,
   DEFAULT_ITERATE_SETTINGS,
@@ -135,6 +136,12 @@ export function buildIteratePanel(service: IterateService, platform: string, tas
       return { records: all.slice(from, from + RECORDS_PAGE).map(briefOf), more: all.length > from + RECORDS_PAGE };
     },
     record: (id, key) => (mine(id) ? service.deps.store.record(id, key) : undefined),
+    subagents: (id, opts) => {
+      const it = mine(id);
+      if (!it) return undefined;
+      const live = service.isTopicRunning ? { isRunning: (thread: string) => service.isTopicRunning(it, thread) } : undefined;
+      return listFinishedSubagents(it, service.deps.store.records(id), { ...opts, live });
+    },
     evidence: async (id, file) => {
       if (!mine(id) || !/^\d+\/\d+\/[\w.-]+$/.test(file) || file.includes('..')) return undefined;
       const at = path.join(service.deps.store.dirOf(id), 'evidence', file);

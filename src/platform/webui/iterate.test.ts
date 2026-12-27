@@ -82,7 +82,7 @@ async function serve(withPanel = true) {
 }
 
 const ROUTES = {
-  get: ['/api/iterate', '/api/iterate/form', '/api/iterate/one?id=abc123', '/api/iterate/records?id=abc123', '/api/iterate/record?id=abc123&key=1', '/api/iterate/entry?id=abc123&n=1', '/api/iterate/evidence?id=abc123&file=1/1/a.png'],
+  get: ['/api/iterate', '/api/iterate/form', '/api/iterate/one?id=abc123', '/api/iterate/records?id=abc123', '/api/iterate/record?id=abc123&key=1', '/api/iterate/subagents?id=abc123', '/api/iterate/entry?id=abc123&n=1', '/api/iterate/evidence?id=abc123&file=1/1/a.png'],
   post: ['/api/iterate/new', '/api/iterate/edit', '/api/iterate/page', '/api/iterate/op'],
 };
 
@@ -128,6 +128,43 @@ describe('the iteration routes', () => {
     expect([page.records.length, page.more]).toEqual([30, true]);
     expect(await (await get('/api/iterate/records?id=abc123&before=2')).json()).toMatchObject({ records: [{ key: '1' }], more: false });
     expect((await get('/api/iterate/records?id=abc123&before=nope')).status).toBe(400);
+  });
+
+  it('hand on finished sub-agents with pagination and input validation', async () => {
+    const { get, panel } = await serve();
+    panel.finishedSubagents.set('abc123', [
+      { id: 't3', role: 'reviewer', job: 12, title: 'Third', outcome: 'landed', finishedAt: 3_000 },
+      { id: 't2', role: 'worker', job: 12, title: 'Third', outcome: 'landed', finishedAt: 2_000 },
+      { id: 't1', role: 'pick', round: 1, title: '#12', outcome: 'picked', finishedAt: 1_000 },
+    ]);
+    const p1 = await (await get('/api/iterate/subagents?id=abc123&limit=2')).json();
+    expect(p1).toEqual({
+      ok: true,
+      items: [
+        { id: 't3', role: 'reviewer', job: 12, title: 'Third', outcome: 'landed', finishedAt: 3_000 },
+        { id: 't2', role: 'worker', job: 12, title: 'Third', outcome: 'landed', finishedAt: 2_000 },
+      ],
+      total: 3,
+      hasMore: true,
+      nextCursor: '2000:t2',
+    });
+    const p2 = await (await get(`/api/iterate/subagents?id=abc123&before=${encodeURIComponent(p1.nextCursor)}&limit=2`)).json();
+    expect(p2).toEqual({
+      ok: true,
+      items: [{ id: 't1', role: 'pick', round: 1, title: '#12', outcome: 'picked', finishedAt: 1_000 }],
+      total: 3,
+      hasMore: false,
+    });
+    for (const [query, status] of [
+      ['id=zzzzzz', 404],
+      ['id=../../x', 400],
+      ['id=abc123&limit=0', 400],
+      ['id=abc123&limit=200', 400],
+      ['id=abc123&limit=abc', 400],
+      ['id=abc123&before=bad-cursor', 400],
+    ] as const) {
+      expect((await get(`/api/iterate/subagents?${query}`)).status, query).toBe(status);
+    }
   });
 
   it('hand on one record whole, by its key', async () => {

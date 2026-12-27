@@ -16,6 +16,7 @@ import type {
   IteratePanelOp,
   IteratePanelResult,
   IteratePanelRow,
+  IterateSubagentItem,
 } from '../workbench.js';
 
 /**
@@ -90,6 +91,7 @@ export interface FakeIteratePanel extends IteratePanel {
   readonly calls: string[];
   readonly all: Map<string, IteratePanelDetail>;
   readonly older: Map<string, IterateRecord[]>;
+  readonly finishedSubagents: Map<string, IterateSubagentItem[]>;
   /** By `<iteration>/<number>`: what `entry` has of one besides what the detail says. */
   readonly whole: Map<string, Partial<IterateEntry>>;
   problems: string[];
@@ -122,6 +124,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
   const listeners = new Set<() => void>();
   const all = new Map<string, IteratePanelDetail>();
   const older = new Map<string, IterateRecord[]>();
+  const finishedSubagents = new Map<string, IterateSubagentItem[]>();
   const whole = new Map<string, Partial<IterateEntry>>();
   const calls: string[] = [];
   const called = (call: string): void => {
@@ -349,6 +352,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     calls,
     all,
     older,
+    finishedSubagents,
     whole,
     problems: [],
     change,
@@ -434,6 +438,28 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return { records: list.slice(from, from + RECORDS_PAGE).map(briefOf), more: list.length > from + RECORDS_PAGE };
     },
     record: (id, key) => older.get(id)?.find((r) => r.key === key),
+    subagents(id, pageOpts) {
+      if (!all.has(id)) return undefined;
+      const list = finishedSubagents.get(id) ?? [];
+      const limit = Math.max(1, Math.min(100, pageOpts?.limit ?? 20));
+      let start = 0;
+      if (pageOpts?.before) {
+        const sep = pageOpts.before.indexOf(':');
+        const curAt = Number(pageOpts.before.slice(0, sep));
+        const curId = pageOpts.before.slice(sep + 1);
+        start = list.findIndex((i) => i.finishedAt < curAt || (i.finishedAt === curAt && i.id < curId));
+        if (start < 0) start = list.length;
+      }
+      const slice = list.slice(start, start + limit);
+      const hasMore = start + slice.length < list.length;
+      const last = slice.at(-1);
+      return {
+        items: slice,
+        total: list.length,
+        hasMore,
+        ...(hasMore && last ? { nextCursor: `${last.finishedAt}:${last.id}` } : {}),
+      };
+    },
     async evidence(id, file) {
       const known =
         all.has(id) &&

@@ -249,3 +249,84 @@ describe('what every job and every check has to keep to', () => {
     expect(store.get('abc123')!.settings.rules).toBeUndefined();
   });
 });
+
+describe('iteration sub-agent counts and finished sub-agent listing', () => {
+  it('keeps cumulative count across retirement and reload, tracks rework topics, and paginates finished sub-agents', async () => {
+    const dir = tmp();
+    const now = 1_700_000_000_000;
+    const makePanel = () => {
+      const store = new IterateStore(dir);
+      const service = {
+        deps: { config: { language: 'en' }, store, platforms: new Map(), tz: 'UTC', clock: { now: () => now } },
+        get: (id: string) => store.get(id),
+        stepsNow: () => ({ main: { do: 'wait', why: 'turn' }, line: { do: 'wait', why: 'turn', role: 'worker' }, pick: { do: 'wait', why: 'none' } }),
+        roleNow: () => 'codex',
+        waitsToMerge: () => false,
+        offline: () => false,
+        onChange: () => () => {},
+        topics: { of: () => undefined, at: () => undefined },
+        dispatch: (id: string, ev: IterateEvent) => {
+          const cur = store.get(id);
+          if (!cur) return undefined;
+          const r = reduce(cur, ev, now);
+          store.save(r.it, r.records);
+          return r.it;
+        },
+      } as unknown as IterateService;
+      return { store, panel: buildIteratePanel(service, 'web') };
+    };
+
+    const first = makePanel();
+    const init = newIteration(
+      { id: 'sub001', name: 'sub', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'Improve.' },
+      now,
+    );
+    first.store.save(
+      {
+        ...init,
+        status: 'running',
+        topics: { main: { channel: 'main', thread: 't-main' } },
+        round: { n: 1, at: now + 10, items: 2 },
+        lines: [{ n: 2, phase: 'work', turn: { role: 'worker', kind: 'opening', sent: true, nudges: 0 }, fails: 0, gen: 1 }],
+        entries: [
+          {
+            n: 2,
+            title: 'Second job',
+            state: 'doing',
+            source: 'main',
+            at: now + 20,
+            checks: 0,
+            sentBack: 0,
+            conflicts: 0,
+            rechecks: 0,
+            pickedIn: 't-pick-1',
+            topics: { worker: { channel: 'main', thread: 't-work-2b' } },
+            priorTopics: [{ id: 't-work-2a', role: 'worker', at: now + 80 }],
+          },
+        ],
+        gone: [{ role: 'worker', at: { channel: 'main', thread: 't-work-1' }, n: 1 }],
+      },
+      [
+        { key: 'r1', at: now + 15, outcome: 'picked', title: '#1, #2', topics: { pick: 't-pick-1' } },
+        { key: '1', at: now + 50, outcome: 'landed', title: 'First job', topics: { pick: 't-pick-1', worker: 't-work-1', reviewer: 't-rev-1' } },
+      ],
+    );
+
+    // Retire t-work-1 from gone, then reload from disk.
+    const cleared = reduce(first.store.get('sub001')!, { type: 'cleared', topics: [{ channel: 'main', thread: 't-work-1' }] }, now + 90);
+    first.store.save(cleared.it, cleared.records);
+
+    const reloaded = makePanel();
+    const row = reloaded.panel.list().rows.find((r) => r.id === 'sub001') as { subagents?: { total: number; running: number; finished: number } } | undefined;
+    expect(row?.subagents).toEqual({ total: 5, running: 1, finished: 4 });
+
+    const p1 = (reloaded.panel as unknown as { subagents: (id: string, opts?: { before?: string; limit?: number }) => { items: { id: string }[]; total: number; hasMore: boolean; nextCursor?: string } | undefined }).subagents('sub001', { limit: 2 });
+    expect(p1?.total).toBe(4);
+    expect(p1?.hasMore).toBe(true);
+    expect(p1?.items.map((i) => i.id)).toEqual(['t-work-2a', 't-rev-1']);
+
+    const p2 = (reloaded.panel as unknown as { subagents: (id: string, opts?: { before?: string; limit?: number }) => { items: { id: string }[]; total: number; hasMore: boolean; nextCursor?: string } | undefined }).subagents('sub001', { before: p1?.nextCursor, limit: 2 });
+    expect(p2?.hasMore).toBe(false);
+    expect(p2?.items.map((i) => i.id)).toEqual(['t-work-1', 't-pick-1']);
+  });
+});

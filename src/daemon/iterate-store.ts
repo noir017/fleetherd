@@ -42,6 +42,7 @@ const TallySchema = z
   .strict();
 const JobPlacesSchema = z.object({ worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict();
 const JobTopicsSchema = z.object({ worker: z.string().optional(), reviewer: z.string().optional(), pick: z.string().optional() }).strict();
+const PastTopicSchema = z.object({ id: z.string().min(1), role: z.enum(['pick', 'worker', 'reviewer']), at: z.number() }).strict();
 const StepSchema = z
   .object({
     what: z.enum(['work', 'check', 'merge', 'wait']),
@@ -84,6 +85,7 @@ const ItemSchema = z
     shelf: z.enum(['waiting', 'accepted', 'blocked', 'rework']).optional(),
     doneAt: z.number().optional(),
     topics: JobPlacesSchema.optional(),
+    priorTopics: z.array(PastTopicSchema).optional(),
     fixed: z.literal(true).optional(),
     steps: z.array(StepSchema).optional(),
     picked: TallySchema.optional(),
@@ -133,6 +135,7 @@ const RecordSchema = z
     evidence: z.array(EvidenceSchema).optional(),
     unchecked: z.literal(true).optional(),
     topics: JobTopicsSchema.optional(),
+    priorTopics: z.array(PastTopicSchema).optional(),
     picked: TallySchema.optional(),
     steps: z.array(StepSchema).optional(),
     after: z.object({ ok: z.boolean(), at: z.number(), end: z.number(), note: z.string().optional() }).strict().optional(),
@@ -245,6 +248,7 @@ const IterationSchema = z
     pick: z
       .object({
         topic: AddressSchema.optional(),
+        priorTopics: z.array(PastTopicSchema).optional(),
         jobs: z.array(z.number().int()),
         crossed: z.number().int().optional(),
         took: z.enum(['now', 'before']).optional(),

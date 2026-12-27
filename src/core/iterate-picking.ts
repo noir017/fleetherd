@@ -106,6 +106,12 @@ export function repeats(it: Iteration, hand: HandIn | TakenHandIn, records: read
  * job's. Otherwise it has a record of its own, which is also what tells whose its topic was once that is off
  * the list and the gateway began anew (security invariant 6).
  */
+function shouldSkipPickRecord(pick: Picking, how: 'done' | 'skipped' | 'trouble', alone: boolean): boolean {
+  if (pick.priorTopics?.length) return false;
+  if (alone) return pick.looked === undefined;
+  return how === 'skipped' && !pick.topic && !(pick.spent?.turns);
+}
+
 export function endPicking(d: Draft, how: 'done' | 'skipped' | 'trouble', said = ''): void {
   const { it } = d;
   const { pick } = it;
@@ -119,8 +125,15 @@ export function endPicking(d: Draft, how: 'done' | 'skipped' | 'trouble', said =
   const found = jobs.length > (pick.crossed ?? 0);
   if (how === 'done') nextAfter(d, pick, found, looked !== undefined || (!found && !asked));
   // Nothing more to say than its one job does; or nobody was asked anything yet.
-  if (alone ? looked === undefined : how === 'skipped' && !topic && !spent.turns) return;
-  log(d, { key: keyOf(it.round.n), at: d.now, ...wordOf(pick, how, said), ...(topic?.thread ? { topics: { pick: topic.thread } } : {}), ...(alone ? {} : { picked: spent }) });
+  if (shouldSkipPickRecord(pick, how, alone)) return;
+  log(d, {
+    key: keyOf(it.round.n),
+    at: d.now,
+    ...wordOf(pick, how, said),
+    ...(topic?.thread ? { topics: { pick: topic.thread } } : {}),
+    ...(pick.priorTopics?.length ? { priorTopics: pick.priorTopics } : {}),
+    ...(alone ? {} : { picked: spent }),
+  });
 }
 
 /** Jobs are looked for whenever hardly any is left, and not at times or never. */

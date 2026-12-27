@@ -173,7 +173,8 @@ export function createTreeWalker(
     if (seen[t.id]) return;
     seen[t.id] = true;
     const ch = kids[t.id] ?? [];
-    const shut = ch.length > 0 && folded[t.id] !== false && !open[t.id];
+    const hasIterFinished = t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0;
+    const shut = (ch.length > 0 || hasIterFinished) && folded[t.id] !== false && !open[t.id];
     rows.push({
       t,
       depth,

@@ -1384,6 +1384,13 @@ export class IterateService {
     return this.queued.has(id);
   }
 
+  isTopicRunning(it: Iteration, thread: string): boolean {
+    const main = it.topics.main;
+    if (!main) return false;
+    const key = this.deps.registry.conversationAt(it.platform, { channel: main.channel, thread })?.key;
+    return key !== undefined && this.deps.registry.isBusy(key);
+  }
+
   private inTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const run = (this.locks.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
     this.locks.set(key, run);
