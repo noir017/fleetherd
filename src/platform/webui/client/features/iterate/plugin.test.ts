@@ -338,6 +338,9 @@ describe('the list of iterations', () => {
 
     // Priority + earliest-wait ordering: priority-0 items (ask-app at -45m, blk-app at -30m) before priority-1 (shelf-paused at -25m).
     expect(v.all('.it-attn-card').map((c) => c.dataset.itAttn)).toEqual(['p-ask', 'p-blk', 'p-shelfp']);
+    // Waiting entry uses the earliest non-blocked waiting job (-10 min), not the older blocked job (-30 min).
+    expect(textOf(v.$('[data-it-attn="p-blk"] [data-it-attn-kind="blocked"] .it-attn-entry-wait'))).toBe('30 min');
+    expect(textOf(v.$('[data-it-attn="p-blk"] [data-it-attn-kind="waiting"] .it-attn-entry-wait'))).toBe('10 min');
     // Auto-recoverable waits and person-paused are not in the attention group.
     expect(v.$('[data-it-attn="p-quota"]')).toBeNull();
     expect(v.$('[data-it-attn="p-hours"]')).toBeNull();
@@ -432,7 +435,8 @@ describe('the list of iterations', () => {
     body.scrollTop = 140;
     body.dispatchEvent(new Event('scroll'));
 
-    // Hide and show again (returning to list).
+    // Hide and show again (returning to list): display:none resets scrollTop to 0 before visibility callback fires.
+    body.scrollTop = 0;
     v.show(false);
     v.show(true);
     await settle();
@@ -440,7 +444,8 @@ describe('the list of iterations', () => {
     expect(v.$('.it-attn-list')).toBeNull();
     expect(body.scrollTop).toBe(140);
 
-    // Even when remounted, state is restored.
+    // Even when hidden and remounted (dispose sees scrollTop=0), state is restored.
+    body.scrollTop = 0;
     const v2 = await r.view();
     expect(v2.$('[data-it-filter="needs"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(v2.$('.it-attn-list')).toBeNull();
@@ -488,6 +493,29 @@ describe('the list of iterations', () => {
     // List refreshed so the stale item is gone, and b2 was never misclicked.
     expect(v.$('[data-it-attn="a1"]')).toBeNull();
     expect(v.$('[data-it-attn="b2"]')).not.toBeNull();
+  });
+
+  it('treats a waiting entry as already handled when all regular waiting jobs were cleared and only a blocked job remains', async () => {
+    await start([
+      sampleIteration({
+        row: { id: 'a1', name: 'alpha', status: 'running' },
+        shelf: [
+          sampleItem(12, { title: 'Blocked job', state: 'blocked', note: 'conflict', doneAt: NOW - 36 * MIN }),
+          sampleItem(13, { title: 'Ready job A', state: 'waiting', doneAt: NOW - 16 * MIN }),
+          sampleItem(14, { title: 'Ready job B', state: 'waiting', doneAt: NOW - 10 * MIN }),
+        ],
+      }),
+      sampleIteration({ row: { id: 'b2', name: 'beta', status: 'running' } }),
+    ]);
+    const v = await r.view();
+    expect(v.$('[data-it-attn="a1"] [data-it-attn-kind="waiting"]')).not.toBeNull();
+    // Another device accepted #13 and #14, leaving only blocked #12.
+    r.panel.change('a1', (d) => (d.shelf = d.shelf.filter((i) => i.n === 12)));
+    await v.tap('[data-it-attn="a1"] [data-it-attn-kind="waiting"]');
+    expect(r.openEditor).not.toHaveBeenCalled();
+    expect(textOf(v.$('.fh-schedules-notice'))).toMatch(/already handled/i);
+    expect(v.$('[data-it-attn="a1"] [data-it-attn-kind="waiting"]')).toBeNull();
+    expect(v.$('[data-it-attn="a1"] [data-it-attn-kind="blocked"]')).not.toBeNull();
   });
 });
 

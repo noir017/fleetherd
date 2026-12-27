@@ -207,7 +207,6 @@ class IterateView implements IterateViewController {
     this._subs.add(this._barHost);
     this._subs.add(
       panelCtx.api.onDidVisibilityChange((visible) => {
-        if (!visible) this._state.scrollTop = this._list.scrollTop;
         this._visible = visible;
         if (visible) {
           this._paint();
@@ -231,7 +230,6 @@ class IterateView implements IterateViewController {
 
   dispose(): void {
     this._disposed = true;
-    this._state.scrollTop = this._list.scrollTop;
     this._subs.dispose();
     render(nothing, this._notice);
     render(nothing, this._list);

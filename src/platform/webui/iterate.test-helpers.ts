@@ -147,7 +147,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     const { item } = row;
     const waitingShelf = d.shelf.filter((i) => i.state === 'waiting' || i.state === 'blocked');
     row.waiting = waitingShelf.length;
-    const waitingAt = waitingShelf.reduce<number | undefined>((min, i) => (min === undefined || i.doneAt < min ? i.doneAt : min), undefined);
+    const waitingAt = waitingShelf.reduce<number | undefined>((min, i) => (i.state === 'blocked' ? min : min === undefined || i.doneAt < min ? i.doneAt : min), undefined);
     if (waitingAt !== undefined) row.waitingAt = waitingAt;
     else delete row.waitingAt;
     const blocked = waitingShelf.filter((i) => i.state === 'blocked').map((i) => ({ n: i.n, title: i.title, at: i.doneAt, ...(i.note ? { note: i.note } : {}) }));

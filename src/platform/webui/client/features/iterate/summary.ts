@@ -184,7 +184,7 @@ export function isAttentionItemStillPending(detail: IteratePanelDetail, item: At
     case 'blocked':
       return detail.shelf.some((i) => i.n === item.job && (i.state === 'waiting' || i.state === 'blocked')) || detail.row.held?.n === item.job;
     case 'waiting':
-      return detail.shelf.some((i) => i.state === 'waiting' || i.state === 'blocked');
+      return detail.shelf.some((i) => i.state === 'waiting');
     case 'pause':
       return detail.row.status === 'paused' && detail.row.pause?.why === item.why;
     case 'stopped':

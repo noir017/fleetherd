@@ -50,6 +50,7 @@ function projectOf({ project: { host, dir, branch } }: Iteration): IteratePanelR
 function waitingMeta(it: Iteration): Pick<IteratePanelRow, 'waiting' | 'waitingAt' | 'blocked'> {
   const waiting = waitingItems(it);
   const waitingAt = waiting.reduce<number | undefined>((min, e) => {
+    if (e.shelf === 'blocked') return min;
     const at = e.doneAt ?? e.at;
     return min === undefined || at < min ? at : min;
   }, undefined);
