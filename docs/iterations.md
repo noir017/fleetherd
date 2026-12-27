@@ -357,7 +357,12 @@ routines without a way to change them.
   many wait for you. When nothing moves they say why, and until when: *Found nothing worth doing, looks
   again at 14:30*. Under the main topic the list has the job on hand and the ones that wait for you. The
   topics of the others go off it, and what was said in them stays in the [history](web-ui.md#history). One
-  you have open is not taken away while you read it, and one you star is kept.
+  you have open is not taken away while you read it, and one you star is kept. The main topic row also
+  shows the cumulative dispatched sub-agent topic count and how many are currently running (deduplicated
+  by topic ID and preserved across reloads and topic retirement). Expanding the main topic lists finished
+  sub-agent topics newest-first—directly inline when there are 5 or fewer, or behind a collapsible
+  **Finished (count)** row with paged loading when there are more—opening the live topic if still present
+  or its read-only history once retired (with a notice when history is disabled or unavailable).
 - **Iterations** is a section of the topic list, under **Idle**, with the ones that are on, one that
   waits to look for jobs again included. One that needs you is at the top of the list instead, and one that is
   paused, being drafted or ended is among the other topics.

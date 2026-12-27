@@ -113,19 +113,21 @@ function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons): string {
 }
 
 function foldButtonHtml(row: TreeRow, icons: TopicIcons): string {
-  if (!row.kids) return '';
+  const iterFinished = row.t.iterate?.role === 'main' ? (row.t.iterate.row?.subagents?.finished ?? 0) : 0;
+  const count = row.kids || iterFinished;
+  if (!count) return '';
   const titleKey = row.shut
-    ? row.kids > 1
+    ? count > 1
       ? 'topic.foldShowPlural'
       : 'topic.foldShow'
-    : row.kids > 1
+    : count > 1
       ? 'topic.foldHidePlural'
       : 'topic.foldHide';
   return (
     `<button type="button" class="topic-fold${row.shut ? ' folded' : ''}${row.under ? ` ${row.under}` : ''}"` +
     ` data-fold="${text(row.t.id)}" aria-expanded="${row.shut ? 'false' : 'true'}"` +
-    ` title="${text(tr(titleKey, { count: row.kids }))}">` +
-    `${row.shut ? icons.chevronRight : icons.chevronDown} ${row.kids}</button>`
+    ` title="${text(tr(titleKey, { count }))}">` +
+    `${row.shut ? icons.chevronRight : icons.chevronDown} ${count}</button>`
   );
 }
 
@@ -249,6 +251,13 @@ function jobDetailHtml(t: Topic, here: IterateHere, now: number): string {
  * stands and how many wait. A job's: where that job stands, on the worker's row only, which the
  * reviewer's hangs from. One jobs are picked in: that they are. Their directory is a copy the gateway made, which tells a person nothing.
  */
+function mainSubagentsHtml(sub: NonNullable<NonNullable<Topic['iterate']>['row']>['subagents']): string {
+  if (!sub) return '';
+  const title = tr('topics.iterSubagentsTitle', { total: sub.total, running: sub.running });
+  const label = tr('topics.iterSubagents', { total: sub.total, running: sub.running });
+  return `<span class="topic-iter-subagents${sub.running > 0 ? ' is-running' : ''}" title="${text(title)}">${text(label)}</span>`;
+}
+
 function iterateDetailHtml(t: Topic, ctx: TreeRowRenderContext): string | undefined {
   const here = iterateHere(t, ctx.topics);
   if (!here) return undefined;
@@ -257,7 +266,9 @@ function iterateDetailHtml(t: Topic, ctx: TreeRowRenderContext): string | undefi
   const { role, job } = t.iterate!;
   if (role === 'main') {
     const line = t.line && (row.asks.length > 0 || t.stage === 'review' || t.stage === 'failed') ? t.line : iterateLine(row, now);
-    return `<span class="topic-dir topic-iterate${iterateNeeds(row) ? ' needs' : ''}">${text(line)}</span>`;
+    const counts = mainSubagentsHtml(row.subagents);
+    const sep = counts && line ? '<span class="topic-sep" aria-hidden="true">·</span>' : '';
+    return `${counts}${sep}<span class="topic-dir topic-iterate${iterateNeeds(row) ? ' needs' : ''}">${text(line)}</span>`;
   }
   if (here.done || job !== undefined || role === 'pick') return jobDetailHtml(t, here, now);
   const theirs = row.status === 'running' && row.phase === (role === 'worker' ? 'work' : 'check');

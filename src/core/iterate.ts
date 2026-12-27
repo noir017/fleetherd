@@ -281,6 +281,8 @@ export interface IterateItem {
   doneAt?: number;
   /** Where it is done and checked. Absent on a job that waited already when each got topics of its own. */
   topics?: JobPlaces;
+  /** Earlier sub-agent topics replaced before this job ended (e.g. rework on another line or reopened topic). */
+  priorTopics?: PastTopic[];
   /** Those are the two every job had before: they go with this one, also when it waits for the person. */
   fixed?: true;
   /** For its card and its record; absent for a job from before cards, which has neither. */
@@ -301,6 +303,13 @@ export interface IterateEntry extends EntryBase, IterateItem {
 export type FurtherLine = 2 | 3;
 
 export type JobPlaces = Partial<Record<JobRole, ConversationAddress>>;
+
+/** A sub-agent topic replaced before its job or picking ended, kept so counts and history stay complete. */
+export interface PastTopic {
+  id: string;
+  role: Exclude<Desk, 'main'>;
+  at: number;
+}
 
 /** A topic no agent works in any more, until it is off the list. */
 export interface GoneTopic {
@@ -380,6 +389,8 @@ export interface IterateRecord extends JobSpent {
   unchecked?: true;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;
+  /** Earlier sub-agent topics replaced before the final topics on this record. */
+  priorTopics?: PastTopic[];
 }
 
 export interface IterateAsk {
@@ -447,6 +458,8 @@ export interface Owed {
 export interface Picking extends Owed {
   /** Its topic, once that is open. */
   topic?: ConversationAddress;
+  /** Earlier picking topics replaced during the same round. */
+  priorTopics?: PastTopic[];
   /** The jobs it has queued. */
   jobs: number[];
   /** How many that were queued it took off the list, its own among them. */

@@ -51,6 +51,7 @@ const EVIDENCE_FILE = /^\d{1,9}\/\d{1,9}\/(?!\.+$)[\w.-]{1,255}$/;
 /** A record's key: a job's number, or `r<round>`. */
 const RECORD_KEY = /^r?\d{1,9}$/;
 const ENTRY_NO = /^\d{1,9}$/;
+const SUBAGENT_CURSOR = /^\d{1,16}:[a-zA-Z0-9_-]{1,64}$/;
 const MAX_QUERY_CHARS = 200;
 
 /** `bytes=a-b`, `a-` or `-n` of a file `size` bytes long; null when nothing of it can be had. */
@@ -118,6 +119,25 @@ export function iterateRoutes(tools: IterateRouteTools): IterateRoute[] {
         const q = url.searchParams.get('q')?.trim() || undefined;
         if (q && q.length > MAX_QUERY_CHARS) return send(req, res, 400, { error: 'too much to search for' });
         send(req, res, 200, { ok: true, ...panel.records(id, before, q) });
+      }),
+    },
+    {
+      method: 'GET',
+      path: '/api/iterate/subagents',
+      run: one((rq, panel, id) => {
+        const { req, res, url } = rq;
+        const before = url.searchParams.get('before') ?? undefined;
+        if (before !== undefined && !SUBAGENT_CURSOR.test(before)) return send(req, res, 400, { error: 'not a cursor' });
+        const rawLimit = url.searchParams.get('limit');
+        let limit: number | undefined;
+        if (rawLimit !== null) {
+          if (!/^\d{1,3}$/.test(rawLimit)) return send(req, res, 400, { error: 'not a limit' });
+          limit = Number(rawLimit);
+          if (limit < 1 || limit > 100) return send(req, res, 400, { error: 'limit out of range' });
+        }
+        const page = panel.subagents(id, { ...(before ? { before } : {}), ...(limit !== undefined ? { limit } : {}) });
+        if (page) send(req, res, 200, { ok: true, ...page });
+        else missing(rq);
       }),
     },
     {

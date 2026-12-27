@@ -21,7 +21,10 @@ import type {
 import type { IterateHold } from '../core/iterate-due.js';
 import type { EntrySource, EntryState, EntryWait } from '../core/iterate-list.js';
 import type { BriefStep } from '../core/iterate-record.js';
+import type { IterateSubagentCounts, IterateSubagentItem, IterateSubagentPage } from '../core/iterate-subagents.js';
 import type { DailyTokenUsage, Tally, TotalSpent } from '../core/iterate-tally.js';
+
+export type { IterateSubagentCounts, IterateSubagentItem, IterateSubagentPage };
 import type { ScheduleBuildRefusal } from '../core/schedule.js';
 import type {
   AgentCatalog,
@@ -918,6 +921,8 @@ export interface IteratePanelRow {
   /** Jobs are being picked, in that topic. */
   pick?: { since: number; topic?: string };
   counts: IteratePanelCounts;
+  /** Cumulative dispatched, currently running, and finished sub-agent topic counts (excluding the main topic). */
+  subagents?: IterateSubagentCounts;
   /** Today's token usage in `tz`, distinguishing no record, unreported turns, partial reporting, and exact zero. */
   todayTokens?: DailyTokenUsage;
   /** The person's command for once work is in, while it runs (`ran`) or is still to. */
@@ -1128,6 +1133,8 @@ export interface IteratePanel {
   records(id: string, before?: string, q?: string): { records: IterateRecord[]; more: boolean };
   /** One of them whole. */
   record(id: string, key: string): IterateRecord | undefined;
+  /** Finished sub-agent topics for an iteration, newest-first, cursor-paginated. */
+  subagents(id: string, opts?: { before?: string; limit?: number }): IterateSubagentPage | undefined;
   /** Where on the gateway an evidence file is; `file` as an `EvidenceFile` names it. */
   evidence(id: string, file: string): Promise<{ path: string; name: string; size: number } | undefined>;
   markOf(ref: ConversationRef): IterateMark | undefined;

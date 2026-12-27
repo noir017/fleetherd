@@ -63,19 +63,34 @@ export class IterateTopics {
   private load(it: Iteration, records: readonly IterateRecord[]): void {
     const { main } = it.topics;
     if (!main) return;
-    const picking = (thread: string | undefined, n?: number): void => void (thread && this.add(it, 'pick', { channel: main.channel, thread }, n));
-    for (const r of records) {
-      const n = Number(r.key);
-      for (const role of JOB_ROLES) if (r.topics?.[role]) this.add(it, role, { channel: main.channel, thread: r.topics[role] }, n);
-      picking(r.topics?.pick, Number.isInteger(n) ? undefined : Number(r.key.slice(1)));
-    }
-    for (const i of it.entries) {
-      for (const role of JOB_ROLES) if (i.topics?.[role]) this.add(it, role, i.topics[role], i.n);
-      picking(i.pickedIn);
-    }
+    this.loadRecords(it, main.channel, records);
+    this.loadEntries(it, main.channel);
     for (const g of it.gone ?? []) this.add(it, g.role, g.at, g.n);
+    this.addPrior(it, main.channel, it.pick?.priorTopics, it.round.n);
     if (it.pick?.topic) this.add(it, 'pick', it.pick.topic, it.round.n);
     this.add(it, 'main', main);
+  }
+
+  private addPrior(it: Iteration, channel: string, prior: Iteration['entries'][number]['priorTopics'], n: number): void {
+    for (const p of prior ?? []) this.add(it, p.role, { channel, thread: p.id }, n);
+  }
+
+  private loadRecords(it: Iteration, channel: string, records: readonly IterateRecord[]): void {
+    for (const r of records) {
+      const n = Number(r.key);
+      const num = Number.isInteger(n) ? n : Number(r.key.slice(1));
+      for (const role of JOB_ROLES) if (r.topics?.[role]) this.add(it, role, { channel, thread: r.topics[role] }, n);
+      if (r.topics?.pick) this.add(it, 'pick', { channel, thread: r.topics.pick }, Number.isInteger(n) ? undefined : num);
+      this.addPrior(it, channel, r.priorTopics, num);
+    }
+  }
+
+  private loadEntries(it: Iteration, channel: string): void {
+    for (const i of it.entries) {
+      for (const role of JOB_ROLES) if (i.topics?.[role]) this.add(it, role, i.topics[role], i.n);
+      if (i.pickedIn) this.add(it, 'pick', { channel, thread: i.pickedIn });
+      this.addPrior(it, channel, i.priorTopics, i.n);
+    }
   }
 
   private add(it: Iteration, role: Desk, address: ConversationAddress, n?: number): void {

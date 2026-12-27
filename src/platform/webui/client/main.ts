@@ -1306,12 +1306,23 @@ function historyOf(rt: AppRuntime, id: string): Promise<HistoryReadResponse> {
 }
 
 /** The topic, or once it was deleted what was said there, read-only. Nothing when the history has nothing. */
-async function openTalk(rt: AppRuntime, id: string, title?: string, opts?: { readonly push?: boolean }): Promise<void> {
+async function openTalk(
+  rt: AppRuntime,
+  id: string,
+  title?: string,
+  opts?: { readonly push?: boolean; readonly notifyUnavailable?: boolean },
+): Promise<void> {
   if (topicById(rt.state, id)) return switchTopic(rt, id, opts);
-  if (!rt.boot.history) return;
+  if (!rt.boot.history) {
+    if (opts?.notifyUnavailable) rt.shell.notify(tr('topics.iterHistoryDisabled'));
+    return;
+  }
   const fromTopic = mainSession(rt.state)?.topicId || rt.state.topic;
   const has = await historyOf(rt, id).then(() => true, (err: unknown) => (err as { status?: unknown } | null)?.status !== 404);
-  if (!has) return;
+  if (!has) {
+    if (opts?.notifyUnavailable) rt.shell.notify(tr('topics.iterHistoryUnavailable'));
+    return;
+  }
   const panelId = `history:${id}`;
   const alreadyActive = rt.shell.dock.getActiveGroupPanel() === panelId;
   openHistoryOf(rt, id, title);
@@ -2362,6 +2373,9 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       canOpenInNewTab: () => shell.getMode() === 'desktop',
       canOpenInNewWindow: () => canOpenTopicWindow(shell),
       onOpenInNewWindow: (id) => openTopicWindow(rt, id),
+      onOpenIterateSubagent: (id, title) => {
+        void openTalk(rt, id, title, { notifyUnavailable: true });
+      },
       onGoToWaiting: (id) => goToWaiting(rt, id),
       onCreateTopic: () => createTopic(rt),
       ...(rt.boot.files ? { files: { api: rt.api, open: (b: FilesPanelBookmark) => openBookmark(rt, b) } } : {}),

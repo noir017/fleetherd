@@ -3,6 +3,7 @@ import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { settingLines } from '../core/iterate-typed.js';
+import { summarizeSubagents } from '../core/iterate-subagents.js';
 import { dailyTokenUsage } from '../core/iterate-tally.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
 import { holdsAll, needsDirection, jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
@@ -28,6 +29,8 @@ export interface IterateSource {
   roleNow(it: Iteration, role: Role): string;
   /** What it has to merge waits for another iteration of the project. */
   waitsToMerge(id: string): boolean;
+  /** Whether a sub-agent topic in this iteration currently has an active turn running. */
+  isTopicRunning?(it: Iteration, thread: string): boolean;
 }
 
 type Waits = Pick<IteratePanelRow, 'wait'>;
@@ -66,6 +69,11 @@ function waitingMeta(it: Iteration): Pick<IteratePanelRow, 'waiting' | 'waitingA
   };
 }
 
+function subagentsOf(source: IterateSource, it: Iteration): IteratePanelRow['subagents'] {
+  const live = source.isTopicRunning ? { isRunning: (thread: string) => source.isTopicRunning!(it, thread) } : undefined;
+  return summarizeSubagents(it, source.deps.store.records(it.id), live);
+}
+
 export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const topics: IteratePanelRow['topics'] = {};
   const tree = source.deps.platforms.get(it.platform)?.topics;
@@ -100,6 +108,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...pickOf(it, there),
     ...(it.after ? { after: it.after } : {}),
     counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
+    subagents: subagentsOf(source, it),
     todayTokens: dailyTokenUsage(it.spent, it.settings.dailyTokenBudget, today),
     ...(it.status === 'running' && !it.pick && toPick(it) && budgetUntil(it, source.deps.tz, source.deps.clock.now()) === undefined ? { canPick: true as const } : {}),
     tz: source.deps.tz,
