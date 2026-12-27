@@ -58,6 +58,39 @@
 .it-tag.is-wait{background:var(--fh-ok-bg);color:var(--fh-ok);cursor:pointer}
 .it-tag.is-wait:hover{filter:brightness(1.12)}
 
+/* Filter summary strip and cross-project needs-action group on the iteration list. */
+.it-filter-bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;border-bottom:1px solid var(--fh-line)}
+.it-filter-btn{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:3px 9px;border:1px solid var(--fh-line);border-radius:999px;background:transparent;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);cursor:pointer;white-space:nowrap}
+.it-filter-btn:hover{color:var(--fh-fg-hi);border-color:var(--fh-input-line)}
+.it-filter-btn.is-on{border-color:var(--fh-accent);background:var(--fh-accent);color:var(--fh-on-accent)}
+.it-filter-btn.is-attn:not(.is-on){border-color:var(--fh-warn);color:var(--fh-warn)}
+.it-filter-count{font-variant-numeric:tabular-nums;opacity:.9}
+.it-attn-group{margin:8px 10px 6px;border:1px solid var(--fh-line);border-left:3px solid var(--fh-warn);border-radius:var(--fh-radius-card);background:var(--fh-card);overflow:hidden}
+.it-attn-head{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:0;background:none;color:var(--fh-fg-hi);font:inherit;text-align:left;cursor:pointer}
+.it-attn-head:hover{background:var(--fh-act-hover)}
+.it-attn-head-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.it-attn-title{font-size:var(--fh-fs-sm);font-weight:600;color:var(--fh-warn)}
+.it-attn-meta{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
+.it-attn-head>.ic{flex:none;width:14px;height:14px;color:var(--fh-fg-dim);transition:transform .15s}
+.it-attn-group.is-open .it-attn-head>.ic{transform:rotate(180deg)}
+.it-attn-list{display:flex;flex-direction:column;gap:8px;padding:0 10px 10px}
+.it-attn-card{display:flex;flex-direction:column;gap:5px;padding-top:6px;border-top:1px solid var(--fh-line)}
+.it-attn-card-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 8px}
+.it-attn-proj{padding:0;border:0;background:none;color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-sm);font-weight:600;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.it-attn-proj:hover{text-decoration:underline}
+.it-attn-wait{flex:none;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.it-attn-items,.it-single-needs{display:flex;flex-direction:column;gap:5px}
+.it-single-needs{padding:0 10px 10px}
+.it-attn-entry{display:flex;flex-direction:column;gap:2px;width:100%;padding:6px 8px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-bg);color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.it-attn-entry:hover{border-color:var(--fh-input-line);background:var(--fh-act-hover);color:var(--fh-fg-hi)}
+.it-attn-entry-top{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%}
+.it-attn-kind{display:inline-block;padding:0 6px;border-radius:3px;font-size:var(--fh-fs-xs);font-weight:600;line-height:1.5;white-space:nowrap}
+.it-attn-kind.is-blocked,.it-attn-kind.is-pause,.it-attn-kind.is-stopped,.it-attn-kind.is-ask{background:var(--warn-tint-2);color:var(--fh-warn)}
+.it-attn-kind.is-waiting{background:var(--fh-ok-bg);color:var(--fh-ok)}
+.it-attn-entry-wait{flex:none;color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.it-attn-entry-text{color:var(--fh-fg-hi);line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+.it-attn-entry-sub{color:var(--fh-fg-dim);line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+
 /* `.fh-btn` in workbench-theme.css comes later than the component's own colours and greys every button. */
 :is(.it-view,.it-editor,.it-set) .fh-btn--primary{border-color:var(--fh-accent);background:var(--fh-accent);color:var(--fh-on-accent)}
 :is(.it-view,.it-editor,.it-set) .fh-btn--primary:hover:not(:disabled){border-color:var(--fh-accent-hover);background:var(--fh-accent-hover)}
@@ -474,4 +507,9 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-routine-form :is(.it-field,.skill-field){min-height:44px}
   .it-day{flex:1;min-width:0;height:44px;padding:0;border-radius:10px;font-size:var(--fh-fs-sm)}
   :is(.it-form,.it-set) :is(.skill-field,.launch-choice-change){min-height:44px}
+  .it-filter-btn{min-height:36px;padding:4px 11px;font-size:var(--fh-fs-sm)}
+  .it-attn-head{min-height:44px;padding:10px 12px}
+  .it-attn-proj{min-height:32px;display:inline-flex;align-items:center}
+  .it-attn-entry{min-height:44px;padding:8px 10px;font-size:var(--fh-fs-sm)}
+  .it-view .it-row .it-state{white-space:normal;overflow-wrap:anywhere}
 }

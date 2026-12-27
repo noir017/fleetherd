@@ -7,7 +7,7 @@ import { createIterateActions } from './actions.js';
 import { createIterateEditor } from './editor.js';
 import { IterateStore } from './store.js';
 import { ITERATE_EDITOR_KIND, ITERATE_VIEW_ID, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePluginDeps } from './types.js';
-import { createIterateView } from './view.js';
+import { createIterateView, type IterateViewState } from './view.js';
 import { iterateIdOf } from './words.js';
 
 type Part = IteratePanelComponent & { refreshLocale(): void; shows?(id: string): boolean };
@@ -22,6 +22,7 @@ export function createIteratePlugin(deps: IteratePluginDeps = {}): WebuiPlugin {
       const doc = deps.doc ?? document;
       const store = new IterateStore(ctx);
       const actions = createIterateActions(ctx, store, deps);
+      const viewState: IterateViewState = { filter: 'all', attnOpen: true, scrollTop: 0 };
       const menu = createMenu({ overlays: deps.overlays, doc, win: deps.win ?? window });
       ctx.subscriptions.add(store);
       ctx.subscriptions.add(menu);
@@ -50,7 +51,7 @@ export function createIteratePlugin(deps: IteratePluginDeps = {}): WebuiPlugin {
         title: tr('iter.title'),
         icon: 'iterate',
         part: 'secondary',
-        component: () => kept(createIterateView(ctx, store, actions, deps, inFront)),
+        component: () => kept(createIterateView(ctx, store, actions, deps, inFront, viewState)),
       });
       ctx.editors.register({
         kind: ITERATE_EDITOR_KIND,

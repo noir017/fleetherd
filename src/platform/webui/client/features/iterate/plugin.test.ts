@@ -304,6 +304,233 @@ describe('the list of iterations', () => {
     await settle();
     expect(v.$('.topic-title')?.textContent).toBe('renamed');
   });
+
+  it('summarizes and filters iterations with deduplicated overlapping counts, excluding auto-recoverable waits from needs', async () => {
+    await start([
+      sampleIteration({ row: { id: 'p-ask', name: 'ask-app', status: 'running', phase: 'work' }, asks: [{ id: 1, at: NOW - 45 * MIN, question: 'Use SQLite?', options: [] }] }),
+      sampleIteration({
+        row: { id: 'p-blk', name: 'blk-app', status: 'running', phase: 'rest' },
+        shelf: [
+          sampleItem(12, { title: 'Fix migration', state: 'blocked', note: 'conflict in schema.sql', doneAt: NOW - 30 * MIN }),
+          sampleItem(13, { title: 'Add index', state: 'waiting', doneAt: NOW - 10 * MIN }),
+        ],
+      }),
+      sampleIteration({ row: { id: 'p-quota', name: 'quota-app', status: 'running', phase: 'work', wait: { why: 'quota', role: 'worker', until: NOW + 20 * MIN } } }),
+      sampleIteration({ row: { id: 'p-hours', name: 'hours-app', status: 'running', phase: 'rest', wait: { why: 'hours', until: NOW + 60 * MIN } } }),
+      sampleIteration({ row: { id: 'p-mach', name: 'mach-app', status: 'running', phase: 'work', wait: { why: 'machine' } } }),
+      sampleIteration({ row: { id: 'p-userp', name: 'user-paused', status: 'paused', pause: { why: 'person', at: NOW - 5 * MIN } } }),
+      sampleIteration({
+        row: { id: 'p-shelfp', name: 'shelf-paused', status: 'paused', pause: { why: 'shelf', at: NOW - 20 * MIN } },
+        shelf: [sampleItem(5, { title: 'Cleanup', state: 'waiting', doneAt: NOW - 25 * MIN })],
+      }),
+    ]);
+    const v = await r.view();
+    // 7 total; 3 need me (ask-app, blk-app, shelf-paused — NOT quota/hours/machine/user-paused); 5 running; 2 paused.
+    expect(v.$('[data-it-filter="all"]')?.textContent).toContain('7');
+    expect(v.$('[data-it-filter="needs"]')?.textContent).toContain('3');
+    expect(v.$('[data-it-filter="running"]')?.textContent).toContain('5');
+    expect(v.$('[data-it-filter="paused"]')?.textContent).toContain('2');
+
+    // Attention group summarizes cross-project todo count (1 ask + 1 blocked + 1 remaining waiting + 1 shelf-paused waiting = 4, NOT double-counting shelf pause or blocked job) and oldest wait (45 min).
+    const attnHead = textOf(v.$('.it-attn-head'));
+    expect(attnHead).toContain('4');
+    expect(attnHead).toContain('45 min');
+
+    // Priority + earliest-wait ordering: priority-0 items (ask-app at -45m, blk-app at -30m) before priority-1 (shelf-paused at -25m).
+    expect(v.all('.it-attn-card').map((c) => c.dataset.itAttn)).toEqual(['p-ask', 'p-blk', 'p-shelfp']);
+    // Waiting entry uses the earliest non-blocked waiting job (-10 min), not the older blocked job (-30 min).
+    expect(textOf(v.$('[data-it-attn="p-blk"] [data-it-attn-kind="blocked"] .it-attn-entry-wait'))).toBe('30 min');
+    expect(textOf(v.$('[data-it-attn="p-blk"] [data-it-attn-kind="waiting"] .it-attn-entry-wait'))).toBe('10 min');
+    // Auto-recoverable waits and person-paused are not in the attention group.
+    expect(v.$('[data-it-attn="p-quota"]')).toBeNull();
+    expect(v.$('[data-it-attn="p-hours"]')).toBeNull();
+    expect(v.$('[data-it-attn="p-mach"]')).toBeNull();
+    expect(v.$('[data-it-attn="p-userp"]')).toBeNull();
+
+    // Filtering works and allows overlapping memberships.
+    await v.tap('[data-it-filter="needs"]');
+    expect(v.all('.it-row').map((e) => e.dataset.iterate)).toEqual(['p-ask', 'p-shelfp', 'p-blk']);
+    await v.tap('[data-it-filter="running"]');
+    expect(v.all('.it-row').map((e) => e.dataset.iterate)).toEqual(['p-ask', 'p-blk', 'p-quota', 'p-hours', 'p-mach']);
+    await v.tap('[data-it-filter="paused"]');
+    expect(v.all('.it-row').map((e) => e.dataset.iterate)).toEqual(['p-shelfp', 'p-userp']);
+    await v.tap('[data-it-filter="all"]');
+    expect(v.all('.it-row')).toHaveLength(7);
+  });
+
+  it('does not double-count an in-place held job that is also on the shelf', async () => {
+    await start([
+      sampleIteration({
+        row: { id: 'p-ip', name: 'inplace', project: { dir: '/p/ip' }, status: 'running', held: { n: 4, title: 'Edit config', at: NOW - 15 * MIN, note: 'needs approval' } },
+        shelf: [sampleItem(4, { title: 'Edit config', state: 'blocked', note: 'needs approval', doneAt: NOW - 15 * MIN })],
+      }),
+      sampleIteration({ row: { id: 'p-other', name: 'other', status: 'running' } }),
+    ]);
+    const v = await r.view();
+    expect(v.$('[data-it-filter="needs"]')?.textContent).toContain('1');
+    expect(v.all('[data-it-attn="p-ip"] .it-attn-entry')).toHaveLength(1);
+    expect(textOf(v.$('.it-attn-head'))).toContain('1');
+  });
+
+  it('navigates directly to a blocked job, the needs section for waiting items, direction for direction asks, and the list for project name', async () => {
+    await start([
+      sampleIteration({
+        row: { id: 'p-blk', name: 'blk-app', status: 'running', phase: 'rest' },
+        shelf: [
+          sampleItem(12, { title: 'Fix migration', state: 'blocked', note: 'conflict', doneAt: NOW - 30 * MIN }),
+          sampleItem(13, { title: 'Add index', state: 'waiting', doneAt: NOW - 10 * MIN }),
+        ],
+      }),
+      sampleIteration({
+        row: { id: 'p-dir', name: 'dir-app', status: 'running', phase: 'work' },
+        asks: [{ id: 2, at: NOW - 20 * MIN, question: 'Update scope?', options: [], direction: '# New' }],
+      }),
+    ]);
+    const v = await r.view();
+    // Clicking blocked item opens job 12 directly on list tab.
+    await v.tap('[data-it-attn="p-blk"] [data-it-attn-kind="blocked"]');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', tab: 'list', job: 12, title: 'blk-app' }, { id: 'iterate:p-blk' });
+    // Clicking waiting count opens the needs section directly.
+    await v.tap('[data-it-attn="p-blk"] [data-it-attn-kind="waiting"]');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', tab: 'needs', title: 'blk-app' }, { id: 'iterate:p-blk' });
+    // Clicking direction ask opens direction tab directly.
+    await v.tap('[data-it-attn="p-dir"] [data-it-attn-kind="ask"]');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-dir', tab: 'direction', title: 'dir-app' }, { id: 'iterate:p-dir' });
+    // Clicking project name opens the iteration page.
+    await v.tap('[data-it-attn-open="p-blk"]');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', title: 'blk-app' }, { id: 'iterate:p-blk' });
+
+    // Opening the editor with tab: 'needs' activates list tab and scrolls to [data-it-part="needs"].
+    const p = await r.page({ id: 'p-blk', tab: 'needs' });
+    expect(p.$('.fh-tab-btn[aria-selected="true"]')?.textContent).toContain('Jobs');
+    expect(p.$('[data-it-part="needs"]')).not.toBeNull();
+  });
+
+  it('omits the top filter bar and extra wrapper layer when only one iteration exists', async () => {
+    await start([
+      sampleIteration({
+        row: { id: 'only1', name: 'solo', status: 'running' },
+        shelf: [sampleItem(7, { title: 'Blocked job', state: 'blocked', note: 'conflict', doneAt: NOW - 12 * MIN })],
+      }),
+    ]);
+    const v = await r.view();
+    expect(v.$('.it-filter-bar')).toBeNull();
+    expect(v.$('.it-attn-group')).toBeNull();
+    expect(v.all('.it-row')).toHaveLength(1);
+    // Direct entry for the blocked job is still reachable without an extra layer.
+    await v.tap('[data-it-attn-kind="blocked"]');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'only1', tab: 'list', job: 7, title: 'solo' }, { id: 'iterate:only1' });
+  });
+
+  it('preserves filter, expand state, and scroll position when returning to the list', async () => {
+    await start([
+      sampleIteration({ row: { id: 'a1', name: 'alpha', status: 'running' }, shelf: [sampleItem(1, { doneAt: NOW - 10 * MIN })] }),
+      sampleIteration({ row: { id: 'b2', name: 'beta', status: 'paused', pause: { why: 'person', at: NOW - 5 * MIN } } }),
+    ]);
+    const v = await r.view();
+    await v.tap('[data-it-filter="needs"]');
+    await v.tap('[data-it-attn-toggle]');
+    expect(v.$('.it-attn-list')).toBeNull();
+    const body = v.$('.fh-schedules-body')!;
+    body.scrollTop = 140;
+    body.dispatchEvent(new Event('scroll'));
+
+    // Hide and show again (returning to list): display:none resets scrollTop to 0 before visibility callback fires.
+    body.scrollTop = 0;
+    v.show(false);
+    v.show(true);
+    // Simulate a layout/drawer hidden toggle right after visibility=true that resets scrollTop to 0 and fires scroll(0).
+    body.scrollTop = 0;
+    body.dispatchEvent(new Event('scroll'));
+    await new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+    await settle();
+    expect(v.$('[data-it-filter="needs"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(v.$('.it-attn-list')).toBeNull();
+    expect(body.scrollTop).toBe(140);
+
+    // Even when hidden and remounted (dispose sees scrollTop=0), state is restored.
+    body.scrollTop = 0;
+    const v2 = await r.view();
+    expect(v2.$('[data-it-filter="needs"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(v2.$('.it-attn-list')).toBeNull();
+    expect(v2.$('.fh-schedules-body')!.scrollTop).toBe(140);
+
+    // Once restoration settles, an intentional user scroll back to 0 is saved.
+    await new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+    const body2 = v2.$('.fh-schedules-body')!;
+    body2.scrollTop = 0;
+    body2.dispatchEvent(new Event('scroll'));
+    v2.show(false);
+    v2.show(true);
+    await new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+    expect(body2.scrollTop).toBe(0);
+  });
+
+  it('freezes list redraw during pointer interaction so a refresh cannot move the button under the user', async () => {
+    await start([
+      sampleIteration({ row: { id: 'a1', name: 'alpha', status: 'running' }, asks: [{ id: 1, at: NOW - 20 * MIN, question: 'First?', options: [] }] }),
+      sampleIteration({ row: { id: 'b2', name: 'beta', status: 'running' }, asks: [{ id: 2, at: NOW - 10 * MIN, question: 'Second?', options: [] }] }),
+    ]);
+    const v = await r.view();
+    const firstBtn = v.$('[data-it-attn="a1"] [data-it-attn-kind="ask"]')!;
+    firstBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    // While pressed, a1's ask is resolved on the server and a refresh arrives.
+    r.panel.change('a1', (d) => (d.asks = []));
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+    // The button must still be in the DOM until pointer interaction ends.
+    expect(v.$('[data-it-attn="a1"] [data-it-attn-kind="ask"]')).toBe(firstBtn);
+    document.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    await settle();
+    // After pointerup, the deferred paint flushes and a1 leaves the attention group.
+    expect(v.$('[data-it-attn="a1"]')).toBeNull();
+  });
+
+  it('notifies already-handled and refreshes without opening or misclicking when an item was handled elsewhere', async () => {
+    await start([
+      sampleIteration({
+        row: { id: 'a1', name: 'alpha', status: 'running' },
+        shelf: [sampleItem(12, { title: 'Fix bug', state: 'blocked', note: 'conflict', doneAt: NOW - 20 * MIN })],
+      }),
+      sampleIteration({
+        row: { id: 'b2', name: 'beta', status: 'running' },
+        shelf: [sampleItem(3, { title: 'Next job', state: 'blocked', note: 'conflict', doneAt: NOW - 10 * MIN })],
+      }),
+    ]);
+    const v = await r.view();
+    // Another device already accepted job 12 before this tab refreshed.
+    r.panel.change('a1', (d) => (d.shelf = []));
+    // User taps the stale blocked entry for job 12.
+    await v.tap('[data-it-attn="a1"] [data-it-attn-kind="blocked"]');
+    expect(r.openEditor).not.toHaveBeenCalled();
+    expect(textOf(v.$('.fh-schedules-notice'))).toMatch(/already handled/i);
+    // List refreshed so the stale item is gone, and b2 was never misclicked.
+    expect(v.$('[data-it-attn="a1"]')).toBeNull();
+    expect(v.$('[data-it-attn="b2"]')).not.toBeNull();
+  });
+
+  it('treats a waiting entry as already handled when all regular waiting jobs were cleared and only a blocked job remains', async () => {
+    await start([
+      sampleIteration({
+        row: { id: 'a1', name: 'alpha', status: 'running' },
+        shelf: [
+          sampleItem(12, { title: 'Blocked job', state: 'blocked', note: 'conflict', doneAt: NOW - 36 * MIN }),
+          sampleItem(13, { title: 'Ready job A', state: 'waiting', doneAt: NOW - 16 * MIN }),
+          sampleItem(14, { title: 'Ready job B', state: 'waiting', doneAt: NOW - 10 * MIN }),
+        ],
+      }),
+      sampleIteration({ row: { id: 'b2', name: 'beta', status: 'running' } }),
+    ]);
+    const v = await r.view();
+    expect(v.$('[data-it-attn="a1"] [data-it-attn-kind="waiting"]')).not.toBeNull();
+    // Another device accepted #13 and #14, leaving only blocked #12.
+    r.panel.change('a1', (d) => (d.shelf = d.shelf.filter((i) => i.n === 12)));
+    await v.tap('[data-it-attn="a1"] [data-it-attn-kind="waiting"]');
+    expect(r.openEditor).not.toHaveBeenCalled();
+    expect(textOf(v.$('.fh-schedules-notice'))).toMatch(/already handled/i);
+    expect(v.$('[data-it-attn="a1"] [data-it-attn-kind="waiting"]')).toBeNull();
+    expect(v.$('[data-it-attn="a1"] [data-it-attn-kind="blocked"]')).not.toBeNull();
+  });
 });
 
 /** What is set, as its row says it, and what the row has to tell besides. */

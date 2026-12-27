@@ -903,6 +903,10 @@ export interface IteratePanelRow {
   item?: { n: number; title: string; sentBack: number; since: number };
   /** Finished jobs waiting for the person. */
   waiting: number;
+  /** Earliest `doneAt` among jobs waiting for the person (`waiting > 0`). */
+  waitingAt?: number;
+  /** Jobs on the shelf that could not land and need the person to act on them directly. */
+  blocked?: Array<{ n: number; title: string; at: number; note?: string }>;
   /** The main agent's last answer to something the person said; its other turns are nobody's to read. */
   answered?: { at: number; line: string; failed?: true };
   asks: IteratePanelAsk[];

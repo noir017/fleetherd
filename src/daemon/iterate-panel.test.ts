@@ -84,9 +84,41 @@ describe('the list as the page is told it', () => {
     const { panel } = rig(PASSED);
     const row = panel.list().rows[0]!;
     expect(row.counts).toMatchObject({ doing: 0, waiting: 1, doneToday: 1 });
+    expect(row.waitingAt).toBe(NOW);
+    expect(row.blocked).toBeUndefined();
     const { entries, shelf } = (await panel.detail('abc123'))!;
     expect(entries).toMatchObject([{ n: 1, state: 'waiting', crossable: false, item: shelf[0]! }]);
     expect(row.lines).toEqual([]);
+  });
+
+  it('reports blocked items and computes waitingAt only from non-blocked waiting jobs', () => {
+    const { panel, store } = rig([
+      ...PASSED.slice(0, -1),
+      { type: 'merged', n: 1, gen: 6, result: { kind: 'blocked', note: 'merge conflict in a.ts' } },
+    ]);
+    const blockedOnly = panel.list().rows[0]!;
+    expect(blockedOnly.waiting).toBe(1);
+    expect(blockedOnly.waitingAt).toBeUndefined();
+    expect(blockedOnly.blocked).toEqual([{ n: 1, title: 'Say why', at: NOW, note: 'merge conflict in a.ts' }]);
+
+    const cur = store.get('abc123')!;
+    const blockedAt = NOW - 36 * 60_000;
+    const waitingAt = NOW - 16 * 60_000;
+    const e1 = cur.entries[0]!;
+    store.save(
+      {
+        ...cur,
+        entries: [
+          { ...e1, doneAt: blockedAt },
+          { ...e1, n: 2, title: 'Second job', shelf: 'waiting', note: undefined, doneAt: waitingAt },
+        ],
+      },
+      [],
+    );
+    const mixed = panel.list().rows[0]!;
+    expect(mixed.waiting).toBe(2);
+    expect(mixed.waitingAt).toBe(waitingAt);
+    expect(mixed.blocked).toEqual([{ n: 1, title: 'Say why', at: blockedAt, note: 'merge conflict in a.ts' }]);
   });
 
   it('says that jobs are picked, and where, beside the one that is done', () => {

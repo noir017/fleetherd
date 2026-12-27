@@ -372,8 +372,14 @@ more; it is saved all the same. A task an agent gave a reason for keeping there 
 
 **Iterations.** **Iterations** on the right activity bar lists the projects three agents keep
 improving job by job (see [Iterations](iterations.md)), each with the job it is on, where that stands
-and how many finished jobs wait for you; the button counts what is yours to do. A row opens its
-page, where you take or decline the results and change its direction and its settings (a row each, with what is set; a
+and how many finished jobs wait for you; the button counts what is yours to do. When more than one
+iteration exists, the top of the list shows a status filter bar (**All**, **Needs me**, **Running**,
+**Paused** — counts are per iteration and may overlap) and a collapsible **Needs your action** group
+that totals pending items across projects, shows how long the oldest has waited, orders blockers and
+decisions before items waiting to be accepted, excludes auto-recoverable waits (quota, hours, offline
+machines), and jumps straight to a blocked job, the waiting section, or a decision (notifying and
+refreshing if already handled elsewhere); returning to the list keeps your filter, fold state, and
+scroll position. A row opens its page, where you take or decline the results and change its direction and its settings (a row each, with what is set; a
 tap changes it), and **Open its
 topic** in the row's ⋯ menu its main topic. The **+** in the panel's head is **New iteration**. In its
 topics a strip over the message box says how it stands; a tap opens the page, and beside it are
