@@ -8,6 +8,7 @@ import type { WebEvent, WebMessage, WebPendingAsk } from '../protocol.js';
 import type { Topic } from '../topics.js';
 import { countsAsNews } from '../unread.js';
 import { Emitter } from './base/event.js';
+import { TopicHistory } from './base/topic-history.js';
 import type { ClientIconsBundle } from './build-markers.d.ts';
 import { createCodeViewLoader } from './features/reader/index.js';
 import { inlineCodeHtml as inl } from './features/settings/render.js';
@@ -227,6 +228,7 @@ interface AppRuntime {
   streamClient: StreamClient;
   cacheService: CacheService;
   readsService: ReadsService;
+  topicHistory?: TopicHistory;
   externalPluginsStarted: boolean;
   externalPluginLoader?: ExternalPluginLoader;
   /** The question `checkSignIn` has out, if any. */
@@ -800,6 +802,8 @@ interface SwitchTopicOptions {
   readonly alreadyLeft?: boolean;
   readonly launch?: LaunchChoice;
   readonly workdir?: WorkdirScreen;
+  readonly push?: boolean;
+  readonly fromHistory?: boolean;
 }
 
 function leaveSessionTopic(rt: AppRuntime, session: TopicEditorSession | null, topicId: string): void {
@@ -842,6 +846,12 @@ function findPinnedTopicPanel(rt: AppRuntime, id: string) {
   return null;
 }
 
+function recordTopicHistory(rt: AppRuntime, id: string, prev: string, opts?: SwitchTopicOptions): void {
+  if (opts?.fromHistory) return;
+  if (opts?.push) rt.topicHistory?.pushTopic(id, prev);
+  else rt.topicHistory?.replace(id);
+}
+
 function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): void {
   if (!id) return;
   const pinned = !opts?.fresh ? findPinnedTopicPanel(rt, id) : null;
@@ -859,7 +869,7 @@ function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): voi
   rt.state.focusedPanelId = MAIN_PANEL_ID;
   if (prev !== id) {
     if (session) resetSessionView(session, id);
-    history.replaceState(null, '', currentTopicUrl(id));
+    recordTopicHistory(rt, id, prev, opts);
     ensureTopicEditorOpen(rt, id);
     const activeMain = mainSession(rt.state);
     rt.readsService.markTopicFromList(id, rt.state.topics);
@@ -1296,11 +1306,19 @@ function historyOf(rt: AppRuntime, id: string): Promise<HistoryReadResponse> {
 }
 
 /** The topic, or once it was deleted what was said there, read-only. Nothing when the history has nothing. */
-async function openTalk(rt: AppRuntime, id: string, title?: string): Promise<void> {
-  if (topicById(rt.state, id)) return switchTopic(rt, id);
+async function openTalk(rt: AppRuntime, id: string, title?: string, opts?: { readonly push?: boolean }): Promise<void> {
+  if (topicById(rt.state, id)) return switchTopic(rt, id, opts);
   if (!rt.boot.history) return;
+  const fromTopic = mainSession(rt.state)?.topicId || rt.state.topic;
   const has = await historyOf(rt, id).then(() => true, (err: unknown) => (err as { status?: unknown } | null)?.status !== 404);
-  if (has) openHistoryOf(rt, id, title);
+  if (!has) return;
+  const panelId = `history:${id}`;
+  const alreadyActive = rt.shell.dock.getActiveGroupPanel() === panelId;
+  openHistoryOf(rt, id, title);
+  if (opts?.push && !alreadyActive) {
+    const curTopic = mainSession(rt.state)?.topicId || rt.state.topic || fromTopic;
+    rt.topicHistory?.pushHistory(id, curTopic);
+  }
 }
 
 function openHistoryOf(rt: AppRuntime, topic: string, title: string | undefined, opts?: OpenEditorRequest): void {
@@ -1525,7 +1543,7 @@ function adoptDraftTopic(
   adoptLaunch(rt, session, id, seeded, Boolean(pending.agent || pending.cwd));
   editor?.status?.carryDraft(id);
   editor?.status?.paintStatus();
-  if (session.panelId === MAIN_PANEL_ID) history.replaceState(history.state, '', currentTopicUrl(id));
+  if (session.panelId === MAIN_PANEL_ID) rt.topicHistory?.replace(id);
   if (focusedSession(rt.state) === session) {
     rt.state.topic = id;
     rt.readsService.markTopicFromList(id, rt.state.topics);
@@ -1907,16 +1925,22 @@ function maybeRefreshLaunch(rt: AppRuntime): void {
   if (rt.state.launchCache.isStale(Date.now())) void refreshLaunch(rt);
 }
 
-/**
- * History belongs to the phone's drawer (mobile-drawer.ts pushes an entry while one is open and goes
- * back when it closes): whatever a traversal lands on, the address names the topic in front — a new
- * topic given its id while that `back()` was still on its way would otherwise lose it.
- */
-function wireAddressRepair(rt: AppRuntime): void {
-  window.addEventListener('popstate', () => {
-    const id = mainSession(rt.state)?.topicId || rt.state.topic;
-    if (!id || new URLSearchParams(location.search).get('t') === id) return;
-    history.replaceState(history.state, '', currentTopicUrl(id));
+function wireTopicHistory(rt: AppRuntime): void {
+  rt.topicHistory = new TopicHistory({
+    win: window,
+    urlFor: currentTopicUrl,
+    getCurrentTopic: () => mainSession(rt.state)?.topicId || rt.state.topic,
+    hasTopic: (id) => Boolean(topicById(rt.state, id)),
+    switchToTopic: (id) => switchTopic(rt, id, { fromHistory: true }),
+    focusMainTopic: () => {
+      const id = mainSession(rt.state)?.topicId || rt.state.topic;
+      if (id) ensureTopicEditorOpen(rt, id);
+    },
+    openHistory: (id) => void openTalk(rt, id),
+    closeHistory: (id) => {
+      const panelId = `history:${id}`;
+      if (rt.shell.dock.getPanel(panelId)) rt.shell.dock.removePanel(panelId);
+    },
   });
 }
 
@@ -2125,7 +2149,8 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     paintTopics: () => rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) }),
     paintStatus: () => session.editor?.status?.paintStatus(),
     switchTopic: (id: string) => switchTopic(rt, id),
-    openGone: (id: string) => void openTalk(rt, id),
+    openTopicLink: (id: string) => switchTopic(rt, id, { push: true }),
+    openGone: (id: string) => void openTalk(rt, id, undefined, { push: true }),
     isNarrow: () => rt.shell.getMode() !== 'desktop',
     setSidebar: (open: boolean) => rt.shell.setPartVisible('sidebar', open),
     openShot: (img: HTMLImageElement) => {
@@ -2651,13 +2676,13 @@ function resolveSyncTargets(rt: AppRuntime, topicId: string): { targets: TopicEd
     main.topicId = topicId;
     if (!state.topic) state.topic = topicId;
     ensureTopicEditorOpen(rt, topicId);
-    history.replaceState(null, '', currentTopicUrl(topicId));
+    rt.topicHistory?.replace(topicId);
     return { targets: [main], named: true };
   }
   if (!state.topic) {
     state.topic = topicId;
     ensureTopicEditorOpen(rt, topicId);
-    history.replaceState(null, '', currentTopicUrl(topicId));
+    rt.topicHistory?.replace(topicId);
     const created = mainSession(state);
     return { targets: created ? [created] : [], named: true };
   }
@@ -3893,7 +3918,7 @@ function finishBootstrap(rt: AppRuntime): void {
   }
   state.bootstrapped = true;
   wireLaunchRefresh(rt);
-  wireAddressRepair(rt);
+  wireTopicHistory(rt);
   startBootstrapStream(rt, initialSessions);
 }
 

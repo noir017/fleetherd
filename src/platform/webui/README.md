@@ -245,9 +245,13 @@ chosen is dropped (`leaveDraft`); a topic + opened that is left without a messag
 a running agent, a draft or an agent or folder picked is deleted (`freshTopics`, `dropIfUnused`) —
 only one this page opened, and only while the page that opened it is still open; and **+** in front
 of either adds nothing. A key's text left behind by a reload is given to the next new topic
-(`NEW_TOPIC_DRAFT`, `createDraftStore`). Because the phone's drawer owns history (it pushes an entry
-while open and goes back when it closes), a `popstate` puts the topic in front back into the address
-(`wireAddressRepair`), or an id arriving before that `back()` would be lost.
+(`NEW_TOPIC_DRAFT`, `createDraftStore`). `TopicHistory` (`client/base/topic-history.ts`, wired by
+`wireTopicHistory`) coordinates browser history with the phone's drawer and `onBack` overlays via a
+per-slot marker (`fhNav`): list switches and new topics replace the current slot in place while
+preserving overlay state, and only transcript-link jumps (`a[data-goto]`, including deleted topics
+opened in a history pane) push a new slot. On `popstate`, landing on the same slot repairs the
+address to the topic in front (so a new topic id arriving before a drawer's `back()` is kept),
+while crossing slots navigates back or forward to that slot's topic or history pane.
 
 The snapshot is asked for when the page's copy is `LAUNCH_TTL_MS` (an hour) old, and only by a page
 that is visible (checked on each sync, on `visibilitychange` and every five minutes); the gateway

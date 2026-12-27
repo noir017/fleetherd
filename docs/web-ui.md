@@ -442,7 +442,8 @@ notification.
 them — tap the count to open them — and a topic whose sub-agents are still working is shown as
 working itself, even between its own turns. They move up only for a question of their own — the
 agent that opened them reads the rest. A link to a topic in a
-reply opens it in place.
+reply opens it in place, and pressing Back returns to the topic you came from; switching from the
+topic list does not add a Back step.
 
 **Waiting for your go-ahead.** Many agents lay out a plan, end with something like *say "go ahead"
 and I start*, and wait. To the list that is a finished reply like any other, gone from the top once
