@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { tWorkflows } from '../../../../../core/i18n/workflows.js';
 import type { SchedulePanelTask, SchedulePanelTaskDetail } from '../../../../workbench.js';
 import { html, render } from '../../base/html.js';
 import { setLocale } from '../../i18n/index.js';
@@ -99,9 +100,14 @@ describe('features/schedules task page view', () => {
     const dd = root.querySelector('.tp-kv [data-kv="keepContext"] dd')!;
     expect(dd.textContent).toBe(why);
     expect(dd.querySelector('b, img')).toBeNull();
-    expect(root.querySelector('.tp-kv [data-kv="keepContext"] dt')!.textContent).toBe('Why there');
+    const row = root.querySelector('.tp-kv [data-kv="keepContext"]')!;
+    expect(row.classList.contains('is-wide')).toBe(true);
+    expect(row.querySelector('dt')!.textContent).toBe('Why in this conversation');
+    expect(row.querySelector('dt')!.textContent).toBe(tWorkflows('en', 'schedule.field.keepContext'));
     setLocale('zh-CN');
-    expect(paint(detail(task({ session: 'fixed', keepContext: why }))).root.querySelector('[data-kv="keepContext"] dt')!.textContent).toBe('固定的理由');
+    const zhLabel = paint(detail(task({ session: 'fixed', keepContext: why }))).root.querySelector('[data-kv="keepContext"] dt')!.textContent;
+    expect(zhLabel).toBe('为什么在这个对话里跑');
+    expect(zhLabel).toBe(tWorkflows('zh-CN', 'schedule.field.keepContext'));
     expect(kv(paint(detail(task({ session: 'fixed' }))).root, 'keepContext')).toBeUndefined();
   });
 
