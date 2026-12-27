@@ -869,7 +869,7 @@ though the gateway could answer it outright. Five do:
 
 | command | why there is no native name to translate to | what answers it |
 |---|---|---|
-| `/context` (opencode, dsh) | opencode's `/compact`-family commands are TUI-only; ACP mode never sees them | the last `usage_update {used, size}` the agent sent, the same numbers the footer prints |
+| `/context` (opencode, dsh) | neither exposes a `/context` slash command over ACP (opencode 2.6.7+ exposes `/compact` only) | the last `usage_update {used, size}` the agent sent, the same numbers the footer prints |
 | `/context` (agy) | `agy acp` sends no `usage_update`, only a per-turn sum in the prompt response (`daemon/agy-acp.ts`) | the last context the runtime could vouch for — after a turn of one model call |
 | `/usage` (agy) | agy's own CLI answers it: forwarded, `agy acp` hands it to the model as a question | a one-shot `agy -p=/usage`, rendered as quota bars |
 | `/model` (opencode, claude, agy) | all three expose the selector as a config option (`agy acp` since 1.5) | `ConversationRegistry.applyModelCommand` via `AgentSession.modelSelector()` / `setModel()` |
@@ -1035,7 +1035,7 @@ and when neither has seen the agent it brings the conversation's session up firs
 
 `buildHelpText` renders `/help` from these same tables, so a command cannot reach the
 platform menu without reaching the help text. It filters the generic section to what the
-*currently bound* harness actually supports, because listing `/compact` to an opencode
+*currently bound* harness actually supports, because listing `/usage` to an opencode
 user who will be told "not supported" the moment they tap it is precisely the silent
 degradation this project avoids.
 

@@ -148,11 +148,12 @@ describe('compaction_update as ACP defines it, from any agent', () => {
 });
 
 describe('who is told the client takes compaction updates', () => {
-  it('is claude and codex, in the shape the installed claude adapter looks for', () => {
+  it('is claude, codex and opencode, in the shape the installed claude adapter looks for', () => {
     const told = HARNESSES.filter((h) => 'session' in clientCapabilitiesFor(def(h)));
-    expect(told).toEqual(['claude', 'codex']);
+    expect(told).toEqual(['claude', 'codex', 'opencode']);
     expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('claude')))).toBe(true);
-    expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('opencode')))).toBe(false);
+    expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('opencode')))).toBe(true);
+    expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('agy')))).toBe(false);
   });
 });
 

@@ -101,6 +101,7 @@ export const HARNESS_FACTS: Readonly<Record<Harness, HarnessFacts>> = {
     displayName: 'OpenCode',
     command: { name: 'oc', aliases: ['opencode'], picker: true },
     nativeCommands: {
+      compact: 'compact',
       init: 'init',
       review: 'review',
       super: 'super',

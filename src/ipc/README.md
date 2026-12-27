@@ -157,7 +157,7 @@ The rest stay CLI commands behind the skill:
 | `react`, `delete`, `create-thread`, `fetch-messages` | Chat-client chrome, not the work the agent was asked to do. |
 | `channels` | Only needed to post somewhere other than here, which is rare and always deliberate. |
 | `voice-log` | A confirmed voice transcript reaches the agent as the user's own typed words — the user read and approved them — so advertising that some messages were spoken would only invite second-guessing text that was already checked. It exists for the rare turn where a message reads like a mishearing. |
-| `ask` | On `claude` the model asks with its own question tool over ACP `elicitation/create`, rendered as the same buttons. `opencode` and `dsh` have no such tool (probed 2026-09-11: neither sends any reverse request); their models find `ask` through the skill, or ask in prose. |
+| `ask` | On `claude` and `opencode` (2.6.7+) the model asks with its own question tool over ACP `elicitation/create`, rendered as the same buttons. `dsh` (and older `opencode` such as 1.18.27) has no such tool; its models find `ask` through the skill, or ask in prose. |
 
 ### The task commands are commands, not tools
 

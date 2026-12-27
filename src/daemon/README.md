@@ -1915,7 +1915,8 @@ from the protocol alone, and the sizes come from `HarnessProfile.compactionToken
 profile reads off claude-agent-acp's own `contextCompaction` (at the root of `_meta` in 0.81, under
 `jetbrains.air` from 0.82.0). The capability is declared per
 profile (`compactionUpdates`), and a harness gets it once a real compaction of its has been seen to
-arrive: opencode refuses an `initialize` with a capability it does not know.
+arrive (enabled for `claude`, `codex`, and `opencode` 2.6.7+): strict harnesses refuse an `initialize`
+with a capability they do not know.
 
 `relayCompactions` turns the update into a stamped `session_info_update`, for the reason the relays
 below do: the SDK (0.29) drops an update its schema lacks. The summary itself is not shown, and a
@@ -2257,8 +2258,8 @@ probed 2026-10-10 with a message sent six seconds into a thirty-second foregroun
 | mode | harness | what is sent | what happened |
 |---|---|---|---|
 | `prompt` | claude (claude-agent-acp 0.81, Claude Code 2.1.296) | another `session/prompt` | queued at priority `next`, absorbed at the tool boundary (`absorbed_mid_turn`); the command ran its 30 s; one reply answered both |
-| `steer` | codex (codex-acp 2.2.1, codex 0.160.1) | `_session/steering` → app-server `turn/steer` | read before the next model request; same result; one `end_turn` |
-| `none` | opencode 2.0.26 | nothing | a second `session/prompt` is rejected (-32603) and the message lost — so it is never sent |
+| `steer` | codex (codex-acp 2.2.1, codex 0.160.1), opencode (2.6.7+) | `_session/steering` → app-server `turn/steer` (codex) / advertised via `_meta.steering.supported` | read before the next model request; same result; one `end_turn` |
+| `none` | opencode (before 2.6.7, e.g. 2.0.26) | nothing | advertises neither; a second `session/prompt` is rejected (-32603) and the message lost — so it is never sent |
 
 `agy acp` 1.5.1 declares neither, so it is `none` and everything queues.
 
@@ -2766,11 +2767,11 @@ as "blocked on a human, not hung" and re-arms instead of aborting (`awaitingUser
 option rationales are rendered into the message body because a button label cannot hold a
 sentence.
 
-Probed live 2026-09-11: `claude` sends real elicitations; **`opencode` 1.18.27 and `dsh`
-0.1.2-rc.1 send none at all** (opencode sends no reverse requests whatsoever, not even
-`session/request_permission`). On those two a model that wants to ask writes the question
-as text and ends the turn, which the user answers in the next message — a graceful
-degradation that needs no code.
+Probed live: `claude` and `opencode` (2.6.7+) support form elicitation; **`dsh` 0.1.2-rc.1
+and older `opencode` (1.18.27) send none at all** (older opencode sent no reverse requests
+whatsoever, not even `session/request_permission`). Where elicitation is not implemented, a
+model that wants to ask writes the question as text and ends the turn, which the user answers
+in the next message — a graceful degradation that needs no code.
 
 ## Skills the gateway keeps
 
