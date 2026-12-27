@@ -515,7 +515,7 @@ const settings = async (page: Page, phone = false): Promise<void> => {
   await open(page, web.topics.main, phone);
   await page.locator('.wb-topic-iterate .it-main').click();
   await page.locator('.it-editor [data-tab-id="settings"]').click();
-  await expect(page.locator('.it-set-row')).toHaveCount(16);
+  await expect(page.locator('.it-set-row')).toHaveCount(17);
 };
 
 /** The rows that do not have their name, all of it, what is set and the arrow side by side in the row, at any width a phone has. */
@@ -589,7 +589,7 @@ test.describe('The settings of an iteration', () => {
         }
         return { ids: ids.length, wrong };
       });
-      expect(seen).toEqual({ ids: 16, wrong: [] });
+      expect(seen).toEqual({ ids: 17, wrong: [] });
       expect(asked()).toEqual([]);
     });
   });
@@ -617,7 +617,7 @@ test.describe('The settings of an iteration', () => {
       await setting(page, 'checks').click();
       await page.goBack();
       await expect(page.locator('.fh-sheet')).toHaveCount(0);
-      await expect(page.locator('.it-set-row')).toHaveCount(16);
+      await expect(page.locator('.it-set-row')).toHaveCount(17);
     });
   });
 
@@ -629,7 +629,7 @@ test.describe('The settings of an iteration', () => {
         await expect(page.locator('.fh-sheet')).toBeVisible();
         await page.reload();
         await page.locator('.it-editor [data-tab-id="settings"]').click();
-        await expect(page.locator('.it-set-row')).toHaveCount(16);
+        await expect(page.locator('.it-set-row')).toHaveCount(17);
       }
       await setting(page, 'checks').click();
       await expect(page.locator('.fh-sheet')).toBeVisible();
@@ -640,7 +640,7 @@ test.describe('The settings of an iteration', () => {
       await page.goBack();
       await page.locator('.fh-dialog', { hasText: 'Discard the unsaved changes' }).locator('[data-dialog-action="confirm"]').click();
       await expect(page.locator('.fh-sheet')).toHaveCount(0);
-      await expect(page.locator('.it-set-row')).toHaveCount(16);
+      await expect(page.locator('.it-set-row')).toHaveCount(17);
     });
   });
 
@@ -881,7 +881,7 @@ test.describe('The form of an iteration', () => {
       await page.locator('.wb-topic-secondary-btn').click();
       await page.locator('.wb-secondary .wb-stack-tab[data-tab-id="iterate"]').click();
       await page.locator('.wb-secondary [data-action-id="iterate.new"]').click();
-      await expect(page.locator('.it-form .it-set-row')).toHaveCount(16);
+      await expect(page.locator('.it-form .it-set-row')).toHaveCount(17);
       expect.soft(await crooked(page)).toEqual([]);
       for (const width of [360, 390, 412]) {
         await page.setViewportSize({ width, height: 844 });

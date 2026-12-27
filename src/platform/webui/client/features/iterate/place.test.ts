@@ -41,7 +41,7 @@ describe('an iteration whose jobs are done in place', () => {
       '# How jobs are done', 'How to do a job: None', 'After each job: Go on by itself', 'What is checked: None', 'How to check one: None',
       '# Who does it', expect.stringContaining('Main agent: Default'), expect.stringContaining('Worker: Default'), 'Reviewer: Not needed',
       '# Pace', 'Looking for jobs: Never', 'Working hours: Around the clock',
-      '# Other', 'Name: sample-app', expect.stringContaining('Daily summary: 09:00'), 'Stop when quota is down to: 30%',
+      '# Other', 'Name: sample-app', expect.stringContaining('Daily summary: 09:00'), 'Stop when quota is down to: 30%', 'Daily token budget: Unlimited',
     ]);
     // It has a name of its own, and all else is as it is where nobody changed anything.
     expect(p.all('.it-set-row.is-own').map((e) => e.dataset.groupItem)).toEqual(['name']);

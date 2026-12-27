@@ -5,6 +5,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Milestone 4.0.0 release with full backward compatibility.** Marks the promotion of the autonomous multi-agent iteration workflow alongside daily token budgets, OpenCode 2.6.7+ support, and Web UI polish; no breaking config, data, or remote protocol changes.
+- **Iterations now track per-day token usage and support an optional daily token budget.** Usage is recorded per day in the gateway timezone (`spent.daily`, 30-day retention) and an optional person-only daily token budget can pause new jobs until the next day once reached.
+- **Web UI iteration list now has a status filter bar and a cross-project "Needs your action" triage section.** Filter by All, Needs me, Running, or Paused, and jump straight to waiting items, blockers, or questions.
+- **OpenCode 2.6.7+ now supports `/compact`, live ACP compaction notices, default skill directory scanning, and `opencode.jsonc`.** `/compact` forwards natively, `initialize` declares `session.compaction`, and `/skills` scans `~/.agents/skills`, `~/.config/opencode/skills`, `<cwd>/.agents/skills`, and `<cwd>/.opencode/skills` alongside `opencode.json` / `opencode.jsonc` entries.
+- **Web UI scheduled task forms now remind you when a fixed-session task has a long gap, and show the agent's reason on both the task page and topic card.** Long-gap fixed-session tasks display a non-blocking hint matching `schedule.keepContextMs`, and both surfaces share the same "Why in this conversation" / "为什么在这个对话里跑" label.
+- **Topics with unanswered cards now show a fixed prompt bar above the composer.** Clicking it jumps straight to the oldest pending card.
+
+### Fixed
+
+- **Killed `fleetherd ask` commands and crashed agents now withdraw their open question cards immediately.** Pending cards no longer linger or swallow the next message sent to the topic.
+- **Iteration topics now show the amber dot for pending questions/pauses, keep the green review dot while background jobs run, and mobile needs-attention rows no longer render with a darker background.**
+- **Signed-in Web UI reloads no longer flash the login gate.** Both password and SSO login overlays stay hidden until authentication is actually refused.
+- **Pressing Back after following a topic link in a reply now returns to the previous topic, while switching from the topic list does not add Back steps.**
+- **Clicking an already-open topic now focuses its existing tab instead of opening a duplicate.**
+- **Desktop primary action buttons now render in accent blue to stand out clearly from Cancel.**
+- **Mobile iteration list scroll position is preserved when returning from a detail view, and scheduled view empty states now have consistent horizontal padding.**
+- **Chinese gateway localization fixes across cards, `/kill`, restart interruptions, and scheduled tasks.** Stopped ask cards, `/kill` replies, interrupted-turn restart reasons, scheduled run failure reasons, remote handover lost reasons, and fixed-session 24-hour save refusals now all localize cleanly in Chinese without raw English CLI flags.
+
 ## [3.123.0] - 2026-12-27
 
 ### Added

@@ -282,6 +282,6 @@ describe('ask question reminders, timeouts, and session reclaim', () => {
 
     const card = r.buttonSends.at(-1);
     expect(card?.text).toContain('wants to start a sub-agent');
-    expect(card?.opts).toEqual({ kind: 'dispatch' });
+    expect(card?.opts).toEqual({ kind: 'dispatch', acceptsText: false });
   });
 });
