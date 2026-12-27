@@ -3,6 +3,7 @@ import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { settingLines } from '../core/iterate-typed.js';
+import { dailyTokenUsage } from '../core/iterate-tally.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
 import { holdsAll, needsDirection, jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
 import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
@@ -76,6 +77,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const steps = source.stepsNow(it);
   const job = jobOf(it);
   const count = (state: EntryState): number => it.entries.filter((e) => e.state === state).length;
+  const today = formatDay(source.deps.clock.now(), source.deps.tz);
   // Of the things that go on side by side it tells of the one `phase` does.
   const wait = waitOf(job ? overall(steps) : it.pick ? steps.pick : waitNow(steps), source.waitsToMerge(it.id));
   return {
@@ -98,6 +100,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...pickOf(it, there),
     ...(it.after ? { after: it.after } : {}),
     counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
+    todayTokens: dailyTokenUsage(it.spent, it.settings.dailyTokenBudget, today),
     ...(it.status === 'running' && !it.pick && toPick(it) && budgetUntil(it, source.deps.tz, source.deps.clock.now()) === undefined ? { canPick: true as const } : {}),
     tz: source.deps.tz,
   };

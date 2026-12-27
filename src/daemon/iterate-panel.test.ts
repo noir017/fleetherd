@@ -163,6 +163,79 @@ describe('the list as the page is told it', () => {
     expect([rest.records.length, rest.more]).toEqual([10, false]);
     expect(panel.records('abc123', undefined, 'nowhere')).toEqual({ records: [], more: false });
   });
+
+  it('reports today token usage on list rows distinguishing no-record, unreported, partial, and exact zero, across midnight and restart', async () => {
+    const tz = 'Asia/Shanghai';
+    // 2026-12-24 23:50 Asia/Shanghai = 2026-12-24T15:50:00Z
+    let now = Date.UTC(2026, 11, 24, 15, 50, 0);
+    const dir = tmp();
+    const makePanel = () => {
+      const store = new IterateStore(dir);
+      const service = {
+        deps: { store, config: { language: 'en' }, platforms: new Map(), tz, clock: { now: () => now } },
+        get: (id: string) => store.get(id),
+        stepsNow: () => ({ main: { do: 'wait', why: 'turn' }, line: { do: 'wait', why: 'turn', role: 'worker' }, pick: { do: 'wait', why: 'none', until: now + 1 } }),
+        listFacts: () => ({ now, free: false, paused: false, isDoc: () => false }),
+        resolve: () => ({ ok: true, value: { agent: 'cc' } }),
+        waitsToMerge: () => false,
+        offline: () => true,
+        dispatch: (_id: string, ev: IterateEvent) => {
+          const r = reduce(store.get('abc123')!, ev, now);
+          store.save(r.it, r.records);
+          return r.it;
+        },
+        poke: () => undefined,
+      } as unknown as IterateService;
+      return { store, panel: buildIteratePanel(service, 'web') };
+    };
+    const tok = (total: number) => ({ total, input: total, cacheRead: 0, cacheWrite: 0, output: 0 });
+    const first = makePanel();
+    const init = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'Better.' }, now);
+    first.store.save(init, []);
+    const send = (ev: IterateEvent, at = now) => {
+      const r = reduce(first.store.get('abc123')!, ev, at);
+      first.store.save(r.it, r.records);
+    };
+
+    // Yesterday usage only (cumulative spent exists, no record for today): must show recorded=false, not cumulative.
+    send({ type: 'used', role: 'worker', used: { session: 's-prev', opened: true, tokens: tok(9000), subagents: 0 }, tz }, now - DAY);
+    expect((first.panel.list().rows[0] as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: false });
+
+    // Set daily budget: still no record today, but limit is exposed.
+    send({ type: 'settings', settings: { dailyTokenBudget: 5000 } });
+    expect((first.panel.list().rows[0] as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: false, limit: 5000 });
+
+    // Complete 0 tokens reported today -> recorded=true, used=0, no incomplete flag.
+    send({ type: 'used', role: 'main', used: { session: 's-zero', opened: true, tokens: tok(0), subagents: 0 }, tz });
+    expect((first.panel.list().rows[0] as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: true, used: 0, limit: 5000 });
+
+    // Another turn with partial/missing tokens -> incomplete=true, used stays 0 (at least 0).
+    send({ type: 'used', role: 'worker', used: { session: 's-miss', opened: true, subagents: 0 }, tz });
+    expect((first.panel.list().rows[0] as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: true, used: 0, incomplete: true, limit: 5000 });
+
+    // Add reported tokens -> used=1200, incomplete=true.
+    send({ type: 'used', role: 'reviewer', used: { session: 's-ok', opened: true, tokens: tok(1200), subagents: 0 }, tz });
+    expect((first.panel.list().rows[0] as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: true, used: 1200, incomplete: true, limit: 5000 });
+
+    // After restart (new store from disk), list row matches detail row.
+    const reloaded = makePanel();
+    const listRow = reloaded.panel.list().rows[0]!;
+    const detail = (await reloaded.panel.detail('abc123'))!;
+    expect((listRow as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: true, used: 1200, incomplete: true, limit: 5000 });
+    expect((listRow as { todayTokens?: unknown }).todayTokens).toEqual((detail.row as { todayTokens?: unknown }).todayTokens);
+
+    // Unreported-only iteration (turns happened today, none reported tokens) -> recorded=true, used absent, incomplete=true.
+    const noTok = newIteration({ id: 'notok1', name: 'nt', project: { host: 'local', dir: '/p2', branch: 'main' }, home: '/h2', platform: 'web', direction: 'D.' }, now);
+    first.store.save(noTok, []);
+    const nt = reduce(noTok, { type: 'used', role: 'worker', used: { session: 's-nt', opened: true, subagents: 0 }, tz }, now);
+    first.store.save(nt.it, nt.records);
+    expect((first.panel.list().rows.find((r) => r.id === 'notok1') as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: true, incomplete: true });
+
+    // Cross midnight in Asia/Shanghai (2026-12-25 00:05 = 2026-12-24T16:05:00Z): resets to no record today while keeping limit.
+    now = Date.UTC(2026, 11, 24, 16, 5, 0);
+    expect((first.panel.list().rows.find((r) => r.id === 'abc123') as { todayTokens?: unknown }).todayTokens).toEqual({ recorded: false, limit: 5000 });
+    expect(first.panel.list().rows.find((r) => r.id === 'abc123')!.counts.doneToday).toBe(0);
+  });
 });
 
 describe('what every job and every check has to keep to', () => {

@@ -70,6 +70,18 @@ export interface DailyBudgetStatus {
   over: number;
 }
 
+/** Today's token usage summary for a list row, preserving the distinction between no record, unreported turns, partial reporting, and exact zero. */
+export interface DailyTokenUsage {
+  /** Reported total tokens for the day. Absent when there is no record or no turn reported tokens. */
+  used?: number;
+  /** True when at least one turn was recorded for the day. */
+  recorded: boolean;
+  /** True when at least one turn on the day missed or partially reported tokens. */
+  incomplete?: true;
+  /** Configured positive daily token limit, absent when unlimited. */
+  limit?: number;
+}
+
 /** How many recent days of per-day usage are kept in state. */
 export const DAILY_KEPT = 30;
 
@@ -126,6 +138,21 @@ export function dailyBudgetStatus(spent: TotalSpent | undefined, limit: number |
   const reached = cap !== undefined && used >= cap;
   const over = reached && cap !== undefined ? Math.max(0, used - cap) : 0;
   return { day, ...(cap !== undefined ? { limit: cap } : {}), used, incomplete, reached, over };
+}
+
+/** Token usage summary for `day` with optional positive `limit`, distinguishing no record from unreported or exact zero. */
+export function dailyTokenUsage(spent: TotalSpent | undefined, limit: number | undefined, day: string): DailyTokenUsage {
+  const tally = daySpentOf(spent, day);
+  const cap = limit !== undefined && limit > 0 ? limit : undefined;
+  if (!tally || tally.turns <= 0) {
+    return { recorded: false, ...(cap !== undefined ? { limit: cap } : {}) };
+  }
+  return {
+    recorded: true,
+    ...(tally.tokens !== undefined ? { used: tally.tokens.total } : {}),
+    ...(tally.tokensShort === true ? { incomplete: true as const } : {}),
+    ...(cap !== undefined ? { limit: cap } : {}),
+  };
 }
 
 /**

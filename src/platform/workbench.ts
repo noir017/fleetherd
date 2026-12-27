@@ -21,7 +21,7 @@ import type {
 import type { IterateHold } from '../core/iterate-due.js';
 import type { EntrySource, EntryState, EntryWait } from '../core/iterate-list.js';
 import type { BriefStep } from '../core/iterate-record.js';
-import type { Tally, TotalSpent } from '../core/iterate-tally.js';
+import type { DailyTokenUsage, Tally, TotalSpent } from '../core/iterate-tally.js';
 import type { ScheduleBuildRefusal } from '../core/schedule.js';
 import type {
   AgentCatalog,
@@ -918,6 +918,8 @@ export interface IteratePanelRow {
   /** Jobs are being picked, in that topic. */
   pick?: { since: number; topic?: string };
   counts: IteratePanelCounts;
+  /** Today's token usage in `tz`, distinguishing no record, unreported turns, partial reporting, and exact zero. */
+  todayTokens?: DailyTokenUsage;
   /** The person's command for once work is in, while it runs (`ran`) or is still to. */
   after?: Iteration['after'];
   /** A picking the person asks for now would have something to do, whatever limits the ones that come by themselves. */
