@@ -785,7 +785,10 @@ read on the Reviews tab. Each row (and the header while viewing a topic or a His
 A row says the title, the agent, the platform, when it was last active and how many messages it
 holds. **Load older conversations** pages further back — as far as the gateway has been recording.
 Typing in the search field and pressing Enter searches every conversation at once; clearing the
-field puts the list back. The list is read again each time you open the tab.
+field puts the list back. Opening a search result jumps to the matched message and highlights each
+search term separately (reusing the open tab when you pick another hit in the same conversation);
+if the hit falls outside the 500-message window, the truncation notice stays shown without
+selecting another message. The list is read again each time you open the tab.
 
 Clicking a row opens the conversation where a topic is read, drawn the same way: your messages,
 the agent's replies with their formatting, tool calls folded into lines. It is read-only — the
