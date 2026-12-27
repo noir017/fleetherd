@@ -164,6 +164,7 @@ import type {
   TopicSnapshot,
   WebEvent,
   WebMessage,
+  WebPendingAsk,
   WebPendingItem,
 } from './protocol.js';
 import { inlineImageType, readableKind } from './file-kinds.js';
@@ -328,6 +329,8 @@ interface Stored {
   text: string;
   /** Strictly increasing room-local sequence number used as the `GET /api/messages?before=` cursor. */
   seq: number;
+  /** True when typing in the topic does not answer or clear this button message. */
+  buttonsOnly?: boolean;
 }
 
 /**
@@ -623,6 +626,8 @@ interface Room {
   subagentEnds?: Map<string, string>;
   /** Recallable mid-turn messages held by the gateway for this topic (STATE, never sequenced). */
   pending: WebPendingItem[];
+  /** Serialized `pendingAsks` last sent to clients, to skip redundant `asks` events. */
+  asksKey?: string;
   /** Draft send payloads held out of `stored` while the message sits in `pending`. */
   pendingDrafts: Map<
     string,
@@ -635,7 +640,7 @@ interface Room {
   /** Rewind turn numbers assigned before `recordWithId` posts the draft message. */
   pendingRewindTurns: Map<string, number>;
   /** What the gateway posts while the daemon is being handed a message, kept to stand below it (`handOver`). */
-  behind?: Array<{ msg: WebMessage; text: string }>;
+  behind?: Array<{ msg: WebMessage; text: string; buttonsOnly?: boolean }>;
 }
 
 export class WebRoom {
@@ -1159,23 +1164,43 @@ export class WebRoom {
   }
 
   /** The latest question a topic is waiting on: a permission request says its command, not its sentence. */
-  private pendingAsk(room: Room | undefined): PendingAsk | undefined {
-    let found: PendingAsk | undefined;
-    for (const id of room?.awaiting ?? []) {
-      const rec = room?.stored.get(id);
+  private awaitingRecords(room: Room | undefined): Stored[] {
+    if (!room || room.awaiting.size === 0) return [];
+    const out: Stored[] = [];
+    for (const id of room.awaiting) {
+      const rec = room.stored.get(id);
       if (!rec || isControlMenu(rec.msg)) continue;
-      const ask = rec.msg.ask;
-      const choices = (ask?.options ?? rec.msg.buttons ?? []).map((o) => o.label).join(' / ');
-      // A relayed message's prompt is for another topic, not a question to the person: what is asked is in the text.
-      const asksItself = ask !== undefined && ask.variant !== 'relay';
-      // A form's buttons only send it or call it off: what it asks for is its fields.
-      const wants = ask?.fields ? new Intl.ListFormat(this.locale).format(ask.fields.map((f) => f.label)) : choices;
-      found =
-        ask?.variant === 'permission'
-          ? { permission: true, form: false, text: oneLine(ask.prompt), wants }
-          : { permission: false, form: ask?.fields !== undefined, text: replyLine(asksItself ? ask.prompt : rec.text, NOTICE_CHARS) ?? '', wants };
+      out.push(rec);
     }
-    return found;
+    out.sort((a, b) => a.seq - b.seq);
+    return out;
+  }
+
+  private askSummaryLine(rec: Stored): string {
+    const ask = rec.msg.ask;
+    if (ask?.variant === 'permission') return oneLine(ask.prompt);
+    // A relayed message's prompt is for another topic, not a question to the person: what is asked is in the text.
+    const asksItself = ask !== undefined && ask.variant !== 'relay';
+    return replyLine(asksItself ? ask.prompt : rec.text, NOTICE_CHARS) ?? '';
+  }
+
+  private pendingAsks(room: Room | undefined): WebPendingAsk[] {
+    return this.awaitingRecords(room).map((rec) => ({ id: rec.msg.id, line: this.askSummaryLine(rec) }));
+  }
+
+  private pendingAsk(room: Room | undefined): PendingAsk | undefined {
+    const rec = this.awaitingRecords(room).at(-1);
+    if (!rec) return undefined;
+    const ask = rec.msg.ask;
+    const choices = (ask?.options ?? rec.msg.buttons ?? []).map((o) => o.label).join(' / ');
+    // A form's buttons only send it or call it off: what it asks for is its fields.
+    const wants = ask?.fields ? new Intl.ListFormat(this.locale).format(ask.fields.map((f) => f.label)) : choices;
+    return {
+      permission: ask?.variant === 'permission',
+      form: ask?.fields !== undefined,
+      text: this.askSummaryLine(rec),
+      wants,
+    };
   }
 
   /** A topic's stage, and what its row says about it. An iteration's topic waits for the person only over what the iteration asks. */
@@ -1611,6 +1636,7 @@ export class WebRoom {
     this.emit(topicId, { t: 'rewound', topic: topicId, fromKey, turn, text });
     // The page drops everything from there on.
     for (const rec of cards) this.emitChange(topicId, rec);
+    this.announceAsks(topicId, room);
     this.announceTopics();
     return true;
   }
@@ -2260,13 +2286,7 @@ export class WebRoom {
    * is announced rather than silently missed.
    */
   private awaitingQuestion(room: Room | undefined): boolean {
-    if (!room) return false;
-    for (const id of room.awaiting) {
-      const rec = room.stored.get(id);
-      if (rec && isControlMenu(rec.msg)) continue;
-      return true;
-    }
-    return false;
+    return this.awaitingRecords(room).length > 0;
   }
 
   /** Work out the topic list, act on stage changes, and bring every client up to it. Returns it. */
@@ -2470,6 +2490,7 @@ export class WebRoom {
     if (!sentReplay) return false;
     if (!this.deliver(client, { t: 'status', ...tag, ...(room.status ? { status: room.status } : {}) })) return false;
     if (!this.deliver(client, { t: 'pending', ...tag, items: room.pending })) return false;
+    if (!this.deliver(client, { t: 'asks', ...tag, items: this.pendingAsks(room) })) return false;
     // None is said too: until it is told, a page cannot call a subagent with no end interrupted.
     if (!this.deliver(client, { t: 'bgtasks', ...tag, tasks: room.bg ?? { tasks: [], settled: [] } })) return false;
     if (!client.multiplexed) {
@@ -2528,6 +2549,7 @@ export class WebRoom {
     const last = `${topicId}.${this.run}.${room?.seq ?? 0}`;
     const delta = room && since ? this.deltaSince(room, topicId, since) : undefined;
     if (delta) {
+      const asks = this.pendingAsks(room);
       return {
         topic: topicId,
         epoch: this.startedAt,
@@ -2535,6 +2557,7 @@ export class WebRoom {
         lastAt: topic.lastAt,
         delta: true,
         ...delta,
+        ...(asks.length > 0 ? { asks } : {}),
         ...(this.isStale(topicId, room) ? { stale: true as const } : {}),
       };
     }
@@ -2639,7 +2662,7 @@ export class WebRoom {
   private roomState(
     topicId: string,
     room: Room | undefined
-  ): Pick<TopicSnapshot, 'messages' | 'epoch' | 'stale' | 'totalCount' | 'hasMore' | 'oldestSeq' | 'recentNonces'> {
+  ): Pick<TopicSnapshot, 'messages' | 'epoch' | 'stale' | 'totalCount' | 'hasMore' | 'oldestSeq' | 'recentNonces' | 'asks'> {
     const all = room ? [...room.stored.values()] : [];
     let start = Math.max(0, all.length - SYNC_WINDOW_MESSAGES);
     let bytes = 0;
@@ -2663,6 +2686,7 @@ export class WebRoom {
       }
       if (hidden.length > 0) recentNonces = hidden;
     }
+    const asks = this.pendingAsks(room);
     return {
       messages: slice.map((s) => s.msg),
       // Which run of the daemon the ids in `messages` belong to. The page caches transcripts
@@ -2673,6 +2697,7 @@ export class WebRoom {
       ...(hasMore ? { hasMore: true } : {}),
       ...(oldestSeq !== undefined ? { oldestSeq } : {}),
       ...(recentNonces ? { recentNonces } : {}),
+      ...(asks.length > 0 ? { asks } : {}),
       ...(this.isStale(topicId, room) ? { stale: true as const } : {}),
     };
   }
@@ -2818,17 +2843,22 @@ export class WebRoom {
    */
   post(
     topicId: string,
-    part: Omit<WebMessage, 'id' | 'at' | 'buttons' | 'reactions'> & { buttons?: ButtonSpec[] },
+    part: Omit<WebMessage, 'id' | 'at' | 'buttons' | 'reactions'> & {
+      buttons?: ButtonSpec[];
+      buttonsOnly?: boolean;
+    },
     text: string,
     explicitId?: string
   ): WebMessage {
     const room = this.roomOf(topicId);
-    const handoff = part.handoff ? this.enrichHandoff(topicId, part.handoff) : undefined;
+    const { buttonsOnly: partButtonsOnly, ...rest } = part;
+    const buttonsOnly = partButtonsOnly === true || rest.ask?.acceptsText === false;
+    const handoff = rest.handoff ? this.enrichHandoff(topicId, rest.handoff) : undefined;
     // A card painted a moment after its subagent ended, or one that outgrew its message there.
-    const ended = part.series !== undefined ? room.bg?.settled.find((t) => t.toolCallId === part.series) : undefined;
+    const ended = rest.series !== undefined ? room.bg?.settled.find((t) => t.toolCallId === rest.series) : undefined;
     const subagentEnd = ended && subagentEndOf(ended);
     const msg: WebMessage = {
-      ...part,
+      ...rest,
       ...(subagentEnd ? { subagentEnd } : {}),
       ...(handoff ? { handoff } : {}),
       // Ids are global and never reused, not per topic: the outbound pacer coalesces edits
@@ -2836,16 +2866,16 @@ export class WebRoom {
       // restarting per topic would let one topic's edits supersede another's.
       id: explicitId ?? this.nextId(),
       at: Date.now(),
-      buttons: part.buttons ?? [],
+      buttons: rest.buttons ?? [],
       reactions: [],
     };
-    if (room.behind && !msg.own) room.behind.push({ msg, text });
-    else this.place(topicId, msg, text);
+    if (room.behind && !msg.own) room.behind.push({ msg, text, ...(buttonsOnly ? { buttonsOnly: true } : {}) });
+    else this.place(topicId, msg, text, buttonsOnly);
     return msg;
   }
 
   /** Put a message at the end of its topic, and tell everyone. */
-  private place(topicId: string, msg: WebMessage, text: string): void {
+  private place(topicId: string, msg: WebMessage, text: string, buttonsOnly = false): void {
     const room = this.roomOf(topicId);
     this.flush(room, topicId);
     if (room.stored.size >= MAX_MESSAGES) {
@@ -2858,7 +2888,7 @@ export class WebRoom {
       }
     }
     room.nextMsgSeq += 1;
-    room.stored.set(msg.id, { msg, text, seq: room.nextMsgSeq });
+    room.stored.set(msg.id, { msg, text, seq: room.nextMsgSeq, ...(buttonsOnly ? { buttonsOnly: true } : {}) });
     // The operator writing into the topic ends every wait that was on screen. Buttons alone could
     // not say that: a `/cd` or `/model` menu is never retired when it is ignored — the user types
     // `hello` instead of tapping, gets an answer, and the menu keeps its buttons (still clickable,
@@ -2870,7 +2900,13 @@ export class WebRoom {
     // answers before the ask gets its turn: the question stays up with the dot back to running
     // blue. Accepted — the question is still on screen above the reply, and `/stop` / `/new`, the
     // commands a user actually reaches for there, end the ask themselves.
-    if (msg.own) room.awaiting.clear();
+    if (msg.own) {
+      for (const id of [...room.awaiting]) {
+        const existing = room.stored.get(id);
+        if (existing?.buttonsOnly || existing?.msg.ask?.acceptsText === false) continue;
+        room.awaiting.delete(id);
+      }
+    }
     if (msg.buttons.length > 0) room.awaiting.add(msg.id);
     const news = countsAsNews(msg);
     if (news) {
@@ -2880,6 +2916,7 @@ export class WebRoom {
     this.emit(topicId, { t: 'msg', msg });
     if (news) this.topics.touch(topicId, msg.at);
     this.keep(topicId);
+    this.announceAsks(topicId, room);
     this.announceTopics();
     this.notifyRoomListeners('message', { topicId, message: msg, text });
   }
@@ -2938,7 +2975,12 @@ export class WebRoom {
       delete rec.msg.handoff;
     }
     if (ask) rec.msg.ask = ask;
-    else delete rec.msg.ask;
+    if (ask) {
+      rec.msg.ask = ask;
+      if (ask.acceptsText === false) rec.buttonsOnly = true;
+    } else {
+      delete rec.msg.ask;
+    }
     room.stored.set(id, rec);
     this.enqueue(room, topicId, id);
     this.keep(topicId);
@@ -2947,7 +2989,10 @@ export class WebRoom {
     // `retireAsk` stripping them), so it is also where the switcher stops or starts saying this
     // topic is waiting on the user. Announced only when the set actually changed: a menu turning
     // its page edits buttons too, and the sidebar has nothing to redraw for that.
-    if (buttons && this.setAwaiting(room, id, buttons.length > 0)) this.announceTopics();
+    if (buttons && this.setAwaiting(room, id, buttons.length > 0)) {
+      this.announceAsks(topicId, room);
+      this.announceTopics();
+    }
   }
 
   /** Have the card of that name say `text` where it stands (SendOptions.card), and answer its message id; undefined where it is gone. */
@@ -2988,6 +3033,7 @@ export class WebRoom {
     // Deleting the message deletes its buttons with it — the commonest way an unanswered menu
     // leaves the screen (`/new` sweeping a topic), and it must not leave the dot waiting forever.
     if (this.setAwaiting(room, id, false)) this.announceTopics();
+    this.announceAsks(topicId, room);
   }
 
   /**
@@ -3045,6 +3091,26 @@ export class WebRoom {
       if (!client.topics.has(topicId)) continue;
       if (client.multiplexed) {
         muxEv ??= { t: 'status', topic: topicId, ...(status ? { status } : {}) };
+        this.deliver(client, muxEv, undefined, (muxData ??= JSON.stringify(muxEv)));
+      } else {
+        this.deliver(client, ev, undefined, data);
+      }
+    }
+  }
+
+  private announceAsks(topicId: string, room: Room): void {
+    const items = this.pendingAsks(room);
+    const key = items.length > 0 ? JSON.stringify(items) : undefined;
+    if (key === room.asksKey) return;
+    room.asksKey = key;
+    const ev: WebEvent = { t: 'asks', items };
+    const data = JSON.stringify(ev);
+    let muxEv: WebEvent | undefined;
+    let muxData: string | undefined;
+    for (const client of [...this.clients]) {
+      if (!client.topics.has(topicId)) continue;
+      if (client.multiplexed) {
+        muxEv ??= { t: 'asks', topic: topicId, items };
         this.deliver(client, muxEv, undefined, (muxData ??= JSON.stringify(muxEv)));
       } else {
         this.deliver(client, ev, undefined, data);
@@ -3687,10 +3753,10 @@ export class WebRoom {
       record();
     } finally {
       delete room.behind;
-      for (const { msg, text } of behind) {
+      for (const { msg, text, buttonsOnly } of behind) {
         // Not older than the message above it: the page drops a kept topic whose times go back (cache.ts `messagesOf`).
         msg.at = Date.now();
-        this.place(topicId, msg, text);
+        this.place(topicId, msg, text, buttonsOnly);
       }
     }
   }

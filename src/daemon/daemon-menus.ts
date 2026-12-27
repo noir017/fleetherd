@@ -571,7 +571,13 @@ export class DaemonMenus {
     const hint = tMenus(locale, 'elicit_multi_hint');
     const card = opts.card;
     const sendOpts: SendOptions | undefined =
-      opts.kind || card ? { ...(opts.kind ? { kind: opts.kind } : {}), ...(card ? { ask: card } : {}) } : undefined;
+      opts.kind || card || !acceptsText
+        ? {
+            ...(opts.kind ? { kind: opts.kind } : {}),
+            ...(card ? { ask: card } : {}),
+            ...(!acceptsText ? { acceptsText: false } : {}),
+          }
+        : undefined;
     return platform.sendButtons(
       address,
       selected ? `${prompt}\n\n${hint}` : prompt,

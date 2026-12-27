@@ -8,9 +8,9 @@ import type {
   StatusOption,
   StatusPermissions,
 } from '../../../../../../types.js';
-import type { WebPendingItem } from '../../../../protocol.js';
+import type { WebPendingAsk, WebPendingItem } from '../../../../protocol.js';
 
-export type { AgentStatus, PlanStep, QuotaPool, SessionOption, StatusGoal, StatusLive, StatusOption, StatusPermissions, WebPendingItem };
+export type { AgentStatus, PlanStep, QuotaPool, SessionOption, StatusGoal, StatusLive, StatusOption, StatusPermissions, WebPendingAsk, WebPendingItem };
 
 export type PendingReason = 'sending' | 'tool' | 'delay' | 'turn';
 

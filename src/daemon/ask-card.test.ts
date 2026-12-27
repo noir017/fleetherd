@@ -212,10 +212,15 @@ describe('ask cards', () => {
     const r = rig();
     void r.menus.askButtons(r.adapter, ADDRESS, 'Start?', ['Start', 'Cancel'], 60_000, CONV, { kind: 'dispatch', acceptsText: false });
     await settle();
-    expect(r.sends[0]?.opts).toEqual({ kind: 'dispatch' });
+    expect(r.sends[0]?.opts).toEqual({ kind: 'dispatch', acceptsText: false });
     r.click(r.sends[0]!.buttons[0]!.id);
     await settle();
     expect(r.edits.at(-1)?.opts).toBeUndefined();
+
+    // A button-only ask without a card or kind (such as an iteration-setting confirmation) still tells the platform typing does not answer it.
+    void r.menus.askButtons(r.adapter, ADDRESS, 'Change settings?', ['Apply', 'Cancel'], 60_000, CONV, { acceptsText: false });
+    await settle();
+    expect(r.sends[1]?.opts).toEqual({ acceptsText: false });
 
     const plain = rig({ editButtons: false });
     const asked = plain.menus.askButtons(plain.adapter, ADDRESS, 'Go?', ['Yes'], 60_000, CONV, { card: questionCard('Go?', ['Yes']) });

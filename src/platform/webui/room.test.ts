@@ -4774,3 +4774,124 @@ describe('WebRoom: a question\'s card', () => {
     expect(plain?.t === 'msg' && plain.msg).not.toHaveProperty('ask');
   });
 });
+
+describe('WebRoom: unanswered ask cards (asks state and button-only persistence)', () => {
+  it('lists unanswered asks oldest-first in sync, snapshot, and live asks events even past the tail window', () => {
+    const { room, topic, seen } = attached();
+    const perm: AskCard = {
+      variant: 'permission',
+      prompt: 'npm test -- --run',
+      options: [{ label: 'Allow', allows: true }, { label: 'Reject', allows: false }],
+      multi: false,
+      acceptsText: false,
+      state: 'open',
+    };
+    const first = room.post(
+      topic,
+      { own: false, html: webMessageHtml(undefined, 'perm', perm), buttons: [{ id: 'ask:p1:0', label: 'Allow' }], ask: perm },
+      'Allow npm test?'
+    );
+    const second = room.post(
+      topic,
+      { own: false, html: '<p>Deploy now?</p>', buttons: [{ id: 'ask:q2:0', label: 'Yes' }] },
+      'Deploy now?\nSecond line'
+    );
+    // Push both cards past SYNC_WINDOW_MESSAGES so neither is in the initial tail window.
+    for (let i = 0; i < 65; i += 1) {
+      room.post(topic, { own: false, html: `<p>tool ${i}</p>` }, `tool ${i}`);
+    }
+
+    const snap = room.snapshot(topic);
+    expect(snap?.messages.some((m) => m.id === first.id)).toBe(false);
+    expect(snap?.asks).toEqual([
+      { id: first.id, line: 'npm test -- --run' },
+      { id: second.id, line: 'Deploy now?' },
+    ]);
+
+    // A fresh subscriber receives `asks` in its `sync` event.
+    const fresh: WebEvent[] = [];
+    room.subscribe(topic, (_id, ev) => fresh.push(ev));
+    const syncEv = fresh.find((e) => e.t === 'sync');
+    expect(syncEv && syncEv.t === 'sync' ? syncEv.asks : undefined).toEqual([
+      { id: first.id, line: 'npm test -- --run' },
+      { id: second.id, line: 'Deploy now?' },
+    ]);
+
+    // Answering the first card immediately emits an `asks` event with only the second remaining.
+    room.revise(topic, first.id, 'Allowed', [], undefined, { ask: { ...perm, state: 'answered', picked: [0] } });
+    const asksEvs = seen.filter((s) => s.ev.t === 'asks').map((s) => (s.ev.t === 'asks' ? s.ev.items : []));
+    expect(asksEvs.at(-1)).toEqual([{ id: second.id, line: 'Deploy now?' }]);
+
+    // Deleting/removing the second clears the list.
+    room.remove(topic, second.id);
+    const afterRemove = seen.filter((s) => s.ev.t === 'asks').map((s) => (s.ev.t === 'asks' ? s.ev.items : []));
+    expect(afterRemove.at(-1)).toEqual([]);
+  });
+
+  it('excludes operator control menus from asks, matching awaitingQuestion', () => {
+    const { room, topic } = attached();
+    room.post(topic, { own: false, html: '<p>Model</p>', buttons: [{ id: 'mdl:r:0', label: 'sonnet' }] }, 'Pick model');
+    room.post(topic, { own: false, html: '<p>Dir</p>', buttons: [{ id: 'wdr:r:0', label: '/tmp' }] }, 'Pick dir');
+    expect(room.snapshot(topic)?.asks).toBeUndefined();
+    expect(room.topicList().find((t) => t.id === topic)?.asking).toBe(false);
+  });
+
+  it('keeps button-only cards awaiting after the operator sends a message, while text-answerable asks clear', () => {
+    const { room, topic } = attached();
+    const perm: AskCard = {
+      variant: 'permission',
+      prompt: 'git push',
+      options: [{ label: 'Allow', allows: true }, { label: 'Reject', allows: false }],
+      multi: false,
+      acceptsText: false,
+      state: 'open',
+    };
+    const permMsg = room.post(
+      topic,
+      { own: false, html: webMessageHtml(undefined, 'git push', perm), buttons: [{ id: 'ask:p:0', label: 'Allow' }], ask: perm },
+      'Allow git push?'
+    );
+    const iterMsg = room.post(
+      topic,
+      { own: false, html: '<p>Apply iteration changes?</p>', buttons: [{ id: 'ask:i:0', label: 'Apply' }], buttonsOnly: true },
+      'Apply iteration changes?'
+    );
+    const textAsk: AskCard = {
+      variant: 'question',
+      prompt: 'Which branch?',
+      options: [{ label: 'main' }],
+      multi: false,
+      acceptsText: true,
+      state: 'open',
+    };
+    room.post(
+      topic,
+      { own: false, html: webMessageHtml(undefined, 'Which branch?', textAsk), buttons: [{ id: 'ask:q:0', label: 'main' }], ask: textAsk },
+      'Which branch?'
+    );
+
+    room.submit({ topic, text: 'Hold on, checking something else' });
+
+    const row = room.topicList().find((t) => t.id === topic);
+    expect(row?.asking).toBe(true);
+    expect(row?.stage).toBe('answer');
+    expect(room.snapshot(topic)?.asks).toEqual([
+      { id: permMsg.id, line: 'git push' },
+      { id: iterMsg.id, line: 'Apply iteration changes?' },
+    ]);
+  });
+
+  it('delivers current asks on stream resume', () => {
+    const { room, topic, seen } = attached();
+    const msg = room.post(
+      topic,
+      { own: false, html: '<p>Confirm?</p>', buttons: [{ id: 'ask:c:0', label: 'Yes' }], buttonsOnly: true },
+      'Confirm?'
+    );
+    const lastId = [...seen].reverse().find((s) => s.id)?.id;
+    const resumed: WebEvent[] = [];
+    room.subscribe(topic, (_id, ev) => resumed.push(ev), lastId);
+    const asksEv = resumed.find((e) => e.t === 'asks');
+    expect(asksEv).toEqual({ t: 'asks', items: [{ id: msg.id, line: 'Confirm?' }] });
+  });
+});

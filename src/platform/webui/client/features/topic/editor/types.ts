@@ -90,6 +90,7 @@ export interface TopicEditorElements {
   readonly typingEl: HTMLElement;
   readonly noteEl: HTMLElement;
   readonly barEl: HTMLElement;
+  readonly askBarEl: HTMLButtonElement;
   readonly pendingQueueEl: HTMLElement;
   readonly machineNoteEl: HTMLElement;
   readonly statusRowEl: HTMLElement;

@@ -1115,6 +1115,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
             ...(screen ? { settings: screen } : {}),
             ...(workdir ? { workdir } : {}),
             ...(ask ? { ask } : {}),
+            ...(opts?.acceptsText === false ? { buttonsOnly: true } : {}),
             ...(kind ? { kind } : {}),
             ...seriesOf(opts),
             ...(handoff ? { handoff } : {}),
