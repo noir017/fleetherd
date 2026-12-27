@@ -507,4 +507,143 @@ describe('webui page: split multi-topic live editors', () => {
     });
     expect(storedDrafts(h)).toEqual({ [A]: 'still typing A', [B]: 'typing in B' });
   });
+
+  it('keeps a failed text send retryable in the main panel after closing its pinned tab and clears it once confirmed', async () => {
+    const h = await open({ width: 1280 });
+    await delivered(h, sync(A, [message('w1', '<p>init A</p>')], [A, B, C]), `${A}.r.1`);
+
+    const streamsBeforeB = h.streams.length;
+    ctrlClickTopic(h, B);
+    await until('stream reconnects with B', () => h.streams.length > streamsBeforeB);
+    await h.emit({ t: 'resumed', topic: A });
+    await delivered(h, sync(B, [message('w10', '<p>init B</p>')], [A, B, C]), `${B}.r.1`);
+
+    h.status['api/send'] = 400;
+    sendFromEditor(h, editorFor(h, B), 'failed in pinned tab');
+    await until('pinned B shows failed bubble', () => Boolean(editorFor(h, B).querySelector('.m.failed')));
+
+    const edB = editorFor(h, B);
+    expect(edB.querySelectorAll('.m.failed').length).toBe(1);
+    expect(edB.querySelectorAll('[data-retry]').length).toBe(1);
+    const failedSend = sends(h).find((c) => c.body.topic === B && c.body.text === 'failed in pinned tab');
+    expect(failedSend).toBeDefined();
+    const originalNonce = String(failedSend?.body.nonce);
+    const sendsAfterFail = sends(h).length;
+
+    // Close B's pinned tab; A and C must not show B's failed message.
+    closePinnedTab(h, B);
+    await tick();
+    expect(editorFor(h, A).querySelector('.m.failed')).toBeNull();
+    expect(editorFor(h, A).querySelector('.log')?.textContent).not.toContain('failed in pinned tab');
+
+    const streamsBeforeC = h.streams.length;
+    await h.click(`[data-topic="${C}"]`);
+    await until('stream reconnects with C', () => h.streams.length > streamsBeforeC);
+    await delivered(h, sync(C, [message('w20', '<p>init C</p>')], [A, B, C]), `${C}.r.1`);
+    expect(editorFor(h, C).querySelector('.m.failed')).toBeNull();
+    expect(editorFor(h, C).querySelector('.log')?.textContent).not.toContain('failed in pinned tab');
+
+    // Reopen B in the main panel without reload: failed bubble appears at the end with Retry, no auto-resend.
+    const streamsBeforeMainB = h.streams.length;
+    await h.click(`[data-topic="${B}"]`);
+    await until('stream reconnects with B in main panel', () => h.streams.length > streamsBeforeMainB);
+    await delivered(h, sync(B, [message('w10', '<p>init B</p>')], [A, B, C]), `${B}.r.2`);
+
+    expect(sends(h).length).toBe(sendsAfterFail);
+    const mainB = editorFor(h, B);
+    expect(mainB.querySelectorAll('.m.failed').length).toBe(1);
+    expect(mainB.querySelectorAll('[data-retry]').length).toBe(1);
+    const bubbles = mainB.querySelectorAll('.log .m');
+    const lastBubble = bubbles[bubbles.length - 1];
+    expect(lastBubble?.classList.contains('failed')).toBe(true);
+    expect(lastBubble?.textContent).toContain('failed in pinned tab');
+
+    // Manual retry reuses the original nonce; echo claims it into a single official message.
+    h.status['api/send'] = 200;
+    mainB.querySelector<HTMLButtonElement>('[data-retry]')!.click();
+    await until('retry posted with original nonce', () => sends(h).length === sendsAfterFail + 1);
+    const retryCall = sends(h).at(-1);
+    expect(retryCall?.body).toEqual({ topic: B, text: 'failed in pinned tab', nonce: originalNonce });
+
+    await delivered(
+      h,
+      {
+        t: 'msg',
+        topic: B,
+        msg: { ...message('w11', '<div class="raw">failed in pinned tab</div>', true), nonce: originalNonce },
+      },
+      `${B}.r.3`,
+    );
+
+    expect(mainB.querySelectorAll('.m.failed').length).toBe(0);
+    expect(mainB.querySelectorAll('[data-retry]').length).toBe(0);
+    expect(mainB.querySelectorAll('.log .m').length).toBe(2);
+    expect(h.window.localStorage.getItem('aa_unsent')).toBeNull();
+
+    // Switching away and back does not resurrect the confirmed record.
+    const streamsBeforeA2 = h.streams.length;
+    await h.click(`[data-topic="${A}"]`);
+    await until('stream reconnects with A', () => h.streams.length > streamsBeforeA2);
+    await delivered(h, sync(A, [message('w1', '<p>init A</p>')], [A, B, C]), `${A}.r.2`);
+
+    const streamsBeforeB2 = h.streams.length;
+    await h.click(`[data-topic="${B}"]`);
+    await until('stream reconnects with B again', () => h.streams.length > streamsBeforeB2);
+    await delivered(
+      h,
+      sync(
+        B,
+        [message('w10', '<p>init B</p>'), { ...message('w11', '<div class="raw">failed in pinned tab</div>', true), nonce: originalNonce }],
+        [A, B, C],
+      ),
+      `${B}.r.4`,
+    );
+
+    expect(editorFor(h, B).querySelectorAll('.m.failed').length).toBe(0);
+    expect(editorFor(h, B).querySelectorAll('[data-retry]').length).toBe(0);
+    expect(editorFor(h, B).querySelectorAll('.log .m').length).toBe(2);
+  });
+
+  it('does not resurrect a failed message discarded in a pinned tab when reopening the topic in the main panel', async () => {
+    const h = await open({ width: 1280 });
+    await delivered(h, sync(A, [message('w1', '<p>init A</p>')], [A, B]), `${A}.r.1`);
+
+    // Fail a text send in the main panel on A, then switch main panel to B.
+    h.status['api/send'] = 400;
+    sendFromEditor(h, editorFor(h, A), 'discard me later');
+    await until('main A shows failed bubble', () => Boolean(editorFor(h, A).querySelector('.m.failed')));
+
+    const streamsBeforeB = h.streams.length;
+    await h.click(`[data-topic="${B}"]`);
+    await until('stream reconnects with B', () => h.streams.length > streamsBeforeB);
+    await delivered(h, sync(B, [], [A, B]), `${B}.r.1`);
+
+    // Open A in a pinned tab, discard the failed message there, then close the pinned tab.
+    const streamsBeforeTabA = h.streams.length;
+    ctrlClickTopic(h, A);
+    await until('stream reconnects with pinned A', () => h.streams.length > streamsBeforeTabA);
+    await h.emit({ t: 'resumed', topic: B });
+    await delivered(h, sync(A, [message('w1', '<p>init A</p>')], [A, B]), `${A}.r.2`);
+
+    const tabA = editorFor(h, A);
+    expect(tabA.querySelectorAll('.m.failed').length).toBe(1);
+    tabA.querySelector<HTMLButtonElement>('[data-discard]')!.click();
+    await tick();
+    expect(tabA.querySelectorAll('.m.failed').length).toBe(0);
+    expect(h.window.localStorage.getItem('aa_unsent')).toBeNull();
+
+    closePinnedTab(h, A);
+    await tick();
+
+    // Reopen A in the main panel: the discarded failure must not come back.
+    const streamsBeforeMainA = h.streams.length;
+    await h.click(`[data-topic="${A}"]`);
+    await until('stream reconnects with main A', () => h.streams.length > streamsBeforeMainA);
+    await delivered(h, sync(A, [message('w1', '<p>init A</p>')], [A, B]), `${A}.r.3`);
+
+    const mainA = editorFor(h, A);
+    expect(mainA.querySelectorAll('.m.failed').length).toBe(0);
+    expect(mainA.querySelectorAll('[data-retry]').length).toBe(0);
+    expect(mainA.querySelector('.log')?.textContent).not.toContain('discard me later');
+  });
 });

@@ -44,6 +44,19 @@ export interface UnsentRecord {
   g: number;
 }
 
+export interface UnsentStore {
+  get(nonce: string): UnsentRecord | undefined;
+  entries(): [string, UnsentRecord][];
+  set(nonce: string, record: UnsentRecord): void;
+  setState(nonce: string, state: UnsentState): void;
+  delete(nonce: string): UnsentRecord | undefined;
+  forgetTopic(id: string): void;
+  holdsFor(id: string): boolean;
+  isAnswering(id: string): boolean;
+  pruneTopics(known: Readonly<Record<string, unknown>>): void;
+  keepOnly(keep: Readonly<Record<string, unknown>>): void;
+}
+
 export interface SendBody {
   topic: string;
   text: string;
@@ -150,6 +163,7 @@ export interface ComposerDeps {
   readonly win?: Window;
   readonly storage?: Storage;
   readonly drafts?: DraftStore;
+  readonly unsent?: UnsentStore;
   readonly getTopic: () => string;
   /**
    * A send with no topic to go to: true when the caller is opening one and will `releaseHeld()`
