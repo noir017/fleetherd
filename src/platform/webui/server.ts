@@ -38,8 +38,7 @@
  * response), then closes connections, with a timeout as a backstop. Getting this wrong does not
  * leak a socket; it hangs Ctrl-C forever.
  */
-import { createReadStream } from 'node:fs';
-import { open, readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, realpath } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import path from 'node:path';
@@ -1736,36 +1735,48 @@ function historyReadTopic({ req, res, url }: Req, ctx: Ctx, topic: string): void
   }
 }
 
+function responseClosed(req: IncomingMessage, res: ServerResponse): boolean {
+  return req.destroyed || res.destroyed || res.writableEnded;
+}
+
 async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom, token: string): Promise<void> {
   const entry = room.resolveDownload(decodeURIComponent(token));
   if (!entry) return send(req, res, 404, { error: 'no such file' });
   // An operator's own picture is published the moment it is sent and written alongside; the page
   // asks for it as soon as the echo lands, which can be before the write has finished.
   if (entry.ready) await entry.ready;
-  const size = await stat(entry.path).then(
-    (s) => s.size,
-    () => undefined
-  );
-  if (size === undefined) return send(req, res, 404, { error: 'that file is no longer on disk' });
-  // Never the file's own type, and always an attachment: an agent that sent an .html or .svg
-  // would otherwise get it rendered on this origin, holding this session's cookie.
-  //
-  // The one exception is a raster image, which the page shows inline and therefore has to be
-  // served as itself. `inlineImageType` is the closed list and carries the argument for why
-  // that is safe; the rule it does not bend is `nosniff`, which is what stops a document being
-  // sniffed out of a file merely NAMED .png.
-  const image = inlineImageType(entry.name);
-  res.writeHead(200, {
-    'Content-Type': image ?? 'application/octet-stream',
-    'Content-Length': size,
-    'Content-Disposition': disposition(entry.name, image !== undefined),
-    'X-Content-Type-Options': 'nosniff',
-    // Belt and braces for the inline case: even a browser that ignored the two headers above
-    // and decided to treat this as a document would find a sandbox with no scripts and an
-    // opaque origin, which is nobody's session.
-    ...(image ? { 'Content-Security-Policy': "default-src 'none'; sandbox" } : {}),
-  });
-  createReadStream(entry.path).pipe(res);
+  if (responseClosed(req, res)) return;
+  const handle = await open(entry.path, 'r').catch(() => undefined);
+  if (!handle) return send(req, res, 404, { error: 'that file is no longer on disk' });
+  try {
+    const info = await handle.stat().catch(() => undefined);
+    if (!info || !info.isFile()) return send(req, res, 404, { error: 'that file is no longer on disk' });
+    if (responseClosed(req, res)) return;
+    // Never the file's own type, and always an attachment: an agent that sent an .html or .svg
+    // would otherwise get it rendered on this origin, holding this session's cookie.
+    //
+    // The one exception is a raster image, which the page shows inline and therefore has to be
+    // served as itself. `inlineImageType` is the closed list and carries the argument for why
+    // that is safe; the rule it does not bend is `nosniff`, which is what stops a document being
+    // sniffed out of a file merely NAMED .png.
+    const image = inlineImageType(entry.name);
+    res.writeHead(200, {
+      'Content-Type': image ?? 'application/octet-stream',
+      'Content-Length': info.size,
+      'Content-Disposition': disposition(entry.name, image !== undefined),
+      'X-Content-Type-Options': 'nosniff',
+      // Belt and braces for the inline case: even a browser that ignored the two headers above
+      // and decided to treat this as a document would find a sandbox with no scripts and an
+      // opaque origin, which is nobody's session.
+      ...(image ? { 'Content-Security-Policy': "default-src 'none'; sandbox" } : {}),
+    });
+    await pipeline(handle.createReadStream(), res);
+  } catch (e) {
+    // The headers are gone, so the only honest end is a broken connection, which `pipeline` has made.
+    console.warn(`[webui] download of ${entry.name} stopped: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
 }
 
 /** A `Content-Disposition` a filename cannot break out of, in both the ASCII and UTF-8 forms. */
