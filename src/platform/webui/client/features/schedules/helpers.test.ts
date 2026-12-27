@@ -13,6 +13,7 @@ import {
   groupSessionsByTask,
   groupTasks,
   initialFormValues,
+  parseDurationInput,
   parsePriorityInput,
   taskAgentOf,
   taskFailStreak,
@@ -327,5 +328,66 @@ describe('features/schedules helpers', () => {
     const lowered = buildTaskEditDiff(detail, { ...values, priority: '-1' }, false, []);
     expect('edit' in lowered && lowered.edit.priority).toBe(-1);
     expect(buildTaskEditDiff(detail, { ...values, priority: 'x' }, false, [])).toEqual({ error: 'Priority must be a whole number.' });
+  });
+
+  it('requires a unit on web UI command timeouts while keeping ms, decimals, blank defaults and unchanged edits', () => {
+    expect(parseDurationInput('1500')).toBeNull();
+    expect(parseDurationInput('  1500  ')).toBeNull();
+    expect(parseDurationInput('1.5')).toBeNull();
+    expect(parseDurationInput('1500ms')).toBe(1_500);
+    expect(parseDurationInput(' 1500 ms ')).toBe(1_500);
+    expect(parseDurationInput('1500s')).toBe(1_500_000);
+    expect(parseDurationInput('90s')).toBe(90_000);
+    expect(parseDurationInput('10m')).toBe(600_000);
+    expect(parseDurationInput('1h')).toBe(3_600_000);
+    expect(parseDurationInput('1.5m')).toBe(90_000);
+    expect(parseDurationInput('0.5h')).toBe(1_800_000);
+
+    const form = {
+      agents: ['coder'],
+      agentHosts: {},
+      hosts: [],
+      channels: [],
+      shapes: { new: ['agent'], daily: ['agent'], fixed: ['agent'], bash: ['cwd', 'timeout'] },
+      tz: 'UTC',
+      agent: 'coder',
+    } as unknown as SchedulePanelFormContext;
+    const newDetail = createNewTaskDetail(form);
+    const newBase: TaskFormValues = { ...initialFormValues(newDetail, [], undefined), kind: 'bash', text: 'true', cron: '0 8 * * *', targetKind: 'other', targetOther: 'web:main/top1' };
+
+    setLocale('en');
+    for (const bad of ['1500', ' 1500 ']) {
+      const res = buildTaskEditDiff(newDetail, { ...newBase, timeout: bad }, true, []);
+      expect('error' in res).toBe(true);
+      if ('error' in res) {
+        expect(res.error).toMatch(/unit/i);
+        expect(res.error).toContain('90s');
+      }
+    }
+    setLocale('zh-CN');
+    const zhRes = buildTaskEditDiff(newDetail, { ...newBase, timeout: '1500' }, true, []);
+    expect('error' in zhRes).toBe(true);
+    if ('error' in zhRes) {
+      expect(zhRes.error).toContain('单位');
+      expect(zhRes.error).toContain('90s');
+    }
+    setLocale('en');
+
+    expect(buildTaskEditDiff(newDetail, { ...newBase, timeout: '' }, true, [])).toMatchObject({ edit: { command: 'true' } });
+    const blankDiff = buildTaskEditDiff(newDetail, { ...newBase, timeout: '' }, true, []);
+    expect('edit' in blankDiff && blankDiff.edit.timeoutMs).toBeUndefined();
+    expect(buildTaskEditDiff(newDetail, { ...newBase, timeout: '1500ms' }, true, [])).toMatchObject({ edit: { timeoutMs: 1_500 } });
+    expect(buildTaskEditDiff(newDetail, { ...newBase, timeout: '1500s' }, true, [])).toMatchObject({ edit: { timeoutMs: 1_500_000 } });
+
+    const existing = {
+      ...newDetail,
+      task: makeTask({ id: 'b1', kind: 'bash', timeoutMs: 1_500 }),
+      fields: { name: 'disk-check', cron: '0 8 * * *', tz: 'UTC', command: 'df -h', timeoutMs: 1_500, target: 'web:main/top1' },
+    } as unknown as TaskPageDetail;
+    const editValues = initialFormValues(existing, [], undefined);
+    expect(editValues.timeout).toBe('1500ms');
+    const renameOnly = buildTaskEditDiff(existing, { ...editValues, name: 'disk-check-2' }, false, []);
+    expect('edit' in renameOnly && renameOnly.edit).toEqual({ name: 'disk-check-2' });
+    expect('error' in buildTaskEditDiff(existing, { ...editValues, timeout: '1500' }, false, [])).toBe(true);
   });
 });
