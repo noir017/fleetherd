@@ -89,8 +89,10 @@ Changes, Files, Terminal, Reader, and Status):
   browser's own question, and staying keeps what you typed.
 - **Side-by-side live topics**: on desktop (`≥ 1024px`), right-click a topic in the sidebar and
   choose **Open in new tab** (or `Ctrl/Cmd`-click it) to open a pinned topic editor alongside the
-  main topic tab, then split it (`Ctrl/Cmd+\` or drag the tab to an edge). Regular clicks in the
-  sidebar still navigate the main tab while pinned tabs stay on their topic. Every open topic
+  main topic tab, then split it (`Ctrl/Cmd+\` or drag the tab to an edge). Clicking or choosing
+  **Open in new tab** on a topic that is already open in any editor tab focuses that existing tab
+  instead of opening a duplicate; clicking an unopened topic still navigates the main tab while
+  pinned tabs stay on their topic. Every open topic
   editor stays live over a single multiplexed `/api/events` stream — streaming replies, typing,
   status, pending queue, unsent/outbox retries, and scroll position stay independent per editor,
   focus chooses where keyboard shortcuts and global commands apply, every visible topic counts as

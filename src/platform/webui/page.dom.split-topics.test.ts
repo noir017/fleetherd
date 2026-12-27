@@ -309,4 +309,66 @@ describe('webui page: split multi-topic live editors', () => {
     expect(groupB?.classList.contains('is-active')).toBe(true);
     expect(groupA?.classList.contains('is-active')).toBe(false);
   });
+
+  it('focuses an already-open topic tab on click, Ctrl-click, or Open in new tab without creating duplicates', async () => {
+    const h = await open({ width: 1280 });
+    await delivered(h, sync(A, [message('w1', '<p>topic A</p>')], [A, B, C]), `${A}.r.1`);
+
+    // Open B in a new pinned tab via Ctrl-click and split it to the right.
+    const streamsBeforeB = h.streams.length;
+    ctrlClickTopic(h, B);
+    await until('stream reconnects with B', () => h.streams.length > streamsBeforeB);
+    await h.emit({ t: 'resumed', topic: A });
+    await delivered(h, sync(B, [message('w2', '<p>topic B</p>')], [A, B, C]), `${B}.r.1`);
+    splitActiveEditorRight(h);
+    await tick();
+
+    expect(h.doc.querySelectorAll('.wb-topic-editor').length).toBe(2);
+    const edA = editorFor(h, A);
+    const edB = editorFor(h, B);
+    const groupA = edA.closest('.wb-editor-group')!;
+    const groupB = edB.closest('.wb-editor-group')!;
+    expect(groupB.classList.contains('is-active')).toBe(true);
+
+    // Ctrl-click on A (already open in topic:active) focuses A's existing tab, no duplicate.
+    ctrlClickTopic(h, A);
+    await tick();
+    expect(h.doc.querySelectorAll('.wb-topic-editor').length).toBe(2);
+    expect(groupA.classList.contains('is-active')).toBe(true);
+    expect(groupB.classList.contains('is-active')).toBe(false);
+
+    // Regular click on B (already open in pinned tab) focuses B's existing tab and leaves A in topic:active.
+    await h.click(`[data-topic="${B}"]`);
+    await tick();
+    expect(h.doc.querySelectorAll('.wb-topic-editor').length).toBe(2);
+    expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${A}"]`).length).toBe(1);
+    expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${B}"]`).length).toBe(1);
+    expect(groupB.classList.contains('is-active')).toBe(true);
+    expect(groupA.classList.contains('is-active')).toBe(false);
+
+    // Row menu "Open in new tab" on A focuses A's existing tab, no duplicate.
+    await h.click(`[data-rm="topic:${A}"]`);
+    await tick();
+    const openNewTabBtn = h.doc.querySelector<HTMLButtonElement>('[data-menu-id="topics.openInNewTab"]');
+    expect(openNewTabBtn).not.toBeNull();
+    openNewTabBtn!.click();
+    await tick();
+    expect(h.doc.querySelectorAll('.wb-topic-editor').length).toBe(2);
+    expect(groupA.classList.contains('is-active')).toBe(true);
+    expect(groupB.classList.contains('is-active')).toBe(false);
+
+    // Row menu "Open in new tab" on unopened topic C still opens a new independent tab.
+    const streamsBeforeC = h.streams.length;
+    await h.click(`[data-rm="topic:${C}"]`);
+    await tick();
+    const openCBtn = h.doc.querySelector<HTMLButtonElement>('[data-menu-id="topics.openInNewTab"]');
+    expect(openCBtn).not.toBeNull();
+    openCBtn!.click();
+    await until('stream reconnects with C', () => h.streams.length > streamsBeforeC);
+    await delivered(h, sync(C, [message('w3', '<p>topic C</p>')], [A, B, C]), `${C}.r.1`);
+    expect(h.doc.querySelectorAll('.wb-topic-editor').length).toBe(3);
+    expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${A}"]`).length).toBe(1);
+    expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${B}"]`).length).toBe(1);
+    expect(h.doc.querySelectorAll(`.wb-topic-editor[data-topic-id="${C}"]`).length).toBe(1);
+  });
 });

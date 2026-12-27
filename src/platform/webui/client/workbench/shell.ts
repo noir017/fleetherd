@@ -15,7 +15,7 @@ import type { KeybindingService } from '../services/keybindings.js';
 import type { OverlayManager } from '../services/overlays.js';
 import { memoryStorageBackend, StorageService } from '../services/storage.js';
 import type { DockEngine, LayoutState, PanelRef, PartId } from './contracts.js';
-import { DynamicDockEngine, MAIN_GROUP_ID } from './dock/engine.js';
+import { DynamicDockEngine, extractTopicId, MAIN_GROUP_ID } from './dock/engine.js';
 import {
   buildMoveViewMenuItems,
   cornerGroupId,
@@ -1511,6 +1511,30 @@ export class WorkbenchShell implements Disposable {
     return id;
   }
 
+  private _findTopicEditor(input: unknown): PanelRef | undefined {
+    const topicId = extractTopicId('editor:topic', input);
+    if (!topicId) return undefined;
+    for (const group of this.dock.getGroups()) {
+      for (const tab of group.getPanels()) {
+        if (tab.componentName !== 'editor:topic') continue;
+        const ref = group.getPanel(tab.id);
+        if (ref && extractTopicId(tab.componentName, ref.params) === topicId) return ref;
+      }
+    }
+    return undefined;
+  }
+
+  private _focusExistingTopicEditor(input: unknown, opts?: OpenEditorRequest): PanelRef | undefined {
+    const existing = this._findTopicEditor(input);
+    if (!existing) return undefined;
+    if (opts?.activate !== false) {
+      existing.focus();
+      this.dock.setActiveGroup(existing.group);
+    }
+    if (!opts?.keepDrawers) this.closeMobileDrawers();
+    return existing;
+  }
+
   private _openEditor(
     kind: string,
     input: unknown,
@@ -1519,6 +1543,10 @@ export class WorkbenchShell implements Disposable {
     this._applyPendingSavedLayout();
     const editor = this._editors.get(kind);
     if (!editor) return undefined;
+    if (kind === 'topic' && !opts?.id) {
+      const existing = this._focusExistingTopicEditor(input, opts);
+      if (existing) return existing;
+    }
     const id = opts?.id ?? this._newEditorId(kind);
     const activeGroup = this.dock.getActiveGroupId() ?? MAIN_GROUP_ID;
     const ref = this.dock.addPanel({

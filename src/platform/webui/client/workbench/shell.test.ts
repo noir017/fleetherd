@@ -1028,6 +1028,53 @@ describe('workbench/shell', () => {
     shell2.dispose();
     root2.remove();
   });
+
+  it('focuses an already-open topic tab across groups instead of opening a duplicate when no panel id is given', () => {
+    const shell = new WorkbenchShell({
+      root: document.createElement('div'),
+      doc: document,
+      storage: makeMemoryStorage(),
+      initialWidth: 1440,
+      initialHeight: 900,
+    });
+    shell.editors.register({
+      kind: 'topic',
+      title: (input) => `Topic ${(input as { topicId: string }).topicId}`,
+      component: () => makePanel('topic'),
+    });
+
+    const mainRef = shell.editors.open('topic', { topicId: 't1' }, { id: 'topic:active' });
+    const pinnedRef = shell.editors.open('topic', { topicId: 't2' }, { preview: false });
+    expect(mainRef?.id).toBe('topic:active');
+    expect(pinnedRef?.id).toBe('editor:topic:1');
+    expect(shell.editors.active()?.id).toBe('editor:topic:1');
+
+    // Re-opening t1 (currently in topic:active) focuses topic:active without creating a duplicate.
+    const dupMain = shell.editors.open('topic', { topicId: 't1' }, { preview: false });
+    expect(dupMain?.id).toBe('topic:active');
+    expect(shell.editors.active()?.id).toBe('topic:active');
+    expect(shell.dock.getGroups().flatMap((g) => g.getPanelIds())).toEqual(['topic:active', 'editor:topic:1']);
+
+    // Split t2 into a second group, focus group 1 (t1), then re-open t2 without id: focuses group 2's t2 tab.
+    shell.dock.movePanel('editor:topic:1', { group: shell.dock.getActiveGroupId()!, direction: 'right' });
+    expect(shell.dock.getGroups()).toHaveLength(2);
+    shell.editors.open('topic', { topicId: 't1' }, { preview: false });
+    expect(shell.editors.active()?.id).toBe('topic:active');
+
+    const dupPinned = shell.editors.open('topic', { topicId: 't2' }, { preview: false });
+    expect(dupPinned?.id).toBe('editor:topic:1');
+    expect(shell.editors.active()?.id).toBe('editor:topic:1');
+    expect(shell.dock.getActiveTopicId()).toBe('t2');
+    expect(shell.dock.getGroups().flatMap((g) => g.getPanelIds())).toEqual(['topic:active', 'editor:topic:1']);
+
+    // Opening a brand-new topic t3 still creates a new independent tab.
+    const freshRef = shell.editors.open('topic', { topicId: 't3' }, { preview: false });
+    expect(freshRef?.id).toBe('editor:topic:2');
+    expect(shell.editors.active()?.id).toBe('editor:topic:2');
+    expect(shell.dock.getGroups().flatMap((g) => g.getPanelIds())).toEqual(['topic:active', 'editor:topic:1', 'editor:topic:2']);
+
+    shell.dispose();
+  });
 });
 
 describe('the side bars\' widths', () => {

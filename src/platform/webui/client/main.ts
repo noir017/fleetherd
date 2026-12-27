@@ -519,6 +519,7 @@ function ensureTopicEditorOpen(rt: AppRuntime, topicId: string): void {
     } else if (rt.shell.getMode() !== 'mobile' || rt.shell.dock.getActiveGroupPanel() !== MAIN_PANEL_ID) {
       existing.update?.({ topicId });
       panel.focus();
+      rt.shell.dock.setActiveGroup(panel.group);
     } else {
       existing.update?.({ topicId });
     }
@@ -831,8 +832,25 @@ function leaveForSwitch(rt: AppRuntime, session: TopicEditorSession | null, prev
   else if (isDraft(session)) leaveDraft(rt, session);
 }
 
+function findPinnedTopicPanel(rt: AppRuntime, id: string) {
+  for (const session of sessionsForTopic(rt.state, id)) {
+    if (session.panelId === MAIN_PANEL_ID) continue;
+    const panel = rt.shell.dock.getPanel(session.panelId);
+    if (panel) return { session, panel };
+  }
+  return null;
+}
+
 function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): void {
   if (!id) return;
+  const pinned = !opts?.fresh ? findPinnedTopicPanel(rt, id) : null;
+  if (pinned) {
+    pinned.panel.focus();
+    rt.shell.dock.setActiveGroup(pinned.panel.group);
+    setFocusedTopicSession(rt, pinned.session.panelId);
+    closeMobileSidebar(rt);
+    return;
+  }
   const session = mainSession(rt.state);
   const prev = session ? session.topicId : rt.state.topic;
   if (!opts?.alreadyLeft) leaveForSwitch(rt, session, prev, id);
@@ -1143,6 +1161,10 @@ function discardDraft(rt: AppRuntime, key: string): void {
   }
   const back = topicById(rt.state, rt.state.topic)?.id ?? rt.state.topics[0]?.id;
   if (back) {
+    if (findPinnedTopicPanel(rt, back)) {
+      dropDraft(rt, pending);
+      rt.shell.dock.removePanel(MAIN_PANEL_ID);
+    }
     switchTopic(rt, back);
     return;
   }
@@ -1211,9 +1233,10 @@ function waitingCount(rt: AppRuntime): number {
 function goToWaiting(rt: AppRuntime, id: string): void {
   if (!topicById(rt.state, id)) return;
   closeMobileSidebar(rt);
-  const scroll = () => mainSession(rt.state)?.editor?.transcript?.scroll;
+  const open = sessionsForTopic(rt.state, id)[0];
+  const scroll = () => (open ?? mainSession(rt.state))?.editor?.transcript?.scroll;
   scroll()?.forgetView(id);
-  const here = mainSession(rt.state)?.topicId === id;
+  const here = Boolean(open);
   switchTopic(rt, id);
   if (here) scroll()?.toBottom();
 }
@@ -2909,15 +2932,23 @@ function handleTopicsEvent(
       rt.shell.dock.removePanel(session.panelId);
     }
   }
-  const main = mainSession(state);
-  if (main?.topicId && !known.has(main.topicId)) {
-    const first = state.topics[0];
-    if (first) switchTopic(rt, first.id);
-    else void createTopic(rt);
-  }
+  recoverMissingMainTopic(rt, known);
   rt.registry.refreshActivityBadges();
   for (const session of state.sessions.values()) session.editor?.refreshHeader();
   scheduleStreamPlan(rt);
+}
+
+function recoverMissingMainTopic(rt: AppRuntime, known: ReadonlySet<string>): void {
+  const { state } = rt;
+  const main = mainSession(state);
+  if (!main?.topicId || known.has(main.topicId)) return;
+  const first = state.topics.find((t) => sessionsForTopic(state, t.id).length === 0) ?? state.topics[0];
+  if (!first) {
+    void createTopic(rt);
+    return;
+  }
+  if (sessionsForTopic(state, first.id).length > 0) rt.shell.dock.removePanel(MAIN_PANEL_ID);
+  switchTopic(rt, first.id);
 }
 
 function handleReactEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'react' }>): void {
