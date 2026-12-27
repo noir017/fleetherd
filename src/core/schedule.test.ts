@@ -155,6 +155,19 @@ describe('buildTask', () => {
     expect(refusal({ cron: '0 8 5 * *', prompt: 'x' })).toMatch(/no run before then/);
   });
 
+  it('attaches structured fixed-window refusal metadata for prompt and waking bash tasks', () => {
+    const promptRes = buildTask({ cron: '0 8 5 * *', prompt: 'x', session: 'fixed' }, ctx());
+    expect(promptRes).toMatchObject({
+      ok: false,
+      refusal: { code: 'fixed-window', kind: 'agent', edited: false, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
+    });
+    const bashRes = buildTask({ at: '+48h', bash: 'ls', wake: true }, ctx());
+    expect(bashRes).toMatchObject({
+      ok: false,
+      refusal: { code: 'fixed-window', kind: 'bash', edited: false, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
+    });
+  });
+
   it('refuses a fixed-session task for an agent the topic is not answered by', () => {
     expect(refusal({ cron: '0 * * * *', prompt: 'x', agent: 'oc' })).toMatch(/answered by cc.*--session new to run oc/);
   });
@@ -420,6 +433,15 @@ describe('editTask', () => {
     expect(refused(fixed, { cron: '0 18 * * *' }, later)).toMatch(
       /lives until .*24h from registration.*schedule rm a1b2c3.*--session new/
     );
+    expect(editTask(fixed, { cron: '0 18 * * *' }, later)).toMatchObject({
+      ok: false,
+      refusal: { code: 'fixed-window', kind: 'agent', edited: true, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
+    });
+    // Also when the new schedule is beyond 24h from `now` itself: keeps the task's own expiresAt.
+    expect(editTask(fixed, { cron: '0 8 5 * *' }, later)).toMatchObject({
+      ok: false,
+      refusal: { code: 'fixed-window', kind: 'agent', edited: true, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
+    });
   });
 
   it('a bash task can change its command and timeout, and keeps its host', () => {

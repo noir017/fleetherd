@@ -449,6 +449,15 @@ describe('ScheduleService.addFromPanel', () => {
     expect(posted).toEqual([]);
   });
 
+  it('throws ScheduleRefusalError with fixed-window metadata when a fixed-session task has no run in 24h', async () => {
+    const { service } = addFixture();
+    const err = await service.addFromPanel({ at: '+48h', prompt: 'x', session: 'fixed' }, WEB_T1).catch((e: unknown) => e);
+    expect(err).toMatchObject({
+      name: 'ScheduleRefusalError',
+      refusal: { code: 'fixed-window', kind: 'agent', edited: false },
+    });
+  });
+
   it('reads a directory as a path on the machine the task runs on, and runs a command where it is told', async () => {
     const { service, dir } = addFixture();
 

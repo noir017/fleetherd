@@ -589,8 +589,27 @@ function defaultName(text: string): string {
   return flat.length <= NAME_LIMIT ? flat : `${flat.slice(0, NAME_LIMIT - 1)}…`;
 }
 
-type Built = { ok: true; task: ScheduleTask } | { ok: false; error: string };
-const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
+export type ScheduleBuildRefusal = {
+  code: 'fixed-window';
+  kind: 'agent' | 'bash';
+  edited: boolean;
+  expiresAt: number;
+  tz: string;
+};
+
+export class ScheduleRefusalError extends Error {
+  readonly refusal: ScheduleBuildRefusal;
+
+  constructor(message: string, refusal: ScheduleBuildRefusal) {
+    super(message);
+    this.name = 'ScheduleRefusalError';
+    this.refusal = refusal;
+  }
+}
+
+type Built = { ok: true; task: ScheduleTask } | { ok: false; error: string; refusal?: ScheduleBuildRefusal };
+const fail = (error: string, refusal?: ScheduleBuildRefusal): { ok: false; error: string; refusal?: ScheduleBuildRefusal } =>
+  refusal ? { ok: false, error, refusal } : { ok: false, error };
 
 /** The fields every kind of task shares, once `when` is known. */
 type TaskBase = Omit<ScheduleTask, 'name' | 'run'>;
@@ -718,7 +737,10 @@ function buildFixedWakingBashTask(
   const task: ScheduleTask = { ...base, name, run, conversation: conv.key, expiresAt };
   if (nextRunOf(task, ctx.now) === undefined) {
     const tz = task.when.tz;
-    return fail(`a waking --bash task only lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h (until ${formatInZone(expiresAt, tz)} ${tz}) and this schedule has no run before then`);
+    return fail(
+      `a waking --bash task only lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h (until ${formatInZone(expiresAt, tz)} ${tz}) and this schedule has no run before then`,
+      { code: 'fixed-window', kind: 'bash', edited: false, expiresAt, tz }
+    );
   }
   return { ok: true, task };
 }
@@ -898,7 +920,10 @@ function buildFixedTask(input: NewTaskInput, prompt: string, ctx: NewTaskContext
   };
   if (nextRunOf(task, ctx.now) === undefined) {
     const tz = task.when.tz;
-    return fail(`a fixed-session task only lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h (until ${formatInZone(expiresAt, tz)} ${tz}) and this schedule has no run before then; use --session new for a longer-lived one`);
+    return fail(
+      `a fixed-session task only lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h (until ${formatInZone(expiresAt, tz)} ${tz}) and this schedule has no run before then; use --session new for a longer-lived one`,
+      { code: 'fixed-window', kind: 'agent', edited: false, expiresAt, tz }
+    );
   }
   return withReason(task, input, ctx);
 }
@@ -1143,7 +1168,17 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
   // The rule on long gaps is for the task as it is after the edit, its own window and all (editedReason).
   const { longGap: _later, ...plain } = ctx;
   const built = buildTask(mergedInput(task, input), plain);
-  if (!built.ok) return built;
+  if (!built.ok) {
+    if (
+      built.refusal?.code === 'fixed-window' &&
+      task.expiresAt !== undefined &&
+      isBoundFixedTask(task) &&
+      task.conversation === ctx.targetConversation?.key
+    ) {
+      return fail(built.error, { ...built.refusal, edited: true, expiresAt: task.expiresAt });
+    }
+    return built;
+  }
 
   const edited = preserveTask(task, built.task);
   // A new time rule starts now. Carrying the old lastPlannedAt over would let a schedule that
@@ -1153,7 +1188,7 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
   const next = sameWhen(task.when, edited.when) ? edited : { ...edited, lastPlannedAt: ctx.now };
 
   const windowProblem = fixedWindowProblem(next, ctx.now);
-  if (windowProblem) return fail(windowProblem);
+  if (windowProblem) return fail(windowProblem.error, windowProblem.refusal);
   if (next.run.kind === 'bash' && next.run.wake?.max !== undefined && (next.wakes ?? 0) >= next.run.wake.max) {
     return fail(`#${task.id} has already woken ${next.wakes} time(s); raise --wake-max above ${next.wakes}`);
   }
@@ -1285,20 +1320,24 @@ export function sameWork(a: ScheduleTask, b: ScheduleTask): boolean {
  * buildTask checked the window it would have given a NEW task (24h from now); a task that keeps the
  * one it was registered with may have less left. Returns the refusal, or undefined.
  */
-function fixedWindowProblem(task: ScheduleTask, now: number): string | undefined {
+function fixedWindowProblem(task: ScheduleTask, now: number): { error: string; refusal: ScheduleBuildRefusal } | undefined {
   if (task.expiresAt === undefined) return undefined;
   const first = nextRunOf({ ...task, state: 'active' }, now);
   if (first !== undefined && first <= task.expiresAt) return undefined;
   if (task.run.kind === 'bash') {
-    return (
-      `a waking --bash task lives until ${formatInZone(task.expiresAt, task.when.tz)} ${task.when.tz} (24h from registration) and the new schedule has no run before then; ` +
-      `\`fleetherd schedule rm ${task.id}\` and add a new task instead`
-    );
+    return {
+      error:
+        `a waking --bash task lives until ${formatInZone(task.expiresAt, task.when.tz)} ${task.when.tz} (24h from registration) and the new schedule has no run before then; ` +
+        `\`fleetherd schedule rm ${task.id}\` and add a new task instead`,
+      refusal: { code: 'fixed-window', kind: 'bash', edited: true, expiresAt: task.expiresAt, tz: task.when.tz },
+    };
   }
-  return (
-    `a fixed-session task lives until ${formatInZone(task.expiresAt, task.when.tz)} ${task.when.tz} (24h from registration) and the new schedule has no run before then; ` +
-    `\`fleetherd schedule rm ${task.id}\` and add it again with --session new for a longer-lived one`
-  );
+  return {
+    error:
+      `a fixed-session task lives until ${formatInZone(task.expiresAt, task.when.tz)} ${task.when.tz} (24h from registration) and the new schedule has no run before then; ` +
+      `\`fleetherd schedule rm ${task.id}\` and add it again with --session new for a longer-lived one`,
+    refusal: { code: 'fixed-window', kind: 'agent', edited: true, expiresAt: task.expiresAt, tz: task.when.tz },
+  };
 }
 
 /**

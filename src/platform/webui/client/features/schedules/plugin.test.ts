@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SchedulePanelFormContext, SchedulePanelTask, SchedulePanelTaskDetail } from '../../../../workbench.js';
+import type { SchedulePanelFormContext, SchedulePanelRefusal, SchedulePanelTask, SchedulePanelTaskDetail } from '../../../../workbench.js';
 import { Emitter } from '../../base/event.js';
 import type { FhDropdownElement } from '../../components/index.js';
 import { setLocale } from '../../i18n/index.js';
@@ -730,6 +730,67 @@ describe('features/schedules plugin', () => {
     expect(editor.element.textContent).not.toContain('reach the daemon');
     editor.dispose();
     manager.dispose();
+  });
+
+  it('localizes fixed-window save refusals without CLI flags in zh-CN and en', async () => {
+    const cliError =
+      'a fixed-session task only lives 24h (until 2026-12-27 20:00 UTC) and this schedule has no run before then; use --session new for a longer-lived one';
+    const fixedRefusal: SchedulePanelRefusal = {
+      code: 'fixed-window',
+      kind: 'agent',
+      edited: false,
+      expiresAt: 1700000100000 + 24 * 3_600_000,
+      tz: 'UTC',
+    };
+    const runSave = async (locale: 'zh-CN' | 'en', refusal: SchedulePanelRefusal = fixedRefusal): Promise<string> => {
+      setLocale(locale);
+      const { manager, registry } = makeHarness({
+        postJson: async (path: string) => {
+          throw new ApiError(`POST ${path} failed (400)`, 400, { ok: false, error: cliError, refusal });
+        },
+      });
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      const editor = registry.getEditor('schedule')!.component();
+      document.body.appendChild(editor.element);
+      editor.init({ id: 'task-1', mode: 'edit' }, makePanelInitContext('schedule:task-1').ctx);
+      await flushMicrotasks();
+      const field = editor.element.querySelector<HTMLInputElement>('#tp-model')!;
+      field.value = 'deepseek-v4.1-flash';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.element.querySelector<HTMLFormElement>('#tp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await flushMicrotasks();
+      const text = editor.element.querySelector('.fh-notice')?.textContent ?? '';
+      editor.dispose();
+      manager.dispose();
+      return text;
+    };
+
+    try {
+      const zh = await runSave('zh-CN');
+      expect(zh).toContain('固定话题');
+      expect(zh).toContain('每次新建');
+      expect(zh).not.toContain('--session new');
+      expect(zh).not.toContain('fleetherd schedule');
+
+      const en = await runSave('en');
+      expect(en).toContain('In its topic');
+      expect(en).toContain('New each run');
+      expect(en).not.toContain('--session new');
+      expect(en).not.toContain('fleetherd schedule');
+
+      const zhEdit = await runSave('zh-CN', { ...fixedRefusal, edited: true });
+      expect(zhEdit).toContain('固定话题');
+      expect(zhEdit).toContain('每次新建');
+      expect(zhEdit).not.toContain('fleetherd schedule rm');
+
+      const enBash = await runSave('en', { ...fixedRefusal, kind: 'bash', edited: false });
+      expect(enBash).toContain('In its topic');
+      expect(enBash).toContain('Topic mode');
+      expect(enBash).not.toContain('--bash');
+    } finally {
+      setLocale('en');
+    }
   });
 
   it('says why the model field has no list, and asks again next time it is used', async () => {

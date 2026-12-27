@@ -21,6 +21,7 @@ import type {
 import type { EntrySource, EntryState, EntryWait } from '../core/iterate-list.js';
 import type { BriefStep } from '../core/iterate-record.js';
 import type { Tally, TotalSpent } from '../core/iterate-tally.js';
+import type { ScheduleBuildRefusal } from '../core/schedule.js';
 import type {
   AgentCatalog,
   AgentCatalogGroup,
@@ -446,9 +447,11 @@ export interface SchedulePanelEdit {
 
 export type SchedulePanelNew = Omit<SchedulePanelEdit, 'target'> & { target: string };
 
+export type SchedulePanelRefusal = ScheduleBuildRefusal;
+
 export type SchedulePanelDetailResult =
   | { ok: true; detail: SchedulePanelTaskDetail; tasks: SchedulePanelTask[] }
-  | { ok: false; error: string };
+  | { ok: false; error: string; refusal?: SchedulePanelRefusal };
 
 export interface SkillPanelEntry {
   name: string;
