@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-27
+
 ### Changed
 
 - **An agent on a web page can put a job on an iteration's list for you, like any other agent.** One that reaches the gateway
