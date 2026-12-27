@@ -566,4 +566,24 @@ describe('ExternalCalls: sessions', () => {
       { kind: 'reload-config', platformId: 'web', channel: '', thread: undefined },
     ]);
   });
+
+  it('says of a reverse command that it comes from a hosted topic only where the caller may act as the agent there (security invariant 11)', async () => {
+    const hosted: Array<boolean | undefined> = [];
+    const r = rig({
+      boundAgents: { aaaaaaaa: 'gemini-task', bbbbbbbb: 'cc' },
+      reverse: async (_action, target) => {
+        hosted.push(target.hosted);
+        return { ok: true };
+      },
+    });
+    r.threads.add('aaaaaaaa').add('bbbbbbbb');
+    const caller: ExternalCaller = { name: 'gwt', tools: ['tasks', 'sessions'], agents: ['gemini-task'], trusted: true };
+    await r.calls.call(caller, { kind: 'open', title: 'mine' });
+    const opened = r.topics.of('gwt')[0]!.address.thread!;
+    const send = { kind: 'sessions-send', session: 'web:main/cccccccc', text: 'hello' } as const;
+    for (const topic of ['web:main/aaaaaaaa', 'web:main/bbbbbbbb', `web:main/${opened}`, undefined]) {
+      await r.calls.call(caller, { kind: 'reverse', ...(topic ? { topic } : {}), action: send });
+    }
+    expect(hosted).toEqual([true, undefined, undefined, undefined]);
+  });
 });

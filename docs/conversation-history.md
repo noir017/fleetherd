@@ -193,13 +193,14 @@ instructions around it. Six guardrails apply:
 - **Confirmation gating**: reuses `delegation.confirm` (`true` confirms every send with Send /
   Cancel buttons in the source conversation — typed replies never confirm; `'first'` confirms
   once per source conversation; `false` sends directly and posts a concise record line).
-  External MCP callers (`trusted: true`) always wait on the confirmation card. On the web UI it is
+  An [external MCP caller](external-mcp.md#trusted-callers-trusted-true) (`trusted: true`) goes by it in a topic one of its `agents:`
+  answers in, and always waits on the card from anywhere else. On the web UI it is
   [a card](web-ui.md) that also says what became of the message; a chat app shows the text and two buttons.
 - **No self-delivery or external coordination topics**: sending to the current conversation or
   to an external caller's coordination topic is refused.
 - **Private agent isolation**: private agents cannot send to or receive from other sessions.
 - **Iterations**: of an [iteration](iterations.md#asking-for-a-job-from-anywhere) only the main agent can be written to, in the
-  main topic; from a turn no person is in, that waits for a tap at any setting, and external callers cannot do it.
+  main topic; from a turn no person is in, that waits for a tap at any setting.
 - **No slash commands**: delivery goes through the internal dispatch path, so `/setting` or
   `/kill` in the payload is never executed as a user command.
 - **Anti-loop circuit breaker**: capped at 5 sends per 60 seconds per source conversation, and

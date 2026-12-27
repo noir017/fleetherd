@@ -214,8 +214,10 @@ for it, as below. What keeps it that narrow:
   topic only, from Start until it is over, and none of the iteration's own agents, or the one doing a job would order the next.
   It goes without a tap only out of a turn that a person wrote something in (`TurnRunner.askedByPerson`; a plugin's text is not a
   person's), because that is them asking for it; out of a scheduled run, a sub-agent's turn or one another agent's message began
-  it waits for a tap at every tier of `delegation.confirm`, and one tap is none for the next. A caller of the external MCP
-  entrance, which reads pages nobody vetted, is refused, trusted or not. What arrives stands under the topic it comes from
+  it waits for a tap at every tier of `delegation.confirm`, and one tap is none for the next. A web agent that comes in through the
+  external MCP entrance is under the same rule when it is trusted and names its hosted topic (invariant 11), and any other trusted
+  caller always waits for a tap; until 2026-12-27 all of them were refused, which the operator had taken out: the agent
+  was in a turn of theirs like any other, and could have started a sub-agent to say the same. What arrives stands under the topic it comes from
   and is never the person's word: it is under a gateway sender, so `personWrote` does not see it, it answers no question, is
   not among what they said and changes no direction (event `passed`), and after a clearing it has how things stand before it
   under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`), so
@@ -487,7 +489,13 @@ the web UI. What holds it:
   not and whatever `delegation.confirm` says (`Delegation.startsAtOnce`): invariant 6's lowered
   tiers are about agents the person talks to, not a caller from outside. Only a trusted caller
   acting in a `hosted` topic follows that setting, as the agent answering there would
-  (`Delegation.handleExternal`); an untrusted one gets the card there too. A typed reply in a
+  (`Delegation.handleExternal`); an untrusted one gets the card there too. So does its `sessions send`
+  (decided with the operator on 2026-12-27; `DaemonReverse.handleExternalReverse`): from a hosted topic
+  it goes as that agent's own would, into an iteration's main topic too, and from anywhere else it
+  waits for a tap whatever is set. What is left: the agents behind one caller share its token, so one
+  of them can name a topic another is answering in, and its message then goes as from there. The
+  message shows that topic, and the topic a line about it. Everything else a caller does stays a
+  caller's, `schedule` among it. A typed reply in a
   coordination topic reaches no agent (the daemon answers it, `ExternalCalls.intercept`), so Cancel
   is the only no, and nothing is ever started by text.
 - **Ownership is the topic.** A caller acts only from topics it opened

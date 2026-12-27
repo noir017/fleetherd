@@ -264,7 +264,7 @@ async function handOver(
 /** Of an iteration only the main agent hears another one: words passed to its checker here would defeat the check (security invariant 6). True: it is one's. */
 function assertHeard(ctx: CrossSessionDeps, key: ConversationId, id: string, source: CrossSessionSource): boolean {
   if (!ctx.iterates?.roleOf(key)) return false;
-  const why = source.external ? 'no caller from outside may write to one' : ctx.iterates.notHeard(key, source.conversationId);
+  const why = ctx.iterates.notHeard(key, source.conversationId);
   if (why) throw new NotSent(`"${id}" belongs to an iteration, and ${why}`, 'relay_failed_refused');
   return true;
 }

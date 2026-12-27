@@ -283,7 +283,7 @@ describe('deliverCrossSession', () => {
     expect(from.handToCalls).toHaveLength(2);
   });
 
-  it('writes to an iteration’s main agent from a turn the person is in, from any other only with a tap, and from outside never (security invariant 6)', async () => {
+  it('writes to an iteration’s main agent from a turn the person is in, from any other and from outside only with a tap (security invariant 6)', async () => {
     const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'add it, and first' } as const;
     const main = (rig: ReturnType<typeof createRig>, notHeard: () => string | undefined = () => undefined): CrossSessionDeps => ({
       ...rig.ctx,
@@ -312,8 +312,12 @@ describe('deliverCrossSession', () => {
     expect(strict.askCalls).toHaveLength(1);
 
     const outside = createRig({ confirm: false, asked: true });
-    await expect(deliverCrossSession(main(outside), send, { ...outside.source, external: true })).rejects.toThrow('no caller from outside');
-    expect([outside.askCalls, outside.handToCalls]).toEqual([[], []]);
+    await deliverCrossSession(main(outside), send, { ...outside.source, external: true });
+    expect([outside.askCalls.length, outside.handToCalls.length]).toEqual([1, 1]);
+    // One that names no topic has nowhere to be asked in.
+    const nowhere = { ...outside.source, conversationId: undefined, address: { channel: '' }, external: true };
+    await expect(deliverCrossSession(main(outside), send, nowhere)).rejects.toThrow('cannot display confirmation buttons');
+    expect(outside.handToCalls).toHaveLength(1);
 
     // Over by the time they tapped.
     const late = createRig({ confirm: false });

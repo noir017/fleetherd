@@ -352,7 +352,7 @@ async function rig(
     if (i >= 0) daemons.splice(i, 1);
   };
   /** A trusted external MCP caller's command, as ExternalCalls hands it over (daemon-reverse.ts). */
-  const external = (action: IpcAction, target: { conversationId?: string; platformId: string; address: { channel: string; thread?: string } }) =>
+  const external = (action: IpcAction, target: { conversationId?: string; platformId: string; address: { channel: string; thread?: string }; hosted?: boolean }) =>
     (daemon as unknown as { reverse: { handleExternalReverse(a: IpcAction, t: typeof target): Promise<unknown> } }).reverse.handleExternalReverse(action, target);
   /** The web UI's Stop on a scheduled run's row (BackgroundTasksPanel.stop). */
   const stopRun = (ref: { platform: string; channel: string; thread?: string }, rowId: string) => internals.schedules.stopRun(ref, rowId);
@@ -1721,7 +1721,7 @@ describe('a command on the gateway\'s own machine', () => {
 
   it('is refused to every external caller, one acting from a conversation of an agent here included', async () => {
     const r = await both();
-    const here = { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' } };
+    const here = { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true };
     // No machine named: the default is the machine of the conversation's agent, which is this one.
     await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env' }, here)).rejects.toThrow(/Name the machine that should run it with --host \(box\)/);
     await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }, here)).rejects.toThrow(NOT_HERE);

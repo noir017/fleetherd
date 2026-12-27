@@ -69,7 +69,7 @@ export interface ExternalCallsDeps {
   /** Reverse-command dispatch for `trusted: true` callers (`skills` writes, `schedule`, `send_file`, `messages`, `gateway`). */
   reverse?(
     action: IpcAction,
-    target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress }
+    target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress; hosted?: boolean }
   ): Promise<unknown>;
   /** A reverse command's result as the CLI prints it (commands/reverse.ts renderResult, injected). */
   render(action: IpcAction, data: unknown): string;
@@ -222,10 +222,10 @@ export class ExternalCalls {
   private resolveTopicForReverse(
     caller: ExternalCaller,
     topic: string
-  ): { key?: ConversationId; platformId: string; address: ConversationAddress } {
+  ): { key?: ConversationId; platformId: string; address: ConversationAddress; hosted?: boolean } {
     try {
       const own = this.owned(caller, topic);
-      return { key: own.key, platformId: own.at.platform, address: own.at.address };
+      return { key: own.key, platformId: own.at.platform, address: own.at.address, hosted: own.hosted };
     } catch {
       const instances = new Set(Object.keys(this.deps.config.platforms));
       const parsed = parseTarget(topic, instances);
@@ -255,7 +255,7 @@ export class ExternalCalls {
       platformId = this.defaultPlatformId();
       address = { channel: '' };
     }
-    const data = await this.deps.reverse(action, { conversationId, platformId, address });
+    const data = await this.deps.reverse(action, { conversationId, platformId, address, ...(topicTarget?.hosted ? { hosted: true } : {}) });
     return this.deps.render(action, data);
   }
 

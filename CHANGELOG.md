@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An agent on a web page can put a job on an iteration's list for you, like any other agent.** One that reaches the gateway
+  through the MCP entrance was refused whenever it wrote to an iteration's main topic, even in a turn you had started in its
+  own topic, and you had to copy its text over by hand. With `trusted: true` its `sessions send` out of a topic it answers in now
+  follows `delegation.confirm`, as its sub-tasks there already did, to any conversation; before, every such message waited for a
+  tap. From anywhere else a trusted caller still needs your tap, and now gets the card for an iteration too.
+
 ## [4.1.0] - 2026-12-27
 
 ### Added
