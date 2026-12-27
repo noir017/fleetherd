@@ -1,8 +1,8 @@
-import type { IterateSubagentItem, IterateSubagentPage } from '../../../../workbench.js';
+import type { IteratePanelRow, IterateSubagentItem, IterateSubagentPage } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { ageText } from './age.js';
-import type { TopicIcons } from './types.js';
+import type { Topic, TopicIcons } from './types.js';
 
 export const FINISHED_INLINE_MAX = 5;
 export const SUBAGENTS_PAGE_SIZE = 20;
@@ -170,8 +170,10 @@ export function subagentRowTitle(item: IterateSubagentItem): string {
 
 export interface RenderFinishedOpts {
   readonly iterId: string;
+  readonly iterRow: IteratePanelRow | undefined;
   readonly depth: number;
   readonly expectedFinished: number;
+  readonly shownChildren: readonly Topic[];
   readonly shownLiveIds: ReadonlySet<string>;
   readonly liveTopicIds: ReadonlySet<string>;
   readonly state: FinishedSubagentState;
@@ -179,13 +181,50 @@ export interface RenderFinishedOpts {
   readonly now: number;
 }
 
-export function effectiveFinishedCount(
-  expectedFinished: number,
-  shownLiveIds: ReadonlySet<string>,
-  state: FinishedSubagentState,
-): number {
+export interface EffectiveFinishedOpts {
+  readonly iterId: string;
+  readonly iterRow: IteratePanelRow | undefined;
+  readonly expectedFinished: number;
+  readonly shownChildren: readonly Topic[];
+  readonly state: FinishedSubagentState;
+}
+
+export function activeIterTopicIds(iterRow: IteratePanelRow | undefined): Set<string> {
+  const ids = new Set<string>();
+  if (!iterRow) return ids;
+  if (iterRow.topics?.worker) ids.add(iterRow.topics.worker);
+  if (iterRow.topics?.reviewer) ids.add(iterRow.topics.reviewer);
+  if (iterRow.pick?.topic) ids.add(iterRow.pick.topic);
+  for (const line of iterRow.lines ?? []) {
+    if (line.topics?.worker) ids.add(line.topics.worker);
+    if (line.topics?.reviewer) ids.add(line.topics.reviewer);
+  }
+  return ids;
+}
+
+export function isTopicInFinishedHistory(
+  topic: Topic,
+  iterId: string,
+  activeIds: ReadonlySet<string>,
+  state: FinishedSubagentState | undefined,
+): boolean {
+  if (state?.loaded) {
+    if (state.items.some((i) => i.id === topic.id)) return true;
+    if (!state.hasMore) return false;
+  }
+  if (topic.iterate?.id !== iterId || topic.iterate.role === 'main' || topic.iterate.state !== 'over') return false;
+  return !activeIds.has(topic.id);
+}
+
+export function effectiveFinishedCount(opts: EffectiveFinishedOpts): number {
+  const { iterId, iterRow, expectedFinished, shownChildren, state } = opts;
   const totalFinished = state.loaded ? state.total : expectedFinished;
-  const shownFinished = state.loaded ? state.items.filter((i) => shownLiveIds.has(i.id)).length : 0;
+  if (totalFinished <= 0) return 0;
+  const activeIds = activeIterTopicIds(iterRow);
+  let shownFinished = 0;
+  for (const child of shownChildren) {
+    if (isTopicInFinishedHistory(child, iterId, activeIds, state)) shownFinished++;
+  }
   return Math.max(0, totalFinished - shownFinished);
 }
 
@@ -210,8 +249,8 @@ function finishedRowHtml(
 }
 
 export function renderFinishedSubagentRows(opts: RenderFinishedOpts): { readonly html: string }[] {
-  const { iterId, depth, expectedFinished, shownLiveIds, liveTopicIds, state, icons, now } = opts;
-  const effectiveCount = effectiveFinishedCount(expectedFinished, shownLiveIds, state);
+  const { iterId, iterRow, depth, expectedFinished, shownChildren, shownLiveIds, liveTopicIds, state, icons, now } = opts;
+  const effectiveCount = effectiveFinishedCount({ iterId, iterRow, expectedFinished, shownChildren, state });
   if (effectiveCount === 0 && !state.loading) return [];
 
   const out: { readonly html: string }[] = [];

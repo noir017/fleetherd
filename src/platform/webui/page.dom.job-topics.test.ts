@@ -385,12 +385,14 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     expect(rows(h)).toContain(WORK);
     expect(rows(h)).toContain(NEXT);
     expect(finishedToggle(h)?.getAttribute('aria-expanded')).toBe('false');
+    expect(finishedToggle(h)?.textContent).toContain('6');
     expect(finishedRows(h)).toHaveLength(0);
 
     // Expand toggle row -> loads page 1, excluding starred WORK so no duplicates.
     await h.click('#topics [data-iter-finished-toggle]');
     await until('page 1 loaded', () => finishedRows(h).length === 4);
     expect(fold(h, MAIN)).toBe('8');
+    expect(finishedToggle(h)?.textContent).toContain('6');
     expect(h.doc.querySelector(`#topics [data-topic="${MAIN}"] .topic-fold`)?.getAttribute('title')).toBe('Hide the 8 topics its agent opened');
     expect(finishedToggle(h)?.getAttribute('aria-expanded')).toBe('true');
     expect(finishedRows(h).map((el) => el.getAttribute('data-iter-subagent'))).toEqual(['f0000006', 'f0000005', 'f0000004', 'f0000003']);
@@ -400,6 +402,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await h.click('#topics [data-iter-finished-more]');
     await until('page 2 loaded', () => finishedRows(h).length === 6);
     expect(fold(h, MAIN)).toBe('8');
+    expect(finishedToggle(h)?.textContent).toContain('6');
     expect(finishedRows(h).map((el) => el.getAttribute('data-iter-subagent'))).toEqual(['f0000006', 'f0000005', 'f0000004', 'f0000003', 'f0000002', 'f0000001']);
     expect(finishedMore(h)).toBeNull();
 
@@ -486,6 +489,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     // 6 finished items remain (7 total - 1 starred WORK; NEXT is not in finished), so MUST be collapsed.
     await until('paused iteration toggle row rendered', () => finishedToggle(h) !== null);
     expect(finishedToggle(h)?.getAttribute('aria-expanded')).toBe('false');
+    expect(finishedToggle(h)?.textContent).toContain('6');
     expect(finishedRows(h)).toHaveLength(0);
     expect(fold(h, MAIN)).toBe('8');
     expect(h.doc.querySelector(`#topics [data-topic="${MAIN}"] .topic-fold`)?.getAttribute('title')).toBe('Hide the 8 topics its agent opened');
@@ -528,7 +532,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
   it('deduplicates an open finished topic and keeps search fold count to tree children without prefetching', async () => {
     const h = await open({ url: `http://localhost:8787/?t=${WORK}`, width: 1280, history: true, extras: LAZY });
     win = h.window as unknown as Window;
-    const rowMixed = { ...ROW, subagents: { total: 7, running: 1, finished: 6 } };
+    const rowMixed = { ...ROW, subagents: { total: 8, running: 1, finished: 7 } };
     await h.emit(sync(WORK, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
@@ -539,8 +543,9 @@ describe('iteration main topic sub-agent counts and finished list', () => {
       tv: 1,
     }));
     expect(rows(h)).toEqual(expect.arrayContaining([MAIN, WORK, NEXT]));
-    expect(fold(h, MAIN)).toBe('7');
-    expect(h.doc.querySelector(`#topics [data-topic="${MAIN}"] .topic-fold`)?.getAttribute('title')).toBe('Hide the 7 topics its agent opened');
+    expect(fold(h, MAIN)).toBe('8');
+    expect(h.doc.querySelector(`#topics [data-topic="${MAIN}"] .topic-fold`)?.getAttribute('title')).toBe('Hide the 8 topics its agent opened');
+    expect(finishedToggle(h)?.textContent).toContain('6');
     expect(h.calls.filter((c) => c.path.includes('iterate/subagents'))).toHaveLength(0);
 
     // Search/filter excludes unexpandable finished history from fold button count.
@@ -550,5 +555,180 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await until('search narrows list', () => !rows(h).includes(PLAIN));
     expect(fold(h, MAIN)).toBe('2');
     expect(h.doc.querySelector(`#topics [data-topic="${MAIN}"] .topic-fold`)?.getAttribute('title')).toBe('Hide the 2 topics its agent opened');
+  });
+
+  it('lists the remaining 5 finished sub-agents directly on first expand when 1 of 6 is starred in the tree', async () => {
+    const rowWithCounts = { ...ROW, subagents: { total: 7, running: 1, finished: 6 } };
+    const items = [
+      { id: WORK, role: 'worker', job: 33, title: 'Name the file', outcome: 'landed', finishedAt: 6_000 },
+      { id: 'f0000005', role: 'reviewer', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 5_000 },
+      { id: 'f0000004', role: 'worker', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 4_000 },
+      { id: 'f0000003', role: 'reviewer', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 3_000 },
+      { id: 'f0000002', role: 'worker', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 2_000 },
+      { id: 'f0000001', role: 'pick', round: 1, title: '#31', outcome: 'picked', finishedAt: 1_000 },
+    ];
+    const h = await open({
+      url: `http://localhost:8787/?t=${PLAIN}`,
+      width: 1280,
+      history: true,
+      extras: LAZY,
+      replies: {
+        '/api/iterate/subagents?id=abc123&limit=20': { ok: true, items, total: 6, hasMore: false },
+      },
+    });
+    win = h.window as unknown as Window;
+    await h.emit(sync(PLAIN, [], [], {
+      topics: [
+        { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
+        { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 6_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
+        { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
+      ],
+      tv: 1,
+    }));
+
+    // No prefetch while main topic is collapsed.
+    expect(h.calls.filter((c) => c.path.includes('iterate/subagents'))).toHaveLength(0);
+
+    // First expand of main topic: 6 - 1 starred = 5 remaining -> loads and lists inline without a toggle button.
+    await h.click(`#topics [data-topic="${MAIN}"] .topic-fold`);
+    await until('remaining 5 finished rows listed directly', () => finishedRows(h).length === 5);
+    expect(finishedToggle(h)).toBeNull();
+    expect(rows(h)).toContain(WORK);
+    expect(finishedRows(h).map((el) => el.getAttribute('data-iter-subagent'))).toEqual([
+      'f0000005', 'f0000004', 'f0000003', 'f0000002', 'f0000001',
+    ]);
+  });
+
+  it('lists the remaining 5 finished sub-agents directly when 1 of 6 is currently open', async () => {
+    const rowWithCounts = { ...ROW, subagents: { total: 7, running: 1, finished: 6 } };
+    const items = [
+      { id: WORK, role: 'worker', job: 33, title: 'Name the file', outcome: 'landed', finishedAt: 6_000 },
+      { id: 'f0000005', role: 'reviewer', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 5_000 },
+      { id: 'f0000004', role: 'worker', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 4_000 },
+      { id: 'f0000003', role: 'reviewer', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 3_000 },
+      { id: 'f0000002', role: 'worker', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 2_000 },
+      { id: 'f0000001', role: 'pick', round: 1, title: '#31', outcome: 'picked', finishedAt: 1_000 },
+    ];
+    const h = await open({
+      url: `http://localhost:8787/?t=${WORK}`,
+      width: 1280,
+      history: true,
+      extras: LAZY,
+      replies: {
+        '/api/iterate/subagents?id=abc123&limit=20': { ok: true, items, total: 6, hasMore: false },
+      },
+    });
+    win = h.window as unknown as Window;
+    await h.emit(sync(WORK, [], [], {
+      topics: [
+        { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
+        { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 6_000, unread: 0, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
+        { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
+      ],
+      tv: 1,
+    }));
+
+    await until('remaining 5 finished rows listed directly for open finished child', () => finishedRows(h).length === 5);
+    expect(finishedToggle(h)).toBeNull();
+    expect(rows(h)).toContain(WORK);
+    expect(finishedRows(h).map((el) => el.getAttribute('data-iter-subagent'))).toEqual([
+      'f0000005', 'f0000004', 'f0000003', 'f0000002', 'f0000001',
+    ]);
+  });
+
+  it('handles deduplicated inline threshold and stable pagination count on mobile viewport', async () => {
+    const rowSix = { ...ROW, subagents: { total: 7, running: 1, finished: 6 } };
+    const rowSeven = { ...ROW, subagents: { total: 8, running: 1, finished: 7 } };
+    const sixItems = [
+      { id: WORK, role: 'worker', job: 33, title: 'Name the file', outcome: 'landed', finishedAt: 6_000 },
+      { id: 'f0000005', role: 'reviewer', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 5_000 },
+      { id: 'f0000004', role: 'worker', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 4_000 },
+      { id: 'f0000003', role: 'reviewer', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 3_000 },
+      { id: 'f0000002', role: 'worker', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 2_000 },
+      { id: 'f0000001', role: 'pick', round: 1, title: '#31', outcome: 'picked', finishedAt: 1_000 },
+    ];
+    const page1 = [
+      { id: 'f0000006', role: 'reviewer', job: 33, title: 'Job 33', outcome: 'landed', finishedAt: 7_000 },
+      { id: 'f0000005', role: 'reviewer', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 6_000 },
+      { id: 'f0000004', role: 'worker', job: 32, title: 'Job 32', outcome: 'landed', finishedAt: 5_000 },
+      { id: 'f0000003', role: 'reviewer', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 4_000 },
+      { id: 'f0000002', role: 'worker', job: 31, title: 'Job 31', outcome: 'landed', finishedAt: 3_000 },
+    ];
+    // Starred WORK lives on page 2 to verify pagination neither duplicates nor jumps the count.
+    const page2 = [
+      { id: 'f0000001', role: 'pick', round: 1, title: '#31', outcome: 'picked', finishedAt: 2_000 },
+      { id: WORK, role: 'worker', job: 30, title: 'Name the file', outcome: 'landed', finishedAt: 1_000 },
+    ];
+
+    const h1 = await open({
+      url: `http://localhost:8787/?t=${PLAIN}`,
+      width: 390,
+      height: 844,
+      history: true,
+      extras: LAZY,
+      replies: {
+        '/api/iterate/subagents?id=abc123&limit=20': { ok: true, items: sixItems, total: 6, hasMore: false },
+      },
+    });
+    win = h1.window as unknown as Window;
+    await h1.emit(sync(PLAIN, [], [], {
+      topics: [
+        { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowSix } },
+        { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 6_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
+        { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
+      ],
+      tv: 1,
+    }));
+    await h1.click('#expand-sidebar');
+    await h1.click(`#topics [data-topic="${MAIN}"] .topic-fold`);
+    await until('mobile lists remaining 5 inline', () => finishedRows(h1).length === 5);
+    expect(finishedToggle(h1)).toBeNull();
+    expect(finishedRows(h1).map((el) => el.getAttribute('data-iter-subagent'))).toEqual([
+      'f0000005', 'f0000004', 'f0000003', 'f0000002', 'f0000001',
+    ]);
+
+    const h2 = await open({
+      url: `http://localhost:8787/?t=${PLAIN}`,
+      width: 390,
+      height: 844,
+      history: true,
+      extras: LAZY,
+      replies: {
+        '/api/iterate/subagents?id=abc123&limit=20': { ok: true, items: page1, total: 7, hasMore: true, nextCursor: '3000:f0000002' },
+        '/api/iterate/subagents?id=abc123&before=3000%3Af0000002&limit=20': { ok: true, items: page2, total: 7, hasMore: false },
+      },
+    });
+    win = h2.window as unknown as Window;
+    await h2.emit(sync(PLAIN, [], [], {
+      topics: [
+        { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowSeven } },
+        { id: WORK, title: 'Job 30: Name the file', parent: MAIN, lastAt: 1_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 30, state: 'over' } },
+        { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
+      ],
+      tv: 1,
+    }));
+    await h2.click('#expand-sidebar');
+    await h2.click(`#topics [data-topic="${MAIN}"] .topic-fold`);
+    await until('mobile shows collapsed Finished (6)', () => finishedToggle(h2) !== null);
+    expect(finishedToggle(h2)?.textContent).toContain('6');
+    expect(finishedToggle(h2)?.getAttribute('aria-expanded')).toBe('false');
+    expect(h2.calls.filter((c) => c.path.includes('iterate/subagents'))).toHaveLength(0);
+
+    await h2.click('#topics [data-iter-finished-toggle]');
+    await until('mobile page 1 loaded', () => finishedRows(h2).length === 5);
+    expect(finishedToggle(h2)?.textContent).toContain('6');
+    expect(finishedMore(h2)).not.toBeNull();
+
+    await h2.click('#topics [data-iter-finished-more]');
+    await until('mobile page 2 loaded', () => finishedRows(h2).length === 6);
+    expect(finishedToggle(h2)?.textContent).toContain('6');
+    expect(finishedMore(h2)).toBeNull();
+    expect(finishedRows(h2).map((el) => el.getAttribute('data-iter-subagent'))).toEqual([
+      'f0000006', 'f0000005', 'f0000004', 'f0000003', 'f0000002', 'f0000001',
+    ]);
   });
 });
