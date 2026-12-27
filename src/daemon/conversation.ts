@@ -1175,6 +1175,11 @@ export class ConversationRegistry {
     this.turns.reclaimAfterAskTimeout(id);
   }
 
+  /** Aborts when this conversation's live agent child process ends (for reverse commands tied to it). */
+  processSignal(id: ConversationId): AbortSignal | undefined {
+    return this.agents.peek(id)?.processSignal?.();
+  }
+
   reviewFacts(now = this.clock.now()): ReviewFacts[] {
     return this.turns.reviewFacts(now);
   }

@@ -67,3 +67,51 @@ describe('errors answered over the socket', () => {
     }
   );
 });
+
+describe('peer disconnect signal', () => {
+  it('aborts the handler signal when the peer closes the connection before a response', async () => {
+    const socketPath = path.join(makeTempDir('fleetherd-ipc-'), 'daemon.sock');
+    let receivedSignal: AbortSignal | undefined;
+    let entered = (): void => {};
+    const inHandler = new Promise<void>((r) => (entered = r));
+    const server = new IpcServer(
+      socketPath,
+      {
+        resolveAddress: () => ({}),
+        handle: async (_action, _address, signal?: AbortSignal) => {
+          receivedSignal = signal;
+          entered();
+          await new Promise<void>((resolve) => {
+            if (!signal || signal.aborted) return resolve();
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { ok: true };
+        },
+      },
+      new SecretTable().redact
+    );
+    await server.start();
+    let sock: net.Socket | undefined;
+    try {
+      sock = net.createConnection(socketPath);
+      await new Promise<void>((resolve, reject) => {
+        sock!.once('connect', resolve);
+        sock!.once('error', reject);
+      });
+      sock.write(`${JSON.stringify({ token: 't', action: { kind: 'ask', prompt: 'Proceed?', options: ['Yes'] } })}\n`);
+      await inHandler;
+      expect(receivedSignal).toBeDefined();
+      expect(receivedSignal!.aborted).toBe(false);
+
+      sock.destroy();
+      await new Promise<void>((resolve) => {
+        if (receivedSignal!.aborted) return resolve();
+        receivedSignal!.addEventListener('abort', () => resolve(), { once: true });
+      });
+      expect(receivedSignal!.aborted).toBe(true);
+    } finally {
+      sock?.destroy();
+      await server.stop();
+    }
+  });
+});

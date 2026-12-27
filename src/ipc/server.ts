@@ -18,7 +18,7 @@ export interface IpcServerHandler<TAddress = unknown> {
    * to (throws if invalid or malformed). Kept opaque to `ipc/` so this layer never imports `core/`.
    */
   resolveAddress(token: string, rawOverride?: string): TAddress;
-  handle(action: IpcAction, address: TAddress): Promise<unknown>;
+  handle(action: IpcAction, address: TAddress, signal?: AbortSignal): Promise<unknown>;
 }
 
 const IDLE_TIMEOUT_MS = 30_000;
@@ -181,6 +181,10 @@ export class IpcServer<TAddress = unknown> {
 
   private async dispatch(line: string, sock: net.Socket): Promise<void> {
     let resp: IpcResponse;
+    const disconnected = new AbortController();
+    const onClose = (): void => disconnected.abort();
+    if (sock.destroyed) disconnected.abort();
+    else sock.once('close', onClose);
     // Pause the idle timeout while handling: a blocking handler (e.g. ask, waiting
     // for the user to click a button) can far exceed 30s but shouldn't be killed as
     // "idle". The finally block restores the timeout so a truly idle next request
@@ -201,16 +205,18 @@ export class IpcServer<TAddress = unknown> {
         const req = parsed.req;
         const rawOverride = 'channelId' in req.action ? req.action.channelId : undefined;
         const address = this.handler.resolveAddress(req.token, rawOverride);
-        const data = await this.handler.handle(req.action, address);
+        const data = await this.handler.handle(req.action, address, disconnected.signal);
         resp = { ok: true, data };
       }
     } catch (err) {
       resp = { ok: false, error: this.redact(err instanceof Error ? err.message : String(err)) };
     } finally {
+      sock.removeListener('close', onClose);
       // Restore the idle timeout (one connection may carry many requests; keep the
       // next idle one protected).
       sock.setTimeout(IDLE_TIMEOUT_MS);
     }
+    if (sock.destroyed) return;
     try {
       // Write-back may fail if the peer already disconnected; catch to avoid an
       // unhandled exception bubbling up.
