@@ -952,6 +952,12 @@ export class ScheduleService {
       if (typeof started === 'string') throw new Error(started);
       return this.viewOf(started.task, now, { here: caller });
     }
+    if (op === 'resume') {
+      const task = this.scheduler.get(id);
+      if (task && isMissedPausedOneShot(task, now)) {
+        throw new Error(tWorkflows(localeOf(this.config), 'schedule.service.resumePastOnce', { id }));
+      }
+    }
     const result = this.scheduler.setPaused(id, op === 'pause');
     if (typeof result === 'string') throw new Error(result);
     return said(result, op === 'pause' ? 'paused' : 'resumed');
@@ -2431,4 +2437,13 @@ function formatCliLogBody(base: ScheduleLogResult, log: string, content: Buffer,
 
 function refusalError(built: { error: string; refusal?: ScheduleBuildRefusal }): Error {
   return built.refusal ? new ScheduleRefusalError(built.error, built.refusal) : new Error(built.error);
+}
+
+function isMissedPausedOneShot(task: ScheduleTask, now: number): boolean {
+  return (
+    task.state === 'paused' &&
+    'at' in task.when &&
+    task.when.at <= now &&
+    (task.expiresAt === undefined || now < task.expiresAt)
+  );
 }

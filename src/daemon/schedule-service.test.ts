@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildTask, type ScheduleTask } from '../core/schedule.js';
+import { buildTask, editLockOf, type ScheduleTask } from '../core/schedule.js';
 import { parseConfig } from '../config/schema.js';
 import { ScheduleService } from './schedule-service.js';
 import { ScheduleStore } from './schedule-store.js';
@@ -1588,5 +1588,204 @@ describe('ScheduleService.card: data for a platform that draws it, text for the 
     expect(tg.length).toBeGreaterThan(1);
     expect(tg.every((s) => s.opts === undefined && s.text.length <= 300)).toBe(true);
     expect(tg.map((s) => s.text).join('\n')).toContain('> step 40: do the thing carefully');
+  });
+});
+
+describe('ScheduleService.op resume on paused one-time tasks', () => {
+  function resumeFixture(opts: {
+    locale?: 'en' | 'zh-CN';
+    input?: Parameters<typeof buildTask>[0];
+  } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-schedule-resume-'));
+    dirs.push(dir);
+    const file = path.join(dir, 'schedules.json');
+    const store = new ScheduleStore(file);
+    let now = NOW;
+    let pendingTimer: (() => void) | null = null;
+    const clock = {
+      now: () => now,
+      schedule: (fn: () => void) => {
+        pendingTimer = fn;
+        return () => {
+          if (pendingTimer === fn) pendingTimer = null;
+        };
+      },
+      advance(ms: number) {
+        now += ms;
+      },
+      tick() {
+        const fn = pendingTimer;
+        pendingTimer = null;
+        fn?.();
+      },
+    };
+    const built = buildTask(
+      opts.input ?? { name: 'One-shot check', at: '+5m', bash: 'true', notify: 'never' },
+      {
+        now,
+        id: '0ce001',
+        defaultTz: 'Asia/Shanghai',
+        agents: ['cc'],
+        from: { key: 'web#main#t1', platform: 'web', agent: 'cc' },
+        target: { platform: 'web', address: { channel: 'main', thread: 't1' } },
+        targetConversation: { key: 'web#main#t1', agent: 'cc' },
+        canOpenTopic: true,
+      }
+    );
+    if (!built.ok) throw new Error(built.error);
+    store.put(built.task);
+    const posted: Array<{ address: unknown; text: string }> = [];
+    const platform = {
+      capabilities: { maxMessageLength: 0, thread: true, standaloneThread: true },
+      measureRendered: (t: string) => t.length,
+      topics: { hasThread: () => true },
+      sendMessage: async (address: unknown, text: string) => {
+        posted.push({ address, text });
+        return { address, messageId: 'm' };
+      },
+    };
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t1', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => ({ platformId: 'web', address: { channel: 'main', thread: 't1' } }),
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+    };
+    const config = parseConfig({
+      ...(opts.locale ? { locale: opts.locale } : {}),
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', platform as never]]),
+      registry as never,
+      clock,
+      store,
+      path.join(dir, 'runs')
+    );
+    service.scheduler.start();
+    return { service, store, file, clock, posted, task: built.task };
+  }
+
+  it('refuses resuming a paused one-time task after its scheduled time has passed (en)', async () => {
+    const { service, file, clock, posted, task } = resumeFixture({ locale: 'en' });
+    service.op(task.id, 'pause', 'web#main#t1');
+    await new Promise((r) => setImmediate(r));
+    posted.length = 0;
+
+    clock.advance(6 * 60_000);
+    expect(() => service.op(task.id, 'resume', 'web#main#t1')).toThrow(/scheduled time has already passed.*future time/i);
+    await new Promise((r) => setImmediate(r));
+
+    expect(posted).toEqual([]);
+    const reloaded = new ScheduleStore(file).get(task.id)!;
+    expect(reloaded.state).toBe('paused');
+    expect(editLockOf(reloaded)).toBeUndefined();
+    expect(reloaded.when).toEqual(task.when);
+    expect(reloaded.runs).toBe(0);
+    expect(reloaded.history).toBeUndefined();
+    service.scheduler.stop();
+  });
+
+  it('refuses resuming at the exact boundary moment (at === now) in zh-CN', async () => {
+    const { service, file, clock, posted, task } = resumeFixture({ locale: 'zh-CN' });
+    service.op(task.id, 'pause', undefined, false);
+    posted.length = 0;
+
+    clock.advance(5 * 60_000);
+    expect(() => service.op(task.id, 'resume', undefined, false)).toThrow(/原定执行时间已过.*未来时间/);
+    await new Promise((r) => setImmediate(r));
+
+    expect(posted).toEqual([]);
+    const reloaded = new ScheduleStore(file).get(task.id)!;
+    expect(reloaded.state).toBe('paused');
+    expect(editLockOf(reloaded)).toBeUndefined();
+    expect(reloaded.when).toEqual(task.when);
+    expect(reloaded.runs).toBe(0);
+    expect(reloaded.history).toBeUndefined();
+    service.scheduler.stop();
+  });
+
+  it('runs once at the new time after editing a missed paused one-time task to the future and resuming', async () => {
+    const { service, store, clock, task } = resumeFixture({ locale: 'en' });
+    service.op(task.id, 'pause', undefined, false);
+    clock.advance(6 * 60_000);
+    expect(() => service.op(task.id, 'resume', undefined, false)).toThrow(/future time/i);
+
+    const edited = await service.editFromPanel(task.id, { at: '+10m' });
+    expect(edited.state).toBe('paused');
+    expect('at' in edited.when && edited.when.at).toBe(clock.now() + 10 * 60_000);
+
+    const resumed = service.op(task.id, 'resume', undefined, false);
+    expect(resumed.state).toBe('active');
+    expect(store.get(task.id)!.state).toBe('active');
+    expect(store.get(task.id)!.runs).toBe(0);
+
+    clock.advance(10 * 60_000);
+    clock.tick();
+    await vi.waitFor(() => {
+      expect(store.get(task.id)?.state).toBe('done');
+    });
+    expect(store.get(task.id)!.runs).toBe(1);
+    service.scheduler.stop();
+  });
+
+  it('still resumes a paused one-time task whose scheduled time is in the future', () => {
+    const { service, store, clock, task } = resumeFixture({ locale: 'en' });
+    service.op(task.id, 'pause', undefined, false);
+    clock.advance(2 * 60_000);
+
+    const resumed = service.op(task.id, 'resume', undefined, false);
+    expect(resumed.state).toBe('active');
+    expect(store.get(task.id)!.state).toBe('active');
+    expect(store.get(task.id)!.runs).toBe(0);
+    service.scheduler.stop();
+  });
+
+  it('still resumes a paused recurring task and skips runs missed while paused', () => {
+    const { service, store, clock, task } = resumeFixture({
+      locale: 'en',
+      input: { name: 'Recurring check', cron: '*/5 * * * *', bash: 'true', notify: 'never' },
+    });
+    service.op(task.id, 'pause', undefined, false);
+    clock.advance(12 * 60_000);
+
+    const resumed = service.op(task.id, 'resume', undefined, false);
+    expect(resumed.state).toBe('active');
+    expect(store.get(task.id)!.state).toBe('active');
+    expect(store.get(task.id)!.lastPlannedAt).toBe(clock.now());
+    expect(store.get(task.id)!.runs).toBe(0);
+    service.scheduler.stop();
+  });
+
+  it('keeps existing rules for done and expired fixed-session tasks', () => {
+    const doneFix = resumeFixture({ locale: 'en' });
+    doneFix.store.put({ ...doneFix.task, state: 'done', runs: 1 });
+    expect(() => doneFix.service.op(doneFix.task.id, 'resume', undefined, false)).toThrow(/already had its run/);
+    doneFix.service.scheduler.stop();
+
+    // Fixed-session one-time task whose 24h window closed while paused still expires on resume.
+    const expiredFix = resumeFixture({
+      locale: 'en',
+      input: { name: 'Fixed once', at: '+5m', prompt: 'check in', session: 'fixed' },
+    });
+    expiredFix.service.op(expiredFix.task.id, 'pause', undefined, false);
+    expiredFix.clock.advance(25 * 3_600_000);
+    expect(expiredFix.service.op(expiredFix.task.id, 'resume', undefined, false).state).toBe('expired');
+    expect(() => expiredFix.service.op(expiredFix.task.id, 'resume', undefined, false)).toThrow(/has expired/);
+    expiredFix.service.scheduler.stop();
+
+    // Fixed-session one-time task still inside its 24h window is still editable, so past-time resume is refused.
+    const insideWindowFix = resumeFixture({
+      locale: 'en',
+      input: { name: 'Fixed once editable', at: '+5m', prompt: 'check in', session: 'fixed' },
+    });
+    insideWindowFix.service.op(insideWindowFix.task.id, 'pause', undefined, false);
+    insideWindowFix.clock.advance(6 * 60_000);
+    expect(() => insideWindowFix.service.op(insideWindowFix.task.id, 'resume', undefined, false)).toThrow(/future time/i);
+    expect(insideWindowFix.store.get(insideWindowFix.task.id)!.state).toBe('paused');
+    insideWindowFix.service.scheduler.stop();
   });
 });
