@@ -20,6 +20,7 @@ const REVIEWS_EN_STRINGS: Record<string, string> = {
   'wb.reviews.suggestedArchive': 'Suggested archives',
   'wb.reviews.openOrigTopic': 'Open original topic',
   'wb.reviews.adoptHint': 'Adopt opens a new topic with a draft for you to review before sending.',
+  'wb.reviews.loadFailed': 'Could not load reviews',
 };
 
 const REVIEWS_ZH_STRINGS: Record<string, string> = {
@@ -31,6 +32,7 @@ const REVIEWS_ZH_STRINGS: Record<string, string> = {
   'wb.reviews.suggestedArchive': '建议归档',
   'wb.reviews.openOrigTopic': '打开原对话',
   'wb.reviews.adoptHint': '采纳会新开一个话题、放好草稿，你确认后再发。',
+  'wb.reviews.loadFailed': '无法读取复盘',
 };
 
 export function createReviewsPlugin(deps: ReviewsPluginDeps = {}): WebuiPlugin {

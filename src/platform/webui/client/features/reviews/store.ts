@@ -8,6 +8,8 @@ import type { ReviewsPluginDeps } from './types.js';
 
 export interface ReviewsStoreSnapshot {
   readonly data: ReviewPanelList | null;
+  readonly loading: boolean;
+  readonly loadError: string | null;
   readonly note: string | null;
   readonly busyKeys: ReadonlySet<string>;
 }
@@ -35,6 +37,8 @@ export class ReviewsStore implements Disposable {
   private readonly _deps: ReviewsPluginDeps;
   private readonly _onDidChange = new Emitter<void>();
   private _data: ReviewPanelList | null = null;
+  private _loading = false;
+  private _loadError: string | null = null;
   private _note: string | null = null;
   private _seq = 0;
   private _disposed = false;
@@ -51,6 +55,8 @@ export class ReviewsStore implements Disposable {
   snapshot(): ReviewsStoreSnapshot {
     return {
       data: this._data,
+      loading: this._loading,
+      loadError: this._loadError,
       note: this._note,
       busyKeys: this._busyKeys,
     };
@@ -85,16 +91,23 @@ export class ReviewsStore implements Disposable {
   async load(): Promise<void> {
     if (this._disposed) return;
     const seq = ++this._seq;
+    this._loading = true;
+    this._onDidChange.fire();
     try {
       const data = await this._ctx.api.get<ReviewPanelList | null>('/api/reviews');
       if (this._disposed || seq !== this._seq) return;
+      this._loading = false;
+      this._loadError = null;
       this._data = data ?? { enabled: false, running: false, reviews: [], pending: [] };
       this._note = null;
       this._onDidChange.fire();
       this._deps.onBadgeChange?.();
     } catch (err) {
       if (this._disposed || seq !== this._seq) return;
-      this._note = tr('reviews.refreshFailed', { err: errorMessage(err) });
+      const message = errorMessage(err);
+      this._loading = false;
+      this._loadError = message;
+      this._note = tr('reviews.refreshFailed', { err: message });
       this._onDidChange.fire();
     }
   }
@@ -109,6 +122,8 @@ export class ReviewsStore implements Disposable {
       const next = await this._ctx.api.post<ReviewPanelList | null>('/api/reviews/op', body, );
       if (this._disposed) return false;
       this._seq++;
+      this._loading = false;
+      this._loadError = null;
       this._data = next ?? this._data;
       this._note = null;
       for (const [topicId, entry] of this._adopted) {
@@ -137,6 +152,8 @@ export class ReviewsStore implements Disposable {
       const next = await this._ctx.api.post<ReviewPanelList | null>('/api/reviews/op', body);
       if (this._disposed) return false;
       this._seq++;
+      this._loading = false;
+      this._loadError = null;
       this._data = next ?? this._data;
       this._note = null;
       this._deps.onBadgeChange?.();

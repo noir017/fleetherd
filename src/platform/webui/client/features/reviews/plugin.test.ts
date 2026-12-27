@@ -320,4 +320,256 @@ describe('features/reviews plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it.each([
+    {
+      locale: 'en' as const,
+      loading: 'Loading…',
+      loadFailed: 'Could not load reviews',
+      refreshFailed: 'Could not refresh reviews: HTTP 500',
+      emptyRunning: 'No reviews yet.',
+      emptyOff: 'Automatic review is off.',
+      noLibrary: 'no conversation library',
+    },
+    {
+      locale: 'zh-CN' as const,
+      loading: '加载中…',
+      loadFailed: '无法读取复盘',
+      refreshFailed: '无法刷新复盘：HTTP 500',
+      emptyRunning: '暂无复盘。',
+      emptyOff: '自动复盘已关闭。',
+      noLibrary: '没有对话历史库',
+    },
+  ])(
+    'stops showing loading after initial failure, stays failed after notice dismiss, and recovers on refresh ($locale)',
+    async ({ locale, loading, loadFailed, refreshFailed, emptyRunning, emptyOff, noLibrary }) => {
+      setLocale(locale);
+      const { registry, events, manager, getJson } = makeHarness();
+
+      let resolveFirst!: (v: ReviewPanelList) => void;
+      let rejectFirst!: (err: unknown) => void;
+      let resolveRetry!: (v: ReviewPanelList) => void;
+      let callCount = 0;
+
+      getJson.mockImplementation(async (path: string) => {
+        if (path !== '/api/reviews') return {};
+        callCount++;
+        if (callCount === 1) {
+          return new Promise<ReviewPanelList>((res, rej) => {
+            resolveFirst = res;
+            rejectFirst = rej;
+          });
+        }
+        if (callCount === 2) {
+          return new Promise<ReviewPanelList>((res) => {
+            resolveRetry = res;
+          });
+        }
+        return structuredClone(SAMPLE_REVIEWS);
+      });
+
+      manager.register(createReviewsPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+
+      const view = registry.getView('reviews')!.component();
+      document.body.appendChild(view.element);
+      view.init(undefined, makePanelInitContext('reviews'));
+
+      // Initial in-flight request shows loading.
+      expect(view.element.querySelector('.fh-reviews-list')?.textContent).toContain(loading);
+      void resolveFirst;
+
+      // Initial HTTP 500 stops showing loading and clearly indicates failure.
+      rejectFirst(new Error('HTTP 500'));
+      await flushMicrotasks();
+
+      const noticeEl = view.element.querySelector<HTMLElement>('.fh-reviews-notice')!;
+      const listEl = view.element.querySelector<HTMLElement>('.fh-reviews-list')!;
+      expect(noticeEl.hidden).toBe(false);
+      expect(noticeEl.textContent).toContain(refreshFailed);
+      expect(listEl.textContent).not.toContain(loading);
+      expect(listEl.textContent).not.toContain(emptyRunning);
+      expect(listEl.textContent).not.toContain(emptyOff);
+      expect(listEl.textContent).not.toContain(noLibrary);
+      expect(listEl.textContent).toContain(loadFailed);
+      expect(listEl.textContent).toContain('HTTP 500');
+
+      // Dismissing the alert keeps the failure state visible without reverting to loading or empty.
+      const dismissBtn = noticeEl.querySelector<HTMLButtonElement>('.fh-notice-dismiss')!;
+      expect(dismissBtn).not.toBeNull();
+      dismissBtn.click();
+      expect(noticeEl.hidden).toBe(true);
+      expect(listEl.textContent).not.toContain(loading);
+      expect(listEl.textContent).not.toContain(emptyRunning);
+      expect(listEl.textContent).not.toContain(emptyOff);
+      expect(listEl.textContent).not.toContain(noLibrary);
+      expect(listEl.textContent).toContain(loadFailed);
+      expect(listEl.textContent).toContain('HTTP 500');
+
+      // Retrying in place via the existing refresh command shows loading while in flight, then recovers.
+      const retryPromise = registry.executeCommand('reviews.refresh');
+      expect(listEl.textContent).toContain(loading);
+
+      resolveRetry(structuredClone(SAMPLE_REVIEWS));
+      await retryPromise;
+      await flushMicrotasks();
+
+      expect(noticeEl.hidden).toBe(true);
+      expect(listEl.textContent).not.toContain(loading);
+      expect(listEl.textContent).not.toContain(loadFailed);
+      expect(registry.getActivityBadge('reviews')).toBe(2);
+      expect(listEl.querySelector('.fh-rev-nv-c')?.textContent).toBe('2');
+      expect(listEl.querySelector('[data-rev="rev-1"]')).not.toBeNull();
+
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    },
+  );
+
+  it('recovers from initial network failure to empty list or disabled state via in-place refresh button', async () => {
+    const { registry, events, manager, getJson } = makeHarness();
+    let step = 0;
+    getJson.mockImplementation(async (path: string) => {
+      if (path !== '/api/reviews') return {};
+      step++;
+      if (step === 1) throw new Error('');
+      if (step === 2) return { enabled: true, running: true, reviews: [], pending: [] };
+      return { enabled: false, running: false, reviews: [], pending: [] };
+    });
+
+    manager.register(createReviewsPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    const view = registry.getView('reviews')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('reviews'));
+    await flushMicrotasks();
+
+    const noticeEl = view.element.querySelector<HTMLElement>('.fh-reviews-notice')!;
+    const listEl = view.element.querySelector<HTMLElement>('.fh-reviews-list')!;
+    expect(noticeEl.hidden).toBe(false);
+    expect(listEl.textContent).not.toContain('Loading…');
+    expect(listEl.textContent).toContain('Could not load reviews');
+    expect(listEl.textContent).toContain('network error');
+
+    // Dismissing the notice keeps the failure state and its refresh action.
+    noticeEl.querySelector<HTMLButtonElement>('.fh-notice-dismiss')!.click();
+    expect(noticeEl.hidden).toBe(true);
+    const retryBtn = listEl.querySelector<HTMLButtonElement>('.fh-empty-actions button')!;
+    expect(retryBtn).not.toBeNull();
+
+    // Retry succeeds with empty enabled list.
+    retryBtn.click();
+    await flushMicrotasks();
+    expect(noticeEl.hidden).toBe(true);
+    expect(listEl.textContent).toContain('No reviews yet.');
+
+    // Subsequent refresh succeeds with disabled library.
+    await registry.executeCommand('reviews.refresh');
+    await flushMicrotasks();
+    expect(noticeEl.hidden).toBe(true);
+    expect(listEl.textContent).toContain('no conversation library');
+
+    view.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
+  it('preserves loaded reviews and pending count on refresh failure and ignores stale requests', async () => {
+    const { registry, events, manager, getJson } = makeHarness();
+
+    let call = 0;
+    let resolveStale!: (v: ReviewPanelList) => void;
+    let rejectStale!: (err: unknown) => void;
+    let resolveFresh!: (v: ReviewPanelList) => void;
+
+    getJson.mockImplementation(async (path: string) => {
+      if (path !== '/api/reviews') return {};
+      call++;
+      if (call === 1) return structuredClone(SAMPLE_REVIEWS);
+      if (call === 2) throw new Error('HTTP 500');
+      if (call === 3) {
+        return new Promise<ReviewPanelList>((res, rej) => {
+          resolveStale = res;
+          rejectStale = rej;
+        });
+      }
+      return new Promise<ReviewPanelList>((res) => {
+        resolveFresh = res;
+      });
+    });
+
+    manager.register(createReviewsPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    const view = registry.getView('reviews')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('reviews'));
+    await flushMicrotasks();
+
+    const noticeEl = view.element.querySelector<HTMLElement>('.fh-reviews-notice')!;
+    const listEl = view.element.querySelector<HTMLElement>('.fh-reviews-list')!;
+    expect(listEl.querySelector('[data-rev="rev-1"]')).not.toBeNull();
+    expect(listEl.querySelector('.fh-rev-nv-c')?.textContent).toBe('2');
+    expect(registry.getActivityBadge('reviews')).toBe(2);
+
+    // Refresh failure keeps existing records and pending count intact.
+    await registry.executeCommand('reviews.refresh');
+    await flushMicrotasks();
+    expect(noticeEl.hidden).toBe(false);
+    expect(noticeEl.textContent).toContain('HTTP 500');
+    expect(listEl.querySelector('[data-rev="rev-1"]')).not.toBeNull();
+    expect(listEl.querySelector('.fh-rev-nv-c')?.textContent).toBe('2');
+    expect(registry.getActivityBadge('reviews')).toBe(2);
+
+    // Overlap two refreshes: newer request resolves first, older stale request fails later.
+    const stalePromise = registry.executeCommand('reviews.refresh');
+    const freshPromise = registry.executeCommand('reviews.refresh');
+    void resolveStale;
+
+    const updated: ReviewPanelList = {
+      enabled: true,
+      running: true,
+      pending: [SAMPLE_REVIEWS.pending[0]!],
+      reviews: [
+        {
+          id: 'rev-fresh',
+          title: 'Fresh review',
+          at: 1700000090000,
+          outcome: 'changed',
+          summary: 'Updated 2 skills',
+          changes: [],
+          preferences: [],
+          invalid: [],
+        },
+      ],
+    };
+    resolveFresh(updated);
+    await freshPromise;
+    await flushMicrotasks();
+
+    expect(noticeEl.hidden).toBe(true);
+    expect(listEl.querySelector('[data-rev="rev-fresh"]')).not.toBeNull();
+    expect(listEl.querySelector('[data-rev="rev-1"]')).toBeNull();
+    expect(listEl.querySelector('.fh-rev-nv-c')?.textContent).toBe('1');
+    expect(registry.getActivityBadge('reviews')).toBe(1);
+
+    // Stale request rejecting after fresh response must not overwrite data or re-show error.
+    rejectStale(new Error('HTTP 500'));
+    await stalePromise;
+    await flushMicrotasks();
+
+    expect(noticeEl.hidden).toBe(true);
+    expect(listEl.querySelector('[data-rev="rev-fresh"]')).not.toBeNull();
+    expect(listEl.querySelector('.fh-rev-nv-c')?.textContent).toBe('1');
+    expect(registry.getActivityBadge('reviews')).toBe(1);
+
+    view.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });
