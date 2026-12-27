@@ -404,7 +404,7 @@
 
 @media(max-width:639px){
   .sched-archive-more{min-height:44px}
-  .sched-retry .fh-btn{min-height:44px}
+  .sched-retry .fh-btn,.tp-retry .fh-btn{min-height:44px}
   .fh-schedules-view{background:var(--fh-bg)}
   .fh-schedules-view:not(.it-view) .sched-empty{padding:14px 16px}
   .fh-schedules-sess-search{padding:0 16px 10px;background:var(--fh-bg-side);border-bottom:1px solid var(--fh-line)}

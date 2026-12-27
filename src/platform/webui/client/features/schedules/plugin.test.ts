@@ -1974,4 +1974,227 @@ describe('features/schedules plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it.each([
+    ['new', 'zh-CN', '加载中…', '无法连接到守护进程：HTTP 500', '无法连接到守护进程：HTTP 503', '重试'],
+    ['new', 'en', 'Loading…', 'Could not reach the daemon: HTTP 500', 'Could not reach the daemon: HTTP 503', 'Retry'],
+    ['view', 'zh-CN', '加载中…', '无法连接到守护进程：HTTP 500', '无法连接到守护进程：HTTP 503', '重试'],
+    ['view', 'en', 'Loading…', 'Could not reach the daemon: HTTP 500', 'Could not reach the daemon: HTTP 503', 'Retry'],
+    ['edit', 'zh-CN', '加载中…', '无法连接到守护进程：HTTP 500', '无法连接到守护进程：HTTP 503', '重试'],
+    ['edit', 'en', 'Loading…', 'Could not reach the daemon: HTTP 500', 'Could not reach the daemon: HTTP 503', 'Retry'],
+  ] as const)(
+    'stops showing loading after initial editor load fails in %s mode (%s), keeps retry after dismissing notice, and recovers on retry',
+    async (mode, locale, loadingText, err500, err503, retryText) => {
+      setLocale(locale);
+      const expectedPath = mode === 'new' ? '/api/schedules/form' : '/api/schedules/task?id=task-1';
+      const pending: Array<{ path: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+      const { manager, registry, events } = makeHarness({
+        getJson: (path: string) => {
+          if (path === '/api/schedules/form' || path.startsWith('/api/schedules/task?')) {
+            return new Promise((resolve, reject) => {
+              pending.push({ path, resolve, reject });
+            });
+          }
+          return Promise.resolve({});
+        },
+      });
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      const editor = registry.getEditor('schedule')!.component();
+      document.body.appendChild(editor.element);
+      const initParams = mode === 'new' ? { mode: 'new' } : { id: 'task-1', mode };
+      editor.init(initParams, makePanelInitContext(mode === 'new' ? 'schedule:new' : 'schedule:task-1').ctx);
+
+      const body = () => editor.element.querySelector('.fh-schedule-editor-body')!;
+      const notice = () => editor.element.querySelector<HTMLElement>('.fh-notice');
+      const retryBtn = () => editor.element.querySelector<HTMLButtonElement>('[data-tp-act="retry"]');
+
+      // While initial request is in flight: loading is shown, no error notice or retry button.
+      expect(pending.map((p) => p.path)).toEqual([expectedPath]);
+      expect(body().textContent).toContain(loadingText);
+      expect(notice()).toBeNull();
+      expect(retryBtn()).toBeNull();
+
+      // First request fails with HTTP 500: show error and in-place retry, stop showing loading.
+      pending.shift()!.reject(new ApiError('HTTP 500', 500, undefined));
+      await flushMicrotasks();
+      expect(notice()?.textContent).toContain(err500);
+      expect(body().textContent).not.toContain(loadingText);
+      expect(retryBtn()?.textContent?.trim()).toBe(retryText);
+
+      // Dismissing the error notice keeps retry available without returning to loading.
+      editor.element.querySelector<HTMLButtonElement>('.fh-notice-dismiss')!.click();
+      expect(notice()).toBeNull();
+      expect(body().textContent).not.toContain(loadingText);
+      expect(retryBtn()?.textContent?.trim()).toBe(retryText);
+
+      // Retry issues one request for the current form/task, shows loading, and cannot duplicate while pending.
+      const btn = retryBtn()!;
+      btn.click();
+      btn.click();
+      expect(pending.map((p) => p.path)).toEqual([expectedPath]);
+      expect(body().textContent).toContain(loadingText);
+      expect(retryBtn()).toBeNull();
+
+      // Second attempt fails: error reappears, loading clears, and retry is still available.
+      pending.shift()!.reject(new ApiError('HTTP 503', 503, undefined));
+      await flushMicrotasks();
+      expect(notice()?.textContent).toContain(err503);
+      expect(body().textContent).not.toContain(loadingText);
+      expect(retryBtn()?.textContent?.trim()).toBe(retryText);
+
+      // Third attempt succeeds: error clears and original mode/task content renders.
+      retryBtn()!.click();
+      expect(pending.map((p) => p.path)).toEqual([expectedPath]);
+      expect(body().textContent).toContain(loadingText);
+      if (mode === 'new') {
+        pending.shift()!.resolve({
+          ok: true,
+          form: {
+            agents: ['coder', 'reviewer'],
+            agentHosts: { coder: 'box-a' },
+            hosts: ['box-a'],
+            channels: [{ id: 'chat:ops', title: 'Ops Channel' }],
+            shapes: SAMPLE_SHAPES,
+            tz: 'UTC',
+            agent: 'coder',
+          },
+        });
+      } else {
+        pending.shift()!.resolve({ ok: true, detail: structuredClone(SAMPLE_DETAIL) });
+      }
+      await flushMicrotasks();
+      expect(notice()).toBeNull();
+      expect(body().textContent).not.toContain(loadingText);
+      expect(retryBtn()).toBeNull();
+      if (mode === 'new') {
+        expect(editor.element.querySelector('#tp-form')).not.toBeNull();
+        expect(editor.element.querySelector<HTMLInputElement>('#tp-name')?.value).toBe('');
+      } else if (mode === 'view') {
+        expect(editor.element.querySelector('#tp-form')).toBeNull();
+        expect(editor.element.textContent).toContain('Summarize failing CI jobs.');
+        expect(editor.element.querySelector('[data-tp-act="edit"]')).not.toBeNull();
+      } else {
+        expect(editor.element.querySelector('#tp-form')).not.toBeNull();
+        expect(editor.element.querySelector<HTMLInputElement>('#tp-name')?.value).toBe('nightly-ci-report');
+      }
+
+      editor.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    },
+  );
+
+  it('ignores late editor load responses after switching tasks or disposing, and preserves existing-content refresh and save failure behavior', async () => {
+    setLocale('en');
+    const task2: SchedulePanelTask = { ...SAMPLE_TASK, id: 'task-2', name: 'weekly-audit', detail: 'Audit deps.' };
+    const detail2: SchedulePanelTaskDetail = {
+      ...structuredClone(SAMPLE_DETAIL),
+      task: task2,
+      fields: { ...SAMPLE_DETAIL.fields, name: 'weekly-audit', prompt: 'Audit deps.' },
+    };
+    const pending: Array<{ path: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    let failSave = false;
+    let taskList: SchedulePanelTask[] = [SAMPLE_TASK, task2];
+    const { manager, registry, events } = makeHarness({
+      getJson: (path: string) => {
+        if (path === '/api/schedules') return Promise.resolve({ enabled: true, tasks: taskList });
+        if (path === '/api/schedules/form' || path.startsWith('/api/schedules/task?')) {
+          return new Promise((resolve, reject) => {
+            pending.push({ path, resolve, reject });
+          });
+        }
+        return Promise.resolve({});
+      },
+      postJson: async (path: string) => {
+        if (path === '/api/schedules/edit' && failSave) throw new ApiError('HTTP 500', 500, undefined);
+        return { ok: true, detail: structuredClone(SAMPLE_DETAIL), tasks: taskList };
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ id: 'task-1', mode: 'view' }, makePanelInitContext('schedule:task-1').ctx);
+
+    const body = () => editor.element.querySelector('.fh-schedule-editor-body')!;
+    const notice = () => editor.element.querySelector<HTMLElement>('.fh-notice');
+    const retryBtn = () => editor.element.querySelector<HTMLButtonElement>('[data-tp-act="retry"]');
+
+    // Switch from task-1 to task-2 while task-1's request is still pending.
+    const reqTask1 = pending.shift()!;
+    expect(reqTask1.path).toBe('/api/schedules/task?id=task-1');
+    editor.update!({ id: 'task-2', mode: 'view' });
+    const reqTask2 = pending.shift()!;
+    expect(reqTask2.path).toBe('/api/schedules/task?id=task-2');
+    expect(body().textContent).toContain('Loading…');
+
+    // Late failure for task-1 must not stop task-2's loading or show task-1's error.
+    reqTask1.reject(new ApiError('HTTP 500', 500, undefined));
+    await flushMicrotasks();
+    expect(notice()).toBeNull();
+    expect(body().textContent).toContain('Loading…');
+    expect(retryBtn()).toBeNull();
+
+    // task-2 resolves cleanly.
+    reqTask2.resolve({ ok: true, detail: detail2 });
+    await flushMicrotasks();
+    expect(body().textContent).toContain('Audit deps.');
+    expect(retryBtn()).toBeNull();
+
+    // Refresh failure on an already-loaded task keeps existing content and shows error without retry placeholder.
+    taskList = [SAMPLE_TASK, { ...task2, runs: task2.runs + 1 }];
+    void registry.commands.execute('schedules.refresh');
+    await flushMicrotasks();
+    const reqTask2Refresh = pending.shift()!;
+    expect(reqTask2Refresh.path).toBe('/api/schedules/task?id=task-2');
+    reqTask2Refresh.reject(new ApiError('HTTP 502', 502, undefined));
+    await flushMicrotasks();
+    expect(notice()?.textContent).toContain('Could not reach the daemon: HTTP 502');
+    expect(body().textContent).toContain('Audit deps.');
+    expect(body().textContent).not.toContain('Loading…');
+    expect(retryBtn()).toBeNull();
+
+    // Switching to edit preserves unsaved input and save failure notice as before.
+    editor.element.querySelector<HTMLButtonElement>('[data-tp-act="edit"]')!.click();
+    // _readChoices calls /api/schedules/form in the background; resolve it later or ignore.
+    const choicesReq = pending.shift()!;
+    expect(choicesReq.path).toBe('/api/schedules/form');
+    const nameInput = editor.element.querySelector<HTMLInputElement>('#tp-name')!;
+    nameInput.value = 'weekly-audit-draft';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    failSave = true;
+    editor.element.querySelector<HTMLButtonElement>('[data-tp-act="save"]')!.click();
+    await flushMicrotasks();
+    expect(notice()?.textContent).toContain('Could not reach the daemon: HTTP 500');
+    expect(editor.element.querySelector<HTMLInputElement>('#tp-name')?.value).toBe('weekly-audit-draft');
+    expect(retryBtn()).toBeNull();
+    choicesReq.reject(new ApiError('HTTP 500', 500, undefined));
+    await flushMicrotasks();
+
+    // Disposing while a load is in flight ignores the late response.
+    editor.update!({ mode: 'new' });
+    const reqNew = pending.shift()!;
+    expect(reqNew.path).toBe('/api/schedules/form');
+    editor.dispose();
+    reqNew.resolve({
+      ok: true,
+      form: {
+        agents: ['coder'],
+        agentHosts: {},
+        hosts: [],
+        channels: [],
+        shapes: SAMPLE_SHAPES,
+        tz: 'UTC',
+        agent: 'coder',
+      },
+    });
+    await flushMicrotasks();
+    expect(editor.element.textContent).toBe('');
+
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });

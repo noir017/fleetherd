@@ -797,6 +797,7 @@ class ScheduleEditor implements ScheduleEditorController {
   private _notice: EditorNotice | null = null;
   private _runFilter: RunStatusFilter = 'all';
   private _expandedRuns = new Set<string>();
+  private _loading = false;
   private _saving = false;
   private _seq = 0;
   private _disposed = false;
@@ -880,13 +881,22 @@ class ScheduleEditor implements ScheduleEditorController {
     if (!sameId) {
       this._detail = null;
       this._formValues = null;
+      this._formRead = null;
       this._runFilter = 'all';
       this._expandedRuns.clear();
       this._promptOpen = false;
     }
+    if (this._mode === 'new') {
+      void this._loadNewForm();
+      return;
+    }
+    if (this._taskId) {
+      void this._loadDetail(this._taskId);
+      return;
+    }
+    this._seq++;
+    this._loading = false;
     this._paint();
-    if (this._mode === 'new') void this._loadNewForm();
-    else if (this._taskId) void this._loadDetail(this._taskId);
   }
 
   private _followStore(): void {
@@ -909,19 +919,28 @@ class ScheduleEditor implements ScheduleEditorController {
     const mySeq = ++this._seq;
     const res = await this._store.fetchTaskDetail(id);
     if (this._disposed || mySeq !== this._seq || this._taskId !== id) return;
+    this._loading = false;
     if (res.ok) {
       this._detail = res.detail;
       this._mode = 'view';
+      this._notice = null;
       this._paint();
     } else if (res.gone) {
       this._panelCtx?.api.close();
+    } else if (!this._detail) {
+      this._notice = { tone: 'err', message: res.error };
+      this._paint();
     }
   }
 
   private async _loadDetail(id: string): Promise<void> {
     const mySeq = ++this._seq;
+    this._loading = true;
+    if (!this._detail) this._notice = null;
+    this._paint();
     const res = await this._store.fetchTaskDetail(id);
     if (this._disposed || mySeq !== this._seq || this._taskId !== id) return;
+    this._loading = false;
     if (res.ok) {
       this._detail = res.detail;
       if (this._mode === 'edit' && !res.detail.locked) {
@@ -959,8 +978,12 @@ class ScheduleEditor implements ScheduleEditorController {
 
   private async _loadNewForm(): Promise<void> {
     const mySeq = ++this._seq;
+    this._loading = true;
+    this._notice = null;
+    this._paint();
     const res = await this._store.fetchNewForm();
     if (this._disposed || mySeq !== this._seq || this._mode !== 'new') return;
+    this._loading = false;
     if (res.ok) {
       this._detail = res.detail;
       this._formValues = this._formRead = initialFormValues(this._detail, this._ctx.topics.list(), this._ctx.topics.active()?.id);
@@ -970,6 +993,12 @@ class ScheduleEditor implements ScheduleEditorController {
       this._notice = { tone: 'err', message: res.error };
     }
     this._paint();
+  }
+
+  private _retryLoad(): void {
+    if (this._loading || this._detail) return;
+    if (this._mode === 'new') void this._loadNewForm();
+    else if (this._taskId) void this._loadDetail(this._taskId);
   }
 
   private async _handleOp(action: SchedulePanelAction, tags?: readonly string[]): Promise<void> {
@@ -1134,7 +1163,17 @@ class ScheduleEditor implements ScheduleEditorController {
   }
 
   private _paintBody(nowMs: number): TemplateResult | typeof nothing {
-    if (!this._detail) return html`<div class="tp-empty">${tr('common.loading')}</div>`;
+    if (!this._detail) {
+      if (this._loading) return html`<div class="tp-empty">${tr('common.loading')}</div>`;
+      return html`<div class="tp-empty tp-retry">
+        <button
+          type="button"
+          class="fh-btn fh-btn--secondary"
+          data-tp-act="retry"
+          @click=${() => this._retryLoad()}
+        >${tr('common.retry')}</button>
+      </div>`;
+    }
     const topics = this._ctx.topics.list();
     const isForm = this._mode === 'new' || (this._mode === 'edit' && !this._detail.locked);
     if (isForm && this._formValues) {
