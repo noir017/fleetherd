@@ -757,7 +757,10 @@ a remark about today's file. The base picker belongs to the three comparisons an
 
 An empty comparison says which one is empty and what it was compared against, and offers **See
 commits** rather than leaving the right half of the window blank; a directory that is not inside a
-repository says so in the middle of the window instead of reading as a failed request. On a wide
+repository says so in the middle of the window instead of reading as a failed request. A comparison
+reports no changes only when its status was read completely: if the status request fails, only the
+error notice is shown; if the change list is truncated, only the truncation warning is shown
+(alongside any partial files returned), without saying there are no changes. On a wide
 window the first file of a comparison opens by itself; a turn's own changes and a phone's list wait
 to be picked, because a phone's two columns are stacked there and an opened file would push the
 list out of sight.
