@@ -645,4 +645,25 @@ describe('topics/tree', () => {
     expect(needsGroup(main, { ...view, onScreen: ['i'] })).toBeNull();
     expect(needsGroup({ ...main, iterate: undefined }, view)).toBeNull();
   });
+
+  it('does not fold an iteration main topic for finished history while filtering', () => {
+    const main = makeTopic({
+      id: 'i',
+      title: 'Iteration · sample-app',
+      iterate: {
+        id: 'abc123',
+        role: 'main',
+        row: { status: 'running', phase: 'rest', subagents: { total: 3, running: 0, finished: 3 } },
+      } as unknown as Topic['iterate'],
+    });
+    const view = { topics: [main], activeTopicId: '', onScreen: [], now: 1 };
+    const forest = buildTopicForest(view);
+    const unfiltered = buildTopicRows(forest, view, {}, null);
+    expect(unfiltered.rows[0]?.shut).toBe(true);
+    expect(unfiltered.rows[0]?.kids).toBe(0);
+
+    const filtered = buildTopicRows(forest, view, {}, { q: 'sample-app', sel: {}, sort: '', dir: '', open: false });
+    expect(filtered.filtering).toBe(true);
+    expect(filtered.rows[0]?.shut).toBe(false);
+  });
 });

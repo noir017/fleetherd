@@ -160,6 +160,7 @@ export function createTreeWalker(
   activeTopicId: string,
   folded: Readonly<Record<string, boolean>>,
   hidden: readonly string[] = [],
+  filtering = false,
 ): TreeWalker {
   const { byId, kids } = tree;
   const forks = tree.forks ?? {};
@@ -173,7 +174,7 @@ export function createTreeWalker(
     if (seen[t.id]) return;
     seen[t.id] = true;
     const ch = kids[t.id] ?? [];
-    const hasIterFinished = t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0;
+    const hasIterFinished = !filtering && t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0;
     const shut = (ch.length > 0 || hasIterFinished) && folded[t.id] !== false && !open[t.id];
     rows.push({
       t,
@@ -660,7 +661,7 @@ export function buildTopicRows(
   const open = olderOpen || filtering;
   const hidden = open ? [] : olderIds.filter((id) => id !== view.activeTopicId);
   const { forks, loose } = releaseForks(forest, pinned, view);
-  const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden);
+  const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden, filtering);
   let older: OlderProposals | null = null;
   for (const p of pinned) {
     if (olderIds.length && !filtering && !older && p.id === olderIds[0]) {
