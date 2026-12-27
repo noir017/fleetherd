@@ -76,6 +76,7 @@ something in, as closing its tab does.
 - **Name**: the directory's unless you give it one, with a number where another iteration has that already.
 - **Daily summary**: at what time it comes.
 - **Stop when quota is down to**: 30% unless you change it, and 0 never stops.
+- **Daily token budget**: off (unlimited) by default. Counts reported tokens across all turns of the iteration per calendar day in the gateway's schedule timezone (resetting at 00:00). Leave blank for unlimited (`0` is not allowed). Only you can set, raise, or clear it on the web UI page—agents cannot change it. Once today's reported usage reaches the budget, no new picking, queued jobs, scheduled items, or routines start until midnight; in-flight jobs finish normally (extra tokens are tracked separately), and accepting waiting jobs, handling blocked items, and main-topic chat remain available. Sending a waiting job back saves your feedback and waits for budget before starting rework.
 
 **Create** opens the main topic and shows the **Direction**. If you left it empty, the main agent reads
 the project now and the draft appears there. In its topic it also lists the commands the project checks
@@ -489,7 +490,7 @@ Everything only you can do stays on the page, whoever asks for it.
 
 ### Having an agent change it
 
-Everything under **Settings** an agent can change for you, and set up, start or go on with an iteration too. Say it to the
+Everything under **Settings** except **Daily token budget** an agent can change for you, and set up, start or go on with an iteration too. Say it to the
 one you are talking with, in any topic, or to the main agent in the main topic: *two jobs at a time, never wait for quota,
 and let src and test go in by themselves*. It runs
 

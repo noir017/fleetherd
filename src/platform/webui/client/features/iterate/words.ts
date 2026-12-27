@@ -89,7 +89,7 @@ export function iterateCanGo(row: IteratePanelRow): boolean {
   if (row.status !== 'running' || !row.wait) return false;
   // Not a wait of the loop's own: it has jobs looked for, where there is something to look for or to write out.
   if (byClock(row)) return row.phase === 'rest' && row.canPick === true;
-  return row.wait.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
+  return row.wait.until !== undefined && row.wait.why !== 'quota' && row.wait.why !== 'budget' && (row.wait.why === 'retry' || row.phase === 'rest');
 }
 
 /** It waits for a time that was set, when to look for jobs, its hours, or that of a job; or it looks for none by itself. */
@@ -139,6 +139,7 @@ const PAUSES = {
 
 const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why'], MessageKey>>> = {
   quota: 'iter.wait.quota',
+  budget: 'iter.wait.budget',
   retry: 'iter.wait.retry',
   quiet: 'iter.wait.quiet',
   none: 'iter.wait.none',

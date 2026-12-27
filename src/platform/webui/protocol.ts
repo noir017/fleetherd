@@ -573,6 +573,12 @@ const IteratePart = z.string().trim().min(1).max(8000);
 /** Up to the end of 2099. */
 const IterateTime = z.number().int().min(0).max(4_102_444_800_000);
 
+/** Person-only settings accepted from the web UI page (security invariant 6). */
+const IteratePageSettingsFields = IterateSettingsFields.extend({
+  /** `null` clears the daily limit; 0 is rejected to avoid stop-vs-unlimited ambiguity. */
+  dailyTokenBudget: z.number().int().min(1).max(1_000_000_000_000).nullable().optional(),
+}).strict();
+
 export const IterateNewRequestSchema = z
   .object({
     name: IterateName.optional(),
@@ -580,13 +586,13 @@ export const IterateNewRequestSchema = z
     dir: z.string().min(1).max(4096),
     inPlace: z.boolean().optional(),
     roles: IterateRoles.optional(),
-    settings: IterateSettingsFields.optional(),
+    settings: IteratePageSettingsFields.optional(),
     direction: IterateDirection.optional(),
   })
   .strict();
 
 export const IterateEditRequestSchema = z
-  .object({ id: IterateId, name: IterateName.optional(), roles: IterateRoles.optional(), settings: IterateSettingsFields.optional() })
+  .object({ id: IterateId, name: IterateName.optional(), roles: IterateRoles.optional(), settings: IteratePageSettingsFields.optional() })
   .strict();
 
 /** The judgements under the direction: the one file a page writes here, checked like any (security invariant 9). */

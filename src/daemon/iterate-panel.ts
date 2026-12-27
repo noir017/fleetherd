@@ -247,6 +247,7 @@ async function detailOf(service: IterateService, it: Iteration, taskName: TaskNa
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),
+    ...(service.holdsNow ? { holds: service.holdsNow(it) } : {}),
     createdAt: it.createdAt,
   };
 }
@@ -334,7 +335,7 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
 /** All of it does not wait any longer; or one job alone, unless that is over. */
 function goOn(service: IterateService, it: Iteration, n: number | undefined, say: SayErr): IteratePanelError | undefined {
   if (n !== undefined && !lineOf(it, n)) return { ok: false, error: say('err.stale'), conflict: true };
-  service.dispatch(it.id, { type: 'go', ...(n !== undefined ? { n } : {}) });
+  service.dispatch(it.id, { type: 'go', ...(n !== undefined ? { n } : {}), tz: service.deps.tz });
   return undefined;
 }
 

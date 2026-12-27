@@ -99,6 +99,8 @@ export type EntryWait =
   /** It does not say what it changes, so it is done by itself; `n`: that one under way does not. */
   | { why: 'alone'; n?: number }
   | { why: 'quota'; until?: number }
+  /** Daily token budget has been reached until next midnight in gateway timezone. */
+  | { why: 'budget'; until: number }
   /** The hours it works in. */
   | { why: 'hours'; until: number }
   /** An agent added it, and the loop takes its time after jobs that came to nothing. */
@@ -118,6 +120,8 @@ export interface HandOutFacts {
   slowUntil?: number;
   /** Until then nothing is but what has a time of its own: it is not within the hours. */
   closedUntil?: number;
+  /** Until then nothing new is begun: today's daily token budget has been reached. */
+  budgetUntil?: number;
   /** Several are done at a time. */
   several?: boolean;
   /** This one has to be over before any other is begun, whatever they change (`holdsAll`). */
@@ -185,6 +189,7 @@ export function waitOf(entry: EntryBase, all: readonly EntryBase[], facts: WaitF
   if (held) return held;
   if (facts.draft) return { why: 'draft' };
   if (facts.paused) return { why: 'paused' };
+  if (facts.budgetUntil !== undefined && facts.budgetUntil > facts.now) return { why: 'budget', until: facts.budgetUntil };
   if (shut(entry, facts)) return { why: 'hours', until: facts.closedUntil! };
   if (rests(entry, facts)) return { why: 'rest', until: facts.slowUntil };
   if (facts.quotaUntil !== undefined && facts.quotaUntil > facts.now) return { why: 'quota', until: facts.quotaUntil };
@@ -201,6 +206,7 @@ export const nextUp = (entries: readonly EntryBase[], facts: HandOutFacts): Entr
  * way, however many there are, for one of them has to be done by itself.
  */
 export function handedOut(entries: readonly EntryBase[], facts: HandOutFacts): { next?: EntryBase; alone?: true } {
+  if (facts.budgetUntil !== undefined && facts.budgetUntil > facts.now) return {};
   const ahead: EntryBase[] = [];
   for (const e of inOrder(entries, facts.now)) {
     if (e.state !== 'queued' || shut(e, facts) || rests(e, facts)) continue;

@@ -177,6 +177,8 @@ export interface IterateSettings {
   lines?: 1 | 2 | 3;
   /** Absent: every job is checked. `some`: the main agent may say that a simple one is not. `none`: none is. `needsCheck` alone goes by it (iterate-check.ts; security invariant 6). */
   verify?: 'some' | 'none';
+  /** Daily token budget in the gateway's schedule zone. Absent: unlimited. Only settable by the person on the page (security invariant 6). */
+  dailyTokenBudget?: number;
 }
 
 /** `perDay` and `max` count what the main agent finds by itself: nothing a person wrote, no routine, and nothing a scheduled task brought. */
@@ -195,7 +197,12 @@ export interface IterateHours {
 }
 
 /** A change of them, as the page sends it: what is emptied, `false` or `null` is taken away. */
-export type IterateSettingsChange = Omit<Partial<IterateSettings>, 'afterAuto' | 'hours' | 'verify'> & { afterAuto?: boolean; hours?: IterateHours | null; verify?: IterateSettings['verify'] | 'all' };
+export type IterateSettingsChange = Omit<Partial<IterateSettings>, 'afterAuto' | 'hours' | 'verify' | 'dailyTokenBudget'> & {
+  afterAuto?: boolean;
+  hours?: IterateHours | null;
+  verify?: IterateSettings['verify'] | 'all';
+  dailyTokenBudget?: number | null;
+};
 
 export interface IterateRules {
   work?: string;
@@ -601,7 +608,7 @@ export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
  * `turn` with a time and no role: the next job is not to be begun before that. `queue`: another iteration is
  * merging into the project. `stopped`: of one line alone, until the person has it go on.
  */
-export type WaitWhy = IterateStatus | 'stopped' | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | 'rough' | 'queue' | RestWhy;
+export type WaitWhy = IterateStatus | 'stopped' | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'budget' | 'hours' | 'look' | 'rough' | 'queue' | RestWhy;
 
 export interface NewIteration {
   id: string;
@@ -653,9 +660,10 @@ export function newIteration(input: NewIteration, now: number): Iteration {
 
 /** An emptied command is none at all, a blank line is no check, and what limits nothing is no limit. */
 export function settingsWith(now: IterateSettings, change: IterateSettingsChange = {}): IterateSettings {
-  const { setup, checks, paths, only, look, hours, after, afterAuto, verify, lines, ...rest } = { ...now, ...change };
+  const { setup, checks, paths, only, look, hours, after, afterAuto, verify, lines, dailyTokenBudget, ...rest } = { ...now, ...change };
   const places = (list: readonly string[] = []): string[] => [...new Set(list.flatMap((p) => projectPath(p) ?? []))];
   const [own, bounds] = [places(paths), places(only)];
+  const budget = positiveInt(dailyTokenBudget);
   return {
     ...rest,
     ...(look && !(look.when === 'always' && look.perDay === undefined) ? { look } : {}),
@@ -668,7 +676,14 @@ export function settingsWith(now: IterateSettings, change: IterateSettingsChange
     ...(after?.trim() ? { after: after.trim(), ...(afterAuto ? { afterAuto: true } : {}) } : {}),
     ...(lines && lines > 1 ? { lines } : {}),
     ...(verify === 'some' || verify === 'none' ? { verify } : {}),
+    ...(budget ? { dailyTokenBudget: budget } : {}),
   };
+}
+
+function positiveInt(n: number | null | undefined): number | undefined {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return undefined;
+  const whole = Math.floor(n);
+  return whole > 0 ? whole : undefined;
 }
 
 /** In place each job goes on by itself, unchecked, and nobody looks for more, until the person has it otherwise. */

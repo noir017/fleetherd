@@ -230,6 +230,7 @@ const IterationSchema = z
         afterAuto: z.literal(true).optional(),
         lines: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
         verify: z.enum(['some', 'none']).optional(),
+        dailyTokenBudget: z.number().int().min(1).optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),
@@ -307,6 +308,7 @@ const IterationSchema = z
         since: z.number(),
         roles: z.object({ main: TallySchema.optional(), worker: TallySchema.optional(), reviewer: TallySchema.optional() }).strict(),
         other: TallySchema.optional(),
+        daily: z.array(z.object({ day: z.string(), spent: TallySchema }).strict()).optional(),
       })
       .strict()
       .optional(),

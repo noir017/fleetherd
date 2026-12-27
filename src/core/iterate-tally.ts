@@ -46,7 +46,32 @@ export interface TotalSpent {
   roles: Partial<Record<'main' | 'worker' | 'reviewer', Tally>>;
   /** Turns of no job's: telling the main agent of a result, the status page, a talk with the person. */
   other?: Tally;
+  /** Per-day totals in the gateway's schedule zone (`YYYY-MM-DD`), newest last. */
+  daily?: DailySpent[];
 }
+
+export interface DailySpent {
+  /** `YYYY-MM-DD` in the gateway's schedule zone. */
+  day: string;
+  spent: Tally;
+}
+
+export interface DailyBudgetStatus {
+  day: string;
+  /** Configured daily token limit, absent when unlimited. */
+  limit?: number;
+  /** Reported total tokens for `day`. */
+  used: number;
+  /** At least one turn on `day` did not report tokens, or reported only partial tokens. */
+  incomplete: boolean;
+  /** True when a positive limit is configured and `used >= limit`. */
+  reached: boolean;
+  /** Tokens reported beyond `limit` once reached (0 otherwise). */
+  over: number;
+}
+
+/** How many recent days of per-day usage are kept in state. */
+export const DAILY_KEPT = 30;
 
 export const NO_TURNS: Tally = { turns: 0, agents: 0 };
 
@@ -75,6 +100,32 @@ function plus(a: Tally, b: Tally): Tally {
 /** The whole iteration, whoever's turns they were. */
 export function wholeOf({ roles }: TotalSpent): Tally {
   return addUp([roles.main, roles.worker, roles.reviewer]);
+}
+
+/** Add one turn's tally into the bucket for `day`, keeping the latest `DAILY_KEPT` days. */
+export function addDailySpent(daily: readonly DailySpent[] | undefined, day: string, one: Tally): DailySpent[] {
+  const rest = daily ?? [];
+  const idx = rest.findIndex((d) => d.day === day);
+  const next = idx >= 0
+    ? rest.map((d, i) => (i === idx ? { day, spent: addUp([d.spent, one]) } : d))
+    : [...rest, { day, spent: one }].sort((a, b) => a.day.localeCompare(b.day));
+  return next.slice(-DAILY_KEPT);
+}
+
+/** Usage tally recorded for a single calendar day (`YYYY-MM-DD`), if any. */
+export function daySpentOf(spent: TotalSpent | undefined, day: string): Tally | undefined {
+  return spent?.daily?.find((d) => d.day === day)?.spent;
+}
+
+/** Budget evaluation for `day` against an optional positive token `limit`. */
+export function dailyBudgetStatus(spent: TotalSpent | undefined, limit: number | undefined, day: string): DailyBudgetStatus {
+  const tally = daySpentOf(spent, day);
+  const used = tally?.tokens?.total ?? 0;
+  const incomplete = tally?.tokensShort === true;
+  const cap = limit !== undefined && limit > 0 ? limit : undefined;
+  const reached = cap !== undefined && used >= cap;
+  const over = reached && cap !== undefined ? Math.max(0, used - cap) : 0;
+  return { day, ...(cap !== undefined ? { limit: cap } : {}), used, incomplete, reached, over };
 }
 
 /**

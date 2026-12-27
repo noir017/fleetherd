@@ -1,7 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate } from './i18n/iterate.js';
 import { addEntry, type Draft } from './iterate-entries.js';
-import { comeDue, lookable, lookDue, nextOf, roomFor, type Due } from './iterate-when.js';
+import { budgetUntil, comeDue, lookable, lookDue, nextOf, roomFor, type Due } from './iterate-when.js';
 import { ITERATE, type IterateRoutine, type Iteration } from './iterate.js';
 import { formatInZone } from './schedule.js';
 
@@ -26,7 +26,8 @@ const dealtWith = (r: IterateRoutine): number => Math.max(r.since, r.last?.plann
 export function dueNow(it: Iteration, tz: string, now: number, locale: Locale): DueNow | undefined {
   const { status, routines = [] } = it;
   if (status !== 'running' && status !== 'paused') return undefined;
-  const why = ({ missed }: Due): 'missed' | 'paused' | undefined => (status === 'paused' ? 'paused' : missed && 'missed');
+  const budget = budgetUntil(it, tz, now) !== undefined;
+  const why = ({ missed }: Due): 'missed' | 'paused' | undefined => (status === 'paused' || budget ? 'paused' : missed && 'missed');
   const come = routines.flatMap((r): DueRoutine[] => {
     const due = r.off ? undefined : comeDue(r.cron, tz, dealtWith(r), now);
     if (!due) return [];
@@ -35,14 +36,14 @@ export function dueNow(it: Iteration, tz: string, now: number, locale: Locale): 
     return [{ id: r.id, planned, ...(skipped ? { skipped } : { said }) }];
   });
   const due = lookDue(it, tz, now);
-  const skipped = due && lookSkipped(it, due, tz);
+  const skipped = due && lookSkipped(it, due, tz, now);
   if (!come.length && !skipped) return undefined;
   return { routines: come, ...(due && skipped ? { look: { planned: due.planned, skipped } } : {}) };
 }
 
 /** Why a time to look for jobs goes by without that. Not that it is late where the hours had not let it in the first place. */
-function lookSkipped(it: Iteration, { planned, missed }: Due, tz: string): NonNullable<DueNow['look']>['skipped'] | undefined {
-  if (it.status === 'paused') return 'paused';
+function lookSkipped(it: Iteration, { planned, missed }: Due, tz: string, now: number): NonNullable<DueNow['look']>['skipped'] | undefined {
+  if (it.status === 'paused' || budgetUntil(it, tz, now) !== undefined) return 'paused';
   if (!lookable(it.settings.hours, tz, planned)) return 'hours';
   if (missed) return 'missed';
   return roomFor(it) === 0 ? 'full' : undefined;

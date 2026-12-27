@@ -123,6 +123,8 @@ function waitWords(wait: EntryWait | undefined, at: (epoch: number) => string, t
     case 'quota':
     case 'rest':
       return wait.until === undefined ? t(`jobs.wait.${wait.why}Open`) : t(`jobs.wait.${wait.why}`, { at: at(wait.until) });
+    case 'budget':
+      return t('jobs.wait.budget', { at: at(wait.until) });
     case 'hours':
       return t('jobs.wait.hours', { at: at(wait.until) });
     case 'line':

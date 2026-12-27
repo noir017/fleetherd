@@ -18,6 +18,7 @@ import type {
   ShelfState,
   WaitWhy,
 } from '../core/iterate.js';
+import type { IterateHold } from '../core/iterate-due.js';
 import type { EntrySource, EntryState, EntryWait } from '../core/iterate-list.js';
 import type { BriefStep } from '../core/iterate-record.js';
 import type { Tally, TotalSpent } from '../core/iterate-tally.js';
@@ -1034,6 +1035,8 @@ export interface IteratePanelDetail {
   recent: IterateRecord[];
   /** Absent until a turn was counted, for one from before that was done. */
   spent?: TotalSpent;
+  /** All active blocking holds on the iteration right now. */
+  holds?: IterateHold[];
   createdAt: number;
 }
 

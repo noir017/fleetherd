@@ -445,7 +445,7 @@ class IterateEditor implements IterateEditorController {
     const values = id ? detail && valuesOf(detail) : this._values;
     if (!form || !values) return null;
     const beside = besideOf(this._store.list().rows, { id, host: values.host, dir: values.dir });
-    return { id, form, values, beside, ...(detail ? { roles: detail.roles, branch: detail.row.project.branch } : {}) };
+    return { id, form, values, beside, ...(detail ? { roles: detail.roles, branch: detail.row.project.branch, detail } : {}) };
   }
 
   /** `read` and `save` are the gateway's of one that is there. A new one is nowhere but in the form until it is made. */

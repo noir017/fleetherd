@@ -463,6 +463,7 @@ export const en = {
   'iter.wait.queue': 'Waits for another iteration to finish merging',
   'iter.wait.busy': 'Waiting for {who} to finish something',
   'iter.wait.quota': '{who} is short of quota, goes on at {time}',
+  'iter.wait.budget': 'Daily token budget reached, resumes at {time}',
   'iter.wait.retry': 'Something went wrong, tries again at {time}',
   'iter.wait.quiet': 'Waiting for you to finish, goes on at {time}',
   'iter.wait.none': 'Found nothing worth doing, looks again at {time}',

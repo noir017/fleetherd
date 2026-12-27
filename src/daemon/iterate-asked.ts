@@ -178,6 +178,8 @@ function modelsOf(ctx: AskedDeps, source: CrossSessionSource): Models {
 function read(typed: IterateTyped, now: Parameters<typeof readTyped>[1], ctx: AskedDeps): SettingsEdit {
   const r = readTyped(typed, now, localeOf(ctx.config));
   if (!r.ok) throw new Error(r.error);
+  // Security invariant 6: dailyTokenBudget may only be set, raised, or cleared by a person on the page.
+  if (r.edit.settings?.dailyTokenBudget !== undefined) throw new Error('dailyTokenBudget can only be changed on the web UI settings page');
   return r.edit;
 }
 

@@ -191,6 +191,14 @@ class Sheet implements SettingSheet {
     const { _setting: setting } = this;
     this._problem = setting.problem?.(draft, this._now, choice ?? this._choice) ?? (choice === undefined ? this._halfTyped() : undefined);
     if (this._problem) return this._showProblem();
+    const ask = setting.confirm?.(draft, this._now);
+    if (ask) {
+      const { doc, overlays } = this._deps;
+      this._asking = true;
+      const yes = await openConfirmDialog({ title: ask.title, body: ask.body, confirmLabel: ask.confirmLabel, cancelLabel: tr('common.cancel'), danger: true, doc, overlays });
+      this._asking = false;
+      if (this._closed || !yes) return;
+    }
     this._trying = choice;
     this._busy = true;
     this._failed = this._theirs = null;

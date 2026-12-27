@@ -1,8 +1,9 @@
 import type { QuotaPool } from '../types.js';
 import { byAgent, handedOut, lowStock, redoBeside, waitOf, type HandOutFacts, type WaitFacts } from './iterate-list.js';
 import { docsOnly } from './iterate-merging.js';
-import { closedUntil, lookingOf, roomFor, type Looking } from './iterate-when.js';
+import { budgetUntil, closedUntil, lookingOf, roomFor, type Looking } from './iterate-when.js';
 import {
+  DESKS,
   holdsAll,
   idle,
   inPlace,
@@ -43,6 +44,37 @@ export interface Facts {
 }
 
 export type Wait = { do: 'wait'; why: WaitWhy; role?: Desk; until?: number };
+
+/** One active reason the iteration is currently prevented from starting new work. */
+export type HoldWhy = 'ended' | 'draft' | 'paused' | 'machine' | 'budget' | 'hours' | 'quota' | 'fruitless' | 'none' | 'trouble';
+
+export interface IterateHold {
+  why: HoldWhy;
+  until?: number;
+  role?: Desk;
+}
+
+/** All active blocking holds on the iteration right now, so coexisting holds remain visible together. */
+export function holdsOf(it: Iteration, facts: Facts, now: number): IterateHold[] {
+  const holds: IterateHold[] = [];
+  if (it.status === 'ended') holds.push({ why: 'ended' });
+  else if (it.status === 'draft') holds.push({ why: 'draft' });
+  else if (it.status === 'paused') holds.push({ why: 'paused' });
+  if (facts.offline) holds.push({ why: 'machine' });
+  const tz = facts.tz ?? 'UTC';
+  const budget = budgetUntil(it, tz, now);
+  if (budget !== undefined) holds.push({ why: 'budget', until: budget });
+  const closed = closedUntil(it.settings.hours, tz, now);
+  if (closed !== undefined) holds.push({ why: 'hours', until: closed });
+  for (const role of DESKS) {
+    const quota = facts.quotaUntil?.[role];
+    if (quota !== undefined && quota > now) holds.push({ why: 'quota', role, until: quota });
+  }
+  const slow = slowed(it, now);
+  if (slow !== undefined) holds.push({ why: 'fruitless', until: slow });
+  if (it.rest && it.rest.until > now) holds.push({ why: it.rest.why, until: it.rest.until });
+  return holds;
+}
 
 export type Step =
   /** Nothing to do before `until`, or before something happens. */
@@ -118,7 +150,7 @@ function clearStep(it: Iteration, facts: Facts): Step {
 }
 
 /** Jobs are not picked at once with these, and the first picking is what puts the main topic in the project. */
-const unseated = (it: Iteration): boolean => it.mainSince === undefined && !it.pick && (it.settings.look ?? it.settings.hours) !== undefined;
+const unseated = (it: Iteration): boolean => it.mainSince === undefined && !it.pick && (it.settings.look ?? it.settings.hours ?? it.settings.dailyTokenBudget) !== undefined;
 
 const seatStep = (facts: Facts): Step => (facts.busy?.main ? { do: 'wait', why: 'busy', role: 'main' } : { do: 'seat' });
 
@@ -169,8 +201,17 @@ const isDoc = (f: string): boolean => docsOnly([f]);
 function handOut(it: Iteration, now: number, tz: string): HandOutFacts {
   const slowUntil = slowed(it, now);
   const closed = closedUntil(it.settings.hours, tz, now);
+  const budget = budgetUntil(it, tz, now);
   const behind = holdsAll(it)?.n;
-  return { now, isDoc, ...(behind !== undefined ? { behind } : {}), ...(slowUntil !== undefined ? { slowUntil } : {}), ...(closed !== undefined ? { closedUntil: closed } : {}), ...(several(it) ? { several: true } : {}) };
+  return {
+    now,
+    isDoc,
+    ...(behind !== undefined ? { behind } : {}),
+    ...(slowUntil !== undefined ? { slowUntil } : {}),
+    ...(closed !== undefined ? { closedUntil: closed } : {}),
+    ...(budget !== undefined ? { budgetUntil: budget } : {}),
+    ...(several(it) ? { several: true } : {}),
+  };
 }
 
 /** A line has nothing to do, and may: with little quota left there is one job at a time, and with too many that wait for the person none beside those there are. */
@@ -195,6 +236,8 @@ function takenUp(it: Iteration, out: HandOutFacts): { next?: Pick<IterateEntry, 
   for (const e of it.entries) {
     // It only has to get through: it is not a new one, whatever the hours.
     if (e.shelf !== 'rework') continue;
+    // A person-triggered send-back waits for daily budget rather than starting immediately.
+    if (e.rework === 'back' && out.budgetUntil !== undefined && out.budgetUntil > out.now) continue;
     const can = redoBeside(e, it.entries, isDoc);
     if (can === 'yes') return { next: e };
     if (can === 'alone') return { alone: true };
@@ -211,12 +254,14 @@ function nextJob(it: Iteration, facts: Facts, now: number): Step {
   const quota = facts.quotaUntil?.worker;
   if (next && quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: 'worker', until: quota };
   if (next) return { do: 'begin', n: next.n };
+  if (out.budgetUntil !== undefined && out.budgetUntil > now) return { do: 'wait', why: 'budget', until: out.budgetUntil };
   return queued.length ? heldUp(it, queued, out) : { do: 'wait', why: 'turn' };
 }
 
 /** What all that is queued waits for, in one: what the loop has them wait for, before what they have of their own. */
 function heldUp(it: Iteration, queued: readonly IterateEntry[], out: HandOutFacts): Step {
   const waits = queued.map((e) => waitOf(e, it.entries, { ...out, free: true, paused: false }));
+  if (waits.some((w) => w?.why === 'budget')) return { do: 'wait', why: 'budget', until: out.budgetUntil! };
   if (waits.some((w) => w?.why === 'hours')) return { do: 'wait', why: 'hours', until: out.closedUntil! };
   if (out.slowUntil !== undefined && queued.some(byAgent)) return { do: 'wait', why: 'fruitless', until: out.slowUntil };
   const times = waits.flatMap((w) => (w?.why === 'time' ? [w.until] : []));
@@ -258,6 +303,8 @@ function heard(it: Iteration, at: number): number | undefined {
 function pickStep(it: Iteration, facts: Facts, now: number): Step {
   if (it.pick) return it.pick.turn ? turnStep(it, it.pick.turn, facts, now) : { do: 'wait', why: 'turn' };
   const tz = facts.tz ?? 'UTC';
+  const budget = budgetUntil(it, tz, now);
+  if (budget !== undefined) return { do: 'wait', why: 'budget', until: budget };
   const looking = lookingOf(it, tz, now);
   const rough = it.entries.filter((e) => e.state === 'rough');
   // What was put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.

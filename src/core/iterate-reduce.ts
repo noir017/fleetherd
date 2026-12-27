@@ -64,8 +64,10 @@ import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from 
 import { cameIn, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { dropRoutine, fromNow, setRoutine, takeDue, type DueNow } from './iterate-routine.js';
 import { joined, oneLine } from './iterate-text.js';
+import { addDailySpent } from './iterate-tally.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
-import { roomFor, roomLeft } from './iterate-when.js';
+import { budgetUntil, roomFor, roomLeft } from './iterate-when.js';
+import { formatDay } from './schedule.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -99,7 +101,7 @@ export type IterateEvent =
   | { type: 'resume' }
   | { type: 'end' }
   /** Do not wait any longer, and look for jobs now, whatever the settings say of that; with a number that job alone goes on. */
-  | { type: 'go'; n?: number }
+  | { type: 'go'; n?: number; tz?: string }
   /** The person clears the main agent's talk with them, or has a draft begun again; `done`: with `/clear`, which did it already. Answer: `renewed`. */
   | { type: 'clear'; done?: true }
   /** `n` here and below, for one of a job's two desks: that job. Without it the one there is; where there are several it is none. */
@@ -172,7 +174,7 @@ export type IterateEvent =
   /** What the person said in the main topic is with its agent, and before it how things stand; `lost`: it turned out not to be. */
   | { type: 'briefed'; lost?: true }
   /** A turn of one of its agents is over; `n` is the job whose topic it was in, or the picking. It may come after that has ended, from the turn that was stopped for it. */
-  | { type: 'used'; role: Desk; n?: number; used: TurnUsage }
+  | { type: 'used'; role: Desk; n?: number; used: TurnUsage; tz?: string }
   /** The conversation of an agent that owes an answer was cleared by hand: it no longer knows what it was told. */
   | { type: 'forgot'; role: Exclude<Desk, 'main'>; n?: number }
   | { type: 'sent'; gen: number; at?: number }
@@ -270,7 +272,7 @@ const ON: Handlers = {
     for (const owed of allOwed(d.it)) delete owed.notBefore;
     if (d.it.status !== 'running') return;
     waitNoMore(d.it);
-    if (!d.it.pick && toPick(d.it)) openPicking(d, d.it.settings.look ? { room: roomFor(d.it) } : {});
+    if (!d.it.pick && toPick(d.it) && budgetUntil(d.it, ev.tz ?? 'UTC', d.now) === undefined) openPicking(d, d.it.settings.look ? { room: roomFor(d.it) } : {});
   },
   clear: (d, ev) => {
     const drafts = d.it.status === 'draft';
@@ -1169,6 +1171,7 @@ function used(d: Draft, ev: Extract<IterateEvent, { type: 'used' }>): void {
   const spent = (it.spent ??= { since: d.now, roles: {} });
   const role = roleAt(ev.role);
   spent.roles[role] = addUp([spent.roles[role], one]);
+  spent.daily = addDailySpent(spent.daily, formatDay(d.now, ev.tz ?? 'UTC'), one);
   if (!spentWhere(d, ev, one)) spent.other = addUp([spent.other, one]);
 }
 
