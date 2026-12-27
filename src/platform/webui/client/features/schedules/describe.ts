@@ -1,4 +1,4 @@
-import type { SchedulePanelTask } from '../../../../workbench.js';
+import type { SchedulePanelRefusal, SchedulePanelTask } from '../../../../workbench.js';
 import { type MessageKey, t as tr } from '../../i18n/index.js';
 
 /**
@@ -290,4 +290,32 @@ export function taskStateWord(t: Pick<SchedulePanelTask, 'state' | 'running'>): 
   if (t.state === 'expired') return tr('sched.stateExpired');
   if (t.state === 'done') return tr('sched.stateDone');
   return tr('sched.statusActive');
+}
+
+function isFixedWindowRefusal(v: unknown): v is SchedulePanelRefusal {
+  if (!v || typeof v !== 'object') return false;
+  const r = v as Record<string, unknown>;
+  return (
+    r.code === 'fixed-window' &&
+    (r.kind === 'agent' || r.kind === 'bash') &&
+    typeof r.edited === 'boolean' &&
+    typeof r.expiresAt === 'number' &&
+    typeof r.tz === 'string'
+  );
+}
+
+export function formatScheduleRefusal(refusal: unknown, nowMs: number): string | undefined {
+  if (!isFixedWindowRefusal(refusal)) return undefined;
+  const stamp = formatStamp(refusal.expiresAt, nowMs, refusal.tz);
+  const zone = foreignZone({ tz: refusal.tz });
+  const until = zone ? tr('sched.inZone', { when: stamp, tz: zone }) : stamp;
+  const key: MessageKey =
+    refusal.kind === 'bash'
+      ? refusal.edited
+        ? 'taskPage.fixedWakeWindowEditErr'
+        : 'taskPage.fixedWakeWindowErr'
+      : refusal.edited
+        ? 'taskPage.fixedWindowEditErr'
+        : 'taskPage.fixedWindowErr';
+  return tr(key, { until });
 }

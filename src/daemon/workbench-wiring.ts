@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { AgentDef, Config } from '../config/schema.js';
 import type { ConversationRef } from '../core/conversation.js';
+import { ScheduleRefusalError } from '../core/schedule.js';
 import type { HistoryStore } from '../history/store.js';
 import type {
   HistoryPanel,
@@ -204,7 +205,8 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       if (!page) return { ok: false, error: `#${id} was removed just after this change` };
       return { ok: true, detail: page, tasks: list() };
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      const error = e instanceof Error ? e.message : String(e);
+      return e instanceof ScheduleRefusalError ? { ok: false, error, refusal: e.refusal } : { ok: false, error };
     }
   };
   return {
