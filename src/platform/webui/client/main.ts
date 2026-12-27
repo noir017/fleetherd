@@ -19,7 +19,8 @@ import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
 import { createDraftStore, NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
 import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
-import type { ComposerAttachment, ComposerTopicStatusBridge, DraftStore } from './features/topic/composer/types.js';
+import type { ComposerAttachment, ComposerTopicStatusBridge, DraftStore, UnsentStore } from './features/topic/composer/types.js';
+import { createUnsentStore } from './features/topic/composer/unsent.js';
 import {
   paintTopicEditorTexts,
   type TopicEditorElements,
@@ -205,6 +206,7 @@ interface AppRuntime {
   readonly icons: ClientIconsBundle;
   readonly storage: StorageService;
   readonly draftStore: DraftStore;
+  readonly unsentStore: UnsentStore;
   readonly overlays: OverlayManager;
   readonly commands: CommandRegistry;
   readonly keybindings: KeybindingService;
@@ -2291,6 +2293,7 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
     overlays,
     instanceId: boot.instance || 'web',
     drafts: rt.draftStore,
+    unsent: rt.unsentStore,
     getTopic: getTopicId,
     holdSend: () => {
       if (!isDraft(session)) return false;
@@ -3824,6 +3827,7 @@ function bootstrap(): void {
     icons,
     storage,
     draftStore: createDraftStore(),
+    unsentStore: createUnsentStore(),
     overlays,
     commands,
     keybindings,

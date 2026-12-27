@@ -12,7 +12,10 @@ import type {
   LocalBubbleState,
   SendBody,
   UnsentRecord,
+  UnsentStore,
 } from './types.js';
+
+export type { UnsentStore } from './types.js';
 
 export const UNSENT_STORAGE_KEY = 'aa_unsent';
 
@@ -113,6 +116,7 @@ export function framed(body: SendBody): Uint8Array {
 export interface UnsentDeps {
   readonly doc: Document;
   readonly storage: Storage | undefined;
+  readonly unsent?: UnsentStore;
   readonly getTopic: () => string;
   readonly topicById: (id: string) => ComposerTopic | undefined;
   readonly getEpoch: () => number;
@@ -155,31 +159,20 @@ function readRaw(storage: Storage | undefined, key: string): string | null {
   }
 }
 
-class UnsentControllerImpl implements UnsentController {
-  private readonly postFn: (path: string, body: unknown, tries?: number, limit?: number) => Promise<Response>;
-  private readonly nowFn: () => number;
-  private readonly outbox: Record<string, SendBody> = {};
-  private readonly unsent: Record<string, UnsentRecord>;
+export function createUnsentStore(
+  storage: Storage | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined,
+): UnsentStore {
+  const unsent: Record<string, UnsentRecord> = parseStoredUnsent(readRaw(storage, UNSENT_STORAGE_KEY));
 
-  constructor(private readonly deps: UnsentDeps) {
-    this.postFn = deps.postFn ?? post;
-    this.nowFn = deps.now ?? (() => Date.now());
-    this.unsent = parseStoredUnsent(readRaw(deps.storage, UNSENT_STORAGE_KEY));
-  }
-
-  hasOutbox(nonce: string): boolean {
-    return Boolean(this.outbox[nonce]);
-  }
-
-  private writeUnsent(nonce: string): void {
-    if (!this.deps.storage) return;
+  function writeUnsent(nonce: string): void {
+    if (!storage) return;
     try {
-      const parsed = JSON.parse(this.deps.storage.getItem(UNSENT_STORAGE_KEY) || 'null') as Record<
+      const parsed = JSON.parse(storage.getItem(UNSENT_STORAGE_KEY) || 'null') as Record<
         string,
         UnsentRecord
       > | null;
       const all: Record<string, UnsentRecord> = parsed && typeof parsed === 'object' ? parsed : {};
-      const r = this.unsent[nonce];
+      const r = unsent[nonce];
       if (r && r.x.length <= DRAFT_MAX) {
         all[nonce] = r;
       } else if (Object.prototype.hasOwnProperty.call(all, nonce)) {
@@ -187,25 +180,99 @@ class UnsentControllerImpl implements UnsentController {
       } else {
         return;
       }
-      const hasLeft = Object.keys(all).length > 0;
-      if (hasLeft) this.deps.storage.setItem(UNSENT_STORAGE_KEY, JSON.stringify(all));
-      else this.deps.storage.removeItem(UNSENT_STORAGE_KEY);
+      if (Object.keys(all).length > 0) storage.setItem(UNSENT_STORAGE_KEY, JSON.stringify(all));
+      else storage.removeItem(UNSENT_STORAGE_KEY);
     } catch {
       // Ignore storage errors.
     }
   }
 
+  function remove(nonce: string): UnsentRecord | undefined {
+    const r = unsent[nonce];
+    if (!r) return undefined;
+    delete unsent[nonce];
+    writeUnsent(nonce);
+    return r;
+  }
+
+  return {
+    get: (nonce) => unsent[nonce],
+    entries: () => Object.entries(unsent),
+    set(nonce, record) {
+      unsent[nonce] = record;
+      writeUnsent(nonce);
+    },
+    setState(nonce, state) {
+      const r = unsent[nonce];
+      if (!r || r.s === state) return;
+      r.s = state;
+      writeUnsent(nonce);
+    },
+    delete: remove,
+    forgetTopic(id) {
+      for (const nonce of Object.keys(unsent)) {
+        if (unsent[nonce]?.t === id) remove(nonce);
+      }
+    },
+    holdsFor: (id) => Object.values(unsent).some((rec) => rec?.t === id),
+    isAnswering: (id) => Object.values(unsent).some((rec) => rec?.t === id && rec.s !== 'failed' && !isCommand(rec.x)),
+    pruneTopics(known) {
+      for (const nonce of Object.keys(unsent)) {
+        const rec = unsent[nonce];
+        if (rec && !known[rec.t]) remove(nonce);
+      }
+    },
+    keepOnly(keep) {
+      for (const nonce of Object.keys(unsent)) {
+        const rec = unsent[nonce];
+        if (rec && !keep[rec.t]) delete unsent[nonce];
+      }
+      if (!storage) return;
+      try {
+        const parsed = JSON.parse(storage.getItem(UNSENT_STORAGE_KEY) || 'null') as Record<
+          string,
+          UnsentRecord
+        > | null;
+        const out: Record<string, UnsentRecord> = parsed && typeof parsed === 'object' ? parsed : {};
+        let kept = 0;
+        for (const nonce of Object.keys(out)) {
+          const rec = out[nonce];
+          if (!(rec && keep[rec.t])) delete out[nonce];
+          else kept++;
+        }
+        if (kept) storage.setItem(UNSENT_STORAGE_KEY, JSON.stringify(out));
+        else storage.removeItem(UNSENT_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+    },
+  };
+}
+
+class UnsentControllerImpl implements UnsentController {
+  private readonly postFn: (path: string, body: unknown, tries?: number, limit?: number) => Promise<Response>;
+  private readonly nowFn: () => number;
+  private readonly outbox: Record<string, SendBody> = {};
+  private readonly store: UnsentStore;
+
+  constructor(private readonly deps: UnsentDeps) {
+    this.postFn = deps.postFn ?? post;
+    this.nowFn = deps.now ?? (() => Date.now());
+    this.store = deps.unsent ?? createUnsentStore(deps.storage);
+  }
+
+  hasOutbox(nonce: string): boolean {
+    return Boolean(this.outbox[nonce]);
+  }
+
   dropUnsent(nonce: string): void {
-    if (!this.unsent[nonce]) return;
-    delete this.unsent[nonce];
-    this.writeUnsent(nonce);
+    this.store.delete(nonce);
   }
 
   retireLocalNonce(nonce: string): void {
     const pk = `p:${nonce}`;
     delete this.outbox[nonce];
-    const r = this.unsent[nonce];
-    this.dropUnsent(nonce);
+    const r = this.store.delete(nonce);
     if (r) this.deps.settleAdopted(r.t, r.x);
     this.moved(r, true);
     this.deps.transcript.removeElement(pk);
@@ -213,23 +280,23 @@ class UnsentControllerImpl implements UnsentController {
   }
 
   setLocal(nonce: string, state: LocalBubbleState): void {
-    const r = this.unsent[nonce];
+    const r = this.store.get(nonce);
     if (r && r.s !== state) {
       if (state === 'sent') {
-        delete this.unsent[nonce];
+        this.store.delete(nonce);
         this.deps.settleAdopted(r.t, r.x);
       } else {
-        r.s = state;
+        this.store.setState(nonce, state);
       }
-      this.writeUnsent(nonce);
       this.moved(r, state === 'sent');
     }
     if (this.deps.topicStatus.hasLocalPending(nonce)) {
       if (state === 'failed') {
         this.deps.topicStatus.removeLocalPending(nonce);
-        if (r && r.t === this.deps.getTopic()) {
+        const latest = this.store.get(nonce) ?? r;
+        if (latest && latest.t === this.deps.getTopic()) {
           const pk = `p:${nonce}`;
-          this.deps.transcript.setMessage(pk, localMsg(nonce, r));
+          this.deps.transcript.setMessage(pk, localMsg(nonce, latest));
           this.deps.transcript.paint(pk);
           this.deps.transcript.syncEmptyNote();
           this.deps.transcript.toBottom();
@@ -281,8 +348,7 @@ class UnsentControllerImpl implements UnsentController {
       s: 'sending',
       g: this.deps.getEpoch(),
     };
-    this.unsent[nonce] = record;
-    this.writeUnsent(nonce);
+    this.store.set(nonce, record);
 
     if (shouldQueueOptimistically(typed, this.deps.topicById(topicId))) {
       this.deps.topicStatus.addLocalPending({
@@ -306,24 +372,20 @@ class UnsentControllerImpl implements UnsentController {
   }
 
   showUnsent(topicId: string): void {
-    const list: string[] = [];
-    for (const nonce of Object.keys(this.unsent)) {
-      const rec = this.unsent[nonce];
+    const list: [string, UnsentRecord][] = [];
+    for (const [nonce, rec] of this.store.entries()) {
       if (
-        rec &&
         rec.t === topicId &&
         !this.deps.transcript.getMessage(`p:${nonce}`) &&
         !this.deps.topicStatus.hasLocalPending(nonce)
       ) {
-        list.push(nonce);
+        list.push([nonce, rec]);
       }
     }
     if (!list.length) return;
-    list.sort((a, b) => (this.unsent[a]?.at ?? 0) - (this.unsent[b]?.at ?? 0));
+    list.sort((a, b) => a[1].at - b[1].at);
     const stick = this.deps.transcript.atBottom();
-    for (const nonce of list) {
-      const rec = this.unsent[nonce];
-      if (!rec) continue;
+    for (const [nonce, rec] of list) {
       if (!this.outbox[nonce] && !rec.n.length) {
         this.outbox[nonce] = { topic: rec.t, text: rec.x, nonce };
       }
@@ -339,9 +401,8 @@ class UnsentControllerImpl implements UnsentController {
   settleUnsure(): void {
     const curTopic = this.deps.getTopic();
     const curEpoch = this.deps.getEpoch();
-    for (const nonce of Object.keys(this.unsent)) {
-      const rec = this.unsent[nonce];
-      if (rec && rec.t === curTopic && rec.s === 'unsure' && rec.g && rec.g === curEpoch) {
+    for (const [nonce, rec] of this.store.entries()) {
+      if (rec.t === curTopic && rec.s === 'unsure' && rec.g && rec.g === curEpoch) {
         this.setLocal(nonce, 'failed');
       }
     }
@@ -349,7 +410,7 @@ class UnsentControllerImpl implements UnsentController {
 
   adoptLegacy(msg: LegacyLocalMessage): boolean {
     const nonce = msg._nonce;
-    if (!nonce || this.unsent[nonce]) return false;
+    if (!nonce || this.store.get(nonce)) return false;
     const tpl = this.deps.doc.createElement('template');
     tpl.innerHTML = String(msg.html || '');
     const chipNodes = tpl.content.querySelectorAll('.files .chip');
@@ -357,15 +418,14 @@ class UnsentControllerImpl implements UnsentController {
     for (let i = 0; i < chipNodes.length; i++) {
       names.push(chipNodes[i]?.textContent ?? '');
     }
-    this.unsent[nonce] = {
+    this.store.set(nonce, {
       t: this.deps.getTopic(),
       x: String(msg._text || ''),
       n: names,
       at: Number(msg.at) || 0,
       s: 'failed',
       g: 0,
-    };
-    this.writeUnsent(nonce);
+    });
     return true;
   }
 
@@ -379,8 +439,7 @@ class UnsentControllerImpl implements UnsentController {
 
   discardLocal(nonce: string): void {
     delete this.outbox[nonce];
-    const r = this.unsent[nonce];
-    this.dropUnsent(nonce);
+    const r = this.store.delete(nonce);
     this.deps.transcript.drop(`p:${nonce}`);
     this.moved(r, false);
     this.deps.cacheSave();
@@ -391,8 +450,7 @@ class UnsentControllerImpl implements UnsentController {
     this.deps.topicStatus.removeLocalPending(msg.nonce);
     const pk = `p:${msg.nonce}`;
     delete this.outbox[msg.nonce];
-    const r = this.unsent[msg.nonce];
-    this.dropUnsent(msg.nonce);
+    const r = this.store.delete(msg.nonce);
     if (r) this.deps.settleAdopted(r.t, r.x);
     this.moved(r, true);
     if (!this.deps.transcript.hasElement(pk)) return;
@@ -407,17 +465,15 @@ class UnsentControllerImpl implements UnsentController {
   }
 
   forgetTopic(id: string): void {
-    for (const nonce of Object.keys(this.unsent)) {
-      if (this.unsent[nonce]?.t === id) this.dropUnsent(nonce);
-    }
+    this.store.forgetTopic(id);
   }
 
   holdsFor(id: string): boolean {
-    return Object.values(this.unsent).some((rec) => rec?.t === id);
+    return this.store.holdsFor(id);
   }
 
   isAnswering(id: string): boolean {
-    return Object.values(this.unsent).some((rec) => rec?.t === id && rec.s !== 'failed' && !isCommand(rec.x));
+    return this.store.isAnswering(id);
   }
 
   private moved(r: UnsentRecord | undefined, accepted: boolean): void {
@@ -425,35 +481,11 @@ class UnsentControllerImpl implements UnsentController {
   }
 
   pruneTopics(known: Readonly<Record<string, unknown>>): void {
-    for (const nonce of Object.keys(this.unsent)) {
-      const rec = this.unsent[nonce];
-      if (rec && !known[rec.t]) this.dropUnsent(nonce);
-    }
+    this.store.pruneTopics(known);
   }
 
   keepOnly(keep: Readonly<Record<string, unknown>>): void {
-    for (const nonce of Object.keys(this.unsent)) {
-      const rec = this.unsent[nonce];
-      if (rec && !keep[rec.t]) delete this.unsent[nonce];
-    }
-    if (!this.deps.storage) return;
-    try {
-      const parsed = JSON.parse(this.deps.storage.getItem(UNSENT_STORAGE_KEY) || 'null') as Record<
-        string,
-        UnsentRecord
-      > | null;
-      const out: Record<string, UnsentRecord> = parsed && typeof parsed === 'object' ? parsed : {};
-      let kept = 0;
-      for (const nonce of Object.keys(out)) {
-        const rec = out[nonce];
-        if (!(rec && keep[rec.t])) delete out[nonce];
-        else kept++;
-      }
-      if (kept) this.deps.storage.setItem(UNSENT_STORAGE_KEY, JSON.stringify(out));
-      else this.deps.storage.removeItem(UNSENT_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors.
-    }
+    this.store.keepOnly(keep);
   }
 }
 

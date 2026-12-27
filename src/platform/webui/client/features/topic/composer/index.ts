@@ -79,6 +79,7 @@ class ComposerControllerImpl implements ComposerController {
       doc: this.doc,
       onSendMoved: (id, accepted) => deps.onSendMoved?.(id, accepted),
       storage,
+      unsent: deps.unsent,
       getTopic: deps.getTopic,
       topicById: deps.topicById,
       getEpoch: deps.getEpoch,

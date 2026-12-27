@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComposerTopic, LocalBubbleMessage } from './types.js';
 import {
   createUnsentController,
+  createUnsentStore,
   framed,
   localBody,
   parseStoredUnsent,
@@ -231,5 +232,108 @@ describe('composer/unsent', () => {
     ctrl.claim({ id: '9', nonce, g: 3 });
     expect(moved.at(-1)).toEqual(['t1', true]);
     expect(ctrl.isAnswering('t1')).toBe(false);
+  });
+
+  it('shares unsent records across controllers via UnsentStore while keeping transcripts, callbacks, and attachment outbox isolated', async () => {
+    const store = createUnsentStore(localStorage);
+    const msgs1: Record<string, LocalBubbleMessage> = {};
+    const msgs2: Record<string, LocalBubbleMessage> = {};
+    const moved1: [string, boolean][] = [];
+    const moved2: [string, boolean][] = [];
+    const post1 = vi.fn().mockRejectedValue(new Error('offline'));
+    const post2 = vi.fn().mockResolvedValue(new Response('{}'));
+
+    const makeTranscript = (msgs: Record<string, LocalBubbleMessage>) => ({
+      getMessage: (key: string) => msgs[key],
+      setMessage: (key: string, msg: LocalBubbleMessage) => {
+        msgs[key] = msg;
+      },
+      deleteMessage: (key: string) => {
+        delete msgs[key];
+      },
+      hasElement: (key: string) => Boolean(msgs[key]),
+      removeElement: (key: string) => {
+        delete msgs[key];
+      },
+      adoptElement: vi.fn(),
+      paint: vi.fn(),
+      drop: (key: string) => {
+        delete msgs[key];
+      },
+      sinkLocals: vi.fn(),
+      syncEmptyNote: vi.fn(),
+      atBottom: () => true,
+      toBottom: vi.fn(),
+      onBtwAsked: vi.fn(),
+      onClaimKeyMoved: vi.fn(),
+    });
+
+    const ctrl1 = createUnsentController({
+      doc: document,
+      storage: localStorage,
+      unsent: store,
+      getTopic: () => 't1',
+      topicById: () => ({ id: 't1', running: false }),
+      getEpoch: () => 3,
+      settleAdopted: vi.fn(),
+      cacheSave: vi.fn(),
+      copyText: (_v, done) => done(true),
+      topicStatus: { addLocalPending: vi.fn(), hasLocalPending: () => false, removeLocalPending: () => false },
+      transcript: makeTranscript(msgs1),
+      postFn: post1,
+      onSendMoved: (id, accepted) => moved1.push([id, accepted]),
+      now: () => 1000,
+    });
+
+    const ctrl2 = createUnsentController({
+      doc: document,
+      storage: localStorage,
+      unsent: store,
+      getTopic: () => 't1',
+      topicById: () => ({ id: 't1', running: false }),
+      getEpoch: () => 3,
+      settleAdopted: vi.fn(),
+      cacheSave: vi.fn(),
+      copyText: (_v, done) => done(true),
+      topicStatus: { addLocalPending: vi.fn(), hasLocalPending: () => false, removeLocalPending: () => false },
+      transcript: makeTranscript(msgs2),
+      postFn: post2,
+      onSendMoved: (id, accepted) => moved2.push([id, accepted]),
+      now: () => 2000,
+    });
+
+    // Fail one text-only send and one attachment send in ctrl1.
+    ctrl1.dispatch('retryable text', []);
+    ctrl1.dispatch('with file', [{ name: 'a.txt', mime: 'text/plain', data: btoa('hi') }]);
+    await vi.waitFor(() => {
+      const vals = Object.values(msgs1);
+      expect(vals).toHaveLength(2);
+      expect(vals.every((m) => m._state === 'failed')).toBe(true);
+    });
+
+    const textNonce = Object.values(msgs1).find((m) => m._text === 'retryable text')!._nonce;
+    const fileNonce = Object.values(msgs1).find((m) => m._text === 'with file')!._nonce;
+
+    // ctrl2 displays both for t1 without auto-sending, offers outbox retry only for text-only.
+    ctrl2.showUnsent('t1');
+    expect(post2).not.toHaveBeenCalled();
+    expect(msgs2[`p:${textNonce}`]?._state).toBe('failed');
+    expect(msgs2[`p:${fileNonce}`]?._state).toBe('failed');
+    expect(ctrl2.hasOutbox(textNonce)).toBe(true);
+    expect(ctrl2.hasOutbox(fileNonce)).toBe(false);
+    expect(moved2).toEqual([]);
+
+    // Retry text-only via ctrl2 reuses original nonce and triggers only ctrl2's callback.
+    ctrl2.deliver(textNonce);
+    await vi.waitFor(() => expect(moved2).toEqual([['t1', false], ['t1', true]]));
+    expect(post2).toHaveBeenCalledWith('api/send', { topic: 't1', text: 'retryable text', nonce: textNonce }, 2, expect.any(Number));
+    expect(moved1.some(([, accepted]) => accepted)).toBe(false);
+
+    // Discard attachment failure in ctrl2 clears it from shared store so ctrl1 won't resurrect it.
+    ctrl2.discardLocal(fileNonce);
+    delete msgs1[`p:${fileNonce}`];
+    ctrl1.showUnsent('t1');
+    expect(msgs1[`p:${fileNonce}`]).toBeUndefined();
+    expect(localStorage.getItem(UNSENT_STORAGE_KEY)).toBeNull();
   });
 });
