@@ -13,11 +13,12 @@ export type IteratePanelInitContext = Parameters<IteratePanelComponent['init']>[
 export const ITERATE_TABS = ['list', 'direction', 'settings'] as const;
 export type IterateTab = (typeof ITERATE_TABS)[number];
 /** A part of a page that can be asked for. */
-export type IteratePart = 'status' | 'done';
+export type IteratePart = 'status' | 'done' | 'needs';
 
 /** What was a page of its own: a saved layout, or a page from before, still asks for it. */
 const MOVED: Readonly<Record<string, { readonly tab: IterateTab; readonly part?: IteratePart }>> = {
   results: { tab: 'list' },
+  needs: { tab: 'list', part: 'needs' },
   status: { tab: 'direction', part: 'status' },
   records: { tab: 'list', part: 'done' },
 };

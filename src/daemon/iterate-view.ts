@@ -47,6 +47,22 @@ function projectOf({ project: { host, dir, branch } }: Iteration): IteratePanelR
   return { ...(host !== 'local' ? { host } : {}), dir, ...(branch !== undefined ? { branch } : {}) };
 }
 
+function waitingMeta(it: Iteration): Pick<IteratePanelRow, 'waiting' | 'waitingAt' | 'blocked'> {
+  const waiting = waitingItems(it);
+  const waitingAt = waiting.reduce<number | undefined>((min, e) => {
+    const at = e.doneAt ?? e.at;
+    return min === undefined || at < min ? at : min;
+  }, undefined);
+  const blocked = waiting
+    .filter((e) => e.shelf === 'blocked')
+    .map((e) => ({ n: e.n, title: e.title, at: e.doneAt ?? e.at, ...(e.note ? { note: e.note } : {}) }));
+  return {
+    waiting: waiting.length,
+    ...(waitingAt !== undefined ? { waitingAt } : {}),
+    ...(blocked.length ? { blocked } : {}),
+  };
+}
+
 export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const topics: IteratePanelRow['topics'] = {};
   const tree = source.deps.platforms.get(it.platform)?.topics;
@@ -71,7 +87,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...wait,
     ...(it.pause ? { pause: it.pause } : {}),
     ...(job ? { item: { n: job.n, title: job.title, sentBack: job.sentBack, since: job.startedAt ?? job.at } } : {}),
-    waiting: waitingItems(it).length,
+    ...waitingMeta(it),
     ...placeOfOwn(it),
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),

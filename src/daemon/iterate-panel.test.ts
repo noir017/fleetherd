@@ -84,9 +84,22 @@ describe('the list as the page is told it', () => {
     const { panel } = rig(PASSED);
     const row = panel.list().rows[0]!;
     expect(row.counts).toMatchObject({ doing: 0, waiting: 1, doneToday: 1 });
+    expect(row.waitingAt).toBe(NOW);
+    expect(row.blocked).toBeUndefined();
     const { entries, shelf } = (await panel.detail('abc123'))!;
     expect(entries).toMatchObject([{ n: 1, state: 'waiting', crossable: false, item: shelf[0]! }]);
     expect(row.lines).toEqual([]);
+  });
+
+  it('reports earliest waitingAt and blocked items on the row when a job could not land', () => {
+    const { panel } = rig([
+      ...PASSED.slice(0, -1),
+      { type: 'merged', n: 1, gen: 6, result: { kind: 'blocked', note: 'merge conflict in a.ts' } },
+    ]);
+    const row = panel.list().rows[0]!;
+    expect(row.waiting).toBe(1);
+    expect(row.waitingAt).toBe(NOW);
+    expect(row.blocked).toEqual([{ n: 1, title: 'Say why', at: NOW, note: 'merge conflict in a.ts' }]);
   });
 
   it('says that jobs are picked, and where, beside the one that is done', () => {

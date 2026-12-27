@@ -145,7 +145,14 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
   const settle = (d: IteratePanelDetail): void => {
     const { row } = d;
     const { item } = row;
-    row.waiting = d.shelf.filter((i) => i.state === 'waiting' || i.state === 'blocked').length;
+    const waitingShelf = d.shelf.filter((i) => i.state === 'waiting' || i.state === 'blocked');
+    row.waiting = waitingShelf.length;
+    const waitingAt = waitingShelf.reduce<number | undefined>((min, i) => (min === undefined || i.doneAt < min ? i.doneAt : min), undefined);
+    if (waitingAt !== undefined) row.waitingAt = waitingAt;
+    else delete row.waitingAt;
+    const blocked = waitingShelf.filter((i) => i.state === 'blocked').map((i) => ({ n: i.n, title: i.title, at: i.doneAt, ...(i.note ? { note: i.note } : {}) }));
+    if (blocked.length) row.blocked = blocked;
+    else delete row.blocked;
     settleLines(row);
     const known = (n: number): Partial<IteratePanelEntry> => d.entries.find((e) => e.n === n) ?? {};
     const doing = (row.lines.length > 1 ? row.lines : item ? [item] : []).map((j) => ({ ...sampleEntry(j.n, { title: j.title, sentBack: j.sentBack }), at: j.since, ...known(j.n), state: 'doing' as const, crossable: false }));

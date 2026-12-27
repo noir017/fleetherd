@@ -1,3 +1,4 @@
+import { lastedText } from '../../../../../core/iterate-tally.js';
 import type { IteratePanelRow } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
@@ -16,16 +17,29 @@ import {
   type StatusTone,
 } from '../../components/index.js';
 import { escapeAttrValue } from '../../components/shared.js';
-import { t as tr } from '../../i18n/index.js';
+import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
+import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import type { IterateActions } from './actions.js';
 import type { IterateStore } from './store.js';
+import {
+  ITERATE_FILTERS,
+  isAttentionItemStillPending,
+  rowMatchesFilter,
+  summarizeIterations,
+  type AttentionGroup,
+  type AttentionItem,
+  type IterateFilter,
+  type IterateListSummary,
+} from './summary.js';
+import { sayTook } from './took.js';
 import type { IteratePanelComponent, IteratePanelInitContext, IteratePluginDeps } from './types.js';
-import { iterateFor, iterateJobs, iterateNeeds, iterateState, iterateWaiting, type IterateTone } from './words.js';
+import { iterateFor, iterateJobs, iterateNeeds, iterateState, iterateWaiting, pauseText, trOn, type IterateTone } from './words.js';
 
 /** Times on the rows, and an iteration none of whose topics is left to say that it moved. */
 const REFRESH_MS = 30_000;
+const INTERACT_HOLD_MS = 1_500;
 
 export const TONE_DOT: Readonly<Record<IterateTone, { status: StatusTone; pulsing?: boolean }>> = {
   run: { status: 'ok', pulsing: true },
@@ -34,11 +48,64 @@ export const TONE_DOT: Readonly<Record<IterateTone, { status: StatusTone; pulsin
   idle: { status: 'idle' },
 };
 
+const FILTER_LABELS: Readonly<Record<IterateFilter, MessageKey>> = {
+  all: 'iterate.list.filterAll',
+  needs: 'iterate.list.filterNeeds',
+  running: 'iterate.list.filterRunning',
+  paused: 'iterate.list.filterPaused',
+};
+
+export interface IterateViewState {
+  filter: IterateFilter;
+  attnOpen: boolean;
+  scrollTop: number;
+}
+
 /** What needs the person first, then what runs, then the rest; each as the daemon lists them. */
 function ordered(rows: readonly IteratePanelRow[]): IteratePanelRow[] {
   const rank = (r: IteratePanelRow): number =>
     iterateNeeds(r) ? 0 : r.status === 'running' ? 1 : r.status === 'draft' ? 2 : r.status === 'paused' ? 3 : 4;
   return [...rows].sort((a, b) => rank(a) - rank(b));
+}
+
+function waitedDuration(at: number | undefined, now: number): string {
+  return at === undefined ? '' : lastedText(Math.max(0, now - at), sayTook);
+}
+
+function attentionLabel(row: IteratePanelRow, item: AttentionItem): { readonly tag: string; readonly text: string; readonly sub?: string } {
+  switch (item.kind) {
+    case 'blocked':
+      return {
+        tag: tr('iterate.list.kindBlocked'),
+        text: `${tr('iter.job', { n: item.job })} ${item.title}`,
+        ...(item.note ? { sub: item.note } : {}),
+      };
+    case 'ask':
+      return {
+        tag: tr('iterate.list.kindAsk'),
+        text: item.direction ? tr('iter.askDirection') : item.question,
+      };
+    case 'pause':
+      return {
+        tag: tr('iterate.list.kindPause'),
+        text: pauseText(row),
+        ...(item.note ? { sub: item.note } : {}),
+      };
+    case 'stopped':
+      return {
+        tag: tr('iterate.list.kindPause'),
+        text: tr('iter.wait.stopped'),
+      };
+    case 'waiting':
+      return {
+        tag: tr('iterate.list.kindWaiting'),
+        text: trOn(row.project.branch, 'iter.waiting', { count: item.count }),
+      };
+    default: {
+      const _exhaustive: never = item;
+      return _exhaustive;
+    }
+  }
 }
 
 export interface IterateViewController extends IteratePanelComponent {
@@ -55,6 +122,12 @@ class IterateView implements IterateViewController {
   private _barHost: SidebarActionBarHost | null = null;
   private _menuId = '';
   private _visible = true;
+  private _handledNote: string | null = null;
+  private _checking = false;
+  private _interacting = false;
+  private _pendingPaint = false;
+  private _interactTimer: ReturnType<typeof setTimeout> | undefined;
+  private _disposed = false;
   private readonly _doc: Document;
   private readonly _now: () => number;
 
@@ -64,6 +137,7 @@ class IterateView implements IterateViewController {
     private readonly _actions: IterateActions,
     deps: IteratePluginDeps,
     private readonly _inFront: (row: IteratePanelRow) => boolean,
+    private readonly _state: IterateViewState,
   ) {
     this._doc = deps.doc ?? document;
     this._now = deps.now ?? Date.now;
@@ -78,17 +152,48 @@ class IterateView implements IterateViewController {
     this._menu = this._subs.add(
       createMenu({ overlays: deps.overlays, doc: this._doc, win: deps.win ?? window, onClose: () => (this._menuId = '') }),
     );
-    this._subs.add(this._store.onDidChange(() => this._paint()));
+    this._subs.add(
+      this._store.onDidChange(() => {
+        if (this._interacting) this._pendingPaint = true;
+        else this._paint();
+      }),
+    );
+    this._subs.add(
+      addDisposableListener(this._list, 'scroll', () => {
+        if (this._visible) this._state.scrollTop = this._list.scrollTop;
+      }),
+    );
+    this._subs.add(
+      addDisposableListener(this._list, 'pointerdown', () => {
+        this._interacting = true;
+        clearTimeout(this._interactTimer);
+        this._interactTimer = setTimeout(() => this._endInteract(), INTERACT_HOLD_MS);
+      }),
+    );
+    const release = (): void => {
+      if (!this._interacting) return;
+      clearTimeout(this._interactTimer);
+      this._interactTimer = setTimeout(() => this._endInteract(), 0);
+    };
+    this._subs.add(addDisposableListener(this._doc, 'pointerup', release));
+    this._subs.add(addDisposableListener(this._doc, 'pointercancel', release));
     // Also how a change of what is on screen is told.
     this._subs.add(
       this._ctx.events.on('topic.list', () => {
-        if (this._visible) this._paint();
+        if (!this._visible) return;
+        if (this._interacting) this._pendingPaint = true;
+        else this._paint();
       }),
     );
     const timer = setInterval(() => {
       if (this._visible && this._doc.visibilityState !== 'hidden') void this._store.load();
     }, REFRESH_MS);
-    this._subs.add({ dispose: () => clearInterval(timer) });
+    this._subs.add({
+      dispose: () => {
+        clearInterval(timer);
+        clearTimeout(this._interactTimer);
+      },
+    });
     this._subs.add(
       addDisposableListener(this._doc, 'visibilitychange', () => {
         if (this._visible && this._doc.visibilityState !== 'hidden') void this._store.load();
@@ -102,11 +207,17 @@ class IterateView implements IterateViewController {
     this._subs.add(this._barHost);
     this._subs.add(
       panelCtx.api.onDidVisibilityChange((visible) => {
+        if (!visible) this._state.scrollTop = this._list.scrollTop;
         this._visible = visible;
-        if (visible) void this._store.load();
+        if (visible) {
+          this._paint();
+          this._restoreScroll();
+          void this._store.load();
+        }
       }),
     );
     this._paint();
+    this._restoreScroll();
     void this._store.load();
   }
 
@@ -119,14 +230,31 @@ class IterateView implements IterateViewController {
   }
 
   dispose(): void {
+    this._disposed = true;
+    this._state.scrollTop = this._list.scrollTop;
     this._subs.dispose();
     render(nothing, this._notice);
     render(nothing, this._list);
     this.element.remove();
   }
 
+  private _endInteract(): void {
+    clearTimeout(this._interactTimer);
+    this._interactTimer = undefined;
+    this._interacting = false;
+    if (this._pendingPaint && !this._disposed) {
+      this._pendingPaint = false;
+      this._paint();
+    }
+  }
+
+  private _restoreScroll(): void {
+    if (this._state.scrollTop > 0) this._list.scrollTop = this._state.scrollTop;
+  }
+
   private _paint(): void {
     const { enabled, rows, problems, note } = this._store.list();
+    const keepScroll = this._list.scrollTop || this._state.scrollTop;
     const command = (id: string, glyph: string, title: string) => ({
       id: `iterate.${id}`,
       icon: glyph,
@@ -140,13 +268,15 @@ class IterateView implements IterateViewController {
       ...(enabled ? [command('new', icon('plus'), tr('iter.new'))] : []),
     ]);
     this._barHost?.sync();
-    this._notice.hidden = !note && problems.length === 0;
+    this._notice.hidden = !note && !this._handledNote && problems.length === 0;
     render(
-      html`${note ? renderNotice({ tone: 'warn', message: note }) : nothing}
+      html`${this._handledNote ? renderNotice({ tone: 'info', message: this._handledNote }) : nothing}
+      ${note ? renderNotice({ tone: 'warn', message: note }) : nothing}
       ${problems.length ? renderNotice({ tone: 'err', title: tr('iterate.damaged'), message: html`${problems.map((p) => html`<div>${p}</div>`)}` }) : nothing}`,
       this._notice,
     );
     render(this._body(enabled, rows, note), this._list);
+    if (keepScroll > 0 && this._list.scrollTop !== keepScroll) this._list.scrollTop = keepScroll;
     this._syncMenu();
   }
 
@@ -161,7 +291,172 @@ class IterateView implements IterateViewController {
         action: { label: tr('iter.new'), variant: 'primary', onClick: () => void this._ctx.commands.execute('iterate.new') },
       });
     }
-    return html`<div class="fh-schedules-task-list">${ordered(rows).map((r) => this._row(r))}</div>`;
+    const summary = summarizeIterations(rows);
+    if (rows.length === 1) {
+      const only = rows[0]!;
+      const group = summary.groups[0];
+      return html`<div class="fh-schedules-task-list">
+        ${this._row(only)}
+        ${group ? this._singleDirect(group) : nothing}
+      </div>`;
+    }
+    const filtered = ordered(rows.filter((r) => rowMatchesFilter(r, this._state.filter)));
+    const showAttn = summary.groups.length > 0 && (this._state.filter === 'all' || this._state.filter === 'needs');
+    return html`${this._filterBar(summary)}
+      ${showAttn ? this._attentionSection(summary) : nothing}
+      ${filtered.length
+        ? html`<div class="fh-schedules-task-list">${repeat(filtered, (r) => r.id, (r) => this._row(r))}</div>`
+        : html`<div class="sched-empty it-pad">${tr('iterate.list.filterEmpty')}</div>`}`;
+  }
+
+  private _filterBar(summary: IterateListSummary): TemplateResult {
+    return html`<div class="it-filter-bar" role="group" aria-label=${tr('iterate.list.filterAria')}>
+      ${ITERATE_FILTERS.map((f) => {
+        const count = summary.counts[f];
+        const active = this._state.filter === f;
+        return html`<button
+          type="button"
+          class=${`it-filter-btn${active ? ' is-on' : ''}${f === 'needs' && count > 0 ? ' is-attn' : ''}`}
+          data-it-filter=${f}
+          aria-pressed=${active ? 'true' : 'false'}
+          @click=${() => {
+            if (this._state.filter === f) return;
+            this._state.filter = f;
+            this._handledNote = null;
+            this._paint();
+          }}
+        >
+          <span class="it-filter-label">${tr(FILTER_LABELS[f])}</span>
+          <span class="it-filter-count">${count}</span>
+        </button>`;
+      })}
+    </div>`;
+  }
+
+  private _attentionSection(summary: IterateListSummary): TemplateResult {
+    const now = this._now();
+    const oldest = waitedDuration(summary.earliestAt, now);
+    const meta =
+      summary.groups.length > 1
+        ? tr('iterate.list.needsMeta', { items: summary.totalItems, projects: summary.groups.length })
+        : tr('iterate.list.needsMetaOne', { items: summary.totalItems });
+    const sub = [meta, oldest ? tr('iterate.list.oldestWait', { time: oldest }) : ''].filter(Boolean).join(' · ');
+    return html`<section class=${`it-attn-group${this._state.attnOpen ? ' is-open' : ''}`} aria-label=${tr('iterate.list.needsGroup')}>
+      <button
+        type="button"
+        class="it-attn-head"
+        data-it-attn-toggle
+        aria-expanded=${this._state.attnOpen ? 'true' : 'false'}
+        @click=${() => {
+          this._state.attnOpen = !this._state.attnOpen;
+          this._paint();
+        }}
+      >
+        <span class="it-attn-head-main">
+          <span class="it-attn-title">${tr('iterate.list.needsGroup')}</span>
+          <span class="it-attn-meta">${sub}</span>
+        </span>
+        ${unsafeHTML(icon('chevronDown'))}
+      </button>
+      ${this._state.attnOpen
+        ? html`<div class="it-attn-list">${repeat(summary.groups, (g) => g.row.id, (g) => this._attentionCard(g, now))}</div>`
+        : nothing}
+    </section>`;
+  }
+
+  private _attentionCard(group: AttentionGroup, now: number): TemplateResult {
+    const { row, items } = group;
+    const wait = waitedDuration(group.earliestAt, now);
+    return html`<div class="it-attn-card" data-it-attn=${row.id}>
+      <div class="it-attn-card-head">
+        <button
+          type="button"
+          class="it-attn-proj"
+          data-it-attn-open=${row.id}
+          @click=${() => this._actions.open(row.id)}
+        >${row.name}</button>
+        ${wait ? html`<span class="it-attn-wait">${tr('iterate.list.waited', { time: wait })}</span>` : nothing}
+      </div>
+      <div class="it-attn-items">
+        ${repeat(items, (item) => item.key, (item) => this._attentionEntry(row, item, now))}
+      </div>
+    </div>`;
+  }
+
+  private _singleDirect(group: AttentionGroup): TemplateResult {
+    const now = this._now();
+    return html`<div class="it-single-needs">
+      ${repeat(group.items, (item) => item.key, (item) => this._attentionEntry(group.row, item, now))}
+    </div>`;
+  }
+
+  private _attentionEntry(row: IteratePanelRow, item: AttentionItem, now: number): TemplateResult {
+    const { tag, text, sub } = attentionLabel(row, item);
+    const wait = waitedDuration(item.at, now);
+    return html`<button
+      type="button"
+      class=${`it-attn-entry is-${item.kind}`}
+      data-it-attn-kind=${item.kind}
+      data-it-attn-key=${item.key}
+      @click=${() => void this._openAttention(row, item)}
+    >
+      <span class="it-attn-entry-top">
+        <span class=${`it-attn-kind is-${item.kind}`}>${tag}</span>
+        ${wait ? html`<span class="it-attn-entry-wait">${wait}</span>` : nothing}
+      </span>
+      <span class="it-attn-entry-text">${text}</span>
+      ${sub ? html`<span class="it-attn-entry-sub">${sub}</span>` : nothing}
+    </button>`;
+  }
+
+  private async _openAttention(row: IteratePanelRow, item: AttentionItem): Promise<void> {
+    if (this._checking) return;
+    this._checking = true;
+    try {
+      const result = await this._store.detail(row.id);
+      if (this._disposed) return;
+      if (!result.ok) {
+        this._handledNote = result.error;
+        this._paint();
+        void this._store.load();
+        return;
+      }
+      if (!isAttentionItemStillPending(result.detail, item)) {
+        this._handledNote = tr('iterate.list.alreadyHandled');
+        this._paint();
+        void this._store.load();
+        return;
+      }
+      if (this._handledNote) {
+        this._handledNote = null;
+        this._paint();
+      }
+      this._navigateAttention(row, item);
+    } finally {
+      this._checking = false;
+    }
+  }
+
+  private _navigateAttention(row: IteratePanelRow, item: AttentionItem): void {
+    switch (item.kind) {
+      case 'blocked':
+        this._actions.open(row.id, 'list', item.job);
+        return;
+      case 'waiting':
+        this._actions.open(row.id, 'needs');
+        return;
+      case 'ask':
+        this._actions.open(row.id, item.direction ? 'direction' : 'needs');
+        return;
+      case 'pause':
+      case 'stopped':
+        this._actions.open(row.id, 'list');
+        return;
+      default: {
+        const _exhaustive: never = item;
+        return _exhaustive;
+      }
+    }
   }
 
   private _row(row: IteratePanelRow): TemplateResult {
@@ -247,6 +542,7 @@ export function createIterateView(
   actions: IterateActions,
   deps: IteratePluginDeps,
   inFront: (row: IteratePanelRow) => boolean,
+  state: IterateViewState = { filter: 'all', attnOpen: true, scrollTop: 0 },
 ): IterateViewController {
-  return new IterateView(ctx, store, actions, deps, inFront);
+  return new IterateView(ctx, store, actions, deps, inFront, state);
 }
