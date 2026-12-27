@@ -1,6 +1,8 @@
 import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
-import type { ComposerAttachment, ComposerDraft } from './types.js';
+import type { ComposerAttachment, ComposerDraft, DraftStore } from './types.js';
+
+export type { DraftStore } from './types.js';
 
 export const DRAFTS_STORAGE_KEY = 'aa_drafts';
 /** Left over from a new topic the server never opened (a reload, 3.92's single draft): the next one takes it. */
@@ -30,23 +32,6 @@ export function parseStoredDrafts(raw: string | null): Record<string, ComposerDr
     }
   }
   return result;
-}
-
-export interface DraftStore {
-  has(id: string): boolean;
-  get(id: string): ComposerDraft | undefined;
-  writeDraft(id: string): void;
-  stash(id: string, text: string, s: number | null, e: number | null, files: ComposerAttachment[]): void;
-  seed(id: string, text: string): void;
-  appendText(id: string, text: string): void;
-  appendFile(id: string, file: ComposerAttachment): void;
-  forget(id: string): void;
-  move(from: string, to: string): void;
-  prune(known: Readonly<Record<string, unknown>>): void;
-  keepOnly(keep: Readonly<Record<string, unknown>>): void;
-  scheduleStash(fn: () => void): void;
-  clearTimer(): void;
-  attachWindowEvents(doc: Document, win: Window, onStash: () => void): Disposable;
 }
 
 export function createDraftStore(storage: Storage | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined): DraftStore {
@@ -87,7 +72,7 @@ export function createDraftStore(storage: Storage | undefined = typeof localStor
     if (!id) return;
     const had = Boolean(drafts[id]);
     if (text || files.length) {
-      drafts[id] = { text, s, e, files };
+      drafts[id] = { text, s, e, files: [...files] };
     } else {
       delete drafts[id];
     }

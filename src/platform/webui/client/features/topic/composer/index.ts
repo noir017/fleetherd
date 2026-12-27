@@ -2,9 +2,9 @@ import { addDisposableListener } from '../../../base/dom.js';
 import { DisposableStore } from '../../../base/lifecycle.js';
 import { createAttachmentsController } from './attachments.js';
 import { copyText, createCopyRefController } from './clipboard.js';
-import { createDraftStore } from './drafts.js';
+import { createDraftStore, DRAFT_IDLE_MS } from './drafts.js';
 import { createSlashHintsController } from './slash-hints.js';
-import type { ComposerAttachment, ComposerController, ComposerDeps, HeldSend } from './types.js';
+import type { ComposerAttachment, ComposerController, ComposerDeps, DraftStore, HeldSend } from './types.js';
 import { createUnsentController, localMsg } from './unsent.js';
 
 /** The bubble of a send held while its topic is being opened (`holdSend`). */
@@ -30,12 +30,13 @@ class ComposerControllerImpl implements ComposerController {
   private readonly doc: Document;
   private readonly win: Window;
   private readonly listeners = new DisposableStore();
-  private readonly drafts: ReturnType<typeof createDraftStore>;
+  private readonly drafts: DraftStore;
   private readonly slashHints: ReturnType<typeof createSlashHintsController>;
   private readonly attachments: ReturnType<typeof createAttachmentsController>;
   private readonly copyRef: ReturnType<typeof createCopyRefController>;
   private readonly unsent: ReturnType<typeof createUnsentController>;
   private readonly voice: ReturnType<typeof createVoiceController>;
+  private draftTimer: ReturnType<typeof setTimeout> | null = null;
   private lastGrowLen = 0;
   private lastGrowHeight = 0;
   private singleLineHeight = 0;
@@ -45,7 +46,7 @@ class ComposerControllerImpl implements ComposerController {
     this.doc = deps.doc ?? document;
     this.win = deps.win ?? window;
     const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
-    this.drafts = createDraftStore(storage);
+    this.drafts = deps.drafts ?? createDraftStore(storage);
     this.slashHints = createSlashHintsController({
       input: deps.els.input,
       hints: deps.els.hints,
@@ -136,7 +137,23 @@ class ComposerControllerImpl implements ComposerController {
     this.attachments.renderChips();
   }
 
+  private clearDraftTimer(): void {
+    if (this.draftTimer !== null) {
+      clearTimeout(this.draftTimer);
+      this.draftTimer = null;
+    }
+  }
+
+  private scheduleStash(): void {
+    this.clearDraftTimer();
+    this.draftTimer = setTimeout(() => {
+      this.draftTimer = null;
+      this.stashDraft(this.stashKey());
+    }, DRAFT_IDLE_MS);
+  }
+
   stashDraft(id: string): void {
+    this.clearDraftTimer();
     this.drafts.stash(
       id,
       this.deps.els.input.value,
@@ -147,10 +164,11 @@ class ComposerControllerImpl implements ComposerController {
   }
 
   loadDraft(id: string): void {
+    this.clearDraftTimer();
     this.attachments.dropQueuedSend(id);
     const d = id ? this.drafts.get(id) : undefined;
     const next = d ? d.text : '';
-    const list = d ? d.files : [];
+    const list = d ? [...d.files] : [];
     const chipsChange = this.attachments.getFiles().length > 0 || list.length > 0;
     this.attachments.setFiles(list);
     if (chipsChange) this.attachments.renderChips();
@@ -449,7 +467,7 @@ class ComposerControllerImpl implements ComposerController {
       addDisposableListener(this.deps.els.input, 'input', () => {
         this.grow();
         this.slashHints.suggest();
-        this.drafts.scheduleStash(() => this.stashDraft(this.stashKey()));
+        this.scheduleStash();
       }),
     );
     this.listeners.add(
@@ -491,7 +509,7 @@ class ComposerControllerImpl implements ComposerController {
 
   dispose(): void {
     this.listeners.dispose();
-    this.drafts.clearTimer();
+    this.clearDraftTimer();
     this.voice.dispose();
     this.copyRef.dispose();
   }
