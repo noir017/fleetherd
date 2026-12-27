@@ -1,6 +1,7 @@
 import type { AgentDef, Config } from '../config/schema.js';
 import { findAgent } from '../config/schema.js';
 import { formatCost, formatElapsed } from '../core/busy-snapshot.js';
+import { needsConfirm } from '../core/confirm.js';
 import { formatTarget, parseTarget, type ConversationAddress } from '../core/conversation.js';
 import type { Locale } from '../core/i18n/index.js';
 import { localeOf } from '../core/i18n/index.js';
@@ -1097,20 +1098,18 @@ export class Delegation {
    * Whether this proposal starts without a card: the switch is `false`, or it is `'first'` and the
    * person has already confirmed that agent somewhere in this tree.
    *
-   * Never at SWITCH_DEPTH or deeper, whatever the switch says (AGENTS.md invariant 6): a chain of
-   * agents cannot spend the operator's machines without a tap. Nor in an external caller's topic
-   * (invariant 11): the switch is about agents the person already talks to, and a caller outside the
-   * gateway reads pages and mail nobody vetted. Nor anywhere under an iteration that merges (invariant 6):
-   * Start on its page was the yes for its own three agents, and it runs with nobody watching. Under one whose
-   * jobs are done in place the switch holds, and its depth is counted from the iteration's agent.
+   * Never in an external caller's coordination topic (invariant 11). When `delegation.confirm` is
+   * `false`, own agents start at once regardless of depth or iteration (decided 2026-12-27); under
+   * `true` or `'first'`, SWITCH_DEPTH and merging iterations still wait on the card (invariant 6).
    */
   private startsAtOnce(here: Place, agent: string): boolean {
+    if (this.externalOf(here)) return false;
     const over = this.iterationOver(here);
-    if (over && !this.deps.freeHand?.(over.key)) return false;
-    if (this.externalOf(here) || (over?.down ?? this.ancestors(here, SWITCH_DEPTH).length) >= SWITCH_DEPTH) return false;
+    const blocked = (over !== undefined && !this.deps.freeHand?.(over.key))
+      || (over?.down ?? this.ancestors(here, SWITCH_DEPTH).length) >= SWITCH_DEPTH;
     const confirm = this.deps.config.delegation.confirm;
-    if (confirm === false) return true;
-    return confirm === 'first' && this.confirmedOnce.get(this.rootOf(here))?.has(agent) === true;
+    const whenOn = blocked || confirm === true || (confirm === 'first' && this.confirmedOnce.get(this.rootOf(here))?.has(agent) !== true);
+    return !needsConfirm(confirm, whenOn);
   }
 
   /**

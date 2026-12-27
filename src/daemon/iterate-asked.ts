@@ -1,5 +1,6 @@
 import { findAgent, type Config } from '../config/schema.js';
 import { fenced, inlineCode } from '../core/code-fence.js';
+import { needsConfirm } from '../core/confirm.js';
 import { formatTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
@@ -35,6 +36,8 @@ export interface AskedDeps {
 /** What whoever asks may do: `tap`, once the person said yes on a card; `own`, with that iteration alone. */
 interface Leave {
   tap: boolean;
+  /** Under a coordination topic opened by an external caller: always waits, whatever `delegation.confirm` says (invariant 11). */
+  outside?: true;
   own?: string;
 }
 
@@ -63,6 +66,10 @@ interface Plan {
   carryOut(): Promise<{ it: Iteration; done: string; log: string }>;
 }
 
+type AskHow = 'tapped' | 'auto' | 'asked';
+const HOW_LOG: Record<AskHow, string> = { tapped: 'after a tap', auto: 'confirmation off', asked: 'asked by the person' };
+const howOf = (tap: boolean, rawTap: boolean): AskHow => (tap ? 'tapped' : rawTap ? 'auto' : 'asked');
+
 export async function askIteration(ctx: AskedDeps, action: IterateAskedAction, source: CrossSessionSource): Promise<IterateTextResult> {
   const say: SayErr = (key, params) => tIterate(localeOf(ctx.config), key, params);
   // Before anything is waited for: the turn that asks may be over by then, and another one begun.
@@ -71,7 +78,8 @@ export async function askIteration(ctx: AskedDeps, action: IterateAskedAction, s
   if (leave.own !== undefined && (action.kind === 'iterate-new' || (action.id !== undefined && action.id !== leave.own))) throw new Error(say('asked.own'));
   const look = planner(ctx, action, source, leave, say);
   const plan = await look();
-  const tap = leave.tap || plan.tap;
+  const rawTap = leave.tap || plan.tap;
+  const tap = leave.outside ? true : needsConfirm(ctx.config.delegation.confirm, rawTap);
   if (tap) await tapped(ctx, source, cardOf(ctx, source, deed, plan, say), say(`asked.yes.${deed}`), say);
   try {
     // Up to an hour later: what they said yes to is what the card showed, and nothing else.
@@ -79,8 +87,9 @@ export async function askIteration(ctx: AskedDeps, action: IterateAskedAction, s
     if (JSON.stringify([now.rows, now.since]) !== JSON.stringify([plan.rows, plan.since])) throw new Error(say('asked.moved', { id: leave.own ?? ('id' in action ? action.id : undefined) ?? '' }).trim());
     const { it, done, log } = await now.carryOut();
     const who = whoOf(ctx, source, it, say);
-    ctx.iterates.topics.post(it, [say(`asked.note.${deed}`, { who, how: say(tap ? 'asked.how.tapped' : 'asked.how.asked') }), ...rowLines(now.rows, say)].join('\n\n'));
-    console.log(`[iterate] ${it.id}: ${deed} by ${agentOf(ctx, source)} in ${source.conversationId}, ${tap ? 'after a tap' : 'asked by the person'}: ${log}`);
+    const how = howOf(tap, rawTap);
+    ctx.iterates.topics.post(it, [say(`asked.note.${deed}`, { who, how: say(`asked.how.${how}`) }), ...rowLines(now.rows, say)].join('\n\n'));
+    console.log(`[iterate] ${it.id}: ${deed} by ${agentOf(ctx, source)} in ${source.conversationId}, ${HOW_LOG[how]}: ${log}`);
     return { text: done };
   } catch (e) {
     // They are told where they tapped: whoever asked may have given up waiting long ago.
@@ -116,7 +125,8 @@ function leaveOf(ctx: AskedDeps, source: CrossSessionSource, say: SayErr): Leave
   // A sub-agent of the main agent has no more to say than any other, and that about this iteration alone.
   if (over) return { tap: true, own: over.id };
   // What a caller from outside opened always waits, as its sub-agents do (security invariant 11).
-  return { tap: !asked || [source.address, ...above].some((at) => externalTopics.get(platformId, at) !== undefined) };
+  const outside = [source.address, ...above].some((at) => externalTopics.get(platformId, at) !== undefined);
+  return { tap: !asked || outside, ...(outside ? { outside: true as const } : {}) };
 }
 
 /** The topics above this one, nearest first; a record that loops ends. */

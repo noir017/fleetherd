@@ -68,7 +68,7 @@ describe('the Agents group', () => {
       ['cc', 'cc', 'Agents'],
       ['oc', 'oc', 'Agents'],
       ['cbc@uniagent', 'cbc@uniagent', 'Agents'],
-      ['Confirm sub-agent starts', undefined, 'Sub-agents'],
+      ['Confirm agent actions', undefined, 'Sub-agents'],
       ['Idle reclaim', undefined, 'Conversations'],
       ['Scheduled prompts: new session past', undefined, 'Conversations'],
       ['Conversation scope', undefined, 'Conversations'],

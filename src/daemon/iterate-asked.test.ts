@@ -230,6 +230,79 @@ describe('who may', () => {
   }, LONG);
 });
 
+describe('delegation.confirm', () => {
+  it('applies without a card when off, records that confirmation was off rather than person-asked, and keeps refusals and outside-caller cards', async () => {
+    const { w, d, id, at } = await staffed();
+    w.config.delegation.confirm = false;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      // Scheduled run (not askedByPerson): iterate set applies at once, no card.
+      expect(await d.try('nightly', set({ lines: '2' }, id))).toBe('now');
+      expect(w.it.settings.lines).toBe(2);
+      expect(w.posts.at(-1)).toContain('with confirmation off');
+      expect(w.posts.at(-1)).not.toContain('when you asked for it');
+      expect(log.mock.calls.map(String).some((l) => l.includes('confirmation off') && !l.includes('asked by the person'))).toBe(true);
+
+      // Checks / commands and verify: none apply at once without a card, even in a person turn.
+      d.asked.add('notes');
+      expect(await d.try('notes', set({ checks: 'npm test', verify: 'none' }, id))).toBe('now');
+      expect(w.it.settings).toMatchObject({ checks: ['npm test'], verify: 'none' });
+      expect(w.posts.at(-1)).toContain('with confirmation off');
+      expect(w.posts.at(-1)).not.toContain('when you asked for it');
+
+      // zh-CN wording also avoids claiming the person asked.
+      w.config.locale = 'zh-CN';
+      expect(await d.try('nightly', set({ 'quota-floor': '5' }, id))).toBe('now');
+      expect(w.posts.at(-1)).toContain('已关闭确认');
+      expect(w.posts.at(-1)).not.toContain('你要求的');
+      w.config.locale = 'en';
+
+      // iterate new --in-place applies at once without a card.
+      const here = { kind: 'iterate-new', dir: path.join(w.root, 'app'), inPlace: true, typed: { name: 'in-place-auto' } } as const;
+      expect(await d.try('nightly', here)).toBe('now');
+      expect(w.service.deps.store.list().some((i) => i.name === 'in-place-auto')).toBe(true);
+
+      // Sub-agent of the main agent applies at once without a card.
+      expect(await d.try('sub-main', set({ lines: '3' }))).toBe('now');
+      expect(w.it.settings.lines).toBe(3);
+      expect(d.cards).toEqual([]);
+
+      // Must still be refused when off: pick/worker/reviewer (and their sub-agents), external, plugin, private.
+      for (const role of ['pick', 'worker', 'reviewer'] as const) {
+        for (const thread of [at[role], `sub-${role}`]) {
+          expect(await d.try(thread, set({ lines: '1' }, id)), `${role}:${thread}`).toMatch(/^only the main agent/);
+        }
+      }
+      d.plugin.add('fed');
+      expect(await d.try('notes', set({ lines: '1' }, id), true)).toMatch(/^no caller from outside/);
+      expect(await d.try('fed', set({ lines: '1' }, id))).toMatch(/^a plugin's message is no reason/);
+      w.config.agents.push({ ...w.config.agents[0]!, id: 'secret', private: true });
+      d.agents.set('priv', 'secret');
+      expect(await d.try('priv', set({ lines: '1' }, id))).toMatch(/^a private agent cannot/);
+
+      // A topic under an external caller's coordination topic still waits on a card even when off.
+      d.outside.add('caller');
+      d.parents.set('theirs', 'caller');
+      d.asked.add('theirs');
+      expect(await d.try('theirs', set({ lines: '1' }, id))).toBe('card');
+    } finally {
+      log.mockRestore();
+    }
+  }, LONG);
+
+  it('keeps 4.1.1 card requirements under first and true', async () => {
+    for (const confirm of ['first', true] as const) {
+      const { w, d, id } = await drafted();
+      w.config.delegation.confirm = confirm;
+      d.asked.add('notes');
+      expect(await d.try('nightly', set({ lines: '2' }, id)), `${String(confirm)}:nightly`).toBe('card');
+      expect(await d.try('notes', set({ checks: 'npm test' }, id)), `${String(confirm)}:checks`).toBe('card');
+      expect(await d.try('notes', set({ verify: 'none' }, id)), `${String(confirm)}:verify`).toBe('card');
+      expect(await d.try('notes', { kind: 'iterate-new', dir: path.join(w.root, 'app'), inPlace: true, typed: { name: `here-${String(confirm)}` } }), `${String(confirm)}:inPlace`).toBe('card');
+    }
+  }, LONG);
+});
+
 describe('what waits for the tap whoever asks', () => {
   it('is an iteration whose jobs are done in the directory itself, which no change of the settings makes of another', async () => {
     const { w, d, id } = await drafted();
