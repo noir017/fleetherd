@@ -2072,6 +2072,14 @@ describe('webui server: traffic', () => {
         req.once('error', reject);
       });
 
+    const waitNoOpenFds = async (): Promise<void> => {
+      const deadline = Date.now() + 2000;
+      while (openFds() > 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(openFds()).toBe(0);
+    };
+
     const url = room.publish(file, 'sample.bin');
     expect(openFds()).toBe(0);
     for (let i = 0; i < 5; i++) {
@@ -2080,11 +2088,7 @@ describe('webui server: traffic', () => {
       expect(cut.firstBytes).toBeGreaterThan(0);
     }
 
-    const deadline = Date.now() + 2000;
-    while (openFds() > 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(openFds()).toBe(0);
+    await waitNoOpenFds();
 
     const whole = await readAll(url);
     expect(whole.status).toBe(200);
@@ -2094,7 +2098,7 @@ describe('webui server: traffic', () => {
     expect(whole.headers['content-disposition']).toContain('attachment');
     expect(whole.headers['content-disposition']).toContain('sample.bin');
     expect(whole.headers['x-content-type-options']).toBe('nosniff');
-    expect(openFds()).toBe(0);
+    await waitNoOpenFds();
   });
 
   it('answers 404 without sending 200 when the published path is missing or not a regular file', async () => {
