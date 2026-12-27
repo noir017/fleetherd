@@ -77,12 +77,41 @@ describe('the list of iterations', () => {
     const v = await r.view();
     const page = ['iterate', { id: 'abc123', title: 'sample-app' }, { id: 'iterate:abc123' }];
     await v.tap('.it-row');
+    await v.tap('.it-row .topic-title');
     for (const key of ['Enter', ' ']) v.$('.it-row')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    expect(r.openEditor.mock.calls).toEqual([page, page, page]);
+    expect(r.openEditor.mock.calls).toEqual([page, page, page, page]);
     await v.tap('.it-tag.is-wait');
-    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'abc123', tab: 'list', title: 'sample-app' }, { id: 'iterate:abc123' });
-    expect(r.openEditor).toHaveBeenCalledTimes(4);
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'abc123', tab: 'needs', title: 'sample-app' }, { id: 'iterate:abc123' });
+    expect(r.openEditor).toHaveBeenCalledTimes(5);
     expect(r.openTopic).not.toHaveBeenCalled();
+
+    const shown: Array<string | undefined> = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push((this as HTMLElement).dataset.itPart);
+    };
+    onTestFinished(() => void delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView);
+    const p = await r.page(r.openEditor.mock.calls.at(-1)![1]);
+    await settle();
+    expect(p.$('.fh-tab-btn[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('list');
+    expect(shown).toEqual(['needs']);
+
+    // Already open on the list tab: clicking the waiting count scrolls to the needs section again.
+    shown.length = 0;
+    await v.tap('.it-tag.is-wait');
+    p.component.update!(r.openEditor.mock.calls.at(-1)![1]);
+    await settle();
+    expect(p.$('.fh-tab-btn[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('list');
+    expect(shown).toEqual(['needs']);
+
+    // Already open on another tab: clicking the waiting count switches back to list and scrolls to needs.
+    await p.tap('[data-tab-id="direction"]');
+    expect(p.$('.fh-tab-btn[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('direction');
+    shown.length = 0;
+    await v.tap('.it-tag.is-wait');
+    p.component.update!(r.openEditor.mock.calls.at(-1)![1]);
+    await settle();
+    expect(p.$('.fh-tab-btn[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('list');
+    expect(shown).toEqual(['needs']);
   });
 
   it.each(['[data-it-menu]', '.it-tag.is-wait'])('leaves Enter and Space on %s in a row to that button', async (button) => {
@@ -390,9 +419,16 @@ describe('the list of iterations', () => {
     // Clicking blocked item opens job 12 directly on list tab.
     await v.tap('[data-it-attn="p-blk"] [data-it-attn-kind="blocked"]');
     expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', tab: 'list', job: 12, title: 'blk-app' }, { id: 'iterate:p-blk' });
-    // Clicking waiting count opens the needs section directly.
+    // Clicking waiting count opens the needs section directly, from both the attention group and the project row.
     await v.tap('[data-it-attn="p-blk"] [data-it-attn-kind="waiting"]');
     expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', tab: 'needs', title: 'blk-app' }, { id: 'iterate:p-blk' });
+    await v.tap('[data-iterate="p-blk"] .it-tag.is-wait');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', tab: 'needs', title: 'blk-app' }, { id: 'iterate:p-blk' });
+    // Clicking project name or row whitespace still opens the iteration page without forcing a tab.
+    await v.tap('[data-iterate="p-blk"] .topic-title');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', title: 'blk-app' }, { id: 'iterate:p-blk' });
+    await v.tap('[data-iterate="p-blk"]');
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', title: 'blk-app' }, { id: 'iterate:p-blk' });
     // Clicking direction ask opens direction tab directly.
     await v.tap('[data-it-attn="p-dir"] [data-it-attn-kind="ask"]');
     expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-dir', tab: 'direction', title: 'dir-app' }, { id: 'iterate:p-dir' });
@@ -401,9 +437,16 @@ describe('the list of iterations', () => {
     expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'p-blk', title: 'blk-app' }, { id: 'iterate:p-blk' });
 
     // Opening the editor with tab: 'needs' activates list tab and scrolls to [data-it-part="needs"].
+    const shown: Array<string | undefined> = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push((this as HTMLElement).dataset.itPart);
+    };
+    onTestFinished(() => void delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView);
     const p = await r.page({ id: 'p-blk', tab: 'needs' });
+    await settle();
     expect(p.$('.fh-tab-btn[aria-selected="true"]')?.textContent).toContain('Jobs');
     expect(p.$('[data-it-part="needs"]')).not.toBeNull();
+    expect(shown).toEqual(['needs']);
   });
 
   it('omits the top filter bar and extra wrapper layer when only one iteration exists', async () => {
