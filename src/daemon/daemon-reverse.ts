@@ -242,7 +242,7 @@ export class DaemonReverse {
     return sendBytesAsFile(platform, address, data, { fileName: base, name: action.name, caption: action.caption });
   }
 
-  async handleReverse(action: IpcAction, address: ConversationAddress): Promise<unknown> {
+  async handleReverse(action: IpcAction, address: ConversationAddress, signal?: AbortSignal): Promise<unknown> {
     // Resolve BEFORE any await: the scratch slots are only synchronously valid.
     const { id: platformId, adapter: platform } = this.reverseAdapter();
     const conversation = this.lastResolvedConversationId;
@@ -288,7 +288,7 @@ export class DaemonReverse {
         if (!platform.capabilities.buttons) {
           throw new Error('unsupported operation: this platform does not support interactive buttons (ask)');
         }
-        return this.handleAsk(platform, action, address);
+        return this.handleAsk(platform, action, address, conversation, signal);
       default: {
         const _exhaustive: never = action;
         throw new Error(`unknown reverse command: ${JSON.stringify(_exhaustive)}`);
@@ -631,14 +631,18 @@ export class DaemonReverse {
   private async handleAsk(
     platform: PlatformAdapter,
     action: Extract<IpcAction, { kind: 'ask' }>,
-    address: ConversationAddress
+    address: ConversationAddress,
+    conversationId: ConversationId | undefined,
+    signal?: AbortSignal
   ): Promise<{ chosen: string | null }> {
     const labels = action.options;
-    const conversationId = this.lastResolvedConversationId;
     // Protocol options has no min(1); fast-path empty options instead of posting a buttonless message until timeout.
     if (labels.length === 0) {
       return { chosen: null };
     }
+    const agentSignal = conversationId ? this.ctx.registry.processSignal?.(conversationId) : undefined;
+    const signals = [signal, agentSignal].filter((s): s is AbortSignal => s !== undefined);
+    const withdrawn = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
     const chosen = await this.ctx.askButtons(
       platform,
       address,
@@ -646,7 +650,10 @@ export class DaemonReverse {
       labels,
       action.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS,
       conversationId,
-      { card: questionCard(action.prompt, labels) }
+      {
+        card: questionCard(action.prompt, labels),
+        ...(withdrawn ? { signal: withdrawn, signalMeans: 'withdrawn' } : {}),
+      }
     );
     return {
       chosen:

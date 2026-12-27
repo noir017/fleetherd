@@ -300,7 +300,7 @@ export class Daemon {
         this.reverse.setResolved(this.registry.conversationForToken(token), override?.platform);
         return this.registry.resolveAddress(token, override?.address);
       },
-      handle: (action, address) => this.reverse.handleReverse(action, address),
+      handle: (action, address, signal) => this.reverse.handleReverse(action, address, signal),
     }, secrets.redact);
   }
 

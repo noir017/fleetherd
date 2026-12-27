@@ -2059,6 +2059,10 @@ class AcpSession implements AgentSession {
     return this.canResume() ? 'resumable' : 'unresumable';
   }
 
+  processSignal(): AbortSignal | undefined {
+    return this.gone?.signal;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.quota.dispose();

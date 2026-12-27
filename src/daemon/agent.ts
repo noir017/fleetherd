@@ -622,6 +622,8 @@ export interface AgentSession {
    * that cannot state its own resumability does not get guessed at.
    */
   reclaimState?(): ReclaimState;
+  /** Aborts when the current child process exits or is torn down; undefined when no child is running. */
+  processSignal?(): AbortSignal | undefined;
   /**
    * Release the session: abort the running turn and drop continuation context (shut down the ACP
    * child). Called on idle reclaim and on shutdown.

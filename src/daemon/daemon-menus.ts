@@ -521,20 +521,23 @@ export class DaemonMenus {
 
   /** askButtons for a command: at the stop it is let go at once, a card still on its way to a slow chat or not. */
   async askForCommand(...[platform, address, prompt, labels, timeoutMs, conversationId, opts]: Parameters<DaemonContext['askButtons']>): Promise<AskOutcome | null> {
-    const { signal } = this.commandAsks;
-    if (signal.aborted) throw new GatewayStopping();
+    const stopSignal = this.commandAsks.signal;
+    if (stopSignal.aborted) throw new GatewayStopping();
     let letGo = (): void => {};
     const stopping = new Promise<never>((_, reject) => (letGo = () => reject(new GatewayStopping())));
-    signal.addEventListener('abort', letGo, { once: true });
+    stopSignal.addEventListener('abort', letGo, { once: true });
     this.commandsAsking++;
     try {
       return await Promise.race([
-        this.askButtons(platform, address, prompt, labels, timeoutMs, conversationId, { ...opts, signal, signalMeans: 'stopped' }),
+        this.postAsk(platform, address, prompt, labels, timeoutMs, conversationId, {
+          ...opts,
+          ...(opts?.signal ? { stopSignal } : { signal: stopSignal, signalMeans: 'stopped' }),
+        }).then((o) => (o?.kind === 'form' ? null : o)),
         stopping,
       ]);
     } finally {
       this.commandsAsking--;
-      signal.removeEventListener('abort', letGo);
+      stopSignal.removeEventListener('abort', letGo);
     }
   }
 
@@ -558,7 +561,7 @@ export class DaemonMenus {
     labels: string[],
     timeoutMs: number,
     conversationId: ConversationId | undefined,
-    opts: AskButtonsOptions & { form?: ElicitField[] }
+    opts: AskButtonsOptions & { form?: ElicitField[]; stopSignal?: AbortSignal }
   ): Promise<AskSettled | null> {
     const signalMeans = opts.signalMeans ?? 'replaced';
     if (signalMeans === 'withdrawn' && opts.signal?.aborted) return Promise.resolve(null);
@@ -610,9 +613,16 @@ export class DaemonMenus {
               : undefined;
           const { note, close } = closeOf(signalMeans, locale);
           const closeBySignal = (): void => void this.settleAsk(reqId, null, note, close);
+          const closeByStop = opts.stopSignal
+            ? (): void => {
+                const stopped = closeOf('stopped', locale);
+                void this.settleAsk(reqId, null, stopped.note, stopped.close);
+              }
+            : undefined;
           this.pendingAsks.set(reqId, {
             resolve: (outcome) => {
               opts.signal?.removeEventListener('abort', closeBySignal);
+              if (closeByStop) opts.stopSignal?.removeEventListener('abort', closeByStop);
               resolve(outcome);
             },
             timer,
@@ -628,7 +638,9 @@ export class DaemonMenus {
             ...(opts.form ? { form: opts.form } : {}),
           });
           opts.signal?.addEventListener('abort', closeBySignal, { once: true });
-          if (opts.signal?.aborted) closeBySignal();
+          if (closeByStop) opts.stopSignal?.addEventListener('abort', closeByStop, { once: true });
+          if (opts.stopSignal?.aborted) closeByStop?.();
+          else if (opts.signal?.aborted) closeBySignal();
           if (conversationId !== undefined && this.pendingAsks.has(reqId)) {
             this.settleFromGap(reqId, conversationId, acceptsText);
             if (this.pendingAsks.has(reqId)) this.ctx.delegation.childChanged(conversationId);
