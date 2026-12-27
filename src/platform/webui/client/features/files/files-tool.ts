@@ -11,6 +11,7 @@ import {
   type SidebarActionBarHost,
   type SidebarActionBarVisibilityApi,
   openConfirmDialog,
+  type EmptyStateOptions,
   renderEmptyState,
   renderNotice,
   type MenuController,
@@ -848,11 +849,11 @@ class FilesTool {
     };
   }
 
-  private _empty(title: string): void {
+  private _empty(opts: string | EmptyStateOptions): void {
     this._tree.tree.setNodes([]);
     this.dom.treeWrap.hidden = true;
     this.dom.emptyHost.hidden = false;
-    render(renderEmptyState({ title }), this.dom.emptyHost);
+    render(renderEmptyState(typeof opts === 'string' ? { title: opts } : opts), this.dom.emptyHost);
   }
 
   private _paintTree(): void {
@@ -866,7 +867,16 @@ class FilesTool {
     const nodes = buildLocationNodes(vm);
     this._nodes = nodes;
     if (nodes.length === 0) {
-      this._empty(store.loading ? t('common.loading') : t('files.noLocation'));
+      if (store.loading) {
+        this._empty(t('common.loading'));
+      } else if (store.topicLoadFailed) {
+        this._empty({
+          title: t('files.loadFailed'),
+          action: { label: t('common.refresh'), onClick: () => void store.refresh() },
+        });
+      } else {
+        this._empty(t('files.noLocation'));
+      }
       return;
     }
     this.dom.treeWrap.hidden = Boolean(this._search.hits);
