@@ -764,4 +764,278 @@ describe('features/files plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it('shows load failure with in-place refresh when initial topic listing returns 500, survives notice dismissal, and recovers on refresh', async () => {
+    const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+    let listPhase: 'pending' | 'ok' = 'pending';
+    let resolvePending: ((res: Response) => void) | undefined;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = new URL(String(input), 'http://gw.test/');
+      const route = url.pathname.replace(/^\/api\/files\//, '');
+      if (route === 'hosts') return jsonResponse(HOSTS['GET hosts']);
+      if (route === 'bookmarks') return jsonResponse(HOSTS['GET bookmarks']);
+      if (route === 'list' && url.searchParams.get('topic') === 'topic-beta') {
+        if (listPhase === 'pending') {
+          return new Promise<Response>((resolve) => {
+            resolvePending = resolve;
+          });
+        }
+        return jsonResponse(REPO_LIST);
+      }
+      if (route === 'list' && url.searchParams.get('host') === 'local') {
+        return jsonResponse(REPO_LIST);
+      }
+      return jsonResponse({ ok: false, error: 'unexpected' }, 404);
+    });
+
+    manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+    await manager.activate(FILES_PLUGIN_ID);
+
+    const panel = registry.getView(FILES_VIEW_ID)!.component();
+    document.body.appendChild(panel.element);
+    panel.init(undefined, makePanelInitCtx('files').ctx);
+    await flushMicrotasks();
+
+    // Waiting for the initial topic directory listing shows loading, not missing-location or empty.
+    const emptyHost = panel.element.querySelector<HTMLElement>('.fh-files-tree-empty')!;
+    expect(emptyHost.hidden).toBe(false);
+    expect(emptyHost.textContent).toContain('Loading');
+    expect(emptyHost.textContent).not.toContain('Pick a machine');
+
+    // Initial topic listing fails with HTTP 500.
+    resolvePending!(jsonResponse({ ok: false, error: 'HTTP 500' }, 500));
+    await settle();
+
+    expect(panel.element.querySelector('[role="alert"]')?.textContent).toContain('HTTP 500');
+    expect(emptyHost.hidden).toBe(false);
+    expect(emptyHost.textContent).toContain('Could not load this directory.');
+    expect(emptyHost.textContent).not.toContain('Pick a machine');
+    expect(emptyHost.textContent).not.toContain('Empty directory');
+    expect(emptyHost.textContent).not.toContain('Loading');
+    const retryBtn = emptyHost.querySelector<HTMLButtonElement>('.fh-empty-actions button');
+    expect(retryBtn?.textContent?.trim()).toBe('Refresh');
+
+    // Dismissing the error banner does not turn the failure into a missing-location prompt.
+    panel.element.querySelector<HTMLButtonElement>('.fh-notice-dismiss')!.click();
+    await flushMicrotasks();
+    expect(panel.element.querySelector('[role="alert"]')).toBeNull();
+    expect(emptyHost.hidden).toBe(false);
+    expect(emptyHost.textContent).toContain('Could not load this directory.');
+    expect(emptyHost.textContent).not.toContain('Pick a machine');
+    expect(emptyHost.querySelector<HTMLButtonElement>('.fh-empty-actions button')).not.toBeNull();
+
+    // Recover by clicking the in-place Refresh button once the backend returns the listing.
+    listPhase = 'ok';
+    emptyHost.querySelector<HTMLButtonElement>('.fh-empty-actions button')!.click();
+    await settle();
+
+    expect(panel.element.querySelector('[role="alert"]')).toBeNull();
+    expect(emptyHost.hidden).toBe(true);
+    const rows = [...panel.element.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    expect(rows.map((r) => r.querySelector('.fh-tree-label')?.textContent?.trim())).toEqual(['..', 'src', 'README.md']);
+
+    panel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
+  it('shows load failure on network error and recovers when switching to another readable topic', async () => {
+    const otherTopic: TopicInfo = {
+      id: 'topic-gamma',
+      title: 'Other repo',
+      lastAt: 1700000001000,
+      dir: { name: 'other-repo', path: '/workspace/other-repo' },
+    };
+    const { registry, events, manager, activate } = makeHarness(TOPIC_WITH_DIR, [otherTopic]);
+    const fetchFn = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = new URL(String(input), 'http://gw.test/');
+      const route = url.pathname.replace(/^\/api\/files\//, '');
+      if (route === 'hosts') return jsonResponse(HOSTS['GET hosts']);
+      if (route === 'bookmarks') return jsonResponse(HOSTS['GET bookmarks']);
+      if (route === 'list' && url.searchParams.get('topic') === 'topic-beta') {
+        throw new TypeError('Failed to fetch');
+      }
+      if (route === 'list' && (url.searchParams.get('topic') === 'topic-gamma' || url.searchParams.get('path') === '/workspace/other-repo')) {
+        return jsonResponse({
+          ok: true,
+          host: 'local',
+          path: '/workspace/other-repo',
+          root: '/workspace/other-repo',
+          parent: '/workspace',
+          entries: [{ name: 'index.ts', dir: false }],
+        });
+      }
+      return jsonResponse({ ok: false, error: 'unexpected' }, 404);
+    });
+
+    manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+    await manager.activate(FILES_PLUGIN_ID);
+
+    const panel = registry.getView(FILES_VIEW_ID)!.component();
+    document.body.appendChild(panel.element);
+    panel.init(undefined, makePanelInitCtx('files').ctx);
+    await settle();
+
+    const emptyHost = panel.element.querySelector<HTMLElement>('.fh-files-tree-empty')!;
+    expect(panel.element.querySelector('[role="alert"]')).not.toBeNull();
+    expect(emptyHost.hidden).toBe(false);
+    expect(emptyHost.textContent).toContain('Could not load this directory.');
+    expect(emptyHost.textContent).not.toContain('Pick a machine');
+    expect(emptyHost.textContent).not.toContain('Empty directory');
+    expect(emptyHost.textContent).not.toContain('Loading');
+    expect(emptyHost.querySelector<HTMLButtonElement>('.fh-empty-actions button')?.textContent?.trim()).toBe('Refresh');
+
+    // Switching to another readable topic clears the error and shows its directory.
+    activate(otherTopic);
+    await settle();
+
+    expect(panel.element.querySelector('[role="alert"]')).toBeNull();
+    expect(emptyHost.hidden).toBe(true);
+    const rows = [...panel.element.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    expect(rows.map((r) => r.querySelector('.fh-tree-label')?.textContent?.trim())).toEqual(['..', 'index.ts']);
+
+    panel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
+  it('preserves no-location prompt, true empty directory state, disabled guard, and existing list on refresh failure', async () => {
+    const topicWithoutDir: TopicInfo = { id: 'topic-empty', title: 'No dir', lastAt: 1700000002000 };
+
+    // 1. No location: topic without working directory shows noLocation prompt without retry button.
+    {
+      const { registry, events, manager } = makeHarness(topicWithoutDir);
+      const { fetchFn } = fakeDaemon({ ...HOSTS });
+      manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+      await manager.activate(FILES_PLUGIN_ID);
+
+      const panel = registry.getView(FILES_VIEW_ID)!.component();
+      document.body.appendChild(panel.element);
+      panel.init(undefined, makePanelInitCtx('files-noloc').ctx);
+      await settle();
+
+      const emptyHost = panel.element.querySelector<HTMLElement>('.fh-files-tree-empty')!;
+      expect(emptyHost.hidden).toBe(false);
+      expect(emptyHost.textContent).toContain('Pick a machine, or select a topic with a working directory.');
+      expect(emptyHost.querySelector('.fh-empty-actions button')).toBeNull();
+
+      panel.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+
+    // 2. Switching from a failed topic load to a topic without a directory restores the noLocation prompt.
+    {
+      const { registry, events, manager, activate } = makeHarness(TOPIC_WITH_DIR, [topicWithoutDir]);
+      const { fetchFn } = fakeDaemon({
+        ...HOSTS,
+        'GET list topic=topic-beta path=': { ok: false, error: 'HTTP 500', status: 500 },
+      });
+      manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+      await manager.activate(FILES_PLUGIN_ID);
+
+      const panel = registry.getView(FILES_VIEW_ID)!.component();
+      document.body.appendChild(panel.element);
+      panel.init(undefined, makePanelInitCtx('files-fail-to-noloc').ctx);
+      await settle();
+
+      const emptyHost = panel.element.querySelector<HTMLElement>('.fh-files-tree-empty')!;
+      expect(emptyHost.textContent).toContain('Could not load this directory.');
+
+      activate(topicWithoutDir);
+      await settle();
+      expect(emptyHost.textContent).toContain('Pick a machine, or select a topic with a working directory.');
+      expect(emptyHost.querySelector('.fh-empty-actions button')).toBeNull();
+
+      panel.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+
+    // 3. True empty directory still shows Empty directory.
+    {
+      const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+      const { fetchFn } = fakeDaemon({
+        ...HOSTS,
+        'GET list topic=topic-beta path=': { ...REPO_LIST, entries: [] },
+        'GET list host=local path=/workspace/demo-repo': { ...REPO_LIST, entries: [] },
+      });
+      manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+      await manager.activate(FILES_PLUGIN_ID);
+
+      const panel = registry.getView(FILES_VIEW_ID)!.component();
+      document.body.appendChild(panel.element);
+      panel.init(undefined, makePanelInitCtx('files-empty-dir').ctx);
+      await settle();
+
+      const emptyHost = panel.element.querySelector<HTMLElement>('.fh-files-tree-empty')!;
+      expect(emptyHost.hidden).toBe(false);
+      expect(emptyHost.textContent).toContain('Empty directory.');
+      expect(emptyHost.textContent).not.toContain('Pick a machine');
+      expect(emptyHost.textContent).not.toContain('Could not load');
+
+      panel.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+
+    // 4. Refresh failure when a listing is already loaded keeps the existing list intact.
+    {
+      const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+      let failRefresh = false;
+      const { fetchFn } = fakeDaemon({
+        ...HOSTS,
+        'GET list topic=topic-beta path=': REPO_LIST,
+        'GET list host=local path=/workspace/demo-repo': () =>
+          failRefresh ? { ok: false, error: 'HTTP 500', status: 500 } : REPO_LIST,
+      });
+      manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+      await manager.activate(FILES_PLUGIN_ID);
+
+      const panel = registry.getView(FILES_VIEW_ID)!.component();
+      document.body.appendChild(panel.element);
+      panel.init(undefined, makePanelInitCtx('files-keep-list').ctx);
+      await settle();
+
+      failRefresh = true;
+      panel.element.querySelector<HTMLButtonElement>('[data-action-id="refresh"]')!.click();
+      await settle();
+
+      expect(panel.element.querySelector('[role="alert"]')?.textContent).toContain('HTTP 500');
+      const rows = [...panel.element.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+      expect(rows.map((r) => r.querySelector('.fh-tree-label')?.textContent?.trim())).toEqual(['..', 'src', 'README.md']);
+      expect(panel.element.querySelector<HTMLElement>('.fh-files-tree-empty')!.hidden).toBe(true);
+
+      panel.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+
+    // 5. Disabled file window sends no directory requests even when the view is mounted directly.
+    {
+      const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+      const fetchFn = vi.fn(async () => jsonResponse({ ok: true }));
+      manager.register(createFilesPlugin({ filesEnabled: false, fetchFn }), { builtin: true });
+      await manager.activate(FILES_PLUGIN_ID);
+
+      const panel = registry.getView(FILES_VIEW_ID)!.component();
+      document.body.appendChild(panel.element);
+      panel.init(undefined, makePanelInitCtx('files-disabled').ctx);
+      await settle();
+
+      expect(fetchFn).not.toHaveBeenCalled();
+      expect(panel.element.querySelector<HTMLElement>('.fh-files-tree-empty')!.textContent).toContain('not enabled');
+
+      panel.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
 });
