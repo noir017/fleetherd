@@ -164,7 +164,19 @@ describe('webui page', () => {
     expect(bare).toContain('npm run build:assets');
     expect(bare).not.toContain('<script src=');
     expect(bare).not.toContain('rel="stylesheet"');
+    expect(bare).toMatch(/<form id="gate"[^>]*\bhidden\b/);
     expect(shell).not.toContain('id="unbuilt"');
+  });
+
+  it('serves both login gates hidden without autofocus so signed-in reloads do not flash them', () => {
+    const pw = serveShell('Chat', false, true, false, testAssets()).html;
+    const sso = serveShell('Chat', false, false, false, testAssets()).html;
+    for (const doc of [pw, sso]) {
+      expect(doc).toMatch(/<form id="gate"[^>]*\bhidden\b/);
+      expect(doc).toMatch(/<div id="login"[^>]*\bhidden\b/);
+      expect(doc).toContain('id="boot-status"');
+      expect(doc).not.toMatch(/<input id="secret"[^>]*\bautofocus\b/);
+    }
   });
 
   it('loads nothing from anywhere', () => {

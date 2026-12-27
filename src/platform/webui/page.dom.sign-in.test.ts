@@ -209,6 +209,70 @@ describe('webui page: a sign-in that ran out under an open page', () => {
   });
 });
 
+describe('webui page: initial boot before the stream opens', () => {
+  it('keeps the login gate hidden and unfocused while connecting, then opens the workbench', async () => {
+    for (const password of [true, false]) {
+      const h = await open({ password, holdStream: true });
+      expect(h.el('gate').hidden).toBe(true);
+      expect(h.el('login').hidden).toBe(true);
+      expect(h.el('workbench-root').hidden).toBe(true);
+      if (password) expect(h.doc.activeElement).not.toBe(h.el('secret'));
+      const boot = h.el('boot-status');
+      expect(boot.hidden).toBe(false);
+      expect(boot.textContent?.trim()).not.toBe('');
+
+      const s = h.live();
+      s.readyState = 1;
+      s.onopen?.();
+      await tick();
+      expect(boot.hidden).toBe(true);
+      expect(h.el('gate').hidden).toBe(true);
+      expect(h.el('workbench-root').hidden).toBe(false);
+    }
+  });
+
+  it('reveals the login gate and focuses #secret when the initial stream is refused with 401', async () => {
+    for (const password of [true, false]) {
+      const h = await open({ password, holdStream: true, status: { 'api/push': 401 } });
+      expect(h.el('gate').hidden).toBe(true);
+      const s = h.live();
+      s.readyState = 2;
+      s.onerror?.();
+      await until('the gate is up', () => gateIsUp(h));
+      expect(h.el('boot-status').hidden).toBe(true);
+      if (password) {
+        expect(h.doc.activeElement).toBe(h.el('secret'));
+      } else {
+        expect(h.doc.getElementById('secret')).toBeNull();
+      }
+    }
+  });
+
+  it('shows a reconnecting status instead of a blank page when the gateway is unreachable on load', async () => {
+    const h = await open({ holdStream: true, status: { 'api/push': 502 } });
+    const boot = h.el('boot-status');
+    expect(boot.hidden).toBe(false);
+    const s = h.live();
+    s.readyState = 2;
+    s.onerror?.();
+    await until('reconnecting status is shown', () => boot.dataset.state === 'reconnecting');
+    expect(boot.hidden).toBe(false);
+    expect(boot.textContent?.trim()).not.toBe('');
+    expect(h.el('gate').hidden).toBe(true);
+    expect(h.el('workbench-root').hidden).toBe(true);
+
+    // Once a retry stream opens, the boot status gives way to the workbench.
+    const before = h.streams.length;
+    await within('a retry stream', 2500, () => h.streams.length > before);
+    const next = h.live();
+    next.readyState = 1;
+    next.onopen?.();
+    await tick();
+    expect(boot.hidden).toBe(true);
+    expect(h.el('workbench-root').hidden).toBe(false);
+  });
+});
+
 async function star(h: Harness, id: string): Promise<void> {
   await h.click(`#topics .topic-item[data-topic="${id}"] .topic-more`);
   const item = [...h.doc.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === 'Star');
