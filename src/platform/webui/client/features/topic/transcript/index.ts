@@ -83,6 +83,7 @@ export interface TranscriptDeps {
   readonly paintTopics: () => void;
   readonly paintStatus: () => void;
   readonly switchTopic: (id: string) => void;
+  readonly openTopicLink?: (id: string) => void;
   readonly openGone: (id: string) => void;
   readonly isNarrow: () => boolean;
   readonly setSidebar: (open: boolean) => void;
@@ -986,6 +987,7 @@ class TranscriptControllerImpl implements TranscriptController {
         isNarrow: this._deps.isNarrow,
         setSidebar: this._deps.setSidebar,
         switchTopic: this._deps.switchTopic,
+        openTopicLink: this._deps.openTopicLink,
         openGone: this._deps.openGone,
         openShot: this._deps.openShot,
         sendCommand: this._deps.sendCommand,
