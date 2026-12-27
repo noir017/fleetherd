@@ -2,7 +2,7 @@ import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { type IterateHere, iterateHere, iterateJob, iterateLine, iterateNeeds, iterateState, iterateStateHere } from '../iterate/words.js';
 import { ageHtml } from './age.js';
-import type { FinishedSubagentState } from './iterate-subagents.js';
+import { activeIterTopicIds, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
@@ -115,32 +115,6 @@ function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons): string {
   return `<span class="${cls}" title="${text(mon.title)}" aria-label="${text(mon.title)}">${mon.inner}</span>`;
 }
 
-function activeIterTopicIds(iterRow: NonNullable<NonNullable<Topic['iterate']>['row']>): Set<string> {
-  const ids = new Set<string>();
-  if (iterRow.topics?.worker) ids.add(iterRow.topics.worker);
-  if (iterRow.topics?.reviewer) ids.add(iterRow.topics.reviewer);
-  if (iterRow.pick?.topic) ids.add(iterRow.pick.topic);
-  for (const line of iterRow.lines ?? []) {
-    if (line.topics?.worker) ids.add(line.topics.worker);
-    if (line.topics?.reviewer) ids.add(line.topics.reviewer);
-  }
-  return ids;
-}
-
-function isChildInFinished(
-  child: Topic,
-  iterId: string,
-  activeIds: ReadonlySet<string>,
-  state: FinishedSubagentState | undefined,
-): boolean {
-  if (child.iterate?.id !== iterId || child.iterate.role === 'main' || child.iterate.state !== 'over') return false;
-  if (state?.loaded) {
-    if (state.items.some((i) => i.id === child.id)) return true;
-    if (!state.hasMore) return false;
-  }
-  return !activeIds.has(child.id);
-}
-
 function foldCountOf(row: TreeRow, ctx: TreeRowRenderContext): number {
   if (ctx.filtering || row.t.iterate?.role !== 'main') return row.kids;
   const iterId = row.t.iterate.id;
@@ -148,10 +122,10 @@ function foldCountOf(row: TreeRow, ctx: TreeRowRenderContext): number {
   const state = ctx.iterFinishedState?.(iterId);
   const finishedCount = state?.loaded ? state.total : (iterRow?.subagents?.finished ?? 0);
   if (finishedCount <= 0) return row.kids;
-  const activeIds = iterRow ? activeIterTopicIds(iterRow) : new Set<string>();
+  const activeIds = activeIterTopicIds(iterRow);
   let overlap = 0;
   for (const child of ctx.topics) {
-    if (child.parent === row.t.id && isChildInFinished(child, iterId, activeIds, state)) overlap++;
+    if (child.parent === row.t.id && isTopicInFinishedHistory(child, iterId, activeIds, state)) overlap++;
   }
   return row.kids + Math.max(0, finishedCount - overlap);
 }
