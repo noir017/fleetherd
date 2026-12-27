@@ -202,6 +202,13 @@ export function activeIterTopicIds(iterRow: IteratePanelRow | undefined): Set<st
   return ids;
 }
 
+export function isFinishedCacheCurrent(
+  state: FinishedSubagentState | undefined,
+  expectedFinished: number,
+): state is FinishedSubagentState {
+  return Boolean(state?.loaded && state.loadedFinishedCount === expectedFinished);
+}
+
 export function isTopicInFinishedHistory(
   topic: Topic,
   iterId: string,

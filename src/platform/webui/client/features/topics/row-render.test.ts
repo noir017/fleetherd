@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { icon } from '../../../icons.js';
 import type { IteratePanelRow } from '../../../../workbench.js';
 import { setLocale } from '../../i18n/index.js';
+import type { FinishedSubagentState } from './iterate-subagents.js';
 import { forkFromText, forkMarkHtml, rowHtml, topicDirHtml, treeRowHtml, wbTopicRowHtml } from './row-render.js';
 import type { DraftTopic, Topic, TopicIcons } from './types.js';
 
@@ -558,6 +559,96 @@ describe('topics/row-render', () => {
 
       // Sub-level folding (worker with reviewer child) keeps direct tree child count only.
       expect(renderFold(liveChild, 1, true, [mixedMain, liveChild]).title).toBe('Show the 1 topic its agent opened');
+    });
+
+    it('uses summary finished count and deduplicates newly finished children when cached history is stale', () => {
+      const now = 1_700_000_000_000;
+      const makeIterRow = (subagents: { total: number; running: number; finished: number }, extra: Record<string, unknown> = {}) => ({
+        id: 'abc123',
+        name: 'sample-app',
+        status: 'running',
+        topics: { main: 'm' },
+        round: 3,
+        phase: 'rest',
+        project: { dir: '/home/me/projects/sample-app', branch: 'main' },
+        waiting: 0,
+        asks: [],
+        subagents,
+        ...extra,
+      }) as unknown as IteratePanelRow;
+
+      const staleState: FinishedSubagentState = {
+        open: false,
+        items: [
+          { id: 'f2', role: 'worker', job: 2, title: 'Job 2', outcome: 'landed', finishedAt: 2_000 },
+          { id: 'f1', role: 'worker', job: 1, title: 'Job 1', outcome: 'landed', finishedAt: 1_000 },
+        ],
+        total: 2,
+        hasMore: false,
+        loading: false,
+        loaded: true,
+        loadedFinishedCount: 2,
+        error: false,
+      };
+
+      const renderFoldWithState = (t: Topic, kids: number, all: readonly Topic[], state = staleState) => {
+        const html = wbTopicRowHtml(
+          { t, depth: 0, kids, shut: true, under: '' },
+          { attr: 'data-topic', menu: 'topic' },
+          {
+            activeTopicId: '',
+            topics: all,
+            rowMenuKey: null,
+            icons: ICONS,
+            unreadOf: () => 0,
+            topicById: (id) => all.find((x) => x.id === id) ?? null,
+            offSince: () => 0,
+            offTitle: () => '',
+            now,
+            iterFinishedState: () => state,
+          },
+        );
+        const m = /<button type="button" class="topic-fold[^"]*"[^>]*title="([^"]*)"/.exec(html);
+        return { html, title: m?.[1] };
+      };
+
+      // Summary advanced from 2 to 3 while folded -> shows 3, not stale 2.
+      const main3 = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 3, running: 0, finished: 3 }) } });
+      const resNoKids = renderFoldWithState(main3, 0, [main3]);
+      expect(resNoKids.title).toBe('Show the 3 topics its agent opened');
+      expect(resNoKids.html).toContain('> 3</button>');
+
+      // Newly finished 3rd child is starred in the tree -> counted once (3, not 4).
+      const starredNew = makeTopic({ id: 'f3', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 3, state: 'over' } });
+      const resStarred = renderFoldWithState(main3, 1, [main3, starredNew]);
+      expect(resStarred.title).toBe('Show the 3 topics its agent opened');
+      expect(resStarred.html).toContain('> 3</button>');
+
+      // Paused active entry marked over is NOT deducted even when cache is stale (3 finished + 1 active = 4).
+      const pausedMain = makeTopic({
+        id: 'm',
+        iterate: {
+          id: 'abc123',
+          role: 'main',
+          row: makeIterRow({ total: 4, running: 0, finished: 3 }, { status: 'paused', topics: { main: 'm', worker: 'p4' } }),
+        },
+      });
+      const pausedWorker = makeTopic({ id: 'p4', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 4, state: 'over' } });
+      const resPaused = renderFoldWithState(pausedMain, 1, [pausedMain, pausedWorker]);
+      expect(resPaused.title).toBe('Show the 4 topics its agent opened');
+      expect(resPaused.html).toContain('> 4</button>');
+
+      // Current fully loaded cache remains authoritative for non-history orphan topics.
+      const freshState: FinishedSubagentState = {
+        ...staleState,
+        total: 3,
+        loadedFinishedCount: 3,
+        items: [...staleState.items, { id: 'f3', role: 'worker', job: 3, title: 'Job 3', outcome: 'landed', finishedAt: 3_000 }],
+      };
+      const orphanOver = makeTopic({ id: 'orphan', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 99, state: 'over' } });
+      const resFresh = renderFoldWithState(main3, 1, [main3, orphanOver], freshState);
+      expect(resFresh.title).toBe('Show the 4 topics its agent opened');
+      expect(resFresh.html).toContain('> 4</button>');
     });
   });
 });

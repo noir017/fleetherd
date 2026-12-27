@@ -2,7 +2,7 @@ import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { type IterateHere, iterateHere, iterateJob, iterateLine, iterateNeeds, iterateState, iterateStateHere } from '../iterate/words.js';
 import { ageHtml } from './age.js';
-import { activeIterTopicIds, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
+import { activeIterTopicIds, isFinishedCacheCurrent, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
@@ -119,13 +119,15 @@ function foldCountOf(row: TreeRow, ctx: TreeRowRenderContext): number {
   if (ctx.filtering || row.t.iterate?.role !== 'main') return row.kids;
   const iterId = row.t.iterate.id;
   const iterRow = row.t.iterate.row;
+  const summaryFinished = iterRow?.subagents?.finished ?? 0;
   const state = ctx.iterFinishedState?.(iterId);
-  const finishedCount = state?.loaded ? state.total : (iterRow?.subagents?.finished ?? 0);
+  const currentState = isFinishedCacheCurrent(state, summaryFinished) ? state : undefined;
+  const finishedCount = currentState ? currentState.total : summaryFinished;
   if (finishedCount <= 0) return row.kids;
   const activeIds = activeIterTopicIds(iterRow);
   let overlap = 0;
   for (const child of ctx.topics) {
-    if (child.parent === row.t.id && isTopicInFinishedHistory(child, iterId, activeIds, state)) overlap++;
+    if (child.parent === row.t.id && isTopicInFinishedHistory(child, iterId, activeIds, currentState)) overlap++;
   }
   return row.kids + Math.max(0, finishedCount - overlap);
 }
