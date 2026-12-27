@@ -2939,11 +2939,14 @@ function handleMessageEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'msg' }>)
   const targetTopic = eventTargetTopic(state, ev.topic);
   const all = sessionsForTopic(state, targetTopic);
   if (all.length > 0 && state.settingsBridge?.handleMessage(msg)) return;
+  // Only room.post() (and a new-in-gap mergeReplay) omits seq; emitChange() carries the message's seq.
+  const key = messageKey(msg, state.epoch);
+  const isNew = ev.seq === undefined && !all.some((s) => Boolean(s.data[key]));
   const taken = all.filter((s) => takeMessage(s, ev, state.epoch));
   if (all.length > 0 && taken.length === 0) return;
   for (const s of taken) s.editor?.status?.refreshAskBar();
   rt.cacheService.scheduleSave(targetTopic);
-  if (countsAsNews(msg)) {
+  if (isNew && countsAsNews(msg)) {
     if (visibleTopicIds(rt).includes(targetTopic)) rt.readsService.increment(targetTopic);
     const cur = topicById(state, targetTopic);
     if (cur) cur.msgCount = (cur.msgCount || 0) + 1;

@@ -796,6 +796,88 @@ describe('webui page: topics', () => {
     expect(h.doc.querySelector('.topic-badge')?.textContent).toBe('3');
   });
 
+  it('counts a revised message once, updates its body in place, and badges the next new message after switching away', async () => {
+    const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
+    await h.emit(sync('a1b2c3d4', [message('w1', '<p>hello</p>')], ['a1b2c3d4', 'b2c3d4e5'], { totalCount: 1 }));
+    const reads = (): Record<string, number> =>
+      JSON.parse(h.window.localStorage.getItem('aa_reads') || '{}') as Record<string, number>;
+    expect(reads()['a1b2c3d4']).toBe(1);
 
+    // New tool message arrives (post -> no seq) and is edited three times (emitChange -> original seq).
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', msg: { ...message('w2', '<p>tool step 1</p>'), kind: 'tool' } });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 2, msg: { ...message('w2', '<p>tool step 2</p>'), kind: 'tool' } });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 2, msg: { ...message('w2', '<p>tool step 3</p>'), kind: 'tool' } });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 2, msg: { ...message('w2', '<p>tool done</p>'), kind: 'tool' } });
 
+    expect(h.painted()).toBe(2);
+    expect(h.el('log').textContent).toContain('tool done');
+    expect(h.el('log').textContent).not.toContain('tool step 1');
+    expect(reads()['a1b2c3d4']).toBe(2);
+
+    // Switch to B, then a genuinely new message lands in A -> badge must show 1.
+    await h.click('[data-topic="b2c3d4e5"]');
+    await opens(h, 'api/events?t=b2c3d4e5');
+    await h.emit(sync('b2c3d4e5', [], ['a1b2c3d4', 'b2c3d4e5']));
+    await h.emit({
+      t: 'topics',
+      topics: [
+        { id: 'a1b2c3d4', title: 'Topic a1b2c3d4', lastAt: 2000, msgCount: 3 },
+        { id: 'b2c3d4e5', title: 'Topic b2c3d4e5', lastAt: 1000, msgCount: 0 },
+      ],
+    });
+    expect(h.doc.querySelector('[data-topic="a1b2c3d4"] .topic-badge')?.textContent).toBe('1');
+
+    // Switch back to A -> badge clears and read watermark advances to 3.
+    await h.click('[data-topic="a1b2c3d4"]');
+    await opens(h, 'api/events?t=a1b2c3d4');
+    await h.emit(
+      sync(
+        'a1b2c3d4',
+        [
+          message('w1', '<p>hello</p>'),
+          { ...message('w2', '<p>tool done</p>'), kind: 'tool' },
+          message('w3', '<p>follow-up</p>'),
+        ],
+        ['a1b2c3d4', 'b2c3d4e5'],
+        { totalCount: 3 },
+      ),
+    );
+    expect(h.doc.querySelector('[data-topic="a1b2c3d4"] .topic-badge')).toBeNull();
+    expect(reads()['a1b2c3d4']).toBe(3);
+  });
+
+  it('ignores quiet messages and replayed edits when updating read and topic counts', async () => {
+    const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
+    await h.emit(sync('a1b2c3d4', [message('w1', '<p>initial</p>')], ['a1b2c3d4', 'b2c3d4e5'], { totalCount: 1 }));
+    const reads = (): Record<string, number> =>
+      JSON.parse(h.window.localStorage.getItem('aa_reads') || '{}') as Record<string, number>;
+
+    // Quiet message and its edit do not count.
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', msg: { ...message('w2', '<p>quiet</p>'), quiet: true } });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 2, msg: { ...message('w2', '<p>quiet v2</p>'), quiet: true } });
+    expect(reads()['a1b2c3d4']).toBe(1);
+
+    // Replayed edit (with seq) and duplicate delivery of an already-loaded message (without seq) do not double-count.
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 1, msg: message('w1', '<p>initial edited</p>') });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', msg: message('w1', '<p>initial edited again</p>') });
+    expect(h.el('log').textContent).toContain('initial edited again');
+    expect(reads()['a1b2c3d4']).toBe(1);
+  });
+
+  it('does not inflate unread badge when a message is edited in a topic covered by another tab', async () => {
+    const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4', width: 1280 });
+    const file = { ...message('w1', ''), file: { name: 'plan.md', url: 'f/aa', view: 'view/aa' } };
+    await h.emit(sync('a1b2c3d4', [file], ['a1b2c3d4', 'b2c3d4e5'], { totalCount: 1 }));
+    await h.click('#log a[data-view]');
+    await until('the file covers the topic', () => h.doc.querySelector('.wb-reader-editor') !== null);
+
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', msg: { ...message('w2', '<p>tool 1</p>'), kind: 'tool' } });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 2, msg: { ...message('w2', '<p>tool 2</p>'), kind: 'tool' } });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 2, msg: { ...message('w2', '<p>tool 3</p>'), kind: 'tool' } });
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', seq: 2, msg: { ...message('w2', '<p>tool 4</p>'), kind: 'tool' } });
+
+    expect(h.doc.querySelector('[data-topic="a1b2c3d4"] .topic-badge')?.textContent).toBe('1');
+    const reads = JSON.parse(h.window.localStorage.getItem('aa_reads') || '{}') as Record<string, number>;
+    expect(reads['a1b2c3d4']).toBe(1);
+  });
 });
