@@ -50,13 +50,13 @@ describe('the list of iterations', () => {
     const v = await r.view();
     const rows = v.all('.it-row').map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
     expect(rows.map((t) => t.split(' ')[0])).toEqual(['asks', 'stuck', 'lost', 'busy', 'waits', 'slow', 'fresh', 'over']);
-    expect(rows[2]).toBe('lost Paused: several jobs in a row came to nothing');
+    expect(rows[2]).toBe('lost Paused: several jobs in a row came to nothing 0 done today Tokens —');
     expect(rows[5]).toMatch(/^slow The last jobs came to nothing, picks again at \d/);
-    expect(rows[3]).toBe('busy Job 9Say why a run was skipped Being checked · 26 min 1 to accept');
+    expect(rows[3]).toBe('busy Job 9Say why a run was skipped Being checked · 26 min 0 done today Tokens — 1 to accept');
     expect(rows[0]).toContain('1 for you to decide');
-    expect(rows[1]).toBe('stuck Paused: the machine or an agent broke down several jobs in a row');
+    expect(rows[1]).toBe('stuck Paused: the machine or an agent broke down several jobs in a row 0 done today Tokens —');
     expect(rows[4]).toMatch(/^waits Found nothing worth doing, looks again at \d/);
-    expect(rows[6]).toBe('fresh Settle the direction, then start it');
+    expect(rows[6]).toBe('fresh Settle the direction, then start it 0 done today Tokens —');
   });
 
   it('says that what is lined up waits for the person, and until when nothing else is looked for, with the button for that', async () => {
@@ -66,8 +66,8 @@ describe('the list of iterations', () => {
       sampleIteration({ row: { ...row, id: 'only01', name: 'only', wait: { why: 'entry' } }, shelf: [sampleItem(7)] }),
     ]);
     const rows = (await r.view()).all('.it-row').map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
-    expect(rows[0]).toMatch(/^both Picks again at \d[\d:]*; the queue waits for you 1 to accept$/);
-    expect(rows[1]).toBe('only What is lined up waits for jobs you have not taken 1 to accept');
+    expect(rows[0]).toMatch(/^both Picks again at \d[\d:]*; the queue waits for you 0 done today Tokens — 1 to accept$/);
+    expect(rows[1]).toBe('only What is lined up waits for jobs you have not taken 0 done today Tokens — 1 to accept');
     const go = async (id: string): Promise<number> => (await r.page({ id })).all('[data-it-over] [data-it-act="go"]').length;
     expect([await go('both01'), await go('only01')]).toEqual([1, 0]);
   });
@@ -484,6 +484,83 @@ describe('the list of iterations', () => {
     await settle();
     // After pointerup, the deferred paint flushes and a1 leaves the attention group.
     expect(v.$('[data-it-attn="a1"]')).toBeNull();
+  });
+
+  it('shows doneToday and today token usage on every row (single and multi-project, en and zh-CN) without fetching per-row detail', async () => {
+    const todayDay = new Date(NOW).toISOString().slice(0, 10);
+    const yesterdayDay = new Date(NOW - 86_400_000).toISOString().slice(0, 10);
+    const tok = (total: number) => ({ total, input: total, cacheRead: 0, cacheWrite: 0, output: 0 });
+    await start([
+      sampleIteration({
+        row: { id: 'p-none', name: 'no-rec', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 0 } },
+        // Yesterday spent only: must NOT leak cumulative usage as today's usage.
+        spent: { since: NOW - 86_400_000, roles: { worker: { turns: 2, agents: 1, tokens: tok(88_000) } }, daily: [{ day: yesterdayDay, spent: { turns: 2, agents: 1, tokens: tok(88_000) } }] },
+      }),
+      sampleIteration({
+        row: { id: 'p-zero', name: 'exact-zero', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 1 } },
+        spent: { since: NOW, roles: { main: { turns: 1, agents: 1, tokens: tok(0) } }, daily: [{ day: todayDay, spent: { turns: 1, agents: 1, tokens: tok(0) } }] },
+      }),
+      sampleIteration({
+        row: { id: 'p-unrep', name: 'unreported', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 2 } },
+        spent: { since: NOW, roles: { worker: { turns: 1, agents: 1, tokensShort: true } }, daily: [{ day: todayDay, spent: { turns: 1, agents: 1, tokensShort: true } }] },
+      }),
+      sampleIteration({
+        row: { id: 'p-short', name: 'partial', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 1, doneToday: 3 } },
+        settings: { dailyTokenBudget: 50_000 },
+        spent: { since: NOW, roles: { worker: { turns: 2, agents: 1, tokens: tok(4_500), tokensShort: true } }, daily: [{ day: todayDay, spent: { turns: 2, agents: 1, tokens: tok(4_500), tokensShort: true } }] },
+        shelf: [sampleItem(7)],
+      }),
+      sampleIteration({
+        row: { id: 'p-cap', name: 'capped', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 4 } },
+        settings: { dailyTokenBudget: 10_000 },
+        spent: { since: NOW, roles: { worker: { turns: 2, agents: 1, tokens: tok(10_500) } }, daily: [{ day: todayDay, spent: { turns: 2, agents: 1, tokens: tok(10_500) } }] },
+      }),
+      sampleIteration({
+        row: { id: 'p-nonecap', name: 'none-cap', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 0 } },
+        settings: { dailyTokenBudget: 25_000 },
+      }),
+      sampleIteration({
+        row: { id: 'p-unrepcap', name: 'unrep-cap', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 1 } },
+        settings: { dailyTokenBudget: 25_000 },
+        spent: { since: NOW, roles: { worker: { turns: 1, agents: 1, tokensShort: true } }, daily: [{ day: todayDay, spent: { turns: 1, agents: 1, tokensShort: true } }] },
+      }),
+    ]);
+    const v = await r.view();
+    // Rendering the list must not issue per-row /api/iterate/one requests.
+    expect(r.asked('/api/iterate/one')).toEqual([]);
+    const meta = (id: string) => textOf(v.$(`[data-iterate="${id}"] [data-it-today]`));
+    expect(meta('p-none')).toBe('0 done today Tokens —');
+    expect(meta('p-zero')).toBe('1 done today Tokens 0');
+    expect(meta('p-unrep')).toBe('2 done today Tokens not reported');
+    // Waiting item is NOT double-counted into doneToday (stays 3, matching counts.doneToday).
+    expect(meta('p-short')).toBe('3 done today Tokens at least 4,500 / 50,000');
+    expect(meta('p-cap')).toBe('4 done today Tokens 10,500 / 10,000');
+    expect(meta('p-nonecap')).toBe('0 done today Tokens — / 25,000');
+    expect(meta('p-unrepcap')).toBe('1 done today Tokens not reported / 25,000');
+    expect(v.$('[data-iterate="p-cap"] [data-it-today-tokens]')?.classList.contains('is-reached')).toBe(true);
+
+    setLocale('zh-CN');
+    await settle();
+    expect(meta('p-none')).toBe('今天做完 0 件 token —');
+    expect(meta('p-zero')).toBe('今天做完 1 件 token 0');
+    expect(meta('p-unrep')).toBe('今天做完 2 件 token 未上报');
+    expect(meta('p-short')).toBe('今天做完 3 件 token 至少 4,500 / 50,000');
+    expect(meta('p-cap')).toBe('今天做完 4 件 token 10,500 / 10,000');
+    expect(meta('p-nonecap')).toBe('今天做完 0 件 token — / 25,000');
+    expect(meta('p-unrepcap')).toBe('今天做完 1 件 token 未上报 / 25,000');
+
+    // Single-project list also shows doneToday and today token usage on its row.
+    setLocale('en');
+    r.stop();
+    document.body.innerHTML = '';
+    await start([
+      sampleIteration({
+        row: { id: 'solo1', name: 'solo', tz: 'UTC', counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 2 } },
+        spent: { since: NOW, roles: { worker: { turns: 1, agents: 1, tokens: tok(1_250) } }, daily: [{ day: todayDay, spent: { turns: 1, agents: 1, tokens: tok(1_250) } }] },
+      }),
+    ]);
+    const soloView = await r.view();
+    expect(textOf(soloView.$('[data-iterate="solo1"] [data-it-today]'))).toBe('2 done today Tokens 1,250');
   });
 
   it('notifies already-handled and refreshes without opening or misclicking when an item was handled elsewhere', async () => {

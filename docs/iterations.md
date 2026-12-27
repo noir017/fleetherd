@@ -365,7 +365,10 @@ routines without a way to change them.
   took, why the check sent it back, and whether it waits for you, went in, or came to nothing and why, with
   links to both of its topics. Nothing else of the jobs is said there, and none of it to the main agent: that topic is for your talk with it.
 - **The iteration's page** has **Jobs**, **Direction** and **Settings**. Tap its row in the list to open it, or the
-  strip; **Open its topic** in the row's ⋯ menu leads to the main topic. With multiple iterations, the
+  strip; **Open its topic** in the row's ⋯ menu leads to the main topic. Each row in the list also shows
+  today's completed job count and today's reported token usage in the gateway's schedule timezone (showing
+  `—` when there is no record today, `not reported` or `at least …` when turns omitted tokens, `0` for a
+  complete zero, and `used / limit` when a daily token budget is configured). With multiple iterations, the
   list adds a top status filter (**All**, **Needs me**, **Running**, **Paused**, counted per iteration)
   and a **Needs your action** group with cross-project counts, oldest wait time, and direct links to
   blocked jobs, the waiting section, or decisions (auto-recoverable waits stay out of it). **Jobs** is

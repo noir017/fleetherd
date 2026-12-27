@@ -5,6 +5,8 @@ import { failedAfter } from '../../core/iterate-after.js';
 import type { EntryWait } from '../../core/iterate-list.js';
 import { goalOf } from '../../core/iterate-when.js';
 import { briefOf, mentions } from '../../core/iterate-record.js';
+import { dailyTokenUsage } from '../../core/iterate-tally.js';
+import { formatDay } from '../../core/schedule.js';
 import type {
   IteratePanel,
   IteratePanelDetail,
@@ -108,6 +110,13 @@ export interface FakeIterateOptions {
 
 const RECORDS_PAGE = 30;
 
+function settleTodayTokens(d: IteratePanelDetail, nowMs: number): IteratePanelRow['todayTokens'] {
+  if (d.spent !== undefined || d.settings.dailyTokenBudget !== undefined) {
+    return dailyTokenUsage(d.spent, d.settings.dailyTokenBudget, formatDay(nowMs, d.row.tz));
+  }
+  return d.row.todayTokens ?? { recorded: false };
+}
+
 export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
   const now = opts.now ?? Date.now;
   const listeners = new Set<() => void>();
@@ -167,6 +176,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     }
     const count = (state: IteratePanelEntry['state']): number => d.entries.filter((e) => e.state === state).length;
     row.counts = { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: row.counts.doneToday };
+    row.todayTokens = settleTodayTokens(d, now());
     if (row.status === 'running' && !row.pick && (count('queued') < goalOf(d.settings.look) || count('rough') > 0)) row.canPick = true;
     else delete row.canPick;
     d.row.asks = d.asks.map(({ direction, ...ask }) => ({ ...ask, ...(direction !== undefined ? { direction: true as const } : {}) }));

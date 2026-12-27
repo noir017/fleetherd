@@ -1,4 +1,4 @@
-import { lastedText } from '../../../../../core/iterate-tally.js';
+import { lastedText, whole, type DailyTokenUsage } from '../../../../../core/iterate-tally.js';
 import type { IteratePanelRow } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
@@ -70,6 +70,21 @@ function ordered(rows: readonly IteratePanelRow[]): IteratePanelRow[] {
 
 function waitedDuration(at: number | undefined, now: number): string {
   return at === undefined ? '' : lastedText(Math.max(0, now - at), sayTook);
+}
+
+function todayTokensText(usage: DailyTokenUsage | undefined): string {
+  const limit = usage?.limit !== undefined ? whole(usage.limit) : undefined;
+  if (!usage?.recorded) {
+    return limit !== undefined ? tr('iterate.list.tokensNoneCap', { limit }) : tr('iterate.list.tokensNone');
+  }
+  if (usage.used === undefined) {
+    return limit !== undefined ? tr('iterate.list.tokensUnreportedCap', { limit }) : tr('iterate.list.tokensUnreported');
+  }
+  const used = whole(usage.used);
+  if (usage.incomplete) {
+    return limit !== undefined ? tr('iterate.list.tokensAtLeastCap', { used, limit }) : tr('iterate.list.tokensAtLeast', { used });
+  }
+  return limit !== undefined ? tr('iterate.list.tokensUsedCap', { used, limit }) : tr('iterate.list.tokensUsed', { used });
 }
 
 function attentionLabel(row: IteratePanelRow, item: AttentionItem): { readonly tag: string; readonly text: string; readonly sub?: string } {
@@ -501,6 +516,8 @@ class IterateView implements IterateViewController {
     const now = this._now();
     const state = iterateState(row, now);
     const waiting = iterateWaiting(row);
+    const today = row.todayTokens;
+    const budgetReached = today?.used !== undefined && today.limit !== undefined && today.used >= today.limit;
     const place = `${row.project.host ? `${row.project.host}:` : ''}${row.project.dir}`;
     const idle = state.tone === 'idle';
     const go = (): void => this._actions.open(row.id);
@@ -524,6 +541,10 @@ class IterateView implements IterateViewController {
         ${iterateJobs(row).map((j) => html`<span class="topic-sub it-now"><b>${tr('iter.job', { n: j.n })}</b>${j.title}</span>`)}
         <span class=${`topic-sub it-state is-${state.tone}`}>
           ${[state.text, iterateFor(row, now)].filter(Boolean).join(' · ')}
+        </span>
+        <span class="it-today-meta" data-it-today>
+          <span class="it-today-done" data-it-today-done>${tr('iterate.doneToday', { count: row.counts.doneToday })}</span>
+          <span class=${`it-today-tokens${budgetReached ? ' is-reached' : ''}`} data-it-today-tokens>${todayTokensText(today)}</span>
         </span>
         ${row.asks.length || waiting
           ? html`<span class="it-tags">
