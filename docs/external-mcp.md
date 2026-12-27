@@ -111,7 +111,8 @@ For an operator-controlled agent behind a private MCP proxy, set `trusted: true`
     its own, so `add` and `edit` need `topic` (`web:main/<id>`) or `channel`, and `fail` needs `topic`. The card that shows
     you a change is posted in `topic`; `channel` only says where the task posts. When there is nowhere to post
     the card, the answer tells the agent so. A command that would run on the gateway's own machine is
-    refused; name a remote host with `host`;
+    refused unless `topic` is a `hosted` topic bound to a local agent (a hosted remote agent keeps its
+    host identity and names a remote host with `host`);
   - `send_file`: upload a file or image into a `topic` or `channel`;
   - `messages`: `channels`, `send`, `reply`, `edit`, `react`, `delete`, `fetch`, `thread`, `ask`, `voice_log`;
   - `gateway`: `pods`, `pod_add`, `pod_remove`, `reload`.

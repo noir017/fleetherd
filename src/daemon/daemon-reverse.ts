@@ -166,14 +166,15 @@ export class DaemonReverse {
   }
 
   /**
-   * Run a reverse command on behalf of a trusted external MCP caller with an explicit resolved target. A message to another
-   * session out of a `hosted` topic is the agent's that answers there, as its sub-tasks are; nothing else is (security invariant 11).
+   * Run a reverse command on behalf of a trusted external MCP caller with an explicit resolved target. Any reverse command
+   * out of a `hosted` topic is treated as the agent answering there (local or on its host); anything else stays external
+   * (security invariant 11, 2026-12-27).
    */
   async handleExternalReverse(
     action: IpcAction,
     target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress; hosted?: boolean }
   ): Promise<unknown> {
-    this.setResolved(target.conversationId, target.platformId, !(target.hosted && action.kind === 'sessions-send'));
+    this.setResolved(target.conversationId, target.platformId, !target.hosted);
     return this.handleReverse(action, target.address);
   }
 

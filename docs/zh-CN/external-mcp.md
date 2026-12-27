@@ -93,7 +93,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
   - `schedule`：定时/循环任务完整管理（`background / add / list / show / edit / pause / resume / run / rm`），
     以及托管 agent 在自己话题的一次定时运行里用的 `fail`。这个入口自己没有会话，所以 `add`、`edit`
     要传 `topic`（`web:main/<id>`）或 `channel`，`fail` 要传 `topic`。告诉你改了什么的卡片贴在 `topic` 里，`channel` 只表示任务往哪儿发；
-    卡片没处可贴时，返回结果会告诉 agent。会在网关自己机器上跑的命令一律拒绝，用 `host` 指定一台远程主机；
+    卡片没处可贴时，返回结果会告诉 agent。`topic` 为 `agents:` 命中的托管话题时等同该话题的智能体（本机智能体可在网关本机执行，远端智能体沿用该主机身份）；非托管调用在网关本机执行的命令仍拒绝，须用 `host` 指定一台远程主机；
   - `send_file`：往指定 `topic` / `channel` 发送文件或图片附件；
   - `messages`：`channels / send / reply / edit / react / delete / fetch / thread / ask / voice_log`；
   - `gateway`：`pods / pod_add / pod_remove / reload`。
