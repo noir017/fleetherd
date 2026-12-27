@@ -31,6 +31,7 @@ export interface ArchiveSnapshot {
 export interface SchedulesStoreSnapshot {
   readonly enabled: boolean;
   readonly tasks: readonly SchedulePanelTask[] | null;
+  readonly loading: boolean;
   readonly busy: boolean;
   readonly note: string | null;
   readonly archive: ArchiveSnapshot;
@@ -42,8 +43,10 @@ export class SchedulesStore implements Disposable {
   private readonly _onDidChange = new Emitter<void>();
   private _enabled = true;
   private _tasks: SchedulePanelTask[] | null = null;
+  private _loading = false;
   private _busy = false;
   private _note: string | null = null;
+  private _refreshError: string | null = null;
   private _seq = 0;
   private _archive: ArchiveSnapshot = { count: 0, names: [], tasks: [], asked: false, loading: false };
   private _disposed = false;
@@ -61,8 +64,9 @@ export class SchedulesStore implements Disposable {
     return {
       enabled: this._enabled,
       tasks: this._tasks,
+      loading: this._loading,
       busy: this._busy,
-      note: this._note,
+      note: this._note ?? (this._refreshError !== null ? tr('sched.refreshFailed', { err: this._refreshError }) : null),
       archive: this._archive,
     };
   }
@@ -77,12 +81,14 @@ export class SchedulesStore implements Disposable {
   }
 
   clearNote(): void {
-    if (this._note === null) return;
+    if (this._note === null && this._refreshError === null) return;
     this._note = null;
+    this._refreshError = null;
     this._onDidChange.fire();
   }
 
   setNote(msg: string | null): void {
+    this._refreshError = null;
     this._note = msg;
     this._onDidChange.fire();
   }
@@ -90,10 +96,14 @@ export class SchedulesStore implements Disposable {
   async loadTasks(): Promise<void> {
     if (this._disposed) return;
     const seq = ++this._seq;
+    this._loading = true;
     this._note = null;
+    this._refreshError = null;
+    this._onDidChange.fire();
     try {
       const data = await this._ctx.api.get<SchedulesListResponse>('/api/schedules');
       if (this._disposed || seq !== this._seq) return;
+      this._loading = false;
       this._enabled = data.enabled !== false;
       this._tasks = data.tasks ?? [];
       const { count = 0, names = [] } = data.archived ?? {};
@@ -104,7 +114,8 @@ export class SchedulesStore implements Disposable {
       this._deps.onBadgeChange?.();
     } catch (err) {
       if (this._disposed || seq !== this._seq) return;
-      this._note = tr('sched.refreshFailed', { err: errorMessage(err) });
+      this._loading = false;
+      this._refreshError = errorMessage(err);
       this._onDidChange.fire();
     }
   }
@@ -121,6 +132,7 @@ export class SchedulesStore implements Disposable {
       const known = new Set(had.map((t) => t.id));
       next = { count: page.count, tasks: [...had, ...page.tasks.filter((t) => !known.has(t.id))] };
     } catch (err) {
+      this._refreshError = null;
       this._note = failureText(err);
     }
     if (this._disposed) return;
@@ -136,6 +148,7 @@ export class SchedulesStore implements Disposable {
     if (this._disposed || this._busy) return { ok: false, error: tr('common.didNotWork') };
     this._busy = true;
     this._note = null;
+    this._refreshError = null;
     this._onDidChange.fire();
     const body = tags !== undefined ? { id, action, tags } : { id, action };
     try {

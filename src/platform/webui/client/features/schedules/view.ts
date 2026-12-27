@@ -416,8 +416,9 @@ class SchedulesView implements SchedulesViewController {
         else this._disarmPoll();
       }),
     );
+    const load = this._store.loadTasks();
     this._paint();
-    void this._store.loadTasks().then(() => this._armPoll());
+    void load.then(() => this._armPoll());
   }
 
   focus(): void {
@@ -573,7 +574,19 @@ class SchedulesView implements SchedulesViewController {
     const snap = this._store.snapshot();
     if (snap.tasks === null) {
       this._filterBar.setCounts(0, 0);
-      render(html`<div class="sched-empty">${tr('common.loading')}</div>`, this._listHost);
+      render(
+        snap.loading
+          ? html`<div class="sched-empty">${tr('common.loading')}</div>`
+          : html`<div class="sched-empty sched-retry">
+              <button
+                type="button"
+                class="fh-btn fh-btn--secondary"
+                data-sched-retry="1"
+                @click=${() => void this._ctx.commands.execute('schedules.refresh')}
+              >${tr('common.retry')}</button>
+            </div>`,
+        this._listHost,
+      );
       this._indexBar?.setKeys([]);
       this._syncOpenMenu();
       return;
