@@ -6,6 +6,8 @@ import type { ConversationAddress } from '../core/conversation.js';
 import type { Locale } from '../core/i18n/index.js';
 import { buildTask, type NewTaskInput, type ScheduleTask } from '../core/schedule.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
+import type { RemoteHost } from '../remote/host.js';
+import { remoteHosts } from './remote-hosts.js';
 import { ScheduleService } from './schedule-service.js';
 import { ScheduleStore } from './schedule-store.js';
 
@@ -338,11 +340,29 @@ describe('a command a person stops in the topic it shows in', () => {
     lost.service.takeBack([{ task: ID, planned: NOW, startedAt: NOW, manual: false, host: 'box', rid: 'r1' }]);
     lost.start();
     await until(() => lost.turns.length > 0);
-    const lostZh = '网关重启时丢失：not taken back from host "box"';
+    const lostZh = '网关重启时丢失：未能从主机 box 接回';
     expect(lost.saved.lastRun).toMatchObject({ status: 'interrupted', error: lostZh });
     expect(lost.saved.history?.[0]).toMatchObject({ status: 'interrupted', error: lostZh });
+    expect(lost.saved.runs).toBe(1);
+    expect(lost.posted).toHaveLength(1);
     expect(lost.posted[0]!.text).toContain(`⏹ ${lostZh}`);
     expect(lost.turns[0]!.prompt).toBe('↳ Scheduled task "nightly" · interrupted · 0ms');
+
+    vi.spyOn(remoteHosts, 'get').mockReturnValue({
+      id: 'box',
+      takeBackRun: () => Promise.reject(new Error('helper restarted')),
+    } as unknown as RemoteHost);
+    const rawErr = gateway('zh-CN');
+    rawErr.task({ at: '+60s', bash: 'echo hi', host: 'box', wake: true }, { lastPlannedAt: NOW });
+    rawErr.service.takeBack([{ task: ID, planned: NOW, startedAt: NOW, manual: false, host: 'box', rid: 'r2' }]);
+    rawErr.start();
+    await until(() => rawErr.turns.length > 0);
+    const rawErrZh = '网关重启时丢失：helper restarted';
+    expect(rawErr.saved.lastRun).toMatchObject({ status: 'interrupted', error: rawErrZh });
+    expect(rawErr.saved.history?.[0]).toMatchObject({ status: 'interrupted', error: rawErrZh });
+    expect(rawErr.posted).toHaveLength(1);
+    expect(rawErr.posted[0]!.text).toContain(`⏹ ${rawErrZh}`);
+    expect(rawErr.turns[0]!.prompt).toBe('↳ Scheduled task "nightly" · interrupted · 0ms');
   });
 });
 
