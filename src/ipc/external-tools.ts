@@ -330,7 +330,7 @@ const SESSIONS_PARAMS: Record<string, ParamSpec> = {
       'search: keyword search across past conversations (returns session #id, message #id, and excerpt). ' +
       'read: open one conversation by #id, full topic key (e.g. web:main/3a9f0c12), or unambiguous 8-char short topic id.',
   },
-  topic: { description: 'send (trusted): your source topic id (e.g. web:main/3a9f0c12) where the confirmation card is posted.' },
+  topic: { description: 'send (trusted): the topic you are in (e.g. web:main/3a9f0c12). The message goes out as from there, and a confirmation card, where one is needed, is posted there.' },
   query: { description: 'search: keyword or phrase to look for (required).' },
   session: { description: 'read: conversation #id (e.g. #12 or 12), full topic key (web:main/3a9f0c12), or unambiguous 8-char short topic id (required).' },
   text: { description: 'send (trusted): non-empty message text to deliver to the target session\'s agent.' },

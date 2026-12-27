@@ -54,7 +54,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-async function rig() {
+async function rig(config: typeof cfg = cfg) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-target-'));
   dirs.push(dir);
   const socket = path.join(dir, 'd.sock');
@@ -80,7 +80,7 @@ async function rig() {
   };
   const store = new ConversationStore(path.join(dir, 'conversations.json'));
   const daemon = new Daemon(
-    cfg,
+    config,
     new Map([
       ['tg', adapter('tg', 'telegram', sent)],
       ['web', adapter('web', 'webui', sent)],
@@ -102,7 +102,10 @@ async function rig() {
     });
     await new Promise((r) => setTimeout(r, 40));
   };
-  return { socket, sent, tokens, inbound };
+  /** A trusted external MCP caller's command, as ExternalCalls hands it over. */
+  const external = (action: IpcAction, target: { conversationId?: string; platformId: string; address: Sent['address']; hosted?: boolean }) =>
+    (daemon as unknown as { reverse: { handleExternalReverse(a: IpcAction, t: typeof target): Promise<unknown> } }).reverse.handleExternalReverse(action, target);
+  return { socket, sent, tokens, inbound, external };
 }
 
 // `direct` like the live deployment's Telegram DM topics and the web UI's: a group/thread would be
@@ -137,6 +140,27 @@ describe('--channel <instance>:<address>', () => {
     r.sent.length = 0;
     await callDaemon(r.socket, { kind: 'send-message', text: 'here' }, r.tokens[0]!);
     expect(r.sent).toEqual([{ platform: 'tg', address: { channel: '586', thread: '8068' }, text: 'here' }]);
+  });
+});
+
+describe('`sessions send` through the external MCP entrance', () => {
+  const send = { kind: 'sessions-send', session: 'tg:586/8068', text: 'from the web agent' } as const;
+  const here = { conversationId: 'web#main#t1', platformId: 'web', address: { channel: 'main', thread: 't1' } };
+
+  it('is the agent\'s own from a hosted topic, and waits for a tap from anywhere else (security invariant 11)', async () => {
+    const r = await rig({ ...cfg, delegation: { ...cfg.delegation, confirm: false } });
+    await r.inbound(TG_TOPIC, 'hello');
+    await r.inbound(WEB_TOPIC, 'hello');
+    // This rig draws no buttons, so whatever has to be asked is refused.
+    await expect(r.external(send, here)).rejects.toThrow('requires confirmation');
+    await expect(r.external(send, { ...here, hosted: true })).resolves.toMatchObject({ target: 'tg:586/8068' });
+  });
+
+  it('still waits for a tap from a hosted topic where the operator wants one', async () => {
+    const r = await rig();
+    await r.inbound(TG_TOPIC, 'hello');
+    await r.inbound(WEB_TOPIC, 'hello');
+    await expect(r.external(send, { ...here, hosted: true })).rejects.toThrow('requires confirmation');
   });
 });
 

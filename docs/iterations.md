@@ -486,8 +486,9 @@ job, move it, cross off what an agent added, pause.
 - Out of a scheduled run, or from a sub-agent, it waits for your tap whatever that is set to.
 - The main topic shows the message, with a link to where it comes from, and the main agent's answer under it. It does not count as
   your word: it answers no question put to you, is not kept with what you said, and changes no direction.
-- Before Start and once the iteration is over nothing is taken. Agents that come in through the
-  [MCP entrance](external-mcp.md), such as those on a web page, cannot do it.
+- Before Start and once the iteration is over nothing is taken.
+- An agent on a web page that comes in through the [MCP entrance](external-mcp.md#trusted-callers-trusted-true) can do it as well, when
+  its caller is trusted: from a topic it answers in like any other agent, from elsewhere after your tap.
 
 Everything only you can do stays on the page, whoever asks for it.
 

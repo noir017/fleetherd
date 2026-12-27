@@ -168,7 +168,7 @@ files named here (under `src/`, except `remote/*.go`).
    (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
    on its page is the yes for the agents chosen there, and for those only. What they propose still waits
    on the card whatever the setting, no other agent can hand them work but by telling the main agent, in the main topic, without a tap
-   only from a turn a person is in and never from outside (`IterateService.notHeard`), and only the page accepts, ends or
+   only from a turn a person is in (`IterateService.notHeard`), and only the page accepts, ends or
    deletes, changes the direction and routines, and says which scheduled task's results go on its list (`ScheduleTask.iterate`; what
    such a task runs is then a person's to change too). An agent they ask may set one up, start it, go on and change its settings
    (`daemon/iterate-asked.ts`, decided 2026-12-25): at once only in a turn they wrote in, else once they tap a card, and always on
