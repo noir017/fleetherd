@@ -53,8 +53,9 @@ export interface FoundSkill {
  *               entries matching what the harness reports. The project-level `<cwd>/.claude/skills`
  *               is scanned too, because the conversation's directory is a `/cd` choice and a
  *               project's own skills are exactly the ones relevant to the work being asked for.
- *  - opencode — no convention is assumed: it reads whatever `skills` names in `opencode.json`
- *               (`/home/user/agent-skills/skills` here). Passed in as `configured`.
+ *  - opencode — user-level `<home>/.agents/skills` and `<home>/.config/opencode/skills`,
+ *               project-level `<cwd>/.agents/skills` and `<cwd>/.opencode/skills`, plus whatever
+ *               `skills` names in `opencode.json` / `opencode.jsonc` (passed in as `configured`).
  *  - codex    — four: `<home>/.codex/skills`, `<home>/.agents/skills`, and the same two under the
  *               conversation's own directory. Established by experiment on codex-acp 1.12.0
  *               (2026-09-20), not by analogy: a uniquely-named marker skill was planted under each

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { instructionsHome } from '../../config/instructions.js';
 import type { RemoteHost } from '../../remote/host.js';
 import { expandHome } from '../agent-common.js';
-import { opencodeInstructions } from '../instruction-imports.js';
+import { opencodeInstructions, stripJsonc } from '../instruction-imports.js';
 import { parseEnvJsonObject, type HarnessLogEvent, type HarnessProfile, type SkillHome } from './profile.js';
 
 const OC_TIMESTAMP = /(?:^|\s)timestamp=(\S+)/;
@@ -35,37 +35,49 @@ export function parseOpencodeLog(tail: string, sessionId: string, since: Date): 
   return events;
 }
 
-/** The `skills` array from opencode's config (`$XDG_CONFIG_HOME` or `~/.config`, then `opencode.json`). */
-export async function opencodeSkillDirs(home: string, env: NodeJS.ProcessEnv): Promise<string[]> {
-  const base = env['XDG_CONFIG_HOME'] || path.join(home, '.config');
-  const file = path.join(base, 'opencode', 'opencode.json');
-  try {
-    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
-    const skills = (parsed as { skills?: unknown })?.skills;
-    if (!Array.isArray(skills)) return [];
-    return skills.filter((s): s is string => typeof s === 'string' && s.length > 0);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      console.warn(`[skills] could not read ${file}:`, e instanceof Error ? e.message : e);
-    }
-    return [];
-  }
+const OPENCODE_CONFIG_FILES = ['opencode.json', 'opencode.jsonc'] as const;
+
+function parseOpencodeSkills(text: string): string[] {
+  const parsed: unknown = JSON.parse(stripJsonc(text));
+  const skills = (parsed as { skills?: unknown } | null)?.skills;
+  if (!Array.isArray(skills)) return [];
+  return skills.filter((s): s is string => typeof s === 'string' && s.length > 0);
 }
 
-/** opencodeSkillDirs, reading opencode.json on the agent's host; `env` is the agent's own block. */
+/** The `skills` array from opencode's config (`$XDG_CONFIG_HOME` or `~/.config`, `opencode.json` / `opencode.jsonc`). */
+export async function opencodeSkillDirs(home: string, env: NodeJS.ProcessEnv): Promise<string[]> {
+  const dir = path.join(env['XDG_CONFIG_HOME'] || path.join(home, '.config'), 'opencode');
+  const found: string[] = [];
+  for (const name of OPENCODE_CONFIG_FILES) {
+    const file = path.join(dir, name);
+    try {
+      found.push(...parseOpencodeSkills(await readFile(file, 'utf8')));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        console.warn(`[skills] could not read ${file}:`, e instanceof Error ? e.message : e);
+      }
+    }
+  }
+  return [...new Set(found)];
+}
+
+/** opencodeSkillDirs, reading opencode.json / opencode.jsonc on the agent's host; `env` is the agent's own block. */
 export async function remoteOpencodeSkillDirs(
   host: RemoteHost,
   home: string,
   env: Record<string, string>
 ): Promise<string[]> {
-  const file = path.join(env['XDG_CONFIG_HOME'] || path.join(home, '.config'), 'opencode', 'opencode.json');
-  try {
-    const parsed: unknown = JSON.parse((await host.readFile(file, 1 << 20)).toString('utf8'));
-    const skills = (parsed as { skills?: unknown })?.skills;
-    return Array.isArray(skills) ? skills.filter((s): s is string => typeof s === 'string' && s.length > 0) : [];
-  } catch {
-    return [];
+  const dir = path.join(env['XDG_CONFIG_HOME'] || path.join(home, '.config'), 'opencode');
+  const found: string[] = [];
+  for (const name of OPENCODE_CONFIG_FILES) {
+    const file = path.join(dir, name);
+    try {
+      found.push(...parseOpencodeSkills((await host.readFile(file, 1 << 20)).toString('utf8')));
+    } catch {
+      // Missing or unreadable config file on the host.
+    }
   }
+  return [...new Set(found)];
 }
 
 function opencodeSkillHomes(home: string): SkillHome[] {
@@ -98,9 +110,16 @@ export const opencodeProfile: HarnessProfile = {
   },
   skillHomes: (home) => opencodeSkillHomes(home),
   skillReaders: [{ name: 'opencode', homes: opencodeSkillHomes }],
-  skillScanDirs: (opts) =>
-    // Relative entries resolve against the agent's working directory, matching opencode.json project paths.
-    (opts.configured ?? []).map((p) => (path.isAbsolute(p) ? p : path.resolve(opts.cwd, expandHome(p)))),
+  skillScanDirs: (opts) => [
+    ...new Set([
+      path.join(opts.home, '.agents', 'skills'),
+      path.join(opts.home, '.config', 'opencode', 'skills'),
+      path.join(opts.cwd, '.agents', 'skills'),
+      path.join(opts.cwd, '.opencode', 'skills'),
+      // Relative entries resolve against the agent's working directory, matching opencode.json project paths.
+      ...(opts.configured ?? []).map((p) => (path.isAbsolute(p) ? p : path.resolve(opts.cwd, expandHome(p)))),
+    ]),
+  ],
   configuredSkillDirs: opencodeSkillDirs,
   remoteConfiguredSkillDirs: remoteOpencodeSkillDirs,
   instructionsHome,
