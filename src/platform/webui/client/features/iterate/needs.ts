@@ -84,8 +84,20 @@ function pillOf({ entries }: IteratePanelDetail, { n, state }: IteratePanelItem)
 /** Two iterations' pages can be open side by side, and a label finds its field by id. */
 export const refusalId = (iteration: string, n: number): string => `it-${iteration}-why-${n}`;
 
-function renderRefusal(id: string, item: IteratePanelItem, { reason, back }: NonNullable<NeedsState['refusing']>, busy: boolean, branch: string | undefined, actions: NeedsActions): TemplateResult {
+const isBudgetReached = (detail: IteratePanelDetail): boolean =>
+  detail.holds?.some((h) => h.why === 'budget') === true || detail.row.wait?.why === 'budget';
+
+function renderRefusal(
+  id: string,
+  item: IteratePanelItem,
+  { reason, back }: NonNullable<NeedsState['refusing']>,
+  busy: boolean,
+  detail: IteratePanelDetail,
+  actions: NeedsActions,
+): TemplateResult {
+  const branch = detail.row.project.branch;
   return html`<div class="it-refuse">
+    ${back && isBudgetReached(detail) ? html`<p class="tp-hint it-warn" data-it-budget-warn>${tr('iterate.backBudgetWarn')}</p>` : nothing}
     <label class="tp-hint" for=${id}>${back ? tr('iterate.backWhy') : trPage(branch, 'iterate.refuseWhy')}</label>
     <textarea
       id=${id}
@@ -172,7 +184,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
             </div>`
           : nothing}
       </div>
-      ${refusing ? renderRefusal(refusalId(detail.row.id, item.n), item, refusing, busy, branch, actions) : nothing}${renderPlaying(detail.row.id, item.files, state)}
+      ${refusing ? renderRefusal(refusalId(detail.row.id, item.n), item, refusing, busy, detail, actions) : nothing}${renderPlaying(detail.row.id, item.files, state)}
       ${renderNotes(item, branch)}${opened ? renderDetails(item, opened, { now, waits, tz: detail.row.tz }, () => actions.retry(item.n)) : nothing}
     </div>
   </article>`;

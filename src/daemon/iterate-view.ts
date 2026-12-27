@@ -6,6 +6,7 @@ import { settingLines } from '../core/iterate-typed.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
 import { holdsAll, needsDirection, jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
 import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
+import { budgetUntil } from '../core/iterate-when.js';
 import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -97,7 +98,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...pickOf(it, there),
     ...(it.after ? { after: it.after } : {}),
     counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
-    ...(it.status === 'running' && !it.pick && toPick(it) ? { canPick: true as const } : {}),
+    ...(it.status === 'running' && !it.pick && toPick(it) && budgetUntil(it, source.deps.tz, source.deps.clock.now()) === undefined ? { canPick: true as const } : {}),
     tz: source.deps.tz,
   };
 }

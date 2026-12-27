@@ -1,4 +1,5 @@
 import type { IterateSettings, IterateSettingsChange, Role } from '../../../../../core/iterate.js';
+import { whole } from '../../../../../core/iterate-tally.js';
 import { projectPath } from '../../../../../core/project-path.js';
 import type { IteratePanelEdit } from '../../../../workbench.js';
 import { html, type TemplateResult } from '../../base/html.js';
@@ -10,20 +11,23 @@ import {
   afterFields,
   agentFields,
   cappedField,
+  dailyBudgetField,
   type FieldProblem,
   type FieldView,
   hoursField,
   lineField,
   linesField,
+  parseBudget,
   quotaField,
   ruleField,
   ruleFields,
   type SettingsNow,
   timeField,
   timesField,
+  todayBudgetStatus,
 } from './setting-fields.js';
 import { hoursText, isCount, lookText, PER_DAY, whenProblem } from './when-fields.js';
-import { inZone } from './when.js';
+import { inZone, stamp } from './when.js';
 
 /**
  * What an iteration can be told, a row each: what the row says, what the sheet it opens has, and what a change
@@ -62,6 +66,8 @@ export interface Setting {
   readonly foot?: (now: SettingsNow) => string | TemplateResult;
   /** `choice`: the one that is taken, where there are some. */
   readonly problem?: (values: IterateFormValues, now: SettingsNow, choice?: string) => FieldProblem | undefined;
+  /** Optional confirmation prompt shown before saving a high-impact change. */
+  readonly confirm?: (values: IterateFormValues, now: SettingsNow) => { readonly title: string; readonly body: string; readonly confirmLabel: string } | undefined;
   readonly edit: (values: IterateFormValues) => IteratePanelEdit;
   /** What is sent together and still is several things: whoever changes one of them leaves the others as they are by then. */
   readonly apart?: ReadonlyArray<keyof IterateFormValues>;
@@ -366,6 +372,49 @@ const QUOTA: Setting = {
   edit: send('quotaFloor'),
 };
 
+function budgetRowText(now: SettingsNow): string {
+  const parsed = parseBudget(now.values.dailyTokenBudget);
+  const limit = typeof parsed === 'number' ? parsed : undefined;
+  const status = todayBudgetStatus(now, limit ?? null);
+  if (!status) return limit !== undefined ? whole(limit) : tr('iterate.set.budgetUnlimited');
+  if (limit !== undefined) {
+    return tr(status.incomplete ? 'iterate.set.budgetSummaryShort' : 'iterate.set.budgetSummary', { used: whole(status.used), limit: whole(limit) });
+  }
+  if (status.used > 0) {
+    return tr(status.incomplete ? 'iterate.set.budgetSummaryNoCapShort' : 'iterate.set.budgetSummaryNoCap', { used: whole(status.used) });
+  }
+  return tr('iterate.set.budgetUnlimited');
+}
+
+const DAILY_BUDGET: Setting = {
+  id: 'budget',
+  name: 'iterate.set.budget',
+  text: budgetRowText,
+  untouched: ({ values }) => values.dailyTokenBudget.trim() === '',
+  note: (now) => {
+    const budgetHold = now.detail?.holds?.find((h) => h.why === 'budget');
+    if (!budgetHold?.until) return undefined;
+    const tz = now.detail?.row.tz || now.form.tz;
+    return { tone: 'warn', text: tr('iterate.set.budgetReached', { time: inZone(stamp(budgetHold.until, Date.now(), tz), tz) }) };
+  },
+  fields: dailyBudgetField,
+  foot: ({ form, detail }) => tr('iterate.set.budgetHint', { tz: detail?.row.tz || form.tz }),
+  problem: ({ dailyTokenBudget }) => (parseBudget(dailyTokenBudget) === 'bad' ? { at: 'budget', text: tr('iterate.set.budgetPositive') } : undefined),
+  confirm: (values, now) => {
+    const parsed = parseBudget(values.dailyTokenBudget);
+    const status = todayBudgetStatus(now);
+    if (typeof parsed !== 'number' || !status || status.used <= 0 || parsed > status.used) return undefined;
+    const prev = now.detail?.settings.dailyTokenBudget;
+    if (prev !== undefined && prev <= status.used && parsed >= prev) return undefined;
+    return {
+      title: tr('iterate.set.budgetLowerTitle'),
+      body: tr('iterate.set.budgetLowerWarn', { limit: whole(parsed), used: whole(status.used) }),
+      confirmLabel: tr('iterate.set.budgetLowerConfirm'),
+    };
+  },
+  edit: send('dailyTokenBudget'),
+};
+
 type Settings = ReadonlyArray<{ readonly name: MessageKey; readonly settings: readonly Setting[] }>;
 
 const WHO: Settings[number] = {
@@ -376,7 +425,7 @@ const WHO: Settings[number] = {
     roleSetting('reviewer', 'iterate.set.reviewer', 'iterate.role.reviewer'),
   ],
 };
-const OTHER: Settings[number] = { name: 'iterate.set.other', settings: [NAME, CARD, QUOTA] };
+const OTHER: Settings[number] = { name: 'iterate.set.other', settings: [NAME, CARD, QUOTA, DAILY_BUDGET] };
 
 /** Those of an iteration whose jobs are done in the directory itself. */
 export const IN_PLACE_SETTINGS: Settings = [{ name: 'iterate.kind', settings: [HOW, AFTER_EACH, CHECK, HOW_CHECK] }, WHO, { name: 'iterate.set.pace', settings: [LOOK, HOURS] }, OTHER];

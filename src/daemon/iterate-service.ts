@@ -36,7 +36,7 @@ import {
 import { afterOwed } from '../core/iterate-after.js';
 import { judged } from '../core/iterate-check.js';
 import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
-import { landingOf, quotaHold, quotaNear, stepsIn, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
+import { holdsOf, landingOf, quotaHold, quotaNear, stepsIn, stepsOf, waitFacts, type Facts, type IterateHold, type Step, type Steps } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, handInBlocks, listRefusal, noCheckText, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
@@ -374,7 +374,7 @@ export class IterateService {
   /** What a turn in a conversation came to, at its end: on record at once, whoever it was for and whether or not that is over. */
   used(key: ConversationId, used: TurnUsage): void {
     const at = this.topics.of(key);
-    if (at) this.dispatch(at.id, { type: 'used', role: at.role, ...(at.n !== undefined ? { n: at.n } : {}), used });
+    if (at) this.dispatch(at.id, { type: 'used', role: at.role, ...(at.n !== undefined ? { n: at.n } : {}), used, tz: this.deps.tz });
   }
 
   /** What a person wrote in one of its topics, as a turn takes it up. True: it is the iteration's, and nobody else is told. */
@@ -689,6 +689,16 @@ export class IterateService {
       if (until !== undefined) quotaUntil[desk] = until;
     }
     return { busy, offline: this.offline(it), quotaUntil, tz: this.deps.tz, ...(this.quotaNear(it) ? { quotaNear: true } : {}) };
+  }
+
+  /** All active holds on `it` right now, checking every desk's quota so coexisting holds are shown together. */
+  holdsNow(it: Iteration): IterateHold[] {
+    const quotaUntil: Partial<Record<Desk, number>> = {};
+    for (const desk of DESKS) {
+      const until = this.quotaUntil(it, desk);
+      if (until !== undefined) quotaUntil[desk] = until;
+    }
+    return holdsOf(it, { offline: this.offline(it), quotaUntil, tz: this.deps.tz }, this.deps.clock.now());
   }
 
   private quotaUntil(it: Iteration, desk: Desk): number | undefined {

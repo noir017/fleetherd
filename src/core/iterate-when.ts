@@ -1,5 +1,6 @@
 import { linesOf, type IterateHours, type IterateLook, type Iteration } from './iterate.js';
 import { stockFor } from './iterate-list.js';
+import { dailyBudgetStatus } from './iterate-tally.js';
 import { CATCH_UP_GRACE_MS, decide, formatDay, formatInZone, nextRunOf, zonedToEpoch, type ScheduleTask } from './schedule.js';
 
 /**
@@ -41,6 +42,16 @@ export function closedUntil(hours: IterateHours | undefined, tz: string, now: nu
     if (now < clockOn(today, tz, day + overnight, to)) return undefined;
   }
   return undefined;
+}
+
+/** Next midnight (00:00) in `tz` after `now`. */
+export const nextMidnight = (now: number, tz: string): number => clockOn(dayOf(now, tz), tz, 1);
+
+/** Until when the iteration waits because today's daily token budget is reached, or undefined when not reached. */
+export function budgetUntil(it: Pick<Iteration, 'spent' | 'settings'>, tz: string, now: number): number | undefined {
+  const limit = it.settings.dailyTokenBudget;
+  if (limit === undefined || limit <= 0) return undefined;
+  return dailyBudgetStatus(it.spent, limit, formatDay(now, tz)).reached ? nextMidnight(now, tz) : undefined;
 }
 
 // ── Times that come again ──

@@ -5,10 +5,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
+import { IterateSettingsFields } from '../../core/iterate-request.js';
 import { loadAssets } from './assets.js';
 import { WebAuth } from './auth.js';
 import { fakeIteratePanel, sampleEntry, sampleItem, sampleIteration, type FakeIteratePanel } from './iterate.test-helpers.js';
 import { parseRange } from './iterate-routes.js';
+import { IterateEditRequestSchema } from './protocol.js';
 import { WebRoom, type TopicNotice, type WebuiInstance } from './room.js';
 import { createWebServer, type WebServer } from './server.js';
 import { TerminalSessions } from './terminal-sessions.js';
@@ -491,5 +493,19 @@ describe('an iteration on the topic rows', () => {
     const { room, store, plain, main, worker } = roomRig();
     room.clearTopics();
     expect([plain, main, worker].map((id) => store.has(id))).toEqual([false, true, true]);
+  });
+});
+
+describe('dailyTokenBudget protocol boundary (security invariant 6)', () => {
+  it('accepts positive integer or null on Web UI edit schema and rejects 0 or negative', () => {
+    expect(IterateEditRequestSchema.safeParse({ id: 'abc123', settings: { dailyTokenBudget: 100_000 } }).success).toBe(true);
+    expect(IterateEditRequestSchema.safeParse({ id: 'abc123', settings: { dailyTokenBudget: null } }).success).toBe(true);
+    expect(IterateEditRequestSchema.safeParse({ id: 'abc123', settings: { dailyTokenBudget: 0 } }).success).toBe(false);
+    expect(IterateEditRequestSchema.safeParse({ id: 'abc123', settings: { dailyTokenBudget: -10 } }).success).toBe(false);
+  });
+
+  it('omits dailyTokenBudget from shared IterateSettingsFields so agent paths cannot set it', () => {
+    expect('dailyTokenBudget' in IterateSettingsFields.shape).toBe(false);
+    expect(IterateSettingsFields.safeParse({ dailyTokenBudget: 100_000 }).success).toBe(false);
   });
 });

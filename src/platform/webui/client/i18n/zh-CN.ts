@@ -464,6 +464,7 @@ export const zhCN = {
   'iter.wait.queue': '等另一个迭代合完',
   'iter.wait.busy': '等 {who} 忙完手上的事',
   'iter.wait.quota': '{who} 的额度不够，{time} 继续',
+  'iter.wait.budget': '已达每日 token 上限，{time} 恢复',
   'iter.wait.retry': '出了点问题，{time} 再试',
   'iter.wait.quiet': '等你说完，{time} 继续',
   'iter.wait.none': '没找到值得做的，{time} 再看',

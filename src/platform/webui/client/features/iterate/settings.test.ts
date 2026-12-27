@@ -67,7 +67,7 @@ describe('the page of the settings', () => {
       ['节奏', ['找活：一直找', '干活时段：全天', '同时做：1 件']],
       ['把关', ['哪些要验收：每件都验', '自动合并：只有文档', '改动范围：整个项目', '固定要求：没有']],
       ['项目命令', ['安装依赖：用现成的', '合并前检查：没有', '合并后的命令：没有']],
-      ['其他', ['名称：sample-app', expect.stringMatching(/^每日小结：09:00/), '额度剩多少就停：30%']],
+      ['其他', ['名称：sample-app', expect.stringMatching(/^每日小结：09:00/), '额度剩多少就停：30%', '每日 token 上限：不限制']],
     ]);
     expect(p.all('.tp-hint, .it-savebar, .fh-mgroup-note, .fh-notice, textarea, input')).toEqual([]);
     expect(changed(p)).toEqual([]);
@@ -702,7 +702,7 @@ describe('the settings without a mouse', () => {
   it('are buttons that say what they are and what is set, each opening its own', async () => {
     const p = await start();
     const rows = p.all('.it-set-row');
-    expect(rows).toHaveLength(16);
+    expect(rows).toHaveLength(17);
     for (const el of rows) expect([el.tagName, el.getAttribute('aria-haspopup'), (el as HTMLButtonElement).disabled, el.getAttribute('tabindex')]).toEqual(['BUTTON', 'dialog', false, null]);
     expect(text(row(p, 'check'))).toBe('What is checked Every job');
     for (const el of rows) {
@@ -875,5 +875,50 @@ describe('the settings of a new one', () => {
     await (await open(p, 'check')).take('none');
     expect(value(p, 'reviewer')).toBe('Not needed');
     expect(text((await open(p, 'reviewer')).el)).toContain('No job is checked now');
+  });
+});
+
+describe('daily token budget setting', () => {
+  it('shows today usage with incomplete marker in collapsed row, rejects 0, and confirms when lowering to or below today usage', async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 5, 10, 12, 0, 0), shouldAdvanceTime: true });
+    const p = await start([
+      sampleIteration({
+        settings: { ...DEFAULT_ITERATE_SETTINGS, dailyTokenBudget: 100_000 },
+        spent: {
+          since: Date.UTC(2026, 5, 10, 8, 0, 0),
+          roles: {},
+          daily: [{ day: '2026-06-10', spent: { turns: 2, agents: 1, tokens: { total: 60_000, input: 40_000, output: 20_000, cacheRead: 0, cacheWrite: 0 }, tokensShort: true } }],
+        },
+      }),
+    ]);
+    expect(value(p, 'budget')).toBe('Today at least 60,000 / 100,000');
+    setLocale('zh-CN');
+    expect(value(p, 'budget')).toBe('今天至少用 60,000 / 100,000');
+    setLocale('en');
+
+    const s = await open(p, 'budget');
+    s.type('budget', '0');
+    await s.save();
+    expect(sent()).toEqual([]);
+    expect(isOpen()).toBe(true);
+
+    s.type('budget', '50000');
+    await settle();
+    expect(s.$('[data-it-budget-lower]')).not.toBeNull();
+    await s.save();
+    expect(asked()).not.toBeNull();
+    expect(sent()).toEqual([]);
+    await answer('cancel');
+    expect(sent()).toEqual([]);
+
+    await s.save();
+    await answer('confirm');
+    expect(sent()).toEqual([{ settings: { dailyTokenBudget: 50_000 } }]);
+    expect(there().dailyTokenBudget).toBe(50_000);
+
+    const clear = await open(p, 'budget');
+    clear.type('budget', '');
+    await clear.save();
+    expect(sent().at(-1)).toEqual({ settings: { dailyTokenBudget: null } });
   });
 });

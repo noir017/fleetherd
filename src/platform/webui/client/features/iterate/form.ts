@@ -30,6 +30,7 @@ export interface IterateFormValues extends WhenValues {
   readonly afterAuto: boolean;
   readonly lines: string;
   readonly verify: CheckRule;
+  readonly dailyTokenBudget: string;
 }
 
 // Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
@@ -56,6 +57,7 @@ export const settingValues = (s: IterateSettings | Required<IterateSettingsChang
   afterAuto: s.afterAuto === true,
   lines: String(s.lines ?? 1),
   verify: s.verify ?? 'all',
+  dailyTokenBudget: s.dailyTokenBudget !== undefined && s.dailyTokenBudget !== null ? String(s.dailyTokenBudget) : '',
 });
 
 /** A new iteration's form, on the machine the main agent's default runs on. */
@@ -133,6 +135,8 @@ function rulesOf({ workRule, checkRule }: IterateFormValues): NonNullable<Iterat
 }
 
 export function settingsOf(v: IterateFormValues): Required<IterateSettingsChange> {
+  const budgetRaw = v.dailyTokenBudget.trim();
+  const budgetNum = /^\d+$/.test(budgetRaw) ? Number(budgetRaw) : NaN;
   return {
     ...whenSettings(v),
     merge: v.merge,
@@ -147,6 +151,7 @@ export function settingsOf(v: IterateFormValues): Required<IterateSettingsChange
     afterAuto: v.after.trim() !== '' && v.afterAuto,
     lines: LINES.find((n) => String(n) === v.lines) ?? 1,
     verify: v.verify,
+    dailyTokenBudget: Number.isSafeInteger(budgetNum) && budgetNum >= 1 ? budgetNum : null,
   };
 }
 
@@ -165,13 +170,33 @@ export function newProblem(form: IteratePanelForm, v: IterateFormValues): string
 
 /** What is set for one whose jobs are done in place: nothing of what is about copies. */
 function placeSettings(v: IterateFormValues): IterateSettingsChange {
-  const { merge, verify, look, rules, quotaFloor, cardAt } = settingsOf(v);
-  return { merge, verify, look, quotaFloor, cardAt, ...(rules?.work || rules?.check ? { rules } : {}), ...(v.inHours ? { hours: whenGiven(v).hours } : {}) };
+  const { merge, verify, look, rules, quotaFloor, cardAt, dailyTokenBudget } = settingsOf(v);
+  return {
+    merge,
+    verify,
+    look,
+    quotaFloor,
+    cardAt,
+    ...(dailyTokenBudget !== null ? { dailyTokenBudget } : {}),
+    ...(rules?.work || rules?.check ? { rules } : {}),
+    ...(v.inHours ? { hours: whenGiven(v).hours } : {}),
+  };
 }
 
 function copySettings(v: IterateFormValues): IterateSettingsChange {
-  const { setup, paths, only, rules, after, afterAuto, verify, lines, look: _look, hours: _hours, ...settings } = settingsOf(v);
-  return { ...settings, ...(paths?.length ? { paths } : {}), ...(only?.length ? { only } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}), ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}), ...(verify === 'all' ? {} : { verify }), ...(lines && lines > 1 ? { lines } : {}), ...whenGiven(v) };
+  const { setup, paths, only, rules, after, afterAuto, verify, lines, dailyTokenBudget, look: _look, hours: _hours, ...settings } = settingsOf(v);
+  return {
+    ...settings,
+    ...(dailyTokenBudget !== null ? { dailyTokenBudget } : {}),
+    ...(paths?.length ? { paths } : {}),
+    ...(only?.length ? { only } : {}),
+    ...(setup ? { setup } : {}),
+    ...(rules?.work || rules?.check ? { rules } : {}),
+    ...(after ? { after, ...(afterAuto ? { afterAuto } : {}) } : {}),
+    ...(verify === 'all' ? {} : { verify }),
+    ...(lines && lines > 1 ? { lines } : {}),
+    ...whenGiven(v),
+  };
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {

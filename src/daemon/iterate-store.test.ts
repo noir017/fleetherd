@@ -761,3 +761,28 @@ describe('a job that nobody works on yet', () => {
   });
   const put = (dir: string, state: OlderIteration): void => fs.writeFileSync(path.join(dir, `${state.id}.json`), JSON.stringify(state));
 });
+
+describe('daily token budget persistence', () => {
+  it('round-trips dailyTokenBudget and spent.daily across store reload', () => {
+    const dir = tmp();
+    const { it: state } = lived();
+    const it: Iteration = {
+      ...state,
+      settings: { ...state.settings, dailyTokenBudget: 250_000 },
+      spent: {
+        since: T0,
+        roles: {},
+        daily: [
+          { day: '2026-06-09', spent: { turns: 3, agents: 1, tokens: { total: 120_000, input: 80_000, output: 40_000, cacheRead: 0, cacheWrite: 0 } } },
+          { day: '2026-06-10', spent: { turns: 4, agents: 2, tokens: { total: 260_000, input: 180_000, output: 80_000, cacheRead: 0, cacheWrite: 0 }, tokensShort: true } },
+        ],
+      },
+    };
+    new IterateStore(dir).save(it);
+    const reloaded = new IterateStore(dir);
+    expect(reloaded.problems).toEqual([]);
+    const got = reloaded.get('abc123')!;
+    expect(got.settings.dailyTokenBudget).toBe(250_000);
+    expect(got.spent?.daily).toEqual(it.spent?.daily);
+  });
+});

@@ -116,6 +116,8 @@ export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: 
       return wait.n === undefined ? tr('iterate.wait.alone') : tr('iterate.wait.beside', { n: wait.n });
     case 'quota':
       return wait.until === undefined ? tr('iterate.wait.quota') : tr('iterate.wait.quotaUntil', { time: iterateTime(wait.until, now, tz) });
+    case 'budget':
+      return tr('iterate.wait.budget', { time: inZone(stamp(wait.until, now, tz), tz) });
     case 'rest':
       return wait.until === undefined ? tr('iterate.wait.rest') : tr('iterate.wait.restUntil', { time: iterateTime(wait.until, now, tz) });
     case 'paused':

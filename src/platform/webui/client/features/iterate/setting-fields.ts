@@ -1,14 +1,19 @@
 import type { Role } from '../../../../../core/iterate.js';
+import type { IterateHold } from '../../../../../core/iterate-due.js';
+import { dailyBudgetStatus, whole, type DailyBudgetStatus } from '../../../../../core/iterate-tally.js';
 import type { IteratePanelDetail, IteratePanelForm } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import type { AgentFieldState, OfflineMarks } from '../../components/agentpicker/index.js';
-import { renderSegmented, renderSwitch } from '../../components/index.js';
+import { renderNotice, renderSegmented, renderSwitch } from '../../components/index.js';
 import type { IconSet } from '../../components/shared.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
+import { pad2, zonedParts } from '../schedules/describe.js';
 import { agentOf, comboField, defaultFor, defaultName, groupsOn, type IterateFormValues } from './form.js';
+import { inZone, stamp } from './when.js';
 import { countField, hoursFields, PER_DAY, timesFields } from './when-fields.js';
+import { iterateRole } from './words.js';
 
 /** What a setting's sheet has to fill in, for those that are more than a choice (`settings.ts`). */
 
@@ -22,6 +27,7 @@ export interface SettingsNow {
   readonly beside: readonly string[];
   readonly roles?: IteratePanelDetail['roles'];
   readonly branch?: string;
+  readonly detail?: IteratePanelDetail;
 }
 
 /** `at`: the field it is said under. */
@@ -154,6 +160,94 @@ export function quotaField(view: FieldView): TemplateResult {
       /><span>%</span>
     </span>
     ${under(view, 'quota')}
+  </div>`;
+}
+
+export const MAX_DAILY_BUDGET = 1_000_000_000_000;
+
+export function parseBudget(raw: string): number | null | 'bad' {
+  const s = raw.trim();
+  if (!s) return null;
+  if (!/^\d+$/.test(s)) return 'bad';
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= 1 && n <= MAX_DAILY_BUDGET ? n : 'bad';
+}
+
+export function todayBudgetStatus(now: SettingsNow, limitOverride?: number | null): DailyBudgetStatus | undefined {
+  if (!now.detail) return undefined;
+  const tz = now.detail.row.tz || now.form.tz;
+  const p = zonedParts(Date.now(), tz);
+  const day = `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+  const limit = limitOverride === undefined ? now.detail.settings.dailyTokenBudget : (limitOverride ?? undefined);
+  return dailyBudgetStatus(now.detail.spent, limit, day);
+}
+
+function holdText(h: IterateHold, nowMs: number, tz: string): string {
+  const time = h.until !== undefined ? inZone(stamp(h.until, nowMs, tz), tz) : '';
+  switch (h.why) {
+    case 'paused':
+    case 'draft':
+    case 'ended':
+    case 'machine':
+      return tr(`iterate.hold.${h.why}`);
+    case 'budget':
+    case 'hours':
+    case 'fruitless':
+    case 'none':
+    case 'trouble':
+      return tr(`iterate.hold.${h.why}`, { time });
+    case 'quota':
+      return tr('iterate.hold.quota', { who: iterateRole(h.role === 'pick' ? 'main' : h.role), time });
+    default: {
+      const _exhaustive: never = h.why;
+      return String(_exhaustive);
+    }
+  }
+}
+
+export function dailyBudgetField(view: FieldView): TemplateResult {
+  const { now, values } = view;
+  const tz = now.detail?.row.tz || now.form.tz;
+  const nowMs = Date.now();
+  const status = todayBudgetStatus(now);
+  const parsed = parseBudget(values.dailyTokenBudget);
+  const lowers = status !== undefined && typeof parsed === 'number' && status.used > 0 && parsed <= status.used;
+  const holds = now.detail?.holds ?? [];
+  const budgetHold = holds.find((h) => h.why === 'budget');
+  return html`<div class="it-set-field">
+    <input
+      id=${view.id('budget')}
+      class="skill-field"
+      type="number"
+      inputmode="numeric"
+      min="1"
+      step="1"
+      placeholder=${tr('iterate.set.budgetPlaceholder')}
+      aria-label=${view.title}
+      aria-invalid=${isBad(view, 'budget') ? 'true' : nothing}
+      .value=${values.dailyTokenBudget}
+      @input=${(ev: Event) => view.patch({ dailyTokenBudget: valueOf(ev) })}
+    />
+    ${under(view, 'budget')}
+    ${lowers
+      ? html`<div data-it-budget-lower>${renderNotice({
+          tone: 'warn',
+          message: tr('iterate.set.budgetLowerWarn', { limit: whole(parsed), used: whole(status.used) }),
+        })}</div>`
+      : nothing}
+    ${status
+      ? html`<div class="tp-hint" data-it-budget-detail>
+          <div>${tr(status.incomplete ? 'iterate.set.budgetUsedShort' : 'iterate.set.budgetUsed', { used: whole(status.used) })}</div>
+          ${status.over > 0 ? html`<div>${tr('iterate.set.budgetOver', { over: whole(status.over) })}</div>` : nothing}
+          ${budgetHold?.until !== undefined ? html`<div>${tr('iterate.set.budgetReset', { time: inZone(stamp(budgetHold.until, nowMs, tz), tz) })}</div>` : nothing}
+          ${holds.length
+            ? html`<div data-it-budget-holds>
+                <div>${tr('iterate.set.budgetHolds')}</div>
+                <ul>${holds.map((h) => html`<li>${holdText(h, nowMs, tz)}</li>`)}</ul>
+              </div>`
+            : nothing}
+        </div>`
+      : nothing}
   </div>`;
 }
 
