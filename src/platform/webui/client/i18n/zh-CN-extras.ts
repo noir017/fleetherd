@@ -276,7 +276,7 @@ export const zhCNExtras = {
   'taskPage.sessionNew': '每次新建',
   'taskPage.sessionDaily': '每日一个',
   'taskPage.sessionFixed': '固定话题',
-  'taskPage.keepContext': '固定的理由',
+  'taskPage.keepContext': '为什么在这个对话里跑',
   'taskPage.agent': 'Agent',
   'taskPage.model': '模型',
   'taskPage.modelPlaceholder': '使用 Agent 默认值',

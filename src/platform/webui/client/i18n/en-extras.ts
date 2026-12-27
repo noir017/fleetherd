@@ -276,7 +276,7 @@ export const enExtras = {
   'taskPage.sessionNew': 'New each run',
   'taskPage.sessionDaily': 'One a day',
   'taskPage.sessionFixed': 'In its topic',
-  'taskPage.keepContext': 'Why there',
+  'taskPage.keepContext': 'Why in this conversation',
   'taskPage.agent': 'Agent',
   'taskPage.model': 'Model',
   'taskPage.modelPlaceholder': 'the agent’s own',
