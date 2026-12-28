@@ -14,6 +14,8 @@ import type { AgentFactory, AgentSession } from './agent.js';
 import type { BackgroundTasksView, InboundMessage } from '../types.js';
 import { NATIVE_TOOLS, optionKey, toolAction } from '../ipc/tools.js';
 import { CHANNEL_OPTION, REVERSE_COMMANDS } from '../ipc/commands.js';
+import type { ExternalCaller } from './external-mcp.js';
+import type { ExternalAction } from '../ipc/external-tools.js';
 
 /**
  * Scheduled tasks end to end: registered over the real socket the way an agent does it, then run
@@ -167,7 +169,7 @@ function adapter(
       threadOpts.push(how);
       const thread = `new${threads.length}`;
       alive.add(thread);
-      return { address: { channel: ref.address.channel, thread } };
+      return { address: { channel: ref.address.channel || (type === 'webui' ? 'main' : ''), thread } };
     },
     renameThread: async () => {},
     editMessage: async () => {},
@@ -298,6 +300,19 @@ async function rig(
       targets(ref: InboundMessage['conversation']): boolean;
       stopRun(ref: { platform: string; channel: string; thread?: string }, rowId: string): unknown;
     };
+    externalCalls: { call(caller: ExternalCaller, action: Exclude<ExternalAction, { kind: 'file' }>): Promise<string> };
+    iterates?: {
+      at(platform: string, address: { channel: string; thread?: string }): { key: string; since: number } | undefined;
+      overIn(): undefined;
+      changed(): void;
+      roleOf(): undefined;
+      personWrote(): boolean;
+      used(): void;
+      contextCleared(): boolean;
+      introduce(): undefined;
+      wroteInOver(): void;
+      stop(): void;
+    };
   };
   await internals.ipc.start();
   internals.schedules.scheduler.start();
@@ -356,7 +371,12 @@ async function rig(
     (daemon as unknown as { reverse: { handleExternalReverse(a: IpcAction, t: typeof target): Promise<unknown> } }).reverse.handleExternalReverse(action, target);
   /** The web UI's Stop on a scheduled run's row (BackgroundTasksPanel.stop). */
   const stopRun = (ref: { platform: string; channel: string; thread?: string }, rowId: string) => internals.schedules.stopRun(ref, rowId);
-  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe, external, stopRun };
+  const callExternal = (caller: ExternalCaller, action: Exclude<ExternalAction, { kind: 'file' }>) =>
+    internals.externalCalls.call(caller, action);
+  const setIterates = (iterates: typeof internals.iterates) => {
+    internals.iterates = iterates;
+  };
+  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe, external, callExternal, setIterates, stopRun };
 }
 
 const WAIT = { timeout: 5_000, interval: 10 };
@@ -981,6 +1001,11 @@ describe('schedule fail over IPC', () => {
     const seen = (await r.external(add, { ...nowhere, conversationId: WEB_KEY })) as ScheduleOpResult;
     expect(seen).toEqual({ task: expect.objectContaining({ target: 'web:main', carded: ['web:main/t1'] }) });
     await vi.waitFor(() => expect(r.sent.map((s) => s.address)).toEqual([{ channel: 'main', thread: 't1' }]), WAIT);
+
+    // A hosted topic is treated as that topic's agent, so the "Pass topic" hint for outside callers is not attached.
+    const hostedUnseen = (await r.external(add, { ...nowhere, hosted: true })) as ScheduleOpResult;
+    expect(hostedUnseen.task).toMatchObject({ target: 'web:main', carded: [] });
+    expect(hostedUnseen.note).toBeUndefined();
     warn.mockRestore();
   });
 
@@ -1719,17 +1744,158 @@ describe('a command on the gateway\'s own machine', () => {
     expect(saved(r)[0]).toMatchObject({ run: { command: 'df -h', cwd: '/srv/box', host: 'box' } });
   });
 
-  it('is refused to every external caller, one acting from a conversation of an agent here included', async () => {
+  it('treats a hosted topic as its agent (local or remote), while refusing non-hosted external callers', async () => {
     const r = await both();
-    const here = { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true };
-    // No machine named: the default is the machine of the conversation's agent, which is this one.
-    await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env' }, here)).rejects.toThrow(/Name the machine that should run it with --host \(box\)/);
-    await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }, here)).rejects.toThrow(NOT_HERE);
+    const hostedLocal = { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true };
+    const hostedRemote = { conversationId: BOX_KEY, platformId: 'web', address: { channel: 'main', thread: 'tb' }, hosted: true };
+    const nonHosted = { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' } };
+
+    // Non-hosted external caller: refused even when addressing a local agent's conversation.
+    await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env' }, nonHosted)).rejects.toThrow(/Name the machine that should run it with --host \(box\)/);
+    await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }, nonHosted)).rejects.toThrow(NOT_HERE);
     const task = await added(r, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h' });
-    await expect(r.external({ kind: 'schedule-edit', id: task.id, bash: 'env' }, here)).rejects.toThrow(NOT_HERE);
-    await r.external({ kind: 'schedule-edit', id: task.id, name: 'disk' }, here);
+    await expect(r.external({ kind: 'schedule-edit', id: task.id, bash: 'env' }, nonHosted)).rejects.toThrow(NOT_HERE);
+    await r.external({ kind: 'schedule-edit', id: task.id, name: 'disk' }, nonHosted);
     expect(saved(r)).toHaveLength(1);
     expect(saved(r)[0]).toMatchObject({ name: 'disk', run: { command: 'df -h' } });
+
+    // Hosted topic bound to a remote agent keeps its host identity and cannot run commands on the gateway.
+    await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }, hostedRemote)).rejects.toThrow(NOT_HERE);
+    await expect(r.external({ kind: 'schedule-edit', id: task.id, bash: 'env' }, hostedRemote)).rejects.toThrow(NOT_HERE);
+    await r.external({ kind: 'schedule-edit', id: task.id, name: 'disk-remote' }, hostedRemote);
+    expect(saved(r)[0]).toMatchObject({ name: 'disk-remote', run: { command: 'df -h' } });
+
+    // Hosted topic bound to a local agent has the same gateway-command rights as that local agent.
+    await r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'echo hosted-default' }, hostedLocal);
+    await r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'echo hosted-gw', host: 'gateway' }, hostedLocal);
+    await r.external({ kind: 'schedule-edit', id: task.id, bash: 'echo hosted-edit' }, hostedLocal);
+    expect(saved(r)).toHaveLength(3);
+    expect(saved(r)[0]).toMatchObject({ run: { command: 'echo hosted-edit' } });
+  });
+
+  it('lets a trusted hosted agent register schedule background in its own worker/reviewer iteration topic, while preserving boundaries', async () => {
+    const r = await rig();
+    const WORKER = { ...WEB, thread: 'w1' };
+    const REVIEWER = { ...WEB, thread: 'r1' };
+    const WORKER_KEY = 'web#main#w1';
+    const REVIEWER_KEY = 'web#main#r1';
+    r.web.alive.add('w1').add('r1');
+    await r.inbound(WORKER, 'do the job');
+    await r.inbound(REVIEWER, 'check the job');
+
+    const since = new Map<string, number>([
+      ['w1', Date.now() - 1_000],
+      ['r1', Date.now() - 1_000],
+    ]);
+    r.setIterates({
+      at: (platform, address) => {
+        if (platform !== 'web' || address.channel !== 'main' || !address.thread) return undefined;
+        const s = since.get(address.thread);
+        return s === undefined ? undefined : { key: `web#main#${address.thread}`, since: s };
+      },
+      overIn: () => undefined,
+      changed: () => {},
+      roleOf: () => undefined,
+      personWrote: () => false,
+      used: () => {},
+      contextCleared: () => false,
+      introduce: () => undefined,
+      wroteInOver: () => {},
+      stop: () => {},
+    });
+
+    const trusted: ExternalCaller = { name: 'web-proxy', tools: ['tasks', 'schedule'], agents: ['cc'], trusted: true };
+    const otherAgents: ExternalCaller = { name: 'other-proxy', tools: ['tasks', 'schedule'], agents: ['oc'], trusted: true };
+    const untrusted: ExternalCaller = { name: 'untrusted', tools: ['tasks'], agents: ['cc'], trusted: false };
+
+    // Worker and reviewer hosted topics can register background commands and wake their own topic.
+    const beforeWorker = r.turns.length;
+    await r.callExternal(trusted, {
+      kind: 'reverse',
+      topic: 'web:main/w1',
+      action: { kind: 'schedule-add', at: '+1s', bash: 'echo worker-bg', wake: true, name: 'worker-bg' },
+    });
+    await vi.waitFor(() => {
+      expect(r.turns.slice(beforeWorker).some((t) => t.conversation === WORKER_KEY && t.prompt.includes('worker-bg'))).toBe(true);
+    }, WAIT);
+
+    const beforeReviewer = r.turns.length;
+    await r.callExternal(trusted, {
+      kind: 'reverse',
+      topic: 'web:main/r1',
+      action: { kind: 'schedule-add', at: '+1s', bash: 'echo reviewer-bg', wake: true, name: 'reviewer-bg' },
+    });
+    await vi.waitFor(() => {
+      expect(r.turns.slice(beforeReviewer).some((t) => t.conversation === REVIEWER_KEY && t.prompt.includes('reviewer-bg'))).toBe(true);
+    }, WAIT);
+
+    // Once the job is done (`since: Infinity`), a background command finishing later does not wake the agent.
+    const beforeDone = r.turns.length;
+    await r.callExternal(trusted, {
+      kind: 'reverse',
+      topic: 'web:main/w1',
+      action: { kind: 'schedule-add', at: '+1s', bash: 'sleep 1; echo after-done', wake: true, name: 'after-done' },
+    });
+    since.set('w1', Infinity);
+    await vi.waitFor(() => {
+      expect(saved(r).some((t) => t['name'] === 'after-done' && (t['lastRun'] as { status?: string } | undefined)?.status === 'ok')).toBe(true);
+    }, WAIT);
+    await new Promise((res) => setTimeout(res, 100));
+    expect(r.turns.slice(beforeDone).some((t) => t.conversation === WORKER_KEY && t.prompt.includes('after-done'))).toBe(false);
+
+    // Retained invariants (counterexamples):
+    // 1. Cross-topic: worker's hosted topic targeting reviewer's iteration topic via channelId is refused.
+    await expect(
+      r.callExternal(trusted, {
+        kind: 'reverse',
+        topic: 'web:main/w1',
+        action: { kind: 'schedule-add', at: '+1s', bash: 'echo x', wake: true, channelId: 'web:main/r1' },
+      })
+    ).rejects.toThrow(/belongs to an iteration/);
+
+    // 2. Non-hosted topic (caller's agents list does not include the topic's agent) is refused.
+    await expect(
+      r.callExternal(otherAgents, {
+        kind: 'reverse',
+        topic: 'web:main/w1',
+        action: { kind: 'schedule-add', at: '+1s', bash: 'echo x', wake: true },
+      })
+    ).rejects.toThrow(/belongs to an iteration/);
+
+    // 3. Spoofing hosted origin via channelId without topic is refused.
+    await expect(
+      r.callExternal(trusted, {
+        kind: 'reverse',
+        action: { kind: 'schedule-add', at: '+1s', bash: 'echo x', wake: true, channelId: 'web:main/w1' },
+      })
+    ).rejects.toThrow(/belongs to an iteration/);
+
+    // 4. Untrusted caller is refused.
+    await expect(
+      r.callExternal(untrusted, {
+        kind: 'reverse',
+        topic: 'web:main/w1',
+        action: { kind: 'schedule-add', at: '+1s', bash: 'echo x', wake: true },
+      })
+    ).rejects.toThrow(/requires a trusted caller/);
+
+    // 5. Coordination topic opened by the caller is still refused for scheduled tasks.
+    const opened = await r.callExternal(trusted, { kind: 'open', title: 'coord' });
+    const coordTopic = opened.match(/topic:\s*"?([^"\s]+)/)![1]!;
+    await expect(
+      r.callExternal(trusted, {
+        kind: 'reverse',
+        topic: coordTopic,
+        action: { kind: 'schedule-add', at: '+1s', bash: 'echo x', wake: true },
+      })
+    ).rejects.toThrow(/coordination topic/);
+    await expect(
+      r.callExternal(trusted, {
+        kind: 'reverse',
+        topic: 'web:main/w1',
+        action: { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x', session: 'new', channelId: coordTopic },
+      })
+    ).rejects.toThrow(/coordination topic/);
   });
 
   it('is an agent here\'s to schedule and change as ever, `--host gateway` or none, hosts configured or not', async () => {

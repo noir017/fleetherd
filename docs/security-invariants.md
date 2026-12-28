@@ -100,8 +100,10 @@ gateway` for a shell beside the gateway's config and keys, which every other rul
 keeps it from. The check sits where a task is written, for `add` and `edit` alike, and looks at the
 machine the finished task names, not at how it was asked: `--host gateway`, a default that ends there,
 and a prompt task turned into a command are one case. A program on the external MCP entrance counts
-as elsewhere, `trusted` or not and whatever agent's conversation it acts from (section 11), and so
-does a conversation whose agent the config no longer has. An edit from elsewhere that leaves the
+as elsewhere unless it is `trusted` and acting from a `hosted` topic (`agents:`, section 11;
+decided with the operator on 2026-12-27), in which case it counts as that topic's agent — local if
+that agent runs on the gateway, on its host if that agent runs on a host. A non-hosted external
+call, and a conversation whose agent the config no longer has, still count as elsewhere. An edit from elsewhere that leaves the
 command, its directory and its machine alone passes, so such an agent can still move the time or the
 notifications of a task that runs here. The web UI's task page is a person and is not checked. Do not
 add another way to write a task, or to start a command here, that skips it.
@@ -262,7 +264,8 @@ for it, as below. What keeps it that narrow:
   edited, started by hand or due: nothing timed runs or posts there but what the topic's own agent
   arranged (a command it waits for), and that only starts a turn while it is still on the same piece of
   work (`IterateService.at`): never in the topic of a job that is done. An external caller counts as
-  somebody else even where it acts from that topic, and so does a plugin (`PluginHost.topics.send`), whose
+  somebody else unless it is `trusted` and acting from that topic as a `hosted` one (section 11;
+  decided with the operator on 2026-12-27), and a plugin (`PluginHost.topics.send`), whose
   words would pass for the person's.
 - No agent starts in the topic of a job that is done or of a picking that is over, for the person either
   (`ConversationHooks.overIn`, asked wherever one would be): the copies are the next job's by then, and what an
@@ -499,14 +502,18 @@ the web UI. What holds it:
   not and whatever `delegation.confirm` says (`Delegation.startsAtOnce`): invariant 6's lowered
   tiers are about agents the person talks to, not a caller from outside. Only a trusted caller
   acting in a `hosted` topic follows that setting, as the agent answering there would
-  (`Delegation.handleExternal`); an untrusted one gets the card there too. So does its `sessions send`
-  (decided with the operator on 2026-12-27; `DaemonReverse.handleExternalReverse`): from a hosted topic
-  it goes as that agent's own would, into an iteration's main topic too, and from anywhere else it
-  waits for a tap whatever is set. The same bypass-free rule holds for `iterate` requests from under an external
-  coordination topic (`daemon/iterate-asked.ts` `Leave.outside`): `core/confirm.ts` `needsConfirm` is never applied to external callers. What is left: the agents behind one caller share its token, so one
-  of them can name a topic another is answering in, and its message then goes as from there. The
-  message shows that topic, and the topic a line about it. Everything else a caller does stays a
-  caller's, `schedule` among it. A typed reply in a
+  (`Delegation.handleExternal`); an untrusted one gets the card there too. So do its reverse commands
+  (decided with the operator on 2026-12-27; `DaemonReverse.handleExternalReverse`): any reverse
+  command from a trusted caller in a `hosted` topic goes as that topic's agent — local if that agent
+  runs on the gateway, on its host if it runs on a host — including `sessions send`, `schedule`
+  (such as `schedule background` in an iteration's worker or reviewer topic), and `iterate` reads.
+  From anywhere else — no topic, a coordination topic, a topic not bound to `agents:`, or a topic
+  named only through `channel` — it stays an external caller (`sessions send` waits for a tap
+  whatever is set, gateway bash commands and iteration topics are refused). The same bypass-free
+  rule holds for `iterate` requests from under an external coordination topic
+  (`daemon/iterate-asked.ts` `Leave.outside`): `core/confirm.ts` `needsConfirm` is never applied to
+  external callers. What is left: the agents behind one caller share its token, so one of them can
+  name a topic another is answering in, and its call then goes as from there. A typed reply in a
   coordination topic reaches no agent (the daemon answers it, `ExternalCalls.intercept`), so Cancel
   is the only no, and nothing is ever started by text.
 - **Ownership is the topic.** A caller acts only from topics it opened
