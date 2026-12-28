@@ -254,6 +254,26 @@ export function encodeFrame(message: JsonRpcMessage, maxFrameBytes: number = MAX
     };
   }
 
+  // Re-validate the serialized JSON so values like functions, Symbols, Date, or custom toJSON()
+  // cannot silently drop required fields or turn params into a non-object on the wire.
+  let reparsed: unknown;
+  try {
+    reparsed = JSON.parse(json);
+  } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    return { ok: false, reason: 'encode_error', message: error.message, error };
+  }
+  const reparsedMsg = parseProtocolMessage(reparsed);
+  if (reparsedMsg.kind === 'invalid') {
+    return { ok: false, reason: 'encode_error', message: reparsedMsg.reason };
+  }
+  if (reparsedMsg.kind !== parsed.kind) {
+    return { ok: false, reason: 'encode_error', message: 'serialized message changed protocol kind' };
+  }
+  if (Object.hasOwn(normalized, 'params') && !Object.hasOwn(reparsed as Record<string, unknown>, 'params')) {
+    return { ok: false, reason: 'encode_error', message: 'params serialized to undefined' };
+  }
+
   const buffer = Buffer.allocUnsafe(payloadBytes + 1);
   buffer.write(json, 0, payloadBytes, 'utf8');
   buffer[payloadBytes] = 0x0a;

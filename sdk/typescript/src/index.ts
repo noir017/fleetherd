@@ -49,3 +49,18 @@ export {
   type WriteFailureReason,
   type WriteResult,
 } from './frame.js';
+
+export { ProtocolError } from './error.js';
+
+export {
+  Plugin,
+  type HandshakeInfo,
+  type PluginCapabilities,
+  type PluginEndReason,
+  type PluginLogger,
+  type PluginOptions,
+  type PluginRunResult,
+  type RequestContext,
+  type RequestHandler,
+  type RequestOptions,
+} from './plugin.js';

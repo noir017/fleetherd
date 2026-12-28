@@ -5,6 +5,42 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-28
+
+### Added
+
+- **A job sent back for changes no longer loses the commits it had.** When the worker of a job that went back (a failed check, a broken merge, a conflict) ended without a new commit, the job was closed as "no changes made" and left the list, finished work and all. It now goes on once in a fresh conversation, on a clean copy of what was committed; if that brings nothing either, it waits under **Needs you** with its commit, and you can have it done again, send it back with a word, or drop it.
+- **An agent you ask can take jobs in, turn them down and run an iteration by command.** `fleetherd iterate accept`, `refuse`, `back`, `skip`, `go` and `after` do what the buttons on the page do, when `delegation.confirm` is `false`. `add`, `move`, `decline` and `pause` take `--id`, so another topic can put a job on the list, and the list links back to where it came from.
+- **A trusted agent on a web page can read and manage iterations.** List `iterate` under a caller's `tools` in `mcp.callers` (it needs `trusted: true` and a conversation of an agent on its `agents` list). What the workers and checkers hand in stays in the blocks at the end of their replies. In such a conversation the caller now counts as that topic's agent for every command, `schedule` included.
+- **Duplicate an iteration as a new draft.** The iteration menu shows what is carried over, what you choose again and what is left behind before anything is made.
+- **The iteration list says why a job is waiting.** A finished job says why it did not go in by itself, and a queued one names the job it waits for and the files both change.
+- **An iteration's main topic counts its sub-agents and lists the finished ones.** Expand them to go back to a conversation, or to read one that is over.
+- **`plugins:` in `config.yaml` names local gateway plugins, for `doctor` to check.** It is empty and off by default, and nothing is started from it yet.
+
+### Changed
+
+- **Turning confirmation off now holds everywhere.** With `delegation.confirm: false` (`/setting delegation off`) your own agents start sub-agents at any depth, change an iteration's settings, write to and from iterations, and register commands and iteration tasks on the gateway without a card; a note of it is posted instead. Topics opened by an outside caller still wait for your tap, and `on` and `first` work as before.
+- **The timeout of a scheduled command needs a unit: `90s`, `10m`, `1500ms`.** A bare number meant milliseconds on the command line and seconds in the web UI, a thousand times apart, and is now refused in both.
+- **A misspelled key in `config.yaml` is reported.** It used to be dropped without a word. `start` warns with the key you probably meant and goes on; `doctor` fails.
+- **An iteration waits when the workspace is out of credits.** It tries the same job again every 15 minutes and spends none of its ordinary retries on it.
+- **A job's record keeps apart what was delivered, what was checked and what you let through.** Job cards, the daily summary and today's count no longer call an undelivered job done; older records without evidence say so.
+
+### Fixed
+
+- **Running `fleetherd setup` again keeps what you had.** Pressing Enter through it used to replace the agents, clear the routing and empty `access.allowFrom`. It now keeps them, saves a `.bak` first, and does not write over a config file it cannot read.
+- **The file editor only says "saved" once the gateway has confirmed it.** A login page answering in its place counted as a success, and the unsaved changes were gone.
+- **The web UI starts without push notifications when their key file cannot be read.** It used to keep the gateway from starting.
+- **A draft stays the same in every tab of a topic, and so does a message that failed to send.** A topic opened again no longer brings back text already sent, and a failed message can still be retried after its tab is closed.
+- **Unread counts are right.** An edited message no longer counts as a new one and hides the next, and a browser opening the page for the first time no longer marks all of history unread.
+- **History search goes to the message you clicked.** It marks each of several words, and only the row that is open.
+- **Panels stop saying "Loading…" or "nothing here" when loading failed.** Scheduled tasks and their editor, reviews, skills, files and Changes say what happened and can be tried again in place. The schedule editor's Save waits for its form.
+- **"Open diff side by side" uses the tabs and the pane that are open already.** It used to open the same file again and split the page further each time.
+- **Changing a running task to a later, one-time run no longer ends it.** A paused one-time task whose time has passed asks for a new time instead of ending at once.
+- **Escape in a narrow-screen drawer closes the open menu first, then the drawer.**
+- **A task's action menu follows a change of language at once.**
+- **The waiting count on an iteration's row goes straight to Needs you, and the token budget says when usage is incomplete.**
+- **Cancelling an attachment download closes the file on the gateway at once.**
+
 ## [4.1.1] - 2026-12-27
 
 ### Changed

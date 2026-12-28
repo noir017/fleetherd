@@ -1,0 +1,44 @@
+{
+  "id": "28-cancel-unknown-or-finished",
+  "description": "Cancelling an unknown or already-finished request id emits nothing and does not affect subsequent requests.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"protocol.cancel\",\"params\":{\"id\":99,\"reason\":\"caller_cancelled\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"done\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"protocol.cancel\",\"params\":{\"id\":1,\"reason\":\"caller_cancelled\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"after\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "echo": "done" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": { "ok": true, "echo": "after" }
+      }
+    ]
+  }
+}

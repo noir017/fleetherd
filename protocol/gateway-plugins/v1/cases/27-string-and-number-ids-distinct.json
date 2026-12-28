@@ -1,0 +1,39 @@
+{
+  "id": "27-string-and-number-ids-distinct",
+  "description": "Numeric id 1 and string id \"1\" are distinct in-flight requests and each response preserves its original id type.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"num\",\"defer\":true}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"protocol.ping\",\"params\":{\"payload\":\"str\"}}"
+    },
+    {
+      "action": "complete_handler",
+      "id": 1,
+      "result": { "ok": true, "echo": "num" }
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": "1",
+        "result": { "ok": true, "echo": "str" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "echo": "num" }
+      }
+    ]
+  }
+}

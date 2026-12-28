@@ -39,6 +39,9 @@ test('public package entry exports constants, reader, writer, transport, and hel
   assert.equal(typeof sdk.FrameReader, 'function');
   assert.equal(typeof sdk.FrameWriter, 'function');
   assert.equal(typeof sdk.FrameTransport, 'function');
+  assert.equal(typeof sdk.Plugin, 'function');
+  assert.equal(typeof sdk.ProtocolError, 'function');
+  assert.equal('createPluginWithHooks' in sdk, false, 'internal test hook must not be exported from public entry');
 
   const input = new PassThrough();
   const output = new PassThrough();
@@ -68,5 +71,17 @@ test('SDK source and compiled dist have no imports from repo src/, zod, or root 
       const content = fs.readFileSync(path.join(dir, entry.name), 'utf8');
       assert.equal(forbidden.test(content), false, `forbidden import found in ${path.join(dir, entry.name)}`);
     }
+  }
+});
+
+test('SDK production source has no test-only defer handling', () => {
+  const pkgRoot = findPackageRoot();
+  const srcDir = path.join(pkgRoot, 'src');
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts')) {
+      continue;
+    }
+    const content = fs.readFileSync(path.join(srcDir, entry.name), 'utf8');
+    assert.equal(/\bdefer\b/.test(content), false, `unexpected "defer" reference in ${entry.name}`);
   }
 });

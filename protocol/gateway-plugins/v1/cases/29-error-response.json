@@ -1,0 +1,62 @@
+{
+  "id": "29-error-response",
+  "description": "An error response settles the matching outgoing request with its error code while other in-flight requests resolve normally.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "plugin->gateway",
+      "id": 1,
+      "method": "protocol.ping",
+      "params": { "payload": "denied" }
+    },
+    {
+      "action": "send_request",
+      "direction": "plugin->gateway",
+      "id": 2,
+      "method": "protocol.ping",
+      "params": { "payload": "ok" }
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32008,\"message\":\"permission denied\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true,\"echo\":\"ok\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "protocol.ping",
+        "params": { "payload": "denied" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "protocol.ping",
+        "params": { "payload": "ok" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 1,
+        "status": "rejected",
+        "errorCode": -32008
+      },
+      {
+        "id": 2,
+        "status": "resolved",
+        "result": { "ok": true, "echo": "ok" }
+      }
+    ]
+  }
+}
