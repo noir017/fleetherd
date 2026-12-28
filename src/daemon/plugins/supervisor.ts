@@ -40,6 +40,14 @@ import {
 } from './restart.js';
 import { PluginRpcError } from './rpc.js';
 import {
+  PluginSettingsStore,
+  SETTINGS_METHODS,
+  type PluginSettingsUpdateInput,
+  type PluginSettingsUpdateResult,
+  type PluginSettingsView,
+  type SettingsChangedDeliveryResult,
+} from './settings.js';
+import {
   PluginKvStore,
   ensurePluginFilesDir,
   registerStorageKvCapability,
@@ -103,6 +111,8 @@ export interface GatewayPluginSupervisorOptions {
   readonly logStore?: PluginLogStore;
   readonly eventBus?: PluginEventBus;
   readonly operationLedger?: PluginOperationLedger;
+  readonly settingsStore?: PluginSettingsStore;
+  readonly settingsTimeoutMs?: number;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly restartPolicy?: Partial<PluginRestartPolicy>;
@@ -374,6 +384,7 @@ export class GatewayPluginSupervisor {
   private readonly logStore: PluginLogStore;
   private readonly eventBus: PluginEventBus;
   private readonly operationLedger: PluginOperationLedger;
+  private readonly settingsStore: PluginSettingsStore;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -432,6 +443,19 @@ export class GatewayPluginSupervisor {
         redact: this.redact,
         onLog: (msg) => this.safeError(msg),
       });
+    this.settingsStore =
+      options.settingsStore ??
+      new PluginSettingsStore({
+        baseDir: this.dataBaseDir,
+        getEnv: () => this.options.env ?? process.env,
+        redact: this.redact,
+        onLog: (msg) => this.safeError(msg),
+        ...(options.settingsTimeoutMs !== undefined
+          ? { applyTimeoutMs: options.settingsTimeoutMs }
+          : {}),
+        deliverChanged: (pluginId, params, timeoutMs) =>
+          this.deliverSettingsChanged(pluginId, params, timeoutMs),
+      });
     if (options.registry) {
       this.registry = options.registry;
     } else {
@@ -461,6 +485,21 @@ export class GatewayPluginSupervisor {
 
   operations(): PluginOperationLedger {
     return this.operationLedger;
+  }
+
+  settings(): PluginSettingsStore {
+    return this.settingsStore;
+  }
+
+  viewSettings(pluginId: string): PluginSettingsView | undefined {
+    return this.settingsStore.view(pluginId);
+  }
+
+  updateSettings(
+    pluginId: string,
+    input: PluginSettingsUpdateInput
+  ): Promise<PluginSettingsUpdateResult> {
+    return this.settingsStore.update(pluginId, input);
   }
 
   subscribe(listener: GatewayPluginStateListener): () => void {
@@ -525,6 +564,9 @@ export class GatewayPluginSupervisor {
       this.options.homeDir ? { homeDir: this.options.homeDir } : {}
     );
     const desired = this.buildDesired(resolved.entries);
+    for (const item of desired.startable) {
+      this.settingsStore.registerManifest(item.plugin.id, item.plugin.manifest);
+    }
     const plan = this.computePlan(desired);
 
     this.prepareRuntimesForConfigure(desired);
@@ -798,6 +840,16 @@ export class GatewayPluginSupervisor {
         )
       );
     }
+
+    if (this.stopped || this.pendingDesired !== undefined) return;
+    const runningUnchanged = desired.startable.filter(
+      (item) => this.active.get(item.plugin.id)?.state === 'running'
+    );
+    if (runningUnchanged.length > 0) {
+      await Promise.allSettled(
+        runningUnchanged.map((item) => this.settingsStore.syncEnvSecrets(item.plugin.id))
+      );
+    }
   }
 
   private cleanupActiveTimers(active: ActivePlugin): void {
@@ -848,9 +900,13 @@ export class GatewayPluginSupervisor {
       return;
     }
 
+    this.settingsStore.registerManifest(plugin.id, plugin.manifest);
+    const initialConfig = this.settingsStore.resolveInitialConfig(plugin.id).values;
+
     const launchOpts: LaunchGatewayPluginOptions = {
       gatewayVersion: this.gatewayVersion,
       registry: this.registry,
+      config: initialConfig,
       dataDir,
       clock: this.clock,
       ...(this.options.timeouts ? { timeouts: this.options.timeouts } : {}),
@@ -880,6 +936,7 @@ export class GatewayPluginSupervisor {
     this.active.set(plugin.id, active);
     proc.onClosed(() => {
       this.cleanupActiveTimers(active);
+      this.settingsStore.clearDeliveredState(plugin.id);
       if (proc.session) {
         this.eventBus.detachSession(proc.session);
       }
@@ -1208,6 +1265,45 @@ export class GatewayPluginSupervisor {
       this.onLog(message);
     } catch {
       // Log callback errors must never crash the supervisor.
+    }
+  }
+
+  private async deliverSettingsChanged(
+    pluginId: string,
+    params: { readonly revision: number; readonly values: Record<string, unknown> },
+    timeoutMs: number
+  ): Promise<SettingsChangedDeliveryResult> {
+    const active = this.active.get(pluginId);
+    const session = active?.proc.session;
+    if (!active || active.state !== 'running' || !session || !session.ready || session.closed) {
+      return { outcome: 'not_running' };
+    }
+    try {
+      await session.request(SETTINGS_METHODS.changed, params, { timeoutMs });
+      return { outcome: 'applied' };
+    } catch (err) {
+      if (err instanceof PluginRpcError) {
+        if (err.code === PROTOCOL_ERROR_CODES.INVALID_PARAMS) {
+          return { outcome: 'rejected', errorMessage: err.message };
+        }
+        if (err.code === PROTOCOL_ERROR_CODES.METHOD_NOT_FOUND) {
+          return { outcome: 'unsupported' };
+        }
+        if (err.code === PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT) {
+          return { outcome: 'timeout' };
+        }
+        if (
+          err.code === PROTOCOL_ERROR_CODES.CONNECTION_CLOSED ||
+          err.code === PROTOCOL_ERROR_CODES.NOT_INITIALIZED
+        ) {
+          return { outcome: 'disconnected' };
+        }
+        return { outcome: 'error', errorMessage: err.message };
+      }
+      return {
+        outcome: 'error',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 

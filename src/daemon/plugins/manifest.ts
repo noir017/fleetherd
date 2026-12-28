@@ -16,6 +16,8 @@ export const SUPPORTED_GATEWAY_PLUGIN_API_VERSION = 1;
 export const CAPABILITY_NAME_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SETTING_KEY_RE = /^[a-z][a-z0-9._-]{0,63}$/;
 export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const SETTING_GROUP_MAX_LENGTH = 40;
+export const DEFAULT_SETTING_GROUP = '基础设置';
 
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -195,6 +197,12 @@ const SettingBaseFields = {
   key: z.string().regex(SETTING_KEY_RE, 'setting key must match /^[a-z][a-z0-9._-]{0,63}$/'),
   title: z.string().min(1),
   description: z.string().min(1).optional(),
+  group: z
+    .string()
+    .trim()
+    .min(1, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`)
+    .max(SETTING_GROUP_MAX_LENGTH, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`)
+    .optional(),
   secret: z.boolean().optional(),
 };
 
@@ -344,6 +352,21 @@ const ContributesSchema = z
   })
   .strict();
 
+const ApiVersionFieldSchema = z
+  .number()
+  .int()
+  .positive()
+  .refine(
+    (v) => v === SUPPORTED_GATEWAY_PLUGIN_API_VERSION,
+    `unsupported apiVersion (only ${SUPPORTED_GATEWAY_PLUGIN_API_VERSION} is supported)`
+  );
+
+const EnginesFieldSchema = z
+  .object({
+    fleetherd: GatewayVersionRangeSchema,
+  })
+  .strict();
+
 export const GatewayPluginManifestSchema = z
   .object({
     id: z
@@ -352,20 +375,8 @@ export const GatewayPluginManifestSchema = z
       .refine((id) => !RESERVED_PLUGIN_IDS.has(id), 'plugin id collides with a built-in plugin'),
     name: z.string().min(1),
     version: SemverSchema,
-    apiVersion: z
-      .number()
-      .int()
-      .positive()
-      .refine(
-        (v) => v === SUPPORTED_GATEWAY_PLUGIN_API_VERSION,
-        `unsupported apiVersion (only ${SUPPORTED_GATEWAY_PLUGIN_API_VERSION} is supported)`
-      ),
-    engines: z
-      .object({
-        fleetherd: GatewayVersionRangeSchema,
-      })
-      .strict()
-      .optional(),
+    apiVersion: ApiVersionFieldSchema,
+    engines: EnginesFieldSchema.optional(),
     entry: EntrySchema,
     activation: ActivationSchema.optional(),
     capabilities: CapabilitiesSchema.optional(),
@@ -390,14 +401,97 @@ export type GatewayPluginValidationResult =
   | { readonly ok: true; readonly plugin: ValidatedGatewayPlugin }
   | { readonly ok: false; readonly dir: string; readonly reason: string; readonly pluginId?: string };
 
-export function parseGatewayPluginManifest(
+function formatZodIssue(issue: z.ZodIssue | undefined, fallback: string): string {
+  const at = issue?.path.length ? `${issue.path.join('.')}: ` : '';
+  return `${at}${issue?.message ?? fallback}`;
+}
+
+function parseGatewayPluginManifestDetailed(
   raw: unknown
-): { ok: true; manifest: GatewayPluginManifest } | { ok: false; error: string } {
+):
+  | { ok: true; manifest: GatewayPluginManifest }
+  | { ok: false; error: string; unrecognizedKeys: boolean } {
   const parsed = GatewayPluginManifestSchema.safeParse(raw);
   if (parsed.success) return { ok: true, manifest: parsed.data };
   const issue = parsed.error.issues[0];
-  const at = issue?.path.length ? `${issue.path.join('.')}: ` : '';
-  return { ok: false, error: `${at}${issue?.message ?? 'invalid gateway plugin manifest'}` };
+  return {
+    ok: false,
+    error: formatZodIssue(issue, 'invalid gateway plugin manifest'),
+    unrecognizedKeys: issue?.code === 'unrecognized_keys',
+  };
+}
+
+export function parseGatewayPluginManifest(
+  raw: unknown
+): { ok: true; manifest: GatewayPluginManifest } | { ok: false; error: string } {
+  const parsed = parseGatewayPluginManifestDetailed(raw);
+  return parsed.ok ? { ok: true, manifest: parsed.manifest } : { ok: false, error: parsed.error };
+}
+
+function makeManifestFailure(
+  pluginDir: string,
+  reason: string,
+  pluginId?: string
+): Extract<GatewayPluginValidationResult, { ok: false }> {
+  return { ok: false, dir: pluginDir, ...(pluginId ? { pluginId } : {}), reason };
+}
+
+function checkManifestApiVersion(
+  record: Record<string, unknown>,
+  pluginDir: string,
+  pluginId?: string
+): Extract<GatewayPluginValidationResult, { ok: false }> | undefined {
+  const apiParsed = ApiVersionFieldSchema.safeParse(record.apiVersion);
+  if (apiParsed.success) return undefined;
+  const message = apiParsed.error.issues[0]?.message ?? 'invalid apiVersion';
+  return makeManifestFailure(pluginDir, `apiVersion: ${message}`, pluginId);
+}
+
+function checkManifestEngines(
+  engines: unknown,
+  pluginDir: string,
+  gatewayVersion: string,
+  pluginId?: string
+): Extract<GatewayPluginValidationResult, { ok: false }> | undefined {
+  const enginesParsed = EnginesFieldSchema.safeParse(engines);
+  if (!enginesParsed.success) {
+    const issue = enginesParsed.error.issues[0];
+    const sub = issue?.path.length ? `.${issue.path.join('.')}` : '';
+    return makeManifestFailure(pluginDir, `engines${sub}: ${issue?.message ?? 'invalid engines'}`, pluginId);
+  }
+  const requiredRange = enginesParsed.data.fleetherd;
+  if (!satisfiesGatewayVersionRange(gatewayVersion, requiredRange)) {
+    return makeManifestFailure(
+      pluginDir,
+      `engines.fleetherd: requires fleetherd "${requiredRange}", current gateway is "${gatewayVersion}"`,
+      pluginId
+    );
+  }
+  return undefined;
+}
+
+function checkManifestCompatibility(
+  raw: unknown,
+  pluginDir: string,
+  gatewayVersion: string
+): { failure?: Extract<GatewayPluginValidationResult, { ok: false }>; hasEngines: boolean; pluginId?: string } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { hasEngines: false };
+  }
+  const record = raw as Record<string, unknown>;
+  const pluginId =
+    typeof record.id === 'string' && PLUGIN_ID_RE.test(record.id) ? record.id : undefined;
+  const hasEngines = 'engines' in record && record.engines !== undefined;
+
+  const apiFailure = checkManifestApiVersion(record, pluginDir, pluginId);
+  if (apiFailure) return { hasEngines, pluginId, failure: apiFailure };
+
+  if (hasEngines) {
+    const enginesFailure = checkManifestEngines(record.engines, pluginDir, gatewayVersion, pluginId);
+    if (enginesFailure) return { hasEngines: true, pluginId, failure: enginesFailure };
+  }
+
+  return { hasEngines, pluginId };
 }
 
 function expandTilde(p: string): string {
@@ -447,9 +541,21 @@ export function validateGatewayPluginDir(
   try {
     const realDir = resolvePluginDir(pluginDir);
     const raw = readGatewayManifestFile(realDir);
-    const parsed = parseGatewayPluginManifest(raw);
+    const compat = checkManifestCompatibility(raw, pluginDir, gatewayVersion);
+    if (compat.failure) return compat.failure;
+
+    const parsed = parseGatewayPluginManifestDetailed(raw);
     if (!parsed.ok) {
-      return { ok: false, dir: pluginDir, reason: parsed.error };
+      const hint =
+        !compat.hasEngines && parsed.unrecognizedKeys
+          ? ' (this plugin may require a newer version of fleetherd)'
+          : '';
+      return {
+        ok: false,
+        dir: pluginDir,
+        ...(compat.pluginId ? { pluginId: compat.pluginId } : {}),
+        reason: `${parsed.error}${hint}`,
+      };
     }
     const { manifest } = parsed;
     if (seenIds?.has(manifest.id)) {
@@ -458,15 +564,6 @@ export function validateGatewayPluginDir(
         dir: pluginDir,
         pluginId: manifest.id,
         reason: `id: duplicate plugin id "${manifest.id}"`,
-      };
-    }
-    const requiredRange = manifest.engines?.fleetherd;
-    if (requiredRange !== undefined && !satisfiesGatewayVersionRange(gatewayVersion, requiredRange)) {
-      return {
-        ok: false,
-        dir: pluginDir,
-        pluginId: manifest.id,
-        reason: `engines.fleetherd: gateway version "${gatewayVersion}" does not satisfy "${requiredRange}"`,
       };
     }
     let entryPath: string;

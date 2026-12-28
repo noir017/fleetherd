@@ -277,3 +277,18 @@
      - `succeeded` / `failed`：直接采用已落盘的终态结果或错误（若 `resultOmitted` 为 `true`，需结合业务查询接口核对最新状态）。
      - `not_found`：网关在落盘开始记录前即已中断，动作从未开始，可安全使用原 `operationId`（或新 ID）重发。
      - `unknown`（或重发原 `operationId` 收到 `-32003` `OUTCOME_UNKNOWN`）：动作可能已经生效，**禁止盲目重做**，必须先通过外部状态快照或人工核对确认是否已生效后再决定后续动作。
+
+## 14. 运行参数下发与热更新：`settings.*`
+
+网关插件的运行参数独立保存在 `<configDir>/plugin-settings.json`（`0600`），按 `pluginId` 隔离。未改动的项使用清单默认值且不写盘；秘密项（`"secret": true`）只存环境变量引用 `{ "$env": "VAR_NAME" }`，由网关从 `<configDir>/.env` 或进程环境解析并加入脱敏表，变量未设置时省略该键。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `settings.changed` | 网关 → 插件 | `{ revision: number, values: Record<string, unknown> }` | `{}` |
+
+- **启动下发**：插件启动握手时，网关将解析后的有效参数（默认值、合法覆盖值与已解析的秘密值）通过 `protocol.initialize` 的 `params.config` 传入。
+- **运行中热更新**：同一插件的保存按顺序排队。保存成功后（或 `/reload` 导致 `.env` 中被引用的秘密变化时），网关向运行中的插件发送 `settings.changed { revision, values }`：
+  - 返回 `{}`：已即时生效，不重启插件进程。
+  - 返回 `-32602`（`INVALID_PARAMS`）：插件拒绝该配置。用户发起的保存会自动恢复旧值并再次递增 `revision` 写盘，返回脱敏并截短后的错误说明。
+  - 返回 `-32601`（`METHOD_NOT_FOUND`）：插件不支持热更新，新值已保存，下次启动生效。
+  - 插件未运行、连接断开（`-32004`）或超时（`-32002`）：新值已保存；超时场景明确标示为「已保存，未确认生效」。

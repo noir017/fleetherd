@@ -440,3 +440,30 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
      - `unknown` (or retrying the original `operationId` returns `-32003` `OUTCOME_UNKNOWN`): the
        side effect may have occurred; **do not blindly retry**—reconcile external state or involve
        an operator before taking further action.
+
+ ## 14. Runtime Settings Delivery: `settings.*`
+
+ Gateway plugin runtime parameters are persisted separately from `config.yaml` in
+ `<configDir>/plugin-settings.json` (`0600`), isolated per `pluginId`. Unmodified keys fall back to
+ manifest defaults and are not written to disk. Secret settings (`"secret": true`) store only an
+ environment variable reference `{ "$env": "VAR_NAME" }`; the gateway resolves the value from
+ `<configDir>/.env` or its environment, adds it to the secret redactor, and omits the key if the
+ variable is unset.
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `settings.changed` | Gateway → Plugin | `{ revision: number, values: Record<string, unknown> }` | `{}` |
+
+ - **Initial delivery**: At startup, the gateway passes the resolved effective values (defaults,
+   valid overrides, and resolved secrets) in `protocol.initialize` (`params.config`).
+ - **Live updates**: When settings are saved for a running plugin (or when `/reload` updates a
+   referenced `.env` secret), the gateway serializes updates per plugin and sends
+   `settings.changed { revision, values }`:
+   - `{}`: accepted and applied live without restarting the plugin process.
+   - `-32602` (`INVALID_PARAMS`): rejected by the plugin. For user-initiated updates, the gateway
+     restores the previous stored values, increments `revision` again, and surfaces a redacted,
+     truncated error message.
+   - `-32601` (`METHOD_NOT_FOUND`): plugin does not support live updates; values remain saved for
+     the next start.
+   - Not running, connection closed (`-32004`), or timeout (`-32002`): values remain saved on disk;
+     timeouts are reported as saved without confirmation that the plugin applied them.
