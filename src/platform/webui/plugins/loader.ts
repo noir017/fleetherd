@@ -149,7 +149,7 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`${out}$`);
 }
 
-function resolveContainedFile(realDir: string, relPosix: string): string {
+export function resolveContainedFile(realDir: string, relPosix: string): string {
   if (!isSafeRelativePath(relPosix)) {
     throw new Error(`unsafe relative path "${relPosix}"`);
   }

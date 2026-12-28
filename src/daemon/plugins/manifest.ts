@@ -1,0 +1,515 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+
+import { isPathWithin, resolveContainedFile } from '../../platform/webui/plugins/loader.js';
+import {
+  isSafeRelativePath,
+  PLUGIN_ID_RE,
+  RESERVED_PLUGIN_IDS,
+} from '../../platform/webui/plugins/manifest.js';
+
+export const GATEWAY_PLUGIN_MANIFEST_FILENAME = 'fleetherd-gateway-plugin.json';
+export const SUPPORTED_GATEWAY_PLUGIN_API_VERSION = 1;
+
+export const CAPABILITY_NAME_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const SETTING_KEY_RE = /^[a-z][a-z0-9._-]{0,63}$/;
+export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+
+const SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+const RANGE_COMPARATOR_RE = /^(>=|<|\^)(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+interface ParsedSemver {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+  readonly prerelease: readonly string[];
+}
+
+interface VersionComparator {
+  readonly op: '>=' | '<' | '^';
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+}
+
+export function parseSemver(value: string): ParsedSemver | undefined {
+  const m = SEMVER_RE.exec(value);
+  if (!m) return undefined;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    prerelease: m[4] ? m[4].split('.') : [],
+  };
+}
+
+function comparePrereleaseId(a: string, b: string): number {
+  const aNum = /^\d+$/.test(a);
+  const bNum = /^\d+$/.test(b);
+  if (aNum && bNum) return Number(a) - Number(b);
+  if (aNum) return -1;
+  if (bNum) return 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+  if (a.prerelease.length === 0) return 1;
+  if (b.prerelease.length === 0) return -1;
+  const len = Math.min(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < len; i++) {
+    const cmp = comparePrereleaseId(a.prerelease[i]!, b.prerelease[i]!);
+    if (cmp !== 0) return cmp;
+  }
+  return a.prerelease.length - b.prerelease.length;
+}
+
+export function parseGatewayVersionRange(range: string): VersionComparator[] | undefined {
+  const trimmed = range.trim();
+  if (!trimmed) return undefined;
+  const parts = trimmed.split(/\s+/);
+  const comparators: VersionComparator[] = [];
+  for (const part of parts) {
+    const m = RANGE_COMPARATOR_RE.exec(part);
+    if (!m) return undefined;
+    comparators.push({
+      op: m[1] as '>=' | '<' | '^',
+      major: Number(m[2]),
+      minor: Number(m[3]),
+      patch: Number(m[4]),
+    });
+  }
+  return comparators;
+}
+
+function caretUpperBound(c: VersionComparator): ParsedSemver {
+  if (c.major > 0) return { major: c.major + 1, minor: 0, patch: 0, prerelease: [] };
+  if (c.minor > 0) return { major: 0, minor: c.minor + 1, patch: 0, prerelease: [] };
+  return { major: 0, minor: 0, patch: c.patch + 1, prerelease: [] };
+}
+
+function satisfiesComparator(ver: ParsedSemver, c: VersionComparator): boolean {
+  const target: ParsedSemver = { major: c.major, minor: c.minor, patch: c.patch, prerelease: [] };
+  if (c.op === '>=') return compareSemver(ver, target) >= 0;
+  if (c.op === '<') return compareSemver(ver, target) < 0;
+  return compareSemver(ver, target) >= 0 && compareSemver(ver, caretUpperBound(c)) < 0;
+}
+
+export function satisfiesGatewayVersionRange(version: string, range: string): boolean {
+  const ver = parseSemver(version);
+  const comparators = parseGatewayVersionRange(range);
+  if (!ver || !comparators) return false;
+  return comparators.every((c) => satisfiesComparator(ver, c));
+}
+
+const SafeRelativePathSchema = z
+  .string()
+  .min(1)
+  .refine(isSafeRelativePath, 'must be a safe relative POSIX path (no leading /, .., \\, or wildcards)');
+
+const SemverSchema = z
+  .string()
+  .min(1)
+  .refine((v) => parseSemver(v) !== undefined, 'must be a valid semver string (e.g. 1.0.0)');
+
+const GatewayVersionRangeSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (v) => parseGatewayVersionRange(v) !== undefined,
+    'must be space-separated comparators using >=, <, or ^ with a full major.minor.patch version'
+  );
+
+const CapabilityNameSchema = z
+  .string()
+  .regex(CAPABILITY_NAME_RE, 'capability name must be lowercase dot-separated segments');
+
+const EntrySchema = z
+  .object({
+    runtime: z.enum(['exec', 'node']),
+    path: SafeRelativePathSchema,
+    args: z.array(z.string()).optional(),
+  })
+  .strict();
+
+export const ACTIVATION_EVENTS = ['onStartup'] as const;
+
+const ActivationSchema = z
+  .array(z.enum(ACTIVATION_EVENTS))
+  .min(1)
+  .superRefine((items, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
+      if (seen.has(item)) {
+        ctx.addIssue({ code: 'custom', path: [i], message: `duplicate activation event "${item}"` });
+        return;
+      }
+      seen.add(item);
+    }
+  });
+
+const CapabilitiesSchema = z
+  .object({
+    required: z.array(CapabilityNameSchema).optional(),
+    optional: z.array(CapabilityNameSchema).optional(),
+  })
+  .strict()
+  .superRefine((caps, ctx) => {
+    const requiredSet = new Set<string>();
+    for (let i = 0; i < (caps.required?.length ?? 0); i++) {
+      const name = caps.required![i]!;
+      if (requiredSet.has(name)) {
+        ctx.addIssue({ code: 'custom', path: ['required', i], message: `duplicate capability "${name}"` });
+        return;
+      }
+      requiredSet.add(name);
+    }
+    const optionalSet = new Set<string>();
+    for (let i = 0; i < (caps.optional?.length ?? 0); i++) {
+      const name = caps.optional![i]!;
+      if (optionalSet.has(name)) {
+        ctx.addIssue({ code: 'custom', path: ['optional', i], message: `duplicate capability "${name}"` });
+        return;
+      }
+      if (requiredSet.has(name)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['optional', i],
+          message: `capability "${name}" cannot appear in both required and optional`,
+        });
+        return;
+      }
+      optionalSet.add(name);
+    }
+  });
+
+const SettingBaseFields = {
+  key: z.string().regex(SETTING_KEY_RE, 'setting key must match /^[a-z][a-z0-9._-]{0,63}$/'),
+  title: z.string().min(1),
+  description: z.string().min(1).optional(),
+  secret: z.boolean().optional(),
+};
+
+function hasDuplicateValues<T>(values: readonly T[]): T | undefined {
+  const seen = new Set<T>();
+  for (const v of values) {
+    if (seen.has(v)) return v;
+    seen.add(v);
+  }
+  return undefined;
+}
+
+const StringSettingSchema = z
+  .object({
+    ...SettingBaseFields,
+    type: z.literal('string'),
+    default: z.string().optional(),
+    enum: z.array(z.string()).min(1).optional(),
+  })
+  .strict()
+  .superRefine((s, ctx) => {
+    if (s.enum) {
+      const dup = hasDuplicateValues(s.enum);
+      if (dup !== undefined) {
+        ctx.addIssue({ code: 'custom', path: ['enum'], message: `duplicate enum value "${dup}"` });
+        return;
+      }
+      if (s.default !== undefined && !s.enum.includes(s.default)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['default'],
+          message: `default value "${s.default}" is not in enum`,
+        });
+      }
+    }
+  });
+
+function validateNumericSetting(
+  s: { default?: number; min?: number; max?: number; enum?: number[] },
+  ctx: z.RefinementCtx
+): void {
+  if (s.min !== undefined && s.max !== undefined && s.min > s.max) {
+    ctx.addIssue({ code: 'custom', path: ['min'], message: `min (${s.min}) cannot exceed max (${s.max})` });
+    return;
+  }
+  if (s.enum) {
+    const dup = hasDuplicateValues(s.enum);
+    if (dup !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['enum'], message: `duplicate enum value ${dup}` });
+      return;
+    }
+    for (let i = 0; i < s.enum.length; i++) {
+      const v = s.enum[i]!;
+      if ((s.min !== undefined && v < s.min) || (s.max !== undefined && v > s.max)) {
+        ctx.addIssue({ code: 'custom', path: ['enum', i], message: `enum value ${v} is out of [min, max] range` });
+        return;
+      }
+    }
+  }
+  if (s.default === undefined) return;
+  if (s.min !== undefined && s.default < s.min) {
+    ctx.addIssue({ code: 'custom', path: ['default'], message: `default (${s.default}) is below min (${s.min})` });
+  } else if (s.max !== undefined && s.default > s.max) {
+    ctx.addIssue({ code: 'custom', path: ['default'], message: `default (${s.default}) exceeds max (${s.max})` });
+  } else if (s.enum && !s.enum.includes(s.default)) {
+    ctx.addIssue({ code: 'custom', path: ['default'], message: `default (${s.default}) is not in enum` });
+  }
+}
+
+const NumberSettingSchema = z
+  .object({
+    ...SettingBaseFields,
+    type: z.literal('number'),
+    default: z.number().finite().optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    enum: z.array(z.number().finite()).min(1).optional(),
+  })
+  .strict()
+  .superRefine(validateNumericSetting);
+
+const IntegerSettingSchema = z
+  .object({
+    ...SettingBaseFields,
+    type: z.literal('integer'),
+    default: z.number().int().optional(),
+    min: z.number().int().optional(),
+    max: z.number().int().optional(),
+    enum: z.array(z.number().int()).min(1).optional(),
+  })
+  .strict()
+  .superRefine(validateNumericSetting);
+
+const BooleanSettingSchema = z
+  .object({
+    ...SettingBaseFields,
+    type: z.literal('boolean'),
+    default: z.boolean().optional(),
+  })
+  .strict();
+
+export const GatewayPluginSettingSchema = z.discriminatedUnion('type', [
+  StringSettingSchema,
+  NumberSettingSchema,
+  IntegerSettingSchema,
+  BooleanSettingSchema,
+]);
+
+export const GatewayPluginCommandSchema = z
+  .object({
+    id: z.string().regex(COMMAND_ID_RE, 'command id must be lowercase dot-separated segments'),
+    title: z.string().min(1),
+    description: z.string().min(1).optional(),
+  })
+  .strict();
+
+const ContributesSchema = z
+  .object({
+    settings: z
+      .array(GatewayPluginSettingSchema)
+      .superRefine((items, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < items.length; i++) {
+          const key = items[i]!.key;
+          if (seen.has(key)) {
+            ctx.addIssue({ code: 'custom', path: [i, 'key'], message: `duplicate setting key "${key}"` });
+            return;
+          }
+          seen.add(key);
+        }
+      })
+      .optional(),
+    commands: z
+      .array(GatewayPluginCommandSchema)
+      .superRefine((items, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < items.length; i++) {
+          const id = items[i]!.id;
+          if (seen.has(id)) {
+            ctx.addIssue({ code: 'custom', path: [i, 'id'], message: `duplicate command id "${id}"` });
+            return;
+          }
+          seen.add(id);
+        }
+      })
+      .optional(),
+  })
+  .strict();
+
+export const GatewayPluginManifestSchema = z
+  .object({
+    id: z
+      .string()
+      .regex(PLUGIN_ID_RE, 'plugin id must match /^[a-z][a-z0-9-]{1,40}$/')
+      .refine((id) => !RESERVED_PLUGIN_IDS.has(id), 'plugin id collides with a built-in plugin'),
+    name: z.string().min(1),
+    version: SemverSchema,
+    apiVersion: z
+      .number()
+      .int()
+      .positive()
+      .refine(
+        (v) => v === SUPPORTED_GATEWAY_PLUGIN_API_VERSION,
+        `unsupported apiVersion (only ${SUPPORTED_GATEWAY_PLUGIN_API_VERSION} is supported)`
+      ),
+    engines: z
+      .object({
+        fleetherd: GatewayVersionRangeSchema,
+      })
+      .strict()
+      .optional(),
+    entry: EntrySchema,
+    activation: ActivationSchema.optional(),
+    capabilities: CapabilitiesSchema.optional(),
+    contributes: ContributesSchema.optional(),
+  })
+  .strict();
+
+export type GatewayPluginManifest = z.infer<typeof GatewayPluginManifestSchema>;
+export type GatewayPluginSetting = z.infer<typeof GatewayPluginSettingSchema>;
+export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
+
+export interface ValidatedGatewayPlugin {
+  readonly id: string;
+  /** Canonical realpath of the plugin directory. */
+  readonly dir: string;
+  /** Canonical realpath of the declared entry file. */
+  readonly entryPath: string;
+  readonly manifest: GatewayPluginManifest;
+}
+
+export type GatewayPluginValidationResult =
+  | { readonly ok: true; readonly plugin: ValidatedGatewayPlugin }
+  | { readonly ok: false; readonly dir: string; readonly reason: string; readonly pluginId?: string };
+
+export function parseGatewayPluginManifest(
+  raw: unknown
+): { ok: true; manifest: GatewayPluginManifest } | { ok: false; error: string } {
+  const parsed = GatewayPluginManifestSchema.safeParse(raw);
+  if (parsed.success) return { ok: true, manifest: parsed.data };
+  const issue = parsed.error.issues[0];
+  const at = issue?.path.length ? `${issue.path.join('.')}: ` : '';
+  return { ok: false, error: `${at}${issue?.message ?? 'invalid gateway plugin manifest'}` };
+}
+
+function expandTilde(p: string): string {
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+function resolvePluginDir(pluginDir: string): string {
+  const resolved = path.resolve(expandTilde(pluginDir));
+  let realDir: string;
+  try {
+    realDir = fs.realpathSync(resolved);
+  } catch (e) {
+    throw new Error(`plugin directory not accessible (${resolved}): ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!fs.statSync(realDir).isDirectory()) {
+    throw new Error(`plugin path is not a directory: ${resolved}`);
+  }
+  return realDir;
+}
+
+function readGatewayManifestFile(realDir: string): unknown {
+  let realManifest: string;
+  try {
+    realManifest = resolveContainedFile(realDir, GATEWAY_PLUGIN_MANIFEST_FILENAME);
+  } catch (e) {
+    throw new Error(`${GATEWAY_PLUGIN_MANIFEST_FILENAME}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!isPathWithin(realManifest, realDir)) {
+    throw new Error(`${GATEWAY_PLUGIN_MANIFEST_FILENAME}: resolves outside plugin directory`);
+  }
+  try {
+    return JSON.parse(fs.readFileSync(realManifest, 'utf8')) as unknown;
+  } catch (e) {
+    throw new Error(
+      `${GATEWAY_PLUGIN_MANIFEST_FILENAME}: failed to parse JSON: ${e instanceof Error ? e.message : String(e)}`
+    );
+  }
+}
+
+export function validateGatewayPluginDir(
+  pluginDir: string,
+  gatewayVersion: string,
+  seenIds?: ReadonlySet<string>
+): GatewayPluginValidationResult {
+  try {
+    const realDir = resolvePluginDir(pluginDir);
+    const raw = readGatewayManifestFile(realDir);
+    const parsed = parseGatewayPluginManifest(raw);
+    if (!parsed.ok) {
+      return { ok: false, dir: pluginDir, reason: parsed.error };
+    }
+    const { manifest } = parsed;
+    if (seenIds?.has(manifest.id)) {
+      return {
+        ok: false,
+        dir: pluginDir,
+        pluginId: manifest.id,
+        reason: `id: duplicate plugin id "${manifest.id}"`,
+      };
+    }
+    const requiredRange = manifest.engines?.fleetherd;
+    if (requiredRange !== undefined && !satisfiesGatewayVersionRange(gatewayVersion, requiredRange)) {
+      return {
+        ok: false,
+        dir: pluginDir,
+        pluginId: manifest.id,
+        reason: `engines.fleetherd: gateway version "${gatewayVersion}" does not satisfy "${requiredRange}"`,
+      };
+    }
+    let entryPath: string;
+    try {
+      entryPath = resolveContainedFile(realDir, manifest.entry.path);
+    } catch (e) {
+      return {
+        ok: false,
+        dir: pluginDir,
+        pluginId: manifest.id,
+        reason: `entry.path: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+    return {
+      ok: true,
+      plugin: {
+        id: manifest.id,
+        dir: realDir,
+        entryPath,
+        manifest,
+      },
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      dir: pluginDir,
+      reason: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
+export function validateGatewayPluginDirs(
+  pluginDirs: readonly string[],
+  gatewayVersion: string
+): GatewayPluginValidationResult[] {
+  const results: GatewayPluginValidationResult[] = [];
+  const seenIds = new Set<string>();
+  for (const dir of pluginDirs) {
+    const result = validateGatewayPluginDir(dir, gatewayVersion, seenIds);
+    if (result.ok) {
+      seenIds.add(result.plugin.id);
+    }
+    results.push(result);
+  }
+  return results;
+}
