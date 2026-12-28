@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -41,6 +42,24 @@ type Options struct {
 	Logger io.Writer
 	// Handlers optionally registers initial request handlers keyed by method name.
 	Handlers map[string]Handler
+	// OnInitialized is called once in its own goroutine after protocol.initialized completes the handshake.
+	// It does not block the read loop; panics are recovered and logged.
+	OnInitialized func(ctx context.Context, p *Plugin)
+	// OnShutdown is called at most once before Run returns, on protocol.shutdown or when the connection closes
+	// (including disconnects before handshake). Returning an error or panicking is logged and causes
+	// protocol.shutdown to reply with -32603 instead of {}.
+	OnShutdown func(ctx context.Context) error
+}
+
+type pluginContextKey struct{}
+
+// PluginFromContext returns the *Plugin associated with ctx inside handlers, OnInitialized, or OnShutdown, or nil.
+func PluginFromContext(ctx context.Context) *Plugin {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(pluginContextKey{}).(*Plugin)
+	return p
 }
 
 // CallOptions configures an individual outgoing request made via Plugin.Call.
@@ -50,10 +69,11 @@ type CallOptions struct {
 }
 
 type incomingCall struct {
-	id      json.RawMessage
-	key     string
-	cancel  context.CancelFunc
-	settled bool
+	id          json.RawMessage
+	key         string
+	cancel      context.CancelFunc
+	settled     bool
+	drainOnExit bool
 }
 
 type outgoingResult struct {
@@ -70,17 +90,14 @@ type outgoingCall struct {
 var errWriteGateClosed = errors.New("gatewayplugin: write gate closed")
 
 type stopWriter struct {
-	mu      sync.Mutex
 	out     io.Writer
-	closed  bool
+	closed  atomic.Bool
 	onBreak func(error)
 	broken  sync.Once
 }
 
 func (w *stopWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
+	if w.closed.Load() {
 		return 0, errWriteGateClosed
 	}
 	n, err := w.out.Write(p)
@@ -95,9 +112,7 @@ func (w *stopWriter) Write(p []byte) (int, error) {
 }
 
 func (w *stopWriter) Close() {
-	w.mu.Lock()
-	w.closed = true
-	w.mu.Unlock()
+	w.closed.Store(true)
 }
 
 // Plugin manages the plugin side of a Fleetherd Gateway Plugin v1 JSON-RPC connection.
@@ -117,12 +132,19 @@ type Plugin struct {
 
 	clk clock
 
+	onInitialized        func(context.Context, *Plugin)
+	onShutdown           func(context.Context) error
+	shutdownGraceTimeout time.Duration
+
 	mu                 sync.Mutex
 	started            bool
+	draining           bool
 	closed             bool
 	initializeAnswered bool
 	initialized        bool
 	shutdownAck        bool
+	shutdownStarted    bool
+	shutdownErr        error
 	stopReason         StopReason
 	gatewayVersion     string
 	config             json.RawMessage
@@ -138,6 +160,12 @@ type Plugin struct {
 	connCancel context.CancelFunc
 	stopCh     chan struct{}
 	stopOnce   sync.Once
+
+	shutdownCtx    context.Context
+	shutdownCancel context.CancelFunc
+	shutdownDone   chan struct{}
+	pingWG         sync.WaitGroup
+	shutdownRespWG sync.WaitGroup
 
 	writeBrokenCh  chan struct{}
 	writeBrokenMu  sync.Mutex
@@ -177,23 +205,27 @@ func NewPlugin(opts Options) (*Plugin, error) {
 		logger = os.Stderr
 	}
 
-	connCtx, connCancel := context.WithCancel(context.Background())
 	p := &Plugin{
-		pluginID:      opts.PluginID,
-		pluginVersion: opts.PluginVersion,
-		requiredCaps:  reqCaps,
-		optionalCaps:  optCaps,
-		logger:        logger,
-		clk:           realClock{},
-		handlers:      make(map[string]Handler),
-		pingHandler:   defaultPingHandler,
-		incoming:      make(map[string]*incomingCall),
-		outgoing:      make(map[string]*outgoingCall),
-		connCtx:       connCtx,
-		connCancel:    connCancel,
-		stopCh:        make(chan struct{}),
-		writeBrokenCh: make(chan struct{}),
+		pluginID:             opts.PluginID,
+		pluginVersion:        opts.PluginVersion,
+		requiredCaps:         reqCaps,
+		optionalCaps:         optCaps,
+		logger:               logger,
+		clk:                  realClock{},
+		onInitialized:        opts.OnInitialized,
+		onShutdown:           opts.OnShutdown,
+		shutdownGraceTimeout: DefaultShutdownGraceTimeout,
+		handlers:             make(map[string]Handler),
+		pingHandler:          defaultPingHandler,
+		incoming:             make(map[string]*incomingCall),
+		outgoing:             make(map[string]*outgoingCall),
+		stopCh:               make(chan struct{}),
+		shutdownDone:         make(chan struct{}),
+		writeBrokenCh:        make(chan struct{}),
 	}
+	baseCtx := context.WithValue(context.Background(), pluginContextKey{}, p)
+	p.connCtx, p.connCancel = context.WithCancel(baseCtx)
+	p.shutdownCtx, p.shutdownCancel = context.WithCancel(baseCtx)
 
 	p.gate = &stopWriter{
 		out: opts.Writer,
@@ -217,7 +249,8 @@ func NewPlugin(opts Options) (*Plugin, error) {
 		sort.Strings(methods)
 		for _, m := range methods {
 			if err := p.Handle(m, opts.Handlers[m]); err != nil {
-				connCancel()
+				p.connCancel()
+				p.shutdownCancel()
 				return nil, err
 			}
 		}
@@ -400,10 +433,15 @@ func (p *Plugin) getWriteBrokenErr() error {
 }
 
 func (p *Plugin) closeConnection(reason StopReason, err error) RunResult {
-	p.gate.Close()
 	p.stopOnce.Do(func() {
 		close(p.stopCh)
 	})
+
+	if reason == StopExit {
+		return p.closeOnExit(err)
+	}
+
+	p.gate.Close()
 
 	p.mu.Lock()
 	if p.closed {
@@ -443,11 +481,201 @@ func (p *Plugin) closeConnection(reason StopReason, err error) RunResult {
 		call.done <- outgoingResult{err: closedErr}
 	}
 
+	p.startShutdownHook()
+	p.waitShutdownBounded()
+	p.shutdownCancel()
+
 	return RunResult{
 		Reason:               reason,
 		ShutdownAcknowledged: shutdownAck,
 		Err:                  err,
 	}
+}
+
+func (p *Plugin) closeOnExit(err error) RunResult {
+	p.mu.Lock()
+	if p.closed {
+		res := RunResult{
+			Reason:               p.stopReason,
+			ShutdownAcknowledged: p.shutdownAck,
+			Err:                  err,
+		}
+		p.mu.Unlock()
+		return res
+	}
+	p.draining = true
+
+	pendingOut := make([]*outgoingCall, 0, len(p.outgoing))
+	for _, call := range p.outgoing {
+		pendingOut = append(pendingOut, call)
+	}
+	clear(p.outgoing)
+
+	var nonDrainIn []*incomingCall
+	for key, call := range p.incoming {
+		if call.drainOnExit {
+			continue
+		}
+		call.settled = true
+		delete(p.incoming, key)
+		nonDrainIn = append(nonDrainIn, call)
+	}
+	p.mu.Unlock()
+
+	p.connCancel()
+	for _, call := range nonDrainIn {
+		call.cancel()
+	}
+
+	closedErr := &RPCError{Code: ErrCodeConnectionClosed, Message: "Connection closed"}
+	for _, call := range pendingOut {
+		call.done <- outgoingResult{err: closedErr}
+	}
+
+	p.startShutdownHook()
+
+	drainDone := make(chan struct{})
+	go func() {
+		p.pingWG.Wait()
+		<-p.shutdownDone
+		p.shutdownRespWG.Wait()
+		close(drainDone)
+	}()
+
+	select {
+	case <-drainDone:
+	default:
+		graceTimer := p.clk.NewTimer(p.shutdownGraceTimeout)
+		defer graceTimer.Stop()
+		select {
+		case <-drainDone:
+		case <-graceTimer.C():
+			p.shutdownCancel()
+			p.logfOnExit("shutdown grace timeout (%s) exceeded; exiting", p.shutdownGraceTimeout)
+		}
+	}
+
+	p.gate.Close()
+
+	p.mu.Lock()
+	p.closed = true
+	p.stopReason = StopExit
+	shutdownAck := p.shutdownAck
+
+	remainingIn := make([]*incomingCall, 0, len(p.incoming))
+	for _, call := range p.incoming {
+		call.settled = true
+		remainingIn = append(remainingIn, call)
+	}
+	clear(p.incoming)
+	p.mu.Unlock()
+
+	for _, call := range remainingIn {
+		call.cancel()
+	}
+	p.shutdownCancel()
+
+	return RunResult{
+		Reason:               StopExit,
+		ShutdownAcknowledged: shutdownAck,
+		Err:                  err,
+	}
+}
+
+func (p *Plugin) startShutdownHook() {
+	p.mu.Lock()
+	if p.shutdownStarted {
+		p.mu.Unlock()
+		return
+	}
+	p.shutdownStarted = true
+	hook := p.onShutdown
+	p.mu.Unlock()
+
+	if hook == nil {
+		close(p.shutdownDone)
+		return
+	}
+	go p.runShutdownHook(hook)
+}
+
+func (p *Plugin) runShutdownHook(hook func(context.Context) error) {
+	completedNormally := false
+	var err error
+
+	defer func() {
+		if r := recover(); r != nil {
+			p.logf("shutdown hook panic: %v", r)
+			err = fmt.Errorf("shutdown hook panic: %v", r)
+		} else if !completedNormally {
+			// runtime.Goexit runs defers with recover() == nil.
+			p.logf("shutdown hook exited abnormally (runtime.Goexit)")
+			err = errors.New("shutdown hook exited abnormally (runtime.Goexit)")
+		} else if err != nil {
+			p.logf("shutdown hook error: %v", err)
+		}
+		p.mu.Lock()
+		p.shutdownErr = err
+		p.mu.Unlock()
+		close(p.shutdownDone)
+	}()
+
+	err = hook(p.shutdownCtx)
+	completedNormally = true
+}
+
+func (p *Plugin) waitShutdownBounded() {
+	select {
+	case <-p.shutdownDone:
+		return
+	default:
+	}
+	graceTimer := p.clk.NewTimer(p.shutdownGraceTimeout)
+	defer graceTimer.Stop()
+	select {
+	case <-p.shutdownDone:
+	case <-graceTimer.C():
+		p.shutdownCancel()
+		p.logfOnExit("shutdown hook grace timeout (%s) exceeded; exiting", p.shutdownGraceTimeout)
+	}
+}
+
+func (p *Plugin) finishShutdownRequest(ctx context.Context, call *incomingCall) {
+	defer p.shutdownRespWG.Done()
+	defer call.cancel()
+
+	select {
+	case <-p.shutdownDone:
+	case <-ctx.Done():
+		return
+	}
+
+	p.mu.Lock()
+	shutdownErr := p.shutdownErr
+	p.mu.Unlock()
+
+	if shutdownErr != nil {
+		p.settleIncomingError(call, ErrCodeInternalError, "Internal error", nil)
+		return
+	}
+
+	if !p.claimIncoming(call) {
+		return
+	}
+	if err := p.writeMessage(NewSuccessResponse(call.id, json.RawMessage("{}"))); err == nil {
+		p.mu.Lock()
+		p.shutdownAck = true
+		p.mu.Unlock()
+	}
+}
+
+func (p *Plugin) runOnInitialized(fn func(context.Context, *Plugin)) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.logf("OnInitialized panic: %v", r)
+		}
+	}()
+	fn(p.connCtx, p)
 }
 
 func (p *Plugin) dispatchMessage(msg Message) (StopReason, error) {
@@ -497,18 +725,35 @@ func (p *Plugin) handleRequest(msg Message) (StopReason, error) {
 			_ = p.writeMessage(NewErrorResponse(msg.ID, ErrCodeInvalidParams, "Invalid shutdown params", nil))
 			return StopNone, nil
 		}
+		ctx, cancel := context.WithCancel(context.Background())
+		call := &incomingCall{
+			id:          cloneBytes(msg.ID),
+			key:         key,
+			cancel:      cancel,
+			drainOnExit: true,
+		}
 		p.mu.Lock()
-		p.shutdownAck = true
+		if p.closed {
+			p.mu.Unlock()
+			cancel()
+			return StopNone, nil
+		}
+		p.incoming[key] = call
 		p.mu.Unlock()
-		_ = p.writeMessage(NewSuccessResponse(msg.ID, json.RawMessage("{}")))
+
+		p.startShutdownHook()
+		p.shutdownRespWG.Add(1)
+		go p.finishShutdownRequest(ctx, call)
 		return StopNone, nil
 	}
 
 	var handler Handler
+	isBuiltinPing := false
 	if msg.Method == MethodPing {
 		p.mu.Lock()
 		handler = p.pingHandler
 		p.mu.Unlock()
+		isBuiltinPing = true
 	} else {
 		p.mu.Lock()
 		handler = p.handlers[msg.Method]
@@ -520,11 +765,20 @@ func (p *Plugin) handleRequest(msg Message) (StopReason, error) {
 		return StopNone, nil
 	}
 
-	ctx, cancel := context.WithCancel(p.connCtx)
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
+	if isBuiltinPing {
+		ctx, cancel = context.WithCancel(context.WithValue(context.Background(), pluginContextKey{}, p))
+	} else {
+		ctx, cancel = context.WithCancel(p.connCtx)
+	}
 	call := &incomingCall{
-		id:     cloneBytes(msg.ID),
-		key:    key,
-		cancel: cancel,
+		id:          cloneBytes(msg.ID),
+		key:         key,
+		cancel:      cancel,
+		drainOnExit: isBuiltinPing,
 	}
 
 	p.mu.Lock()
@@ -535,6 +789,15 @@ func (p *Plugin) handleRequest(msg Message) (StopReason, error) {
 	}
 	p.incoming[key] = call
 	p.mu.Unlock()
+
+	if isBuiltinPing {
+		p.pingWG.Add(1)
+		go func() {
+			defer p.pingWG.Done()
+			p.runHandler(ctx, call, handler, cloneBytes(msg.Params))
+		}()
+		return StopNone, nil
+	}
 
 	go p.runHandler(ctx, call, handler, cloneBytes(msg.Params))
 	return StopNone, nil
@@ -636,13 +899,18 @@ func (p *Plugin) handleNotification(msg Message) (StopReason, error) {
 		for _, c := range granted {
 			grantedSet[c] = true
 		}
+		var onInit func(context.Context, *Plugin)
 		p.mu.Lock()
 		if !p.initialized && p.initializeAnswered {
 			p.initialized = true
 			p.grantedCaps = granted
 			p.grantedSet = grantedSet
+			onInit = p.onInitialized
 		}
 		p.mu.Unlock()
+		if onInit != nil {
+			go p.runOnInitialized(onInit)
+		}
 		return StopNone, nil
 	}
 
@@ -792,7 +1060,7 @@ func (p *Plugin) Call(ctx context.Context, method string, params any, opts ...Ca
 	}
 
 	p.mu.Lock()
-	if p.closed {
+	if p.closed || p.draining {
 		p.mu.Unlock()
 		return nil, &RPCError{Code: ErrCodeConnectionClosed, Message: "Connection closed"}
 	}
@@ -974,6 +1242,27 @@ func (p *Plugin) logf(format string, args ...any) {
 	p.logMu.Lock()
 	defer p.logMu.Unlock()
 	_, _ = fmt.Fprintf(p.logger, "[gatewayplugin] "+format+"\n", args...)
+}
+
+func (p *Plugin) logfOnExit(format string, args ...any) {
+	if p.logger == nil || p.logger == io.Discard {
+		return
+	}
+	if _, isReal := p.clk.(realClock); !isReal {
+		p.logf(format, args...)
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		p.logf(format, args...)
+		close(done)
+	}()
+	t := time.NewTimer(200 * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	}
 }
 
 func defaultPingHandler(_ context.Context, params json.RawMessage) (any, error) {
