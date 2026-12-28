@@ -42,7 +42,7 @@
 
 ### 握手流程
 
-1. **网关先发**：网关拉起插件进程后，由网关发送第一条请求 `protocol.initialize`：
+1. **网关先发**：网关拉起插件进程后，由网关发送第一条请求 `protocol.initialize`（其中 `capabilities.available` 只含清单声明过的能力）：
    ```json
    {
      "jsonrpc": "2.0",
