@@ -32,11 +32,16 @@ const includePluginsProject = process.argv.some(
 
 // A project's `exclude` overrides CLI `--exclude` (still so in Vitest 5.1.2); forward it so
 // `npm run test:coverage` does not run `page.dom.*.test.ts` twice.
+// Also detect when `page.dom` files are targeted directly: running all 29 jsdom suites with
+// unbounded default workers causes CPU/GC starvation past the 20 s testTimeout and OOM SIGKILL
+// on smaller hosts, while capping to 2 workers keeps both memory and per-test latency bounded.
 const extraExcludes: string[] = [];
-for (let i = 0; i < process.argv.length; i++) {
+let runsPageDom = false;
+for (let i = 2; i < process.argv.length; i++) {
   const arg = process.argv[i]!;
   if (arg === '--exclude' && process.argv[i + 1]) extraExcludes.push(process.argv[++i]!);
   else if (arg.startsWith('--exclude=')) extraExcludes.push(arg.slice('--exclude='.length));
+  else if (!arg.startsWith('-') && arg.includes('page.dom')) runsPageDom = true;
 }
 
 const shared = {
@@ -59,6 +64,7 @@ const shared = {
 
 export default defineConfig({
   test: {
+    ...(runsPageDom ? { maxWorkers: 2 } : {}),
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],

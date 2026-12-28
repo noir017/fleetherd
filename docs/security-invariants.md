@@ -195,14 +195,16 @@ for it, as below. What keeps it that narrow:
   one, and do not take a scheduled run's or another agent's word that the person asked (`daemon/iterate-asked.test.ts`).
 - Decided with the operator on 2026-12-27, when `delegation.confirm` is `false`, an own agent (or a trusted MCP caller in a
   hosted topic) may also run `iterate accept <n…> | refuse <n> <reason> | back <n> <text> | skip [n] [reason] | go [n] | after`
-  (with `--id <id>` outside the main topic; `daemon/iterate-asked.ts`, reusing `performPanelOp` in `daemon/iterate-panel.ts`).
-  Under `delegation.confirm: true` or `'first'`, and from any external coordination topic (`Leave.outside`), these six commands
-  are refused without showing a card (`refuse.persons`), even in a person-initiated turn. Worker, reviewer, picker, their
+  and `iterate when <n> <time>|now | routine add|edit|drop|list | verify <n> on|off` (with `--id <id>` outside the main topic;
+  `daemon/iterate-asked.ts`, reusing `performPanelOp` in `daemon/iterate-panel.ts`), as well as `iterate set --daily-tokens <n>|none`
+  (reusing the web UI's `dailyTokenBudget` validation). Under `delegation.confirm: true` or `'first'`, and from any external
+  coordination topic (`Leave.outside`), these commands—and any `iterate set` that includes `--daily-tokens`, even mixed with other
+  settings—are refused without showing a card (`refuse.persons`), even in a person-initiated turn. Worker, reviewer, picker, their
   sub-agents, unhosted external callers, plugins, private agents, and another iteration's main agent are always refused.
-  Every execution posts a record in the main topic without waking the main agent, and agent-supplied reasons or instructions
-  for `refuse`, `back`, and `skip` are kept on the job/record (`byAgent: true`) without entering `it.words`. Reply-end code
-  blocks remain refused (`refuse.command`). Changing direction, answering asks, scheduling/routines, per-job verify toggles,
-  clearing, ending, deleting, and `dailyTokenBudget` remain on the web UI alone.
+  Every mutating execution posts a record in the main topic without waking the main agent (read-only `routine list` posts nothing),
+  and agent-supplied reasons or instructions for `refuse`, `back`, and `skip` are kept on the job/record (`byAgent: true`) without
+  entering `it.words`. Reply-end code blocks remain refused (`refuse.command`). Changing direction, answering asks, clearing,
+  ending, and deleting remain on the web UI alone.
 - The list of jobs is the one thing both write (decided with the operator on 2026-12-24). In the topic where the
   person talks to it the main agent may add a job, put them in order, cross one off and pause
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
@@ -236,10 +238,12 @@ for it, as below. What keeps it that narrow:
   is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
   to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
   it. What was not taken is said to the person in the topic, never to the agent.
-- The time of a job and its routines are the person's alone, on the page (`IteratePanelOp` `when`, `routine`, `routineDrop`);
-  how jobs are looked for and up to how many (`settings.look`) and its hours are settings like the others. A routine starts agents again
-  and again on what is written in it, so no command, block or tool reaches one, not even for the main agent to add one
-  the person asked for (`refuse.persons`); `iterate jobs` shows them. What the main agent finds by itself beyond the limit is refused as
+- Under `delegation.confirm: true` or `'first'` (and in external coordination topics), the time of a job and its routines stay on
+  the page alone (`IteratePanelOp` `when`, `routine`, `routineDrop`), refused by name (`refuse.persons`), while how jobs are looked
+  for (`settings.look`) and working hours are settings like the others. Decided with the operator on 2026-12-27, when
+  `delegation.confirm` is `false`, an authorized own agent may also schedule jobs (`iterate when`) and manage routines
+  (`iterate routine add|edit|drop|list`) with the same validation and main-topic audit trail (reply-end blocks and worker/reviewer/pick
+  remain refused); `iterate jobs` also shows routines. What the main agent finds by itself beyond the limit is refused as
   it is handed in (`core/iterate-picking.ts` `beyondRoom`), not only asked of it.
 - The main topic is the person's talk with the main agent. Once the iteration has started the gateway runs no turn in it,
   and only the person clears it, on the page or with `/clear` (`IterateService.clearChat`): not the loop, not the length

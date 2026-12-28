@@ -131,7 +131,7 @@ describe('the page of the settings', () => {
       look: name('look'), 'look-max': `${perDay} / ${max}`, hours: name('hours'), lines: name('lines'),
       verify: name('check'), merge: name('merge'), only: name('only'), 'work-rules': work, 'check-rules': check,
       setup: name('setup'), checks: name('checks'), after: name('after'), 'after-auto': auto,
-      'card-at': name('card'), 'quota-floor': name('quota'),
+      'card-at': name('card'), 'quota-floor': name('quota'), 'daily-tokens': name('budget'),
     };
     expect([work, check, auto, perDay, max]).not.toContain('');
     expect(Object.fromEntries(TYPED.map((option) => [option, labelOf(option, locale)]))).toEqual(page);

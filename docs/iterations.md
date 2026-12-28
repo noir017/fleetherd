@@ -76,7 +76,7 @@ something in, as closing its tab does.
 - **Name**: the directory's unless you give it one, with a number where another iteration has that already.
 - **Daily summary**: at what time it comes.
 - **Stop when quota is down to**: 30% unless you change it, and 0 never stops.
-- **Daily token budget**: off (unlimited) by default. Counts reported tokens across all turns of the iteration per calendar day in the gateway's schedule timezone (resetting at 00:00). Leave blank for unlimited (`0` is not allowed). Only you can set, raise, or clear it on the web UI page—agents cannot change it. Once today's reported usage reaches the budget, no new picking, queued jobs, scheduled items, or routines start until midnight; in-flight jobs finish normally (extra tokens are tracked separately), and accepting waiting jobs, handling blocked items, and main-topic chat remain available. Sending a waiting job back saves your feedback and waits for budget before starting rework.
+- **Daily token budget**: off (unlimited) by default. Counts reported tokens across all turns of the iteration per calendar day in the gateway's schedule timezone (resetting at 00:00). Leave blank for unlimited (`0` is not allowed). Under `delegation.confirm: true` or `'first'`, only you can set, raise, or clear it on the web UI page; under `delegation.confirm: false`, eligible agents can also set or clear it with `iterate set --daily-tokens <n>|none`. Once today's reported usage reaches the budget, no new picking, queued jobs, scheduled items, or routines start until midnight; in-flight jobs finish normally (extra tokens are tracked separately), and accepting waiting jobs, handling blocked items, and main-topic chat remain available. Sending a waiting job back saves your feedback and waits for budget before starting rework.
 
 **Create** opens the main topic and shows the **Direction**. If you left it empty, the main agent reads
 the project now and the draft appears there. In its topic it also lists the commands the project checks
@@ -354,8 +354,9 @@ it. There can be twenty.
 that it is skipped until the next time, and the page says so. What falls into a pause, or into the time before you press
 **Start**, is not made up for.
 
-The time of a job and the routines only you set, on the page. The main agent can put a job on the list, but not say when, and `fleetherd iterate jobs` shows it the
-routines without a way to change them.
+Under `delegation.confirm: true` or `'first'`, only you set the time of a job and the routines on the page (`fleetherd iterate jobs`
+shows routines without changing them). When `delegation.confirm` is `false`, eligible agents can also schedule queued jobs with
+`iterate when` and manage routines with `iterate routine`.
 
 ## Following along
 
@@ -529,10 +530,12 @@ sets one up with the same options, `iterate start <id>` and `iterate resume <id>
   [MCP entrance](external-mcp.md); plugins; private agents. The main agent changes its own iteration alone.
 
 When `delegation.confirm` is `false`, the same eligible agents can also run the panel operations `iterate accept <n…>`,
-`iterate refuse <n> <reason>`, `iterate back <n> <text>`, `iterate skip [n] [reason]`, `iterate go [n]`, and `iterate after`
-(passing `--id <id>` outside the main topic; `-` reads the reason or instructions from stdin for `refuse`, `back`, and `skip`).
-Under `delegation.confirm: true` or `'first'`, or from an external coordination topic, these six commands are refused without a card.
-Each run posts a record in the main topic without waking the main agent, and agent-supplied reasons or rework instructions are kept
+`iterate refuse <n> <reason>`, `iterate back <n> <text>`, `iterate skip [n] [reason]`, `iterate go [n]`, `iterate after`,
+`iterate when <n> <time>|now`, `iterate routine add|edit|drop|list`, and `iterate verify <n> on|off` (distinct from `iterate set --verify all|some|none`, which sets the iteration-wide default),
+as well as `iterate set --daily-tokens <n>|none`
+(passing `--id <id>` outside the main topic; `-` reads the reason or text from stdin for `refuse`, `back`, `skip`, and `routine` `--what`/`--done`/`--verify`).
+Under `delegation.confirm: true` or `'first'`, or from an external coordination topic, these commands—and any `iterate set` that includes `--daily-tokens`, even mixed with other settings—are refused without a card.
+Each mutating run posts a record in the main topic without waking the main agent (read-only `routine list` posts nothing), and agent-supplied reasons or rework instructions are kept
 on the job record without being recorded as your words.
 
 The main topic gets a line for each change: which agent, from which topic, and what became what. The main agent is not
@@ -549,8 +552,8 @@ once it has finished what it is saying.
 
 In that topic the main agent can put a job on the list, move one, cross off one that an agent added or a scheduled task sent, pause, ask you
 something and suggest another direction. [When you ask it to](#having-an-agent-change-it) it changes the settings, starts
-and goes on. Under `delegation.confirm: false` it can also cross off entries you added or routines (with a reason) and run `accept`, `refuse`, `back`, `skip`, `go`, and `after` via CLI commands; under `true` or `'first'` it cannot. It cannot change the direction directly,
-set a time or a routine, clear, end, or delete anything: those are yours, on the page. An agent that cannot run commands
+and goes on. Under `delegation.confirm: false` it can also cross off entries you added or routines (with a reason) and run `accept`, `refuse`, `back`, `skip`, `go`, `after`, `when`, `routine`, `verify`, and `set --daily-tokens` via CLI commands; under `true` or `'first'` it cannot. It cannot change the direction directly,
+answer asks, clear, end, or delete anything: those are yours, on the page. An agent that cannot run commands
 does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
 it only shows you further up is not done.
 

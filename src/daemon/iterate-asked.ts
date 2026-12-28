@@ -6,10 +6,14 @@ import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { listRefusal, parseHandIn } from '../core/iterate-hand-in.js';
 import type { EntryOrigin } from '../core/iterate-list.js';
+import { routinesOf } from '../core/iterate-routine.js';
 import { changesOf, isBlock, labelOf, needsTap, OF_COPIES, readTyped, settledWith, typedOf, TYPED, valueText, type Changed, type SettingsEdit, type TypedName } from '../core/iterate-typed.js';
 import { DEFAULT_ITERATE_SETTINGS, inPlace, ROLES, type HandIn, type Iteration, type Role } from '../core/iterate.js';
+import { projectPath } from '../core/project-path.js';
+import { formatInZone, parseAt } from '../core/schedule.js';
 import { DEFAULT_ASK_TIMEOUT_MS, type IterateAskedAction, type IterateListAskedAction, type IterateOp, type IterateTextResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
+import type { IteratePanelOp } from '../platform/workbench.js';
 import type { IterateTyped } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { CrossSessionDeps, CrossSessionSource } from './cross-session.js';
@@ -70,6 +74,8 @@ interface Plan {
   since?: number;
   /** For whoever asks, it waits for a tap. */
   tap: boolean;
+  /** Read-only ops (like `routine list`) do not post a mutation note to the main topic. */
+  silent?: true;
   /** Which iteration it was, and what to tell the agent; throws where it did not go through. */
   carryOut(): Promise<{ it: Iteration; done: string; log: string }>;
 }
@@ -84,13 +90,19 @@ function deedOf(action: AskedOrListAction): Deed {
   return action.kind.slice('iterate-'.length) as 'set' | 'new' | 'start' | 'resume';
 }
 
+const opWord = (op: IterateOp): string => (op.op === 'routineList' || op.op === 'routineEdit' || op.op === 'routineDrop' ? 'routine' : op.op);
+
 function checkAskedScope(ctx: AskedDeps, action: AskedOrListAction, leave: Leave, deed: Deed, say: SayErr): void {
   if (leave.own !== undefined && (action.kind === 'iterate-new' || (action.id !== undefined && action.id !== leave.own))) {
     throw new Error(say('asked.own'));
   }
   // Security invariant 6 (operator decision 2026-12-27): panel ops are only available with confirmation off, and never from external coordination topics.
   if (action.kind === 'iterate-op' && (leave.outside || ctx.config.delegation.confirm !== false)) {
-    throw new Error(say('refuse.persons', { word: deed }));
+    throw new Error(say('refuse.persons', { word: opWord(action.op) }));
+  }
+  // Security invariant 6 (operator decision 2026-12-27): daily-tokens is only available with confirmation off, even when mixed with other set fields.
+  if ((action.kind === 'iterate-set' || action.kind === 'iterate-new') && action.typed['daily-tokens'] !== undefined && (leave.outside || ctx.config.delegation.confirm !== false)) {
+    throw new Error(say('refuse.persons', { word: 'daily-tokens' }));
   }
 }
 
@@ -114,10 +126,12 @@ export async function askIteration(ctx: AskedDeps, action: AskedOrListAction, so
     const now = tap ? await look() : plan;
     if (JSON.stringify([now.rows, now.since]) !== JSON.stringify([plan.rows, plan.since])) throw new Error(say('asked.moved', { id: leave.own ?? ('id' in action ? action.id : undefined) ?? '' }).trim());
     const { it, done, log } = await now.carryOut();
-    const who = whoOf(ctx, source, it, say);
-    const how = howOf(tap, rawTap);
-    ctx.iterates.topics.post(it, [say(`asked.note.${deed}`, { who, how: say(`asked.how.${how}`) }), ...rowLines(now.rows, say)].join('\n\n'));
-    console.log(`[iterate] ${it.id}: ${deed} by ${agentOf(ctx, source)} in ${source.conversationId}, ${HOW_LOG[how]}: ${log}`);
+    if (!now.silent) {
+      const who = whoOf(ctx, source, it, say);
+      const how = howOf(tap, rawTap);
+      ctx.iterates.topics.post(it, [say(`asked.note.${deed}`, { who, how: say(`asked.how.${how}`) }), ...rowLines(now.rows, say)].join('\n\n'));
+      console.log(`[iterate] ${it.id}: ${deed} by ${agentOf(ctx, source)} in ${source.conversationId}, ${HOW_LOG[how]}: ${log}`);
+    }
     return { text: done };
   } catch (e) {
     // They are told where they tapped: whoever asked may have given up waiting long ago.
@@ -179,7 +193,7 @@ const agentOf = (ctx: AskedDeps, { conversationId }: CrossSessionSource): string
 /** Looks at the action as things stand whenever it is called: once before the person is asked, and once after. */
 function planner(ctx: AskedDeps, action: AskedOrListAction, source: CrossSessionSource, leave: Leave, askedByPerson: boolean, say: SayErr): () => Promise<Plan> {
   const models = modelsOf(ctx, source);
-  if (action.kind === 'iterate-new') return () => planNew(ctx, action, source, models, say);
+  if (action.kind === 'iterate-new') return () => planNew(ctx, action, source, leave, models, say);
   const id = action.id ?? leave.own;
   if (id === undefined) throw new Error(say(action.kind === 'iterate-op' ? 'asked.whichOp' : 'asked.which'));
   const found = (): Iteration => {
@@ -189,7 +203,7 @@ function planner(ctx: AskedDeps, action: AskedOrListAction, source: CrossSession
   };
   if (action.kind === 'iterate-hand-in') return async () => planList(ctx, found(), action, source, askedByPerson, say);
   if (action.kind === 'iterate-op') return async () => planOp(ctx, found(), action.op, say);
-  if (action.kind === 'iterate-set') return () => planSet(ctx, found, action.typed, models, say);
+  if (action.kind === 'iterate-set') return () => planSet(ctx, found, action.typed, leave, models, say);
   return async () => (action.kind === 'iterate-start' ? planStart(ctx, found(), source, say) : planResume(ctx, found(), say));
 }
 
@@ -215,19 +229,21 @@ function modelsOf(ctx: AskedDeps, source: CrossSessionSource): Models {
   };
 }
 
-function read(typed: IterateTyped, now: Parameters<typeof readTyped>[1], ctx: AskedDeps): SettingsEdit {
+function read(typed: IterateTyped, now: Parameters<typeof readTyped>[1], ctx: AskedDeps, leave: Leave, say: SayErr): SettingsEdit {
   const r = readTyped(typed, now, localeOf(ctx.config));
   if (!r.ok) throw new Error(r.error);
-  // Security invariant 6: dailyTokenBudget may only be set, raised, or cleared by a person on the page.
-  if (r.edit.settings?.dailyTokenBudget !== undefined) throw new Error('dailyTokenBudget can only be changed on the web UI settings page');
+  // Security invariant 6 (operator decision 2026-12-27): dailyTokenBudget requires delegation.confirm === false and non-external scope.
+  if (r.edit.settings?.dailyTokenBudget !== undefined && (leave.outside || ctx.config.delegation.confirm !== false)) {
+    throw new Error(say('refuse.persons', { word: 'daily-tokens' }));
+  }
   return r.edit;
 }
 
-async function planSet(ctx: AskedDeps, found: () => Iteration, typed: IterateTyped, models: Models, say: SayErr): Promise<Plan> {
+async function planSet(ctx: AskedDeps, found: () => Iteration, typed: IterateTyped, leave: Leave, models: Models, say: SayErr): Promise<Plan> {
   if (!Object.keys(typed).length) throw new Error(say('asked.nothing'));
   const { iterates } = ctx;
   const checked = (): SettingsEdit => {
-    const edit = read(typed, found(), ctx);
+    const edit = read(typed, found(), ctx, leave, say);
     const problem = editProblem(iterates, found(), edit, say);
     if (problem) throw new Error(problem);
     return edit;
@@ -252,12 +268,12 @@ async function planSet(ctx: AskedDeps, found: () => Iteration, typed: IterateTyp
   };
 }
 
-async function planNew(ctx: AskedDeps, action: Extract<IterateAskedAction, { kind: 'iterate-new' }>, source: CrossSessionSource, models: Models, say: SayErr): Promise<Plan> {
+async function planNew(ctx: AskedDeps, action: Extract<IterateAskedAction, { kind: 'iterate-new' }>, source: CrossSessionSource, leave: Leave, models: Models, say: SayErr): Promise<Plan> {
   const { iterates } = ctx;
   const platform = roomOf(ctx, source);
   if (platform === undefined) throw new Error(say('err.noTopics'));
   const blank = { name: '', roles: { main: { follow: true }, worker: { follow: true }, reviewer: { follow: true } }, settings: DEFAULT_ITERATE_SETTINGS } as const;
-  const edit = read(action.typed, blank, ctx);
+  const edit = read(action.typed, blank, ctx, leave, say);
   const here = action.inPlace === true;
   const host = action.host ?? findAgent(ctx.config, agentOf(ctx, source))?.host ?? 'local';
   const input = { ...edit, dir: action.dir, ...(here ? { inPlace: true } : {}), ...(host !== 'local' && host !== 'gateway' ? { host } : {}), ...(action.direction !== undefined ? { direction: action.direction.replace(/\r/g, '') } : {}) };
@@ -546,77 +562,235 @@ function planPause(ctx: AskedDeps, it: Iteration, hand: Extract<HandIn, { kind: 
   };
 }
 
-function planOp(ctx: AskedDeps, it: Iteration, op: IterateOp, say: SayErr): Plan {
+const MAX_WHEN_MS = 4_102_444_800_000;
+
+function parseWhenAt(raw: string | null, tz: string, now: number): number | null {
+  if (raw === null) return null;
+  const at = parseAt(raw, tz, now);
+  if (at === undefined || at < 0 || at > MAX_WHEN_MS) {
+    throw new Error(`invalid time "${raw}"; use "+30m", "+2h", "08:00", "2026-10-01 08:00", "2026-10-01T00:00:00Z" or "now"`);
+  }
+  return at;
+}
+
+function validateRoutineTouches(touches: readonly string[] | undefined): void {
+  if (!touches) return;
+  for (const place of touches) {
+    if (projectPath(place) === undefined) throw new Error(`invalid routine touches path "${place}": must be a relative file or directory inside the project`);
+  }
+}
+
+function formatRoutineList(it: Iteration, tz: string, now: number, say: SayErr): string {
+  const list = routinesOf(it, tz, now);
+  if (!list.length) return say('asked.done.routineListEmpty', { name: it.name, id: it.id });
+  return list
+    .map((r) => {
+      const status = r.off ? 'off' : r.next !== undefined ? `next ${formatInZone(r.next, tz)}` : 'on';
+      const check = r.check === undefined ? 'default' : r.check ? 'on' : 'off';
+      const lines = [
+        `- ${r.id} (${r.cron}; ${status}; check=${check})`,
+        `  what: ${r.what}`,
+        ...(r.done ? [`  done: ${r.done}`] : []),
+        `  verify: ${r.verify}`,
+        ...(r.touches?.length ? [`  touches: ${r.touches.join(', ')}`] : []),
+      ];
+      return lines.join('\n');
+    })
+    .join('\n');
+}
+
+function buildRoutineEditPanelOp(it: Iteration, op: Extract<IterateOp, { op: 'routineEdit' }>, say: SayErr): Extract<IteratePanelOp, { op: 'routine' }> {
+  const existing = (it.routines ?? []).find((r) => r.id === op.id);
+  if (!existing) throw new Error(say('err.routineGone'));
+  if (op.touches) validateRoutineTouches(op.touches);
+  const done = op.done === null ? undefined : (op.done ?? existing.done);
+  const touches = op.touches === null ? undefined : (op.touches ?? existing.touches);
+  const check = op.check === null ? undefined : (op.check ?? existing.check);
+  const off = op.off !== undefined ? op.off : existing.off;
+  return {
+    op: 'routine',
+    id: existing.id,
+    cron: op.cron ?? existing.cron,
+    what: op.what ?? existing.what,
+    verify: op.verify ?? existing.verify,
+    ...(done !== undefined ? { done } : {}),
+    ...(touches !== undefined ? { touches } : {}),
+    ...(check !== undefined ? { check } : {}),
+    ...(off ? { off: true } : {}),
+  };
+}
+
+type ScheduleOp = Extract<IterateOp, { op: 'when' | 'verify' | 'routine' | 'routineEdit' | 'routineDrop' | 'routineList' }>;
+
+function scheduleOpRows(op: ScheduleOp, labelOfItem: (n: number) => string, whenAt: number | null, tz: string, say: SayErr): Row[] {
+  switch (op.op) {
+    case 'when':
+      return [{ label: say('asked.op.when'), to: `${labelOfItem(op.item)} → ${whenAt === null ? say('asked.op.whenNow') : formatInZone(whenAt, tz)}` }];
+    case 'verify':
+      return [{ label: say('asked.op.verify'), to: `${labelOfItem(op.item)} → ${say(op.need ? 'asked.op.verifyOn' : 'asked.op.verifyOff')}` }];
+    case 'routine':
+      return [{ label: say('asked.op.routine'), to: `${op.cron} — ${op.what}` }];
+    case 'routineEdit':
+      return [{ label: say('asked.op.routine'), to: `${op.id}${op.cron ? ` (${op.cron})` : ''}` }];
+    case 'routineDrop':
+      return [{ label: say('asked.op.routineDrop'), to: op.id }];
+    case 'routineList':
+      return [];
+    default: {
+      const _exhaustive: never = op;
+      throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+function skipOpRows(it: Iteration, op: Extract<IterateOp, { op: 'skip' }>, labelOfItem: (n: number) => string, whyLabel: () => string, say: SayErr): Row[] {
+  const target = op.item ?? (it.lines.length === 1 ? it.lines[0]!.n : undefined);
+  return [
+    { label: say('asked.op.skip'), to: target !== undefined ? labelOfItem(target) : say('asked.op.all') },
+    ...(op.reason?.trim() ? [{ label: whyLabel(), to: op.reason.trim(), block: true as const }] : []),
+  ];
+}
+
+function opRows(it: Iteration, op: IterateOp, whenAt: number | null, tz: string, say: SayErr): Row[] {
   const labelOfItem = (n: number): string => {
     const entry = it.entries.find((e) => e.n === n);
     return entry ? say('asked.list.item', { n: entry.n, title: entry.title }) : `#${n}`;
   };
   const whyLabel = (): string => say('asked.list.why', { why: '' }).replace(/[:：]\s*$/, '');
-  const rowsOf = (): Row[] => {
-    switch (op.op) {
-      case 'accept':
-        return [{ label: say('asked.op.accept'), to: op.items.map((n) => `#${n}`).join(', ') }];
-      case 'refuse':
-        return [
-          { label: say('asked.op.refuse'), to: labelOfItem(op.item) },
-          { label: whyLabel(), to: op.reason.trim(), block: true },
-        ];
-      case 'back':
-        return [
-          { label: say('asked.op.back'), to: labelOfItem(op.item) },
-          { label: say('asked.op.backText'), to: op.text.trim(), block: true },
-        ];
-      case 'skip': {
-        const target = op.item ?? (it.lines.length === 1 ? it.lines[0]!.n : undefined);
-        return [
-          { label: say('asked.op.skip'), to: target !== undefined ? labelOfItem(target) : say('asked.op.all') },
-          ...(op.reason?.trim() ? [{ label: whyLabel(), to: op.reason.trim(), block: true as const }] : []),
-        ];
-      }
-      case 'go':
-        return [{ label: say('asked.op.go'), to: op.item !== undefined ? labelOfItem(op.item) : say('asked.op.all') }];
-      case 'after':
-        return [{ label: say('asked.op.after'), to: it.settings.after ?? '', block: true }];
-      default: {
-        const _exhaustive: never = op;
-        throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
-      }
+  switch (op.op) {
+    case 'accept':
+      return [{ label: say('asked.op.accept'), to: op.items.map((n) => `#${n}`).join(', ') }];
+    case 'refuse':
+      return [{ label: say('asked.op.refuse'), to: labelOfItem(op.item) }, { label: whyLabel(), to: op.reason.trim(), block: true }];
+    case 'back':
+      return [{ label: say('asked.op.back'), to: labelOfItem(op.item) }, { label: say('asked.op.backText'), to: op.text.trim(), block: true }];
+    case 'skip':
+      return skipOpRows(it, op, labelOfItem, whyLabel, say);
+    case 'go':
+      return [{ label: say('asked.op.go'), to: op.item !== undefined ? labelOfItem(op.item) : say('asked.op.all') }];
+    case 'after':
+      return [{ label: say('asked.op.after'), to: it.settings.after ?? '', block: true }];
+    case 'when':
+    case 'verify':
+    case 'routine':
+    case 'routineEdit':
+    case 'routineDrop':
+    case 'routineList':
+      return scheduleOpRows(op, labelOfItem, whenAt, tz, say);
+    default: {
+      const _exhaustive: never = op;
+      throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
     }
-  };
+  }
+}
+
+function toPanelOp(it: Iteration, op: Exclude<IterateOp, { op: 'routineList' }>, whenAt: number | null, say: SayErr): Parameters<typeof performPanelOp>[2] {
+  if (op.op === 'when') return { op: 'when', item: op.item, at: whenAt };
+  if (op.op === 'routine') {
+    validateRoutineTouches(op.touches);
+    return op;
+  }
+  if (op.op === 'routineEdit') return buildRoutineEditPanelOp(it, op, say);
+  return op;
+}
+
+function scheduleOpOutcome(
+  it: Iteration,
+  now: Iteration,
+  op: Exclude<ScheduleOp, { op: 'routineList' }>,
+  whenAt: number | null,
+  tz: string,
+  say: SayErr
+): { done: string; log: string } {
+  switch (op.op) {
+    case 'when':
+      return whenAt === null
+        ? { done: say('asked.done.whenNow', { name: now.name, id: it.id, n: op.item }), log: `when #${op.item} now` }
+        : { done: say('asked.done.when', { name: now.name, id: it.id, n: op.item, at: formatInZone(whenAt, tz) }), log: `when #${op.item} ${formatInZone(whenAt, tz)}` };
+    case 'verify': {
+      const state = say(op.need ? 'asked.op.verifyOn' : 'asked.op.verifyOff');
+      return { done: say('asked.done.verify', { name: now.name, id: it.id, n: op.item, state }), log: `verify #${op.item} ${op.need ? 'on' : 'off'}` };
+    }
+    case 'routine': {
+      const added = now.routines?.at(-1)?.id ?? '';
+      return { done: say('asked.done.routine', { name: now.name, id: it.id, rid: added }), log: `routine add ${added}` };
+    }
+    case 'routineEdit':
+      return { done: say('asked.done.routineEdit', { name: now.name, id: it.id, rid: op.id }), log: `routine edit ${op.id}` };
+    case 'routineDrop':
+      return { done: say('asked.done.routineDrop', { name: now.name, id: it.id, rid: op.id }), log: `routine drop ${op.id}` };
+    default: {
+      const _exhaustive: never = op;
+      throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+function opOutcome(
+  it: Iteration,
+  now: Iteration,
+  op: Exclude<IterateOp, { op: 'routineList' }>,
+  whenAt: number | null,
+  skippedN: number | undefined,
+  tz: string,
+  say: SayErr
+): { done: string; log: string } {
+  switch (op.op) {
+    case 'accept': {
+      const items = op.items.map((n) => `#${n}`).join(', ');
+      return { done: say('asked.done.accept', { name: now.name, id: it.id, items }), log: `accept ${items}` };
+    }
+    case 'refuse':
+      return { done: say('asked.done.refuse', { name: now.name, id: it.id, n: op.item }), log: `refuse #${op.item}` };
+    case 'back':
+      return { done: say('asked.done.back', { name: now.name, id: it.id, n: op.item }), log: `back #${op.item}` };
+    case 'skip':
+      return { done: say('asked.done.skip', { name: now.name, id: it.id, n: skippedN ?? 0 }), log: `skip #${skippedN ?? ''}` };
+    case 'go':
+      return {
+        done: op.item !== undefined ? say('asked.done.goItem', { name: now.name, id: it.id, n: op.item }) : say('asked.done.go', { name: now.name, id: it.id }),
+        log: op.item !== undefined ? `go #${op.item}` : 'go',
+      };
+    case 'after':
+      return { done: say('asked.done.after', { name: now.name, id: it.id }), log: 'after' };
+    case 'when':
+    case 'verify':
+    case 'routine':
+    case 'routineEdit':
+    case 'routineDrop':
+      return scheduleOpOutcome(it, now, op, whenAt, tz, say);
+    default: {
+      const _exhaustive: never = op;
+      throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+function planOp(ctx: AskedDeps, it: Iteration, op: IterateOp, say: SayErr): Plan {
+  const { tz, clock } = ctx.iterates.deps;
+  if (op.op === 'routineList') {
+    return {
+      name: it.name,
+      at: placeOf(it),
+      rows: [],
+      tap: true,
+      silent: true,
+      carryOut: async () => ({ it, done: formatRoutineList(it, tz, clock.now(), say), log: 'routine list' }),
+    };
+  }
+  const whenAt = op.op === 'when' ? parseWhenAt(op.at, tz, clock.now()) : null;
   return {
     name: it.name,
     at: placeOf(it),
-    rows: rowsOf(),
+    rows: opRows(it, op, whenAt, tz, say),
     tap: true,
     carryOut: async () => {
       const skippedN = op.op === 'skip' ? (op.item ?? (it.lines.length === 1 ? it.lines[0]!.n : undefined)) : undefined;
-      const err = await performPanelOp(ctx.iterates, it, op, say, true);
+      const panelOp = toPanelOp(it, op, whenAt, say);
+      const err = await performPanelOp(ctx.iterates, it, panelOp, say, true);
       if (err) throw new Error(err.error);
       const now = ctx.iterates.get(it.id) ?? it;
-      switch (op.op) {
-        case 'accept': {
-          const items = op.items.map((n) => `#${n}`).join(', ');
-          return { it: now, done: say('asked.done.accept', { name: now.name, id: it.id, items }), log: `accept ${items}` };
-        }
-        case 'refuse':
-          return { it: now, done: say('asked.done.refuse', { name: now.name, id: it.id, n: op.item }), log: `refuse #${op.item}` };
-        case 'back':
-          return { it: now, done: say('asked.done.back', { name: now.name, id: it.id, n: op.item }), log: `back #${op.item}` };
-        case 'skip':
-          return { it: now, done: say('asked.done.skip', { name: now.name, id: it.id, n: skippedN ?? 0 }), log: `skip #${skippedN ?? ''}` };
-        case 'go':
-          return {
-            it: now,
-            done: op.item !== undefined ? say('asked.done.goItem', { name: now.name, id: it.id, n: op.item }) : say('asked.done.go', { name: now.name, id: it.id }),
-            log: op.item !== undefined ? `go #${op.item}` : 'go',
-          };
-        case 'after':
-          return { it: now, done: say('asked.done.after', { name: now.name, id: it.id }), log: 'after' };
-        default: {
-          const _exhaustive: never = op;
-          throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
-        }
-      }
+      return { it: now, ...opOutcome(it, now, op, whenAt, skippedN, tz, say) };
     },
   };
 }

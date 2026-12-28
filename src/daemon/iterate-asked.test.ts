@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { IterateAskedAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { ConversationId } from '../types.js';
+import type { ConversationId, IterateTyped } from '../types.js';
 import { GatewayStopping } from './daemon-context.js';
 import { askIteration, type AskedDeps } from './iterate-asked.js';
 import { DOCS, JOB, LONG, useWorlds, willing, World } from './iterate-world.test-helpers.js';
@@ -805,6 +805,170 @@ describe('panel operations (accept, refuse, back, skip, go, after)', () => {
     ];
     for (const [thread, ext] of callers) {
       expect(await d.try(thread, opAct({ op: 'go' }, id), ext), `${thread} ext=${ext}`).not.toBe('now');
+      expect(d.cards, `${thread} no card`).toHaveLength(0);
+    }
+  }, LONG);
+});
+
+describe('panel operations (when, routine, verify) and set --daily-tokens', () => {
+  const opAct = (op: Record<string, unknown>, id?: string): IterateAskedAction =>
+    ({ kind: 'iterate-op', ...(id ? { id } : {}), op }) as unknown as IterateAskedAction;
+
+  async function ready(): Promise<{ w: World; d: Desk; id: string }> {
+    const w = new World();
+    await w.create();
+    await w.staffed();
+    w.service.dispatch(w.id, { type: 'start' });
+    w.service.hold();
+    await w.service.topics.open(w.it, 'main');
+    return { w, d: new Desk(w), id: w.id };
+  }
+
+  it('refuses when, verify, routine, and set --daily-tokens (even mixed with other settings) under confirm true and first without a card', async () => {
+    const { w, d, id } = await ready();
+    await w.panel.op(id, { op: 'add', text: 'Queued job' });
+    for (const tier of [true, 'first'] as const) {
+      w.service.deps.config.delegation.confirm = tier;
+      d.asked.add('notes');
+      const actions: IterateAskedAction[] = [
+        opAct({ op: 'when', item: 1, at: '+2h' }, id),
+        opAct({ op: 'when', item: 1, at: null }, id),
+        opAct({ op: 'verify', item: 1, need: false }, id),
+        opAct({ op: 'routineList' }, id),
+        opAct({ op: 'routine', cron: '0 9 * * *', what: 'Audit', verify: 'npm test' }, id),
+        opAct({ op: 'routineEdit', id: 'rt1', cron: '0 8 * * *' }, id),
+        opAct({ op: 'routineDrop', id: 'rt1' }, id),
+        set({ 'daily-tokens': '100000' } as IterateTyped, id),
+        // Mixed settings must NOT bypass refusal of --daily-tokens.
+        set({ lines: '2', 'daily-tokens': '100000' } as IterateTyped, id),
+        set({ lines: '2', 'daily-tokens': 'none' } as IterateTyped, id),
+      ];
+      for (const act of actions) {
+        const err = await d.run('notes', act).then(
+          () => 'ok',
+          (e: Error) => e.message
+        );
+        expect(err, `tier=${String(tier)} ${JSON.stringify(act)}`).toMatch(/only the person|there is no `iterate/);
+      }
+      // Verify lines was NOT changed by the refused mixed set.
+      expect(w.it.settings.lines).toBeUndefined();
+      expect(w.it.settings.dailyTokenBudget).toBeUndefined();
+      expect(d.cards).toHaveLength(0);
+    }
+  }, LONG);
+
+  it('runs when, verify, routine add/list/edit/drop, and set --daily-tokens under confirm: false with panel parity and no it.words pollution', async () => {
+    const { w, d, id } = await ready();
+    w.service.deps.config.delegation.confirm = false;
+    const mainThread = w.it.topics.main!.thread!;
+    await w.panel.op(id, { op: 'add', text: 'First queued job' });
+    await w.panel.op(id, { op: 'add', text: 'Second queued job' });
+
+    // 1. when <n> <time> and when <n> now (clearing wait); main agent omits --id.
+    const wordsBefore = w.it.words.length;
+    // Job #1 is already doing (from staffed()), so `when` must refuse it.
+    expect(await d.try(mainThread, opAct({ op: 'when', item: 1, at: '+2h' }))).toMatch(/being done already/);
+    expect(await d.try(mainThread, opAct({ op: 'when', item: 2, at: '+2h' }))).toBe('now');
+    expect(w.it.entries.find((e) => e.n === 2)!.notBefore).toBeGreaterThan(w.now);
+    expect(w.posts.at(-1)).toMatch(/Scheduled|定好了/);
+    expect(await d.try('notes', opAct({ op: 'when', item: 2, at: null }, id))).toBe('now');
+    expect(w.it.entries.find((e) => e.n === 2)!.notBefore).toBeUndefined();
+    // Invalid time is rejected.
+    expect(await d.try('notes', opAct({ op: 'when', item: 2, at: 'not-a-time' }, id))).not.toBe('now');
+
+    // 2. verify <n> off|on; already-judged job cannot be toggled.
+    expect(await d.try('notes', opAct({ op: 'verify', item: 2, need: false }, id))).toBe('now');
+    expect(w.it.entries.find((e) => e.n === 2)!.check?.need).toBe(false);
+    expect(await d.try(mainThread, opAct({ op: 'verify', item: 2, need: true }))).toBe('now');
+    expect(w.it.entries.find((e) => e.n === 2)!.check?.need).toBe(true);
+    // Mark #3 as waiting with a passed verdict -> judged, must refuse verify off.
+    w.service.deps.store.save({
+      ...w.it,
+      entries: w.it.entries.map((e) =>
+        e.n === 3
+          ? { ...e, state: 'waiting' as const, shelf: 'waiting' as const, verdicts: [{ verdict: 'pass' as const, reason: 'ok', at: w.now }] }
+          : e
+      ),
+    });
+    expect(await d.try('notes', opAct({ op: 'verify', item: 3, need: false }, id))).not.toBe('now');
+
+    // 3. routine add / list / edit / drop (with invalid cron & invalid touches rejected).
+    expect(await d.try('notes', opAct({ op: 'routine', cron: 'bad cron', what: 'Audit', verify: 'npm test' }, id))).not.toBe('now');
+    expect(await d.try('notes', opAct({ op: 'routine', cron: '0 9 * * *', what: 'Audit', verify: 'npm test', touches: ['../escape'] }, id))).not.toBe('now');
+    expect(
+      await d.try('notes', opAct({ op: 'routine', cron: '0 9 * * *', what: 'Nightly audit', verify: 'npm test', done: 'Clean', touches: ['src/'], check: false }, id))
+    ).toBe('now');
+    expect(w.it.routines).toHaveLength(1);
+    const rid = w.it.routines![0]!.id;
+    expect(w.it.routines![0]).toMatchObject({ cron: '0 9 * * *', what: 'Nightly audit', verify: 'npm test', done: 'Clean', touches: ['src/'], check: false });
+
+    // routine list returns the routine id and details without posting a mutation note to the main topic.
+    const postsBeforeList = w.posts.length;
+    const listed = await d.run('notes', opAct({ op: 'routineList' }, id));
+    expect(listed).toContain(rid);
+    expect(listed).toContain('0 9 * * *');
+    expect(listed).toContain('Nightly audit');
+    expect(w.posts.length).toBe(postsBeforeList);
+
+    // routine edit updates fields and clears optional ones.
+    expect(await d.try(mainThread, opAct({ op: 'routineEdit', id: rid, cron: '0 8 * * *', done: null, check: null, off: true }))).toBe('now');
+    expect(w.it.routines![0]).toMatchObject({ id: rid, cron: '0 8 * * *', what: 'Nightly audit', verify: 'npm test', off: true });
+    expect(w.it.routines![0]!.done).toBeUndefined();
+    expect(w.it.routines![0]!.check).toBeUndefined();
+    expect(await d.try('notes', opAct({ op: 'routineEdit', id: 'missing', cron: '0 8 * * *' }, id))).not.toBe('now');
+
+    // routine drop removes it; dropping again fails.
+    expect(await d.try('notes', opAct({ op: 'routineDrop', id: rid }, id))).toBe('now');
+    expect(w.it.routines).toBeUndefined();
+    expect(await d.try('notes', opAct({ op: 'routineDrop', id: rid }, id))).not.toBe('now');
+
+    // 4. set --daily-tokens set and clear; keeps existing set fields & --verify semantics.
+    expect(await d.try('notes', set({ 'daily-tokens': '50000', lines: '2' } as IterateTyped, id))).toBe('now');
+    expect(w.it.settings.dailyTokenBudget).toBe(50_000);
+    expect(w.it.settings.lines).toBe(2);
+    expect(await d.try(mainThread, set({ 'daily-tokens': 'none' } as IterateTyped))).toBe('now');
+    expect(w.it.settings.dailyTokenBudget).toBeUndefined();
+    expect(await d.try('notes', set({ 'daily-tokens': '0' } as IterateTyped, id))).not.toBe('now');
+    // None of these operations pollute it.words.
+    expect(w.it.words.length).toBe(wordsBefore);
+  }, LONG);
+
+  it('forbids worker, reviewer, picker, their sub-agents, outside, external, plugin, private, and another iteration main agent for when/verify/routine/daily-tokens even under confirm: false', async () => {
+    const { w, d, id, at } = await staffed();
+    w.service.deps.config.delegation.confirm = false;
+    const other = await w.create({ name: 'other' });
+    if (!w.service.get(other.row.id)!.topics.main?.thread) await w.service.topics.open(w.service.get(other.row.id)!, 'main');
+    const otherMainThread = w.service.get(other.row.id)!.topics.main!.thread!;
+    d.outside.add('ext-root');
+    d.parents.set('ext-sub', 'ext-root');
+    d.plugin.add('plug');
+    d.agents.set('priv', 'vault');
+    w.service.deps.config.agents.push({ id: 'vault', harness: 'claude', private: true } as never);
+
+    const callers: Array<[string, boolean]> = [
+      [at.worker, false],
+      [at.reviewer, false],
+      [at.pick, false],
+      ['sub-worker', false],
+      ['sub-reviewer', false],
+      ['sub-pick', false],
+      ['ext-sub', false],
+      ['notes', true],
+      ['plug', false],
+      ['priv', false],
+      [otherMainThread, false],
+    ];
+    const acts: IterateAskedAction[] = [
+      opAct({ op: 'when', item: 1, at: '+1h' }, id),
+      opAct({ op: 'verify', item: 1, need: false }, id),
+      opAct({ op: 'routineList' }, id),
+      opAct({ op: 'routine', cron: '0 9 * * *', what: 'Audit', verify: 'npm test' }, id),
+      set({ 'daily-tokens': '50000' } as IterateTyped, id),
+    ];
+    for (const [thread, ext] of callers) {
+      for (const act of acts) {
+        expect(await d.try(thread, act, ext), `${thread} ext=${ext} ${act.kind}`).not.toBe('now');
+      }
       expect(d.cards, `${thread} no card`).toHaveLength(0);
     }
   }, LONG);

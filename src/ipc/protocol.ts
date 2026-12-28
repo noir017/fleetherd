@@ -128,6 +128,7 @@ const IterateTypedSchema = z
     'after-auto': TypedText,
     'card-at': TypedText,
     'quota-floor': TypedText,
+    'daily-tokens': TypedText,
   } satisfies Record<keyof IterateTyped, typeof TypedText>)
   .strict();
 
@@ -460,6 +461,35 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
         z.object({ op: z.literal('skip'), item: z.number().int().positive().max(99_999).optional(), reason: z.string().max(60_000).optional() }).strict(),
         z.object({ op: z.literal('go'), item: z.number().int().positive().max(99_999).optional() }).strict(),
         z.object({ op: z.literal('after') }).strict(),
+        z.object({ op: z.literal('when'), item: z.number().int().positive().max(99_999), at: z.string().min(1).max(200).nullable() }).strict(),
+        z.object({ op: z.literal('verify'), item: z.number().int().positive().max(99_999), need: z.boolean() }).strict(),
+        z.object({ op: z.literal('routineList') }).strict(),
+        z
+          .object({
+            op: z.literal('routine'),
+            cron: z.string().min(1).max(200),
+            what: z.string().min(1).max(8000),
+            verify: z.string().min(1).max(8000),
+            done: z.string().min(1).max(8000).optional(),
+            touches: z.array(z.string().min(1).max(500)).max(50).optional(),
+            check: z.boolean().optional(),
+            off: z.boolean().optional(),
+          })
+          .strict(),
+        z
+          .object({
+            op: z.literal('routineEdit'),
+            id: z.string().min(1).max(40),
+            cron: z.string().min(1).max(200).optional(),
+            what: z.string().min(1).max(8000).optional(),
+            verify: z.string().min(1).max(8000).optional(),
+            done: z.string().min(1).max(8000).nullable().optional(),
+            touches: z.array(z.string().min(1).max(500)).max(50).nullable().optional(),
+            check: z.boolean().nullable().optional(),
+            off: z.boolean().optional(),
+          })
+          .strict(),
+        z.object({ op: z.literal('routineDrop'), id: z.string().min(1).max(40) }).strict(),
       ]),
     })
     .strict(),
@@ -940,7 +970,13 @@ export type IterateOp =
   | { op: 'back'; item: number; text: string }
   | { op: 'skip'; item?: number; reason?: string }
   | { op: 'go'; item?: number }
-  | { op: 'after' };
+  | { op: 'after' }
+  | { op: 'when'; item: number; at: string | null }
+  | { op: 'verify'; item: number; need: boolean }
+  | { op: 'routineList' }
+  | { op: 'routine'; cron: string; what: string; verify: string; done?: string; touches?: string[]; check?: boolean; off?: boolean }
+  | { op: 'routineEdit'; id: string; cron?: string; what?: string; verify?: string; done?: string | null; touches?: string[] | null; check?: boolean | null; off?: boolean }
+  | { op: 'routineDrop'; id: string };
 
 /** What an agent does with an iteration for the person who asked for it. */
 export type IterateAskedAction = Extract<IpcAction, { kind: 'iterate-set' | 'iterate-new' | 'iterate-start' | 'iterate-resume' | 'iterate-op' }>;

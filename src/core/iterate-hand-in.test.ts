@@ -98,11 +98,11 @@ describe('a word that is no command', () => {
   });
 
   it('refuses panel-op commands in reply-end blocks with refuse.command, and unopened ones with refuse.persons', () => {
-    for (const word of ['accept', 'refuse', 'back', 'skip', 'go', 'after']) {
+    for (const word of ['accept', 'refuse', 'back', 'skip', 'go', 'after', 'when', 'routine', 'verify']) {
       expect(error([word, '1'], 'x'), word).toMatch(/is not done from a block.*only as a command/);
       expect(error([word, '1'], 'x'), word).not.toMatch(/there is no `iterate/);
     }
-    for (const word of ['delete', 'end', 'clear', 'direction', 'when', 'routine', 'verify']) {
+    for (const word of ['delete', 'end', 'clear', 'direction']) {
       expect(error([word, '1'], 'x'), word).toMatch(/there is no `iterate \w+`/);
     }
   });

@@ -2,7 +2,7 @@ import type { IterateTyped } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { inlineCode } from './code-fence.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { IterateName, IterateRoles, IterateSettingsFields } from './iterate-request.js';
+import { IterateDailyTokenBudget, IterateName, IterateRoles, IterateSettingsFields } from './iterate-request.js';
 import { clip } from './iterate-record.js';
 import { inPlace, settingsWith, type IterateHours, type IterateLook, type IterateRules, type IterateSettings, type IterateSettingsChange, type Iteration, type Role, type RoleChoice } from './iterate.js';
 
@@ -14,7 +14,7 @@ import { inPlace, settingsWith, type IterateHours, type IterateLook, type Iterat
 
 export const TYPED = [
   'name', 'main', 'worker', 'reviewer', 'look', 'look-max', 'hours', 'lines', 'verify', 'merge', 'only',
-  'work-rules', 'check-rules', 'setup', 'checks', 'after', 'after-auto', 'card-at', 'quota-floor',
+  'work-rules', 'check-rules', 'setup', 'checks', 'after', 'after-auto', 'card-at', 'quota-floor', 'daily-tokens',
 ] as const satisfies ReadonlyArray<keyof IterateTyped>;
 export type TypedName = keyof IterateTyped;
 
@@ -40,12 +40,17 @@ export function readTyped(typed: IterateTyped, now: Settled, locale: Locale = 'e
       else if (key === 'main' || key === 'worker' || key === 'reviewer') roles[key] = roleOf(key, text);
       else Object.assign(settings, READ[key](text, { ...now.settings, ...settings }));
     }
+    const { dailyTokenBudget, ...restSettings } = settings;
+    const parsedSettings: IterateSettingsChange = {
+      ...(Object.keys(restSettings).length ? (parsed(IterateSettingsFields, restSettings, 'settings', '') as IterateSettingsChange) : {}),
+      ...(dailyTokenBudget !== undefined ? { dailyTokenBudget: parsed(IterateDailyTokenBudget, dailyTokenBudget, 'daily-tokens', String(dailyTokenBudget)) } : {}),
+    };
     return {
       ok: true,
       edit: {
         ...(name !== undefined ? { name: parsed(IterateName, name, 'name', name) } : {}),
         ...(Object.keys(roles).length ? { roles: parsed(IterateRoles, roles, 'agents', '') } : {}),
-        ...(Object.keys(settings).length ? { settings: parsed(IterateSettingsFields, settings, 'settings', '') as IterateSettingsChange } : {}),
+        ...(Object.keys(parsedSettings).length ? { settings: parsedSettings } : {}),
       },
     };
   } catch (e) {
@@ -63,7 +68,7 @@ class Mistyped extends Error {
 /** Every field of the shapes by the option it is typed as. */
 const OPTION_OF: Readonly<Record<string, TypedName>> = {
   merge: 'merge', paths: 'merge', only: 'only', quotaFloor: 'quota-floor', cardAt: 'card-at', checks: 'checks', setup: 'setup', look: 'look', hours: 'hours',
-  after: 'after', afterAuto: 'after-auto', lines: 'lines', verify: 'verify', main: 'main', worker: 'worker', reviewer: 'reviewer',
+  after: 'after', afterAuto: 'after-auto', lines: 'lines', verify: 'verify', main: 'main', worker: 'worker', reviewer: 'reviewer', dailyTokenBudget: 'daily-tokens',
 };
 
 interface Shape<T> {
@@ -134,6 +139,11 @@ const READ: Record<Exclude<TypedName, 'name' | Role>, Read> = {
   },
   'card-at': (text) => ({ cardAt: text.replace(/^\d:/, '0$&') }),
   'quota-floor': (text) => ({ quotaFloor: number('quota-floor', text) }),
+  'daily-tokens': (text) => {
+    if (text === '' || /^none$/i.test(text)) return { dailyTokenBudget: null };
+    if (!/^\d{1,13}$/.test(text)) throw new Mistyped('daily-tokens', text);
+    return { dailyTokenBudget: Number(text) };
+  },
 };
 
 /** A person says yes to a command by what they see of it: none may hold what is not seen, or turns round what is. */
@@ -181,6 +191,7 @@ export function typedOf({ name, roles, settings: s }: Settled): Record<TypedName
     'after-auto': s.afterAuto ? 'on' : 'off',
     'card-at': s.cardAt,
     'quota-floor': String(s.quotaFloor),
+    'daily-tokens': s.dailyTokenBudget !== undefined ? String(s.dailyTokenBudget) : 'none',
   };
 }
 
@@ -243,7 +254,7 @@ const VALUE_TEXTS: Readonly<Record<string, IterateMessageKey>> = {
   'verify=all': 'value.verify.all', 'verify=some': 'value.verify.some', 'verify=none': 'value.verify.none',
   'merge=ask': 'value.merge.ask', 'merge=docs': 'value.merge.docs', 'merge=all': 'value.merge.all', 'only=': 'value.only.all',
   'work-rules=': 'value.none', 'check-rules=': 'value.none', 'setup=': 'value.setup.asIs', 'checks=': 'value.none', 'after=': 'value.none',
-  'after-auto=on': 'value.on', 'after-auto=off': 'value.off', 'quota-floor=0': 'value.quota.never',
+  'after-auto=on': 'value.on', 'after-auto=off': 'value.off', 'quota-floor=0': 'value.quota.never', 'daily-tokens=none': 'value.noLimit',
 };
 
 export const labelOf = (option: TypedName, locale: Locale = 'en'): string => tIterate(locale, `setting.${option}`);
