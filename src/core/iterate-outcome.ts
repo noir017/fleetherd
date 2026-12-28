@@ -1,7 +1,16 @@
 import type { IterateMessageKey } from './i18n/iterate.js';
-import { unchecked } from './iterate-check.js';
 import type { JobStep } from './iterate-record.js';
 import type { IterateItem, IterateRecord, Outcome, RecordDecision, RecordDelivery, RecordVerification, ShelfState } from './iterate.js';
+
+/** It got as far as its merge, and nobody but its worker looked at it. One that went back for what it was not to change did not get there. */
+export function unchecked({ commit, verdict, steps = [] }: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>): boolean {
+  const last = steps.at(-1);
+  if (commit === undefined || verdict || last?.what === 'check') return false;
+  let i = steps.length - 1;
+  while (i >= 0 && (steps[i]!.what === 'wait' || (steps[i]!.what === 'work' && (steps[i]!.end === undefined || steps[i]!.bad === 'cut')))) i -= 1;
+  const before = i >= 0 ? steps[i] : undefined;
+  return before?.bad !== 'outside' && before?.what !== 'check';
+}
 
 /**
  * Single source of truth for interpreting delivery, verification, and manual decision facts
