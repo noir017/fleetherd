@@ -43,6 +43,10 @@ import {
   PluginServiceCaller,
   registerServicesCallCapability,
 } from './service-calls.js';
+import {
+  PluginServiceEvents,
+  registerServicesProvideCapability,
+} from './service-events.js';
 import type { PluginSession } from './session.js';
 import {
   PluginSettingsStore,
@@ -129,6 +133,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly settingsStore?: PluginSettingsStore;
   readonly serviceCatalog?: PluginServiceCatalog;
   readonly serviceCaller?: PluginServiceCaller;
+  readonly serviceEvents?: PluginServiceEvents;
   readonly settingsTimeoutMs?: number;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
@@ -422,6 +427,7 @@ export class GatewayPluginSupervisor {
   private readonly settingsStore: PluginSettingsStore;
   private readonly serviceCatalog: PluginServiceCatalog;
   private readonly serviceCaller: PluginServiceCaller;
+  private readonly serviceEventManager: PluginServiceEvents;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -493,19 +499,39 @@ export class GatewayPluginSupervisor {
         deliverChanged: (pluginId, params, timeoutMs) =>
           this.deliverSettingsChanged(pluginId, params, timeoutMs),
       });
-    this.serviceCatalog = options.serviceCatalog ?? new PluginServiceCatalog();
-    this.serviceCatalog.attachEventBus(this.eventBus);
-    this.serviceCaller =
+    const services = this.initServiceSubsystems(options);
+    this.serviceCatalog = services.catalog;
+    this.serviceCaller = services.caller;
+    this.serviceEventManager = services.events;
+    this.registry = this.initRegistry(options.registry);
+  }
+
+  private initServiceSubsystems(options: GatewayPluginSupervisorOptions): {
+    catalog: PluginServiceCatalog;
+    caller: PluginServiceCaller;
+    events: PluginServiceEvents;
+  } {
+    const catalog = options.serviceCatalog ?? new PluginServiceCatalog();
+    catalog.attachEventBus(this.eventBus);
+    const caller =
       options.serviceCaller ??
       new PluginServiceCaller({
-        catalog: this.serviceCatalog,
+        catalog,
         getSession: (pluginId) => this.getReadySession(pluginId),
         operations: this.operationLedger,
         clock: this.clock,
         redact: this.redact,
         onAuditLog: (msg) => this.safeLog(msg),
       });
-    this.registry = this.initRegistry(options.registry);
+    const events =
+      options.serviceEvents ??
+      new PluginServiceEvents({
+        catalog,
+        eventBus: this.eventBus,
+        getSession: (pluginId) => this.getReadySession(pluginId),
+        onLog: (msg) => this.safeLog(msg),
+      });
+    return { catalog, caller, events };
   }
 
   private initRegistry(customRegistry?: PluginCapabilityRegistry): PluginCapabilityRegistry {
@@ -516,6 +542,7 @@ export class GatewayPluginSupervisor {
     registerOperationsQueryCapability(registry, this.operationLedger);
     registerServicesDiscoverCapability(registry, this.serviceCatalog);
     registerServicesCallCapability(registry, this.serviceCaller);
+    registerServicesProvideCapability(registry, this.serviceEventManager);
     return registry;
   }
 
@@ -549,6 +576,10 @@ export class GatewayPluginSupervisor {
 
   serviceCalls(): PluginServiceCaller {
     return this.serviceCaller;
+  }
+
+  serviceEvents(): PluginServiceEvents {
+    return this.serviceEventManager;
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -1009,6 +1040,7 @@ export class GatewayPluginSupervisor {
       if (proc.session) {
         this.eventBus.detachSession(proc.session);
       }
+      this.serviceEventManager.handleProviderUnavailable(plugin.id);
     });
     this.emitChange(this.snapshotForActive(active));
 
@@ -1046,6 +1078,7 @@ export class GatewayPluginSupervisor {
       `[plugin:${active.id}] ready (v${active.version}, pid=${active.proc.pid ?? '?'})`
     );
     this.emitChange(this.snapshotForActive(active));
+    void this.serviceEventManager.handleProviderAvailable(active.id);
 
     active.pingStop = createPingMonitor({
       clock: this.clock,
@@ -1350,6 +1383,7 @@ export class GatewayPluginSupervisor {
       }
       return { state: this.stopped ? 'stopped' : 'starting' };
     });
+    this.serviceEventManager.handleCatalogSync();
     for (const diag of this.serviceCatalog.allDiagnostics()) {
       if (diag.kind === 'duplicate_service') {
         this.safeLog(`[plugin:${diag.pluginId}] ${diag.message}`);
@@ -1364,6 +1398,9 @@ export class GatewayPluginSupervisor {
         changed.id,
         reason !== undefined ? { state: changed.state, reason } : { state: changed.state }
       );
+      if (changed.state !== 'running') {
+        this.serviceEventManager.handleProviderUnavailable(changed.id);
+      }
     }
     if (this.listeners.size === 0) return;
     const snapshot = this.list();

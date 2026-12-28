@@ -233,15 +233,16 @@
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
-| `events.subscribe` | 插件 → 网关 | `{ source: string, object?: string, after?: string }` | `{ subscriptionId: string, cursor: string }` |
+| `events.subscribe` | 插件 → 网关 | `{ source: string, object?: string, event?: string, after?: string }` | `{ subscriptionId: string, cursor: string }` |
 | `events.unsubscribe` | 插件 → 网关 | `{ subscriptionId: string }` | `{ removed: boolean }` |
 | `events.snapshot` | 插件 → 网关 | `{ source: string, object: string }` | `{ data: unknown, cursor: string }` |
-| `events.deliver` | 网关 → 插件 | `{ subscriptionId: string, events: Event[], gap?: { after: string, reason: string } }` | `{}` |
+| `events.deliver` | 网关 → 插件 | `{ subscriptionId: string, events: Event[], gap?: { after: string, reason: string }, ended?: { reason: string } }` | `{}` |
 
 - **事件对象与游标**：每条事件包含 `id`（全局唯一）、`source`、`object`、`type`、`at`（ISO-8601 时间戳）、`cursor` 与 `data`。`cursor` 对插件是不透明字符串（网关内部记录「代次:序号」，网关重启会更换代次），插件应原样保存并用于续读，不要解析其内部格式。
 - **去重与归属**：同一连接对相同的 `(source, object)` 重复调用 `events.subscribe` 时，返回原有订阅且不重复投递。`events.unsubscribe` 只作用于当前连接持有的订阅。会话关闭时网关立即清理该连接的全部订阅与队列；注销后已在途的 `events.deliver` 回应会被忽略，不再发送后续批次。
 - **投递与确认**：网关通过 JSON-RPC **请求**（而非通知）向插件发送 `events.deliver`，单批最多 `50` 条且总帧长不超过 `MAX_FRAME_BYTES`（1 MiB）。每个插件同时最多 `1` 批在途，插件返回 `{}` 确认收到后，网关才发送下一批。若插件返回错误或在 `30_000` ms 内未确认，网关以相同的事件 `id` 原样重发，最多重试 `3` 次（插件须按事件 `id` 幂等去重）；仍失败则记为断档并继续后续投递。
 - **有界队列与断档**：每个事件源保留最近 `1_000` 条事件的环形缓冲；每个插件的待发队列上限为 `256` 条事件或 `1 MiB`。超过上限时，网关丢弃该订阅队列中所有待发事件并记录断档；单条事件序列化后超过单帧上限（1 MiB）时，仅丢弃该条事件并记录断档，不断开连接。下一批 `events.deliver` 会附带 `gap: { after, reason }`，其中 `after` 为最后确认收到的位置（或续读时传入的 `after`），`reason` 可为 `queue_overflow`、`cursor_expired`、`generation_mismatch`、`invalid_cursor`、`oversized_event` 或 `delivery_failed`。
+- **有界队列与断档**：每个事件源保留最近 `1_000` 条事件的环形缓冲（跨插件服务事件源按「服务 + 资源」各自独立保留序号与环形缓冲）；每个插件的待发队列上限为 `256` 条事件或 `1 MiB`。超过上限时，网关丢弃该订阅队列中所有待发事件并记录断档；单条事件序列化后超过单帧上限（1 MiB）时，仅丢弃该条事件并记录断档，不断开连接。下一批 `events.deliver` 会附带 `gap: { after, reason }`，其中 `after` 为最后确认收到的位置（或续读时传入的 `after`），`reason` 可为 `queue_overflow`、`cursor_expired`、`generation_mismatch`、`invalid_cursor`、`oversized_event`、`delivery_failed` 或 `provider_restarted`。当订阅被提供方收回或因订阅方停用而终止时，网关会通过 `events.deliver` 发送一次 `ended: { reason }`（`"revoked"` 或 `"disabled"`）并停止后续投递。
 - **续读与快照补齐流程**：
   1. 插件重连或恢复时，带上上次持久化保存的 `cursor` 调用 `events.subscribe({ source, object?, after })`。
   2. 若 `after` 属于当前代次且仍在事件源的环形缓冲内，网关从 `after` 之后按顺序补发增量事件，不重复投递已确认事件。
@@ -351,3 +352,26 @@
   - 提供方返回的业务错误原样透传给调用方，并在 `error.data.from` 中写入 `"provider"`。提供方不得冒充线协议层错误：若提供方返回 `-32700`、`-32600`、`-32001`、`-32004` 或 `-32005`，网关统一改写为 `-32603`（`INTERNAL_ERROR`），`error.data.from` 仍为 `"provider"`。
 - **审计日志**：网关仅记录调用方、提供方、服务、动作、结果（`ok` 或错误码）、耗时与 `operationId`，不记录 `params` 与 `result`。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/services-call.json`](../../protocol/gateway-plugins/v1/payloads/services-call.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
+
+## 17. 插件间事件发布与订阅：`services.publish`、`services.authorize`、`services.snapshot` 与 `services.revoke`
+
+提供方插件声明并在握手时获得 `services.provide` 能力后，可向网关发布自己服务清单中声明过的事件，并在权限变化时收回订阅；订阅方继续使用第 12 节的 `events.subscribe`、`events.unsubscribe` 与 `events.snapshot`，`source` 填 `service:<服务标识>` 且 `object` 必填，队列、断档与续读完全复用 A12 机制。网关不保存授权表、不弹确认卡片，按资源放行由提供方实时判定。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `services.publish` | 提供方 → 网关 | `{ service, event, object, id, data }` | `{ id, cursor, deduplicated }` |
+| `services.authorize` | 网关 → 提供方 | `{ service, event, object, context }` | `{ allow: boolean }` |
+| `services.snapshot` | 网关 → 提供方 | `{ service, object, context }` | `{ data: unknown }` |
+| `services.revoke` | 提供方 → 网关 | `{ service, object?, caller? }` | `{ revoked: number }` |
+
+- **发布与去重（`services.publish`）**：`service` 必须由当前连接所属插件提供，且 `event` 必须声明在其清单的 `services.provides[].events` 中，否则返回 `-32008`（`PERMISSION_DENIED`）。网关按 `(service, object)` 维护最近 `1_000` 个事件 `id` 的去重表：重复发送相同 `id` 时直接返回原 `cursor` 与 `deduplicated: true`，不重复入队或推进序号。
+- **按资源独立游标与防泄露**：每个 `(service, object)` 拥有独立的序号与 `1_000` 条环形缓冲，其他资源的事件不会引起当前资源的游标跳号或缓冲淘汰。订阅方无权访问资源与资源不存在一律返回相同的错误码与错误文案（`-32008`，`"access denied or resource unavailable"`），不从响应、断档提示、序号或日志中泄露其他资源的存在或活动。
+- **订阅放行（`services.authorize`）**：订阅方调用 `events.subscribe({ source: "service:<id>", object, event?, after? })` 时，网关先校验 `object` 必填以及订阅方清单 `services.uses` 已声明该服务与事件，再向提供方发送 `services.authorize { service, event, object, context }`（`context` 与第 16 节一致，由网关填入真实 `caller`、`chain`、`deadlineMs` 与 `callToken`）。提供方返回 `{ allow: false }`、返回错误、未实现（`-32601`）或在 `30_000` ms 内无响应，均按不允许处理，统一返回 `-32008`。
+- **快照补齐（`services.snapshot`）**：订阅方调用 `events.snapshot({ source: "service:<id>", object })` 时，网关先记录当前 `(service, object)` 的游标位置，再向提供方发送 `services.snapshot { service, object, context }`。提供方返回 `{ data }` 或以 `-32008` 拒绝（网关统一映射为不泄露的 `-32008`）。等待快照期间发布的新事件仍保留在环形缓冲中，快照返回后订阅方可只消费比该游标更新的事件。
+- **立即收回与交错裁决（`services.revoke`）**：提供方调用 `services.revoke { service, object?, caller? }` 后，网关立刻移除所有匹配的订阅、丢弃待发队列中的未发事件、不再重发在途批次，并向每个受影响的订阅方发送一次 `events.deliver({ subscriptionId, events: [], ended: { reason: "revoked" } })`。若收回发生时已有 `services.authorize` 或 `services.snapshot` 在途，晚到的「允许」或快照结果作废，不建立订阅也不返回数据。
+- **重连、重启与停用**：
+  - 订阅方重连或网关重启后，重新订阅都会再次询问提供方 `services.authorize`；放行后按 `after` 补发增量或返回断档，拒绝则拿不到任何事件与快照。
+  - 提供方进程退出或暂不可用时，已有订阅保留并标为暂不可用；提供方恢复运行后网关对保留的订阅逐一重新询问 `services.authorize`：仍放行则发一次 `gap: { reason: "provider_restarted" }` 触发订阅方重取快照并继续接收，不再放行则终止并发送 `ended: { reason: "revoked" }`。
+  - 订阅方在配置中被关闭或移除 `uses` 声明时，其跨插件订阅立即全部清理。
+- **慢订阅方隔离**：`services.publish` 不等待任何订阅方确认；每个订阅方拥有独立有界队列，慢订阅方只触发自身的 `queue_overflow` 断档，不影响提供方或其他订阅方。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/services-events.json`](../../protocol/gateway-plugins/v1/payloads/services-events.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。

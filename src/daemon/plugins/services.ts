@@ -171,6 +171,47 @@ export type ServiceCallTargetResolution =
       readonly action: ServiceActionInfo;
     };
 
+export type ServiceEventPublishResolution =
+  | { readonly ok: true; readonly event: ServiceEventInfo }
+  | { readonly ok: false; readonly kind: 'provider_not_enabled' }
+  | { readonly ok: false; readonly kind: 'service_not_provided' }
+  | { readonly ok: false; readonly kind: 'event_not_declared' };
+
+export type ServiceEventSubscribeResolution =
+  | {
+      readonly ok: true;
+      readonly providerId: string;
+      readonly version: string;
+    }
+  | { readonly ok: false; readonly kind: 'caller_not_enabled' }
+  | { readonly ok: false; readonly kind: 'service_not_declared' }
+  | { readonly ok: false; readonly kind: 'event_not_declared' }
+  | { readonly ok: false; readonly kind: 'provider_missing' }
+  | {
+      readonly ok: false;
+      readonly kind: 'version_mismatch';
+      readonly providerId: string;
+      readonly requiredVersion: string;
+      readonly providerVersion: string;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: 'event_unavailable';
+      readonly providerId: string;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: 'provider_disabled';
+      readonly providerId: string;
+      readonly runtime: PluginServiceRuntimeStatus;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: 'provider_unavailable';
+      readonly providerId: string;
+      readonly runtime: PluginServiceRuntimeStatus;
+    };
+
 interface PublishedServiceSnapshot {
   readonly serviceId: string;
   readonly providerId: string;
@@ -462,6 +503,108 @@ export class PluginServiceCatalog {
     const plugin = this.pluginById.get(pluginId);
     if (!plugin) return false;
     return (plugin.manifest.services?.uses ?? []).some((u) => u.id === serviceId);
+  }
+
+  isPluginEnabled(pluginId: string): boolean {
+    const plugin = this.pluginById.get(pluginId);
+    if (!plugin) return false;
+    return this.runtimeById.get(pluginId)?.state !== 'disabled';
+  }
+
+  isServiceOwner(providerId: string, serviceId: string): boolean {
+    if (!this.isPluginEnabled(providerId)) return false;
+    const provider = this.analysis.providers.get(serviceId);
+    return provider !== undefined && provider.pluginId === providerId;
+  }
+
+  servicesProvidedBy(pluginId: string): readonly string[] {
+    const out: string[] = [];
+    for (const [serviceId, provider] of this.analysis.providers) {
+      if (provider.pluginId === pluginId) {
+        out.push(serviceId);
+      }
+    }
+    return out;
+  }
+
+  resolveEventPublishTarget(
+    providerId: string,
+    serviceId: string,
+    eventId: string
+  ): ServiceEventPublishResolution {
+    if (!this.isPluginEnabled(providerId)) {
+      return { ok: false, kind: 'provider_not_enabled' };
+    }
+    const provider = this.analysis.providers.get(serviceId);
+    if (!provider || provider.pluginId !== providerId) {
+      return { ok: false, kind: 'service_not_provided' };
+    }
+    const match = (provider.declaration.events ?? []).find((e) => e.id === eventId);
+    if (!match) {
+      return { ok: false, kind: 'event_not_declared' };
+    }
+    return { ok: true, event: { id: match.id, title: match.title } };
+  }
+
+  canReceiveServiceEvent(callerId: string, serviceId: string, eventId: string): boolean {
+    if (!this.isPluginEnabled(callerId)) return false;
+    const caller = this.pluginById.get(callerId);
+    const use = (caller?.manifest.services?.uses ?? []).find((u) => u.id === serviceId);
+    if (!use || !(use.events ?? []).includes(eventId)) return false;
+    const provider = this.analysis.providers.get(serviceId);
+    if (!provider) return false;
+    if (!satisfiesGatewayVersionRange(provider.declaration.version, use.version)) return false;
+    return (provider.declaration.events ?? []).some((e) => e.id === eventId);
+  }
+
+  resolveEventSubscribeTarget(
+    callerId: string,
+    serviceId: string,
+    eventId?: string
+  ): ServiceEventSubscribeResolution {
+    const caller = this.pluginById.get(callerId);
+    const callerRuntime = this.runtimeById.get(callerId);
+    if (!caller || callerRuntime?.state === 'disabled') {
+      return { ok: false, kind: 'caller_not_enabled' };
+    }
+    const use = (caller.manifest.services?.uses ?? []).find((u) => u.id === serviceId);
+    if (!use) {
+      return { ok: false, kind: 'service_not_declared' };
+    }
+    const usedEvents = use.events ?? [];
+    if (eventId !== undefined ? !usedEvents.includes(eventId) : usedEvents.length === 0) {
+      return { ok: false, kind: 'event_not_declared' };
+    }
+    const provider = this.analysis.providers.get(serviceId);
+    if (!provider) {
+      return { ok: false, kind: 'provider_missing' };
+    }
+    const decl = provider.declaration;
+    if (!satisfiesGatewayVersionRange(decl.version, use.version)) {
+      return {
+        ok: false,
+        kind: 'version_mismatch',
+        providerId: provider.pluginId,
+        requiredVersion: use.version,
+        providerVersion: decl.version,
+      };
+    }
+    const declaredEvents = decl.events ?? [];
+    const hasEvent =
+      eventId !== undefined
+        ? declaredEvents.some((e) => e.id === eventId)
+        : usedEvents.some((id) => declaredEvents.some((e) => e.id === id));
+    if (!hasEvent) {
+      return { ok: false, kind: 'event_unavailable', providerId: provider.pluginId };
+    }
+    const runtime = this.runtimeById.get(provider.pluginId) ?? { state: 'starting' };
+    if (runtime.state === 'disabled') {
+      return { ok: false, kind: 'provider_disabled', providerId: provider.pluginId, runtime };
+    }
+    if (runtime.state !== 'running') {
+      return { ok: false, kind: 'provider_unavailable', providerId: provider.pluginId, runtime };
+    }
+    return { ok: true, providerId: provider.pluginId, version: decl.version };
   }
 
   resolveCallTarget(

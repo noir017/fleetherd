@@ -154,6 +154,11 @@ type Plugin struct {
 	grantedSet         map[string]bool
 	handlers           map[string]Handler
 	serviceActions     map[string]ServiceActionHandler
+	serviceAuthorizers map[string]ServiceAuthorizeHandler
+	serviceSnapshots   map[string]ServiceSnapshotHandler
+	eventSubs          map[string]*ServiceEventSubscription
+	pendingSubCount    int
+	earlyDelivers      map[string][]EventsDeliverRequest
 	pingHandler        Handler
 	incoming           map[string]*incomingCall
 	outgoing           map[string]*outgoingCall
@@ -220,6 +225,10 @@ func NewPlugin(opts Options) (*Plugin, error) {
 		shutdownGraceTimeout: DefaultShutdownGraceTimeout,
 		handlers:             make(map[string]Handler),
 		serviceActions:       make(map[string]ServiceActionHandler),
+		serviceAuthorizers:   make(map[string]ServiceAuthorizeHandler),
+		serviceSnapshots:     make(map[string]ServiceSnapshotHandler),
+		eventSubs:            make(map[string]*ServiceEventSubscription),
+		earlyDelivers:        make(map[string][]EventsDeliverRequest),
 		pingHandler:          defaultPingHandler,
 		incoming:             make(map[string]*incomingCall),
 		outgoing:             make(map[string]*outgoingCall),

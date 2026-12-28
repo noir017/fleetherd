@@ -333,10 +333,10 @@ event sources and fetch object snapshots:
 
 | Method | Direction | Request `params` | Response `result` |
 | --- | --- | --- | --- |
-| `events.subscribe` | Plugin → Gateway | `{ source: string, object?: string, after?: string }` | `{ subscriptionId: string, cursor: string }` |
+| `events.subscribe` | Plugin → Gateway | `{ source: string, object?: string, event?: string, after?: string }` | `{ subscriptionId: string, cursor: string }` |
 | `events.unsubscribe` | Plugin → Gateway | `{ subscriptionId: string }` | `{ removed: boolean }` |
 | `events.snapshot` | Plugin → Gateway | `{ source: string, object: string }` | `{ data: unknown, cursor: string }` |
-| `events.deliver` | Gateway → Plugin | `{ subscriptionId: string, events: Event[], gap?: { after: string, reason: string } }` | `{}` |
+| `events.deliver` | Gateway → Plugin | `{ subscriptionId: string, events: Event[], gap?: { after: string, reason: string }, ended?: { reason: string } }` | `{}` |
 
 - **Event shape and cursors**: Each event carries `id` (globally unique), `source`, `object`,
   `type`, `at` (ISO-8601 timestamp), `cursor`, and `data`. `cursor` is opaque to plugins (internally
@@ -354,13 +354,18 @@ event sources and fetch object snapshots:
   within `30_000` ms, the gateway resends the exact same batch (preserving event `id`s) up to `3`
   retries (plugins must deduplicate by event `id`), then records a gap and continues.
 - **Bounded queues and gaps**: Each event source keeps a ring buffer of its last `1_000` events;
-  each plugin's outbound queue is capped at `256` events or `1 MiB`. On overflow, the gateway drops
-  all queued events for that subscription and records a gap. If a single serialized event exceeds
-  `MAX_FRAME_BYTES` (1 MiB), that event alone is dropped with a gap without closing the connection.
-  The next `events.deliver` carries `gap: { after, reason }`, where `after` is the last acknowledged
-  cursor (or the `after` passed to `events.subscribe`) and `reason` is one of `queue_overflow`,
-  `cursor_expired`, `generation_mismatch`, `invalid_cursor`, `oversized_event`, or
-  `delivery_failed`.
+- **Bounded queues and gaps**: Each event source keeps a ring buffer of its last `1_000` events
+  (inter-plugin service event sources keep an independent cursor sequence and `1_000`-event ring
+  buffer per `(service, object)` pair); each plugin's outbound queue is capped at `256` events or
+  `1 MiB`. On overflow, the gateway drops all queued events for that subscription and records a gap.
+  If a single serialized event exceeds `MAX_FRAME_BYTES` (1 MiB), that event alone is dropped with a
+  gap without closing the connection. The next `events.deliver` carries `gap: { after, reason }`,
+  where `after` is the last acknowledged cursor (or the `after` passed to `events.subscribe`) and
+  `reason` is one of `queue_overflow`, `cursor_expired`, `generation_mismatch`, `invalid_cursor`,
+  `oversized_event`, `delivery_failed`, or `provider_restarted`. When a subscription is revoked by
+  its provider or terminated because the subscriber was disabled, the gateway sends a terminal
+  `events.deliver` with `ended: { reason }` (`"revoked"` or `"disabled"`) and stops further
+  delivery.
 - **Resume and snapshot catch-up flow**:
   1. On reconnect or recovery, the plugin calls `events.subscribe({ source, object?, after })` with
      its last persisted `cursor`.
@@ -582,4 +587,65 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    error code), duration, and `operationId`—never `params` or `result`.
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/services-call.json`](../protocol/gateway-plugins/v1/payloads/services-call.json)
    provides canonical `services.call`, `services.invoke`, and provider-denied error payloads
+   verified by the gateway, Go SDK, and TypeScript SDK.
+
+ ## 17. Inter-Plugin Event Subscriptions: `services.publish`, `services.authorize`, `services.snapshot`, and `services.revoke`
+
+ Provider plugins granted the `services.provide` capability may publish events declared in their
+ manifest and revoke active subscriptions; subscribers reuse Section 12's `events.subscribe`,
+ `events.unsubscribe`, and `events.snapshot` with `source: "service:<serviceId>"` and a required
+ `object`, sharing A12's bounded queues, gap detection, and cursor catch-up. The gateway stores no
+ authorization grants and shows no confirmation cards; per-resource access is decided live by the
+ provider.
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `services.publish` | Provider → Gateway | `{ service, event, object, id, data }` | `{ id, cursor, deduplicated }` |
+ | `services.authorize` | Gateway → Provider | `{ service, event, object, context }` | `{ allow: boolean }` |
+ | `services.snapshot` | Gateway → Provider | `{ service, object, context }` | `{ data: unknown }` |
+ | `services.revoke` | Provider → Gateway | `{ service, object?, caller? }` | `{ revoked: number }` |
+
+ - **Publishing and deduplication (`services.publish`)**: `service` must be owned by the calling
+   plugin and `event` must be declared in its manifest `services.provides[].events`, otherwise the
+   gateway rejects with `-32008` (`PERMISSION_DENIED`). The gateway keeps the last `1_000` event IDs
+   per `(service, object)`: republishing a seen `id` returns the original `cursor` with
+   `deduplicated: true` without enqueueing or advancing the sequence.
+ - **Per-resource cursors and non-leakage**: Each `(service, object)` maintains an independent cursor
+   sequence and `1_000`-event ring buffer so activity on other resources never causes cursor jumps or
+   buffer evictions. Access denial and missing resources always return the exact same error code and
+   message (`-32008`, `"access denied or resource unavailable"`), leaking nothing through responses,
+   gaps, sequence numbers, or logs.
+ - **Subscription authorization (`services.authorize`)**: On
+   `events.subscribe({ source: "service:<id>", object, event?, after? })`, the gateway requires
+   `object`, checks that the subscriber's manifest `services.uses` declares the service and event,
+   and calls `services.authorize { service, event, object, context }` on the provider (`context`
+   follows Section 16 with gateway-populated `caller`, `chain`, `deadlineMs`, and `callToken`).
+   `{ allow: false }`, any provider error, unimplemented (`-32601`), or a `30_000` ms timeout all
+   count as denial and return the uniform `-32008` error.
+ - **Snapshot catch-up (`services.snapshot`)**: On
+   `events.snapshot({ source: "service:<id>", object })`, the gateway captures the `(service, object)`
+   cursor before calling `services.snapshot { service, object, context }` on the provider. The
+   provider replies `{ data }` or rejects with `-32008` (normalized to the uniform `-32008` error).
+   Events published while waiting for the snapshot remain in the ring buffer so the subscriber can
+   consume only events newer than the snapshot cursor.
+ - **Immediate revocation and race handling (`services.revoke`)**: When a provider calls
+   `services.revoke { service, object?, caller? }`, the gateway immediately removes matching
+   subscriptions, drops queued unsent events, suppresses retries on in-flight batches, and delivers a
+   single terminal `events.deliver({ subscriptionId, events: [], ended: { reason: "revoked" } })`.
+   Any `services.authorize` or `services.snapshot` already in flight when `services.revoke` arrives
+   is invalidated so a late `{ allow: true }` never creates a subscription.
+ - **Reconnects, restarts, and disabling**:
+   - Reconnecting subscribers and gateway restarts always re-run `services.authorize`; if allowed,
+     delivery resumes from `after` or emits a gap; if denied, nothing is delivered.
+   - When a provider exits or becomes unavailable, active subscriptions are retained and paused. Once
+     the provider recovers, the gateway re-runs `services.authorize` for each paused subscription:
+     re-allowed subscriptions receive a `gap: { reason: "provider_restarted" }` to fetch a fresh
+     snapshot and continue; denied ones terminate with `ended: { reason: "revoked" }`.
+   - Disabling a subscriber in configuration or removing its `uses` declaration immediately clears
+     its service subscriptions.
+ - **Slow subscriber isolation**: `services.publish` returns immediately without waiting for
+   subscriber acknowledgements; each subscriber has its own bounded queue so a slow subscriber only
+   triggers its own `queue_overflow` gap.
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/services-events.json`](../protocol/gateway-plugins/v1/payloads/services-events.json)
+   provides canonical publish, authorize, snapshot, revoke, deliver, gap, ended, and denial payloads
    verified by the gateway, Go SDK, and TypeScript SDK.
