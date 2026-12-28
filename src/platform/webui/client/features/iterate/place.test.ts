@@ -31,7 +31,7 @@ afterEach(async () => {
   await settle();
 });
 
-const item = (n: number, state: 'waiting' | 'blocked', note?: string): IteratePanelDetail['shelf'][number] =>
+const item = (n: number, state: 'waiting' | 'accepted' | 'blocked' | 'rework', note?: string): IteratePanelDetail['shelf'][number] =>
   ({ n, title: `Chapter ${n}`, what: `Chapter ${n}`, evidence: '', done: '', verify: '', state, commit: '', changed: [], files: [], reason: 'in the book', doneAt: NOW, unchecked: true, ...(note ? { note } : {}) }) as unknown as IteratePanelDetail['shelf'][number];
 
 describe('an iteration whose jobs are done in place', () => {
@@ -185,5 +185,65 @@ describe('an iteration whose jobs are done in place', () => {
     const pZh = await start(inPlace({ routines, recent }));
     expect(text(pZh.$('[data-it-routine="r1"] [data-it-last]'))).toContain('未交付，待处理');
     expect(text(pZh.$('[data-it-routine="r2"] [data-it-last]'))).toContain('人工放行（未交付）');
+  });
+
+  it('uses entry.item.state wording on a routine last-run line for blocked, accepted, rework, and waiting jobs', async () => {
+    const states = ['blocked', 'accepted', 'rework', 'waiting'] as const;
+    const routines = states.map((s, i) => ({
+      id: `r-${s}`,
+      cron: `0 ${9 + i} * * *`,
+      what: `Routine ${s}`,
+      verify: 'read it',
+      since: 0,
+      last: { planned: NOW - 3_600_000, n: i + 1 },
+    }));
+    const entries = states.map((s, i) => ({
+      n: i + 1,
+      title: `Routine ${s}`,
+      state: 'waiting' as const,
+      source: 'routine' as const,
+      at: NOW,
+      routine: `r-${s}`,
+      check: { need: false, open: false },
+      crossable: false,
+      item: item(i + 1, s),
+    }));
+    const shelf = entries.map((e) => e.item);
+
+    const reopen = async (locale: 'en' | 'zh-CN', detail: IteratePanelDetail): Promise<Page> => {
+      r?.stop();
+      document.body.innerHTML = '';
+      await settle();
+      setLocale(locale);
+      return start(detail);
+    };
+
+    const pBranchEn = await start(sampleIteration({ routines, entries, shelf }));
+    expect(text(pBranchEn.$('[data-it-routine="r-blocked"] [data-it-last]'))).toContain('Job 1 · Did not get into main');
+    expect(text(pBranchEn.$('[data-it-routine="r-blocked"] [data-it-last]'))).not.toContain('waits for you');
+    expect(text(pBranchEn.$('[data-it-routine="r-accepted"] [data-it-last]'))).toContain('Job 2 · Going into main');
+    expect(text(pBranchEn.$('[data-it-routine="r-rework"] [data-it-last]'))).toContain('Job 3 · Being redone, newer code got in its way');
+    expect(text(pBranchEn.$('[data-it-routine="r-waiting"] [data-it-last]'))).toContain('job 4 waits for you');
+
+    const pBranchZh = await reopen('zh-CN', sampleIteration({ routines, entries, shelf }));
+    expect(text(pBranchZh.$('[data-it-routine="r-blocked"] [data-it-last]'))).toContain('第 1 件 · 没能合进 main');
+    expect(text(pBranchZh.$('[data-it-routine="r-blocked"] [data-it-last]'))).not.toContain('等你收');
+    expect(text(pBranchZh.$('[data-it-routine="r-accepted"] [data-it-last]'))).toContain('第 2 件 · 正在合进 main');
+    expect(text(pBranchZh.$('[data-it-routine="r-rework"] [data-it-last]'))).toContain('第 3 件 · 和新代码撞了，正在重做');
+    expect(text(pBranchZh.$('[data-it-routine="r-waiting"] [data-it-last]'))).toContain('第 4 件等你收');
+
+    const pHereEn = await reopen('en', inPlace({ routines, entries, shelf }));
+    expect(text(pHereEn.$('[data-it-routine="r-blocked"] [data-it-last]'))).toContain('Job 1 · Stuck, waiting for you');
+    expect(text(pHereEn.$('[data-it-routine="r-blocked"] [data-it-last]'))).not.toContain('waits for you');
+    expect(text(pHereEn.$('[data-it-routine="r-accepted"] [data-it-last]'))).toContain('Job 2 · Done');
+    expect(text(pHereEn.$('[data-it-routine="r-rework"] [data-it-last]'))).toContain('Job 3 · Goes back to its agent');
+    expect(text(pHereEn.$('[data-it-routine="r-waiting"] [data-it-last]'))).toContain('job 4 waits for you');
+
+    const pHereZh = await reopen('zh-CN', inPlace({ routines, entries, shelf }));
+    expect(text(pHereZh.$('[data-it-routine="r-blocked"] [data-it-last]'))).toContain('第 1 件 · 卡住了，等你处理');
+    expect(text(pHereZh.$('[data-it-routine="r-blocked"] [data-it-last]'))).not.toContain('等你收');
+    expect(text(pHereZh.$('[data-it-routine="r-accepted"] [data-it-last]'))).toContain('第 2 件 · 做完了');
+    expect(text(pHereZh.$('[data-it-routine="r-rework"] [data-it-last]'))).toContain('第 3 件 · 退回去再改');
+    expect(text(pHereZh.$('[data-it-routine="r-waiting"] [data-it-last]'))).toContain('第 4 件等你收');
   });
 });

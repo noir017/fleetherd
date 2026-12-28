@@ -1,5 +1,5 @@
 import type { IterateRoutine } from '../../../../../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelEntry, IteratePanelOp } from '../../../../workbench.js';
+import type { IteratePanelDetail, IteratePanelEntry, IteratePanelItem, IteratePanelOp } from '../../../../workbench.js';
 import { projectPath } from '../../../../../core/project-path.js';
 import { icon } from '../../../icons.js';
 import type { FhDropdownElement } from '../../components/index.js';
@@ -9,7 +9,7 @@ import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { type Again, againOf, cronText, inZone, renderAgain, stamp } from './when.js';
-import { iterateCameTo } from './words.js';
+import { iterateCameTo, trOn } from './words.js';
 
 /** Jobs that come again and again: what is written of one, and the rows they have under what comes next. */
 
@@ -115,7 +115,15 @@ export interface RoutinesView {
 export const routineId = (iteration: string, id: string): string => `it-${iteration}-routine-${id}`;
 
 const IS = { queued: 'iterate.when.isQueued', rough: 'iterate.when.isQueued', candidate: 'iterate.when.isQueued', doing: 'iterate.when.isDoing', waiting: 'iterate.when.isWaiting' } as const satisfies Record<IteratePanelEntry['state'], MessageKey>;
+const ITEM_STATE = { accepted: 'iter.state.accepted', blocked: 'iter.state.blocked', rework: 'iter.state.rework' } as const satisfies Record<Exclude<IteratePanelItem['state'], 'waiting'>, MessageKey>;
 const SKIPPED = { busy: 'iterate.when.skippedBusy', missed: 'iterate.when.skippedMissed', paused: 'iterate.when.skippedPaused' } as const satisfies Record<NonNullable<NonNullable<IterateRoutine['last']>['skipped']>, MessageKey>;
+
+function entryText(entry: IteratePanelEntry, n: number, branch: string | undefined): string {
+  if (entry.state === 'waiting' && entry.item && entry.item.state !== 'waiting') {
+    return `${tr('iter.job', { n })} · ${trOn(branch, ITEM_STATE[entry.item.state])}`;
+  }
+  return tr(IS[entry.state], { n });
+}
 
 /** What came of it the last time: how its job stands or ended, or why there was none. */
 function lastText({ last }: IterateRoutine, { detail, now }: RoutinesView): string {
@@ -123,7 +131,7 @@ function lastText({ last }: IterateRoutine, { detail, now }: RoutinesView): stri
   const { n = 0, planned, skipped } = last;
   const entry = detail.entries.find((e) => e.n === n);
   const over = detail.recent.find((r) => r.key === String(n));
-  const how = skipped ? tr(SKIPPED[skipped], { n }) : entry ? tr(IS[entry.state], { n }) : over ? `${tr('iter.job', { n })} · ${iterateCameTo(over, detail.row.project.branch)}` : tr('iter.job', { n });
+  const how = skipped ? tr(SKIPPED[skipped], { n }) : entry ? entryText(entry, n, detail.row.project.branch) : over ? `${tr('iter.job', { n })} · ${iterateCameTo(over, detail.row.project.branch)}` : tr('iter.job', { n });
   return tr('iterate.when.last', { when: stamp(planned, now, detail.row.tz), how });
 }
 
