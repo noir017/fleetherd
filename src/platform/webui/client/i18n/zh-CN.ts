@@ -457,6 +457,7 @@ export const zhCN = {
   'iter.pause.agent': '有个 agent 用不了',
   'iter.pause.topic': '它的话题被删了',
   'iter.pause.after': '合并后的命令没跑成',
+  'iter.pause.quota': '有 agent 连续 24 小时额度不足',
   'iter.pause.over': '{why}。在这之前就停着了：{before}',
   'iter.wait.machine': '机器连不上',
   'iter.wait.stopped': '你停了它，点「接着做」才继续',

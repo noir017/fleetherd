@@ -204,7 +204,19 @@ const TurnSchema = z
   })
   .strict();
 
-const OwedShape = { turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), gen: z.number().int() };
+const LimitSchema = z
+  .object({
+    why: z.literal('quota'),
+    since: z.number(),
+    tries: z.number().int(),
+    until: z.number(),
+    at: z.number(),
+    unknownMs: z.number().optional(),
+    known: z.literal(true).optional(),
+  })
+  .strict();
+
+const OwedShape = { turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), limit: LimitSchema.optional(), gen: z.number().int() };
 
 const LookSchema = z.discriminatedUnion('when', [
   z.object({ when: z.literal('always'), perDay: z.number().int().optional() }).strict(),
@@ -229,7 +241,8 @@ const RoutineSchema = z
 
 const PAUSES = ['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic'] as const;
 const pauseFor = <W extends string>(why: z.ZodType<W>) => z.object({ why, note: z.string().optional(), at: z.number() }).strict();
-const PauseSchema = pauseFor(z.enum([...PAUSES, 'after']));
+const PAUSES_V6 = [...PAUSES, 'after'] as const;
+const PauseSchema = pauseFor(z.enum([...PAUSES_V6, 'quota']));
 
 const ProjectSchema = z
   .object({ host: z.string().min(1), dir: z.string().min(1), branch: z.string().min(1).optional(), remote: z.string().min(1).optional() })
@@ -366,8 +379,10 @@ const IterationSchema = z
   })
   .strict();
 
-/** Every project had a branch until v4; v5 lacked in-flight rework kinds and `restarted`. */
-const FifthSchema = IterationSchema.extend({ v: z.literal(5) });
+/** Every project had a branch until v4; v5 lacked in-flight rework kinds and `restarted`; v6 lacked `pause.why = 'quota'`. */
+const PauseV6Schema = pauseFor(z.enum(PAUSES_V6));
+const SixthSchema = IterationSchema.extend({ v: z.literal(6), pause: PauseV6Schema.extend({ over: PauseV6Schema.optional() }).optional() });
+const FifthSchema = SixthSchema.extend({ v: z.literal(5) });
 const FourthSchema = FifthSchema.extend({ v: z.literal(4), project: ProjectSchema.required({ branch: true }) });
 const ThirdSchema = FourthSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)).optional() });
 
@@ -410,7 +425,7 @@ const OlderSchema = ThirdSchema.omit({ lines: true, entries: true, pick: true, g
 type _Aligned = [
   z.infer<typeof IterationSchema> extends Iteration ? true : never,
   Iteration extends z.infer<typeof IterationSchema> ? true : never,
-  z.infer<typeof ThirdSchema | typeof FourthSchema | typeof FifthSchema> extends LastIteration ? true : never,
+  z.infer<typeof ThirdSchema | typeof FourthSchema | typeof FifthSchema | typeof SixthSchema> extends LastIteration ? true : never,
   z.infer<typeof OlderSchema> extends OlderIteration ? true : never,
   OlderIteration extends z.infer<typeof OlderSchema> ? true : never,
   z.infer<typeof RecordSchema> extends IterateRecord ? true : never,
@@ -435,8 +450,8 @@ function readState(file: string): Read {
     const older = OlderSchema.safeParse(raw);
     return older.success ? { ok: true, it: fromOlder(older.data), older: { v, bytes } } : unread(older.error, v);
   }
-  if (v === 3 || v === 4 || v === 5) {
-    const last = (v === 3 ? ThirdSchema : v === 4 ? FourthSchema : FifthSchema).safeParse(raw);
+  if (v === 3 || v === 4 || v === 5 || v === 6) {
+    const last = (v === 3 ? ThirdSchema : v === 4 ? FourthSchema : v === 5 ? FifthSchema : SixthSchema).safeParse(raw);
     return last.success ? { ok: true, it: fromLast(last.data), older: { v, bytes } } : unread(last.error, v);
   }
   const parsed = IterationSchema.safeParse(raw);
