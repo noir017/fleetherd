@@ -490,3 +490,149 @@ describe('SIGHUP hot reload', () => {
     expect(process.listenerCount('SIGHUP')).toBe(before);
   });
 });
+
+describe('Daemon gateway plugin lifecycle', () => {
+  function writeTestPlugin(root: string, folder: string, id: string, comment = 'v1'): { dir: string; entryPath: string } {
+    const pDir = path.join(root, folder);
+    fs.mkdirSync(pDir, { recursive: true });
+    const entryPath = path.join(pDir, 'index.mjs');
+    fs.writeFileSync(
+      entryPath,
+      [
+        `// ${comment}`,
+        `import readline from 'node:readline';`,
+        `const rl = readline.createInterface({ input: process.stdin });`,
+        `rl.on('line', (line) => {`,
+        `  if (!line.trim()) return;`,
+        `  const msg = JSON.parse(line);`,
+        `  if (msg.method === 'protocol.initialize') {`,
+        `    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { pluginId: ${JSON.stringify(id)}, pluginVersion: '1.0.0', apiVersion: 1, capabilities: { required: [], optional: [] } } }) + '\\n');`,
+        `  } else if (msg.method === 'protocol.shutdown') {`,
+        `    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');`,
+        `  } else if (msg.method === 'protocol.exit') {`,
+        `    process.exit(0);`,
+        `  }`,
+        `});`,
+      ].join('\n')
+    );
+    fs.writeFileSync(
+      path.join(pDir, 'fleetherd-gateway-plugin.json'),
+      JSON.stringify({
+        id,
+        name: `Plugin ${id}`,
+        version: '1.0.0',
+        apiVersion: 1,
+        entry: { runtime: 'node', path: 'index.mjs' },
+      })
+    );
+    return { dir: pDir, entryPath };
+  }
+
+  function alive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function waitUntil(fn: () => boolean, ms = 4000): Promise<void> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (fn()) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('timed out waiting for daemon plugin state');
+  }
+
+  it('starts enabled plugins on run(), reconciles reloads (replace, cwd rejection, invalid config), and stops on stop()', async () => {
+    const pRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-daemon-plug-'));
+    const p1 = writeTestPlugin(pRoot, 'p1', 'gw-demo');
+    fs.appendFileSync(
+      path.join(dir, 'config.yaml'),
+      `\nplugins:\n  - path: ${JSON.stringify(p1.dir)}\n    enabled: true\n`
+    );
+    const cfg = loadConfig();
+    const adapter = {
+      platformType: 'telegram',
+      capabilities: {
+        streaming: false,
+        buttons: false,
+        threads: false,
+        editMessage: true,
+        deleteMessage: true,
+        typing: false,
+        reactions: false,
+        slashCommands: false,
+        attachments: false,
+        maxMessageLength: 4096,
+      },
+      start: async () => {},
+      stop: async () => {},
+      onMessage: () => {},
+      onButton: () => {},
+      onCommand: () => {},
+      send: async () => 'm1',
+      edit: async () => {},
+      delete: async () => {},
+    } as unknown as PlatformAdapter;
+    const daemon = new Daemon(
+      cfg,
+      new Map([['tg', adapter]]),
+      {
+        create: () => {
+          throw new Error('unexpected agent spawn');
+        },
+      } as unknown as AgentFactory,
+      path.join(dir, 'daemon.sock')
+    );
+    try {
+      await daemon.run();
+      await waitUntil(() => daemon.gatewayPlugins().list().some((s) => s.id === 'gw-demo' && s.state === 'running'));
+      const pid1 = daemon.gatewayPlugins().list().find((s) => s.id === 'gw-demo')!.pid!;
+      expect(alive(pid1)).toBe(true);
+
+      // Invalid config leaves plugin untouched on the same PID.
+      edit('harness: opencode', 'harness: nonsense');
+      expect(daemon.reloadConfig().ok).toBe(false);
+      expect(daemon.gatewayPlugins().list().find((s) => s.id === 'gw-demo')?.pid).toBe(pid1);
+      edit('harness: nonsense', 'harness: opencode');
+
+      // Replace entry file on disk and reload (even without config.yaml changing).
+      writeTestPlugin(pRoot, 'p1', 'gw-demo', 'v2-updated-entry-with-more-bytes');
+      const replaceRes = daemon.reloadConfig();
+      expect(replaceRes.ok).toBe(true);
+      expect(replaceRes.summary).toContain('plugins: restarting gw-demo');
+      await daemon.gatewayPlugins().whenIdle();
+      await waitUntil(() => {
+        const s = daemon.gatewayPlugins().list().find((x) => x.id === 'gw-demo');
+        return s?.state === 'running' && s.pid !== pid1;
+      });
+      const pid2 = daemon.gatewayPlugins().list().find((s) => s.id === 'gw-demo')!.pid!;
+      expect(alive(pid1)).toBe(false);
+      expect(alive(pid2)).toBe(true);
+
+      // Adding an agent cwd enclosing the plugin dir rejects and stops it.
+      edit('  - id: dumb', `  - id: ws\n    harness: claude\n    cwd: ${JSON.stringify(pRoot)}\n  - id: dumb`);
+      const rejectRes = daemon.reloadConfig();
+      expect(rejectRes.ok).toBe(true);
+      expect(rejectRes.summary).toContain('stopping gw-demo');
+      expect(rejectRes.summary).toContain('rejected');
+      await daemon.gatewayPlugins().whenIdle();
+      expect(alive(pid2)).toBe(false);
+      expect(daemon.gatewayPlugins().list().find((s) => s.path === p1.dir)?.state).toBe('rejected');
+
+      // Remove enclosing agent cwd -> starts again, then Daemon.stop() stops it cleanly.
+      edit(`  - id: ws\n    harness: claude\n    cwd: ${JSON.stringify(pRoot)}\n`, '');
+      daemon.reloadConfig();
+      await waitUntil(() => daemon.gatewayPlugins().list().some((s) => s.id === 'gw-demo' && s.state === 'running'));
+      const pid3 = daemon.gatewayPlugins().list().find((s) => s.id === 'gw-demo')!.pid!;
+      await daemon.stop();
+      expect(alive(pid3)).toBe(false);
+    } finally {
+      await daemon.stop();
+      fs.rmSync(pRoot, { recursive: true, force: true });
+    }
+  });
+});

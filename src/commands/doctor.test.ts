@@ -293,7 +293,7 @@ describe('commands/doctor i18n', () => {
       expect(gwLine).toContain('demo-gw@0.2.0 ✓');
       expect(gwLine).toContain(`${disabledPlugin} (disabled)`);
       expect(gwLine).toContain('gateway OS account');
-      expect(gwLine).toContain('does not start gateway plugins yet');
+      expect(gwLine).not.toContain('does not start gateway plugins yet');
       expect(logs.join('\n')).not.toContain('top-secret-plugin-value-5555');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

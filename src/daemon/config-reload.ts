@@ -1,4 +1,5 @@
 import { findAgent, type AgentDef, type Config, type PermissionLevel, type UserConfig } from '../config/schema.js';
+import type { PluginReconcilePlan } from './plugins/supervisor.js';
 
 /**
  * Applying an edited config.yaml to the running daemon (`/reload`, `fleetherd reload`) — the pure
@@ -71,7 +72,8 @@ const RELOAD_KIND = {
   locale: 'live',
   // Live: read when a connect agent session starts (`connectMeta`).
   projectInstructions: 'live',
-  // Live: read by trusted-plugin resolution on demand (this version does not spawn gateway plugins yet).
+  // Live: Daemon.reloadConfig re-runs resolveTrustedGatewayPlugins on every reload (including when
+  // agent cwds or files.roots change) and reconciles plugin processes via GatewayPluginSupervisor.
   plugins: 'live',
 } as const satisfies Record<keyof UserConfig, 'ignore' | 'restart' | 'agents' | 'live'>;
 
@@ -194,9 +196,13 @@ export function describeReload(
   d: ConfigDiff,
   respawn: RespawnCounts,
   envChanges: string[],
-  warnings: string[] = []
+  warnings: string[] = [],
+  plugins?: PluginReconcilePlan
 ): string {
-  if (isEmptyDiff(d) && envChanges.length === 0) return 'config.yaml reloaded: nothing changed.';
+  const pluginParts = formatPluginPlan(plugins);
+  if (isEmptyDiff(d) && envChanges.length === 0 && pluginParts.length === 0) {
+    return 'config.yaml reloaded: nothing changed.';
+  }
   const lines = ['config.yaml reloaded.'];
   const agents = [
     d.agentsAdded.length ? `added ${d.agentsAdded.join(', ')}` : '',
@@ -208,6 +214,7 @@ export function describeReload(
   if (applied.length) lines.push(`- applied: ${applied.join(', ')}`);
   // Names only: a value from .env is usually a secret, and this text goes into a chat.
   if (envChanges.length) lines.push(`- .env: ${envChanges.join(', ')}`);
+  if (pluginParts.length) lines.push(`- plugins: ${pluginParts.join('; ')}`);
   const moved = [
     respawn.now ? `${respawn.now} restart their agent on the next message` : '',
     respawn.afterTurn ? `${respawn.afterTurn} after the turn now running` : '',
@@ -217,6 +224,21 @@ export function describeReload(
   if (d.restartNeeded.length) lines.push(`- needs a daemon restart to take effect: ${d.restartNeeded.join(', ')}`);
   for (const w of warnings) lines.push(`- ⚠️ ${w}`);
   return lines.join('\n');
+}
+
+function formatPluginPlan(plugins: PluginReconcilePlan | undefined): string[] {
+  if (!plugins) return [];
+  const parts: string[] = [];
+  if (plugins.starting.length) parts.push(`starting ${plugins.starting.join(', ')}`);
+  if (plugins.restarting.length) parts.push(`restarting ${plugins.restarting.join(', ')}`);
+  if (plugins.stopping.length) parts.push(`stopping ${plugins.stopping.join(', ')}`);
+  if (plugins.rejected.length) {
+    const list = plugins.rejected
+      .map((r) => `${r.id ?? r.path} (${r.reason})`)
+      .join(', ');
+    parts.push(`rejected ${list}`);
+  }
+  return parts;
 }
 
 /** The `hosts:` entry an agent runs on, for comparing two configs. */

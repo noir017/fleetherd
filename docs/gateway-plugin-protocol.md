@@ -2,14 +2,13 @@
 
 English | [简体中文](zh-CN/gateway-plugin-protocol.md)
 
-**Not wired yet; the gateway does not launch plugins yet.** This document specifies the v1 wire
-protocol between the Fleetherd gateway and out-of-process gateway plugins (see
-[the design plan](super-agent-plan.md) §3 and task A01 in
-[the task backlog](super-agent-tasks.md)). The Go SDK lives in
-[`sdk/go/`](../sdk/go/README.md) with a runnable echo example in
-[`examples/gateway-go/`](../examples/gateway-go/README.md), both verified against the shared
-fixtures in [`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md). The
-TypeScript SDK and the gateway-side plugin launcher will be completed in subsequent tasks.
+This document specifies the v1 wire protocol between the Fleetherd gateway and out-of-process
+gateway plugins (see [the design plan](super-agent-plan.md) §3 and task A01 in
+[the task backlog](super-agent-tasks.md)). Enabled plugins configured under `plugins:` in
+`config.yaml` are launched and supervised by the gateway using this protocol (see
+[Gateway Plugins](gateway-plugins.md)). The Go SDK lives in [`sdk/go/`](../sdk/go/README.md) with a
+runnable echo example in [`examples/gateway-go/`](../examples/gateway-go/README.md), both verified
+against the shared fixtures in [`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md).
 
 ## 1. Transport, Framing, and Limits
 

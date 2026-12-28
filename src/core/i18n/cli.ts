@@ -117,7 +117,7 @@ export const en = {
   'doctor.detail.configUnavailablePlugins': 'config unavailable, cannot check gateway plugins',
   'doctor.detail.gatewayPluginsNone': 'none configured',
   'doctor.detail.gatewayPluginsList':
-    '{count} registered — {list}. Security: plugins execute code as the gateway OS account; a separate process only isolates crashes and does not prevent file or network access as that account. Note: this version does not start gateway plugins yet',
+    '{count} registered — {list}. Security: plugins execute code as the gateway OS account; a separate process only isolates crashes and does not prevent file or network access as that account',
   'doctor.detail.gatewayPluginEnabled': '{path} (enabled, {id}@{version} ✓)',
   'doctor.detail.gatewayPluginDisabled': '{path} (disabled)',
   'doctor.detail.gatewayPluginRejected': '{path} (enabled, ✗ {reason})',
@@ -311,7 +311,7 @@ export const zhCN: DictOf<typeof en> = {
   'doctor.detail.configUnavailablePlugins': '配置不可用，无法检查网关插件',
   'doctor.detail.gatewayPluginsNone': '未配置',
   'doctor.detail.gatewayPluginsList':
-    '已登记 {count} 个 — {list}。安全提示：插件以运行网关的账户身份执行代码，独立进程只隔离崩溃，挡不住它读写该账户的文件和网络。提示：本版不会启动网关插件',
+    '已登记 {count} 个 — {list}。安全提示：插件以运行网关的账户身份执行代码，独立进程只隔离崩溃，挡不住它读写该账户的文件和网络',
   'doctor.detail.gatewayPluginEnabled': '{path}（已启用，{id}@{version} ✓）',
   'doctor.detail.gatewayPluginDisabled': '{path}（已禁用）',
   'doctor.detail.gatewayPluginRejected': '{path}（已启用，✗ {reason}）',

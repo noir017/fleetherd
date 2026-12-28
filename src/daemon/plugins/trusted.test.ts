@@ -326,7 +326,7 @@ describe('daemon/plugins/trusted — checkGatewayPlugins (doctor)', () => {
     expect(en.detail).toContain(`${disabled} (disabled)`);
     expect(en.detail).toContain('not accessible');
     expect(en.detail).toContain('gateway OS account');
-    expect(en.detail).toContain('does not start gateway plugins yet');
+    expect(en.detail).not.toContain('does not start gateway plugins yet');
 
     const zh = checkGatewayPlugins(cfg, 'zh-CN', '4.2.0', { homeDir: path.join(root, 'home') });
     expect(zh.ok).toBe(true);
@@ -334,6 +334,6 @@ describe('daemon/plugins/trusted — checkGatewayPlugins (doctor)', () => {
     expect(zh.detail).toContain('good-gw@1.5.0 ✓');
     expect(zh.detail).toContain(`${disabled}（已禁用）`);
     expect(zh.detail).toContain('独立进程只隔离崩溃');
-    expect(zh.detail).toContain('本版不会启动网关插件');
+    expect(zh.detail).not.toContain('本版不会启动网关插件');
   });
 });

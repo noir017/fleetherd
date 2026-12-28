@@ -2,8 +2,6 @@
 
 English | [简体中文](zh-CN/gateway-plugins.md)
 
-> **Not started yet.** You can register and validate gateway plugins in `config.yaml` and inspect them with `fleetherd doctor`, but this version does not spawn any plugin processes yet.
-
 Gateway plugins run as separate local processes that talk to `fleetherd` over stdio JSON-RPC. They are distinct from [Web UI plugins](webui-plugins.md) (`fleetherd-plugin.json`); a single directory may contain both manifests without interfering with each other.
 
 ## Configuration and trust
@@ -21,7 +19,14 @@ plugins:
 - **Only `config.yaml` may configure or enable plugins**: `/setting plugins` is refused, and no web route, reverse command, or MCP tool can install or enable plugins.
 - **Forbidden directories**: enabled plugins placed inside any Web UI instance's `files.roots`, any local agent's `cwd`, or `~/.fleetherd/agents/<id>` (including via symlinks) are rejected. A bad or incompatible entry is rejected with a reason and does not block other plugins or gateway startup.
 - **Duplicate IDs**: if two enabled entries declare the same `id`, the earlier entry wins and the later one is rejected.
-- **What trust means**: enabling a gateway plugin trusts it to execute code as the OS account running `fleetherd`. A separate process only isolates crashes and does not stop the plugin from reading or writing that account's files or using the network. `fleetherd doctor` lists every registered entry, its status, this trust warning, and a note that this version does not start plugins yet.
+- **What trust means**: enabling a gateway plugin trusts it to execute code as the OS account running `fleetherd`. A separate process only isolates crashes and does not stop the plugin from reading or writing that account's files or using the network. `fleetherd doctor` lists every registered entry, its status, and this trust warning.
+
+## Lifecycle, updates, environment, and logs
+
+- **When plugins start and stop**: enabled plugins are launched asynchronously after platforms and the IPC server are up, so a slow or failing plugin never blocks gateway startup or other plugins. On `/reload` (or `SIGHUP`), `fleetherd` re-validates all entries — including against newly added agent `cwd` or Web UI `files.roots` — starts newly enabled plugins, stops removed, disabled, or newly rejected ones, and leaves unchanged plugins running. On gateway shutdown (`SIGTERM`/`SIGINT`), all plugins stop in parallel with the rest of shutdown (`protocol.shutdown`, `protocol.exit`, then `SIGTERM` and `SIGKILL` after grace periods). During a restart handover, plugins are not carried over: the old daemon stops them and the new daemon starts them again.
+- **Applying a new plugin version**: replace the plugin files (manifest or entry file) on disk and run `/reload` (or `fleetherd reload`). When the plugin directory, manifest content, entry path, or entry file modification time or size changes, the gateway stops the old process, waits for it to exit, and starts the new one. Unchanged plugins keep running with the same PID.
+- **Environment variables visible to plugins**: plugins receive a minimal allowlist instead of inheriting the gateway's full `process.env` — `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `TZ`, `TMPDIR`, and `LC_*` (plus `SystemRoot`, `ComSpec`, `PATHEXT`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA`, and `LOCALAPPDATA` on Windows). Any environment variable referenced via `${VAR}` in `config.yaml` is excluded, and gateway session tokens or unrelated secrets are never passed.
+- **Where to view logs**: plugin `stderr` lines and lifecycle events are redacted and written to the gateway log with a `[plugin:<id>]` prefix — visible in standard output and in the daemon log files under `<configDir>/logs/`.
 
 ## Manifest (`fleetherd-gateway-plugin.json`)
 

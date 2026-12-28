@@ -2,7 +2,7 @@
 
 [English](../gateway-plugin-protocol.md) | 简体中文
 
-**尚未接线，网关目前还不会启动插件。** 本文定稿 Fleetherd 网关与独立进程网关插件之间的 v1 线协议（依据[设计稿](super-agent-plan.md)第 3 节与[迭代任务清单](super-agent-tasks.md) A01）。Go SDK 已位于 [`sdk/go/`](../../sdk/go/README.md)，配套回显示例位于 [`examples/gateway-go/`](../../examples/gateway-go/README.md)，均按 [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md) 的共用样例验证。TypeScript SDK 与网关侧启动接线将在后续任务中补齐。
+本文定稿 Fleetherd 网关与独立进程网关插件之间的 v1 线协议（依据[设计稿](super-agent-plan.md)第 3 节与[迭代任务清单](super-agent-tasks.md) A01）。网关已按本协议启动和管理在 `config.yaml` 的 `plugins:` 中启用的本地插件（详见[网关插件](gateway-plugins.md)）。Go SDK 已位于 [`sdk/go/`](../../sdk/go/README.md)，配套回显示例位于 [`examples/gateway-go/`](../../examples/gateway-go/README.md)，均按 [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md) 的共用样例验证。
 
 ## 1. 传输、分帧与上限
 
