@@ -1,0 +1,374 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { secrets } from '../../config/redact.js';
+import type { Locale } from '../../core/i18n/index.js';
+import { tPlugins } from '../../core/i18n/plugins.js';
+import type {
+  GatewayPluginDetail,
+  GatewayPluginListItem,
+  GatewayPluginLogsResult,
+  GatewayPluginSettingItem,
+  GatewayPluginSettingsUpdateInput,
+  GatewayPluginSettingsUpdateResult,
+  GatewayPluginSettingsView,
+  GatewayPluginsPanel,
+} from '../../platform/workbench.js';
+import { PLUGIN_LOG_MAX_LINES, redactPluginLog } from './plugin-logs.js';
+import type {
+  PluginSettingViewItem,
+  PluginSettingsUpdateResult,
+  PluginSettingsView,
+} from './settings.js';
+import type { GatewayPluginSnapshot, GatewayPluginSupervisor } from './supervisor.js';
+
+export const DEFAULT_GATEWAY_PLUGIN_LOG_LIMIT = 200;
+
+export interface GatewayPluginsPanelOptions {
+  readonly locale?: () => Locale;
+  readonly redact?: (text: string) => string;
+}
+
+interface ResolvedPluginEntry {
+  readonly id: string;
+  readonly snapshot: GatewayPluginSnapshot;
+}
+
+const UNIX_ABS_PATH_RE = /(^|[\s"'(\[:=])(\/(?:[^\s"'()[\],;:]+\/)+[^\s"'()[\],;:]+)/g;
+const HOME_REL_PATH_RE = /(^|[\s"'(\[:=])(~\/[^\s"'()[\],;:]+)/g;
+const WIN_ABS_PATH_RE = /(^|[\s"'(\[:=])([A-Za-z]:\\[^\s"'()[\],;:]+)/g;
+
+export function dirLastSegment(rawPath: string): string {
+  const trimmed = rawPath.trim().replace(/[\\/]+$/g, '');
+  if (!trimmed) return '';
+  const parts = trimmed.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? '';
+}
+
+export function stableFallbackPluginId(rawPath: string, occurrence = 1): string {
+  const hash = crypto.createHash('sha256').update(rawPath).digest('hex').slice(0, 12);
+  return occurrence > 1 ? `unidentified:${hash}-${occurrence}` : `unidentified:${hash}`;
+}
+
+function replaceKnownPath(text: string, candidate: string, replacement: string): string {
+  if (!candidate || candidate === replacement) return text;
+  return text.includes(candidate) ? text.replaceAll(candidate, replacement) : text;
+}
+
+export function sanitizePanelText(
+  text: string,
+  knownPath: string | undefined,
+  redact: (value: string) => string = secrets.redact
+): string {
+  let out = redactPluginLog(text, redact);
+  if (knownPath) {
+    const label = dirLastSegment(knownPath) || '<path>';
+    const candidates = [knownPath, path.resolve(knownPath)].sort((a, b) => b.length - a.length);
+    for (const candidate of candidates) {
+      out = replaceKnownPath(out, candidate, label);
+    }
+  }
+  out = out.replace(UNIX_ABS_PATH_RE, (_m, prefix: string, p: string) => `${prefix}${dirLastSegment(p) || '<path>'}`);
+  out = out.replace(HOME_REL_PATH_RE, (_m, prefix: string, p: string) => `${prefix}${dirLastSegment(p) || '<path>'}`);
+  out = out.replace(WIN_ABS_PATH_RE, (_m, prefix: string, p: string) => `${prefix}${dirLastSegment(p) || '<path>'}`);
+  return out;
+}
+
+function toSettingItem(
+  item: PluginSettingViewItem,
+  redact: (value: string) => string
+): GatewayPluginSettingItem {
+  const decl = item.declaration;
+  const base = {
+    key: item.key,
+    title: decl.title,
+    ...(decl.description !== undefined ? { description: decl.description } : {}),
+    group: item.group,
+    type: decl.type,
+    isDefault: item.isDefault,
+    ...(item.invalidStored ? { invalidStored: true } : {}),
+    ...(item.invalidReason !== undefined
+      ? { invalidReason: sanitizePanelText(item.invalidReason, undefined, redact) }
+      : {}),
+  };
+
+  if (item.secret) {
+    return {
+      ...base,
+      secret: true,
+      secretSet: item.secretState === 'set',
+      secretState: item.secretState ?? 'unset',
+      ...(item.envVar !== undefined ? { envVar: item.envVar } : {}),
+    };
+  }
+
+  return {
+    ...base,
+    secret: false,
+    ...(item.value !== undefined ? { value: item.value as string | number | boolean } : {}),
+    ...(decl.default !== undefined ? { default: decl.default as string | number | boolean } : {}),
+    ...('enum' in decl && decl.enum !== undefined ? { enum: [...decl.enum] } : {}),
+    ...('min' in decl && decl.min !== undefined ? { min: decl.min } : {}),
+    ...('max' in decl && decl.max !== undefined ? { max: decl.max } : {}),
+  };
+}
+
+function toSettingsView(
+  view: PluginSettingsView,
+  redact: (value: string) => string
+): GatewayPluginSettingsView {
+  return {
+    revision: view.revision,
+    groups: view.groups.map((g) => ({
+      name: g.name,
+      items: g.items.map((item) => toSettingItem(item, redact)),
+    })),
+  };
+}
+
+function resolveEntries(supervisor: GatewayPluginSupervisor): ResolvedPluginEntry[] {
+  const seenFallbackPaths = new Map<string, number>();
+  return supervisor.list().map((snapshot) => {
+    if (snapshot.id) {
+      return { id: snapshot.id, snapshot };
+    }
+    const count = (seenFallbackPaths.get(snapshot.path) ?? 0) + 1;
+    seenFallbackPaths.set(snapshot.path, count);
+    return { id: stableFallbackPluginId(snapshot.path, count), snapshot };
+  });
+}
+
+function toListItem(
+  entry: ResolvedPluginEntry,
+  settingsView: PluginSettingsView | undefined,
+  redact: (value: string) => string
+): GatewayPluginListItem {
+  const { id, snapshot } = entry;
+  const dirName = dirLastSegment(snapshot.path);
+  const rawReason = snapshot.disabledReason ?? snapshot.reason;
+  const reason =
+    rawReason !== undefined ? sanitizePanelText(rawReason, snapshot.path, redact) : undefined;
+  const needsAttention =
+    snapshot.state === 'rejected' ||
+    (snapshot.state === 'disabled' && snapshot.disabledReason !== undefined);
+
+  return {
+    id,
+    dirName,
+    name: snapshot.name ?? (dirName || id),
+    ...(snapshot.version !== undefined ? { version: snapshot.version } : {}),
+    state: snapshot.state,
+    ...(reason !== undefined ? { reason } : {}),
+    failureCount: snapshot.failureCount ?? 0,
+    ...(snapshot.nextRetryAt !== undefined ? { nextRetryAt: snapshot.nextRetryAt } : {}),
+    capabilities: {
+      declared: {
+        required: [...(snapshot.declaredCapabilities?.required ?? [])],
+        optional: [...(snapshot.declaredCapabilities?.optional ?? [])],
+      },
+      granted: [...(snapshot.capabilities ?? [])],
+    },
+    hasSettings: (settingsView?.items.length ?? 0) > 0,
+    needsAttention,
+    updatedAt: snapshot.updatedAt,
+  };
+}
+
+function mapSavedMessage(
+  result: Extract<PluginSettingsUpdateResult, { ok: true }>,
+  locale: Locale,
+  redact: (value: string) => string
+): string {
+  switch (result.status) {
+    case 'applied':
+      return tPlugins(locale, 'savedApplied');
+    case 'saved_restart_required':
+      {
+        const reason = result.reason;
+        switch (reason) {
+        case 'unsupported':
+          return tPlugins(locale, 'savedRestartUnsupported');
+        case 'not_running':
+          return tPlugins(locale, 'savedRestartNotRunning');
+        case 'disconnected':
+          return tPlugins(locale, 'savedRestartDisconnected');
+        default: {
+          const _exhaustive: never = reason;
+          return _exhaustive;
+        }
+      }
+      }
+    case 'saved_unconfirmed':
+      {
+        const reason = result.reason;
+        switch (reason) {
+        case 'timeout':
+          return tPlugins(locale, 'savedUnconfirmedTimeout');
+        case 'error':
+          return tPlugins(locale, 'savedUnconfirmedError', {
+            detail: sanitizePanelText(result.message, undefined, redact),
+          });
+        default: {
+          const _exhaustive: never = reason;
+          return _exhaustive;
+        }
+      }
+      }
+    default: {
+      const _exhaustive: never = result;
+      return _exhaustive;
+    }
+  }
+}
+
+function mapUpdateResult(
+  result: PluginSettingsUpdateResult,
+  updatedView: PluginSettingsView | undefined,
+  locale: Locale,
+  knownPath: string,
+  redact: (value: string) => string
+): GatewayPluginSettingsUpdateResult {
+  if (result.ok) {
+    const settings = updatedView ? toSettingsView(updatedView, redact) : undefined;
+    const message = mapSavedMessage(result, locale, redact);
+    if (result.status === 'applied') {
+      return {
+        ok: true,
+        status: 'applied',
+        revision: result.revision,
+        message,
+        ...(settings ? { settings } : {}),
+      };
+    }
+    if (result.status === 'saved_restart_required') {
+      return {
+        ok: true,
+        status: 'saved_restart_required',
+        reason: result.reason,
+        revision: result.revision,
+        message,
+        ...(settings ? { settings } : {}),
+      };
+    }
+    return {
+      ok: true,
+      status: 'saved_unconfirmed',
+      reason: result.reason,
+      revision: result.revision,
+      message,
+      ...(settings ? { settings } : {}),
+    };
+  }
+
+  switch (result.code) {
+    case 'unknown_plugin':
+      return { ok: false, status: 404, code: 'unknown_plugin', error: tPlugins(locale, 'notFound') };
+    case 'revision_mismatch':
+      return {
+        ok: false,
+        status: 409,
+        code: 'revision_mismatch',
+        revision: result.currentRevision,
+        error: tPlugins(locale, 'revisionMismatch', { revision: result.currentRevision }),
+      };
+    case 'validation_failed': {
+      const errors = result.errors.map((e) => ({
+        key: e.key,
+        error: sanitizePanelText(e.reason, knownPath, redact),
+      }));
+      const detail = errors.map((e) => `${e.key}: ${e.error}`).join('; ');
+      return {
+        ok: false,
+        status: 422,
+        code: 'validation_failed',
+        revision: result.revision,
+        errors,
+        error: tPlugins(locale, 'validationFailed', { detail }),
+      };
+    }
+    case 'plugin_rejected': {
+      const detail = sanitizePanelText(result.pluginError, knownPath, redact);
+      return {
+        ok: false,
+        status: 422,
+        code: 'plugin_rejected',
+        statusDetail: 'rejected_by_plugin',
+        revision: result.revision,
+        error: tPlugins(locale, 'pluginRejected', { detail }),
+      };
+    }
+    default: {
+      const _exhaustive: never = result;
+      return _exhaustive;
+    }
+  }
+}
+
+export function buildGatewayPluginsPanel(
+  supervisor: GatewayPluginSupervisor,
+  options: GatewayPluginsPanelOptions = {}
+): GatewayPluginsPanel {
+  const redact = options.redact ?? secrets.redact;
+  const defaultLocale = (): Locale => options.locale?.() ?? 'en';
+
+  const findEntry = (id: string): ResolvedPluginEntry | undefined =>
+    resolveEntries(supervisor).find((e) => e.id === id);
+
+  return {
+    list(): GatewayPluginListItem[] {
+      return resolveEntries(supervisor).map((entry) => {
+        const view = entry.snapshot.id ? supervisor.viewSettings(entry.snapshot.id) : undefined;
+        return toListItem(entry, view, redact);
+      });
+    },
+
+    detail(id: string): GatewayPluginDetail | undefined {
+      const entry = findEntry(id);
+      if (!entry) return undefined;
+      const view = entry.snapshot.id ? supervisor.viewSettings(entry.snapshot.id) : undefined;
+      const plugin = toListItem(entry, view, redact);
+      return {
+        plugin,
+        ...(view ? { settings: toSettingsView(view, redact) } : {}),
+      };
+    },
+
+    async updateSettings(
+      id: string,
+      input: GatewayPluginSettingsUpdateInput
+    ): Promise<GatewayPluginSettingsUpdateResult> {
+      const locale = input.locale ?? defaultLocale();
+      const entry = findEntry(id);
+      if (!entry) {
+        return { ok: false, status: 404, code: 'unknown_plugin', error: tPlugins(locale, 'notFound') };
+      }
+      if (!entry.snapshot.id || !supervisor.viewSettings(entry.snapshot.id)) {
+        return {
+          ok: false,
+          status: 422,
+          code: 'validation_failed',
+          revision: 0,
+          errors: [],
+          error: tPlugins(locale, 'noSettings'),
+        };
+      }
+      const res = await supervisor.updateSettings(entry.snapshot.id, {
+        revision: input.revision,
+        ...(input.set !== undefined ? { set: input.set } : {}),
+        ...(input.unset !== undefined ? { unset: input.unset } : {}),
+      });
+      const updatedView = res.ok ? supervisor.viewSettings(entry.snapshot.id) : undefined;
+      return mapUpdateResult(res, updatedView, locale, entry.snapshot.path, redact);
+    },
+
+    logs(id: string, limit = DEFAULT_GATEWAY_PLUGIN_LOG_LIMIT): GatewayPluginLogsResult | undefined {
+      const entry = findEntry(id);
+      if (!entry) return undefined;
+      const clamped = Math.max(1, Math.min(PLUGIN_LOG_MAX_LINES, Math.floor(limit)));
+      const rawEntries = entry.snapshot.id ? supervisor.recentLogs(entry.snapshot.id, clamped) : [];
+      return {
+        pluginId: id,
+        entries: rawEntries.map((e) => ({ ts: e.ts, line: e.line, truncated: e.truncated })),
+      };
+    },
+  };
+}

@@ -50,6 +50,7 @@ import { LOG_STAMP_RE } from '../../core/schedule.js';
 import type { InstructionsPanel, InstructionsTarget } from '../workbench.js';
 import { ASSET_FILE, loadAssets, type WebAssets } from './assets.js';
 import { SESSION_COOKIE, readCookie, sessionCookie, type WebAuth } from './auth.js';
+import { gatewayPluginRoutes } from './gateway-plugin-routes.js';
 import { ICON_PNG, ICON_SVG, renderManifest } from './manifest.js';
 import { servePage, type BootPluginEntry, type PageAssets } from './page.js';
 import { isPathWithin, pluginMimeType, type LoadedPluginEntry } from './plugins/loader.js';
@@ -618,6 +619,9 @@ const GUARDED: Route[] = [
   { method: 'GET', path: '/api/instructions/refs', run: instructionsRefs },
   { method: 'GET', path: '/api/instructions/read', run: instructionsRead },
   { method: 'POST', path: '/api/instructions/write', run: instructionsWrite },
+  // Gateway plugin status, logs, and settings (security invariant 12): mounted before
+  // `/api/plugins/` so external web UI plugin routes remain last in `GUARDED`.
+  ...gatewayPluginRoutes({ send, readBody }),
   // Server-side plugin API routes: strictly namespaced under `/api/plugins/<id>/` behind
   // GUARDED auth + same-origin checks, listed last so plugins can never shadow built-in routes
   // (security invariant 12).
@@ -1083,7 +1087,9 @@ function openStream(req: IncomingMessage, res: ServerResponse, instance: WebuiIn
       gz.flush(zlibConstants.Z_SYNC_FLUSH);
     },
     end: () => {
-      if (!cut) (gz ?? res).end();
+      if (cut) return;
+      cut = true;
+      (gz ?? res).end();
     },
   };
 }
@@ -2420,7 +2426,8 @@ async function readBody<T>(
   req: IncomingMessage,
   res: ServerResponse,
   schema: Parameters<typeof parseBody<T>>[0],
-  logRefusals = false
+  logRefusals = false,
+  maxBytes = MAX_BODY_BYTES
 ): Promise<T | undefined> {
   const refused = (why: string): void => {
     if (logRefusals) logRefused(req, `refused — ${why}`);
@@ -2432,7 +2439,7 @@ async function readBody<T>(
     send(req, res, 415, { error: 'expected application/json' });
     return undefined;
   }
-  const body = await readRaw(req, res, refused);
+  const body = await readRaw(req, res, refused, maxBytes);
   if (!body) return undefined;
   let raw: unknown;
   try {

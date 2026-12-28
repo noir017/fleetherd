@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { AgentDef, Config } from '../config/schema.js';
 import type { ConversationRef } from '../core/conversation.js';
+import { localeOf } from '../core/i18n/index.js';
 import { ScheduleRefusalError } from '../core/schedule.js';
 import type { HistoryStore } from '../history/store.js';
 import type {
@@ -26,6 +27,8 @@ import { standingInstructions } from './instructions.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
+import { buildGatewayPluginsPanel } from './plugins/panel.js';
+import type { GatewayPluginSupervisor } from './plugins/supervisor.js';
 import type { ReviewService } from './review.js';
 import { remoteHosts } from './remote-hosts.js';
 import { buildReviewPanel } from './review-panel.js';
@@ -48,6 +51,7 @@ export interface WorkbenchWiringDeps {
   readonly registry: ConversationRegistry;
   readonly schedules: ScheduleService | undefined;
   readonly iterates?: IterateService;
+  readonly plugins?: GatewayPluginSupervisor;
   readonly history: HistoryStore | undefined;
   readonly reviews: ReviewService | undefined;
   readonly reviewState: ReviewStateStore | undefined;
@@ -75,6 +79,12 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useScheduleLookup((ref) => (deps.schedules?.targets(ref) ?? false) || (deps.iterates?.topics.owns(ref) ?? false));
   wb.useQuietGone?.((ref) => deps.registry.forgetUnused(ref));
   if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
+  if (deps.plugins) {
+    wb.useGatewayPlugins?.(buildGatewayPluginsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
+    if (wb.gatewayPluginsChanged) {
+      deps.plugins.subscribe(() => wb.gatewayPluginsChanged?.());
+    }
+  }
 
   const schedulePanel = buildSchedulePanel(deps);
   if (schedulePanel) wb.useSchedulePanel(schedulePanel);

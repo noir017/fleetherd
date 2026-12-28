@@ -3251,6 +3251,7 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
       if (agents) state.launchCache.takeAgents(agents, true);
       else state.launchCache.clearAgents();
     },
+    'gateway-plugins-changed': () => {},
     topics: () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topics' }>),
     'topic-rows': () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topic-rows' }>),
     resumed: () => handleResumedEvent(rt, ev as Extract<WebEvent, { t: 'resumed' }>),
