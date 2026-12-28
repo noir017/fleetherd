@@ -490,18 +490,15 @@ three agents. It is written down at the end of every turn.
 ### Asking for a job from anywhere
 
 You need not go to the iteration to put something on its list. Say it to the agent you are talking with, in any topic: *put
-that on the list of the iteration, first*. It tells the main agent with
-[`sessions send`](conversation-history.md#sending-to-another-session), and that one does what it can do for you too: add a
-job, move it, cross off what an agent added, pause.
+that on the list of the iteration, first*. It can update the list directly with `fleetherd iterate add | move | decline | pause --id <id>`
+(with `--each` on `add` to add one job per line), without waking the main agent, or tell the main agent with
+[`sessions send`](conversation-history.md#sending-to-another-session) when a discussion is needed.
 
-- In a turn you started, or wrote into, it goes like any message to another conversation: at once with
-  `delegation.confirm: false`, and your agent's topic says that it was sent; otherwise after your tap on a card.
-- Out of a scheduled run, or from a sub-agent, it waits for your tap under `true` or `'first'`, and sends directly with a record when `delegation.confirm` is `false`.
-- The main topic shows the message, with a link to where it comes from, and the main agent's answer under it. It does not count as
-  your word: it answers no question put to you, is not kept with what you said, and changes no direction.
-- Before Start and once the iteration is over nothing is taken.
-- An agent on a web page that comes in through the [MCP entrance](external-mcp.md#trusted-callers-trusted-true) can do it as well, when
-  its caller is trusted: from a topic it answers in like any other agent, from elsewhere after your tap.
+- In a turn you started or wrote into, `--id` changes apply at once; entries added this way sort alongside jobs you added and show the agent and source topic (clickable in the web UI) in the queue.
+- Out of a scheduled run, a sub-agent, or another agent's message, it waits for your tap under `delegation.confirm: true` or `'first'`, and applies at once with a record when `delegation.confirm` is `false` (external coordination topics still wait for your tap).
+- The main topic gets a record naming the agent, source topic, and change without waking the main agent. When `sessions send` is used instead, the main topic shows the message and the main agent's answer under it (never counting as your word).
+- Crossing off an entry you added or a routine requires `delegation.confirm: false` and a reason (keeping the original text in the record); begun jobs cannot be moved or crossed off.
+- Workers, reviewers, the picking topic, their sub-agents, untrusted external callers, plugins, private agents, and another iteration's main agent are refused.
 
 Everything only you can do stays on the page, whoever asks for it.
 
@@ -542,7 +539,7 @@ once it has finished what it is saying.
 
 In that topic the main agent can put a job on the list, move one, cross off one that an agent added or a scheduled task sent, pause, ask you
 something and suggest another direction. [When you ask it to](#having-an-agent-change-it) it changes the settings, starts
-and goes on. It cannot cross off what you added, nor take or decline a job,
+and goes on. Under `delegation.confirm: false` it can also cross off entries you added or routines (with a reason); under `true` or `'first'` it cannot. It cannot take or decline a finished job,
 set a time or a routine, clear or delete anything: those are yours, on the page. An agent that cannot run commands
 does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
 it only shows you further up is not done.

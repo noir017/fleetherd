@@ -413,6 +413,10 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       // One word may be all that stood on the line before a text of several lines.
       words: z.array(z.string().min(1).max(400)).min(1).max(4),
       text: z.string().max(60_000),
+      /** Target iteration when acting on its list (`add|move|decline|pause`) from outside its topic. */
+      id: z.string().min(1).max(40).optional(),
+      /** `add --each`: each non-empty line is added as its own job. */
+      each: z.literal(true).optional(),
     })
     .strict(),
   z.object({ kind: z.literal('iterate-list') }).strict(),
@@ -651,7 +655,7 @@ export type IpcAction =
   | { kind: 'task-verdict'; verdict: TaskVerdict }
   | { kind: 'task-send'; topic: string; text: string; interrupt?: boolean; forward?: string }
   | { kind: 'task-read'; topic: string; limit?: number; full?: boolean; tail?: number; role?: 'user' | 'agent' | 'tool'; turn?: string; turns?: number; since?: number; grep?: string; reply?: boolean }
-  | { kind: 'iterate-hand-in'; words: string[]; text: string }
+  | { kind: 'iterate-hand-in'; words: string[]; text: string; id?: string; each?: true }
   | { kind: 'iterate-list' }
   | { kind: 'iterate-show'; id?: string }
   | { kind: 'iterate-page'; id?: string }
@@ -912,6 +916,8 @@ export type TaskVerdict = 'pass' | 'nits' | 'changes';
 
 /** What an agent does with an iteration for the person who asked for it. */
 export type IterateAskedAction = Extract<IpcAction, { kind: 'iterate-set' | 'iterate-new' | 'iterate-start' | 'iterate-resume' }>;
+/** Cross-topic list action (`add|move|decline|pause --id <id>`) handled through the asked-for confirmation path. */
+export type IterateListAskedAction = Extract<IpcAction, { kind: 'iterate-hand-in' }> & { id: string };
 
 /** Response body for every iterate command but list and show: what to print, as it is. */
 export interface IterateTextResult {

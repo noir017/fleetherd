@@ -6,7 +6,7 @@ import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { failedAfter } from '../core/iterate-after.js';
 import { canSay, judged, needsCheck, unchecked } from '../core/iterate-check.js';
 import { asSeen } from '../core/iterate-entries.js';
-import { mayDo, waitOf } from '../core/iterate-list.js';
+import { mayDo, waitOf, type EntryOrigin, type EntrySource } from '../core/iterate-list.js';
 import { routinesOf } from '../core/iterate-routine.js';
 import { nextLook } from '../core/iterate-when.js';
 import { briefOf, briefSteps, clip, collidedWith, mentions } from '../core/iterate-record.js';
@@ -22,6 +22,7 @@ import {
   waitingItems,
   type IterateEntry,
   type Iteration,
+  type JobText,
   type Role,
 } from '../core/iterate.js';
 import type { IterateEvent } from '../core/iterate-reduce.js';
@@ -226,6 +227,7 @@ function entryOf(i: IterateEntry, wait: IteratePanelEntry['wait'], taskName: Tas
     ...(wait ? { wait } : {}),
     ...(i.notBefore !== undefined ? { notBefore: i.notBefore } : {}),
     ...(i.routine ? { routine: i.routine } : {}),
+    ...(i.origin ? { origin: i.origin } : {}),
     crossable: mayDo('person', 'cross', i),
     sentBack: i.sentBack,
     ...(i.picked ? { picked: i.picked } : {}),
@@ -318,9 +320,7 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
     case 'go':
       if (it.status !== 'running') return no('err.status');
       if (op.op === 'go') return goOn(service, it, op.item, say);
-      // What was due before is not a matter of the pause.
-      service.takeDue(it.id);
-      return act({ type: 'pause' });
+      return performPause(service, it, say);
     case 'resume':
       return resumeIteration(service, it, say).then(failed);
     case 'after':
@@ -359,8 +359,32 @@ function skip(service: IterateService, it: Iteration, { item, reason }: Extract<
   return undefined;
 }
 
+/** Pause a running iteration without waking its main agent; shared by the web UI and cross-topic `iterate pause --id`. */
+export function performPause(service: IterateService, it: Iteration, say: SayErr, note?: string): IteratePanelError | undefined {
+  if (it.status !== 'running') return { ok: false, error: say('err.status') };
+  // What was due before is not a matter of the pause.
+  service.takeDue(it.id);
+  service.dispatch(it.id, { type: 'pause', ...(note ? { note } : {}) });
+  return undefined;
+}
+
+export type ExternalListOp =
+  | { op: 'add'; text?: string; job?: JobText; each?: boolean; at?: number; source?: EntrySource; origin?: EntryOrigin }
+  | { op: 'move'; item: number; before: number | null | 'first' }
+  | { op: 'cross'; item: number; reason?: string; byAgent?: true }
+  | { op: 'when'; item: number; at: number | null }
+  | { op: 'verify'; item: number; need: boolean };
+
+function addOnList(act: (ev: IterateEvent) => undefined, op: Extract<ExternalListOp, { op: 'add' }>): undefined {
+  const common = { ...(op.at !== undefined ? { at: op.at } : {}), ...(op.source ? { source: op.source } : {}), ...(op.origin ? { origin: op.origin } : {}) };
+  if (op.job) return act({ type: 'add', job: op.job, ...common });
+  const lines = op.each ? (op.text ?? '').split('\n') : [op.text ?? ''];
+  for (const text of lines) if (text.trim()) act({ type: 'add', text: text.trim(), ...common });
+  return undefined;
+}
+
 /** What was begun, or taken off the list, since the page was read is a conflict, and nothing is changed. */
-function performOnList(service: IterateService, it: Iteration, op: ListOp, say: SayErr): IteratePanelError | undefined {
+export function performOnList(service: IterateService, it: Iteration, op: ExternalListOp, say: SayErr): IteratePanelError | undefined {
   const act = (ev: IterateEvent): undefined => void service.dispatch(it.id, ev);
   const refusal = (n: number, what: 'move' | 'cross'): IteratePanelError | undefined => {
     const entry = it.entries.find((e) => e.n === n);
@@ -369,17 +393,16 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
   };
   switch (op.op) {
     case 'add':
-      for (const text of op.each ? op.text.split('\n') : [op.text]) if (text.trim()) act({ type: 'add', text: text.trim(), ...(op.at !== undefined ? { at: op.at } : {}) });
-      return undefined;
+      return addOnList(act, op);
     case 'when':
       return refusal(op.item, 'move') ?? act({ type: 'when', n: op.item, at: op.at });
     case 'verify':
       return performOnCheck(service, it, op, say);
     case 'move':
-      return refusal(op.item, 'move') ?? (op.before === null ? undefined : refusal(op.before, 'move')) ?? act({ type: 'move', n: op.item, before: op.before });
+      return refusal(op.item, 'move') ?? (op.before === null || op.before === 'first' ? undefined : refusal(op.before, 'move')) ?? act({ type: 'move', n: op.item, before: op.before });
     case 'cross': {
       const reason = op.reason?.trim();
-      return refusal(op.item, 'cross') ?? act({ type: 'cross', n: op.item, ...(reason ? { reason } : {}) });
+      return refusal(op.item, 'cross') ?? act({ type: 'cross', n: op.item, ...(reason ? { reason } : {}), ...(op.byAgent ? { byAgent: true } : {}) });
     }
     default: {
       const _exhaustive: never = op;

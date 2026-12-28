@@ -1,3 +1,4 @@
+import type { ConfirmTier } from './confirm.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, tIterateOn, type IterateMessageKey } from './i18n/iterate.js';
 import { checkGiven } from './iterate-check.js';
@@ -834,12 +835,12 @@ const isOfList = (hand: HandIn): hand is OfList => hand.kind in ACTS;
 export type MainSeat = 'chat' | 'pick';
 
 /** Why the list as it is does not take this from there, or undefined. `refusalOf` has said yes before. */
-export function listRefusal(hand: HandIn, entries: readonly EntryBase[], who: MainSeat, locale: Locale = 'en'): string | undefined {
+export function listRefusal(hand: HandIn, entries: readonly EntryBase[], who: MainSeat, locale: Locale = 'en', confirm: ConfirmTier = true): string | undefined {
   if (who === 'chat' && (hand.kind === 'next' || hand.kind === 'none')) return tIterate(locale, 'refuse.seat.pick', { word: hand.kind });
   // To none at all, before what is wrong with the one that is named.
-  if (isOfList(hand) && !mayDo(who, ACTS[hand.kind], { source: 'main', state: 'queued' })) return tIterate(locale, 'refuse.seat.chat', { word: hand.kind });
+  if (isOfList(hand) && !mayDo(who, ACTS[hand.kind], { source: 'main', state: 'queued' }, confirm)) return tIterate(locale, 'refuse.seat.chat', { word: hand.kind });
   for (const n of namedBy(hand)) {
-    const key = entryRefusal(hand, entries.find((e) => e.n === n), who);
+    const key = entryRefusal(hand, entries.find((e) => e.n === n), who, confirm);
     if (key) return tIterate(locale, key, { n });
   }
   return undefined;
@@ -851,11 +852,11 @@ function namedBy(hand: HandIn): number[] {
   return (hand.kind === 'next' || hand.kind === 'decline') && hand.n !== undefined ? [hand.n] : [];
 }
 
-function entryRefusal(hand: HandIn, entry: EntryBase | undefined, who: MainSeat): IterateMessageKey | undefined {
+function entryRefusal(hand: HandIn, entry: EntryBase | undefined, who: MainSeat, confirm: ConfirmTier): IterateMessageKey | undefined {
   if (!entry) return 'refuse.entry.gone';
   if (entry.state === 'doing' || entry.state === 'waiting') return `refuse.entry.${entry.state}`;
   if (hand.kind === 'next' && entry.state === 'queued') return 'refuse.entry.queued';
-  if (hand.kind !== 'decline' || mayDo(who, 'cross', entry)) return undefined;
+  if (hand.kind !== 'decline' || mayDo(who, 'cross', entry, confirm)) return undefined;
   return entry.source === 'person' ? 'refuse.entry.person' : 'refuse.entry.timed';
 }
 

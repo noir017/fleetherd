@@ -13,6 +13,7 @@ describe('clientTimeoutFor', () => {
     for (const kind of ['iterate-start', 'iterate-resume'] as const) expect(clientTimeoutFor({ kind })).toBeGreaterThan(3_600_000);
     expect(clientTimeoutFor({ kind: 'iterate-set', typed: { lines: '2' } })).toBeGreaterThan(3_600_000);
     expect(clientTimeoutFor({ kind: 'iterate-new', dir: '/srv/app', typed: {} })).toBeGreaterThan(3_600_000);
+    expect(clientTimeoutFor({ kind: 'iterate-hand-in', words: ['add'], text: 'fix it', id: 'a1b2c3' })).toBeGreaterThan(3_600_000);
   });
 
   it('gives schedule add enough time to read a model list', () => {

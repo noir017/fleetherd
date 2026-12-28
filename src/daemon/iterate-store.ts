@@ -106,6 +106,15 @@ const ItemSchema = z
 /** Of the lines jobs are done on, those beside the first. */
 const FurtherSchema = z.union([z.literal(2), z.literal(3)]);
 
+const OriginSchema = z
+  .object({
+    agent: z.string().min(1),
+    topic: z.string().min(1),
+    thread: z.string().min(1).optional(),
+    title: z.string().min(1).optional(),
+  })
+  .strict();
+
 const EntrySchema = ItemSchema.extend({
   startedAt: z.number().optional(),
   what: z.string().optional(),
@@ -121,6 +130,7 @@ const EntrySchema = ItemSchema.extend({
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
   routine: z.string().optional(),
+  origin: OriginSchema.optional(),
   said: z.string().optional(),
   check: z.object({ need: z.boolean(), by: z.enum(['person', 'main']), why: z.string().optional() }).strict().optional(),
   pickedIn: z.string().optional(),

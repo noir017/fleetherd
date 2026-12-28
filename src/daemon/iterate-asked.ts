@@ -4,9 +4,11 @@ import { needsConfirm } from '../core/confirm.js';
 import { formatTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
+import { listRefusal, parseHandIn } from '../core/iterate-hand-in.js';
+import type { EntryOrigin } from '../core/iterate-list.js';
 import { changesOf, isBlock, labelOf, needsTap, OF_COPIES, readTyped, settledWith, typedOf, TYPED, valueText, type Changed, type SettingsEdit, type TypedName } from '../core/iterate-typed.js';
-import { DEFAULT_ITERATE_SETTINGS, inPlace, ROLES, type Iteration, type Role } from '../core/iterate.js';
-import { DEFAULT_ASK_TIMEOUT_MS, type IterateAskedAction, type IterateTextResult } from '../ipc/protocol.js';
+import { DEFAULT_ITERATE_SETTINGS, inPlace, ROLES, type HandIn, type Iteration, type Role } from '../core/iterate.js';
+import { DEFAULT_ASK_TIMEOUT_MS, type IterateAskedAction, type IterateListAskedAction, type IterateTextResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IterateTyped } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
@@ -14,6 +16,7 @@ import type { CrossSessionDeps, CrossSessionSource } from './cross-session.js';
 import { GatewayStopping } from './daemon-context.js';
 import type { ExternalTopics } from './external-topics.js';
 import { addIteration, editIteration, editProblem, planIteration, resumeIteration, resumeProblem, startIteration, startProblem, type SayErr } from './iterate-edit.js';
+import { performOnList, performPause } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
 
 /**
@@ -50,13 +53,16 @@ interface Row {
   block?: true;
 }
 
-type Deed = 'set' | 'new' | 'start' | 'resume';
+type Deed = 'set' | 'new' | 'start' | 'resume' | 'add' | 'move' | 'decline' | 'pause';
+type AskedOrListAction = IterateAskedAction | IterateListAskedAction;
 
 /** What is to be done, looked at as things stand now. */
 interface Plan {
   /** Its name and where its project is, for the card. */
   name: string;
   at: string;
+  /** Entry number for move / decline cards. */
+  item?: number;
   rows: Row[];
   /** What tells this from the same again: a pause from the next one. */
   since?: number;
@@ -70,13 +76,19 @@ type AskHow = 'tapped' | 'auto' | 'asked';
 const HOW_LOG: Record<AskHow, string> = { tapped: 'after a tap', auto: 'confirmation off', asked: 'asked by the person' };
 const howOf = (tap: boolean, rawTap: boolean): AskHow => (tap ? 'tapped' : rawTap ? 'auto' : 'asked');
 
-export async function askIteration(ctx: AskedDeps, action: IterateAskedAction, source: CrossSessionSource): Promise<IterateTextResult> {
+function deedOf(action: AskedOrListAction): Deed {
+  if (action.kind === 'iterate-hand-in') return action.words[0]!.toLowerCase() as 'add' | 'move' | 'decline' | 'pause';
+  return action.kind.slice('iterate-'.length) as 'set' | 'new' | 'start' | 'resume';
+}
+
+export async function askIteration(ctx: AskedDeps, action: AskedOrListAction, source: CrossSessionSource): Promise<IterateTextResult> {
   const say: SayErr = (key, params) => tIterate(localeOf(ctx.config), key, params);
   // Before anything is waited for: the turn that asks may be over by then, and another one begun.
   const leave = leaveOf(ctx, source, say);
-  const deed = action.kind.slice('iterate-'.length) as Deed;
+  const deed = deedOf(action);
   if (leave.own !== undefined && (action.kind === 'iterate-new' || (action.id !== undefined && action.id !== leave.own))) throw new Error(say('asked.own'));
-  const look = planner(ctx, action, source, leave, say);
+  const askedByPerson = source.conversationId !== undefined && ctx.registry.askedByPerson(source.conversationId);
+  const look = planner(ctx, action, source, leave, askedByPerson, say);
   const plan = await look();
   const rawTap = leave.tap || plan.tap;
   const tap = leave.outside ? true : needsConfirm(ctx.config.delegation.confirm, rawTap);
@@ -149,7 +161,7 @@ const agentOf = (ctx: AskedDeps, { conversationId }: CrossSessionSource): string
 // ───────────────────────────── what is to be done ─────────────────────────────
 
 /** Looks at the action as things stand whenever it is called: once before the person is asked, and once after. */
-function planner(ctx: AskedDeps, action: IterateAskedAction, source: CrossSessionSource, leave: Leave, say: SayErr): () => Promise<Plan> {
+function planner(ctx: AskedDeps, action: AskedOrListAction, source: CrossSessionSource, leave: Leave, askedByPerson: boolean, say: SayErr): () => Promise<Plan> {
   const models = modelsOf(ctx, source);
   if (action.kind === 'iterate-new') return () => planNew(ctx, action, source, models, say);
   const id = action.id ?? leave.own;
@@ -159,6 +171,7 @@ function planner(ctx: AskedDeps, action: IterateAskedAction, source: CrossSessio
     if (!it) throw new Error(say('err.gone'));
     return it;
   };
+  if (action.kind === 'iterate-hand-in') return async () => planList(ctx, found(), action, source, askedByPerson, say);
   if (action.kind === 'iterate-set') return () => planSet(ctx, found, action.typed, models, say);
   return async () => (action.kind === 'iterate-start' ? planStart(ctx, found(), source, say) : planResume(ctx, found(), say));
 }
@@ -367,8 +380,162 @@ function folds(text: string): string {
 const flat = (text: string): string => text.replace(/\s*\n\s*/g, ' ⏎ ') || '""';
 const logOf = (changes: readonly Changed[]): string => changes.map(({ option, from, to }) => `${option} ${JSON.stringify(from)} → ${JSON.stringify(to)}`).join(', ') || 'as by default';
 
+function originOf(ctx: AskedDeps, source: CrossSessionSource): EntryOrigin {
+  const { conversationId, platformId, address, adapter } = source;
+  const title = conversationId ? ctx.registry.conversationTitle(conversationId)?.trim() : undefined;
+  return {
+    agent: agentOf(ctx, source),
+    topic: formatTarget(platformId, address),
+    ...(adapter.platformType === 'webui' && address.thread ? { thread: address.thread } : {}),
+    ...(title ? { title } : {}),
+  };
+}
+
+function planList(ctx: AskedDeps, it: Iteration, action: IterateListAskedAction, source: CrossSessionSource, askedByPerson: boolean, say: SayErr): Plan {
+  if (it.status === 'ended') throw new Error(say('refuse.ended'));
+  const locale = localeOf(ctx.config);
+  const word = action.words[0]?.toLowerCase();
+  if (word === 'add' && action.each) return planAddEach(ctx, it, action.text, source, askedByPerson, say);
+  const parsed = parseHandIn(action.words, action.text, locale, inPlace(it));
+  if (!parsed.ok) throw new Error(parsed.error);
+  const { hand } = parsed;
+  if (hand.kind === 'add') return planAdd(ctx, it, hand, source, askedByPerson, say);
+  if (hand.kind === 'move') return planMove(ctx, it, hand, say);
+  if (hand.kind === 'decline') return planDecline(ctx, it, hand, say);
+  if (hand.kind === 'pause') return planPause(ctx, it, hand, say);
+  throw new Error(say('refuse.action', { word: word ?? '' }));
+}
+
+function planAddEach(ctx: AskedDeps, it: Iteration, raw: string, source: CrossSessionSource, askedByPerson: boolean, say: SayErr): Plan {
+  const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error(say('refuse.empty'));
+  const entrySource = askedByPerson ? 'person' : 'main';
+  const origin = originOf(ctx, source);
+  return {
+    name: it.name,
+    at: placeOf(it),
+    rows: [{ label: say('asked.yes.add'), to: lines.join('\n'), block: true }],
+    tap: false,
+    carryOut: async () => {
+      const before = it.items;
+      const err = performOnList(ctx.iterates, it, { op: 'add', text: raw, each: true, source: entrySource, origin }, say);
+      if (err) throw new Error(err.error);
+      ctx.iterates.poke(it.id);
+      const now = ctx.iterates.get(it.id) ?? it;
+      const ids = Array.from({ length: now.items - before }, (_, i) => `#${before + i + 1}`);
+      const summary = ids.length === 1 ? say('took.rough', { n: now.items }) : say('took.addedMany', { count: ids.length, ids: ids.join(', ') });
+      return { it: now, done: say('asked.done.list', { name: now.name, id: it.id, summary }), log: `add ${ids.join(', ')}` };
+    },
+  };
+}
+
+function planAdd(ctx: AskedDeps, it: Iteration, hand: Extract<HandIn, { kind: 'add' }>, source: CrossSessionSource, askedByPerson: boolean, say: SayErr): Plan {
+  const entrySource = askedByPerson ? 'person' : 'main';
+  const origin = originOf(ctx, source);
+  const preview = hand.job ? hand.job.what : (hand.text ?? '');
+  return {
+    name: it.name,
+    at: placeOf(it),
+    rows: [{ label: say('asked.yes.add'), to: preview, block: true }],
+    tap: false,
+    carryOut: async () => {
+      const err = performOnList(
+        ctx.iterates,
+        it,
+        { op: 'add', ...(hand.job ? { job: hand.job } : { text: hand.text ?? '' }), source: entrySource, origin },
+        say
+      );
+      if (err) throw new Error(err.error);
+      ctx.iterates.poke(it.id);
+      const now = ctx.iterates.get(it.id) ?? it;
+      const n = now.items;
+      const summary = say(hand.job || inPlace(now) ? 'took.queued' : 'took.rough', { n });
+      return { it: now, done: say('asked.done.list', { name: now.name, id: it.id, summary }), log: `add #${n}` };
+    },
+  };
+}
+
+function planMove(ctx: AskedDeps, it: Iteration, hand: Extract<HandIn, { kind: 'move' }>, say: SayErr): Plan {
+  const locale = localeOf(ctx.config);
+  const refused = listRefusal(hand, it.entries, 'chat', locale, ctx.config.delegation.confirm);
+  if (refused) throw new Error(refused);
+  const entry = it.entries.find((e) => e.n === hand.n)!;
+  const where = hand.to === 'first' ? say('asked.move.first') : hand.to === 'last' ? say('asked.move.last') : say('asked.move.before', { n: hand.to.before });
+  const before = hand.to === 'first' ? 'first' : hand.to === 'last' ? null : hand.to.before;
+  return {
+    name: it.name,
+    at: placeOf(it),
+    item: hand.n,
+    rows: [{ label: say('asked.yes.move'), to: `${say('asked.list.item', { n: entry.n, title: entry.title })} → ${where}` }],
+    tap: false,
+    carryOut: async () => {
+      const err = performOnList(ctx.iterates, it, { op: 'move', item: hand.n, before }, say);
+      if (err) throw new Error(err.error);
+      ctx.iterates.poke(it.id);
+      const now = ctx.iterates.get(it.id) ?? it;
+      const summary = say('took.move', { n: hand.n });
+      return { it: now, done: say('asked.done.list', { name: now.name, id: it.id, summary }), log: `move #${hand.n} ${where}` };
+    },
+  };
+}
+
+function planDecline(ctx: AskedDeps, it: Iteration, hand: Extract<HandIn, { kind: 'decline' }>, say: SayErr): Plan {
+  if (hand.n === undefined) throw new Error(say('refuse.number', { word: hand.title ?? '' }));
+  const locale = localeOf(ctx.config);
+  const refused = listRefusal(hand, it.entries, 'chat', locale, ctx.config.delegation.confirm);
+  if (refused) throw new Error(refused);
+  const entry = it.entries.find((e) => e.n === hand.n)!;
+  const n = hand.n;
+  return {
+    name: it.name,
+    at: placeOf(it),
+    item: n,
+    rows: [
+      { label: say('asked.yes.decline'), to: say('asked.list.item', { n: entry.n, title: entry.title }) },
+      { label: say('asked.list.why', { why: '' }).replace(/[:：]\s*$/, ''), to: hand.why, block: true },
+    ],
+    tap: false,
+    carryOut: async () => {
+      const err = performOnList(ctx.iterates, it, { op: 'cross', item: n, reason: hand.why, byAgent: true }, say);
+      if (err) throw new Error(err.error);
+      ctx.iterates.poke(it.id);
+      const now = ctx.iterates.get(it.id) ?? it;
+      const summary = say('took.crossed', { n });
+      return { it: now, done: say('asked.done.list', { name: now.name, id: it.id, summary }), log: `decline #${n}` };
+    },
+  };
+}
+
+function planPause(ctx: AskedDeps, it: Iteration, hand: Extract<HandIn, { kind: 'pause' }>, say: SayErr): Plan {
+  if (it.status === 'paused') throw new Error(say('refuse.paused'));
+  if (it.status !== 'running') throw new Error(say('err.status'));
+  const rows: Row[] = [
+    { label: say('asked.status'), from: it.status, to: 'paused' },
+    ...(hand.why ? [{ label: say('asked.list.why', { why: '' }).replace(/[:：]\s*$/, ''), to: hand.why, block: true as const }] : []),
+  ];
+  return {
+    name: it.name,
+    at: placeOf(it),
+    rows,
+    tap: false,
+    carryOut: async () => {
+      const err = performPause(ctx.iterates, it, say, hand.why);
+      if (err) throw new Error(err.error);
+      ctx.iterates.poke(it.id);
+      const now = ctx.iterates.get(it.id) ?? it;
+      const summary = say('took.pause');
+      return { it: now, done: say('asked.done.list', { name: now.name, id: it.id, summary }), log: 'running → paused' };
+    },
+  };
+}
+
 function cardOf(ctx: AskedDeps, source: CrossSessionSource, deed: Deed, plan: Plan, say: SayErr): string {
-  const head = say(`asked.card.${deed}`, { who: agentOf(ctx, source), name: plan.name, at: `\`${plan.at}\`` });
+  const head = say(`asked.card.${deed}`, {
+    who: agentOf(ctx, source),
+    name: plan.name,
+    at: `\`${plan.at}\``,
+    ...(plan.item !== undefined ? { n: plan.item } : {}),
+  });
   return [head, ...rowLines(plan.rows, say), say('asked.card.foot')].join('\n\n');
 }
 

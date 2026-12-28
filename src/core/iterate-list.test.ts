@@ -225,6 +225,18 @@ describe('who may do what', () => {
     for (const who of ['person', 'chat', 'pick'] as const) expect(mayDo(who, 'cross')).toBe(false);
   });
 
+  it('lets chat cross off person and routine entries when delegation.confirm is false, while pick and begun stay refused', () => {
+    for (const state of ['candidate', 'rough', 'queued'] as const) {
+      expect(SOURCES.filter((source) => mayDo('chat', 'cross', { source, state }, false)), `chat false ${state}`).toEqual(SOURCES);
+      for (const tier of [true, 'first'] as const) {
+        expect(SOURCES.filter((source) => mayDo('chat', 'cross', { source, state }, tier)), `chat ${String(tier)} ${state}`).toEqual(['main', 'schedule', 'check']);
+      }
+      expect(SOURCES.filter((source) => mayDo('pick', 'cross', { source, state }, false)), `pick false ${state}`).toEqual(['main', 'schedule', 'check']);
+    }
+    expect(mayDo('chat', 'cross', { source: 'person', state: 'doing' }, false)).toBe(false);
+    expect(mayDo('chat', 'cross', { source: 'routine', state: 'waiting' }, false)).toBe(false);
+  });
+
   it('lets nobody cross off or move what has begun', () => {
     for (const who of ['person', 'chat', 'pick'] as const) {
       expect(STATES.filter((state) => mayDo(who, 'cross', { source: 'main', state })), who).toEqual(['candidate', 'rough', 'queued']);

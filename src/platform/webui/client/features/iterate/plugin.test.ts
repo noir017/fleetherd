@@ -906,6 +906,25 @@ describe('the list', () => {
     expect(p.$('[data-it-next="20"]')?.classList.contains('is-open')).toBe(false);
   });
 
+  it('names the agent and topic an entry was added from, and opens that topic on click', async () => {
+    const own = { state: 'rough' as const, source: 'person' as const, words: 'Check logs' };
+    await start([
+      busy({
+        entries: [
+          sampleEntry(22, { ...own, title: 'From web topic', at: NOW - 10 * MIN, origin: { agent: 'alpha', topic: 'web:main/t99', thread: 't99', title: 'Ops chat' } }),
+          sampleEntry(23, { ...own, title: 'From tg topic', at: NOW - 5 * MIN, origin: { agent: 'beta', topic: 'tg:123/45' } }),
+        ],
+      }),
+    ]);
+    const p = await r.page();
+    const says = (n: number): string => text(p.$(`[data-it-next="${n}"] .it-next-sub`));
+    expect(says(22)).toBe('to be worked out when jobs are picked from alpha in Ops chat · 10m ago');
+    expect(says(23)).toBe('to be worked out when jobs are picked from beta in tg:123/45 · 5m ago');
+    expect(p.$('[data-it-next="23"] [data-it-origin]')).toBeNull();
+    await p.tap('[data-it-next="22"] [data-it-origin="t99"]');
+    expect(r.openTopic).toHaveBeenCalledWith('t99');
+  });
+
   it.each([
     ['waiting', /^waits for you to accept job 7,/],
     ['blocked', /^waits for you to accept job 7,/],

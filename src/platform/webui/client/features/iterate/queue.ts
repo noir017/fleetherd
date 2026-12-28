@@ -48,6 +48,8 @@ export interface QueueActions {
   open(n: number): void;
   /** The page of the scheduled task one came from. */
   openTask(id: string, name: string): void;
+  /** Open the source topic an entry was added from. */
+  openTopic(id: string): void;
   retry(n: number): void;
   grab(ev: PointerEvent, n: number): void;
   /** One place up or down. */
@@ -277,10 +279,18 @@ function renderTask({ id, name }: NonNullable<IteratePanelEntry['task']>, action
   return html`${tr('iterate.source.task')} <button type="button" class="it-task" data-it-task=${id} title=${tr('iterate.openTask')} @click=${() => actions.openTask(id, name)}>${name}</button>`;
 }
 
+/** The agent and topic that added this entry from outside the iteration, clickable when it is a WebUI topic. */
+function renderOrigin({ agent, topic, thread, title }: NonNullable<IteratePanelEntry['origin']>, actions: QueueActions): TemplateResult {
+  const label = title || topic;
+  if (!thread) return html`${tr('iterate.source.agentPlain', { agent, topic: label })}`;
+  return html`${tr('iterate.source.agent', { agent })} <button type="button" class="it-task" data-it-origin=${thread} title=${tr('iterate.openTopic')} @click=${() => actions.openTopic(thread)}>${label}</button>`;
+}
+
 /** Where it came from, when, and what it will change. */
 function renderFrom(e: IteratePanelEntry, now: number, actions: QueueActions): TemplateResult {
   const [first, ...others] = e.touches ?? [];
-  return html`<span title=${new Date(e.at).toLocaleString()}>${e.task ? renderTask(e.task, actions) : tr(SOURCE[e.source])} · ${schedAgo(e.at, now)}</span>
+  const who = e.origin ? renderOrigin(e.origin, actions) : e.task ? renderTask(e.task, actions) : tr(SOURCE[e.source]);
+  return html`<span title=${new Date(e.at).toLocaleString()}>${who} · ${schedAgo(e.at, now)}</span>
     ${first ? html`<span class="it-touch"><code>${first}</code>${others.length ? ` +${others.length}` : nothing}</span>` : nothing}`;
 }
 

@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, IterateAskedAction, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -316,6 +316,11 @@ export class DaemonReverse {
     const { iterates } = this.ctx;
     if (!iterates) throw new Error('iterations are not enabled in this daemon');
     if (isAsked(action)) return askIteration({ ...this.ctx, iterates }, action, source);
+    if (action.kind === 'iterate-hand-in' && action.id !== undefined) {
+      const seat = source.conversationId === undefined ? undefined : iterates.roleOf(source.conversationId);
+      const ownMain = seat?.role === 'main' && seat.id === action.id && iterates.topics.sits(seat, source.conversationId!);
+      if (!ownMain) return askIteration({ ...this.ctx, iterates }, action as IterateListAskedAction, source);
+    }
     return iterates.handle(source.conversationId, action, source.external);
   }
 
