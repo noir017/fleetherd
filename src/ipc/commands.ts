@@ -158,8 +158,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       '--priority <n> orders a task\'s sessions in the web UI: any integer, default 0, higher first; the page folds the tasks below a threshold set on its settings page (default: below 0). Use it to push routine output (a log every few minutes) down and what someone must read up. edit --priority 0 puts it back.',
       '--tag labels a task for the web UI\'s task list: one comma-separated list, at most 5 tags of up to 24 characters each. A tag is letters (Chinese included), digits and - _ . / — no spaces or commas; it is trimmed and lowercased. edit replaces the whole set; --tag "" clears it.',
       '`edit <id> [options]` changes a task in place, with any option add takes: --prompt on a --bash task makes it a prompt task (and --bash the reverse), --session changes the mode, --channel moves where it posts. What is not given stays, where the task\'s new shape still has a place for it: a task turned into a fixed session drops its own --cwd and --model (its topic\'s apply), and one turned into --bash drops its agent and model. The id, the tags, the run count, the history and the last result stay; the next run is recomputed from now under a new time rule. A task that becomes a fixed session, or moves to another conversation as one, gets 24h from the edit; one that stays in its conversation keeps its window. The gateway posts the updated card where it posts now, and where it posted before when --channel moved it. A daily task whose agent, directory or target changes opens a new topic for the rest of today; the day\'s earlier topic is left as it is.',
-      'A task\'s --cwd is a path on one machine, and the task runs on its agent\'s machine. A --cwd you give without --host is read as a path on the machine this command runs on; for an agent on another host, either run the command from a conversation there, or give --host <that host> — which also checks the directory exists there, and with no --cwd lets the task start in that machine\'s own directory. A fixed-session task has no directory of its own. A --bash task runs where the agent that registers it does, unless --host names another machine; edit --host moves it. `--host gateway` is the gateway\'s own machine, and a --bash task may be put there only by a person (the web UI\'s Scheduled page) or by an agent that runs on that machine: from anywhere else it is refused, and so is changing the command, directory or machine of one that runs there.',
-      'The person can have a task\'s results put on the list of an iteration as well, on the web UI: `iterate` in list and show says which. No option here does that. What such a task runs (its command or prompt, agent, model, session, directory and machine) is theirs to change from then on, and `edit` refuses it; its time, name, tags and the rest can still be changed from here, and it can be paused, run and deleted.',
+      'A task\'s --cwd is a path on one machine, and the task runs on its agent\'s machine. A --cwd you give without --host is read as a path on the machine this command runs on; for an agent on another host, either run the command from a conversation there, or give --host <that host> — which also checks the directory exists there, and with no --cwd lets the task start in that machine\'s own directory. A fixed-session task has no directory of its own. A --bash task runs where the agent that registers it does, unless --host names another machine; edit --host moves it. `--host gateway` is the gateway\'s own machine, and under default confirmation (`delegation.confirm` not `false`) a --bash task may be put there only by a person (the web UI\'s Scheduled page) or by an agent that runs on that machine; when `delegation.confirm` is `false`, an own agent on a host may register and edit one too (non-hosted external callers are still refused, and gateway secrets are never passed to the command).',
+      'A task\'s results can go on the list of an iteration as well: `iterate` in list and show says which. When `delegation.confirm` is `false`, an authorized agent may pass `--iterate <id>` on add or edit (`--iterate none` to disconnect) and edit what a connected task runs; under `true` or `first`, only the person can connect a task or change what it runs on the web UI, while its time, name, tags and the rest can still be changed from here.',
       'Where you have a schedule tool, it is this same command.',
     ],
   },
@@ -939,6 +939,7 @@ const SCHEDULE_ADD_KEYS = [
   'wakeMax',
   'wakePrompt',
   'keepContext',
+  'iterate',
 ] as const;
 
 /** What `schedule edit` may set: every one of add's options, `--channel` included (see buildScheduleEdit). */
@@ -987,6 +988,14 @@ function sessionOf(opts: Record<string, unknown>): 'fixed' | 'new' | 'daily' | u
   return session;
 }
 
+function iterateOf(opts: Record<string, unknown>): string | null | undefined {
+  const raw = str(opts.iterate);
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('--iterate needs an iteration id (or none to disconnect)');
+  return trimmed.toLowerCase() === 'none' ? null : trimmed;
+}
+
 function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
   refuseOwnFlags('add', opts);
   checkHostCwd(opts);
@@ -1015,6 +1024,7 @@ function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
     wakeMax: typeof opts.wakeMax === 'number' ? opts.wakeMax : undefined,
     wakePrompt: str(opts.wakePrompt),
     keepContext: str(opts.keepContext),
+    iterate: iterateOf(opts),
   };
 }
 
@@ -1062,11 +1072,12 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
     wakeMax: typeof opts.wakeMax === 'number' ? opts.wakeMax : undefined,
     wakePrompt: str(opts.wakePrompt),
     keepContext: str(opts.keepContext),
+    iterate: iterateOf(opts),
   };
   const changed = SCHEDULE_EDIT_KEYS.some((k) => opts[k] !== undefined) || str(opts.channel) !== undefined;
   if (!changed) {
     throw new Error(
-      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --priority, --timeout, --notify, --notify-channel, --wake, --wake-on, --wake-max, --wake-prompt, --keep-context or --channel'
+      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --priority, --timeout, --notify, --notify-channel, --wake, --wake-on, --wake-max, --wake-prompt, --keep-context, --iterate or --channel'
     );
   }
   return action;
@@ -2090,6 +2101,11 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         description:
           'add/edit: --prompt with --session fixed only — why it has to run in its conversation although it comes long after the last run (at most 200 characters); without it such a task is refused',
         cliOnly: true,
+      },
+      {
+        flags: '--iterate <id>',
+        description:
+          "add/edit: send each run's result to an open iteration's list (none to disconnect); requires delegation.confirm: false",
       },
       {
         flags: '--wait [duration]',

@@ -852,9 +852,10 @@ What each piece is shaped by, one line each:
   it is never sent again. What the record says of it is in the run's `error` in `history` and not in
   `lastRun`, by which a repeated failure is told to be the same. The reply is that turn's own: one from
   before the run, or of a turn the schedule did not start, is somebody else's (`daemon.ts` `lastReplyIn`).
-  Only `addFromPanel` and `editFromPanel` set which iteration, beside their input, since the input is what a
-  command fills in; and an edit from a conversation may not change what a connected task runs
-  (`assertMayChangeWork`, [security invariant #6](../../AGENTS.md#security-invariants)).
+  Under `delegation.confirm: true | 'first'`, only `addFromPanel` and `editFromPanel` set which iteration and
+  an edit from a conversation may not change what a connected task runs (`assertMayChangeWork`,
+  [security invariant #6](../../AGENTS.md#security-invariants)). When `delegation.confirm` is `false`, an
+  authorized own agent may also pass `--iterate <id>|none` and edit connected work (posting a main-topic audit note).
 - **An ended task is archived a day later** (`Scheduler.tidy`, at start and hourly; the rules are
   `core/schedule-archive.ts`): out of `schedules.json`, which is rewritten whole on every run and read
   whole by every `list`, into the directory of its logs. Whatever reads a task by id goes through
@@ -882,7 +883,8 @@ What each piece is shaped by, one line each:
   full tool access — so a bash task grants nothing that agent could not have written into crontab
   itself, on its own machine. On the gateway's it would, so `commitAdd` and `commitEdit` refuse a
   command there to anyone but a person or an agent that runs there (`assertMayRunOnGateway`,
-  [security invariant #5](../../AGENTS.md#security-invariants)). What IS new is persistence past the session: a prompt-injected agent's task outlives the
+  [security invariant #5](../../AGENTS.md#security-invariants)), unless `delegation.confirm` is `false` and the
+  caller is an own agent on a host (non-hosted external callers are still refused, and gateway secrets are never passed). What IS new is persistence past the session: a prompt-injected agent's task outlives the
   conversation that planted it. That is what the cards and the `/setting` list are for — nothing
   is scheduled that the user was not shown — and why the task file is 0600. `access.allowFrom`
   remains the gate ([security invariant #1](../../AGENTS.md#security-invariants)).
