@@ -471,13 +471,15 @@ function paintList(ct: ChangesToolCtx): void {
   }
   if (state.files.length === 0) {
     render(
-      renderEmptyState({
-        title: state.emptyReason?.title ?? ctx.i18n.t('git.noChanges'),
-        description: state.emptyReason?.description,
-        action: state.emptyReason?.showCommitsAction
-          ? { label: ctx.i18n.t('git.seeCommits'), onClick: () => setMode(ct, 'commits') }
-          : undefined,
-      }),
+      state.emptyReason
+        ? renderEmptyState({
+            title: state.emptyReason.title,
+            description: state.emptyReason.description,
+            action: state.emptyReason.showCommitsAction
+              ? { label: ctx.i18n.t('git.seeCommits'), onClick: () => setMode(ct, 'commits') }
+              : undefined,
+          })
+        : nothing,
       listHost,
     );
     return;
@@ -573,6 +575,7 @@ function handleStatusFailure(ct: ChangesToolCtx, d: GitStatusPayload | null): vo
   state.files = [];
   state.repo = null;
   state.selectedPath = '';
+  state.mobileDiffOpen = false;
   ct.viewer.clear();
   if (d && isNoRepoError(d)) {
     state.notice = null;
@@ -582,6 +585,7 @@ function handleStatusFailure(ct: ChangesToolCtx, d: GitStatusPayload | null): vo
       description: d.text || ctx.i18n.t(isMissing ? 'git.dirNotFoundSub' : 'git.notGitSub'),
     };
   } else {
+    state.emptyReason = null;
     state.notice = { text: (d && (d.text || d.error)) || ctx.i18n.t('git.readChangesFailed'), tone: 'err' };
   }
   paintAll(ct);
@@ -591,12 +595,13 @@ function handleStatusSuccess(ct: ChangesToolCtx, d: GitStatusPayload): void {
   const { ctx, state } = ct;
   state.repo = d.repo ?? null;
   state.files = d.files ?? [];
+  state.emptyReason = null;
   state.notice = d.truncated ? { text: ctx.i18n.t('git.tooManyChanges'), tone: 'warn' } : null;
   if (state.files.length === 0) {
     state.selectedPath = '';
     state.mobileDiffOpen = false;
     ct.viewer.clear();
-    state.emptyReason = emptyChangesReason(ctx, state.mode, state.base);
+    if (!d.truncated) state.emptyReason = emptyChangesReason(ctx, state.mode, state.base);
   } else if (state.selectedPath && !state.files.some((f) => f.path === state.selectedPath)) {
     state.selectedPath = '';
     state.mobileDiffOpen = false;
@@ -626,8 +631,14 @@ async function loadStatus(ct: ChangesToolCtx): Promise<void> {
     }
     handleStatusSuccess(ct, res.data);
   } catch {
-    if (ct.state.disposed || mine !== ct.state.statusSeq) return;
+    if (ct.state.disposed || mine !== ct.state.statusSeq || ct.state.topicId !== topicId) return;
     ct.state.loading = false;
+    ct.state.files = [];
+    ct.state.repo = null;
+    ct.state.selectedPath = '';
+    ct.state.mobileDiffOpen = false;
+    ct.state.emptyReason = null;
+    ct.viewer.clear();
     ct.state.notice = { text: ct.ctx.i18n.t('common.reachServerError'), tone: 'err' };
     paintAll(ct);
   }
