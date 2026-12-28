@@ -698,6 +698,9 @@ export const en = {
   'topics.swipeStop': 'Stop',
   'topics.swipeMore': 'More',
   'topics.statusIdle': 'Idle',
+  'gwPlugins.activityTitle': 'Gateway Plugins',
+  'gwPlugins.title': 'Gateway Plugins',
+  'gwPlugins.refresh': 'Refresh',
 } as const;
 
 export type MessageKey = keyof typeof en;

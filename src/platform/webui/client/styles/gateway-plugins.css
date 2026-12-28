@@ -1,0 +1,503 @@
+/* Gateway plugins sidebar view and detail page (A16). */
+
+.fh-gwp-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--fh-bg-side);
+  color: var(--fh-fg);
+}
+
+.fh-gwp-view-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--fh-line);
+}
+
+.fh-gwp-view-titles {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fh-gwp-view-title {
+  margin: 0;
+  font-size: var(--fh-fs-ui);
+  font-weight: 600;
+  color: var(--fh-fg-hi);
+}
+
+.fh-gwp-view-sub {
+  margin: 4px 0 0;
+  font-size: var(--fh-fs-xs);
+  line-height: 1.4;
+  color: var(--fh-fg-dim);
+}
+
+.fh-gwp-view-notice {
+  padding: 8px 12px 0;
+}
+
+.fh-gwp-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 0;
+  min-height: 0;
+}
+
+.fh-gwp-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--fh-line);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.fh-gwp-list-item:hover {
+  background: var(--fh-hover);
+}
+
+.fh-gwp-list-item.is-selected {
+  background: var(--fh-sel);
+}
+
+.fh-gwp-list-item:focus-visible {
+  outline: 2px solid var(--fh-accent);
+  outline-offset: -2px;
+}
+
+.fh-gwp-list-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fh-gwp-list-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fh-gwp-list-name-text {
+  font-weight: 600;
+  color: var(--fh-fg-hi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fh-gwp-list-row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 16px;
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-fg-dim);
+}
+
+.fh-gwp-list-ver {
+  font-family: var(--fh-font-mono);
+}
+
+/* Detail editor page */
+
+.fh-gwp-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--fh-bg);
+  color: var(--fh-fg);
+}
+
+.fh-gwp-editor-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 18px 20px 32px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.fh-gwp-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--fh-bg-widget);
+  border: 1px solid var(--fh-line);
+  border-radius: var(--fh-radius-card);
+  min-width: 0;
+}
+
+.fh-gwp-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fh-gwp-block-title {
+  margin: 0;
+  font-size: var(--fh-fs-lg);
+  font-weight: 600;
+  color: var(--fh-fg-hi);
+}
+
+.fh-gwp-header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fh-gwp-header-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fh-gwp-header-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fh-gwp-plugin-name {
+  margin: 0;
+  font-size: var(--fh-fs-xl);
+  font-weight: 600;
+  color: var(--fh-fg-hi);
+  overflow-wrap: anywhere;
+}
+
+.fh-gwp-header-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-fg-dim);
+}
+
+.fh-gwp-meta-id {
+  font-family: var(--fh-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.fh-gwp-retry {
+  color: var(--fh-warn);
+  font-weight: 500;
+}
+
+.fh-gwp-banner {
+  min-width: 0;
+}
+
+.fh-gwp-reason-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fh-gwp-reason-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.fh-gwp-recovery-hint {
+  font-size: var(--fh-fs-xs);
+  opacity: 0.9;
+}
+
+.fh-gwp-caps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--fh-line);
+}
+
+.fh-gwp-caps-title {
+  font-size: var(--fh-fs-xs);
+  font-weight: 600;
+  color: var(--fh-fg-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.fh-gwp-cap-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fh-fs-sm);
+}
+
+.fh-gwp-cap-label {
+  min-width: 68px;
+  color: var(--fh-fg-dim);
+  font-size: var(--fh-fs-xs);
+}
+
+.fh-gwp-cap-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fh-gwp-config-note {
+  margin: 0;
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-fg-dim);
+}
+
+/* Settings form */
+
+.fh-gwp-save-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fh-gwp-dirty-note {
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-warn);
+  font-weight: 500;
+}
+
+.fh-gwp-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.fh-gwp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--fh-line);
+  min-width: 0;
+}
+
+.fh-gwp-group:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.fh-gwp-group-title {
+  margin: 0;
+  font-size: var(--fh-fs-sm);
+  font-weight: 600;
+  color: var(--fh-fg-hi);
+}
+
+.fh-gwp-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fh-gwp-setting-item {
+  min-width: 0;
+}
+
+.fh-gwp-control-wrap {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.fh-gwp-control-main {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.fh-gwp-control-main .fh-input,
+.fh-gwp-control-main .fh-select {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.fh-gwp-reset-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.fh-gwp-secret-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fh-gwp-secret-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fh-gwp-secret-note {
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-fg-dim);
+  line-height: 1.4;
+}
+
+.fh-gwp-conflict-body p {
+  margin: 0 0 8px;
+}
+
+.fh-gwp-conflict-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fh-fs-xs);
+}
+
+.fh-gwp-conflict-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.fh-gwp-conflict-name {
+  font-weight: 600;
+}
+
+.fh-gwp-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Logs section */
+
+.fh-gwp-logs-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-fg-dim);
+}
+
+.fh-gwp-logs-omitted {
+  color: var(--fh-warn);
+}
+
+.fh-gwp-logs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 360px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 12px;
+  background: var(--fh-bg-code);
+  border: 1px solid var(--fh-line);
+  border-radius: var(--fh-radius-ctrl);
+  font-family: var(--fh-font-mono);
+  font-size: var(--fh-fs-xs);
+  line-height: 1.45;
+}
+
+.fh-gwp-log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fh-gwp-log-ts {
+  flex: 0 0 auto;
+  color: var(--fh-fg-dim);
+  user-select: none;
+}
+
+.fh-gwp-log-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fh-gwp-log-trunc {
+  flex: 0 0 auto;
+  color: var(--fh-warn);
+  font-size: var(--fh-fs-2xs);
+}
+
+.fh-gwp-muted {
+  margin: 0;
+  font-size: var(--fh-fs-sm);
+  color: var(--fh-fg-dim);
+}
+
+@media (max-width: 640px) {
+  .fh-gwp-editor-inner {
+    padding: 12px 12px 24px;
+    gap: 12px;
+  }
+
+  .fh-gwp-block {
+    padding: 12px;
+  }
+
+  .fh-gwp-control-wrap {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fh-gwp-control-main {
+    flex-basis: auto;
+  }
+
+  .fh-gwp-reset-btn {
+    align-self: flex-start;
+  }
+}

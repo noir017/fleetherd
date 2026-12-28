@@ -699,4 +699,7 @@ export const zhCN = {
   'topics.swipeStop': '停止',
   'topics.swipeMore': '更多',
   'topics.statusIdle': '空闲',
+  'gwPlugins.activityTitle': '网关插件',
+  'gwPlugins.title': '网关插件',
+  'gwPlugins.refresh': '刷新',
 } as const satisfies Record<MessageKey, string>;

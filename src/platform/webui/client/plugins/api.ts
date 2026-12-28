@@ -52,6 +52,7 @@ export interface WebuiEvents {
   'stream.state': { readonly state: 'connecting' | 'open' | 'reconnecting' | 'parked' | 'closed' };
   'locale.change': { readonly locale: string };
   'theme.change': { readonly theme: string };
+  'gatewayPlugins.changed': undefined;
   [key: `plugin:${string}:${string}`]: unknown;
 }
 

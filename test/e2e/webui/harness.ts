@@ -14,12 +14,21 @@ export interface GatewayPluginOption {
   readonly config?: unknown;
 }
 
+export interface DaemonPluginOption {
+  readonly path: string;
+  readonly enabled?: boolean;
+}
+
 export interface GatewayOptions {
   secret?: string;
   title?: string;
   initialMode?: FakeAgentMode;
   readyTimeoutMs?: number;
   plugins?: readonly GatewayPluginOption[];
+  /** Top-level `plugins:` entries (gateway daemon plugins, not WebUI plugins). */
+  gatewayPlugins?: readonly DaemonPluginOption[];
+  /** Extra environment variables passed to the gateway process (e.g. for secret settings). */
+  extraEnv?: Readonly<Record<string, string>>;
   /** platforms.web.decide */
   decide?: readonly string[];
   /** agents[].permissions of both agents: with `ask`, mode `permission` puts its request to the person. */
@@ -90,7 +99,11 @@ function findFreePort(): Promise<number> {
 }
 
 // Strip FLEETHERD_* and TALKCODE_* so the isolated daemon never inherits a live agent's environment.
-function buildIsolatedEnv(homeDir: string, configPath: string): NodeJS.ProcessEnv {
+function buildIsolatedEnv(
+  homeDir: string,
+  configPath: string,
+  extraEnv?: Readonly<Record<string, string>>
+): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
@@ -108,6 +121,11 @@ function buildIsolatedEnv(homeDir: string, configPath: string): NodeJS.ProcessEn
   clean.FLEETHERD_CONFIG_FILE = configPath;
   clean.FLEETHERD_NO_SKILL_LINK = '1';
   clean.FLEETHERD_NO_AGY_STATUSLINE = '1';
+  if (extraEnv) {
+    for (const [k, v] of Object.entries(extraEnv)) {
+      clean[k] = v;
+    }
+  }
   return clean;
 }
 
@@ -133,6 +151,7 @@ function buildConfigYaml(params: {
   modeFile: string;
   promptLogFile: string;
   plugins?: readonly GatewayPluginOption[];
+  gatewayPlugins?: readonly DaemonPluginOption[];
   decide?: readonly string[];
   permissions?: string;
   locale?: string;
@@ -149,6 +168,16 @@ function buildConfigYaml(params: {
     }
   }
   const permissions = params.permissions ? [`    permissions: ${params.permissions}`] : [];
+  const gatewayPluginLines: string[] = [];
+  if (params.gatewayPlugins && params.gatewayPlugins.length > 0) {
+    gatewayPluginLines.push('plugins:');
+    for (const gp of params.gatewayPlugins) {
+      gatewayPluginLines.push(`  - path: ${quote(gp.path)}`);
+      if (gp.enabled !== undefined) {
+        gatewayPluginLines.push(`    enabled: ${gp.enabled ? 'true' : 'false'}`);
+      }
+    }
+  }
   return [
     'version: 1',
     ...(params.locale ? [`locale: ${params.locale}`] : []),
@@ -193,6 +222,7 @@ function buildConfigYaml(params: {
     `  cacheDir: ${quote(params.attachmentsDir)}`,
     'session:',
     '  idleTimeoutMs: 3600000',
+    ...gatewayPluginLines,
     '',
   ].join('\n');
 }
@@ -276,6 +306,7 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
       modeFile,
       promptLogFile,
       plugins: options.plugins,
+      gatewayPlugins: options.gatewayPlugins,
       decide: options.decide,
       permissions: options.permissions,
       locale: options.locale,
@@ -286,7 +317,7 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
   const run = (): ChildProcess => {
     const started = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'start'], {
       cwd: REPO_ROOT,
-      env: buildIsolatedEnv(homeDir, configPath),
+      env: buildIsolatedEnv(homeDir, configPath, options.extraEnv),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     started.stdout?.on('data', (chunk: Buffer) => logs.push(chunk.toString('utf8')));

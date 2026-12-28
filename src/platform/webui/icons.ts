@@ -161,6 +161,8 @@ const PATHS = {
   // A topic opened in a window of its own: a window with an arrow leaving its corner.
   popOut: '<path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   send: '<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/>',
+  // Gateway plugins: an electrical plug.
+  plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

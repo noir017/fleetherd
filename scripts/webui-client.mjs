@@ -29,6 +29,7 @@ export const STYLE_ENTRY = path.join(webui, 'client', 'styles', 'main.css');
 const EXTRAS_SOURCE = [
   "export { createChangesPlugin } from './features/changes/index.js';",
   "export { createFilesPlugin } from './features/files/index.js';",
+  "export { createGatewayPluginsPlugin } from './features/gateway-plugins/index.js';",
   "export { createHistoryPlugin } from './features/history/index.js';",
   "export { createIteratePlugin } from './features/iterate/index.js';",
   "export { createPalettePlugin } from './features/palette/index.js';",

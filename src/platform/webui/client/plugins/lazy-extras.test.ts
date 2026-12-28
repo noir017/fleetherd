@@ -89,6 +89,7 @@ function dummyExtras(overrides: Partial<WorkbenchExtrasModule> = {}): WorkbenchE
   return {
     createChangesPlugin: () => noop('changes'),
     createFilesPlugin: () => noop('files'),
+    createGatewayPluginsPlugin: () => noop('gateway-plugins'),
     createHistoryPlugin: () => noop('history'),
     createIteratePlugin: () => noop('iterate'),
     createPalettePlugin: () => noop('palette'),

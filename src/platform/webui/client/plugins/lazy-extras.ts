@@ -3,6 +3,8 @@ import { combineDisposables, type Disposable, DisposableStore, toDisposable } fr
 import { createEmptyState, type EmptyStateController, type EmptyStateOptions } from '../components/notice/index.js';
 import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
+import { GatewayPluginsShellState } from '../features/gateway-plugins/shell-state.js';
+import type { GatewayPluginsPluginDeps } from '../features/gateway-plugins/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
 import { iterateBadge, iterateIn } from '../features/iterate/words.js';
 import type { IteratePluginDeps } from '../features/iterate/types.js';
@@ -35,6 +37,7 @@ declare const __WEBUI_EXTRAS_ASSET__: string | null | undefined;
 export interface WorkbenchExtrasModule {
   readonly createChangesPlugin: (deps?: ChangesPluginDeps) => WebuiPlugin;
   readonly createFilesPlugin: (deps?: FilesPluginDeps) => WebuiPlugin;
+  readonly createGatewayPluginsPlugin: (deps?: GatewayPluginsPluginDeps) => WebuiPlugin;
   readonly createHistoryPlugin: (deps?: HistoryPluginDeps) => WebuiPlugin;
   readonly createIteratePlugin: (deps?: IteratePluginDeps) => WebuiPlugin;
   readonly createPalettePlugin: (deps?: PalettePluginDeps) => WebuiPlugin;
@@ -703,6 +706,69 @@ export function createLazySkillsPlugin(loader: ExtrasLoader, deps?: SkillsPlugin
       { id: 'skills.new', title: tr('skills.newTitle') },
       { id: 'skills.refresh', title: tr('skills.refreshTitle') },
     ],
+  });
+}
+
+export function createLazyGatewayPluginsPlugin(loader: ExtrasLoader, deps?: GatewayPluginsPluginDeps): WebuiPlugin {
+  const shellState = deps?.shellState ?? new GatewayPluginsShellState();
+  const mergedDeps: GatewayPluginsPluginDeps = { ...deps, shellState };
+  return createLazyPluginShell(loader, {
+    id: 'gateway-plugins',
+    loadPlugin: async () => (await loader())?.createGatewayPluginsPlugin(mergedDeps) ?? null,
+    views: [
+      {
+        id: 'gateway-plugins',
+        title: () => tr('gwPlugins.title'),
+        icon: 'plug',
+        part: 'sidebar',
+      },
+    ],
+    editors: [
+      {
+        kind: 'gateway-plugin',
+        title: (input) => stringField(input, 'name') ?? stringField(input, 'id') ?? tr('gwPlugins.title'),
+      },
+    ],
+    commands: [{ id: 'gateway-plugins.refresh', title: tr('gwPlugins.refresh') }],
+    onActivateShell(ctx) {
+      let activityHandle: Disposable | null = null;
+      const syncActivity = (): void => {
+        const has = shellState.hasPlugins();
+        if (has && !activityHandle) {
+          activityHandle = ctx.activity.register({
+            id: 'gateway-plugins',
+            title: () => tr('gwPlugins.activityTitle'),
+            icon: 'plug',
+            view: 'gateway-plugins',
+            order: 45,
+            badge: () => shellState.attentionCount(),
+          });
+        } else if (!has && activityHandle) {
+          activityHandle.dispose();
+          activityHandle = null;
+        }
+        deps?.onBadgeChange?.();
+      };
+      if (!deps?.shellState) ctx.subscriptions.add(shellState);
+      ctx.subscriptions.add(shellState.onDidChange(syncActivity));
+      ctx.subscriptions.add(
+        toDisposable(() => {
+          activityHandle?.dispose();
+          activityHandle = null;
+        }),
+      );
+      ctx.subscriptions.add(
+        ctx.events.on('stream.state', ({ state }) => {
+          if (state === 'open') void shellState.refresh(ctx.api);
+        }),
+      );
+      ctx.subscriptions.add(
+        ctx.events.on('gatewayPlugins.changed', () => {
+          void shellState.refresh(ctx.api);
+        }),
+      );
+      syncActivity();
+    },
   });
 }
 
