@@ -1427,7 +1427,7 @@ describe('the texts', () => {
   });
 
   it('list the latest fifty records unless told to list all, and say how many are left out', () => {
-    const records = Array.from({ length: 53 }, (_, i): IterateRecord => ({ key: i === 51 ? 'r9' : String(i + 1), at: T0, outcome: i === 51 ? 'none' : 'landed', title: `job ${i + 1}` }));
+    const records = Array.from({ length: 53 }, (_, i): IterateRecord => (i === 51 ? { key: 'r9', at: T0, outcome: 'none', title: `job ${i + 1}` } : { key: String(i + 1), at: T0, outcome: 'landed', title: `job ${i + 1}`, commit: 'c'.repeat(40), landed: 'd'.repeat(40) }));
     const o = { branch: 'main', locale: 'en' } as const;
     const lines = recordsText(records, o).split('\n');
     expect(lines.slice(0, 3)).toEqual(['- #53 job 53 (passed the check and is in main)', '- r9 job 52 (nothing found)', '- #51 job 51 (passed the check and is in main)']);

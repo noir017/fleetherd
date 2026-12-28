@@ -2064,7 +2064,7 @@ describe('the records', () => {
     await start();
     r.panel.older.set('abc123', [
       { key: 'r40', at: NOW, outcome: 'none', title: 'Read the issues', note: 'Read the issues and the logs.' },
-      ...Array.from({ length: 31 }, (_, i) => ({ key: String(31 - i), at: NOW, outcome: 'landed' as const, title: `Done ${31 - i}` })),
+      ...Array.from({ length: 31 }, (_, i) => ({ key: String(31 - i), at: NOW, outcome: 'landed' as const, title: `Done ${31 - i}`, commit: 'c'.repeat(40), landed: 'd'.repeat(40) })),
     ]);
     const p = await r.page({ id: 'abc123', tab: 'records' });
     expect(p.all('.it-rec')).toHaveLength(30);
@@ -2604,7 +2604,7 @@ describe('whether jobs are checked', () => {
   });
 
   it('cannot be missed on what was not checked, neither where it waits nor once it is in', async () => {
-    const rec = (n: number, over: Partial<IterateRecord>): IterateRecord => ({ key: String(n), at: NOW, outcome: 'landed', title: `Job ${n}`, ...over });
+    const rec = (n: number, over: Partial<IterateRecord>): IterateRecord => ({ key: String(n), at: NOW, outcome: 'landed', title: `Job ${n}`, ...(over.outcome ? {} : { commit: 'c'.repeat(40), landed: 'd'.repeat(40) }), ...over });
     await start([sampleIteration({ shelf: [sampleItem(7, { unchecked: true, reason: 'Tried:\n- opened it → fine' }), sampleItem(8), sampleItem(6, { unchecked: true, reason: '' })] })]);
     r.panel.older.set('abc123', [rec(3, { unchecked: true }), rec(2, {}), rec(1, { outcome: 'rejected', unchecked: true })]);
     const p = await r.page();

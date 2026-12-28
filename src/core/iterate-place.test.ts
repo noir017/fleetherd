@@ -3,7 +3,7 @@ import { stepsOf, waitFacts } from './iterate-due.js';
 import { handInBlock, parseHandIn, refusalOf } from './iterate-hand-in.js';
 import { waitOf } from './iterate-list.js';
 import { jobCards } from './iterate-cards.js';
-import { messageFor, sayText, type MessageContext } from './iterate-messages.js';
+import { cardText, messageFor, recordsText, recordText, sayText, type MessageContext } from './iterate-messages.js';
 import { reduce, type IterateEvent, type Say } from './iterate-reduce.js';
 import { notThere } from './iterate-typed.js';
 import { handedAt, inPlace, needsDirection, newIteration, settingsFor, settingsWith, DEFAULT_ITERATE_SETTINGS, type Iteration, type IterateRecord, type IterateSettingsChange } from './iterate.js';
@@ -240,5 +240,66 @@ describe('a job with a commit that the person wants otherwise', () => {
       state = reduce(state, { type: 'ended', role: 'worker', n: 1, end: { kind: 'done' }, head: 'c1', files: [], dirty: [] }, T0 + 6).it;
     }
     expect(state.entries[0]).toMatchObject({ state: 'waiting', shelf: 'blocked', commit: 'c1' });
+  });
+});
+
+describe('in-place delivery, verification, and manual decision reporting (R2)', () => {
+  it('never reports an undelivered blocked job as verified passed, and preserves gaps on manual bypass', () => {
+    const a = new Loop({ verify: 'none', merge: 'all' });
+    a.send({ type: 'start' }).send({ type: 'add', text: 'Write summary' }).send({ type: 'add', text: 'Build table' });
+    a.begin();
+    a.send({ type: 'prepared', gen: a.it.lines[0]!.gen, base: '' });
+    // Exhaust 4 failures before any delivery (3 retries + 4th failure gives up -> stuck).
+    for (let i = 0; i < 4; i++) {
+      const { gen } = a.it.lines[0]!;
+      a.send({ type: 'sent', gen });
+      a.now += 20 * 60_000;
+      a.send({ type: 'ended', role: 'worker', n: 1, end: { kind: 'failed', note: 'workspace balance exhausted' }, head: '', files: [], dirty: [] });
+    }
+    expect(a.it.entries.find((e) => e.n === 1)).toMatchObject({ n: 1, state: 'waiting', shelf: 'blocked', note: 'workspace balance exhausted' });
+    const stuckRec = a.records.at(-1)!;
+    expect(stuckRec.outcome).toBe('waiting');
+    expect(stuckRec.delivery).toBe('none');
+    expect(stuckRec.verification).toBe('none');
+
+    const detailZh = recordText(stuckRec, { branch: undefined, locale: 'zh-CN', tz: 'UTC', evidenceDir: '' });
+    const summaryZh = recordsText([stuckRec], { branch: undefined, locale: 'zh-CN' });
+    const dailyZh = cardText(a.it, '2026-01-05', 'zh-CN') ?? '';
+    expect(detailZh).not.toContain('验收通过');
+    expect(detailZh).toContain('未交付');
+    expect(detailZh).toContain('workspace balance exhausted');
+    expect(summaryZh).not.toContain('验收通过');
+    expect(summaryZh).toContain('未交付');
+    expect(dailyZh).toContain('workspace balance exhausted');
+    expect(dailyZh).not.toContain('验收通过');
+
+    // User manually bypasses the blocked job so job #2 can proceed.
+    a.send({ type: 'accept', n: 1 });
+    const bypassRec = a.records.at(-1)!;
+    expect(bypassRec.outcome).toBe('landed');
+    expect(bypassRec.delivery).toBe('none');
+    expect(bypassRec.decision).toBe('bypassed');
+    expect(bypassRec.note).toContain('workspace balance exhausted');
+
+    const bypassDetailZh = recordText(bypassRec, { branch: undefined, locale: 'zh-CN', tz: 'UTC', evidenceDir: '' });
+    const bypassCardZh = jobCards(a.it, 'zh-CN').find((c) => c.n === 1)?.text ?? '';
+    const bypassDailyZh = cardText(a.it, '2026-01-05', 'zh-CN') ?? '';
+    expect(bypassDetailZh).toContain('人工放行');
+    expect(bypassDetailZh).toContain('workspace balance exhausted');
+    expect(bypassDetailZh).not.toContain('验收通过');
+    expect(bypassCardZh).toContain('人工放行');
+    expect(bypassCardZh).toContain('workspace balance exhausted');
+    expect(bypassDailyZh).toContain('人工放行');
+    expect(bypassDailyZh).toContain('workspace balance exhausted');
+  });
+
+  it('marks legacy records lacking evidence as needing check without claiming verified passed', () => {
+    const legacy = { key: '7', at: T0, outcome: 'waiting' as const, title: 'Old job' };
+    const zh = recordText(legacy, { branch: undefined, locale: 'zh-CN', tz: 'UTC', evidenceDir: '' });
+    const en = recordText(legacy, { branch: undefined, locale: 'en', tz: 'UTC', evidenceDir: '' });
+    expect(zh).toContain('历史结果待核对');
+    expect(zh).not.toContain('验收通过');
+    expect(en).toContain('Historical result needs check');
+    expect(en).not.toContain('done and checked');
   });
 });

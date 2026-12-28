@@ -51,6 +51,7 @@ import {
   type PastTopic,
   type PauseWhy,
   type Picking,
+  type RecordDecision,
   type Role,
   type RoleChoice,
   type ShelfState,
@@ -62,6 +63,7 @@ import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, te
 import { triedOf } from './iterate-hand-in.js';
 import { byAgent, type EntryOrigin, type EntrySource } from './iterate-list.js';
 import { landsItself } from './iterate-merging.js';
+import { recordFacts } from './iterate-outcome.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { cameIn, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { dropRoutine, fromNow, setRoutine, takeDue, type DueNow } from './iterate-routine.js';
@@ -292,7 +294,7 @@ const ON: Handlers = {
     const item = waitingItems(d.it).find((i) => i.n === ev.n);
     if (!item) return;
     waitOver(item, d.now);
-    if (inPlace(d.it)) return doneHere(d, item);
+    if (inPlace(d.it)) return doneHere(d, item, item.shelf === 'blocked' ? 'bypassed' : 'accepted');
     item.shelf = 'accepted';
     item.accepted = true;
     delete item.note;
@@ -303,8 +305,8 @@ const ON: Handlers = {
     if (!ev.byAgent) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
     waitOver(item, d.now);
     takeOff(d.it, item);
-    record(d, item, 'refused', ev.reason);
-    finished(d, item, 'refused', ev.reason);
+    record(d, item, 'refused', ev.reason, undefined, 'refused');
+    finished(d, item, 'refused', ev.reason, 'refused');
     if (d.it.rest?.why === 'none') delete d.it.rest;
   },
   back: (d, ev) => {
@@ -849,7 +851,7 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn, job: Itera
 const spentRetries = (owed: Owed): boolean => owed.fails >= ITERATE.retryMs.length;
 
 /** The worker's copy is past where this turn began. */
-export const committed = (job: Pick<IterateItem, 'base' | 'commit'> | undefined, ev: { head?: string }): boolean => ev.head !== undefined && ev.head !== job?.base && ev.head !== job?.commit;
+export const committed = (job: Pick<IterateItem, 'base' | 'commit'> | undefined, ev: { head?: string }): boolean => Boolean(ev.head) && ev.head !== job?.base && ev.head !== job?.commit;
 
 /** Its worker said that it is done, and that is not under check yet. */
 const isDone = (item: IterateItem | undefined): boolean => item?.handed !== undefined && handedAt(item) !== item.commit;
@@ -950,12 +952,14 @@ function passOn(d: Draft, item: IterateEntry): void {
 }
 
 /** In place: over, and the next one may begin. */
-function doneHere(d: Draft, item: IterateEntry): void {
-  fruitful(d.it);
-  if (lineOf(d.it, item.n)) return closeItem(d, item, 'landed');
+function doneHere(d: Draft, item: IterateEntry, decision?: RecordDecision): void {
+  const bypassed = decision === 'bypassed';
+  if (!bypassed) fruitful(d.it);
+  const note = bypassed ? item.note : undefined;
+  if (lineOf(d.it, item.n)) return closeItem(d, item, 'landed', note, undefined, decision);
   takeOff(d.it, item);
-  record(d, item, 'landed');
-  finished(d, item, 'landed');
+  record(d, item, 'landed', note, undefined, decision);
+  finished(d, item, 'landed', note, decision);
 }
 
 /** In place what was done of it is there, whatever came of it, and the next one may build on it: nothing goes on before the person has looked. */
@@ -1100,24 +1104,35 @@ function fruitless(d: Draft): void {
   if (wait) it.slow = { until: d.now + wait, at: d.now };
 }
 
-function closeItem(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, landed?: string): void {
+function closeItem(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, landed?: string, decision?: RecordDecision): void {
+  const decided = decision ?? (outcome === 'skipped' ? 'skipped' : undefined);
   if (outcome === 'waiting') item.steps?.push({ what: 'wait', at: d.now });
   else cutShort(item, d.now);
-  record(d, item, outcome, note, landed);
+  record(d, item, outcome, note, landed, decided);
   d.it.lines = d.it.lines.filter((l) => l.n !== item.n);
   if (outcome !== 'waiting') {
     takeOff(d.it, item);
-    finished(d, item, outcome, note);
+    finished(d, item, outcome, note, decided);
   } else if (item.fixed) leaveJob(d, item);
 }
 
 /** A job that nothing more happens to: its topics go, and its card says how it ended. */
-function finished(d: Draft, item: IterateEntry, outcome: Outcome, note?: string): void {
+function finished(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, decision?: RecordDecision): void {
   const { it } = d;
   leaveJob(d, item);
   if (!item.steps) return;
   const steps = item.steps.map(({ spent: _spent, whyMore: _more, why, ...step }) => ({ ...step, ...(why ? { why: clip(why, ITERATE.stepChars) } : {}) }));
-  const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps, ...(unchecked(item) ? { unchecked: true } : {}) };
+  const card: OverJob = {
+    n: item.n,
+    title: item.title,
+    outcome,
+    ...(note ? { note: clip(note, ITERATE.stepChars) } : {}),
+    at: d.now,
+    topics: topicIds(item),
+    steps,
+    ...(unchecked(item) ? { unchecked: true } : {}),
+    ...recordFacts(item, outcome, decision),
+  };
   it.over = [...(it.over ?? []), card].slice(-ITERATE.over);
 }
 
@@ -1348,9 +1363,9 @@ function mergedLater(d: Draft, item: IterateEntry, r: MergeResult): void {
       mergeOver(d, item);
       takeOff(d.it, item);
       d.it.mainSha = r.sha;
-      record(d, item, 'landed', undefined, r.sha);
+      record(d, item, 'landed', undefined, r.sha, item.accepted ? 'accepted' : undefined);
       owesAfter(d, item.n, r.sha, 'person');
-      return finished(d, item, 'landed');
+      return finished(d, item, 'landed', undefined, item.accepted ? 'accepted' : undefined);
     case 'ready':
     case 'moved':
       mergeOver(d, item, r.kind === 'moved' ? r.kind : undefined);
@@ -1428,7 +1443,7 @@ function shelve(d: Draft, item: IterateEntry, state: ShelfState, note?: string):
   toEnd(d.it, item);
 }
 
-function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, landed?: string): void {
+function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, landed?: string, decision?: RecordDecision): void {
   const topics = topicIds(item);
   const { added, addedMore } = item;
   log(d, {
@@ -1444,6 +1459,7 @@ function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, l
     ...(item.sentBack ? { sentBack: item.sentBack } : {}),
     ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),
     ...(unchecked(item) ? { unchecked: true } : {}),
+    ...recordFacts(item, outcome, decision),
     ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
     ...(item.priorTopics?.length ? { priorTopics: item.priorTopics } : {}),
     ...spentOn(item),
