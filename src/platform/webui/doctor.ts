@@ -1,9 +1,9 @@
 import net from 'node:net';
 import os from 'node:os';
-import path from 'node:path';
 import type { Config } from '../../config/schema.js';
 import type { Locale } from '../../core/i18n/index.js';
 import { tCli } from '../../core/i18n/cli.js';
+import { forbiddenPluginRoots } from '../../core/plugin-roots.js';
 import { loadSinglePlugin } from './plugins/loader.js';
 import { OWNER } from './room.js';
 import { loadJwks } from './sso.js';
@@ -26,10 +26,7 @@ export function inspectWebuiPlugins(
   cfg: Config,
   locale: Locale
 ): string {
-  const agentRoots = cfg.agents
-    .filter((a) => !a.host)
-    .flatMap((a) => [a.cwd, path.join(os.homedir(), '.fleetherd', 'agents', a.id)].filter((x): x is string => Boolean(x)));
-  const forbiddenRoots = [...filesRoots, ...agentRoots];
+  const forbiddenRoots = forbiddenPluginRoots(cfg, os.homedir(), filesRoots);
   const seenIds = new Set<string>();
   const items = plugins.map((entry) => {
     const result = loadSinglePlugin(entry, forbiddenRoots, seenIds);

@@ -57,7 +57,7 @@ access:
 
 Optional top-level sections (all omitted = off / defaults): `hosts`, `podModels`,
 `podPermissions`, `review`, `skills`, `delegation`, `iterate`, `mcp`, `stream`, `display`, `title`,
-`voice`, `workdir` (or shorthand `workdirSort`).
+`voice`, `workdir` (or shorthand `workdirSort`), `plugins`.
 ```
 
 ## `platforms.<id>` — per-platform entries
@@ -441,6 +441,10 @@ voice:                     # absent = voice notes handled as plain file attachme
 
 workdir:
   sort: name               # name (default) | frecency (or top-level workdirSort: frecency)
+
+plugins:                   # optional local gateway plugins (default []; each entry defaults to enabled: false)
+  - path: /opt/fleetherd-plugins/demo
+    enabled: true          # strict boolean; only config.yaml may edit (refused in /setting); not started yet in this version
 ```
 
 ## Not configurable (don't add these)

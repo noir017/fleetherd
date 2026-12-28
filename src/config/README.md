@@ -23,7 +23,7 @@ it imports only `types.ts` and `legacy-name.ts`, never `platform/` or any other 
 The config file is built around five sections — `platforms`, `agents`, `routing`, `session`,
 `access` — and everything else in it is optional: `version`, `display`, `stream`, `title`, `voice`,
 `hosts`, `podModels`, `podPermissions`, `review`, `skills`, `delegation`, `iterate`, `mcp`, `workdir`,
-`workdirSort`, `locale` and `projectInstructions`. Everything else that
+`workdirSort`, `locale`, `projectInstructions` and `plugins`. Everything else that
 *looks* like config (stream throttling, tool-bubble rendering, inbound merge windows,
 attachment limits, reaction emoji, the IPC socket) is **not** user-configurable. It lives
 in the frozen `EXPERIENCE` constant in `schema.ts` and is merged into every loaded

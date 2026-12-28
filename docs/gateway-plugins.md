@@ -2,9 +2,26 @@
 
 English | [简体中文](zh-CN/gateway-plugins.md)
 
-> **Not wired up yet.** Only the manifest format and validator exist at this stage; gateway plugins cannot be configured, enabled, or started yet.
+> **Not started yet.** You can register and validate gateway plugins in `config.yaml` and inspect them with `fleetherd doctor`, but this version does not spawn any plugin processes yet.
 
 Gateway plugins run as separate local processes that talk to `fleetherd` over stdio JSON-RPC. They are distinct from [Web UI plugins](webui-plugins.md) (`fleetherd-plugin.json`); a single directory may contain both manifests without interfering with each other.
+
+## Configuration and trust
+
+Gateway plugins are **off by default**. They live in the top-level `plugins:` list in `config.yaml` (separate from `platforms.<webui>.plugins`):
+
+```yaml
+plugins:
+  - path: /opt/fleetherd-plugins/demo
+    enabled: true
+```
+
+- **Enable**: add an entry with `path` and boolean `enabled: true` directly in `config.yaml`, then run `/reload` (or `fleetherd reload`). String values such as `"true"` or `${VAR}`, or misspelled keys such as `enable`, fail config validation.
+- **Disable**: set `enabled: false`, omit `enabled` (defaults to `false`), or remove the entry, then reload. Disabled entries are skipped without reading the directory or claiming a plugin `id`.
+- **Only `config.yaml` may configure or enable plugins**: `/setting plugins` is refused, and no web route, reverse command, or MCP tool can install or enable plugins.
+- **Forbidden directories**: enabled plugins placed inside any Web UI instance's `files.roots`, any local agent's `cwd`, or `~/.fleetherd/agents/<id>` (including via symlinks) are rejected. A bad or incompatible entry is rejected with a reason and does not block other plugins or gateway startup.
+- **Duplicate IDs**: if two enabled entries declare the same `id`, the earlier entry wins and the later one is rejected.
+- **What trust means**: enabling a gateway plugin trusts it to execute code as the OS account running `fleetherd`. A separate process only isolates crashes and does not stop the plugin from reading or writing that account's files or using the network. `fleetherd doctor` lists every registered entry, its status, this trust warning, and a note that this version does not start plugins yet.
 
 ## Manifest (`fleetherd-gateway-plugin.json`)
 

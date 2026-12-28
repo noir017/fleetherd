@@ -87,7 +87,7 @@ UI's `terminal:` and `sso:` in [Web UI](web-ui.md), `title:` in [Topic names](to
 `voice:` in [Voice messages](voice.md), `hosts:` with `agents[].host` in
 [Remote hosts](remote-hosts.md), `agents[].hooks` in [Agents](agents.md#pre-launch-hook),
 `review:` and `skills:` in [Skills](skills.md), `delegation:` in
-[Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), and `mcp:` in [Callers from outside](external-mcp.md). A handful of fields can also be changed from chat, without a
+[Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), `mcp:` in [Callers from outside](external-mcp.md), and `plugins:` (default off; not started yet in this version) in [Gateway plugins](gateway-plugins.md). A handful of fields can also be changed from chat, without a
 restart — see [Settings from chat](settings.md).
 
 ## Changing it while the daemon runs

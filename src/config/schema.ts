@@ -1332,6 +1332,23 @@ export const ConfigSchema = z
           })
       )
       .optional(),
+
+    /**
+     * Local gateway plugins (separate processes speaking stdio JSON-RPC, each directory containing
+     * `fleetherd-gateway-plugin.json`). Empty by default; each entry defaults to `enabled: false`.
+     * Enabling a plugin trusts it to execute code as the gateway OS account — only `config.yaml`
+     * may configure or enable plugins (security invariant 12).
+     */
+    plugins: z
+      .array(
+        z
+          .object({
+            path: z.string().min(1),
+            enabled: z.boolean().default(false),
+          })
+          .strict()
+      )
+      .default([]),
   })
   // Referential-integrity + cross-field checks (fail-fast at load). Otherwise a typo
   // would surface only when that agent/platform is used, as an obscure runtime error.
@@ -1420,6 +1437,7 @@ export const ConfigSchema = z
 
 /** The slim, file-backed config (what setup writes and saveConfig serializes). */
 export type UserConfig = z.infer<typeof ConfigSchema>;
+export type GatewayPluginConfig = UserConfig['plugins'][number];
 
 /**
  * Harnesses the gateway has no tool switch for, so `review.args` is the only way to turn their

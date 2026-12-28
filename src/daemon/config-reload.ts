@@ -71,6 +71,8 @@ const RELOAD_KIND = {
   locale: 'live',
   // Live: read when a connect agent session starts (`connectMeta`).
   projectInstructions: 'live',
+  // Live: read by trusted-plugin resolution on demand (this version does not spawn gateway plugins yet).
+  plugins: 'live',
 } as const satisfies Record<keyof UserConfig, 'ignore' | 'restart' | 'agents' | 'live'>;
 
 /** Platform fields a running adapter takes without a restart (Daemon.reloadConfig hands them over). */
