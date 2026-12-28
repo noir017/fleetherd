@@ -48,6 +48,9 @@ error, it exits with a non-zero status code.
 - **Allowed `id` types**:
   - A non-empty UTF-8 `string` of at most `128` UTF-8 bytes, OR
   - A non-negative safe integer (`0` to `9_007_199_254_740_991`, i.e., `2^53 - 1`).
+  - Numeric request IDs are judged by their parsed JSON numeric value rather than literal syntax
+    (for example, `1`, `1.0`, and `1e0` denote the same request ID, and remain distinct from the
+    string `"1"`); senders SHOULD serialize numeric IDs as plain decimal integers.
   - Negative numbers, fractional numbers, booleans, objects, arrays, and `null` are forbidden as
     request IDs (rejected with `-32600`). `id: null` is valid **only** in `-32700` and `-32600`
     error responses when no valid request ID could be determined.

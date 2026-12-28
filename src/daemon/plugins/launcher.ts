@@ -13,7 +13,7 @@ import {
   type PluginLogLine,
 } from './frames.js';
 import type { ValidatedGatewayPlugin } from './manifest.js';
-import { PROTOCOL_METHODS, PROTOCOL_TIMEOUTS_MS } from './protocol.js';
+import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS, PROTOCOL_TIMEOUTS_MS } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
 import {
   createPluginSession,
@@ -68,6 +68,8 @@ export interface PluginExitInfo {
   readonly handshaked: boolean;
   readonly reason: string;
   readonly stderrTail?: string;
+  readonly errorCode?: number;
+  readonly spawnErrorCode?: string;
 }
 
 export class PluginLaunchError extends Error {
@@ -193,39 +195,71 @@ function isDirectory(target: string): boolean {
   }
 }
 
-function checkPreSpawn(plugin: ValidatedGatewayPlugin, platform: NodeJS.Platform): string | undefined {
+interface SpawnErrorInfo {
+  readonly reason: string;
+  readonly spawnErrorCode?: string;
+}
+
+function checkPreSpawn(
+  plugin: ValidatedGatewayPlugin,
+  platform: NodeJS.Platform
+): SpawnErrorInfo | undefined {
   if (!isDirectory(plugin.dir)) {
-    return `plugin ${plugin.id}: working directory does not exist: ${plugin.dir}`;
+    return {
+      reason: `plugin ${plugin.id}: working directory does not exist: ${plugin.dir}`,
+      spawnErrorCode: 'ENOENT',
+    };
   }
   if (!pathExists(plugin.entryPath)) {
-    return `plugin ${plugin.id}: entry file does not exist: ${plugin.entryPath}`;
+    return {
+      reason: `plugin ${plugin.id}: entry file does not exist: ${plugin.entryPath}`,
+      spawnErrorCode: 'ENOENT',
+    };
   }
   if (plugin.manifest.entry.runtime === 'exec' && platform !== 'win32') {
     try {
       fs.accessSync(plugin.entryPath, fs.constants.X_OK);
     } catch {
-      return `plugin ${plugin.id}: 入口没有执行权限 (entry is not executable): ${plugin.entryPath}`;
+      return {
+        reason: `plugin ${plugin.id}: 入口没有执行权限 (entry is not executable): ${plugin.entryPath}`,
+        spawnErrorCode: 'EACCES',
+      };
     }
   }
   return undefined;
 }
 
-function classifySpawnError(plugin: ValidatedGatewayPlugin, err: unknown): string {
+function classifySpawnError(plugin: ValidatedGatewayPlugin, err: unknown): SpawnErrorInfo {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   const message = err instanceof Error ? err.message : String(err);
   if (code === 'ENOENT') {
     if (!isDirectory(plugin.dir)) {
-      return `plugin ${plugin.id}: working directory does not exist: ${plugin.dir}`;
+      return {
+        reason: `plugin ${plugin.id}: working directory does not exist: ${plugin.dir}`,
+        spawnErrorCode: 'ENOENT',
+      };
     }
     if (!pathExists(plugin.entryPath)) {
-      return `plugin ${plugin.id}: entry file does not exist: ${plugin.entryPath}`;
+      return {
+        reason: `plugin ${plugin.id}: entry file does not exist: ${plugin.entryPath}`,
+        spawnErrorCode: 'ENOENT',
+      };
     }
-    return `plugin ${plugin.id}: failed to spawn entry (interpreter or working directory missing, ENOENT): ${message}`;
+    return {
+      reason: `plugin ${plugin.id}: failed to spawn entry (interpreter or working directory missing, ENOENT): ${message}`,
+      spawnErrorCode: 'ENOENT',
+    };
   }
   if (code === 'EACCES') {
-    return `plugin ${plugin.id}: 入口没有执行权限 (permission denied, EACCES): ${message}`;
+    return {
+      reason: `plugin ${plugin.id}: 入口没有执行权限 (permission denied, EACCES): ${message}`,
+      spawnErrorCode: 'EACCES',
+    };
   }
-  return `plugin ${plugin.id}: failed to spawn: ${message}`;
+  return {
+    reason: `plugin ${plugin.id}: failed to spawn: ${message}`,
+    ...(code ? { spawnErrorCode: code } : {}),
+  };
 }
 
 function killProcessGroup(
@@ -459,6 +493,7 @@ class PluginProcessController {
   private killedAfterClose = false;
   private firstCloseEvent: FrameCloseEvent | undefined;
   private handshakeErrorDetail: string | undefined;
+  private handshakeErrorCode: number | undefined;
 
   private resolveProcessExited!: () => void;
   private readonly processExitedPromise: Promise<void>;
@@ -514,7 +549,7 @@ class PluginProcessController {
   private start(): Promise<PluginHandshakeInfo> {
     const preSpawnError = checkPreSpawn(this.plugin, this.platform);
     if (preSpawnError) {
-      return this.failBeforeSpawn(preSpawnError);
+      return this.failBeforeSpawn(preSpawnError.reason, preSpawnError.spawnErrorCode);
     }
 
     const env = buildPluginEnv(this.options.env, this.platform, this.options.secretEnv);
@@ -530,7 +565,8 @@ class PluginProcessController {
         ...(spec.windowsHide ? { windowsHide: true } : {}),
       });
     } catch (err) {
-      return this.failBeforeSpawn(classifySpawnError(this.plugin, err));
+      const info = classifySpawnError(this.plugin, err);
+      return this.failBeforeSpawn(info.reason, info.spawnErrorCode);
     }
 
     this.child = child;
@@ -571,7 +607,7 @@ class PluginProcessController {
     return this.runHandshake();
   }
 
-  private failBeforeSpawn(reason: string): Promise<PluginHandshakeInfo> {
+  private failBeforeSpawn(reason: string, spawnErrorCode?: string): Promise<PluginHandshakeInfo> {
     const info: PluginExitInfo = {
       kind: 'spawn_failed',
       exitCode: null,
@@ -579,6 +615,7 @@ class PluginProcessController {
       stoppedByGateway: false,
       handshaked: false,
       reason: this.redact(reason),
+      ...(spawnErrorCode ? { spawnErrorCode } : {}),
     };
     this.markProcessExited();
     this.settleExit(info);
@@ -606,6 +643,11 @@ class PluginProcessController {
       return info;
     } catch (err) {
       if (err instanceof PluginLaunchError) throw err;
+      if (timedOutLocally) {
+        this.handshakeErrorCode = PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT;
+      } else if (err instanceof PluginRpcError) {
+        this.handshakeErrorCode = err.code;
+      }
       this.handshakeErrorDetail = timedOutLocally
         ? 'handshake timed out'
         : this.formatHandshakeFailure(err);
@@ -716,7 +758,8 @@ class PluginProcessController {
     this.stderrCollector?.stop();
     this.session?.close('spawn failed');
     this.destroyStreams();
-    const reason = this.redact(classifySpawnError(this.plugin, err));
+    const classified = classifySpawnError(this.plugin, err);
+    const reason = this.redact(classified.reason);
     this.settleExit({
       kind: 'spawn_failed',
       exitCode: null,
@@ -724,6 +767,7 @@ class PluginProcessController {
       stoppedByGateway: false,
       handshaked: false,
       reason,
+      ...(classified.spawnErrorCode ? { spawnErrorCode: classified.spawnErrorCode } : {}),
     });
   }
 
@@ -768,6 +812,7 @@ class PluginProcessController {
         kind: 'handshake_failed',
         stoppedByGateway: false,
         handshaked: false,
+        ...(this.handshakeErrorCode !== undefined ? { errorCode: this.handshakeErrorCode } : {}),
         reason: appendStderrTail(
           this.redact(`plugin ${this.id} handshake failed (${status}): ${detail}`),
           stderrTail

@@ -1,0 +1,44 @@
+{
+  "id": "32-numeric-id-response-correlation",
+  "description": "An outgoing request with id 7 correlates with a response carrying equivalent numeric form 70e-1, and a duplicate 7.0 response is silently ignored.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "plugin->gateway",
+      "id": 7,
+      "method": "protocol.ping",
+      "params": { "payload": "hi" }
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":70e-1,\"result\":{\"ok\":true,\"echo\":\"hi\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":7.0,\"result\":{\"ok\":true,\"echo\":\"dup\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "protocol.ping",
+        "params": { "payload": "hi" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 7,
+        "status": "resolved",
+        "result": { "ok": true, "echo": "hi" }
+      }
+    ]
+  }
+}

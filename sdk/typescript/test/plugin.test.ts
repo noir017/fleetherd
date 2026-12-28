@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   API_VERSION,
+  DEFAULT_MAX_WRITE_BUFFER_BYTES,
   ERROR_CODES,
   MAX_FRAME_BYTES,
   METHODS,
@@ -176,6 +177,24 @@ test('registration validates plugin id, version, capabilities, method names, pro
   assert.throws(() => new Plugin({ ...base, handlers: { single: () => null } }), /invalid method name/);
   assert.throws(() => new Plugin({ ...base, handlers: { 'protocol.custom': () => null } }), /reserved/);
   assert.throws(() => new Plugin({ ...base, handlers: { 'protocol.ping': () => null } }), /reserved/);
+
+  for (const invalidFrame of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => new Plugin({ ...base, maxFrameBytes: invalidFrame }),
+      (err: unknown) => err instanceof RangeError && /maxFrameBytes/.test(err.message)
+    );
+  }
+  for (const invalidBuf of [0, -10, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1024]) {
+    assert.throws(
+      () => new Plugin({ ...base, maxFrameBytes: 1024, maxWriteBufferBytes: invalidBuf }),
+      (err: unknown) => err instanceof RangeError && /maxWriteBufferBytes/.test(err.message)
+    );
+  }
+  assert.throws(
+    () => new Plugin({ ...base, maxFrameBytes: DEFAULT_MAX_WRITE_BUFFER_BYTES }),
+    (err: unknown) => err instanceof RangeError && /maxWriteBufferBytes/.test(err.message)
+  );
+  assert.doesNotThrow(() => new Plugin({ ...base, maxFrameBytes: 1024, maxWriteBufferBytes: 1025 }));
 
   const plugin = new Plugin(base);
   assert.throws(() => plugin.handle('badMethod', () => null), /invalid method name/);

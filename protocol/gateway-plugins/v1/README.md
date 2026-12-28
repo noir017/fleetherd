@@ -127,7 +127,7 @@ the gateway and plugins. A test runner for either side can reuse any symmetric f
 opposite `role` by swapping `role` (`"gateway"` ↔ `"plugin"`) and flipping every step's `direction`
 (`"gateway->plugin"` ↔ `"plugin->gateway"`):
 
-- **Symmetric (both sides)**: `01`–`11`, `14`–`18`, `24`–`29`.
+- **Symmetric (both sides)**: `01`–`11`, `14`–`18`, `24`–`33`.
 - **Role-specific (do not swap)**:
   - Gateway-only handshake: `12`, `13`, `19`, `20`.
   - Plugin-only shutdown and handshake: `21`, `22`, `23`.

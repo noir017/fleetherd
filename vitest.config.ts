@@ -21,6 +21,15 @@ const withCoverage = process.argv.some(
     /^--coverage(?:\.enabled)?=(?:true|1)$/i.test(arg)
 );
 
+// Opt-in project for `test/gateway-plugins/**/*.test.ts`: kept out of default `npm test` and
+// `npm run test:coverage` so existing CI stays fast.
+const includePluginsProject = process.argv.some(
+  (arg, i) =>
+    arg === '--project=plugins' ||
+    (arg === '--project' && process.argv[i + 1] === 'plugins') ||
+    arg.includes('test/gateway-plugins')
+);
+
 // A project's `exclude` overrides CLI `--exclude` (still so in Vitest 5.1.2); forward it so
 // `npm run test:coverage` does not run `page.dom.*.test.ts` twice.
 const extraExcludes: string[] = [];
@@ -90,6 +99,22 @@ export default defineConfig({
           isolate: true,
         },
       },
+      ...(includePluginsProject
+        ? [
+            {
+              extends: false,
+              test: {
+                ...shared,
+                name: 'plugins',
+                include: ['test/gateway-plugins/**/*.test.ts'],
+                exclude: ['**/node_modules/**', '**/dist/**'],
+                hookTimeout: 120_000,
+                testTimeout: 60_000,
+                isolate: true,
+              },
+            },
+          ]
+        : []),
     ],
   },
 });

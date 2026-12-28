@@ -170,7 +170,8 @@ func encodeMessage(msg Message) ([]byte, error) {
 	var wire any
 	switch msg.Kind {
 	case KindRequest:
-		if err := ValidateRequestID(msg.ID); err != nil {
+		id, err := normalizeRequestID(msg.ID)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidMessage, err)
 		}
 		if !utf8.ValidString(msg.Method) || !MethodRegexp.MatchString(msg.Method) {
@@ -182,7 +183,7 @@ func encodeMessage(msg Message) ([]byte, error) {
 		}
 		wire = wireRequest{
 			JSONRPC: "2.0",
-			ID:      bytes.TrimSpace(msg.ID),
+			ID:      id,
 			Method:  msg.Method,
 			Params:  params,
 		}
@@ -203,7 +204,8 @@ func encodeMessage(msg Message) ([]byte, error) {
 			Params:  params,
 		}
 	case KindSuccess:
-		if err := ValidateRequestID(msg.ID); err != nil {
+		id, err := normalizeRequestID(msg.ID)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidMessage, err)
 		}
 		result, err := validateRawJSON(msg.Result, "result")
@@ -212,15 +214,18 @@ func encodeMessage(msg Message) ([]byte, error) {
 		}
 		wire = wireSuccess{
 			JSONRPC: "2.0",
-			ID:      bytes.TrimSpace(msg.ID),
+			ID:      id,
 			Result:  result,
 		}
 	case KindError:
 		trimmedID := bytes.TrimSpace(msg.ID)
+		wireID := trimmedID
 		if !isJSONNull(trimmedID) {
-			if err := ValidateRequestID(trimmedID); err != nil {
+			id, err := normalizeRequestID(trimmedID)
+			if err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrInvalidMessage, err)
 			}
+			wireID = id
 		}
 		if msg.Error == nil {
 			return nil, fmt.Errorf("%w: error response requires error object", ErrInvalidMessage)
@@ -238,7 +243,7 @@ func encodeMessage(msg Message) ([]byte, error) {
 		}
 		wire = wireError{
 			JSONRPC: "2.0",
-			ID:      trimmedID,
+			ID:      wireID,
 			Error: &ErrorObject{
 				Code:    msg.Error.Code,
 				Message: msg.Error.Message,
