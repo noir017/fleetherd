@@ -999,6 +999,8 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useQuietGone: (gone) => room.useQuietGone(gone),
     useSchedulePanel: (panel) => room.useSchedulePanel(panel),
     useIteratePanel: (panel) => room.useIteratePanel(panel),
+    useGatewayPlugins: (panel) => room.useGatewayPlugins(panel),
+    gatewayPluginsChanged: () => room.gatewayPluginsChanged(),
     useSkillsPanel: (panel) => room.useSkillsPanel(panel),
     useReviewPanel: (panel) => room.useReviewPanel(panel),
     useHistoryPanel: (panel) => room.useHistoryPanel(panel),

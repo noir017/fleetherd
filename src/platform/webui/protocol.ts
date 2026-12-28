@@ -767,6 +767,20 @@ export const InstructionsWriteRequestSchema = z.discriminatedUnion('scope', [
 ]);
 export type InstructionsWriteRequest = z.infer<typeof InstructionsWriteRequestSchema>;
 
+/** Gateway plugin id (manifest id or stable `unidentified:<hash>` fallback for unreadable entries). */
+export const GATEWAY_PLUGIN_ID_RE = /^(?:[a-z][a-z0-9-]{0,63}|unidentified:[0-9a-f]{12}(?:-\d{1,6})?)$/;
+export const GatewayPluginId = z.string().regex(GATEWAY_PLUGIN_ID_RE, 'not a gateway plugin id');
+
+export const GatewayPluginSettingsUpdateRequestSchema = z
+  .object({
+    id: GatewayPluginId,
+    revision: z.number().int().min(0),
+    set: z.record(z.string().min(1).max(64), z.unknown()).optional(),
+    unset: z.array(z.string().min(1).max(64)).max(200).optional(),
+  })
+  .strict();
+export type GatewayPluginSettingsUpdateRequest = z.infer<typeof GatewayPluginSettingsUpdateRequestSchema>;
+
 /**
  * Validate one inbound body against a schema.
  *
@@ -928,6 +942,10 @@ export type WebEvent =
    * new topic draws the list as it is now. No `agents` = one agent, nothing to choose.
    */
   | { t: 'launch'; agents?: AgentCatalog }
+  /**
+   * A gateway plugin's state or settings changed: tell open pages to re-fetch from `/api/gateway-plugins`.
+   */
+  | { t: 'gateway-plugins-changed' }
   /**
    * Server-side plugin broadcast event (`PluginHost.events.push`), fanned out to all connected
    * SSE clients without sequence numbering or backlog retention.

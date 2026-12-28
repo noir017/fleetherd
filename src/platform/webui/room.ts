@@ -99,6 +99,7 @@ import type {
   FilesPanelUploadResult,
   FilesPanelWriteResult,
   FilesTarget,
+  GatewayPluginsPanel,
   HistoryPanel,
   InstructionsPanel,
   IterateMark,
@@ -700,6 +701,8 @@ export class WebRoom {
   private schedulePanel: SchedulePanel | null = null;
   /** The iterations, for their list, pages and topic rows — see `useIteratePanel`. */
   private iteratePanel: IteratePanel | null = null;
+  /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
+  private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
   private modelPicker: ModelPicker | null = null;
   /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
@@ -1313,6 +1316,27 @@ export class WebRoom {
 
   iterates(): IteratePanel | null {
     return this.iteratePanel;
+  }
+
+  /** Accept the daemon's gateway plugins panel (status, logs, and settings only; security invariant 12). */
+  useGatewayPlugins(panel: GatewayPluginsPanel): void {
+    this.gatewayPluginsPanel = panel;
+  }
+
+  gatewayPlugins(): GatewayPluginsPanel | null {
+    return this.gatewayPluginsPanel;
+  }
+
+  currentLocale(): Locale {
+    return this.locale;
+  }
+
+  /** Notify all open SSE clients that gateway plugin state or settings changed. */
+  gatewayPluginsChanged(): void {
+    if (this.clients.size === 0) return;
+    const ev: WebEvent = { t: 'gateway-plugins-changed' };
+    const data = JSON.stringify(ev);
+    for (const client of this.clients) this.deliver(client, ev, undefined, data);
   }
 
   private iterateMark(topicId: string): IterateMark | undefined {

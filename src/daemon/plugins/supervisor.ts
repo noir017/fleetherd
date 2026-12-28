@@ -75,6 +75,10 @@ export interface GatewayPluginSnapshot {
   readonly pid?: number;
   readonly reason?: string;
   readonly capabilities?: readonly string[];
+  readonly declaredCapabilities?: {
+    readonly required: readonly string[];
+    readonly optional: readonly string[];
+  };
   readonly failureCount?: number;
   readonly nextRetryAt?: number;
   readonly disabledReason?: string;
@@ -147,6 +151,10 @@ interface PluginRuntime {
   configPath: string;
   name: string;
   version: string;
+  declaredCapabilities: {
+    readonly required: readonly string[];
+    readonly optional: readonly string[];
+  };
   restartState: PluginRestartState;
   retryTimer: ReturnType<typeof setTimeout> | undefined;
   generation: number;
@@ -157,6 +165,10 @@ interface ActivePlugin {
   readonly path: string;
   readonly name: string;
   readonly version: string;
+  readonly declaredCapabilities: {
+    readonly required: readonly string[];
+    readonly optional: readonly string[];
+  };
   readonly fingerprint: string;
   readonly proc: RunningGatewayPlugin;
   readonly generation: number;
@@ -207,6 +219,16 @@ function pluginFingerprint(plugin: ValidatedGatewayPlugin): string {
     entryFileFingerprint(plugin.entryPath),
     canonicalJson(plugin.manifest),
   ]);
+}
+
+function declaredCapsOf(plugin: ValidatedGatewayPlugin): {
+  readonly required: readonly string[];
+  readonly optional: readonly string[];
+} {
+  return {
+    required: [...(plugin.manifest.capabilities?.required ?? [])],
+    optional: [...(plugin.manifest.capabilities?.optional ?? [])],
+  };
 }
 
 const EMPTY_PLAN: PluginReconcilePlan = Object.freeze({
@@ -683,6 +705,7 @@ export class GatewayPluginSupervisor {
       runtime.configPath = target.configPath;
       runtime.name = target.plugin.manifest.name;
       runtime.version = target.plugin.manifest.version;
+      runtime.declaredCapabilities = declaredCapsOf(target.plugin);
       this.terminal.delete(id);
     }
   }
@@ -693,6 +716,7 @@ export class GatewayPluginSupervisor {
       existing.configPath = item.configPath;
       existing.name = item.plugin.manifest.name;
       existing.version = item.plugin.manifest.version;
+      existing.declaredCapabilities = declaredCapsOf(item.plugin);
       return existing;
     }
     const created: PluginRuntime = {
@@ -700,6 +724,7 @@ export class GatewayPluginSupervisor {
       configPath: item.configPath,
       name: item.plugin.manifest.name,
       version: item.plugin.manifest.version,
+      declaredCapabilities: declaredCapsOf(item.plugin),
       restartState: INITIAL_PLUGIN_RESTART_STATE,
       retryTimer: undefined,
       generation: 1,
@@ -927,6 +952,7 @@ export class GatewayPluginSupervisor {
       path: configPath,
       name: plugin.manifest.name,
       version: plugin.manifest.version,
+      declaredCapabilities: declaredCapsOf(plugin),
       fingerprint,
       proc,
       generation: runtime.generation,
@@ -1040,6 +1066,7 @@ export class GatewayPluginSupervisor {
         name: active.name,
         version: active.version,
         state: 'stopped',
+        declaredCapabilities: active.declaredCapabilities,
         failureCount: 0,
         updatedAt,
       };
@@ -1057,6 +1084,7 @@ export class GatewayPluginSupervisor {
           name: active.name,
           version: active.version,
           state: 'stopped',
+          declaredCapabilities: active.declaredCapabilities,
           failureCount: 0,
           updatedAt,
         });
@@ -1086,6 +1114,7 @@ export class GatewayPluginSupervisor {
         name: active.name,
         version: active.version,
         state: 'stopped',
+        declaredCapabilities: active.declaredCapabilities,
         failureCount: runtime.restartState.consecutiveFailures,
         updatedAt,
       });
@@ -1107,6 +1136,7 @@ export class GatewayPluginSupervisor {
       version: active.version,
       state: 'failed',
       reason: sanitizedReason,
+      declaredCapabilities: active.declaredCapabilities,
       failureCount: decision.state.consecutiveFailures,
       nextRetryAt: decision.nextRetryAt,
       updatedAt,
@@ -1169,6 +1199,7 @@ export class GatewayPluginSupervisor {
     };
     runtime.name = decision.plugin.manifest.name;
     runtime.version = decision.plugin.manifest.version;
+    runtime.declaredCapabilities = declaredCapsOf(decision.plugin);
     this.plannedFingerprints.set(id, item.fingerprint);
     this.startPlugin(item, runtime);
   }
@@ -1188,6 +1219,7 @@ export class GatewayPluginSupervisor {
       state: 'disabled',
       reason,
       disabledReason: reason,
+      declaredCapabilities: runtime.declaredCapabilities,
       failureCount,
       updatedAt,
     };
@@ -1206,6 +1238,7 @@ export class GatewayPluginSupervisor {
       state: active.state,
       ...(active.proc.pid !== undefined ? { pid: active.proc.pid } : {}),
       ...(active.capabilities ? { capabilities: active.capabilities } : {}),
+      declaredCapabilities: active.declaredCapabilities,
       failureCount,
       updatedAt: active.updatedAt,
     };
@@ -1243,6 +1276,7 @@ export class GatewayPluginSupervisor {
       name: decision.plugin.manifest.name,
       version: decision.plugin.manifest.version,
       state: this.stopped ? 'stopped' : 'starting',
+      declaredCapabilities: declaredCapsOf(decision.plugin),
       failureCount,
       updatedAt: this.lastUpdatedAt,
     };

@@ -1,4 +1,5 @@
 import type { ConversationAddress, ConversationRef } from '../core/conversation.js';
+import type { Locale } from '../core/i18n/index.js';
 import type {
   EvidenceFile,
   IterateAsk,
@@ -1149,6 +1150,174 @@ export interface IteratePanel {
   onChange(listener: () => void): () => void;
 }
 
+// ── Gateway plugins (`daemon/plugins/panel.ts`) ──
+
+export type GatewayPluginPanelState =
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'stopped'
+  | 'failed'
+  | 'rejected'
+  | 'disabled';
+
+export interface GatewayPluginDeclaredCapabilities {
+  required: string[];
+  optional: string[];
+}
+
+export interface GatewayPluginCapabilitiesView {
+  declared: GatewayPluginDeclaredCapabilities;
+  granted: string[];
+}
+
+export interface GatewayPluginListItem {
+  id: string;
+  /** Last path segment of the plugin directory only (never the full filesystem path). */
+  dirName: string;
+  name: string;
+  version?: string;
+  state: GatewayPluginPanelState;
+  reason?: string;
+  failureCount: number;
+  nextRetryAt?: number;
+  capabilities: GatewayPluginCapabilitiesView;
+  hasSettings: boolean;
+  /** True when the plugin was rejected or auto-disabled and requires operator attention. */
+  needsAttention: boolean;
+  updatedAt: number;
+}
+
+export type GatewayPluginSecretState = 'unset' | 'missing_env' | 'set';
+
+export interface GatewayPluginSettingItem {
+  key: string;
+  title: string;
+  description?: string;
+  group: string;
+  type: 'string' | 'number' | 'integer' | 'boolean';
+  secret: boolean;
+  isDefault: boolean;
+  /** Present only for non-secret settings; never populated when `secret` is true. */
+  value?: string | number | boolean;
+  /** Present only for non-secret settings; never populated when `secret` is true. */
+  default?: string | number | boolean;
+  enum?: Array<string | number>;
+  min?: number;
+  max?: number;
+  /** Present only for secret settings: true when the referenced env var is non-empty. */
+  secretSet?: boolean;
+  /** Present only for secret settings. */
+  secretState?: GatewayPluginSecretState;
+  /** Environment variable name referenced by a secret setting (never the secret value). */
+  envVar?: string;
+  invalidStored?: boolean;
+  invalidReason?: string;
+}
+
+export interface GatewayPluginSettingGroup {
+  name: string;
+  items: GatewayPluginSettingItem[];
+}
+
+export interface GatewayPluginSettingsView {
+  revision: number;
+  groups: GatewayPluginSettingGroup[];
+}
+
+export interface GatewayPluginDetail {
+  plugin: GatewayPluginListItem;
+  settings?: GatewayPluginSettingsView;
+}
+
+export interface GatewayPluginLogEntry {
+  ts: number;
+  line: string;
+  truncated: boolean;
+}
+
+export interface GatewayPluginLogsResult {
+  pluginId: string;
+  entries: GatewayPluginLogEntry[];
+}
+
+export interface GatewayPluginSettingsUpdateInput {
+  revision: number;
+  set?: Record<string, unknown>;
+  unset?: readonly string[];
+  locale?: Locale;
+}
+
+export interface GatewayPluginSettingError {
+  key: string;
+  error: string;
+}
+
+export type GatewayPluginSettingsUpdateResult =
+  | {
+      ok: true;
+      status: 'applied';
+      revision: number;
+      message: string;
+      settings?: GatewayPluginSettingsView;
+    }
+  | {
+      ok: true;
+      status: 'saved_restart_required';
+      reason: 'unsupported' | 'not_running' | 'disconnected';
+      revision: number;
+      message: string;
+      settings?: GatewayPluginSettingsView;
+    }
+  | {
+      ok: true;
+      status: 'saved_unconfirmed';
+      reason: 'timeout' | 'error';
+      revision: number;
+      message: string;
+      settings?: GatewayPluginSettingsView;
+    }
+  | {
+      ok: false;
+      status: 404;
+      code: 'unknown_plugin';
+      error: string;
+    }
+  | {
+      ok: false;
+      status: 409;
+      code: 'revision_mismatch';
+      revision: number;
+      error: string;
+    }
+  | {
+      ok: false;
+      status: 422;
+      code: 'validation_failed';
+      revision: number;
+      errors: GatewayPluginSettingError[];
+      error: string;
+    }
+  | {
+      ok: false;
+      status: 422;
+      code: 'plugin_rejected';
+      statusDetail: 'rejected_by_plugin';
+      revision: number;
+      error: string;
+    };
+
+/**
+ * Gateway plugin status, logs, and settings panel (security invariant 12).
+ * Strictly four methods only — never add install, enable, disable, restart, or replace methods here.
+ */
+export interface GatewayPluginsPanel {
+  list(): GatewayPluginListItem[];
+  detail(id: string): GatewayPluginDetail | undefined;
+  updateSettings(id: string, input: GatewayPluginSettingsUpdateInput): Promise<GatewayPluginSettingsUpdateResult>;
+  logs(id: string, limit?: number): GatewayPluginLogsResult | undefined;
+}
+
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };
 export type WorkdirBrowseResult = { ok: true; screen: WorkdirScreen } | { ok: false; error: string };
 export type WorkdirCreateResult = { ok: true; path: string; screen: WorkdirScreen } | { ok: false; error: string };
@@ -1229,6 +1398,10 @@ export interface WorkbenchHost {
   useQuietGone?: (gone: (ref: ConversationRef) => void) => void;
   useSchedulePanel: (panel: SchedulePanel) => void;
   useIteratePanel?: (panel: IteratePanel) => void;
+  /** Gateway plugin status, logs, and settings panel (security invariant 12). */
+  useGatewayPlugins?: (panel: GatewayPluginsPanel) => void;
+  /** A gateway plugin's state changed: notify open pages to re-fetch. */
+  gatewayPluginsChanged?: () => void;
   useSkillsPanel: (panel: SkillsPanel) => void;
   /** No write of its own: never runs or edits reviews; only dismisses pending suggestions (`reviews.json`) or reverts applied skill changes via `skills-store` (security invariant 8). */
   useReviewPanel: (panel: ReviewPanel) => void;

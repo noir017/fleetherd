@@ -556,6 +556,7 @@ export class Daemon {
           registry: this.registry,
           schedules: this.schedules,
           iterates: this.iterates,
+          plugins: this.plugins,
           history: this.history,
           reviews: this.reviews,
           reviewState: this.reviewState,
