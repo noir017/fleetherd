@@ -1,0 +1,102 @@
+{
+  "publishRequest": {
+    "service": "notes.store",
+    "event": "note.updated",
+    "object": "note-42",
+    "id": "evt-note-42-001",
+    "data": {
+      "title": "Design Notes",
+      "revision": 3
+    }
+  },
+  "publishResult": {
+    "id": "evt-note-42-001",
+    "cursor": "gen01:1",
+    "deduplicated": false
+  },
+  "subscribeRequest": {
+    "source": "service:notes.store",
+    "object": "note-42",
+    "event": "note.updated",
+    "after": "gen01:0"
+  },
+  "subscribeResult": {
+    "subscriptionId": "sub_1",
+    "cursor": "gen01:0"
+  },
+  "authorizeRequest": {
+    "service": "notes.store",
+    "event": "note.updated",
+    "object": "note-42",
+    "context": {
+      "caller": "summary-plugin",
+      "chain": ["summary-plugin"],
+      "deadlineMs": 30000,
+      "callToken": "tok_auth_example_01"
+    }
+  },
+  "authorizeResult": {
+    "allow": true
+  },
+  "snapshotRequest": {
+    "service": "notes.store",
+    "object": "note-42",
+    "context": {
+      "caller": "summary-plugin",
+      "chain": ["summary-plugin"],
+      "deadlineMs": 30000,
+      "callToken": "tok_snap_example_01"
+    }
+  },
+  "snapshotResult": {
+    "data": {
+      "id": "note-42",
+      "title": "Design Notes",
+      "revision": 3
+    }
+  },
+  "revokeRequest": {
+    "service": "notes.store",
+    "object": "note-42",
+    "caller": "summary-plugin"
+  },
+  "revokeResult": {
+    "revoked": 1
+  },
+  "deliverEvent": {
+    "subscriptionId": "sub_1",
+    "events": [
+      {
+        "id": "evt-note-42-001",
+        "source": "service:notes.store",
+        "object": "note-42",
+        "type": "note.updated",
+        "at": "2026-12-28T10:00:00.000Z",
+        "cursor": "gen01:1",
+        "data": {
+          "title": "Design Notes",
+          "revision": 3
+        }
+      }
+    ]
+  },
+  "deliverGap": {
+    "subscriptionId": "sub_1",
+    "events": [],
+    "gap": {
+      "after": "gen01:1",
+      "reason": "provider_restarted"
+    }
+  },
+  "deliverEnded": {
+    "subscriptionId": "sub_1",
+    "events": [],
+    "ended": {
+      "reason": "revoked"
+    }
+  },
+  "uniformDeniedError": {
+    "code": -32008,
+    "message": "access denied or resource unavailable"
+  }
+}

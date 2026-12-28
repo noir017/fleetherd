@@ -36,11 +36,16 @@ export type EventGapReason =
   | 'generation_mismatch'
   | 'invalid_cursor'
   | 'oversized_event'
-  | 'delivery_failed';
+  | 'delivery_failed'
+  | 'provider_restarted';
 
 export interface EventGap {
   readonly after: string;
   readonly reason: EventGapReason;
+}
+
+export interface EventSubscriptionEnded {
+  readonly reason: 'revoked' | 'disabled';
 }
 
 export interface PluginEvent {
@@ -59,6 +64,7 @@ export interface PublishPluginEventInput {
   readonly type: string;
   readonly data: unknown;
   readonly at?: string;
+  readonly id?: string;
 }
 
 export interface PluginEventSnapshotContext {
@@ -74,6 +80,31 @@ export interface PluginEventSourceSpec {
   readonly bufferSize?: number;
   /** Optional per-plugin visibility filter applied to live delivery and cursor catch-up replay. */
   readonly canReceive?: (pluginId: string, event: PluginEvent) => boolean;
+  /** When true, each object gets an independent cursor sequence and ring buffer. */
+  readonly perObjectCursor?: boolean;
+}
+
+export interface PluginServiceEventBridge {
+  handlesSource(source: string): boolean;
+  subscribe(
+    session: PluginEventSession,
+    params: SubscribeEventsParams
+  ): Promise<SubscribeEventsResult>;
+  snapshot(
+    source: string,
+    object: string,
+    pluginId: string
+  ): Promise<SnapshotEventsResult>;
+}
+
+export interface PluginEventSubscriptionInfo {
+  readonly subscriptionId: string;
+  readonly pluginId: string;
+  readonly source: string;
+  readonly object: string | undefined;
+  readonly event: string | undefined;
+  readonly paused: boolean;
+  readonly lastAckedCursor: string;
 }
 
 export interface PluginEventSession {
@@ -107,6 +138,7 @@ export interface PluginEventBusOptions {
 export interface SubscribeEventsParams {
   readonly source: string;
   readonly object?: string;
+  readonly event?: string;
   readonly after?: string;
 }
 
@@ -142,23 +174,37 @@ interface QueuedEvent {
   readonly bytes: number;
 }
 
-interface InFlightBatch {
-  readonly sub: SubscriptionState;
-  readonly events: readonly PluginEvent[];
-  readonly gap: EventGap | undefined;
-  retries: number;
+interface PendingEndedNotice {
+  readonly subscriptionId: string;
+  readonly ended: EventSubscriptionEnded;
 }
+
+type InFlightBatch =
+  | {
+      readonly kind: 'events';
+      readonly sub: SubscriptionState;
+      readonly events: readonly PluginEvent[];
+      readonly gap: EventGap | undefined;
+      retries: number;
+    }
+  | {
+      readonly kind: 'ended';
+      readonly subscriptionId: string;
+      readonly ended: EventSubscriptionEnded;
+    };
 
 interface SubscriptionState {
   readonly id: string;
   readonly sourceName: string;
   readonly object: string | undefined;
+  readonly eventFilter: string | undefined;
   readonly targetKey: string;
   readonly pluginState: PluginDeliveryState;
   lastAckedCursor: string;
   queue: QueuedEvent[];
   queueBytes: number;
   pendingGap: EventGap | undefined;
+  paused: boolean;
   removed: boolean;
 }
 
@@ -168,11 +214,17 @@ interface PluginDeliveryState {
   readonly byTarget: Map<string, SubscriptionState>;
   totalQueuedEvents: number;
   totalQueuedBytes: number;
+  pendingEnded: PendingEndedNotice[];
   inFlight: InFlightBatch | undefined;
   flushScheduled: boolean;
   roundRobinIndex: number;
   closed: boolean;
   unsubscribeClose: (() => void) | undefined;
+}
+
+interface EventStreamState {
+  seq: number;
+  readonly buffer: EventRingBuffer;
 }
 
 interface RegisteredSource {
@@ -182,7 +234,10 @@ interface RegisteredSource {
     context?: PluginEventSnapshotContext
   ) => unknown | Promise<unknown>;
   readonly canReceive: ((pluginId: string, event: PluginEvent) => boolean) | undefined;
+  readonly perObjectCursor: boolean;
+  readonly bufferSize: number;
   readonly buffer: EventRingBuffer;
+  readonly objectStreams: Map<string, EventStreamState>;
   readonly subscribers: Set<SubscriptionState>;
   seq: number;
 }
@@ -249,8 +304,33 @@ function parseCursor(cursor: string): { readonly generation: string; readonly se
   return { generation, seq };
 }
 
-function makeTargetKey(source: string, object: string | undefined): string {
-  return object === undefined ? `${source}\0*` : `${source}\0=${object}`;
+function makeTargetKey(
+  source: string,
+  object: string | undefined,
+  eventFilter?: string
+): string {
+  const base = object === undefined ? `${source}\0*` : `${source}\0=${object}`;
+  return eventFilter === undefined ? base : `${base}\0e=${eventFilter}`;
+}
+
+function getStreamForRead(src: RegisteredSource, object: string | undefined): EventStreamState | undefined {
+  if (!src.perObjectCursor) {
+    return src;
+  }
+  if (object === undefined) return undefined;
+  return src.objectStreams.get(object);
+}
+
+function getOrCreateStream(src: RegisteredSource, object: string): EventStreamState {
+  if (!src.perObjectCursor) {
+    return src;
+  }
+  let stream = src.objectStreams.get(object);
+  if (!stream) {
+    stream = { seq: 0, buffer: new EventRingBuffer(src.bufferSize) };
+    src.objectStreams.set(object, stream);
+  }
+  return stream;
 }
 
 function isRuntimeGapReason(reason: EventGapReason): boolean {
@@ -297,6 +377,7 @@ export class PluginEventBus {
 
   private readonly sources = new Map<string, RegisteredSource>();
   private readonly sessions = new Map<PluginEventSession, PluginDeliveryState>();
+  private serviceBridge: PluginServiceEventBridge | undefined;
   private nextEventSeq = 1;
   private nextSubscriptionSeq = 1;
 
@@ -351,10 +432,32 @@ export class PluginEventBus {
       name: spec.name,
       snapshot: spec.snapshot,
       canReceive: spec.canReceive,
+      perObjectCursor: spec.perObjectCursor === true,
+      bufferSize,
       buffer: new EventRingBuffer(bufferSize),
+      objectStreams: new Map(),
       subscribers: new Set(),
       seq: 0,
     });
+  }
+
+  ensureSource(spec: PluginEventSourceSpec): void {
+    if (!this.sources.has(spec.name)) {
+      this.registerSource(spec);
+    }
+  }
+
+  attachServiceEventBridge(bridge: PluginServiceEventBridge): void {
+    this.serviceBridge = bridge;
+  }
+
+  getCursor(source: string, object?: string): string {
+    const src = this.sources.get(source);
+    if (!src) {
+      return formatCursor(this.generation, 0);
+    }
+    const stream = getStreamForRead(src, object);
+    return formatCursor(this.generation, stream?.seq ?? 0);
   }
 
   hasSource(name: string): boolean {
@@ -377,9 +480,11 @@ export class PluginEventBus {
       throw new Error('event type must be a non-empty string');
     }
 
-    const seq = src.seq + 1;
+    const stream = getOrCreateStream(src, input.object);
+    const seq = stream.seq + 1;
+    const id = input.id ?? `evt_${this.generation}_${this.nextEventSeq}`;
     const event: PluginEvent = {
-      id: `evt_${this.generation}_${this.nextEventSeq}`,
+      id,
       source: input.source,
       object: input.object,
       type: input.type,
@@ -397,17 +502,31 @@ export class PluginEventBus {
     }
     const eventBytes = Buffer.byteLength(serialized, 'utf8');
 
-    this.nextEventSeq += 1;
-    src.seq = seq;
-    src.buffer.push({ seq, event, bytes: eventBytes });
+    if (input.id === undefined) {
+      this.nextEventSeq += 1;
+    }
+    stream.seq = seq;
+    stream.buffer.push({ seq, event, bytes: eventBytes });
 
     for (const sub of src.subscribers) {
+      if (sub.removed || sub.paused) continue;
       if (sub.object !== undefined && sub.object !== event.object) continue;
+      if (sub.eventFilter !== undefined && sub.eventFilter !== event.type) continue;
       if (src.canReceive && !src.canReceive(sub.pluginState.session.pluginId, event)) continue;
       this.enqueueForSubscription(sub, event, eventBytes);
     }
 
     return event;
+  }
+
+  async subscribeRequest(
+    session: PluginEventSession,
+    params: SubscribeEventsParams
+  ): Promise<SubscribeEventsResult> {
+    if (this.serviceBridge?.handlesSource(params.source)) {
+      return this.serviceBridge.subscribe(session, params);
+    }
+    return this.subscribe(session, params);
   }
 
   subscribe(session: PluginEventSession, params: SubscribeEventsParams): SubscribeEventsResult {
@@ -417,7 +536,7 @@ export class PluginEventBus {
     }
 
     const state = this.ensurePluginState(session);
-    const targetKey = makeTargetKey(params.source, params.object);
+    const targetKey = makeTargetKey(params.source, params.object, params.event);
     const existing = state.byTarget.get(targetKey);
     if (existing) {
       return {
@@ -426,17 +545,20 @@ export class PluginEventBus {
       };
     }
 
-    const currentCursor = formatCursor(this.generation, src.seq);
+    const stream = getStreamForRead(src, params.object);
+    const currentCursor = formatCursor(this.generation, stream?.seq ?? 0);
     const sub: SubscriptionState = {
       id: `sub_${this.nextSubscriptionSeq++}`,
       sourceName: src.name,
       object: params.object,
+      eventFilter: params.event,
       targetKey,
       pluginState: state,
       lastAckedCursor: currentCursor,
       queue: [],
       queueBytes: 0,
       pendingGap: undefined,
+      paused: false,
       removed: false,
     };
 
@@ -474,9 +596,13 @@ export class PluginEventBus {
     object: string,
     pluginId?: string
   ): Promise<SnapshotEventsResult> {
+    if (this.serviceBridge?.handlesSource(source)) {
+      return this.serviceBridge.snapshot(source, object, pluginId ?? '');
+    }
     const src = this.requireSource(source);
     // Capture cursor before snapshot() so events published concurrently are never lost on catch-up.
-    const cursor = formatCursor(this.generation, src.seq);
+    const stream = getStreamForRead(src, object);
+    const cursor = formatCursor(this.generation, stream?.seq ?? 0);
     let data: unknown;
     try {
       data = await src.snapshot(object, pluginId !== undefined ? { pluginId } : undefined);
@@ -510,8 +636,109 @@ export class PluginEventBus {
     }
     state.subscriptions.clear();
     state.byTarget.clear();
+    state.pendingEnded = [];
     state.totalQueuedEvents = 0;
     state.totalQueuedBytes = 0;
+  }
+
+  listSubscriptions(
+    predicate?: (info: PluginEventSubscriptionInfo) => boolean
+  ): PluginEventSubscriptionInfo[] {
+    const out: PluginEventSubscriptionInfo[] = [];
+    for (const state of this.sessions.values()) {
+      if (state.closed) continue;
+      for (const sub of state.subscriptions.values()) {
+        if (sub.removed) continue;
+        const info: PluginEventSubscriptionInfo = {
+          subscriptionId: sub.id,
+          pluginId: state.session.pluginId,
+          source: sub.sourceName,
+          object: sub.object,
+          event: sub.eventFilter,
+          paused: sub.paused,
+          lastAckedCursor: sub.lastAckedCursor,
+        };
+        if (!predicate || predicate(info)) {
+          out.push(info);
+        }
+      }
+    }
+    return out;
+  }
+
+  pauseSubscriptions(predicate: (info: PluginEventSubscriptionInfo) => boolean): number {
+    let count = 0;
+    for (const state of this.sessions.values()) {
+      if (state.closed) continue;
+      for (const sub of state.subscriptions.values()) {
+        if (sub.removed || sub.paused) continue;
+        const info: PluginEventSubscriptionInfo = {
+          subscriptionId: sub.id,
+          pluginId: state.session.pluginId,
+          source: sub.sourceName,
+          object: sub.object,
+          event: sub.eventFilter,
+          paused: sub.paused,
+          lastAckedCursor: sub.lastAckedCursor,
+        };
+        if (!predicate(info)) continue;
+        sub.paused = true;
+        this.clearSubscriptionQueue(sub);
+        sub.pendingGap = undefined;
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  resumeSubscriptionWithGap(subscriptionId: string, reason: EventGapReason): boolean {
+    for (const state of this.sessions.values()) {
+      if (state.closed) continue;
+      const sub = state.subscriptions.get(subscriptionId);
+      if (!sub || sub.removed) continue;
+      sub.paused = false;
+      sub.pendingGap = { after: sub.lastAckedCursor, reason };
+      this.scheduleFlush(state);
+      return true;
+    }
+    return false;
+  }
+
+  terminateSubscriptions(
+    predicate: (info: PluginEventSubscriptionInfo) => boolean,
+    endedReason?: EventSubscriptionEnded['reason']
+  ): number {
+    let count = 0;
+    for (const state of this.sessions.values()) {
+      for (const sub of [...state.subscriptions.values()]) {
+        if (sub.removed) continue;
+        const info: PluginEventSubscriptionInfo = {
+          subscriptionId: sub.id,
+          pluginId: state.session.pluginId,
+          source: sub.sourceName,
+          object: sub.object,
+          event: sub.eventFilter,
+          paused: sub.paused,
+          lastAckedCursor: sub.lastAckedCursor,
+        };
+        if (!predicate(info)) continue;
+        sub.removed = true;
+        state.subscriptions.delete(sub.id);
+        state.byTarget.delete(sub.targetKey);
+        this.sources.get(sub.sourceName)?.subscribers.delete(sub);
+        this.clearSubscriptionQueue(sub);
+        sub.pendingGap = undefined;
+        count += 1;
+        if (endedReason !== undefined && !state.closed && !state.session.closed) {
+          state.pendingEnded.push({
+            subscriptionId: sub.id,
+            ended: { reason: endedReason },
+          });
+          this.scheduleFlush(state);
+        }
+      }
+    }
+    return count;
   }
 
   getQueueStats(session: PluginEventSession): PluginEventQueueStats {
@@ -548,6 +775,7 @@ export class PluginEventBus {
       byTarget: new Map(),
       totalQueuedEvents: 0,
       totalQueuedBytes: 0,
+      pendingEnded: [],
       inFlight: undefined,
       flushScheduled: false,
       roundRobinIndex: 0,
@@ -571,17 +799,19 @@ export class PluginEventBus {
       this.scheduleFlush(sub.pluginState);
       return;
     }
-    if (parsed.seq > src.seq) {
+    const stream = getStreamForRead(src, sub.object);
+    const currentSeq = stream?.seq ?? 0;
+    if (parsed.seq > currentSeq) {
       sub.pendingGap = { after, reason: 'invalid_cursor' };
       this.scheduleFlush(sub.pluginState);
       return;
     }
-    if (parsed.seq === src.seq) {
+    if (parsed.seq === currentSeq) {
       sub.lastAckedCursor = after;
       return;
     }
 
-    const oldest = src.buffer.oldestSeq();
+    const oldest = stream?.buffer.oldestSeq();
     if (oldest === undefined || parsed.seq + 1 < oldest) {
       sub.pendingGap = { after, reason: 'cursor_expired' };
       this.scheduleFlush(sub.pluginState);
@@ -589,9 +819,10 @@ export class PluginEventBus {
     }
 
     sub.lastAckedCursor = after;
-    const catchUp = src.buffer.collectAfter(parsed.seq, sub.object);
+    const catchUp = stream!.buffer.collectAfter(parsed.seq, sub.object);
     const pluginId = sub.pluginState.session.pluginId;
     for (const entry of catchUp) {
+      if (sub.eventFilter !== undefined && entry.event.type !== sub.eventFilter) continue;
       if (src.canReceive && !src.canReceive(pluginId, entry.event)) continue;
       this.enqueueForSubscription(sub, entry.event, entry.bytes);
     }
@@ -603,7 +834,7 @@ export class PluginEventBus {
     eventBytes: number
   ): void {
     const state = sub.pluginState;
-    if (sub.removed || state.closed) return;
+    if (sub.removed || sub.paused || state.closed) return;
 
     if (this.exceedsSingleFrame(sub.id, event, eventBytes)) {
       this.recordRuntimeGap(sub, 'oversized_event');
@@ -666,6 +897,17 @@ export class PluginEventBus {
 
   private flushPlugin(state: PluginDeliveryState): void {
     if (state.closed || state.inFlight !== undefined) return;
+    if (state.pendingEnded.length > 0) {
+      const notice = state.pendingEnded.shift()!;
+      const batch: InFlightBatch = {
+        kind: 'ended',
+        subscriptionId: notice.subscriptionId,
+        ended: notice.ended,
+      };
+      state.inFlight = batch;
+      this.sendInFlightBatch(state, batch);
+      return;
+    }
     const sub = this.pickNextReadySubscription(state);
     if (!sub) return;
     const batch = this.buildNextBatch(sub);
@@ -680,7 +922,7 @@ export class PluginEventBus {
     for (let offset = 0; offset < subs.length; offset += 1) {
       const idx = (start + offset) % subs.length;
       const sub = subs[idx]!;
-      if (sub.queue.length > 0 || sub.pendingGap !== undefined) {
+      if (!sub.removed && !sub.paused && (sub.queue.length > 0 || sub.pendingGap !== undefined)) {
         state.roundRobinIndex = (idx + 1) % subs.length;
         return sub;
       }
@@ -725,10 +967,31 @@ export class PluginEventBus {
       sub.pluginState.totalQueuedBytes -= consumedBytes;
     }
 
-    return { sub, events, gap, retries: 0 };
+    return { kind: 'events', sub, events, gap, retries: 0 };
   }
 
   private sendInFlightBatch(state: PluginDeliveryState, batch: InFlightBatch): void {
+    if (batch.kind === 'ended') {
+      const params: Record<string, unknown> = {
+        subscriptionId: batch.subscriptionId,
+        events: [],
+        ended: batch.ended,
+      };
+      void state.session
+        .request(EVENTS_METHODS.deliver, params, { timeoutMs: this.deliverTimeoutMs })
+        .then(
+          () => this.handleEndedSettled(state, batch),
+          () => this.handleEndedSettled(state, batch)
+        );
+      return;
+    }
+    if (batch.sub.removed || batch.sub.paused) {
+      if (state.inFlight === batch) {
+        state.inFlight = undefined;
+      }
+      this.scheduleFlush(state);
+      return;
+    }
     const params: Record<string, unknown> = {
       subscriptionId: batch.sub.id,
       events: batch.events,
@@ -742,7 +1005,16 @@ export class PluginEventBus {
       );
   }
 
-  private handleDeliveryAck(state: PluginDeliveryState, batch: InFlightBatch): void {
+  private handleEndedSettled(state: PluginDeliveryState, batch: InFlightBatch): void {
+    if (state.closed || state.inFlight !== batch) return;
+    state.inFlight = undefined;
+    this.scheduleFlush(state);
+  }
+
+  private handleDeliveryAck(
+    state: PluginDeliveryState,
+    batch: Extract<InFlightBatch, { readonly kind: 'events' }>
+  ): void {
     if (state.closed || state.inFlight !== batch) return;
     state.inFlight = undefined;
     if (!batch.sub.removed && batch.events.length > 0) {
@@ -751,9 +1023,13 @@ export class PluginEventBus {
     this.scheduleFlush(state);
   }
 
-  private handleDeliveryError(state: PluginDeliveryState, batch: InFlightBatch, err: unknown): void {
+  private handleDeliveryError(
+    state: PluginDeliveryState,
+    batch: Extract<InFlightBatch, { readonly kind: 'events' }>,
+    err: unknown
+  ): void {
     if (state.closed || state.inFlight !== batch) return;
-    if (batch.sub.removed) {
+    if (batch.sub.removed || batch.sub.paused) {
       state.inFlight = undefined;
       this.scheduleFlush(state);
       return;
@@ -800,6 +1076,7 @@ const SubscribeParamsSchema = z
   .object({
     source: z.string().min(1),
     object: z.string().min(1).optional(),
+    event: z.string().min(1).optional(),
     after: z.string().optional(),
   })
   .passthrough();
@@ -833,10 +1110,11 @@ export function createEventsSubscribeCapability(bus: PluginEventBus): PluginCapa
     methods: {
       [EVENTS_METHODS.subscribe]: defineCapabilityMethod({
         paramsSchema: SubscribeParamsSchema,
-        handler: ({ source, object, after }, context) =>
-          bus.subscribe(requireSession(context), {
+        handler: ({ source, object, event, after }, context) =>
+          bus.subscribeRequest(requireSession(context), {
             source,
             ...(object !== undefined ? { object } : {}),
+            ...(event !== undefined ? { event } : {}),
             ...(after !== undefined ? { after } : {}),
           }),
       }),

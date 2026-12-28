@@ -36,6 +36,37 @@ import {
   type ServicesListParams,
   type ServicesListResult,
 } from './services.js';
+import {
+  EVENTS_DELIVER_METHOD,
+  EVENTS_SNAPSHOT_METHOD,
+  EVENTS_SUBSCRIBE_METHOD,
+  EVENTS_UNSUBSCRIBE_METHOD,
+  ManagedServiceEventSubscription,
+  SERVICES_AUTHORIZE_METHOD,
+  SERVICES_PUBLISH_METHOD,
+  SERVICES_REVOKE_METHOD,
+  SERVICES_SNAPSHOT_METHOD,
+  UNIFORM_ACCESS_DENIED_MESSAGE,
+  buildServicePublishRequestParams,
+  buildServiceRevokeRequestParams,
+  parseEventsDeliverRequest,
+  parseServiceAuthorizeRequest,
+  parseServicePublishResult,
+  parseServiceRevokeResult,
+  parseServiceSnapshotRequest,
+  serviceEventSource,
+  type EventsDeliverRequest,
+  type ServiceAuthorizeHandler,
+  type ServiceEventHandlerContext,
+  type ServiceEventSubscribeParams,
+  type ServiceEventSubscriber,
+  type ServiceEventSubscription,
+  type ServicePublishParams,
+  type ServicePublishResult,
+  type ServiceRevokeParams,
+  type ServiceRevokeResult,
+  type ServiceSnapshotHandler,
+} from './service-events.js';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const PROTOCOL_NAMESPACE_PREFIX = 'protocol.';
@@ -284,6 +315,11 @@ export class Plugin {
   private readonly optionalCapabilities: readonly string[];
   private readonly handlers = new Map<string, RequestHandler>();
   private readonly serviceActions = new Map<string, ServiceActionHandler>();
+  private readonly serviceAuthorizers = new Map<string, ServiceAuthorizeHandler>();
+  private readonly serviceSnapshots = new Map<string, ServiceSnapshotHandler>();
+  private readonly eventSubs = new Map<string, ManagedServiceEventSubscription>();
+  private pendingSubCount = 0;
+  private readonly earlyDelivers = new Map<string, EventsDeliverRequest[]>();
   private readonly onInitializedCallback:
     | ((info: HandshakeInfo, context: InitializedContext) => void | Promise<void>)
     | undefined;
@@ -440,6 +476,40 @@ export class Plugin {
     return this;
   }
 
+  /** Registers a provider authorization handler for `services.authorize`. */
+  handleServiceAuthorize(service: string, handler: ServiceAuthorizeHandler): this {
+    if (typeof service !== 'string' || service.length === 0) {
+      throw new TypeError('service must be a non-empty string');
+    }
+    if (typeof handler !== 'function') {
+      throw new TypeError(`authorize handler for "${service}" must be a function`);
+    }
+    this.serviceAuthorizers.set(service, handler);
+    if (!this.handlers.has(SERVICES_AUTHORIZE_METHOD)) {
+      this.handlers.set(SERVICES_AUTHORIZE_METHOD, (rawParams, reqCtx) =>
+        this.dispatchServiceAuthorize(rawParams, reqCtx)
+      );
+    }
+    return this;
+  }
+
+  /** Registers a provider snapshot handler for `services.snapshot`. */
+  handleServiceSnapshot(service: string, handler: ServiceSnapshotHandler): this {
+    if (typeof service !== 'string' || service.length === 0) {
+      throw new TypeError('service must be a non-empty string');
+    }
+    if (typeof handler !== 'function') {
+      throw new TypeError(`snapshot handler for "${service}" must be a function`);
+    }
+    this.serviceSnapshots.set(service, handler);
+    if (!this.handlers.has(SERVICES_SNAPSHOT_METHOD)) {
+      this.handlers.set(SERVICES_SNAPSHOT_METHOD, (rawParams, reqCtx) =>
+        this.dispatchServiceSnapshot(rawParams, reqCtx)
+      );
+    }
+    return this;
+  }
+
   /** Starts processing frames on input/output and resolves when the connection terminates; calling twice throws. */
   run(): Promise<PluginRunResult> {
     if (this.started) {
@@ -492,6 +562,182 @@ export class Plugin {
   /** Calls another plugin's service action through `services.call`. */
   callService(params: ServiceCallParams, options?: RequestOptions): Promise<unknown> {
     return this.request(SERVICES_CALL_METHOD, buildServiceCallRequestParams(params), options);
+  }
+
+  /** Publishes a service event through `services.publish`. */
+  async publishServiceEvent(
+    params: ServicePublishParams,
+    options?: RequestOptions
+  ): Promise<ServicePublishResult> {
+    const raw = await this.request(
+      SERVICES_PUBLISH_METHOD,
+      buildServicePublishRequestParams(params),
+      options
+    );
+    return parseServicePublishResult(raw);
+  }
+
+  /** Revokes matching service subscriptions through `services.revoke`. */
+  async revokeServiceSubscriptions(
+    params: ServiceRevokeParams,
+    options?: RequestOptions
+  ): Promise<ServiceRevokeResult> {
+    const raw = await this.request(
+      SERVICES_REVOKE_METHOD,
+      buildServiceRevokeRequestParams(params),
+      options
+    );
+    return parseServiceRevokeResult(raw);
+  }
+
+  /** Subscribes to a service's resource events and automatically handles gap recovery via `events.snapshot`. */
+  async subscribeServiceEvents(
+    params: ServiceEventSubscribeParams,
+    callbacks: ServiceEventSubscriber,
+    options?: RequestOptions
+  ): Promise<ServiceEventSubscription> {
+    if (!params.service || !params.object) {
+      throw new TypeError('service and object must be non-empty strings');
+    }
+    const source = serviceEventSource(params.service);
+    if (!this.handlers.has(EVENTS_DELIVER_METHOD)) {
+      this.handlers.set(EVENTS_DELIVER_METHOD, (rawParams) =>
+        this.dispatchEventsDeliver(rawParams)
+      );
+    }
+
+    const reqParams: Record<string, unknown> = {
+      source,
+      object: params.object,
+    };
+    if (params.event !== undefined) reqParams.event = params.event;
+    if (params.after !== undefined) reqParams.after = params.after;
+
+    this.pendingSubCount += 1;
+    let raw: unknown;
+    try {
+      raw = await this.request(EVENTS_SUBSCRIBE_METHOD, reqParams, options);
+    } catch (err) {
+      this.finishPendingSub();
+      throw err;
+    }
+    if (
+      typeof raw !== 'object' ||
+      raw === null ||
+      typeof (raw as Record<string, unknown>).subscriptionId !== 'string' ||
+      typeof (raw as Record<string, unknown>).cursor !== 'string'
+    ) {
+      this.finishPendingSub();
+      throw new TypeError('invalid events.subscribe result');
+    }
+    const subscriptionId = (raw as { subscriptionId: string }).subscriptionId;
+    const initialCursor = (raw as { cursor: string }).cursor;
+    const managed = new ManagedServiceEventSubscription({
+      subscriptionId,
+      service: params.service,
+      source,
+      object: params.object,
+      initialCursor,
+      callbacks,
+      fetchSnapshot: async (snapSource, snapObject) => {
+        const snapRaw = await this.request(EVENTS_SNAPSHOT_METHOD, {
+          source: snapSource,
+          object: snapObject,
+        });
+        if (
+          typeof snapRaw !== 'object' ||
+          snapRaw === null ||
+          typeof (snapRaw as Record<string, unknown>).cursor !== 'string'
+        ) {
+          throw new TypeError('invalid events.snapshot result');
+        }
+        return {
+          data: (snapRaw as Record<string, unknown>).data,
+          cursor: (snapRaw as { cursor: string }).cursor,
+        };
+      },
+      doUnsubscribe: async (id) => {
+        this.eventSubs.delete(id);
+        await this.request(EVENTS_UNSUBSCRIBE_METHOD, { subscriptionId: id });
+      },
+    });
+
+    this.eventSubs.set(subscriptionId, managed);
+    const early = this.earlyDelivers.get(subscriptionId);
+    this.earlyDelivers.delete(subscriptionId);
+    this.finishPendingSub();
+    if (early) {
+      for (const req of early) {
+        await managed.handleDeliver(req);
+      }
+    }
+    return managed;
+  }
+
+  private finishPendingSub(): void {
+    this.pendingSubCount = Math.max(0, this.pendingSubCount - 1);
+    if (this.pendingSubCount === 0 && this.earlyDelivers.size > 0) {
+      this.earlyDelivers.clear();
+    }
+  }
+
+  private buildEventHandlerContext(
+    callCtx: ServiceEventHandlerContext extends infer T ? Omit<T, 'signal' | 'grantedCapabilities' | 'config' | 'dataDir'> : never,
+    reqCtx: RequestContext
+  ): ServiceEventHandlerContext {
+    return {
+      ...callCtx,
+      signal: reqCtx.signal,
+      grantedCapabilities: reqCtx.grantedCapabilities,
+      config: reqCtx.config,
+      ...(reqCtx.dataDir !== undefined ? { dataDir: reqCtx.dataDir } : {}),
+    };
+  }
+
+  private async dispatchServiceAuthorize(
+    rawParams: Record<string, unknown>,
+    reqCtx: RequestContext
+  ): Promise<{ readonly allow: boolean }> {
+    const parsed = parseServiceAuthorizeRequest(rawParams);
+    const handler = this.serviceAuthorizers.get(parsed.service);
+    if (!handler) {
+      return { allow: false };
+    }
+    const allow = await handler(parsed, this.buildEventHandlerContext(parsed.context, reqCtx));
+    return { allow: allow === true };
+  }
+
+  private async dispatchServiceSnapshot(
+    rawParams: Record<string, unknown>,
+    reqCtx: RequestContext
+  ): Promise<{ readonly data: unknown }> {
+    const parsed = parseServiceSnapshotRequest(rawParams);
+    const handler = this.serviceSnapshots.get(parsed.service);
+    if (!handler) {
+      throw new ProtocolError(ERROR_CODES.PERMISSION_DENIED, UNIFORM_ACCESS_DENIED_MESSAGE);
+    }
+    const data = await handler(parsed, this.buildEventHandlerContext(parsed.context, reqCtx));
+    return { data };
+  }
+
+  private async dispatchEventsDeliver(
+    rawParams: Record<string, unknown>
+  ): Promise<Record<string, never>> {
+    const parsed = parseEventsDeliverRequest(rawParams);
+    const sub = this.eventSubs.get(parsed.subscriptionId);
+    if (!sub) {
+      if (this.pendingSubCount > 0) {
+        const list = this.earlyDelivers.get(parsed.subscriptionId) ?? [];
+        list.push(parsed);
+        this.earlyDelivers.set(parsed.subscriptionId, list);
+      }
+      return {};
+    }
+    if (parsed.ended !== undefined) {
+      this.eventSubs.delete(parsed.subscriptionId);
+    }
+    await sub.handleDeliver(parsed);
+    return {};
   }
 
   private dispatchServiceInvoke(
