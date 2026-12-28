@@ -1,0 +1,49 @@
+{
+  "id": "26-duplicate-in-flight-request-id",
+  "description": "A duplicate in-flight request id in the same direction returns -32600 without disturbing the original request, and the id can be reused after completion.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"first\",\"defer\":true}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"duplicate\"}}"
+    },
+    {
+      "action": "complete_handler",
+      "id": 1,
+      "result": { "ok": true, "echo": "first" }
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"reused\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": { "code": -32600 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "echo": "first" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "echo": "reused" }
+      }
+    ]
+  }
+}
