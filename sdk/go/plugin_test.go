@@ -1002,3 +1002,207 @@ func TestShutdownReasonsAndNonBlockingExitWhenWriterBreaksOrHandlerHangs(t *test
 		}
 	})
 }
+
+func TestNumericRequestIDCanonicalWireBytesAndSemantics(t *testing.T) {
+	inR, inW := io.Pipe()
+	out := newFrameCaptureWriter()
+
+	p, err := NewPlugin(Options{
+		Reader:        inR,
+		Writer:        out,
+		PluginID:      "demo-plugin",
+		PluginVersion: "0.1.0",
+		Logger:        io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("NewPlugin: %v", err)
+	}
+	p.setInitializedForTest(nil)
+
+	nextIDCh := make(chan json.RawMessage, 4)
+	p.setNextIDForTest(func() (json.RawMessage, error) {
+		return <-nextIDCh, nil
+	})
+
+	var holdMu sync.Mutex
+	holdCalls := 0
+	holdStarted := make(chan string, 8)
+	holdRelease := make(map[string]chan struct{})
+	p.Handle("demo.hold", func(ctx context.Context, params json.RawMessage) (any, error) {
+		var body struct {
+			Tag string `json:"tag"`
+		}
+		_ = json.Unmarshal(params, &body)
+		ch := make(chan struct{})
+		holdMu.Lock()
+		holdCalls++
+		holdRelease[body.Tag] = ch
+		holdMu.Unlock()
+		holdStarted <- body.Tag
+		select {
+		case <-ch:
+			return map[string]any{"tag": body.Tag}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+
+	runDone := make(chan RunResult, 1)
+	go func() {
+		runDone <- p.Run()
+	}()
+	defer func() {
+		_ = inW.Close()
+		<-runDone
+	}()
+
+	waitLine := func(label string) string {
+		t.Helper()
+		select {
+		case line := <-out.lineCh:
+			return line
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for frame (%s)", label)
+			return ""
+		}
+	}
+	writeLine := func(raw string) {
+		t.Helper()
+		if _, err := io.WriteString(inW, raw+"\n"); err != nil {
+			t.Fatalf("write %s: %v", raw, err)
+		}
+	}
+
+	// 1. Success responses and -32601 unknown method responses must emit canonical decimal wire bytes.
+	for _, tc := range []struct {
+		rawID      string
+		wantWireID string
+	}{
+		{rawID: "1.0", wantWireID: "1"},
+		{rawID: "1e0", wantWireID: "1"},
+		{rawID: "10e-1", wantWireID: "1"},
+		{rawID: "-0", wantWireID: "0"},
+		{rawID: "0.0", wantWireID: "0"},
+		{rawID: "1e15", wantWireID: "1000000000000000"},
+	} {
+		writeLine(`{"jsonrpc":"2.0","id":` + tc.rawID + `,"method":"protocol.ping","params":{"payload":"ok"}}`)
+		line := waitLine("ping " + tc.rawID)
+		wantSub := `"id":` + tc.wantWireID + `,`
+		if !strings.Contains(line, wantSub) || !strings.Contains(line, `"result":`) {
+			t.Fatalf("ping(%s) wire = %s, want %s and result", tc.rawID, line, wantSub)
+		}
+
+		writeLine(`{"jsonrpc":"2.0","id":` + tc.rawID + `,"method":"demo.missing"}`)
+		errLine := waitLine("missing " + tc.rawID)
+		if !strings.Contains(errLine, wantSub) || !strings.Contains(errLine, `"code":-32601`) {
+			t.Fatalf("missing(%s) wire = %s, want %s and -32601", tc.rawID, errLine, wantSub)
+		}
+	}
+
+	// 2. Duplicate in-flight 1.0 then 1e0: -32600 with wire "id":1, handler invoked once, first completes with "id":1.
+	writeLine(`{"jsonrpc":"2.0","id":1.0,"method":"demo.hold","params":{"tag":"dup1"}}`)
+	if got := <-holdStarted; got != "dup1" {
+		t.Fatalf("holdStarted = %q, want dup1", got)
+	}
+	writeLine(`{"jsonrpc":"2.0","id":1e0,"method":"demo.hold","params":{"tag":"dup2"}}`)
+	dupLine := waitLine("dup -32600")
+	if !strings.Contains(dupLine, `"id":1,`) || !strings.Contains(dupLine, `"code":-32600`) {
+		t.Fatalf("dup reply = %s, want id:1 and -32600", dupLine)
+	}
+	holdMu.Lock()
+	callsBeforeRelease := holdCalls
+	close(holdRelease["dup1"])
+	holdMu.Unlock()
+	if callsBeforeRelease != 1 {
+		t.Fatalf("handler invoked %d times for duplicate 1.0/1e0, want 1", callsBeforeRelease)
+	}
+	firstDone := waitLine("dup1 complete")
+	if !strings.Contains(firstDone, `"id":1,`) || !strings.Contains(firstDone, `"tag":"dup1"`) {
+		t.Fatalf("first completion = %s, want id:1 and tag dup1", firstDone)
+	}
+
+	// 3. Cancel in-flight 1.0 using 10e-1: -32800 with wire "id":1.
+	writeLine(`{"jsonrpc":"2.0","id":1.0,"method":"demo.hold","params":{"tag":"cancel1"}}`)
+	if got := <-holdStarted; got != "cancel1" {
+		t.Fatalf("holdStarted = %q, want cancel1", got)
+	}
+	writeLine(`{"jsonrpc":"2.0","method":"protocol.cancel","params":{"id":10e-1}}`)
+	cancelLine := waitLine("cancel -32800")
+	if !strings.Contains(cancelLine, `"id":1,`) || !strings.Contains(cancelLine, `"code":-32800`) {
+		t.Fatalf("cancel reply = %s, want id:1 and -32800", cancelLine)
+	}
+
+	// 4. Numeric 1, string "1", and string "1.0" are three distinct simultaneous in-flight IDs.
+	writeLine(`{"jsonrpc":"2.0","id":1,"method":"demo.hold","params":{"tag":"n1"}}`)
+	writeLine(`{"jsonrpc":"2.0","id":"1","method":"demo.hold","params":{"tag":"s1"}}`)
+	writeLine(`{"jsonrpc":"2.0","id":"1.0","method":"demo.hold","params":{"tag":"s10"}}`)
+	started := map[string]bool{}
+	for i := 0; i < 3; i++ {
+		started[<-holdStarted] = true
+	}
+	if !started["n1"] || !started["s1"] || !started["s10"] {
+		t.Fatalf("expected all three distinct IDs in flight simultaneously, got %v", started)
+	}
+	holdMu.Lock()
+	close(holdRelease["n1"])
+	close(holdRelease["s1"])
+	close(holdRelease["s10"])
+	holdMu.Unlock()
+	gotWire := map[string]string{}
+	for i := 0; i < 3; i++ {
+		line := waitLine("distinct completion")
+		switch {
+		case strings.Contains(line, `"tag":"n1"`):
+			gotWire["n1"] = line
+		case strings.Contains(line, `"tag":"s1"`):
+			gotWire["s1"] = line
+		case strings.Contains(line, `"tag":"s10"`):
+			gotWire["s10"] = line
+		default:
+			t.Fatalf("unexpected reply line: %s", line)
+		}
+	}
+	if !strings.Contains(gotWire["n1"], `"id":1,`) {
+		t.Fatalf("numeric 1 reply = %s, want id:1", gotWire["n1"])
+	}
+	if !strings.Contains(gotWire["s1"], `"id":"1",`) {
+		t.Fatalf("string \"1\" reply = %s, want id:\"1\"", gotWire["s1"])
+	}
+	if !strings.Contains(gotWire["s10"], `"id":"1.0",`) {
+		t.Fatalf("string \"1.0\" reply = %s, want id:\"1.0\"", gotWire["s10"])
+	}
+
+	// 5. Outgoing request 7 matched by 70e-1 response; duplicate 7.0 response ignored.
+	nextIDCh <- json.RawMessage("7")
+	callResultCh := make(chan json.RawMessage, 1)
+	callErrCh := make(chan error, 1)
+	go func() {
+		res, callErr := p.Call(context.Background(), "protocol.ping", map[string]any{"payload": "out"})
+		if callErr != nil {
+			callErrCh <- callErr
+			return
+		}
+		callResultCh <- res
+	}()
+	reqLine := waitLine("outgoing 7")
+	if !strings.Contains(reqLine, `"id":7,`) {
+		t.Fatalf("outgoing request = %s, want id:7", reqLine)
+	}
+	writeLine(`{"jsonrpc":"2.0","id":70e-1,"result":{"ok":true,"echo":"out"}}`)
+	select {
+	case callErr := <-callErrCh:
+		t.Fatalf("outgoing Call failed: %v", callErr)
+	case res := <-callResultCh:
+		if !strings.Contains(string(res), `"echo":"out"`) {
+			t.Fatalf("outgoing Call result = %s, want echo out", string(res))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for outgoing Call response")
+	}
+	writeLine(`{"jsonrpc":"2.0","id":7.0,"result":{"ok":true,"echo":"late"}}`)
+	writeLine(`{"jsonrpc":"2.0","id":8,"method":"protocol.ping","params":{"payload":"after"}}`)
+	afterLine := waitLine("after duplicate response")
+	if !strings.Contains(afterLine, `"id":8,`) || !strings.Contains(afterLine, `"echo":"after"`) {
+		t.Fatalf("after duplicate response = %s, want id:8 echo after", afterLine)
+	}
+}

@@ -1,0 +1,39 @@
+{
+  "id": "30-numeric-id-duplicate-in-flight",
+  "description": "Equivalent numeric request IDs (1.0 and 1e0) collide in flight: the second returns -32600 with id 1 while the first completes normally.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1.0,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"first\",\"defer\":true}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1e0,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"dup\"}}"
+    },
+    {
+      "action": "complete_handler",
+      "id": 1,
+      "result": { "ok": true, "echo": "first" }
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": { "code": -32600 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "echo": "first" }
+      }
+    ]
+  }
+}

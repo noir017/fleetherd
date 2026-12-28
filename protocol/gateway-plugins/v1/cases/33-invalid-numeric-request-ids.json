@@ -1,0 +1,54 @@
+{
+  "id": "33-invalid-numeric-request-ids",
+  "description": "Fractional, negative, and above-safe-integer numeric request IDs return -32600 with id null while keeping the connection open.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"method\":\"protocol.ping\"}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":-1,\"method\":\"protocol.ping\"}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":9007199254740992,\"method\":\"protocol.ping\"}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1e0,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"still-open\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32600 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32600 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32600 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "echo": "still-open" }
+      }
+    ]
+  }
+}

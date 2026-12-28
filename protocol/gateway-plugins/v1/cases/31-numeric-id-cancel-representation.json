@@ -1,0 +1,39 @@
+{
+  "id": "31-numeric-id-cancel-representation",
+  "description": "Cancelling in-flight numeric id 1 ignores string \"1\" and succeeds with equivalent numeric form 10e-1.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"slow\",\"defer\":true}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"protocol.cancel\",\"params\":{\"id\":\"1\",\"reason\":\"wrong_type\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"protocol.cancel\",\"params\":{\"id\":10e-1,\"reason\":\"same_value\"}}"
+    },
+    {
+      "action": "complete_handler",
+      "id": 1,
+      "result": { "ok": true, "echo": "slow" }
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": { "code": -32800 }
+      }
+    ]
+  }
+}

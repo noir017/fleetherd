@@ -159,7 +159,11 @@ func parseCancelParams(raw json.RawMessage) (id json.RawMessage, reason string, 
 		return nil, "", false
 	}
 	rawID, hasID := fields["id"]
-	if !hasID || ValidateRequestID(rawID) != nil {
+	if !hasID {
+		return nil, "", false
+	}
+	normID, err := normalizeRequestID(rawID)
+	if err != nil {
 		return nil, "", false
 	}
 	if rawReason, hasReason := fields["reason"]; hasReason {
@@ -169,7 +173,7 @@ func parseCancelParams(raw json.RawMessage) (id json.RawMessage, reason string, 
 		}
 		reason = r
 	}
-	return cloneBytes(bytes.TrimSpace(rawID)), reason, true
+	return normID, reason, true
 }
 
 func parseShutdownParams(raw json.RawMessage) (reason string, ok bool) {
