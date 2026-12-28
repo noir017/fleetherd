@@ -8,6 +8,7 @@ import {
   createPluginCapabilityRegistry,
   type PluginCapabilityRegistry,
 } from './capabilities.js';
+import { PluginEventBus, registerEventsSubscribeCapability } from './events.js';
 import type { PluginLogLine } from './frames.js';
 import {
   launchGatewayPlugin,
@@ -96,6 +97,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly registry?: PluginCapabilityRegistry;
   readonly kvStore?: PluginKvStore;
   readonly logStore?: PluginLogStore;
+  readonly eventBus?: PluginEventBus;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly restartPolicy?: Partial<PluginRestartPolicy>;
@@ -365,6 +367,7 @@ export class GatewayPluginSupervisor {
   private readonly dataBaseDir: string;
   private readonly kvStore: PluginKvStore;
   private readonly logStore: PluginLogStore;
+  private readonly eventBus: PluginEventBus;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -409,11 +412,18 @@ export class GatewayPluginSupervisor {
         onGatewayLog: (msg) => this.safeLog(msg),
         clock: this.clock,
       });
+    this.eventBus =
+      options.eventBus ??
+      new PluginEventBus({
+        clock: this.clock,
+        onLog: (msg) => this.safeLog(msg),
+      });
     if (options.registry) {
       this.registry = options.registry;
     } else {
       const registry = createPluginCapabilityRegistry();
       registerStorageKvCapability(registry, this.kvStore);
+      registerEventsSubscribeCapability(registry, this.eventBus);
       this.registry = registry;
     }
   }
@@ -428,6 +438,10 @@ export class GatewayPluginSupervisor {
 
   logs(): PluginLogStore {
     return this.logStore;
+  }
+
+  events(): PluginEventBus {
+    return this.eventBus;
   }
 
   subscribe(listener: GatewayPluginStateListener): () => void {
@@ -844,7 +858,12 @@ export class GatewayPluginSupervisor {
       updatedAt: this.clock.now(),
     };
     this.active.set(plugin.id, active);
-    proc.onClosed(() => this.cleanupActiveTimers(active));
+    proc.onClosed(() => {
+      this.cleanupActiveTimers(active);
+      if (proc.session) {
+        this.eventBus.detachSession(proc.session);
+      }
+    });
     this.emitChange(this.snapshotForActive(active));
 
     void proc.ready.then(

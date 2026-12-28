@@ -324,3 +324,52 @@ backed by per-plugin key-value storage under `<configDir>/plugin-data/<pluginId>
 - **Trust boundary note**: This isolation is **attribution/namespace isolation only**. Enabled
   gateway plugins run under the same OS user account as the gateway process, so `storage.*` cannot
   stop a malicious plugin from reading or modifying files directly on disk.
+
+## 12. Event Subscriptions, Gaps, and Resume: `events.*`
+
+Plugins that declare and are granted the `events.subscribe` capability may subscribe to registered
+event sources and fetch object snapshots:
+
+| Method | Direction | Request `params` | Response `result` |
+| --- | --- | --- | --- |
+| `events.subscribe` | Plugin → Gateway | `{ source: string, object?: string, after?: string }` | `{ subscriptionId: string, cursor: string }` |
+| `events.unsubscribe` | Plugin → Gateway | `{ subscriptionId: string }` | `{ removed: boolean }` |
+| `events.snapshot` | Plugin → Gateway | `{ source: string, object: string }` | `{ data: unknown, cursor: string }` |
+| `events.deliver` | Gateway → Plugin | `{ subscriptionId: string, events: Event[], gap?: { after: string, reason: string } }` | `{}` |
+
+- **Event shape and cursors**: Each event carries `id` (globally unique), `source`, `object`,
+  `type`, `at` (ISO-8601 timestamp), `cursor`, and `data`. `cursor` is opaque to plugins (internally
+  `<generation>:<seq>`, with a new generation on every gateway restart); plugins should persist and
+  echo it verbatim without parsing its structure.
+- **Deduplication and ownership**: Calling `events.subscribe` again on the same connection for the
+  same `(source, object)` returns the existing subscription without duplicate delivery.
+  `events.unsubscribe` applies only to subscriptions owned by the calling connection. When a session
+  closes, the gateway clears all of its subscriptions and queues immediately; any in-flight
+  `events.deliver` response arriving after unsubscribe is ignored and no further batches are sent.
+- **Delivery and acknowledgements**: The gateway delivers events using JSON-RPC **requests** (not
+  notifications) via `events.deliver`, up to `50` events per batch while staying within
+  `MAX_FRAME_BYTES` (1 MiB). At most `1` batch is in flight per plugin at a time; the next batch is
+  sent only after the plugin replies `{}`. If the plugin returns an error or does not acknowledge
+  within `30_000` ms, the gateway resends the exact same batch (preserving event `id`s) up to `3`
+  retries (plugins must deduplicate by event `id`), then records a gap and continues.
+- **Bounded queues and gaps**: Each event source keeps a ring buffer of its last `1_000` events;
+  each plugin's outbound queue is capped at `256` events or `1 MiB`. On overflow, the gateway drops
+  all queued events for that subscription and records a gap. If a single serialized event exceeds
+  `MAX_FRAME_BYTES` (1 MiB), that event alone is dropped with a gap without closing the connection.
+  The next `events.deliver` carries `gap: { after, reason }`, where `after` is the last acknowledged
+  cursor (or the `after` passed to `events.subscribe`) and `reason` is one of `queue_overflow`,
+  `cursor_expired`, `generation_mismatch`, `invalid_cursor`, `oversized_event`, or
+  `delivery_failed`.
+- **Resume and snapshot catch-up flow**:
+  1. On reconnect or recovery, the plugin calls `events.subscribe({ source, object?, after })` with
+     its last persisted `cursor`.
+  2. If `after` matches the current generation and is still covered by the source ring buffer, the
+     gateway replays subsequent events in order without duplicating already-acknowledged events.
+  3. If `after` has been evicted, comes from a previous gateway generation, or is malformed, the
+     gateway **does not return an error**; it creates the subscription and delivers a `gap` batch.
+  4. Upon receiving `gap`, the plugin calls `events.snapshot({ source, object })` to obtain the
+     current state and its `cursor` (captured before reading the snapshot so concurrent events are
+     never missed), then resumes incremental consumption from that `cursor` (deduplicating any
+     overlapping events by `id`).
+- **Unknown source**: Subscribing to or snapshotting an unregistered `source` returns `-32602`
+  (`INVALID_PARAMS`, `error.data.reason: "unknown_source"`).

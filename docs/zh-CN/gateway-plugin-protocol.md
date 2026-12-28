@@ -225,3 +225,25 @@
   - `-32602`（`INVALID_PARAMS`）：参数不合法或触发上限，`error.data.reason` 标明具体项（`invalid_key`、`invalid_value`、`invalid_limit`、`value_too_large`、`plugin_quota_exceeded`、`max_keys_exceeded`），旧值保持不变。
   - `-32603`（`INTERNAL_ERROR`）：条目文件损坏（记日志且不删原文件，不影响其他键）、路径遇到软链接或底层文件系统错误（旧值保持不变）。
 - **信任边界说明**：这只是**归属隔离**。已启用的网关插件与网关运行在同一个系统账户下，挡不住恶意插件直接读写磁盘文件。
+
+## 12. 事件订阅、断档与续读：`events.*`
+
+清单声明并在握手时获得 `events.subscribe` 能力的插件，可按如下方法订阅事件源并获取对象快照：
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `events.subscribe` | 插件 → 网关 | `{ source: string, object?: string, after?: string }` | `{ subscriptionId: string, cursor: string }` |
+| `events.unsubscribe` | 插件 → 网关 | `{ subscriptionId: string }` | `{ removed: boolean }` |
+| `events.snapshot` | 插件 → 网关 | `{ source: string, object: string }` | `{ data: unknown, cursor: string }` |
+| `events.deliver` | 网关 → 插件 | `{ subscriptionId: string, events: Event[], gap?: { after: string, reason: string } }` | `{}` |
+
+- **事件对象与游标**：每条事件包含 `id`（全局唯一）、`source`、`object`、`type`、`at`（ISO-8601 时间戳）、`cursor` 与 `data`。`cursor` 对插件是不透明字符串（网关内部记录「代次:序号」，网关重启会更换代次），插件应原样保存并用于续读，不要解析其内部格式。
+- **去重与归属**：同一连接对相同的 `(source, object)` 重复调用 `events.subscribe` 时，返回原有订阅且不重复投递。`events.unsubscribe` 只作用于当前连接持有的订阅。会话关闭时网关立即清理该连接的全部订阅与队列；注销后已在途的 `events.deliver` 回应会被忽略，不再发送后续批次。
+- **投递与确认**：网关通过 JSON-RPC **请求**（而非通知）向插件发送 `events.deliver`，单批最多 `50` 条且总帧长不超过 `MAX_FRAME_BYTES`（1 MiB）。每个插件同时最多 `1` 批在途，插件返回 `{}` 确认收到后，网关才发送下一批。若插件返回错误或在 `30_000` ms 内未确认，网关以相同的事件 `id` 原样重发，最多重试 `3` 次（插件须按事件 `id` 幂等去重）；仍失败则记为断档并继续后续投递。
+- **有界队列与断档**：每个事件源保留最近 `1_000` 条事件的环形缓冲；每个插件的待发队列上限为 `256` 条事件或 `1 MiB`。超过上限时，网关丢弃该订阅队列中所有待发事件并记录断档；单条事件序列化后超过单帧上限（1 MiB）时，仅丢弃该条事件并记录断档，不断开连接。下一批 `events.deliver` 会附带 `gap: { after, reason }`，其中 `after` 为最后确认收到的位置（或续读时传入的 `after`），`reason` 可为 `queue_overflow`、`cursor_expired`、`generation_mismatch`、`invalid_cursor`、`oversized_event` 或 `delivery_failed`。
+- **续读与快照补齐流程**：
+  1. 插件重连或恢复时，带上上次持久化保存的 `cursor` 调用 `events.subscribe({ source, object?, after })`。
+  2. 若 `after` 属于当前代次且仍在事件源的环形缓冲内，网关从 `after` 之后按顺序补发增量事件，不重复投递已确认事件。
+  3. 若 `after` 太旧已被缓冲淘汰、来自上一次网关运行的旧代次、或格式无效，网关**不返回错误**，而是正常建立订阅，并发送带 `gap` 的 `events.deliver` 通知插件断档。
+  4. 插件收到 `gap` 后，调用 `events.snapshot({ source, object })` 拉取当前状态与对应的 `cursor`（网关在读取快照前记录位置，避免快照与新事件之间出现缝隙），再以该 `cursor` 续读增量（对可能重叠的事件按 `id` 去重），即可与事件源保持一致。
+- **未知事件源**：若订阅或取快照的 `source` 未在网关登记，返回 `-32602`（`INVALID_PARAMS`，`error.data.reason: "unknown_source"`）。
