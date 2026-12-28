@@ -1076,4 +1076,124 @@ describe('GatewayPluginSupervisor A10 restart, hang detection, and recovery', ()
     }
     expect(errors).toHaveLength(4);
   });
+
+  it('restarts cleanly with reset failureCount when same-config /reload arrives while plugin is stopping (fake clock)', async () => {
+    const root = makeTempDir();
+    const p1 = writeDummyPluginDir(root, 'p1', 'reloading-stop');
+    const clock = new FakeClock();
+    const spawned: MockProcHandle[] = [];
+    let activeCount = 0;
+    let maxActive = 0;
+    let nextPid = 900;
+
+    const sup = trackSupervisor(
+      new GatewayPluginSupervisor({
+        gatewayVersion: '4.5.0',
+        homeDir: path.join(root, 'home'),
+        clock,
+        onLog: () => {},
+        onError: () => {},
+        launch: (plugin) => {
+          activeCount += 1;
+          maxActive = Math.max(maxActive, activeCount);
+          const handle = createMockProc(plugin, nextPid++, clock.now());
+          handle.proc.onClosed(() => {
+            activeCount -= 1;
+          });
+          spawned.push(handle);
+          return handle.proc;
+        },
+      })
+    );
+
+    const cfg = makeConfig({ plugins: [{ path: p1.dir, enabled: true }] });
+    sup.configure(cfg);
+    await flushMicrotasks();
+
+    // Accumulate 1 failure first so we also verify failureCount is reset by /reload.
+    spawned[0]!.crash();
+    await flushMicrotasks();
+    await clock.advanceBy(1_000);
+    expect(spawned).toHaveLength(2);
+
+    const hungProc = spawned[1]!;
+    hungProc.resolveReady();
+    await flushMicrotasks();
+    expect(sup.list().find((s) => s.id === 'reloading-stop')!.failureCount).toBe(1);
+
+    // Trigger hang (3 missed pings) with a 3s stop delay so it stays in 'stopping'.
+    hungProc.setPingHandler(() => new Promise(() => {}));
+    hungProc.setStopDelay(3_000, clock);
+    await clock.advanceBy(3 * (30_000 + 10_000));
+    expect(sup.list().find((s) => s.id === 'reloading-stop')!.state).toBe('stopping');
+
+    // Execute same-config /reload while stopping.
+    const reloadPlan = sup.configure(cfg);
+    expect(reloadPlan.restarting).toEqual(['reloading-stop']);
+    expect(reloadPlan.unchanged).toEqual([]);
+    await flushMicrotasks();
+    // Must NOT spawn a second process before the old one finishes stopping.
+    expect(spawned).toHaveLength(2);
+
+    // Finish the old process's 3s stop: new process must start immediately after, with failureCount = 0.
+    await clock.advanceBy(3_000);
+    expect(spawned).toHaveLength(3);
+    expect(maxActive).toBe(1);
+
+    spawned[2]!.resolveReady();
+    await flushMicrotasks();
+    const snap = sup.list().find((s) => s.id === 'reloading-stop')!;
+    expect(snap.state).toBe('running');
+    expect(snap.pid).toBe(spawned[2]!.pid);
+    expect(snap.failureCount).toBe(0);
+  });
+
+  it('restarts real plugin process cleanly when same-config /reload arrives during hang stop', async () => {
+    const root = makeTempDir();
+    const script = [
+      `import readline from 'node:readline';`,
+      `const rl = readline.createInterface({ input: process.stdin });`,
+      `rl.on('line', (line) => {`,
+      `  if (!line.trim()) return;`,
+      `  const msg = JSON.parse(line);`,
+      `  if (msg.method === 'protocol.initialize') {`,
+      `    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { pluginId: 'real-hang-reload', pluginVersion: '1.0.0', apiVersion: 1, capabilities: { required: [], optional: [] } } }) + '\\n');`,
+      `  } else if (msg.method === 'protocol.shutdown') {`,
+      `    setTimeout(() => {`,
+      `      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');`,
+      `    }, 250);`,
+      `  } else if (msg.method === 'protocol.exit') {`,
+      `    process.exit(0);`,
+      `  }`,
+      `});`,
+    ].join('\n');
+
+    const p1 = writeDummyPluginDir(root, 'real-hang', 'real-hang-reload', { script });
+    const sup = trackSupervisor(
+      new GatewayPluginSupervisor({
+        gatewayVersion: '4.5.0',
+        homeDir: path.join(root, 'home'),
+        restartPolicy: { pingIntervalMs: 60, pingTimeoutMs: 60, maxMissedPings: 3, baseBackoffMs: 200 },
+        onLog: () => {},
+        onError: () => {},
+      })
+    );
+
+    const cfg = makeConfig({ plugins: [{ path: p1.dir, enabled: true }] });
+    sup.configure(cfg);
+    await waitFor(() => sup.list().some((s) => s.id === 'real-hang-reload' && s.state === 'running'));
+    const pid1 = sup.list().find((s) => s.id === 'real-hang-reload')!.pid!;
+
+    // Wait until 3 missed pings put it into 'stopping' (shutdown takes 250ms).
+    await waitFor(() => sup.list().some((s) => s.id === 'real-hang-reload' && s.state === 'stopping'));
+    const reloadPlan = sup.configure(cfg);
+    expect(reloadPlan.restarting).toEqual(['real-hang-reload']);
+
+    await waitFor(() => {
+      const snap = sup.list().find((s) => s.id === 'real-hang-reload');
+      return snap?.state === 'running' && snap.pid !== undefined && snap.pid !== pid1;
+    });
+    const finalSnap = sup.list().find((s) => s.id === 'real-hang-reload')!;
+    expect(finalSnap.failureCount).toBe(0);
+  });
 });

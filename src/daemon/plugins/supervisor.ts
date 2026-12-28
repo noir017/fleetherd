@@ -635,9 +635,11 @@ export class GatewayPluginSupervisor {
         starting.push(id);
       } else if (prevFp !== item.fingerprint) {
         restarting.push(id);
-      } else if (running && running.state !== 'stopping') {
+      } else if (running && running.state === 'stopping') {
+        restarting.push(id);
+      } else if (running) {
         unchanged.push(id);
-      } else if (!running && (this.terminal.has(id) || this.runtimes.has(id))) {
+      } else if (this.terminal.has(id) || this.runtimes.has(id)) {
         starting.push(id);
       } else {
         unchanged.push(id);
@@ -673,7 +675,7 @@ export class GatewayPluginSupervisor {
           ? 'rejected by reload'
           : 'removed or disabled by reload';
         toStop.push({ entry, reason });
-      } else if (entry.fingerprint !== target.fingerprint) {
+      } else if (entry.fingerprint !== target.fingerprint || entry.state === 'stopping') {
         toStop.push({ entry, reason: 'reloaded' });
       }
     }
@@ -839,7 +841,11 @@ export class GatewayPluginSupervisor {
   private handlePluginHang(active: ActivePlugin, missedPings: number): void {
     if (this.stopped || this.active.get(active.id)?.proc !== active.proc) return;
     if (active.state === 'stopping') return;
+    this.cleanupActiveTimers(active);
     active.hungReason = `unresponsive (missed ${missedPings} consecutive protocol.ping checks)`;
+    active.state = 'stopping';
+    active.updatedAt = this.clock.now();
+    this.emitChange(this.snapshotForActive(active));
     this.safeLog(`[plugin:${active.id}] ⚠️ ${active.hungReason}; stopping and restarting`);
     void this.enqueuePluginOp(active.id, async () => {
       if (this.active.get(active.id)?.proc !== active.proc) return;
