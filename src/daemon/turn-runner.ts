@@ -270,6 +270,7 @@ export interface TurnRunnerDeps {
   recordTool?(id: ConversationId, evt: ToolEvent): void;
   /** Synchronous tool-activity count for mid-turn pending queue flushing at tool boundaries. */
   onToolActivity?(id: ConversationId, activeCount: number, finished: boolean): void;
+  onTurnOutput?(id: ConversationId): void;
   /**
    * Record what the harness reported about the session that is not usage — the serving model, its
    * effort, its settings — for a surface that shows them between replies (the web UI's status
@@ -1362,7 +1363,7 @@ export class TurnRunner {
     };
     return {
       onText: (delta) => {
-        if (delta) ref.producedOutput = true;
+        if (delta) this.markOutput(conversationId, ref);
         if (ref.segmentText.length < REPLY_TEXT_KEEP) ref.segmentText += delta;
         if (ref.replyText.length < HISTORY_REPLY_KEEP) ref.replyText += delta;
         enqueue(() => ref.stream.push(delta));
@@ -1381,7 +1382,7 @@ export class TurnRunner {
         // waits for it to take a place in the chat — the card is beside the reply, not in it.
         if (evt.parent !== undefined) {
           enqueue(() => {
-            ref.producedOutput = true;
+            this.markOutput(conversationId, ref);
             cards.onToolStart(evt);
           });
           return;
@@ -1396,7 +1397,7 @@ export class TurnRunner {
         // the bubble would appear below the text describing what it found. See ToolRenderer.placed for
         // why only a SEND has to be ordered and an edit never does.
         enqueue(async () => {
-          ref.producedOutput = true;
+          this.markOutput(conversationId, ref);
           await ref.stream.complete();
           tools.onToolStart(evt);
           await tools.placed(BUBBLE_PLACEMENT_WAIT_MS);
@@ -1559,7 +1560,7 @@ export class TurnRunner {
       console.warn(`[turn] ${conversationId}: not sending picture ${seq} from the agent: ${picture.refused}`);
       return;
     }
-    r.ref.producedOutput = true;
+    this.markOutput(conversationId, r.ref);
     rollSegment(r.ref);
     r.enqueue(async () => {
       await r.ref.stream.complete();
@@ -1594,7 +1595,7 @@ export class TurnRunner {
       console.warn(`[turn] ${conversationId}: not sending file ${seq} from the agent: ${decoded.refused}`);
       return;
     }
-    r.ref.producedOutput = true;
+    this.markOutput(conversationId, r.ref);
     rollSegment(r.ref);
     r.enqueue(async () => {
       await r.ref.stream.complete();
@@ -2189,7 +2190,7 @@ export class TurnRunner {
   ): void {
     // On screen like output, so a `/compact` is not also told it had none to show.
     const shownIn = render();
-    if (shownIn) shownIn.ref.producedOutput = true;
+    if (shownIn) this.markOutput(conversationId, shownIn.ref);
     if (compaction.status === 'completed' && compaction.tokens?.trigger === 'automatic') {
       this.deps.recordCompaction?.(conversationId, compaction.tokens.before);
     }
@@ -2197,6 +2198,12 @@ export class TurnRunner {
       const live = render();
       return live ? sendBetweenText(live, send) : send();
     });
+  }
+
+  private markOutput(conversationId: ConversationId, ref: TurnRef): void {
+    if (ref.producedOutput) return;
+    ref.producedOutput = true;
+    this.deps.onTurnOutput?.(conversationId);
   }
 
   /** Put a permission request to the user through the daemon; any failure to ask is an answer too. */

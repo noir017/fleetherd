@@ -195,6 +195,10 @@ export type IterateEvent =
   /** What waits for the person, at that commit, does not go onto the project's latest one any more. `because`: what came in there since. */
   | { type: 'collides'; n: number; commit: string; files: string[]; because?: string[] }
   | { type: 'trouble'; gen: number; note: string; limit?: boolean; resetAt?: number }
+  /** Another step in the same quota pool probed and hit the limit again: defer to the same next time without counting a try. */
+  | { type: 'quotaDefer'; role: Desk; n?: number; until: number; known?: true }
+  /** Another step in the same quota pool proved quota recovered: clear only the quota wait. */
+  | { type: 'quotaClear'; role: Desk; n?: number }
   | { type: 'problem'; why: 'foreign' | 'agent' | 'topic'; note?: string }
   | { type: 'main'; sha: string }
   /** The page of what was found out was changed, and not by the main agent. */
@@ -522,6 +526,28 @@ const ON: Handlers = {
   trouble: (d, ev) => {
     const owed = owedAt(d.it, ev.gen);
     if (owed) troubled(d, owed, ev.note, ev.limit === true, ev.resetAt);
+  },
+  quotaDefer: (d, ev) => {
+    const owed = owedOf(d.it, ev.role, ev.n);
+    if (!owed || owed.turn?.sent !== false || owed.limit?.why !== 'quota') return;
+    const prev = owed.limit;
+    const unknownMs = unknownLimitMs(prev, d.now);
+    owed.notBefore = ev.until;
+    owed.limit = {
+      why: 'quota',
+      since: prev.since,
+      tries: prev.tries,
+      until: ev.until,
+      at: d.now,
+      ...(unknownMs > 0 ? { unknownMs } : {}),
+      ...(ev.known ? { known: true as const } : {}),
+    };
+  },
+  quotaClear: (d, ev) => {
+    const owed = owedOf(d.it, ev.role, ev.n);
+    if (owed?.limit?.why !== 'quota') return;
+    delete owed.limit;
+    if (owed.turn?.sent === false) delete owed.notBefore;
   },
   problem: (d, ev) => {
     // Paused already, the person still has to hear of commits that went around it: they are reported once.
@@ -862,7 +888,7 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn, job: Itera
   }
   // What was handed in stands, whatever became of the words after it.
   if (ev.end.kind === 'done' || handedIn(d.it, ev.role, job?.n)) {
-    delete owed.limit;
+    finishLimit(d, ev, owed, job);
     return false;
   }
   // A turn can hang on something it left running, long after the work itself was committed: its check decides. Without one nobody can say whether it is all there.
@@ -873,6 +899,12 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn, job: Itera
 }
 
 const spentRetries = (owed: Owed): boolean => owed.fails >= ITERATE.retryMs.length;
+
+function finishLimit(d: Draft, ev: Ended, owed: Owed, job: IterateEntry | undefined): void {
+  const interrupted = ev.end.kind === 'done' && !handedIn(d.it, ev.role, job?.n) && ev.at === undefined && !ev.reply;
+  if (interrupted && owed.limit) delete owed.notBefore;
+  else delete owed.limit;
+}
 
 /** The worker's copy is past where this turn began. */
 export const committed = (job: Pick<IterateItem, 'base' | 'commit'> | undefined, ev: { head?: string }): boolean => Boolean(ev.head) && ev.head !== job?.base && ev.head !== job?.commit;

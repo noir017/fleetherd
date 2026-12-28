@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newIteration, ITERATE, type Iteration } from './iterate.js';
-import { quotaResetAt, stepOf } from './iterate-due.js';
+import { quotaPoolKey, quotaResetAt, stepOf, stepsOf } from './iterate-due.js';
 import { messageFor, sayText, type MessageContext } from './iterate-messages.js';
 import { reduce, type IterateEvent } from './iterate-reduce.js';
 
@@ -207,5 +207,95 @@ describe('quota-limit backoff and 24h pause (R3 step 1)', () => {
       expect(zh).toMatch(/写出去|改过/);
       expect(zh).toMatch(/不.*从头|不要从头/);
     }
+  });
+});
+
+describe('quota-limit pool coordination (R3 step 2 core)', () => {
+  it('quotaPoolKey separates agent ids and confirmed accounts, falling back to agent id when account is unknown or ambiguous', () => {
+    expect(quotaPoolKey('alpha', [])).toBe('alpha');
+    expect(quotaPoolKey('alpha', [{ id: 'p5h', remaining: 0 }])).toBe('alpha');
+    expect(quotaPoolKey('alpha', [{ id: 'p5h', remaining: 0, account: 'alice' }])).not.toBe(
+      quotaPoolKey('beta', [{ id: 'p5h', remaining: 0, account: 'alice' }])
+    );
+    expect(quotaPoolKey('alpha', [{ id: 'p5h', remaining: 0, account: 'alice', accountKey: 'ka' }])).not.toBe(
+      quotaPoolKey('alpha', [{ id: 'p5h', remaining: 0, account: 'bob', accountKey: 'kb' }])
+    );
+    expect(
+      quotaPoolKey('alpha', [
+        { id: 'p5h', remaining: 0, account: 'alice' },
+        { id: 'pw', remaining: 0.2, account: 'alice' },
+      ])
+    ).toBe(quotaPoolKey('alpha', [{ id: 'p5h', remaining: 0, account: 'alice' }]));
+    expect(
+      quotaPoolKey('alpha', [
+        { id: 'p5h', remaining: 0, account: 'alice' },
+        { id: 'p5h', remaining: 0.8, account: 'bob' },
+      ])
+    ).toBe('alpha');
+  });
+
+  it('quotaDefer advances waiting limit without incrementing tries, and quotaClear clears only quota wait', () => {
+    const started = runningWorker(true);
+    let { it } = started;
+    const { now } = started;
+    it = reduce(it, { type: 'ended', role: 'worker', n: 1, end: { kind: 'failed', note: 'quota', limit: true } }, now).it;
+    expect(it.lines[0]?.limit).toMatchObject({ tries: 1, until: now + 15 * MINUTE });
+
+    const deferredAt = now + 15 * MINUTE;
+    const nextUntil = deferredAt + 15 * MINUTE;
+    it = reduce(it, { type: 'quotaDefer', role: 'worker', n: 1, until: nextUntil }, deferredAt).it;
+    expect(it.lines[0]?.notBefore).toBe(nextUntil);
+    expect(it.lines[0]?.limit).toMatchObject({ tries: 1, until: nextUntil, since: now, unknownMs: 15 * MINUTE });
+    expect(it.lines[0]?.fails).toBe(0);
+
+    it = reduce(it, { type: 'quotaClear', role: 'worker', n: 1 }, deferredAt).it;
+    expect(it.lines[0]?.limit).toBeUndefined();
+    expect(it.lines[0]?.notBefore).toBeUndefined();
+    expect(stepOf(it, {}, deferredAt).do).toBe('send');
+  });
+
+  it('supports per-line quotaUntil and quotaBeginUntil so one line can probe while another and new jobs wait', () => {
+    const now = T0;
+    let it = newIteration(
+      { id: 'ml001', name: 'multi', project: { host: 'local', dir: '/repo', branch: 'main' }, home: '/h', platform: 'web' },
+      now
+    );
+    const run = (ev: IterateEvent) => {
+      it = reduce(it, ev, now).it;
+    };
+    run({ type: 'direction', text: 'Work.' });
+    run({ type: 'settings', settings: { lines: 2 } });
+    run({ type: 'add', job: { what: 'Job 1', evidence: 'e', done: 'd', verify: 'v', touches: ['a.ts'] } });
+    run({ type: 'add', job: { what: 'Job 2', evidence: 'e', done: 'd', verify: 'v', touches: ['b.ts'] } });
+    run({ type: 'add', job: { what: 'Job 3', evidence: 'e', done: 'd', verify: 'v', touches: ['c.ts'] } });
+    run({ type: 'start' });
+    run({ type: 'renewed', role: 'main' });
+    run({ type: 'begin', n: 1 });
+    run({ type: 'prepared', gen: it.lines[0]!.gen, base: 'aaa' });
+    run({ type: 'begin', n: 2 });
+    run({ type: 'prepared', gen: it.lines[1]!.gen, base: 'aaa' });
+
+    const holdUntil = now + 5 * MINUTE;
+    const steps = stepsOf(it, { quotaUntil: { 'worker-2': holdUntil }, quotaBeginUntil: holdUntil }, now);
+    expect(steps.line.do).toBe('send');
+    expect(steps.beside?.lines[0]?.step).toEqual({ do: 'wait', why: 'quota', role: 'worker', until: holdUntil });
+
+    // With a free line, quotaBeginUntil holds off starting a new queued job while line 1 probes.
+    run({ type: 'settings', settings: { lines: 3 } });
+    const withFree = stepsOf(it, { quotaUntil: { 'worker-2': holdUntil }, quotaBeginUntil: holdUntil }, now);
+    expect(withFree.line.do).toBe('send');
+    expect(withFree.beside?.next).toEqual({ do: 'wait', why: 'quota', role: 'worker', until: holdUntil });
+  });
+
+  it('preserves owed.limit on an unconfirmed restart interruption (no outcome, no reply, no hand-in)', () => {
+    let { it, now } = runningWorker(true);
+    it = reduce(it, { type: 'ended', role: 'worker', n: 1, end: { kind: 'failed', note: 'quota', limit: true } }, now).it;
+    now += 15 * MINUTE;
+    it = reduce(it, { type: 'sent', gen: it.lines[0]!.gen, at: now }, now).it;
+    // Simulated restart interruption: end.kind === 'done', no outcome timestamp (`at`), no reply, no hand-in.
+    it = reduce(it, { type: 'ended', role: 'worker', n: 1, end: { kind: 'done' }, head: '' }, now + MINUTE).it;
+    expect(it.lines[0]?.limit?.why).toBe('quota');
+    expect(it.lines[0]?.notBefore).toBeUndefined();
+    expect(stepOf(it, {}, now + MINUTE).do).toBe('send');
   });
 });

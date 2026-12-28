@@ -13,6 +13,7 @@ import {
   lineOf,
   linesOf,
   owedAt,
+  owedOf,
   placeOf,
   postOf,
   resolveRole,
@@ -28,6 +29,7 @@ import {
   type IterateItem,
   type Iteration,
   type JobRole,
+  type Post,
   type ResolvedRole,
   type Role,
   type RoleDefault,
@@ -53,6 +55,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
 import type { ConversationId, QuotaPool, TurnUsage, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
+import { QuotaCoordinator } from './iterate-quota.js';
 import type { CallOffReason } from './conversation-context.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
@@ -270,9 +273,24 @@ export class IterateService {
   /** Aborted with that, for what goes on in the copies. */
   private readonly stopping = new AbortController();
   private stopSweep?: () => void;
+  private readonly quota: QuotaCoordinator;
 
   constructor(readonly deps: IterateDeps) {
     this.topics = new IterateTopics({ ...deps, dispatch: (id, ev) => this.dispatch(id, ev) });
+    this.quota = new QuotaCoordinator({
+      list: () => this.deps.store.list(),
+      get: (id) => this.deps.store.get(id),
+      clock: this.deps.clock,
+      offline: (it) => this.offline(it),
+      isRunning: (it, desk, n) => this.busy(it, desk, n, lineNo(jobOf(it, n ?? 0))),
+      resolveAgent: (it, desk) => {
+        const who = this.resolve(it, roleAt(desk));
+        return who.ok ? who.value.agent : undefined;
+      },
+      quotaOf: (it, desk, n) => this.quotaOfAt(it, desk, n),
+      dispatch: (id, ev) => this.dispatch(id, ev),
+      poke: (id) => this.poke(id),
+    });
   }
 
   // ── what the daemon tells it ──
@@ -286,6 +304,7 @@ export class IterateService {
   }
 
   start(): void {
+    this.quota.adoptRunningProbes();
     for (const it of this.deps.store.list()) {
       // First in line for the copy it runs in.
       if (it.after?.ran !== undefined) void this.afterLeft(it, it.after.ran);
@@ -296,6 +315,7 @@ export class IterateService {
     }
     const sweep = (): void => {
       this.stopSweep = this.deps.clock.schedule(sweep, SWEEP_MS);
+      this.quota.reconcileAll();
       for (const it of this.deps.store.list()) {
         this.keepOnce(it);
         // One that is over still lands what the person takes, and answers them.
@@ -319,9 +339,17 @@ export class IterateService {
     this.stopped = true;
     this.stopping.abort();
     this.stopSweep?.();
+    this.quota.stop();
     this.topics.stop();
     for (const p of this.pumps.values()) p.timer?.cancel();
     for (const a of this.aborts.values()) a.ctl.abort();
+  }
+
+  /** Live output arrived on a conversation: if it is a quota probe, release the pool immediately. */
+  output(key: ConversationId): void {
+    const seat = this.roleOf(key);
+    if (!seat) return;
+    this.quota.onProgress(seat.id, seat.role, seat.n);
   }
 
   /** The person's commands for once work is in that run now: a restart waits for them, since they cannot be done over like a check. */
@@ -550,6 +578,7 @@ export class IterateService {
     for (const e of r.dropped) console.log(`[iterate] ${id}: #${e.n} "${e.title}" is off the list: more than ${CANDIDATES} small things from checks are on it, and this was the oldest`);
     for (const a of this.aborts.values()) if (a.id === id && a.gen !== undefined && !owedAt(r.it, a.gen)) a.ctl.abort();
     this.partsOver(before, r.it);
+    this.quota.reconcileAll();
     for (const say of r.say) this.say(r.it, say);
     if ((r.it.gone?.length ?? 0) > (before.gone?.length ?? 0)) this.poke(id, SETTLE_MS);
     this.notify();
@@ -680,22 +709,33 @@ export class IterateService {
   facts(it: Iteration): Facts {
     const busy: Facts['busy'] = {};
     for (const { desk, n, line } of placesOf(it)) if (this.busy(it, desk, n, line)) busy[postOf(desk, line)] = true;
-    const quotaUntil: Partial<Record<Desk, number>> = {};
+    const quotaUntil: Partial<Record<Post, number>> = {};
     const free = it.lines.length < linesOf(it);
-    for (const desk of DESKS) {
-      // Whoever is about to be sent something, and before a job is taken up whoever would do it.
-      const sends = placesOf(it).some((p) => p.desk === desk && turnOf(it, desk, p.n)?.sent === false);
-      const until = sends || (desk === 'worker' && free) ? this.quotaUntil(it, desk) : undefined;
-      if (until !== undefined) quotaUntil[desk] = until;
+    for (const { desk, n, line } of placesOf(it)) {
+      const owed = owedOf(it, desk, n);
+      const turn = owed?.turn?.role === desk ? owed.turn : undefined;
+      if (turn?.sent !== false || !owed) continue;
+      const until = maxTime(this.quotaUntilAt(it, desk, n), this.quota.holdForTurn(it, desk, n, owed.gen));
+      if (until !== undefined) quotaUntil[postOf(desk, line)] = until;
     }
-    return { busy, offline: this.offline(it), quotaUntil, tz: this.deps.tz, ...(this.quotaNear(it) ? { quotaNear: true } : {}) };
+    const quotaBeginUntil = free ? maxTime(this.quotaUntil(it, 'worker'), this.quota.holdForNew(it, 'worker')) : undefined;
+    const quotaPickUntil = !it.pick ? maxTime(this.quotaUntil(it, 'pick'), this.quota.holdForNew(it, 'pick')) : undefined;
+    return {
+      busy,
+      offline: this.offline(it),
+      quotaUntil,
+      ...(quotaBeginUntil !== undefined ? { quotaBeginUntil } : {}),
+      ...(quotaPickUntil !== undefined ? { quotaPickUntil } : {}),
+      tz: this.deps.tz,
+      ...(this.quotaNear(it) ? { quotaNear: true } : {}),
+    };
   }
 
   /** All active holds on `it` right now, checking every desk's quota so coexisting holds are shown together. */
   holdsNow(it: Iteration): IterateHold[] {
-    const quotaUntil: Partial<Record<Desk, number>> = {};
+    const quotaUntil: Partial<Record<Post, number>> = {};
     for (const desk of DESKS) {
-      const until = this.quotaUntil(it, desk);
+      const until = maxTime(this.quotaUntil(it, desk), this.quota.holdForNew(it, desk));
       if (until !== undefined) quotaUntil[desk] = until;
     }
     return holdsOf(it, { offline: this.offline(it), quotaUntil, tz: this.deps.tz }, this.deps.clock.now());
@@ -705,6 +745,10 @@ export class IterateService {
     return quotaHold(this.quotaOf(it, desk), it.settings.quotaFloor, this.deps.clock.now());
   }
 
+  private quotaUntilAt(it: Iteration, desk: Desk, n: number | undefined): number | undefined {
+    return quotaHold(this.quotaOfAt(it, desk, n), it.settings.quotaFloor, this.deps.clock.now());
+  }
+
   /** Of those that do the jobs, and check them where that is done. With one line nothing hangs on it. */
   private quotaNear(it: Iteration): boolean {
     const desks: Desk[] = it.settings.verify === 'none' ? ['worker'] : ['worker', 'reviewer'];
@@ -712,10 +756,14 @@ export class IterateService {
   }
 
   private quotaOf(it: Iteration, desk: Desk): readonly QuotaPool[] {
+    return this.quotaOfAt(it, desk, undefined);
+  }
+
+  private quotaOfAt(it: Iteration, desk: Desk, n: number | undefined): readonly QuotaPool[] {
     const who = this.resolve(it, roleAt(desk));
     if (!who.ok) return [];
     // A new job has no conversation yet. Without what one knows of its account and its model, every window of the agent's counts.
-    const key = this.lastRan.get(`${it.id}/${desk}`) ?? this.keyOf(it, desk) ?? (`iterate#${it.id}#${desk}` as ConversationId);
+    const key = (n !== undefined ? this.keyOf(it, desk, n) : undefined) ?? this.lastRan.get(`${it.id}/${desk}`) ?? this.keyOf(it, desk) ?? (`iterate#${it.id}#${desk}` as ConversationId);
     return this.deps.registry.quotaOf(key, who.value.agent) ?? [];
   }
 
@@ -969,8 +1017,27 @@ export class IterateService {
     const why = refused ?? (seen.handed ? undefined : this.unnamedBlock(this.deps.store.get(it.id) ?? it, at, reply));
     const not = [unsaved, ...wrong, why].filter((w) => w !== undefined);
     this.answerChat(it, role, took, not);
-    this.dispatch(it.id, { type: 'ended', role, ...ofJob(at), end, at: outcome?.at, reply, line, ...(role === 'pick' ? { took, wrong: not } : { refused: why, unsaved }), ...facts });
+    const after = this.dispatch(it.id, { type: 'ended', role, ...ofJob(at), end, at: outcome?.at, reply, line, ...(role === 'pick' ? { took, wrong: not } : { refused: why, unsaved }), ...facts });
+    this.afterTurnEnded(it.id, role, n, end, after, this.turnHadProgress(outcome, reply, seen));
     return true;
+  }
+
+  private turnHadProgress(outcome: TurnOutcome | undefined, reply: string | undefined, seen: Seen): boolean {
+    return outcome?.at !== undefined || Boolean(reply) || Boolean(seen.handed?.length);
+  }
+
+  private afterTurnEnded(id: string, role: Desk, n: number | undefined, end: TurnEndFact, after: Iteration | undefined, ran: boolean): void {
+    if (end.kind === 'failed' && end.limit) {
+      const owed = after && (role === 'main' ? after : role === 'pick' ? after.pick : lineOf(after, n));
+      const limit = owed?.limit?.why === 'quota' ? owed.limit : undefined;
+      this.quota.onProbeLimitFailed(id, role, n, limit?.until, limit?.known);
+      return;
+    }
+    if (end.kind === 'done' && ran) {
+      this.quota.onProgress(id, role, n);
+      return;
+    }
+    this.quota.onProbeEnded(id, role, n);
   }
 
   private refreshInPlaceHead(it: Iteration, role: Desk, n: number | undefined, facts: Partial<EndedEvent>): void {
@@ -1142,6 +1209,7 @@ export class IterateService {
     const not = refused === undefined ? this.refusedByList(now, desk, hand) : { refused };
     if (not) return not;
     const after = this.dispatch(it.id, { type: 'handIn', hand: withJob(hand, item, locale), from: desk === 'main' ? 'main' : 'pick', ...ofJob(at), evidence: proof.files }) ?? now;
+    this.quota.onProgress(it.id, desk, n);
     // It is on its way at once, whatever else this turn is still for.
     if (desk === 'pick' || desk === 'main') this.poke(it.id);
     return this.answerTo(after, now, hand, still?.n, proof.left);
@@ -1303,7 +1371,7 @@ export class IterateService {
 
   /** What each job on the list waits for goes by this, on the page and in what the agents are told alike. */
   listFacts(it: Iteration): ListOptions['facts'] {
-    return waitFacts(it, this.deps.clock.now(), this.quotaUntil(it, 'worker'), this.deps.tz, this.quotaNear(it));
+    return waitFacts(it, this.deps.clock.now(), maxTime(this.quotaUntil(it, 'worker'), this.quota.holdForNew(it, 'worker')), this.deps.tz, this.quotaNear(it));
   }
 
   /** How the list of jobs is told of, with what each waits for as things stand now. */
@@ -1324,8 +1392,8 @@ export class IterateService {
     }
     if (step.do === 'seat') return this.seat(it);
     try {
-      if (step.do === 'send') await this.send(it, step);
-      else if (step.do === 'prepare') await this.inCopy(it.id, copyDir('work', lineNo(jobOf(it, step.n))), step.gen, (signal) => this.prepare(it, step, signal));
+      if (step.do === 'send') return await this.sendClaimed(it, step);
+      if (step.do === 'prepare') await this.inCopy(it.id, copyDir('work', lineNo(jobOf(it, step.n))), step.gen, (signal) => this.prepare(it, step, signal));
       else await this.inMerge(it.id, step.gen, (signal) => this.merge(it, step, signal));
       return true;
     } catch (e) {
@@ -1338,6 +1406,17 @@ export class IterateService {
       this.dispatch(it.id, { type: 'trouble', gen: step.gen, note });
       return true;
     }
+  }
+
+  private async sendClaimed(it: Iteration, step: Extract<DueStep, { do: 'send' }>): Promise<boolean> {
+    if (!this.quota.tryClaim(it, step.role, step.n, step.gen)) return false;
+    try {
+      await this.send(it, step);
+    } finally {
+      const fresh = this.deps.store.get(it.id);
+      if (!fresh || owedAt(fresh, step.gen)?.turn?.sent !== true) this.quota.abortClaim(it.id, step.role, step.n, step.gen);
+    }
+    return true;
   }
 
   /** The main topic in the project, though no jobs are picked yet. The sweep tries it again; the person can talk there meanwhile as in any topic. */
@@ -2042,6 +2121,7 @@ export class IterateService {
       return;
     }
     this.dispatch(id, { type: 'sent', gen: step.gen, at });
+    this.quota.probeSent(id, role, n, step.gen, at);
   }
 
   // ── topics ──
@@ -2140,6 +2220,7 @@ export class IterateService {
     // Off the record first: a topic that goes is then nobody's, and nothing is opened in its place.
     this.deps.store.remove(it.id);
     this.topics.drop(it.id);
+    this.quota.reconcileAll();
     for (const desk of DESKS) this.lastRan.delete(`${it.id}/${desk}`);
     // What hangs under another goes before that, or it would be left at the top of the list.
     for (const at of topics) if (tree?.hasThread(at)) tree.removeThread?.(at);
@@ -2150,6 +2231,12 @@ export class IterateService {
 /** The notes of a verdict each with the job it was found with, as they go on the list. */
 function withJob<T extends HandIn>(hand: T, item: IterateItem | undefined, locale: Locale): T {
   return hand.kind === 'verdict' && item ? { ...hand, notes: hand.notes.map((note) => foundIn(note, item, locale)) } : hand;
+}
+
+function maxTime(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.max(a, b);
 }
 
 /** The commits of the jobs the gateway is putting in, or is about to. */

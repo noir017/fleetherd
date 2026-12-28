@@ -661,7 +661,8 @@ It handles the ordinary trouble itself. A turn that breaks off is tried again af
 and a worker resuming an interrupted turn is told to check what already went out before continuing.
 An agent at its usage limit is waited for without spending ordinary retries: if its latest quota reading
 names a future reset time, it waits until then; otherwise it tries every 15 minutes for 2 hours, then
-hourly, and pauses after 24 hours. An unreachable machine is waited for, and work goes on when it is
+hourly, and pauses after 24 hours. When several jobs share that agent, only one is sent to probe while
+the rest wait for its result. An unreachable machine is waited for, and work goes on when it is
 back. A gateway restart carries on where it was.
 
 When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
