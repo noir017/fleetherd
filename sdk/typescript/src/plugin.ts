@@ -26,6 +26,13 @@ import {
 import {
   SERVICES_LIST_METHOD,
   parseServicesListResult,
+  SERVICES_CALL_METHOD,
+  SERVICES_INVOKE_METHOD,
+  buildServiceCallRequestParams,
+  parseServiceInvokeRequest,
+  type ServiceActionHandler,
+  type ServiceCallParams,
+  type ServiceInvokeContext,
   type ServicesListParams,
   type ServicesListResult,
 } from './services.js';
@@ -276,6 +283,7 @@ export class Plugin {
   private readonly requiredCapabilities: readonly string[];
   private readonly optionalCapabilities: readonly string[];
   private readonly handlers = new Map<string, RequestHandler>();
+  private readonly serviceActions = new Map<string, ServiceActionHandler>();
   private readonly onInitializedCallback:
     | ((info: HandshakeInfo, context: InitializedContext) => void | Promise<void>)
     | undefined;
@@ -411,6 +419,27 @@ export class Plugin {
     return this;
   }
 
+  /** Registers a provider handler for `(service, action)` on `services.invoke`. */
+  handleServiceAction(service: string, action: string, handler: ServiceActionHandler): this {
+    if (typeof service !== 'string' || service.length === 0) {
+      throw new TypeError('service must be a non-empty string');
+    }
+    if (typeof action !== 'string' || action.length === 0) {
+      throw new TypeError('action must be a non-empty string');
+    }
+    if (typeof handler !== 'function') {
+      throw new TypeError(`handler for "${service}.${action}" must be a function`);
+    }
+    const key = `${service}\0${action}`;
+    this.serviceActions.set(key, handler);
+    if (!this.handlers.has(SERVICES_INVOKE_METHOD)) {
+      this.handlers.set(SERVICES_INVOKE_METHOD, (rawParams, reqCtx) =>
+        this.dispatchServiceInvoke(rawParams, reqCtx)
+      );
+    }
+    return this;
+  }
+
   /** Starts processing frames on input/output and resolves when the connection terminates; calling twice throws. */
   run(): Promise<PluginRunResult> {
     if (this.started) {
@@ -458,6 +487,46 @@ export class Plugin {
       params?.id !== undefined ? { id: params.id } : {};
     const raw = await this.request(SERVICES_LIST_METHOD, reqParams, options);
     return parseServicesListResult(raw);
+  }
+
+  /** Calls another plugin's service action through `services.call`. */
+  callService(params: ServiceCallParams, options?: RequestOptions): Promise<unknown> {
+    return this.request(SERVICES_CALL_METHOD, buildServiceCallRequestParams(params), options);
+  }
+
+  private dispatchServiceInvoke(
+    rawParams: Record<string, unknown>,
+    reqCtx: RequestContext
+  ): unknown | Promise<unknown> {
+    const parsed = parseServiceInvokeRequest(rawParams);
+    const handler = this.serviceActions.get(`${parsed.service}\0${parsed.action}`);
+    if (!handler) {
+      throw new ProtocolError(
+        ERROR_CODES.METHOD_NOT_FOUND,
+        `service action not found: ${parsed.service}.${parsed.action}`
+      );
+    }
+    const invokeCtx: ServiceInvokeContext = {
+      ...parsed.context,
+      service: parsed.service,
+      action: parsed.action,
+      signal: reqCtx.signal,
+      callService: (childParams, childOpts) =>
+        this.callService(
+          {
+            ...childParams,
+            parent: childParams.parent ?? parsed.context.callToken,
+          },
+          {
+            ...childOpts,
+            signal: childOpts?.signal ?? reqCtx.signal,
+          }
+        ),
+      grantedCapabilities: reqCtx.grantedCapabilities,
+      config: reqCtx.config,
+      ...(reqCtx.dataDir !== undefined ? { dataDir: reqCtx.dataDir } : {}),
+    };
+    return handler(parsed.params, invokeCtx);
   }
 
   request(

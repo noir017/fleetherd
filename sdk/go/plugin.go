@@ -153,6 +153,7 @@ type Plugin struct {
 	grantedCaps        []string
 	grantedSet         map[string]bool
 	handlers           map[string]Handler
+	serviceActions     map[string]ServiceActionHandler
 	pingHandler        Handler
 	incoming           map[string]*incomingCall
 	outgoing           map[string]*outgoingCall
@@ -218,6 +219,7 @@ func NewPlugin(opts Options) (*Plugin, error) {
 		onShutdown:           opts.OnShutdown,
 		shutdownGraceTimeout: DefaultShutdownGraceTimeout,
 		handlers:             make(map[string]Handler),
+		serviceActions:       make(map[string]ServiceActionHandler),
 		pingHandler:          defaultPingHandler,
 		incoming:             make(map[string]*incomingCall),
 		outgoing:             make(map[string]*outgoingCall),

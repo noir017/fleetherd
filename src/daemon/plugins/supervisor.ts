@@ -40,6 +40,11 @@ import {
 } from './restart.js';
 import { PluginRpcError } from './rpc.js';
 import {
+  PluginServiceCaller,
+  registerServicesCallCapability,
+} from './service-calls.js';
+import type { PluginSession } from './session.js';
+import {
   PluginSettingsStore,
   SETTINGS_METHODS,
   type PluginSettingsUpdateInput,
@@ -123,6 +128,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly operationLedger?: PluginOperationLedger;
   readonly settingsStore?: PluginSettingsStore;
   readonly serviceCatalog?: PluginServiceCatalog;
+  readonly serviceCaller?: PluginServiceCaller;
   readonly settingsTimeoutMs?: number;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
@@ -415,6 +421,7 @@ export class GatewayPluginSupervisor {
   private readonly operationLedger: PluginOperationLedger;
   private readonly settingsStore: PluginSettingsStore;
   private readonly serviceCatalog: PluginServiceCatalog;
+  private readonly serviceCaller: PluginServiceCaller;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -488,16 +495,28 @@ export class GatewayPluginSupervisor {
       });
     this.serviceCatalog = options.serviceCatalog ?? new PluginServiceCatalog();
     this.serviceCatalog.attachEventBus(this.eventBus);
-    if (options.registry) {
-      this.registry = options.registry;
-    } else {
-      const registry = createPluginCapabilityRegistry({ operations: this.operationLedger });
-      registerStorageKvCapability(registry, this.kvStore);
-      registerEventsSubscribeCapability(registry, this.eventBus);
-      registerOperationsQueryCapability(registry, this.operationLedger);
-      registerServicesDiscoverCapability(registry, this.serviceCatalog);
-      this.registry = registry;
-    }
+    this.serviceCaller =
+      options.serviceCaller ??
+      new PluginServiceCaller({
+        catalog: this.serviceCatalog,
+        getSession: (pluginId) => this.getReadySession(pluginId),
+        operations: this.operationLedger,
+        clock: this.clock,
+        redact: this.redact,
+        onAuditLog: (msg) => this.safeLog(msg),
+      });
+    this.registry = this.initRegistry(options.registry);
+  }
+
+  private initRegistry(customRegistry?: PluginCapabilityRegistry): PluginCapabilityRegistry {
+    if (customRegistry) return customRegistry;
+    const registry = createPluginCapabilityRegistry({ operations: this.operationLedger });
+    registerStorageKvCapability(registry, this.kvStore);
+    registerEventsSubscribeCapability(registry, this.eventBus);
+    registerOperationsQueryCapability(registry, this.operationLedger);
+    registerServicesDiscoverCapability(registry, this.serviceCatalog);
+    registerServicesCallCapability(registry, this.serviceCaller);
+    return registry;
   }
 
   recentLogs(pluginId: string, limit?: number): readonly PluginLogEntry[] {
@@ -526,6 +545,10 @@ export class GatewayPluginSupervisor {
 
   services(): PluginServiceCatalog {
     return this.serviceCatalog;
+  }
+
+  serviceCalls(): PluginServiceCaller {
+    return this.serviceCaller;
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -1366,9 +1389,8 @@ export class GatewayPluginSupervisor {
     params: { readonly revision: number; readonly values: Record<string, unknown> },
     timeoutMs: number
   ): Promise<SettingsChangedDeliveryResult> {
-    const active = this.active.get(pluginId);
-    const session = active?.proc.session;
-    if (!active || active.state !== 'running' || !session || !session.ready || session.closed) {
+    const session = this.getReadySession(pluginId);
+    if (!session) {
       return { outcome: 'not_running' };
     }
     try {
@@ -1398,6 +1420,15 @@ export class GatewayPluginSupervisor {
         errorMessage: err instanceof Error ? err.message : String(err),
       };
     }
+  }
+
+  private getReadySession(pluginId: string): PluginSession | undefined {
+    const active = this.active.get(pluginId);
+    const session = active?.proc.session;
+    if (!active || active.state !== 'running' || !session || !session.ready || session.closed) {
+      return undefined;
+    }
+    return session;
   }
 
   private safeError(message: string): void {

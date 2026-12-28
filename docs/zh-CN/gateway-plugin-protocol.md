@@ -311,3 +311,43 @@
   - `actions`（`{ id, title, effect }[]`）与 `events`（`{ id, title }[]`）：提供方 `services.provides` 与调用方 `services.uses` 双方共同声明过的动作和事件（`"missing"` 和 `"version_mismatch"` 时为空数组）。
 - **变化通知（`gateway.services`）**：通过 A12 事件总线登记，事件 `object` 为服务 `id`，`type` 为 `service.added`、`service.removed`、`service.version_changed` 或 `service.status_changed`。实时投递、游标续读与 `events.snapshot` 均按订阅方清单中的 `services.uses` 严格过滤（`events.snapshot` 的 `object` 可传已声明的服务 `id` 或 `"*"`）。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/services-list.json`](../../protocol/gateway-plugins/v1/payloads/services-list.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
+
+## 16. 插件间调用：`services.call` 与 `services.invoke`
+
+清单声明并在握手时获得 `services.call` 能力的插件，可通过网关调用其他已启用插件提供的服务动作。启用插件即信任该插件，网关不弹出确认卡片、不另建授权存储；网关只负责核对启用状态、清单声明、版本、限流、防绕圈、截止时间与写入去重，具体到资源或协作等级的权限由提供方在执行时自行判断。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `services.call` | 插件 → 网关 | `{ service, action, params?, operationId?, timeoutMs?, parent? }` | 提供方返回的 `result` |
+| `services.invoke` | 网关 → 提供方 | `{ service, action, params, context }` | 动作执行结果 |
+
+- **来源与上下文（`context`）**：`services.invoke` 的 `context` 完全由网关填写，调用方在 `services.call` 中自填的任何来源字段（如 `caller`、`chain`、`context`、`callToken`）一律忽略：
+  - `caller`（`string`）：调用方进程的真实 `pluginId`（来自连接身份）。
+  - `chain`（`string[]`）：本次调用一路经过的插件列表（根调用为 `[caller]`，嵌套调用追加当前调用方）。
+  - `deadlineMs`（`number`）：发出给提供方时还剩的截止毫秒数。
+  - `callToken`（`string`）：网关随机生成的短期令牌，仅在本次 `services.invoke` 执行期间、仅在提供方当前连接上有效。
+  - `operationId`（`string`，可选）：调用方提供的操作 ID（有副作用动作必填）。
+- **调用准入与权限归属**：
+  - **网关准入**：双方均已在 `config.yaml` 中启用、提供方可用、调用方清单 `services.uses` 声明了该服务与动作且版本范围满足。未在 `services.uses` 中声明服务或动作，或调用方已被停用，返回 `-32008`（`PERMISSION_DENIED`）。
+  - **提供方判断**：具体到某个资源或协作等级（如观察/协助/管理）是否允许，由提供方在处理器中依据 `context.caller` 自行判定；不允许时返回 `-32008`（`PERMISSION_DENIED`），网关原样带回并在 `error.data.from` 中标明 `"provider"`。
+  - **排队复查与不收回语义**：排队等待提供方并发槽位的调用，在真正发给提供方之前会重新检查启用状态、清单声明与剩余时间；排队期间调用方被关掉或重载移除了声明，则不发给提供方，直接返回 `-32008`。**已经发出去给提供方的调用不会收回**，只保证之后的调用不再发出；若提供方在中途调低了权限等级，因为它在执行时判断，也会自行返回 `-32008`。
+- **防绕圈与层数上限**：
+  - 提供方在处理 `services.invoke` 期间继续调用其他服务时，SDK 自动将收到的 `callToken` 作为 `parent` 带上。
+  - 若 `chain` 中已包含目标提供方（例如甲调乙、乙调甲）或调用深度超过 `4` 层（第 `5` 层被拦下），返回 `-32602`（`INVALID_PARAMS`，`data.reason` 分别为 `"call_cycle"`、`"max_depth_exceeded"`）。
+  - 伪造、已过期、或属于其他插件/旧连接的 `parent` 令牌，返回 `-32602`（`data.reason: "invalid_parent"`）。
+  - 不带 `parent` 的调用按新的根调用处理，由并发与排队上限兜底，防止耗尽网关资源。
+- **并发与排队上限**：
+  - 每个提供方最多同时处理 `8` 个调用，另排最多 `64` 个等待调用；每个调用方最多 `32` 个在途（含排队）调用。超出上限立即返回 `-32009`（`RATE_LIMITED`，`data.reason` 为 `"caller_limit_exceeded"` 或 `"provider_queue_full"`）。
+- **截止时间与取消**：
+  - 有效超时取 `min(timeoutMs ?? 30_000, 30_000)`；嵌套调用不得超过外层剩余时间，外层已到期则直接返回 `-32002`。
+  - 调用方发送 `protocol.cancel` 或超时到期时，网关取消排队中的调用或向提供方转发 `protocol.cancel`。
+- **有副作用动作（`effect: true`）与退出行为**：
+  - 提供方清单中标记 `effect: true` 的动作必须携带 `operationId`（缺失或超长返回 `-32602`），经 A13 账本按调用方 `pluginId` 隔离去重。
+  - 提供方拒绝（`-32008`）属于未执行，账本记为 `failed`（不记为 `unknown`），同一 `operationId` 重发仍返回同一 `-32008` 错误。
+  - 执行中途提供方断连或崩溃：有副作用动作返回 `-32003`（`OUTCOME_UNKNOWN`），账本记为 `unknown`，同一 `operationId` 重发不再执行；无副作用动作返回 `-32004`（`CONNECTION_CLOSED`）。
+  - 调用方退出时：其排队中的调用立即取消；已发给提供方的有副作用动作继续等待结果并记入账本，供调用方重启后通过 `operations.get` 核对。
+- **错误码与提供方错误透传**：
+  - 提供方未安装或未启用（`provider_missing`）、自动停用（`provider_disabled`）、版本不符（`version_mismatch`）、动作未声明（`action_unavailable`）、暂不可用/崩溃中（`provider_unavailable`）：均立即返回 `-32005`（`CAPABILITY_UNAVAILABLE`），在 `error.data.reason` 中区分，不等待超时。
+  - 提供方返回的业务错误原样透传给调用方，并在 `error.data.from` 中写入 `"provider"`。提供方不得冒充线协议层错误：若提供方返回 `-32700`、`-32600`、`-32001`、`-32004` 或 `-32005`，网关统一改写为 `-32603`（`INTERNAL_ERROR`），`error.data.from` 仍为 `"provider"`。
+- **审计日志**：网关仅记录调用方、提供方、服务、动作、结果（`ok` 或错误码）、耗时与 `operationId`，不记录 `params` 与 `result`。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/services-call.json`](../../protocol/gateway-plugins/v1/payloads/services-call.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。

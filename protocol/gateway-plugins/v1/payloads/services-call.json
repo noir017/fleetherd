@@ -1,0 +1,37 @@
+{
+  "callRequest": {
+    "service": "notes.store",
+    "action": "put",
+    "params": {
+      "id": "note-42",
+      "title": "Design Notes"
+    },
+    "operationId": "op-put-note-42",
+    "timeoutMs": 15000,
+    "parent": "tok_parent_example_01"
+  },
+  "invokeRequest": {
+    "service": "notes.store",
+    "action": "put",
+    "params": {
+      "id": "note-42",
+      "title": "Design Notes"
+    },
+    "context": {
+      "caller": "summary-plugin",
+      "chain": ["planner-plugin", "summary-plugin"],
+      "deadlineMs": 14800,
+      "operationId": "op-put-note-42",
+      "callToken": "tok_child_example_02"
+    }
+  },
+  "providerDeniedError": {
+    "code": -32008,
+    "message": "caller is limited to observe level for note-42",
+    "data": {
+      "from": "provider",
+      "reason": "insufficient_level",
+      "resource": "note-42"
+    }
+  }
+}

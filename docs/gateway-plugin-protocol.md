@@ -502,3 +502,84 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    `services.uses` (`events.snapshot` accepts either a declared service `id` or `"*"`).
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/services-list.json`](../protocol/gateway-plugins/v1/payloads/services-list.json)
    provides a canonical `services.list` payload verified by the gateway, Go SDK, and TypeScript SDK.
+
+ ## 16. Inter-Plugin Service Calls: `services.call` and `services.invoke`
+
+ Plugins that declare and are granted the `services.call` capability may invoke actions provided by
+ other enabled plugins through the gateway. Enabling a plugin in `config.yaml` trusts it: the
+ gateway does not show confirmation cards or maintain a separate authorization store. The gateway
+ enforces enabled state, manifest declarations, version compatibility, concurrency limits, cycle and
+ depth bounds, deadlines, and write deduplication; resource- or level-specific authorization is
+ enforced by the provider at execution time.
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `services.call` | Plugin → Gateway | `{ service, action, params?, operationId?, timeoutMs?, parent? }` | Provider's `result` |
+ | `services.invoke` | Gateway → Provider | `{ service, action, params, context }` | Action result |
+
+ - **Origin and `context`**: The gateway populates `services.invoke`'s `context` exclusively from
+   transport identity and active call state; any caller-supplied origin fields (`caller`, `chain`,
+   `context`, `callToken`, `deadlineMs`) in `services.call` are ignored:
+   - `caller` (`string`): authenticated `pluginId` of the calling connection.
+   - `chain` (`string[]`): ordered list of plugin IDs along the call path (`[caller]` for a root
+     call, appending the caller on each nested hop).
+   - `deadlineMs` (`number`): remaining deadline in milliseconds when dispatched to the provider.
+   - `callToken` (`string`): random single-call token valid only while this `services.invoke` is
+     in flight and only on the provider's current connection.
+   - `operationId` (`string`, optional): caller-supplied operation ID (required when `effect: true`).
+ - **Eligibility and authorization boundary**:
+   - **Gateway check**: both plugins must be enabled in `config.yaml`, the provider must be
+     available, the caller's manifest `services.uses` must declare the service and action, and the
+     provider's version must satisfy the caller's version range. Undeclared services/actions or a
+     disabled caller fail with `-32008` (`PERMISSION_DENIED`).
+   - **Provider check**: per-resource or collaboration-level checks (for example observe / assist /
+     manage) are evaluated by the provider using `context.caller`. Returning `-32008`
+     (`PERMISSION_DENIED`) is forwarded verbatim to the caller with `error.data.from: "provider"`.
+   - **Pre-dispatch re-check and non-retraction**: queued calls are re-checked for enabled state,
+     manifest declaration, and remaining deadline right before dispatch. If the caller was disabled
+     or its manifest dropped the declaration during reload while queued, the call is not sent to
+     the provider and fails with `-32008`. **Calls already dispatched to the provider are not
+     retracted**; only subsequent calls are blocked. If the provider lowers a caller's level mid-way,
+     the provider rejects the call with `-32008` upon execution.
+ - **Cycle prevention and depth limit**:
+   - When a provider invokes another service while handling `services.invoke`, the SDK automatically
+     passes its received `callToken` as `parent`.
+   - If the target provider is already in `chain` (e.g. A → B → A) or depth exceeds `4` hops (the
+     5th hop is blocked), the gateway rejects with `-32602` (`INVALID_PARAMS`, `data.reason` of
+     `"call_cycle"` or `"max_depth_exceeded"`).
+   - Forged, expired, or another plugin's/connection's `parent` token is rejected with `-32602`
+     (`data.reason: "invalid_parent"`).
+   - Calls without `parent` are treated as new root calls and bounded by the concurrency/queue limits.
+ - **Concurrency and queue limits**:
+   - At most `8` concurrent calls per provider, plus a queue of at most `64` waiting calls; at most
+     `32` in-flight (including queued) calls per caller. Exceeding any limit fails immediately with
+     `-32009` (`RATE_LIMITED`, `data.reason`: `"caller_limit_exceeded"` or `"provider_queue_full"`).
+ - **Deadlines and cancellation**:
+   - Effective timeout is `min(timeoutMs ?? 30_000, 30_000)`. Nested calls cannot exceed the outer
+     call's remaining time; if the outer deadline has elapsed, `-32002` (`REQUEST_TIMEOUT`) is
+     returned immediately.
+   - Caller `protocol.cancel` and timeouts cancel queued calls or propagate `protocol.cancel` to the
+     provider.
+ - **Side-effecting actions (`effect: true`) and disconnects**:
+   - Actions declared with `effect: true` require `operationId` (missing or invalid returns
+     `-32602`) and run through the A13 operation ledger isolated per caller `pluginId`.
+   - A provider-side `-32008` rejection means the write did not execute: the ledger records `failed`
+     (never `unknown`), and replaying the same `operationId` returns the same `-32008` error.
+   - If the provider disconnects mid-execution: `effect: true` actions return `-32003`
+     (`OUTCOME_UNKNOWN`), are recorded as `unknown`, and will not re-execute on replay;
+     `effect: false` actions return `-32004` (`CONNECTION_CLOSED`).
+   - If the caller disconnects: its queued calls are cancelled immediately, while already-dispatched
+     `effect: true` calls continue awaiting the provider so the ledger persists the real outcome.
+ - **Error codes and provider error sanitization**:
+   - Missing/uninstalled or config-disabled provider (`provider_missing`), auto-disabled provider
+     (`provider_disabled`), incompatible version (`version_mismatch`), undeclared provider action
+     (`action_unavailable`), or unavailable/crashing provider (`provider_unavailable`) fail
+     immediately with `-32005` (`CAPABILITY_UNAVAILABLE`) and `error.data.reason`.
+   - Provider errors are forwarded with `error.data.from: "provider"`. Providers cannot spoof
+     wire-protocol errors: `-32700`, `-32600`, `-32001`, `-32004`, and `-32005` returned by a
+     provider are rewritten to `-32603` (`INTERNAL_ERROR`) with `error.data.from: "provider"`.
+ - **Audit logging**: The gateway logs only caller, provider, service, action, outcome (`ok` or
+   error code), duration, and `operationId`—never `params` or `result`.
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/services-call.json`](../protocol/gateway-plugins/v1/payloads/services-call.json)
+   provides canonical `services.call`, `services.invoke`, and provider-denied error payloads
+   verified by the gateway, Go SDK, and TypeScript SDK.
