@@ -164,11 +164,12 @@ function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number, j
   const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (over && !inPlace(it));
   // The main topic is put in the project with it, the first time, which would cut off whoever is at something there.
   if (role === 'pick' && it.mainSince === undefined && facts.busy?.main) return { do: 'wait', why: 'busy', role: 'main' };
-  return until(it, turn, owed.notBefore, facts, now) ?? { do: 'send', gen: owed.gen, role, ...(job ? { n: job.n } : {}), kind: turn.kind, fresh };
+  return until(it, turn, owed, facts, now) ?? { do: 'send', gen: owed.gen, role, ...(job ? { n: job.n } : {}), kind: turn.kind, fresh };
 }
 
-function until(it: Iteration, turn: IterateTurn, notBefore: number | undefined, facts: Facts, now: number): Step | undefined {
-  if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: 'retry', role: turn.role, until: notBefore };
+function until(it: Iteration, turn: IterateTurn, owed: Pick<IterateLine, 'notBefore' | 'limit'>, facts: Facts, now: number): Step | undefined {
+  const { notBefore, limit } = owed;
+  if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: limit?.why === 'quota' ? 'quota' : 'retry', role: turn.role, until: notBefore };
   const quota = facts.quotaUntil?.[turn.role];
   if (quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: turn.role, until: quota };
   const quiet = (it.lastSaidAt ?? -Infinity) + ITERATE.nudgeQuietMs;
@@ -357,4 +358,15 @@ export function quotaHold(pools: readonly QuotaPool[], floor: number, now: numbe
   const spent = pools.filter((p) => p.active !== false && p.remaining * 100 < floor && known(p));
   if (floor <= 0 || spent.length === 0) return undefined;
   return Math.max(...spent.map((p) => (p.resetsAt !== undefined && p.resetsAt > now ? p.resetsAt : now + ITERATE.quotaRecheckMs)));
+}
+
+/** Known future reset time for an exhausted active pool when the reading is fresh and unambiguous. */
+export function quotaResetAt(pools: readonly QuotaPool[], now: number): number | undefined {
+  const accounts = new Set(pools.map((p) => p.accountKey ?? p.account).filter((a): a is string => Boolean(a)));
+  if (accounts.size > 1) return undefined;
+  const resets = pools
+    .filter((p) => p.active !== false && p.remaining <= 0 && (p.readAt === undefined || now - p.readAt < ITERATE.quotaRecheckMs))
+    .map((p) => p.resetsAt)
+    .filter((t): t is number => t !== undefined && t > now);
+  return resets.length > 0 ? Math.max(...resets) : undefined;
 }

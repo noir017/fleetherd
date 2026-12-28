@@ -48,8 +48,11 @@ export const ITERATE = {
   nudges: { main: 3, pick: 3, worker: 2, reviewer: 2 } satisfies Record<Desk, number>,
   /** The waits before a step that failed is tried again; past the last one it is given up. */
   retryMs: [MINUTE, 5 * MINUTE, 15 * MINUTE],
-  /** After an agent's usage limit, which is not counted as trouble. */
+  /** After an agent's usage limit when reset time is unknown: 15m for the first 2h, then hourly, pausing after 24h. */
   limitMs: 15 * MINUTE,
+  limitSlowAfterMs: 2 * 60 * MINUTE,
+  limitSlowMs: 60 * MINUTE,
+  limitCapMs: 24 * 60 * MINUTE,
   /** How often the project is looked at for the sake of what waits for the person, where nothing else has it looked at. */
   shelfLookMs: 10 * MINUTE,
   /** An agent's quota is nearly down to its floor with so many percent above that, or fewer: then one job is done at a time. */
@@ -475,11 +478,23 @@ export interface IterateTurn {
   nudges: number;
 }
 
+/** Persisted quota-limit wait state for one owed step. */
+export interface IterateLimit {
+  why: 'quota';
+  since: number;
+  tries: number;
+  until: number;
+  at: number;
+  unknownMs?: number;
+  known?: true;
+}
+
 /** What an agent is asked for, and how that goes. */
 export interface Owed {
   turn?: IterateTurn;
   fails: number;
   notBefore?: number;
+  limit?: IterateLimit;
   /** Moves whenever what is asked changes, each time to a number that nobody had before (`Iteration.gens`): an answer finds who it is for by it (`owedAt`), and nobody once that has moved on. */
   gen: number;
 }
@@ -535,7 +550,7 @@ export interface IterateLine extends Owed {
 
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
 /** `main`: the main agent, from the topic where it talks with the person. `after`: the command that runs once work is in failed. */
-export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic' | 'after';
+export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic' | 'after' | 'quota';
 
 export interface IteratePause {
   why: PauseWhy;
@@ -553,7 +568,7 @@ export interface IteratePage {
  * gateway that is rolled back leaves a file of a higher one where it is, and sets one with a value it does
  * not know aside as damaged. A new field needs no other number.
  */
-export const STATE_VERSION = 6;
+export const STATE_VERSION = 7;
 
 export interface Iteration extends Owed {
   v: typeof STATE_VERSION;

@@ -15,7 +15,7 @@ import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateIte
  */
 
 export type LastIteration =
-  | (Omit<Iteration, 'v'> & { v: 5 })
+  | (Omit<Iteration, 'v'> & { v: 5 | 6 })
   | (Omit<Iteration, 'v' | 'project'> & { v: 3 | 4; project: MergedProject });
 export const fromLast = (was: LastIteration): Iteration => ({ ...was, v: STATE_VERSION });
 
@@ -31,7 +31,7 @@ export interface OlderIteration
   extends Omit<Iteration, 'v' | 'pause' | 'project' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'chat' | 'gone' | 'fresh'> {
   v: 1 | 2;
   project: MergedProject;
-  pause?: { why: Exclude<PauseWhy, 'after'>; note?: string; at: number };
+  pause?: { why: Exclude<PauseWhy, 'after' | 'quota'>; note?: string; at: number };
   /** The main agent's conversation is being cleared: `page`, once it has brought its page up to date; `open` and sent, it was, and had been told how things stand. */
   clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
   /** Before each job had topics of its own there were two for all of them, beside the main one. */
