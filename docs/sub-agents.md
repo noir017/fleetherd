@@ -22,9 +22,10 @@ in parallel, and come back with one report — so you follow one topic instead o
    in which case each part starts as it is proposed and the card is posted after it, listing what
    started and where, with no Start button. The middle tier (`/setting delegation first`) asks once
    per agent in a conversation: after you have confirmed that agent once here — or in any sub-agent
-   topic under it — its later parts start at once. Both relaxed tiers apply where you talk to the
-   agent directly and in the sub-agents it opens; a sub-agent of a sub-agent still puts up the card
-   for anything it proposes, so a chain of agents cannot grow without you. With confirmation on, to change something, write what instead of tapping, and it
+   topic under it — its later parts start at once. `first` applies where you talk to the agent
+   directly and in the sub-agents it opens, while a sub-agent of a sub-agent still puts up the card;
+   `off` starts your own agents' sub-tasks at once at any depth (external coordination topics still
+   ask). With confirmation on, to change something, write what instead of tapping, and it
    proposes again; the new card replaces the old one. A part that changes code carries its review
    on the same card: the reviewing agent and the whole of what it will be told, run without the
    agent in between (see [Automatic review](#automatic-review)). The whole suite runs once, before
@@ -180,9 +181,10 @@ by a restart is handled as any cut-off turn is today.
   confirmed and new agents starts the former and puts only the latter on the card. That memory
   lives in the gateway's process and per conversation, so a restart or another conversation asks
   again; changing the setting, in either direction, forgets it too. `off` (or
-  `delegation.confirm: false`) starts every sub-task as the agent proposes it and posts the card
-  afterwards as a record. Both relaxed tiers reach the conversations you talk to directly and the
-  sub-agents they open — a sub-agent of a sub-agent still confirms every time. Only you can change it — no agent command reaches it.
+  `delegation.confirm: false`) starts your own agents' sub-tasks at once at any depth (including in
+  merging iterations) and posts the card afterwards as a record — and also skips confirmation cards
+  for agent-requested iteration changes and cross-session sends. Under `first`, a sub-agent of a
+  sub-agent still confirms every time. Only you can change it — no agent command reaches it.
 - A caller outside the gateway can propose sub-tasks too, from a topic of its own, through the
   [MCP entrance](external-mcp.md). Its cards always wait for Start, whatever this setting says.
 - A part can run on another model from the agent's `/model` list, when you ask for one or the

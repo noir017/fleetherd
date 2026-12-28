@@ -73,6 +73,7 @@ export const en = {
 
   'doctor.check.configValid': 'Config file exists and is valid',
   'doctor.detail.unknownError': 'unknown error',
+  'doctor.detail.unknownConfigFields': 'unknown config field(s) ignored:\n{lines}',
 
   'doctor.check.platformInstances': 'Platform instances',
   'doctor.detail.configUnavailableInstances': 'config unavailable, cannot resolve platform instances',
@@ -250,6 +251,7 @@ export const zhCN: DictOf<typeof en> = {
 
   'doctor.check.configValid': '配置文件存在且有效',
   'doctor.detail.unknownError': '未知错误',
+  'doctor.detail.unknownConfigFields': '存在未生效的未知配置字段：\n{lines}',
 
   'doctor.check.platformInstances': '平台实例',
   'doctor.detail.configUnavailableInstances': '配置不可用，无法解析平台实例',

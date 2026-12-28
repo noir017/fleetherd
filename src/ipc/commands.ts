@@ -144,7 +144,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '--prompt with --session new: every run is a fresh session, in a new topic where the platform can open one without a message (web UI, Telegram forum groups), otherwise posted straight into the chat. --agent picks who answers; --cwd where it starts.',
       '--prompt with --session daily: the first run of each day opens a new topic, and later runs that day join it — one conversation per day, named with the date. The day is counted in --tz, by each run\'s planned time, so a catch-up after midnight joins the day it was meant for. Needs --cron and a platform that can open a topic with no message to reply to (web UI, Telegram forum groups); --agent and --cwd work as with new.',
       '--model names the model a --session new or daily task\'s conversations use. A fixed-session task runs in this conversation and keeps the model /model set here, so --model there is refused. The id must be in the agent\'s own /model list — `fleetherd task-agents <agent>` prints it, so read it there rather than guessing: a name it does not offer is refused when the task is added, with the list, and a run that cannot apply the model fails with the reason instead of quietly using another.',
-      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout defaults to 10m, at most 6h. Without --wake, --session or --channel, each run\'s output opens a new topic (--session new) where the platform can open one (web UI, Telegram forum groups), not this conversation; to post every run into one conversation, name it with --channel. --session daily opens one topic a day and reuses it. --notify says which runs the person is told of: always (default), never (silent), nonempty, zero, nonzero, or exit codes (e.g. 1,2). On the web UI every run has a topic all the same, one per run or one a day, and one --notify does not pick is kept there quietly: not unread, not pushed, not marked failed. A task that posts into a topic named with --channel posts there by --notify, and leaves a quiet copy a day beside. In other chat apps a run it does not pick posts nothing. --notify-channel fans output out to extra channels (comma-separated ids from `fleetherd channels`).',
+      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout takes a duration with a unit (ms, s, m, h, e.g. 90s, 10m, 1h; default 10m, at most 6h). Without --wake, --session or --channel, each run\'s output opens a new topic (--session new) where the platform can open one (web UI, Telegram forum groups), not this conversation; to post every run into one conversation, name it with --channel. --session daily opens one topic a day and reuses it. --notify says which runs the person is told of: always (default), never (silent), nonempty, zero, nonzero, or exit codes (e.g. 1,2). On the web UI every run has a topic all the same, one per run or one a day, and one --notify does not pick is kept there quietly: not unread, not pushed, not marked failed. A task that posts into a topic named with --channel posts there by --notify, and leaves a quiet copy a day beside. In other chat apps a run it does not pick posts nothing. --notify-channel fans output out to extra channels (comma-separated ids from `fleetherd channels`).',
       '--wake (on --bash): wake an agent with the run\'s output tail under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` label (plus optional --wake-prompt). --wake-on picks which runs wake it: any (default with --wake), zero, nonzero, nonempty, or comma-separated exit codes such as 1,2 (non-waking runs stay quiet in chat unless --notify says otherwise; pass --wake-on off on edit to disable waking). With --session fixed (default), lifetime is 24h and --wake-max defaults to 3 (max 100). With --session new or --session daily, there is no 24h limit, --wake-max is optional (unlimited when omitted), and --agent / --model pick who handles the wake.',
       '--at takes +30m / +2h / 08:00 (the next time the clock reads that) / "2026-10-01 08:00" / an ISO time with a zone. --cron takes 5 fields (minute hour day month weekday); several 5-field expressions separated by `;` are one schedule that runs at whichever comes next (`0 9 * * *; 0 15 * * *` is twice a day). Both are read in --tz, default the gateway\'s own zone.',
       'For a long prompt, pass `--prompt -` and pipe it or use a heredoc (`fleetherd schedule add ... --prompt - <<\'EOF\'` or `< prompt.md`). Works on both local and remote hosts.',
@@ -854,18 +854,25 @@ const fieldsArg = (value: string, previous: string[] = []): string[] => {
   return [...previous, ...parts];
 };
 
+const DURATION_UNITS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
+
 /**
- * Duration parser for --timeout and --wait: `90s`, `10m`, `1h`, or bare milliseconds. Units because
- * a bash task's limit is minutes, and `--timeout 600000` is a number nobody checks.
+ * Duration parser for --timeout (unit required: `1500ms`, `90s`, `10m`, `1h`) and --wait (also
+ * accepts bare milliseconds). Requiring a unit on --timeout prevents a bare number from meaning
+ * milliseconds here and seconds in the web UI.
  */
-const duration = (label: string) => (value: string): number => {
-  const m = /^(\d+)\s*(ms|s|m|h)?$/i.exec(value.trim());
-  if (!m) throw new Error(`${label} must be a duration like 90s, 10m or 1h, got ${JSON.stringify(value)}`);
-  const unit = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }[(m[2] ?? 'ms').toLowerCase() as 'ms' | 's' | 'm' | 'h'];
+const duration = (label: string, requireUnit = false) => (value: string): number => {
+  const re = requireUnit ? /^(\d+)\s*(ms|s|m|h)$/i : /^(\d+)\s*(ms|s|m|h)?$/i;
+  const m = re.exec(value.trim());
+  if (!m) {
+    const suffix = requireUnit ? ' (include a unit: ms, s, m, h)' : '';
+    throw new Error(`${label} must be a duration like 90s, 10m or 1h${suffix}, got ${JSON.stringify(value)}`);
+  }
+  const unit = DURATION_UNITS[(m[2] ?? 'ms').toLowerCase() as keyof typeof DURATION_UNITS];
   return Number(m[1]) * unit;
 };
 
-const durationArg = duration('--timeout');
+const durationArg = duration('--timeout', true);
 
 /** How long `schedule run --wait` waits when it is given no duration. The cap is the protocol's. */
 export const DEFAULT_RUN_WAIT_MS = 10 * 60_000;
@@ -1969,7 +1976,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         description:
           'add/edit/background: the machine --cwd is on (a hosts: id, or gateway), for a task whose agent runs there; with no --cwd the task starts in that machine\'s own directory. Without it a --cwd is read as this machine\'s. For --bash, the machine that runs it; gateway only from an agent that runs on the gateway\'s machine',
       },
-      { flags: '--timeout <duration>', description: 'add/edit/background: --bash time limit, e.g. 90s, 10m (default 10m, background 1h; max 6h)', parse: durationArg },
+      { flags: '--timeout <duration>', description: 'add/edit/background: --bash time limit with a unit (ms, s, m, h), e.g. 90s, 10m, 1h (default 10m, background 1h; max 6h)', parse: durationArg },
       {
         flags: '--notify <rule>',
         description: 'add/edit: --bash only — which runs to tell the person of: always (default), never (silent), nonempty, zero, nonzero, or exit codes e.g. 1,2; the web UI keeps the others quietly, other chats get nothing of them',

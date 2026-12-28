@@ -115,6 +115,7 @@ export class FilesLocationStore implements Disposable {
   private _mode: FilesMode = 'follow';
   private _topic: TopicInfo | undefined;
   private _loading = false;
+  private _topicLoadFailed = false;
   private _notice: FilesNotice | null = null;
   private _seq = 0;
   private _disposed = false;
@@ -140,6 +141,9 @@ export class FilesLocationStore implements Disposable {
   }
   get loading(): boolean {
     return this._loading;
+  }
+  get topicLoadFailed(): boolean {
+    return this._topicLoadFailed && this._mode === 'follow' && !this._dir && Boolean(this.topicCwd());
   }
   get notice(): FilesNotice | null {
     return this._notice;
@@ -242,6 +246,7 @@ export class FilesLocationStore implements Disposable {
     this._topic = topic;
     const after = this.topicCwd();
     if (this._mode !== 'follow' || !after) {
+      if (!after) this._topicLoadFailed = false;
       this._fire();
       return;
     }
@@ -260,11 +265,13 @@ export class FilesLocationStore implements Disposable {
     if (known && known.from === topic.dir.path) return this.navigate(known.host, known.path, { follow: true });
     const seq = ++this._seq;
     this._loading = true;
+    this._topicLoadFailed = false;
     this._fire();
     const res = await this._list({ topic: topic.id }, '');
     if (this._disposed || seq !== this._seq) return { ok: false, superseded: true };
     if (!res || !res.ok) {
       this._loading = false;
+      if (!this._dir) this._topicLoadFailed = true;
       return this._fail(res ? this.deps.errorText(res) : this.deps.reachError());
     }
     const host = str(res.body.host) || topic.dir.host || LOCAL_HOST;
@@ -481,6 +488,7 @@ export class FilesLocationStore implements Disposable {
   private _apply(listing: FilesDirListing, opts: NavigateOptions): void {
     this._put(listing);
     this._setLocation(listing, opts);
+    this._topicLoadFailed = false;
     if (opts.expand) this._memory.setExpanded(listing.host, opts.expand, true);
     this._memory.visit(listing.host, listing.path, !opts.follow);
     if (this._mode === 'pinned') this._memory.setPin({ host: listing.host, dir: listing.path });

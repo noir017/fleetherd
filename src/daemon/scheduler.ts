@@ -169,10 +169,11 @@ export class Scheduler {
    * now, as if started here at `startedAt`, and its outcome is recorded as any run's. Call before
    * start(), so a time falling due meanwhile is skipped as "still going" rather than run beside it.
    */
-  adopt(task: ScheduleTask, run: { startedAt: number; manual: boolean }, work: (signal: AbortSignal) => Promise<ScheduleRunResult>): void {
+  adopt(task: ScheduleTask, run: { startedAt: number; manual: boolean; planned?: number }, work: (signal: AbortSignal) => Promise<ScheduleRunResult>): void {
     if (this.running.has(task.id)) return;
     console.log(`[schedule] #${task.id} "${task.name}" running (carried over from the previous gateway process)`);
-    void this.track(task.id, run.startedAt, run.manual, work);
+    const oneShotAt = !run.manual && 'at' in task.when && (run.planned === undefined || run.planned === task.when.at) ? task.when.at : undefined;
+    void this.track(task.id, run.startedAt, run.manual, oneShotAt, work);
   }
 
   /**
@@ -378,13 +379,15 @@ export class Scheduler {
       });
     }
     console.log(`[schedule] #${task.id} "${task.name}" running${opts.manual ? ' (run now)' : ''}`);
-    return this.track(task.id, started, opts.manual, (signal) => this.executor.run(task, planned, signal));
+    const oneShotAt = !opts.manual && 'at' in task.when ? task.when.at : undefined;
+    return this.track(task.id, started, opts.manual, oneShotAt, (signal) => this.executor.run(task, planned, signal));
   }
 
   private async track(
     id: string,
     started: number,
     manual: boolean,
+    oneShotAt: number | undefined,
     work: (signal: AbortSignal) => Promise<ScheduleRunResult>
   ): Promise<ScheduleRunRecord | undefined> {
     const abort = new AbortController();
@@ -400,7 +403,7 @@ export class Scheduler {
     }
     const current = this.store.get(id);
     if (!current) return undefined; // removed while it ran
-    return this.finishRun(current, started, result, manual);
+    return this.finishRun(current, started, result, manual, oneShotAt);
   }
 
   /** The command of the run of `id` going here is over: what goes on record should the gateway go down before the run is. */
@@ -417,20 +420,29 @@ export class Scheduler {
    */
   recordCut(task: ScheduleTask, record: ScheduleRunRecord | undefined, end: RunEnding = { manual: true, woke: false }): boolean {
     if (this.running.has(task.id)) return false;
-    const { bringing: _sent, going: _over, ...rest } = task;
+    const { bringing: _sent, going, ...rest } = task;
     if (!record) {
       this.store.put(rest);
       return false;
     }
     const kept = record.error === undefined ? record : { ...record, error: capped(record.error) };
     const { conversation: _in, log: _log, tail: _tail, ...lastRun } = kept;
-    const { saved, wokeLast } = withEnded(rest, lastRun, kept, end);
+    const oneShotAt =
+      end.oneShotAt ??
+      (!end.manual && 'at' in rest.when && (going === undefined || going.planned === rest.when.at) ? rest.when.at : undefined);
+    const { saved, wokeLast } = withEnded(rest, lastRun, kept, { ...end, oneShotAt });
     this.store.put(saved);
     console.log(`[schedule] #${task.id} "${task.name}": the gateway went down before this run was over; recorded as ${kept.status}`);
     return wokeLast;
   }
 
-  private finishRun({ bringing: _sent, going: _over, ...current }: ScheduleTask, started: number, result: ScheduleRunResult, manual: boolean): ScheduleRunRecord {
+  private finishRun(
+    { bringing: _sent, going: _over, ...current }: ScheduleTask,
+    started: number,
+    result: ScheduleRunResult,
+    manual: boolean,
+    oneShotAt: number | undefined
+  ): ScheduleRunRecord {
     const durationMs = this.clock.now() - started;
     const error = result.error && capped(result.error);
     const lastRun: NonNullable<ScheduleTask['lastRun']> = {
@@ -447,7 +459,7 @@ export class Scheduler {
       ...(result.log !== undefined ? { log: result.log } : {}),
       ...(result.tail !== undefined ? { tail: result.tail } : {}),
     };
-    const { saved, wokeLast } = withEnded(current, lastRun, record, { manual, woke: result.woke === true });
+    const { saved, wokeLast } = withEnded(current, lastRun, record, { manual, woke: result.woke === true, oneShotAt });
     this.store.put(saved);
     if (wokeLast) this.executor.notify?.(saved, { event: 'wake-cap', at: this.clock.now() });
     console.log(`[schedule] #${current.id} finished: ${result.status}${error ? ` (${error})` : ''} in ${durationMs}ms`);
@@ -464,6 +476,8 @@ export class Scheduler {
 interface RunEnding {
   manual: boolean;
   woke: boolean;
+  /** The one-shot `at` timestamp this run was started for, if any. */
+  oneShotAt?: number;
 }
 
 /** `task` with a run of it on record: over, when that was its one run or (`wokeLast`) its last wake. */
@@ -471,10 +485,10 @@ function withEnded(
   task: ScheduleTask,
   lastRun: NonNullable<ScheduleTask['lastRun']>,
   record: ScheduleRunRecord,
-  { manual, woke }: RunEnding
+  { manual, woke, oneShotAt }: RunEnding
 ): { saved: ScheduleTask; wokeLast: boolean } {
   const wakes = woke ? (task.wakes ?? 0) + 1 : task.wakes;
-  const oneShotDone = !manual && 'at' in task.when;
+  const oneShotDone = !manual && oneShotAt !== undefined && 'at' in task.when && task.when.at === oneShotAt;
   const hitWakeCap = isWakeCapReached(task, woke, wakes);
   const saved: ScheduleTask = {
     ...task,

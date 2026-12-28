@@ -17,9 +17,10 @@ import { createStatusNotifyBridge } from './features/status/notify-bridge.js';
 import type { StatusNotifyBridge, StatusPluginError } from './features/status/types.js';
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
-import { NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
+import { createDraftStore, NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
 import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
-import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
+import type { ComposerAttachment, ComposerTopicStatusBridge, DraftStore, UnsentStore } from './features/topic/composer/types.js';
+import { createUnsentStore } from './features/topic/composer/unsent.js';
 import {
   paintTopicEditorTexts,
   type TopicEditorElements,
@@ -159,6 +160,7 @@ interface TopicEditorSession {
 
 interface AppState {
   topics: Topic[];
+  topicsSynced: boolean;
   topic: string;
   focusedPanelId: string;
   epoch: number;
@@ -204,6 +206,8 @@ interface AppRuntime {
   readonly boot: BootConfig;
   readonly icons: ClientIconsBundle;
   readonly storage: StorageService;
+  readonly draftStore: DraftStore;
+  readonly unsentStore: UnsentStore;
   readonly overlays: OverlayManager;
   readonly commands: CommandRegistry;
   readonly keybindings: KeybindingService;
@@ -2289,6 +2293,8 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
     },
     overlays,
     instanceId: boot.instance || 'web',
+    drafts: rt.draftStore,
+    unsent: rt.unsentStore,
     getTopic: getTopicId,
     holdSend: () => {
       if (!isDraft(session)) return false;
@@ -2762,10 +2768,17 @@ function applySyncGlobals(
   if (hasGlobals) {
     state.topics = ev.topics || [];
     state.offline = ev.offline || [];
+    seedInitialTopicReads(rt);
   }
   if (ev.commands !== undefined) state.commands = ev.commands;
   if (ev.tv !== undefined) rt.streamClient.setTopicsVersion(ev.tv);
   return { epochChanged: Boolean(prevEpoch && state.epoch && prevEpoch !== state.epoch), hasGlobals };
+}
+
+function seedInitialTopicReads(rt: AppRuntime): void {
+  if (rt.state.topicsSynced) return;
+  rt.state.topicsSynced = true;
+  rt.readsService.syncTopics(rt.state.topics);
 }
 
 function handleSyncEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): void {
@@ -2939,11 +2952,14 @@ function handleMessageEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'msg' }>)
   const targetTopic = eventTargetTopic(state, ev.topic);
   const all = sessionsForTopic(state, targetTopic);
   if (all.length > 0 && state.settingsBridge?.handleMessage(msg)) return;
+  // Only room.post() (and a new-in-gap mergeReplay) omits seq; emitChange() carries the message's seq.
+  const key = messageKey(msg, state.epoch);
+  const isNew = ev.seq === undefined && !all.some((s) => Boolean(s.data[key]));
   const taken = all.filter((s) => takeMessage(s, ev, state.epoch));
   if (all.length > 0 && taken.length === 0) return;
   for (const s of taken) s.editor?.status?.refreshAskBar();
   rt.cacheService.scheduleSave(targetTopic);
-  if (countsAsNews(msg)) {
+  if (isNew && countsAsNews(msg)) {
     if (visibleTopicIds(rt).includes(targetTopic)) rt.readsService.increment(targetTopic);
     const cur = topicById(state, targetTopic);
     if (cur) cur.msgCount = (cur.msgCount || 0) + 1;
@@ -2960,6 +2976,7 @@ function handleTopicsEvent(
   const { state } = rt;
   const was = state.topics;
   state.topics = ev.t === 'topics' ? ev.topics || [] : applyTopicRows(state.topics, ev);
+  if (ev.t === 'topics') seedInitialTopicReads(rt);
   rt.streamClient.setTopicsVersion(ev.tv || 0);
   rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
   rt.readsService.reportSeen();
@@ -3775,6 +3792,7 @@ function bootstrap(): void {
 
   const state: AppState = {
     topics: [],
+    topicsSynced: false,
     topic: new URLSearchParams(location.search).get('t') || '',
     focusedPanelId: MAIN_PANEL_ID,
     epoch: 0,
@@ -3818,6 +3836,8 @@ function bootstrap(): void {
     boot,
     icons,
     storage,
+    draftStore: createDraftStore(),
+    unsentStore: createUnsentStore(),
     overlays,
     commands,
     keybindings,

@@ -12,7 +12,7 @@ and restarting the gateway.
 | default agent | `routing.default` | any configured agent id | immediately |
 | an agent's default model | `agents[].model`, or `podModels` for an agent a host's pod declares | that agent's reported models, any name, or `-` to clear | its next agent session (`/new` starts one) |
 | an agent's [permission level](agents.md#permission-levels) | `agents[].permissions`, or `podPermissions` for an agent a host's pod declares | the levels that agent's harness has a mode for: `plan`, `ask`, `edits`, `auto`, `full` | immediately — running sessions switch mode, and the next request is answered the new way |
-| confirm sub-agent starts | `delegation.confirm` | `on`, `first`, `off` (default `on`) | immediately — the next `task-new` in a topic you talk to directly. `first` asks once per agent per conversation and remembers in memory only, so a restart, another conversation, or a change of tier asks again; a sub-agent's topic still confirms every time |
+| confirm agent actions | `delegation.confirm` | `on`, `first`, `off` (default `on`) | immediately — governs sub-agent starts (`task-new`), agent-requested iteration changes (`iterate`), and cross-session sends (`sessions send`). `first` asks once per agent per conversation for sub-tasks (in memory only, so a restart, another conversation, or a change of tier asks again; two levels down and merging iterations still ask). `off` runs your own agents' actions at once and posts a record; external coordination topics still ask |
 | idle reclaim window | `session.idleTimeoutMs` | `off`, `15m`, `4h`, … | immediately |
 | [how long after which](scheduled-tasks.md#when-the-next-run-is-a-long-way-off) an agent is advised to use a new session for a scheduled prompt (also used for the fixed-session reminder in the web task form) | `schedule.keepContextMs` | `5m`, `15m`, `30m`, `50m`, `2h`, any other duration, or `off` (default `50m`) | immediately — the next task an agent registers or changes, or when the web task form is opened |
 | conversation scope | `session.scope` | `per_thread`, `per_channel`, `per_user`, `shared` | after a restart |
@@ -45,7 +45,7 @@ foot of the topic list opens it, and typing `/setting` does the same. It is one
 column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Reviews, Iterations, General — and
 each row is changed in place with the control that fits it:
 
-- **on/off** (sub-agent confirmation, live streaming, the two voice switches) is a
+- **on/off** (live streaming, the two voice switches) is a
   switch: one tap writes it;
 - **a short list** is a segmented control with the current value in white on blue (idle reclaim: off, 15m, 1h, 4h, 12h; any other duration is typed, as `/setting idle 90m`) or a
   dropdown (default agent, conversation scope), written as soon as you pick;

@@ -40,7 +40,7 @@ export interface ReadsService extends Disposable {
   remove(topicId: string): void;
   keepOnly(keep: Readonly<Record<string, unknown>>): void;
   merge(incoming: Readonly<Record<string, number>>): boolean;
-  syncTopics(topics: readonly ReadTopicLike[], activeTopicId: string): void;
+  syncTopics(topics: readonly ReadTopicLike[], activeTopicId?: string): void;
   markTopicFromList(topicId: string, topics: readonly ReadTopicLike[]): void;
   unreadOf(topic: ReadTopicLike): number;
   unseenReply(topic: ReadTopicLike): boolean;
@@ -167,10 +167,10 @@ class ReadsServiceImpl implements ReadsService {
     return changed;
   }
 
-  syncTopics(topics: readonly ReadTopicLike[], activeTopicId: string): void {
+  syncTopics(topics: readonly ReadTopicLike[], activeTopicId = ''): void {
     let wrote = false;
     const visible = new Set(this._visibleTopicIds());
-    if (activeTopicId) visible.add(activeTopicId);
+    if (activeTopicId && !this._deps.getVisibleTopics) visible.add(activeTopicId);
     for (let i = 0; i < topics.length; i++) {
       const seed = topics[i];
       if (!seed) continue;

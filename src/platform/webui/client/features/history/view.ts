@@ -42,6 +42,7 @@ import {
   type HistoryPluginDeps,
   type HistoryReadResponse,
   type HistorySearchResponse,
+  parseHistoryMessageId,
   resolveHistoryIcons,
 } from './helpers.js';
 
@@ -97,14 +98,22 @@ function renderHitRow(h: HistoryPanelHit, activeId: string | null, icons: Histor
   const badge = agent ? `<span class="${historyAgentClass(agent)}">${text(agent)}</span>` : '';
   const metaBits = [h.platform || tr('history.unknown')];
   const shortTime = formatHistoryShortTime(h.at);
+  const msgAttr = Number.isInteger(h.message) && h.message > 0 ? ` data-hist-msg="${text(h.message)}"` : '';
   return (
     `<div class="hist-item${activeId !== null && String(h.session) === activeId ? ' on' : ''}"` +
-    ` data-hist="${text(h.session)}" data-hist-title="${text(h.title || '')}" title="${text(formatHistoryTime(h.at))}" role="button" tabindex="0">` +
+    ` data-hist="${text(h.session)}"${msgAttr} data-hist-title="${text(h.title || '')}" title="${text(formatHistoryTime(h.at))}" role="button" tabindex="0">` +
     `<div class="hist-top"><div class="hist-title">${text(h.title || tr('history.untitled'))}</div>` +
     `<span class="hist-age">${text(shortTime)}</span>${renderCopyButton(h.title, h.session, icons)}</div>` +
     `<div class="hist-excerpt">${text(h.excerpt)}</div>` +
     `<div class="hist-meta">${badge}${text(metaBits.join(' · '))}</div></div>`
   );
+}
+
+function historyRowId(row: Element): string | null {
+  const id = row.getAttribute('data-hist');
+  if (!id) return null;
+  const msg = row.getAttribute('data-hist-msg');
+  return msg ? `${id}:${msg}` : id;
 }
 
 class HistoryViewPanel implements HistoryViewInstance {
@@ -226,7 +235,7 @@ class HistoryViewPanel implements HistoryViewInstance {
       container: this.listEl,
       batchBarHost: this.batchBarHost,
       rowSelector: '[data-hist]',
-      getRowId: (row) => row.getAttribute('data-hist'),
+      getRowId: (row) => historyRowId(row),
       ignoreSelector: '[data-hist-copy]',
       getBatchActions: (ids) => this.buildBatchActions(ids),
       onActivate: (_id, row) => this.openFromRow(row),
@@ -288,7 +297,8 @@ class HistoryViewPanel implements HistoryViewInstance {
     const seen = new Set<string>();
     for (const row of this.listEl.querySelectorAll<HTMLElement>('[data-hist]')) {
       const id = row.getAttribute('data-hist');
-      if (!id || !ids.has(id) || seen.has(id)) continue;
+      const rowId = historyRowId(row);
+      if (!id || !rowId || !ids.has(rowId) || seen.has(id)) continue;
       seen.add(id);
       const title = row.getAttribute('data-hist-title') || undefined;
       inputs.push({ id, title, query: this.state.query || undefined });
@@ -544,9 +554,15 @@ class HistoryViewPanel implements HistoryViewInstance {
     const id = row.getAttribute('data-hist');
     if (!id) return;
     const title = row.getAttribute('data-hist-title') || undefined;
+    const message = parseHistoryMessageId(row.getAttribute('data-hist-msg'));
     this.state.activeId = id;
     this.paintList();
-    this.onOpen({ id, title, query: this.state.query || undefined });
+    this.onOpen({
+      id,
+      title,
+      query: this.state.query || undefined,
+      ...(message !== undefined ? { message } : {}),
+    });
   }
 
   init(_params?: unknown, panelCtx?: { readonly api?: SidebarActionBarVisibilityApi }): void {

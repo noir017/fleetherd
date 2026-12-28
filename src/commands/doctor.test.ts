@@ -118,6 +118,121 @@ describe('commands/doctor i18n', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('fails check 1 with full unknown-field paths and exit code 1 while running remaining checks, without leaking secrets', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-doctor-unknown-'));
+    try {
+      fs.writeFileSync(path.join(dir, '.env'), 'DOC_SECRET_TOKEN=expanded-doctor-secret-7777\n');
+      const cfgFile = path.join(dir, 'config.yaml');
+      fs.writeFileSync(
+        cfgFile,
+        [
+          'version: 1',
+          'sesion: {}',
+          'mysteryTop: raw-secret-value-8888',
+          'platforms:',
+          '  web:',
+          '    type: webui',
+          '    token: local-token',
+          '    host: 127.0.0.1',
+          '    port: 19788',
+          '    botToken: ${DOC_SECRET_TOKEN}',
+          'agents:',
+          '  - id: claude',
+          '    harness: claude',
+          '    permission: ask',
+          'routing:',
+          '  default: claude',
+          'access:',
+          '  allowfrom: ["web:owner"]',
+        ].join('\n')
+      );
+      process.env.FLEETHERD_CONFIG_FILE = cfgFile;
+      const logs: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((msg: string) => {
+        logs.push(String(msg));
+      });
+      const warns: string[] = [];
+      vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+        warns.push(String(msg));
+      });
+
+      await runDoctor();
+
+      expect(process.exitCode).toBe(1);
+      const firstCheck = logs.find((l) => l.includes('Config file exists and is valid'));
+      expect(firstCheck).toBeDefined();
+      expect(firstCheck!.startsWith('❌')).toBe(true);
+      expect(firstCheck).toContain('sesion');
+      expect(firstCheck).toContain('session');
+      expect(firstCheck).toContain('agents[0].permission');
+      expect(firstCheck).toContain('permissions');
+      expect(firstCheck).toContain('access.allowfrom');
+      expect(firstCheck).toContain('allowFrom');
+      expect(firstCheck).toContain('platforms.web.botToken');
+      expect(firstCheck).toContain('mysteryTop');
+
+      // Other checks still run normally (including empty allowFrom warning).
+      expect(logs.some((l) => l.includes('Platform instances') && l.includes('"web" (webui)'))).toBe(true);
+      expect(logs.some((l) => l.includes('Security: access control') && l.includes('access.allowFrom is empty'))).toBe(true);
+      expect(logs.some((l) => l.includes('IPC socket path usable'))).toBe(true);
+
+      // Security invariant 4: no values or expanded secrets leaked.
+      const allOut = [...logs, ...warns].join('\n');
+      expect(allOut).not.toContain('expanded-doctor-secret-7777');
+      expect(allOut).not.toContain('raw-secret-value-8888');
+      expect(allOut).not.toContain('local-token');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('localizes unknown-field failure in zh-CN on check 1', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-doctor-unknown-zh-'));
+    try {
+      const cfgFile = path.join(dir, 'config.yaml');
+      fs.writeFileSync(
+        cfgFile,
+        [
+          'version: 1',
+          'locale: zh-CN',
+          'sesion: {}',
+          'extraKey: nope',
+          'platforms:',
+          '  web:',
+          '    type: webui',
+          '    token: local-token',
+          '    host: 127.0.0.1',
+          '    port: 19789',
+          'agents:',
+          '  - id: claude',
+          '    harness: claude',
+          'routing:',
+          '  default: claude',
+          'access:',
+          '  allowFrom: ["web:owner"]',
+        ].join('\n')
+      );
+      process.env.FLEETHERD_CONFIG_FILE = cfgFile;
+      const logs: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((msg: string) => {
+        logs.push(String(msg));
+      });
+
+      await runDoctor();
+
+      expect(process.exitCode).toBe(1);
+      const firstCheck = logs.find((l) => l.includes('配置文件存在且有效'));
+      expect(firstCheck).toBeDefined();
+      expect(firstCheck!.startsWith('❌')).toBe(true);
+      expect(firstCheck).toContain('sesion');
+      expect(firstCheck).toContain('session');
+      expect(firstCheck).toContain('extraKey');
+      expect(firstCheck).toContain('该层合法字段');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('locateCommand', () => {

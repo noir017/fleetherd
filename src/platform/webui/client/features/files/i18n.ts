@@ -1,6 +1,7 @@
 /** The file window's own strings; the shared `files.*` ones live in the page dictionaries. */
 export const FILES_I18N_EN: Record<string, string> = {
   'files.noLocation': 'Pick a machine, or select a topic with a working directory.',
+  'files.loadFailed': 'Could not load this directory.',
   'files.confirmOverwrite': 'Overwrite "{name}" on disk with your version? Newer changes on disk will be lost.',
   'files.revealInTree': 'Reveal in file tree',
   'files.closeTab': 'Close file',
@@ -76,6 +77,7 @@ export const FILES_I18N_EN: Record<string, string> = {
 
 export const FILES_I18N_ZH: Record<string, string> = {
   'files.noLocation': '选一台机器，或者选一个带工作目录的话题。',
+  'files.loadFailed': '无法读取当前目录。',
   'files.confirmOverwrite': '确定要用当前内容覆盖磁盘上的 "{name}"？磁盘上的较新改动将丢失。',
   'files.revealInTree': '在文件树中定位',
   'files.closeTab': '关闭文件',

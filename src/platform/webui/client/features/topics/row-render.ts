@@ -2,6 +2,7 @@ import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { type IterateHere, iterateHere, iterateJob, iterateLine, iterateNeeds, iterateState, iterateStateHere } from '../iterate/words.js';
 import { ageHtml } from './age.js';
+import { activeIterTopicIds, isFinishedCacheCurrent, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
@@ -68,6 +69,8 @@ export interface TreeRowRenderContext {
   readonly offSince: (host: string) => number;
   readonly offTitle: (host: string) => string;
   readonly now?: number;
+  readonly filtering?: boolean;
+  readonly iterFinishedState?: (iterId: string) => FinishedSubagentState | undefined;
 }
 
 function dotClassFor(t: Topic, isRunning: boolean): string {
@@ -112,9 +115,25 @@ function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons): string {
   return `<span class="${cls}" title="${text(mon.title)}" aria-label="${text(mon.title)}">${mon.inner}</span>`;
 }
 
-function foldButtonHtml(row: TreeRow, icons: TopicIcons): string {
-  const iterFinished = row.t.iterate?.role === 'main' ? (row.t.iterate.row?.subagents?.finished ?? 0) : 0;
-  const count = row.kids || iterFinished;
+function foldCountOf(row: TreeRow, ctx: TreeRowRenderContext): number {
+  if (ctx.filtering || row.t.iterate?.role !== 'main') return row.kids;
+  const iterId = row.t.iterate.id;
+  const iterRow = row.t.iterate.row;
+  const summaryFinished = iterRow?.subagents?.finished ?? 0;
+  const state = ctx.iterFinishedState?.(iterId);
+  const currentState = isFinishedCacheCurrent(state, summaryFinished) ? state : undefined;
+  const finishedCount = currentState ? currentState.total : summaryFinished;
+  if (finishedCount <= 0) return row.kids;
+  const activeIds = activeIterTopicIds(iterRow);
+  let overlap = 0;
+  for (const child of ctx.topics) {
+    if (child.parent === row.t.id && isTopicInFinishedHistory(child, iterId, activeIds, currentState)) overlap++;
+  }
+  return row.kids + Math.max(0, finishedCount - overlap);
+}
+
+function foldButtonHtml(row: TreeRow, ctx: TreeRowRenderContext): string {
+  const count = foldCountOf(row, ctx);
   if (!count) return '';
   const titleKey = row.shut
     ? count > 1
@@ -127,7 +146,7 @@ function foldButtonHtml(row: TreeRow, icons: TopicIcons): string {
     `<button type="button" class="topic-fold${row.shut ? ' folded' : ''}${row.under ? ` ${row.under}` : ''}"` +
     ` data-fold="${text(row.t.id)}" aria-expanded="${row.shut ? 'false' : 'true'}"` +
     ` title="${text(tr(titleKey, { count }))}">` +
-    `${row.shut ? icons.chevronRight : icons.chevronDown} ${count}</button>`
+    `${row.shut ? ctx.icons.chevronRight : ctx.icons.chevronDown} ${count}</button>`
   );
 }
 
@@ -171,7 +190,7 @@ export function treeRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderCont
   const starMark = t.starred
     ? `<span class="topic-star-mark" title="${text(tr('topic.starredTitle'))}" aria-hidden="true">${ctx.icons.star}</span>`
     : '';
-  const fold = foldButtonHtml(row, ctx.icons);
+  const fold = foldButtonHtml(row, ctx);
 
   return rowHtml(
     {
@@ -285,7 +304,7 @@ function wbMetaHtml(
   const t = row.t;
   const outcome = t.iterate ? iterateDetailHtml(t, ctx) : o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
   const hc = outcome !== undefined && !t.iterate && !o.outcome?.agent ? '' : harnessBadgeHtml(atWorkOf(t, ctx));
-  const fold = foldButtonHtml(row, ctx.icons);
+  const fold = foldButtonHtml(row, ctx);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
   if (!hc && !fold && !detail) return '';
   const sep = hc && detail ? '<span class="topic-sep" aria-hidden="true">·</span>' : '';

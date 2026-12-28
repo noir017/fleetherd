@@ -5,6 +5,7 @@ import { DisposableStore } from '../../base/lifecycle.js';
 import {
   createActionBar,
   createSidebarActionBarHost,
+  renderEmptyState,
   renderNotice,
   type ActionItem,
   type SidebarActionBarHost,
@@ -16,7 +17,7 @@ import {
 import { getLocale, t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
-import type { ReviewsStore } from './store.js';
+import type { ReviewsStore, ReviewsStoreSnapshot } from './store.js';
 import type { ReviewPanelComponent, ReviewsPluginDeps } from './types.js';
 
 function formatWhen(at: number): string {
@@ -293,9 +294,31 @@ function renderReviewsNotice(
   );
 }
 
-function renderReviewsEmpty(listHost: HTMLElement, data: ReturnType<ReviewsStore['snapshot']>['data']): boolean {
+function renderReviewsEmpty(
+  ctx: PluginContext,
+  listHost: HTMLElement,
+  snap: ReviewsStoreSnapshot,
+  onRetry: () => void,
+): boolean {
+  const { data } = snap;
   if (data === null) {
-    render(html`<div class="sched-empty">${tr('common.loading')}</div>`, listHost);
+    if (snap.loading) {
+      render(html`<div class="sched-empty">${tr('common.loading')}</div>`, listHost);
+    } else if (snap.loadError !== null) {
+      render(
+        renderEmptyState({
+          title: ctx.i18n.t('wb.reviews.loadFailed'),
+          description: snap.loadError,
+          action: {
+            label: tr('common.refresh'),
+            onClick: onRetry,
+          },
+        }),
+        listHost,
+      );
+    } else {
+      render(nothing, listHost);
+    }
     return true;
   }
   if (!data.enabled) {
@@ -402,8 +425,9 @@ function renderReviewsBody(
     readonly onOpenPrefs: () => void;
   },
 ): void {
-  const { data, busyKeys } = store.snapshot();
-  if (renderReviewsEmpty(listHost, data) || !data) return;
+  const snap = store.snapshot();
+  const { data, busyKeys } = snap;
+  if (renderReviewsEmpty(ctx, listHost, snap, () => void ctx.commands.execute('reviews.refresh')) || !data) return;
   const pending = data.pending ?? [];
   const visibleReviews = data.reviews.filter((r) => !state.archivedIds.has(r.id));
   const dateGroups = groupReviewsByDate(visibleReviews, state.nowMs);

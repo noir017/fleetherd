@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, resolveSocketPath, configPath, readRawConfigIfExists, saveConfig } from '../config/load.js';
+import { ConfigValidationError, readConfig, resolveSocketPath, configPath, readRawConfigIfExists, saveConfig } from '../config/load.js';
 import { ConfigSchema, accessUnrestricted, platformInstances, type Config, type HostDef } from '../config/schema.js';
+import { formatUnknownConfigField, type UnknownConfigField } from '../config/unknown-fields.js';
 import { isNamedPipe } from '../ipc/server.js';
 import { spawnSync } from 'node:child_process';
 import { sshArgs } from '../remote/binaries.js';
@@ -107,6 +108,7 @@ type Check = DoctorCheck;
 interface DoctorContext {
   cfg: Config | null;
   cfgError: string | null;
+  unknownFields: UnknownConfigField[];
   locale: Locale;
   discordResult?: { ok: boolean; level?: 'warn'; detail?: string };
 }
@@ -205,13 +207,17 @@ function migrateConfigFile(locale: Locale): void {
 }
 
 function buildConfigChecks(ctx: DoctorContext): Check[] {
-  const { cfg, cfgError, locale } = ctx;
+  const { cfg, cfgError, unknownFields, locale } = ctx;
   return [
     {
       name: tCli(locale, 'doctor.check.configValid'),
       run: async () => {
-        if (cfg) return { ok: true };
-        return { ok: false, detail: cfgError ?? tCli(locale, 'doctor.detail.unknownError') };
+        if (!cfg) return { ok: false, detail: cfgError ?? tCli(locale, 'doctor.detail.unknownError') };
+        if (unknownFields.length > 0) {
+          const lines = unknownFields.map((f) => `  - ${formatUnknownConfigField(f, locale)}`).join('\n');
+          return { ok: false, detail: tCli(locale, 'doctor.detail.unknownConfigFields', { lines }) };
+        }
+        return { ok: true };
       },
     },
     {
@@ -439,10 +445,17 @@ function buildHostAndStoreChecks(ctx: DoctorContext): Check[] {
 export async function runDoctor(opts: { migrateConfig?: boolean } = {}): Promise<void> {
   let cfg: Config | null = null;
   let cfgError: string | null = null;
+  let unknownFields: UnknownConfigField[] = [];
   try {
-    cfg = loadConfig();
+    const read = readConfig();
+    read.commitEnv();
+    cfg = read.config;
+    unknownFields = read.unknownFields;
   } catch (e) {
-    cfgError = String(e instanceof Error ? e.message : e);
+    cfgError =
+      e instanceof ConfigValidationError
+        ? `${e.message}\nrun \`fleetherd setup\``
+        : String(e instanceof Error ? e.message : e);
   }
   const raw = cfg ? null : readRawConfigIfExists();
   const locale: Locale = cfg?.locale ?? (raw?.locale as Locale | undefined) ?? detectEnvLocale(process.env);
@@ -454,7 +467,7 @@ export async function runDoctor(opts: { migrateConfig?: boolean } = {}): Promise
 
   printIdentity(locale);
 
-  const ctx: DoctorContext = { cfg, cfgError, locale };
+  const ctx: DoctorContext = { cfg, cfgError, unknownFields, locale };
   const checks: Check[] = [
     ...buildConfigChecks(ctx),
     ...buildRuntimeChecks(ctx),

@@ -524,7 +524,13 @@ describe('schedule <action> [id]', () => {
     expect(parse('90s')).toBe(90_000);
     expect(parse('10m')).toBe(600_000);
     expect(parse('1h')).toBe(3_600_000);
-    expect(parse('1500')).toBe(1_500);
+    expect(parse('1500ms')).toBe(1_500);
+    expect(parse(' 1500 ms ')).toBe(1_500);
+    expect(parse('1500s')).toBe(1_500_000);
+    expect(() => parse('1500')).toThrow(/duration like 90s/);
+    expect(() => parse('1500')).toThrow(/unit/i);
+    expect(() => parse('  1500  ')).toThrow(/duration like 90s/);
+    expect(() => parse('  1500  ')).toThrow(/unit/i);
     expect(() => parse('soon')).toThrow(/duration like 90s/);
   });
 
@@ -637,6 +643,7 @@ describe('schedule <action> [id]', () => {
     expect(schedule(['run', 'a1b2c3'], { wait: true })).toEqual({ kind: 'schedule-op', id: 'a1b2c3', op: 'run', waitMs: 600_000 });
     const parse = spec('schedule').options.find((o) => o.flags.startsWith('--wait'))!.parse!;
     expect(parse('30s')).toBe(30_000);
+    expect(parse('1500')).toBe(1_500);
     // The native tool sends every value as a string, including a bare flag.
     expect(parse('true')).toBe(600_000);
     expect(schedule(['run', 'a1b2c3'], { wait: parse('2m') })).toEqual({ kind: 'schedule-op', id: 'a1b2c3', op: 'run', waitMs: 120_000 });

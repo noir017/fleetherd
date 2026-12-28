@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScheduleStore } from './schedule-store.js';
 import { Scheduler, type ScheduleExecutor, type ScheduleRunResult } from './scheduler.js';
-import { buildTask, type NewTaskInput, type ScheduleTask } from '../core/schedule.js';
+import { buildTask, editTask, rebaseEdit, type EditTaskInput, type NewTaskInput, type ScheduleTask } from '../core/schedule.js';
 
 /**
  * The scheduler against a real store file and a fake clock. The cases that matter are the ones a
@@ -64,6 +64,28 @@ function task(input: NewTaskInput, id = 'a1b2c3', now = NOW): ScheduleTask {
   });
   if (!r.ok) throw new Error(r.error);
   return r.task;
+}
+
+function editInPlace(scheduler: Scheduler, id: string, input: EditTaskInput, now: number): ScheduleTask {
+  const before = scheduler.get(id)!;
+  const built = editTask(before, input, {
+    now,
+    id: before.id,
+    defaultTz: before.when.tz,
+    agents: ['cc'],
+    from: { key: before.createdBy.conversation, platform: before.createdBy.platform, agent: 'cc' },
+    target: {
+      platform: before.target.platform,
+      address: before.target.thread ? { channel: before.target.channel, thread: before.target.thread } : { channel: before.target.channel },
+    },
+    targetConversation: { key: 'web#main#t1', agent: 'cc' },
+    canOpenTopic: true,
+  });
+  if (!built.ok) throw new Error(built.error);
+  const rebased = rebaseEdit(before, built.task, scheduler.get(id)!);
+  if (!rebased.ok) throw new Error(rebased.error);
+  expect(scheduler.update(rebased.task)).toBe(true);
+  return rebased.task;
 }
 
 function executor(result: ScheduleRunResult = { status: 'ok' }) {
@@ -361,6 +383,171 @@ describe('Scheduler', () => {
     expect(e.runs).toHaveLength(2);
     expect(new ScheduleStore(file).get('a1b2c3')!.state).toBe('done');
     s.stop();
+  });
+
+  it('keeps a future one-shot schedule active when a recurring task is edited to one-shot mid-run', async () => {
+    const clock = makeClock();
+    const e = executor({ status: 'ok' });
+    const s = new Scheduler(new ScheduleStore(file), clock, e.exec);
+    s.start();
+    s.add(task({ name: 'Poll', cron: '* * * * *', bash: 'echo old' }));
+
+    e.holdRuns();
+    await clock.advance(MIN); // 10:01 recurring run starts and hangs
+    expect(s.isRunning('a1b2c3')).toBe(true);
+
+    await clock.advance(20_000); // 10:01:20
+    const editAt = clock.now();
+    const expectedAt = editAt + 5 * MIN;
+    editInPlace(s, 'a1b2c3', { at: '+5m', name: 'Final', bash: 'echo new' }, editAt);
+    expect(s.isRunning('a1b2c3')).toBe(true);
+    expect(s.nextRun(s.get('a1b2c3')!)).toBe(expectedAt);
+
+    await e.release(); // old recurring run finishes before the new one-shot time
+    const afterFirst = new ScheduleStore(file).get('a1b2c3')!;
+    expect(afterFirst).toMatchObject({
+      id: 'a1b2c3',
+      name: 'Final',
+      state: 'active',
+      runs: 1,
+      when: { at: expectedAt },
+      run: { kind: 'bash', command: 'echo new' },
+      lastRun: { status: 'ok' },
+    });
+    expect(afterFirst.history).toHaveLength(1);
+    expect(s.nextRun(afterFirst)).toBe(expectedAt);
+
+    await clock.advance(5 * MIN - 1_000);
+    expect(e.runs).toHaveLength(1);
+
+    await clock.advance(1_000); // new one-shot time arrives
+    expect(e.runs).toEqual([
+      { id: 'a1b2c3', planned: NOW + MIN },
+      { id: 'a1b2c3', planned: expectedAt },
+    ]);
+    const afterSecond = new ScheduleStore(file).get('a1b2c3')!;
+    expect(afterSecond).toMatchObject({ id: 'a1b2c3', state: 'done', runs: 2, lastRun: { status: 'ok' } });
+    expect(afterSecond.history).toHaveLength(2);
+    expect(s.nextRun(afterSecond)).toBeUndefined();
+
+    await clock.advance(6 * MIN);
+    expect(e.runs).toHaveLength(2);
+    s.stop();
+  });
+
+  it('still runs the edited future one-shot when the in-flight recurring run fails', async () => {
+    const clock = makeClock();
+    const runs: Array<{ id: string; planned: number }> = [];
+    let releaseFirst: ((r: ScheduleRunResult) => void) | undefined;
+    const exec: ScheduleExecutor = {
+      run: (t, planned) => {
+        runs.push({ id: t.id, planned });
+        if (runs.length === 1) return new Promise<ScheduleRunResult>((res) => (releaseFirst = res));
+        return Promise.resolve({ status: 'ok', exitCode: 0 });
+      },
+    };
+    const s = new Scheduler(new ScheduleStore(file), clock, exec);
+    s.start();
+    s.add(task({ cron: '* * * * *', bash: 'echo old' }));
+
+    await clock.advance(MIN);
+    await clock.advance(20_000);
+    const expectedAt = clock.now() + 5 * MIN;
+    editInPlace(s, 'a1b2c3', { at: '+5m', bash: 'echo new' }, clock.now());
+
+    releaseFirst!({ status: 'failed', exitCode: 1, error: 'exit 1' });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const afterFirst = new ScheduleStore(file).get('a1b2c3')!;
+    expect(afterFirst).toMatchObject({ state: 'active', runs: 1, lastRun: { status: 'failed', exitCode: 1, error: 'exit 1' } });
+    expect(s.nextRun(afterFirst)).toBe(expectedAt);
+
+    await clock.advance(5 * MIN);
+    expect(runs).toEqual([
+      { id: 'a1b2c3', planned: NOW + MIN },
+      { id: 'a1b2c3', planned: expectedAt },
+    ]);
+    const afterSecond = new ScheduleStore(file).get('a1b2c3')!;
+    expect(afterSecond).toMatchObject({ state: 'done', runs: 2, lastRun: { status: 'ok' } });
+    expect(afterSecond.history?.map((h) => h.status)).toEqual(['ok', 'failed']);
+    s.stop();
+  });
+
+  it('preserves paused, overlap-skip, and wake-cap rules when a running recurring task is edited to one-shot', async () => {
+    const clock = makeClock();
+    const e = executor({ status: 'ok' });
+    const s = new Scheduler(new ScheduleStore(file), clock, e.exec);
+    s.start();
+
+    // 1) Paused before the old run ends: stays paused (not done) and does not run at the new time.
+    s.add(task({ cron: '* * * * *', bash: 'true' }, 'p11111'));
+    e.holdRuns();
+    await clock.advance(MIN);
+    editInPlace(s, 'p11111', { at: '+5m' }, clock.now());
+    expect(s.setPaused('p11111', true)).toMatchObject({ state: 'paused' });
+    await e.release();
+    expect(new ScheduleStore(file).get('p11111')).toMatchObject({ state: 'paused', runs: 1 });
+    await clock.advance(6 * MIN);
+    expect(e.runs.filter((r) => r.id === 'p11111')).toHaveLength(1);
+
+    // 2) Overlap skip: old run is still going when the edited one-shot time arrives.
+    s.add(task({ cron: '* * * * *', bash: 'true' }, 'o22222', clock.now()));
+    e.holdRuns();
+    await clock.advance(MIN);
+    editInPlace(s, 'o22222', { at: '+2m' }, clock.now());
+    await clock.advance(2 * MIN);
+    expect(e.exec.notified).toContain('o22222:skipped');
+    expect(new ScheduleStore(file).get('o22222')!.state).toBe('done');
+    await e.release();
+    const afterOverlap = new ScheduleStore(file).get('o22222')!;
+    expect(afterOverlap).toMatchObject({ state: 'done', runs: 1 });
+    expect(afterOverlap.history?.map((h) => h.status)).toEqual(['ok', 'skipped']);
+
+    // 3) Wake cap hit during the old run still ends the task and notifies wake-cap.
+    const wakeExec = executor({ status: 'ok', woke: true });
+    const c2 = makeClock();
+    const s2 = new Scheduler(new ScheduleStore(path.join(dir, 'wake.json')), c2, wakeExec.exec);
+    s2.start();
+    s2.add(task({ cron: '* * * * *', bash: 'true', wakeOn: 'any', wakeMax: 1 }, 'w33333'));
+    wakeExec.holdRuns();
+    await c2.advance(MIN);
+    editInPlace(s2, 'w33333', { at: '+5m' }, c2.now());
+    await wakeExec.release();
+    expect(s2.get('w33333')).toMatchObject({ state: 'done', runs: 1, wakes: 1 });
+    expect(wakeExec.exec.notified).toContain('w33333:wake-cap');
+
+    s.stop();
+    s2.stop();
+  });
+
+  it('keeps an edited future one-shot active when the previous recurring run is settled via recordCut', async () => {
+    const clock = makeClock();
+    const e = executor({ status: 'ok' });
+    const store = new ScheduleStore(file);
+    const s = new Scheduler(store, clock, e.exec);
+    s.start();
+    s.add(task({ cron: '* * * * *', bash: 'true' }));
+
+    e.holdRuns();
+    await clock.advance(MIN); // writes `going` with planned = NOW + MIN
+    await clock.advance(20_000);
+    const expectedAt = clock.now() + 5 * MIN;
+    editInPlace(s, 'a1b2c3', { at: '+5m' }, clock.now());
+    s.hold(); // simulate gateway crash before old run ends
+
+    const c2 = makeClock(clock.now() + 10_000);
+    const e2 = executor({ status: 'ok' });
+    const s2 = new Scheduler(new ScheduleStore(file), c2, e2.exec);
+    const cutTask = s2.get('a1b2c3')!;
+    expect(cutTask.going?.planned).toBe(NOW + MIN);
+    s2.recordCut(cutTask, { at: cutTask.going!.at, status: 'interrupted', error: 'cut' }, { manual: false, woke: false });
+    expect(s2.get('a1b2c3')).toMatchObject({ state: 'active', runs: 1 });
+
+    s2.start();
+    await c2.advance(5 * MIN);
+    expect(e2.runs).toEqual([{ id: 'a1b2c3', planned: expectedAt }]);
+    expect(s2.get('a1b2c3')).toMatchObject({ state: 'done', runs: 2 });
+    s2.stop();
   });
 });
 

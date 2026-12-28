@@ -135,10 +135,16 @@ anywhere in that tree start at once and post the record card. That memory is in-
 (keyed by its top conversation) — a restart or another conversation asks again, and changing the
 tier clears the record. `false`: every sub-task starts at once, and a card listing every one and its
 topic is still posted afterwards, without buttons — but the agent may now spend the operator's
-machines and money without being asked. The relaxed tiers reach the conversation the person talks to
-and the sub-agents it opens, no deeper (`SWITCH_DEPTH` = 2, decided with the operator on 2026-12-15,
-for coordinators that hand out their own parts): a topic two levels down still puts up the card for
-anything it proposes, so a chain of agents cannot grow without a tap. Only a person can change it:
+machines and money without being asked. Decided with the operator on 2026-12-27, all three
+confirmation gates — sub-agent starts (`daemon/delegation.ts`), agent-requested iteration changes
+(`daemon/iterate-asked.ts`), and cross-session `sessions send` (`daemon/cross-session.ts`) — route
+through `core/confirm.ts` `needsConfirm(confirm, whenOn)`: when `delegation.confirm` is `false`,
+own agents execute without a confirmation card and post a post-action record instead (including at
+any sub-agent depth and inside merging iterations). Under `true` and `'first'`, the 4.1.1 rules
+stay unchanged: `SWITCH_DEPTH` = 2 (decided with the operator on 2026-12-15, for coordinators that
+hand out their own parts) still puts up the card two levels down under `'first'`. External
+coordination topics (`externalOf` / `externalTopics`) and unhosted external callers
+(`source.external`) never go through `needsConfirm` and always wait for a tap. Only a person can change it:
 `/setting delegation` or `delegation.confirm: true | 'first' | false` in config.yaml; no reverse
 command reaches it. That is an interface boundary, not code enforcement: an agent on the gateway's
 own machine as the same user can edit config.yaml, which is invariant 1's existing trust boundary.
@@ -169,7 +175,10 @@ for it, as below. What keeps it that narrow:
 
   Whoever asks, a card is waited for with what is run on the person's machine (`settings.setup`, `checks`, `after`, `afterAuto`,
   coming or going) and with `verify: 'none'` (`needsTap`), and everything given in the same command waits with it: never half of
-  it first. The card has each thing whole with what it was and what it becomes, in a block that nothing in it closes, and a command
+  it first — when `delegation.confirm` is `true` or `'first'`. When `delegation.confirm` is `false` (decided with the operator on
+  2026-12-27), non-person turns, command settings, `verify: 'none'`, and `--in-place` apply at once via `needsConfirm` and are
+  recorded in the main topic as applied with confirmation off (`how = 'auto'`), never as person-instructed; anything under an
+  external coordination topic (`externalTopics`) still waits for a tap. The card has each thing whole with what it was and what it becomes, in a block that nothing in it closes, and a command
   with characters nobody can see is not taken; only its button counts. After the tap all of it is looked at anew, and where one
   thing the card showed is another by then nothing is done and they are told. What is checked of a change is what the page's
   is (`daemon/iterate-edit.ts`, `core/iterate-request.ts`), private agents among it. Each one is told in the iteration's
@@ -216,7 +225,8 @@ for it, as below. What keeps it that narrow:
   topic only, from Start until it is over, and none of the iteration's own agents, or the one doing a job would order the next.
   It goes without a tap only out of a turn that a person wrote something in (`TurnRunner.askedByPerson`; a plugin's text is not a
   person's), because that is them asking for it; out of a scheduled run, a sub-agent's turn or one another agent's message began
-  it waits for a tap at every tier of `delegation.confirm`, and one tap is none for the next. A web agent that comes in through the
+  it waits for a tap under `delegation.confirm: true` or `'first'` (and one tap is none for the next), and sends directly with a
+  record under `false` (decided with the operator on 2026-12-27). A web agent that comes in through the
   external MCP entrance is under the same rule when it is trusted and names its hosted topic (invariant 11), and any other trusted
   caller always waits for a tap; until 2026-12-27 all of them were refused, which the operator had taken out: the agent
   was in a turn of theirs like any other, and could have started a sub-agent to say the same. What arrives stands under the topic it comes from
@@ -226,17 +236,17 @@ for it, as below. What keeps it that narrow:
   taking a job and the direction stay the person's whoever asks, and the settings, starting and going on wait for their tap: such a turn is not one they wrote in. What is left: an agent
   misled in the middle of the person's turn can have a job added, the order changed or the loop paused. All of that is in the
   main topic and can be undone, and code still waits to be taken unless they said otherwise.
-- `Delegation.startsAtOnce` answers no for a conversation of an iteration that merges and for every one under it, so
-  a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
-  from one waits for the person too: it starts work in another agent's session.
+- `Delegation.startsAtOnce` answers no for a conversation of an iteration that merges and for every one under it under
+  `delegation.confirm: true` or `'first'`, so a sub-agent proposed there waits on the card, and a `sessions send` from one waits
+  for the person too. Under `delegation.confirm: false` (decided with the operator on 2026-12-27), both run at once and post a record.
 - **An iteration whose jobs are done in place** (`core/iterate.ts` `inPlace`, no `project.branch`; decided with the operator on
   2026-12-26, who wants a framework that leaves the work to the agents) differs in three things, and in nothing else of this section:
   - Its agents' sub-agents follow `delegation.confirm` like those of any conversation (`IterateService.freeHand`), with `SWITCH_DEPTH`
-    counted from the iteration's agent. With the switch off nobody is asked, and it runs with nobody watching: that is what they
+    counted from the iteration's agent under `'first'`. With the switch off nobody is asked at any depth, and it runs with nobody watching: that is what they
     lowered the switch for, and an agent that has no sub-agents of its own could otherwise not do a job in several steps.
   - What its agents change counts at once, whatever file it is, what agents are run by among it. There is no copy, so there is
-    nothing to hold back and nothing to undo. So nobody has one without the person: the page's form, or `iterate new --in-place`, which
-    waits for a tap whoever asks (`iterate-asked.ts` `planNew`). The kind is in no change of the settings, and one that
+    nothing to hold back and nothing to undo. So under `true` or `'first'` nobody has one without the person: the page's form, or `iterate new --in-place`, which
+    waits for a tap whoever asks (`iterate-asked.ts` `planNew`), and under `false` applies with a main-topic record. The kind is in no change of the settings, and one that
     merges cannot be told to let everything in (`settingsFor`, `notThere`: `merge: 'all'` is refused there).
   - A check may pass without evidence, and is off unless they turn it on. What nobody checked is marked as ever.
   None of the person's commands is run for one (`setup`, `checks`, `after`): it has none of these settings. Accepting, sending back, turning down, the
@@ -498,10 +508,12 @@ the web UI. What holds it:
   runs on the gateway, on its host if it runs on a host — including `sessions send`, `schedule`
   (such as `schedule background` in an iteration's worker or reviewer topic), and `iterate` reads.
   From anywhere else — no topic, a coordination topic, a topic not bound to `agents:`, or a topic
-  named only through `channel` — it stays an external caller (`sessions send` waits for a tap,
-  gateway bash commands and iteration topics are refused). What is left: the agents behind one
-  caller share its token, so one of them can name a topic another is answering in, and its call then
-  goes as from there. A typed reply in a
+  named only through `channel` — it stays an external caller (`sessions send` waits for a tap
+  whatever is set, gateway bash commands and iteration topics are refused). The same bypass-free
+  rule holds for `iterate` requests from under an external coordination topic
+  (`daemon/iterate-asked.ts` `Leave.outside`): `core/confirm.ts` `needsConfirm` is never applied to
+  external callers. What is left: the agents behind one caller share its token, so one of them can
+  name a topic another is answering in, and its call then goes as from there. A typed reply in a
   coordination topic reaches no agent (the daemon answers it, `ExternalCalls.intercept`), so Cancel
   is the only no, and nothing is ever started by text.
 - **Ownership is the topic.** A caller acts only from topics it opened

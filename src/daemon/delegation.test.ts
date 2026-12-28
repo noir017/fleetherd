@@ -386,28 +386,38 @@ describe('Delegation: an iteration’s topics (security invariant 6)', () => {
   }
   const opened = (r: ReturnType<typeof rig>) => r.calls.filter(([c]) => c === 'openTask');
 
-  it('puts up the card for whatever they or anything under them propose, with the switch off too', async () => {
-    const r = iterationRig();
-    r.deps.config.delegation.confirm = false;
-    const below = 'web#main#dddddddd';
-    r.parents.set(below, MAIN);
-    r.bound.set(below, 'cc');
-    for (const from of [MAIN, WORKER, CHECKER, below]) {
-      void r.d.handle(from, task('cx', 'do it'));
-      await settle();
-      r.clock.advance(PROPOSAL_GATHER_MS);
-      await settle();
-      expect(r.pending.map((p) => p.conversation), from).toContain(from);
+  it('puts up the card under true/first for whatever they or anything under them propose, and starts at once when off', async () => {
+    for (const confirm of [true, 'first'] as const) {
+      const r = iterationRig();
+      r.deps.config.delegation.confirm = confirm;
+      const below = 'web#main#dddddddd';
+      r.parents.set(below, MAIN);
+      r.bound.set(below, 'cc');
+      for (const from of [MAIN, WORKER, CHECKER, below]) {
+        void r.d.handle(from, task('cx', 'do it'));
+        await settle();
+        r.clock.advance(PROPOSAL_GATHER_MS);
+        await settle();
+        expect(r.pending.map((p) => p.conversation), `${String(confirm)}:${from}`).toContain(from);
+      }
+      expect(opened(r), String(confirm)).toEqual([]);
     }
-    expect(opened(r)).toEqual([]);
-    // The same proposal anywhere else starts at once: it is the iteration that makes the difference.
-    r.deps.iterating = () => false;
-    await r.d.handle(MAIN, task('cx', 'do it'));
+
+    // With the switch off, a merging iteration's agents (and topics under them) start sub-agents at once.
+    const off = iterationRig();
+    off.deps.config.delegation.confirm = false;
+    const below = 'web#main#dddddddd';
+    off.parents.set(below, MAIN);
+    off.bound.set(below, 'cc');
+    for (const from of [MAIN, WORKER, CHECKER, below]) {
+      await off.d.handle(from, task('cx', 'do it'));
+    }
     await settle();
-    expect(opened(r)).toHaveLength(1);
+    expect(off.pending).toEqual([]);
+    expect(opened(off)).toHaveLength(4);
   });
 
-  it('goes by the switch where the jobs are done in place, counted from its agents: two topics below one there is the card again', async () => {
+  it('goes by the switch where the jobs are done in place, with SWITCH_DEPTH under first and no card under off', async () => {
     const r = iterationRig();
     r.deps.freeHand = () => true;
     r.deps.config.delegation.confirm = false;
@@ -418,9 +428,12 @@ describe('Delegation: an iteration’s topics (security invariant 6)', () => {
       r.parents.set(key, under);
       r.bound.set(key, 'cc');
     }
-    for (const from of [WORKER, CHECKER, one]) await r.d.handle(from, task('cx', 'do it'));
+    for (const from of [WORKER, CHECKER, one, two]) await r.d.handle(from, task('cx', 'do it'));
     await settle();
-    expect(opened(r)).toHaveLength(3);
+    expect(opened(r)).toHaveLength(4);
+    expect(r.pending).toEqual([]);
+    // Under first, two topics below an iteration agent still puts up the card.
+    r.deps.config.delegation.confirm = 'first';
     void r.d.handle(two, task('cx', 'do it'));
     await settle();
     r.clock.advance(PROPOSAL_GATHER_MS);
@@ -949,7 +962,7 @@ describe('Delegation: with confirmation off', () => {
     expect(card.text).toContain('no directory nowhere');
   });
 
-  it('starts at once in a sub-agent\'s own topic too, and asks two levels down, so a chain stops at a tap', async () => {
+  it('starts at once at every depth when confirmation is off, and still asks two levels down under true', async () => {
     const r = rig();
     r.deps.config.delegation.confirm = false;
     const child = 'web#main#d0000000';
@@ -959,12 +972,22 @@ describe('Delegation: with confirmation off', () => {
     expect(started.result).toContain('running now');
     expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
 
-    // A part of a part: the switch does not reach it.
+    // A part of a part: when confirmation is off, it starts at once and posts a record card.
     const grandchild = 'web#main#e0000000';
     r.parents.set(grandchild, child);
     r.bound.set(grandchild, 'cx');
-    const asked = (await r.d.handle(grandchild, task('cc', 'dig deeper'))) as TaskNewResult;
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
+    const deep = (await r.d.handle(grandchild, task('cc', 'dig deeper'))) as TaskNewResult;
+    expect(deep.result).toContain('running now');
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(2);
+    expect(r.cards).toHaveLength(0);
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    expect(r.posted.some((p) => p.to === grandchild && p.text.includes('started by cx'))).toBe(true);
+
+    // With confirmation on, two levels down still waits on the card.
+    r.deps.config.delegation.confirm = true;
+    const asked = (await r.d.handle(grandchild, task('cc', 'still asks'))) as TaskNewResult;
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(2);
     expect(asked.result).toContain('Nothing starts until they confirm');
     r.clock.advance(PROPOSAL_GATHER_MS);
     await settle();

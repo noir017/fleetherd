@@ -358,6 +358,35 @@ describe('schedule edit on the command line', () => {
       agent: 'oc',
     });
   });
+
+  it('requires a unit on schedule --timeout for add, edit, background and bg, while leaving --wait and ask untouched', () => {
+    const askSpec = REVERSE_COMMANDS.find((c) => c.usage.startsWith('ask'))!;
+    for (const raw of ['1500', '  1500  ']) {
+      expect(() => parse(['schedule', 'add', '--cron', '0 8 * * *', '--bash', 'true', '--timeout', raw], scheduleSpec)).toThrow(/unit/i);
+      expect(() => parse(['schedule', 'edit', 'a1b2c3', '--timeout', raw], scheduleSpec)).toThrow(/unit/i);
+      expect(() => parse(['schedule', 'background', '--bash', 'true', '--timeout', raw], scheduleSpec)).toThrow(/unit/i);
+      expect(() => parse(['schedule', 'bg', '--bash', 'true', '--timeout', raw], scheduleSpec)).toThrow(/unit/i);
+    }
+    expect(parse(['schedule', 'add', '--cron', '0 8 * * *', '--bash', 'true', '--timeout', '1500ms'], scheduleSpec)).toMatchObject({
+      kind: 'schedule-add',
+      timeoutMs: 1_500,
+    });
+    expect(parse(['schedule', 'edit', 'a1b2c3', '--timeout', '1500s'], scheduleSpec)).toMatchObject({
+      kind: 'schedule-edit',
+      id: 'a1b2c3',
+      timeoutMs: 1_500_000,
+    });
+    expect(parse(['schedule', 'background', '--bash', 'true', '--timeout', '1500ms'], scheduleSpec)).toMatchObject({
+      kind: 'schedule-add',
+      timeoutMs: 1_500,
+    });
+    expect(parse(['schedule', 'bg', '--bash', 'true', '--timeout', '1500s'], scheduleSpec)).toMatchObject({
+      kind: 'schedule-add',
+      timeoutMs: 1_500_000,
+    });
+    expect(parse(['schedule', 'run', 'a1b2c3', '--wait', '1500'], scheduleSpec)).toEqual({ kind: 'schedule-op', id: 'a1b2c3', op: 'run', waitMs: 1_500 });
+    expect(parse(['ask', 'ok?', 'yes', 'no', '--timeout', '1500'], askSpec)).toMatchObject({ kind: 'ask', timeoutMs: 1_500 });
+  });
 });
 
 describe('global options beside a command\'s own', () => {

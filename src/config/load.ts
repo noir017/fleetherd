@@ -15,6 +15,12 @@ import { applyDotEnvDelta, dotEnvDelta, expandEnvVars, setSecretEnvNames } from 
 import { isLegacyConfig, migrateLegacyConfig } from './migrate.js';
 import { mergePodAgents, readPods } from './pods.js';
 import { secrets } from './redact.js';
+import {
+  detectConfigLocale,
+  findUnknownConfigFields,
+  formatUnknownConfigWarning,
+  type UnknownConfigField,
+} from './unknown-fields.js';
 import { defaultConfigDir, envOf } from '../legacy-name.js';
 
 /**
@@ -75,6 +81,8 @@ export function loadConfig(): Config {
   }
   const { config, commitEnv } = read;
   commitEnv();
+  const locale = config.locale ?? detectConfigLocale(process.env);
+  for (const field of read.unknownFields) console.warn(formatUnknownConfigWarning(field, locale));
   // Security warning (non-blocking): agents always run with full tool access (Bash / file writes),
   // so an empty access.allowFrom means anyone who can message the bot can drive them with no
   // authorization gate. Warn loudly but start anyway — set access.allowFrom to lock it down.
@@ -98,6 +106,8 @@ export interface ReadConfig {
   commitEnv(): void;
   /** Names (never values) of the variables commitEnv will set, change or remove. */
   envChanges: string[];
+  /** Keys present in config.yaml that the schema silently stripped. */
+  unknownFields: UnknownConfigField[];
 }
 
 /**
@@ -147,6 +157,7 @@ export function readConfig(): ReadConfig {
   // The agents config.yaml itself defines, before the pods' join it. `instructions.off` is the
   // merge's marker (config/pods.ts) and not a setting; the merged parse below cannot tell a
   // hand-written one from the merge's, so it is refused here, against the file.
+  const rawBeforePods = raw;
   const ownAgents = Array.isArray((raw as Record<string, unknown>).agents)
     ? ((raw as Record<string, unknown>).agents as unknown[])
     : [];
@@ -181,6 +192,7 @@ export function readConfig(): ReadConfig {
     throw new ConfigValidationError(`config validation failed ${p}:\n${[...lines, ...off].join('\n')}`);
   }
   for (const line of privateAgentWarnings(result.data)) console.warn(line);
+  const unknownFields = findUnknownConfigFields(rawBeforePods);
   return {
     // The file only carries the slim user surface; merge in the frozen experience defaults.
     config: withExperienceDefaults(result.data),
@@ -189,6 +201,7 @@ export function readConfig(): ReadConfig {
       setSecretEnvNames(secretNames);
     },
     envChanges: [...Object.keys(delta.set), ...delta.unset].sort(),
+    unknownFields,
   };
 }
 

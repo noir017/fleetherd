@@ -17,6 +17,7 @@ export interface HistoryEditorInput {
   readonly topic?: string;
   readonly title?: string;
   readonly query?: string;
+  readonly message?: number;
 }
 
 export interface HistoryIcons {
@@ -194,6 +195,17 @@ export function readOnlySentence(session: HistoryPanelSession, topicHere: boolea
   return tr('history.roOther', { platform: session.platform || tr('history.anotherPlatform') });
 }
 
+export function parseHistoryMessageId(raw: unknown): number | undefined {
+  if (typeof raw === 'number') return Number.isInteger(raw) && raw > 0 ? raw : undefined;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return undefined;
+    const n = Number(trimmed);
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  }
+  return undefined;
+}
+
 export function normalizeHistoryEditorInput(input: unknown): HistoryEditorInput | null {
   if (typeof input === 'string' || typeof input === 'number') {
     const id = String(input).trim();
@@ -205,11 +217,13 @@ export function normalizeHistoryEditorInput(input: unknown): HistoryEditorInput 
   const topic = typeof rec.topic === 'string' ? rec.topic.trim() : '';
   const id = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId).trim() : '';
   if (!id && !topic) return null;
+  const message = parseHistoryMessageId(rec.message);
   return {
     id,
     ...(topic ? { topic } : {}),
     title: typeof rec.title === 'string' ? rec.title : undefined,
     query: typeof rec.query === 'string' ? rec.query : undefined,
+    ...(message !== undefined ? { message } : {}),
   };
 }
 

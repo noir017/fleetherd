@@ -39,6 +39,12 @@ export interface HistoryEditorInstance extends HistoryEditorComponent {
 
 const SEARCH_HIT_CLASS = 'fh-search-hit';
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'MARK']);
+const TERM_WORD_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{2fa1f}]+|[\p{L}\p{N}_]+/gu;
+
+interface RunFindOptions {
+  readonly targetMessage?: number;
+  readonly splitTerms?: boolean;
+}
 
 function clearMarks(container: HTMLElement): void {
   const marks = container.querySelectorAll(`mark.${SEARCH_HIT_CLASS}`);
@@ -55,44 +61,89 @@ function collectHighlightRoots(container: HTMLElement): HTMLElement[] {
   return msgs.length > 0 ? msgs : [container];
 }
 
-function highlightMatches(container: HTMLElement, query: string): HTMLElement[] {
+function splitSearchTerms(query: string): string[] {
+  const unique = [...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean))];
+  return unique.sort((a, b) => b.length - a.length);
+}
+
+function refineTermsForText(terms: readonly string[], lowerText: string): string[] {
+  const out: string[] = [];
+  for (const term of terms) {
+    if (lowerText.includes(term)) {
+      out.push(term);
+      continue;
+    }
+    const words = term.match(TERM_WORD_RE);
+    if (words && words.length > 0) out.push(...words);
+    else out.push(term);
+  }
+  return [...new Set(out)].sort((a, b) => b.length - a.length);
+}
+
+function findNextTermMatch(lower: string, terms: readonly string[], pos: number): { idx: number; len: number } | null {
+  let best: { idx: number; len: number } | null = null;
+  for (const term of terms) {
+    const idx = lower.indexOf(term, pos);
+    if (idx < 0) continue;
+    if (!best || idx < best.idx || (idx === best.idx && term.length > best.len)) {
+      best = { idx, len: term.length };
+    }
+  }
+  return best;
+}
+
+function highlightTextNode(textNode: Text, terms: readonly string[], doc: Document): HTMLElement[] {
+  const raw = textNode.nodeValue ?? '';
+  const lower = raw.toLowerCase();
+  if (!findNextTermMatch(lower, terms, 0)) return [];
+  let pos = 0;
+  const marks: HTMLElement[] = [];
+  const frag = doc.createDocumentFragment();
+  while (pos < raw.length) {
+    const hit = findNextTermMatch(lower, terms, pos);
+    if (!hit) {
+      frag.appendChild(doc.createTextNode(raw.slice(pos)));
+      break;
+    }
+    if (hit.idx > pos) frag.appendChild(doc.createTextNode(raw.slice(pos, hit.idx)));
+    const mark = doc.createElement('mark');
+    mark.className = SEARCH_HIT_CLASS;
+    mark.textContent = raw.slice(hit.idx, hit.idx + hit.len);
+    frag.appendChild(mark);
+    marks.push(mark);
+    pos = hit.idx + hit.len;
+  }
+  textNode.parentNode?.replaceChild(frag, textNode);
+  return marks;
+}
+
+function highlightMatches(container: HTMLElement, query: string, splitTerms = false): HTMLElement[] {
   clearMarks(container);
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const doc = container.ownerDocument;
-  const textNodes: Text[] = [];
+  const allNodes: Text[] = [];
   for (const root of collectHighlightRoots(container)) {
     const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
     let node = walker.nextNode();
     while (node) {
       const parentTag = node.parentElement?.tagName;
-      if ((!parentTag || !SKIP_TAGS.has(parentTag)) && node.nodeValue && node.nodeValue.toLowerCase().includes(needle)) {
-        textNodes.push(node as Text);
+      if ((!parentTag || !SKIP_TAGS.has(parentTag)) && node.nodeValue) {
+        allNodes.push(node as Text);
       }
       node = walker.nextNode();
     }
   }
-  const marks: HTMLElement[] = [];
-  for (const textNode of textNodes) {
-    const raw = textNode.nodeValue ?? '';
-    const lower = raw.toLowerCase();
-    let pos = 0;
-    const frag = doc.createDocumentFragment();
-    while (pos < raw.length) {
-      const idx = lower.indexOf(needle, pos);
-      if (idx < 0) {
-        frag.appendChild(doc.createTextNode(raw.slice(pos)));
-        break;
-      }
-      if (idx > pos) frag.appendChild(doc.createTextNode(raw.slice(pos, idx)));
-      const mark = doc.createElement('mark');
-      mark.className = SEARCH_HIT_CLASS;
-      mark.textContent = raw.slice(idx, idx + needle.length);
-      frag.appendChild(mark);
-      marks.push(mark);
-      pos = idx + needle.length;
+  let terms = splitTerms ? splitSearchTerms(needle) : [needle];
+  if (splitTerms && allNodes.length > 0) {
+    const combined = allNodes.map((n) => (n.nodeValue ?? '').toLowerCase()).join('\n');
+    if (terms.some((t) => !combined.includes(t))) {
+      terms = refineTermsForText(terms, combined);
     }
-    textNode.parentNode?.replaceChild(frag, textNode);
+  }
+  const marks: HTMLElement[] = [];
+  for (const textNode of allNodes) {
+    marks.push(...highlightTextNode(textNode, terms, doc));
   }
   return marks;
 }
@@ -129,6 +180,7 @@ class HistoryEditorPanel implements HistoryEditorInstance {
   private msgEls: Record<string, Element> = {};
   private matches: HTMLElement[] = [];
   private matchIndex = -1;
+  private findSplitTerms = false;
   private seq = 0;
   private disposed = false;
   private copyFeedback: 'idle' | 'ok' | 'err' = 'idle';
@@ -232,7 +284,7 @@ class HistoryEditorPanel implements HistoryEditorInstance {
       addDisposableListener(this.findInput, 'keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing) {
           e.preventDefault();
-          if (this.matches.length) this.focusMatch(e.shiftKey ? this.matchIndex - 1 : this.matchIndex + 1);
+          if (this.matches.length) this.stepMatch(e.shiftKey ? -1 : 1);
           else this.runFind(this.findInput.value);
         } else if (e.key === 'Escape' && this.findInput.value) {
           e.preventDefault();
@@ -241,8 +293,8 @@ class HistoryEditorPanel implements HistoryEditorInstance {
         }
       }),
     );
-    this.listeners.add(addDisposableListener(this.prevBtn, 'click', () => this.focusMatch(this.matchIndex - 1)));
-    this.listeners.add(addDisposableListener(this.nextBtn, 'click', () => this.focusMatch(this.matchIndex + 1)));
+    this.listeners.add(addDisposableListener(this.prevBtn, 'click', () => this.stepMatch(-1)));
+    this.listeners.add(addDisposableListener(this.nextBtn, 'click', () => this.stepMatch(1)));
     this.listeners.add(
       addDisposableListener(this.clearFindBtn, 'click', () => {
         this.findInput.value = '';
@@ -381,9 +433,43 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     this.nextBtn.disabled = false;
   }
 
-  private runFind(query: string): void {
+  private stepMatch(delta: 1 | -1): void {
+    if (this.matchIndex < 0) {
+      this.focusMatch(delta > 0 ? 0 : this.matches.length - 1);
+      return;
+    }
+    this.focusMatch(this.matchIndex + delta);
+  }
+
+  private syncUnfocusedMatches(): void {
+    for (const m of this.matches) m.classList.remove('is-current');
+    this.matchIndex = -1;
+    const hasQuery = Boolean(this.findInput.value.trim());
+    this.findCount.textContent = formatMatchCount(0, this.matches.length, hasQuery);
+    const disabled = this.matches.length === 0;
+    this.prevBtn.disabled = disabled;
+    this.nextBtn.disabled = disabled;
+  }
+
+  private runFind(query: string, opts: RunFindOptions = {}): void {
     this.clearFindBtn.hidden = !query;
-    this.matches = highlightMatches(this.logEl, query);
+    this.findSplitTerms = Boolean(opts.splitTerms);
+    this.matches = highlightMatches(this.logEl, query, this.findSplitTerms);
+    if (opts.targetMessage !== undefined) {
+      const targetEl = this.msgEls[`h:h${opts.targetMessage}`];
+      if (!targetEl) {
+        this.syncUnfocusedMatches();
+        return;
+      }
+      const idx = this.matches.findIndex((m) => targetEl.contains(m));
+      if (idx >= 0) {
+        this.focusMatch(idx);
+      } else {
+        this.syncUnfocusedMatches();
+        if (typeof targetEl.scrollIntoView === 'function') targetEl.scrollIntoView({ block: 'center' });
+      }
+      return;
+    }
     this.focusMatch(0);
   }
 
@@ -391,7 +477,7 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     return s.title || this.currentInput?.title || tr('history.untitled');
   }
 
-  private paintRead(res: HistoryReadResponse, initialQuery?: string): void {
+  private paintRead(res: HistoryReadResponse, initialQuery?: string, initialMessage?: number): void {
     const s = (res.session ?? {}) as HistoryPanelSession;
     const title = this.titleOf(s);
     this.session = s;
@@ -434,10 +520,16 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     const searchQ = (initialQuery ?? this.findInput.value).trim();
     if (searchQ) {
       this.findInput.value = searchQ;
-      this.runFind(searchQ);
+      this.runFind(searchQ, {
+        targetMessage: initialMessage,
+        splitTerms: initialMessage !== undefined,
+      });
+    } else if (initialMessage !== undefined) {
+      this.runFind('', { targetMessage: initialMessage });
     } else {
       this.matches = [];
       this.matchIndex = -1;
+      this.findSplitTerms = false;
       this.findCount.textContent = '';
       this.prevBtn.disabled = true;
       this.nextBtn.disabled = true;
@@ -478,7 +570,7 @@ class HistoryEditorPanel implements HistoryEditorInstance {
           return;
         }
         if (input.topic && res.session) this.currentInput = { ...input, id: String(res.session.id) };
-        this.paintRead(res, input.query);
+        this.paintRead(res, input.query, input.message);
       },
       (err: unknown) => {
         if (this.disposed || mySeq !== this.seq) return;
@@ -505,9 +597,25 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     if (!parsed) return;
     const now = this.currentInput;
     if (now && this.session && (parsed.topic ? parsed.topic === now.topic : parsed.id === now.id)) {
+      this.currentInput = {
+        ...now,
+        id: now.id || parsed.id,
+        ...(parsed.topic ? { topic: parsed.topic } : {}),
+        ...(parsed.title !== undefined ? { title: parsed.title } : {}),
+        ...(parsed.query !== undefined ? { query: parsed.query } : {}),
+        ...(parsed.message !== undefined ? { message: parsed.message } : {}),
+      };
       if (parsed.query !== undefined) {
         this.findInput.value = parsed.query;
-        this.runFind(parsed.query);
+        this.runFind(parsed.query, {
+          targetMessage: parsed.message,
+          splitTerms: parsed.message !== undefined,
+        });
+      } else if (parsed.message !== undefined) {
+        this.runFind(this.findInput.value, {
+          targetMessage: parsed.message,
+          splitTerms: Boolean(this.findInput.value.trim()),
+        });
       }
       // Opening it again named the tab after what it was opened by.
       this.panelCtx?.api.setTitle(this.titleOf(this.session));
@@ -566,9 +674,10 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     el.innerHTML = out.h;
     this.deps.codeBlocks?.(el);
     if (this.findInput.value.trim()) {
-      const prevIdx = Math.max(0, this.matchIndex);
-      this.matches = highlightMatches(this.logEl, this.findInput.value);
-      this.focusMatch(prevIdx);
+      const prevIdx = this.matchIndex;
+      this.matches = highlightMatches(this.logEl, this.findInput.value, this.findSplitTerms);
+      if (prevIdx >= 0) this.focusMatch(prevIdx);
+      else this.syncUnfocusedMatches();
     }
   }
 

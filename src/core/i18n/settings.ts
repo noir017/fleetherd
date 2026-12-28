@@ -15,7 +15,7 @@ export const en = {
   'row.agent.label': 'Default agent',
   'row.model.label': 'Default model · {target}',
   'row.permissions.label': 'Permissions · {target}',
-  'row.delegation.label': 'Confirm sub-agent starts',
+  'row.delegation.label': 'Confirm agent actions',
   'row.idle.label': 'Idle reclaim',
   'row.keepContext.label': 'Scheduled prompts: new session past',
   'row.scope.label': 'Conversation scope',
@@ -76,13 +76,12 @@ export const en = {
     'Only the levels its harness has a mode for are offered. A change applies at once: a running ' +
     'session is switched to the new mode, and its next request is answered the new way.',
   'desc.delegation':
-    'When `task-new` waits for you to tap Start on a card listing every sub-task: always ' +
-    '(`on`, the default), once per agent in each conversation and the sub-agents under it ' +
-    '(`first`), or never (`off`, which starts each one at once and posts a card showing what ' +
-    'started). `first` remembers only in memory, so a restart or another conversation asks ' +
-    'again. `first` and `off` reach the conversations you talk to directly and the sub-agents ' +
-    'they open; a sub-agent of a sub-agent still asks. Only you can change this; no agent ' +
-    'command reaches it.',
+    'When your agents wait for your tap before starting sub-tasks (`task-new`), changing an ' +
+    'iteration (`iterate`), or sending across sessions (`sessions send`): always (`on`, the ' +
+    'default), once per agent per conversation for sub-tasks (`first`), or never (`off`, which ' +
+    'runs them at once and posts a record of what happened). `first` remembers only in memory, ' +
+    'so a restart or another conversation asks again, and a sub-agent of a sub-agent still asks. ' +
+    'External coordination topics always ask. Only you can change this; no agent command reaches it.',
   'desc.idle':
     'How long a conversation may sit quiet before its agent child is stopped. It resumes on the next message.',
   'desc.keepContext':
@@ -119,7 +118,7 @@ export const en = {
   // Setting hints
   'hint.agent': 'Answers a new conversation that no routing rule claims.',
   'hint.delegation':
-    'Wait for your Start before an agent’s sub-tasks run. `first` asks once per agent in each conversation; `off` starts them at once. Two levels down, a sub-agent still asks.',
+    'Wait for your tap before sub-tasks, agent-requested iteration changes, or cross-session messages run. `first` asks once per agent for sub-tasks; `off` runs them at once and posts a record.',
   'hint.idle': 'Stop an agent that has been quiet this long. Its conversation resumes on the next message.',
   'hint.scope': 'What counts as one conversation: a topic, a channel, a person, or the whole gateway.',
   'hint.stream': 'Type each reply out as it arrives, instead of sending each part once it is finished.',
@@ -164,12 +163,12 @@ export const en = {
   'source.pod': 'pod.yaml',
 
   // Options
-  'option.delegation.on': 'on — wait for Start before any sub-task runs',
-  'option.delegation.onDetail': 'wait for Start before any sub-task runs',
-  'option.delegation.first': 'first — wait for Start once per agent in each conversation',
-  'option.delegation.firstDetail': 'wait for Start once per agent in each conversation',
-  'option.delegation.off': 'off — start each sub-task at once, and post a card for the record',
-  'option.delegation.offDetail': 'start each sub-task at once, and post a card for the record',
+  'option.delegation.on': 'on — wait for your tap before sub-tasks, iteration changes, or cross-session sends run',
+  'option.delegation.onDetail': 'wait for your tap before sub-tasks, iteration changes, or cross-session sends run',
+  'option.delegation.first': 'first — wait once per agent per conversation for sub-tasks',
+  'option.delegation.firstDetail': 'wait once per agent per conversation for sub-tasks',
+  'option.delegation.off': 'off — run at once and post a record',
+  'option.delegation.offDetail': 'run at once and post a record',
   'option.stream.off': 'off — send each finished part as a whole message',
   'option.stream.offDetail': 'send each finished part as a whole message',
   'option.stream.on': 'on — type the reply out by editing one message',
@@ -243,7 +242,7 @@ export const zhCN: DictOf<typeof en> = {
   'row.agent.label': '默认代理',
   'row.model.label': '默认模型 · {target}',
   'row.permissions.label': '权限档位 · {target}',
-  'row.delegation.label': '子代理启动确认',
+  'row.delegation.label': '确认代理操作',
   'row.idle.label': '空闲回收时间',
   'row.keepContext.label': '定时任务：隔多久劝用新会话',
   'row.scope.label': '会话共享范围',
@@ -298,7 +297,7 @@ export const zhCN: DictOf<typeof en> = {
   'desc.permissions':
     '`{target}` 可以在无需人工确认的情况下执行哪些操作。每个档位决定了宿主运行时模式以及操作是否需要等待你批准：`plan`、`ask` 与 `edits` 会以按钮形式向你请示——无人应答时拒绝，绝不默认批准；`auto` 与 `full` 直接批准。仅提供宿主支持的档位。修改立即生效：运行中的会话切换到新模式，其后续请求按新规则响应。',
   'desc.delegation':
-    '在 `task-new` 派发子任务时何时等待你在卡片上点击“启动”：始终等待（`on`，默认）、每个会话中每个代理首次询问（`first`）或从不等待（`off`，立即启动各任务并发送卡片记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认，同一会话下的子代理共用这份记录。`first` 与 `off` 对你直接对话的会话及其开出的子代理生效；子代理的子代理再派任务时始终会询问。此项仅人工可修改，代理命令无法变更。',
+    '代理在派发子任务（`task-new`）、修改迭代（`iterate`）或跨会话发消息（`sessions send`）时何时等待你点击确认：始终等待（`on`，默认）、子任务在每个会话中每位代理首次询问（`first`）或从不等待（`off`，立即执行并发送记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认，子代理的子代理再派任务时仍会询问。外部协作话题始终需要确认。此项仅人工可修改，代理命令无法变更。',
   'desc.idle': '会话静默多久后回收其子代理进程。收到新消息时自动恢复。',
   'desc.keepContext':
     '隔多久以上的定时任务，劝 agent 用新会话；网页任务表单选「固定话题」时的长间隔提醒也按这个时长生效。模型那边的缓存留多久，就设多久左右。',
@@ -321,7 +320,7 @@ export const zhCN: DictOf<typeof en> = {
   // Setting hints
   'hint.agent': '未匹配到路由规则的新会话将由此代理响应。',
   'hint.delegation':
-    '在代理的子任务运行前等待你点击启动。`first` 在每个会话中每位代理仅询问一次；`off` 立即启动。往下第二层的子代理仍会询问。',
+    '在子任务启动、代理请求修改迭代或跨会话发消息前等待你确认。`first` 对子任务在每个会话中每位代理仅询问一次；`off` 立即执行并留记录。',
   'hint.idle': '停止静默达到此时间的代理。收到新消息时自动恢复。',
   'hint.scope': '划分独立会话的维度：话题、频道、个人或整个网关。',
   'hint.stream': '消息逐字流式打印，而不是每段生成完毕后再整段发送。',
@@ -363,12 +362,12 @@ export const zhCN: DictOf<typeof en> = {
   'source.pod': 'pod.yaml',
 
   // Options
-  'option.delegation.on': '开启 — 运行子任务前必须等待确认',
-  'option.delegation.onDetail': '运行子任务前必须等待确认',
-  'option.delegation.first': '首次 — 每个会话中每位代理仅首次确认',
-  'option.delegation.firstDetail': '每个会话中每位代理仅首次确认',
-  'option.delegation.off': '关闭 — 立即启动子任务并发送卡片备案',
-  'option.delegation.offDetail': '立即启动子任务并发送卡片备案',
+  'option.delegation.on': '开启 — 子任务、迭代修改与跨会话发消息前等待确认',
+  'option.delegation.onDetail': '子任务、迭代修改与跨会话发消息前等待确认',
+  'option.delegation.first': '首次 — 子任务在每个会话中每位代理仅首次确认',
+  'option.delegation.firstDetail': '子任务在每个会话中每位代理仅首次确认',
+  'option.delegation.off': '关闭 — 立即执行并发送记录',
+  'option.delegation.offDetail': '立即执行并发送记录',
   'option.stream.off': '关闭 — 生成完毕后整段发送',
   'option.stream.offDetail': '生成完毕后整段发送',
   'option.stream.on': '开启 — 逐字编辑同一条消息输出',

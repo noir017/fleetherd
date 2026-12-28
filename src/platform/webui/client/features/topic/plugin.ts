@@ -4,6 +4,7 @@ import { t as tr } from '../../i18n/index.js';
 import { definePlugin, type PluginContext, type TopicInfo, type WebuiPlugin } from '../../plugins/api.js';
 import { type ContributionRegistry, titleText } from '../../plugins/registry.js';
 import type { OverlayManager } from '../../services/overlays.js';
+import { openDiffEditor } from '../changes/diff-helpers.js';
 import { turnsBelow } from '../topics/tree.js';
 import { copyText as copyTextToClipboard } from './composer/clipboard.js';
 import {
@@ -631,7 +632,7 @@ export function createTopicPlugin(deps: TopicPluginDeps = {}): WebuiPlugin {
           turn,
           panelId,
           fetchStatus: (url) => ctx.api.get<TurnChangesStatusResponse>(url),
-          openDiffEditor: (input, opts) => ctx.editors.open(DIFF_EDITOR_KIND, input, opts),
+          openDiffEditor: (input, opts) => openDiffEditor(ctx, input, opts),
           fallbackCommand: (input, opts) => ctx.commands.execute('changes.openDiff', input, opts),
         });
       };

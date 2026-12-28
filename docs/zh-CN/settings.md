@@ -11,7 +11,7 @@
 | 默认智能体 | `routing.default` | 任一已配置的 agent id | 立即 |
 | 某个智能体的默认模型 | `agents[].model`；主机 pod 声明的智能体写 `podModels` | 该智能体上报的模型、任意名字，或 `-` 清空 | 它的下一个会话（`/new` 可立刻开一个） |
 | 某个智能体的[权限等级](agents.md#权限等级) | `agents[].permissions`；主机 pod 声明的智能体写 `podPermissions` | 它的 harness 有对应模式的等级：`plan`、`ask`、`edits`、`auto`、`full` | 立即生效——运行中的会话马上切模式，下一个请求按新等级处理 |
-| 确认子代理开跑 | `delegation.confirm` | `on`、`first`、`off`（默认 `on`） | 立即 —— 你自己直接对话的话题里，下一个 `task-new` 生效。`first` 在每个对话里对每个智能体只问一次，且只记在内存里，重启、换一个对话或改动档位都会重新确认；子代理的话题每次都仍要确认 |
+| 确认代理操作 | `delegation.confirm` | `on`、`first`、`off`（默认 `on`） | 立即 —— 控制子代理开跑（`task-new`）、代理请求改迭代（`iterate`）和跨会话发消息（`sessions send`）。`first` 对子任务在每个对话里对每个智能体只问一次（仅记在内存里，重启、换对话或改动档位都会重新确认；往下两层的子代理和带合并的迭代仍会确认）。`off` 让自己的代理直接执行并留记录；外部协作话题仍会确认 |
 | 空闲回收窗口 | `session.idleTimeoutMs` | `off`、`15m`、`4h` …… | 立即 |
 | [隔多久以上](scheduled-tasks.md#隔很久才运行时)的定时任务，劝智能体用新会话（网页任务表单选「固定话题」时的长间隔提醒也按这个时长） | `schedule.keepContextMs` | `5m`、`15m`、`30m`、`50m`、`2h`、别的时长，或 `off`（默认 `50m`） | 立即 —— 智能体之后登记或修改的任务，以及之后打开的网页任务表单 |
 | 会话粒度 | `session.scope` | `per_thread`、`per_channel`、`per_user`、`shared` | 重启后 |
@@ -42,7 +42,7 @@ Web UI 里 `/setting` 是一个设置页：话题列表底部 ⚙ 菜单里的 *
 它，直接输入 `/setting` 也一样。页面是一列分组 —— Agents、Sub-agents、Conversations、
 Replies、Voice、Reviews、Iterations、General —— 每一行用适合它的控件就地修改：
 
-- **开关类**（确认子代理开跑、流式输出、两个语音开关）是开关，点一下就写入；
+- **开关类**（流式输出、两个语音开关）是开关，点一下就写入；
 - **短列表**是分段按钮，当前值是蓝底白字（空闲回收：off、15m、1h、4h、12h；别的时长直接输入，如 `/setting idle 90m`）或下拉框（默认智能体、
   会话粒度），选中即写入；
 - **智能体**在 **Agents** 下是一张张卡片，每个智能体一张；分布在多台机器上时按机器分组。

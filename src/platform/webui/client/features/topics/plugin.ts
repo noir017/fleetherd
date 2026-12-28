@@ -337,16 +337,18 @@ function collectShownChildren(
   mainIdx: number,
   baseDepth: number,
   pushTopicRow: (idx: number) => void,
-): { readonly end: number; readonly shownLiveIds: Set<string> } {
+): { readonly end: number; readonly shownChildren: Topic[]; readonly shownLiveIds: Set<string> } {
+  const shownChildren: Topic[] = [];
   const shownLiveIds = new Set<string>();
   let end = mainIdx;
   while (end + 1 < rows.length && (rows[end + 1]?.depth ?? 0) > baseDepth) {
     end++;
     const child = rows[end]!;
+    shownChildren.push(child.t);
     shownLiveIds.add(child.t.id);
     pushTopicRow(end);
   }
-  return { end, shownLiveIds };
+  return { end, shownChildren, shownLiveIds };
 }
 
 function appendMainFinishedSubagents(
@@ -361,20 +363,29 @@ function appendMainFinishedSubagents(
 ): number {
   const row = painted.rows[mainIdx]!;
   const t = row.t;
-  const finishedCount = t.iterate?.row?.subagents?.finished ?? 0;
+  const iterRow = t.iterate?.row;
+  const finishedCount = iterRow?.subagents?.finished ?? 0;
   if (painted.filtering || t.iterate?.role !== 'main' || row.shut || finishedCount <= 0) return mainIdx;
   const iterId = t.iterate.id;
-  const { end, shownLiveIds } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);
+  const { end, shownChildren, shownLiveIds } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);
   const state = rt.iterSubagents.stateOf(iterId);
-  const effectiveCount = effectiveFinishedCount(finishedCount, shownLiveIds, state);
-  if (effectiveCount <= FINISHED_INLINE_MAX || state.open) {
+  const effectiveCount = effectiveFinishedCount({
+    iterId,
+    iterRow,
+    expectedFinished: finishedCount,
+    shownChildren,
+    state,
+  });
+  if (effectiveCount > 0 && (effectiveCount <= FINISHED_INLINE_MAX || state.open)) {
     rt.iterSubagents.ensureLoaded(iterId, finishedCount);
   }
   items.push(
     ...renderFinishedSubagentRows({
       iterId,
+      iterRow,
       depth: row.depth + 1,
       expectedFinished: finishedCount,
+      shownChildren,
       shownLiveIds,
       liveTopicIds,
       state,
@@ -415,6 +426,8 @@ function renderTopicRowsHtml(
     offSince,
     offTitle,
     now: view.now,
+    filtering: painted.filtering,
+    iterFinishedState: (iterId: string) => rt.iterSubagents.stateOf(iterId),
   };
   const items: RenderedTopicItem[] = [];
   let current: ListSection | null = null;
