@@ -252,6 +252,7 @@ describe('builtin plugins manifest', () => {
       'iterate',
       'reviews',
       'skills',
+      'gateway-plugins',
       'notifications',
       'settings',
       'changes',

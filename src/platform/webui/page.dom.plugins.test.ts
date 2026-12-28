@@ -1,0 +1,644 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  GatewayPluginDetail,
+  GatewayPluginListItem,
+  GatewayPluginLogsResult,
+  GatewayPluginSettingsUpdateResult,
+  GatewayPluginSettingsView,
+} from '../workbench.js';
+import { html } from './client/base/html.js';
+import { icon, type IconName } from './icons.js';
+import { createGatewayPluginsPlugin } from './client/features/gateway-plugins/plugin.js';
+import { setLocale } from './client/i18n/index.js';
+import { PluginManager } from './client/plugins/host.js';
+import {
+  createExtrasLoader,
+  createLazyGatewayPluginsPlugin,
+  type WorkbenchExtrasModule,
+} from './client/plugins/lazy-extras.js';
+import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from './client/plugins/registry.js';
+import type { ApiClient } from './client/services/api.js';
+import { StorageService, type StorageLike } from './client/services/storage.js';
+import { mountWorkbench } from './client/workbench/shell.js';
+
+function makeStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+}
+
+async function flush(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+}
+
+function sampleListItem(overrides: Partial<GatewayPluginListItem> = {}): GatewayPluginListItem {
+  return {
+    id: 'demo.monitor',
+    dirName: 'demo-monitor',
+    name: 'Demo Monitor',
+    version: '1.2.0',
+    state: 'running',
+    failureCount: 0,
+    capabilities: {
+      declared: { required: ['events.read'], optional: ['notify.send'] },
+      granted: ['events.read'],
+    },
+    hasSettings: true,
+    needsAttention: false,
+    updatedAt: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+function sampleSettings(revision = 3): GatewayPluginSettingsView {
+  return {
+    revision,
+    groups: [
+      {
+        name: '基础设置',
+        items: [
+          {
+            key: 'endpoint',
+            title: 'Endpoint label',
+            description: 'Display label for target',
+            group: '基础设置',
+            type: 'string',
+            secret: false,
+            isDefault: true,
+            value: 'alpha',
+            default: 'alpha',
+          },
+          {
+            key: 'mode',
+            title: 'Run mode',
+            group: '基础设置',
+            type: 'string',
+            secret: false,
+            isDefault: true,
+            value: 'fast',
+            default: 'fast',
+            enum: ['fast', 'safe'],
+          },
+          {
+            key: 'intervalSec',
+            title: 'Interval (s)',
+            group: '基础设置',
+            type: 'integer',
+            secret: false,
+            isDefault: false,
+            value: 30,
+            default: 60,
+            min: 5,
+            max: 300,
+          },
+          {
+            key: 'verbose',
+            title: 'Verbose output',
+            group: '基础设置',
+            type: 'boolean',
+            secret: false,
+            isDefault: true,
+            value: false,
+            default: false,
+          },
+        ],
+      },
+      {
+        name: 'Auth',
+        items: [
+          {
+            key: 'apiToken',
+            title: 'API Token',
+            description: 'Token env reference',
+            group: 'Auth',
+            type: 'string',
+            secret: true,
+            isDefault: false,
+            secretSet: true,
+            secretState: 'set',
+            envVar: 'DEMO_API_TOKEN',
+          },
+        ],
+      },
+    ],
+  };
+}
+
+interface MockBackend {
+  list: GatewayPluginListItem[];
+  details: Map<string, GatewayPluginDetail>;
+  logs: Map<string, GatewayPluginLogsResult>;
+  postHandler: (body: Record<string, unknown>) => Promise<{ status: number; body: unknown }>;
+  postCalls: Record<string, unknown>[];
+}
+
+function makeHarness(backend: MockBackend, opts: { lazy?: boolean; now?: () => number; extraSections?: boolean } = {}) {
+  document.body.innerHTML = '<div id="workbench-root"></div>';
+  const registry = new ContributionRegistry();
+  const events = new WebuiEventBus();
+  const storage = new StorageService('', makeStorage());
+  const shell = mountWorkbench(document, {
+    storage,
+    registry,
+    resolveIcon: (name) => icon(name as IconName),
+    initialWidth: 1400,
+    initialHeight: 900,
+  });
+  if (!shell) throw new Error('Failed to mount workbench shell');
+  registry.registerView({
+    id: 'topics',
+    title: 'Topics',
+    part: 'sidebar',
+    component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+  });
+  registry.registerActivity({
+    id: 'topics',
+    title: 'Topics',
+    icon: 'chat',
+    view: 'topics',
+    order: 10,
+  });
+
+  const getJsonImpl = async <T>(path: string): Promise<T> => {
+      if (path === '/api/gateway-plugins') {
+        return { ok: true, plugins: backend.list } as unknown as T;
+      }
+      if (path.startsWith('/api/gateway-plugins/detail?')) {
+        const id = new URL(path, 'http://localhost/').searchParams.get('id') ?? '';
+        const found = backend.details.get(id);
+        if (!found) throw new Error('404');
+        return { ok: true, ...found } as unknown as T;
+      }
+      if (path.startsWith('/api/gateway-plugins/logs?')) {
+        const id = new URL(path, 'http://localhost/').searchParams.get('id') ?? '';
+        const found = backend.logs.get(id) ?? { pluginId: id, entries: [] };
+        return { ok: true, ...found } as unknown as T;
+      }
+      throw new Error(`Unexpected GET ${path}`);
+  };
+  const api: ApiClient = {
+    get: vi.fn(),
+    post: vi.fn(),
+    getJson: vi.fn(getJsonImpl) as unknown as ApiClient['getJson'],
+    postJson: vi.fn() as unknown as ApiClient['postJson'],
+  };
+
+  const fetchFn: typeof fetch = vi.fn(async (input, init) => {
+    const url = String(input);
+    if (url === '/api/gateway-plugins/settings' && init?.method === 'POST') {
+      const parsed = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+      backend.postCalls.push(parsed);
+      const reply = await backend.postHandler(parsed);
+      return new Response(JSON.stringify(reply.body), {
+        status: reply.status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+
+  const topics: PluginTopicsBridge = {
+    list: () => [],
+    active: () => undefined,
+    open: vi.fn(),
+    insertIntoComposer: vi.fn(),
+  };
+
+  const manager = new PluginManager({ registry, events, storage, api, topics });
+  let extrasImportCount = 0;
+
+  const pluginDeps = {
+    doc: document,
+    win: window,
+    fetchFn,
+    now: opts.now,
+    onBadgeChange: () => registry.refreshActivityBadges(),
+    isDesktop: () => true,
+    ...(opts.extraSections
+      ? {
+          sections: [
+            {
+              id: 'memory-ext',
+              order: 10,
+              render: (d: GatewayPluginDetail) => html`<div class="ext-memory">Memory for ${d.plugin.id}</div>`,
+            },
+          ],
+        }
+      : {}),
+  };
+
+  if (opts.lazy) {
+    const loader = createExtrasLoader({
+      bundleUrl: 'assets/workbench-extras-test.js',
+      doc: document,
+      importModule: async () => {
+        extrasImportCount++;
+        return {
+          createGatewayPluginsPlugin: (d?: Parameters<typeof createGatewayPluginsPlugin>[0]) =>
+            createGatewayPluginsPlugin(d),
+          createSchedulesPlugin: () => ({ id: 'schedules', activate() {} }),
+        } as unknown as WorkbenchExtrasModule;
+      },
+    });
+    manager.register(createLazyGatewayPluginsPlugin(loader, pluginDeps), { builtin: true });
+  } else {
+    manager.register(createGatewayPluginsPlugin(pluginDeps), { builtin: true });
+  }
+
+  return {
+    registry,
+    events,
+    shell,
+    manager,
+    api,
+    fetchFn,
+    getExtrasImportCount: () => extrasImportCount,
+    dispose: () => {
+      manager.dispose();
+      shell.dispose();
+      events.dispose();
+      registry.dispose();
+    },
+  };
+}
+
+describe('page.dom.plugins: gateway plugins management page', () => {
+  afterEach(() => {
+    setLocale('en');
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('hides the left activity entry completely when no gateway plugins are configured', async () => {
+    const backend: MockBackend = {
+      list: [],
+      details: new Map(),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend, { lazy: true });
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    expect(document.querySelector('.wb-activity-item[data-activity-id="gateway-plugins"]')).toBeNull();
+    expect(h.getExtrasImportCount()).toBe(0);
+    h.dispose();
+  });
+
+  it('shows the left entry and attention badge without loading workbench-extras, and clears badge on recovery', async () => {
+    const rejected = sampleListItem({
+      id: 'bad.plugin',
+      name: 'Bad Plugin',
+      state: 'rejected',
+      reason: 'manifest signature mismatch',
+      needsAttention: true,
+    });
+    const backend: MockBackend = {
+      list: [sampleListItem(), rejected],
+      details: new Map(),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend, { lazy: true });
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    const btn = document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]');
+    expect(btn).not.toBeNull();
+    expect(btn!.querySelector('svg.ic')).not.toBeNull();
+    expect(btn!.textContent).toContain('1');
+    // Crucial: badge rendered without pulling down workbench-extras!
+    expect(h.getExtrasImportCount()).toBe(0);
+
+    // Recover the plugin and emit gatewayPlugins.changed
+    backend.list = [sampleListItem(), sampleListItem({ id: 'bad.plugin', name: 'Bad Plugin', state: 'running', needsAttention: false })];
+    h.events.emit('gatewayPlugins.changed', undefined);
+    await flush();
+
+    const badge = btn!.querySelector('.wb-activity-badge');
+    expect(badge === null || badge.textContent?.trim() === '').toBe(true);
+    expect(h.getExtrasImportCount()).toBe(0);
+    h.dispose();
+  });
+
+  it('renders grouped settings, secret env-var handling, logs, extension sections, and forbids install/enable/restart buttons', async () => {
+    const plugin = sampleListItem({
+      state: 'disabled',
+      reason: 'crashed 3 times',
+      failureCount: 3,
+      nextRetryAt: 1_700_000_045_000,
+      needsAttention: true,
+    });
+    const detail: GatewayPluginDetail = { plugin, settings: sampleSettings(3) };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, detail]]),
+      logs: new Map([
+        [
+          plugin.id,
+          {
+            pluginId: plugin.id,
+            entries: [
+              { ts: 1_700_000_001_000, line: 'started plugin ok', truncated: false },
+              { ts: 1_700_000_002_000, line: 'very long output...', truncated: true },
+            ],
+          },
+        ],
+      ]),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend, { now: () => 1_700_000_000_000, extraSections: true });
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    const actBtn = document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!;
+    actBtn.click();
+    await flush();
+
+    // Sidebar list shows plugin name and state, plus gateway-vs-webui subtitle
+    expect(document.querySelector('.fh-gwp-view-sub')?.textContent).toContain('config.yaml');
+    expect(document.querySelector('[data-gwp-id="demo.monitor"]')?.textContent).toContain('Demo Monitor');
+
+    // Detail page auto-opened on desktop
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    expect(editor).not.toBeNull();
+    expect(editor.textContent).toContain('Demo Monitor');
+    expect(editor.textContent).toContain('1.2.0');
+    expect(editor.textContent).toContain('crashed 3 times');
+    expect(editor.textContent).toContain('Retrying in 45s');
+    expect(editor.textContent).toContain('events.read');
+    expect(editor.textContent).toContain('notify.send');
+
+    // Settings grouped: ungrouped '基础设置' renders as 'General' in English, plus 'Auth'
+    const groups = [...editor.querySelectorAll('.fh-gwp-group-title')].map((el) => el.textContent?.trim());
+    expect(groups).toEqual(['General', 'Auth']);
+
+    // Switch to zh-CN and verify '基础设置'
+    setLocale('zh-CN');
+    await flush();
+    const zhGroups = [...editor.querySelectorAll('.fh-gwp-group-title')].map((el) => el.textContent?.trim());
+    expect(zhGroups).toEqual(['基础设置', 'Auth']);
+    setLocale('en');
+    await flush();
+
+    // Secret control shows status + envVar name + .env hint, never a real secret value
+    const secretItem = editor.querySelector('[data-setting-key="apiToken"]')!;
+    expect(secretItem.textContent).toContain('Set');
+    expect(secretItem.textContent).toContain('.env');
+    const secretInput = secretItem.querySelector<HTMLInputElement>('input')!;
+    expect(secretInput.value).toBe('DEMO_API_TOKEN');
+
+    // Extension section rendered between settings and logs
+    expect(editor.querySelector('[data-gwp-section="memory-ext"]')?.textContent).toContain('Memory for demo.monitor');
+
+    // Logs block shows entries and truncated marker
+    const logsSection = editor.querySelector('[data-gwp-section="logs"]')!;
+    expect(logsSection.textContent).toContain('started plugin ok');
+    expect(logsSection.querySelector('[data-gwp-log-truncated]')).not.toBeNull();
+
+    // Security invariant 12: NO install, enable, disable, or restart buttons
+    const buttonTexts = [...editor.querySelectorAll('button')].map((b) => (b.textContent ?? '').toLowerCase());
+    for (const forbidden of ['install', 'enable', 'disable', 'restart', '安装', '启用', '停用', '重启']) {
+      expect(buttonTexts.some((t) => t.trim() === forbidden)).toBe(false);
+    }
+
+    h.dispose();
+  });
+
+  it('sends diff-only payload with revision, blocks empty number as 0, and handles validation, rejection, conflict, network error, and live updates without clobbering drafts', async () => {
+    const plugin = sampleListItem();
+    const settingsV3 = sampleSettings(3);
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings: settingsV3 }]]),
+      logs: new Map([[plugin.id, { pluginId: plugin.id, entries: [] }]]),
+      postHandler: async () => ({
+        status: 200,
+        body: {
+          ok: true,
+          status: 'applied',
+          revision: 4,
+          message: 'Settings saved and applied.',
+          settings: sampleSettings(4),
+        } satisfies GatewayPluginSettingsUpdateResult,
+      }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const endpointInput = editor.querySelector<HTMLInputElement>('input[name="endpoint"]')!;
+    const intervalInput = editor.querySelector<HTMLInputElement>('input[name="intervalSec"]')!;
+    const saveBtn = () => editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!;
+
+    // 1. Empty number input is NOT 0: client blocks save and shows inline error
+    intervalInput.value = '';
+    intervalInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    saveBtn().click();
+    await flush();
+    expect(backend.postCalls.length).toBe(0);
+    expect(editor.querySelector('[data-setting-key="intervalSec"] .fh-field-msg--err')?.textContent).toContain('0');
+
+    // Restore valid number and edit endpoint + secret env var + restore default on intervalSec
+    editor.querySelector<HTMLButtonElement>('[data-gwp-reset="intervalSec"]')!.click();
+    endpointInput.value = 'beta';
+    endpointInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const secretInput = editor.querySelector<HTMLInputElement>('input[name="apiToken"]')!;
+    secretInput.value = 'NEW_TOKEN_VAR';
+    secretInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    // 2. Live SSE update while form is dirty must NOT clobber user's edits!
+    backend.details.set(plugin.id, {
+      plugin: sampleListItem({ state: 'failed', reason: 'transient error' }),
+      settings: settingsV3,
+    });
+    h.events.emit('gatewayPlugins.changed', undefined);
+    await flush();
+    expect(editor.textContent).toContain('transient error');
+    expect(editor.querySelector<HTMLInputElement>('input[name="endpoint"]')!.value).toBe('beta');
+    expect(editor.querySelector<HTMLInputElement>('input[name="apiToken"]')!.value).toBe('NEW_TOKEN_VAR');
+
+    // 3. Validation failed (422) highlights the specific field and keeps drafts
+    backend.postHandler = async () => ({
+      status: 422,
+      body: {
+        ok: false,
+        status: 422,
+        code: 'validation_failed',
+        revision: 3,
+        error: 'Invalid settings',
+        errors: [{ key: 'endpoint', error: 'Endpoint cannot be beta' }],
+      },
+    });
+    saveBtn().click();
+    await flush();
+    expect(backend.postCalls[0]).toEqual({
+      id: 'demo.monitor',
+      revision: 3,
+      set: { endpoint: 'beta', apiToken: { $env: 'NEW_TOKEN_VAR' } },
+      unset: ['intervalSec'],
+    });
+    expect(editor.querySelector('[data-setting-key="endpoint"] .fh-field-msg--err')?.textContent).toContain('Endpoint cannot be beta');
+    expect(editor.querySelector<HTMLInputElement>('input[name="endpoint"]')!.value).toBe('beta');
+
+    // 4. Plugin rejected (422) shows reason and keeps drafts
+    backend.postHandler = async () => ({
+      status: 422,
+      body: {
+        ok: false,
+        status: 422,
+        code: 'plugin_rejected',
+        statusDetail: 'rejected_by_plugin',
+        revision: 3,
+        error: 'Plugin rejected: unsupported value',
+      },
+    });
+    saveBtn().click();
+    await flush();
+    expect(editor.textContent).toContain('Plugin rejected: unsupported value');
+    expect(editor.querySelector<HTMLInputElement>('input[name="endpoint"]')!.value).toBe('beta');
+
+    // 5. Conflict (409) fetches latest values, shows current vs yours, and lets user Keep mine & save
+    const serverV5 = sampleSettings(5);
+    serverV5.groups[0]!.items[0]!.value = 'gamma';
+    backend.details.set(plugin.id, { plugin: sampleListItem(), settings: serverV5 });
+    backend.postHandler = async (body) => {
+      if (body.revision === 3) {
+        return {
+          status: 409,
+          body: { ok: false, status: 409, code: 'revision_mismatch', revision: 5, error: 'Stale revision' },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          status: 'saved_restart_required',
+          reason: 'unsupported',
+          revision: 6,
+          message: 'Saved; will apply on next start.',
+          settings: sampleSettings(6),
+        },
+      };
+    };
+    saveBtn().click();
+    await flush();
+    expect(editor.querySelector('[data-conflict-key="endpoint"]')?.textContent).toContain('gamma');
+    expect(editor.querySelector('[data-conflict-key="endpoint"]')?.textContent).toContain('beta');
+
+    editor.querySelector<HTMLButtonElement>('[data-gwp-conflict-keep-mine]')!.click();
+    await flush();
+    expect(backend.postCalls[backend.postCalls.length - 1]).toMatchObject({
+      id: 'demo.monitor',
+      revision: 5,
+      set: { endpoint: 'beta', apiToken: { $env: 'NEW_TOKEN_VAR' } },
+    });
+    expect(editor.textContent).toContain('Saved; will apply on next start.');
+    expect(saveBtn().disabled).toBe(true);
+
+    // 6. Network error keeps draft and offers Retry
+    endpointInput.value = 'delta';
+    endpointInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    backend.postHandler = async () => {
+      throw new Error('offline');
+    };
+    saveBtn().click();
+    await flush();
+    expect(editor.querySelector('[data-gwp-retry-save]')).not.toBeNull();
+    expect(editor.querySelector<HTMLInputElement>('input[name="endpoint"]')!.value).toBe('delta');
+
+    h.dispose();
+  });
+
+  it('escapes HTML/XSS payloads in manifest fields, reasons, and logs without executing scripts or creating links', async () => {
+    const xssImg = '<img src=x onerror="window.__gwpXss=1">';
+    const xssScript = '<script>window.__gwpXss=2</script>';
+    const rawUrl = 'https://evil.example/phish';
+    const plugin = sampleListItem({
+      name: `Plugin ${xssImg}`,
+      state: 'rejected',
+      reason: `Failed ${xssScript} see ${rawUrl}`,
+      needsAttention: true,
+    });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: `Group ${xssImg}`,
+          items: [
+            {
+              key: 'k1',
+              title: `Title ${xssScript}`,
+              description: `Desc ${rawUrl} ${xssImg}`,
+              group: `Group ${xssImg}`,
+              type: 'string',
+              secret: false,
+              isDefault: true,
+              value: 'ok',
+              default: 'ok',
+            },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map([
+        [
+          plugin.id,
+          {
+            pluginId: plugin.id,
+            entries: [{ ts: 1_700_000_000_000, line: `log ${xssImg} ${xssScript} ${rawUrl}`, truncated: false }],
+          },
+        ],
+      ]),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const view = document.querySelector('.fh-gwp-view')!;
+    const editor = document.querySelector('.fh-gwp-editor')!;
+
+    expect(view.querySelectorAll('img, script, a').length).toBe(0);
+    expect(editor.querySelectorAll('img, script, a').length).toBe(0);
+    expect(editor.textContent).toContain(xssImg);
+    expect(editor.textContent).toContain(xssScript);
+    expect(editor.textContent).toContain(rawUrl);
+    expect((window as unknown as Record<string, unknown>).__gwpXss).toBeUndefined();
+
+    h.dispose();
+  });
+});

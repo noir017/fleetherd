@@ -1,6 +1,7 @@
 import { combineDisposables, type Disposable } from '../base/lifecycle.js';
 import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
+import type { GatewayPluginsPluginDeps } from '../features/gateway-plugins/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
 import type { IteratePluginDeps } from '../features/iterate/types.js';
 import { createNotificationsPlugin, type NotificationsPluginDeps } from '../features/notifications/index.js';
@@ -20,6 +21,7 @@ import {
   createExtrasLoader,
   createLazyChangesPlugin,
   createLazyFilesPlugin,
+  createLazyGatewayPluginsPlugin,
   createLazyHistoryPlugin,
   createLazyIteratePlugin,
   createLazyPalettePlugin,
@@ -40,6 +42,7 @@ export const BUILTIN_PLUGIN_IDS = [
   'iterate',
   'reviews',
   'skills',
+  'gateway-plugins',
   'notifications',
   'settings',
   'changes',
@@ -68,6 +71,7 @@ export interface BuiltinPluginsDeps {
   readonly iterate?: IteratePluginDeps;
   readonly reviews?: ReviewsPluginDeps;
   readonly skills?: SkillsPluginDeps;
+  readonly gatewayPlugins?: GatewayPluginsPluginDeps;
   readonly notifications?: NotificationsPluginDeps;
   readonly settings: SettingsPluginDeps;
   readonly changes?: ChangesPluginDeps;
@@ -91,6 +95,7 @@ export function createDefaultBuiltinPluginFactories(
     iterate: () => createLazyIteratePlugin(loader, deps.iterate),
     reviews: () => createLazyReviewsPlugin(loader, deps.reviews),
     skills: () => createLazySkillsPlugin(loader, deps.skills),
+    'gateway-plugins': () => createLazyGatewayPluginsPlugin(loader, deps.gatewayPlugins),
     notifications: () => createNotificationsPlugin(deps.notifications),
     settings: () => createLazySettingsPlugin(loader, deps.settings),
     changes: () => createLazyChangesPlugin(loader, deps.changes),
