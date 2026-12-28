@@ -100,7 +100,7 @@ export function registerReverseCommand(
   cmd.action((...args: unknown[]) => {
     args.pop(); // command object
     const opts = (args.pop() ?? {}) as Record<string, unknown>;
-    const positionals = args.filter((a): a is string => typeof a === 'string');
+    const positionals = args.flatMap((a) => (Array.isArray(a) ? a : [a])).filter((a): a is string => typeof a === 'string');
     const matched = spec.stdin ? matchStdinTargets(spec.stdin, positionals, opts) : [];
     if (matched.length > 0) {
       return resolveStdin(matched, positionals, opts, stdin).then((r) => run(spec.build(r.positionals, r.opts)));

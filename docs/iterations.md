@@ -525,6 +525,13 @@ sets one up with the same options, `iterate start <id>` and `iterate resume <id>
 - **Never**: those that pick, do and check the jobs, and their sub-agents; agents that come in through the
   [MCP entrance](external-mcp.md); plugins; private agents. The main agent changes its own iteration alone.
 
+When `delegation.confirm` is `false`, the same eligible agents can also run the panel operations `iterate accept <n…>`,
+`iterate refuse <n> <reason>`, `iterate back <n> <text>`, `iterate skip [n] [reason]`, `iterate go [n]`, and `iterate after`
+(passing `--id <id>` outside the main topic; `-` reads the reason or instructions from stdin for `refuse`, `back`, and `skip`).
+Under `delegation.confirm: true` or `'first'`, or from an external coordination topic, these six commands are refused without a card.
+Each run posts a record in the main topic without waking the main agent, and agent-supplied reasons or rework instructions are kept
+on the job record without being recorded as your words.
+
 The main topic gets a line for each change: which agent, from which topic, and what became what. The main agent is not
 woken by it.
 
@@ -539,8 +546,8 @@ once it has finished what it is saying.
 
 In that topic the main agent can put a job on the list, move one, cross off one that an agent added or a scheduled task sent, pause, ask you
 something and suggest another direction. [When you ask it to](#having-an-agent-change-it) it changes the settings, starts
-and goes on. Under `delegation.confirm: false` it can also cross off entries you added or routines (with a reason); under `true` or `'first'` it cannot. It cannot take or decline a finished job,
-set a time or a routine, clear or delete anything: those are yours, on the page. An agent that cannot run commands
+and goes on. Under `delegation.confirm: false` it can also cross off entries you added or routines (with a reason) and run `accept`, `refuse`, `back`, `skip`, `go`, and `after` via CLI commands; under `true` or `'first'` it cannot. It cannot change the direction directly,
+set a time or a routine, clear, end, or delete anything: those are yours, on the page. An agent that cannot run commands
 does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
 it only shows you further up is not done.
 

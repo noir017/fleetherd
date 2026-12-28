@@ -107,11 +107,11 @@ export type IterateEvent =
   /** The person clears the main agent's talk with them, or has a draft begun again; `done`: with `/clear`, which did it already. Answer: `renewed`. */
   | { type: 'clear'; done?: true }
   /** `n` here and below, for one of a job's two desks: that job. Without it the one there is; where there are several it is none. */
-  | { type: 'skip'; n?: number; reason?: string }
+  | { type: 'skip'; n?: number; reason?: string; byAgent?: true }
   | { type: 'accept'; n: number }
-  | { type: 'refuse'; n: number; reason: string }
+  | { type: 'refuse'; n: number; reason: string; byAgent?: true }
   /** Not as it is: one that waits for the person goes back to its worker with what they say. */
-  | { type: 'back'; n: number; text: string }
+  | { type: 'back'; n: number; text: string; byAgent?: true }
   | { type: 'direction'; text: string }
   /** The answer to a suggested direction; any other question is put aside. */
   | { type: 'dismiss'; ask: number; agree: boolean }
@@ -285,7 +285,7 @@ const ON: Handlers = {
   skip: (d, ev) => {
     const item = onLine(d.it, ev.n);
     if (!item) return;
-    if (ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
+    if (ev.reason && !ev.byAgent) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
     drop(d, item, 'skipped', ev.reason);
   },
   accept: (d, ev) => {
@@ -300,7 +300,7 @@ const ON: Handlers = {
   refuse: (d, ev) => {
     const item = waitingItems(d.it).find((i) => i.n === ev.n);
     if (!item) return;
-    said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
+    if (!ev.byAgent) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
     waitOver(item, d.now);
     takeOff(d.it, item);
     record(d, item, 'refused', ev.reason);
@@ -310,7 +310,7 @@ const ON: Handlers = {
   back: (d, ev) => {
     const item = waitingItems(d.it).find((i) => i.n === ev.n);
     if (!item) return;
-    said(d, { at: d.now, text: ev.text, role: 'worker', about: { kind: 'item', n: item.n } });
+    if (!ev.byAgent) said(d, { at: d.now, text: ev.text, role: 'worker', about: { kind: 'item', n: item.n } });
     waitOver(item, d.now);
     Object.assign(item, withAdded(item, ev.text), { shelf: 'rework', rework: 'back', note: clip(ev.text, ITERATE.noteChars), redo: clip(ev.text, ITERATE.noteChars), sentBack: 0, conflicts: 0, rechecks: 0 });
     // Should nothing come of it they have this one again, which they could have taken.

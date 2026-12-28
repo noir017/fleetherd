@@ -188,6 +188,16 @@ for it, as below. What keeps it that narrow:
   such as what goes in by itself or what every check has to do, or start an iteration they had set up. It cannot get at a command or do away with
   the checks without their tap, and the main topic says what was done. Do not add a fifth to the four, do not have a tap count for the next
   one, and do not take a scheduled run's or another agent's word that the person asked (`daemon/iterate-asked.test.ts`).
+- Decided with the operator on 2026-12-27, when `delegation.confirm` is `false`, an own agent (or a trusted MCP caller in a
+  hosted topic) may also run `iterate accept <n…> | refuse <n> <reason> | back <n> <text> | skip [n] [reason] | go [n] | after`
+  (with `--id <id>` outside the main topic; `daemon/iterate-asked.ts`, reusing `performPanelOp` in `daemon/iterate-panel.ts`).
+  Under `delegation.confirm: true` or `'first'`, and from any external coordination topic (`Leave.outside`), these six commands
+  are refused without showing a card (`refuse.persons`), even in a person-initiated turn. Worker, reviewer, picker, their
+  sub-agents, unhosted external callers, plugins, private agents, and another iteration's main agent are always refused.
+  Every execution posts a record in the main topic without waking the main agent, and agent-supplied reasons or instructions
+  for `refuse`, `back`, and `skip` are kept on the job/record (`byAgent: true`) without entering `it.words`. Reply-end code
+  blocks remain refused (`refuse.command`). Changing direction, answering asks, scheduling/routines, per-job verify toggles,
+  clearing, ending, deleting, and `dailyTokenBudget` remain on the web UI alone.
 - The list of jobs is the one thing both write (decided with the operator on 2026-12-24). In the topic where the
   person talks to it the main agent may add a job, put them in order, cross one off and pause
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`

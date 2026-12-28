@@ -447,6 +447,20 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('iterate-start'), id: z.string().min(1).max(40).optional() }).strict(),
   z.object({ kind: z.literal('iterate-resume'), id: z.string().min(1).max(40).optional() }).strict(),
+  z
+    .object({
+      kind: z.literal('iterate-op'),
+      id: z.string().min(1).max(40).optional(),
+      op: z.discriminatedUnion('op', [
+        z.object({ op: z.literal('accept'), items: z.array(z.number().int().positive().max(99_999)).min(1).max(100) }).strict(),
+        z.object({ op: z.literal('refuse'), item: z.number().int().positive().max(99_999), reason: z.string().min(1).max(60_000) }).strict(),
+        z.object({ op: z.literal('back'), item: z.number().int().positive().max(99_999), text: z.string().min(1).max(60_000) }).strict(),
+        z.object({ op: z.literal('skip'), item: z.number().int().positive().max(99_999).optional(), reason: z.string().max(60_000).optional() }).strict(),
+        z.object({ op: z.literal('go'), item: z.number().int().positive().max(99_999).optional() }).strict(),
+        z.object({ op: z.literal('after') }).strict(),
+      ]),
+    })
+    .strict(),
   z.object({ kind: z.literal('iterate-jobs'), id: z.string().min(1).max(40).optional(), n: z.number().int().positive().max(99_999).optional() }).strict(),
   z.object({ kind: z.literal('task-status'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-stop'), topic: z.string().min(1).max(200) }).strict(),
@@ -665,6 +679,7 @@ export type IpcAction =
   | { kind: 'iterate-set'; id?: string; typed: IterateTyped }
   | { kind: 'iterate-new'; dir: string; host?: string; direction?: string; inPlace?: true; typed: IterateTyped }
   | { kind: 'iterate-start' | 'iterate-resume'; id?: string }
+  | { kind: 'iterate-op'; id?: string; op: IterateOp }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
   | { kind: 'sessions-search'; query: string; agent?: string; days?: number; limit?: number; tools?: boolean }
@@ -914,8 +929,17 @@ export interface TaskRow {
  */
 export type TaskVerdict = 'pass' | 'nits' | 'changes';
 
+/** Panel operations an agent may invoke via `fleetherd iterate` when `delegation.confirm` is `false`. */
+export type IterateOp =
+  | { op: 'accept'; items: number[] }
+  | { op: 'refuse'; item: number; reason: string }
+  | { op: 'back'; item: number; text: string }
+  | { op: 'skip'; item?: number; reason?: string }
+  | { op: 'go'; item?: number }
+  | { op: 'after' };
+
 /** What an agent does with an iteration for the person who asked for it. */
-export type IterateAskedAction = Extract<IpcAction, { kind: 'iterate-set' | 'iterate-new' | 'iterate-start' | 'iterate-resume' }>;
+export type IterateAskedAction = Extract<IpcAction, { kind: 'iterate-set' | 'iterate-new' | 'iterate-start' | 'iterate-resume' | 'iterate-op' }>;
 /** Cross-topic list action (`add|move|decline|pause --id <id>`) handled through the asked-for confirmation path. */
 export type IterateListAskedAction = Extract<IpcAction, { kind: 'iterate-hand-in' }> & { id: string };
 

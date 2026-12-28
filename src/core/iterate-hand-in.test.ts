@@ -96,6 +96,16 @@ describe('a word that is no command', () => {
       expect(error(['verdict', word], 'x'), word).toContain(`not "${word.toLowerCase()}"`);
     }
   });
+
+  it('refuses panel-op commands in reply-end blocks with refuse.command, and unopened ones with refuse.persons', () => {
+    for (const word of ['accept', 'refuse', 'back', 'skip', 'go', 'after']) {
+      expect(error([word, '1'], 'x'), word).toMatch(/is not done from a block.*only as a command/);
+      expect(error([word, '1'], 'x'), word).not.toMatch(/there is no `iterate/);
+    }
+    for (const word of ['delete', 'end', 'clear', 'direction', 'when', 'routine', 'verify']) {
+      expect(error([word, '1'], 'x'), word).toMatch(/there is no `iterate \w+`/);
+    }
+  });
 });
 
 describe('what is not to be done', () => {

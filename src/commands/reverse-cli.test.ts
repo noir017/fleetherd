@@ -489,3 +489,44 @@ describe('the quick reference on the help pages', () => {
     }
   });
 });
+
+describe('iterate panel operations on the command line', () => {
+  const iterateSpec = REVERSE_COMMANDS.find((c) => c.usage.startsWith('iterate'))!;
+  const piped = (text: string): StdinInput => ({ isTTY: false, read: async () => text });
+
+  it('accepts variadic job numbers and reads stdin `-` for refuse, back, and skip', async () => {
+    expect(parse(['iterate', 'accept', '1', '2', '3', '4', '--id', 'a1b2c3'], iterateSpec)).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'accept', items: [1, 2, 3, 4] },
+    });
+    const body = 'line one\nline two';
+    expect(await parseAsync(['iterate', 'refuse', '12', '-', '--id', 'a1b2c3'], iterateSpec, piped(body))).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'refuse', item: 12, reason: body },
+    });
+    expect(await parseAsync(['iterate', 'back', '12', '-'], iterateSpec, piped(body))).toEqual({
+      kind: 'iterate-op',
+      op: { op: 'back', item: 12, text: body },
+    });
+    expect(await parseAsync(['iterate', 'skip', '12', '-'], iterateSpec, piped(body))).toEqual({
+      kind: 'iterate-op',
+      op: { op: 'skip', item: 12, reason: body },
+    });
+    expect(await parseAsync(['iterate', 'skip', '-'], iterateSpec, piped(body))).toEqual({
+      kind: 'iterate-op',
+      op: { op: 'skip', reason: body },
+    });
+    expect(parse(['iterate', 'go', '12', '--id', 'a1b2c3'], iterateSpec)).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'go', item: 12 },
+    });
+    expect(parse(['iterate', 'after', '--id', 'a1b2c3'], iterateSpec)).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'after' },
+    });
+  });
+});
