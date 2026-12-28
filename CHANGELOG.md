@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-28
+
 ### Added
 
 - **A job sent back for changes no longer loses the commits it had.** When the worker of a job that went back (a failed check, a broken merge, a conflict) ended without a new commit, the job was closed as "no changes made" and left the list, finished work and all. It now goes on once in a fresh conversation, on a clean copy of what was committed; if that brings nothing either, it waits under **Needs you** with its commit, and you can have it done again, send it back with a word, or drop it.
