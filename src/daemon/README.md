@@ -132,7 +132,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `host-availability.ts` | Which hosts can be reached now: a TCP connect to each ssh port every minute (`remote/reachable.ts`), offline after two failures in a row, a live connection taken as proof. `Daemon.pushOfflineMachines` turns it into `OfflineMachine`s (`core/agent-menu.ts` offlinePlaces) for `TopicPresence.setOfflineMachines` and the `/agent` menu |
 | `workbench-wiring.ts` | Wires `WorkbenchHost` lookup and panel hooks (`attachWorkbench`) at daemon startup, enforcing opt-in gates for `files.enabled` and `instructions.enabled` (security invariants 9 & 10) |
 | `agent-renames.ts` | `agent-renames.json`: new ids for agents, applied at startup to config.yaml, `conversations.json` and `schedules.json` together (after backing them up), because an id is also the key each conversation and task remembers its agent by |
-| `plugins/` | Gateway plugin runtime modules (`protocol.ts`: v1 wire protocol constants/schemas; `manifest.ts`: `fleetherd-gateway-plugin.json` validation; `trusted.ts`: opt-in `plugins:` trust/directory resolution and `doctor` check; processes not spawned yet) |
+| `plugins/` | Gateway plugin runtime modules (`protocol.ts`: v1 wire protocol constants/schemas; `frames.ts`: bounded stdio NDJSON frame transport with separated stderr logging; `manifest.ts`: `fleetherd-gateway-plugin.json` validation; `trusted.ts`: opt-in `plugins:` trust/directory resolution and `doctor` check; processes not spawned yet) |
 
 ## Inbound flow
 
