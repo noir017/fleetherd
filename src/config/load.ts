@@ -205,16 +205,66 @@ export function readConfig(): ReadConfig {
   };
 }
 
-/** Read the existing raw config object (before schema defaults); undefined if missing or unparseable. Used by setup to merge. */
-export function readRawConfigIfExists(): Record<string, unknown> | undefined {
+export type RawConfigReadResult =
+  | { status: 'missing'; path: string }
+  | { status: 'ok'; path: string; raw: Record<string, unknown> }
+  | { status: 'error'; path: string; reason: 'unreadable' | 'invalid_yaml' | 'not_object'; detail?: string };
+
+/**
+ * Inspect the raw config file without expanding `${VAR}` templates or applying schema defaults.
+ * Distinguishes a missing file from an unreadable, syntactically broken, or non-mapping file so
+ * interactive writers (`fleetherd setup`) never mistake a damaged config for a fresh install.
+ */
+export function readRawConfigStatus(): RawConfigReadResult {
   const p = configPath();
-  if (!fs.existsSync(p)) return undefined;
+  let text: string;
   try {
-    const raw = parse(fs.readFileSync(p, 'utf8'));
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
-  } catch {
-    return undefined;
+    text = fs.readFileSync(p, 'utf8');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException | undefined)?.code;
+    const msg = secrets.redact(e instanceof Error ? e.message : String(e));
+    if (code === 'ENOENT') {
+      // A broken symlink reports ENOENT on readFileSync, but the entry itself exists on disk.
+      try {
+        fs.lstatSync(p);
+        return { status: 'error', path: p, reason: 'unreadable', detail: msg };
+      } catch {
+        return { status: 'missing', path: p };
+      }
+    }
+    return { status: 'error', path: p, reason: 'unreadable', detail: msg };
   }
+  let raw: unknown;
+  try {
+    raw = parse(text);
+  } catch (e) {
+    // Keep only the first line of YAMLParseError: subsequent lines quote raw source from config.yaml,
+    // which may contain plaintext tokens (security invariant 4).
+    const firstLine = (e instanceof Error ? e.message : String(e)).split('\n')[0]?.replace(/:\s*$/, '') ?? '';
+    return { status: 'error', path: p, reason: 'invalid_yaml', detail: secrets.redact(firstLine) };
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { status: 'error', path: p, reason: 'not_object' };
+  }
+  return { status: 'ok', path: p, raw: raw as Record<string, unknown> };
+}
+
+/** Read the existing raw config object (before schema defaults); undefined if missing or unparseable. */
+export function readRawConfigIfExists(): Record<string, unknown> | undefined {
+  const res = readRawConfigStatus();
+  return res.status === 'ok' ? res.raw : undefined;
+}
+
+/**
+ * Copy the raw bytes of the config file to `<file>.bak` with owner-only (`0o600`) permissions.
+ * Copies raw bytes directly without parsing or expanding `${VAR}` templates (security invariant 4).
+ */
+export function backupConfigFile(src = configPath()): string {
+  const backupPath = `${src}.bak`;
+  const rawBytes = fs.readFileSync(src);
+  fs.writeFileSync(backupPath, rawBytes, { mode: 0o600 });
+  fs.chmodSync(backupPath, 0o600); // writeFileSync's mode is ignored when overwriting an existing file.
+  return backupPath;
 }
 
 /** Persist the slim user config as a FULL rewrite (drops comments; used by `doctor --migrate-config`). */

@@ -18,8 +18,12 @@ export const en = {
   // Setup wizard (setup.ts)
   'setup.prompt.locale': 'Language / 语言:',
   'setup.foundV0': 'Found a v0 config; it will be upgraded to the v1 `platforms:` format on save.',
-  'setup.existingConfig': 'Found an existing config at {path}. The wizard only updates the chosen platform/agents/routing/scope/allowFrom; any other hand-edited settings are preserved. Continue?',
+  'setup.existingConfig': 'Found an existing config at {path}. The wizard updates the chosen platform and preserves existing agents, routing, scope, allowlist, and other settings by default (a .bak backup is saved first). Continue?',
   'setup.cancelled': 'Cancelled.',
+  'setup.error.unreadable': 'Cannot read existing config at {path}: {detail}. Fix or remove it before running `fleetherd setup`.',
+  'setup.error.invalidYaml': 'Existing config at {path} is not valid YAML ({detail}). Fix or back it up manually before running `fleetherd setup`.',
+  'setup.error.notObject': 'Existing config at {path} is empty or not a YAML mapping object. Fix or remove it before running `fleetherd setup`.',
+  'setup.error.backupFailed': 'Failed to back up existing config to {path}: {detail}. Original config was not modified.',
 
   'setup.platformNote.slack': 'Note: defaults to ws (Socket Mode). To use protocol=http (Events API), edit the yaml and also set signing.',
   'setup.platformNote.lark': 'Note: edit the yaml to change endpoint (feishu/lark) or protocol (ws/http) if needed.',
@@ -48,6 +52,7 @@ export const en = {
   'setup.scope.shared': 'Single shared session',
 
   'setup.prompt.harness': 'Agent harness (the coding agent to drive):',
+  'setup.harness.keepExisting': 'Keep existing agents and routing ({count} agent(s), default: {defaultAgent})',
   'setup.harness.claude': 'Claude (via claude-agent-acp)',
   'setup.harness.gemini': 'Gemini CLI (native ACP)',
   'setup.harness.codex': 'Codex',
@@ -61,6 +66,7 @@ export const en = {
   'setup.warn.noAllowlist': '⚠️  No allowlist set: anyone who can message the bot will be able to drive an agent with full tool access.',
 
   'setup.success.wrote': '✅ Wrote {path}',
+  'setup.success.backup': '📦 Backup saved at {backup}',
   'setup.success.advanced': 'Multi-agent setups, routing pipelines, multi-instance platforms, and ${VAR} secrets are advanced features — edit the yaml directly (see the README).',
   'setup.success.next': 'Next: run `fleetherd doctor` to self-check, then `fleetherd start` to launch the daemon.',
 
@@ -196,8 +202,12 @@ export const zhCN: DictOf<typeof en> = {
   // Setup wizard (setup.ts)
   'setup.prompt.locale': '语言 / Language:',
   'setup.foundV0': '发现 v0 格式配置；保存时将升级为 v1 的 `platforms:` 格式。',
-  'setup.existingConfig': '在 {path} 发现已有配置。向导仅更新所选平台/agents/routing/scope/allowFrom；其他手动修改的设置将保留。是否继续？',
+  'setup.existingConfig': '在 {path} 发现已有配置。向导将更新所选平台，并默认保留已有的 agent、路由、会话粒度、白名单及其他手动设置（写入前会先保存 .bak 备份）。是否继续？',
   'setup.cancelled': '已取消。',
+  'setup.error.unreadable': '无法读取已有配置文件 {path}：{detail}。请先修复或移除后再运行 `fleetherd setup`。',
+  'setup.error.invalidYaml': '已有配置文件 {path} 的 YAML 语法损坏（{detail}）。请先修复或手动备份后再运行 `fleetherd setup`。',
+  'setup.error.notObject': '已有配置文件 {path} 为空或不是配置对象。请先修复或移除后再运行 `fleetherd setup`。',
+  'setup.error.backupFailed': '无法将原配置备份至 {path}：{detail}。原配置文件未被修改。',
 
   'setup.platformNote.slack': '提示：默认使用 ws (Socket Mode)。若要使用 protocol=http (Events API)，请编辑 yaml 并配置 signing。',
   'setup.platformNote.lark': '提示：如需修改 endpoint (feishu/lark) 或 protocol (ws/http)，请编辑 yaml。',
@@ -226,6 +236,7 @@ export const zhCN: DictOf<typeof en> = {
   'setup.scope.shared': '所有交互共享单个会话',
 
   'setup.prompt.harness': 'Agent 驱动引擎（harness）：',
+  'setup.harness.keepExisting': '保留已有 agent 和路由（共 {count} 个 agent，默认：{defaultAgent}）',
   'setup.harness.claude': 'Claude (通过 claude-agent-acp)',
   'setup.harness.gemini': 'Gemini CLI (原生 ACP)',
   'setup.harness.codex': 'Codex',
@@ -239,6 +250,7 @@ export const zhCN: DictOf<typeof en> = {
   'setup.warn.noAllowlist': '⚠️  未设置白名单：任何能向 Bot 发消息的人都将能驱动具备完整工具权限的 agent。',
 
   'setup.success.wrote': '✅ 已写入 {path}',
+  'setup.success.backup': '📦 原配置已备份至 {backup}',
   'setup.success.advanced': '多 Agent 配置、路由管线、多平台实例及 ${VAR} 敏感变量为进阶功能 — 请直接编辑 yaml（详见 README）。',
   'setup.success.next': '下一步：运行 `fleetherd doctor` 进行自检，然后运行 `fleetherd start` 启动网关守护进程。',
 

@@ -2,9 +2,10 @@
 
 English | [简体中文](zh-CN/configuration.md)
 
-`~/.config/fleetherd/config.yaml`, or `--config <path>`. `fleetherd setup` writes a working one;
-this page covers what the wizard does not ask about — several agents, routing, more than one
-account per platform.
+`~/.config/fleetherd/config.yaml`, or `--config <path>`. `fleetherd setup` writes a working one
+(and when re-run on an existing config, backs it up to `config.yaml.bak` and preserves existing
+agents, routing, scope, and allowlist by default); this page covers what the wizard does not ask
+about — several agents, routing, more than one account per platform.
 
 ```yaml
 version: 1
