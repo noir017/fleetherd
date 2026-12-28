@@ -8,6 +8,7 @@ import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from '..
 import type { ApiClient } from '../../services/api.js';
 import { OverlayManager } from '../../services/overlays.js';
 import { StorageService, type StorageLike } from '../../services/storage.js';
+import { diffEditorPanelId } from '../changes/diff-helpers.js';
 import type { ComposerController } from './composer/types.js';
 import type { TopicEditorHandle, TopicPanelInitContext, TopicPanelRef } from './editor/index.js';
 import { createTopicPlugin, TOPIC_COMMANDS, TOPIC_EDITOR_KIND, TOPIC_PLUGIN_ID } from './plugin.js';
@@ -651,7 +652,16 @@ describe('features/topic/plugin', () => {
         ref: 'turn 5',
         source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=5' },
       },
-      { position: { referencePanel: 'topic-ed-42', direction: 'right' }, preview: false },
+      {
+        id: diffEditorPanelId({
+          topicId: 't-diff',
+          path: 'src/one.ts',
+          ref: 'turn 5',
+          source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=5' },
+        }),
+        position: { referencePanel: 'topic-ed-42', direction: 'right' },
+        preview: false,
+      },
     );
     expect(h.openEditor).toHaveBeenNthCalledWith(
       2,
@@ -662,7 +672,15 @@ describe('features/topic/plugin', () => {
         ref: 'turn 5',
         source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=5' },
       },
-      { preview: false },
+      {
+        id: diffEditorPanelId({
+          topicId: 't-diff',
+          path: 'src/two.ts',
+          ref: 'turn 5',
+          source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=5' },
+        }),
+        preview: false,
+      },
     );
 
     // Message context menu includes Quote reply and writes blockquote to composer.
@@ -875,6 +893,126 @@ describe('features/topic/plugin', () => {
       ._openMessageMenuFromAnchor;
     openViaAnchor.call(panel, '1:m1', moreBtn);
     expect(msgMenu.hidden).toBe(false);
+
+    panel.dispose();
+    h.manager.dispose();
+    h.registry.dispose();
+    h.events.dispose();
+    h.overlays.dispose();
+  });
+
+  it('reuses turn diff tabs on repeated opens, restores only closed ones, and keeps different turns/topics/workspace diffs separate', async () => {
+    const t1: TopicInfo = { id: 't-diff', title: 'Diff topic', lastAt: 1000, live: true };
+    const t2: TopicInfo = { id: 't-other', title: 'Other topic', lastAt: 900, live: true };
+    const h = makeHarness([t1, t2]);
+
+    let seq = 0;
+    const openTabs = new Map<string, { kind: string; input: unknown; opens: number }>();
+    h.openEditor.mockImplementation((kind: string, input: unknown, opts?: { readonly id?: string }) => {
+      const id = opts?.id ?? `editor:${kind}:${++seq}`;
+      const prev = openTabs.get(id);
+      openTabs.set(id, { kind, input, opens: (prev?.opens ?? 0) + 1 });
+    });
+
+    h.registry.registerEditor({
+      kind: 'diff',
+      title: () => 'Diff',
+      component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+    });
+
+    h.manager.register(createTopicPlugin({ registry: h.registry, overlays: h.overlays }), { builtin: true });
+    await h.manager.activate(TOPIC_PLUGIN_ID);
+
+    const panel = h.registry.getEditor(TOPIC_EDITOR_KIND)!.component() as TopicEditorHandle;
+    document.body.appendChild(panel.element);
+    panel.init({ topicId: 't-diff' }, makePanelInitContext('topic-ed-42').ctx);
+
+    const turn5OneId = diffEditorPanelId({
+      topicId: 't-diff',
+      path: 'src/one.ts',
+      ref: 'turn 5',
+      source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=5' },
+    });
+    const turn5TwoId = diffEditorPanelId({
+      topicId: 't-diff',
+      path: 'src/two.ts',
+      ref: 'turn 5',
+      source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=5' },
+    });
+    const turn6OneId = diffEditorPanelId({
+      topicId: 't-diff',
+      path: 'src/one.ts',
+      ref: 'turn 6',
+      source: { title: 'Turn 6 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=6' },
+    });
+    const otherTurn5OneId = diffEditorPanelId({
+      topicId: 't-other',
+      path: 'src/one.ts',
+      ref: 'turn 5',
+      source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-other&turn=5' },
+    });
+
+    const turn5Files = {
+      ok: true,
+      files: [
+        { path: 'src/one.ts', status: 'modified' },
+        { path: 'src/two.ts', status: 'added' },
+      ],
+    };
+
+    // 1. First open creates 2 diff tabs with stable IDs.
+    h.getJson.mockResolvedValueOnce(turn5Files);
+    expect(await h.registry.executeCommand(TOPIC_COMMANDS.openTurnDiff, { topicId: 't-diff', turn: 5 })).toBe(2);
+    expect([...openTabs.keys()]).toEqual([turn5OneId, turn5TwoId]);
+
+    // 2. Repeated open reuses the existing 2 diff tabs instead of opening duplicates.
+    h.getJson.mockResolvedValueOnce(turn5Files);
+    expect(await h.registry.executeCommand(TOPIC_COMMANDS.openTurnDiff, { topicId: 't-diff', turn: 5 })).toBe(2);
+    expect([...openTabs.keys()]).toEqual([turn5OneId, turn5TwoId]);
+    expect(openTabs.get(turn5OneId)?.opens).toBe(2);
+    expect(openTabs.get(turn5TwoId)?.opens).toBe(2);
+
+    // 3. Closing one tab and reopening restores only the missing tab.
+    openTabs.delete(turn5OneId);
+    expect([...openTabs.keys()]).toEqual([turn5TwoId]);
+    h.getJson.mockResolvedValueOnce(turn5Files);
+    expect(await h.registry.executeCommand(TOPIC_COMMANDS.openTurnDiff, { topicId: 't-diff', turn: 5 })).toBe(2);
+    expect(new Set(openTabs.keys())).toEqual(new Set([turn5OneId, turn5TwoId]));
+    expect(openTabs.size).toBe(2);
+    expect(openTabs.get(turn5OneId)?.opens).toBe(1);
+    expect(openTabs.get(turn5TwoId)?.opens).toBe(3);
+
+    // 4. Same file in a different turn opens its own separate tab with turn 6's fileUrl.
+    h.getJson.mockResolvedValueOnce({ ok: true, files: [{ path: 'src/one.ts', status: 'modified' }] });
+    expect(await h.registry.executeCommand(TOPIC_COMMANDS.openTurnDiff, { topicId: 't-diff', turn: 6 })).toBe(1);
+    expect(openTabs.size).toBe(3);
+    expect(openTabs.get(turn6OneId)?.input).toEqual({
+      topicId: 't-diff',
+      path: 'src/one.ts',
+      ref: 'turn 6',
+      source: { title: 'Turn 6 changes', fileUrl: '/api/turn-changes/file?t=t-diff&turn=6' },
+    });
+
+    // 5. Same file and same turn number in another topic opens its own separate tab.
+    h.getJson.mockResolvedValueOnce({ ok: true, files: [{ path: 'src/one.ts', status: 'modified' }] });
+    expect(await h.registry.executeCommand(TOPIC_COMMANDS.openTurnDiff, { topicId: 't-other', turn: 5 })).toBe(1);
+    expect(openTabs.size).toBe(4);
+    expect(openTabs.get(otherTurn5OneId)?.input).toEqual({
+      topicId: 't-other',
+      path: 'src/one.ts',
+      ref: 'turn 5',
+      source: { title: 'Turn 5 changes', fileUrl: '/api/turn-changes/file?t=t-other&turn=5' },
+    });
+
+    // 6. Normal working-tree and commit diffs for the same path do not collide with turn diffs.
+    const workingId = diffEditorPanelId({ topicId: 't-diff', path: 'src/one.ts', mode: 'working' });
+    const commitId = diffEditorPanelId({ topicId: 't-diff', path: 'src/one.ts', sha: 'deadbeef' });
+    h.registry.openEditor('diff', { topicId: 't-diff', path: 'src/one.ts', mode: 'working' }, { id: workingId });
+    h.registry.openEditor('diff', { topicId: 't-diff', path: 'src/one.ts', sha: 'deadbeef' }, { id: commitId });
+    expect(openTabs.size).toBe(6);
+    expect(new Set(openTabs.keys())).toEqual(
+      new Set([turn5OneId, turn5TwoId, turn6OneId, otherTurn5OneId, workingId, commitId]),
+    );
 
     panel.dispose();
     h.manager.dispose();
