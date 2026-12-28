@@ -1,0 +1,24 @@
+{
+  "id": "06-malformed-json",
+  "description": "Malformed JSON replies with -32700 (id: null) and closes the connection.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{not valid json"
+    }
+  ],
+  "expect": {
+    "connection": "closed",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32700 }
+      }
+    ]
+  }
+}

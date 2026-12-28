@@ -1,0 +1,18 @@
+{
+  "id": "08-unknown-notification",
+  "description": "An unknown notification is silently ignored and keeps the connection open.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"future.event\",\"params\":{\"n\":1}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": []
+  }
+}

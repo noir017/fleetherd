@@ -1,0 +1,24 @@
+{
+  "id": "15-batch-request-rejected",
+  "description": "JSON-RPC batch arrays are rejected with -32600 (id: null) and keep the connection open.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\"}]"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32600 }
+      }
+    ]
+  }
+}

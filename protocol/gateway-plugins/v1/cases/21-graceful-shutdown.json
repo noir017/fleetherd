@@ -1,0 +1,29 @@
+{
+  "id": "21-graceful-shutdown",
+  "description": "Plugin answers protocol.shutdown with {} and closes cleanly on protocol.exit.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"protocol.shutdown\",\"params\":{\"reason\":\"reload\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"protocol.exit\",\"params\":{}}"
+    }
+  ],
+  "expect": {
+    "connection": "closed",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 99,
+        "result": {}
+      }
+    ]
+  }
+}

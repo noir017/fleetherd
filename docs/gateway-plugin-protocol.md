@@ -1,0 +1,266 @@
+# Gateway Plugin Wire Protocol (v1)
+
+English | [简体中文](zh-CN/gateway-plugin-protocol.md)
+
+**Not wired yet; cannot be used yet.** This document specifies the v1 wire protocol between the
+Fleetherd gateway and out-of-process gateway plugins (see [the design plan](super-agent-plan.md) §3
+and task A01 in [the task backlog](super-agent-tasks.md)). The gateway runtime reader/writer,
+request correlation, handshake, and Go / TypeScript SDKs will be implemented in subsequent tasks
+against this contract and the shared fixtures in
+[`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md).
+
+## 1. Transport, Framing, and Limits
+
+Each gateway plugin runs as a dedicated child process.
+
+- **Streams**: Bidirectional JSON-RPC 2.0 over standard I/O. The gateway writes to the plugin's
+  `stdin` and reads from the plugin's `stdout`. Plugin diagnostic logs MUST go to `stderr` only;
+  writing non-protocol text to `stdout` corrupts the wire stream.
+- **Framing**: Newline-delimited JSON (NDJSON) — one UTF-8 JSON object per line, terminated by
+  `\n` (`0x0A`), matching ACP, IPC, and `fleetherd mcp` in this repository. Senders MUST emit `\n`
+  only (no embedded unescaped newlines). Receivers MUST tolerate a trailing `\r\n` by stripping the
+  single `\r` before parsing.
+- **Encoding**: UTF-8 without BOM. Invalid UTF-8 byte sequences are treated as malformed JSON.
+- **Maximum frame size**: `MAX_FRAME_BYTES = 1_048_576` bytes (1 MiB, `1 << 20`), measured as the
+  UTF-8 byte length of a single line **excluding** the terminating `\n` (and optional `\r`).
+
+### Frame Error and Disconnect Rules
+
+| Condition | Action | Connection |
+| --- | --- | --- |
+| Empty or whitespace-only line (`""`, `"   "`) | Silently ignore. | Stays open |
+| Frame exceeds `1_048_576` bytes (before `\n`) | Stop buffering immediately; send **no** response. | **Disconnect** |
+| Invalid UTF-8 or malformed JSON syntax | Best-effort reply `-32700` (`PARSE_ERROR`) with `id: null`. | **Disconnect** |
+| Valid JSON array (batch request) | Reply `-32600` (`INVALID_REQUEST`) with `id: null`. | Stays open |
+| Valid JSON, invalid JSON-RPC 2.0 envelope or unknown top-level key | Reply `-32600` (`INVALID_REQUEST`) with echoed valid `id` or `null`. | Stays open |
+| Stream EOF with incomplete trailing bytes (half-frame) | Discard trailing bytes without parsing; fail all pending outgoing requests with `-32004` (`CONNECTION_CLOSED`); cancel in-flight incoming handlers. | **Disconnect** |
+
+Whenever the gateway disconnects a plugin due to a fatal protocol error, it closes the plugin's
+`stdin` and terminates the child process. Whenever a plugin disconnects due to a fatal protocol
+error, it exits with a non-zero status code.
+
+## 2. Request IDs, Ordering, Duplicates, and Batches
+
+- **Allowed `id` types**:
+  - A non-empty UTF-8 `string` of at most `128` UTF-8 bytes, OR
+  - A non-negative safe integer (`0` to `9_007_199_254_740_991`, i.e., `2^53 - 1`).
+  - Negative numbers, fractional numbers, booleans, objects, arrays, and `null` are forbidden as
+    request IDs (rejected with `-32600`). `id: null` is valid **only** in `-32700` and `-32600`
+    error responses when no valid request ID could be determined.
+- **Independent ID spaces per direction**: Gateway→plugin and plugin→gateway maintain separate
+  in-flight request tables. Both sides MAY simultaneously use the same `id` (for example, `1`)
+  without collision.
+- **Duplicate in-flight request ID (same direction)**: If a peer sends a request with an `id` that
+  is already in flight from that same peer, the receiver responds with `-32600` (`INVALID_REQUEST`)
+  for the duplicate without disturbing the original in-flight request. The connection stays open.
+- **Out-of-order responses**: Allowed. Responses may arrive in any order and are correlated strictly
+  by `(direction, id)`.
+- **Duplicate or unmatched responses**: Any response whose `id` does not match an active pending
+  outgoing request (including duplicates for already-settled requests and late responses after
+  timeout or cancellation) MUST be silently ignored. Never send an error back for an unmatched
+  response. The connection stays open.
+- **Batch requests**: **Not supported.** JSON arrays are rejected with `-32600` (`id: null`); the
+  connection stays open.
+
+## 3. Handshake, Lifecycle, and Shutdown
+
+### Handshake
+
+1. **Gateway initiates**: After spawning the plugin process, the gateway sends the first request,
+   `protocol.initialize`:
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "method": "protocol.initialize",
+     "params": {
+       "apiVersion": 1,
+       "pluginId": "demo-plugin",
+       "gatewayVersion": "4.1.1",
+       "capabilities": { "available": ["events.topics", "storage.kv"] },
+       "config": {}
+     }
+   }
+   ```
+2. **Plugin responds**: If the plugin supports `apiVersion: 1`, it returns:
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+       "apiVersion": 1,
+       "pluginId": "demo-plugin",
+       "pluginVersion": "0.1.0",
+       "capabilities": {
+         "required": ["events.topics"],
+         "optional": ["ui.webview"]
+       }
+     }
+   }
+   ```
+   If the plugin does not support the gateway's `apiVersion`, it replies with error `-32006`
+   (`UNSUPPORTED_API_VERSION`), flushes `stdout`, and exits with a non-zero status.
+3. **Gateway validates and completes**:
+   - If `result.apiVersion !== 1`: record `-32006` (`UNSUPPORTED_API_VERSION`), do not send
+     `protocol.initialized`, and **disconnect** immediately.
+   - If `result.pluginId !== expectedPluginId`: record `-32007` (`IDENTITY_MISMATCH`), do not send
+     `protocol.initialized`, and **disconnect** immediately.
+   - If any entry in `capabilities.required` is absent from `capabilities.available`: record
+     `-32005` (`CAPABILITY_UNAVAILABLE`), do not send `protocol.initialized`, and **disconnect**
+     immediately (disabling the plugin with the missing capability names).
+   - Missing `capabilities.optional` entries do **not** fail the handshake; they are simply omitted
+     from `grantedCapabilities`.
+   - On success, the gateway sends the `protocol.initialized` notification with the sorted
+     intersection of `(required ∪ optional)` and `available`:
+     ```json
+     {
+       "jsonrpc": "2.0",
+       "method": "protocol.initialized",
+       "params": { "grantedCapabilities": ["events.topics"] }
+     }
+     ```
+4. **Messages before handshake completes**:
+   - Any incoming **request** received before handshake completion (other than `protocol.initialize`
+     on the plugin) MUST be rejected with `-32001` (`NOT_INITIALIZED`); the connection stays open.
+   - Any incoming **notification** received before handshake completion (other than `protocol.cancel`
+     or `protocol.initialized` on the plugin after answering `protocol.initialize`) is silently
+     ignored.
+
+### Graceful Shutdown and EOF
+
+1. Gateway sends `protocol.shutdown` (`params: { reason?: string }`).
+2. Plugin stops accepting new work, flushes local state, and replies `{}` within
+   `SHUTDOWN_TIMEOUT_MS` (`5_000` ms).
+3. After receiving the reply (or upon shutdown timeout), the gateway sends the `protocol.exit`
+   notification (`params: {}`) and closes the plugin's `stdin`.
+4. The plugin exits cleanly with status `0` upon receiving `protocol.exit` or observing `stdin` EOF
+   after acknowledging `protocol.shutdown`.
+5. If the plugin has not exited within `EXIT_GRACE_MS` (`2_000` ms), the gateway sends `SIGTERM`; if
+   it still has not exited after another `EXIT_GRACE_MS` (`2_000` ms), the gateway sends `SIGKILL`.
+6. **Unexpected `stdin` / `stdout` EOF**:
+   - If the plugin observes `stdin` EOF before acknowledging `protocol.shutdown`, it MUST cancel
+     in-flight handlers, fail pending outgoing requests with `-32004` (`CONNECTION_CLOSED`), flush
+     local state, and exit with a non-zero status.
+   - If the gateway observes `stdout` EOF unexpectedly, it fails all pending outgoing requests with
+     `-32004` (`CONNECTION_CLOSED`), cancels in-flight incoming handlers for that plugin, and hands
+     off to its lifecycle/restart policy.
+
+## 4. Cancellation
+
+- **Notification**: Either side cancels an outgoing request it sent by emitting the
+  `protocol.cancel` notification (no `id`):
+  ```json
+  {
+    "jsonrpc": "2.0",
+    "method": "protocol.cancel",
+    "params": { "id": 10, "reason": "caller_cancelled" }
+  }
+  ```
+  `params.id` always refers to a request previously sent by the **sender** of `protocol.cancel`.
+- **Response requirement**: Every request receives at most one and exactly one terminal response
+  while the connection remains open. If the receiver aborts the handler before it finishes, the
+  receiver MUST respond to `params.id` with error `-32800` (`REQUEST_CANCELLED`). If `params.id` is
+  already settled or unknown, `protocol.cancel` is silently ignored.
+- **Race resolution (cancel vs. completion)**: **First terminal outcome committed on the wire
+  wins.**
+  - On the responder: if the handler has already written its `result` (or handler `error`) before
+    cancellation takes effect, that response stands and the late `protocol.cancel` is ignored;
+    otherwise `-32800` is written and any later handler result is suppressed.
+  - On the requester: if the requester already settled the call locally as cancelled (or timed out),
+    any subsequent `result` or `error` for that `id` is silently ignored as an unmatched response.
+
+## 5. Timeouts
+
+| Timer | Duration | Owner | On expiry |
+| --- | --- | --- | --- |
+| `handshake` (`protocol.initialize`) | `10_000` ms | Gateway | Record `-32002` (`REQUEST_TIMEOUT`), do not send `protocol.initialized`, **disconnect** and terminate plugin. |
+| `defaultRequest` (normal requests) | `30_000` ms | Requester | Remove `id` from pending table, settle locally with `-32002` (`REQUEST_TIMEOUT`), send best-effort `protocol.cancel` (`{ id, reason: "timeout" }`). Connection stays open. |
+| `shutdown` (`protocol.shutdown`) | `5_000` ms | Gateway | Proceed immediately to `protocol.exit`, close `stdin`, and enforce `exitGrace`. |
+| `exitGrace` (after `protocol.exit`) | `2_000` ms | Gateway | Escalate to `SIGTERM`, then after another `2_000` ms to `SIGKILL`. |
+
+**Late responses after timeout**: Because the requester removes `id` from its pending table upon
+timeout, any response that arrives later is silently ignored and does not affect the connection.
+
+## 6. Error Codes
+
+| Code | Name | When used | Retryable |
+| --- | --- | --- | --- |
+| `-32700` | `PARSE_ERROR` | Invalid UTF-8 or malformed JSON syntax. Connection closes immediately after best-effort reply. | `no` |
+| `-32600` | `INVALID_REQUEST` | Invalid JSON-RPC 2.0 envelope, unsupported batch array, invalid `id`, duplicate in-flight `id`, or unknown top-level key. | `no` |
+| `-32601` | `METHOD_NOT_FOUND` | Request method is unknown or not implemented. | `no` |
+| `-32602` | `INVALID_PARAMS` | Request `params` failed schema or semantic validation. | `no` |
+| `-32603` | `INTERNAL_ERROR` | Unexpected internal failure inside the receiver. | `idempotent_only` |
+| `-32800` | `REQUEST_CANCELLED` | Request was cancelled via `protocol.cancel` before producing a result (matches ACP SDK). | `no` |
+| `-32001` | `NOT_INITIALIZED` | Request received before handshake completed. | `yes` (after handshake) |
+| `-32002` | `REQUEST_TIMEOUT` | Requester's timeout elapsed before a response arrived. | `idempotent_only` |
+| `-32003` | `OUTCOME_UNKNOWN` | A side-effecting request may or may not have executed (e.g., disconnect or crash across a commit boundary). Caller MUST NOT blindly retry; query operation status by operation ID first. | `reconcile_first` |
+| `-32004` | `CONNECTION_CLOSED` | Transport closed (EOF or fatal frame error) while the request was in flight. | `reconcile_first` |
+| `-32005` | `CAPABILITY_UNAVAILABLE` | Required capability missing during handshake, or call invokes an ungranted capability. | `no` |
+| `-32006` | `UNSUPPORTED_API_VERSION` | `apiVersion` in handshake is not supported (must be `1` for v1). Connection closes. | `no` |
+| `-32007` | `IDENTITY_MISMATCH` | Plugin's reported `pluginId` in `protocol.initialize` does not match the gateway's expected manifest/config ID. Connection closes. | `no` |
+| `-32008` | `PERMISSION_DENIED` | Caller is not authorized for the target resource or action (e.g., cross-plugin storage or restricted topic). | `no` |
+| `-32009` | `RATE_LIMITED` | Caller exceeded a rate or concurrency limit. | `yes` (after backoff) |
+
+## 7. Identity and Trust
+
+- **Connection-bound identity**: The gateway binds every connection exclusively to the `pluginId`
+  from the trusted manifest and `config.yaml` entry used to spawn that process. Any `pluginId` or
+  caller identity field carried inside post-handshake messages is **untrusted** and MUST NEVER be
+  used for authorization or attribution.
+- **Handshake verification**: If the plugin's `protocol.initialize` response reports a `pluginId`
+  that does not match the gateway's expected `pluginId` (or fails `PLUGIN_ID_RE`), the gateway
+  rejects the handshake with `-32007` (`IDENTITY_MISMATCH`) and disconnects immediately.
+- **Plugin ID format**: Reuses `PLUGIN_ID_RE` from `src/platform/webui/plugins/manifest.ts`:
+  ```text
+  ^[a-z][a-z0-9-]{1,40}$
+  ```
+
+## 8. Compatibility Rules and Naming
+
+- **API major version**: Field name `apiVersion`, positive integer, value `1` for this version.
+- **Allowed within `apiVersion: 1` (backward-compatible)**:
+  - Adding new methods, notifications, optional capabilities, or error codes in `-32000..-32099`.
+  - Adding new optional fields to `params`, `result`, or `error.data`.
+- **Forbidden within `apiVersion: 1` (requires `apiVersion: 2`)**:
+  - Removing or renaming existing methods, notifications, or fields.
+  - Changing the type or semantics of an existing field or error code.
+  - Making an optional field required.
+  - Changing framing, encoding, or request ID rules.
+- **Unknown items**:
+  - **Unknown method** (request with `id`): respond with `-32601` (`METHOD_NOT_FOUND`), stay open.
+  - **Unknown notification** (no `id`): silently ignore, stay open.
+  - **Unknown fields in `params`, `result`, `error`, or `error.data`**: ignore for forward
+    compatibility, stay open.
+  - **Unknown top-level envelope fields**: reject with `-32600` (`INVALID_REQUEST`), stay open.
+- **Capability names**: Lowercase dot-separated segments matching
+  `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`, grouped into `required` and `optional`.
+- **Method and notification names**: Lowercase dot-separated `<namespace>.<action>` matching
+  `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`. Reserved namespaces:
+  - `protocol.*`: wire lifecycle and control (defined in this document).
+  - `storage.*`: per-plugin storage and logging (A11).
+  - `events.*`: event subscriptions and snapshots (A12).
+  - `operations.*`: side-effecting operation status lookup (A13).
+  - `settings.*`: runtime settings read/update (A14).
+  - Domain namespaces (`topics.*`, `sessions.*`, `schedules.*`, `commands.*`, `tools.*`, `ui.*`):
+    defined in P2+.
+
+## 9. Minimal Bidirectional Method: `protocol.ping`
+
+`protocol.ping` is available in **both** directions (gateway→plugin and plugin→gateway) after
+handshake completes. Both SDK echo examples implement it to verify bidirectional RPC.
+
+- **Request `params`**: optional object `{ payload?: string }` (defaults to `{}`).
+- **Response `result`**: `{ ok: true, echo?: string }`. When `params.payload` is provided as a
+  string, `result.echo` echoes it verbatim; otherwise `echo` is omitted.
+
+## 10. Shared Conformance Fixtures
+
+Machine-readable constants and language-independent conformance test cases live under
+[`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md):
+
+- `constants.json`: single machine-readable table of `apiVersion`, framing limits, request ID
+  bounds, timeouts, regex patterns, built-in method names, and error codes.
+- `cases/*.json`: ordered test scenarios covering both directions, same-ID concurrency, out-of-order
+  responses, oversized frames (generated via rule, not committed as multi-MB blobs), malformed JSON,
+  unknown methods/notifications/fields, cancellation, timeout with late response, identity mismatch,
+  API version mismatch, capability checks, half-frame EOF, and graceful shutdown.

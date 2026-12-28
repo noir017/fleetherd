@@ -1,0 +1,198 @@
+# 网关插件线协议（v1）
+
+[English](../gateway-plugin-protocol.md) | 简体中文
+
+**尚未接线，现在还不能用。** 本文定稿 Fleetherd 网关与独立进程网关插件之间的 v1 线协议（依据[设计稿](super-agent-plan.md)第 3 节与[迭代任务清单](super-agent-tasks.md) A01）。网关侧读写器、请求关联、握手逻辑以及 Go / TypeScript SDK 将在后续任务中按本文与 [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md) 的共用样例实现。
+
+## 1. 传输、分帧与上限
+
+每个网关插件运行在独立子进程中。
+
+- **通道**：通过标准输入输出收发双向 JSON-RPC 2.0。网关写插件的 `stdin`、读插件的 `stdout`。插件的诊断日志必须只写 `stderr`，向 `stdout` 输出非协议内容会破坏分帧流。
+- **分帧**：一行一个 UTF-8 JSON 对象（NDJSON），以 `\n`（`0x0A`）结尾，与仓库内 ACP、IPC 及 `fleetherd mcp` 一致。发送方必须只发 `\n`（帧内不得含未转义换行）；接收方须兼容 `\r\n`，解析前剥离末尾单个 `\r`。
+- **编码**：UTF-8（不带 BOM）。非法 UTF-8 字节序列按坏 JSON 处理。
+- **单帧上限**：`MAX_FRAME_BYTES = 1_048_576` 字节（1 MiB，即 `1 << 20`），按单行 UTF-8 字节数计算，**不含**结尾的 `\n`（及可选 `\r`）。
+
+### 异常帧与断连规则
+
+| 情形 | 处理方式 | 连接状态 |
+| --- | --- | --- |
+| 空行或纯空白行（`""`、`"   "`） | 静默忽略。 | 保持连接 |
+| 单帧超过 `1_048_576` 字节（未见 `\n` 或整行超限） | 立即停止缓冲，**不发送**任何响应。 | **立即断开** |
+| 非法 UTF-8 或坏 JSON 语法 | 尽力回复 `-32700`（`PARSE_ERROR`，`id: null`）。 | **立即断开** |
+| 合法 JSON 数组（批量请求） | 回复 `-32600`（`INVALID_REQUEST`，`id: null`）。 | 保持连接 |
+| 合法 JSON，但 JSON-RPC 2.0 外形非法或含未知顶层字段 | 回复 `-32600`（`INVALID_REQUEST`），若能提取合法 `id` 则原样回填，否则 `id: null`。 | 保持连接 |
+| 读到一半流关闭（半帧 EOF） | 丢弃未收完的残余字节，不解析也不执行；所有在途己方请求以 `-32004`（`CONNECTION_CLOSED`）失败，取消所有在途对方请求处理器。 | **立即断开** |
+
+网关因致命协议错误断开时，关闭插件 `stdin` 并终止子进程；插件因致命协议错误断开时，以非零退出码退出。
+
+## 2. 请求号、乱序、重复与批量
+
+- **合法请求号类型**：
+  - 非空 UTF-8 字符串，长度不超过 `128` UTF-8 字节；或
+  - 非负安全整数（`0` 到 `9_007_199_254_740_991`，即 `2^53 - 1`）。
+  - 负数、小数、布尔值、对象、数组和 `null` 一律禁止作为请求号（返回 `-32600`）。`id: null` **仅**用于无法确定请求号的 `-32700` 和 `-32600` 错误响应。
+- **双向各自独立编号**：网关→插件 与 插件→网关 各自维护独立的在途请求表。两个方向可以同时使用同一个请求号（例如 `1`），互不冲突。
+- **同方向重复在途请求号**：若同一发送方复用了尚未结束的请求号，接收方对重复请求回复 `-32600`（`INVALID_REQUEST`），不影响原在途请求，连接保持打开。
+- **倒序返回**：允许。响应可按任意顺序返回，严格按 `(方向, id)` 关联。
+- **重复响应与对不上号的响应**：凡 `id` 在己方当前在途表中找不到的响应（包括已结算请求的重复响应、超时或取消后迟到的响应），接收方必须**静默忽略**，不得回发错误，连接保持打开。
+- **批量请求**：**不支持。** 收到 JSON 数组一律返回 `-32600`（`id: null`），连接保持打开。
+
+## 3. 握手、生命周期与退出
+
+### 握手流程
+
+1. **网关先发**：网关拉起插件进程后，由网关发送第一条请求 `protocol.initialize`：
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "method": "protocol.initialize",
+     "params": {
+       "apiVersion": 1,
+       "pluginId": "demo-plugin",
+       "gatewayVersion": "4.1.1",
+       "capabilities": { "available": ["events.topics", "storage.kv"] },
+       "config": {}
+     }
+   }
+   ```
+2. **插件应答**：插件支持 `apiVersion: 1` 时返回：
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+       "apiVersion": 1,
+       "pluginId": "demo-plugin",
+       "pluginVersion": "0.1.0",
+       "capabilities": {
+         "required": ["events.topics"],
+         "optional": ["ui.webview"]
+       }
+     }
+   }
+   ```
+   若插件不支持网关声明的 `apiVersion`，须回复错误 `-32006`（`UNSUPPORTED_API_VERSION`），刷出 `stdout` 后以非零状态退出。
+3. **网关校验并确认完成**：
+   - `result.apiVersion !== 1`：记录 `-32006`（`UNSUPPORTED_API_VERSION`），不发 `protocol.initialized`，**立即断开**。
+   - `result.pluginId !== expectedPluginId`：记录 `-32007`（`IDENTITY_MISMATCH`），不发 `protocol.initialized`，**立即断开**。
+   - `capabilities.required` 中任一项不在 `capabilities.available` 内：记录 `-32005`（`CAPABILITY_UNAVAILABLE`），不发 `protocol.initialized`，**立即断开**（停用该插件并报告缺少的能力）。
+   - 缺少 `capabilities.optional` 中的项**不会**导致握手失败，仅从 `grantedCapabilities` 中省略对应能力。
+   - 校验通过后，网关发送 `protocol.initialized` 通知，携带按字典序排列的已授能力交集 `(required ∪ optional) ∩ available`：
+     ```json
+     {
+       "jsonrpc": "2.0",
+       "method": "protocol.initialized",
+       "params": { "grantedCapabilities": ["events.topics"] }
+     }
+     ```
+4. **握手完成前收到其他消息**：
+   - 收到任何其他**请求**（插件侧除 `protocol.initialize` 外，网关侧任何插件请求），必须回复 `-32001`（`NOT_INITIALIZED`），连接保持打开。
+   - 收到任何其他**通知**（除 `protocol.cancel`，以及插件侧在回复 `protocol.initialize` 后收到的 `protocol.initialized`），静默忽略。
+
+### 正常退出与标准输入关闭
+
+1. 网关发送请求 `protocol.shutdown`（`params: { reason?: string }`）。
+2. 插件停止接新活、刷盘保存状态，并在 `SHUTDOWN_TIMEOUT_MS`（`5_000` 毫秒）内回复 `{}`。
+3. 网关收到回复（或等待超时）后，发送通知 `protocol.exit`（`params: {}`）并关闭插件 `stdin`。
+4. 插件收到 `protocol.exit` 或在确认 `protocol.shutdown` 后见到 `stdin` EOF 时，以退出码 `0` 正常退出。
+5. 若插件在 `EXIT_GRACE_MS`（`2_000` 毫秒）内未退出，网关发送 `SIGTERM`；再过 `EXIT_GRACE_MS`（`2_000` 毫秒）仍未退出则发送 `SIGKILL`。
+6. **异常 EOF**：
+   - 插件在未确认 `protocol.shutdown` 前见到 `stdin` EOF，须立即取消在途处理器、让所有己方在途请求以 `-32004`（`CONNECTION_CLOSED`）失败、刷出本地状态并以非零退出码退出。
+   - 网关意外见到 `stdout` EOF 时，让所有在途请求以 `-32004`（`CONNECTION_CLOSED`）失败、取消该插件的在途处理器，并转交重启/故障策略处理。
+
+## 4. 取消
+
+- **取消通知**：任一方取消自己发出的在途请求时，发送 `protocol.cancel` 通知（不带 `id`）：
+  ```json
+  {
+    "jsonrpc": "2.0",
+    "method": "protocol.cancel",
+    "params": { "id": 10, "reason": "caller_cancelled" }
+  }
+  ```
+  `params.id` 始终指向**本次 `protocol.cancel` 发送方自己发出的请求号**。
+- **被取消的请求仍须回复**：只要连接未断，每个请求必须恰好收到一次终态响应。接收方若在处理器完成前中止执行，必须对原 `id` 回复错误 `-32800`（`REQUEST_CANCELLED`）。若该 `id` 已完成或不存在，静默忽略 `protocol.cancel`。
+- **取消与结果并发时的裁决**：**以先落到线上的终态为准。**
+  - 响应方：若处理器已写出正常 `result`（或业务 `error`），取消晚到则忽略；否则写出 `-32800`，并抑制处理器后续迟到的结果。
+  - 请求方：若请求方已在本地按取消（或超时）结算该调用，之后收到的任何 `result` 或 `error` 均按对不上号的迟到响应静默忽略。
+
+## 5. 超时
+
+| 计时项 | 时长 | 计时方 | 超时后的动作 |
+| --- | --- | --- | --- |
+| `handshake`（`protocol.initialize`） | `10_000` ms | 网关 | 记录 `-32002`（`REQUEST_TIMEOUT`），不发 `protocol.initialized`，**立即断开**并终止插件。 |
+| `defaultRequest`（普通请求） | `30_000` ms | 请求发送方 | 从在途表移除该 `id`，本地以 `-32002`（`REQUEST_TIMEOUT`）结算，尽力发送 `protocol.cancel`（`{ id, reason: "timeout" }`）；连接保持打开。 |
+| `shutdown`（`protocol.shutdown`） | `5_000` ms | 网关 | 不再等待，立即发送 `protocol.exit`、关闭 `stdin` 并进入 `exitGrace` 计时。 |
+| `exitGrace`（发出 `protocol.exit` 后） | `2_000` ms | 网关 | 升级为 `SIGTERM`，再等 `2_000` ms 升级为 `SIGKILL`。 |
+
+**超时后迟到的响应**：由于请求方超时时已从在途表移除该 `id`，迟到的响应一律按对不上号的响应静默忽略，连接保持打开。
+
+## 6. 错误码表
+
+| 错误码 | 名称 | 使用时机 | 能否重试 |
+| --- | --- | --- | --- |
+| `-32700` | `PARSE_ERROR` | 非法 UTF-8 或坏 JSON 语法。尽力回复后立即断开连接。 | 否（`no`） |
+| `-32600` | `INVALID_REQUEST` | JSON-RPC 2.0 外形非法、不支持的批量数组、非法 `id`、同方向重复在途 `id` 或未知顶层字段。 | 否（`no`） |
+| `-32601` | `METHOD_NOT_FOUND` | 请求的方法未知或未实现。 | 否（`no`） |
+| `-32602` | `INVALID_PARAMS` | 请求 `params` 校验失败。 | 否（`no`） |
+| `-32603` | `INTERNAL_ERROR` | 接收方内部未预期错误。 | 仅幂等操作（`idempotent_only`） |
+| `-32800` | `REQUEST_CANCELLED` | 请求在产出结果前被 `protocol.cancel` 取消（沿用 ACP SDK 惯例）。 | 否（`no`） |
+| `-32001` | `NOT_INITIALIZED` | 握手完成前收到请求。 | 可（`yes`，握手完成后） |
+| `-32002` | `REQUEST_TIMEOUT` | 请求方等待响应超时。 | 仅幂等操作（`idempotent_only`） |
+| `-32003` | `OUTCOME_UNKNOWN` | 有副作用的请求不确定是否已执行（例如跨提交边界断连或崩溃）。调用方**禁止盲目重发**，须先凭操作 ID 查询结果。 | 先核对状态（`reconcile_first`） |
+| `-32004` | `CONNECTION_CLOSED` | 请求在途期间连接关闭（EOF 或致命帧错误）。 | 先核对状态（`reconcile_first`） |
+| `-32005` | `CAPABILITY_UNAVAILABLE` | 握手缺少必要能力，或调用了未授予的能力。 | 否（`no`） |
+| `-32006` | `UNSUPPORTED_API_VERSION` | 握手的 `apiVersion` 不受支持（v1 必须为 `1`）。断开连接。 | 否（`no`） |
+| `-32007` | `IDENTITY_MISMATCH` | 插件在 `protocol.initialize` 中自报的 `pluginId` 与网关清单/配置预期不符。断开连接。 | 否（`no`） |
+| `-32008` | `PERMISSION_DENIED` | 调用方无权访问目标资源或动作（如跨插件读存储、访问受限话题）。 | 否（`no`） |
+| `-32009` | `RATE_LIMITED` | 调用方触发频率或并发限流。 | 可（`yes`，退避后） |
+
+## 7. 身份与信任边界
+
+- **按进程连接认定身份**：网关只按自己拉起的子进程与 stdio 管道认定调用方是哪个插件。握手之后任何报文参数里自称的 `pluginId` 或身份字段均**不可信**，严禁用于鉴权或归属判定。
+- **握手核对**：插件在 `protocol.initialize` 响应中上报的 `pluginId` 若与网关信任清单/配置中预期的 `pluginId` 不一致（或不符合 `PLUGIN_ID_RE`），网关以 `-32007`（`IDENTITY_MISMATCH`）拒绝握手并立即断开连接、终止进程。
+- **插件标识格式**：沿用 `src/platform/webui/plugins/manifest.ts` 中的 `PLUGIN_ID_RE`：
+  ```text
+  ^[a-z][a-z0-9-]{1,40}$
+  ```
+
+## 8. 兼容规则与命名约定
+
+- **API 大版本**：字段名为 `apiVersion`，正整数，本版固定为 `1`。
+- **同一大版本（`apiVersion: 1`）内允许新增**：
+  - 新增方法、通知、可选能力或 `-32000..-32099` 区间内的新错误码。
+  - 在 `params`、`result` 或 `error.data` 中新增可选字段。
+- **同一大版本内禁止修改**（必须升至 `apiVersion: 2`）：
+  - 删除或重命名既有方法、通知或字段。
+  - 改变既有字段或错误码的类型与语义。
+  - 将既有可选字段改为必填。
+  - 改变分帧、编码或请求号规则。
+- **收到未知内容的处理**：
+  - **未知方法**（带 `id` 的请求）：回复 `-32601`（`METHOD_NOT_FOUND`），保持连接。
+  - **未知通知**（不带 `id`）：静默忽略，保持连接。
+  - **`params`、`result`、`error` 或 `error.data` 中的未知字段**：忽略并继续处理（向前兼容），保持连接。
+  - **JSON-RPC 顶层信封中的未知字段**：回复 `-32600`（`INVALID_REQUEST`），保持连接。
+- **能力命名**：小写点分段 `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`，分 `required`（必要）和 `optional`（可选）两组。
+- **方法与通知命名**：至少两段的小写点分段 `<namespace>.<action>`，正则 `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`。保留命名空间：
+  - `protocol.*`：线协议生命周期与控制（本文定义）。
+  - `storage.*`：按插件隔离的存储与日志（A11）。
+  - `events.*`：事件订阅与快照补齐（A12）。
+  - `operations.*`：有副作用操作的结果查询（A13）。
+  - `settings.*`：运行参数读写与热更新（A14）。
+  - 领域命名空间（`topics.*`、`sessions.*`、`schedules.*`、`commands.*`、`tools.*`、`ui.*`）：归 P2 及后续阶段定义。
+
+## 9. 最小双向方法：`protocol.ping`
+
+握手完成后，网关→插件 与 插件→网关 **两个方向**均可调用 `protocol.ping`，供 Go 与 TypeScript SDK 的回显示例复用。
+
+- **请求 `params`**：可选对象 `{ payload?: string }`（省略时视为 `{}`）。
+- **响应 `result`**：`{ ok: true, echo?: string }`。当请求提供字符串 `payload` 时，`echo` 原样回显；否则省略 `echo`。
+
+## 10. 与语言无关的共用样例
+
+机器可读常量与共用一致性样例位于 [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md)：
+
+- `constants.json`：机器可读的权威常量表（`apiVersion`、分帧上限、请求号边界、超时、正则、内置方法名与错误码）。
+- `cases/*.json`：覆盖双向正常请求、同号并发、倒序返回、按规则生成的超长帧、坏 JSON、未知方法/通知/字段、取消、超时后迟到响应、身份不符、大版本不符、能力检查、半帧 EOF 与正常退出的完整样例。

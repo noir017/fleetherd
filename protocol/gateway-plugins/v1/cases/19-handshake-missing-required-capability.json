@@ -1,0 +1,51 @@
+{
+  "id": "19-handshake-missing-required-capability",
+  "description": "Missing a required capability during handshake fails with -32005 and disconnects.",
+  "role": "gateway",
+  "initialized": false,
+  "expectedPluginId": "demo-plugin",
+  "availableCapabilities": ["events.topics"],
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "gateway->plugin",
+      "id": 1,
+      "method": "protocol.initialize",
+      "params": {
+        "apiVersion": 1,
+        "pluginId": "demo-plugin",
+        "gatewayVersion": "4.1.1",
+        "capabilities": { "available": ["events.topics"] }
+      }
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"apiVersion\":1,\"pluginId\":\"demo-plugin\",\"pluginVersion\":\"0.1.0\",\"capabilities\":{\"required\":[\"events.topics\",\"storage.kv\"],\"optional\":[]}}}"
+    }
+  ],
+  "expect": {
+    "connection": "closed",
+    "handshakeErrorCode": -32005,
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "protocol.initialize",
+        "params": {
+          "apiVersion": 1,
+          "pluginId": "demo-plugin",
+          "gatewayVersion": "4.1.1",
+          "capabilities": { "available": ["events.topics"] }
+        }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 1,
+        "status": "rejected",
+        "errorCode": -32005
+      }
+    ]
+  }
+}

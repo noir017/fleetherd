@@ -1,0 +1,24 @@
+{
+  "id": "09-unknown-fields",
+  "description": "Unknown fields inside params are ignored for forward compatibility.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":\"f-1\",\"method\":\"protocol.ping\",\"params\":{\"payload\":\"ok\",\"futureFlag\":true,\"nested\":{\"v\":2}}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": "f-1",
+        "result": { "ok": true, "echo": "ok" }
+      }
+    ]
+  }
+}

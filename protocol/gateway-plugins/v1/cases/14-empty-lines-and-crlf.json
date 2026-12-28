@@ -1,0 +1,34 @@
+{
+  "id": "14-empty-lines-and-crlf",
+  "description": "Empty or whitespace-only lines are ignored and CRLF line endings are tolerated.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": ""
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "   \t  "
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"crlf\"}}\r"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 14,
+        "result": { "ok": true, "echo": "crlf" }
+      }
+    ]
+  }
+}

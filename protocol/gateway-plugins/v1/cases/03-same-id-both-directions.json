@@ -1,0 +1,49 @@
+{
+  "id": "03-same-id-both-directions",
+  "description": "Both directions use request id 1 simultaneously without colliding.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "gateway->plugin",
+      "id": 1,
+      "method": "protocol.ping",
+      "params": { "payload": "gw-req" }
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"pl-req\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true,\"echo\":\"gw-req\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "protocol.ping",
+        "params": { "payload": "gw-req" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "echo": "pl-req" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 1,
+        "status": "resolved",
+        "result": { "ok": true, "echo": "gw-req" }
+      }
+    ]
+  }
+}

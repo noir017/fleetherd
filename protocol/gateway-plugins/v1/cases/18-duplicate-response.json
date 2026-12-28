@@ -1,0 +1,44 @@
+{
+  "id": "18-duplicate-response",
+  "description": "A duplicate response for an already-settled request id is silently ignored.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "gateway->plugin",
+      "id": 18,
+      "method": "protocol.ping",
+      "params": { "payload": "once" }
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":18,\"result\":{\"ok\":true,\"echo\":\"once\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":18,\"result\":{\"ok\":true,\"echo\":\"twice\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 18,
+        "method": "protocol.ping",
+        "params": { "payload": "once" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 18,
+        "status": "resolved",
+        "result": { "ok": true, "echo": "once" }
+      }
+    ]
+  }
+}
