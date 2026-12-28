@@ -274,6 +274,118 @@ function refusalReasonOf(detail: RefusalDetail): TurnFailureReason {
   }
 }
 
+const ACP_QUOTA_EXCEEDED_CODE = -32003;
+const ACP_INTERNAL_ERROR_CODE = -32603;
+
+const CODEX_LIMIT_ERRORS = new Set([
+  'usageLimitExceeded',
+  'apiKeySpendLimitExceeded',
+  'projectSpendLimitExceeded',
+  'organizationSpendLimitExceeded',
+]);
+
+// Verified exhausted-credit message returned as an untyped -32603 JSON-RPC error.
+const EXHAUSTED_CREDITS_RE = /\byour workspace is out of credits(?:\.\s*add credits to continue\.?)?/i;
+
+export interface PromptErrorFailure {
+  reason: 'limit';
+  message: string;
+}
+
+/**
+ * Classify a formal terminal error from a rejected `session/prompt` RPC as a `'limit'` failure
+ * when the provider reports quota or workspace credit exhaustion.
+ *
+ * Structured provider classifications take precedence over message text: explicit non-limit RPC
+ * codes (such as auth or invalid-request errors) and explicit non-limit structured fields are
+ * never reinterpreted as `'limit'`, and bare HTTP 429 alone is not classified here.
+ */
+export function readPromptErrorFailure(err: unknown): PromptErrorFailure | undefined {
+  const rec = asRecord(err);
+  if (!rec) return undefined;
+  const code = typeof rec.code === 'number' ? rec.code : undefined;
+  const data = rec.data;
+  const message = promptErrorMessage(rec, data);
+
+  if (code === ACP_QUOTA_EXCEEDED_CODE) return { reason: 'limit', message };
+  if (code !== undefined && code !== ACP_INTERNAL_ERROR_CODE) return undefined;
+
+  const dataObj = asRecord(data);
+  if (dataObj) {
+    const structured = structuredPromptErrorReason(dataObj);
+    if (structured === 'limit') return { reason: 'limit', message };
+    if (structured === 'other') return undefined;
+  }
+
+  if (matchesExhaustedCredits(rec, data)) return { reason: 'limit', message };
+  return undefined;
+}
+
+function structuredPromptErrorReason(data: Record<string, unknown>): 'limit' | 'other' | undefined {
+  const sessionFailure = readSessionFailure(data._meta);
+  if (sessionFailure) return failureReasonOf(sessionFailure) === 'limit' ? 'limit' : 'other';
+  return (
+    categoryPromptErrorReason(data.category) ??
+    codexPromptErrorReason(data.codexErrorInfo) ??
+    claudePromptErrorReason(data.errorKind, data.rateLimit)
+  );
+}
+
+function categoryPromptErrorReason(raw: unknown): 'limit' | 'other' | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const category = raw.trim().toLowerCase();
+  if (!category || category === 'unknown') return undefined;
+  return category === 'limit' || category.startsWith('quota') ? 'limit' : 'other';
+}
+
+function codexPromptErrorReason(raw: unknown): 'limit' | 'other' | undefined {
+  if (typeof raw === 'string') {
+    const info = raw.trim();
+    if (!info || info === 'other' || info === 'unknown') return undefined;
+    return CODEX_LIMIT_ERRORS.has(info) ? 'limit' : 'other';
+  }
+  return asRecord(raw) ? 'other' : undefined;
+}
+
+function claudePromptErrorReason(rawKind: unknown, rawRateLimit: unknown): 'limit' | 'other' | undefined {
+  if (typeof rawKind !== 'string') return undefined;
+  const kind = rawKind.trim().toLowerCase();
+  if (!kind || kind === 'unknown') return undefined;
+  if (kind === 'billing_error' || kind === 'account_on_hold') return 'limit';
+  if (kind === 'rate_limit') {
+    return asRecord(rawRateLimit)?.status === 'rejected' ? 'limit' : 'other';
+  }
+  return 'other';
+}
+
+function promptErrorDetail(data: unknown): string {
+  if (typeof data === 'string') return data.trim();
+  const obj = asRecord(data);
+  if (!obj) return '';
+  if (typeof obj.details === 'string' && obj.details.trim()) return obj.details.trim();
+  if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim();
+  return '';
+}
+
+function promptErrorMessage(rec: Record<string, unknown>, data: unknown): string {
+  const raw = typeof rec.message === 'string' ? rec.message.trim() : '';
+  const detail = promptErrorDetail(data);
+  if (raw && raw.toLowerCase() !== 'internal error') return raw;
+  if (raw && detail) return `${raw}: ${detail}`;
+  return detail || raw || 'usage limit reached';
+}
+
+function matchesExhaustedCredits(rec: Record<string, unknown>, data: unknown): boolean {
+  if (typeof rec.message === 'string' && EXHAUSTED_CREDITS_RE.test(rec.message)) return true;
+  if (typeof data === 'string' && EXHAUSTED_CREDITS_RE.test(data)) return true;
+  const obj = asRecord(data);
+  if (!obj) return false;
+  return (
+    (typeof obj.details === 'string' && EXHAUSTED_CREDITS_RE.test(obj.details)) ||
+    (typeof obj.message === 'string' && EXHAUSTED_CREDITS_RE.test(obj.message))
+  );
+}
+
 function parseJsonObject(text: string): Record<string, unknown> | undefined {
   if (!text.trimStart().startsWith('{')) return undefined;
   try {

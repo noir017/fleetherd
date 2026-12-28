@@ -13,6 +13,7 @@ import type { IteratePanel, IteratePanelDetail, IteratePanelOp } from '../platfo
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import type { ConversationId, TurnOutcome } from '../types.js';
 import { commandRunner } from './iterate-git.js';
+import { turnFailureReason } from './agent.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
 import { IterateStore } from './iterate-store.js';
@@ -236,7 +237,8 @@ export class World {
           if (this.hooks) this.service.changed(k);
         },
         (e: Error & { limit?: true }) => {
-          this.outcomes.set(k, { kind: 'failed', at: this.now, line: e.message, reason: e.limit ? 'limit' : ('agent' as never) });
+          const reason = e.limit ? 'limit' : turnFailureReason(e);
+          this.outcomes.set(k, { kind: 'failed', at: this.now, line: e.message, reason: reason === 'other' ? ('agent' as never) : reason });
           if (this.hooks) this.service.changed(k);
         }
       )

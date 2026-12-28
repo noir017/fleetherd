@@ -5,6 +5,7 @@ import { adapterModule, adapterSource } from './claude-adapter.test-helpers.js';
 import {
   describeSessionFailure,
   failureNoticeKey,
+  readPromptErrorFailure,
   readPromptRefusal,
   readSessionFailure,
   SESSION_FAILURE_CAPABILITY_META,
@@ -318,5 +319,123 @@ describe.skipIf(!CODEBUDDY_DIST)('the installed CodeBuddy (contract)', () => {
   it('still classifies a quota rejection as category "quota"', () => {
     expect(readCodeBuddyDist()).toMatch(/category\s*:\s*"quota"/);
     expect(readCodeBuddyDist()).toContain('Quota exceeded: ');
+  });
+});
+
+describe('readPromptErrorFailure', () => {
+  const CREDIT_TEXT = 'Your workspace is out of credits. Add credits to continue.';
+
+  it('classifies ACP -32003 quota exceeded errors as limit', () => {
+    expect(readPromptErrorFailure({ code: -32003, message: 'Usage limit exceeded', data: { pools: [] } })).toEqual({
+      reason: 'limit',
+      message: 'Usage limit exceeded',
+    });
+  });
+
+  it('classifies structured quota/billing reasons on -32603 errors as limit', () => {
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: 'Internal error',
+        data: { _meta: meta({ id: 'p1:error', severity: 'error', category: 'limit', title: 'Quota exhausted' }) },
+      })
+    ).toMatchObject({ reason: 'limit' });
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: 'Spend limit reached',
+        data: { codexErrorInfo: 'organizationSpendLimitExceeded' },
+      })
+    ).toEqual({ reason: 'limit', message: 'Spend limit reached' });
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: 'Billing error',
+        data: { errorKind: 'billing_error' },
+      })
+    ).toEqual({ reason: 'limit', message: 'Billing error' });
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: 'Quota rejected',
+        data: { errorKind: 'rate_limit', rateLimit: { status: 'rejected' } },
+      })
+    ).toEqual({ reason: 'limit', message: 'Quota rejected' });
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: 'Balance exhausted',
+        data: { category: 'quota_balance_exhausted' },
+      })
+    ).toEqual({ reason: 'limit', message: 'Balance exhausted' });
+  });
+
+  it('classifies untyped -32603 exhausted workspace credit errors from message or data', () => {
+    expect(readPromptErrorFailure({ code: -32603, message: CREDIT_TEXT })).toEqual({
+      reason: 'limit',
+      message: CREDIT_TEXT,
+    });
+    expect(readPromptErrorFailure({ code: -32603, message: 'Internal error', data: CREDIT_TEXT })).toEqual({
+      reason: 'limit',
+      message: `Internal error: ${CREDIT_TEXT}`,
+    });
+    expect(readPromptErrorFailure({ code: -32603, message: 'Internal error', data: { details: CREDIT_TEXT } })).toEqual({
+      reason: 'limit',
+      message: `Internal error: ${CREDIT_TEXT}`,
+    });
+  });
+
+  it('preserves explicit non-limit RPC codes and structured reasons even when text mentions credits', () => {
+    expect(readPromptErrorFailure({ code: -32000, message: CREDIT_TEXT })).toBeUndefined();
+    expect(readPromptErrorFailure({ code: -32600, message: CREDIT_TEXT })).toBeUndefined();
+    expect(readPromptErrorFailure({ code: -32602, message: CREDIT_TEXT })).toBeUndefined();
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: CREDIT_TEXT,
+        data: { _meta: meta({ id: 'p1:error', severity: 'error', category: 'access', title: 'Auth required' }) },
+      })
+    ).toBeUndefined();
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: CREDIT_TEXT,
+        data: { category: 'auth_expired' },
+      })
+    ).toBeUndefined();
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: CREDIT_TEXT,
+        data: { errorKind: 'authentication_failed' },
+      })
+    ).toBeUndefined();
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: CREDIT_TEXT,
+        data: { codexErrorInfo: 'unauthorized' },
+      })
+    ).toBeUndefined();
+  });
+
+  it('does not classify bare HTTP 429 or generic errors as limit', () => {
+    expect(readPromptErrorFailure({ code: -32603, message: 'HTTP 429 Too Many Requests' })).toBeUndefined();
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: 'Too many requests',
+        data: { errorKind: 'rate_limit' },
+      })
+    ).toBeUndefined();
+    expect(
+      readPromptErrorFailure({
+        code: -32603,
+        message: 'HTTP 429',
+        data: { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 429 } } },
+      })
+    ).toBeUndefined();
+    expect(readPromptErrorFailure(new Error('Connection closed'))).toBeUndefined();
+    expect(readPromptErrorFailure(null)).toBeUndefined();
   });
 });
