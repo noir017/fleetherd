@@ -23,6 +23,12 @@ import {
   type JsonRpcRequest,
   type RequestId,
 } from './message.js';
+import {
+  SERVICES_LIST_METHOD,
+  parseServicesListResult,
+  type ServicesListParams,
+  type ServicesListResult,
+} from './services.js';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const PROTOCOL_NAMESPACE_PREFIX = 'protocol.';
@@ -59,6 +65,8 @@ export interface HandshakeInfo {
   readonly grantedCapabilities: readonly string[];
   /** Configuration object supplied by the gateway in protocol.initialize, or an empty object when omitted. */
   readonly config: Readonly<Record<string, unknown>>;
+  /** Per-plugin persistent data directory supplied by the gateway, or undefined when omitted by an older gateway. */
+  readonly dataDir?: string;
 }
 
 /** Context passed to the onInitialized callback once handshake completes. */
@@ -100,6 +108,8 @@ export interface RequestContext {
   readonly grantedCapabilities: readonly string[];
   /** Configuration object supplied by the gateway during handshake. */
   readonly config: Readonly<Record<string, unknown>>;
+  /** Per-plugin persistent data directory supplied by the gateway, or undefined when omitted by an older gateway. */
+  readonly dataDir?: string;
 }
 
 /** Handler function invoked for an incoming JSON-RPC request from the gateway. */
@@ -188,6 +198,7 @@ interface PendingHandshakeState {
   readonly gatewayVersion: string;
   readonly availableCapabilities: readonly string[];
   readonly config: Readonly<Record<string, unknown>>;
+  readonly dataDir?: string;
 }
 
 const DEFAULT_CLOCK: PluginClock = {
@@ -380,6 +391,11 @@ export class Plugin {
     return this.handshakeInfo;
   }
 
+  /** Per-plugin data directory supplied in protocol.initialize, or undefined when not provided. */
+  get dataDir(): string | undefined {
+    return this.handshakeInfo?.dataDir;
+  }
+
   /** Promise that resolves with HandshakeInfo when protocol.initialized arrives, or rejects if closed earlier. */
   get ready(): Promise<HandshakeInfo> {
     return this.readyPromise;
@@ -433,6 +449,17 @@ export class Plugin {
   }
 
   /** Sends a JSON-RPC request to the gateway and resolves with its result, or rejects with ProtocolError. */
+  /** Queries `services.list` for services declared in this plugin's manifest `services.uses`. */
+  async listServices(
+    params?: ServicesListParams,
+    options?: RequestOptions
+  ): Promise<ServicesListResult> {
+    const reqParams: Record<string, unknown> =
+      params?.id !== undefined ? { id: params.id } : {};
+    const raw = await this.request(SERVICES_LIST_METHOD, reqParams, options);
+    return parseServicesListResult(raw);
+  }
+
   request(
     method: string,
     params?: Record<string, unknown>,
@@ -761,10 +788,19 @@ export class Plugin {
       config = { ...record.config };
     }
 
+    let dataDir: string | undefined;
+    if (Object.hasOwn(record, 'dataDir') && record.dataDir !== undefined) {
+      if (typeof record.dataDir !== 'string' || record.dataDir.length === 0) {
+        return null;
+      }
+      dataDir = record.dataDir;
+    }
+
     return {
       gatewayVersion: record.gatewayVersion,
       availableCapabilities,
       config,
+      ...(dataDir !== undefined ? { dataDir } : {}),
     };
   }
 
@@ -938,6 +974,7 @@ export class Plugin {
       request: (reqMethod, reqParams, reqOptions) => this.request(reqMethod, reqParams, reqOptions),
       grantedCapabilities: this.grantedCapabilities,
       config: this.config,
+      ...(this.dataDir !== undefined ? { dataDir: this.dataDir } : {}),
     };
 
     let returned: unknown;
@@ -1094,6 +1131,9 @@ export class Plugin {
       availableCapabilities: Object.freeze([...this.pendingHandshake.availableCapabilities]),
       grantedCapabilities: Object.freeze(granted),
       config: Object.freeze({ ...this.pendingHandshake.config }),
+      ...(this.pendingHandshake.dataDir !== undefined
+        ? { dataDir: this.pendingHandshake.dataDir }
+        : {}),
     });
     this.handshakeInfo = info;
 

@@ -6,6 +6,7 @@ import { forbiddenPluginRoots } from '../../core/plugin-roots.js';
 import { assertSafePluginDir } from '../../platform/webui/plugins/loader.js';
 import { packageVersion } from '../../remote/binaries.js';
 import { validateGatewayPluginDir, type ValidatedGatewayPlugin } from './manifest.js';
+import { analyzePluginServices, type ServiceDiagnostic } from './services.js';
 
 export type GatewayPluginDecision =
   | { readonly status: 'enabled'; readonly entry: GatewayPluginConfig; readonly plugin: ValidatedGatewayPlugin }
@@ -113,6 +114,34 @@ function formatDecision(d: GatewayPluginDecision, locale: Locale): string {
   }
 }
 
+function formatServiceDiagnostic(diag: ServiceDiagnostic, locale: Locale): string {
+  switch (diag.kind) {
+    case 'duplicate_service':
+      return tCli(locale, 'doctor.detail.gatewayPluginServiceDuplicate', {
+        pluginId: diag.pluginId,
+        serviceId: diag.serviceId,
+        providerId: diag.providerId ?? '',
+      });
+    case 'missing_provider':
+      return tCli(locale, 'doctor.detail.gatewayPluginServiceMissing', {
+        pluginId: diag.pluginId,
+        serviceId: diag.serviceId,
+      });
+    case 'version_mismatch':
+      return tCli(locale, 'doctor.detail.gatewayPluginServiceVersionMismatch', {
+        pluginId: diag.pluginId,
+        serviceId: diag.serviceId,
+        requiredVersion: diag.requiredVersion ?? '',
+        providerId: diag.providerId ?? '',
+        providerVersion: diag.providerVersion ?? '',
+      });
+    default: {
+      const _exhaustive: never = diag.kind;
+      return _exhaustive;
+    }
+  }
+}
+
 /** Doctor check for top-level `plugins:` entries (security invariant 12). Never spawns processes. */
 export function checkGatewayPlugins(
   cfg: Pick<Config, 'agents' | 'platforms' | 'plugins'> | null,
@@ -124,11 +153,21 @@ export function checkGatewayPlugins(
   if (cfg.plugins.length === 0) {
     return { ok: true, detail: tCli(locale, 'doctor.detail.gatewayPluginsNone') };
   }
-  const { entries } = resolveTrustedGatewayPlugins(cfg, gatewayVersion, opts);
+  const { entries, startable } = resolveTrustedGatewayPlugins(cfg, gatewayVersion, opts);
   const list = entries.map((d) => formatDecision(d, locale)).join(', ');
+  const serviceIssues = analyzePluginServices(startable).allDiagnostics.filter(
+    (d) => d.kind !== 'missing_provider' || d.optional !== true
+  );
+  const baseDetail = tCli(locale, 'doctor.detail.gatewayPluginsList', { count: entries.length, list });
+  const detail =
+    serviceIssues.length > 0
+      ? `${baseDetail}; ${tCli(locale, 'doctor.detail.gatewayPluginServiceIssues', {
+          issues: serviceIssues.map((d) => formatServiceDiagnostic(d, locale)).join('; '),
+        })}`
+      : baseDetail;
   return {
     ok: true,
     level: 'warn',
-    detail: tCli(locale, 'doctor.detail.gatewayPluginsList', { count: entries.length, list }),
+    detail,
   };
 }

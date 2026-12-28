@@ -73,3 +73,16 @@ export {
   runStdioPlugin,
   type StdioPluginOptions,
 } from './stdio.js';
+
+export {
+  SERVICES_DISCOVER_CAPABILITY,
+  SERVICES_EVENT_SOURCE,
+  SERVICES_LIST_METHOD,
+  parseServicesListResult,
+  type DiscoveredService,
+  type ServiceActionInfo,
+  type ServiceEventInfo,
+  type ServicesListParams,
+  type ServicesListResult,
+  type ServiceStatus,
+} from './services.js';

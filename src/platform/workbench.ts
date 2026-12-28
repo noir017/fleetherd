@@ -1225,9 +1225,66 @@ export interface GatewayPluginSettingsView {
   groups: GatewayPluginSettingGroup[];
 }
 
+export type GatewayPluginServiceDiagnosticKind =
+  | 'duplicate_service'
+  | 'missing_provider'
+  | 'version_mismatch';
+
+export interface GatewayPluginServiceDiagnostic {
+  kind: GatewayPluginServiceDiagnosticKind;
+  serviceId: string;
+  optional?: boolean;
+  providerId?: string;
+  requiredVersion?: string;
+  providerVersion?: string;
+  message: string;
+}
+
+export interface GatewayPluginServiceActionView {
+  id: string;
+  title: string;
+  effect: boolean;
+}
+
+export interface GatewayPluginServiceEventView {
+  id: string;
+  title: string;
+}
+
+export interface GatewayPluginProvidedServiceView {
+  id: string;
+  version: string;
+  title: string;
+  registered: boolean;
+  status: 'available' | 'unavailable' | 'conflict';
+  reason?: string;
+  actions: GatewayPluginServiceActionView[];
+  events: GatewayPluginServiceEventView[];
+}
+
+export interface GatewayPluginUsedServiceView {
+  id: string;
+  requiredVersion: string;
+  optional: boolean;
+  status: 'available' | 'unavailable' | 'version_mismatch' | 'missing';
+  providerId?: string;
+  version?: string;
+  title?: string;
+  reason?: string;
+  actions: GatewayPluginServiceActionView[];
+  events: GatewayPluginServiceEventView[];
+}
+
+export interface GatewayPluginServicesView {
+  provides: GatewayPluginProvidedServiceView[];
+  uses: GatewayPluginUsedServiceView[];
+  diagnostics: GatewayPluginServiceDiagnostic[];
+}
+
 export interface GatewayPluginDetail {
   plugin: GatewayPluginListItem;
   settings?: GatewayPluginSettingsView;
+  services?: GatewayPluginServicesView;
 }
 
 export interface GatewayPluginLogEntry {

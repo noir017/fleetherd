@@ -148,6 +148,8 @@ type Plugin struct {
 	stopReason         StopReason
 	gatewayVersion     string
 	config             json.RawMessage
+	dataDir            string
+	hasDataDir         bool
 	grantedCaps        []string
 	grantedSet         map[string]bool
 	handlers           map[string]Handler
@@ -329,6 +331,17 @@ func (p *Plugin) GatewayVersion() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.gatewayVersion
+}
+
+// DataDir returns the per-plugin data directory supplied in protocol.initialize.
+// It returns ("", false) when an older gateway did not provide dataDir or before handshake completes.
+func (p *Plugin) DataDir() (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.hasDataDir {
+		return "", false
+	}
+	return p.dataDir, true
 }
 
 type readEvent struct {
@@ -825,6 +838,8 @@ func (p *Plugin) handleInitialize(msg Message, initialized, initAnswered bool) (
 	p.initializeAnswered = true
 	p.gatewayVersion = parsed.gatewayVersion
 	p.config = parsed.config
+	p.dataDir = parsed.dataDir
+	p.hasDataDir = parsed.hasDataDir
 	p.mu.Unlock()
 
 	resultBytes, err := json.Marshal(struct {

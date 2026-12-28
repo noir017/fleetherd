@@ -3,6 +3,7 @@ import type {
   GatewayPluginDetail,
   GatewayPluginListItem,
   GatewayPluginLogEntry,
+  GatewayPluginServicesView,
 } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
@@ -37,6 +38,66 @@ function renderCapList(label: string, caps: readonly string[], tone: 'ok' | 'neu
         : caps.map((c) => renderTag({ label: c, tone }))}
     </span>
   </div>`;
+}
+
+function serviceStatusTone(
+  status: 'available' | 'unavailable' | 'version_mismatch' | 'missing' | 'conflict'
+): 'ok' | 'warn' | 'err' | 'neutral' {
+  if (status === 'available') return 'ok';
+  if (status === 'unavailable') return 'warn';
+  return 'err';
+}
+
+function renderServicesSection(services: GatewayPluginServicesView | undefined): TemplateResult | typeof nothing {
+  if (!services) return nothing;
+  const { provides, uses, diagnostics } = services;
+  if (provides.length === 0 && uses.length === 0 && diagnostics.length === 0) return nothing;
+
+  return html`<section class="fh-gwp-block" data-gwp-section="services">
+    <h3 class="fh-gwp-section-title">${tr('gwPlugins.servicesTitle')}</h3>
+    ${diagnostics.length > 0
+      ? html`<div class="fh-gwp-banner" data-gwp-service-diagnostics>
+          ${renderNotice({
+            tone: 'warn',
+            title: tr('gwPlugins.servicesDiagnostics'),
+            message: html`<ul class="fh-gwp-service-diag-list">
+              ${diagnostics.map((d) => html`<li data-gwp-service-diag=${d.kind}>${d.message}</li>`)}
+            </ul>`,
+          })}
+        </div>`
+      : nothing}
+    ${provides.length > 0
+      ? html`<div class="fh-gwp-caps" data-gwp-services-provides>
+          <div class="fh-gwp-caps-title">${tr('gwPlugins.servicesProvides')}</div>
+          ${provides.map(
+            (s) => html`<div class="fh-gwp-cap-row" data-gwp-service-provide=${s.id}>
+              <span class="fh-gwp-cap-label">${s.id}</span>
+              <span class="fh-gwp-cap-tags">
+                ${renderTag({ label: s.version, tone: 'neutral' })}
+                ${renderTag({ label: tr(`gwPlugins.serviceStatus.${s.status}`), tone: serviceStatusTone(s.status) })}
+                ${s.reason ? html`<span class="fh-gwp-muted">${s.reason}</span>` : nothing}
+              </span>
+            </div>`,
+          )}
+        </div>`
+      : nothing}
+    ${uses.length > 0
+      ? html`<div class="fh-gwp-caps" data-gwp-services-uses>
+          <div class="fh-gwp-caps-title">${tr('gwPlugins.servicesUses')}</div>
+          ${uses.map(
+            (s) => html`<div class="fh-gwp-cap-row" data-gwp-service-use=${s.id}>
+              <span class="fh-gwp-cap-label">${s.id}</span>
+              <span class="fh-gwp-cap-tags">
+                ${renderTag({ label: s.requiredVersion, tone: 'neutral' })}
+                ${renderTag({ label: tr(`gwPlugins.serviceStatus.${s.status}`), tone: serviceStatusTone(s.status) })}
+                ${s.providerId ? renderTag({ label: `${s.providerId}@${s.version ?? ''}`, tone: 'accent' }) : nothing}
+                ${s.reason ? html`<span class="fh-gwp-muted">${s.reason}</span>` : nothing}
+              </span>
+            </div>`,
+          )}
+        </div>`
+      : nothing}
+  </section>`;
 }
 
 function renderPluginHeader(plugin: GatewayPluginListItem, nowMs: number, onRefresh: () => void): TemplateResult {
@@ -427,6 +488,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     render(
       html`<div class="fh-gwp-editor-inner">
         ${renderPluginHeader(detail.plugin, this._now(), () => void this._refreshLive())}
+        ${renderServicesSection(detail.services)}
         ${renderSettingsSection(this._pluginId, this._model, this._saving, {
           onInput: (item, val) => this._handleInput(item, val),
           onRestoreDefault: (item) => this._handleRestoreDefault(item),

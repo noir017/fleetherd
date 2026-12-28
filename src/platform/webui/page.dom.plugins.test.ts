@@ -641,4 +641,75 @@ describe('page.dom.plugins: gateway plugins management page', () => {
 
     h.dispose();
   });
+
+  it('renders declared services and service diagnostics in detail view', async () => {
+    const plugin = sampleListItem({ id: 'svc.ui', name: 'Service UI' });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([
+        [
+          plugin.id,
+          {
+            plugin,
+            services: {
+              provides: [
+                {
+                  id: 'notes.store',
+                  version: '1.2.0',
+                  title: 'Notes Store',
+                  registered: true,
+                  status: 'available',
+                  actions: [{ id: 'get', title: 'Get', effect: false }],
+                  events: [{ id: 'changed', title: 'Changed' }],
+                },
+              ],
+              uses: [
+                {
+                  id: 'metrics.sink',
+                  requiredVersion: '^2.0.0',
+                  optional: false,
+                  status: 'version_mismatch',
+                  providerId: 'metrics-plugin',
+                  version: '1.5.0',
+                  reason: 'provider version 1.5.0 does not satisfy ^2.0.0',
+                  actions: [],
+                  events: [],
+                },
+              ],
+              diagnostics: [
+                {
+                  kind: 'version_mismatch',
+                  serviceId: 'metrics.sink',
+                  providerId: 'metrics-plugin',
+                  requiredVersion: '^2.0.0',
+                  providerVersion: '1.5.0',
+                  message: 'metrics.sink requires ^2.0.0 but metrics-plugin provides 1.5.0',
+                },
+              ],
+            },
+          },
+        ],
+      ]),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    expect(editor.textContent).toContain('notes.store');
+    expect(editor.textContent).toContain('1.2.0');
+    expect(editor.textContent).toContain('Available');
+    expect(editor.textContent).toContain('metrics.sink');
+    expect(editor.textContent).toContain('metrics-plugin@1.5.0');
+    expect(editor.textContent).toContain('metrics.sink requires ^2.0.0');
+    h.dispose();
+  });
 });

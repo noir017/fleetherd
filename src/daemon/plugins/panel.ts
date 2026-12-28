@@ -7,6 +7,7 @@ import type {
   GatewayPluginDetail,
   GatewayPluginListItem,
   GatewayPluginLogsResult,
+  GatewayPluginServicesView,
   GatewayPluginSettingItem,
   GatewayPluginSettingsUpdateInput,
   GatewayPluginSettingsUpdateResult,
@@ -19,6 +20,7 @@ import type {
   PluginSettingsUpdateResult,
   PluginSettingsView,
 } from './settings.js';
+import type { PluginServicesView } from './services.js';
 import type { GatewayPluginSnapshot, GatewayPluginSupervisor } from './supervisor.js';
 
 export const DEFAULT_GATEWAY_PLUGIN_LOG_LIMIT = 200;
@@ -121,6 +123,50 @@ function toSettingsView(
     groups: view.groups.map((g) => ({
       name: g.name,
       items: g.items.map((item) => toSettingItem(item, redact)),
+    })),
+  };
+}
+
+function toServicesView(
+  view: PluginServicesView,
+  knownPath: string | undefined,
+  redact: (value: string) => string
+): GatewayPluginServicesView {
+  return {
+    provides: view.provides.map((item) => ({
+      id: item.id,
+      version: item.version,
+      title: item.title,
+      registered: item.registered,
+      status: item.status,
+      ...(item.reason !== undefined
+        ? { reason: sanitizePanelText(item.reason, knownPath, redact) }
+        : {}),
+      actions: item.actions.map((a) => ({ id: a.id, title: a.title, effect: a.effect })),
+      events: item.events.map((e) => ({ id: e.id, title: e.title })),
+    })),
+    uses: view.uses.map((item) => ({
+      id: item.id,
+      requiredVersion: item.requiredVersion,
+      optional: item.optional,
+      status: item.status,
+      ...(item.providerId !== undefined ? { providerId: item.providerId } : {}),
+      ...(item.version !== undefined ? { version: item.version } : {}),
+      ...(item.title !== undefined ? { title: item.title } : {}),
+      ...(item.reason !== undefined
+        ? { reason: sanitizePanelText(item.reason, knownPath, redact) }
+        : {}),
+      actions: item.actions.map((a) => ({ id: a.id, title: a.title, effect: a.effect })),
+      events: item.events.map((e) => ({ id: e.id, title: e.title })),
+    })),
+    diagnostics: view.diagnostics.map((d) => ({
+      kind: d.kind,
+      serviceId: d.serviceId,
+      ...(d.optional !== undefined ? { optional: d.optional } : {}),
+      ...(d.providerId !== undefined ? { providerId: d.providerId } : {}),
+      ...(d.requiredVersion !== undefined ? { requiredVersion: d.requiredVersion } : {}),
+      ...(d.providerVersion !== undefined ? { providerVersion: d.providerVersion } : {}),
+      message: sanitizePanelText(d.message, knownPath, redact),
     })),
   };
 }
@@ -325,10 +371,15 @@ export function buildGatewayPluginsPanel(
       const entry = findEntry(id);
       if (!entry) return undefined;
       const view = entry.snapshot.id ? supervisor.viewSettings(entry.snapshot.id) : undefined;
+      const servicesView =
+        entry.snapshot.id && typeof supervisor.viewServices === 'function'
+          ? supervisor.viewServices(entry.snapshot.id)
+          : undefined;
       const plugin = toListItem(entry, view, redact);
       return {
         plugin,
         ...(view ? { settings: toSettingsView(view, redact) } : {}),
+        ...(servicesView ? { services: toServicesView(servicesView, entry.snapshot.path, redact) } : {}),
       };
     },
 

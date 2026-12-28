@@ -48,6 +48,12 @@ import {
   type SettingsChangedDeliveryResult,
 } from './settings.js';
 import {
+  PluginServiceCatalog,
+  registerServicesDiscoverCapability,
+  type PluginServiceRuntimeStatus,
+  type PluginServicesView,
+} from './services.js';
+import {
   PluginKvStore,
   ensurePluginFilesDir,
   registerStorageKvCapability,
@@ -116,6 +122,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly eventBus?: PluginEventBus;
   readonly operationLedger?: PluginOperationLedger;
   readonly settingsStore?: PluginSettingsStore;
+  readonly serviceCatalog?: PluginServiceCatalog;
   readonly settingsTimeoutMs?: number;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
@@ -407,6 +414,7 @@ export class GatewayPluginSupervisor {
   private readonly eventBus: PluginEventBus;
   private readonly operationLedger: PluginOperationLedger;
   private readonly settingsStore: PluginSettingsStore;
+  private readonly serviceCatalog: PluginServiceCatalog;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -478,6 +486,8 @@ export class GatewayPluginSupervisor {
         deliverChanged: (pluginId, params, timeoutMs) =>
           this.deliverSettingsChanged(pluginId, params, timeoutMs),
       });
+    this.serviceCatalog = options.serviceCatalog ?? new PluginServiceCatalog();
+    this.serviceCatalog.attachEventBus(this.eventBus);
     if (options.registry) {
       this.registry = options.registry;
     } else {
@@ -485,6 +495,7 @@ export class GatewayPluginSupervisor {
       registerStorageKvCapability(registry, this.kvStore);
       registerEventsSubscribeCapability(registry, this.eventBus);
       registerOperationsQueryCapability(registry, this.operationLedger);
+      registerServicesDiscoverCapability(registry, this.serviceCatalog);
       this.registry = registry;
     }
   }
@@ -511,6 +522,14 @@ export class GatewayPluginSupervisor {
 
   settings(): PluginSettingsStore {
     return this.settingsStore;
+  }
+
+  services(): PluginServiceCatalog {
+    return this.serviceCatalog;
+  }
+
+  viewServices(pluginId: string): PluginServicesView | undefined {
+    return this.serviceCatalog.viewForPlugin(pluginId);
   }
 
   viewSettings(pluginId: string): PluginSettingsView | undefined {
@@ -598,6 +617,7 @@ export class GatewayPluginSupervisor {
     for (const item of desired.startable) {
       this.plannedFingerprints.set(item.plugin.id, item.fingerprint);
     }
+    this.syncServiceCatalog(desired);
 
     for (const rej of plan.rejected) {
       const target = rej.id ? `${rej.id} (${rej.path})` : rej.path;
@@ -1201,6 +1221,10 @@ export class GatewayPluginSupervisor {
     runtime.version = decision.plugin.manifest.version;
     runtime.declaredCapabilities = declaredCapsOf(decision.plugin);
     this.plannedFingerprints.set(id, item.fingerprint);
+    this.serviceCatalog.updatePluginManifest(
+      { id, manifest: decision.plugin.manifest },
+      { state: 'starting' }
+    );
     this.startPlugin(item, runtime);
   }
 
@@ -1282,7 +1306,42 @@ export class GatewayPluginSupervisor {
     };
   }
 
+  private syncServiceCatalog(desired: DesiredState): void {
+    const loaded = desired.startable.map((item) => ({
+      id: item.plugin.id,
+      manifest: item.plugin.manifest,
+    }));
+    this.serviceCatalog.syncEnabledPlugins(loaded, (pluginId): PluginServiceRuntimeStatus => {
+      const active = this.active.get(pluginId);
+      if (active) {
+        const target = desired.byId.get(pluginId);
+        if (target && active.fingerprint === target.fingerprint) {
+          return { state: active.state };
+        }
+        return { state: 'starting' };
+      }
+      const term = this.terminal.get(pluginId);
+      if (term && term.state !== 'rejected') {
+        const reason = term.disabledReason ?? term.reason;
+        return reason !== undefined ? { state: term.state, reason } : { state: term.state };
+      }
+      return { state: this.stopped ? 'stopped' : 'starting' };
+    });
+    for (const diag of this.serviceCatalog.allDiagnostics()) {
+      if (diag.kind === 'duplicate_service') {
+        this.safeLog(`[plugin:${diag.pluginId}] ${diag.message}`);
+      }
+    }
+  }
+
   private emitChange(changed: GatewayPluginSnapshot): void {
+    if (changed.id && changed.state !== 'rejected') {
+      const reason = changed.disabledReason ?? changed.reason;
+      this.serviceCatalog.updatePluginState(
+        changed.id,
+        reason !== undefined ? { state: changed.state, reason } : { state: changed.state }
+      );
+    }
     if (this.listeners.size === 0) return;
     const snapshot = this.list();
     for (const listener of [...this.listeners]) {

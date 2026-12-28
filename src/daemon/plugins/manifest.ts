@@ -16,6 +16,7 @@ export const SUPPORTED_GATEWAY_PLUGIN_API_VERSION = 1;
 export const CAPABILITY_NAME_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SETTING_KEY_RE = /^[a-z][a-z0-9._-]{0,63}$/;
 export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const SERVICE_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
 
@@ -319,6 +320,102 @@ export const GatewayPluginCommandSchema = z
   })
   .strict();
 
+const ServiceIdSchema = z
+  .string()
+  .regex(SERVICE_ID_RE, 'must be lowercase dot-separated segments without whitespace');
+
+function checkUniqueIds(
+  items: readonly { readonly id: string }[],
+  label: string,
+  ctx: z.RefinementCtx
+): void {
+  const seen = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    const id = items[i]!.id;
+    if (seen.has(id)) {
+      ctx.addIssue({ code: 'custom', path: [i, 'id'], message: `duplicate ${label} "${id}"` });
+      return;
+    }
+    seen.add(id);
+  }
+}
+
+function checkUniqueStrings(
+  items: readonly string[],
+  label: string,
+  ctx: z.RefinementCtx
+): void {
+  const seen = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    const value = items[i]!;
+    if (seen.has(value)) {
+      ctx.addIssue({ code: 'custom', path: [i], message: `duplicate ${label} "${value}"` });
+      return;
+    }
+    seen.add(value);
+  }
+}
+
+export const GatewayPluginServiceActionSchema = z
+  .object({
+    id: ServiceIdSchema,
+    title: z.string().min(1),
+    effect: z.boolean(),
+  })
+  .strict();
+
+export const GatewayPluginServiceEventSchema = z
+  .object({
+    id: ServiceIdSchema,
+    title: z.string().min(1),
+  })
+  .strict();
+
+export const GatewayPluginServiceProvideSchema = z
+  .object({
+    id: ServiceIdSchema,
+    version: SemverSchema,
+    title: z.string().min(1),
+    actions: z
+      .array(GatewayPluginServiceActionSchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'service action id', ctx))
+      .optional(),
+    events: z
+      .array(GatewayPluginServiceEventSchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'service event id', ctx))
+      .optional(),
+  })
+  .strict();
+
+export const GatewayPluginServiceUseSchema = z
+  .object({
+    id: ServiceIdSchema,
+    version: GatewayVersionRangeSchema,
+    optional: z.boolean().optional(),
+    actions: z
+      .array(ServiceIdSchema)
+      .superRefine((items, ctx) => checkUniqueStrings(items, 'service action id', ctx))
+      .optional(),
+    events: z
+      .array(ServiceIdSchema)
+      .superRefine((items, ctx) => checkUniqueStrings(items, 'service event id', ctx))
+      .optional(),
+  })
+  .strict();
+
+export const GatewayPluginServicesSchema = z
+  .object({
+    provides: z
+      .array(GatewayPluginServiceProvideSchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'provided service id', ctx))
+      .optional(),
+    uses: z
+      .array(GatewayPluginServiceUseSchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'used service id', ctx))
+      .optional(),
+  })
+  .strict();
+
 const ContributesSchema = z
   .object({
     settings: z
@@ -381,12 +478,18 @@ export const GatewayPluginManifestSchema = z
     activation: ActivationSchema.optional(),
     capabilities: CapabilitiesSchema.optional(),
     contributes: ContributesSchema.optional(),
+    services: GatewayPluginServicesSchema.optional(),
   })
   .strict();
 
 export type GatewayPluginManifest = z.infer<typeof GatewayPluginManifestSchema>;
 export type GatewayPluginSetting = z.infer<typeof GatewayPluginSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
+export type GatewayPluginServiceAction = z.infer<typeof GatewayPluginServiceActionSchema>;
+export type GatewayPluginServiceEvent = z.infer<typeof GatewayPluginServiceEventSchema>;
+export type GatewayPluginServiceProvide = z.infer<typeof GatewayPluginServiceProvideSchema>;
+export type GatewayPluginServiceUse = z.infer<typeof GatewayPluginServiceUseSchema>;
+export type GatewayPluginServices = z.infer<typeof GatewayPluginServicesSchema>;
 
 export interface ValidatedGatewayPlugin {
   readonly id: string;

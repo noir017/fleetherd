@@ -98,12 +98,18 @@ export class GatewayPluginsStore implements Disposable {
 
   async fetchDetail(id: string): Promise<GatewayPluginDetail> {
     const q = encodeURIComponent(id);
-    const res = await this._ctx.api.get<{ ok: boolean; plugin: GatewayPluginListItem; settings?: GatewayPluginDetail['settings'] }>(
+    const res = await this._ctx.api.get<{
+      ok: boolean;
+      plugin: GatewayPluginListItem;
+      settings?: GatewayPluginDetail['settings'];
+      services?: GatewayPluginDetail['services'];
+    }>(
       `/api/gateway-plugins/detail?id=${q}`,
     );
     return {
       plugin: res.plugin,
       ...(res.settings ? { settings: res.settings } : {}),
+      ...(res.services ? { services: res.services } : {}),
     };
   }
 

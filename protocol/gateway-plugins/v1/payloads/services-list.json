@@ -1,0 +1,70 @@
+{
+  "services": [
+    {
+      "id": "notes.store",
+      "optional": false,
+      "requiredVersion": "^1.0.0",
+      "status": "available",
+      "providerId": "notes-plugin",
+      "version": "1.2.0",
+      "title": "Notes Store",
+      "actions": [
+        {
+          "id": "get",
+          "title": "Read Note",
+          "effect": false
+        },
+        {
+          "id": "put",
+          "title": "Save Note",
+          "effect": true
+        }
+      ],
+      "events": [
+        {
+          "id": "changed",
+          "title": "Note Changed"
+        }
+      ]
+    },
+    {
+      "id": "search.index",
+      "optional": false,
+      "requiredVersion": ">=1.0.0 <2.0.0",
+      "status": "unavailable",
+      "providerId": "search-plugin",
+      "version": "1.4.0",
+      "title": "Search Index",
+      "reason": "provider \"search-plugin\" is failed: exited with code 1",
+      "actions": [
+        {
+          "id": "query",
+          "title": "Run Query",
+          "effect": false
+        }
+      ],
+      "events": []
+    },
+    {
+      "id": "metrics.sink",
+      "optional": false,
+      "requiredVersion": "^2.0.0",
+      "status": "version_mismatch",
+      "providerId": "metrics-plugin",
+      "version": "1.5.0",
+      "title": "Metrics Sink",
+      "reason": "service \"metrics.sink\" requires \"^2.0.0\", provider \"metrics-plugin\" provides \"1.5.0\"",
+      "actions": [],
+      "events": []
+    },
+    {
+      "id": "export.pdf",
+      "optional": true,
+      "requiredVersion": "^1.0.0",
+      "status": "missing",
+      "reason": "no enabled plugin provides service \"export.pdf\"",
+      "actions": [],
+      "events": []
+    }
+  ]
+}

@@ -269,6 +269,132 @@ describe('parseGatewayPluginManifest', () => {
     expect(longGroup.ok).toBe(false);
     if (!longGroup.ok) expect(longGroup.error).toContain('group');
   });
+
+  it('validates optional services provides/uses, rejects duplicates and invalid IDs/versions, and keeps old manifests valid', () => {
+    expect(parseGatewayPluginManifest(minimalManifest()).ok).toBe(true);
+
+    const valid = parseGatewayPluginManifest(
+      minimalManifest({
+        services: {
+          provides: [
+            {
+              id: 'notes.store',
+              version: '1.2.0',
+              title: 'Notes Store',
+              actions: [
+                { id: 'get', title: 'Get Note', effect: false },
+                { id: 'put', title: 'Save Note', effect: true },
+              ],
+              events: [{ id: 'changed', title: 'Note Changed' }],
+            },
+          ],
+          uses: [
+            {
+              id: 'search.index',
+              version: '^1.0.0',
+              optional: true,
+              actions: ['query'],
+              events: ['reindexed'],
+            },
+          ],
+        },
+      })
+    );
+    expect(valid.ok).toBe(true);
+
+    for (const badId of ['Notes.Store', 'notes store', '1notes.store', 'notes..store', 'notes_store']) {
+      const res = parseGatewayPluginManifest(
+        minimalManifest({
+          services: {
+            provides: [{ id: badId, version: '1.0.0', title: 'Bad' }],
+          },
+        })
+      );
+      expect(res.ok, badId).toBe(false);
+    }
+
+    // Duplicate service id in provides
+    const dupProvide = parseGatewayPluginManifest(
+      minimalManifest({
+        services: {
+          provides: [
+            { id: 'notes.store', version: '1.0.0', title: 'A' },
+            { id: 'notes.store', version: '2.0.0', title: 'B' },
+          ],
+        },
+      })
+    );
+    expect(dupProvide.ok).toBe(false);
+
+    // Duplicate action id and event id
+    const dupAction = parseGatewayPluginManifest(
+      minimalManifest({
+        services: {
+          provides: [
+            {
+              id: 'notes.store',
+              version: '1.0.0',
+              title: 'A',
+              actions: [
+                { id: 'get', title: 'Get 1', effect: false },
+                { id: 'get', title: 'Get 2', effect: false },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(dupAction.ok).toBe(false);
+
+    const dupEvent = parseGatewayPluginManifest(
+      minimalManifest({
+        services: {
+          provides: [
+            {
+              id: 'notes.store',
+              version: '1.0.0',
+              title: 'A',
+              events: [
+                { id: 'changed', title: 'C1' },
+                { id: 'changed', title: 'C2' },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(dupEvent.ok).toBe(false);
+
+    // Duplicate service id in uses and bad SemVer range
+    const dupUse = parseGatewayPluginManifest(
+      minimalManifest({
+        services: {
+          uses: [
+            { id: 'notes.store', version: '^1.0.0' },
+            { id: 'notes.store', version: '^1.2.0' },
+          ],
+        },
+      })
+    );
+    expect(dupUse.ok).toBe(false);
+
+    const badRange = parseGatewayPluginManifest(
+      minimalManifest({
+        services: {
+          uses: [{ id: 'notes.store', version: '1.0.0' }],
+        },
+      })
+    );
+    expect(badRange.ok).toBe(false);
+
+    // Unknown key in services rejected
+    const extraKey = parseGatewayPluginManifest(
+      minimalManifest({
+        services: { provides: [], extra: true },
+      })
+    );
+    expect(extraKey.ok).toBe(false);
+  });
 });
 
 describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
@@ -378,7 +504,7 @@ describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
     const badEngines = makePluginDir(
       minimalManifest({
         engines: { fleetherd: 'not-a-range' },
-        services: [],
+        futureExtension: [],
       })
     );
     const badEnginesRes = validateGatewayPluginDir(badEngines, '4.2.0');
@@ -404,13 +530,13 @@ describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
     // No engines + unknown field -> rejected and hints that gateway may be too old.
     const noEnginesWithExtra = makePluginDir(
       minimalManifest({
-        services: [],
+        futureExtension: [],
       })
     );
     const noEnginesRes = validateGatewayPluginDir(noEnginesWithExtra, '4.2.0');
     expect(noEnginesRes.ok).toBe(false);
     if (!noEnginesRes.ok) {
-      expect(noEnginesRes.reason).toContain('services');
+      expect(noEnginesRes.reason).toContain('futureExtension');
       expect(noEnginesRes.reason).toContain('newer version of fleetherd');
     }
   });
