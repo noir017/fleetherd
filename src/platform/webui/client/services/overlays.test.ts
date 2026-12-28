@@ -92,4 +92,58 @@ describe('services/overlays', () => {
     sub.dispose();
     mgr.dispose();
   });
+
+  it('stops Escape propagation only when an overlay or fallback handles it', () => {
+    const mgr = new OverlayManager();
+    const target = new EventTarget();
+    const sub = mgr.attach(target);
+    const after = vi.fn();
+    target.addEventListener('keydown', after);
+
+    const closed = vi.fn();
+    mgr.push({ id: 'menu', close: closed });
+
+    // Handled Escape stops same-target listeners and prevents default.
+    const handledEv = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'Escape',
+      isComposing: false,
+    });
+    target.dispatchEvent(handledEv);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(handledEv.defaultPrevented).toBe(true);
+    expect(after).not.toHaveBeenCalled();
+
+    // Unhandled Escape (stack empty) is left alone for downstream listeners.
+    const unhandledEv = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'Escape',
+      isComposing: false,
+    });
+    target.dispatchEvent(unhandledEv);
+    expect(unhandledEv.defaultPrevented).toBe(false);
+    expect(after).toHaveBeenCalledTimes(1);
+
+    // Non-Escape keys are untouched.
+    const otherEv = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'Enter',
+      isComposing: false,
+    });
+    target.dispatchEvent(otherEv);
+    expect(otherEv.defaultPrevented).toBe(false);
+    expect(after).toHaveBeenCalledTimes(2);
+
+    // Already-prevented Escape is ignored so inner controls win.
+    const closed2 = vi.fn();
+    mgr.push({ id: 'menu-2', close: closed2 });
+    const preventedEv = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'Escape',
+      isComposing: false,
+    });
+    preventedEv.preventDefault();
+    target.dispatchEvent(preventedEv);
+    expect(closed2).not.toHaveBeenCalled();
+    expect(mgr.size).toBe(1);
+
+    sub.dispose();
+    mgr.dispose();
+  });
 });
