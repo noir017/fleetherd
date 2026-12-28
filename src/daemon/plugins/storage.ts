@@ -22,8 +22,10 @@ export const MAX_KV_KEYS_PER_PLUGIN = 10_000;
 export const MAX_KV_LIST_LIMIT = 200;
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
-const HEX_SHA256_RE = /^[0-9a-f]{64}$/;
-const TEMP_FILE_PREFIX = '.tmp-';
+export const HEX_SHA256_RE = /^[0-9a-f]{64}$/;
+export const TEMP_FILE_PREFIX = '.tmp-';
+
+export type PluginDataLeaf = 'kv' | 'files' | 'log' | 'operations';
 
 export class PluginStorageSymlinkError extends Error {
   readonly code = 'ELOOP';
@@ -85,8 +87,12 @@ function assertValidPluginId(pluginId: string): void {
   }
 }
 
-function hashKey(key: string): string {
-  return createHash('sha256').update(key, 'utf8').digest('hex');
+export function sha256Hex(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+export function makeTempFileName(seq: number): string {
+  return `${TEMP_FILE_PREFIX}${process.pid}-${seq}-${randomBytes(4).toString('hex')}`;
 }
 
 function validateKey(key: string): void {
@@ -100,7 +106,7 @@ function validateKey(key: string): void {
   }
 }
 
-function errnoCode(err: unknown): string | undefined {
+export function errnoCode(err: unknown): string | undefined {
   return (err as NodeJS.ErrnoException | undefined)?.code;
 }
 
@@ -111,7 +117,7 @@ function errnoCode(err: unknown): string | undefined {
 export function ensureSafePluginDir(
   baseDir: string,
   pluginId: string,
-  leaf: 'kv' | 'files' | 'log'
+  leaf: PluginDataLeaf
 ): string {
   assertValidPluginId(pluginId);
   fs.mkdirSync(baseDir, { recursive: true, mode: 0o700 });
@@ -160,7 +166,7 @@ export function ensurePluginFilesDir(baseDir: string, pluginId: string): string 
 export function checkExistingSafePluginDir(
   baseDir: string,
   pluginId: string,
-  leaf: 'kv' | 'files' | 'log'
+  leaf: PluginDataLeaf
 ): { readonly dir: string; readonly exists: boolean } {
   assertValidPluginId(pluginId);
   let current = baseDir;
@@ -246,7 +252,11 @@ function parseKvRecord(raw: string): StoredKvRecord | undefined {
   return { key: obj.key, value: obj.value };
 }
 
-async function atomicWriteNoFollow(
+/**
+ * Atomically writes `content` to `targetPath` via a `0600` temp file in `dir`, `fsync`, and rename,
+ * refusing symlinks on both temp and target paths.
+ */
+export async function atomicWriteNoFollow(
   dir: string,
   targetPath: string,
   content: Buffer,
@@ -284,6 +294,28 @@ async function atomicWriteNoFollow(
   }
 }
 
+/** Removes leftover `.tmp-*` files in `dir` without following symlinks. */
+export function cleanupTempFilesInDir(dir: string): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(TEMP_FILE_PREFIX)) continue;
+    const fullPath = path.join(dir, name);
+    try {
+      const stat = fs.lstatSync(fullPath);
+      if (stat.isFile()) {
+        fs.unlinkSync(fullPath);
+      }
+    } catch {
+      // Best-effort cleanup of stale temp files.
+    }
+  }
+}
+
 export class PluginKvStore {
   private readonly baseDir: string;
   private readonly maxValueBytes: number;
@@ -306,24 +338,7 @@ export class PluginKvStore {
   cleanupTempFiles(pluginId: string): void {
     const check = checkExistingSafePluginDir(this.baseDir, pluginId, 'kv');
     if (!check.exists) return;
-    let names: string[];
-    try {
-      names = fs.readdirSync(check.dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      if (!name.startsWith(TEMP_FILE_PREFIX)) continue;
-      const fullPath = path.join(check.dir, name);
-      try {
-        const stat = fs.lstatSync(fullPath);
-        if (stat.isFile()) {
-          fs.unlinkSync(fullPath);
-        }
-      } catch {
-        // Best-effort cleanup of stale temp files.
-      }
-    }
+    cleanupTempFilesInDir(check.dir);
   }
 
   async get(pluginId: string, key: string): Promise<KvGetResult> {
@@ -332,7 +347,7 @@ export class PluginKvStore {
     const check = this.safeCheckKvDir(pluginId);
     if (!check.exists) return { found: false };
 
-    const filePath = path.join(check.dir, hashKey(key));
+    const filePath = path.join(check.dir, sha256Hex(key));
     let raw: string | undefined;
     try {
       raw = await readFileNoFollow(filePath);
@@ -343,7 +358,7 @@ export class PluginKvStore {
 
     const record = parseKvRecord(raw);
     if (!record || record.key !== key) {
-      this.safeLog(`[plugin:${pluginId}] corrupted storage entry for hash ${hashKey(key)}`);
+      this.safeLog(`[plugin:${pluginId}] corrupted storage entry for hash ${sha256Hex(key)}`);
       throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, 'corrupted storage entry');
     }
     return { found: true, value: record.value };
@@ -377,7 +392,7 @@ export class PluginKvStore {
       );
     }
 
-    const hash = hashKey(key);
+    const hash = sha256Hex(key);
     return this.enqueueKey(pluginId, hash, async () => {
       const kvDir = this.safeEnsureKvDir(pluginId);
       const state = this.loadState(pluginId, kvDir);
@@ -408,7 +423,7 @@ export class PluginKvStore {
       state.reservedKeys += deltaKeys;
       state.reservedBytes += deltaBytes;
       try {
-        const tmpName = `${TEMP_FILE_PREFIX}${process.pid}-${++this.tempSeq}-${randomBytes(4).toString('hex')}`;
+        const tmpName = makeTempFileName(++this.tempSeq);
         const targetPath = path.join(kvDir, hash);
         await atomicWriteNoFollow(kvDir, targetPath, payload, tmpName);
         state.entries.set(hash, { key, bytes: payload.length });
@@ -426,7 +441,7 @@ export class PluginKvStore {
   async delete(pluginId: string, key: string): Promise<KvDeleteResult> {
     assertValidPluginId(pluginId);
     validateKey(key);
-    const hash = hashKey(key);
+    const hash = sha256Hex(key);
     return this.enqueueKey(pluginId, hash, async () => {
       const check = this.safeCheckKvDir(pluginId);
       if (!check.exists) return { deleted: false };
@@ -547,7 +562,7 @@ export class PluginKvStore {
       try {
         const raw = readFileNoFollowSync(fullPath);
         const rec = raw !== undefined ? parseKvRecord(raw) : undefined;
-        if (rec && hashKey(rec.key) === name) {
+        if (rec && sha256Hex(rec.key) === name) {
           parsedKey = rec.key;
         } else {
           this.safeLog(`[plugin:${pluginId}] corrupted storage entry ignored during scan: ${name}`);

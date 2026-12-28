@@ -373,3 +373,70 @@ event sources and fetch object snapshots:
      overlapping events by `id`).
 - **Unknown source**: Subscribing to or snapshotting an unregistered `source` returns `-32602`
   (`INVALID_PARAMS`, `error.data.reason: "unknown_source"`).
+
+## 13. Operation Deduplication and Status Lookup: `operations.*`
+
+Plugins that declare and are granted the `operations.query` capability may inspect the status of
+their own side-effecting operations keyed by `operationId`. Ledger records are persisted under
+`<configDir>/plugin-data/<pluginId>/operations/` as `0600` files named by the SHA-256 digest of
+`operationId`; `storage.*` cannot access this directory.
+
+| Method | Direction | Request `params` | Response `result` |
+| --- | --- | --- | --- |
+| `operations.get` | Plugin → Gateway | `{ operationId: string }` | `{ status, method?, startedAt?, finishedAt?, result?, resultOmitted?, resultOmittedReason?, error? }` |
+
+- **Mandatory `operationId` for side-effecting methods**: Capability methods marked as
+  side-effecting require `params.operationId` (a UTF-8 string of `1` to `128` bytes). Missing or
+  invalid values are rejected with `-32602` (`INVALID_PARAMS`,
+  `error.data.reason: "invalid_operation_id"`) without executing the handler. Non-side-effecting
+  methods are unaffected.
+- **Durability and deduplication**:
+  1. Before executing the handler, the gateway persists a `running` record (with `method` and
+     parameter hash) via temp file + `fsync` + atomic rename. If persisting the start record fails,
+     the gateway returns `-32603` (`INTERNAL_ERROR`) and does not execute the action.
+  2. Parameters are compared via the SHA-256 digest of recursively key-sorted canonical JSON; raw
+     parameters are **never** written to disk. Reusing an `operationId` with a different method or
+     different parameters returns `-32602` (`INVALID_PARAMS`,
+     `error.data.reason: "operation_conflict"`) without affecting the original record or in-flight
+     execution.
+  3. Concurrent calls with the same `operationId`, method, and parameters join the single in-flight
+     execution and receive the same outcome.
+  4. After execution settles, the gateway persists the result or redacted error (`fsync`) before
+     replying. Subsequent retries with the same `operationId` replay the stored outcome without
+     re-executing.
+- **Status values (`operations.get`)**:
+  - `running`: the operation is currently executing inside the gateway process.
+  - `succeeded`: completed successfully with `result`. If the serialized result exceeds `256 KiB`
+    (`262_144` bytes), the gateway persists only the status with `resultOmitted: true` and
+    `resultOmittedReason` instead of storing the payload.
+  - `failed`: failed with a redacted `error: { code, message, data? }`.
+  - `unknown`: outcome cannot be determined—for example, the gateway crashed (`SIGKILL`) mid-flight
+    leaving an orphaned start record, a disconnect or process exit interrupted execution, or the
+    record file on disk is corrupted.
+  - `not_found`: no active record exists for that `operationId` under this plugin (including
+    expired records or operations belonging to another plugin).
+- **Cancellation and timeouts**: When a request is cancelled via `protocol.cancel` or times out,
+  the gateway replies `-32800` per Section 4 and suppresses the late RPC response, while the ledger
+  continues waiting for the already-started action to finish and persists its real outcome (never
+  recording cancellation as the operation outcome).
+- **Ownership and retention**: Operations are isolated strictly by the connection's authenticated
+  `pluginId` (any `pluginId` in `params` is ignored). Records with a known outcome (`succeeded` or
+  `failed`) are retained for `7` days; `unknown` records (including corrupted or orphaned start
+  records) are retained for `30` days. Each plugin is capped at `10_000` records; when the cap is
+  reached, the oldest `succeeded`/`failed` records are evicted first. `running` and `unknown`
+  records are never evicted for count limits; if all slots are occupied by `running` or `unknown`
+  records, new operations are rejected with `-32603` (`error.data.reason: "operation_ledger_full"`).
+- **Caller recovery after disconnect or timeout**:
+  1. If a side-effecting call fails with `-32004` (`CONNECTION_CLOSED`), `-32002`
+     (`REQUEST_TIMEOUT`), or across a restart, **do not generate a new `operationId` and retry**.
+  2. After reconnecting and completing handshake, call `operations.get({ operationId })` with the
+     original `operationId`:
+     - `running`: still in progress; poll `operations.get` or re-send the exact same request to
+       await the same result.
+     - `succeeded` / `failed`: use the persisted final outcome (if `resultOmitted` is `true`,
+       reconcile current state via read APIs).
+     - `not_found`: the gateway never persisted the start record, so the action never started and
+       may be retried safely.
+     - `unknown` (or retrying the original `operationId` returns `-32003` `OUTCOME_UNKNOWN`): the
+       side effect may have occurred; **do not blindly retry**—reconcile external state or involve
+       an operator before taking further action.

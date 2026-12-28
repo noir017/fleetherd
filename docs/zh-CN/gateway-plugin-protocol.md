@@ -247,3 +247,33 @@
   3. 若 `after` 太旧已被缓冲淘汰、来自上一次网关运行的旧代次、或格式无效，网关**不返回错误**，而是正常建立订阅，并发送带 `gap` 的 `events.deliver` 通知插件断档。
   4. 插件收到 `gap` 后，调用 `events.snapshot({ source, object })` 拉取当前状态与对应的 `cursor`（网关在读取快照前记录位置，避免快照与新事件之间出现缝隙），再以该 `cursor` 续读增量（对可能重叠的事件按 `id` 去重），即可与事件源保持一致。
 - **未知事件源**：若订阅或取快照的 `source` 未在网关登记，返回 `-32602`（`INVALID_PARAMS`，`error.data.reason: "unknown_source"`）。
+
+## 13. 操作去重与结果查询：`operations.*`
+
+清单声明并在握手时获得 `operations.query` 能力的插件，可查询本插件带 `operationId` 的有副作用操作的执行状态；账本落盘在 `<configDir>/plugin-data/<pluginId>/operations/`（每个操作一个以 `operationId` 的 SHA-256 命名的 `0600` 文件，`storage.*` 无法访问该目录）。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `operations.get` | 插件 → 网关 | `{ operationId: string }` | `{ status, method?, startedAt?, finishedAt?, result?, resultOmitted?, resultOmittedReason?, error? }` |
+
+- **有副作用方法的强制 `operationId`**：网关登记能力方法时可将其标为有副作用。调用此类方法时，`params.operationId` 必填（`1` 到 `128` 字节的 UTF-8 字符串）；缺失或越界返回 `-32602`（`INVALID_PARAMS`，`error.data.reason: "invalid_operation_id"`）且不执行。普通无副作用方法不受影响。
+- **落盘顺序与去重**：
+  1. 网关先将「已开始（`running`）」记录连同方法名与参数哈希落盘并 `fsync`，再执行动作；开始记录写不下去时直接返回 `-32603`（`INTERNAL_ERROR`），动作不执行。
+  2. 参数比较采用键递归排序后的规范 JSON 的 SHA-256，磁盘上**不保存**参数原文。同一个 `operationId` 换了方法或参数时，返回 `-32602`（`INVALID_PARAMS`，`error.data.reason: "operation_conflict"`），原记录和在途执行不受影响。
+  3. 同一个 `operationId` 正在执行时再次到达（方法与参数一致），合并等待同一次执行并返回相同结果。
+  4. 执行完成后先将结果或脱敏后的错误落盘并 `fsync`，再返回给插件；此后相同 `operationId` 的重复请求直接返回已保存的结果或错误，不再重做。
+- **状态枚举（`operations.get`）**：
+  - `running`：该操作当前正在网关进程内执行。
+  - `succeeded`：已成功完成，附带 `result`；若序列化结果超过 `256 KiB`（`262_144` 字节），网关只存状态并设置 `resultOmitted: true` 与 `resultOmittedReason`，不保存结果正文。
+  - `failed`：执行失败，附带经脱敏处理的 `error: { code, message, data? }`。
+  - `unknown`：结果未知——包括网关执行期间异常崩溃（仅有开始记录且当前不在执行）、连接断开或进程退出导致无法确认是否已生效，以及磁盘记录文件损坏。
+  - `not_found`：当前插件下无该 `operationId` 的有效记录（含已过期清理的记录，或属于其他插件的记录）。
+- **取消与超时**：请求被 `protocol.cancel` 或超时中止时，网关按第 4 节对原请求号回复 `-32800` 并抑制迟到的 RPC 响应，但账本会继续等待已启动的动作完成并记录其真实结果（不记成取消）。
+- **归属与清理**：按连接已认证的 `pluginId` 严格隔离，忽略 `params` 中自报的 `pluginId`。有结果（`succeeded`/`failed`）的记录保留 `7` 天，`unknown`（含损坏或遗留的未结束记录）保留 `30` 天；每个插件上限 `10_000` 条，超限时优先淘汰最旧的有结果记录，`running` 与 `unknown` 不会因数量上限被清理——若全部名额均被 `running`/`unknown` 占满，网关拒绝新操作并返回 `-32603`（`error.data.reason: "operation_ledger_full"`）。
+- **调用方断线或超时后的恢复流程**：
+  1. 若调用有副作用的方法时遇到 `-32004`（`CONNECTION_CLOSED`）、`-32002`（`REQUEST_TIMEOUT`）或进程重启，**不要更换 `operationId` 重发**。
+  2. 重连并完成握手后，先使用原 `operationId` 调用 `operations.get({ operationId })`：
+     - `running`：动作仍在执行，可稍后轮询 `operations.get`，或携带相同的 `operationId`、方法与参数重新调用以等待同一结果。
+     - `succeeded` / `failed`：直接采用已落盘的终态结果或错误（若 `resultOmitted` 为 `true`，需结合业务查询接口核对最新状态）。
+     - `not_found`：网关在落盘开始记录前即已中断，动作从未开始，可安全使用原 `operationId`（或新 ID）重发。
+     - `unknown`（或重发原 `operationId` 收到 `-32003` `OUTCOME_UNKNOWN`）：动作可能已经生效，**禁止盲目重做**，必须先通过外部状态快照或人工核对确认是否已生效后再决定后续动作。
