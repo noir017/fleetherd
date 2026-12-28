@@ -116,6 +116,7 @@ For an operator-controlled agent behind a private MCP proxy, set `trusted: true`
   - `send_file`: upload a file or image into a `topic` or `channel`;
   - `messages`: `channels`, `send`, `reply`, `edit`, `react`, `delete`, `fetch`, `thread`, `ask`, `voice_log`;
   - `gateway`: `pods`, `pod_add`, `pod_remove`, `reload`.
+  - `iterate`: read and manage [iterations](iterate.md) (`list`, `show`, `page`, `records`, `jobs`, `new`, `set`, `start`, `resume`, `add`, `move`, `decline`, `pause`, `accept`, `refuse`, `back`, `skip`, `go`, `after`, and any further non-hand-in actions added to the command). Requires `trusted: true`, `agents:` configured on the caller, and a required `topic` naming a `hosted` topic matching `agents:` — the call then runs as that topic's agent (following its role restrictions and `/setting delegation`); missing topics, coordination topics, other agents' topics, and nonexistent topics are refused identically. Positional arguments go in `args` (a string array), and `set` clears optional settings (`only`, `workRules`, `checkRules`, `setup`, `checks`, `after`) via `clear` (empty strings on other parameters are ignored). The six hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`) are excluded because multiple agents behind one caller share its token and a worker could name a reviewer's topic to pass its own job; those continue to use a fenced code block at the end of the reply.
 
 ## Revoking a caller
 

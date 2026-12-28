@@ -1027,12 +1027,12 @@ export const ConfigSchema = z
                  * shows in a topic it may act from.
                  */
                 tools: z
-                  .array(z.enum(['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway']))
+                  .array(z.enum(['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway', 'iterate']))
                   .min(1),
                 /**
                  * Opt-in full trust for callers operated by the user (e.g. a hosted web agent behind
                  * a private MCP proxy): unlocks `tasks` send/review loops/delegation.confirm on hosted
-                 * topics, `skills` writes, and the `schedule` / `send_file` / `messages` / `gateway`
+                 * topics, `skills` writes, and the `schedule` / `send_file` / `messages` / `gateway` / `iterate`
                  * tools. Defaults to false (read-only + confirmation-gated proposals).
                  */
                 trusted: z.boolean().optional(),
@@ -1494,7 +1494,7 @@ function checkMcp(
   const issue = (path: Array<string | number>, message: string): void =>
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mcp', ...path], message });
   const seen = new Set<string>();
-  const trustedOnly = new Set(['schedule', 'send_file', 'messages', 'gateway']);
+  const trustedOnly = new Set(['schedule', 'send_file', 'messages', 'gateway', 'iterate']);
   mcp.callers.forEach((c, i) => {
     if (seen.has(c.name)) issue(['callers', i, 'name'], `caller "${c.name}" is listed twice`);
     seen.add(c.name);

@@ -97,6 +97,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
   - `send_file`：往指定 `topic` / `channel` 发送文件或图片附件；
   - `messages`：`channels / send / reply / edit / react / delete / fetch / thread / ask / voice_log`；
   - `gateway`：`pods / pod_add / pod_remove / reload`。
+  - `iterate`：查看和管理[迭代](iterate.md)（`list / show / page / records / jobs / new / set / start / resume / add / move / decline / pause / accept / refuse / back / skip / go / after`，以及后续加入同一命令定义的其他非交活动作）。必须同时满足 `trusted: true`、调用方配置了 `agents:`、且每次调用都带 `topic` 指向 `agents:` 命中的托管话题——命中后等同该话题里的智能体（沿用其角色限制和 `/setting delegation`）；不带 `topic`、带协调话题、别人的话题或不存在的话题都会被拒，后三种报错相同。位置参数通过字符串数组 `args` 传入，`set` 要清空可选设置（`only`、`workRules`、`checkRules`、`setup`、`checks`、`after`）时通过 `clear` 列出字段名（其他参数的空字符串一律忽略）。六个交活动作（`next`、`none`、`ask`、`done`、`unneeded`、`verdict`）不经此工具提供：同一个调用方下的多个智能体共用一个 token，干活的智能体可以报验收话题的号给自己判通过；这六个继续用回复末尾的代码块交活。
 
 ## 吊销调用方
 

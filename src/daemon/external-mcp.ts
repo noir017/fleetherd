@@ -6,6 +6,7 @@ import type { Config } from '../config/schema.js';
 import {
   externalAction,
   externalToolDefinition,
+  isTrustedOnlyExternalTool,
   type ExternalAction,
   type ExternalToolName,
 } from '../ipc/external-tools.js';
@@ -252,7 +253,9 @@ export class ExternalMcp {
     return {
       version: this.deps.version,
       listTools: async () =>
-        caller.tools.map((name) => {
+        caller.tools
+          .filter((name) => caller.trusted || !isTrustedOnlyExternalTool(name))
+          .map((name) => {
           const def = externalToolDefinition(name, { trusted: caller.trusted });
           const library = name === 'skills' ? (this.deps.libraryLine?.(caller) ?? '') : '';
           return library ? { ...def, description: `${def.description} ${library}` } : def;
@@ -288,6 +291,8 @@ function describe(a: ExternalAction): string {
       return a.in ? `${a.action.kind} in ${a.in}` : a.action.kind;
     case 'reverse':
       return a.topic ? `${a.action.kind} in ${a.topic}` : a.action.kind;
+    case 'iterate':
+      return `${a.action.kind} in ${a.topic}`;
     case 'file':
       return `f/${a.file} in ${a.topic}`;
     default: {

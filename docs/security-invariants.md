@@ -519,12 +519,16 @@ the web UI. What holds it:
   `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
   agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send` / automatic review
   loops, with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
-  `messages`, `gateway`) are refused at config load and at call time. When the operator explicitly
+  `messages`, `gateway`, `iterate`) are refused at config load and at call time. When the operator explicitly
   sets `trusted: true` on a caller (e.g. a hosted web agent behind a private MCP proxy), `skills`
   unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), `new` review
   loops (`reviewBy`/`review`/`rounds`), full `read` filters, and `/setting delegation` on `hosted`
   (`agents:`) topics, and the caller may also be granted `schedule`, `send_file`, `messages`, and
-  `gateway`.
+  `gateway`, plus `iterate` (decided with the operator on 2026-12-27): `iterate` is derived from
+  `REVERSE_COMMANDS`, requires a `hosted` topic matching `agents:` (non-hosted, coordination, other
+  agents', and missing topics are refused with the same error before reaching `DaemonReverse`), and
+  excludes the six hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`) because
+  agents behind one caller share its token and must not hand in or pass verdicts for another topic.
 - **Every sub-task proposed from a caller's own coordination topic waits on the card**, trusted or
   not and whatever `delegation.confirm` says (`Delegation.startsAtOnce`): invariant 6's lowered
   tiers are about agents the person talks to, not a caller from outside. Only a trusted caller

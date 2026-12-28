@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { externalAction, externalToolDefinition } from './external-tools.js';
+import { externalAction, externalToolDefinition, iterateActionFor, iterateToolDefinition } from './external-tools.js';
+import { REVERSE_COMMANDS } from './commands.js';
 import { findNativeTool, SKILLS_TOOL_ACTIONS } from './tools.js';
 
 /**
@@ -362,8 +363,167 @@ describe('externalToolDefinition', () => {
     expect(() => externalAction('sessions', { action: 'send', session: '#12', text: '   ' }, trusted)).toThrow(/non-empty text/);
     expect((externalToolDefinition('sessions', trusted).annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(false);
     expect((externalToolDefinition('sessions').annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(true);
-    for (const tool of ['schedule', 'send_file', 'messages', 'gateway'] as const) {
+    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate'] as const) {
       expect(() => externalAction(tool, { action: 'list' })).toThrow(/requires a trusted caller/);
     }
+  });
+});
+
+describe('externalAction: iterate', () => {
+  const trusted = { trusted: true };
+  const topic = 'web:main/aaaaaaaa';
+
+  it('derives schema and description from REVERSE_COMMANDS without listing blocked hand-in actions', () => {
+    const def = externalToolDefinition('iterate', trusted) as {
+      description: string;
+      inputSchema: { required: string[]; properties: Record<string, { type?: string; description?: string; items?: { type?: string } }> };
+    };
+    expect(def.inputSchema.required).toEqual(['topic', 'action']);
+    expect(def.inputSchema.properties.topic?.type).toBe('string');
+    expect(def.inputSchema.properties.action?.type).toBe('string');
+    expect(def.inputSchema.properties.args).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(def.inputSchema.properties.clear).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(def.inputSchema.properties).not.toHaveProperty('channel');
+    expect(def.inputSchema.properties.lines?.type).toBe('string');
+    expect(def.inputSchema.properties.each?.type).toBe('boolean');
+    expect(def.inputSchema.properties.all?.type).toBe('boolean');
+    expect(def.inputSchema.properties.inPlace?.type).toBe('boolean');
+    // Description lists non-blocked actions (including move with inner pipes intact) and excludes all 6 hand-ins.
+    expect(def.description).toContain('move <n> (first | last | before <m>)');
+    expect(def.description).toContain('accept <n…>');
+    expect(def.description).toMatch(/clear/i);
+    for (const blocked of ['next [n]', 'ask <text>', 'none <text>', 'done <text>', 'unneeded <text>', 'verdict (pass']) {
+      expect(def.description).not.toContain(blocked);
+    }
+    expect(def.description).not.toContain('redo | drop');
+  });
+
+  it('requires trusted caller and non-empty topic', () => {
+    expect(() => externalAction('iterate', { topic, action: 'list' })).toThrow(/requires a trusted caller/);
+    expect(() => externalAction('iterate', { action: 'list' }, trusted)).toThrow(/topic is required/);
+    expect(() => externalAction('iterate', { topic: '   ', action: 'list' }, trusted)).toThrow(/topic is required/);
+  });
+
+  it('blocks all six hand-in actions in any casing or spacing and points to reply code blocks', () => {
+    for (const raw of ['next', 'NEXT', 'Next', ' none ', 'ASK', 'Done', 'UnNeeded', 'verdict', 'VERDICT', 'Verdict', 'verdict pass', 'next 12']) {
+      expect(() => externalAction('iterate', { topic, action: raw, args: ['text'] }, trusted)).toThrow(/code block/i);
+    }
+  });
+
+  it('builds every non-hand-in action identically to the CLI, including multi-arg arrays and omitted id', () => {
+    expect(externalAction('iterate', { topic, action: 'list' }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-list' },
+    });
+    expect(externalAction('iterate', { topic, action: 'show' }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-show' },
+    });
+    expect(externalAction('iterate', { topic, action: 'show', args: ['a1b2c3'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-show', id: 'a1b2c3' },
+    });
+    expect(externalAction('iterate', { topic, action: 'accept', args: ['12', '13'], id: 'a1b2c3' }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-op', id: 'a1b2c3', op: { op: 'accept', items: [12, 13] } },
+    });
+    expect(externalAction('iterate', { topic, action: 'accept', args: [12, 13] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-op', op: { op: 'accept', items: [12, 13] } },
+    });
+    expect(externalAction('iterate', { topic, action: 'move', args: ['12', 'before', '7'], id: 'a1b2c3' }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['move', '12', 'before', '7'], text: '', id: 'a1b2c3' },
+    });
+    expect(externalAction('iterate', { topic, action: 'refuse', args: ['12', 'Out of scope'], id: 'a1b2c3' }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-op', id: 'a1b2c3', op: { op: 'refuse', item: 12, reason: 'Out of scope' } },
+    });
+    expect(externalAction('iterate', { topic, action: 'add', args: ['Line one\nLine two'], id: 'a1b2c3' }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['add'], text: 'Line one\nLine two', id: 'a1b2c3' },
+    });
+    expect(externalAction('iterate', { topic, action: 'add', args: ['Job A\nJob B'], each: true, id: 'a1b2c3' }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['add'], text: 'Job A\nJob B', id: 'a1b2c3', each: true },
+    });
+  });
+
+  it('ignores empty strings on unused set options and clears explicit fields via clear', () => {
+    expect(
+      externalAction(
+        'iterate',
+        {
+          topic,
+          action: 'set',
+          args: ['a1b2c3'],
+          lines: '2',
+          only: '',
+          workRules: '',
+          checkRules: '',
+          setup: '',
+          checks: '',
+          after: '',
+          clear: [],
+        },
+        trusted
+      )
+    ).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-set', id: 'a1b2c3', typed: { lines: '2' } },
+    });
+
+    expect(
+      externalAction(
+        'iterate',
+        {
+          topic,
+          action: 'set',
+          args: ['a1b2c3'],
+          clear: ['only', 'work-rules', 'checkRules', 'setup', 'checks', 'after'],
+        },
+        trusted
+      )
+    ).toEqual({
+      kind: 'iterate',
+      topic,
+      action: {
+        kind: 'iterate-set',
+        id: 'a1b2c3',
+        typed: { only: '', 'work-rules': '', 'check-rules': '', setup: '', checks: '', after: '' },
+      },
+    });
+
+    expect(() =>
+      externalAction('iterate', { topic, action: 'set', args: ['a1b2c3'], only: 'src', clear: ['only'] }, trusted)
+    ).toThrow(/cannot both set and clear/);
+    expect(() => externalAction('iterate', { topic, action: 'list', clear: ['only'] }, trusted)).toThrow(/clear only applies to/);
+  });
+
+  it('automatically supports a new action added to the iterate spec without changing the tool', () => {
+    const base = REVERSE_COMMANDS.find((s) => s.usage.split(' ')[0] === 'iterate')!;
+    const extended = {
+      ...base,
+      description: `${base.description} | future <n>`,
+      build: (p: string[], opts: Record<string, unknown>) =>
+        p[0] === 'future' ? ({ kind: 'iterate-show', id: p[1] } as const) : base.build(p, opts),
+    };
+    const def = iterateToolDefinition(extended);
+    expect(def.description).toContain('future <n>');
+    expect(iterateActionFor({ topic, action: 'future', args: ['z9y8x7'] }, extended)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-show', id: 'z9y8x7' },
+    });
   });
 });
