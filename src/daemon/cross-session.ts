@@ -1,6 +1,7 @@
 import { secrets } from '../config/redact.js';
 import { findAgent, type Config } from '../config/schema.js';
 import { laneFromLegacyKey } from '../core/channel-list.js';
+import { needsConfirm } from '../core/confirm.js';
 import { formatTarget, parseTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus, type MenusMessageKey } from '../core/i18n/menus.js';
@@ -325,15 +326,18 @@ function validateCrossSession(
 }
 
 /**
- * Whether a person taps first. A message starts work in another agent's session: `always`, whatever they set and tapped before,
- * for an iteration's agents, as for its sub-agents, and for a caller from outside; and into an iteration, whose work nobody vets
- * first, unless the turn that sends it has a person in it (security invariant 6).
+ * Whether a person taps first. Unhosted external callers always wait (invariant 11). For own agents,
+ * `delegation.confirm: false` sends at once; under `true` or `'first'`, an iteration's agents and
+ * non-person turns writing into an iteration ask every time (security invariant 6).
  */
 function tapNeeded(ctx: CrossSessionDeps, source: CrossSessionSource, sourceKey: string, toIteration: boolean): 'always' | 'setting' | undefined {
+  if (source.external) return 'always';
   const from = source.conversationId;
-  if (source.external || (from !== undefined && ctx.iterates?.roleOf(from) !== undefined)) return 'always';
-  if (toIteration && !(from !== undefined && ctx.registry.askedByPerson(from))) return 'always';
-  return shouldConfirm(ctx, sourceKey) ? 'setting' : undefined;
+  const confirm = ctx.config.delegation.confirm;
+  if ((from !== undefined && ctx.iterates?.roleOf(from) !== undefined) || (toIteration && !(from !== undefined && ctx.registry.askedByPerson(from)))) {
+    return needsConfirm(confirm, true) ? 'always' : undefined;
+  }
+  return needsConfirm(confirm, shouldConfirm(ctx, sourceKey)) ? 'setting' : undefined;
 }
 
 function shouldConfirm(ctx: CrossSessionDeps, sourceKey: string): boolean {

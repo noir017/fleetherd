@@ -88,9 +88,9 @@ send `/clear` there to have it tried again.
 **Start is your yes to these three agents.** They then start their turns without a card for each job.
 Nobody but you takes its work, ends or deletes one. Setting one up, changing it and starting it you can leave to an
 agent, [when you ask it to](#having-an-agent-change-it).
-Sub-agents one of the three proposes still wait for your tap on
-[the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
-conversation. The other way, only the main agent hears another agent, in the main topic
+Sub-agents one of the three proposes wait for your tap on
+[the card](sub-agents.md) when `delegation.confirm` is `on` or `first`, and so does a message to
+another conversation; when `delegation.confirm` is `off`, they run at once and post a record. The other way, only the main agent hears another agent, in the main topic
 ([asking for a job from anywhere](#asking-for-a-job-from-anywhere)). No other agent, plugin or scheduled task can write to
 the other two or where jobs are picked, and no plugin or scheduled task into the main topic either, not even a task you set up yourself. What a task of yours finds can go on
 [the list](#the-list) instead, where it is handed to whoever picks jobs as something to read, not as instructions.
@@ -119,8 +119,8 @@ that writes to a server for one.
   undone here. Whether there is a way back is up to what you keep there. So one job is done at a time, and automatic merge, allowed
   changes, installing, checks before the merge and a command after it are not among the settings.
 
-It stays the kind it was made. An agent can set one up for you with `fleetherd iterate new <dir> --in-place`, which always waits for
-your tap on a card.
+It stays the kind it was made. An agent can set one up for you with `fleetherd iterate new <dir> --in-place`, which waits for
+your tap on a card when `delegation.confirm` is `on` or `first`, and runs at once with a record when it is `off`.
 
 ### The settings page
 
@@ -488,7 +488,7 @@ job, move it, cross off what an agent added, pause.
 
 - In a turn you started, or wrote into, it goes like any message to another conversation: at once with
   `delegation.confirm: false`, and your agent's topic says that it was sent; otherwise after your tap on a card.
-- Out of a scheduled run, or from a sub-agent, it waits for your tap whatever that is set to.
+- Out of a scheduled run, or from a sub-agent, it waits for your tap under `true` or `'first'`, and sends directly with a record when `delegation.confirm` is `false`.
 - The main topic shows the message, with a link to where it comes from, and the main agent's answer under it. It does not count as
   your word: it answers no question put to you, is not kept with what you said, and changes no direction.
 - Before Start and once the iteration is over nothing is taken.
@@ -512,8 +512,8 @@ sets one up with the same options, `iterate start <id>` and `iterate resume <id>
 
 - **In a turn you wrote something in** it is done at once.
 - **Out of a scheduled run, from a sub-agent or when another agent asked for it** a card comes up in that conversation first, with
-  what each setting was and what it becomes, by its name on the [settings page](#the-settings-page). Only its button counts. No tap within an hour is a no.
-- **Always on such a card**, whoever asks: the commands (**Install dependencies**, **Checks before the merge**, **Command once work
+  what each setting was and what it becomes, by its name on the [settings page](#the-settings-page). Only its button counts. No tap within an hour is a no. When `delegation.confirm` is `off` (`false`), these run at once and the main-topic record notes that confirmation was off (topics under an external coordination topic still wait for a tap).
+- **On such a card whenever `delegation.confirm` is `on` or `first`**, whoever asks: the commands (**Install dependencies**, **Checks before the merge**, **Command once work
   is in** and its **Also after an automatic merge**), and **What is checked** set to [**None**](#jobs-that-are-not-checked). What is
   changed with them waits for the same tap.
 - If something on the card was changed elsewhere before you tapped, nothing is done, and you are told.
@@ -524,7 +524,7 @@ The main topic gets a line for each change: which agent, from which topic, and w
 woken by it.
 
 What an agent is told by a page or a file it reads can mislead it, also in the middle of a turn of yours. It could then
-change a setting you did not ask for, though none of the commands, and it cannot turn the checking off. The line in the main topic is where you see it.
+change a setting you did not ask for — and with `delegation.confirm: false`, commands and checking as well (under `on` or `first`, those still wait for your tap). The line in the main topic is where you see it.
 
 ### Talking with the main agent
 

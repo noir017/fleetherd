@@ -161,7 +161,7 @@ describe('the settings screen', () => {
       ['cc', 'cc', 'Agents'],
       ['oc', 'oc', 'Agents'],
       ['own', 'own', 'Agents'],
-      ['Confirm sub-agent starts', undefined, 'Sub-agents'],
+      ['Confirm agent actions', undefined, 'Sub-agents'],
       ['Idle reclaim', undefined, 'Conversations'],
       ['Scheduled prompts: new session past', undefined, 'Conversations'],
       ['Conversation scope', undefined, 'Conversations'],
@@ -236,7 +236,7 @@ describe('the settings screen', () => {
     expect(writes(stream.set)).toEqual({ row: 'stream', raw: 'on' });
 
     // A closed list is a choice, every option writable from the row, the current one marked.
-    const delegation = byLabel.get('Confirm sub-agent starts')!.control;
+    const delegation = byLabel.get('Confirm agent actions')!.control;
     if (delegation.kind !== 'choice') throw new Error('not a choice');
     expect(delegation.options.map((o) => [o.label, o.current])).toEqual([
       ['on', true],
@@ -1166,7 +1166,7 @@ describe('the sub-agent confirmation setting', () => {
     if (r.kind !== 'row') throw new Error('expected a row');
     expect(r.row).toMatchObject({
       id: 'delegation',
-      label: 'Confirm sub-agent starts',
+      label: 'Confirm agent actions',
       value: 'on',
       effect: 'live',
     });
@@ -1209,13 +1209,14 @@ describe('the sub-agent confirmation setting', () => {
     expect(parseConfig(base).delegation.confirm).toBe(true);
   });
 
-  it('says what first and off mean, and that a sub-agent of a sub-agent still asks', () => {
+  it('says what first and off mean, including the broader scope and external-topic carve-out', () => {
     const text = settingDescription(row('delegation'));
-    expect(text).toContain('once per agent in each conversation and the sub-agents under it (`first`)');
-    expect(text).toContain('starts each one at once');
-    expect(text).toContain('posts a card showing what started');
+    expect(text).toContain('once per agent per conversation for sub-tasks (`first`)');
+    expect(text).toContain('runs them at once');
+    expect(text).toContain('posts a record of what happened');
     expect(text).toContain('a restart or another conversation asks again');
     expect(text).toContain('a sub-agent of a sub-agent still asks');
+    expect(text).toContain('External coordination topics always ask');
     expect(text).toContain('Only you can change this');
   });
 });

@@ -262,7 +262,7 @@ function createRig(opts: RigOptions = {}) {
 }
 
 describe('deliverCrossSession', () => {
-  it('writes to none of an iteration’s agents, and from one only with a tap, whatever the switch says (security invariant 6)', async () => {
+  it('writes to none of an iteration’s agents, and from one follows delegation.confirm (security invariant 6)', async () => {
     const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'pass it' } as const;
     for (const confirm of [false, 'first', true] as const) {
       const to = createRig({ confirm });
@@ -277,13 +277,21 @@ describe('deliverCrossSession', () => {
     await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
     await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
     expect(from.askCalls).toHaveLength(2);
-    from.ctx.config.delegation.confirm = false;
+    from.ctx.config.delegation.confirm = true;
     const no = { ...from.ctx, iterates, askButtons: async () => ({ kind: 'timeout' as const }) };
     await expect(deliverCrossSession(no, send, from.source)).rejects.toThrow('timed out');
     expect(from.handToCalls).toHaveLength(2);
+
+    // With confirmation off, sending from an iteration's agent goes through at once and records it.
+    const off = createRig({ confirm: false });
+    const offIter = { roleOf: (key: string) => (key === off.sourceKey ? { id: 'abc123', role: 'main' as const } : undefined), notHeard: () => undefined };
+    await expect(deliverCrossSession({ ...off.ctx, iterates: offIter }, send, off.source)).resolves.toMatchObject({ status: 'started' });
+    expect(off.askCalls).toEqual([]);
+    expect(off.handToCalls).toHaveLength(1);
+    expect(off.sentMessages.some((m) => m.address.thread === 'aaaaaaaa' && m.text.includes('Target Topic'))).toBe(true);
   });
 
-  it('writes to an iteration’s main agent from a turn the person is in, from any other and from outside only with a tap (security invariant 6)', async () => {
+  it('writes to an iteration’s main agent: follows delegation.confirm for own agents, and always asks for outside callers (security invariant 6)', async () => {
     const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'add it, and first' } as const;
     const main = (rig: ReturnType<typeof createRig>, notHeard: () => string | undefined = () => undefined): CrossSessionDeps => ({
       ...rig.ctx,
@@ -294,17 +302,27 @@ describe('deliverCrossSession', () => {
     expect(theirs.askCalls).toEqual([]);
     expect(theirs.handToCalls[0]!.opts.promptText).toMatch(/^↳ Message from Source Topic \(web:main\/aaaaaaaa · cc\)\n\nadd it, and first$/);
 
-    // A scheduled run's or a sub-agent's, at any tier; a tap for one is none for the next.
-    for (const confirm of [false, 'first'] as const) {
+    // A scheduled run's or a sub-agent's: when confirmation is on (true or 'first'), asks every time.
+    for (const confirm of [true, 'first'] as const) {
       const other = createRig({ confirm });
       other.crossSessionGuard.markConfirmedOnce(other.sourceKey, 'first');
       await deliverCrossSession(main(other), send, other.source);
       await deliverCrossSession(main(other), send, other.source);
       expect(other.askCalls, String(confirm)).toHaveLength(2);
     }
-    const no = createRig({ confirm: false, askOutcome: { kind: 'option', labels: ['Cancel'] } });
+    const no = createRig({ confirm: true, askOutcome: { kind: 'option', labels: ['Cancel'] } });
     await expect(deliverCrossSession(main(no), send, no.source)).rejects.toThrow('cancelled');
     expect(no.handToCalls).toEqual([]);
+
+    // With confirmation off, a scheduled run or sub-agent delivers directly without a card,
+    // still carrying its source label (not the person's own words) and posting a send record.
+    const scheduledOff = createRig({ confirm: false, asked: false });
+    await expect(deliverCrossSession(main(scheduledOff), send, scheduledOff.source)).resolves.toMatchObject({ status: 'started' });
+    expect(scheduledOff.askCalls).toEqual([]);
+    expect(scheduledOff.handToCalls).toHaveLength(1);
+    expect(scheduledOff.handToCalls[0]!.header).toBe('**↳ Message from [Source Topic](?t=aaaaaaaa) (cc)**');
+    expect(scheduledOff.handToCalls[0]!.opts.promptText).toBe('↳ Message from Source Topic (web:main/aaaaaaaa · cc)\n\nadd it, and first');
+    expect(scheduledOff.sentMessages.some((m) => m.address.thread === 'aaaaaaaa' && m.text.includes('Target Topic'))).toBe(true);
 
     // What the person set for every such message holds here too.
     const strict = createRig({ confirm: true, asked: true });
@@ -320,7 +338,7 @@ describe('deliverCrossSession', () => {
     expect(outside.handToCalls).toHaveLength(1);
 
     // Over by the time they tapped.
-    const late = createRig({ confirm: false });
+    const late = createRig({ confirm: true });
     let asked = 0;
     await expect(deliverCrossSession(main(late, () => (asked++ ? 'that is over' : undefined)), send, late.source)).rejects.toThrow('that is over');
     expect([late.askCalls.length, late.handToCalls]).toEqual([1, []]);
