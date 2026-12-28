@@ -1,4 +1,5 @@
 import type { IterateMessageKey } from './i18n/iterate.js';
+import { unchecked } from './iterate-check.js';
 import type { JobStep } from './iterate-record.js';
 import type { IterateItem, IterateRecord, Outcome, RecordDecision, RecordDelivery, RecordVerification, ShelfState } from './iterate.js';
 
@@ -80,13 +81,6 @@ export interface RecordStats {
   legacyUnverified: number;
 }
 
-function isUnchecked({ commit, verdict, steps = [] }: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>): boolean {
-  const last = steps.at(-1);
-  if (commit === undefined || verdict || last?.what === 'check') return false;
-  const before = last?.what === 'work' && (last.end === undefined || last.bad === 'cut') ? steps.at(-2) : last;
-  return before?.bad !== 'outside' && before?.what !== 'check';
-}
-
 /** Computes the separate delivery, verification, and manual decision facts when generating a job record. */
 export function recordFacts(
   item: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>,
@@ -99,7 +93,7 @@ export function recordFacts(
     verification = item.verdict.verdict === 'pass' ? 'passed' : 'failed';
   } else if (outcome === 'rejected') {
     verification = 'failed';
-  } else if (item.commit !== undefined && isUnchecked(item)) {
+  } else if (item.commit !== undefined && unchecked(item)) {
     verification = 'waived';
   }
   return { delivery, verification, ...(decision !== undefined ? { decision } : {}) };

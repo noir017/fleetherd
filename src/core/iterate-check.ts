@@ -44,6 +44,8 @@ export const canSay = (it: Pick<Iteration, 'lines'>, e: IterateEntry): boolean =
 export function unchecked({ commit, verdict, steps = [] }: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>): boolean {
   const last = steps.at(-1);
   if (commit === undefined || verdict || last?.what === 'check') return false;
-  const before = last?.what === 'work' && (last.end === undefined || last.bad === 'cut') ? steps.at(-2) : last;
+  let i = steps.length - 1;
+  while (i >= 0 && (steps[i]!.what === 'wait' || (steps[i]!.what === 'work' && (steps[i]!.end === undefined || steps[i]!.bad === 'cut')))) i -= 1;
+  const before = i >= 0 ? steps[i] : undefined;
   return before?.bad !== 'outside' && before?.what !== 'check';
 }

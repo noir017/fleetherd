@@ -295,6 +295,17 @@ const ON: Handlers = {
     if (!item) return;
     waitOver(item, d.now);
     if (inPlace(d.it)) return doneHere(d, item, item.shelf === 'blocked' ? 'bypassed' : 'accepted');
+    const out = outOfPlace(d.it.settings, item.files);
+    const unverified = needsCheck(d.it.settings, item) && item.verdict?.verdict !== 'pass';
+    if (item.shelf === 'blocked' && (out.length > 0 || unverified)) {
+      const kind = out.length > 0 ? 'outside' : 'redo';
+      const why = out.length > 0 ? out.join(', ') : (redoReasonOf(item) ?? item.note ?? '');
+      const note = clip(why, ITERATE.noteChars);
+      Object.assign(item, { shelf: 'rework', rework: kind, note, ...(kind === 'redo' ? { redo: note } : {}), sentBack: 0, conflicts: 0, rechecks: 0 });
+      if (item.commit) item.passed = { commit: item.commit, ...(item.files ? { files: item.files } : {}), ...(item.verdict ? { verdict: item.verdict } : {}), why: note };
+      for (const key of ['verdict', 'accepted', 'doneAt'] as const) delete item[key];
+      return;
+    }
     item.shelf = 'accepted';
     item.accepted = true;
     delete item.note;
@@ -907,7 +918,10 @@ function pickEnded(d: Draft, ev: Ended, turn: IterateTurn | undefined): void {
 function workerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, item: IterateEntry): void {
   if (ev.head === undefined) return troubled(d, line, 'the working copy could not be read', false);
   if (!committed(item, ev)) {
-    if (turn.nudges >= ITERATE.nudges.worker) return drop(d, item, 'empty', ev.reply);
+    if (turn.nudges >= ITERATE.nudges.worker) {
+      if (item.commit && !inPlace(d.it)) return reworkStalled(d, item, ev);
+      return drop(d, item, 'empty', ev.reply);
+    }
     return remind(d, line, turn, 'commit');
   }
   // Reminded once: what is still lying about then is not part of the commit under check.
@@ -919,6 +933,46 @@ function workerEnded(d: Draft, ev: Ended, line: IterateLine, turn: IterateTurn, 
   const phase = lineOf(d.it, item.n)?.phase;
   if (phase === 'merge') goesAlone(item, said);
   else if (phase === 'check' && said) item.said = clip(said, ITERATE.fieldChars);
+}
+
+/** A reworked job that already has a commit stalled past the last reminder: switch once to a fresh worker conversation, or else leave it blocked for the person. */
+function reworkStalled(d: Draft, item: IterateEntry, ev: Ended): void {
+  const kind = sendBackKindOf(item);
+  if (!item.restarted && !item.rework && kind) {
+    stepOver(item, ev.at ?? d.now, 'cut', ev.reply?.trim() || undefined);
+    rememberJobPrior(item, item.topics, d.now);
+    leaveJob(d, item);
+    item.topics = {};
+    delete item.fixed;
+    item.restarted = true;
+    item.rework = kind;
+    item.steps?.push({ what: 'work' });
+    return goOn(d, item, 'prepare');
+  }
+  if (!item.passed) {
+    item.passed = {
+      commit: item.commit!,
+      ...(item.files ? { files: item.files } : {}),
+      ...(item.verdict ? { verdict: item.verdict } : {}),
+      why: item.note ?? '',
+    };
+  }
+  return drop(d, item, 'empty', ev.reply);
+}
+
+function sendBackKindOf(item: IterateItem): 'redo' | 'broken' | 'conflict' | 'outside' | undefined {
+  const steps = item.steps ?? [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i]!;
+    if (s.what === 'work' && (s.end === undefined || s.bad === 'cut')) continue;
+    if (s.bad === 'redo' || s.bad === 'broken' || s.bad === 'conflict' || s.bad === 'outside') return s.bad;
+    return undefined;
+  }
+  return undefined;
+}
+
+function redoReasonOf(item: IterateItem): string | undefined {
+  return item.steps?.filter((s) => s.what === 'check' && s.bad === 'redo' && s.why).at(-1)?.why;
 }
 
 /** Nobody else says anything of one that is not checked: its worker's words go on record. */
