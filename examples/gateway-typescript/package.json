@@ -1,0 +1,22 @@
+{
+  "name": "fleetherd-gateway-plugin-echo-typescript",
+  "version": "0.1.0",
+  "description": "Minimal TypeScript echo plugin example for the Fleetherd Gateway Plugin v1 protocol",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.build.json && tsc -p tsconfig.test.json && node --test dist/test-out/test/*.test.js"
+  },
+  "dependencies": {
+    "fleetherd-gateway-plugin-sdk": "file:../../sdk/typescript"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

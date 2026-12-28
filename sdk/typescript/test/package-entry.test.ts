@@ -41,7 +41,15 @@ test('public package entry exports constants, reader, writer, transport, and hel
   assert.equal(typeof sdk.FrameTransport, 'function');
   assert.equal(typeof sdk.Plugin, 'function');
   assert.equal(typeof sdk.ProtocolError, 'function');
+  assert.equal(typeof sdk.exitCodeForResult, 'function');
+  assert.equal(typeof sdk.runStdioPlugin, 'function');
   assert.equal('createPluginWithHooks' in sdk, false, 'internal test hook must not be exported from public entry');
+  assert.equal('runStdioPluginWithHooks' in sdk, false, 'internal stdio hook must not be exported from public entry');
+  assert.equal(
+    'getPluginTerminationStartMs' in sdk,
+    false,
+    'internal termination getter must not be exported from public entry'
+  );
 
   const input = new PassThrough();
   const output = new PassThrough();

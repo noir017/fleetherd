@@ -7,9 +7,12 @@ protocol between the Fleetherd gateway and out-of-process gateway plugins (see
 [the design plan](super-agent-plan.md) §3 and task A01 in
 [the task backlog](super-agent-tasks.md)). The Go SDK lives in
 [`sdk/go/`](../sdk/go/README.md) with a runnable echo example in
-[`examples/gateway-go/`](../examples/gateway-go/README.md), both verified against the shared
-fixtures in [`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md). The
-TypeScript SDK and the gateway-side plugin launcher will be completed in subsequent tasks.
+[`examples/gateway-go/`](../examples/gateway-go/README.md), and the TypeScript SDK lives in
+[`sdk/typescript/`](../sdk/typescript/README.md) with a runnable echo example in
+[`examples/gateway-typescript/`](../examples/gateway-typescript/README.md); both are verified
+against the shared fixtures in
+[`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md). The gateway-side plugin
+launcher will be completed in subsequent tasks.
 
 ## 1. Transport, Framing, and Limits
 
