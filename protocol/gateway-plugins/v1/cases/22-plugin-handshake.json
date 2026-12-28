@@ -1,0 +1,73 @@
+{
+  "id": "22-plugin-handshake",
+  "description": "Plugin rejects requests before protocol.initialized, answers protocol.initialize with its identity and capabilities, and serves requests once initialized.",
+  "role": "plugin",
+  "initialized": false,
+  "expectedPluginId": "demo-plugin",
+  "pluginVersion": "0.1.0",
+  "pluginCapabilities": {
+    "required": ["events.topics"],
+    "optional": ["ui.webview"]
+  },
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"too-early\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"protocol.initialize\",\"params\":{\"apiVersion\":1,\"pluginId\":\"demo-plugin\",\"gatewayVersion\":\"4.1.1\",\"capabilities\":{\"available\":[\"events.topics\",\"storage.kv\"]},\"config\":{}}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"still-early\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"protocol.initialized\",\"params\":{\"grantedCapabilities\":[\"events.topics\"]}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"ready\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "grantedCapabilities": ["events.topics"],
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": { "code": -32001 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "apiVersion": 1,
+          "pluginId": "demo-plugin",
+          "pluginVersion": "0.1.0",
+          "capabilities": {
+            "required": ["events.topics"],
+            "optional": ["ui.webview"]
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": { "code": -32001 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": { "ok": true, "echo": "ready" }
+      }
+    ]
+  }
+}
