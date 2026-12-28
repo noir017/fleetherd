@@ -437,6 +437,7 @@ long over:
   themselves. A step the job was called off in ends when you called it off.
 - **Every reason it was sent back for**, whole, not only the last one.
 - **How long it waited for you**, from when it was done until you took or declined it.
+- **Delivery, verification, and your decision**, kept separately: a job that stopped before handing in stays marked as not delivered and needing attention; **Leave it, go on** on a stuck job lets the next job run while listing that job separately as a manual bypass with its original note, without counting it as delivered, verified, or done today; a valid hand-in with verification turned off counts toward delivered/done once completed without counting as verified passed. Older records that lack delivery or verification evidence are shown as **Historical result needs check** without reopening them or counting them as done.
 - How it ended, its commits, the evidence, and [what it used](#what-it-uses).
 
 A text of more than 20,000 characters is cut, and says how much is missing. Jobs done with 3.113.0 or before have

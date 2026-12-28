@@ -5,6 +5,7 @@ import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import {
   DESKS,
+  handedAt,
   inPlace,
   ITERATE,
   jobOf,
@@ -957,6 +958,8 @@ export class IterateService {
     const { refused, unsaved, paged, took, wrong = [] } = blocks;
     // What could not be looked at any more is no fault of the turn's: the next process does all of it again.
     if (this.stopped) return false;
+    // In-place hand-ins parsed from reply blocks update `item.handed` after `factsOf` ran: refresh `head` so valid delivery is never lost.
+    this.refreshInPlaceHead(it, role, n, facts);
     // The file as it was before the block: what is on it now is on record.
     if (paged || unsaved) delete facts.page;
     if (end.kind === 'done' && allTaken(blocks) && this.carriesOn(this.deps.store.get(it.id) ?? it, at, key, facts)) {
@@ -969,6 +972,12 @@ export class IterateService {
     this.answerChat(it, role, took, not);
     this.dispatch(it.id, { type: 'ended', role, ...ofJob(at), end, at: outcome?.at, reply, line, ...(role === 'pick' ? { took, wrong: not } : { refused: why, unsaved }), ...facts });
     return true;
+  }
+
+  private refreshInPlaceHead(it: Iteration, role: Desk, n: number | undefined, facts: Partial<EndedEvent>): void {
+    if (!inPlace(it) || role !== 'worker') return;
+    const fresh = jobOf(this.deps.store.get(it.id) ?? it, n);
+    if (fresh) facts.head = handedAt(fresh) ?? '';
   }
 
   /** How the turn that began then came out, and what was said in it. */

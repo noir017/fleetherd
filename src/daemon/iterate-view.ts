@@ -1,7 +1,9 @@
 import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
+import { tIterateOn } from '../core/i18n/iterate.js';
 import type { EntryState } from '../core/iterate-list.js';
+import { outcomeMessageKey, summarizeRecords } from '../core/iterate-outcome.js';
 import { settingLines } from '../core/iterate-typed.js';
 import { summarizeSubagents } from '../core/iterate-subagents.js';
 import { dailyTokenUsage } from '../core/iterate-tally.js';
@@ -145,10 +147,7 @@ function doneToday({ deps }: IterateSource, it: Iteration): number {
   const [y = 0, m = 0, day = 0] = formatDay(deps.clock.now(), deps.tz).split('-').map(Number);
   // Asked again with every change, of records that go into the thousands: one number to hold each against.
   const midnight = zonedToEpoch(y, m, day, 0, 0, 0, deps.tz);
-  // In place one that waits may have got nowhere.
-  const held = holdsAll(it);
-  const stuck = held?.shelf === 'blocked' ? String(held.n) : undefined;
-  return deps.store.records(it.id).filter((r) => r.at >= midnight && (r.outcome === 'landed' || (r.outcome === 'waiting' && r.key !== stuck))).length;
+  return summarizeRecords(deps.store.records(it.id), midnight).done;
 }
 
 function listRow(source: IterateSource, it: Iteration): IterateRow {
@@ -174,7 +173,8 @@ export function listResult(source: IterateSource): IterateListResult {
 
 /** `withheld`: why whoever asks does not get to see the direction, the status page and the settings, which say how its work is checked. */
 export function showResult(source: IterateSource, it: Iteration, withheld?: string): IterateShowResult {
-  const record = (r: IterateRecord): string => `${r.key.startsWith('r') ? r.key : `#${r.key}`} ${r.outcome}: ${r.title}`;
+  const locale = localeOf(source.deps.config);
+  const record = (r: IterateRecord): string => `${r.key.startsWith('r') ? r.key : `#${r.key}`} ${tIterateOn(locale, it.project.branch, outcomeMessageKey(r))}: ${r.title}`;
   return {
     iteration: listRow(source, it),
     ...(withheld
@@ -184,7 +184,7 @@ export function showResult(source: IterateSource, it: Iteration, withheld?: stri
           page: it.page?.text ?? '',
           settings: settingLines(it, { main: source.roleNow(it, 'main'), worker: source.roleNow(it, 'worker'), reviewer: source.roleNow(it, 'reviewer') }),
         }),
-    usage: totalUsageLines(it.spent, localeOf(source.deps.config), source.deps.tz),
+    usage: totalUsageLines(it.spent, locale, source.deps.tz),
     shelf: waitingItems(it).map((i) => `#${i.n} ${i.title}`),
     records: [...it.recent].reverse().map(record),
   };

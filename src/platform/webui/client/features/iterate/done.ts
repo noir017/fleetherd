@@ -1,4 +1,5 @@
 import type { IterateRecord } from '../../../../../core/iterate.js';
+import { interpretRecord, type RecordKind } from '../../../../../core/iterate-outcome.js';
 import type { IteratePanelDetail } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
@@ -35,7 +36,18 @@ export interface DoneView {
   readonly now: number;
 }
 
-const OUTCOME_CLASS: Readonly<Partial<Record<IterateRecord['outcome'], string>>> = { waiting: 'is-wait', landed: 'is-ok', trouble: 'is-err' };
+const KIND_CLASS: Readonly<Partial<Record<RecordKind, string>>> = {
+  verified_waiting: 'is-wait',
+  delivered_waiting: 'is-wait',
+  verified_landed: 'is-ok',
+  delivered_landed: 'is-ok',
+  undelivered_blocked: 'is-err',
+  unverified_blocked: 'is-err',
+  trouble: 'is-err',
+  bypassed_undelivered: 'is-warn',
+  bypassed_unverified: 'is-warn',
+  legacy_unverified: 'is-warn',
+};
 
 const isRound = (r: IterateRecord): boolean => !/^\d+$/.test(r.key);
 /** A round without a job is titled with the start of its own note: one of the two is enough. */
@@ -43,7 +55,9 @@ const noteApart = (r: IterateRecord): string => (r.note?.trim() === r.title ? ''
 
 function renderHead({ detail, records, now }: DoneView, r: IterateRecord, note: string): TemplateResult {
   const round = isRound(r);
-  const head = html`<span class=${`it-out ${OUTCOME_CLASS[r.outcome] ?? ''}`}>${iterateCameTo(r, detail.row.project.branch)}</span>${renderUnchecked(r.unchecked)}
+  const { kind } = interpretRecord(r);
+  const unchecked = kind === 'delivered_waiting' || kind === 'delivered_landed' ? true : undefined;
+  const head = html`<span class=${`it-out ${KIND_CLASS[kind] ?? ''}`}>${iterateCameTo(r, detail.row.project.branch)}</span>${renderUnchecked(unchecked)}
     <span class="it-rec-title">${round ? nothing : html`<b>${tr('iter.job', { n: r.key })}</b> `}${round && note ? '' : r.title}</span>
     <span class="it-item-age">${ageClock(r.at, new Date(now), detail.row.tz)}</span>`;
   if (round && !note) return html`<div class="it-rec-head">${head}</div>`;

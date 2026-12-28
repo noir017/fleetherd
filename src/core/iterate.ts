@@ -331,7 +331,17 @@ export interface OverJob {
   topics: JobTopics;
   steps: JobStep[];
   unchecked?: true;
+  delivery?: RecordDelivery;
+  verification?: RecordVerification;
+  decision?: RecordDecision;
 }
+
+/** Whether the worker produced a valid hand-in or commit for this record. */
+export type RecordDelivery = 'delivered' | 'none';
+/** Whether an independent check passed, was explicitly waived, failed, or never completed. */
+export type RecordVerification = 'passed' | 'waived' | 'failed' | 'none';
+/** How a person acted on the job, when it was a manual decision. */
+export type RecordDecision = 'accepted' | 'bypassed' | 'refused' | 'skipped' | 'declined';
 
 export type Outcome =
   | 'waiting'
@@ -387,6 +397,12 @@ export interface IterateRecord extends JobSpent {
   evidence?: EvidenceFile[];
   /** Nobody but its worker looked at what was merged, or was to be. What that saw is on its last piece of work. */
   unchecked?: true;
+  /** Whether the worker produced a valid delivery (commit or explicit hand-in). Absent on legacy records. */
+  delivery?: RecordDelivery;
+  /** Verification outcome recorded separately from delivery and scheduling outcome. Absent on legacy records. */
+  verification?: RecordVerification;
+  /** Manual disposition recorded separately from delivery and verification. */
+  decision?: RecordDecision;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;
   /** Earlier sub-agent topics replaced before the final topics on this record. */

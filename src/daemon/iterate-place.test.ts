@@ -119,7 +119,54 @@ describe('jobs done in the directory itself', () => {
     await w.op({ op: 'refuse', item: 3, reason: 'we skip it' });
     await w.until(() => over(w).includes('4 landed'), 'the last');
     expect(over(w)).toEqual(expect.arrayContaining(['1 landed', '2 landed', '3 refused', '4 landed']));
+    const recs = w.service.deps.store.records(w.id);
+    expect(recs.find((r) => r.key === '1')).toMatchObject({ delivery: 'none', verification: 'none', decision: 'bypassed', note: 'The outline does not say how it goes on.' });
+    expect(recs.find((r) => r.key === '2')).toMatchObject({ delivery: 'delivered', verification: 'waived' });
+    expect(recs.find((r) => r.key === '4')).toMatchObject({ delivery: 'delivered', verification: 'waived' });
+    // Job 1 was a manual bypass (undelivered) and job 3 was refused; job 2 succeeded once after send-back (yesterday), job 4 succeeded once today.
+    expect((await row()).counts.doneToday).toBe(1);
     expect(w.it.status).toBe('running');
+  }, LONG);
+
+  it('preserves valid delivery across disconnect (CLI and fenced block) and never infers delivery from files on disk', async () => {
+    const w = await writing({}, ['Chapter 1', 'Chapter 2', 'Chapter 3']);
+    w.acts.worker = async (t) => {
+      if (t.n === 1) {
+        fs.writeFileSync(book(w, '1.txt'), 'cli hand-in\n');
+        await w.handIn('worker', ['done'], DONE(1));
+        throw new Error('stream disconnected after hand-in');
+      }
+      if (t.n === 2) {
+        fs.writeFileSync(book(w, '2.txt'), 'block hand-in\n');
+        return `Finished chapter 2.\n\n\`\`\`iterate done\n${DONE(2)}\n\`\`\``;
+      }
+      // Job 3 writes a file on disk without handing in and disconnects every time.
+      fs.writeFileSync(book(w, '3.txt'), 'unhanded draft\n');
+      throw new Error('disconnected before hand-in');
+    };
+    await w.until(() => w.it.entries.some((e) => e.n === 3 && e.shelf === 'blocked'), 'job 3 blocked after retries');
+    const recs = w.service.deps.store.records(w.id);
+    expect(recs.find((r) => r.key === '1')).toMatchObject({ outcome: 'landed', delivery: 'delivered', verification: 'waived' });
+    expect(recs.find((r) => r.key === '2')).toMatchObject({ outcome: 'landed', delivery: 'delivered', verification: 'waived' });
+    expect(recs.find((r) => r.key === '3')).toMatchObject({ outcome: 'waiting', delivery: 'none', verification: 'none', note: 'disconnected before hand-in' });
+    expect(fs.existsSync(book(w, '3.txt'))).toBe(true);
+    expect((await w.panel.detail(w.id))!.row.counts.doneToday).toBe(2);
+  }, LONG);
+
+  it('keeps legacy log records without delivery or verification evidence as needing check without reopening or counting them', async () => {
+    const w = await writing({}, ['Chapter 1']);
+    await w.until(() => over(w).length === 1, 'chapter 1 done');
+    const legacyAt = w.now - 1000;
+    w.service.deps.store.save(w.it, [
+      { key: '99', at: legacyAt, outcome: 'waiting', title: 'Legacy chapter' },
+    ]);
+    w.boot();
+    expect((await w.panel.detail(w.id))!.row.counts.doneToday).toBe(1);
+    expect(w.it.entries).toEqual([]);
+    const list = await w.run('main', { kind: 'iterate-records' });
+    expect(list.text).toContain('Historical result needs check');
+    const detail = await w.run('main', { kind: 'iterate-records', job: '99' });
+    expect(detail.text).toContain('Historical result needs check');
   }, LONG);
 
   it('are looked for only with a direction to go by, by an agent that needs to say no more than what is to be done', async () => {

@@ -133,8 +133,29 @@ describe('the list as the page is told it', () => {
 
   it('counts what was done today where the schedules run, and not what came to nothing', () => {
     const { panel, store } = rig();
-    const rec = (key: string, at: number, outcome: IterateRecord['outcome']): IterateRecord => ({ key, at, outcome, title: 't' });
+    const rec = (key: string, at: number, outcome: IterateRecord['outcome'], extra: Partial<IterateRecord> = {}): IterateRecord => ({
+      key,
+      at,
+      outcome,
+      title: 't',
+      ...(outcome === 'landed' || outcome === 'waiting' ? { delivery: 'delivered', verification: 'passed' } : {}),
+      ...extra,
+    });
     store.save(store.get('abc123')!, [rec('2', NOW - DAY, 'landed'), rec('3', NOW - 1, 'landed'), rec('4', NOW - 1, 'waiting'), rec('5', NOW - 1, 'rejected'), rec('r6', NOW, 'none')]);
+    expect(panel.list().rows[0]!.counts.doneToday).toBe(2);
+  });
+
+  it('does not count undelivered blocked, manual bypass, or legacy unverified records toward doneToday', () => {
+    const { panel, store } = rig();
+    store.save(store.get('abc123')!, [
+      { key: '10', at: NOW - 1, outcome: 'waiting', title: 'legacy without evidence' },
+      { key: '11', at: NOW - 1, outcome: 'landed', title: 'legacy landed without evidence' },
+      { key: '12', at: NOW - 1, outcome: 'waiting', title: 'undelivered blocked', delivery: 'none', verification: 'none' },
+      { key: '13', at: NOW - 1, outcome: 'landed', title: 'manual bypass', delivery: 'none', verification: 'none', decision: 'bypassed' },
+      { key: '14', at: NOW - 1, outcome: 'waiting', title: 'waived waiting', delivery: 'delivered', verification: 'waived', unchecked: true },
+      { key: '15', at: NOW - 1, outcome: 'landed', title: 'waived completed', delivery: 'delivered', verification: 'waived', unchecked: true },
+      { key: '16', at: NOW - 1, outcome: 'landed', title: 'verified landed', delivery: 'delivered', verification: 'passed' },
+    ]);
     expect(panel.list().rows[0]!.counts.doneToday).toBe(2);
   });
 
