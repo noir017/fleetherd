@@ -1,0 +1,360 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { loadSinglePlugin } from '../../platform/webui/plugins/loader.js';
+import {
+  GATEWAY_PLUGIN_MANIFEST_FILENAME,
+  parseGatewayPluginManifest,
+  parseGatewayVersionRange,
+  satisfiesGatewayVersionRange,
+  validateGatewayPluginDir,
+  validateGatewayPluginDirs,
+} from './manifest.js';
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
+
+const tmpDirs: string[] = [];
+
+function mkTmpDir(prefix = 'fleetherd-gw-plugin-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+function writeFile(filePath: string, content: string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, 'utf8');
+}
+
+function makePluginDir(
+  manifest: Record<string, unknown>,
+  entryRelPath = 'dist/index.mjs',
+  entryContent = '// entry\n'
+): string {
+  const dir = mkTmpDir();
+  writeFile(path.join(dir, GATEWAY_PLUGIN_MANIFEST_FILENAME), JSON.stringify(manifest, null, 2));
+  if (entryRelPath) {
+    writeFile(path.join(dir, ...entryRelPath.split('/')), entryContent);
+  }
+  return dir;
+}
+
+function minimalManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'sample-plugin',
+    name: 'Sample Plugin',
+    version: '1.0.0',
+    apiVersion: 1,
+    entry: {
+      runtime: 'node',
+      path: 'dist/index.mjs',
+    },
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('gateway version range matching', () => {
+  it('parses and evaluates >=, <, and ^ comparators', () => {
+    expect(parseGatewayVersionRange('>=4.1.0 <5.0.0')).toHaveLength(2);
+    expect(satisfiesGatewayVersionRange('4.1.0', '>=4.1.0 <5.0.0')).toBe(true);
+    expect(satisfiesGatewayVersionRange('4.9.9', '>=4.1.0 <5.0.0')).toBe(true);
+    expect(satisfiesGatewayVersionRange('4.0.9', '>=4.1.0 <5.0.0')).toBe(false);
+    expect(satisfiesGatewayVersionRange('5.0.0', '>=4.1.0 <5.0.0')).toBe(false);
+    expect(satisfiesGatewayVersionRange('4.1.0-rc.1', '>=4.1.0 <5.0.0')).toBe(false);
+
+    expect(satisfiesGatewayVersionRange('4.1.0', '^4.1.0')).toBe(true);
+    expect(satisfiesGatewayVersionRange('4.9.0', '^4.1.0')).toBe(true);
+    expect(satisfiesGatewayVersionRange('5.0.0', '^4.1.0')).toBe(false);
+    expect(satisfiesGatewayVersionRange('0.2.5', '^0.2.3')).toBe(true);
+    expect(satisfiesGatewayVersionRange('0.3.0', '^0.2.3')).toBe(false);
+    expect(satisfiesGatewayVersionRange('0.0.3', '^0.0.3')).toBe(true);
+    expect(satisfiesGatewayVersionRange('0.0.4', '^0.0.3')).toBe(false);
+  });
+
+  it('rejects unsupported operators and incomplete versions', () => {
+    for (const bad of ['', '   ', 'banana', '4.1.0', '~4.1.0', '<=5.0.0', '>4.0.0', '>=4.1', '^4', '>=v4.1.0', '>=4.1.0 || >=5.0.0', '>=4.1.0-alpha.1']) {
+      expect(parseGatewayVersionRange(bad), bad).toBeUndefined();
+    }
+  });
+});
+
+describe('parseGatewayPluginManifest', () => {
+  it('accepts minimal and full manifests', () => {
+    const minimal = parseGatewayPluginManifest(minimalManifest());
+    expect(minimal.ok).toBe(true);
+
+    const full = parseGatewayPluginManifest({
+      id: 'full-plugin',
+      name: 'Full Plugin',
+      version: '2.3.4-beta.1+build.5',
+      apiVersion: 1,
+      engines: { fleetherd: '>=4.1.0 <5.0.0' },
+      entry: { runtime: 'exec', path: 'bin/plugin', args: ['--stdio', '--verbose'] },
+      activation: ['onStartup'],
+      capabilities: {
+        required: ['events.subscribe', 'unknown.future-cap.v2'],
+        optional: ['commands.register'],
+      },
+      contributes: {
+        settings: [
+          { key: 'mode', title: 'Mode', type: 'string', default: 'fast', enum: ['fast', 'safe'] },
+          { key: 'ratio', title: 'Ratio', type: 'number', default: 0.5, min: 0, max: 1 },
+          { key: 'retries', title: 'Retries', type: 'integer', default: 3, min: 0, max: 10 },
+          { key: 'token', title: 'Token', type: 'string', secret: true },
+          { key: 'enabled', title: 'Enabled', type: 'boolean', default: true },
+        ],
+        commands: [{ id: 'brief.now', title: 'Brief Now', description: 'Run immediately' }],
+      },
+    });
+    expect(full.ok).toBe(true);
+  });
+
+  it('rejects unknown fields at root and nested levels', () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ ...minimalManifest(), extra: 1 }, 'extra'],
+      [{ ...minimalManifest(), engines: { fleetherd: '^4.1.0', extra: 'x' } }, 'engines'],
+      [{ ...minimalManifest(), entry: { runtime: 'node', path: 'dist/index.mjs', shell: true } }, 'entry'],
+      [{ ...minimalManifest(), capabilities: { required: ['a.b'], extra: [] } }, 'capabilities'],
+      [{ ...minimalManifest(), contributes: { menus: [] } }, 'contributes'],
+      [
+        {
+          ...minimalManifest(),
+          contributes: { settings: [{ key: 'flag', title: 'Flag', type: 'boolean', min: 0 }] },
+        },
+        'contributes.settings',
+      ],
+      [
+        {
+          ...minimalManifest(),
+          contributes: { commands: [{ id: 'run', title: 'Run', shortcut: 'cmd+k' }] },
+        },
+        'contributes.commands',
+      ],
+    ];
+    for (const [raw, expectedHint] of cases) {
+      const res = parseGatewayPluginManifest(raw);
+      expect(res.ok, expectedHint).toBe(false);
+      if (!res.ok) expect(res.error).toContain(expectedHint);
+    }
+  });
+
+  it('rejects invalid id, reserved id, apiVersion, version, and gateway range', () => {
+    const invalidId = parseGatewayPluginManifest(minimalManifest({ id: 'Bad_ID' }));
+    expect(invalidId.ok).toBe(false);
+    if (!invalidId.ok) expect(invalidId.error).toContain('id');
+
+    const reservedId = parseGatewayPluginManifest(minimalManifest({ id: 'settings' }));
+    expect(reservedId.ok).toBe(false);
+    if (!reservedId.ok) expect(reservedId.error).toContain('id');
+
+    for (const badApi of [0, 2, -1, 1.5, '1']) {
+      const res = parseGatewayPluginManifest(minimalManifest({ apiVersion: badApi }));
+      expect(res.ok, String(badApi)).toBe(false);
+      if (!res.ok) expect(res.error).toContain('apiVersion');
+    }
+
+    for (const badVer of ['not-a-version', '1.0', 'v1.0.0', '01.0.0']) {
+      const res = parseGatewayPluginManifest(minimalManifest({ version: badVer }));
+      expect(res.ok, badVer).toBe(false);
+      if (!res.ok) expect(res.error).toContain('version');
+    }
+
+    const badRange = parseGatewayPluginManifest(minimalManifest({ engines: { fleetherd: 'banana' } }));
+    expect(badRange.ok).toBe(false);
+    if (!badRange.ok) expect(badRange.error).toContain('engines.fleetherd');
+  });
+
+  it('validates capability syntax, duplicates, and overlap, while allowing unknown valid names', () => {
+    const unknownValid = parseGatewayPluginManifest(
+      minimalManifest({ capabilities: { required: ['vendor.experimental-v2.sync'] } })
+    );
+    expect(unknownValid.ok).toBe(true);
+
+    for (const badCap of ['Events.Sub', '1cap', 'a..b', 'a.', '.a', 'a_b', 'a b']) {
+      const res = parseGatewayPluginManifest(minimalManifest({ capabilities: { required: [badCap] } }));
+      expect(res.ok, badCap).toBe(false);
+      if (!res.ok) expect(res.error).toContain('capabilities.required');
+    }
+
+    const dupReq = parseGatewayPluginManifest(
+      minimalManifest({ capabilities: { required: ['events.sub', 'events.sub'] } })
+    );
+    expect(dupReq.ok).toBe(false);
+    if (!dupReq.ok) expect(dupReq.error).toContain('capabilities.required');
+
+    const dupOpt = parseGatewayPluginManifest(
+      minimalManifest({ capabilities: { optional: ['events.sub', 'events.sub'] } })
+    );
+    expect(dupOpt.ok).toBe(false);
+    if (!dupOpt.ok) expect(dupOpt.error).toContain('capabilities.optional');
+
+    const overlap = parseGatewayPluginManifest(
+      minimalManifest({ capabilities: { required: ['events.sub'], optional: ['events.sub'] } })
+    );
+    expect(overlap.ok).toBe(false);
+    if (!overlap.ok) expect(overlap.error).toContain('capabilities.optional');
+  });
+
+  it('validates declarative setting defaults against declared types and ranges', () => {
+    const badSettings: Array<Record<string, unknown>> = [
+      { key: 'mode', title: 'Mode', type: 'string', default: 'invalid', enum: ['a', 'b'] },
+      { key: 'mode', title: 'Mode', type: 'string', default: 123 },
+      { key: 'n', title: 'N', type: 'number', default: -1, min: 0, max: 10 },
+      { key: 'n', title: 'N', type: 'number', default: 11, min: 0, max: 10 },
+      { key: 'n', title: 'N', type: 'number', default: 5, enum: [1, 2, 3] },
+      { key: 'n', title: 'N', type: 'number', min: 10, max: 5 },
+      { key: 'i', title: 'I', type: 'integer', default: 1.5 },
+      { key: 'b', title: 'B', type: 'boolean', default: 'true' },
+    ];
+    for (const setting of badSettings) {
+      const res = parseGatewayPluginManifest(minimalManifest({ contributes: { settings: [setting] } }));
+      expect(res.ok, JSON.stringify(setting)).toBe(false);
+      if (!res.ok) expect(res.error).toContain('contributes.settings');
+    }
+
+    const dupKey = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            { key: 'dup', title: 'A', type: 'boolean' },
+            { key: 'dup', title: 'B', type: 'boolean' },
+          ],
+        },
+      })
+    );
+    expect(dupKey.ok).toBe(false);
+    if (!dupKey.ok) expect(dupKey.error).toContain('contributes.settings');
+  });
+});
+
+describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
+  it('returns canonical realpaths for minimal and full plugins without executing the entry', () => {
+    const marker = path.join(mkTmpDir('marker-'), 'executed.txt');
+    const entryCode = `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'ran');\n`;
+    const dir = makePluginDir(minimalManifest(), 'dist/index.mjs', entryCode);
+    fs.chmodSync(path.join(dir, 'dist', 'index.mjs'), 0o755);
+
+    const res = validateGatewayPluginDir(dir, '4.1.1');
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.plugin.dir).toBe(fs.realpathSync(dir));
+      expect(res.plugin.entryPath).toBe(fs.realpathSync(path.join(dir, 'dist', 'index.mjs')));
+    }
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('rejects unsafe entry paths, missing entries, directories as entries, and symlink escapes', () => {
+    const outsideDir = mkTmpDir('outside-');
+    const outsideFile = path.join(outsideDir, 'escape.mjs');
+    writeFile(outsideFile, 'export {};\n');
+
+    for (const badPath of ['../escape.mjs', '/etc/passwd', 'dist\\index.mjs']) {
+      const dir = makePluginDir(minimalManifest({ entry: { runtime: 'node', path: badPath } }), '');
+      const res = validateGatewayPluginDir(dir, '4.1.1');
+      expect(res.ok, badPath).toBe(false);
+      if (!res.ok) expect(res.reason).toContain('entry.path');
+    }
+
+    // Missing entry file
+    const missingDir = makePluginDir(minimalManifest(), '');
+    const missingRes = validateGatewayPluginDir(missingDir, '4.1.1');
+    expect(missingRes.ok).toBe(false);
+    if (!missingRes.ok) expect(missingRes.reason).toContain('entry.path');
+
+    // Entry path is a directory
+    const dirEntry = makePluginDir(minimalManifest({ entry: { runtime: 'exec', path: 'bin' } }), '');
+    fs.mkdirSync(path.join(dirEntry, 'bin'), { recursive: true });
+    const dirEntryRes = validateGatewayPluginDir(dirEntry, '4.1.1');
+    expect(dirEntryRes.ok).toBe(false);
+    if (!dirEntryRes.ok) expect(dirEntryRes.reason).toContain('entry.path');
+
+    // Entry symlink escaping plugin directory
+    const symlinkEntryDir = makePluginDir(minimalManifest({ entry: { runtime: 'node', path: 'link.mjs' } }), '');
+    fs.symlinkSync(outsideFile, path.join(symlinkEntryDir, 'link.mjs'));
+    const symlinkEntryRes = validateGatewayPluginDir(symlinkEntryDir, '4.1.1');
+    expect(symlinkEntryRes.ok).toBe(false);
+    if (!symlinkEntryRes.ok) expect(symlinkEntryRes.reason).toContain('entry.path');
+
+    // Manifest file itself is a symlink escaping plugin directory
+    const outsideManifest = path.join(outsideDir, GATEWAY_PLUGIN_MANIFEST_FILENAME);
+    writeFile(outsideManifest, JSON.stringify(minimalManifest()));
+    const symlinkManifestDir = mkTmpDir();
+    writeFile(path.join(symlinkManifestDir, 'dist', 'index.mjs'), '// entry\n');
+    fs.symlinkSync(outsideManifest, path.join(symlinkManifestDir, GATEWAY_PLUGIN_MANIFEST_FILENAME));
+    const symlinkManifestRes = validateGatewayPluginDir(symlinkManifestDir, '4.1.1');
+    expect(symlinkManifestRes.ok).toBe(false);
+    if (!symlinkManifestRes.ok) expect(symlinkManifestRes.reason).toContain(GATEWAY_PLUGIN_MANIFEST_FILENAME);
+  });
+
+  it('rejects incompatible gateway versions with both versions in the reason', () => {
+    const dir = makePluginDir(minimalManifest({ engines: { fleetherd: '>=5.0.0 <6.0.0' } }));
+    const res = validateGatewayPluginDir(dir, '4.1.1');
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.reason).toContain('engines.fleetherd');
+      expect(res.reason).toContain('4.1.1');
+      expect(res.reason).toContain('>=5.0.0 <6.0.0');
+    }
+  });
+
+  it('isolates failures and keeps first plugin when duplicate ids appear in a batch', () => {
+    const first = makePluginDir(minimalManifest({ id: 'alpha', name: 'Alpha 1' }));
+    const duplicate = makePluginDir(minimalManifest({ id: 'alpha', name: 'Alpha 2' }));
+    const broken = makePluginDir(minimalManifest({ id: 'broken', apiVersion: 2 }));
+    const second = makePluginDir(minimalManifest({ id: 'beta', name: 'Beta' }));
+
+    const results = validateGatewayPluginDirs([first, duplicate, broken, second], '4.1.1');
+    expect(results).toHaveLength(4);
+    expect(results[0]!.ok).toBe(true);
+    expect(results[1]!.ok).toBe(false);
+    if (!results[1]!.ok) {
+      expect(results[1]!.reason).toContain('alpha');
+      expect(results[1]!.reason).toContain('id');
+    }
+    expect(results[2]!.ok).toBe(false);
+    expect(results[3]!.ok).toBe(true);
+    if (results[3]!.ok) expect(results[3]!.plugin.id).toBe('beta');
+  });
+
+  it('coexists with webui manifest in the same directory and leaves examples/webui-plugin-hello intact', () => {
+    const dir = makePluginDir(minimalManifest({ id: 'dual-plugin' }));
+    writeFile(
+      path.join(dir, 'fleetherd-plugin.json'),
+      JSON.stringify({ id: 'dual-plugin', name: 'Dual', version: '1.0.0', client: 'client.mjs' })
+    );
+    writeFile(path.join(dir, 'client.mjs'), 'export function activate() {}\n');
+
+    expect(validateGatewayPluginDir(dir, '4.1.1').ok).toBe(true);
+    expect(loadSinglePlugin({ path: dir }).ok).toBe(true);
+
+    const helloDir = path.join(REPO_ROOT, 'examples', 'webui-plugin-hello');
+    expect(loadSinglePlugin({ path: helloDir }).ok).toBe(true);
+  });
+});
+
+describe('gateway plugin documentation examples', () => {
+  function extractJsonBlocks(markdown: string): string[] {
+    return [...markdown.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => m[1]!);
+  }
+
+  for (const relPath of ['docs/gateway-plugins.md', 'docs/zh-CN/gateway-plugins.md']) {
+    it(`validates every JSON example in ${relPath}`, () => {
+      const content = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+      const blocks = extractJsonBlocks(content);
+      expect(blocks.length).toBeGreaterThanOrEqual(2);
+      for (const block of blocks) {
+        const parsed = parseGatewayPluginManifest(JSON.parse(block));
+        expect(parsed.ok, `${relPath}: ${parsed.ok ? '' : parsed.error}`).toBe(true);
+      }
+    });
+  }
+});
