@@ -164,4 +164,26 @@ describe('an iteration whose jobs are done in place', () => {
     expect(badgeZh('2')).toBe('人工放行（未交付）');
     expect(badgeZh('4')).toBe('历史结果待核对');
   });
+
+  it('uses the same delivery and bypass wording on a routine last-run line', async () => {
+    const routines = [
+      { id: 'r1', cron: '0 9 * * *', what: 'Daily digest', verify: 'read it', since: 0, last: { planned: NOW - 3_600_000, n: 1 } },
+      { id: 'r2', cron: '0 10 * * *', what: 'Weekly table', verify: 'read it', since: 0, last: { planned: NOW - 3_600_000, n: 2 } },
+    ];
+    const recent = [
+      { key: '1', at: NOW, outcome: 'waiting', title: 'Daily digest', delivery: 'none', verification: 'none', note: 'timed out' },
+      { key: '2', at: NOW, outcome: 'landed', title: 'Weekly table', delivery: 'none', verification: 'none', decision: 'bypassed', note: 'no outline' },
+    ] as IteratePanelDetail['recent'];
+    const p = await start(inPlace({ routines, recent }));
+    expect(text(p.$('[data-it-routine="r1"] [data-it-last]'))).toContain('Job 1 · Not delivered, needs you');
+    expect(text(p.$('[data-it-routine="r2"] [data-it-last]'))).toContain('Job 2 · Manually bypassed (not delivered)');
+
+    setLocale('zh-CN');
+    r.stop();
+    document.body.innerHTML = '';
+    await settle();
+    const pZh = await start(inPlace({ routines, recent }));
+    expect(text(pZh.$('[data-it-routine="r1"] [data-it-last]'))).toContain('未交付，待处理');
+    expect(text(pZh.$('[data-it-routine="r2"] [data-it-last]'))).toContain('人工放行（未交付）');
+  });
 });

@@ -9,7 +9,7 @@ import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { type Again, againOf, cronText, inZone, renderAgain, stamp } from './when.js';
-import { iterateOutcome } from './words.js';
+import { iterateCameTo } from './words.js';
 
 /** Jobs that come again and again: what is written of one, and the rows they have under what comes next. */
 
@@ -123,7 +123,7 @@ function lastText({ last }: IterateRoutine, { detail, now }: RoutinesView): stri
   const { n = 0, planned, skipped } = last;
   const entry = detail.entries.find((e) => e.n === n);
   const over = detail.recent.find((r) => r.key === String(n));
-  const how = skipped ? tr(SKIPPED[skipped], { n }) : entry ? tr(IS[entry.state], { n }) : over ? `${tr('iter.job', { n })} · ${iterateOutcome(over.outcome, detail.row.project.branch)}` : tr('iter.job', { n });
+  const how = skipped ? tr(SKIPPED[skipped], { n }) : entry ? tr(IS[entry.state], { n }) : over ? `${tr('iter.job', { n })} · ${iterateCameTo(over, detail.row.project.branch)}` : tr('iter.job', { n });
   return tr('iterate.when.last', { when: stamp(planned, now, detail.row.tz), how });
 }
 
