@@ -1130,7 +1130,12 @@ class ScheduleEditor implements ScheduleEditorController {
         <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${this._saving} @click=${() => this._handleCancel()}>
           ${tr('common.cancel')}
         </button>
-        <button type="button" class="fh-btn fh-btn--primary" ?disabled=${this._saving} @click=${() => void this._handleSave()}>
+        <button
+          type="button"
+          class="fh-btn fh-btn--primary"
+          ?disabled=${this._saving || !this._detail || !this._formValues}
+          @click=${() => void this._handleSave()}
+        >
           ${saveLabel}
         </button>
       </div>

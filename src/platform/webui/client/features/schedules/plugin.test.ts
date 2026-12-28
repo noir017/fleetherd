@@ -2197,4 +2197,204 @@ describe('features/schedules plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  function resolveScheduleLoad(
+    req: { resolve: (v: unknown) => void },
+    mode: 'new' | 'edit',
+  ): void {
+    if (mode === 'new') {
+      req.resolve({
+        ok: true,
+        form: {
+          agents: ['coder', 'reviewer'],
+          agentHosts: { coder: 'box-a' },
+          hosts: ['box-a'],
+          channels: [{ id: 'chat:ops', title: 'Ops Channel' }],
+          shapes: SAMPLE_SHAPES,
+          tz: 'UTC',
+          agent: 'coder',
+        },
+      });
+      return;
+    }
+    req.resolve({ ok: true, detail: structuredClone(SAMPLE_DETAIL) });
+  }
+
+  function fillScheduleForm(root: HTMLElement, mode: 'new' | 'edit'): void {
+    const nameInput = root.querySelector<HTMLInputElement>('#tp-name')!;
+    nameInput.value = mode === 'new' ? 'disk-check' : 'nightly-ci-report-v2';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    if (mode === 'new') {
+      const promptInput = root.querySelector<HTMLTextAreaElement>('#tp-text')!;
+      promptInput.value = 'Check disk usage.';
+      promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  it.each([
+    ['new', 'zh-CN', '添加', '添加中…', '取消'],
+    ['new', 'en', 'Add', 'Adding…', 'Cancel'],
+    ['edit', 'zh-CN', '保存', '保存中…', '取消'],
+    ['edit', 'en', 'Save', 'Saving…', 'Cancel'],
+  ] as const)(
+    'disables the header submit button until the form loads in %s mode (%s), then allows filling and deduplicated submit',
+    async (mode, locale, submitText, savingText, cancelText) => {
+      setLocale(locale);
+      const pendingGet: Array<{ path: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+      const pendingPost: Array<{ path: string; resolve: (v: unknown) => void }> = [];
+      const { manager, registry, events, postJson } = makeHarness({
+        getJson: (path: string) => {
+          if (path === '/api/schedules/form' || path.startsWith('/api/schedules/task?')) {
+            return new Promise((resolve, reject) => {
+              pendingGet.push({ path, resolve, reject });
+            });
+          }
+          return Promise.resolve({});
+        },
+        postJson: (path: string) =>
+          new Promise((resolve) => {
+            pendingPost.push({ path, resolve });
+          }),
+      });
+      manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+      await manager.activateAll();
+      const editor = registry.getEditor('schedule')!.component();
+      document.body.appendChild(editor.element);
+      const initParams = mode === 'new' ? { mode: 'new' } : { id: 'task-1', mode: 'edit' };
+      editor.init(initParams, makePanelInitContext(mode === 'new' ? 'schedule:new' : 'schedule:task-1').ctx);
+
+      const headSubmit = () =>
+        editor.element.querySelector<HTMLButtonElement>('.fh-schedule-editor-head .tp-acts--head .fh-btn--primary')!;
+      const headCancel = () =>
+        editor.element.querySelector<HTMLButtonElement>('.fh-schedule-editor-head .tp-acts--head .fh-btn--secondary')!;
+      const formSubmit = () => editor.element.querySelector<HTMLButtonElement>('[data-tp-act="save"]');
+      const retryBtn = () => editor.element.querySelector<HTMLButtonElement>('[data-tp-act="retry"]')!;
+
+      // 1. Initial load in flight: submit is disabled, cancel stays enabled.
+      expect(headSubmit().textContent.trim()).toBe(submitText);
+      expect(headSubmit().disabled).toBe(true);
+      expect(headSubmit().hasAttribute('disabled')).toBe(true);
+      expect(headCancel().textContent.trim()).toBe(cancelText);
+      expect(headCancel().disabled).toBe(false);
+      headSubmit().click();
+      expect(postJson).not.toHaveBeenCalled();
+
+      // 2. Initial load fails: submit stays disabled, cancel and retry stay enabled.
+      pendingGet.shift()!.reject(new ApiError('HTTP 500', 500, undefined));
+      await flushMicrotasks();
+      expect(headSubmit().disabled).toBe(true);
+      expect(headCancel().disabled).toBe(false);
+      expect(retryBtn().disabled).toBe(false);
+      headSubmit().click();
+      expect(postJson).not.toHaveBeenCalled();
+
+      // 3. Dismissing the error notice keeps submit disabled and cancel/retry enabled.
+      editor.element.querySelector<HTMLButtonElement>('.fh-notice-dismiss')!.click();
+      expect(headSubmit().disabled).toBe(true);
+      expect(headCancel().disabled).toBe(false);
+      expect(retryBtn().disabled).toBe(false);
+
+      // 4. Retry in flight: submit stays disabled, cancel stays enabled.
+      retryBtn().click();
+      expect(headSubmit().disabled).toBe(true);
+      expect(headCancel().disabled).toBe(false);
+      headSubmit().click();
+      expect(postJson).not.toHaveBeenCalled();
+
+      // 5. Retry succeeds: submit enables with original label and form can be filled and submitted.
+      resolveScheduleLoad(pendingGet.shift()!, mode);
+      await flushMicrotasks();
+      expect(headSubmit().textContent.trim()).toBe(submitText);
+      expect(headSubmit().disabled).toBe(false);
+      expect(formSubmit()!.disabled).toBe(false);
+
+      fillScheduleForm(editor.element, mode);
+
+      // Submitting disables both submit buttons and prevents duplicate requests while saving.
+      headSubmit().click();
+      expect(postJson).toHaveBeenCalledTimes(1);
+      expect(postJson.mock.calls[0]?.[0]).toBe(mode === 'new' ? '/api/schedules/add' : '/api/schedules/edit');
+      expect(headSubmit().textContent.trim()).toBe(savingText);
+      expect(headSubmit().disabled).toBe(true);
+      expect(formSubmit()!.disabled).toBe(true);
+      headSubmit().click();
+      formSubmit()!.click();
+      expect(postJson).toHaveBeenCalledTimes(1);
+
+      const savedTask: SchedulePanelTask = {
+        ...SAMPLE_TASK,
+        id: mode === 'new' ? 'task-2' : SAMPLE_TASK.id,
+        name: mode === 'new' ? 'disk-check' : 'nightly-ci-report-v2',
+      };
+      pendingPost.shift()!.resolve({
+        ok: true,
+        detail: { ...structuredClone(SAMPLE_DETAIL), task: savedTask },
+        tasks: [savedTask],
+      });
+      await flushMicrotasks();
+      expect(editor.element.querySelector('#tp-form')).toBeNull();
+      expect(formSubmit()).toBeNull();
+
+      editor.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    },
+  );
+
+  it('keeps cancel working before load, and adds no submit button for view mode or locked tasks', async () => {
+    setLocale('en');
+    const pending: Array<{ path: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    const { manager, registry, events } = makeHarness({
+      getJson: (path: string) => {
+        if (path === '/api/schedules/form' || path.startsWith('/api/schedules/task?')) {
+          return new Promise((resolve, reject) => {
+            pending.push({ path, resolve, reject });
+          });
+        }
+        return Promise.resolve({});
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    // Cancel in new mode closes the panel even while initial load failed.
+    const newEditor = registry.getEditor('schedule')!.component();
+    const newPanel = makePanelInitContext('schedule:new');
+    document.body.appendChild(newEditor.element);
+    newEditor.init({ mode: 'new' }, newPanel.ctx);
+    pending.shift()!.reject(new ApiError('HTTP 500', 500, undefined));
+    await flushMicrotasks();
+    newEditor.element.querySelector<HTMLButtonElement>('.fh-schedule-editor-head .tp-acts--head .fh-btn--secondary')!.click();
+    expect(newPanel.close).toHaveBeenCalledTimes(1);
+    newEditor.dispose();
+
+    // View mode never shows a header submit button while loading or after failure.
+    const viewEditor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(viewEditor.element);
+    viewEditor.init({ id: 'task-1', mode: 'view' }, makePanelInitContext('schedule:task-1').ctx);
+    expect(viewEditor.element.querySelector('.fh-schedule-editor-head .fh-btn--primary')).toBeNull();
+    pending.shift()!.reject(new ApiError('HTTP 500', 500, undefined));
+    await flushMicrotasks();
+    expect(viewEditor.element.querySelector('.fh-schedule-editor-head .fh-btn--primary')).toBeNull();
+    viewEditor.dispose();
+
+    // Edit mode on a locked task disables Save while loading, then renders view mode with no submit/edit buttons.
+    const lockedEditor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(lockedEditor.element);
+    lockedEditor.init({ id: 'task-1', mode: 'edit' }, makePanelInitContext('schedule:task-1-locked').ctx);
+    const saveBtn = lockedEditor.element.querySelector<HTMLButtonElement>('.fh-schedule-editor-head .tp-acts--head .fh-btn--primary');
+    expect(saveBtn?.disabled).toBe(true);
+    pending.shift()!.resolve({ ok: true, detail: { ...structuredClone(SAMPLE_DETAIL), locked: true } });
+    await flushMicrotasks();
+    expect(lockedEditor.element.querySelector('#tp-form')).toBeNull();
+    expect(lockedEditor.element.querySelector('[data-tp-act="save"]')).toBeNull();
+    expect(lockedEditor.element.querySelector('[data-tp-act="edit"]')).toBeNull();
+    expect(lockedEditor.element.querySelector('.fh-schedule-editor-head .fh-btn--primary')).toBeNull();
+    lockedEditor.dispose();
+
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });
