@@ -5,7 +5,7 @@ import { addressOf, formatAddress, parseTarget, type ConversationAddress } from 
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
 import { oneLine } from '../core/schedule.js';
-import type { ExternalAction, SessionsCommand } from '../ipc/external-tools.js';
+import { blockedIterateAction, blockedIterateError, type ExternalAction, type IterateExternalCommand, type SessionsCommand } from '../ipc/external-tools.js';
 import type { McpToolText } from '../ipc/mcp-rpc.js';
 import type { IpcAction, TaskAgentDetail, TaskAgentsResult, TaskListResult } from '../ipc/protocol.js';
 import { libraryLine } from '../ipc/tools.js';
@@ -101,6 +101,14 @@ export class ExternalCalls {
       case 'reverse': {
         if (!caller.trusted) throw new Error(`${action.action.kind}: requires a trusted caller`);
         return this.runReverse(caller, action.action, action.topic);
+      }
+      case 'iterate': {
+        if (!caller.trusted) throw new Error('iterate: requires a trusted caller');
+        if (action.action.kind === 'iterate-hand-in') {
+          const blocked = blockedIterateAction(action.action.words[0] ?? '');
+          if (blocked) throw blockedIterateError(blocked);
+        }
+        return this.runIterate(caller, action.action, action.topic);
       }
       case 'open':
         return this.open(caller, action.title);
@@ -256,6 +264,24 @@ export class ExternalCalls {
       address = { channel: '' };
     }
     const data = await this.deps.reverse(action, { conversationId, platformId, address, ...(topicTarget?.hosted ? { hosted: true } : {}) });
+    return this.deps.render(action, data);
+  }
+
+  private async runIterate(caller: ExternalCaller, action: IterateExternalCommand, topic: string): Promise<string> {
+    if (!this.deps.reverse) throw new Error('reverse commands are not enabled for external callers in this daemon');
+    let own: { key: ConversationId; at: TopicAt; hosted: boolean };
+    try {
+      own = this.owned(caller, topic);
+    } catch {
+      throw notHosted(topic);
+    }
+    if (!own.hosted) throw notHosted(topic);
+    const data = await this.deps.reverse(action, {
+      conversationId: own.key,
+      platformId: own.at.platform,
+      address: own.at.address,
+      hosted: true,
+    });
     return this.deps.render(action, data);
   }
 
@@ -473,4 +499,8 @@ function subTopicOf(a: Exclude<IpcAction, { kind: 'task-agents' }>): string {
 
 function notYours(topic: string): Error {
   return new Error(`"${topic}" is not a topic you opened, or a sub-task under one; list without a topic shows yours`);
+}
+
+function notHosted(topic: string): Error {
+  return new Error(`"${topic}" is not a hosted topic you may act from; tasks list without a topic shows yours`);
 }

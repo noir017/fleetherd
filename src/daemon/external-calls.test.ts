@@ -586,4 +586,50 @@ describe('ExternalCalls: sessions', () => {
     }
     expect(hosted).toEqual([true, undefined, undefined, undefined]);
   });
+
+  it('routes iterate only for trusted callers on hosted topics, with identical refusal for non-hosted topics', async () => {
+    const seen: Array<{ kind: string; hosted?: boolean; thread?: string }> = [];
+    const r = rig({
+      boundAgents: { aaaaaaaa: 'gemini-task', bbbbbbbb: 'cc' },
+      reverse: async (action, target) => {
+        seen.push({ kind: action.kind, hosted: target.hosted, thread: target.address.thread });
+        return { iterations: [] };
+      },
+    });
+    r.threads.add('aaaaaaaa').add('bbbbbbbb');
+    const caller: ExternalCaller = { name: 'gwt', tools: ['tasks', 'iterate'], agents: ['gemini-task'], trusted: true };
+    const untrusted: ExternalCaller = { name: 'gem', tools: ['tasks'], agents: ['gemini-task'] };
+    await r.calls.call(caller, { kind: 'open', title: 'coord' });
+    const coord = r.topics.of('gwt')[0]!.address.thread!;
+
+    // Hosted topic succeeds with hosted: true.
+    await r.calls.call(caller, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-list' } });
+    expect(seen).toEqual([{ kind: 'iterate-list', hosted: true, thread: 'aaaaaaaa' }]);
+
+    // Untrusted caller is refused.
+    await expect(
+      r.calls.call(untrusted, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-list' } })
+    ).rejects.toThrow(/requires a trusted caller/);
+
+    // Blocked hand-in actions are refused even if constructed directly.
+    await expect(
+      r.calls.call(caller, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'ok' } })
+    ).rejects.toThrow(/code block/i);
+
+    // Someone else's topic, coordination topic, and non-existent topic all get the exact same refusal shape and never reach reverse.
+    const normalize = (msg: string, t: string) => msg.replaceAll(t, '<TOPIC>');
+    const errOther = await r.calls
+      .call(caller, { kind: 'iterate', topic: 'web:main/bbbbbbbb', action: { kind: 'iterate-list' } })
+      .then(() => '', (e: Error) => normalize(e.message, 'web:main/bbbbbbbb'));
+    const errCoord = await r.calls
+      .call(caller, { kind: 'iterate', topic: `web:main/${coord}`, action: { kind: 'iterate-list' } })
+      .then(() => '', (e: Error) => normalize(e.message, `web:main/${coord}`));
+    const errMissing = await r.calls
+      .call(caller, { kind: 'iterate', topic: 'web:main/deadbeef', action: { kind: 'iterate-list' } })
+      .then(() => '', (e: Error) => normalize(e.message, 'web:main/deadbeef'));
+    expect(errOther).toBeTruthy();
+    expect(errCoord).toBe(errOther);
+    expect(errMissing).toBe(errOther);
+    expect(seen).toHaveLength(1);
+  });
 });
