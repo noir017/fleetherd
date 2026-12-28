@@ -359,6 +359,7 @@ func TestInvalidEnvelopesReplyMinus32600AndKeepOpen(t *testing.T) {
 		{name: "json_string", line: `"hello"`, wantEchoID: "null"},
 		{name: "json_bool", line: `true`, wantEchoID: "null"},
 		{name: "unknown_top_level_field", line: `{"jsonrpc":"2.0","id":7,"method":"protocol.ping","extra":1}`, wantEchoID: "7"},
+		{name: "unknown_top_level_field_notification", line: `{"jsonrpc":"2.0","method":"protocol.ping","extra":1}`, wantEchoID: "null"},
 		{name: "uppercase_keys", line: `{"JSONRPC":"2.0","ID":1,"METHOD":"protocol.ping"}`, wantEchoID: "null"},
 		{name: "uppercase_method_only", line: `{"jsonrpc":"2.0","id":8,"METHOD":"protocol.ping"}`, wantEchoID: "8"},
 		{name: "null_request_id", line: `{"jsonrpc":"2.0","id":null,"method":"protocol.ping"}`, wantEchoID: "null"},
@@ -644,5 +645,101 @@ func TestFrameWriterPoisonsAfterPartialWriteError(t *testing.T) {
 	}
 	if !errors.Is(fw.Err(), ErrWriterBroken) {
 		t.Fatalf("fw.Err() = %v, want ErrWriterBroken", fw.Err())
+	}
+}
+
+func TestNumericRequestIDRepresentationsFromRawFrames(t *testing.T) {
+	cases := []struct {
+		rawID      string
+		accept     bool
+		wantWireID string
+	}{
+		{rawID: `1`, accept: true, wantWireID: `1`},
+		{rawID: `0`, accept: true, wantWireID: `0`},
+		{rawID: `"1"`, accept: true, wantWireID: `"1"`},
+		{rawID: `9007199254740991`, accept: true, wantWireID: `9007199254740991`},
+		{rawID: `1.0`, accept: true, wantWireID: `1`},
+		{rawID: `1e0`, accept: true, wantWireID: `1`},
+		{rawID: `1E0`, accept: true, wantWireID: `1`},
+		{rawID: `10e-1`, accept: true, wantWireID: `1`},
+		{rawID: `0.0`, accept: true, wantWireID: `0`},
+		{rawID: `-0`, accept: true, wantWireID: `0`},
+		{rawID: `1e15`, accept: true, wantWireID: `1000000000000000`},
+		{rawID: `9007199254740991.0`, accept: true, wantWireID: `9007199254740991`},
+		{rawID: `9007199254740991.4`, accept: true, wantWireID: `9007199254740991`},
+		{rawID: `1.5`, accept: false, wantWireID: `null`},
+		{rawID: `-1`, accept: false, wantWireID: `null`},
+		{rawID: `9007199254740992`, accept: false, wantWireID: `null`},
+		{rawID: `9007199254740993`, accept: false, wantWireID: `null`},
+		{rawID: `1e400`, accept: false, wantWireID: `null`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.rawID, func(t *testing.T) {
+			if tc.accept {
+				validLine := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"protocol.ping"}`+"\n", tc.rawID)
+				badMethodLine := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"bad"}`+"\n", tc.rawID)
+				msgs, replies, reason, err := runStream(t, strings.NewReader(validLine+badMethodLine))
+				if reason != CloseEOF || !errors.Is(err, io.EOF) {
+					t.Fatalf("close = (%v, %v), want CloseEOF", reason, err)
+				}
+				if len(msgs) != 1 || msgs[0].Kind != KindRequest {
+					t.Fatalf("got %d msgs (%+v), want 1 request", len(msgs), msgs)
+				}
+				if string(msgs[0].ID) != tc.wantWireID {
+					t.Fatalf("parsed msg.ID = %s, want %s", string(msgs[0].ID), tc.wantWireID)
+				}
+				if len(replies) != 1 {
+					t.Fatalf("got %d replies (%v), want 1 -32600 echo", len(replies), replies)
+				}
+				wantSub := `"id":` + tc.wantWireID + `,`
+				if !strings.Contains(replies[0], wantSub) {
+					t.Fatalf("-32600 echo reply = %s, want raw substring %s", replies[0], wantSub)
+				}
+				var out bytes.Buffer
+				if err := NewFrameWriter(&out).WriteMessage(NewSuccessResponse(msgs[0].ID, json.RawMessage(`{"ok":true}`))); err != nil {
+					t.Fatalf("WriteMessage: %v", err)
+				}
+				if !strings.Contains(out.String(), wantSub) {
+					t.Fatalf("encoded success reply = %s, want raw substring %s", out.String(), wantSub)
+				}
+				return
+			}
+
+			rejectedLine := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"protocol.ping"}`+"\n", tc.rawID)
+			trailingLine := `{"jsonrpc":"2.0","id":42,"method":"protocol.ping"}` + "\n"
+			msgs, replies, reason, err := runStream(t, strings.NewReader(rejectedLine+trailingLine))
+			if reason != CloseEOF || !errors.Is(err, io.EOF) {
+				t.Fatalf("close = (%v, %v), want CloseEOF", reason, err)
+			}
+			if len(msgs) != 1 || string(msgs[0].ID) != "42" {
+				t.Fatalf("got msgs %+v, want only trailing id=42 (connection stayed open)", msgs)
+			}
+			if len(replies) != 1 {
+				t.Fatalf("got %d replies (%v), want 1 -32600", len(replies), replies)
+			}
+			if !strings.Contains(replies[0], `"id":null,`) || !strings.Contains(replies[0], `"code":-32600`) {
+				t.Fatalf("reply = %s, want -32600 with id:null", replies[0])
+			}
+		})
+	}
+}
+
+func TestInvalidJSONNumberRequestIDsReplyParseErrorAndClose(t *testing.T) {
+	for _, rawID := range []string{"01", "+1", "1.", ".5"} {
+		t.Run(rawID, func(t *testing.T) {
+			badLine := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"protocol.ping"}`+"\n", rawID)
+			trailing := `{"jsonrpc":"2.0","id":99,"method":"protocol.ping"}` + "\n"
+			msgs, replies, reason, err := runStream(t, strings.NewReader(badLine+trailing))
+			if reason != CloseParseError || !errors.Is(err, ErrParseError) {
+				t.Fatalf("close = (%v, %v), want CloseParseError", reason, err)
+			}
+			if len(msgs) != 0 {
+				t.Fatalf("expected 0 messages after parse error, got %+v", msgs)
+			}
+			if len(replies) != 1 || !strings.Contains(replies[0], `"id":null,`) || !strings.Contains(replies[0], `"code":-32700`) {
+				t.Fatalf("replies = %v, want single -32700 with id:null", replies)
+			}
+		})
 	}
 }

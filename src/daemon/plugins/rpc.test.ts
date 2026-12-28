@@ -1238,6 +1238,10 @@ const FIXTURE_CLASSIFICATION: Record<string, FixtureClassification> = {
   '27': { mode: 'run' },
   '28': { mode: 'run' },
   '29': { mode: 'run' },
+  '30': { mode: 'run' },
+  '31': { mode: 'run' },
+  '32': { mode: 'run' },
+  '33': { mode: 'run' },
 };
 
 function classifyFixture(fixtureId: string): FixtureClassification {

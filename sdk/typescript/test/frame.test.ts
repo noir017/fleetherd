@@ -394,3 +394,77 @@ test('writing to stdout after peer closes read end reports write_error once with
   assert.deepEqual(summary.events, ['write_error']);
   assert.equal(summary.afterCloseOk, false);
 });
+
+test('request ID numeric representations from raw JSON frames', async () => {
+  const cases: ReadonlyArray<{ rawId: string; accept: boolean; wantWireId: string }> = [
+    { rawId: '1', accept: true, wantWireId: '1' },
+    { rawId: '0', accept: true, wantWireId: '0' },
+    { rawId: '"1"', accept: true, wantWireId: '"1"' },
+    { rawId: '9007199254740991', accept: true, wantWireId: '9007199254740991' },
+    { rawId: '1.0', accept: true, wantWireId: '1' },
+    { rawId: '1e0', accept: true, wantWireId: '1' },
+    { rawId: '1E0', accept: true, wantWireId: '1' },
+    { rawId: '10e-1', accept: true, wantWireId: '1' },
+    { rawId: '0.0', accept: true, wantWireId: '0' },
+    { rawId: '-0', accept: true, wantWireId: '0' },
+    { rawId: '1e15', accept: true, wantWireId: '1000000000000000' },
+    { rawId: '9007199254740991.0', accept: true, wantWireId: '9007199254740991' },
+    { rawId: '9007199254740991.4', accept: true, wantWireId: '9007199254740991' },
+    { rawId: '1.5', accept: false, wantWireId: 'null' },
+    { rawId: '-1', accept: false, wantWireId: 'null' },
+    { rawId: '9007199254740992', accept: false, wantWireId: 'null' },
+    { rawId: '9007199254740993', accept: false, wantWireId: 'null' },
+    { rawId: '1e400', accept: false, wantWireId: 'null' },
+  ];
+
+  for (const tc of cases) {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const outChunks: Buffer[] = [];
+    output.on('data', (chunk: Buffer) => outChunks.push(chunk));
+
+    const messages: ClassifiedMessage[] = [];
+    const closeEvents: CloseEvent[] = [];
+    const done = new Promise<void>((resolve) => {
+      const transport = new FrameTransport(input, output, {
+        onMessage: (msg) => {
+          messages.push(msg);
+          if (msg.kind === 'request') {
+            transport.write({ jsonrpc: '2.0', id: msg.message.id, result: { ok: true } });
+          }
+        },
+        onClose: (event) => {
+          closeEvents.push(event);
+          resolve();
+        },
+      });
+    });
+
+    if (tc.accept) {
+      input.write(`{"jsonrpc":"2.0","id":${tc.rawId},"method":"protocol.ping"}\n`);
+      input.write(`{"jsonrpc":"2.0","id":${tc.rawId},"method":"bad"}\n`);
+    } else {
+      input.write(`{"jsonrpc":"2.0","id":${tc.rawId},"method":"protocol.ping"}\n`);
+      input.write('{"jsonrpc":"2.0","id":42,"method":"protocol.ping"}\n');
+    }
+    input.end();
+    await done;
+
+    assert.equal(closeEvents.length, 1);
+    assert.equal(closeEvents[0]?.reason, 'eof', `rawId=${tc.rawId}`);
+    const lines = Buffer.concat(outChunks).toString('utf8').trimEnd().split('\n');
+    assert.equal(messages.length, 1, `rawId=${tc.rawId}`);
+    assert.equal(messages[0]?.kind, 'request', `rawId=${tc.rawId}`);
+    assert.equal(lines.length, 2, `rawId=${tc.rawId}`);
+
+    if (tc.accept) {
+      assert.ok(lines[0]?.includes(`"id":${tc.wantWireId},`), `rawId=${tc.rawId} success=${lines[0]}`);
+      assert.ok(lines[1]?.includes(`"id":${tc.wantWireId},`), `rawId=${tc.rawId} error=${lines[1]}`);
+      assert.ok(lines[1]?.includes(`"code":${ERROR_CODES.INVALID_REQUEST}`), `rawId=${tc.rawId} error=${lines[1]}`);
+    } else {
+      assert.ok(lines[0]?.includes('"id":null,'), `rawId=${tc.rawId} error=${lines[0]}`);
+      assert.ok(lines[0]?.includes(`"code":${ERROR_CODES.INVALID_REQUEST}`), `rawId=${tc.rawId} error=${lines[0]}`);
+      assert.ok(lines[1]?.includes('"id":42,'), `rawId=${tc.rawId} trailing=${lines[1]}`);
+    }
+  }
+});

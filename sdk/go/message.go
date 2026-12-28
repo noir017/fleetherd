@@ -91,58 +91,61 @@ func NullID() json.RawMessage {
 	return json.RawMessage("null")
 }
 
-// ValidateRequestID checks whether raw is a valid non-null v1 JSON-RPC request ID.
-func ValidateRequestID(raw json.RawMessage) error {
+func normalizeRequestID(raw json.RawMessage) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return ErrInvalidRequestID
+		return nil, ErrInvalidRequestID
 	}
 	switch trimmed[0] {
 	case '"':
 		if !utf8.Valid(trimmed) || !json.Valid(trimmed) {
-			return ErrInvalidRequestID
+			return nil, ErrInvalidRequestID
 		}
 		var s string
 		if err := json.Unmarshal(trimmed, &s); err != nil {
-			return ErrInvalidRequestID
+			return nil, ErrInvalidRequestID
 		}
 		if len(s) == 0 || len(s) > MaxRequestIDStringBytes {
-			return ErrInvalidRequestID
+			return nil, ErrInvalidRequestID
 		}
-		return nil
-	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return cloneBytes(trimmed), nil
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
 		if !json.Valid(trimmed) {
-			return ErrInvalidRequestID
+			return nil, ErrInvalidRequestID
 		}
-		for _, b := range trimmed {
-			if b < '0' || b > '9' {
-				return ErrInvalidRequestID
-			}
+		f, err := strconv.ParseFloat(string(trimmed), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f {
+			return nil, ErrInvalidRequestID
 		}
-		n, err := strconv.ParseInt(string(trimmed), 10, 64)
-		if err != nil || n < MinRequestIDInt || n > MaxRequestIDInt {
-			return ErrInvalidRequestID
+		if f < float64(MinRequestIDInt) || f > float64(MaxRequestIDInt) {
+			return nil, ErrInvalidRequestID
 		}
-		return nil
+		return json.RawMessage(strconv.FormatInt(int64(f), 10)), nil
 	default:
-		return ErrInvalidRequestID
+		return nil, ErrInvalidRequestID
 	}
+}
+
+// ValidateRequestID checks whether raw is a valid non-null v1 JSON-RPC request ID.
+func ValidateRequestID(raw json.RawMessage) error {
+	_, err := normalizeRequestID(raw)
+	return err
 }
 
 // RequestIDKey returns a canonical map key that distinguishes integer and string IDs such as 1 and "1".
 func RequestIDKey(raw json.RawMessage) (string, error) {
-	if err := ValidateRequestID(raw); err != nil {
+	norm, err := normalizeRequestID(raw)
+	if err != nil {
 		return "", err
 	}
-	trimmed := bytes.TrimSpace(raw)
-	if trimmed[0] == '"' {
+	if norm[0] == '"' {
 		var s string
-		if err := json.Unmarshal(trimmed, &s); err != nil {
+		if err := json.Unmarshal(norm, &s); err != nil {
 			return "", ErrInvalidRequestID
 		}
 		return "s:" + s, nil
 	}
-	return "i:" + string(trimmed), nil
+	return "i:" + string(norm), nil
 }
 
 // NewRequest constructs a JSON-RPC request message.
@@ -212,8 +215,12 @@ func parseEnvelope(line []byte) (Message, *invalidEnvelope) {
 
 	echoID := NullID()
 	rawID, hasID := fields["id"]
-	if hasID && ValidateRequestID(rawID) == nil {
-		echoID = cloneBytes(bytes.TrimSpace(rawID))
+	var normID json.RawMessage
+	if hasID {
+		if id, err := normalizeRequestID(rawID); err == nil {
+			normID = id
+			echoID = id
+		}
 	}
 
 	rawVer, hasVer := fields["jsonrpc"]
@@ -222,12 +229,12 @@ func parseEnvelope(line []byte) (Message, *invalidEnvelope) {
 	}
 
 	if _, hasMethod := fields["method"]; hasMethod {
-		return parseMethodEnvelope(fields, hasID, rawID, echoID)
+		return parseMethodEnvelope(fields, hasID, normID, echoID)
 	}
-	return parseResponseEnvelope(fields, hasID, rawID, echoID)
+	return parseResponseEnvelope(fields, hasID, rawID, normID, echoID)
 }
 
-func parseMethodEnvelope(fields map[string]json.RawMessage, hasID bool, rawID, echoID json.RawMessage) (Message, *invalidEnvelope) {
+func parseMethodEnvelope(fields map[string]json.RawMessage, hasID bool, normID, echoID json.RawMessage) (Message, *invalidEnvelope) {
 	if _, hasResult := fields["result"]; hasResult {
 		return Message{}, &invalidEnvelope{echoID: echoID, reason: "message cannot have both method and result/error"}
 	}
@@ -242,11 +249,7 @@ func parseMethodEnvelope(fields map[string]json.RawMessage, hasID bool, rawID, e
 
 	for k := range fields {
 		switch k {
-		case "jsonrpc", "method", "params":
-		case "id":
-			if !hasID {
-				return Message{}, &invalidEnvelope{echoID: replyID, reason: "unexpected top-level field: " + k}
-			}
+		case "jsonrpc", "id", "method", "params":
 		default:
 			return Message{}, &invalidEnvelope{echoID: replyID, reason: "unknown top-level field: " + k}
 		}
@@ -267,12 +270,12 @@ func parseMethodEnvelope(fields map[string]json.RawMessage, hasID bool, rawID, e
 	}
 
 	if hasID {
-		if ValidateRequestID(rawID) != nil {
+		if normID == nil {
 			return Message{}, &invalidEnvelope{echoID: echoID, reason: "invalid request id"}
 		}
 		return Message{
 			Kind:   KindRequest,
-			ID:     cloneBytes(bytes.TrimSpace(rawID)),
+			ID:     cloneBytes(normID),
 			Method: method,
 			Params: params,
 		}, nil
@@ -285,7 +288,7 @@ func parseMethodEnvelope(fields map[string]json.RawMessage, hasID bool, rawID, e
 	}, nil
 }
 
-func parseResponseEnvelope(fields map[string]json.RawMessage, hasID bool, rawID, echoID json.RawMessage) (Message, *invalidEnvelope) {
+func parseResponseEnvelope(fields map[string]json.RawMessage, hasID bool, rawID, normID, echoID json.RawMessage) (Message, *invalidEnvelope) {
 	rawResult, hasResult := fields["result"]
 	rawError, hasError := fields["error"]
 	if hasResult && hasError {
@@ -301,12 +304,12 @@ func parseResponseEnvelope(fields map[string]json.RawMessage, hasID bool, rawID,
 				return Message{}, &invalidEnvelope{echoID: echoID, reason: "unknown top-level field: " + k}
 			}
 		}
-		if !hasID || ValidateRequestID(rawID) != nil {
+		if !hasID || normID == nil {
 			return Message{}, &invalidEnvelope{echoID: echoID, reason: "invalid success response id"}
 		}
 		return Message{
 			Kind:   KindSuccess,
-			ID:     cloneBytes(bytes.TrimSpace(rawID)),
+			ID:     cloneBytes(normID),
 			Result: cloneBytes(bytes.TrimSpace(rawResult)),
 		}, nil
 	}
@@ -320,7 +323,12 @@ func parseResponseEnvelope(fields map[string]json.RawMessage, hasID bool, rawID,
 		return Message{}, &invalidEnvelope{echoID: echoID, reason: "error response requires id"}
 	}
 	trimmedID := bytes.TrimSpace(rawID)
-	if !isJSONNull(trimmedID) && ValidateRequestID(trimmedID) != nil {
+	var errID json.RawMessage
+	if isJSONNull(trimmedID) {
+		errID = NullID()
+	} else if normID != nil {
+		errID = cloneBytes(normID)
+	} else {
 		return Message{}, &invalidEnvelope{echoID: echoID, reason: "invalid error response id"}
 	}
 
@@ -330,7 +338,7 @@ func parseResponseEnvelope(fields map[string]json.RawMessage, hasID bool, rawID,
 	}
 	return Message{
 		Kind:  KindError,
-		ID:    cloneBytes(trimmedID),
+		ID:    errID,
 		Error: errObj,
 	}, nil
 }

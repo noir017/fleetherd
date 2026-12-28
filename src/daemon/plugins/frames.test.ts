@@ -644,3 +644,62 @@ describe('protocol/gateway-plugins/v1 shared fixtures via PluginFrameTransport',
     });
   }
 });
+
+describe('request ID numeric representations from raw JSON frames', () => {
+  const cases: ReadonlyArray<{ rawId: string; accept: boolean; wantWireId: string }> = [
+    { rawId: '1', accept: true, wantWireId: '1' },
+    { rawId: '0', accept: true, wantWireId: '0' },
+    { rawId: '"1"', accept: true, wantWireId: '"1"' },
+    { rawId: '9007199254740991', accept: true, wantWireId: '9007199254740991' },
+    { rawId: '1.0', accept: true, wantWireId: '1' },
+    { rawId: '1e0', accept: true, wantWireId: '1' },
+    { rawId: '1E0', accept: true, wantWireId: '1' },
+    { rawId: '10e-1', accept: true, wantWireId: '1' },
+    { rawId: '0.0', accept: true, wantWireId: '0' },
+    { rawId: '-0', accept: true, wantWireId: '0' },
+    { rawId: '1e15', accept: true, wantWireId: '1000000000000000' },
+    { rawId: '9007199254740991.0', accept: true, wantWireId: '9007199254740991' },
+    { rawId: '9007199254740991.4', accept: true, wantWireId: '9007199254740991' },
+    { rawId: '1.5', accept: false, wantWireId: 'null' },
+    { rawId: '-1', accept: false, wantWireId: 'null' },
+    { rawId: '9007199254740992', accept: false, wantWireId: 'null' },
+    { rawId: '9007199254740993', accept: false, wantWireId: 'null' },
+    { rawId: '1e400', accept: false, wantWireId: 'null' },
+  ];
+
+  for (const tc of cases) {
+    it(`${tc.accept ? 'accepts' : 'rejects'} raw id ${tc.rawId} -> wire id ${tc.wantWireId}`, () => {
+      const h = createHarness({
+        onMessage: (msg, transport) => {
+          if (msg.kind === 'request') {
+            transport.send({ jsonrpc: '2.0', id: msg.message.id, result: { ok: true } });
+          }
+        },
+      });
+
+      if (tc.accept) {
+        h.stdout.write(`{"jsonrpc":"2.0","id":${tc.rawId},"method":"protocol.ping"}\n`);
+        h.stdout.write(`{"jsonrpc":"2.0","id":${tc.rawId},"method":"bad"}\n`);
+        expect(h.transport.closed).toBe(false);
+        expect(h.messages).toHaveLength(1);
+        expect(h.messages[0]?.kind).toBe('request');
+        const lines = h.sentText().trimEnd().split('\n');
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toContain(`"id":${tc.wantWireId},`);
+        expect(lines[1]).toContain(`"id":${tc.wantWireId},`);
+        expect(lines[1]).toContain(`"code":${PROTOCOL_ERROR_CODES.INVALID_REQUEST}`);
+      } else {
+        h.stdout.write(`{"jsonrpc":"2.0","id":${tc.rawId},"method":"protocol.ping"}\n`);
+        h.stdout.write('{"jsonrpc":"2.0","id":42,"method":"protocol.ping"}\n');
+        expect(h.transport.closed).toBe(false);
+        expect(h.messages).toHaveLength(1);
+        expect(h.messages[0]?.kind).toBe('request');
+        const lines = h.sentText().trimEnd().split('\n');
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toContain('"id":null,');
+        expect(lines[0]).toContain(`"code":${PROTOCOL_ERROR_CODES.INVALID_REQUEST}`);
+        expect(lines[1]).toContain('"id":42,');
+      }
+    });
+  }
+});
