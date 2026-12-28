@@ -12,7 +12,7 @@ import { formatInZone } from './schedule.js';
 /** The list of jobs in words: what `fleetherd iterate jobs` prints, and the same list in the messages (iterate-pick.ts). */
 
 /** An entry with as much of its job as there is. */
-export type ListedEntry = EntryBase & Partial<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'added' | 'addedMore' | 'files' | 'commit' | 'shelf' | 'note' | 'sentBack' | 'verdict' | 'steps'>>;
+export type ListedEntry = EntryBase & Partial<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'added' | 'addedMore' | 'files' | 'commit' | 'shelf' | 'note' | 'landHold' | 'sentBack' | 'verdict' | 'steps'>>;
 
 export interface ListOptions {
   /** What `waitOf` goes by. */
@@ -117,7 +117,7 @@ function waitWords(wait: EntryWait | undefined, at: (epoch: number) => string, t
     case 'time':
       return t('jobs.wait.time', { at: at(wait.until) });
     case 'entry':
-      return t('jobs.wait.entry', { n: wait.n });
+      return entryWaitWords(wait, t);
     case 'alone':
       return t(wait.n === undefined ? 'jobs.wait.alone' : 'jobs.wait.beside', { n: wait.n ?? '' });
     case 'quota':
@@ -138,6 +138,11 @@ function waitWords(wait: EntryWait | undefined, at: (epoch: number) => string, t
   }
 }
 
+function entryWaitWords(wait: Extract<EntryWait, { why: 'entry' }>, t: Say): string {
+  if (!wait.paths?.length) return t('jobs.wait.entry', { n: wait.n });
+  return t(wait.basis === 'planned' ? 'jobs.wait.entryPlanned' : 'jobs.wait.entryActual', { n: wait.n, files: filesText(wait.paths, t) });
+}
+
 function filesText(files: readonly string[], t: Say): string {
   const shown = files.slice(0, FILES).join(t('jobs.comma'));
   return files.length > FILES ? t('jobs.more', { files: shown, n: files.length - FILES }) : shown;
@@ -150,8 +155,28 @@ function placesText(e: ListedEntry, t: Say): string {
 }
 
 function shelfText(e: ListedEntry, t: Say): string {
-  if (e.state !== 'waiting' || !e.shelf || e.shelf === 'waiting') return '';
+  if (e.state !== 'waiting' || !e.shelf) return '';
+  if (e.shelf === 'waiting') return e.landHold ? landHoldText(e.landHold, t) : '';
   return t(`jobs.shelf.${e.shelf}`, { why: oneLine(e.note ?? '', QUOTED_CHARS) });
+}
+
+function landHoldText(hold: NonNullable<ListedEntry['landHold']>, t: Say): string {
+  switch (hold.why) {
+    case 'ask':
+    case 'empty':
+      return t(`jobs.hold.${hold.why}`);
+    case 'only':
+    case 'docs':
+    case 'paths':
+    case 'protected':
+      return t(`jobs.hold.${hold.why}`, { files: filesText(hold.files, t) });
+    case 'checks':
+      return hold.checks.length ? t('jobs.hold.checks', { checks: filesText(hold.checks, t) }) : t('jobs.hold.checksNone');
+    default: {
+      const _exhaustive: never = hold;
+      throw new Error(`unknown landHold: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
 }
 
 /** That one is not checked, or was not. */

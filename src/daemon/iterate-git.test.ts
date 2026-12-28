@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
-import type { IterateItem } from '../core/iterate.js';
-import type { Merged } from '../core/iterate-merging.js';
+import { newIteration, type IterateItem } from '../core/iterate.js';
+import { landHold, type Merged } from '../core/iterate-merging.js';
 import { CalledOff, commandRunner, inspectProject, IterateCopies, scrub, type CopyName } from './iterate-git.js';
 import { commit, git, GIT_DIRS, never, pushFrom, repository, rig, snapshot, useRigs, type Rig } from './iterate-git.test-helpers.js';
 import { agentMark } from './iterate-strays.js';
@@ -1115,5 +1115,79 @@ describe.skipIf(process.platform !== 'linux')('what an agent left running in a c
     } finally {
       warned.mockRestore();
     }
+  });
+});
+
+describe('auto-merge hold reasons on real git merges', () => {
+  const iter = (settings: Record<string, unknown> = {}) => {
+    const base = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'd' }, 1_000);
+    return { ...base, settings: { ...base.settings, ...settings } };
+  };
+  const baseItem = (n: number, title: string, files?: string[]): IterateItem => ({
+    n,
+    title,
+    checks: 0,
+    sentBack: 0,
+    conflicts: 0,
+    rechecks: 0,
+    ...(files ? { files } : {}),
+  });
+  const landsFor = (settings: Record<string, unknown> = {}) => {
+    const it = iter(settings);
+    return (files: string[], merged: Merged) => landHold(it, baseItem(1, 't', files), merged) ?? true;
+  };
+
+  it('auto-merges allowed source and test files when checks pass', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'export const b = 2;\n', 'src/b.test.ts': 'export {};\n' });
+    const out = await r.merge(job, { checks: ['true'], lands: landsFor({ merge: 'paths', paths: ['src'] }) });
+    expect(out).toMatchObject({ kind: 'landed' });
+  });
+
+  it('holds out-of-bounds renames on both ends with paths reason', async () => {
+    const r = rig();
+    commit(r.dir, { 'lib/ext.ts': 'ext\n' }, 'add lib');
+    const item: IterateItem = baseItem(1, 'rename');
+    await r.prepare(item);
+    const work = r.c.dir('work');
+    git(work, 'mv', 'src/a.ts', 'lib/a-moved.ts');
+    git(work, 'commit', '-q', '-m', 'move out');
+    item.commit = git(work, 'rev-parse', 'HEAD');
+    const out1 = await r.merge(item, { lands: landsFor({ merge: 'paths', paths: ['src'] }) });
+    expect(out1).toMatchObject({ kind: 'ready', hold: { why: 'paths', files: ['lib/a-moved.ts'] } });
+
+    const item2: IterateItem = baseItem(2, 'rename in');
+    await r.prepare(item2);
+    git(work, 'mv', 'lib/ext.ts', 'src/ext.ts');
+    git(work, 'commit', '-q', '-m', 'move in');
+    item2.commit = git(work, 'rev-parse', 'HEAD');
+    const out2 = await r.merge(item2, { lands: landsFor({ merge: 'paths', paths: ['src'] }) });
+    expect(out2).toMatchObject({ kind: 'ready', hold: { why: 'paths', files: ['lib/ext.ts'] } });
+  });
+
+  it('holds hidden files and instruction files with protected reason', async () => {
+    const r = rig();
+    const hidden = await r.job(1, { 'src/.env': 'SECRET=1\n' });
+    expect(await r.merge(hidden, { lands: landsFor({ merge: 'paths', paths: ['src'] }) })).toMatchObject({
+      kind: 'ready',
+      hold: { why: 'protected', files: ['src/.env'] },
+    });
+
+    const agents = await r.job(2, { 'AGENTS.md': 'updated rules\n' });
+    expect(await r.merge(agents, { lands: landsFor({ merge: 'paths', paths: ['AGENTS.md', 'src'] }) })).toMatchObject({
+      kind: 'ready',
+      hold: { why: 'protected', files: ['AGENTS.md'] },
+    });
+  });
+
+  it('holds pre-existing baseline failing checks with checks reason, while newly introduced failures stay broken', async () => {
+    const r = rig();
+    const okJob = await r.job(1, { 'src/b.ts': 'two\n' });
+    const held = await r.merge(okJob, { checks: ['false'], lands: landsFor({ merge: 'paths', paths: ['src'] }) });
+    expect(held).toMatchObject({ kind: 'ready', old: ['false'], hold: { why: 'checks', checks: ['false'] } });
+
+    const badJob = await r.job(2, { 'src/fail.flag': 'boom\n' });
+    const broken = await r.merge(badJob, { checks: ['test ! -f src/fail.flag'], lands: landsFor({ merge: 'paths', paths: ['src'] }) });
+    expect(broken).toMatchObject({ kind: 'broken', output: expect.stringContaining('test ! -f src/fail.flag') });
   });
 });

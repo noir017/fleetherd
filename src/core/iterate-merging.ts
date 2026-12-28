@@ -1,4 +1,4 @@
-import { ownPaths, type IterateItem, type Iteration } from './iterate.js';
+import { outOfPlace, ownPaths, type IterateItem, type Iteration, type LandHold } from './iterate.js';
 import { namedIn } from './named-docs.js';
 import { inPlaces } from './project-path.js';
 
@@ -51,23 +51,37 @@ export interface Merged {
   rules?: AgentRules;
   /** A check of the project's failed, though it does without this change too. */
   failing?: boolean;
+  /** Pre-existing failing check commands on the merged result. */
+  old?: readonly string[];
 }
 
 /**
  * Whether a checked job goes in without the person: they took it already, or they said beforehand that such
  * a change may. Code does so only from the paths they named, and only when every check of the project passes.
  */
-export function landsItself(it: Iteration, item: IterateItem, merged: Merged = {}): boolean {
+export function landHold(it: Iteration, item: IterateItem, merged: Merged = {}): LandHold | undefined {
   const files = item.files ?? [];
-  if (item.accepted || it.settings.merge === 'all') return true;
-  if (it.settings.merge === 'ask' || !files.length) return false;
+  if (item.accepted || it.settings.merge === 'all') return undefined;
+  const out = outOfPlace(it.settings, files);
+  if (out.length) return { why: 'only', files: out };
+  if (it.settings.merge === 'ask') return { why: 'ask' };
+  if (!files.length) return { why: 'empty' };
   const rules = merged.rules ?? NO_RULES;
-  if (docsOnly(files, rules)) return true;
+  if (docsOnly(files, rules)) return undefined;
   const isDoc = documents(rules);
   const kept = keptFrom(rules);
+  const protectedFiles = files.filter(kept);
+  if (protectedFiles.length) return { why: 'protected', files: protectedFiles };
   const paths = ownPaths(it);
-  const inPaths = (f: string): boolean => !kept(f) && inPlaces(f, paths);
-  return !merged.failing && files.every((f) => isDoc(f) || inPaths(f));
+  const outside = files.filter((f) => !isDoc(f) && !inPlaces(f, paths));
+  if (outside.length) return { why: it.settings.merge === 'paths' ? 'paths' : 'docs', files: outside };
+  const failing = merged.failing || Boolean(merged.old?.length);
+  if (failing) return { why: 'checks', checks: [...(merged.old ?? [])] };
+  return undefined;
+}
+
+export function landsItself(it: Iteration, item: IterateItem, merged: Merged = {}): boolean {
+  return landHold(it, item, merged) === undefined;
 }
 
 export interface CheckRun {

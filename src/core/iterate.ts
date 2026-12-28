@@ -232,6 +232,16 @@ export interface Verdict {
 /** `waiting` for the person · `accepted`, to be landed · `blocked`, could not be landed · `rework`, has to go back to the worker first. */
 export type ShelfState = 'waiting' | 'accepted' | 'blocked' | 'rework';
 
+/** Why a checked code job waited for the person instead of merging automatically. */
+export type LandHold =
+  | { why: 'ask' }
+  | { why: 'empty' }
+  | { why: 'only'; files: string[] }
+  | { why: 'docs'; files: string[] }
+  | { why: 'paths'; files: string[] }
+  | { why: 'protected'; files: string[] }
+  | { why: 'checks'; checks: string[] };
+
 /** The two agents that work on one job. */
 export type JobRole = Exclude<Role, 'main'>;
 
@@ -271,6 +281,8 @@ export interface IterateItem {
   redo?: string;
   /** Checks of the project that failed on the merged result and had failed before the change too. */
   oldFailures?: string[];
+  /** Why a ready code job did not merge automatically when it was checked at merge time. */
+  landHold?: LandHold;
   /** The person took it: it lands once it can, without asking again. */
   accepted?: true;
   /** Taken off the shelf because of this. `back`: the person wants it otherwise. Its worker starts from a clean conversation, but for `back` in place. */

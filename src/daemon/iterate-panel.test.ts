@@ -330,3 +330,69 @@ describe('iteration sub-agent counts and finished sub-agent listing', () => {
     expect(p2?.items.map((i) => i.id)).toEqual(['t-work-1', 't-pick-1']);
   });
 });
+
+describe('auto-merge hold visibility and safety boundaries', () => {
+  it('previews waiting landHold without side effects, does not retroactively alter waiting items on settings edit, and rejects merge=all on code projects', async () => {
+    const { panel, store } = rig();
+    const it = store.get('abc123')!;
+    const waiting: Iteration = {
+      ...it,
+      items: 2,
+      entries: [
+        {
+          n: 1,
+          title: 'Held job',
+          state: 'waiting',
+          source: 'main',
+          at: NOW,
+          checks: 1,
+          sentBack: 0,
+          conflicts: 0,
+          rechecks: 0,
+          shelf: 'waiting',
+          files: ['src/a.ts'],
+          commit: 'c'.repeat(40),
+          landHold: { why: 'docs', files: ['src/a.ts'] },
+        },
+        {
+          n: 2,
+          title: 'Legacy waiting job',
+          state: 'waiting',
+          source: 'main',
+          at: NOW,
+          checks: 1,
+          sentBack: 0,
+          conflicts: 0,
+          rechecks: 0,
+          shelf: 'waiting',
+          files: ['src/b.ts'],
+          commit: 'd'.repeat(40),
+        },
+      ],
+    };
+    store.save(waiting);
+
+    const before = structuredClone(store.get('abc123'));
+    const d = (await panel.detail('abc123'))!;
+    const e1 = panel.entry('abc123', 1)!;
+    const e2 = panel.entry('abc123', 2)!;
+    expect(d.entries.filter((e) => e.state === 'waiting').map((e) => [e.n, e.item?.landHold])).toEqual([[1, { why: 'docs', files: ['src/a.ts'] }], [2, undefined]]);
+    expect(e1.landHold).toEqual({ why: 'docs', files: ['src/a.ts'] });
+    expect(e2.landHold).toBeUndefined();
+    // Previewing has zero mutation or merge side effects.
+    expect(store.get('abc123')).toEqual(before);
+
+    // Expanding auto-merge settings must not retroactively accept or rewrite existing waiting items.
+    await panel.edit('abc123', { settings: { merge: 'paths', paths: ['src'] } });
+    const after = store.get('abc123')!;
+    expect(after.settings).toMatchObject({ merge: 'paths', paths: ['src'] });
+    expect(after.entries[0]!.shelf).toBe('waiting');
+    expect(after.entries[0]!.landHold).toEqual({ why: 'docs', files: ['src/a.ts'] });
+    expect(after.entries[1]!.landHold).toBeUndefined();
+
+    // Code projects cannot switch to in-place merge='all'.
+    const rejected = await panel.edit('abc123', { settings: { merge: 'all' as never } });
+    expect(rejected).toMatchObject({ ok: false });
+    expect(store.get('abc123')!.settings.merge).toBe('paths');
+  });
+});

@@ -26,7 +26,7 @@ describe('`iterate jobs`', () => {
         '# Finished, waiting for the person\n- #10 Job 10 (changed src/a.ts, CHANGELOG.md)',
         '# Queued, in the order they are done\n' +
           '- #13 Keep the tab (from the person; waits for its turn)\n' +
-          '- #12 Job 12 (changes src/a.ts, src/core/; waits for #10, which changes the same place)\n' +
+          '- #12 Job 12 (changes src/a.ts, src/core/; waits for #10 (actual changes overlap: src/a.ts))\n' +
           '- #14 Job 14 (from a routine; not before 2026-01-05 18:00)',
         '# To be written out\n- #15 The list jumps (from the person)\n  "when I scroll on my phone"',
         '# Small things checks came across\n- #16 The title is cut',
@@ -37,7 +37,7 @@ describe('`iterate jobs`', () => {
 
   it('is in the person\'s language', () => {
     const text = jobsText(LIST, { ...o, locale: 'zh-CN' });
-    expect(text).toContain('# 排队的，按先后\n- #13 Keep the tab（人加的；等轮到它）\n- #12 Job 12（会改 src/a.ts、src/core/；等 #10，会改同一处）');
+    expect(text).toContain('# 排队的，按先后\n- #13 Keep the tab（人加的；等轮到它）\n- #12 Job 12（会改 src/a.ts、src/core/；等 #10（实际改动重叠：src/a.ts））');
     expect(text).toContain('（例行；2026-01-05 18:00 以后做）');
     expect(text).not.toMatch(/\{\w+\}|undefined|\bjobs\.[a-z]/);
   });
@@ -79,7 +79,7 @@ describe('`iterate jobs 12`', () => {
     const list = [...LIST.slice(0, 2), { ...LIST[2]!, words: 'search loses\nletters', added: ['also on the phone'], sentBack: 1 }];
     expect(jobText(list[2]!, list, o)).toBe(
       '#12 Job 12\n\n' +
-        'State: queued; waits for #10, which changes the same place\nFrom: the main agent\nOn the list since: 2026-01-05 09:00 (UTC)\nWill change: src/a.ts, src/core/\nSent back: 1\n\n' +
+        'State: queued; waits for #10 (actual changes overlap: src/a.ts)\nFrom: the main agent\nOn the list since: 2026-01-05 09:00 (UTC)\nWill change: src/a.ts, src/core/\nSent back: 1\n\n' +
         '# As it was written\nsearch loses\nletters\n\n' +
         '# Asked\n## What to do\nFix the search\nin the box\n\n## Evidence\ntype fast\n\n## Right when\nno letter is lost\n\n## How to check it\ntype 40 keys\n\n' +
         '## Added by the person while it was being done (as much a part of it; where the two differ, this counts)\n- also on the phone'

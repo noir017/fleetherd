@@ -116,12 +116,40 @@ function renderRefusal(
   </div>`;
 }
 
+const HOLD_PATHS = 3;
+
+function formatList(items: readonly string[]): string {
+  const shown = items.slice(0, HOLD_PATHS).join(', ');
+  return items.length > HOLD_PATHS ? tr('iterate.landHold.more', { files: shown, count: items.length - HOLD_PATHS }) : shown;
+}
+
+function landHoldText(hold: NonNullable<IteratePanelItem['landHold']>): string {
+  switch (hold.why) {
+    case 'ask':
+    case 'empty':
+      return tr(`iterate.landHold.${hold.why}`);
+    case 'only':
+    case 'docs':
+    case 'paths':
+    case 'protected':
+      return tr(`iterate.landHold.${hold.why}`, { files: formatList(hold.files) });
+    case 'checks':
+      return hold.checks.length ? tr('iterate.landHold.checks', { checks: formatList(hold.checks) }) : tr('iterate.landHold.checksNone');
+    default: {
+      const _exhaustive: never = hold;
+      return _exhaustive;
+    }
+  }
+}
+
 /** What went in meanwhile and is in the way of a job: which files, and the commits that changed them. */
 export const renderCollided = (why: string, branch: string | undefined): TemplateResult => html`<p class="it-note" data-it-collided>${trPage(branch, 'iterate.collided', { why })}</p>`;
 
 function renderNotes(item: IteratePanelItem, branch: string | undefined): TemplateResult {
+  const hold = branch !== undefined && item.state === 'waiting' ? item.landHold : undefined;
   return html`${item.state === 'rework' && item.collided ? renderCollided(item.collided, branch) : item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
-  ${item.oldFailures?.length ? html`<p class="it-note">${tr('iterate.oldFailures', { checks: item.oldFailures.join(', ') })}</p>` : nothing}`;
+  ${hold ? html`<p class="it-note" data-it-land-hold>${landHoldText(hold)}</p>` : nothing}
+  ${item.oldFailures?.length && hold?.why !== 'checks' ? html`<p class="it-note">${tr('iterate.oldFailures', { checks: item.oldFailures.join(', ') })}</p>` : nothing}`;
 }
 
 /** What was asked, step by step what became of it, and what it changed: at once, and why a step went wrong when that is there. */

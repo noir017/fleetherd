@@ -109,11 +109,11 @@ describe('what is begun when several can be done at a time', () => {
     const l = new Lines();
     [['src/a.ts'], ['src/'], ['src/b.ts'], ['web/x.ts']].forEach((t) => l.add(t));
     expect(l.begins()).toEqual([1, 4]);
-    expect(l.why(2)).toEqual({ why: 'entry', n: 1 });
+    expect(l.why(2)).toEqual({ why: 'entry', n: 1, paths: ['src/a.ts'], basis: 'planned' });
     // It changes a part of what the second does, which only waits for the first.
     expect(l.why(3)).toEqual({ why: 'line' });
     l.asked(1).commits(1, ['src/a.ts']).passes(1).merges(1, { kind: 'ready' });
-    expect(l.why(2)).toEqual({ why: 'entry', n: 1 });
+    expect(l.why(2)).toEqual({ why: 'entry', n: 1, paths: ['src/a.ts'], basis: 'actual' });
     // That can take days: nothing is kept free for the second any more.
     expect(l.begins()).toEqual([4, 3]);
   });
@@ -401,7 +401,7 @@ describe('jobs that are not checked', () => {
     l.asked(1).send({ type: 'ended', role: 'worker', n: 1, end: DONE, head: 'c1', files: ['b.ts'] });
     expect(lineOf(l.it, 1)?.phase).toBe('merge');
     expect(l.begins()).toEqual([1, 3]);
-    expect(l.why(2)).toEqual({ why: 'entry', n: 1 });
+    expect(l.why(2)).toEqual({ why: 'entry', n: 1, paths: ['b.ts'], basis: 'actual' });
     l.merges(1, { kind: 'conflict', main: 'm2', files: ['b.ts'] }).send({ type: 'sent', gen: l.gen(1) }, { type: 'ended', role: 'worker', n: 1, end: DONE, head: 'c1b', files: ['b.ts'] });
     l.merges(1, { kind: 'ready' });
     // One that waits collides like any other, and has no verdict to be given back.

@@ -56,6 +56,16 @@ const StepSchema = z
   .strict();
 const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'unneeded', 'declined', 'picked', 'none']);
 
+const LandHoldSchema = z.discriminatedUnion('why', [
+  z.object({ why: z.literal('ask') }).strict(),
+  z.object({ why: z.literal('empty') }).strict(),
+  z.object({ why: z.literal('only'), files: z.array(z.string()) }).strict(),
+  z.object({ why: z.literal('docs'), files: z.array(z.string()) }).strict(),
+  z.object({ why: z.literal('paths'), files: z.array(z.string()) }).strict(),
+  z.object({ why: z.literal('protected'), files: z.array(z.string()) }).strict(),
+  z.object({ why: z.literal('checks'), checks: z.array(z.string()) }).strict(),
+]);
+
 const ItemSchema = z
   .object({
     n: z.number().int().positive(),
@@ -79,6 +89,7 @@ const ItemSchema = z
     note: z.string().optional(),
     redo: z.string().optional(),
     oldFailures: z.array(z.string()).optional(),
+    landHold: LandHoldSchema.optional(),
     accepted: z.literal(true).optional(),
     rework: z.enum(['conflict', 'broken', 'back']).optional(),
     passed: z.object({ commit: z.string(), files: z.array(z.string()).optional(), verdict: VerdictSchema.optional(), why: z.string() }).strict().optional(),

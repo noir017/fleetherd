@@ -95,10 +95,28 @@ const SOURCE = {
   check: 'iterate.source.check',
 } as const satisfies Record<EntrySource, MessageKey>;
 
+const WAIT_PATHS = 3;
+
+function overlapList(paths: readonly string[]): string {
+  const shown = paths.slice(0, WAIT_PATHS).join(', ');
+  return paths.length > WAIT_PATHS ? tr('iterate.landHold.more', { files: shown, count: paths.length - WAIT_PATHS }) : shown;
+}
+
 /** What is still to happen to the job another waits for: the person takes it, it goes in, or it is done, again when newer code got in its way. */
 function dueText(e: IteratePanelEntry | undefined): MessageKey {
   if (e?.state !== 'waiting' || e.item?.state === 'rework') return 'iterate.wait.done';
   return e.item?.state === 'accepted' ? 'iterate.wait.landing' : 'iterate.wait.taken';
+}
+
+function entryWaitText(wait: Extract<NonNullable<IteratePanelEntry['wait']>, { why: 'entry' }>, entries: readonly IteratePanelEntry[], branch: string | undefined): string {
+  if (branch === undefined) return tr('iterate.here.wait', { n: wait.n });
+  const other = entries.find((e) => e.n === wait.n);
+  if (!wait.paths?.length) return tr(dueText(other), { n: wait.n });
+  const files = overlapList(wait.paths);
+  if (other?.state === 'waiting' && other.item?.state !== 'rework') {
+    return tr(other.item?.state === 'accepted' ? 'iterate.wait.landingActual' : 'iterate.wait.takenActual', { n: wait.n, files });
+  }
+  return tr(wait.basis === 'actual' ? 'iterate.wait.doneActual' : 'iterate.wait.donePlanned', { n: wait.n, files });
 }
 
 /** What one waits for, in words. */
@@ -111,7 +129,7 @@ export function waitText(wait: NonNullable<IteratePanelEntry['wait']>, entries: 
     case 'hours':
       return tr('iterate.when.waitHours', { time: inZone(stamp(wait.until, now, tz), tz) });
     case 'entry':
-      return tr(branch === undefined ? 'iterate.here.wait' : dueText(entries.find((e) => e.n === wait.n)), { n: wait.n });
+      return entryWaitText(wait, entries, branch);
     case 'alone':
       return wait.n === undefined ? tr('iterate.wait.alone') : tr('iterate.wait.beside', { n: wait.n });
     case 'quota':

@@ -69,6 +69,7 @@ export function inOrder(entries: readonly EntryBase[], now: number): EntryBase[]
 const DOCS = /^(?:docs?|documentation)(?:\/|$)/i;
 
 interface Place {
+  raw: string;
   at: string;
   doc: boolean;
 }
@@ -79,14 +80,37 @@ interface Place {
  * clash, and neither is saying nothing. What two places share is the inner one of them, so a file in `docs/`
  * that is no documentation still clashes with `docs/`.
  */
-export function overlaps(a: readonly string[] | undefined, b: readonly string[] | undefined, isDoc: (f: string) => boolean): boolean {
+export function overlapPaths(a: readonly string[] | undefined, b: readonly string[] | undefined, isDoc: (f: string) => boolean): string[] {
   const places = (files: readonly string[] = []): Place[] =>
     files.flatMap((f) => {
       const at = projectPath(f);
-      return at ? [{ at: at.toLowerCase(), doc: isDoc(at) || (f.trim().endsWith('/') && DOCS.test(at) && isDoc(`${at}/x.md`)) }] : [];
+      const dir = f.trim().endsWith('/');
+      return at ? [{ raw: dir ? `${at}/` : at, at: at.toLowerCase(), doc: isDoc(at) || (dir && DOCS.test(at) && isDoc(`${at}/x.md`)) }] : [];
     });
   const others = places(b);
-  return places(a).some((x) => others.some((y) => (x.at === y.at ? !x.doc && !y.doc : x.at.startsWith(`${y.at}/`) ? !x.doc : y.at.startsWith(`${x.at}/`) && !y.doc)));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (p: Place): void => {
+    if (seen.has(p.at)) return;
+    seen.add(p.at);
+    out.push(p.raw);
+  };
+  for (const x of places(a)) {
+    for (const y of others) {
+      if (x.at === y.at) {
+        if (!x.doc && !y.doc) add(y);
+      } else if (x.at.startsWith(`${y.at}/`)) {
+        if (!x.doc) add(x);
+      } else if (y.at.startsWith(`${x.at}/`)) {
+        if (!y.doc) add(y);
+      }
+    }
+  }
+  return out;
+}
+
+export function overlaps(a: readonly string[] | undefined, b: readonly string[] | undefined, isDoc: (f: string) => boolean): boolean {
+  return overlapPaths(a, b, isDoc).length > 0;
 }
 
 /** What a queued job waits for. Worked out each time, never stored. */
@@ -94,8 +118,8 @@ export type EntryWait =
   /** Its turn. */
   | { why: 'line' }
   | { why: 'time'; until: number }
-  /** That one to be over, or taken: it changes the same place. */
-  | { why: 'entry'; n: number }
+  /** That one to be over, or taken: it changes the same place (or holds all in place when `paths` is absent). */
+  | { why: 'entry'; n: number; paths?: string[]; basis?: 'actual' | 'planned' }
   /** It does not say what it changes, so it is done by itself; `n`: that one under way does not. */
   | { why: 'alone'; n?: number }
   | { why: 'quota'; until?: number }
@@ -152,6 +176,26 @@ function placesOf(e: EntryBase): readonly string[] {
   return e.state === 'doing' ? [...touches, ...files] : [];
 }
 
+function overlapInfo(entry: EntryBase, other: EntryBase, isDoc: (f: string) => boolean): { paths: string[]; basis: 'actual' | 'planned' } | undefined {
+  const { files = [], touches = [] } = other as EntryBase & { files?: readonly string[] };
+  if (other.state === 'waiting') {
+    const paths = overlapPaths(entry.touches, files, isDoc);
+    return paths.length ? { paths, basis: 'actual' } : undefined;
+  }
+  if (other.state !== 'doing') return undefined;
+  const actual = overlapPaths(entry.touches, files, isDoc);
+  const planned = overlapPaths(entry.touches, touches, isDoc);
+  if (!actual.length && !planned.length) return undefined;
+  if (!actual.length) return { paths: planned, basis: 'planned' };
+  if (!planned.length) return { paths: actual, basis: 'actual' };
+  const keys = actual.map((p) => p.replace(/\/$/, '').toLowerCase());
+  const extra = planned.filter((p) => {
+    const k = p.replace(/\/$/, '').toLowerCase();
+    return !keys.some((a) => a === k || a.startsWith(`${k}/`) || k.startsWith(`${a}/`));
+  });
+  return { paths: [...actual, ...extra], basis: 'actual' };
+}
+
 /** Nobody can say whether it would get in another's way. */
 const unsaid = (e: EntryBase): boolean => placesOf({ ...e, state: 'doing' }).length === 0;
 
@@ -163,7 +207,10 @@ function heldBy(entry: EntryBase, all: readonly EntryBase[], { now, isDoc, sever
   if (entry.notBefore !== undefined && entry.notBefore > now) return { why: 'time', until: entry.notBefore };
   if (behind !== undefined && behind !== entry.n) return { why: 'entry', n: behind };
   const [other] = inItsWay(entry, all, isDoc);
-  if (other) return { why: 'entry', n: other.n };
+  if (other) {
+    const info = overlapInfo(entry, other, isDoc);
+    return info ? { why: 'entry', n: other.n, ...info } : { why: 'entry', n: other.n };
+  }
   return several ? besides(entry, all) : undefined;
 }
 

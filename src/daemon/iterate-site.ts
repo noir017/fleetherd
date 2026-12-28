@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { IterateItem } from '../core/iterate.js';
+import type { IterateItem, LandHold } from '../core/iterate.js';
 import type { CheckRun, Merged } from '../core/iterate-merging.js';
 import type { MergeResult } from '../core/iterate-reduce.js';
 import type { CopyName } from './iterate-tree.js';
@@ -45,7 +45,7 @@ export interface Beside {
 
 export interface MergeOptions {
   /** Whether it goes in once it merges and passes; asked with the files the merge really changes, and once more with what the project's agents go by. */
-  lands(files: string[], merged: Merged): boolean;
+  lands(files: string[], merged: Merged): boolean | LandHold;
   setup?: string;
   checks: readonly string[];
   /** The job on hand, whose worker's copy must still be at the checked commit and is given a new main to work on. */

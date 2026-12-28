@@ -11,7 +11,6 @@ import {
   lineNo,
   lineOf,
   linesOf,
-  outOfPlace,
   owedAt,
   placeOf,
   postOf,
@@ -39,7 +38,7 @@ import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
 import { holdsOf, landingOf, quotaHold, quotaNear, stepsIn, stepsOf, waitFacts, type Facts, type IterateHold, type Step, type Steps } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, handInBlocks, listRefusal, noCheckText, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
-import { landsItself } from '../core/iterate-merging.js';
+import { landHold } from '../core/iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, sayText, type MessageContext } from '../core/iterate-messages.js';
 import { chatBrief, chatMessage, pickContext, pickMessage, pickNudge, shownPage, type PickContext } from '../core/iterate-pick.js';
 import { beyondRoom, pickedAll, repeats } from '../core/iterate-picking.js';
@@ -1680,8 +1679,7 @@ export class IterateService {
     return this.copiesOf(it).merge(item, {
       lands: (files, merged) => {
         const now = this.deps.store.get(id) ?? it;
-        // A merge can end up in a file that was moved meanwhile: what this one is kept out of goes in with the person alone.
-        return (item.accepted || !outOfPlace(now.settings, files).length) && landsItself(now, { ...item, files }, merged);
+        return landHold(now, { ...item, files }, merged) ?? true;
       },
       setup: it.settings.setup,
       checks: it.settings.checks,
