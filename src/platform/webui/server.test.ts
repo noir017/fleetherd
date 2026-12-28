@@ -2026,6 +2026,95 @@ describe('webui server: traffic', () => {
     expect((await fetch(`${base}/${p}`, { headers: { cookie } })).status).toBe(404);
   });
 
+  it('closes the file descriptor when a download is cancelled after the first chunk, and serves later downloads whole', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const size = 32 * 1024 * 1024;
+    const file = path.join(dir, 'sample.bin');
+    fs.writeFileSync(file, '');
+    fs.truncateSync(file, size);
+    const resolved = fs.realpathSync(file);
+    const openFds = (): number => {
+      let count = 0;
+      for (const entry of fs.readdirSync('/proc/self/fd')) {
+        try {
+          if (fs.readlinkSync(`/proc/self/fd/${entry}`) === resolved) count++;
+        } catch {
+          // Closed between readdir and readlink.
+        }
+      }
+      return count;
+    };
+    const abortAfterFirstChunk = (url: string): Promise<{ status: number; firstBytes: number }> =>
+      new Promise((resolve, reject) => {
+        const req = http.get(`${base}/${url}`, { headers: { cookie } }, (res) => {
+          const status = res.statusCode ?? 0;
+          res.once('data', (chunk: Buffer) => {
+            res.destroy();
+            resolve({ status, firstBytes: chunk.length });
+          });
+          res.once('error', () => {
+            // Expected when destroying the response mid-stream.
+          });
+        });
+        req.once('error', reject);
+      });
+    const readAll = (url: string): Promise<{ status: number; headers: http.IncomingHttpHeaders; bytes: number }> =>
+      new Promise((resolve, reject) => {
+        const req = http.get(`${base}/${url}`, { headers: { cookie } }, (res) => {
+          let bytes = 0;
+          res.on('data', (chunk: Buffer) => {
+            bytes += chunk.length;
+          });
+          res.once('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, bytes }));
+          res.once('error', reject);
+        });
+        req.once('error', reject);
+      });
+
+    const waitNoOpenFds = async (): Promise<void> => {
+      const deadline = Date.now() + 2000;
+      while (openFds() > 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(openFds()).toBe(0);
+    };
+
+    const url = room.publish(file, 'sample.bin');
+    expect(openFds()).toBe(0);
+    for (let i = 0; i < 5; i++) {
+      const cut = await abortAfterFirstChunk(url);
+      expect(cut.status).toBe(200);
+      expect(cut.firstBytes).toBeGreaterThan(0);
+    }
+
+    await waitNoOpenFds();
+
+    const whole = await readAll(url);
+    expect(whole.status).toBe(200);
+    expect(whole.bytes).toBe(size);
+    expect(whole.headers['content-length']).toBe(String(size));
+    expect(whole.headers['content-type']).toBe('application/octet-stream');
+    expect(whole.headers['content-disposition']).toContain('attachment');
+    expect(whole.headers['content-disposition']).toContain('sample.bin');
+    expect(whole.headers['x-content-type-options']).toBe('nosniff');
+    await waitNoOpenFds();
+  });
+
+  it('answers 404 without sending 200 when the published path is missing or not a regular file', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const missing = room.publish(path.join(dir, 'gone.bin'), 'gone.bin');
+    const missingRes = await fetch(`${base}/${missing}`, { headers: { cookie } });
+    expect(missingRes.status).toBe(404);
+
+    const sub = path.join(dir, 'not-a-file');
+    fs.mkdirSync(sub);
+    const dirUrl = room.publish(sub, 'not-a-file');
+    const dirRes = await fetch(`${base}/${dirUrl}`, { headers: { cookie } });
+    expect(dirRes.status).toBe(404);
+  });
+
   describe('the reader', () => {
     /** A file the agent sent, with these bytes and this name, published the way `sendFile` does. */
     async function sent(name: string, bytes: string | Buffer) {

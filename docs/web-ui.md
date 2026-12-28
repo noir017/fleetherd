@@ -645,7 +645,8 @@ on a phone — a browser that could not load the editor shows the same text plai
 `.svg` file is shown as its source and is never run. A file over 512 KB shows its first 512 KB and says so, and the **Download** link
 in the window's bar fetches the whole file; **Copy link** is beside it. PDFs, office documents and other binary files have no
 preview and stay downloads. Preview lasts as long as the download link does — through restarts,
-for 30 days; once the file is gone, the message keeps a plain link.
+for 30 days; once the file is gone, the message keeps a plain link. Cancelling a download
+mid-transfer closes the file on the gateway immediately rather than holding it open.
 
 **An agent reading a file the page shows.** Paste a file's link (**Copy link**) into a message, in
 any topic, and the file goes to the agent with it, as if you had attached it: its name appears under
