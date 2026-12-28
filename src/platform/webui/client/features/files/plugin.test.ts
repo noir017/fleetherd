@@ -721,7 +721,7 @@ describe('features/files plugin', () => {
     const path = '/workspace/demo-repo/notes.txt';
     const daemon = fakeDaemon({
       [`GET read host=local path=${path}`]: { ok: true, host: 'local', path, rel: 'notes.txt', name: 'notes.txt', kind: 'text', text: 'one', mtimeMs: 1, size: 3, eol: 'lf' },
-      'POST write': { ok: true, mtimeMs: 2, size: 7 },
+      'POST write': { ok: true, mtimeMs: 2, size: 7, sha256: 'hash-2' },
     });
     manager.register(createFilesPlugin({ filesEnabled: true, fetchFn: daemon.fetchFn }), { builtin: true });
     await manager.activate(FILES_PLUGIN_ID);
@@ -1037,5 +1037,222 @@ describe('features/files plugin', () => {
       events.dispose();
       registry.dispose();
     }
+  });
+
+  it('keeps unsaved edits, dirty state, close guard, and original version when /api/files/write returns 200 without a valid write receipt, then saves cleanly on retry', async () => {
+    const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+    const writeBodies: Array<Record<string, unknown>> = [];
+    const writeResponses: Array<() => Response> = [
+      () => new Response('<!doctype html><html><body>Sign in</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+      () => new Response('', { status: 200 }),
+      () => jsonResponse({}, 200),
+      () => jsonResponse({ ok: true }, 200),
+      () => jsonResponse({ ok: true, mtimeMs: 6000, size: 16 }, 200),
+      () => jsonResponse({ ok: true, mtimeMs: 'bad', size: 16, sha256: 'hash-2' }, 200),
+      () => jsonResponse({ ok: true, mtimeMs: 6000, size: -1, sha256: 'hash-2' }, 200),
+      () => jsonResponse({ ok: true, mtimeMs: 6000, size: 16, sha256: 'hash-2' }, 200),
+      () => jsonResponse({ ok: true, mtimeMs: 7000, size: 22, sha256: 'hash-3' }, 200),
+    ];
+    let writeIdx = 0;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (url.includes('/api/files/read')) {
+        return jsonResponse({
+          ok: true,
+          host: 'local',
+          path: '/workspace/demo-repo/README.md',
+          rel: 'README.md',
+          name: 'README.md',
+          kind: 'text',
+          text: '# demo',
+          mtimeMs: 5000,
+          size: 6,
+          sha256: 'hash-1',
+          eol: 'lf',
+        });
+      }
+      if (url.includes('/api/files/write')) {
+        writeBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return writeResponses[writeIdx++]!();
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+    await manager.activate(FILES_PLUGIN_ID);
+
+    const editorPanel = registry.getEditor(FILE_EDITOR_KIND)!.component();
+    document.body.appendChild(editorPanel.element);
+    const init = makePanelInitCtx('file:readme');
+    editorPanel.init({ topicId: 'topic-beta', path: '/workspace/demo-repo/README.md' }, init.ctx);
+    await settle();
+
+    const ta = editorPanel.element.querySelector<HTMLTextAreaElement>('textarea')!;
+    ta.value = '# demo\ntest-save';
+    ta.dispatchEvent(new Event('input'));
+
+    for (let i = 0; i < 7; i++) {
+      const saveBtn = editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!;
+      expect(saveBtn.disabled).toBe(false);
+      saveBtn.click();
+      await settle();
+
+      expect(writeBodies[i]).toEqual({
+        host: 'local',
+        path: '/workspace/demo-repo/README.md',
+        text: '# demo\ntest-save',
+        mtimeMs: 5000,
+        size: 6,
+        sha256: 'hash-1',
+      });
+      const alertText = editorPanel.element.querySelector('[role="alert"]')?.textContent ?? '';
+      expect(alertText).toMatch(/could not confirm/i);
+      expect(editorPanel.element.textContent).not.toContain('Saved README.md.');
+      expect(ta.value).toBe('# demo\ntest-save');
+      expect(editorPanel.element.querySelector('[data-file-dirty-dot]')).not.toBeNull();
+      expect(editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.disabled).toBe(false);
+      expect(editorPanel.unsaved!()).toBe('Discard the unsaved changes to README.md?');
+      expect(init.setTitle).toHaveBeenLastCalledWith('● README.md');
+    }
+
+    // Closing still prompts for confirmation and cancelling keeps the tab open.
+    editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="close"]')!.click();
+    await settle();
+    const cancelBtn = document.body.querySelector<HTMLButtonElement>('[data-dialog-action="cancel"]')!;
+    expect(cancelBtn).not.toBeNull();
+    cancelBtn.click();
+    await settle();
+    expect(init.close).not.toHaveBeenCalled();
+
+    // Retry after auth recovers: sends original version, then clears dirty and updates version.
+    editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.click();
+    await settle();
+    expect(writeBodies[7]).toEqual({
+      host: 'local',
+      path: '/workspace/demo-repo/README.md',
+      text: '# demo\ntest-save',
+      mtimeMs: 5000,
+      size: 6,
+      sha256: 'hash-1',
+    });
+    expect(editorPanel.element.textContent).toContain('Saved README.md.');
+    expect(editorPanel.element.querySelector('[data-file-dirty-dot]')).toBeNull();
+    expect(editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.disabled).toBe(true);
+    expect(editorPanel.unsaved!()).toBeNull();
+    expect(init.setTitle).toHaveBeenLastCalledWith('README.md');
+
+    // A follow-up save uses the updated version from the confirmed receipt.
+    ta.value = '# demo\ntest-save\nagain';
+    ta.dispatchEvent(new Event('input'));
+    editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.click();
+    await settle();
+    expect(writeBodies[8]).toEqual({
+      host: 'local',
+      path: '/workspace/demo-repo/README.md',
+      text: '# demo\ntest-save\nagain',
+      mtimeMs: 6000,
+      size: 16,
+      sha256: 'hash-2',
+    });
+    expect(editorPanel.unsaved!()).toBeNull();
+
+    editorPanel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
+  it('keeps edits typed during an in-flight save dirty after receipt confirmation and preserves 409 conflict handling without auto-force', async () => {
+    const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+    const writeBodies: Array<Record<string, unknown>> = [];
+    let resolveFirstWrite!: (res: Response) => void;
+    let writeCalls = 0;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (url.includes('/api/files/read')) {
+        return jsonResponse({
+          ok: true,
+          host: 'local',
+          path: '/workspace/demo-repo/README.md',
+          rel: 'README.md',
+          name: 'README.md',
+          kind: 'text',
+          text: '# demo',
+          mtimeMs: 5000,
+          size: 6,
+          sha256: 'hash-1',
+          eol: 'lf',
+        });
+      }
+      if (url.includes('/api/files/write')) {
+        writeBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        writeCalls += 1;
+        if (writeCalls === 1) {
+          return await new Promise<Response>((resolve) => {
+            resolveFirstWrite = resolve;
+          });
+        }
+        return jsonResponse({ ok: false, conflict: true, exists: true, mtimeMs: 7000, size: 20 }, 409);
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+    await manager.activate(FILES_PLUGIN_ID);
+
+    const editorPanel = registry.getEditor(FILE_EDITOR_KIND)!.component();
+    document.body.appendChild(editorPanel.element);
+    const init = makePanelInitCtx('file:readme-inflight');
+    editorPanel.init({ topicId: 'topic-beta', path: '/workspace/demo-repo/README.md' }, init.ctx);
+    await settle();
+
+    const ta = editorPanel.element.querySelector<HTMLTextAreaElement>('textarea')!;
+    ta.value = '# demo\ntest-save';
+    ta.dispatchEvent(new Event('input'));
+
+    editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.click();
+    await Promise.resolve();
+
+    // User keeps typing while the first save is in flight.
+    ta.value = '# demo\ntest-save\nmore';
+    ta.dispatchEvent(new Event('input'));
+
+    resolveFirstWrite(jsonResponse({ ok: true, mtimeMs: 6000, size: 16, sha256: 'hash-2' }, 200));
+    await settle();
+
+    // The additional text typed during save stays unsaved, while the saved portion is recorded.
+    expect(ta.value).toBe('# demo\ntest-save\nmore');
+    expect(editorPanel.element.querySelector('[data-file-dirty-dot]')).not.toBeNull();
+    expect(editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.disabled).toBe(false);
+    expect(editorPanel.unsaved!()).toBe('Discard the unsaved changes to README.md?');
+
+    // Undoing back to the saved portion clears dirty; re-adding the extra text marks dirty again.
+    ta.value = '# demo\ntest-save';
+    ta.dispatchEvent(new Event('input'));
+    expect(editorPanel.unsaved!()).toBeNull();
+    ta.value = '# demo\ntest-save\nmore';
+    ta.dispatchEvent(new Event('input'));
+    expect(editorPanel.unsaved!()).toBe('Discard the unsaved changes to README.md?');
+
+    // Second save uses updated version and hits 409 conflict without auto-force.
+    editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.click();
+    await settle();
+    expect(writeBodies).toHaveLength(2);
+    expect(writeBodies[1]).toEqual({
+      host: 'local',
+      path: '/workspace/demo-repo/README.md',
+      text: '# demo\ntest-save\nmore',
+      mtimeMs: 6000,
+      size: 16,
+      sha256: 'hash-2',
+    });
+    expect(writeBodies[1]?.force).toBeUndefined();
+    expect(editorPanel.element.querySelector('[data-file-conflict]')).not.toBeNull();
+    expect(ta.value).toBe('# demo\ntest-save\nmore');
+
+    editorPanel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
   });
 });
