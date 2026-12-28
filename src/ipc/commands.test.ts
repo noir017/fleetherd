@@ -825,12 +825,51 @@ describe('iterate <action> [arg] [text]', () => {
   });
 
   // `pause` is the one the main agent has, decided with the operator on 2026-12-24: it can only stop what the person started.
-  // `set`, `new`, `start` and `resume` are for whoever they ask, decided on 2026-12-25; the rest is theirs still.
-  it('offers nothing that accepts, turns down, ends, clears or deletes one, or changes its direction or routines (security invariant 6)', () => {
-    for (const word of ['create', 'continue', 'go', 'unpause', 'end', 'edit', 'settings', 'rules', 'accept', 'take', 'merge', 'refuse', 'skip', 'delete', 'rm', 'after', 'clear', 'direction', 'routine', 'when']) {
+  // `set`, `new`, `start` and `resume` are for whoever they ask, decided on 2026-12-25.
+  // `accept`, `refuse`, `back`, `skip`, `go` and `after` are available when delegation.confirm is false, decided on 2026-12-27; the rest is theirs still.
+  it('offers nothing that ends, clears or deletes one, or changes its direction or routines (security invariant 6)', () => {
+    for (const word of ['create', 'continue', 'unpause', 'end', 'edit', 'settings', 'rules', 'take', 'merge', 'delete', 'rm', 'clear', 'direction', 'routine', 'when']) {
       expect(() => iterate([word, 'a1b2c3']), word).toThrow(/there is no `iterate \w+`: only the person can .*take a job.*on its web page/);
     }
-    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'done', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show', 'set', 'new', 'start', 'resume']);
+    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'done', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show', 'set', 'new', 'start', 'resume', 'accept', 'refuse', 'back', 'skip', 'go', 'after']);
+  });
+
+  it('parses accept, refuse, back, skip, go and after with optional --id and rejects bad arguments', () => {
+    expect(iterate(['accept', '1'])).toEqual({ kind: 'iterate-op', op: { op: 'accept', items: [1] } });
+    expect(iterate(['accept', '#1', '2', '#12'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'accept', items: [1, 2, 12] } });
+    expect(iterate(['refuse', '12', 'wrong approach'])).toEqual({ kind: 'iterate-op', op: { op: 'refuse', item: 12, reason: 'wrong approach' } });
+    expect(iterate(['refuse', '#12', 'wrong', 'approach'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'refuse', item: 12, reason: 'wrong approach' } });
+    expect(iterate(['back', '12', 'add tests'])).toEqual({ kind: 'iterate-op', op: { op: 'back', item: 12, text: 'add tests' } });
+    expect(iterate(['back', '#12', 'add', 'tests'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'back', item: 12, text: 'add tests' } });
+    expect(iterate(['skip'])).toEqual({ kind: 'iterate-op', op: { op: 'skip' } });
+    expect(iterate(['skip', '12'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'skip', item: 12 } });
+    expect(iterate(['skip', '#12', 'stuck on test'])).toEqual({ kind: 'iterate-op', op: { op: 'skip', item: 12, reason: 'stuck on test' } });
+    expect(iterate(['skip', 'stuck', 'on', 'test'])).toEqual({ kind: 'iterate-op', op: { op: 'skip', reason: 'stuck on test' } });
+    expect(iterate(['go'])).toEqual({ kind: 'iterate-op', op: { op: 'go' } });
+    expect(iterate(['go', '#12'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'go', item: 12 } });
+    expect(iterate(['after'])).toEqual({ kind: 'iterate-op', op: { op: 'after' } });
+    expect(iterate(['after'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'after' } });
+
+    for (const [args, opts] of [
+      [['accept', '1', '2'], { id: 'a1b2c3' }],
+      [['refuse', '12', 'why'], {}],
+      [['back', '12', 'fix it'], {}],
+      [['skip'], {}],
+      [['skip', '12', 'stuck'], {}],
+      [['go', '12'], {}],
+      [['after'], { id: 'a1b2c3' }],
+    ] as const) {
+      expect(parseIpcRequest({ token: 't', action: iterate([...args], opts) }), args.join(' ')).toMatchObject({ ok: true });
+    }
+
+    for (const args of [['accept'], ['accept', '0'], ['accept', 'abc'], ['refuse'], ['refuse', '12'], ['refuse', '12', '  '], ['refuse', 'abc', 'why'], ['back'], ['back', '12'], ['back', '12', ' '], ['back', 'abc', 'fix'], ['go', 'abc'], ['go', '1', '2'], ['after', '1']]) {
+      expect(() => iterate(args), args.join(' ')).toThrow();
+    }
+    for (const word of ['accept', 'refuse', 'back', 'skip', 'go', 'after']) {
+      expect(renderHelpCommand('iterate', word), word).toBeDefined();
+    }
+    expect(() => iterate(['accept', '1'], { each: true })).toThrow(/--each/);
+    expect(() => iterate(['after'], { lines: '2' })).toThrow(/--lines does not apply/);
   });
 
   it('changes the settings that are given and no other, sets one up, starts it and goes on with it', () => {

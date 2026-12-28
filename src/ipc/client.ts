@@ -40,7 +40,7 @@ const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set([
 ]);
 
 /** The ones that may wait for a tap. */
-const CONFIRMED_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set(['sessions-send', 'iterate-set', 'iterate-new', 'iterate-start', 'iterate-resume']);
+const CONFIRMED_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set(['sessions-send', 'iterate-set', 'iterate-new', 'iterate-start', 'iterate-resume', 'iterate-op']);
 
 /** The `skills` actions that write — each one ends in a commit, and the repository round trip. */
 const SKILLS_WRITES: ReadonlySet<string> = new Set([

@@ -96,7 +96,7 @@ type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
 /** Commands about the asking conversation's own part in something: its sub-agents, or an iteration. */
 const isOwnAction = (a: IpcAction): a is TaskAction | IterateAction => a.kind.startsWith('task-') || a.kind.startsWith('iterate-');
 const isTaskAction = (a: TaskAction | IterateAction): a is TaskAction => a.kind.startsWith('task-');
-const isAsked = (a: IterateAction): a is IterateAskedAction => a.kind === 'iterate-set' || a.kind === 'iterate-new' || a.kind === 'iterate-start' || a.kind === 'iterate-resume';
+const isAsked = (a: IterateAction): a is IterateAskedAction => a.kind === 'iterate-set' || a.kind === 'iterate-new' || a.kind === 'iterate-start' || a.kind === 'iterate-resume' || a.kind === 'iterate-op';
 
 const SKILL_READS = ['list', 'search', 'categories', 'show', 'history'] as const;
 type SkillRead = (typeof SKILL_READS)[number];

@@ -120,9 +120,8 @@ export function buildIteratePanel(service: IterateService, platform: string, tas
       const it = mine(id);
       if (!it) return gone();
       if (op.op === 'delete') return remove(service, it, op.waiting, say);
-      const refused = await perform(service, it, op, say);
+      const refused = await performPanelOp(service, it, op, say);
       if (refused) return refused;
-      service.poke(id);
       return done(id);
     },
     writePage: async (id, text, expect) => {
@@ -305,9 +304,17 @@ const isJobOp = (op: Op): op is JobOp => op.op === 'skip' || op.op === 'accept' 
 const isListOp = (op: Op): op is ListOp => op.op === 'add' || op.op === 'move' || op.op === 'cross' || op.op === 'when' || op.op === 'verify';
 const isRoutineOp = (op: Op): op is RoutineOp => op.op === 'routine' || op.op === 'routineDrop';
 
+/** Run a panel operation with the web UI's exact checks and poke the iteration; shared with `iterate-asked.ts`. */
+export async function performPanelOp(service: IterateService, it: Iteration, op: Op, say: SayErr, byAgent?: true): Promise<IteratePanelError | undefined> {
+  const refused = await perform(service, it, op, say, byAgent);
+  if (refused) return refused;
+  service.poke(it.id);
+  return undefined;
+}
+
 /** The state change a page asks for, or why not. */
-function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): IteratePanelError | undefined | Promise<IteratePanelError | undefined> {
-  if (isJobOp(op)) return performOnJob(service, it, op, say);
+function perform(service: IterateService, it: Iteration, op: Op, say: SayErr, byAgent?: true): IteratePanelError | undefined | Promise<IteratePanelError | undefined> {
+  if (isJobOp(op)) return performOnJob(service, it, op, say, byAgent);
   if (isListOp(op)) return performOnList(service, it, op, say);
   if (isRoutineOp(op)) return performOnRoutine(service, it, op, say);
   const no = (key: IterateMessageKey): IteratePanelError => ({ ok: false, error: say(key) });
@@ -348,14 +355,14 @@ function goOn(service: IterateService, it: Iteration, n: number | undefined, say
 }
 
 /** Without a number it is the only one there is: of several, one that does not say which is from a page that did not know. */
-function skip(service: IterateService, it: Iteration, { item, reason }: Extract<JobOp, { op: 'skip' }>, say: SayErr): IteratePanelError | undefined {
+function skip(service: IterateService, it: Iteration, { item, reason }: Extract<JobOp, { op: 'skip' }>, say: SayErr, byAgent?: true): IteratePanelError | undefined {
   if (item === undefined && !it.lines.length) return { ok: false, error: say('err.status') };
   const job = item === undefined && it.lines.length > 1 ? undefined : jobOf(it, item);
   if (!job) return { ok: false, error: say('err.stale'), conflict: true };
   // Its turns first: what they end as is then no answer to anything that is due.
   service.stopTurns(it, { job: job.n });
   const why = reason?.trim();
-  service.dispatch(it.id, { type: 'skip', n: job.n, ...(why ? { reason: why } : {}) });
+  service.dispatch(it.id, { type: 'skip', n: job.n, ...(why ? { reason: why } : {}), ...(byAgent ? { byAgent } : {}) });
   return undefined;
 }
 
@@ -443,23 +450,23 @@ function placeOfText(text: string): string[] {
   return at ? [text.trim().endsWith('/') ? `${at}/` : at] : [];
 }
 
-function performOnJob(service: IterateService, it: Iteration, op: JobOp, say: SayErr): IteratePanelError | undefined {
+function performOnJob(service: IterateService, it: Iteration, op: JobOp, say: SayErr, byAgent?: true): IteratePanelError | undefined {
   const no = (key: IterateMessageKey, params?: Record<string, string | number>): IteratePanelError => ({ ok: false, error: say(key, params) });
   const act = (ev: IterateEvent): undefined => void service.dispatch(it.id, ev);
   switch (op.op) {
     case 'skip':
-      return skip(service, it, op, say);
+      return skip(service, it, op, say, byAgent);
     case 'accept':
       return accept(service, it, op.items, say);
     case 'refuse':
       if (!op.reason.trim()) return no('err.reason');
       if (!waitingItems(it).some((i) => i.n === op.item)) return no('err.notWaiting', { n: op.item });
-      return act({ type: 'refuse', n: op.item, reason: op.reason.trim() });
+      return act({ type: 'refuse', n: op.item, reason: op.reason.trim(), ...(byAgent ? { byAgent } : {}) });
     case 'back':
       if (!op.text.trim()) return no('err.backText');
       if (it.status === 'ended') return no('err.status');
       if (!waitingItems(it).some((i) => i.n === op.item)) return { ...no('err.notWaiting', { n: op.item }), conflict: true };
-      return act({ type: 'back', n: op.item, text: op.text.trim() });
+      return act({ type: 'back', n: op.item, text: op.text.trim(), ...(byAgent ? { byAgent } : {}) });
     case 'direction':
       if (!op.text.trim()) return no('err.noDirection');
       if (op.text.length > ITERATE.directionChars) return no('err.longDirection', { length: op.text.length, max: ITERATE.directionChars });

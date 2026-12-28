@@ -649,3 +649,163 @@ describe('list operations with --id from another topic', () => {
     ).rejects.toThrow(/--id/);
   }, LONG);
 });
+
+describe('panel operations (accept, refuse, back, skip, go, after)', () => {
+  const opAct = (op: Record<string, unknown>, id?: string): IterateAskedAction =>
+    ({ kind: 'iterate-op', ...(id !== undefined ? { id } : {}), op }) as unknown as IterateAskedAction;
+
+  async function withWaiting(): Promise<{ w: World; d: Desk; id: string; main: string }> {
+    const w = new World();
+    await w.create();
+    await w.staffed();
+    w.service.dispatch(w.id, { type: 'start' });
+    w.service.hold();
+    await w.service.topics.open(w.it, 'main');
+    const it = w.it;
+    // Put job #1 in waiting state (passed review) and add a second waiting job #2.
+    w.service.deps.store.save({
+      ...it,
+      items: 2,
+      entries: [
+        ...it.entries.map((e) => (e.n === 1 ? { ...e, state: 'waiting' as const, shelf: 'waiting' as const, branch: 'iterate-1', commit: 'abc1234' } : e)),
+        { n: 2, title: 'second job', state: 'waiting' as const, shelf: 'waiting' as const, source: 'main' as const, at: w.now, what: 'second', evidence: 'e', done: 'd', verify: 'v', checks: 1, sentBack: 0, conflicts: 0, rechecks: 0, branch: 'iterate-2', commit: 'def5678' },
+      ],
+      lines: [],
+    });
+    const d = new Desk(w);
+    const main = w.it.topics.main!.thread!;
+    return { w, d, id: w.id, main };
+  }
+
+  it('refuses all six operations under delegation.confirm true and first without showing a card, even in a person turn', async () => {
+    for (const tier of [true, 'first'] as const) {
+      const { w, d, id, main } = await withWaiting();
+      w.service.deps.config.delegation.confirm = tier;
+      d.asked.add('notes');
+      d.asked.add(main);
+      const ops = [
+        { op: 'accept', items: [1] },
+        { op: 'refuse', item: 1, reason: 'no' },
+        { op: 'back', item: 1, text: 'redo' },
+        { op: 'skip', item: 1 },
+        { op: 'go' },
+        { op: 'after' },
+      ];
+      for (const op of ops) {
+        expect(await d.try('notes', opAct(op, id)), `tier=${String(tier)} notes ${op.op}`).toMatch(/only the person can/i);
+        expect(await d.try(main, opAct(op)), `tier=${String(tier)} main ${op.op}`).toMatch(/only the person can/i);
+      }
+      expect(d.cards).toHaveLength(0);
+    }
+  }, LONG);
+
+  it('runs accept (multi-job), refuse, back, skip (including parallel guard), go, and after under confirm: false without adding agent text to it.words', async () => {
+    // 1. accept (single and multiple waiting jobs) + main topic record + no main agent wake.
+    {
+      const { w, d, id, main } = await withWaiting();
+      w.service.deps.config.delegation.confirm = false;
+      const mainTurnsBefore = w.to('main').length;
+      d.agents.set('notes', 'alpha');
+      expect(await d.try('notes', opAct({ op: 'accept', items: [1, 2] }, id))).toBe('now');
+      expect(d.cards).toHaveLength(0);
+      expect(w.to('main').length).toBe(mainTurnsBefore);
+      expect(w.it.entries.filter((e) => e.shelf === 'waiting')).toHaveLength(0);
+      expect(w.it.entries.filter((e) => e.accepted === true).map((e) => e.n)).toEqual([1, 2]);
+      expect(w.posts.some((p) => p.includes('alpha') && p.includes('?t=notes') && p.includes('#1') && p.includes('#2'))).toBe(true);
+      // Main agent omits --id; another own agent requires --id.
+      expect(await d.try('notes', opAct({ op: 'go' }))).toMatch(/--id/);
+      expect(await d.try(main, opAct({ op: 'go' }))).toBe('now');
+    }
+
+    // 2. refuse keeps reason on record and does NOT add to it.words.
+    {
+      const { w, d, id } = await withWaiting();
+      w.service.deps.config.delegation.confirm = false;
+      expect(await d.try('notes', opAct({ op: 'refuse', item: 1, reason: 'breaks api compat' }, id))).toBe('now');
+      expect(w.panel.record(id, '1')).toMatchObject({ outcome: 'refused', note: 'breaks api compat' });
+      expect(w.it.words.some((word) => word.text.includes('breaks api compat'))).toBe(false);
+    }
+
+    // 3. back keeps rework text on job and does NOT add to it.words.
+    {
+      const { w, d, id } = await withWaiting();
+      w.service.deps.config.delegation.confirm = false;
+      expect(await d.try('notes', opAct({ op: 'back', item: 1, text: 'add edge case tests' }, id))).toBe('now');
+      const entry = w.it.entries.find((e) => e.n === 1)!;
+      expect(entry.shelf).toBe('rework');
+      expect(entry.redo).toContain('add edge case tests');
+      expect(w.it.words.some((word) => word.text.includes('add edge case tests'))).toBe(false);
+    }
+
+    // 4. skip: parallel jobs require explicit item number; reason does NOT enter it.words.
+    {
+      const { w, d, id } = await withWaiting();
+      w.service.deps.config.delegation.confirm = false;
+      const line1 = { n: 1, phase: 'work' as const, since: w.now, fails: 0, gen: 0 };
+      const line2 = { n: 2, phase: 'work' as const, since: w.now, fails: 0, gen: 0 };
+      w.service.deps.store.save({
+        ...w.it,
+        entries: w.it.entries.map((e) => ({ ...e, state: 'doing' as const })),
+        lines: [line1, line2],
+      });
+      // Omitting n with parallel lines must refuse and skip neither.
+      expect(await d.try('notes', opAct({ op: 'skip', reason: 'too slow' }, id))).not.toBe('now');
+      expect(w.it.lines).toHaveLength(2);
+      // Naming n skips only that job; reason is kept in record, not it.words.
+      expect(await d.try('notes', opAct({ op: 'skip', item: 1, reason: 'flaky upstream' }, id))).toBe('now');
+      expect(w.it.lines.map((l) => l.n)).toEqual([2]);
+      expect(w.it.words.some((word) => word.text.includes('flaky upstream'))).toBe(false);
+    }
+
+    // 5. after: refuses when not configured or not failed; runs when failed.
+    {
+      const { w, d, id } = await withWaiting();
+      w.service.deps.config.delegation.confirm = false;
+      expect(await d.try('notes', opAct({ op: 'after' }, id))).not.toBe('now');
+      w.service.deps.store.save({
+        ...w.it,
+        settings: { ...w.it.settings, after: 'true' },
+        recent: [
+          ...w.it.recent,
+          { key: '1', title: 'first', outcome: 'landed' as const, at: w.now, landed: 'abc1234', after: { at: w.now, end: w.now, ok: false, note: 'boom' } },
+        ],
+      });
+      expect(await d.try('notes', opAct({ op: 'after' }, id))).toBe('now');
+      expect(w.it.after).toMatchObject({ sha: 'abc1234', jobs: [1] });
+    }
+  }, LONG);
+
+  it('forbids worker, reviewer, picker, their sub-agents, outside, external, plugin, private, and another iteration main agent even under confirm: false', async () => {
+    const { w, d, id, at } = await staffed();
+    w.service.deps.config.delegation.confirm = false;
+    const other = await w.create({ name: 'other' });
+    const otherMain = w.service.get(other.row.id)!.topics.main?.thread;
+    if (!otherMain) {
+      await w.service.topics.open(w.service.get(other.row.id)!, 'main');
+    }
+    const otherMainThread = w.service.get(other.row.id)!.topics.main!.thread!;
+    d.outside.add('ext-root');
+    d.parents.set('ext-sub', 'ext-root');
+    d.plugin.add('plug');
+    d.agents.set('priv', 'vault');
+    w.service.deps.config.agents.push({ id: 'vault', harness: 'claude', private: true } as never);
+
+    const callers: Array<[string, boolean]> = [
+      [at.worker, false],
+      [at.reviewer, false],
+      [at.pick, false],
+      ['sub-worker', false],
+      ['sub-reviewer', false],
+      ['sub-pick', false],
+      ['ext-sub', false],
+      ['notes', true],
+      ['plug', false],
+      ['priv', false],
+      [otherMainThread, false],
+    ];
+    for (const [thread, ext] of callers) {
+      expect(await d.try(thread, opAct({ op: 'go' }, id), ext), `${thread} ext=${ext}`).not.toBe('now');
+      expect(d.cards, `${thread} no card`).toHaveLength(0);
+    }
+  }, LONG);
+});

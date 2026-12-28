@@ -54,10 +54,10 @@ export function parseHandIn(words: readonly string[], body: string, locale: Loca
  * What an agent does for the person by command alone (daemon/iterate-asked.ts): a block at the end of a reply is read when
  * the turn is over, and who asked for it can be told only while that runs (security invariant 6).
  */
-const COMMANDS = /^(?:new|start|resume|set)$/i;
+const COMMANDS = /^(?:new|start|resume|set|accept|refuse|back|skip|go|after)$/i;
 
 /** What an agent may take for a command, and only the person can do, on the page (security invariant 6). As ipc/commands.ts has them, which no import reaches from here. */
-const PERSONS = /^(?:restart|continue|unpause|go|accept|take|merge|refuse|reject|settings?|edit|rules|delete|remove|rm|end|stop|skip|clear|create|direction|after|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/i;
+const PERSONS = /^(?:restart|continue|unpause|take|merge|reject|settings?|edit|rules|delete|remove|rm|end|stop|clear|create|direction|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/i;
 
 interface Wrong {
   refused: IterateMessageKey;

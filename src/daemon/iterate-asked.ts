@@ -8,7 +8,7 @@ import { listRefusal, parseHandIn } from '../core/iterate-hand-in.js';
 import type { EntryOrigin } from '../core/iterate-list.js';
 import { changesOf, isBlock, labelOf, needsTap, OF_COPIES, readTyped, settledWith, typedOf, TYPED, valueText, type Changed, type SettingsEdit, type TypedName } from '../core/iterate-typed.js';
 import { DEFAULT_ITERATE_SETTINGS, inPlace, ROLES, type HandIn, type Iteration, type Role } from '../core/iterate.js';
-import { DEFAULT_ASK_TIMEOUT_MS, type IterateAskedAction, type IterateListAskedAction, type IterateTextResult } from '../ipc/protocol.js';
+import { DEFAULT_ASK_TIMEOUT_MS, type IterateAskedAction, type IterateListAskedAction, type IterateOp, type IterateTextResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IterateTyped } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
@@ -16,7 +16,7 @@ import type { CrossSessionDeps, CrossSessionSource } from './cross-session.js';
 import { GatewayStopping } from './daemon-context.js';
 import type { ExternalTopics } from './external-topics.js';
 import { addIteration, editIteration, editProblem, planIteration, resumeIteration, resumeProblem, startIteration, startProblem, type SayErr } from './iterate-edit.js';
-import { performOnList, performPause } from './iterate-panel.js';
+import { performOnList, performPanelOp, performPause } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
 
 /**
@@ -53,7 +53,9 @@ interface Row {
   block?: true;
 }
 
-type Deed = 'set' | 'new' | 'start' | 'resume' | 'add' | 'move' | 'decline' | 'pause';
+type CardDeed = 'set' | 'new' | 'start' | 'resume' | 'add' | 'move' | 'decline' | 'pause';
+type PanelDeed = IterateOp['op'];
+type Deed = CardDeed | PanelDeed;
 type AskedOrListAction = IterateAskedAction | IterateListAskedAction;
 
 /** What is to be done, looked at as things stand now. */
@@ -78,7 +80,18 @@ const howOf = (tap: boolean, rawTap: boolean): AskHow => (tap ? 'tapped' : rawTa
 
 function deedOf(action: AskedOrListAction): Deed {
   if (action.kind === 'iterate-hand-in') return action.words[0]!.toLowerCase() as 'add' | 'move' | 'decline' | 'pause';
+  if (action.kind === 'iterate-op') return action.op.op;
   return action.kind.slice('iterate-'.length) as 'set' | 'new' | 'start' | 'resume';
+}
+
+function checkAskedScope(ctx: AskedDeps, action: AskedOrListAction, leave: Leave, deed: Deed, say: SayErr): void {
+  if (leave.own !== undefined && (action.kind === 'iterate-new' || (action.id !== undefined && action.id !== leave.own))) {
+    throw new Error(say('asked.own'));
+  }
+  // Security invariant 6 (operator decision 2026-12-27): panel ops are only available with confirmation off, and never from external coordination topics.
+  if (action.kind === 'iterate-op' && (leave.outside || ctx.config.delegation.confirm !== false)) {
+    throw new Error(say('refuse.persons', { word: deed }));
+  }
 }
 
 export async function askIteration(ctx: AskedDeps, action: AskedOrListAction, source: CrossSessionSource): Promise<IterateTextResult> {
@@ -86,13 +99,16 @@ export async function askIteration(ctx: AskedDeps, action: AskedOrListAction, so
   // Before anything is waited for: the turn that asks may be over by then, and another one begun.
   const leave = leaveOf(ctx, source, say);
   const deed = deedOf(action);
-  if (leave.own !== undefined && (action.kind === 'iterate-new' || (action.id !== undefined && action.id !== leave.own))) throw new Error(say('asked.own'));
+  checkAskedScope(ctx, action, leave, deed, say);
   const askedByPerson = source.conversationId !== undefined && ctx.registry.askedByPerson(source.conversationId);
   const look = planner(ctx, action, source, leave, askedByPerson, say);
   const plan = await look();
   const rawTap = leave.tap || plan.tap;
   const tap = leave.outside ? true : needsConfirm(ctx.config.delegation.confirm, rawTap);
-  if (tap) await tapped(ctx, source, cardOf(ctx, source, deed, plan, say), say(`asked.yes.${deed}`), say);
+  if (tap && action.kind !== 'iterate-op') {
+    const cardDeed = deed as CardDeed;
+    await tapped(ctx, source, cardOf(ctx, source, cardDeed, plan, say), say(`asked.yes.${cardDeed}`), say);
+  }
   try {
     // Up to an hour later: what they said yes to is what the card showed, and nothing else.
     const now = tap ? await look() : plan;
@@ -165,13 +181,14 @@ function planner(ctx: AskedDeps, action: AskedOrListAction, source: CrossSession
   const models = modelsOf(ctx, source);
   if (action.kind === 'iterate-new') return () => planNew(ctx, action, source, models, say);
   const id = action.id ?? leave.own;
-  if (id === undefined) throw new Error(say('asked.which'));
+  if (id === undefined) throw new Error(say(action.kind === 'iterate-op' ? 'asked.whichOp' : 'asked.which'));
   const found = (): Iteration => {
     const it = ctx.iterates.get(id);
     if (!it) throw new Error(say('err.gone'));
     return it;
   };
   if (action.kind === 'iterate-hand-in') return async () => planList(ctx, found(), action, source, askedByPerson, say);
+  if (action.kind === 'iterate-op') return async () => planOp(ctx, found(), action.op, say);
   if (action.kind === 'iterate-set') return () => planSet(ctx, found, action.typed, models, say);
   return async () => (action.kind === 'iterate-start' ? planStart(ctx, found(), source, say) : planResume(ctx, found(), say));
 }
@@ -529,7 +546,82 @@ function planPause(ctx: AskedDeps, it: Iteration, hand: Extract<HandIn, { kind: 
   };
 }
 
-function cardOf(ctx: AskedDeps, source: CrossSessionSource, deed: Deed, plan: Plan, say: SayErr): string {
+function planOp(ctx: AskedDeps, it: Iteration, op: IterateOp, say: SayErr): Plan {
+  const labelOfItem = (n: number): string => {
+    const entry = it.entries.find((e) => e.n === n);
+    return entry ? say('asked.list.item', { n: entry.n, title: entry.title }) : `#${n}`;
+  };
+  const whyLabel = (): string => say('asked.list.why', { why: '' }).replace(/[:：]\s*$/, '');
+  const rowsOf = (): Row[] => {
+    switch (op.op) {
+      case 'accept':
+        return [{ label: say('asked.op.accept'), to: op.items.map((n) => `#${n}`).join(', ') }];
+      case 'refuse':
+        return [
+          { label: say('asked.op.refuse'), to: labelOfItem(op.item) },
+          { label: whyLabel(), to: op.reason.trim(), block: true },
+        ];
+      case 'back':
+        return [
+          { label: say('asked.op.back'), to: labelOfItem(op.item) },
+          { label: say('asked.op.backText'), to: op.text.trim(), block: true },
+        ];
+      case 'skip': {
+        const target = op.item ?? (it.lines.length === 1 ? it.lines[0]!.n : undefined);
+        return [
+          { label: say('asked.op.skip'), to: target !== undefined ? labelOfItem(target) : say('asked.op.all') },
+          ...(op.reason?.trim() ? [{ label: whyLabel(), to: op.reason.trim(), block: true as const }] : []),
+        ];
+      }
+      case 'go':
+        return [{ label: say('asked.op.go'), to: op.item !== undefined ? labelOfItem(op.item) : say('asked.op.all') }];
+      case 'after':
+        return [{ label: say('asked.op.after'), to: it.settings.after ?? '', block: true }];
+      default: {
+        const _exhaustive: never = op;
+        throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
+  };
+  return {
+    name: it.name,
+    at: placeOf(it),
+    rows: rowsOf(),
+    tap: true,
+    carryOut: async () => {
+      const skippedN = op.op === 'skip' ? (op.item ?? (it.lines.length === 1 ? it.lines[0]!.n : undefined)) : undefined;
+      const err = await performPanelOp(ctx.iterates, it, op, say, true);
+      if (err) throw new Error(err.error);
+      const now = ctx.iterates.get(it.id) ?? it;
+      switch (op.op) {
+        case 'accept': {
+          const items = op.items.map((n) => `#${n}`).join(', ');
+          return { it: now, done: say('asked.done.accept', { name: now.name, id: it.id, items }), log: `accept ${items}` };
+        }
+        case 'refuse':
+          return { it: now, done: say('asked.done.refuse', { name: now.name, id: it.id, n: op.item }), log: `refuse #${op.item}` };
+        case 'back':
+          return { it: now, done: say('asked.done.back', { name: now.name, id: it.id, n: op.item }), log: `back #${op.item}` };
+        case 'skip':
+          return { it: now, done: say('asked.done.skip', { name: now.name, id: it.id, n: skippedN ?? 0 }), log: `skip #${skippedN ?? ''}` };
+        case 'go':
+          return {
+            it: now,
+            done: op.item !== undefined ? say('asked.done.goItem', { name: now.name, id: it.id, n: op.item }) : say('asked.done.go', { name: now.name, id: it.id }),
+            log: op.item !== undefined ? `go #${op.item}` : 'go',
+          };
+        case 'after':
+          return { it: now, done: say('asked.done.after', { name: now.name, id: it.id }), log: 'after' };
+        default: {
+          const _exhaustive: never = op;
+          throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
+        }
+      }
+    },
+  };
+}
+
+function cardOf(ctx: AskedDeps, source: CrossSessionSource, deed: CardDeed, plan: Plan, say: SayErr): string {
   const head = say(`asked.card.${deed}`, {
     who: agentOf(ctx, source),
     name: plan.name,

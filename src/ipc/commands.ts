@@ -330,7 +330,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`new <dir>` sets one up for the git project in that directory, absolute on its machine: the one your agent runs on, or --host (`gateway` for the gateway\'s own). It takes every option of `set` too, and --direction, what it is to work towards; without that its main agent drafts one. Nothing runs until `start <id>`, and that is the person\'s yes for its three agents: every job from then on is done without asking them. `resume <id>` goes on with one that is paused or over.',
       '--main, --worker and --reviewer take an agent on the project\'s machine, with a model and an effort after commas if it is not to use its own: `--worker cx,gpt-5,high`, `--reviewer cc,,high`. `fleetherd task-agents <agent>` prints the models. `default` follows the default for new iterations.',
       'Of an iteration\'s own agents the main one alone may do this, where it talks with the person, with its own iteration and without giving the id. Whoever picks, does or checks a job, and any sub-agent of theirs, is refused.',
-      'Only the person takes a finished job or turns it down, changes the direction of an iteration that is there, sets a time or a routine, clears its conversation, ends or deletes it, on the web UI. No command does any of that: say what you would do, and leave it to them.',
+      '`accept <n…>`, `refuse <n> <reason>`, `back <n> <text>`, `skip [n] [reason]`, `go [n]` and `after` run the same panel operations as the web UI when `delegation.confirm` is `false` (otherwise refused without a card). Pass `--id <id>` from outside the iteration\'s main topic; `-` reads the reason or instructions from stdin for `refuse`, `back` and `skip`. Worker, reviewer, picker, their sub-agents and external coordination topics are always refused.',
+      'Only the person changes the direction of an iteration that is there, sets a time or a routine, says of one job whether it is checked, clears its conversation, ends or deletes it, on the web UI. No command does any of that: say what you would do, and leave it to them.',
     ],
   },
   {
@@ -1300,7 +1301,7 @@ function buildSessions(p: string[], opts: Record<string, unknown>): IpcAction {
 function readIterateListOpts(action: string, opts: Record<string, unknown>): { id?: string; each?: true } {
   const id = str(opts.id);
   const each = opts.each === true;
-  if (id !== undefined && !ITERATE_LIST_ACTIONS.has(action)) throw new Error('--id is for `iterate add`, `move`, `decline` or `pause`');
+  if (id !== undefined && !ITERATE_ID_ACTIONS.has(action)) throw new Error('--id is for `iterate add`, `move`, `decline`, `pause`, `accept`, `refuse`, `back`, `skip`, `go` or `after`');
   if (id !== undefined && !ITERATE_WORD.test(id)) throw new Error('invalid iteration id; `iterate list` shows them');
   if (each && action !== 'add') throw new Error('--each is for `iterate add`');
   return { ...(id ? { id } : {}), ...(each ? { each: true as const } : {}) };
@@ -1314,6 +1315,8 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
   const listOpts = readIterateListOpts(action, opts);
   const asked = buildAsked(action, args.slice(1), opts);
   if (asked) return asked;
+  const panelOp = buildIterateOp(action, args.slice(1), listOpts.id);
+  if (panelOp) return panelOp;
   const handIn = buildHandIn(action, args.slice(1), listOpts);
   if (handIn) return handIn;
   switch (action) {
@@ -1338,13 +1341,13 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
         );
       }
       throw new Error(
-        `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | done <text> | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id] | set [id] <options> | new <dir> [options] | start [id] | resume [id]`
+        `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | done <text> | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id] | set [id] <options> | new <dir> [options] | start [id] | resume [id] | accept <n…> | refuse <n> <reason> | back <n> <text> | skip [n] [reason] | go [n] | after`
       );
   }
 }
 
 /** What an agent may take for a command, and only the person can do (security invariant 6). As core/iterate-hand-in.ts has them, which no import reaches from here. */
-const ITERATE_PERSONS = /^(?:restart|continue|unpause|go|accept|take|merge|refuse|reject|settings?|edit|rules|delete|remove|rm|end|stop|skip|clear|create|direction|after|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/;
+const ITERATE_PERSONS = /^(?:restart|continue|unpause|take|merge|reject|settings?|edit|rules|delete|remove|rm|end|stop|clear|create|direction|routines?|when|at|time|hours|look|schedule|cron|verify|check|uncheck)$/;
 
 /** The settings by what they are called; what each may be is core/iterate-typed.ts's to say, the same as for the page. */
 const ITERATE_SETTINGS: ReadonlyArray<readonly [name: keyof IterateTyped, value: string, description: string]> = [
@@ -1400,8 +1403,73 @@ function buildAsked(action: string, args: string[], opts: Record<string, unknown
   return { kind: 'iterate-set', ...(id !== undefined ? { id } : {}), typed };
 }
 
-/** List actions that accept `--id <id>` from outside an iteration's own topic. */
-const ITERATE_LIST_ACTIONS: ReadonlySet<string> = new Set(['add', 'move', 'decline', 'pause']);
+/** Actions that accept `--id <id>` from outside an iteration's own topic. */
+const ITERATE_ID_ACTIONS: ReadonlySet<string> = new Set(['add', 'move', 'decline', 'pause', 'accept', 'refuse', 'back', 'skip', 'go', 'after']);
+
+function parseJobNumber(raw: string, usage: string): number {
+  if (!JOB_NUMBER.test(raw)) throw new Error(usage);
+  const n = Number(raw.replace('#', ''));
+  if (!Number.isInteger(n) || n <= 0) throw new Error(usage);
+  return n;
+}
+
+type IterateOpPayload = Extract<IpcAction, { kind: 'iterate-op' }>['op'];
+
+function parseItemWithText(args: string[], usage: string): { item: number; text: string } {
+  if (args.length < 2) throw new Error(usage);
+  const item = parseJobNumber(args[0]!, usage);
+  const text = oneText(args.slice(1)).trim();
+  if (!text) throw new Error(usage);
+  return { item, text };
+}
+
+function parseSkipOp(args: string[]): IterateOpPayload {
+  const usage = 'iterate skip takes an optional job number and optional reason: `iterate skip [12] ["<reason>"] [--id <id>]`';
+  if (!args.length) return { op: 'skip' };
+  if (JOB_NUMBER.test(args[0]!)) {
+    const item = parseJobNumber(args[0]!, usage);
+    const reason = oneText(args.slice(1)).trim();
+    return { op: 'skip', item, ...(reason ? { reason } : {}) };
+  }
+  const reason = oneText(args).trim();
+  return { op: 'skip', ...(reason ? { reason } : {}) };
+}
+
+/** Panel operations (`accept`, `refuse`, `back`, `skip`, `go`, `after`), gated in daemon/iterate-asked.ts. */
+function buildIterateOp(action: string, args: string[], id?: string): IpcAction | undefined {
+  const wrap = (op: IterateOpPayload): IpcAction => ({ kind: 'iterate-op', ...(id ? { id } : {}), op });
+  switch (action) {
+    case 'accept': {
+      const usage = 'iterate accept takes one or more job numbers: `iterate accept 1 2 [--id <id>]`';
+      if (!args.length) throw new Error(usage);
+      const items = [...new Set(args.map((a) => parseJobNumber(a, usage)))];
+      if (items.length > 100) throw new Error('iterate accept takes at most 100 job numbers at once');
+      return wrap({ op: 'accept', items });
+    }
+    case 'refuse': {
+      const { item, text } = parseItemWithText(args, 'iterate refuse takes a job number and a reason: `iterate refuse 12 "<reason>" [--id <id>]`');
+      return wrap({ op: 'refuse', item, reason: text });
+    }
+    case 'back': {
+      const { item, text } = parseItemWithText(args, 'iterate back takes a job number and rework instructions: `iterate back 12 "<text>" [--id <id>]`');
+      return wrap({ op: 'back', item, text });
+    }
+    case 'skip': {
+      return wrap(parseSkipOp(args));
+    }
+    case 'go': {
+      const usage = 'iterate go takes at most one job number: `iterate go [12] [--id <id>]`';
+      if (args.length > 1) throw new Error(usage);
+      if (!args.length) return wrap({ op: 'go' });
+      return wrap({ op: 'go', item: parseJobNumber(args[0]!, usage) });
+    }
+    case 'after':
+      if (args.length) throw new Error('iterate after takes no arguments: `iterate after [--id <id>]`');
+      return wrap({ op: 'after' });
+    default:
+      return undefined;
+  }
+}
 
 /** What an agent of an iteration hands in, or undefined for another action. */
 function buildHandIn(action: string, args: string[], extra: { id?: string; each?: true } = {}): IpcAction | undefined {
@@ -2227,18 +2295,18 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     },
   },
   {
-    usage: 'iterate <action> [arg] [text] [m]',
+    usage: 'iterate <action> [args...]',
     topic: 'iterate',
     channel: false,
     description:
-      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> [--id <id>] | add <text> [--id <id>] [--each] | move <n> (first | last | before <m>) [--id <id>] | pause [text] [--id <id>] | done <text> | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id] | set [id] [options] | new <dir> [options] | start [id] | resume [id]',
+      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> [--id <id>] | add <text> [--id <id>] [--each] | move <n> (first | last | before <m>) [--id <id>] | pause [text] [--id <id>] | done <text> | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id] | set [id] [options] | new <dir> [options] | start [id] | resume [id] | accept <n…> [--id <id>] | refuse <n> <reason> [--id <id>] | back <n> <text> [--id <id>] | skip [n] [reason] [--id <id>] | go [n] [--id <id>] | after [--id <id>]',
     stdin: [
-      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'decline', 'add', 'pause', 'done', 'unneeded', 'page'] },
-      { kind: 'positional', index: 2, label: '<text>', actions: ['next', 'decline', 'verdict'] },
+      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'decline', 'add', 'pause', 'done', 'unneeded', 'page', 'skip'] },
+      { kind: 'positional', index: 2, label: '<text>', actions: ['next', 'decline', 'verdict', 'refuse', 'back', 'skip'] },
       ...[...ITERATE_LONG, 'direction'].map((name) => ({ kind: 'option' as const, key: optionKey(name), flag: `--${name}`, actions: name === 'direction' ? ['new'] : ['set', 'new'] })),
     ],
     options: [
-      { flags: '--id <id>', description: 'add/move/decline/pause: act on this iteration from outside its topic (`iterate list` shows ids)' },
+      { flags: '--id <id>', description: 'add/move/decline/pause/accept/refuse/back/skip/go/after: act on this iteration from outside its topic (`iterate list` shows ids)' },
       { flags: '--each', description: 'add: add each non-empty line as its own job' },
       { flags: '--all', description: 'records: every job, not only the latest 50' },
       { flags: '--host <id>', description: 'new: the machine the project is on, gateway for the gateway\'s own (default: the one your agent runs on)' },
