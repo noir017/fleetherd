@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findAgent, type Config } from '../config/schema.js';
+import { needsConfirm } from '../core/confirm.js';
 import { formatTarget, parseTarget, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
 import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tWorkflows } from '../core/i18n/workflows.js';
@@ -106,7 +107,7 @@ type Registry = Pick<
 >;
 
 /** The iterations, as far as the results of tasks go to them. */
-export type ScheduleIterates = Pick<IterateService, 'get' | 'bring' | 'hasBrought'>;
+export type ScheduleIterates = Pick<IterateService, 'get' | 'bring' | 'hasBrought'> & Partial<Pick<IterateService, 'roleOf' | 'topics'>>;
 
 /** A scheduled run's turn on its way, and what its agent reported about it (`schedule fail`). */
 interface TurnInFlight {
@@ -243,7 +244,8 @@ export class ScheduleService {
     given: NewTaskInput,
     caller: ConversationId,
     target: AskedTarget,
-    asked: { channel: boolean; external?: boolean } = { channel: true }
+    asked: { channel: boolean; external?: boolean } = { channel: true },
+    iterate?: string | null
   ): Promise<ScheduleTaskView> {
     const input = withAddDefaults(this.withMachine(given), asked);
     const platform = this.runningPlatform(target.platform);
@@ -264,7 +266,7 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const { task, carded } = await this.commitAdd(built.task, { caller, external: asked.external === true });
+    const { task, carded } = await this.commitAdd(built.task, { caller, external: asked.external === true }, iterate);
     return { ...this.viewOf(task, this.clock.now(), { detail: true, here: caller }), carded };
   }
 
@@ -303,7 +305,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(undefined, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return (await this.commitAdd({ ...built.task, ...(iterate ? { iterate } : {}) }, PERSON)).task;
+    return (await this.commitAdd(built.task, PERSON, iterate)).task;
   }
 
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
@@ -408,8 +410,9 @@ export class ScheduleService {
   private assertMayRunOnGateway(after: ScheduleTask, by: ChangedBy, before?: ScheduleTask): void {
     if (after.run.kind !== 'bash' || after.run.host !== undefined || by.caller === undefined) return;
     const agent = findAgent(this.config, this.registry.boundAgentOf(by.caller) ?? this.config.routing.default);
-    // An agent the config no longer has is refused too: nothing says it ran here.
-    if (!by.external && agent !== undefined && agent.host === undefined) return;
+    // An agent the config no longer has is refused too: nothing says it ran here. When delegation.confirm is false
+    // (2026-12-27), an own agent on a host may register/edit a gateway command; unhosted external callers are still refused.
+    if (!by.external && agent !== undefined && (agent.host === undefined || !needsConfirm(this.config.delegation.confirm, true))) return;
     if (before && sameWork(before, after)) return;
     throw new Error(gatewayBashRefusal(agent?.host, Object.keys(this.config.hosts ?? {}), before));
   }
@@ -421,26 +424,95 @@ export class ScheduleService {
     if (!it || it.status === 'ended') throw new Error(tWorkflows(localeOf(this.config), 'schedule.iterate.noSuch', { id }));
   }
 
+  /** The iteration role of `caller`, or of its nearest ancestor topic (sub-agents of workers/reviewers/pickers). */
+  private iterationRoleOf(caller: ConversationId): ReturnType<IterateService['roleOf']> {
+    const iterates = this.iterates();
+    if (!iterates?.roleOf) return undefined;
+    const direct = iterates.roleOf(caller);
+    if (direct) return direct;
+    const lane = this.registry.laneFor(caller);
+    const topics = lane ? this.platforms.get(lane.platformId)?.topics : undefined;
+    if (!lane || !topics) return undefined;
+    for (let at = topics.parentOf(lane.address), n = 0; at !== undefined && n < 64; at = topics.parentOf(at), n++) {
+      const key = this.registry.conversationAt(lane.platformId, at)?.key;
+      const role = key === undefined ? undefined : iterates.roleOf(key);
+      if (role) return role;
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether `by` may connect/disconnect a task's iteration or change what a connected task runs (security invariant 6,
+   * 2026-12-27): always allowed for a person on the web UI; for an agent only when delegation.confirm is false and the
+   * caller is not an unhosted external caller, a private agent, or an iteration picker/worker/reviewer (or its sub-agent).
+   */
+  private canTouchIteration(by: ChangedBy): boolean {
+    if (by.caller === undefined) return true;
+    if (by.external || needsConfirm(this.config.delegation.confirm, true)) return false;
+    const agent = findAgent(this.config, this.registry.boundAgentOf(by.caller) ?? this.config.routing.default);
+    if (agent?.private) return false;
+    const role = this.iterationRoleOf(by.caller);
+    return role === undefined || role.role === 'main';
+  }
+
+  /** Refuse `--iterate` unless the caller is allowed to connect/disconnect a task's iteration. */
+  private assertMaySetIterate(iterate: string | null | undefined, by: ChangedBy): void {
+    if (iterate === undefined || this.canTouchIteration(by)) return;
+    throw new Error(
+      "only the person, on the web UI's Scheduled page, can connect or disconnect a scheduled task from an iteration (or an authorized agent when delegation.confirm is false). Nothing was changed."
+    );
+  }
+
   /**
    * What an iteration is brought is what the person connected: once a task is, what it runs is theirs to change (security
    * invariant 6). When it runs, its name, its limits and who hears of it are not.
    */
   private assertMayChangeWork(after: ScheduleTask, by: ChangedBy, before: ScheduleTask): void {
     if (by.caller === undefined || before.iterate === undefined || sameWork(before, after)) return;
+    if (this.canTouchIteration(by)) return;
     throw new Error(
       `#${before.id} sends its results to the iteration ${this.iterationName(before.iterate)}, so what it runs (its command or prompt, agent, model, session, directory and machine) is only changed by the person, ` +
         `on the web UI's Scheduled page. Nothing was changed; its time, name, notifications, priority and tags can still be changed from here, and it can be paused or deleted.`
     );
   }
 
+  /** Post an audit note in the affected iteration main topic(s) when an agent connects, disconnects, or changes connected work. */
+  private noteIterationChange(before: ScheduleTask | undefined, after: ScheduleTask, by: ChangedBy): void {
+    if (by.caller === undefined) return;
+    const iterates = this.iterates();
+    if (!iterates?.topics) return;
+    const locale = localeOf(this.config);
+    const lane = this.registry.laneFor(by.caller);
+    const agent = this.registry.boundAgentOf(by.caller) ?? this.config.routing.default;
+    const who = `${agent} (${lane ? formatTarget(lane.platformId, lane.address) : by.caller})`;
+    const task = `#${after.id} ${after.name}`;
+    const postTo = (id: string, text: string): void => {
+      const it = iterates.get(id);
+      if (it) iterates.topics!.post(it, text);
+    };
+    if (before?.iterate !== undefined && before.iterate !== after.iterate) {
+      postTo(before.iterate, tWorkflows(locale, 'schedule.iterate.note.disconnected', { who, task }));
+    }
+    if (after.iterate !== undefined && after.iterate !== before?.iterate) {
+      postTo(after.iterate, tWorkflows(locale, 'schedule.iterate.note.connected', { who, task, work: workSummary(after) }));
+    } else if (before !== undefined && after.iterate !== undefined && !sameWork(before, after)) {
+      postTo(after.iterate, tWorkflows(locale, 'schedule.iterate.note.updated', { who, task, was: workSummary(before), now: workSummary(after) }));
+    }
+  }
+
   /** The model check, then the write and the card — the end of both adds. */
-  private async commitAdd(given: ScheduleTask, by: ChangedBy): Promise<Committed> {
+  private async commitAdd(given: ScheduleTask, by: ChangedBy, iterate?: string | null): Promise<Committed> {
     this.assertNotCoordinationTopic(given);
     this.assertNotIteration(given, by);
     this.assertMayRunOnGateway(given, by);
+    this.assertMaySetIterate(iterate, by);
+    this.assertOpenIteration(iterate);
     const task = await this.withListedModel(given, by.caller);
-    this.scheduler.add(task);
-    return { task, carded: this.card(by.caller, task, 'registered') };
+    this.assertOpenIteration(iterate);
+    const saved: ScheduleTask = iterate ? { ...task, iterate } : task;
+    this.scheduler.add(saved);
+    this.noteIterationChange(undefined, saved, by);
+    return { task: saved, carded: this.card(by.caller, saved, 'registered') };
   }
 
   /**
@@ -463,7 +535,14 @@ export class ScheduleService {
    * model list, which is read only after the shape is valid. `target` is the `--channel` the edit
    * gave, when it moves the task; without one the task keeps posting where it did. `external` as add's.
    */
-  async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: AskedTarget, external = false): Promise<ScheduleTaskView> {
+  async edit(
+    id: string,
+    given: EditTaskInput,
+    caller: ConversationId,
+    target?: AskedTarget,
+    external = false,
+    iterate?: string | null
+  ): Promise<ScheduleTaskView> {
     const input = this.withMachine(given);
     const task = this.editableTask(id);
     const built = editTask(task, input, this.editContext(task, target, external ? 'external' : 'agent', input.notifyChannels, caller));
@@ -475,7 +554,7 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const { task: saved, carded } = await this.commitEdit(task, built.task, input, { caller, external });
+    const { task: saved, carded } = await this.commitEdit(task, built.task, input, { caller, external }, iterate);
     return { ...this.viewOf(saved, this.clock.now(), { detail: true, here: caller }), carded };
   }
 
@@ -544,6 +623,8 @@ export class ScheduleService {
   ): Promise<Committed> {
     this.assertNotCoordinationTopic(given);
     this.assertNotIteration(given, by);
+    this.assertMaySetIterate(iterate, by);
+    this.assertOpenIteration(iterate, task.iterate);
     const named = input.model !== undefined || input.agent !== undefined;
     const next = named ? await this.withListedModel(given, by.caller) : given;
     const current = this.scheduler.get(task.id);
@@ -555,12 +636,14 @@ export class ScheduleService {
     // Against the task as it is now: a person may have moved it off the gateway while the model was asked.
     this.assertMayRunOnGateway(rebased.task, by, current);
     this.assertMayChangeWork(rebased.task, by, current);
+    this.assertOpenIteration(iterate, current.iterate);
     const { iterate: now, ...rest } = rebased.task;
     const to = iterate === undefined ? now : (iterate ?? undefined);
     const saved: ScheduleTask = { ...rest, ...optional('iterate', to) };
     if (!this.scheduler.update(saved)) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
+    this.noteIterationChange(current, saved, by);
     return { task: saved, carded: this.card(by.caller, saved, 'updated', task.target, task) };
   }
 
@@ -2227,6 +2310,15 @@ interface Committed {
 
 /** The web UI's page: a person, held to no rule about which machine a command runs on. */
 const PERSON: ChangedBy = {};
+
+/** One-line summary of what a task runs, for iteration main-topic audit records. */
+function workSummary(task: ScheduleTask): string {
+  const raw = task.run.kind === 'bash'
+    ? `bash: ${task.run.command}${task.run.host ? ` @${task.run.host}` : ''}`
+    : `${task.run.agent}: ${task.run.prompt}`;
+  const flat = raw.replace(/\s+/g, ' ').trim();
+  return flat.length <= 160 ? flat : `${flat.slice(0, 159)}…`;
+}
 
 /** Why assertMayRunOnGateway refused, and the ways out: another machine, or the person on the web UI's page. */
 function gatewayBashRefusal(callerHost: string | undefined, hosts: readonly string[], before: ScheduleTask | undefined): string {

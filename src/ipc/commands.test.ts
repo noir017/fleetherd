@@ -574,6 +574,16 @@ describe('schedule <action> [id]', () => {
     }
   });
 
+  it('takes --iterate on add and edit alone, turning none into null', () => {
+    expect(schedule(['add'], { cron: '0 8 * * *', bash: 'make', iterate: 'abc123' })).toMatchObject({ kind: 'schedule-add', iterate: 'abc123' });
+    expect(schedule(['add'], { cron: '0 8 * * *', bash: 'make', iterate: 'none' })).toMatchObject({ kind: 'schedule-add', iterate: null });
+    expect(schedule(['edit', 'a1b2c3'], { iterate: 'abc123' })).toMatchObject({ kind: 'schedule-edit', id: 'a1b2c3', iterate: 'abc123' });
+    expect(schedule(['edit', 'a1b2c3'], { iterate: 'none' })).toMatchObject({ kind: 'schedule-edit', id: 'a1b2c3', iterate: null });
+    expect(() => schedule(['edit', 'a1b2c3'], { iterate: '   ' })).toThrow(/--iterate needs an iteration id/);
+    expect(() => schedule(['background'], { bash: 'make', iterate: 'abc123' })).toThrow(/--iterate does not apply to `schedule background`/);
+    expect(() => schedule(['pause', 'a1b2c3'], { iterate: 'abc123' })).toThrow(/--iterate only applies to `schedule add` and `schedule edit`/);
+  });
+
   it('parses schedule log with optional --run and refuses stray flags', () => {
     expect(schedule(['log', 'a1b2c3'], { run: 3 })).toEqual({ kind: 'schedule-log', id: 'a1b2c3', run: 3 });
     expect(() => schedule(['log'])).toThrow(/needs a task id/);

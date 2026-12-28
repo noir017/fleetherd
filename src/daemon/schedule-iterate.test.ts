@@ -4,10 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/schema.js';
 import { buildTask, type NewTaskInput, type ScheduleTask } from '../core/schedule.js';
 import { newIteration, type IterateEntry, type Iteration } from '../core/iterate.js';
-import { NATIVE_TOOLS, toolInputSchema } from '../ipc/tools.js';
-import { externalToolDefinition } from '../ipc/external-tools.js';
 import { parseIpcRequest } from '../ipc/protocol.js';
-import { REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { SchedulePanel, WorkbenchHost } from '../platform/workbench.js';
 import type { RemoteHost, RunResult } from '../remote/host.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
@@ -34,6 +31,7 @@ const config = parseConfig({
   agents: [
     { id: 'cc', harness: 'claude' },
     { id: 'oc', harness: 'opencode' },
+    { id: 'priv', harness: 'codex', private: true },
   ],
   routing: { default: 'cc' },
 });
@@ -44,7 +42,11 @@ type Turn = { key: string; prompt: string };
 class Gateway {
   now = NOW;
   readonly posted: string[] = [];
+  readonly postedAt: Array<{ address: { channel: string; thread?: string }; text: string }> = [];
   readonly turns: Turn[] = [];
+  readonly boundAgents = new Map<string, string>();
+  readonly parentTopics = new Map<string, { channel: string; thread?: string }>();
+  readonly lanes = new Map<string, { platformId: string; address: { channel: string; thread?: string } }>();
   /** What the library has as the last thing said in a conversation, and when. */
   readonly replies = new Map<string, { text: string; at: number }>();
   /** What a turn does and how it ends. */
@@ -53,20 +55,29 @@ class Gateway {
   store!: ScheduleStore;
   iterates!: IterateService;
 
-  constructor(readonly dir: string) {
+  constructor(
+    readonly dir: string,
+    private readonly confirm: true | false | 'first' = true
+  ) {
     this.boot();
   }
 
   boot(): void {
+    const cfg = this.confirm === true ? config : { ...config, delegation: { ...config.delegation, confirm: this.confirm } };
     const clock = { now: () => this.now, schedule: () => () => undefined };
     const platform = {
       platform: 'web',
       platformType: 'webui',
       capabilities: { thread: true, standaloneThread: true, maxMessageLength: 4000 },
       measureRendered: (s: string) => s.length,
-      topics: { hasThread: () => true, childrenOf: () => [] },
-      sendMessage: async (address: unknown, text: string) => {
+      topics: {
+        hasThread: () => true,
+        childrenOf: () => [],
+        parentOf: (address: { channel: string; thread?: string }) => (address.thread ? this.parentTopics.get(address.thread) : undefined),
+      },
+      sendMessage: async (address: { channel: string; thread?: string }, text: string) => {
         this.posted.push(text);
+        this.postedAt.push({ address, text });
         return { address, messageId: 'm' };
       },
       sendFile: async () => ({ messageId: 'f' }),
@@ -75,9 +86,12 @@ class Gateway {
     const platforms = new Map([['web', platform as never]]);
     let topics = 0;
     const registry = {
-      conversationAt: () => ({ key: 'web#main#t1', agent: 'cc' }),
-      boundAgentOf: () => 'cc',
-      laneFor: () => undefined,
+      conversationAt: (_platform: string, address: { channel: string; thread?: string }) => {
+        const key = address.thread ? `web#${address.channel}#${address.thread}` : `web#${address.channel}`;
+        return { key, agent: this.boundAgents.get(key) ?? 'cc' };
+      },
+      boundAgentOf: (key: string) => this.boundAgents.get(key) ?? 'cc',
+      laneFor: (key: string) => this.lanes.get(key),
       platformFor: () => 'web',
       workdirOf: () => undefined,
       openScheduledConversation: async () => ({ key: `web#main#run${++topics}`, address: { channel: 'main', thread: `run${topics}` }, ephemeral: false }),
@@ -92,10 +106,10 @@ class Gateway {
     };
     const iterates = new IterateStore(path.join(this.dir, 'iterate'), () => this.now);
     expect(iterates.problems).toEqual([]);
-    this.iterates = new IterateService({ config, platforms, registry: registry as never, clock, store: iterates, tz: 'UTC' } as unknown as IterateDeps);
+    this.iterates = new IterateService({ config: cfg, platforms, registry: registry as never, clock, store: iterates, tz: 'UTC' } as unknown as IterateDeps);
     this.store = new ScheduleStore(path.join(this.dir, 'schedules.json'));
     this.service = new ScheduleService(
-      config,
+      cfg,
       platforms,
       registry as never,
       clock,
@@ -112,9 +126,9 @@ class Gateway {
     );
   }
 
-  iteration(status: Iteration['status'] = 'paused', id = ID, platform = 'web'): void {
+  iteration(status: Iteration['status'] = 'paused', id = ID, platform = 'web', more?: Partial<Iteration>): void {
     const it = newIteration({ id, name: 'app', project: { host: 'local', dir: '/srv/app', branch: 'main' }, home: '/h', platform, direction: 'Better.' }, NOW);
-    this.iterates.deps.store.save({ ...it, status });
+    this.iterates.deps.store.save({ ...it, status, ...more });
   }
 
   task(input: NewTaskInput, more: Partial<ScheduleTask> = { iterate: ID }): void {
@@ -155,8 +169,8 @@ class Gateway {
   }
 }
 
-function gateway(status?: Iteration['status']): Gateway {
-  const g = new Gateway(tmp());
+function gateway(status?: Iteration['status'], confirm: true | false | 'first' = true): Gateway {
+  const g = new Gateway(tmp(), confirm);
   if (status) g.iteration(status);
   return g;
 }
@@ -427,18 +441,17 @@ describe('only a person says where a task’s results go', () => {
     const edit = { kind: 'schedule-edit', id: TASK, name: 'x' };
     const asked = (action: object): boolean => parseIpcRequest(JSON.parse(JSON.stringify({ token: 't'.repeat(43), action }))).ok;
     expect([asked(add), asked(edit)]).toEqual([true, true]);
-    for (const word of ['iterate', 'iteration', 'bringing']) expect([asked({ ...add, [word]: ID }), asked({ ...edit, [word]: ID })], word).toEqual([false, false]);
-    const schedule = REVERSE_COMMANDS.find((c) => c.usage.startsWith('schedule '))!;
-    expect(JSON.stringify(schedule.options)).not.toMatch(/iterat/i);
-    const tool = NATIVE_TOOLS.find((t) => t.name === 'schedule')!;
-    expect(JSON.stringify([toolInputSchema(tool), externalToolDefinition('schedule', { trusted: true })])).not.toMatch(/iterat/i);
-    // Nor when it got past all of that.
+    for (const word of ['iteration', 'bringing']) expect([asked({ ...add, [word]: ID }), asked({ ...edit, [word]: ID })], word).toEqual([false, false]);
+    expect([asked({ ...add, iterate: ID }), asked({ ...edit, iterate: ID }), asked({ ...edit, iterate: null })]).toEqual([true, true, true]);
+    // Under default delegation.confirm: true, iterate on NewTaskInput is ignored and the explicit iterate argument is refused.
     const g = gateway('running');
     const made = await g.service.add({ cron: '0 8 * * *', bash: 'make', iterate: ID } as NewTaskInput, 'web#main#t1' as never, AT);
     expect(g.store.get(made.id)).not.toHaveProperty('iterate');
     await g.service.edit(made.id, { name: 'x', iterate: ID } as never, 'web#main#t1' as never);
     expect(g.store.get(made.id)).toMatchObject({ name: 'x' });
     expect(g.store.get(made.id)).not.toHaveProperty('iterate');
+    await expect(g.service.add({ cron: '0 8 * * *', bash: 'make' }, 'web#main#t1' as never, AT, { channel: true }, ID)).rejects.toThrow();
+    await expect(g.service.edit(made.id, {}, 'web#main#t1' as never, undefined, false, ID)).rejects.toThrow();
   });
 
   it('and what runs is theirs to change from then on, while an agent may still time, name, pause and delete it', async () => {
@@ -478,6 +491,127 @@ describe('only a person says where a task’s results go', () => {
     };
     await expect(g.service.edit(TASK, { model: 'm', prompt: 'y' }, 'web#main#t1' as never)).rejects.toThrow(/sends its results to the iteration "app"/);
     expect(g.saved).toMatchObject({ run: { prompt: 'x' }, iterate: ID });
+  });
+
+  it('when delegation.confirm is false, allows own agents to connect, keep, rebind, disconnect, and edit work, posting main-topic records and keeping invalid targets atomic', async () => {
+    const g = gateway(undefined, false);
+    const mainA = { channel: 'main', thread: 'mainA' };
+    const mainB = { channel: 'main', thread: 'mainB' };
+    g.iteration('running', ID, 'web', { topics: { main: mainA } });
+    g.iteration('paused', 'other1', 'web', { topics: { main: mainB } });
+    g.iteration('ended', 'ended1', 'web');
+    const me = 'web#main#t1' as never;
+    g.lanes.set('web#main#t1', { platformId: 'web', address: { channel: 'main', thread: 't1' } });
+
+    // Add with valid --iterate connects and posts a main-topic record in ID's main topic.
+    const made = await (g.service.add as (...args: unknown[]) => Promise<{ id: string }>)(
+      { cron: '0 8 * * *', bash: 'echo from-a', name: 'nightly' },
+      me,
+      AT,
+      { channel: true },
+      ID
+    );
+    expect(g.store.get(made.id)?.iterate).toBe(ID);
+    expect(g.postedAt.some((m) => m.address.thread === 'mainA' && m.text.includes(`#${made.id}`) && m.text.includes('cc'))).toBe(true);
+
+    // Add with ended or nonexistent iteration fails and stores nothing.
+    for (const bad of ['ended1', 'nobody']) {
+      await expect(
+        (g.service.add as (...args: unknown[]) => Promise<unknown>)({ cron: '0 8 * * *', bash: 'echo bad', name: 'bad' }, me, AT, { channel: true }, bad)
+      ).rejects.toThrow(/that is not over/);
+    }
+    expect(g.store.list()).toHaveLength(1);
+
+    // Edit without --iterate preserves association, and allows changing work while posting a main-topic record.
+    g.postedAt.length = 0;
+    await g.service.edit(made.id, { bash: 'echo updated-a', name: 'nightly-v2' }, me);
+    expect(g.store.get(made.id)).toMatchObject({ name: 'nightly-v2', iterate: ID, run: { command: 'echo updated-a' } });
+    expect(g.postedAt.some((m) => m.address.thread === 'mainA' && m.text.includes(`#${made.id}`) && m.text.includes('echo updated-a'))).toBe(true);
+
+    // Edit with invalid --iterate AND another field makes no partial change.
+    const snapshot = JSON.stringify(g.store.get(made.id));
+    for (const bad of ['ended1', 'nobody']) {
+      await expect(
+        (g.service.edit as (...args: unknown[]) => Promise<unknown>)(made.id, { name: 'half-written' }, me, undefined, false, bad)
+      ).rejects.toThrow(/that is not over/);
+    }
+    expect(JSON.stringify(g.store.get(made.id))).toBe(snapshot);
+
+    // Rebind to other1: posts disconnect to mainA, connect to mainB, and next run delivers ONLY to other1.
+    g.postedAt.length = 0;
+    await (g.service.edit as (...args: unknown[]) => Promise<unknown>)(made.id, {}, me, undefined, false, 'other1');
+    expect(g.store.get(made.id)?.iterate).toBe('other1');
+    expect(g.postedAt.some((m) => m.address.thread === 'mainA' && m.text.includes(`#${made.id}`))).toBe(true);
+    expect(g.postedAt.some((m) => m.address.thread === 'mainB' && m.text.includes(`#${made.id}`))).toBe(true);
+    g.now += 60_000;
+    await g.service.runTask(made.id, undefined, 20_000);
+    expect(g.iterates.get(ID)?.entries ?? []).toEqual([]);
+    expect(g.iterates.get('other1')?.entries.map((e) => e.words)).toEqual(['updated-a']);
+
+    // Disconnect with null (none): clears iterate and posts disconnect record to mainB.
+    g.postedAt.length = 0;
+    await (g.service.edit as (...args: unknown[]) => Promise<unknown>)(made.id, {}, me, undefined, false, null);
+    expect(g.store.get(made.id)).not.toHaveProperty('iterate');
+    expect(g.postedAt.some((m) => m.address.thread === 'mainB' && m.text.includes(`#${made.id}`))).toBe(true);
+  });
+
+  it('still refuses --iterate and connected work edits under delegation.confirm=true/first, and always refuses unhosted external callers, iteration workers/reviewers/pickers (and their sub-agents), and private agents', async () => {
+    // 1. delegation.confirm = true and 'first': agent cannot set --iterate or edit connected work.
+    for (const tier of [true, 'first'] as const) {
+      const g = gateway('running', tier);
+      const me = 'web#main#t1' as never;
+      await expect(
+        (g.service.add as (...args: unknown[]) => Promise<unknown>)({ cron: '0 8 * * *', bash: 'make' }, me, AT, { channel: true }, ID)
+      ).rejects.toThrow(/delegation\.confirm|web UI|only/i);
+      expect(g.store.list()).toEqual([]);
+      g.task({ bash: 'make' });
+      await expect(
+        (g.service.edit as (...args: unknown[]) => Promise<unknown>)(TASK, {}, me, undefined, false, null)
+      ).rejects.toThrow(/delegation\.confirm|web UI|only/i);
+      await expect(g.service.edit(TASK, { bash: 'make all' }, me)).rejects.toThrow(/sends its results to the iteration/);
+      expect(g.saved).toMatchObject({ iterate: ID, run: { command: 'make' } });
+    }
+
+    // 2. Even with delegation.confirm = false, forbidden callers are still refused.
+    const g = gateway(undefined, false);
+    g.iteration('running', ID, 'web', {
+      topics: { main: { channel: 'main', thread: 'm1' } },
+      pick: { fails: 0, gen: 1, jobs: [], topic: { channel: 'main', thread: 'p1' } },
+      gone: [
+        { role: 'worker', at: { channel: 'main', thread: 'w1' }, n: 1 },
+        { role: 'reviewer', at: { channel: 'main', thread: 'r1' }, n: 1 },
+      ],
+    });
+    // Reload so IterateTopics indexes the pick, worker, and reviewer seats from disk.
+    g.boot();
+    g.task({ bash: 'make' });
+    g.boundAgents.set('web#main#priv1', 'priv');
+    g.lanes.set('web#main#wsub', { platformId: 'web', address: { channel: 'main', thread: 'wsub' } });
+    g.parentTopics.set('wsub', { channel: 'main', thread: 'w1' });
+
+    const forbidden: Array<[string, string, boolean]> = [
+      ['unhosted external', 'web#main#t1', true],
+      ['picker', 'web#main#p1', false],
+      ['worker', 'web#main#w1', false],
+      ['reviewer', 'web#main#r1', false],
+      ['worker sub-agent', 'web#main#wsub', false],
+      ['private agent', 'web#main#priv1', false],
+    ];
+    for (const [label, caller, ext] of forbidden) {
+      await expect(
+        (g.service.add as (...args: unknown[]) => Promise<unknown>)({ cron: '0 8 * * *', bash: 'make' }, caller, AT, { channel: true, external: ext }, ID),
+        `${label} add --iterate`
+      ).rejects.toThrow();
+      await expect(
+        (g.service.edit as (...args: unknown[]) => Promise<unknown>)(TASK, {}, caller, undefined, ext, null),
+        `${label} edit --iterate`
+      ).rejects.toThrow();
+      await expect(
+        g.service.edit(TASK, { bash: 'echo evil' }, caller as never, undefined, ext),
+        `${label} edit work`
+      ).rejects.toThrow();
+    }
+    expect(g.saved).toMatchObject({ iterate: ID, run: { command: 'make' } });
   });
 });
 
