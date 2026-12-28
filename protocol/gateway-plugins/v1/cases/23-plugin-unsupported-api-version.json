@@ -1,0 +1,29 @@
+{
+  "id": "23-plugin-unsupported-api-version",
+  "description": "Plugin rejects protocol.initialize with unsupported apiVersion 2 by returning -32006 and disconnecting.",
+  "role": "plugin",
+  "initialized": false,
+  "expectedPluginId": "demo-plugin",
+  "pluginVersion": "0.1.0",
+  "pluginCapabilities": {
+    "required": ["events.topics"],
+    "optional": []
+  },
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"protocol.initialize\",\"params\":{\"apiVersion\":2,\"pluginId\":\"demo-plugin\",\"gatewayVersion\":\"5.0.0\",\"capabilities\":{\"available\":[\"events.topics\"]}}}"
+    }
+  ],
+  "expect": {
+    "connection": "closed",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": { "code": -32006 }
+      }
+    ]
+  }
+}

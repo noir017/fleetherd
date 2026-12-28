@@ -8,6 +8,7 @@ import {
   GATEWAY_PLUGIN_API_VERSION,
   InitializeParamsSchema,
   InitializeResultSchema,
+  InitializedParamsSchema,
   MAX_FRAME_BYTES,
   METHOD_NAME_RE,
   PLUGIN_ID_RE,
@@ -93,7 +94,9 @@ interface FixtureCase {
   role: 'gateway' | 'plugin';
   initialized: boolean;
   expectedPluginId: string;
+  pluginVersion?: string;
   availableCapabilities?: string[];
+  pluginCapabilities?: { required: string[]; optional: string[] };
   steps: FixtureStep[];
   expect: {
     connection: 'open' | 'closed';
@@ -126,15 +129,21 @@ class ReferenceEndpoint {
   private readonly pendingOutgoing = new Map<string, PendingOutgoing>();
   private readonly pendingIncoming = new Map<string, RequestId>();
   private readonly availableCapabilities: ReadonlySet<string>;
+  private readonly pluginVersion: string;
+  private readonly pluginCapabilities: { required: string[]; optional: string[] };
   private readonly expectedPluginId: string;
   private readonly role: 'gateway' | 'plugin';
+  private initializeAnswered: boolean;
   private partialChunk = Buffer.alloc(0);
 
   constructor(cfg: FixtureCase) {
     this.role = cfg.role;
     this.initialized = cfg.initialized;
+    this.initializeAnswered = cfg.initialized;
     this.expectedPluginId = cfg.expectedPluginId;
+    this.pluginVersion = cfg.pluginVersion ?? '0.1.0';
     this.availableCapabilities = new Set(cfg.availableCapabilities ?? []);
+    this.pluginCapabilities = cfg.pluginCapabilities ?? { required: [], optional: [] };
   }
 
   private idKey(id: RequestId): string {
@@ -313,6 +322,11 @@ class ReferenceEndpoint {
       return;
     }
 
+    if (method === PROTOCOL_METHODS.initialize && this.role === 'plugin') {
+      this.handlePluginInitialize(id, params);
+      return;
+    }
+
     if (method === PROTOCOL_METHODS.ping) {
       const parsed = PingParamsSchema.safeParse(params ?? {});
       if (!parsed.success) {
@@ -369,11 +383,65 @@ class ReferenceEndpoint {
       return;
     }
 
+    if (method === PROTOCOL_METHODS.initialized && this.role === 'plugin') {
+      if (!this.initialized && this.initializeAnswered) {
+        const parsed = InitializedParamsSchema.safeParse(params ?? {});
+        if (parsed.success) {
+          this.initialized = true;
+          this.grantedCapabilities = [...parsed.data.grantedCapabilities].sort();
+        }
+      }
+      return;
+    }
+
     if (method === PROTOCOL_METHODS.exit && this.role === 'plugin') {
       this.close();
       return;
     }
     // Unknown notifications are silently ignored.
+  }
+
+  private handlePluginInitialize(id: RequestId, params?: Record<string, unknown>): void {
+    if (this.initialized || this.initializeAnswered) {
+      this.emit({
+        jsonrpc: '2.0',
+        id,
+        error: { code: PROTOCOL_ERROR_CODES.INVALID_REQUEST, message: 'duplicate initialize' },
+      });
+      return;
+    }
+    const parsed = InitializeParamsSchema.safeParse(params ?? {});
+    if (!parsed.success) {
+      this.emit({
+        jsonrpc: '2.0',
+        id,
+        error: { code: PROTOCOL_ERROR_CODES.INVALID_PARAMS, message: 'invalid initialize params' },
+      });
+      return;
+    }
+    if (parsed.data.apiVersion !== GATEWAY_PLUGIN_API_VERSION) {
+      this.emit({
+        jsonrpc: '2.0',
+        id,
+        error: { code: PROTOCOL_ERROR_CODES.UNSUPPORTED_API_VERSION, message: 'unsupported apiVersion' },
+      });
+      this.close();
+      return;
+    }
+    this.initializeAnswered = true;
+    this.emit({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        apiVersion: GATEWAY_PLUGIN_API_VERSION,
+        pluginId: this.expectedPluginId,
+        pluginVersion: this.pluginVersion,
+        capabilities: {
+          required: [...this.pluginCapabilities.required],
+          optional: [...this.pluginCapabilities.optional],
+        },
+      },
+    });
   }
 
   private handleSuccessResponse(id: RequestId, result: unknown): void {
