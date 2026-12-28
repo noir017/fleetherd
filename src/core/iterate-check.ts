@@ -1,6 +1,8 @@
 import type { EntryBase } from './iterate-list.js';
 import { clip } from './iterate-record.js';
-import type { IterateEntry, IterateItem, IterateSettings, Iteration, JobText } from './iterate.js';
+import type { IterateEntry, IterateSettings, Iteration, JobText } from './iterate.js';
+
+export { unchecked } from './iterate-outcome.js';
 
 /**
  * Whether a job gets a check of its own. The person says so of one job or of all, and only they can let the
@@ -39,11 +41,3 @@ export function judged(it: Pick<Iteration, 'lines'>, { n, verdict, commit }: Pic
 
 /** Whether the person can still say whether it is checked. */
 export const canSay = (it: Pick<Iteration, 'lines'>, e: IterateEntry): boolean => e.state !== 'waiting' && !judged(it, e);
-
-/** It got as far as its merge, and nobody but its worker looked at it. One that went back for what it was not to change did not get there. */
-export function unchecked({ commit, verdict, steps = [] }: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>): boolean {
-  const last = steps.at(-1);
-  if (commit === undefined || verdict || last?.what === 'check') return false;
-  const before = last?.what === 'work' && (last.end === undefined || last.bad === 'cut') ? steps.at(-2) : last;
-  return before?.bad !== 'outside' && before?.what !== 'check';
-}

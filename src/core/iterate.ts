@@ -285,8 +285,10 @@ export interface IterateItem {
   landHold?: LandHold;
   /** The person took it: it lands once it can, without asking again. */
   accepted?: true;
-  /** Taken off the shelf because of this. `back`: the person wants it otherwise. Its worker starts from a clean conversation, but for `back` in place. */
-  rework?: 'conflict' | 'broken' | 'back';
+  /** Rework started in a clean conversation from `commit`: off the shelf, or once automatically when a reworked worker stalled without a new commit. */
+  rework?: 'redo' | 'broken' | 'conflict' | 'outside' | 'back';
+  /** Already switched once automatically to a fresh worker conversation after stalling on rework. */
+  restarted?: true;
   /** What passed its check, while it is done over without the person having asked for that: should nothing come of it, they have this again. */
   passed?: { commit: string; files?: string[]; verdict?: Verdict; why: string };
   shelf?: ShelfState;
@@ -551,7 +553,7 @@ export interface IteratePage {
  * gateway that is rolled back leaves a file of a higher one where it is, and sets one with a value it does
  * not know aside as damaged. A new field needs no other number.
  */
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 6;
 
 export interface Iteration extends Owed {
   v: typeof STATE_VERSION;

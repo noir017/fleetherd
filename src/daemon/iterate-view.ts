@@ -139,7 +139,7 @@ function linesNow(it: Iteration, { line, beside }: Steps, queued: boolean, there
         return at?.thread && there(at) ? { [role]: at.thread } : {};
       };
       const topics = { ...open('worker'), ...open('reviewer'), ...(job.pickedIn ? { pick: job.pickedIn } : {}) };
-      return { n: job.n, title: job.title, phase, since: job.startedAt ?? job.at, sentBack: job.sentBack, ...waitOf(step, queued), topics };
+      return { n: job.n, title: job.title, phase, since: job.startedAt ?? job.at, sentBack: job.sentBack, ...waitOf(step, queued), topics, ...(job.priorTopics?.length ? { priorTopics: job.priorTopics } : {}) };
     });
 }
 

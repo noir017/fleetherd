@@ -94,7 +94,8 @@ const ItemSchema = z
     oldFailures: z.array(z.string()).optional(),
     landHold: LandHoldSchema.optional(),
     accepted: z.literal(true).optional(),
-    rework: z.enum(['conflict', 'broken', 'back']).optional(),
+    rework: z.enum(['redo', 'broken', 'conflict', 'outside', 'back']).optional(),
+    restarted: z.literal(true).optional(),
     passed: z.object({ commit: z.string(), files: z.array(z.string()).optional(), verdict: VerdictSchema.optional(), why: z.string() }).strict().optional(),
     shelf: z.enum(['waiting', 'accepted', 'blocked', 'rework']).optional(),
     doneAt: z.number().optional(),
@@ -365,8 +366,9 @@ const IterationSchema = z
   })
   .strict();
 
-/** Every project had a branch until then. */
-const FourthSchema = IterationSchema.extend({ v: z.literal(4), project: ProjectSchema.required({ branch: true }) });
+/** Every project had a branch until v4; v5 lacked in-flight rework kinds and `restarted`. */
+const FifthSchema = IterationSchema.extend({ v: z.literal(5) });
+const FourthSchema = FifthSchema.extend({ v: z.literal(4), project: ProjectSchema.required({ branch: true }) });
 const ThirdSchema = FourthSchema.extend({ v: z.literal(3), pause: pauseFor(z.enum(PAUSES)).optional() });
 
 const OlderSchema = ThirdSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
@@ -408,7 +410,7 @@ const OlderSchema = ThirdSchema.omit({ lines: true, entries: true, pick: true, g
 type _Aligned = [
   z.infer<typeof IterationSchema> extends Iteration ? true : never,
   Iteration extends z.infer<typeof IterationSchema> ? true : never,
-  z.infer<typeof ThirdSchema | typeof FourthSchema> extends LastIteration ? true : never,
+  z.infer<typeof ThirdSchema | typeof FourthSchema | typeof FifthSchema> extends LastIteration ? true : never,
   z.infer<typeof OlderSchema> extends OlderIteration ? true : never,
   OlderIteration extends z.infer<typeof OlderSchema> ? true : never,
   z.infer<typeof RecordSchema> extends IterateRecord ? true : never,
@@ -433,8 +435,8 @@ function readState(file: string): Read {
     const older = OlderSchema.safeParse(raw);
     return older.success ? { ok: true, it: fromOlder(older.data), older: { v, bytes } } : unread(older.error, v);
   }
-  if (v === 3 || v === 4) {
-    const last = (v === 3 ? ThirdSchema : FourthSchema).safeParse(raw);
+  if (v === 3 || v === 4 || v === 5) {
+    const last = (v === 3 ? ThirdSchema : v === 4 ? FourthSchema : FifthSchema).safeParse(raw);
     return last.success ? { ok: true, it: fromLast(last.data), older: { v, bytes } } : unread(last.error, v);
   }
   const parsed = IterationSchema.safeParse(raw);

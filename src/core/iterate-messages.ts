@@ -122,7 +122,7 @@ function workerMessage(it: Iteration, { n, kind }: { n?: number; kind: TurnKind 
   const note = workNote(it, item);
   const over = overText(kind, item, { note, only: placesText(only ?? []) }, t);
   // Taken back off the shelf: a clean conversation, which has not seen the job.
-  if (item.rework && kind !== 'redo' && kind !== 'outside' && !here) return joined([task, '---', over]);
+  if (item.rework === kind && !here) return joined([task, '---', over]);
   return joined([over, alone && !here ? aloneText(job.verify, ctx.locale) : '']);
 }
 
@@ -133,10 +133,10 @@ function overText(kind: 'redo' | 'outside' | 'conflict' | 'broken' | 'back', ite
   return t(kind === 'broken' && unchecked(item) ? 'work.broken' : `worker.${kind}`, { note });
 }
 
-const workNote = (it: Iteration, item: IterateItem): string => turnOf(it, 'worker')?.note ?? item.note ?? '';
+const workNote = (it: Iteration, item: IterateItem): string => turnOf(it, 'worker', item.n)?.note ?? item.note ?? '';
 
 function nudgeText(it: Iteration, item: IterateItem, ctx: MessageContext, t: Say1): string {
-  const nudge = turnOf(it, 'worker')?.nudge;
+  const nudge = turnOf(it, 'worker', item.n)?.nudge;
   return nudge === 'dirty' || nudge === 'broke' ? t(`worker.${nudge}`, { note: workNote(it, item) }) : t('work.commit');
 }
 

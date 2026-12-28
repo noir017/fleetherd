@@ -77,7 +77,7 @@ function renderRecord(view: DoneView, r: IterateRecord): TemplateResult {
   return html`<div class=${`it-rec${open ? ' is-open' : ''}`} data-it-rec=${r.key} data-it-key=${`rec ${r.key}`}>
     ${renderHead(view, r, note)}${begun ? renderTook(r, { now, waits: false, round: isRound(r) }) : nothing}
     ${note && !open?.whole ? html`<p class="it-reason">${note}</p>` : nothing}
-    ${renderEvidence(ctx, id, proof, evidence)}${renderTalks(talks, r.topics, { n: r.key, title: r.title })}${renderPlaying(id, proof, evidence)}
+    ${renderEvidence(ctx, id, proof, evidence)}${renderTalks(talks, r.topics, { n: r.key, title: r.title }, r.priorTopics)}${renderPlaying(id, proof, evidence)}
     ${open ? html`<div class="it-whole" data-it-whole>${renderOpen(records, r, { now, waits: false, tz: detail.row.tz, last: renderAfterStep(open.whole ?? r, detail, now) })}</div>` : nothing}
   </div>`;
 }

@@ -14,10 +14,9 @@ import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateIte
  * goes through without the page it was to write first, which has a copy as it is.
  */
 
-export interface LastIteration extends Omit<Iteration, 'v' | 'project'> {
-  v: 3 | 4;
-  project: MergedProject;
-}
+export type LastIteration =
+  | (Omit<Iteration, 'v'> & { v: 5 })
+  | (Omit<Iteration, 'v' | 'project'> & { v: 3 | 4; project: MergedProject });
 export const fromLast = (was: LastIteration): Iteration => ({ ...was, v: STATE_VERSION });
 
 type OlderItem = IterateItem & Required<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'startedAt'>>;

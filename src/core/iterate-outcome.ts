@@ -2,6 +2,16 @@ import type { IterateMessageKey } from './i18n/iterate.js';
 import type { JobStep } from './iterate-record.js';
 import type { IterateItem, IterateRecord, Outcome, RecordDecision, RecordDelivery, RecordVerification, ShelfState } from './iterate.js';
 
+/** It got as far as its merge, and nobody but its worker looked at it. One that went back for what it was not to change did not get there. */
+export function unchecked({ commit, verdict, steps = [] }: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>): boolean {
+  const last = steps.at(-1);
+  if (commit === undefined || verdict || last?.what === 'check') return false;
+  let i = steps.length - 1;
+  while (i >= 0 && (steps[i]!.what === 'wait' || (steps[i]!.what === 'work' && (steps[i]!.end === undefined || steps[i]!.bad === 'cut')))) i -= 1;
+  const before = i >= 0 ? steps[i] : undefined;
+  return before?.bad !== 'outside' && before?.what !== 'check';
+}
+
 /**
  * Single source of truth for interpreting delivery, verification, and manual decision facts
  * across record details, summaries, list grouping, main-topic job cards, daily summary cards,
@@ -80,13 +90,6 @@ export interface RecordStats {
   legacyUnverified: number;
 }
 
-function isUnchecked({ commit, verdict, steps = [] }: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>): boolean {
-  const last = steps.at(-1);
-  if (commit === undefined || verdict || last?.what === 'check') return false;
-  const before = last?.what === 'work' && (last.end === undefined || last.bad === 'cut') ? steps.at(-2) : last;
-  return before?.bad !== 'outside' && before?.what !== 'check';
-}
-
 /** Computes the separate delivery, verification, and manual decision facts when generating a job record. */
 export function recordFacts(
   item: Pick<IterateItem, 'commit' | 'verdict' | 'steps'>,
@@ -99,7 +102,7 @@ export function recordFacts(
     verification = item.verdict.verdict === 'pass' ? 'passed' : 'failed';
   } else if (outcome === 'rejected') {
     verification = 'failed';
-  } else if (item.commit !== undefined && isUnchecked(item)) {
+  } else if (item.commit !== undefined && unchecked(item)) {
     verification = 'waived';
   }
   return { delivery, verification, ...(decision !== undefined ? { decision } : {}) };

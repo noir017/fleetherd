@@ -197,7 +197,7 @@ export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateRes
       ${item.unchecked ? html`<p class="it-lead" data-it-alone>${tr(item.reason ? 'iterate.check.alone' : 'iterate.check.aloneNothing')}</p>` : nothing}
       <p class="it-reason">${item.reason}</p>
       <div class="it-foot">
-        ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}${renderTalks(view.talks, item.topics, item)}
+        ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}${renderTalks(view.talks, item.topics, item, item.priorTopics)}
         ${waits && !refusing
           ? html`<div class="it-acts">
               <button type="button" class="fh-btn fh-btn--secondary" data-it-act="no" ?disabled=${busy} @click=${() => actions.reason({ n: item.n, reason: '' })}>
