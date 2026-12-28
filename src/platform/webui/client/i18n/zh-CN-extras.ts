@@ -794,6 +794,7 @@ export const zhCNExtras = {
   'iterate.talk.pick': '挑活的对话',
   'iterate.talk.worker': '干活的对话',
   'iterate.talk.reviewer': '验收的对话',
+  'iterate.talk.prior': '之前的{role}',
   'iterate.talk.kept': '话题已经收走，打开的是历史对话（只读）',
   'iterate.sentBack': '退回过 {count} 次',
   'iterate.answerThere': '去回答',

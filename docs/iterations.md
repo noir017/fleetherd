@@ -189,6 +189,8 @@ one under that. They are opened as the agents are needed.
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
 
+When a job that already has a commit is sent back (by the reviewer, a merge conflict, failing project checks, or changes outside its allowed paths) and the worker stops without a new commit even after reminders, the gateway switches once automatically to a fresh worker conversation on a clean copy from that commit. The new conversation gets the job requirements and why it was sent back, while the old conversation stays linked in the record. If the fresh conversation also produces no new commit, the job waits under **Needs you** with its commit intact instead of being dropped, and other jobs go on.
+
 It does one job at a time, unless you have it do [several](#several-jobs-at-a-time). Once only one is left in the queue, or none, the main agent is woken to bring it up to three
 again, beside the job under way: about once for every two jobs, since it has everything to read anew each time. It is
 woken at once when you have added a sentence, and also when everything queued has to wait for something, a job you have not
@@ -460,7 +462,7 @@ three agents. It is written down at the end of every turn.
   sub-agents of Codex used, or what Claude does by itself when a sub-agent or a command it left running is
   done, which it counts in the cost and not in the tokens. Credits without a currency are not taken for a cost.
 - **A conversation is one agent**, and so is every sub-agent it starts. Work that is sent back goes on in the
-  same conversation and adds none; a second check starts a new one.
+  same conversation and adds none unless it switches to a fresh worker conversation; a second check starts a new one.
 - **A turn** is an agent being set to work, until it stops. One that failed, was stopped or was only a
   reminder counts too; what you write while it is at work is part of it. A side question (`/btw`) is not counted.
 - **How long a job took** is from the start of the work to the end of its last check, reworks and pauses in

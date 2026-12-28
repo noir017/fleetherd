@@ -6,7 +6,7 @@ import { jobsText } from './iterate-list-text.js';
 import { messageFor, recordText, type MessageContext } from './iterate-messages.js';
 import { interpretRecord } from './iterate-outcome.js';
 import { reduce, type IterateEvent, type MergeResult } from './iterate-reduce.js';
-import { ITERATE, jobOf, newIteration, type IterateEntry, type IterateRecord, type Iteration, type IterateSettingsChange, type TakenHandIn } from './iterate.js';
+import { ITERATE, jobOf, newIteration, type IterateRecord, type Iteration, type IterateSettingsChange, type TakenHandIn } from './iterate.js';
 
 const T0 = Date.UTC(2026, 0, 5, 8, 0);
 const PARTS = { what: 'Fix the flaky cache key', evidence: 'src/cache.ts:42', done: 'cache key includes locale', verify: 'run cache test' };
@@ -135,7 +135,7 @@ describe('rework stalled with existing commit', () => {
 
         // Prepare finishes -> fresh worker turn is due with full requirements + send-back reason, NO prior reply.
         loop.send({ type: 'prepared', gen: loop.gen, base: 'b1' });
-        const step = stepOf(loop.it, { now: loop.now }, loop.now);
+        const step = stepOf(loop.it, {}, loop.now);
         expect(step).toMatchObject({ do: 'send', role: 'worker', n: 1, kind: reason, fresh: true });
         for (const locale of ['en', 'zh-CN'] as const) {
           const msg = messageFor(loop.it, { role: 'worker', n: 1, kind: reason }, { ...CTX, locale });
@@ -185,14 +185,14 @@ describe('rework stalled with existing commit', () => {
         expect(loop.it.over ?? []).toHaveLength(0);
 
         // Next job dispatches normally without being blocked by job 1.
-        const nextStep = stepOf(loop.it, { now: loop.now }, loop.now);
+        const nextStep = stepOf(loop.it, {}, loop.now);
         expect(nextStep).toMatchObject({ do: 'begin', n: 2 });
 
         // Card, list, and record stay consistent and never say "nothing was changed" / "没有做出改动".
         const rec = loop.records.get('1')!;
         for (const locale of ['en', 'zh-CN'] as const) {
           const card = jobCards(loop.it, locale).find((c) => c.n === 1)!.text;
-          const list = jobsText(loop.it.entries, { facts: { now: loop.now, isDoc: () => false }, branch: 'main', locale, tz: 'UTC' });
+          const list = jobsText(loop.it.entries, { facts: { free: true, paused: false, now: loop.now, isDoc: () => false }, branch: 'main', locale, tz: 'UTC' });
           const detail = recordText(rec, { branch: 'main', locale, tz: 'UTC', evidenceDir: '/e' });
           for (const text of [card, list, detail]) {
             expect(text).not.toMatch(/nothing was changed|没有做出改动/i);

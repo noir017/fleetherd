@@ -68,7 +68,7 @@ function renderLine(view: NeedsView, actions: DoingActions, line: IteratePanelLi
     </div>
     ${collided ? renderCollided(collided, row.project.branch) : nothing}
     ${opened
-      ? html`${renderTalks(view.talks, line.topics, line)}
+      ? html`${renderTalks(view.talks, line.topics, line, line.priorTopics)}
           <div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false, tz: row.tz }, () => actions.retry(line.n))}</div>`
       : nothing}
   </article>`;

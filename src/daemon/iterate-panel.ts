@@ -172,8 +172,15 @@ function collidedOf({ steps }: IterateEntry): Pick<IteratePanelItem, 'collided'>
 /** What was said of one that is done: its verdict, or where there is none what its worker says it tried. */
 const reasonOf = ({ verdict, steps }: IterateEntry): string => verdict?.reason ?? steps?.filter((s) => s.what === 'work').at(-1)?.why ?? '';
 
-function itemOf(i: IterateEntry): IteratePanelItem {
+function topicFieldsOf(i: IterateEntry): Pick<IteratePanelItem, 'topics' | 'priorTopics'> {
   const topics = topicIds(i);
+  return {
+    ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
+    ...(i.priorTopics?.length ? { priorTopics: i.priorTopics } : {}),
+  };
+}
+
+function itemOf(i: IterateEntry): IteratePanelItem {
   return {
     n: i.n,
     title: i.title,
@@ -191,7 +198,7 @@ function itemOf(i: IterateEntry): IteratePanelItem {
     ...(i.oldFailures ? { oldFailures: i.oldFailures } : {}),
     ...(i.landHold ? { landHold: i.landHold } : {}),
     doneAt: i.doneAt ?? i.startedAt ?? i.at,
-    ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
+    ...topicFieldsOf(i),
     ...(i.picked ? { picked: i.picked } : {}),
     ...(i.steps ? { steps: briefSteps(i.steps) } : {}),
   };

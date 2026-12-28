@@ -167,9 +167,11 @@ export class IterateTopics {
   stateOf(it: Iteration, seat: Seat, ref: ConversationAddress): ShelfState | 'over' | undefined {
     const place = placeOf(it, seat.role, jobAt(it, seat));
     if (place && isAt(place, ref)) return undefined;
-    if (seat.role === 'pick') return 'over';
+    if (seat.role === 'pick' || seat.role === 'main') return 'over';
     if (it.gone?.some((g) => isAt(g.at, ref))) return 'over';
-    return shelfOf(it).find((i) => i.n === seat.n)?.shelf ?? 'over';
+    const shelved = shelfOf(it).find((i) => i.n === seat.n);
+    const current = shelved?.topics?.[seat.role];
+    return current && isAt(current, ref) ? shelved.shelf : 'over';
   }
 
   // ── opening ──

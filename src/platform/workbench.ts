@@ -12,6 +12,7 @@ import type {
   Iteration,
   JobTopics,
   LandHold,
+  PastTopic,
   Phase,
   Role,
   RoleChoice,
@@ -942,6 +943,7 @@ export interface IteratePanelLine {
   sentBack: number;
   wait?: IteratePanelRow['wait'];
   topics: JobTopics;
+  priorTopics?: PastTopic[];
 }
 
 /** How many are on the list in each state. `doneToday`: passed the check or went in since midnight, where the gateway's schedules run. */
@@ -990,6 +992,7 @@ export interface IteratePanelItem {
   doneAt: number;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;
+  priorTopics?: PastTopic[];
   /** What it took, in numbers: what was said of a step is in its record. */
   picked?: Tally;
   steps?: BriefStep[];

@@ -794,6 +794,7 @@ export const enExtras = {
   'iterate.talk.pick': 'Picking chat',
   'iterate.talk.worker': 'Work chat',
   'iterate.talk.reviewer': 'Check chat',
+  'iterate.talk.prior': 'Previous {role}',
   'iterate.talk.kept': 'Its topic was taken off the list; this opens the history, read-only',
   'iterate.sentBack': 'sent back {count}×',
   'iterate.answerThere': 'Answer',
