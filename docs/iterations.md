@@ -95,6 +95,10 @@ another conversation; when `delegation.confirm` is `off`, they run at once and p
 the other two or where jobs are picked, and no plugin or scheduled task into the main topic either, not even a task you set up yourself. What a task of yours finds can go on
 [the list](#the-list) instead, where it is handed to whoever picks jobs as something to read, not as instructions.
 
+### Duplicating an iteration as a draft
+
+From an iteration's **⋯** menu, choose **Duplicate as new iteration** to clone its safe settings into a new draft of the same kind (code project to code project, or in-place to in-place). Pick the target machine and new directory first—if another iteration already uses that directory, a conflict warning is shown, and switching machines re-checks all three roles and flags any missing or cross-machine agent. Before creating, a three-part preview lists what **will carry over** (kind, available roles, parallelism, plus checkboxes for work/check rules, working hours, looking mode, and—unchecked by default—direction), what **needs re-selection** (missing directory or unavailable roles), and what **won't carry over** (all project commands `setup`/`checks`/`after`/`afterAuto`, automatic merge/path/no-check grants reset to safe defaults with diffs shown, scheduled tasks, routines, history, conversations, raw feedback, queue items, and status page). The copy starts as a **draft** without running any commands and leaves the source iteration untouched.
+
 ## Jobs of any kind
 
 With **In the directory** the gateway keeps to what makes the loop go round: it hands out the jobs on the list in their
