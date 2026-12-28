@@ -1,0 +1,1068 @@
+import type { Readable, Writable } from 'node:stream';
+import {
+  API_VERSION,
+  CAPABILITY_RE,
+  ERROR_CODES,
+  MAX_FRAME_BYTES,
+  METHOD_NAME_RE,
+  METHODS,
+  PLUGIN_ID_RE,
+  TIMEOUTS_MS,
+} from './constants.js';
+import { ProtocolError } from './error.js';
+import { FrameTransport, type CloseEvent, type CloseReason, type WriteResult } from './frame.js';
+import {
+  encodeFrame,
+  isValidMethodName,
+  isValidRequestId,
+  type ClassifiedMessage,
+  type JsonRpcErrorObject,
+  type JsonRpcMessage,
+  type JsonRpcNotification,
+  type JsonRpcRequest,
+  type RequestId,
+} from './message.js';
+
+const MAX_TIMER_MS = 2_147_483_647;
+const PROTOCOL_NAMESPACE_PREFIX = 'protocol.';
+const INTERNAL_HOOKS_SETTER = Symbol('setInternalHooks');
+
+/** Logging sink used by Plugin for diagnostic messages; defaults to console.error (stderr). */
+export type PluginLogger = (message: string, error?: unknown) => void;
+
+/** Required and optional capability lists declared by a plugin during protocol.initialize. */
+export interface PluginCapabilities {
+  /** Capabilities the gateway must provide for the plugin to start. */
+  readonly required?: readonly string[];
+  /** Capabilities the plugin can use when available without failing handshake if absent. */
+  readonly optional?: readonly string[];
+}
+
+/** Per-request options for outgoing calls from the plugin to the gateway. */
+export interface RequestOptions {
+  /** Timeout in milliseconds; defaults to TIMEOUTS_MS.defaultRequest (30,000 ms) and clamps above 2,147,483,647 ms. */
+  readonly timeoutMs?: number;
+  /** Optional AbortSignal to cancel the outgoing request before a response arrives. */
+  readonly signal?: AbortSignal;
+}
+
+/** Handshake state delivered once protocol.initialized has been accepted. */
+export interface HandshakeInfo {
+  /** Gateway version string reported in protocol.initialize. */
+  readonly gatewayVersion: string;
+  /** Capabilities advertised as available by the gateway. */
+  readonly availableCapabilities: readonly string[];
+  /** Sorted capabilities granted by the gateway in protocol.initialized. */
+  readonly grantedCapabilities: readonly string[];
+  /** Configuration object supplied by the gateway in protocol.initialize, or an empty object when omitted. */
+  readonly config: Readonly<Record<string, unknown>>;
+}
+
+/** Context passed to an incoming JSON-RPC request handler. */
+export interface RequestContext {
+  /** Signal aborted if the gateway cancels the request or the connection closes. */
+  readonly signal: AbortSignal;
+  /** Sends a JSON-RPC request from the plugin to the gateway and resolves with its result. */
+  readonly request: (
+    method: string,
+    params?: Record<string, unknown>,
+    options?: RequestOptions
+  ) => Promise<unknown>;
+  /** Sorted capabilities granted by the gateway during handshake. */
+  readonly grantedCapabilities: readonly string[];
+  /** Configuration object supplied by the gateway during handshake. */
+  readonly config: Readonly<Record<string, unknown>>;
+}
+
+/** Handler function invoked for an incoming JSON-RPC request from the gateway. */
+export type RequestHandler = (
+  params: Record<string, unknown>,
+  context: RequestContext
+) => unknown | Promise<unknown>;
+
+/** Terminal reason reported when Plugin.run() resolves. */
+export type PluginEndReason =
+  | CloseReason
+  | 'exit'
+  | 'unsupported_api_version';
+
+/** Outcome returned by Plugin.run() once the connection has terminated. */
+export interface PluginRunResult {
+  /** Specific reason why the connection stopped. */
+  readonly reason: PluginEndReason;
+  /** Whether the plugin had already acknowledged protocol.shutdown before terminating. */
+  readonly shutdownAcknowledged: boolean;
+  /** Underlying error when termination was caused by an I/O or framing failure. */
+  readonly error?: Error;
+}
+
+/** Configuration options for constructing a Plugin instance. */
+export interface PluginOptions {
+  /** Readable stream delivering incoming NDJSON frames from the gateway. */
+  readonly input: Readable;
+  /** Writable stream receiving outgoing NDJSON frames sent to the gateway. */
+  readonly output: Writable;
+  /** Plugin identifier matching PLUGIN_ID_RE. */
+  readonly id: string;
+  /** Non-empty plugin version string reported in protocol.initialize. */
+  readonly version: string;
+  /** Required and optional capabilities declared in protocol.initialize. */
+  readonly capabilities?: PluginCapabilities;
+  /** Initial request handlers keyed by method name (protocol.* names are reserved). */
+  readonly handlers?: Readonly<Record<string, RequestHandler>>;
+  /** Optional callback invoked once handshake completes after protocol.initialized. */
+  readonly onInitialized?: (info: HandshakeInfo) => void | Promise<void>;
+  /** Diagnostic logger; defaults to console.error so a closed stderr pipe never crashes the process. */
+  readonly logger?: PluginLogger;
+  /** Maximum single frame size in UTF-8 bytes; defaults to MAX_FRAME_BYTES. */
+  readonly maxFrameBytes?: number;
+  /** Maximum buffered outgoing bytes before disconnecting; defaults to DEFAULT_MAX_WRITE_BUFFER_BYTES. */
+  readonly maxWriteBufferBytes?: number;
+}
+
+/** Internal clock abstraction for deterministic timer control in tests (not exported from package entry). */
+export interface PluginClock {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/** Internal test hooks for fixture execution (not exported from package entry). */
+export interface PluginInternalHooks {
+  readonly clock?: PluginClock;
+  readonly nextRequestId?: () => RequestId;
+  readonly pingHandlerOverride?: (
+    id: RequestId,
+    params: Record<string, unknown>,
+    context: RequestContext
+  ) => unknown | Promise<unknown>;
+}
+
+interface IncomingRequestEntry {
+  readonly id: RequestId;
+  readonly controller: AbortController;
+  settled: boolean;
+}
+
+interface OutgoingRequestEntry {
+  readonly id: RequestId;
+  settled: boolean;
+  timerHandle: unknown;
+  cleanupSignal: (() => void) | undefined;
+  readonly resolve: (value: unknown) => void;
+  readonly reject: (err: Error) => void;
+}
+
+interface PendingHandshakeState {
+  readonly gatewayVersion: string;
+  readonly availableCapabilities: readonly string[];
+  readonly config: Readonly<Record<string, unknown>>;
+}
+
+const DEFAULT_CLOCK: PluginClock = {
+  setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
+};
+
+function defaultLogger(message: string, error?: unknown): void {
+  if (error !== undefined) {
+    console.error(message, error);
+  } else {
+    console.error(message);
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
+function isTimeoutAbort(signal: AbortSignal): boolean {
+  const reason: unknown = signal.reason;
+  return (
+    typeof reason === 'object' &&
+    reason !== null &&
+    'name' in reason &&
+    (reason as { name?: unknown }).name === 'TimeoutError'
+  );
+}
+
+function makeRejectedPromise<T = never>(err: Error): Promise<T> {
+  const promise = Promise.reject<T>(err);
+  // Suppress unhandledRejection when callers fire-and-forget; awaiting callers still receive err.
+  promise.catch(() => {});
+  return promise;
+}
+
+function validateCapabilities(list: readonly string[] | undefined, label: string): readonly string[] {
+  if (list === undefined) {
+    return [];
+  }
+  const validated: string[] = [];
+  for (const cap of list) {
+    if (typeof cap !== 'string' || !CAPABILITY_RE.test(cap)) {
+      throw new Error(`invalid ${label} capability name: "${String(cap)}"`);
+    }
+    validated.push(cap);
+  }
+  return validated;
+}
+
+function validateHandlerMethod(method: string): void {
+  if (typeof method !== 'string' || !METHOD_NAME_RE.test(method)) {
+    throw new Error(`invalid method name: "${String(method)}"`);
+  }
+  if (method.startsWith(PROTOCOL_NAMESPACE_PREFIX)) {
+    throw new Error(`method name "${method}" is reserved under the protocol. namespace`);
+  }
+}
+
+/** Plugin-side v1 JSON-RPC 2.0 session managing handshake, bidirectional requests, cancellation, timeouts, and shutdown. */
+export class Plugin {
+  private readonly input: Readable;
+  private readonly output: Writable;
+  private readonly id: string;
+  private readonly version: string;
+  private readonly requiredCapabilities: readonly string[];
+  private readonly optionalCapabilities: readonly string[];
+  private readonly handlers = new Map<string, RequestHandler>();
+  private readonly onInitializedCallback: ((info: HandshakeInfo) => void | Promise<void>) | undefined;
+  private readonly logger: PluginLogger;
+  private readonly maxFrameBytes: number;
+  private readonly maxWriteBufferBytes: number | undefined;
+
+  private clock: PluginClock = DEFAULT_CLOCK;
+  private nextRequestIdHook: (() => RequestId) | undefined;
+  private pingHandlerOverride: PluginInternalHooks['pingHandlerOverride'];
+
+  private transport: FrameTransport | null = null;
+  private started = false;
+  private ended = false;
+  private initializeAnswered = false;
+  private shutdownAcknowledged = false;
+  private pendingHandshake: PendingHandshakeState | null = null;
+  private handshakeInfo: HandshakeInfo | null = null;
+  private terminalResult: PluginRunResult | null = null;
+  private nextNumericId = 1;
+
+  private readonly incomingInFlight = new Map<RequestId, IncomingRequestEntry>();
+  private readonly outgoingInFlight = new Map<RequestId, OutgoingRequestEntry>();
+
+  private runResolve: ((result: PluginRunResult) => void) | null = null;
+  private readyResolve!: (info: HandshakeInfo) => void;
+  private readyReject!: (err: Error) => void;
+  private readySettled = false;
+  private readonly readyPromise: Promise<HandshakeInfo>;
+
+  /** Creates a Plugin and validates identity, version, capabilities, and initial handler names immediately. */
+  constructor(options: PluginOptions) {
+    if (typeof options.id !== 'string' || !PLUGIN_ID_RE.test(options.id)) {
+      throw new Error(`invalid plugin id: "${String(options.id)}"`);
+    }
+    if (typeof options.version !== 'string' || options.version.length === 0) {
+      throw new Error('plugin version must be a non-empty string');
+    }
+
+    this.requiredCapabilities = validateCapabilities(options.capabilities?.required, 'required');
+    this.optionalCapabilities = validateCapabilities(options.capabilities?.optional, 'optional');
+    this.input = options.input;
+    this.output = options.output;
+    this.id = options.id;
+    this.version = options.version;
+    this.onInitializedCallback = options.onInitialized;
+    this.logger = options.logger ?? defaultLogger;
+    this.maxFrameBytes = options.maxFrameBytes ?? MAX_FRAME_BYTES;
+    this.maxWriteBufferBytes = options.maxWriteBufferBytes;
+
+    if (options.handlers !== undefined) {
+      for (const [method, handler] of Object.entries(options.handlers)) {
+        this.handle(method, handler);
+      }
+    }
+
+    this.readyPromise = new Promise<HandshakeInfo>((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+    });
+    // Suppress unhandledRejection if connection closes before handshake and nobody awaits plugin.ready.
+    this.readyPromise.catch(() => {});
+  }
+
+  /** Indicates whether the plugin has completed the protocol.initialize / protocol.initialized handshake. */
+  get initialized(): boolean {
+    return this.handshakeInfo !== null;
+  }
+
+  /** Returns the sorted capabilities granted by the gateway, or an empty array before handshake completes. */
+  get grantedCapabilities(): readonly string[] {
+    return this.handshakeInfo?.grantedCapabilities ?? [];
+  }
+
+  /** Returns the configuration object supplied by the gateway, or an empty object before handshake completes. */
+  get config(): Readonly<Record<string, unknown>> {
+    return this.handshakeInfo?.config ?? {};
+  }
+
+  /** Returns full handshake metadata once initialized, or null before handshake completes. */
+  get handshake(): HandshakeInfo | null {
+    return this.handshakeInfo;
+  }
+
+  /** Promise that resolves with HandshakeInfo when protocol.initialized arrives, or rejects if closed earlier. */
+  get ready(): Promise<HandshakeInfo> {
+    return this.readyPromise;
+  }
+
+  /** Registers an incoming request handler for method, throwing immediately if the name is invalid or reserved. */
+  handle(method: string, handler: RequestHandler): this {
+    validateHandlerMethod(method);
+    if (typeof handler !== 'function') {
+      throw new TypeError(`handler for "${method}" must be a function`);
+    }
+    this.handlers.set(method, handler);
+    return this;
+  }
+
+  /** Starts processing frames on input/output and resolves when the connection terminates; calling twice throws. */
+  run(): Promise<PluginRunResult> {
+    if (this.started) {
+      throw new Error('Plugin.run() can only be called once');
+    }
+    this.started = true;
+
+    if (this.terminalResult !== null) {
+      return Promise.resolve(this.terminalResult);
+    }
+
+    return new Promise<PluginRunResult>((resolve) => {
+      this.runResolve = resolve;
+      this.transport = new FrameTransport(this.input, this.output, {
+        maxFrameBytes: this.maxFrameBytes,
+        maxWriteBufferBytes: this.maxWriteBufferBytes,
+        onMessage: (message) => {
+          try {
+            this.handleMessage(message);
+          } catch (err) {
+            this.safeLog('unexpected error while handling incoming message', err);
+          }
+        },
+        onClose: (event: CloseEvent) => {
+          try {
+            this.terminate(event.reason, event.error);
+          } catch (err) {
+            this.safeLog('unexpected error while handling transport close', err);
+          }
+        },
+      });
+    });
+  }
+
+  /** Sends a JSON-RPC request to the gateway and resolves with its result, or rejects with ProtocolError. */
+  request(
+    method: string,
+    params?: Record<string, unknown>,
+    options?: RequestOptions
+  ): Promise<unknown> {
+    if (this.ended) {
+      return makeRejectedPromise(new ProtocolError(ERROR_CODES.CONNECTION_CLOSED, 'connection is closed'));
+    }
+    if (!this.initialized) {
+      return makeRejectedPromise(new ProtocolError(ERROR_CODES.NOT_INITIALIZED, 'handshake not complete'));
+    }
+    if (!isValidMethodName(method)) {
+      return makeRejectedPromise(
+        new ProtocolError(ERROR_CODES.INVALID_REQUEST, `invalid method name: "${String(method)}"`)
+      );
+    }
+
+    const rawTimeout = options?.timeoutMs ?? TIMEOUTS_MS.defaultRequest;
+    if (typeof rawTimeout !== 'number' || Number.isNaN(rawTimeout) || rawTimeout <= 0) {
+      return makeRejectedPromise(new RangeError('timeoutMs must be a positive number'));
+    }
+    const effectiveTimeoutMs = Math.min(rawTimeout, MAX_TIMER_MS);
+
+    const signal = options?.signal;
+    if (signal?.aborted) {
+      return makeRejectedPromise(
+        isTimeoutAbort(signal)
+          ? new ProtocolError(ERROR_CODES.REQUEST_TIMEOUT, 'Request timed out')
+          : new ProtocolError(ERROR_CODES.REQUEST_CANCELLED, 'Request cancelled')
+      );
+    }
+
+    const id = this.allocateRequestId();
+    if (!isValidRequestId(id)) {
+      return makeRejectedPromise(new ProtocolError(ERROR_CODES.INVALID_REQUEST, 'invalid outgoing request id'));
+    }
+    if (this.outgoingInFlight.has(id)) {
+      return makeRejectedPromise(
+        new ProtocolError(ERROR_CODES.INVALID_REQUEST, 'duplicate outgoing in-flight request id')
+      );
+    }
+
+    const frame: JsonRpcRequest =
+      params === undefined
+        ? { jsonrpc: '2.0', id, method }
+        : { jsonrpc: '2.0', id, method, params };
+
+    const encoded = encodeFrame(frame, this.maxFrameBytes);
+    if (!encoded.ok) {
+      return makeRejectedPromise(
+        new ProtocolError(
+          ERROR_CODES.INVALID_REQUEST,
+          `failed to encode request (${encoded.reason}): ${encoded.message}`,
+          { reason: encoded.reason }
+        )
+      );
+    }
+
+    let resolveFn!: (value: unknown) => void;
+    let rejectFn!: (err: Error) => void;
+    const promise = new Promise<unknown>((resolve, reject) => {
+      resolveFn = resolve;
+      rejectFn = reject;
+    });
+    promise.catch(() => {});
+
+    const pending: OutgoingRequestEntry = {
+      id,
+      settled: false,
+      timerHandle: undefined,
+      cleanupSignal: undefined,
+      resolve: resolveFn,
+      reject: rejectFn,
+    };
+
+    // Register before writing so synchronous peer replies or write_buffer_overflow close events settle cleanly.
+    this.outgoingInFlight.set(id, pending);
+    pending.timerHandle = this.clock.setTimeout(() => {
+      this.onOutgoingTimeout(pending);
+    }, effectiveTimeoutMs);
+
+    if (signal !== undefined) {
+      const onAbort = (): void => {
+        this.onOutgoingSignalAbort(pending, signal);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      pending.cleanupSignal = (): void => {
+        signal.removeEventListener('abort', onAbort);
+      };
+    }
+
+    const writeRes = this.writeFrame(frame);
+    if (!writeRes.ok && !pending.settled) {
+      if (
+        writeRes.reason === 'write_error' ||
+        writeRes.reason === 'write_buffer_overflow' ||
+        writeRes.reason === 'closed'
+      ) {
+        this.settleOutgoingReject(pending, new ProtocolError(ERROR_CODES.CONNECTION_CLOSED, writeRes.message));
+      } else {
+        this.settleOutgoingReject(
+          pending,
+          new ProtocolError(
+            ERROR_CODES.INVALID_REQUEST,
+            `failed to write request (${writeRes.reason}): ${writeRes.message}`,
+            { reason: writeRes.reason }
+          )
+        );
+      }
+    }
+
+    return promise;
+  }
+
+  /** Closes the plugin connection locally and settles all pending work. */
+  close(): void {
+    this.terminate('closed');
+  }
+
+  /** @internal */
+  [INTERNAL_HOOKS_SETTER](hooks: PluginInternalHooks): void {
+    if (hooks.clock !== undefined) {
+      this.clock = hooks.clock;
+    }
+    if (hooks.nextRequestId !== undefined) {
+      this.nextRequestIdHook = hooks.nextRequestId;
+    }
+    if (hooks.pingHandlerOverride !== undefined) {
+      this.pingHandlerOverride = hooks.pingHandlerOverride;
+    }
+  }
+
+  private allocateRequestId(): RequestId {
+    if (this.nextRequestIdHook !== undefined) {
+      return this.nextRequestIdHook();
+    }
+    const id = this.nextNumericId;
+    this.nextNumericId += 1;
+    return id;
+  }
+
+  private safeLog(message: string, error?: unknown): void {
+    try {
+      this.logger(message, error);
+    } catch {
+      // Never let a throwing logger disrupt protocol handling or crash the process.
+    }
+  }
+
+  private writeFrame(message: JsonRpcMessage): WriteResult {
+    if (this.ended || this.transport === null) {
+      return { ok: false, reason: 'closed', message: 'connection is closed' };
+    }
+    return this.transport.write(message);
+  }
+
+  private handleMessage(classified: ClassifiedMessage): void {
+    if (this.ended) {
+      return;
+    }
+    switch (classified.kind) {
+      case 'request':
+        this.handleIncomingRequest(classified.message);
+        break;
+      case 'notification':
+        this.handleIncomingNotification(classified.message);
+        break;
+      case 'success':
+        this.handleIncomingSuccess(classified.message.id, classified.message.result);
+        break;
+      case 'error':
+        this.handleIncomingError(classified.message.id, classified.message.error);
+        break;
+      default: {
+        const _exhaustive: never = classified;
+        return _exhaustive;
+      }
+    }
+  }
+
+  private handleIncomingRequest(req: JsonRpcRequest): void {
+    const { id, method, params } = req;
+
+    if (this.incomingInFlight.has(id)) {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: { code: ERROR_CODES.INVALID_REQUEST, message: 'duplicate in-flight request id' },
+      });
+      return;
+    }
+
+    if (method === METHODS.initialize) {
+      this.handleInitializeRequest(id, params);
+      return;
+    }
+
+    if (!this.initialized) {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: { code: ERROR_CODES.NOT_INITIALIZED, message: 'handshake not complete' },
+      });
+      return;
+    }
+
+    if (method === METHODS.ping) {
+      this.handlePingRequest(id, params);
+      return;
+    }
+
+    if (method === METHODS.shutdown) {
+      this.handleShutdownRequest(id, params);
+      return;
+    }
+
+    const handler = this.handlers.get(method);
+    if (handler === undefined) {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: { code: ERROR_CODES.METHOD_NOT_FOUND, message: `unknown method: ${method}` },
+      });
+      return;
+    }
+
+    this.dispatchHandler(id, method, params ?? {}, handler);
+  }
+
+  private handleInitializeRequest(id: RequestId, params: Record<string, unknown> | undefined): void {
+    if (this.initializeAnswered || this.initialized) {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: { code: ERROR_CODES.INVALID_REQUEST, message: 'protocol.initialize already answered' },
+      });
+      return;
+    }
+
+    const record = params ?? {};
+    // Check apiVersion first so a v2 handshake gets -32006 and closes even if other fields changed.
+    if (
+      typeof record.apiVersion === 'number' &&
+      Number.isInteger(record.apiVersion) &&
+      record.apiVersion > 0 &&
+      record.apiVersion !== API_VERSION
+    ) {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: ERROR_CODES.UNSUPPORTED_API_VERSION,
+          message: `unsupported apiVersion: ${record.apiVersion}`,
+        },
+      });
+      this.terminate('unsupported_api_version');
+      return;
+    }
+
+    const parsed = this.parseInitializeParams(record);
+    if (parsed === null) {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: { code: ERROR_CODES.INVALID_PARAMS, message: 'invalid protocol.initialize params' },
+      });
+      return;
+    }
+
+    this.pendingHandshake = parsed;
+    this.initializeAnswered = true;
+    this.writeFrame({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        apiVersion: API_VERSION,
+        pluginId: this.id,
+        pluginVersion: this.version,
+        capabilities: {
+          required: [...this.requiredCapabilities],
+          optional: [...this.optionalCapabilities],
+        },
+      },
+    });
+  }
+
+  private parseInitializeParams(record: Record<string, unknown>): PendingHandshakeState | null {
+    if (record.apiVersion !== API_VERSION) {
+      return null;
+    }
+    if (typeof record.pluginId !== 'string' || !PLUGIN_ID_RE.test(record.pluginId)) {
+      return null;
+    }
+    if (typeof record.gatewayVersion !== 'string' || record.gatewayVersion.length === 0) {
+      return null;
+    }
+    if (!isPlainRecord(record.capabilities)) {
+      return null;
+    }
+    const availableRaw = record.capabilities.available;
+    if (!Array.isArray(availableRaw)) {
+      return null;
+    }
+    const availableCapabilities: string[] = [];
+    for (const item of availableRaw) {
+      if (typeof item !== 'string' || !CAPABILITY_RE.test(item)) {
+        return null;
+      }
+      availableCapabilities.push(item);
+    }
+
+    let config: Record<string, unknown> = {};
+    if (Object.hasOwn(record, 'config') && record.config !== undefined) {
+      if (!isPlainRecord(record.config)) {
+        return null;
+      }
+      config = { ...record.config };
+    }
+
+    return {
+      gatewayVersion: record.gatewayVersion,
+      availableCapabilities,
+      config,
+    };
+  }
+
+  private handlePingRequest(id: RequestId, params: Record<string, unknown> | undefined): void {
+    const record = params ?? {};
+    if (Object.hasOwn(record, 'payload') && record.payload !== undefined && typeof record.payload !== 'string') {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: { code: ERROR_CODES.INVALID_PARAMS, message: 'protocol.ping payload must be a string' },
+      });
+      return;
+    }
+
+    if (this.pingHandlerOverride !== undefined) {
+      const override = this.pingHandlerOverride;
+      this.dispatchHandler(id, METHODS.ping, record, (p, ctx) => override(id, p, ctx));
+      return;
+    }
+
+    const result: Record<string, unknown> = { ok: true };
+    if (typeof record.payload === 'string') {
+      result.echo = record.payload;
+    }
+    this.writeFrame({ jsonrpc: '2.0', id, result });
+  }
+
+  private handleShutdownRequest(id: RequestId, params: Record<string, unknown> | undefined): void {
+    const record = params ?? {};
+    if (Object.hasOwn(record, 'reason') && record.reason !== undefined && typeof record.reason !== 'string') {
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id,
+        error: { code: ERROR_CODES.INVALID_PARAMS, message: 'protocol.shutdown reason must be a string' },
+      });
+      return;
+    }
+
+    // Synchronous ack keeps ping + shutdown + exit in the same chunk ordered before exit terminates the transport.
+    this.shutdownAcknowledged = true;
+    this.writeFrame({ jsonrpc: '2.0', id, result: {} });
+  }
+
+  private dispatchHandler(
+    id: RequestId,
+    method: string,
+    params: Record<string, unknown>,
+    handler: RequestHandler
+  ): void {
+    const entry: IncomingRequestEntry = {
+      id,
+      controller: new AbortController(),
+      settled: false,
+    };
+    this.incomingInFlight.set(id, entry);
+
+    const context: RequestContext = {
+      signal: entry.controller.signal,
+      request: (reqMethod, reqParams, reqOptions) => this.request(reqMethod, reqParams, reqOptions),
+      grantedCapabilities: this.grantedCapabilities,
+      config: this.config,
+    };
+
+    let returned: unknown;
+    try {
+      returned = handler(params, context);
+    } catch (err) {
+      this.settleIncomingError(entry, method, err);
+      return;
+    }
+
+    if (isPromiseLike(returned)) {
+      void Promise.resolve(returned).then(
+        (value) => {
+          this.settleIncomingSuccess(entry, method, value);
+        },
+        (err) => {
+          this.settleIncomingError(entry, method, err);
+        }
+      );
+    } else {
+      this.settleIncomingSuccess(entry, method, returned);
+    }
+  }
+
+  private settleIncomingSuccess(entry: IncomingRequestEntry, method: string, value: unknown): void {
+    if (entry.settled || this.ended) {
+      return;
+    }
+    entry.settled = true;
+    if (this.incomingInFlight.get(entry.id) === entry) {
+      this.incomingInFlight.delete(entry.id);
+    }
+
+    const result = value === undefined ? null : value;
+    const writeRes = this.writeFrame({ jsonrpc: '2.0', id: entry.id, result });
+    if (!writeRes.ok && isEncodeOrSizeFailure(writeRes)) {
+      this.safeLog(`failed to encode response for "${method}": ${writeRes.message}`, writeRes.error);
+      this.writeFrame({
+        jsonrpc: '2.0',
+        id: entry.id,
+        error: { code: ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
+      });
+    }
+  }
+
+  private settleIncomingError(entry: IncomingRequestEntry, method: string, err: unknown): void {
+    if (entry.settled || this.ended) {
+      return;
+    }
+    entry.settled = true;
+    if (this.incomingInFlight.get(entry.id) === entry) {
+      this.incomingInFlight.delete(entry.id);
+    }
+
+    if (err instanceof ProtocolError) {
+      const errorObj: JsonRpcErrorObject =
+        err.data !== undefined
+          ? { code: err.code, message: err.message, data: err.data }
+          : { code: err.code, message: err.message };
+      const writeRes = this.writeFrame({ jsonrpc: '2.0', id: entry.id, error: errorObj });
+      if (!writeRes.ok && isEncodeOrSizeFailure(writeRes)) {
+        this.safeLog(`failed to encode ProtocolError for "${method}": ${writeRes.message}`, writeRes.error);
+        this.writeFrame({
+          jsonrpc: '2.0',
+          id: entry.id,
+          error: { code: ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
+        });
+      }
+      return;
+    }
+
+    this.safeLog(`request handler for "${method}" failed`, err);
+    this.writeFrame({
+      jsonrpc: '2.0',
+      id: entry.id,
+      error: { code: ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
+    });
+  }
+
+  private handleIncomingNotification(notif: JsonRpcNotification): void {
+    const { method, params } = notif;
+
+    if (method === METHODS.cancel) {
+      this.handleCancelNotification(params);
+      return;
+    }
+
+    if (method === METHODS.initialized) {
+      this.handleInitializedNotification(params);
+      return;
+    }
+
+    if (!this.initialized) {
+      return;
+    }
+
+    if (method === METHODS.exit) {
+      this.terminate('exit');
+    }
+  }
+
+  private handleCancelNotification(params: Record<string, unknown> | undefined): void {
+    if (!isPlainRecord(params) || !isValidRequestId(params.id)) {
+      this.safeLog('ignoring invalid protocol.cancel notification');
+      return;
+    }
+    if (Object.hasOwn(params, 'reason') && params.reason !== undefined && typeof params.reason !== 'string') {
+      this.safeLog('ignoring protocol.cancel notification with non-string reason');
+      return;
+    }
+
+    const entry = this.incomingInFlight.get(params.id);
+    if (entry === undefined || entry.settled) {
+      return;
+    }
+
+    // Mark settled and emit -32800 before aborting the handler signal so the id can be reused immediately.
+    entry.settled = true;
+    this.incomingInFlight.delete(params.id);
+    this.writeFrame({
+      jsonrpc: '2.0',
+      id: entry.id,
+      error: { code: ERROR_CODES.REQUEST_CANCELLED, message: 'Request cancelled' },
+    });
+    try {
+      entry.controller.abort(new ProtocolError(ERROR_CODES.REQUEST_CANCELLED, 'Request cancelled'));
+    } catch (err) {
+      this.safeLog('abort listener threw while cancelling incoming request', err);
+    }
+  }
+
+  private handleInitializedNotification(params: Record<string, unknown> | undefined): void {
+    if (this.initialized || !this.initializeAnswered || this.pendingHandshake === null) {
+      return;
+    }
+
+    if (!isPlainRecord(params) || !Array.isArray(params.grantedCapabilities)) {
+      this.safeLog('ignoring invalid protocol.initialized params');
+      return;
+    }
+
+    const granted: string[] = [];
+    for (const cap of params.grantedCapabilities) {
+      if (typeof cap !== 'string' || !CAPABILITY_RE.test(cap)) {
+        this.safeLog('ignoring protocol.initialized with invalid capability name');
+        return;
+      }
+      granted.push(cap);
+    }
+    granted.sort();
+
+    const info: HandshakeInfo = Object.freeze({
+      gatewayVersion: this.pendingHandshake.gatewayVersion,
+      availableCapabilities: Object.freeze([...this.pendingHandshake.availableCapabilities]),
+      grantedCapabilities: Object.freeze(granted),
+      config: Object.freeze({ ...this.pendingHandshake.config }),
+    });
+    this.handshakeInfo = info;
+
+    if (!this.readySettled) {
+      this.readySettled = true;
+      this.readyResolve(info);
+    }
+
+    if (this.onInitializedCallback !== undefined) {
+      try {
+        const res = this.onInitializedCallback(info);
+        if (isPromiseLike(res)) {
+          void Promise.resolve(res).catch((err) => {
+            this.safeLog('onInitialized callback rejected', err);
+          });
+        }
+      } catch (err) {
+        this.safeLog('onInitialized callback threw', err);
+      }
+    }
+  }
+
+  private handleIncomingSuccess(id: RequestId, result: unknown): void {
+    const pending = this.outgoingInFlight.get(id);
+    if (pending === undefined) {
+      return;
+    }
+    this.settleOutgoingResolve(pending, result);
+  }
+
+  private handleIncomingError(id: RequestId | null, error: JsonRpcErrorObject): void {
+    if (id === null) {
+      return;
+    }
+    const pending = this.outgoingInFlight.get(id);
+    if (pending === undefined) {
+      return;
+    }
+    this.settleOutgoingReject(pending, new ProtocolError(error.code, error.message, error.data));
+  }
+
+  private onOutgoingTimeout(pending: OutgoingRequestEntry): void {
+    if (pending.settled || this.ended) {
+      return;
+    }
+    this.settleOutgoingReject(pending, new ProtocolError(ERROR_CODES.REQUEST_TIMEOUT, 'Request timed out'));
+    this.writeFrame({
+      jsonrpc: '2.0',
+      method: METHODS.cancel,
+      params: { id: pending.id, reason: 'timeout' },
+    });
+  }
+
+  private onOutgoingSignalAbort(pending: OutgoingRequestEntry, signal: AbortSignal): void {
+    if (pending.settled || this.ended) {
+      return;
+    }
+    const timedOut = isTimeoutAbort(signal);
+    const err = timedOut
+      ? new ProtocolError(ERROR_CODES.REQUEST_TIMEOUT, 'Request timed out')
+      : new ProtocolError(ERROR_CODES.REQUEST_CANCELLED, 'Request cancelled');
+    const reason = timedOut ? 'timeout' : 'caller_cancelled';
+    this.settleOutgoingReject(pending, err);
+    this.writeFrame({
+      jsonrpc: '2.0',
+      method: METHODS.cancel,
+      params: { id: pending.id, reason },
+    });
+  }
+
+  private clearOutgoingResources(pending: OutgoingRequestEntry): void {
+    if (pending.timerHandle !== undefined) {
+      this.clock.clearTimeout(pending.timerHandle);
+      pending.timerHandle = undefined;
+    }
+    if (pending.cleanupSignal !== undefined) {
+      pending.cleanupSignal();
+      pending.cleanupSignal = undefined;
+    }
+  }
+
+  private settleOutgoingResolve(pending: OutgoingRequestEntry, value: unknown): void {
+    if (pending.settled) {
+      return;
+    }
+    pending.settled = true;
+    if (this.outgoingInFlight.get(pending.id) === pending) {
+      this.outgoingInFlight.delete(pending.id);
+    }
+    this.clearOutgoingResources(pending);
+    pending.resolve(value);
+  }
+
+  private settleOutgoingReject(pending: OutgoingRequestEntry, err: Error): void {
+    if (pending.settled) {
+      return;
+    }
+    pending.settled = true;
+    if (this.outgoingInFlight.get(pending.id) === pending) {
+      this.outgoingInFlight.delete(pending.id);
+    }
+    this.clearOutgoingResources(pending);
+    pending.reject(err);
+  }
+
+  private terminate(reason: PluginEndReason, error?: Error): void {
+    if (this.ended) {
+      return;
+    }
+    this.ended = true;
+
+    const result: PluginRunResult = error
+      ? { reason, shutdownAcknowledged: this.shutdownAcknowledged, error }
+      : { reason, shutdownAcknowledged: this.shutdownAcknowledged };
+    this.terminalResult = result;
+
+    this.transport?.close();
+
+    const closeErr = new ProtocolError(ERROR_CODES.CONNECTION_CLOSED, `connection closed (${reason})`);
+    for (const pending of [...this.outgoingInFlight.values()]) {
+      this.settleOutgoingReject(pending, closeErr);
+    }
+    this.outgoingInFlight.clear();
+
+    for (const entry of [...this.incomingInFlight.values()]) {
+      entry.settled = true;
+      try {
+        entry.controller.abort(closeErr);
+      } catch (err) {
+        this.safeLog('abort listener threw during connection teardown', err);
+      }
+    }
+    this.incomingInFlight.clear();
+
+    if (!this.readySettled) {
+      this.readySettled = true;
+      const readyErr =
+        reason === 'unsupported_api_version'
+          ? new ProtocolError(ERROR_CODES.UNSUPPORTED_API_VERSION, 'handshake failed: unsupported apiVersion')
+          : new ProtocolError(ERROR_CODES.CONNECTION_CLOSED, `connection closed before handshake completed (${reason})`);
+      this.readyReject(readyErr);
+    }
+
+    const resolve = this.runResolve;
+    this.runResolve = null;
+    resolve?.(result);
+  }
+}
+
+function isEncodeOrSizeFailure(result: WriteResult): boolean {
+  return (
+    !result.ok &&
+    (result.reason === 'encode_error' || result.reason === 'invalid_message' || result.reason === 'frame_too_large')
+  );
+}
+
+/** Internal factory for tests to inject fake clocks, request IDs, or ping overrides without exposing them publicly. */
+export function createPluginWithHooks(options: PluginOptions, hooks: PluginInternalHooks): Plugin {
+  const plugin = new Plugin(options);
+  plugin[INTERNAL_HOOKS_SETTER](hooks);
+  return plugin;
+}
