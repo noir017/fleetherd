@@ -33,8 +33,12 @@ import {
 export interface Facts {
   /** A turn is running or queued there, a question is open, or its background work is still going. */
   busy?: Partial<Record<Post, boolean>>;
-  /** The agent of that desk, on whichever line, is under the quota floor until then (`quotaHold`). */
-  quotaUntil?: Partial<Record<Desk, number>>;
+  /** The agent of that desk (or specific line post) is held for quota until then (`quotaHold` or pool probe coordination). */
+  quotaUntil?: Partial<Record<Post, number>>;
+  /** Pool-level quota hold preventing starting new jobs on a free worker line while the worker's pool is exhausted or being probed. */
+  quotaBeginUntil?: number;
+  /** Pool-level quota hold preventing opening a new picking round while the main agent's pool is exhausted or being probed. */
+  quotaPickUntil?: number;
   /** One of those that do jobs is nearly down to it (`quotaNear`). */
   quotaNear?: boolean;
   /** The project's machine cannot be reached. */
@@ -164,13 +168,13 @@ function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number, j
   const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (over && !inPlace(it));
   // The main topic is put in the project with it, the first time, which would cut off whoever is at something there.
   if (role === 'pick' && it.mainSince === undefined && facts.busy?.main) return { do: 'wait', why: 'busy', role: 'main' };
-  return until(it, turn, owed, facts, now) ?? { do: 'send', gen: owed.gen, role, ...(job ? { n: job.n } : {}), kind: turn.kind, fresh };
+  return until(it, turn, owed, facts, now, job) ?? { do: 'send', gen: owed.gen, role, ...(job ? { n: job.n } : {}), kind: turn.kind, fresh };
 }
 
-function until(it: Iteration, turn: IterateTurn, owed: Pick<IterateLine, 'notBefore' | 'limit'>, facts: Facts, now: number): Step | undefined {
+function until(it: Iteration, turn: IterateTurn, owed: Pick<IterateLine, 'notBefore' | 'limit'>, facts: Facts, now: number, job?: IterateEntry): Step | undefined {
   const { notBefore, limit } = owed;
   if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: limit?.why === 'quota' ? 'quota' : 'retry', role: turn.role, until: notBefore };
-  const quota = facts.quotaUntil?.[turn.role];
+  const quota = facts.quotaUntil?.[postOf(turn.role, lineNo(job))] ?? facts.quotaUntil?.[turn.role];
   if (quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: turn.role, until: quota };
   const quiet = (it.lastSaidAt ?? -Infinity) + ITERATE.nudgeQuietMs;
   if (turn.role === 'main' && turn.kind === 'nudge' && quiet > now) return { do: 'wait', why: 'quiet', until: quiet };
@@ -252,7 +256,7 @@ function nextJob(it: Iteration, facts: Facts, now: number): Step {
   const out = handOut(it, now, facts.tz ?? 'UTC');
   const queued = it.entries.filter((e) => e.state === 'queued');
   const { next } = takenUp(it, out);
-  const quota = facts.quotaUntil?.worker;
+  const quota = facts.quotaBeginUntil ?? facts.quotaUntil?.worker;
   if (next && quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: 'worker', until: quota };
   if (next) return { do: 'begin', n: next.n };
   if (out.budgetUntil !== undefined && out.budgetUntil > now) return { do: 'wait', why: 'budget', until: out.budgetUntil };
@@ -306,6 +310,7 @@ function pickStep(it: Iteration, facts: Facts, now: number): Step {
   const tz = facts.tz ?? 'UTC';
   const budget = budgetUntil(it, tz, now);
   if (budget !== undefined) return { do: 'wait', why: 'budget', until: budget };
+  if (facts.quotaPickUntil !== undefined && facts.quotaPickUntil > now) return { do: 'wait', why: 'quota', role: 'pick', until: facts.quotaPickUntil };
   const looking = lookingOf(it, tz, now);
   const rough = it.entries.filter((e) => e.state === 'rough');
   // What was put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.
@@ -369,4 +374,11 @@ export function quotaResetAt(pools: readonly QuotaPool[], now: number): number |
     .map((p) => p.resetsAt)
     .filter((t): t is number => t !== undefined && t > now);
   return resets.length > 0 ? Math.max(...resets) : undefined;
+}
+
+/** Coordination pool key for an agent: scoped to `agentId`, plus account when readings identify a single account. */
+export function quotaPoolKey(agentId: string, pools: readonly QuotaPool[]): string {
+  const accounts = new Set(pools.map((p) => p.accountKey ?? p.account).filter((a): a is string => Boolean(a)));
+  if (accounts.size === 1) return `${agentId}\0${[...accounts][0]!}`;
+  return agentId;
 }

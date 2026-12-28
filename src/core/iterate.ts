@@ -53,6 +53,8 @@ export const ITERATE = {
   limitSlowAfterMs: 2 * 60 * MINUTE,
   limitSlowMs: 60 * MINUTE,
   limitCapMs: 24 * 60 * MINUTE,
+  /** How long a single quota-recovery probe must run without a limit error before releasing peers in its pool. */
+  quotaProbeConfirmMs: 5 * MINUTE,
   /** How often the project is looked at for the sake of what waits for the person, where nothing else has it looked at. */
   shelfLookMs: 10 * MINUTE,
   /** An agent's quota is nearly down to its floor with so many percent above that, or fewer: then one job is done at a time. */
