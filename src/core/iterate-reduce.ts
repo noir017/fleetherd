@@ -60,7 +60,7 @@ import { canSay, judged, needsCheck, unchecked } from './iterate-check.js';
 import { toPick } from './iterate-due.js';
 import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, tellList, timeEntry, type Brought, type Draft as ListDraft } from './iterate-entries.js';
 import { triedOf } from './iterate-hand-in.js';
-import { byAgent } from './iterate-list.js';
+import { byAgent, type EntryOrigin, type EntrySource } from './iterate-list.js';
 import { landsItself } from './iterate-merging.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { cameIn, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
@@ -99,7 +99,7 @@ export type MergeResult =
 export type IterateEvent =
   // The person's.
   | { type: 'start' }
-  | { type: 'pause' }
+  | { type: 'pause'; note?: string }
   | { type: 'resume' }
   | { type: 'end' }
   /** Do not wait any longer, and look for jobs now, whatever the settings say of that; with a number that job alone goes on. */
@@ -115,16 +115,16 @@ export type IterateEvent =
   | { type: 'direction'; text: string }
   /** The answer to a suggested direction; any other question is put aside. */
   | { type: 'dismiss'; ask: number; agree: boolean }
-  /** One more on the list, in their words; `at`: not to be begun before that. */
-  | { type: 'add'; text: string; at?: number }
+  /** One more on the list, in their words (or already written out); `at`: not to be begun before that. */
+  | { type: 'add'; text?: string; job?: JobText; at?: number; source?: EntrySource; origin?: EntryOrigin }
   /** … said of one that is on it, or taken back. */
   | { type: 'when'; n: number; at: number | null }
   /** Under an id that is there already it is changed. */
   | { type: 'routine'; routine: Omit<IterateRoutine, 'since' | 'last'> }
   | { type: 'routineDrop'; id: string }
-  /** To right before another; `null` for the end. */
-  | { type: 'move'; n: number; before: number | null }
-  | { type: 'cross'; n: number; reason?: string }
+  /** To right before another; `null` for the end; `'first'` for the front. */
+  | { type: 'move'; n: number; before: number | null | 'first' }
+  | { type: 'cross'; n: number; reason?: string; byAgent?: true }
   /** Whether that one is checked: also of one under way, whose check is called off with it. */
   | { type: 'verify'; n: number; need: boolean }
   /** `tz`: the zone the day is counted in; UTC without one. */
@@ -252,8 +252,8 @@ const ON: Handlers = {
     // Otherwise it is a matter of the time.
     if (!d.it.settings.look && !d.it.settings.hours) openPicking(d);
   },
-  pause: (d) => {
-    if (d.it.status === 'running') pause(d, 'person');
+  pause: (d, ev) => {
+    if (d.it.status === 'running') pause(d, 'person', ev.note);
   },
   resume,
   end: (d) => {
@@ -334,7 +334,13 @@ const ON: Handlers = {
     if (ev.agree) setDirection(d, ask.direction, 'main');
     said(d, { at: d.now, text: '', about: { kind: ev.agree ? 'agreed' : 'declined' } });
   },
-  add: (d, ev) => void addEntry(d, { source: 'person', ...asGiven(d.it, ev.text), ...(ev.at !== undefined ? { notBefore: ev.at } : {}) }),
+  add: (d, ev) =>
+    void addEntry(d, {
+      source: ev.source ?? 'person',
+      ...(ev.job ? { job: ev.job } : asGiven(d.it, ev.text ?? '')),
+      ...(ev.at !== undefined ? { notBefore: ev.at } : {}),
+      ...(ev.origin ? { origin: ev.origin } : {}),
+    }),
   bring: (d, ev) => {
     if (d.it.status !== 'ended') bringEntry(d, ev);
   },
@@ -342,9 +348,9 @@ const ON: Handlers = {
   routine: (d, ev) => setRoutine(d, ev.routine),
   routineDrop: (d, ev) => dropRoutine(d, ev.id),
   tell: tellList,
-  move: (d, ev) => void moveEntry(d, ev.n, ev.before === null ? 'last' : { before: ev.before }),
+  move: (d, ev) => void moveEntry(d, ev.n, ev.before === null ? 'last' : ev.before === 'first' ? 'first' : { before: ev.before }),
   cross: (d, ev) => {
-    if (crossEntry(d, ev.n, ev.reason) && ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: ev.n } });
+    if (crossEntry(d, ev.n, ev.reason) && ev.reason && !ev.byAgent) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: ev.n } });
   },
   verify: (d, ev) => {
     const item = d.it.entries.find((e) => e.n === ev.n);

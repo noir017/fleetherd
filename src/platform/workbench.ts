@@ -20,7 +20,7 @@ import type {
   WaitWhy,
 } from '../core/iterate.js';
 import type { IterateHold } from '../core/iterate-due.js';
-import type { EntrySource, EntryState, EntryWait } from '../core/iterate-list.js';
+import type { EntryOrigin, EntrySource, EntryState, EntryWait } from '../core/iterate-list.js';
 import type { BriefStep } from '../core/iterate-record.js';
 import type { IterateSubagentCounts, IterateSubagentItem, IterateSubagentPage } from '../core/iterate-subagents.js';
 import type { DailyTokenUsage, Tally, TotalSpent } from '../core/iterate-tally.js';
@@ -1004,6 +1004,8 @@ export interface IteratePanelEntry {
   at: number;
   /** The scheduled task that brought it; without a name that is deleted. */
   task?: { id: string; name?: string };
+  /** The agent and topic that added it from outside this iteration's own main topic. */
+  origin?: EntryOrigin;
   /** Cut to 200 characters. */
   words?: string;
   touches?: string[];

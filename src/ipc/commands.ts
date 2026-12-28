@@ -303,7 +303,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       ["fleetherd iterate next - <<'EOF'", 'main agent, picking: a job, as what: evidence: done: verify: touches:; next 12 - writes out #12'],
       ["fleetherd iterate decline 12 - <<'EOF'", 'main agent: #12 is not to be done, and why; without a number, something it looked at'],
       ["fleetherd iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:; none - when nothing is worth doing'],
-      ["fleetherd iterate add - <<'EOF'", 'main agent, talking with the person: a job for the list; move 12 before 7 orders it, pause begins nothing new'],
+      ["fleetherd iterate add [--id <id>] [--each] - <<'EOF'", 'add a job (or one per line with --each); move 12 before 7 orders it, pause begins nothing new. Pass --id from outside the iteration'],
       ["fleetherd iterate unneeded - <<'EOF'", 'the agent doing the job: nothing needs changing, and why; without a commit. done - where there are no commits: it is done'],
       ["fleetherd iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
       ['fleetherd iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test', 'the person asked for it: change these settings and no other; new <dir>, start <id> and resume <id> likewise'],
@@ -313,8 +313,8 @@ export const HELP_TOPICS: HelpTopic[] = [
     notes: [
       'An iteration has three agents: the main one talks with the person in the main topic and picks jobs in a topic of their own, a second does a job, a third checks it. The gateway starts each turn with a message that says what is due and how to hand it in; that message is enough, and this page only repeats it.',
       '`next` takes four parts, each starting on a line of its own: `what:` to do, `evidence:` of the problem (something seen, not guessed), `done:` for what it looks like when it is right, `verify:` for how to check it. The agent doing the job is shown the first three; `verify:` goes to the one checking it. A fifth, `touches:`, may be left out: the files and directories it will change, one a line or by commas, from the project\'s root (`src/core/`). Two jobs that change the same place are not done at once. Where the person lets the main agent decide which jobs are checked, `check: not needed, <why>` says that a simple one needs none; anywhere else, or without a reason, that is not taken, and the job is checked. The worker of a job nobody checks is shown `verify:` too. One job a command; for several, run it as often.',
-      '`add` with a sentence puts it on the list to be written out the next time jobs are picked; with the four parts of `next` it is queued as it stands. `decline 12` crosses a job off, with the reason, before it is begun, and only one an agent added: what the person put there only they take away. Without a number its first line says what was looked at and the rest why it is not worth doing, so that nobody looks again.',
-      '`move 12 first`, `last` or `before 7` changes the order jobs are done in. `pause` lets what is under way be finished and begins nothing new; the reason may be left out. Both, and `add`, are for the main topic, where the main agent talks with the person; `next` and `none` are for where it picks.',
+      '`add` with a sentence puts it on the list to be written out the next time jobs are picked; with the four parts of `next` it is queued as it stands; `--each` adds each non-empty line as its own job. `decline 12` crosses a job off, with the reason, before it is begun (entries added by the person or a routine require `delegation.confirm: false` to cross off). Without a number its first line says what was looked at and the rest why it is not worth doing, so that nobody looks again.',
+      '`move 12 first`, `last` or `before 7` changes the order jobs are done in. `pause` lets what is under way be finished and begins nothing new; the reason may be left out. `add`, `move`, `decline` and `pause` work in the main topic, or from another topic with `--id <id>` (following `delegation.confirm`); `next` and `none` are for where it picks.',
       '`ask` takes `question:` and, if there are any, `options:`, one a line. `direction:` last, with the whole new page after it, suggests a change to the direction; it takes effect once the person agrees. An answer reaches the main agent at the start of a later round, so pick something else meanwhile.',
       '`none` takes prose: where you looked, and why none of it is worth doing.',
       '`verdict` is about the commit under check. Put what you saw (a recording, screenshots, command output) into the evidence directory your message names first: a pass with that directory empty is refused. The reason is all the agent fixing it is shown on a redo. What stands under `Notes:`, one a line, goes on the list by itself as small things to be looked at; `none` is none.',
@@ -1297,14 +1297,24 @@ function buildSessions(p: string[], opts: Record<string, unknown>): IpcAction {
  * text must hold is core/iterate-hand-in.ts's to say (parseHandIn, refusalOf), the same for a command and
  * for a block at the end of a reply.
  */
+function readIterateListOpts(action: string, opts: Record<string, unknown>): { id?: string; each?: true } {
+  const id = str(opts.id);
+  const each = opts.each === true;
+  if (id !== undefined && !ITERATE_LIST_ACTIONS.has(action)) throw new Error('--id is for `iterate add`, `move`, `decline` or `pause`');
+  if (id !== undefined && !ITERATE_WORD.test(id)) throw new Error('invalid iteration id; `iterate list` shows them');
+  if (each && action !== 'add') throw new Error('--each is for `iterate add`');
+  return { ...(id ? { id } : {}), ...(each ? { each: true as const } : {}) };
+}
+
 function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
   refuseChannel('iterate', opts);
   const args = p.filter((v): v is string => typeof v === 'string');
   const action = pos(args, 0, 'action').toLowerCase();
   if (opts.all && action !== 'records') throw new Error('--all is for `iterate records`');
+  const listOpts = readIterateListOpts(action, opts);
   const asked = buildAsked(action, args.slice(1), opts);
   if (asked) return asked;
-  const handIn = buildHandIn(action, args.slice(1));
+  const handIn = buildHandIn(action, args.slice(1), listOpts);
   if (handIn) return handIn;
   switch (action) {
     case 'list':
@@ -1390,12 +1400,16 @@ function buildAsked(action: string, args: string[], opts: Record<string, unknown
   return { kind: 'iterate-set', ...(id !== undefined ? { id } : {}), typed };
 }
 
+/** List actions that accept `--id <id>` from outside an iteration's own topic. */
+const ITERATE_LIST_ACTIONS: ReadonlySet<string> = new Set(['add', 'move', 'decline', 'pause']);
+
 /** What an agent of an iteration hands in, or undefined for another action. */
-function buildHandIn(action: string, args: string[]): IpcAction | undefined {
+function buildHandIn(action: string, args: string[], extra: { id?: string; each?: true } = {}): IpcAction | undefined {
   const onStdin = (typed: string): string => `write it on stdin (\`fleetherd iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
+  const meta = { ...(extra.id ? { id: extra.id } : {}), ...(extra.each ? { each: true as const } : {}) };
   const withText = (words: string[], text: string): IpcAction => {
     if (!text.trim()) throw new Error(`iterate ${words.join(' ')} needs its text: ${onStdin(words.join(' '))}`);
-    return { kind: 'iterate-hand-in', words, text };
+    return { kind: 'iterate-hand-in', words, text, ...meta };
   };
   switch (action) {
     case 'next':
@@ -1408,9 +1422,9 @@ function buildHandIn(action: string, args: string[]): IpcAction | undefined {
     case 'unneeded':
       return withText([action], oneText(args));
     case 'pause':
-      return { kind: 'iterate-hand-in', words: [action], text: oneText(args) };
+      return { kind: 'iterate-hand-in', words: [action], text: oneText(args), ...meta };
     case 'move':
-      return buildMove(args);
+      return buildMove(args, meta);
     case 'verdict':
       return buildVerdict(args, onStdin('verdict pass'));
     default:
@@ -1449,10 +1463,10 @@ function buildAimed(action: string, args: string[], withText: (words: string[], 
 }
 
 /** Where to is read with the number, in one place for the command and a block. */
-function buildMove(args: string[]): IpcAction {
+function buildMove(args: string[], meta: { id?: string } = {}): IpcAction {
   const usage = 'iterate move takes a job\'s number and where to: `move 12 first`, `move 12 last` or `iterate move 12 before 7`';
   if (args.length < 2 || args.length > 3 || args.some((a) => !a.trim())) throw new Error(usage);
-  return { kind: 'iterate-hand-in', words: ['move', ...args.map((a) => a.slice(0, 40))], text: '' };
+  return { kind: 'iterate-hand-in', words: ['move', ...args.map((a) => a.slice(0, 40))], text: '', ...meta };
 }
 
 function buildVerdict([word = '', ...rest]: string[], how: string): IpcAction {
@@ -2217,13 +2231,15 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     topic: 'iterate',
     channel: false,
     description:
-      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> (first | last | before <m>) | pause [text] | done <text> | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id] | set [id] [options] | new <dir> [options] | start [id] | resume [id]',
+      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> [--id <id>] | add <text> [--id <id>] [--each] | move <n> (first | last | before <m>) [--id <id>] | pause [text] [--id <id>] | done <text> | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id] | set [id] [options] | new <dir> [options] | start [id] | resume [id]',
     stdin: [
       { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'decline', 'add', 'pause', 'done', 'unneeded', 'page'] },
       { kind: 'positional', index: 2, label: '<text>', actions: ['next', 'decline', 'verdict'] },
       ...[...ITERATE_LONG, 'direction'].map((name) => ({ kind: 'option' as const, key: optionKey(name), flag: `--${name}`, actions: name === 'direction' ? ['new'] : ['set', 'new'] })),
     ],
     options: [
+      { flags: '--id <id>', description: 'add/move/decline/pause: act on this iteration from outside its topic (`iterate list` shows ids)' },
+      { flags: '--each', description: 'add: add each non-empty line as its own job' },
       { flags: '--all', description: 'records: every job, not only the latest 50' },
       { flags: '--host <id>', description: 'new: the machine the project is on, gateway for the gateway\'s own (default: the one your agent runs on)' },
       { flags: '--in-place', description: 'new: do the jobs in the directory itself, which need not be a git repository: no copies, no commits, nothing to merge; waits for the person\'s tap' },

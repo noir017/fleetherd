@@ -515,3 +515,137 @@ describe('`iterate show`', () => {
     expect((await show(at.worker)).withheld).toMatch(/settings/);
   }, LONG);
 });
+
+describe('list operations with --id from another topic', () => {
+  const listAct = (words: string[], text: string, id: string, each?: true): IterateAskedAction =>
+    ({ kind: 'iterate-hand-in', words, text, id, ...(each ? { each: true as const } : {}) }) as unknown as IterateAskedAction;
+
+  it('adds, reorders, declines, and pauses from an unrelated topic without waking the main agent, and persists origin & order', async () => {
+    const { w, d, id } = await drafted();
+    await w.panel.op(id, { op: 'start' });
+    const mainTurnsBefore = w.to('main').length;
+    d.asked.add('notes');
+    d.agents.set('notes', 'alpha');
+
+    // Add in a person-initiated turn -> source 'person', with origin, sorts ahead of agent-added entries.
+    await d.run('notes', listAct(['add'], 'Fix login timeout', id));
+    // Add multiple lines with --each in a non-person turn under confirm: false -> source 'main', with origin.
+    w.service.deps.config.delegation.confirm = false;
+    d.agents.set('nightly', 'beta');
+    await d.run('nightly', listAct(['add'], 'First nightly task\n\nSecond nightly task', id, true));
+    expect(d.cards).toHaveLength(0);
+
+    // Reorder: move #3 (Second nightly task) before #1 (Fix login timeout).
+    await d.run('notes', listAct(['move', '3', 'before', '1'], '', id));
+    // Decline agent-added #2 with reason.
+    await d.run('notes', listAct(['decline', '2'], 'duplicate of #3', id));
+    // Pause with reason.
+    await d.run('notes', listAct(['pause'], 'waiting on deploy', id));
+
+    // Main agent never ran a turn.
+    expect(w.to('main').length).toBe(mainTurnsBefore);
+    expect(w.it.status).toBe('paused');
+    expect(w.it.pause?.note).toBe('waiting on deploy');
+    // Main topic recorded who, source topic link, and changes.
+    expect(w.posts.some((p) => p.includes('alpha') && p.includes('?t=notes') && p.includes('Fix login timeout'))).toBe(true);
+    expect(w.posts.some((p) => p.includes('beta') && p.includes('?t=nightly'))).toBe(true);
+
+    // Persists across restart (refresh).
+    w.boot();
+    const detail = (await w.panel.detail(id))!;
+    expect(detail.entries.map((e) => [e.n, e.source, e.origin])).toEqual([
+      [3, 'main', { agent: 'beta', topic: 'web:main/nightly', thread: 'nightly', title: 'My [notes]' }],
+      [1, 'person', { agent: 'alpha', topic: 'web:main/notes', thread: 'notes', title: 'My [notes]' }],
+    ]);
+    const rec = w.panel.record(id, '2')!;
+    expect(rec).toMatchObject({ outcome: 'declined', note: 'duplicate of #3', words: 'First nightly task' });
+    // Agent's decline reason must not be recorded in it.words ("what the person said").
+    expect(w.it.words.some((word) => word.text.includes('duplicate of #3'))).toBe(false);
+  }, LONG);
+
+  it('honors all three delegation.confirm tiers for non-person turns and external coordination topics', async () => {
+    for (const tier of [true, 'first'] as const) {
+      const { w, d, id } = await drafted();
+      w.service.deps.config.delegation.confirm = tier;
+      // Non-person turn waits for a card under true and 'first'.
+      expect(await d.try('nightly', listAct(['add'], 'From cron', id)), `tier=${String(tier)}`).toBe('card');
+      expect(w.it.entries[0]).toMatchObject({ source: 'main', words: 'From cron' });
+      // Person turn runs at once.
+      d.asked.add('notes');
+      expect(await d.try('notes', listAct(['add'], 'From person turn', id)), `tier=${String(tier)} person`).toBe('now');
+      expect(w.it.entries[1]).toMatchObject({ source: 'person', words: 'From person turn' });
+      // Person-turn entry sorts ahead of non-person entry.
+      const detail = (await w.panel.detail(id))!;
+      expect(detail.entries.map((e) => e.n)).toEqual([2, 1]);
+    }
+
+    // Under false, non-person runs at once, but external coordination topic STILL waits for a card.
+    const { w, d, id } = await drafted();
+    w.service.deps.config.delegation.confirm = false;
+    d.outside.add('ext-root');
+    d.parents.set('ext-sub', 'ext-root');
+    expect(await d.try('nightly', listAct(['add'], 'Auto add', id))).toBe('now');
+    expect(await d.try('ext-sub', listAct(['add'], 'External add', id))).toBe('card');
+  }, LONG);
+
+  it('allows crossing off person and routine entries under confirm: false (with reason & original words), refuses under true/first and in pick', async () => {
+    const { w, d, id } = await drafted();
+    await w.panel.op(id, { op: 'add', text: 'Person job original words' });
+    w.service.deps.store.save({
+      ...w.it,
+      items: 2,
+      entries: [
+        ...w.it.entries,
+        { n: 2, title: 'Nightly routine', state: 'queued', source: 'routine', routine: 'r1', at: w.now, what: 'Run nightly audit', evidence: 'e', done: 'd', verify: 'v', checks: 0, sentBack: 0, conflicts: 0, rechecks: 0 },
+      ],
+    });
+    d.asked.add('notes');
+
+    // Under true and 'first', crossing off person or routine is refused without showing a card.
+    for (const tier of [true, 'first'] as const) {
+      w.service.deps.config.delegation.confirm = tier;
+      expect(await d.try('notes', listAct(['decline', '1'], 'not needed', id))).toMatch(/person/i);
+      expect(await d.try('notes', listAct(['decline', '2'], 'not needed', id))).toMatch(/routine/i);
+      expect(d.cards).toHaveLength(0);
+    }
+
+    // Under false, cross-topic --id can cross off both person and routine entries with reason, keeping original words.
+    w.service.deps.config.delegation.confirm = false;
+    expect(await d.try('notes', listAct(['decline', '1'], 'superseded by #9', id))).toBe('now');
+    expect(await d.try('notes', listAct(['decline', '2'], 'skip tonight', id))).toBe('now');
+    w.boot();
+    expect(w.panel.record(id, '1')).toMatchObject({ outcome: 'declined', note: 'superseded by #9', words: 'Person job original words' });
+    expect(w.panel.record(id, '2')).toMatchObject({ outcome: 'declined', note: 'skip tonight', asked: { what: 'Run nightly audit' } });
+  }, LONG);
+
+  it('refuses begun entries and forbids worker/reviewer/pick (even with own --id), sub-agents, external, plugin, private', async () => {
+    const { w, d, id, at } = await staffed();
+    w.service.deps.config.delegation.confirm = false;
+    d.asked.add('notes');
+    d.asked.add(at.worker);
+    d.asked.add(at.reviewer);
+    d.asked.add(at.pick);
+    d.parents.set('sub-worker', at.worker);
+    d.plugin.add('plug');
+    d.agents.set('priv', 'vault');
+    w.service.deps.config.agents.push({ id: 'vault', harness: 'claude', private: true } as never);
+
+    // Begun entry (#1 is doing/waiting in staffed()) cannot be moved or declined.
+    const begun = w.it.entries.find((e) => e.state === 'doing' || e.state === 'waiting')!.n;
+    expect(await d.try('notes', listAct(['move', String(begun), 'first'], '', id))).toMatch(/under way|finished|begun/i);
+    expect(await d.try('notes', listAct(['decline', String(begun)], 'no', id))).toMatch(/under way|finished|begun/i);
+
+    // Worker, reviewer, pick (even with their own iteration's --id), sub-agent, external, plugin, private are all refused.
+    for (const [thread, ext] of [[at.worker, false], [at.reviewer, false], [at.pick, false], ['sub-worker', false], ['notes', true], ['plug', false], ['priv', false]] as const) {
+      expect(await d.try(thread, listAct(['add'], 'sneak in', id), ext), `${thread} ext=${ext}`).not.toBe('now');
+      expect(d.cards, `${thread} no card`).toHaveLength(0);
+    }
+  }, LONG);
+
+  it('teaches --id in refuse.notHere when called from an unrelated topic without --id', async () => {
+    const { w } = await drafted();
+    await expect(
+      w.service.handle('web#main#unrelated' as ConversationId, { kind: 'iterate-hand-in', words: ['add'], text: 'hello' }, false)
+    ).rejects.toThrow(/--id/);
+  }, LONG);
+});

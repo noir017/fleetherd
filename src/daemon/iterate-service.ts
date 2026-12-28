@@ -1156,7 +1156,7 @@ export class IterateService {
   private refusedByList(it: Iteration, desk: Desk, hand: HandIn): { refused: string; beyond?: true } | undefined {
     if (it.status === 'draft' || (desk !== 'main' && desk !== 'pick')) return undefined;
     const locale = localeOf(this.deps.config);
-    const refused = listRefusal(hand, it.entries, desk === 'main' ? 'chat' : 'pick', locale);
+    const refused = listRefusal(hand, it.entries, desk === 'main' ? 'chat' : 'pick', locale, this.deps.config.delegation.confirm);
     if (refused) return { refused };
     return desk === 'pick' && beyondRoom(it, hand) ? { refused: tIterate(locale, 'refuse.room'), beyond: true } : undefined;
   }
@@ -1209,19 +1209,48 @@ export class IterateService {
     const locale = localeOf(this.deps.config);
     const sits = conversation !== undefined && this.topics.sits(at, conversation);
     if (action.kind === 'iterate-page-write') return this.writePage(conversation, sits ? at : undefined, action.text);
-    const it = at && this.deps.store.get(at.id);
-    if (!at || !it || (at.role === 'main' && !sits)) throw new Error(tIterate(locale, 'refuse.notHere'));
-    // Its verdict was about a job that is over; the one under check now is another's to judge. Nor is a picking open any more once the next has begun.
-    if (!sits && at.role !== 'worker') throw new Error(tIterate(locale, at.role === 'pick' ? 'refuse.notAsked' : 'refuse.noVerdictDue'));
+    const { it, seat } = this.requireHandInSeat(at, sits, locale);
+    if (action.each) return this.takeEach(conversation!, it, seat, action.text);
     const parsed = parseHandIn(action.words, action.text, locale, inPlace(it));
     if (!parsed.ok) throw new Error(parsed.error);
     // The job under way now is another's to say this of.
     if (!sits && parsed.hand.kind === 'unneeded') throw new Error(tIterate(locale, 'refuse.noJobDue'));
-    const taken = await this.accept(it, placeAt(it, at), parsed.hand);
+    const taken = await this.accept(it, placeAt(it, seat), parsed.hand);
     if (taken.refused !== undefined) throw new Error(taken.refused);
     const seen = this.seen.get(conversation!);
     this.seen.set(conversation!, { ...seen, handed: [...(seen?.handed ?? []), parsed.hand] });
     return { text: taken.text };
+  }
+
+  private requireHandInSeat(at: Seat | undefined, sits: boolean, locale: Locale): { it: Iteration; seat: Seat } {
+    const it = at && this.deps.store.get(at.id);
+    if (!at || !it || (at.role === 'main' && !sits)) throw new Error(tIterate(locale, 'refuse.notHere'));
+    // Its verdict was about a job that is over; the one under check now is another's to judge. Nor is a picking open any more once the next has begun.
+    if (!sits && at.role !== 'worker') throw new Error(tIterate(locale, at.role === 'pick' ? 'refuse.notAsked' : 'refuse.noVerdictDue'));
+    return { it, seat: at };
+  }
+
+  private async takeEach(conversation: ConversationId, it: Iteration, at: Seat, raw: string): Promise<IterateTextResult> {
+    const locale = localeOf(this.deps.config);
+    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) throw new Error(tIterate(locale, 'refuse.empty'));
+    const added: number[] = [];
+    const hands: HandIn[] = [];
+    let lastText = '';
+    for (const line of lines) {
+      const parsed = parseHandIn(['add'], line, locale, inPlace(it));
+      if (!parsed.ok) throw new Error(parsed.error);
+      const now = this.deps.store.get(it.id) ?? it;
+      const taken = await this.accept(now, placeAt(now, at), parsed.hand);
+      if (taken.refused !== undefined) throw new Error(taken.refused);
+      added.push((this.deps.store.get(it.id) ?? now).items);
+      hands.push(parsed.hand);
+      lastText = taken.text;
+    }
+    const seen = this.seen.get(conversation);
+    this.seen.set(conversation, { ...seen, handed: [...(seen?.handed ?? []), ...hands] });
+    if (added.length === 1) return { text: lastText };
+    return { text: tIterate(locale, 'took.addedMany', { count: added.length, ids: added.map((n) => `#${n}`).join(', ') }) };
   }
 
   /** Its own page, from the main agent alone, at either of its desks. */

@@ -1,5 +1,5 @@
 import { checkGiven } from './iterate-check.js';
-import { inOrder, type EntrySource } from './iterate-list.js';
+import { inOrder, type EntryOrigin, type EntrySource } from './iterate-list.js';
 import { briefOf, cameIn, kept } from './iterate-record.js';
 import { titleOf } from './iterate-text.js';
 import { askedOf, ITERATE, type IterateEntry, type IterateRecord, type Iteration, type JobText } from './iterate.js';
@@ -33,7 +33,10 @@ export function log(d: Pick<Draft, 'it' | 'records'>, rec: IterateRecord): void 
 const partsOf = ({ what, evidence, done, verify, touches }: JobText): JobText => ({ what, evidence, done, verify, ...(touches?.length ? { touches } : {}) });
 
 /** One more, at the end. With a `job` it is queued; without, it has to be written out first, or is a candidate. It has no `steps` until it is begun, and with them its card. */
-export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string; check?: boolean }): IterateEntry {
+export function addEntry(
+  d: Draft,
+  e: { source: EntrySource; words?: string; job?: JobText; pickedIn?: string; state?: 'candidate'; notBefore?: number; routine?: string; origin?: EntryOrigin; check?: boolean }
+): IterateEntry {
   const { check } = e.check === undefined ? checkGiven(d.it.settings, undefined, e.job?.noCheck) : { check: { need: e.check, by: 'person' as const } };
   const entry: IterateEntry = {
     n: ++d.it.items,
@@ -46,6 +49,7 @@ export function addEntry(d: Draft, e: { source: EntrySource; words?: string; job
     ...(e.pickedIn ? { pickedIn: e.pickedIn } : {}),
     ...(e.notBefore !== undefined ? { notBefore: e.notBefore } : {}),
     ...(e.routine ? { routine: e.routine } : {}),
+    ...(e.origin ? { origin: e.origin } : {}),
     ...(check ? { check } : {}),
     checks: 0,
     sentBack: 0,

@@ -1,3 +1,4 @@
+import type { ConfirmTier } from './confirm.js';
 import { projectPath } from './project-path.js';
 
 /**
@@ -24,6 +25,17 @@ export type EntryState =
 
 export type EntrySource = 'person' | 'main' | 'routine' | 'schedule' | 'check';
 
+/** The agent and topic that put an entry on the list from outside this iteration's own main topic. */
+export interface EntryOrigin {
+  agent: string;
+  /** Topic identifier as shown in sessions/CLI (e.g. `web:main/abc` or platform topic). */
+  topic: string;
+  /** WebUI thread id when the source topic is a WebUI topic, so the queue can open it directly. */
+  thread?: string;
+  /** Source topic title at the time the entry was added, when known. */
+  title?: string;
+}
+
 export interface EntryBase {
   /** Its number, from when it came on the list to its record. */
   n: number;
@@ -44,6 +56,8 @@ export interface EntryBase {
   placed?: true;
   /** The routine it comes from. */
   routine?: string;
+  /** The agent and topic that added it from outside this iteration's own main topic. */
+  origin?: EntryOrigin;
   /** What was said of this one's check, and by whom: `needsCheck` (iterate-check.ts) says what comes of it. */
   check?: { need: boolean; by: 'person' | 'main'; why?: string };
 }
@@ -265,13 +279,22 @@ export function handedOut(entries: readonly EntryBase[], facts: HandOutFacts): {
   return {};
 }
 
+const canCross = (who: 'person' | 'chat' | 'pick', entry: Pick<EntryBase, 'source' | 'state'>, confirm: ConfirmTier): boolean =>
+  who === 'person' || (who === 'chat' && confirm === false) || byAgent(entry) || entry.source === 'schedule';
+
 /**
  * Who may do what to the list (security invariant 6): `person` is the page, `chat` the main agent in its
- * own topic, `pick` the agent picking. An agent crosses off only what an agent added, or a
- * scheduled task brought and there is nothing to do about. `verify`: say whether
+ * own topic (or an unrelated agent with `--id`), `pick` the agent picking. Under `confirm !== false`, an
+ * agent crosses off only what an agent added or a scheduled task brought; when `confirm === false`, `chat`
+ * may also cross off person/routine entries (never begun ones; `pick` still cannot). `verify`: say whether
  * one is checked, also while it is being done.
  */
-export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cross' | 'pause' | 'verify', entry?: Pick<EntryBase, 'source' | 'state'>): boolean {
+export function mayDo(
+  who: 'person' | 'chat' | 'pick',
+  act: 'add' | 'move' | 'cross' | 'pause' | 'verify',
+  entry?: Pick<EntryBase, 'source' | 'state'>,
+  confirm: ConfirmTier = true
+): boolean {
   const begun = entry?.state === 'doing' || entry?.state === 'waiting';
   switch (act) {
     case 'add':
@@ -281,7 +304,7 @@ export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cr
     case 'move':
       return who !== 'pick' && !begun;
     case 'cross':
-      return entry !== undefined && !begun && (who === 'person' || byAgent(entry) || entry.source === 'schedule');
+      return entry !== undefined && !begun && canCross(who, entry, confirm);
     case 'verify':
       return who === 'person' && entry !== undefined && entry.state !== 'waiting';
     default: {

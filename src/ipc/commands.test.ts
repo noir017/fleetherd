@@ -858,6 +858,21 @@ describe('iterate <action> [arg] [text]', () => {
     for (const args of [['show', 'a1b2c3'], ['start', 'a1b2c3'], ['pause'], ['add', 'x'], ['list']]) expect(() => iterate(args, { lines: '2' }), args.join()).toThrow(/--lines does not apply to `iterate \w+`/);
   });
 
+  it('passes --id on add, move, decline, pause and --each on add, and refuses them elsewhere', () => {
+    expect(iterate(['add', 'fix the footer'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-hand-in', words: ['add'], text: 'fix the footer', id: 'a1b2c3' });
+    expect(iterate(['add', 'one\ntwo'], { id: 'a1b2c3', each: true })).toEqual({ kind: 'iterate-hand-in', words: ['add'], text: 'one\ntwo', id: 'a1b2c3', each: true });
+    expect(iterate(['move', '2', 'first'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-hand-in', words: ['move', '2', 'first'], text: '', id: 'a1b2c3' });
+    expect(iterate(['move', '2', 'before', '1'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-hand-in', words: ['move', '2', 'before', '1'], text: '', id: 'a1b2c3' });
+    expect(iterate(['decline', '2', 'out of scope'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-hand-in', words: ['decline', '2'], text: 'out of scope', id: 'a1b2c3' });
+    expect(iterate(['pause', 'waiting on deploy'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-hand-in', words: ['pause'], text: 'waiting on deploy', id: 'a1b2c3' });
+    expect(iterate(['pause'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-hand-in', words: ['pause'], text: '', id: 'a1b2c3' });
+    expect(parseIpcRequest({ token: 't', action: iterate(['add', 'a\nb'], { id: 'a1b2c3', each: true }) })).toMatchObject({ ok: true });
+    for (const args of [['next', 'what: x'], ['verdict', 'pass', 'ok'], ['done', 'ok'], ['unneeded', 'ok'], ['ask', 'q?'], ['none', 'ok'], ['set', 'a1b2c3'], ['list']]) {
+      expect(() => iterate(args, { id: 'a1b2c3' }), args.join()).toThrow(/--id/);
+    }
+    for (const args of [['move', '1', 'first'], ['decline', '1', 'why'], ['pause'], ['next', 'what: x']]) expect(() => iterate(args, { each: true }), args.join()).toThrow(/--each/);
+  });
+
   it('has a page for whoever changes one the first time: every option, what it takes, an example, and who may', () => {
     const page = renderHelpCommand('iterate', 'set')!;
     for (const flag of ['name', 'main', 'worker', 'reviewer', 'look', 'look-max', 'hours', 'lines', 'verify', 'merge', 'only', 'work-rules', 'check-rules', 'setup', 'checks', 'after', 'after-auto', 'card-at', 'quota-floor']) {

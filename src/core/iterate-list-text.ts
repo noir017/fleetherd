@@ -83,7 +83,7 @@ function wordsOf(e: ListedEntry): string {
  * log or a page that was fetched: it is said to be that, and nothing in it ends the block it is in.
  */
 function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say, whole: ReadonlySet<number> | undefined): string {
-  const by = e.source === 'main' || e.source === 'check' ? '' : t('jobs.by', { who: whoText(e, o, t) });
+  const by = (e.source === 'main' || e.source === 'check') && !e.origin ? '' : t('jobs.by', { who: whoText(e, o, t) });
   const wait = whole && e.state === 'queued' && !waitsItself(e, all, o) ? '' : waitText(e, all, o, t);
   const facts = [by, placesText(e, t), wait, shelfText(e, t), checkText(e, o, t)].filter(Boolean).join(t('jobs.sep'));
   const named = facts ? t('jobs.line', { n: e.n, title: e.title, facts }) : `#${e.n} ${e.title}`;
@@ -99,7 +99,11 @@ function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, 
 
 /** Of what a scheduled task brought, which one it was and when: the title is another once it is written out. */
 const whoText = (e: ListedEntry, o: ListOptions, t: Say): string =>
-  e.task === undefined ? t(`jobs.who.${e.source}`) : t('jobs.who.task', { id: e.task, at: formatInZone(e.at, o.tz) });
+  e.origin
+    ? t('jobs.who.agent', { agent: e.origin.agent, topic: e.origin.title ?? e.origin.topic })
+    : e.task === undefined
+      ? t(`jobs.who.${e.source}`)
+      : t('jobs.who.task', { id: e.task, at: formatInZone(e.at, o.tz) });
 
 const waitsItself = (e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): boolean => ['time', 'entry', 'alone'].includes(waitOf(e, all, o.facts)?.why ?? '');
 
