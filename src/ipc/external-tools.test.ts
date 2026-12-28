@@ -526,4 +526,58 @@ describe('externalAction: iterate', () => {
       action: { kind: 'iterate-show', id: 'z9y8x7' },
     });
   });
+
+  it('strips CLI-only syntax (stdin, empty-string clear, and --flag hints) from the MCP description and options', () => {
+    const def = externalToolDefinition('iterate', trusted) as {
+      description: string;
+      inputSchema: { properties: Record<string, { description?: string }> };
+    };
+    const allTexts = [def.description, ...Object.values(def.inputSchema.properties).map((p) => p.description ?? '')];
+    for (const text of allTexts) {
+      expect(text).not.toMatch(/\bstdin\b/i);
+      expect(text).not.toContain('""');
+      expect(text).not.toMatch(/;\s*;|;\s*$|;\s*\(/);
+    }
+
+    expect(def.inputSchema.properties.only?.description).toBe(
+      'set/new: the only files and directories a job may change, by commas; use clear: ["only"] for the whole project'
+    );
+    expect(def.inputSchema.properties.direction?.description).toBe(
+      'new: what it is to work towards, at most 8000 characters (default: its main agent drafts it)'
+    );
+    expect(def.inputSchema.properties.workRules?.description).toBe('set/new: what every job has to keep to');
+    expect(def.inputSchema.properties.checkRules?.description).toBe('set/new: what every check has to do');
+    expect(def.inputSchema.properties.checks?.description).toBe(
+      "set/new: the project's own checks (types, lint, tests), one command a line, run before anything goes in; waits for the person's tap"
+    );
+    expect(def.inputSchema.properties.after?.description).toBe(
+      "set/new: run once what the person took is in, such as a deployment; waits for the person's tap"
+    );
+
+    expect(def.description).not.toMatch(/--(?:id|each|all)\b/);
+    expect(def.description).toContain('Pass id, each, and all as separate parameters, not in args');
+    expect(def.description).toContain('id: decline/add/move/pause/accept/refuse/back/skip/go/after');
+    expect(def.description).toContain('each: add');
+    expect(def.description).toContain('all: records');
+  });
+
+  it('automatically strips - reads stdin from a newly added iterate option', () => {
+    const base = REVERSE_COMMANDS.find((s) => s.usage.split(' ')[0] === 'iterate')!;
+    const extended = {
+      ...base,
+      description: `${base.description} | future <text> [--id <id>]`,
+      options: [
+        ...base.options,
+        { flags: '--extra-notes <text>', description: "set/new: extra notes for every job; - reads stdin; waits for the person's tap" },
+      ],
+    };
+    const def = iterateToolDefinition(extended) as {
+      description: string;
+      inputSchema: { properties: Record<string, { description?: string }> };
+    };
+    expect(def.inputSchema.properties.extraNotes?.description).toBe("set/new: extra notes for every job; waits for the person's tap");
+    expect(def.description).not.toContain('--id');
+    expect(def.description).toContain('future <text>');
+    expect(def.description).toContain('/future');
+  });
 });

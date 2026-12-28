@@ -799,14 +799,55 @@ function splitTopLevelPipes(text: string): string[] {
   return parts;
 }
 
+function formatNameList(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
+function stripActionFlags(part: string, flagActions: Map<string, string[]>): string {
+  const verb = part.split(/\s+/)[0] ?? '';
+  const cleaned = part.replace(/\s*\[--([a-z0-9-]+)(?:\s+[^\]]+)?\]/g, (_, rawFlag: string) => {
+    const key = rawFlag.replace(/-([a-z])/g, (__, c: string) => c.toUpperCase());
+    const verbs = flagActions.get(key) ?? [];
+    if (verb && !verbs.includes(verb)) verbs.push(verb);
+    flagActions.set(key, verbs);
+    return '';
+  });
+  return cleaned.trim();
+}
+
+function iterateOptionDescription(key: string, raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  return raw
+    .replace(/;\s*`?-`?\s+reads stdin(?=[;\s.(]|$)/gi, '')
+    .replace(/\s*\(`?-`?\s+reads stdin\)/gi, '')
+    .replace(/`?-`?\s+reads stdin;\s*/gi, '')
+    .replace(/,?\s*`?-`?\s+reads stdin\b/gi, '')
+    .replace(/;\s*""\s+for\b/g, `; use clear: [${JSON.stringify(key)}] for`)
+    .replace(/""/g, `clear: [${JSON.stringify(key)}]`)
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 function iterateDescription(raw: string): string {
   const colon = raw.indexOf(': ');
   const head = colon >= 0 ? raw.slice(0, colon) : raw;
-  const actions = colon >= 0 ? splitTopLevelPipes(raw.slice(colon + 2)).filter((part) => !blockedIterateAction(part)) : [];
+  const flagActions = new Map<string, string[]>();
+  const actions =
+    colon >= 0
+      ? splitTopLevelPipes(raw.slice(colon + 2))
+          .filter((part) => !blockedIterateAction(part))
+          .map((part) => stripActionFlags(part, flagActions))
+      : [];
   const summary = actions.length ? `${head}: ${actions.join(' | ')}` : head;
+  const flagSummary = flagActions.size
+    ? `Pass ${formatNameList([...flagActions.keys()])} as separate parameters, not in args (${[...flagActions.entries()].map(([k, verbs]) => `${k}: ${verbs.join('/')}`).join('; ')}). `
+    : 'Pass id, each, and all as separate parameters, not in args. ';
   return (
     `${summary}. ` +
     'Pass topic (the hosted topic you are in; tasks list without a topic shows it) and positional arguments after action in args as a string array. ' +
+    flagSummary +
     'To clear a setting on set (such as only, workRules, checkRules, setup, checks, after), list its name in clear; empty strings on other parameters are ignored. ' +
     'Hand-in actions are not offered here; end your reply with a fenced code block instead.'
   );
@@ -840,7 +881,7 @@ export function iterateToolDefinition(spec: ReverseCommandSpec = iterateSpec()):
     const key = optionKey(opt);
     properties[key] = {
       type: isSwitch(opt) ? 'boolean' : 'string',
-      description: opt.description,
+      description: iterateOptionDescription(key, opt.description),
     };
   }
   return {
