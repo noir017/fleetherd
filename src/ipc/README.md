@@ -32,7 +32,7 @@ This module imports nothing from the project except `types.ts` and `legacy-name.
 |---|---|
 | `commands.ts` | `REVERSE_COMMANDS` — the single source of truth for the command catalog |
 | `tools.ts` | `NATIVE_TOOLS` — the commands an agent also gets as native tools, as views of their specs |
-| `external-tools.ts` | The external MCP entrance's two tools (`skills` read-only, `tasks`), as views of the same specs |
+| `external-tools.ts` | The external MCP entrance's tools (`skills`, `tasks`, `sessions`, `fetch_file`, and trusted-only `schedule`, `send_file`, `messages`, `gateway`, `iterate`), as views of the same specs |
 | `mcp-rpc.ts` | MCP's JSON-RPC half (initialize, ping, tools/list, tools/call), shared by `fleetherd mcp` on stdio and the external entrance over HTTP |
 | `protocol.ts` | The `IpcAction` union + its zod validation schema |
 | `server.ts` | Daemon-side socket server |
@@ -181,7 +181,7 @@ hold, and who may give it now, is `core/iterate-hand-in.ts` (`parseHandIn`, `ref
 cannot run commands ends its reply with a block holding the same words and text. The messages those
 agents are sent show the command (`core/i18n/iterate.ts`); `commands/reverse-cli.test.ts` parses every
 one of them, so the two cannot drift. Not a native tool: only the agents of an iteration need it, and each is told in the
-message that starts its turn. Not offered to the external entrance.
+message that starts its turn. Offered to the external entrance only for `trusted: true` callers granted `iterate` on a `hosted` topic, excluding the six hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`).
 
 A number after `next` or `decline` is the entry it is about, and only where a text follows it. `move` has all it
 says in its words, so `words` holds up to four, and `pause` may come without a text. In a block the same line is read by
@@ -230,6 +230,15 @@ session) and `task-verdict` is no action; `handleExternal` refuses both too.
 The calls do not cross the socket: the entrance is in the daemon, so it calls the handlers directly
 (`daemon/external-calls.ts`). The trust boundary there is the caller's bearer token and the topics
 it opened, not a conversation's turn token.
+
+Trusted callers (`trusted: true`) may additionally be granted `schedule`, `send_file`, `messages`,
+`gateway`, and `iterate`. `iterate` is built directly from `REVERSE_COMMANDS`'s `iterate` spec
+without hardcoding an action enum, taking `topic` (required, must be a `hosted` topic matching
+`agents:`), `action`, `args` (string array for multi-argument and multiline actions), `clear` (on
+`set`, to clear optional settings while empty strings on other parameters are ignored), and all
+non-`cliOnly` command options. The six hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`,
+`verdict`) are excluded from its description and refused in both `external-tools.ts` and
+`daemon/external-calls.ts` because agents behind one caller share a single token.
 
 ### How it got here
 
