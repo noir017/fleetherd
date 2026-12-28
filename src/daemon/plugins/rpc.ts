@@ -109,6 +109,7 @@ function makeAbortError(signal: AbortSignal, method: string): PluginRpcError {
   }
   return new PluginRpcError(PROTOCOL_ERROR_CODES.REQUEST_CANCELLED, `request cancelled: ${method}`);
 }
+
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
     value !== null &&

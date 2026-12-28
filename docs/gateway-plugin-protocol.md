@@ -69,7 +69,8 @@ error, it exits with a non-zero status code.
 ### Handshake
 
 1. **Gateway initiates**: After spawning the plugin process, the gateway sends the first request,
-   `protocol.initialize`:
+   `protocol.initialize` (`capabilities.available` only includes capabilities declared in the
+   plugin's manifest):
    ```json
    {
      "jsonrpc": "2.0",
