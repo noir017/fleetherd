@@ -732,3 +732,43 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     ]);
   });
 });
+
+describe('finished job strip before workbench-extras loads', () => {
+  it('shows bypassed, legacy, and unchecked-rejected wording from the initial bundle without leaking raw i18n keys', async () => {
+    const inPlaceRow = { ...ROW, project: { dir: '/srv/book' } } as unknown as IteratePanelRow;
+    const cases: Array<[Record<string, unknown>, string, string]> = [
+      [{ key: '33', at: 1_000, outcome: 'landed', title: 'Name the file', delivery: 'none', verification: 'none', decision: 'bypassed' }, 'Over · Manually bypassed (not delivered)', '已经结束 · 人工放行（未交付）'],
+      [{ key: '33', at: 1_000, outcome: 'landed', title: 'Name the file', delivery: 'delivered', verification: 'none', decision: 'bypassed' }, 'Over · Manually bypassed (not verified)', '已经结束 · 人工放行（未通过验收）'],
+      [{ key: '33', at: 1_000, outcome: 'landed', title: 'Name the file' }, 'Over · Historical result needs check', '已经结束 · 历史结果待核对'],
+      [{ key: '33', at: 1_000, outcome: 'rejected', title: 'Name the file', unchecked: true }, "Over · Failed the project's checks", '已经结束 · 项目自己的检查没过'],
+    ];
+    for (const [record, enWant, zhWant] of cases) {
+      for (const [locale, want] of [['en', enWant], ['zh-CN', zhWant]] as const) {
+        const h = await open({
+          url: `http://localhost:8787/?t=${WORK}`,
+          width: 1280,
+          history: true,
+          extras: LAZY,
+          storage: { fh_lang: locale },
+          replies: {
+            '/api/iterate/records?id=abc123': { records: [record], more: false },
+          },
+        });
+        win = h.window as unknown as Window;
+        await h.emit(sync(WORK, [message('w1', '<p>done</p>')], [], {
+          topics: [
+            topic(PLAIN, 'Login page'),
+            topic(MAIN, 'Iteration · sample-app', { iterate: { id: 'abc123', role: 'main', row: inPlaceRow } }),
+            topic(WORK, 'Job 33: Name the file', { parent: MAIN, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } }),
+          ],
+          tv: 1,
+        }));
+        const stripState = (): string => h.doc.querySelector('#iterate-strip .it-state')?.textContent?.trim() ?? '';
+        await until('finished job strip shows outcome', () => stripState().includes(' · '));
+        expect(stripState()).toBe(want);
+        expect(stripState()).not.toMatch(/\b(?:iter|iterate)\./);
+        expect(h.calls.filter((c) => c.path.includes('iterate/records'))).toHaveLength(1);
+      }
+    }
+  });
+});

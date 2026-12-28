@@ -1,4 +1,4 @@
-import type { Outcome, Role } from '../../../../../core/iterate.js';
+import type { Role } from '../../../../../core/iterate.js';
 import { interpretRecord, type OutcomeSubject, type RecordKind } from '../../../../../core/iterate-outcome.js';
 import type { IterateMark, IteratePanelLine, IteratePanelRow } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
@@ -230,11 +230,6 @@ const DONE = {
 /** Where the job of a topic stands, or in the main topic the iteration. */
 export function iterateStateHere({ row, done }: IterateHere, now: number): { tone: IterateTone; text: string } {
   return done ? { tone: DONE[done.state].tone, text: trOn(row.project.branch, DONE[done.state].text) } : iterateState(row, now);
-}
-
-/** What came of a job, or of a round without one. */
-export function iterateOutcome(outcome: Outcome, branch: string | undefined): string {
-  return trOn(branch, `iter.out.${outcome}`);
 }
 
 const KIND_OUTCOME_LABEL: Readonly<Record<RecordKind, { key: MessageKey; onBranch?: true }>> = {

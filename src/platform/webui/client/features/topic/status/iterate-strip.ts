@@ -1,11 +1,11 @@
-import type { Outcome } from '../../../../../../core/iterate.js';
+import type { OutcomeSubject } from '../../../../../../core/iterate-outcome.js';
 import { icon } from '../../../../icons.js';
 import { addDisposableListener } from '../../../base/dom.js';
 import type { Disposable } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import type { IterateButton } from '../../iterate/types.js';
-import { iterateCanGo, iterateFor, iterateGo, type IterateHere, iterateJob, iterateOutcome, iterateStateHere, iterateWaiting } from '../../iterate/words.js';
+import { iterateCameTo, iterateCanGo, iterateFor, iterateGo, type IterateHere, iterateJob, iterateStateHere, iterateWaiting } from '../../iterate/words.js';
 
 export const ITERATE_TICK_MS = 15_000;
 
@@ -27,7 +27,7 @@ export interface IterateStripDeps {
   readonly getTopic: () => string;
   readonly hereOf: (topicId: string) => IterateHere | undefined;
   /** What came of a job that is over, from the iteration's records; undefined when they do not say yet. */
-  readonly outcomeOf: (id: string, job: number) => Promise<Outcome | undefined>;
+  readonly outcomeOf: (id: string, job: number) => Promise<OutcomeSubject | undefined>;
   readonly actions: IterateStripActions;
 }
 
@@ -47,12 +47,12 @@ function doneHtml({ n, name }: NonNullable<IterateHere['done']>): string {
  * The strip over the composer in an iteration's topics: the job, where it stands, for how long, and
  * what waits. In the topic of a finished job it is about that one, not the one under way.
  */
-export function iterateStripHtml(here: IterateHere, topicId: string, now: number, outcome?: Outcome): string {
+export function iterateStripHtml(here: IterateHere, topicId: string, now: number, outcome?: OutcomeSubject): string {
   const { row, done } = here;
   const state = iterateStateHere(here, now);
   const running = row.status === 'running';
   const took = done ? '' : iterateFor(row, now);
-  const since = took ? ` · <span class="it-since">${text(took)}</span>` : outcome ? ` · ${text(iterateOutcome(outcome, row.project.branch))}` : '';
+  const since = took ? ` · <span class="it-since">${text(took)}</span>` : outcome ? ` · ${text(iterateCameTo(outcome, row.project.branch))}` : '';
   const job = iterateJob(row);
   const what = done ? doneHtml(done) : row.item && job ? `<b>${text(job)}</b> ${text(row.item.title)}` : `<b>${text(row.name)}</b>`;
   // A job's topics are for watching: from there a person goes back to the main one.
@@ -84,13 +84,13 @@ export function createIterateStrip(deps: IterateStripDeps): IterateStrip {
   let gone = false;
 
   /** By iteration and job: when it was asked for, and what came of it. */
-  const outcomes = new Map<string, { at: number; is?: Outcome }>();
-  const outcomeOf = ({ row, done }: IterateHere): Outcome | undefined => {
+  const outcomes = new Map<string, { at: number; is?: OutcomeSubject }>();
+  const outcomeOf = ({ row, done }: IterateHere): OutcomeSubject | undefined => {
     if (done?.state !== 'over' || done.n === undefined) return undefined;
     const key = `${row.id}/${done.n}`;
     const known = outcomes.get(key);
     if (known && (known.is || deps.now() - known.at < ITERATE_TICK_MS)) return known.is;
-    const asked: { at: number; is?: Outcome } = { at: deps.now() };
+    const asked: { at: number; is?: OutcomeSubject } = { at: deps.now() };
     outcomes.set(key, asked);
     void deps.outcomeOf(row.id, done.n).then(
       (is) => {

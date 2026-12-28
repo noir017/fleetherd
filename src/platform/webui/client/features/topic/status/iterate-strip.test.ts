@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IteratePanelRow } from '../../../../../workbench.js';
-import type { Outcome } from '../../../../../../core/iterate.js';
+import type { OutcomeSubject } from '../../../../../../core/iterate-outcome.js';
 import { setLocale } from '../../../i18n/index.js';
 import { type IterateHere, iterateHere } from '../../iterate/words.js';
 import { createIterateStrip, ITERATE_TICK_MS, type IterateStrip } from './iterate-strip.js';
@@ -31,7 +31,7 @@ function setup(row: IteratePanelRow | null = ROW, topic = 't1') {
   const el = document.getElementById('strip')!;
   const input = document.querySelector('textarea')!;
   const page: { row: IteratePanelRow | null; topic: string; done?: IterateHere['done'] } = { row, topic };
-  const outcomeOf = vi.fn(async (): Promise<Outcome | undefined> => undefined);
+  const outcomeOf = vi.fn(async (): Promise<OutcomeSubject | undefined> => undefined);
   const actions = { open: vi.fn(), op: vi.fn(), menu: vi.fn(), goTopic: vi.fn() };
   strip = createIterateStrip({ el, doc: document, now: () => Date.now(), getTopic: () => page.topic, hereOf: () => (page.row ? { row: page.row, ...(page.done ? { done: page.done } : {}) } : undefined), input, outcomeOf, actions });
   strip.sync();
@@ -157,7 +157,10 @@ describe('the strip over the composer', () => {
   it('says what came of one that is over, asked of the records until they know', async () => {
     const h = setup(ROW, 't7');
     h.page.done = done('over');
-    h.outcomeOf.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined).mockResolvedValue('landed');
+    h.outcomeOf
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValue({ outcome: 'landed', delivery: 'delivered', verification: 'passed' });
     const state = (): string | null | undefined => h.el.querySelector('.it-state')?.textContent;
     for (const calls of [1, 1, 2, 3]) {
       if (calls > 1) await vi.advanceTimersByTimeAsync(ITERATE_TICK_MS);
@@ -218,5 +221,33 @@ describe('the strip over the composer', () => {
     expect(h.el.textContent).toContain('第 9 件');
     expect(h.el.textContent).toContain('正在验收 · 26 分钟');
     expect(h.el.textContent).toContain('3 件待收');
+  });
+
+  it('uses record-level outcome wording for manual bypass, legacy unverified, and normal completion', async () => {
+    const inPlaceRow: IteratePanelRow = { ...ROW, project: { dir: '/srv/book' } };
+    const cases: Array<[string, IteratePanelRow, OutcomeSubject, string, string]> = [
+      ['bypassed undelivered (in-place)', inPlaceRow, { outcome: 'landed', delivery: 'none', verification: 'none', decision: 'bypassed' }, 'Over · Manually bypassed (not delivered)', '已经结束 · 人工放行（未交付）'],
+      ['bypassed unverified (branched)', ROW, { outcome: 'landed', delivery: 'delivered', verification: 'none', decision: 'bypassed' }, 'Over · Manually bypassed (not verified)', '已经结束 · 人工放行（未通过验收）'],
+      ['legacy unverified', inPlaceRow, { outcome: 'landed' }, 'Over · Historical result needs check', '已经结束 · 历史结果待核对'],
+      ['normal landed (branched)', ROW, { outcome: 'landed', delivery: 'delivered', verification: 'passed' }, 'Over · In main', '已经结束 · 已进 main'],
+      ['normal done (in-place)', inPlaceRow, { outcome: 'landed', delivery: 'delivered', verification: 'waived', unchecked: true }, 'Over · Done', '已经结束 · 做完了'],
+      ['refused', ROW, { outcome: 'refused' }, 'Over · You declined it', '已经结束 · 你没收'],
+      ['rejected', ROW, { outcome: 'rejected' }, 'Over · Failed the check', '已经结束 · 检查没过'],
+      ['rejected unchecked', ROW, { outcome: 'rejected', unchecked: true }, "Over · Failed the project's checks", '已经结束 · 项目自己的检查没过'],
+      ['empty', ROW, { outcome: 'empty' }, 'Over · Nothing changed', '已经结束 · 没改出东西'],
+    ];
+    for (const [_name, row, record, enWant, zhWant] of cases) {
+      setLocale('en');
+      const h = setup(row, 't7');
+      h.page.done = done('over');
+      h.outcomeOf.mockResolvedValueOnce(record);
+      h.strip.sync();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.el.querySelector('.it-state')?.textContent).toBe(enWant);
+      setLocale('zh-CN');
+      h.strip.repaint();
+      expect(h.el.querySelector('.it-state')?.textContent).toBe(zhWant);
+      h.strip.dispose();
+    }
   });
 });
