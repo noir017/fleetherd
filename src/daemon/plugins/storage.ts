@@ -143,9 +143,9 @@ export function ensureSafePluginDir(
     if (!stat.isDirectory()) {
       throw new Error(`expected directory at plugin data path: ${current}`);
     }
-    if ((stat.mode & 0o777) !== 0o700) {
+    if ((stat.mode & 0o077) !== 0) {
       try {
-        fs.chmodSync(current, 0o700);
+        fs.chmodSync(current, stat.mode & 0o700);
       } catch {
         // Best-effort permission tightening.
       }

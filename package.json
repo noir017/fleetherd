@@ -26,7 +26,7 @@
     "test:remote": "node scripts/build-remote.mjs --check",
     "test:sdk-go": "node scripts/test-sdk.mjs go",
     "test:sdk-ts": "node scripts/test-sdk.mjs ts",
-    "test:plugins": "node scripts/test-sdk.mjs build-examples && vitest run --project plugins",
+    "test:plugins": "node scripts/test-sdk.mjs plugins",
     "dev": "tsx src/cli.ts",
     "dev:watch": "tsx watch src/cli.ts start",
     "stop": "node scripts/stop.mjs",

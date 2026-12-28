@@ -42,9 +42,13 @@ export interface GatewayHandle {
   readonly port: number;
   readonly secret: string;
   readonly rootDir: string;
+  readonly homeDir: string;
   readonly workDir: string;
+  readonly attachmentsDir: string;
+  readonly configPath: string;
   readonly modeFile: string;
   readonly promptLogFile: string;
+  pid(): number | undefined;
   setMode(mode: FakeAgentMode): void;
   readLogs(): string;
   /** The same gateway, port and state in a new process. */
@@ -81,7 +85,7 @@ function registerProcessCleanup(): void {
   });
 }
 
-function findFreePort(): Promise<number> {
+export function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.unref();
@@ -99,7 +103,7 @@ function findFreePort(): Promise<number> {
 }
 
 // Strip FLEETHERD_* and TALKCODE_* so the isolated daemon never inherits a live agent's environment.
-function buildIsolatedEnv(
+export function buildIsolatedEnv(
   homeDir: string,
   configPath: string,
   extraEnv?: Readonly<Record<string, string>>
@@ -142,7 +146,7 @@ function initSampleGitRepo(workDir: string): void {
   fs.writeFileSync(path.join(workDir, 'src', 'sample.ts'), 'export const value = 2;\n');
 }
 
-function buildConfigYaml(params: {
+export function buildConfigYaml(params: {
   port: number;
   secret: string;
   title: string;
@@ -227,7 +231,7 @@ function buildConfigYaml(params: {
   ].join('\n');
 }
 
-async function waitForReady(
+export async function waitForReady(
   baseUrl: string,
   child: ChildProcess,
   getLogs: () => string,
@@ -249,7 +253,7 @@ async function waitForReady(
   throw new Error(`Gateway did not become ready at ${baseUrl} within ${timeoutMs}ms:\n${getLogs()}`);
 }
 
-async function stopChild(child: ChildProcess): Promise<void> {
+export async function stopChild(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null) return;
   await new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
@@ -353,9 +357,13 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
     port,
     secret,
     rootDir,
+    homeDir,
     workDir,
+    attachmentsDir,
+    configPath,
     modeFile,
     promptLogFile,
+    pid: () => tracked.child.pid,
     setMode: (mode: FakeAgentMode) => fs.writeFileSync(modeFile, mode),
     readLogs,
     restart,
