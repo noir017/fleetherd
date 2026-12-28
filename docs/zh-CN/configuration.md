@@ -2,7 +2,8 @@
 
 [English](../configuration.md) | 简体中文
 
-`~/.config/fleetherd/config.yaml`，或用 `--config <path>` 指定。`fleetherd setup` 会写出一份能用的；
+`~/.config/fleetherd/config.yaml`，或用 `--config <path>` 指定。`fleetherd setup` 会写出一份能用的
+（在已有配置上重跑时，会先备份到 `config.yaml.bak`，并默认保留原有的智能体、路由、会话粒度与白名单）；
 本页讲向导不问的那些——多个智能体、路由、同一平台多个账号。
 
 ```yaml
