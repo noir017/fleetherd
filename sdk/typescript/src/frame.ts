@@ -471,6 +471,7 @@ export class FrameTransport {
   private readonly reader: FrameReader;
   private readonly onCloseCallback: (event: CloseEvent) => void;
   private terminalEvent: CloseEvent | null = null;
+  private readingStopped = false;
 
   /** Creates a FrameTransport over input and output; -32700 (disconnect) and -32600 (stay open) responses are handled automatically by this layer. */
   constructor(input: Readable, output: Writable, options: FrameTransportOptions) {
@@ -490,6 +491,9 @@ export class FrameTransport {
         }
       },
       onClose: (event) => {
+        if (this.readingStopped) {
+          return;
+        }
         this.handleTerminal(event);
       },
     });
@@ -522,6 +526,15 @@ export class FrameTransport {
   /** Closes the transport immediately, stopping further frame delivery and writes while letting already-queued frames flush. */
   close(): void {
     this.handleTerminal({ reason: 'closed' });
+  }
+
+  /** Stops reading incoming frames while keeping the writer open so in-flight shutdown replies can still be sent. */
+  stopReading(): void {
+    if (this.terminalEvent !== null || this.readingStopped) {
+      return;
+    }
+    this.readingStopped = true;
+    this.reader.close();
   }
 
   private handleTerminal(event: CloseEvent): void {

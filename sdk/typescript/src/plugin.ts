@@ -25,7 +25,9 @@ import {
 
 const MAX_TIMER_MS = 2_147_483_647;
 const PROTOCOL_NAMESPACE_PREFIX = 'protocol.';
+const SHUTDOWN_HOOK_TIMEOUT_MS = 1_500;
 const INTERNAL_HOOKS_SETTER = Symbol('setInternalHooks');
+const INTERNAL_TERMINATION_START_GETTER = Symbol('getTerminationStartMs');
 
 /** Logging sink used by Plugin for diagnostic messages; defaults to console.error (stderr). */
 export type PluginLogger = (message: string, error?: unknown) => void;
@@ -57,6 +59,31 @@ export interface HandshakeInfo {
   /** Configuration object supplied by the gateway in protocol.initialize, or an empty object when omitted. */
   readonly config: Readonly<Record<string, unknown>>;
 }
+
+/** Context passed to the onInitialized callback once handshake completes. */
+export interface InitializedContext {
+  /** Sends a JSON-RPC request from the plugin to the gateway and resolves with its result. */
+  readonly request: (
+    method: string,
+    params?: Record<string, unknown>,
+    options?: RequestOptions
+  ) => Promise<unknown>;
+}
+
+/** Context passed to the optional onShutdown hook. */
+export interface ShutdownContext {
+  /** Signal aborted if the exit grace deadline expires before onShutdown completes. */
+  readonly signal: AbortSignal;
+  /** Sends a JSON-RPC request to the gateway; rejects with CONNECTION_CLOSED once exiting or disconnected. */
+  readonly request: (
+    method: string,
+    params?: Record<string, unknown>,
+    options?: RequestOptions
+  ) => Promise<unknown>;
+}
+
+/** Optional cleanup hook invoked at most once on protocol.shutdown or connection termination. */
+export type ShutdownHandler = (context: ShutdownContext) => void | Promise<void>;
 
 /** Context passed to an incoming JSON-RPC request handler. */
 export interface RequestContext {
@@ -111,7 +138,9 @@ export interface PluginOptions {
   /** Initial request handlers keyed by method name (protocol.* names are reserved). */
   readonly handlers?: Readonly<Record<string, RequestHandler>>;
   /** Optional callback invoked once handshake completes after protocol.initialized. */
-  readonly onInitialized?: (info: HandshakeInfo) => void | Promise<void>;
+  readonly onInitialized?: (info: HandshakeInfo, context: InitializedContext) => void | Promise<void>;
+  /** Optional cleanup hook invoked at most once on protocol.shutdown or connection termination. */
+  readonly onShutdown?: ShutdownHandler;
   /** Diagnostic logger; defaults to console.error so a closed stderr pipe never crashes the process. */
   readonly logger?: PluginLogger;
   /** Maximum single frame size in UTF-8 bytes; defaults to MAX_FRAME_BYTES. */
@@ -124,6 +153,7 @@ export interface PluginOptions {
 export interface PluginClock {
   setTimeout(callback: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
+  now?(): number;
 }
 
 /** Internal test hooks for fixture execution (not exported from package entry). */
@@ -140,6 +170,7 @@ export interface PluginInternalHooks {
 interface IncomingRequestEntry {
   readonly id: RequestId;
   readonly controller: AbortController;
+  readonly isShutdown: boolean;
   settled: boolean;
 }
 
@@ -161,6 +192,7 @@ interface PendingHandshakeState {
 const DEFAULT_CLOCK: PluginClock = {
   setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
+  now: () => Date.now(),
 };
 
 function defaultLogger(message: string, error?: unknown): void {
@@ -232,7 +264,10 @@ export class Plugin {
   private readonly requiredCapabilities: readonly string[];
   private readonly optionalCapabilities: readonly string[];
   private readonly handlers = new Map<string, RequestHandler>();
-  private readonly onInitializedCallback: ((info: HandshakeInfo) => void | Promise<void>) | undefined;
+  private readonly onInitializedCallback:
+    | ((info: HandshakeInfo, context: InitializedContext) => void | Promise<void>)
+    | undefined;
+  private readonly onShutdownCallback: ShutdownHandler | undefined;
   private readonly logger: PluginLogger;
   private readonly maxFrameBytes: number;
   private readonly maxWriteBufferBytes: number | undefined;
@@ -243,12 +278,22 @@ export class Plugin {
 
   private transport: FrameTransport | null = null;
   private started = false;
+  private terminating = false;
   private ended = false;
   private initializeAnswered = false;
   private shutdownAcknowledged = false;
   private pendingHandshake: PendingHandshakeState | null = null;
   private handshakeInfo: HandshakeInfo | null = null;
   private terminalResult: PluginRunResult | null = null;
+  private terminationReason: PluginEndReason | null = null;
+  private terminationError: Error | undefined;
+  private terminationStartedAtMs: number | null = null;
+  private shutdownStarted = false;
+  private shutdownFinished = false;
+  private shutdownOutcome: 'ok' | 'error' | null = null;
+  private shutdownController: AbortController | null = null;
+  private shutdownDeadlineTimer: unknown = undefined;
+  private readonly pendingShutdownEntries: IncomingRequestEntry[] = [];
   private nextNumericId = 1;
 
   private readonly incomingInFlight = new Map<RequestId, IncomingRequestEntry>();
@@ -268,6 +313,12 @@ export class Plugin {
     if (typeof options.version !== 'string' || options.version.length === 0) {
       throw new Error('plugin version must be a non-empty string');
     }
+    if (options.onInitialized !== undefined && typeof options.onInitialized !== 'function') {
+      throw new TypeError('onInitialized must be a function');
+    }
+    if (options.onShutdown !== undefined && typeof options.onShutdown !== 'function') {
+      throw new TypeError('onShutdown must be a function');
+    }
 
     this.requiredCapabilities = validateCapabilities(options.capabilities?.required, 'required');
     this.optionalCapabilities = validateCapabilities(options.capabilities?.optional, 'optional');
@@ -276,6 +327,7 @@ export class Plugin {
     this.id = options.id;
     this.version = options.version;
     this.onInitializedCallback = options.onInitialized;
+    this.onShutdownCallback = options.onShutdown;
     this.logger = options.logger ?? defaultLogger;
     this.maxFrameBytes = options.maxFrameBytes ?? MAX_FRAME_BYTES;
     this.maxWriteBufferBytes = options.maxWriteBufferBytes;
@@ -342,6 +394,9 @@ export class Plugin {
 
     return new Promise<PluginRunResult>((resolve) => {
       this.runResolve = resolve;
+      if (this.terminating) {
+        return;
+      }
       this.transport = new FrameTransport(this.input, this.output, {
         maxFrameBytes: this.maxFrameBytes,
         maxWriteBufferBytes: this.maxWriteBufferBytes,
@@ -369,7 +424,7 @@ export class Plugin {
     params?: Record<string, unknown>,
     options?: RequestOptions
   ): Promise<unknown> {
-    if (this.ended) {
+    if (this.ended || this.terminating) {
       return makeRejectedPromise(new ProtocolError(ERROR_CODES.CONNECTION_CLOSED, 'connection is closed'));
     }
     if (!this.initialized) {
@@ -496,6 +551,15 @@ export class Plugin {
     }
   }
 
+  /** @internal */
+  [INTERNAL_TERMINATION_START_GETTER](): number | null {
+    return this.terminationStartedAtMs;
+  }
+
+  private nowMs(): number {
+    return this.clock.now ? this.clock.now() : Date.now();
+  }
+
   private allocateRequestId(): RequestId {
     if (this.nextRequestIdHook !== undefined) {
       return this.nextRequestIdHook();
@@ -521,7 +585,7 @@ export class Plugin {
   }
 
   private handleMessage(classified: ClassifiedMessage): void {
-    if (this.ended) {
+    if (this.ended || this.terminating) {
       return;
     }
     switch (classified.kind) {
@@ -725,9 +789,120 @@ export class Plugin {
       return;
     }
 
-    // Synchronous ack keeps ping + shutdown + exit in the same chunk ordered before exit terminates the transport.
-    this.shutdownAcknowledged = true;
-    this.writeFrame({ jsonrpc: '2.0', id, result: {} });
+    if (this.onShutdownCallback === undefined) {
+      // Synchronous ack keeps ping + shutdown + exit in the same chunk ordered before exit terminates the transport.
+      const writeRes = this.writeFrame({ jsonrpc: '2.0', id, result: {} });
+      if (writeRes.ok) {
+        this.shutdownAcknowledged = true;
+      }
+      return;
+    }
+
+    if (this.shutdownFinished) {
+      if (this.shutdownOutcome === 'ok') {
+        const writeRes = this.writeFrame({ jsonrpc: '2.0', id, result: {} });
+        if (writeRes.ok) {
+          this.shutdownAcknowledged = true;
+        }
+      } else {
+        this.writeFrame({
+          jsonrpc: '2.0',
+          id,
+          error: { code: ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
+        });
+      }
+      return;
+    }
+
+    const entry: IncomingRequestEntry = {
+      id,
+      controller: new AbortController(),
+      isShutdown: true,
+      settled: false,
+    };
+    this.incomingInFlight.set(id, entry);
+    this.pendingShutdownEntries.push(entry);
+    this.startShutdownHook();
+  }
+
+  private startShutdownHook(): void {
+    if (this.shutdownStarted || this.onShutdownCallback === undefined) {
+      return;
+    }
+    this.shutdownStarted = true;
+    const controller = new AbortController();
+    this.shutdownController = controller;
+    const context: ShutdownContext = {
+      signal: controller.signal,
+      request: (reqMethod, reqParams, reqOptions) => this.request(reqMethod, reqParams, reqOptions),
+    };
+
+    let returned: unknown;
+    try {
+      returned = this.onShutdownCallback(context);
+    } catch (err) {
+      this.onShutdownSettled('error', err);
+      return;
+    }
+
+    if (isPromiseLike(returned)) {
+      void Promise.resolve(returned).then(
+        () => {
+          this.onShutdownSettled('ok');
+        },
+        (err) => {
+          this.onShutdownSettled('error', err);
+        }
+      );
+    } else {
+      this.onShutdownSettled('ok');
+    }
+  }
+
+  private onShutdownSettled(outcome: 'ok' | 'error', err?: unknown): void {
+    if (this.shutdownFinished) {
+      return;
+    }
+    this.shutdownFinished = true;
+    this.shutdownOutcome = outcome;
+    if (outcome === 'error') {
+      this.safeLog('onShutdown hook failed', err);
+    }
+    if (this.shutdownDeadlineTimer !== undefined) {
+      this.clock.clearTimeout(this.shutdownDeadlineTimer);
+      this.shutdownDeadlineTimer = undefined;
+    }
+
+    if (this.ended) {
+      return;
+    }
+
+    const pending = this.pendingShutdownEntries.splice(0, this.pendingShutdownEntries.length);
+    for (const entry of pending) {
+      if (entry.settled) {
+        continue;
+      }
+      entry.settled = true;
+      if (this.incomingInFlight.get(entry.id) === entry) {
+        this.incomingInFlight.delete(entry.id);
+      }
+      if (outcome === 'ok') {
+        const writeRes = this.writeFrame({ jsonrpc: '2.0', id: entry.id, result: {} });
+        if (writeRes.ok) {
+          this.shutdownAcknowledged = true;
+        }
+      } else {
+        this.writeFrame({
+          jsonrpc: '2.0',
+          id: entry.id,
+          error: { code: ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
+        });
+      }
+    }
+
+    if (this.terminating) {
+      this.finalizeTermination();
+    }
   }
 
   private dispatchHandler(
@@ -739,6 +914,7 @@ export class Plugin {
     const entry: IncomingRequestEntry = {
       id,
       controller: new AbortController(),
+      isShutdown: false,
       settled: false,
     };
     this.incomingInFlight.set(id, entry);
@@ -773,7 +949,7 @@ export class Plugin {
   }
 
   private settleIncomingSuccess(entry: IncomingRequestEntry, method: string, value: unknown): void {
-    if (entry.settled || this.ended) {
+    if (entry.settled || this.ended || this.terminating) {
       return;
     }
     entry.settled = true;
@@ -794,7 +970,7 @@ export class Plugin {
   }
 
   private settleIncomingError(entry: IncomingRequestEntry, method: string, err: unknown): void {
-    if (entry.settled || this.ended) {
+    if (entry.settled || this.ended || this.terminating) {
       return;
     }
     entry.settled = true;
@@ -914,7 +1090,10 @@ export class Plugin {
 
     if (this.onInitializedCallback !== undefined) {
       try {
-        const res = this.onInitializedCallback(info);
+        const context: InitializedContext = {
+          request: (reqMethod, reqParams, reqOptions) => this.request(reqMethod, reqParams, reqOptions),
+        };
+        const res = this.onInitializedCallback(info, context);
         if (isPromiseLike(res)) {
           void Promise.resolve(res).catch((err) => {
             this.safeLog('onInitialized callback rejected', err);
@@ -946,7 +1125,7 @@ export class Plugin {
   }
 
   private onOutgoingTimeout(pending: OutgoingRequestEntry): void {
-    if (pending.settled || this.ended) {
+    if (pending.settled || this.ended || this.terminating) {
       return;
     }
     this.settleOutgoingReject(pending, new ProtocolError(ERROR_CODES.REQUEST_TIMEOUT, 'Request timed out'));
@@ -958,7 +1137,7 @@ export class Plugin {
   }
 
   private onOutgoingSignalAbort(pending: OutgoingRequestEntry, signal: AbortSignal): void {
-    if (pending.settled || this.ended) {
+    if (pending.settled || this.ended || this.terminating) {
       return;
     }
     const timedOut = isTimeoutAbort(signal);
@@ -1010,17 +1189,26 @@ export class Plugin {
   }
 
   private terminate(reason: PluginEndReason, error?: Error): void {
-    if (this.ended) {
+    if (this.terminating || this.ended) {
       return;
     }
-    this.ended = true;
+    this.terminating = true;
+    this.terminationReason = reason;
+    this.terminationError = error;
+    this.terminationStartedAtMs = this.nowMs();
 
-    const result: PluginRunResult = error
-      ? { reason, shutdownAcknowledged: this.shutdownAcknowledged, error }
-      : { reason, shutdownAcknowledged: this.shutdownAcknowledged };
-    this.terminalResult = result;
+    const keepWriterForShutdownReply =
+      reason === 'exit' &&
+      this.onShutdownCallback !== undefined &&
+      !this.shutdownFinished &&
+      this.pendingShutdownEntries.length > 0;
 
-    this.transport?.close();
+    if (keepWriterForShutdownReply) {
+      // Gateway closes stdin right after protocol.exit; stop reading so EOF does not close stdout before {} is sent.
+      this.transport?.stopReading();
+    } else {
+      this.transport?.close();
+    }
 
     const closeErr = new ProtocolError(ERROR_CODES.CONNECTION_CLOSED, `connection closed (${reason})`);
     for (const pending of [...this.outgoingInFlight.values()]) {
@@ -1029,14 +1217,20 @@ export class Plugin {
     this.outgoingInFlight.clear();
 
     for (const entry of [...this.incomingInFlight.values()]) {
+      if (entry.isShutdown && keepWriterForShutdownReply) {
+        continue;
+      }
       entry.settled = true;
+      this.incomingInFlight.delete(entry.id);
       try {
         entry.controller.abort(closeErr);
       } catch (err) {
         this.safeLog('abort listener threw during connection teardown', err);
       }
     }
-    this.incomingInFlight.clear();
+    if (!keepWriterForShutdownReply) {
+      this.pendingShutdownEntries.length = 0;
+    }
 
     if (!this.readySettled) {
       this.readySettled = true;
@@ -1046,6 +1240,50 @@ export class Plugin {
           : new ProtocolError(ERROR_CODES.CONNECTION_CLOSED, `connection closed before handshake completed (${reason})`);
       this.readyReject(readyErr);
     }
+
+    if (this.onShutdownCallback !== undefined && !this.shutdownFinished) {
+      this.startShutdownHook();
+    }
+
+    if (this.onShutdownCallback === undefined || this.shutdownFinished) {
+      this.finalizeTermination();
+      return;
+    }
+
+    // Single non-unref'd deadline shared from exit/disconnect so the process always exits before the 2s SIGTERM.
+    this.shutdownDeadlineTimer = this.clock.setTimeout(() => {
+      this.shutdownDeadlineTimer = undefined;
+      if (this.ended) {
+        return;
+      }
+      this.safeLog('onShutdown hook timed out; aborting and continuing exit');
+      try {
+        this.shutdownController?.abort(new ProtocolError(ERROR_CODES.REQUEST_TIMEOUT, 'Shutdown timed out'));
+      } catch (err) {
+        this.safeLog('abort listener threw during shutdown timeout', err);
+      }
+      this.finalizeTermination();
+    }, SHUTDOWN_HOOK_TIMEOUT_MS);
+  }
+
+  private finalizeTermination(): void {
+    if (this.ended) {
+      return;
+    }
+    this.ended = true;
+    if (this.shutdownDeadlineTimer !== undefined) {
+      this.clock.clearTimeout(this.shutdownDeadlineTimer);
+      this.shutdownDeadlineTimer = undefined;
+    }
+    this.pendingShutdownEntries.length = 0;
+    this.incomingInFlight.clear();
+    this.transport?.close();
+
+    const reason = this.terminationReason ?? 'closed';
+    const result: PluginRunResult = this.terminationError
+      ? { reason, shutdownAcknowledged: this.shutdownAcknowledged, error: this.terminationError }
+      : { reason, shutdownAcknowledged: this.shutdownAcknowledged };
+    this.terminalResult = result;
 
     const resolve = this.runResolve;
     this.runResolve = null;
@@ -1065,4 +1303,9 @@ export function createPluginWithHooks(options: PluginOptions, hooks: PluginInter
   const plugin = new Plugin(options);
   plugin[INTERNAL_HOOKS_SETTER](hooks);
   return plugin;
+}
+
+/** Internal helper for stdio entrypoint to read when termination began on the plugin clock. */
+export function getPluginTerminationStartMs(plugin: Plugin): number | null {
+  return plugin[INTERNAL_TERMINATION_START_GETTER]();
 }

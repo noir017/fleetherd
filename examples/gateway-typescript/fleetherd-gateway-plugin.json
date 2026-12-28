@@ -1,0 +1,10 @@
+{
+  "id": "echo-typescript",
+  "name": "Echo TypeScript Example",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "entry": {
+    "runtime": "node",
+    "path": "dist/index.js"
+  }
+}

@@ -55,6 +55,7 @@ export { ProtocolError } from './error.js';
 export {
   Plugin,
   type HandshakeInfo,
+  type InitializedContext,
   type PluginCapabilities,
   type PluginEndReason,
   type PluginLogger,
@@ -63,4 +64,12 @@ export {
   type RequestContext,
   type RequestHandler,
   type RequestOptions,
+  type ShutdownContext,
+  type ShutdownHandler,
 } from './plugin.js';
+
+export {
+  exitCodeForResult,
+  runStdioPlugin,
+  type StdioPluginOptions,
+} from './stdio.js';
