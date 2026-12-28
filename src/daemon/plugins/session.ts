@@ -59,6 +59,7 @@ export interface PluginSessionOptions {
   readonly pluginId: string;
   readonly gatewayVersion: string;
   readonly config?: Record<string, unknown>;
+  readonly dataDir?: string;
   readonly availableCapabilities?: readonly string[];
   readonly methods?: PluginSessionMethodTable;
   readonly onClose?: (event: FrameCloseEvent) => void;
@@ -211,6 +212,7 @@ export class PluginSession {
   private readonly expectedPluginId: string;
   private readonly gatewayVersion: string;
   private readonly config: Record<string, unknown> | undefined;
+  private readonly dataDir: string | undefined;
   private readonly availableCapabilities: readonly string[];
   private readonly availableSet: ReadonlySet<string>;
   private readonly methods: ReadonlyMap<string, PluginSessionMethodSpec>;
@@ -235,6 +237,7 @@ export class PluginSession {
     this.expectedPluginId = options.pluginId;
     this.gatewayVersion = options.gatewayVersion;
     this.config = options.config;
+    this.dataDir = options.dataDir;
     this.availableCapabilities = available.list;
     this.availableSet = available.set;
     this.methods = normalizeMethodTable(options.methods, available.set);
@@ -340,6 +343,9 @@ export class PluginSession {
     };
     if (this.config !== undefined) {
       initParams.config = this.config;
+    }
+    if (this.dataDir !== undefined) {
+      initParams.dataDir = this.dataDir;
     }
 
     try {

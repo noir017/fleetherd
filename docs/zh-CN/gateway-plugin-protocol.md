@@ -58,6 +58,7 @@
      }
    }
    ```
+    网关还会在 `params` 中提供可选的 `dataDir` 字符串，指向启动前建好的插件专属 `0700` 目录（`<configDir>/plugin-data/<pluginId>/files/`），供插件存放自己的数据库与文件；网关不读写该目录，停用与升级也不删除。
 2. **插件应答**：插件支持 `apiVersion: 1` 时返回：
    ```json
    {
@@ -198,3 +199,29 @@
 
 - `constants.json`：机器可读的权威常量表（`apiVersion`、分帧上限、请求号边界、超时、正则、内置方法名与错误码）。
 - `cases/*.json`：覆盖双向正常请求、同号并发、倒序返回（含插件侧晚完成请求的倒序回复）、按规则生成的超长帧、坏 JSON、未知方法/通知/字段、取消、超时后迟到响应、双向握手（含插件侧握手应答与未完成前拒绝请求）、身份不符、大版本不符（网关侧与插件侧）、能力检查、半帧 EOF 与正常退出的完整样例。
+
+## 11. 按插件隔离的存储：`storage.*`
+
+清单声明并在握手时获得 `storage.kv` 能力的插件，可调用以下四个 JSON-RPC 方法；数据落盘在 `<configDir>/plugin-data/<pluginId>/kv/`：
+
+| 方法 | 请求 `params` | 响应 `result` |
+| --- | --- | --- |
+| `storage.get` | `{ key: string }` | `{ found: boolean, value?: unknown }` |
+| `storage.set` | `{ key: string, value: unknown }` | `{}` |
+| `storage.delete` | `{ key: string }` | `{ deleted: boolean }` |
+| `storage.list` | `{ prefix?: string, after?: string, limit?: number }` | `{ keys: string[], next?: string }` |
+
+- **键与值**：`key` 为 `1` 到 `256` 字节的 UTF-8 字符串，`value` 为任意合法 JSON。`storage.list` 按键名字典序返回，单页最多 `200` 条（默认 `200`）；仍有后续键时返回 `next`（本页最后一个键名），供下次通过 `after` 翻页。
+- **按连接归属**：归属只看当前会话已认证的 `pluginId`，`params` 中自报的 `pluginId` 一律忽略。
+- **并发与落盘**：同一键的并发写按到达顺序排队，不同键互不阻塞。每个键以键名 SHA-256 命名的 `0600` 文件存储，通过同目录临时文件 → `fsync` → 原子改名写入；目录与文件均拒绝软链接（`O_NOFOLLOW`）。
+- **上限**：
+  - 键名长度：`1..256` UTF-8 字节。
+  - 单个值大小：`256 KiB`（`262_144` 字节，按 JSON 序列化后的 UTF-8 字节数计）。
+  - 单个插件总容量：`64 MiB`（`67_108_864` 字节）。
+  - 单个插件最大键数：`10_000`。
+  - `storage.list` 单页上限：`200`。
+- **错误**：
+  - `-32005`（`CAPABILITY_UNAVAILABLE`）或 `-32601`（`METHOD_NOT_FOUND`）：清单未声明或握手未授予 `storage.kv`。
+  - `-32602`（`INVALID_PARAMS`）：参数不合法或触发上限，`error.data.reason` 标明具体项（`invalid_key`、`invalid_value`、`invalid_limit`、`value_too_large`、`plugin_quota_exceeded`、`max_keys_exceeded`），旧值保持不变。
+  - `-32603`（`INTERNAL_ERROR`）：条目文件损坏（记日志且不删原文件，不影响其他键）、路径遇到软链接或底层文件系统错误（旧值保持不变）。
+- **信任边界说明**：这只是**归属隔离**。已启用的网关插件与网关运行在同一个系统账户下，挡不住恶意插件直接读写磁盘文件。

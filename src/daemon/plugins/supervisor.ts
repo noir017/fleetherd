@@ -1,8 +1,13 @@
 import fs from 'node:fs';
+import { configDir } from '../../config/load.js';
 import { secrets } from '../../config/redact.js';
 import type { Config } from '../../config/schema.js';
+import { defaultConfigDir } from '../../legacy-name.js';
 import { packageVersion } from '../../remote/binaries.js';
-import type { PluginCapabilityRegistry } from './capabilities.js';
+import {
+  createPluginCapabilityRegistry,
+  type PluginCapabilityRegistry,
+} from './capabilities.js';
 import type { PluginLogLine } from './frames.js';
 import {
   launchGatewayPlugin,
@@ -13,6 +18,7 @@ import {
   type RunningGatewayPlugin,
 } from './launcher.js';
 import type { ValidatedGatewayPlugin } from './manifest.js';
+import { PluginLogStore, type PluginLogEntry } from './plugin-logs.js';
 import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS } from './protocol.js';
 import {
   DEFAULT_PLUGIN_RESTART_POLICY,
@@ -28,6 +34,11 @@ import {
   type PluginRestartState,
 } from './restart.js';
 import { PluginRpcError } from './rpc.js';
+import {
+  PluginKvStore,
+  ensurePluginFilesDir,
+  registerStorageKvCapability,
+} from './storage.js';
 import {
   resolveTrustedGatewayPlugins,
   type GatewayPluginDecision,
@@ -81,7 +92,10 @@ export type GatewayPluginSupervisorConfig = Pick<Config, 'agents' | 'platforms' 
 export interface GatewayPluginSupervisorOptions {
   readonly gatewayVersion?: string;
   readonly homeDir?: string;
+  readonly configDir?: string;
   readonly registry?: PluginCapabilityRegistry;
+  readonly kvStore?: PluginKvStore;
+  readonly logStore?: PluginLogStore;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly restartPolicy?: Partial<PluginRestartPolicy>;
@@ -348,6 +362,10 @@ export class GatewayPluginSupervisor {
   private readonly onLog: (message: string) => void;
   private readonly onError: (message: string) => void;
   private readonly redact: (text: string) => string;
+  private readonly dataBaseDir: string;
+  private readonly kvStore: PluginKvStore;
+  private readonly logStore: PluginLogStore;
+  private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
   private readonly runtimes = new Map<string, PluginRuntime>();
@@ -374,6 +392,42 @@ export class GatewayPluginSupervisor {
     this.onLog = options.onLog ?? ((msg) => console.log(msg));
     this.onError = options.onError ?? ((msg) => console.error(msg));
     this.redact = options.redact ?? secrets.redact;
+    this.dataBaseDir =
+      options.configDir ??
+      (options.homeDir ? defaultConfigDir(options.homeDir) : configDir());
+    this.kvStore =
+      options.kvStore ??
+      new PluginKvStore({
+        baseDir: this.dataBaseDir,
+        onLog: (msg) => this.safeError(msg),
+      });
+    this.logStore =
+      options.logStore ??
+      new PluginLogStore({
+        baseDir: this.dataBaseDir,
+        redact: this.redact,
+        onGatewayLog: (msg) => this.safeLog(msg),
+        clock: this.clock,
+      });
+    if (options.registry) {
+      this.registry = options.registry;
+    } else {
+      const registry = createPluginCapabilityRegistry();
+      registerStorageKvCapability(registry, this.kvStore);
+      this.registry = registry;
+    }
+  }
+
+  recentLogs(pluginId: string, limit?: number): readonly PluginLogEntry[] {
+    return this.logStore.recent(pluginId, limit);
+  }
+
+  storage(): PluginKvStore {
+    return this.kvStore;
+  }
+
+  logs(): PluginLogStore {
+    return this.logStore;
   }
 
   subscribe(listener: GatewayPluginStateListener): () => void {
@@ -475,6 +529,7 @@ export class GatewayPluginSupervisor {
     this.cancelAllRetryTimers();
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {
+      this.logStore.flush();
       this.stopPromise = Promise.resolve();
       return this.stopPromise;
     }
@@ -492,6 +547,7 @@ export class GatewayPluginSupervisor {
     if (this.active.size > 0) {
       await this.stopAllActive('gateway shutdown');
     }
+    this.logStore.flush();
   }
 
   private async stopAllActive(reason: string): Promise<void> {
@@ -742,9 +798,26 @@ export class GatewayPluginSupervisor {
     const { plugin, configPath, fingerprint } = item;
     this.terminal.delete(plugin.id);
 
+    let dataDir: string;
+    try {
+      dataDir = ensurePluginFilesDir(this.dataBaseDir, plugin.id);
+      this.kvStore.cleanupTempFiles(plugin.id);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const reason = sanitizePluginReason(
+        `plugin ${plugin.id} data directory error: ${detail}`,
+        this.redact
+      );
+      const disabled = evaluateValidationFailure(runtime.restartState, reason);
+      runtime.restartState = disabled.state;
+      this.recordDisabledPlugin(runtime, disabled.reason, disabled.failureCount, this.clock.now());
+      return;
+    }
+
     const launchOpts: LaunchGatewayPluginOptions = {
       gatewayVersion: this.gatewayVersion,
-      ...(this.options.registry ? { registry: this.options.registry } : {}),
+      registry: this.registry,
+      dataDir,
       clock: this.clock,
       ...(this.options.timeouts ? { timeouts: this.options.timeouts } : {}),
       redact: this.redact,
@@ -752,9 +825,10 @@ export class GatewayPluginSupervisor {
       ...(this.options.platform ? { platform: this.options.platform } : {}),
       ...(this.options.secretEnv ? { secretEnv: this.options.secretEnv } : {}),
       onLog: (message) => this.safeLog(message),
-      ...(this.options.onStderr
-        ? { onStderr: (entry: PluginLogLine) => this.options.onStderr?.(plugin.id, entry) }
-        : {}),
+      onStderr: (entry: PluginLogLine) => {
+        this.logStore.append(plugin.id, entry);
+        this.options.onStderr?.(plugin.id, entry);
+      },
     };
 
     const proc = this.launchFn(plugin, launchOpts);
