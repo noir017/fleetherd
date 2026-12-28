@@ -34,6 +34,8 @@ export type IterateButton = 'pause' | 'resume' | 'go' | 'after';
 export interface IterateEditorInput {
   /** Absent for the form a new one is made from. */
   readonly id?: string;
+  /** Source iteration id when duplicating its safe settings into a new draft. */
+  readonly duplicateFrom?: string;
   /** An `IterateTab`, or a name `placeOf` knows. */
   readonly tab?: string;
   /** The job to show on the list. */
