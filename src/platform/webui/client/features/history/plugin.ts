@@ -22,7 +22,7 @@ export function createHistoryPlugin(deps: HistoryPluginDeps = {}): WebuiPlugin {
       activeEditors = editors;
 
       const openHistoryEditor = (input: HistoryEditorInput): void => {
-        for (const view of views) view.setActiveId(input.id || null);
+        for (const view of views) view.setActiveId(input.id || null, input.message ?? null);
         const panelId = input.id ? `history:${input.id}` : input.topic ? `history:${input.topic}` : undefined;
         ctx.editors.open('history', input, panelId ? { id: panelId } : undefined);
         deps.onOpenSession?.(input);
