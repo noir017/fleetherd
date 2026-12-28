@@ -1,0 +1,24 @@
+{
+  "id": "07-unknown-method",
+  "description": "An unknown request method returns -32601 and keeps the connection open.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"future.unknown\",\"params\":{}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": { "code": -32601 }
+      }
+    ]
+  }
+}

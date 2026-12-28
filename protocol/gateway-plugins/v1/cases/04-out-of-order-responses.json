@@ -1,0 +1,62 @@
+{
+  "id": "04-out-of-order-responses",
+  "description": "Responses arriving out of order correlate to the matching request ids.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "gateway->plugin",
+      "id": 1,
+      "method": "protocol.ping",
+      "params": { "payload": "first" }
+    },
+    {
+      "action": "send_request",
+      "direction": "gateway->plugin",
+      "id": 2,
+      "method": "protocol.ping",
+      "params": { "payload": "second" }
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true,\"echo\":\"second\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true,\"echo\":\"first\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "protocol.ping",
+        "params": { "payload": "first" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "protocol.ping",
+        "params": { "payload": "second" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 2,
+        "status": "resolved",
+        "result": { "ok": true, "echo": "second" }
+      },
+      {
+        "id": 1,
+        "status": "resolved",
+        "result": { "ok": true, "echo": "first" }
+      }
+    ]
+  }
+}

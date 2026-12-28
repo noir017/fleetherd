@@ -1,0 +1,24 @@
+{
+  "id": "02-request-response-plugin-to-gateway",
+  "description": "Plugin sends protocol.ping and gateway responds with ok and echoed payload.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"method\":\"protocol.ping\",\"params\":{\"payload\":\"from-plugin\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": "p-1",
+        "result": { "ok": true, "echo": "from-plugin" }
+      }
+    ]
+  }
+}

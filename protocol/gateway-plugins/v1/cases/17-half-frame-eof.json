@@ -1,0 +1,43 @@
+{
+  "id": "17-half-frame-eof",
+  "description": "EOF mid-frame discards trailing bytes, closes the connection, and fails pending requests with -32004.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "gateway->plugin",
+      "id": 17,
+      "method": "protocol.ping",
+      "params": { "payload": "cut" }
+    },
+    {
+      "action": "receive_chunk",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":17"
+    },
+    {
+      "action": "eof",
+      "direction": "plugin->gateway"
+    }
+  ],
+  "expect": {
+    "connection": "closed",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 17,
+        "method": "protocol.ping",
+        "params": { "payload": "cut" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 17,
+        "status": "rejected",
+        "errorCode": -32004
+      }
+    ]
+  }
+}

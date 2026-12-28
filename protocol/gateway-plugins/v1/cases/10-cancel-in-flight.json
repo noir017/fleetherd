@@ -1,0 +1,34 @@
+{
+  "id": "10-cancel-in-flight",
+  "description": "Cancelling an in-flight request returns -32800 and suppresses any later handler completion.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"protocol.ping\",\"params\":{\"payload\":\"slow\",\"defer\":true}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"protocol.cancel\",\"params\":{\"id\":10,\"reason\":\"caller_cancelled\"}}"
+    },
+    {
+      "action": "complete_handler",
+      "id": 10,
+      "result": { "ok": true, "echo": "slow" }
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "error": { "code": -32800 }
+      }
+    ]
+  }
+}

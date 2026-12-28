@@ -1,0 +1,50 @@
+{
+  "apiVersion": 1,
+  "framing": {
+    "format": "ndjson",
+    "encoding": "utf-8",
+    "delimiter": "\n",
+    "maxFrameBytes": 1048576
+  },
+  "requestId": {
+    "maxStringBytes": 128,
+    "minInt": 0,
+    "maxInt": 9007199254740991
+  },
+  "timeoutsMs": {
+    "handshake": 10000,
+    "defaultRequest": 30000,
+    "shutdown": 5000,
+    "exitGrace": 2000
+  },
+  "patterns": {
+    "pluginId": "^[a-z][a-z0-9-]{1,40}$",
+    "capability": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
+    "method": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+  },
+  "methods": {
+    "initialize": "protocol.initialize",
+    "initialized": "protocol.initialized",
+    "ping": "protocol.ping",
+    "cancel": "protocol.cancel",
+    "shutdown": "protocol.shutdown",
+    "exit": "protocol.exit"
+  },
+  "errorCodes": {
+    "PARSE_ERROR": { "code": -32700, "retryable": "no" },
+    "INVALID_REQUEST": { "code": -32600, "retryable": "no" },
+    "METHOD_NOT_FOUND": { "code": -32601, "retryable": "no" },
+    "INVALID_PARAMS": { "code": -32602, "retryable": "no" },
+    "INTERNAL_ERROR": { "code": -32603, "retryable": "idempotent_only" },
+    "REQUEST_CANCELLED": { "code": -32800, "retryable": "no" },
+    "NOT_INITIALIZED": { "code": -32001, "retryable": "yes" },
+    "REQUEST_TIMEOUT": { "code": -32002, "retryable": "idempotent_only" },
+    "OUTCOME_UNKNOWN": { "code": -32003, "retryable": "reconcile_first" },
+    "CONNECTION_CLOSED": { "code": -32004, "retryable": "reconcile_first" },
+    "CAPABILITY_UNAVAILABLE": { "code": -32005, "retryable": "no" },
+    "UNSUPPORTED_API_VERSION": { "code": -32006, "retryable": "no" },
+    "IDENTITY_MISMATCH": { "code": -32007, "retryable": "no" },
+    "PERMISSION_DENIED": { "code": -32008, "retryable": "no" },
+    "RATE_LIMITED": { "code": -32009, "retryable": "yes" }
+  }
+}

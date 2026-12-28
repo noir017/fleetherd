@@ -1,0 +1,23 @@
+{
+  "id": "05-oversized-frame",
+  "description": "A frame exceeding maxFrameBytes (1 MiB) disconnects immediately with no response.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_generated_frame",
+      "direction": "plugin->gateway",
+      "generator": {
+        "type": "repeat_payload",
+        "id": 1,
+        "method": "protocol.ping",
+        "targetBytes": 1048577
+      }
+    }
+  ],
+  "expect": {
+    "connection": "closed",
+    "sentFrames": []
+  }
+}

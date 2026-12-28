@@ -1,0 +1,49 @@
+{
+  "id": "11-timeout-late-response",
+  "description": "After a request times out and sends protocol.cancel, a late response is silently ignored.",
+  "role": "gateway",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "gateway->plugin",
+      "id": 11,
+      "method": "protocol.ping",
+      "params": { "payload": "slow" },
+      "timeoutMs": 30000
+    },
+    {
+      "action": "advance_clock",
+      "ms": 30000
+    },
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"ok\":true,\"echo\":\"slow\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "protocol.ping",
+        "params": { "payload": "slow" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "protocol.cancel",
+        "params": { "id": 11, "reason": "timeout" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 11,
+        "status": "rejected",
+        "errorCode": -32002
+      }
+    ]
+  }
+}

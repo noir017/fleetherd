@@ -1,0 +1,24 @@
+{
+  "id": "16-request-before-handshake",
+  "description": "A request received before handshake completes is rejected with -32001 and keeps the connection open.",
+  "role": "gateway",
+  "initialized": false,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "receive_line",
+      "direction": "plugin->gateway",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"protocol.ping\",\"params\":{}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 16,
+        "error": { "code": -32001 }
+      }
+    ]
+  }
+}
