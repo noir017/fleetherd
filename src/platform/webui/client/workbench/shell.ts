@@ -1142,7 +1142,8 @@ export class WorkbenchShell implements Disposable {
 
     this._disposables.add(
       addDisposableListener(this._doc, 'keydown', (ev) => {
-        if (ev.key !== 'Escape' || !isDrawerMode(this._mode)) return;
+        if (ev.key !== 'Escape' || ev.isComposing || ev.defaultPrevented || !isDrawerMode(this._mode)) return;
+        if (this._overlays && this._overlays.size > 0) return;
         if (this.dock.isPartVisible('sidebar') || this.dock.isPartVisible('secondary')) {
           ev.preventDefault();
           this.dock.setPartVisible('sidebar', false);

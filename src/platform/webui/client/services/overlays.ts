@@ -70,8 +70,12 @@ export class OverlayManager implements Disposable {
       const ev = rawEv as KeyboardEvent;
       if (ev.key !== 'Escape') return;
       // An IME uses Escape to cancel its candidate list; do not dismiss overlays mid-composition.
-      if (ev.isComposing) return;
-      this.handleEscape();
+      if (ev.isComposing || ev.defaultPrevented) return;
+      if (this.handleEscape()) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+      }
     });
     return this._disposables.add(sub);
   }
