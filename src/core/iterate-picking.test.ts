@@ -272,7 +272,7 @@ describe('a job beside the picking of others', () => {
     const { pick } = l.it;
     l.send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'y', limit: true } });
     expect([l.it.pick, line()]).toMatchObject([pick, { fails: 0, notBefore: l.now + ITERATE.limitMs, turn: { nudge: 'broke' } }]);
-    expect(l.steps()).toMatchObject({ line: { why: 'retry', role: 'worker' }, pick: { why: 'retry', role: 'pick' } });
+    expect(l.steps()).toMatchObject({ line: { why: 'quota', role: 'worker' }, pick: { why: 'retry', role: 'pick' } });
     // Given up, it takes nothing with it.
     for (let i = 0; i < 3; i++) l.asked().send({ type: 'ended', role: 'pick', end: { kind: 'failed', note: 'z' } });
     expect([l.it.pick, l.it.troubles, line().phase]).toEqual([undefined, 1, 'work']);
