@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ConfigValidationError, readConfig, resolveSocketPath, configPath, readRawConfigIfExists, saveConfig } from '../config/load.js';
 import { ConfigSchema, accessUnrestricted, platformInstances, type Config, type HostDef } from '../config/schema.js';
+import { secrets } from '../config/redact.js';
 import { formatUnknownConfigField, type UnknownConfigField } from '../config/unknown-fields.js';
 import { isNamedPipe } from '../ipc/server.js';
 import { spawnSync } from 'node:child_process';
@@ -18,6 +19,7 @@ import { remoteAgentEnv } from '../daemon/agent-common.js';
 import { hostProbeScript, readHostProbe, type HostProbe } from '../daemon/host-probe.js';
 import { checkWebui } from '../platform/webui/doctor.js';
 import { checkConnectAgents } from '../daemon/connect-doctor.js';
+import { checkGatewayPlugins } from '../daemon/plugins/trusted.js';
 import { instructionsDir } from '../daemon/instructions.js';
 import { detectEnvLocale, type Locale } from '../core/i18n/index.js';
 import { tCli } from '../core/i18n/cli.js';
@@ -299,6 +301,10 @@ function buildRuntimeChecks(ctx: DoctorContext): Check[] {
       run: () => checkWebui(cfg, locale),
     },
     {
+      name: tCli(locale, 'doctor.check.gatewayPlugins'),
+      run: async () => checkGatewayPlugins(cfg, locale),
+    },
+    {
       name: tCli(locale, 'doctor.check.acpSdk'),
       run: async () => {
         const sdkName = '@agentclientprotocol/sdk';
@@ -479,7 +485,7 @@ export async function runDoctor(opts: { migrateConfig?: boolean } = {}): Promise
     const r = await c.run();
     const icon = r.ok ? (r.level === 'warn' ? '⚠️ ' : '✅') : '❌';
     if (!r.ok) failed = true;
-    console.log(`${icon} ${c.name}${r.detail ? ` — ${r.detail}` : ''}`);
+    console.log(secrets.redact(`${icon} ${c.name}${r.detail ? ` — ${r.detail}` : ''}`));
   }
   if (failed) process.exitCode = 1;
 }

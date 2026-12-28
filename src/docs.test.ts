@@ -60,7 +60,14 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
     'src/daemon/schedule-outbox.ts',
     'src/ipc/external-tools.ts',
   ],
-  12: ['src/platform/webui/plugins/loader.ts', 'src/platform/webui/plugins/host.ts', 'src/platform/webui/server.ts'],
+  12: [
+    'src/platform/webui/plugins/loader.ts',
+    'src/platform/webui/plugins/host.ts',
+    'src/platform/webui/server.ts',
+    'src/core/plugin-roots.ts',
+    'src/core/settings.ts',
+    'src/daemon/plugins/trusted.ts',
+  ],
 };
 
 /**

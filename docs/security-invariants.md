@@ -594,3 +594,15 @@ sit behind the `GUARDED` session/SSO gate and same-origin POST check; static fil
 manifest-whitelisted entries with `realpath` containment re-checks, and `/api/plugins/` is matched
 last so plugins can never shadow built-in routes. Do not add an in-UI installer, relax the
 directory/manifest allowlist checks, or strip the `[plugin:<id>]` prefix.
+
+**Gateway plugins (`plugins:` at the top level of `config.yaml`) follow the same trust boundary.**
+They are off by default (`[]`, each entry `enabled: false`) and can only be registered or enabled by
+editing `config.yaml` directly (`/setting plugins` is refused by name in `core/settings.ts`, and no
+web route, reverse command, or MCP tool may write `plugins`). Enabling a gateway plugin trusts it to
+execute code as the gateway OS account — running in a separate process only isolates crashes and
+does not prevent file or network access as that account. Enabled directories are checked against the
+same shared forbidden roots (`core/plugin-roots.ts` `forbiddenPluginRoots`: every Web UI instance's
+`files.roots`, plus every local agent's `cwd` and `~/.fleetherd/agents/<id>`) via
+`assertSafePluginDir` before manifest validation (`daemon/plugins/trusted.ts`
+`resolveTrustedGatewayPlugins`), and `doctor` lists every registered entry with the OS-account
+execution warning.

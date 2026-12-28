@@ -18,6 +18,7 @@ import { ensureReverseCliShim } from '../daemon/reverse-cli-shim.js';
 import { gatewayNamespace, remoteHosts } from '../daemon/remote-hosts.js';
 import { takeHandover } from '../daemon/handover.js';
 import { conversationKey } from '../core/conversation.js';
+import { forbiddenPluginRoots } from '../core/plugin-roots.js';
 import { hostsWithConfiguredAgents, refreshPods } from '../daemon/pods.js';
 import { backUpForRenames, readAgentRenames, renameAgentsInConfig, setRenamesAside } from '../daemon/agent-renames.js';
 import { HistoryStore } from '../history/store.js';
@@ -82,10 +83,9 @@ export async function runStart(): Promise<void> {
   ensureReverseCliShim();
 
   // One adapter per configured platform instance; the daemon drives them all.
-  const forbiddenPluginRoots = cfg.agents
-    .filter((a) => !a.host)
-    .flatMap((a) => [a.cwd, path.join(os.homedir(), '.fleetherd', 'agents', a.id)].filter((p): p is string => Boolean(p)));
-  const platforms = await createPlatformAdapters(cfg.platforms, { forbiddenPluginRoots });
+  const platforms = await createPlatformAdapters(cfg.platforms, {
+    forbiddenPluginRoots: forbiddenPluginRoots(cfg, os.homedir()),
+  });
   // Conversation state outlives the daemon: the store remembers which agent answers each
   // conversation and, per agent, that agent's own session id (ACP session id / agy conversation id)
   // so a restart resumes it. Only /new forgets any of it.

@@ -189,7 +189,7 @@ export function readConfig(): ReadConfig {
           const where = i.path.join('.') || '(root)';
           return `  - ${where}: ${i.message}`;
         });
-    throw new ConfigValidationError(`config validation failed ${p}:\n${[...lines, ...off].join('\n')}`);
+    throw new ConfigValidationError(secrets.redact(`config validation failed ${p}:\n${[...lines, ...off].join('\n')}`));
   }
   for (const line of privateAgentWarnings(result.data)) console.warn(line);
   const unknownFields = findUnknownConfigFields(rawBeforePods);
