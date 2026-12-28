@@ -197,15 +197,17 @@ Each exposes a read-only `list` action, a side-effecting `append` action (stored
 
 ### Build
 
+Run from the repository root:
+
 ```bash
 # Go collaborative plugin (CGO disabled, standalone binary)
-cd examples/gateway-collab-go
-CGO_ENABLED=0 go build -o bin/collab-go .
+(cd examples/gateway-collab-go && CGO_ENABLED=0 go build -o bin/collab-go .)
+
+# TypeScript SDK (must be built before installing the TypeScript example)
+(cd sdk/typescript && npm install && npm run build)
 
 # TypeScript collaborative plugin (self-contained node_modules via install-links)
-cd examples/gateway-collab-typescript
-npm install
-npm run build
+(cd examples/gateway-collab-typescript && npm install && npm run build)
 ```
 
 ### Run

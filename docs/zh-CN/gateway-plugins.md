@@ -197,15 +197,17 @@ plugins:
 
 ### 构建
 
+在仓库根目录执行：
+
 ```bash
 # Go 协同示例插件（无 CGO，独立二进制）
-cd examples/gateway-collab-go
-CGO_ENABLED=0 go build -o bin/collab-go .
+(cd examples/gateway-collab-go && CGO_ENABLED=0 go build -o bin/collab-go .)
+
+# TypeScript SDK（构建 TypeScript 示例前须先构建）
+(cd sdk/typescript && npm install && npm run build)
 
 # TypeScript 协同示例插件（install-links 生成自包含依赖）
-cd examples/gateway-collab-typescript
-npm install
-npm run build
+(cd examples/gateway-collab-typescript && npm install && npm run build)
 ```
 
 ### 运行
