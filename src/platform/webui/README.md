@@ -1304,8 +1304,10 @@ never a permission prompt nobody asked for.
   open in the background is told what was written, so it neither fetches it again nor puts up an
   older copy it holds in memory.
 - The key is made once and kept in `webui-push-<instance>/` (0700, files 0600): every subscription
-  names it, so a new key would orphan every device. A subscription the push service answers 404/410
-  for is dropped.
+  names it, so a new key would orphan every device. If creating that directory or reading/writing
+  `vapid.json` fails with a file access error, `WebPush` throws `WebPushStorageError` without
+  overwriting existing files, and `createWebuiAdapter` logs a warning and starts with push disabled
+  (`push = undefined`). A subscription the push service answers 404/410 for is dropped.
 
 ## Capabilities
 

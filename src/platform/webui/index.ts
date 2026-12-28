@@ -27,6 +27,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { configDir } from '../../config/load.js';
+import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import { WORKDIR_PAGE_SIZE_MAX } from '../../core/paging.js';
 import type { AgentHandoffAction, AskCard, AskCardOption, ElicitField, ElicitOption, MessageRef, SettingsScreen, SlashCommandSpec, SubagentEnd } from '../../types.js';
@@ -58,7 +59,7 @@ import {
 import { createWebServer, type WebServer } from './server.js';
 import { WebSso } from './sso.js';
 import { TerminalSessions } from './terminal-sessions.js';
-import { WebPush } from './webpush.js';
+import { WebPush, WebPushStorageError } from './webpush.js';
 
 export { WebRoom, TopicStore, type Topic, type WebuiInstance } from './room.js';
 
@@ -208,10 +209,12 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
   room.useTerminalSessions(sessions);
   // Push notifications to devices whose page is closed (webpush.ts). Beside the other per-instance
   // state; the key is made on first start and kept, since every device's subscription names it.
-  const push = new WebPush(path.join(configDir(), `webui-push-${instance.id}`));
-  room.useNotifier((notice) => {
-    if (push.count > 0) void push.notifyAll(notice);
-  });
+  const push = initWebPush(path.join(configDir(), `webui-push-${instance.id}`));
+  if (push) {
+    room.useNotifier((notice) => {
+      if (push.count > 0) void push.notifyAll(notice);
+    });
+  }
   const forbiddenRoots = [...(instance.files?.roots ?? []), ...(opts?.forbiddenPluginRoots ?? [])];
   const plugins = loadPlugins(instance.plugins ?? [], { forbiddenRoots });
   const pluginHost = new PluginHostManager({
@@ -260,6 +263,19 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
 
 function describe(instance: WebuiInstance): Pick<PlatformAdapter, 'platform' | 'platformType' | 'capabilities'> {
   return { platform: instance.id, platformType: 'webui', capabilities: CAPABILITIES };
+}
+
+function initWebPush(dir: string): WebPush | undefined {
+  try {
+    return new WebPush(dir);
+  } catch (e) {
+    if (!(e instanceof WebPushStorageError)) throw e;
+    console.warn(
+      `[webui] push notifications unavailable: could not access ${e.path} (${secrets.redact(e.message)}). ` +
+        'Fix the permissions and restart to re-enable notifications.'
+    );
+    return undefined;
+  }
 }
 
 /**
