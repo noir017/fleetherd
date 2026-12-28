@@ -374,6 +374,23 @@ function updatePanelTitle(ec: EditorContext): void {
   }
 }
 
+interface ConfirmedWriteReceipt {
+  readonly mtimeMs: number;
+  readonly size: number;
+  readonly sha256: string;
+}
+
+function parseWriteReceipt(body: unknown): ConfirmedWriteReceipt | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const obj = body as Record<string, unknown>;
+  if (obj.ok !== true) return null;
+  const { mtimeMs, size, sha256 } = obj;
+  if (typeof mtimeMs !== 'number' || !Number.isFinite(mtimeMs)) return null;
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return null;
+  if (typeof sha256 !== 'string' || sha256.length === 0) return null;
+  return { mtimeMs, size, sha256 };
+}
+
 function handleSaveResponse(
   ec: EditorContext,
   res: { ok: boolean; status: number; body: Record<string, unknown> },
@@ -381,15 +398,17 @@ function handleSaveResponse(
 ): boolean {
   const { state, ctx } = ec;
   if (res.ok) {
-    state.base = { mtimeMs: Number(res.body.mtimeMs), size: Number(res.body.size) };
-    if (typeof res.body.sha256 === 'string' && res.body.sha256) {
-      state.sha256 = res.body.sha256;
+    const receipt = parseWriteReceipt(res.body);
+    if (!receipt) {
+      state.notice = { text: ctx.i18n.t('files.saveUnconfirmed'), tone: 'err' };
+      ec.paintAll();
+      return false;
     }
-    if (state.view && state.view.getDoc() === sentDoc) {
-      state.savedDoc = sentDoc;
-      state.dirty = false;
-      updatePanelTitle(ec);
-    }
+    state.base = { mtimeMs: receipt.mtimeMs, size: receipt.size };
+    state.sha256 = receipt.sha256;
+    state.savedDoc = sentDoc;
+    state.dirty = state.view ? state.view.getDoc() !== sentDoc : false;
+    updatePanelTitle(ec);
     state.conflict = null;
     state.notice = { text: ctx.i18n.t('files.saved', { name: state.rel || state.name, extra: '' }), tone: 'ok' };
     ec.paintAll();
