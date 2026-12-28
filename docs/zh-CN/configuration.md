@@ -121,6 +121,8 @@ config.yaml reloaded.
 
 `start` 把日志打到输出，同时在 `<configDir>/logs/daemon.log` 留一份，单文件 10 MB、保留 5 个。读它输出的那一头没了（终端关掉、`| head`、日志收集进程挂了），网关照常运行：文件里会说明一次，之后的日志都在文件里。
 
+`config.yaml` 里通过校验但会被忽略的未知或拼错字段，`start` 会在启动日志里逐项给出警告（不阻止启动），`doctor` 会在第一项配置检查中判失败（退出码 1），列出完整路径及建议键名或该层合法字段。
+
 ## Windows 支持
 
 fleetherd 可在原生 Windows（PowerShell 或命令提示符）上直接运行（需 **Node.js ≥ 22**），支持本机智能体、所有聊天平台和内置网页端。如需完整 POSIX 工具链，也可运行在 **WSL2** 中（行为与 Linux 一致）。

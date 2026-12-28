@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { configDir, configPath, defaultSocketPath, expandHome } from './load.js';
+import { configDir, configPath, defaultSocketPath, expandHome, loadConfig, UNRESTRICTED_WARNING } from './load.js';
 import { legacyConfigDirNote } from '../legacy-name.js';
 
 /**
@@ -118,5 +118,251 @@ describe('config path resolution', () => {
     expect(a).toMatch(/^\\\\\.\\pipe\\fleetherd-[0-9a-f]{16}$/);
     expect(a).toBe(b);
     expect(a).not.toBe(c);
+  });
+});
+
+describe('loadConfig unknown config fields', () => {
+  const origEnv = { ...process.env };
+  const dirs: string[] = [];
+
+  const restoreEnv = (): void => {
+    for (const k of Object.keys(process.env)) if (!(k in origEnv)) delete process.env[k];
+    Object.assign(process.env, origEnv);
+  };
+
+  const makeCfgDir = (yaml: string, files?: Record<string, string>): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-unknown-cfg-'));
+    dirs.push(dir);
+    fs.writeFileSync(path.join(dir, 'config.yaml'), yaml);
+    for (const [name, content] of Object.entries(files ?? {})) {
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    delete process.env.FLEETHERD_CONFIG_FILE;
+    delete process.env.FLEETHERD_LOCALE;
+    process.env.FLEETHERD_CONFIG_DIR = dir;
+    return dir;
+  };
+
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+    restoreEnv();
+    vi.restoreAllMocks();
+  });
+
+  it('warns item-by-item on unknown fields with suggestions or valid keys, keeps startup succeeding and never leaks values', () => {
+    makeCfgDir(
+      [
+        'version: 1',
+        'sesion:',
+        '  scope: per_channel',
+        'extraTopFlag: literal-top-secret-value',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: web-login-secret',
+        '    portt: 18787',
+        '    botToken: ${TEST_UNKNOWN_SECRET}',
+        '    chat:',
+        '      requireMentions: false',
+        '  tg:',
+        '    type: telegram',
+        '    token: tg-bot-token',
+        '    intents: 513',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        '    permission: ask',
+        'routing:',
+        '  default: cc',
+        '  pipelne: []',
+        '  pipeline:',
+        '    - when:',
+        '        chanelId: "123"',
+        '      use:',
+        '        agent: cc',
+        'session:',
+        '  scop: per_user',
+        'access:',
+        '  allowfrom:',
+        '    - "web:secret-user-id"',
+      ].join('\n'),
+      { '.env': 'TEST_UNKNOWN_SECRET=expanded-secret-value-9999\n' }
+    );
+
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      warns.push(String(msg));
+    });
+
+    const cfg = loadConfig();
+
+    // Effective config and permission defaults are unchanged.
+    expect(cfg.agents[0]?.permissions).toBeUndefined();
+    expect(cfg.access.allowFrom).toEqual([]);
+    expect(cfg.session.scope).toBe('per_thread');
+
+    // Empty allowlist warning is preserved.
+    expect(warns).toContain(UNRESTRICTED_WARNING);
+
+    // Every unknown field is warned individually with full path and hint.
+    const unknownWarns = warns.filter((w) => w !== UNRESTRICTED_WARNING);
+    expect(unknownWarns.some((w) => w.includes('sesion') && w.includes('session'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('extraTopFlag') && w.includes('platforms') && w.includes('agents'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('platforms.web.portt') && w.includes('port'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('platforms.web.botToken') && w.includes('token') && w.includes('port'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('platforms.web.chat.requireMentions') && w.includes('requireMention'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('platforms.tg.intents') && w.includes('token') && w.includes('chat'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('agents[0].permission') && w.includes('permissions'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('routing.pipelne') && w.includes('pipeline'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('routing.pipeline[0].when.chanelId') && w.includes('channelId'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('session.scop') && w.includes('scope'))).toBe(true);
+    expect(unknownWarns.some((w) => w.includes('access.allowfrom') && w.includes('allowFrom'))).toBe(true);
+    expect(unknownWarns).toHaveLength(11);
+
+    // Security invariant 4: no field values, expanded secrets, or raw config dumps in warnings.
+    const joined = warns.join('\n');
+    expect(joined).not.toContain('expanded-secret-value-9999');
+    expect(joined).not.toContain('literal-top-secret-value');
+    expect(joined).not.toContain('web-login-secret');
+    expect(joined).not.toContain('tg-bot-token');
+    expect(joined).not.toContain('web:secret-user-id');
+  });
+
+  it('localizes unknown-field warnings in zh-CN when locale is zh-CN', () => {
+    makeCfgDir(
+      [
+        'version: 1',
+        'locale: zh-CN',
+        'sesion: {}',
+        'mysteryKey: value-never-shown',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        'routing:',
+        '  default: cc',
+        'access:',
+        '  allowFrom: ["web:owner"]',
+      ].join('\n')
+    );
+
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      warns.push(String(msg));
+    });
+
+    loadConfig();
+
+    expect(warns.some((w) => w.includes('sesion') && w.includes('session') && w.includes('未生效'))).toBe(true);
+    expect(warns.some((w) => w.includes('mysteryKey') && w.includes('该层合法字段'))).toBe(true);
+    expect(warns.join('\n')).not.toContain('value-never-shown');
+  });
+
+  it('does not false-positive on dynamic keys, defaults, migrated v0 configs, or merged pods', () => {
+    // 1. Dynamic keys + merged pod agents
+    makeCfgDir(
+      [
+        'platforms:',
+        '  my-web-1:',
+        '    type: webui',
+        '    token: test-token',
+        '    plugins:',
+        '      - path: /opt/sample-plugin',
+        '        config:',
+        '          arbitraryPluginOption: true',
+        'hosts:',
+        '  buildbox:',
+        '    ssh: user@192.0.2.10',
+        'podModels:',
+        '  oc@buildbox: model-x',
+        'podPermissions:',
+        '  oc@buildbox: ask',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        '    env:',
+        '      CUSTOM_ENV_KEY: some-val',
+        '    options:',
+        '      fast: false',
+        '  - id: remote-conn',
+        '    harness: custom',
+        '    connect:',
+        '      url: tcp://127.0.0.1:9999',
+        '      meta:',
+        '        arbitraryMetaKey: 42',
+        'routing:',
+        '  default: oc@buildbox',
+        'access:',
+        '  allowFrom: ["my-web-1:owner"]',
+      ].join('\n'),
+      {
+        'pods.json': JSON.stringify({
+          buildbox: {
+            source: 'file',
+            at: '2026-12-27T00:00:00Z',
+            agents: [{ id: 'oc', harness: 'opencode', model: 'base-model' }],
+          },
+        }),
+      }
+    );
+
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      warns.push(String(msg));
+    });
+
+    const cfg = loadConfig();
+    expect(cfg.agents.map((a) => a.id)).toEqual(['cc', 'remote-conn', 'oc@buildbox']);
+    expect(warns).toEqual([]);
+
+    // 2. Migrated v0 config
+    makeCfgDir(
+      [
+        'platform:',
+        '  type: discord',
+        '  token: discord-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        'routing:',
+        '  default: cc',
+        'access:',
+        '  allowFrom: ["discord:123"]',
+      ].join('\n')
+    );
+
+    const v0Warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      v0Warns.push(String(msg));
+    });
+
+    loadConfig();
+    // Only the legacy migration warning should appear, no unknown-field warnings.
+    expect(v0Warns).toHaveLength(1);
+    expect(v0Warns[0]).toContain('old single-platform format');
+  });
+
+  it('keeps existing strict validation errors failing at load', () => {
+    makeCfgDir(
+      [
+        'version: 1',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        '    hooks:',
+        '      badHook: echo hi',
+        'routing:',
+        '  default: cc',
+      ].join('\n')
+    );
+
+    expect(() => loadConfig()).toThrow(/config validation failed/);
   });
 });

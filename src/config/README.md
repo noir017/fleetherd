@@ -11,6 +11,7 @@ it imports only `types.ts` and `legacy-name.ts`, never `platform/` or any other 
 | `schema.ts` | The zod schema, the frozen `EXPERIENCE` block, `Config` type, and accessor helpers |
 | `platform-schemas.ts` | Per-platform credential schemas (+ `ChatGateSchema`), kept free of Satori imports |
 | `load.ts` | Path resolution (`configDir`/`configPath`/`defaultSocketPath`), `loadConfig`, `readConfig` (validate without committing, for a live reload), `saveConfig`, `saveConfigPatch` |
+| `unknown-fields.ts` | Detects unknown keys stripped by `ConfigSchema` (full paths + typo suggestions or valid keys at that level), used by `loadConfig` (warns) and `doctor` (fails check 1) |
 | `env-expand.ts` | `${VAR}` expansion over the parsed tree + the `.env` sidecar loader |
 | `redact.ts` | What is masked in the daemon's log and in the errors agents read: the values the config took from the environment, and credentials in URLs |
 | `migrate.ts` | v0 (`platform:` object) → v1 (`platforms:` map). Disposable by design. |

@@ -136,6 +136,10 @@ the chat actions.
 whatever reads its output goes away (a closed terminal, `| head`, a log collector that died), the
 gateway runs on: the file says so once and has everything after it.
 
+Unknown or misspelled keys in `config.yaml` that schema validation would otherwise ignore are
+logged as warnings by `start` (without blocking startup) and reported as a failing config check by
+`doctor` (exit code 1), showing each full path with a suggested key or the valid keys at that level.
+
 ## Windows
 
 fleetherd runs natively on Windows (PowerShell or Command Prompt) with **Node.js ≥ 22** for local
