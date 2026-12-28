@@ -174,6 +174,8 @@ export interface ConversationHooks {
   introduce?(id: ConversationId, says: string, of: WordsOf): Introduction | undefined;
   /** A turn of the agent's is over, the person's or one of its own: what it used. Before the conversation reads as idle. */
   onTurnUsage?(id: ConversationId, used: TurnUsage): void;
+  /** First visible output (text, tool, media, compaction) arrived on an in-flight turn. */
+  onTurnOutput?(id: ConversationId): void;
   /** `/new` or `/clear` was typed and is done. True: this conversation's directory is not the person's to pick, so no menu asks. */
   onContextCleared?(id: ConversationId): boolean;
   onCooldownOver?(agentId: string): void;

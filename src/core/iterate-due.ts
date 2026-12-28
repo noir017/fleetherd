@@ -316,7 +316,7 @@ function pickStep(it: Iteration, facts: Facts, now: number): Step {
   // What was put on the list since jobs were last picked. One that was left as it was then waits until more are wanted, or the person says something.
   const atOnce = looking.at !== undefined || rough.some((e) => e.n > it.round.items && e.pickedIn === undefined);
   // It is written out whether or not more may be looked for.
-  const from = atOnce || (isShort(it, facts, now) && (looking.room !== 0 || rough.length > 0)) ? now : rough.length > 0 ? heard(it, it.round.at) : undefined;
+  const from = pickFrom(it, facts, looking, rough, atOnce, now);
   if (from === undefined) return laterStep(it, looking);
   const closed = closedUntil(it.settings.hours, tz, now);
   // One that has its time is written out before that, whatever the hours: nothing is looked for then.
@@ -328,6 +328,11 @@ function pickStep(it: Iteration, facts: Facts, now: number): Step {
 }
 
 const pickNow = ({ room, at }: Looking): Step => ({ do: 'pick', ...(room !== undefined ? { may: { room, ...(at !== undefined ? { look: at } : {}) } } : {}) });
+
+function pickFrom(it: Iteration, facts: Facts, looking: Looking, rough: readonly IterateEntry[], atOnce: boolean, now: number): number | undefined {
+  if (atOnce || (isShort(it, facts, now) && (looking.room !== 0 || rough.length > 0))) return now;
+  return rough.length > 0 ? heard(it, it.round.at) : undefined;
+}
 
 /** None are wanted now, or none may be looked for: then until when. */
 function laterStep(it: Iteration, { until }: Looking): Step {

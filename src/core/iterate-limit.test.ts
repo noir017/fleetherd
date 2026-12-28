@@ -235,7 +235,9 @@ describe('quota-limit pool coordination (R3 step 2 core)', () => {
   });
 
   it('quotaDefer advances waiting limit without incrementing tries, and quotaClear clears only quota wait', () => {
-    let { it, now } = runningWorker(true);
+    const started = runningWorker(true);
+    let { it } = started;
+    const { now } = started;
     it = reduce(it, { type: 'ended', role: 'worker', n: 1, end: { kind: 'failed', note: 'quota', limit: true } }, now).it;
     expect(it.lines[0]?.limit).toMatchObject({ tries: 1, until: now + 15 * MINUTE });
 
@@ -253,7 +255,7 @@ describe('quota-limit pool coordination (R3 step 2 core)', () => {
   });
 
   it('supports per-line quotaUntil and quotaBeginUntil so one line can probe while another and new jobs wait', () => {
-    let now = T0;
+    const now = T0;
     let it = newIteration(
       { id: 'ml001', name: 'multi', project: { host: 'local', dir: '/repo', branch: 'main' }, home: '/h', platform: 'web' },
       now

@@ -105,7 +105,7 @@ export class World {
   private timers: Array<{ at: number; fn: () => void }> = [];
   readonly config: Config;
 
-  constructor(private readonly o: { remote?: boolean; host?: boolean } = {}) {
+  constructor(private readonly o: { remote?: boolean; host?: boolean; bothHosts?: boolean } = {}) {
     this.config = parseConfig({
       version: 1,
       platforms: { web: { type: 'webui', token: 'a-secret-of-some-length-0123' } },
@@ -310,7 +310,7 @@ export class World {
         },
       },
       store: new IterateStore(path.join(this.root, 'config', 'iterate'), () => this.now),
-      machine: (host) => (host === (this.o.host ? HOST : 'local') ? machine : undefined),
+      machine: (host) => (host === (this.o.host ? HOST : 'local') || (this.o.bothHosts && (host === 'local' || host === HOST)) ? machine : undefined),
       hostUp: () => !this.offline,
       replySince: (k, since) => {
         const r = this.replies.get(k);
@@ -367,6 +367,24 @@ export class World {
       this.fire(next);
     }
     this.now = to;
+  }
+
+  /** Advance the fake clock by `ms` firing timers up to `to`, even while a turn is open. */
+  async tick(ms: number): Promise<void> {
+    const to = this.now + ms;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1));
+      const next = [...this.timers].sort((a, b) => a.at - b.at)[0];
+      if (!next || next.at > to) break;
+      this.fire(next);
+    }
+    this.now = to;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+
+  /** Simulate live output arriving from an in-flight turn. */
+  emitOutput(k: ConversationId): void {
+    (this.service as unknown as { output?(key: ConversationId): void }).output?.(k);
   }
 
   /** The state with the job under way and the shelf by name, and one phase and turn for whoever is at work (`asVersion2`). */

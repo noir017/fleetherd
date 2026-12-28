@@ -193,6 +193,7 @@ export class ConversationTurns {
         ctx.status.usage(id, usage);
       },
       recordTurnUsage: (id, used) => ctx.hooks?.onTurnUsage?.(id, used),
+      onTurnOutput: (id) => ctx.hooks?.onTurnOutput?.(id),
       recordModel: (id, model) => ctx.status.model(id, model),
       // The footer's level drops `default`; the strip's switch shows it, so it reads the session's selector.
       recordEffort: (id, effort) => ctx.status.effort(id, ctx.agents.peek(id)?.effortSelector?.()?.current ?? effort),

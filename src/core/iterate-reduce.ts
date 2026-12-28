@@ -888,9 +888,7 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn, job: Itera
   }
   // What was handed in stands, whatever became of the words after it.
   if (ev.end.kind === 'done' || handedIn(d.it, ev.role, job?.n)) {
-    const interrupted = ev.end.kind === 'done' && !handedIn(d.it, ev.role, job?.n) && ev.at === undefined && !ev.reply;
-    if (interrupted && owed.limit) delete owed.notBefore;
-    else delete owed.limit;
+    finishLimit(d, ev, owed, job);
     return false;
   }
   // A turn can hang on something it left running, long after the work itself was committed: its check decides. Without one nobody can say whether it is all there.
@@ -901,6 +899,12 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn, job: Itera
 }
 
 const spentRetries = (owed: Owed): boolean => owed.fails >= ITERATE.retryMs.length;
+
+function finishLimit(d: Draft, ev: Ended, owed: Owed, job: IterateEntry | undefined): void {
+  const interrupted = ev.end.kind === 'done' && !handedIn(d.it, ev.role, job?.n) && ev.at === undefined && !ev.reply;
+  if (interrupted && owed.limit) delete owed.notBefore;
+  else delete owed.limit;
+}
 
 /** The worker's copy is past where this turn began. */
 export const committed = (job: Pick<IterateItem, 'base' | 'commit'> | undefined, ev: { head?: string }): boolean => Boolean(ev.head) && ev.head !== job?.base && ev.head !== job?.commit;
