@@ -50,6 +50,8 @@ type parsedInitializeParams struct {
 	gatewayVersion string
 	availableCaps  []string
 	config         json.RawMessage
+	dataDir        string
+	hasDataDir     bool
 }
 
 // parseInitializeParams validates protocol.initialize params using exact case-sensitive keys.
@@ -116,12 +118,25 @@ func parseInitializeParams(raw json.RawMessage) (parsedInitializeParams, int, st
 		cfg = cloneBytes(trimmedCfg)
 	}
 
+	var dataDir string
+	var hasDataDir bool
+	if rawDataDir, exists := fields["dataDir"]; exists {
+		d, ok := decodeJSONString(rawDataDir)
+		if !ok || len(d) == 0 || !utf8.ValidString(d) {
+			return parsedInitializeParams{}, ErrCodeInvalidParams, "Invalid dataDir"
+		}
+		dataDir = d
+		hasDataDir = true
+	}
+
 	return parsedInitializeParams{
 		apiVersion:     apiVer,
 		pluginID:       pluginID,
 		gatewayVersion: gwVer,
 		availableCaps:  availCaps,
 		config:         cfg,
+		dataDir:        dataDir,
+		hasDataDir:     hasDataDir,
 	}, 0, ""
 }
 

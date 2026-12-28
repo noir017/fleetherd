@@ -122,6 +122,13 @@ export const en = {
   'doctor.detail.gatewayPluginDisabled': '{path} (disabled)',
   'doctor.detail.gatewayPluginRejected': '{path} (enabled, ✗ {reason})',
   'doctor.detail.gatewayPluginRejectedWithId': '{path} (enabled, {id}, ✗ {reason})',
+  'doctor.detail.gatewayPluginServiceIssues': 'service issues: {issues}',
+  'doctor.detail.gatewayPluginServiceDuplicate':
+    '{pluginId}: duplicate service "{serviceId}" (already provided by "{providerId}")',
+  'doctor.detail.gatewayPluginServiceMissing':
+    '{pluginId}: required service "{serviceId}" has no enabled provider',
+  'doctor.detail.gatewayPluginServiceVersionMismatch':
+    '{pluginId}: service "{serviceId}" requires "{requiredVersion}", provider "{providerId}" provides "{providerVersion}"',
 
   'doctor.check.acpSdk': 'ACP SDK installed',
   'doctor.detail.acpSdkOk': '{sdk} loads successfully',
@@ -316,6 +323,13 @@ export const zhCN: DictOf<typeof en> = {
   'doctor.detail.gatewayPluginDisabled': '{path}（已禁用）',
   'doctor.detail.gatewayPluginRejected': '{path}（已启用，✗ {reason}）',
   'doctor.detail.gatewayPluginRejectedWithId': '{path}（已启用，{id}，✗ {reason}）',
+  'doctor.detail.gatewayPluginServiceIssues': '服务诊断：{issues}',
+  'doctor.detail.gatewayPluginServiceDuplicate':
+    '{pluginId}：重复服务 "{serviceId}"（已由 "{providerId}" 提供）',
+  'doctor.detail.gatewayPluginServiceMissing':
+    '{pluginId}：必需服务 "{serviceId}" 没有已启用的提供方',
+  'doctor.detail.gatewayPluginServiceVersionMismatch':
+    '{pluginId}：服务 "{serviceId}" 要求 "{requiredVersion}"，提供方 "{providerId}" 提供 "{providerVersion}"',
 
   'doctor.check.acpSdk': 'ACP SDK 安装状态',
   'doctor.detail.acpSdkOk': '{sdk} 加载成功',

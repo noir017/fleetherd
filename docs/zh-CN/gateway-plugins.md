@@ -107,6 +107,31 @@ plugins:
         "description": "马上汇总近期动态。"
       }
     ]
+  },
+  "services": {
+    "provides": [
+      {
+        "id": "notes.store",
+        "version": "1.2.0",
+        "title": "笔记存储",
+        "actions": [
+          { "id": "get", "title": "读取笔记", "effect": false },
+          { "id": "put", "title": "保存笔记", "effect": true }
+        ],
+        "events": [
+          { "id": "changed", "title": "笔记已变更" }
+        ]
+      }
+    ],
+    "uses": [
+      {
+        "id": "search.index",
+        "version": "^1.0.0",
+        "optional": true,
+        "actions": ["query"],
+        "events": ["reindexed"]
+      }
+    ]
   }
 }
 ```
@@ -128,6 +153,14 @@ plugins:
 | `capabilities.optional` | 否 | 同格式的可选能力名数组，无重复，且不能与 `required` 中的能力重叠。 |
 | `contributes.settings` | 否 | 声明式设置数组，每项 `key`（`^[a-z][a-z0-9._-]{0,63}$`）须唯一，详见下表。 |
 | `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title` 和可选 `description`。 |
+| `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`，以及可选的 `actions`（唯一 `id`、`title`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title`）。 |
+| `services.uses` | 否 | 插件要发现和使用的服务数组，每项包含唯一 `id`、版本范围 `version`（同 `engines.fleetherd` 语法）、可选布尔值 `optional`，以及可选的唯一 `actions` / `events` 标识列表。在 `config.yaml` 中启用插件即信任其清单声明：写明的才可见可用，没写的一律不可见。 |
+
+### 插件间服务声明（`services`）
+
+- **可见范围**：插件只能发现自己清单 `services.uses` 中写明的服务；未声明的服务在 `services.list` 查询和 `gateway.services` 事件中均完全不可见。
+- **同名冲突**：两个已启用插件提供同一个服务 `id` 时，按 `config.yaml` 顺序先写的生效，后写的不登记并在 `fleetherd doctor` 与网页插件详情页中给出冲突诊断。
+- **启动顺序与重载**：必需服务缺少提供方不会阻止插件启动，互相依赖的插件无论先后都能正常启动。运行中修改磁盘上的清单需等待 `/reload` 后才会更新服务目录。
 
 ### 声明式设置（`contributes.settings[]`）
 

@@ -61,10 +61,19 @@ export interface PublishPluginEventInput {
   readonly at?: string;
 }
 
+export interface PluginEventSnapshotContext {
+  readonly pluginId: string;
+}
+
 export interface PluginEventSourceSpec {
   readonly name: string;
-  readonly snapshot: (object: string) => unknown | Promise<unknown>;
+  readonly snapshot: (
+    object: string,
+    context?: PluginEventSnapshotContext
+  ) => unknown | Promise<unknown>;
   readonly bufferSize?: number;
+  /** Optional per-plugin visibility filter applied to live delivery and cursor catch-up replay. */
+  readonly canReceive?: (pluginId: string, event: PluginEvent) => boolean;
 }
 
 export interface PluginEventSession {
@@ -168,7 +177,11 @@ interface PluginDeliveryState {
 
 interface RegisteredSource {
   readonly name: string;
-  readonly snapshot: (object: string) => unknown | Promise<unknown>;
+  readonly snapshot: (
+    object: string,
+    context?: PluginEventSnapshotContext
+  ) => unknown | Promise<unknown>;
+  readonly canReceive: ((pluginId: string, event: PluginEvent) => boolean) | undefined;
   readonly buffer: EventRingBuffer;
   readonly subscribers: Set<SubscriptionState>;
   seq: number;
@@ -337,6 +350,7 @@ export class PluginEventBus {
     this.sources.set(spec.name, {
       name: spec.name,
       snapshot: spec.snapshot,
+      canReceive: spec.canReceive,
       buffer: new EventRingBuffer(bufferSize),
       subscribers: new Set(),
       seq: 0,
@@ -389,6 +403,7 @@ export class PluginEventBus {
 
     for (const sub of src.subscribers) {
       if (sub.object !== undefined && sub.object !== event.object) continue;
+      if (src.canReceive && !src.canReceive(sub.pluginState.session.pluginId, event)) continue;
       this.enqueueForSubscription(sub, event, eventBytes);
     }
 
@@ -454,13 +469,17 @@ export class PluginEventBus {
     return { removed: true };
   }
 
-  async snapshot(source: string, object: string): Promise<SnapshotEventsResult> {
+  async snapshot(
+    source: string,
+    object: string,
+    pluginId?: string
+  ): Promise<SnapshotEventsResult> {
     const src = this.requireSource(source);
     // Capture cursor before snapshot() so events published concurrently are never lost on catch-up.
     const cursor = formatCursor(this.generation, src.seq);
     let data: unknown;
     try {
-      data = await src.snapshot(object);
+      data = await src.snapshot(object, pluginId !== undefined ? { pluginId } : undefined);
     } catch (err) {
       if (err instanceof PluginRpcError) throw err;
       const detail = err instanceof Error ? err.message : String(err);
@@ -571,7 +590,9 @@ export class PluginEventBus {
 
     sub.lastAckedCursor = after;
     const catchUp = src.buffer.collectAfter(parsed.seq, sub.object);
+    const pluginId = sub.pluginState.session.pluginId;
     for (const entry of catchUp) {
+      if (src.canReceive && !src.canReceive(pluginId, entry.event)) continue;
       this.enqueueForSubscription(sub, entry.event, entry.bytes);
     }
   }
@@ -826,7 +847,7 @@ export function createEventsSubscribeCapability(bus: PluginEventBus): PluginCapa
       }),
       [EVENTS_METHODS.snapshot]: defineCapabilityMethod({
         paramsSchema: SnapshotParamsSchema,
-        handler: ({ source, object }) => bus.snapshot(source, object),
+        handler: ({ source, object }, context) => bus.snapshot(source, object, context.pluginId),
       }),
     },
   };

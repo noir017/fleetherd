@@ -107,6 +107,31 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
         "description": "Summarize recent activity immediately."
       }
     ]
+  },
+  "services": {
+    "provides": [
+      {
+        "id": "notes.store",
+        "version": "1.2.0",
+        "title": "Notes Store",
+        "actions": [
+          { "id": "get", "title": "Read Note", "effect": false },
+          { "id": "put", "title": "Save Note", "effect": true }
+        ],
+        "events": [
+          { "id": "changed", "title": "Note Changed" }
+        ]
+      }
+    ],
+    "uses": [
+      {
+        "id": "search.index",
+        "version": "^1.0.0",
+        "optional": true,
+        "actions": ["query"],
+        "events": ["reindexed"]
+      }
+    ]
   }
 }
 ```
@@ -128,6 +153,14 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 | `capabilities.optional` | No | Array of unique optional capability names in the same format. A capability cannot appear in both `required` and `optional`. |
 | `contributes.settings` | No | Array of declarative setting definitions with unique `key` (`^[a-z][a-z0-9._-]{0,63}$`). See below. |
 | `contributes.commands` | No | Array of command declarations with unique `id` (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`), required `title`, and optional `description`. |
+| `services.provides` | No | Array of services this plugin exposes, with unique `id` (lowercase dot-separated segments, no uppercase or spaces), full SemVer `version`, non-empty `title`, optional `actions` (unique `id`, `title`, boolean `effect`), and optional `events` (unique `id`, `title`). |
+| `services.uses` | No | Array of services this plugin may discover and use, with unique `id`, SemVer range `version` (same comparator syntax as `engines.fleetherd`), optional `optional` boolean, and optional unique `actions` / `events` ID lists. Enabling a plugin in `config.yaml` grants access only to what it declares in `services.uses`. |
+
+### Inter-plugin services (`services`)
+
+- **Discovery scope**: A plugin can only discover services listed in its own `services.uses`. Undeclared services are completely hidden from both `services.list` and `gateway.services` events.
+- **Conflicts and precedence**: If two enabled plugins provide the same service `id`, the earlier entry in `config.yaml` wins; the later entry is not registered as a provider and emits a conflict diagnostic in `fleetherd doctor` and the Web UI plugin detail view.
+- **Startup independence and reload**: A missing required service does not block a plugin from starting; mutually dependent plugins both start normally regardless of order. Changes to `services` on disk take effect only after `/reload`.
 
 ### Declarative settings (`contributes.settings[]`)
 

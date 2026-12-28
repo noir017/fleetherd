@@ -534,4 +534,85 @@ describe('buildGatewayPluginsPanel', () => {
       nextRetryAt: 999999,
     });
   });
+
+  it('includes service provides, uses, and diagnostics in A15 detail', async () => {
+    const configDir = makeTempDir('gw-svc-panel-');
+    const recordA = path.join(makeTempDir('rec-a-'), 'events.ndjson');
+    const recordB = path.join(makeTempDir('rec-b-'), 'events.ndjson');
+    const providerADir = createPluginOnDisk(
+      sampleManifest({
+        id: 'svc-provider-a',
+        services: {
+          provides: [
+            {
+              id: 'notes.store',
+              version: '1.0.0',
+              title: 'Notes A',
+              actions: [{ id: 'get', title: 'Get', effect: false }],
+            },
+          ],
+        },
+      }),
+      livePluginScript({ id: 'svc-provider-a', recordFile: recordA })
+    );
+    const providerBDir = createPluginOnDisk(
+      sampleManifest({
+        id: 'svc-provider-b',
+        services: {
+          provides: [{ id: 'notes.store', version: '2.0.0', title: 'Notes B' }],
+          uses: [
+            { id: 'notes.store', version: '^2.0.0' },
+            { id: 'missing.svc', version: '^1.0.0' },
+          ],
+        },
+      }),
+      livePluginScript({ id: 'svc-provider-b', recordFile: recordB })
+    );
+
+    const sup = trackSupervisor(
+      new GatewayPluginSupervisor({
+        gatewayVersion: '4.2.0',
+        configDir,
+        onLog: () => {},
+        onError: () => {},
+      })
+    );
+    sup.configure(
+      makeSupervisorConfig([
+        { path: providerADir, enabled: true },
+        { path: providerBDir, enabled: true },
+      ])
+    );
+    await waitFor(
+      () =>
+        sup.list().some((s) => s.id === 'svc-provider-a' && s.state === 'running') &&
+        sup.list().some((s) => s.id === 'svc-provider-b' && s.state === 'running')
+    );
+
+    const panel = buildGatewayPluginsPanel(sup);
+    const detailA = panel.detail('svc-provider-a')!;
+    expect(detailA.services?.provides).toHaveLength(1);
+    expect(detailA.services?.provides[0]).toMatchObject({
+      id: 'notes.store',
+      version: '1.0.0',
+      registered: true,
+      status: 'available',
+    });
+
+    const detailB = panel.detail('svc-provider-b')!;
+    expect(detailB.services?.provides[0]).toMatchObject({
+      id: 'notes.store',
+      registered: false,
+      status: 'conflict',
+    });
+    expect(detailB.services?.uses.map((u) => [u.id, u.status])).toEqual([
+      ['notes.store', 'version_mismatch'],
+      ['missing.svc', 'missing'],
+    ]);
+    expect(detailB.services?.diagnostics.map((d) => d.kind).sort()).toEqual([
+      'duplicate_service',
+      'missing_provider',
+      'version_mismatch',
+    ]);
+  });
 });

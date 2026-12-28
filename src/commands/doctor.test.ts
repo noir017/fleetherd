@@ -299,6 +299,87 @@ describe('commands/doctor i18n', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('reports gateway plugin service conflicts, required missing providers, and version mismatches in doctor', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-doctor-gw-services-'));
+    try {
+      const writePlugin = (name: string, manifest: Record<string, unknown>): string => {
+        const pDir = path.join(dir, 'plugins', name);
+        fs.mkdirSync(path.join(pDir, 'dist'), { recursive: true });
+        fs.writeFileSync(path.join(pDir, 'dist', 'index.mjs'), 'export {};\n');
+        fs.writeFileSync(path.join(pDir, 'fleetherd-gateway-plugin.json'), JSON.stringify(manifest));
+        return pDir;
+      };
+      const p1 = writePlugin('p1', {
+        id: 'svc-one',
+        name: 'One',
+        version: '1.0.0',
+        apiVersion: 1,
+        entry: { runtime: 'node', path: 'dist/index.mjs' },
+        services: {
+          provides: [{ id: 'notes.store', version: '1.0.0', title: 'Notes 1' }],
+        },
+      });
+      const p2 = writePlugin('p2', {
+        id: 'svc-two',
+        name: 'Two',
+        version: '1.0.0',
+        apiVersion: 1,
+        entry: { runtime: 'node', path: 'dist/index.mjs' },
+        services: {
+          provides: [{ id: 'notes.store', version: '2.0.0', title: 'Notes 2' }],
+          uses: [
+            { id: 'notes.store', version: '^2.0.0' },
+            { id: 'required.missing', version: '^1.0.0' },
+            { id: 'optional.missing', version: '^1.0.0', optional: true },
+          ],
+        },
+      });
+      const cfgFile = path.join(dir, 'config.yaml');
+      fs.writeFileSync(
+        cfgFile,
+        [
+          'version: 1',
+          'agents:',
+          '  - id: claude',
+          '    harness: claude',
+          'platforms:',
+          '  web:',
+          '    type: webui',
+          '    token: test-token',
+          '    host: 127.0.0.1',
+          '    port: 19791',
+          'routing:',
+          '  default: claude',
+          'access:',
+          '  allowFrom: ["web:owner"]',
+          'plugins:',
+          `  - path: ${p1}`,
+          '    enabled: true',
+          `  - path: ${p2}`,
+          '    enabled: true',
+        ].join('\n')
+      );
+      process.env.FLEETHERD_CONFIG_FILE = cfgFile;
+      const logs: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((msg: string) => {
+        logs.push(String(msg));
+      });
+
+      await runDoctor();
+
+      const gwLine = logs.find((l) => l.includes('Gateway plugins'));
+      expect(gwLine).toBeDefined();
+      expect(gwLine!.startsWith('⚠️')).toBe(true);
+      expect(gwLine).toContain('notes.store');
+      expect(gwLine).toContain('svc-one');
+      expect(gwLine).toContain('required.missing');
+      expect(gwLine).toContain('^2.0.0');
+      expect(gwLine).not.toContain('optional.missing');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('locateCommand', () => {

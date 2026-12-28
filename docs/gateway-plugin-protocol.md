@@ -256,6 +256,7 @@ timeout, any response that arrives later is silently ignored and does not affect
   - `events.*`: event subscriptions and snapshots (A12).
   - `operations.*`: side-effecting operation status lookup (A13).
   - `settings.*`: runtime settings read/update (A14).
+  - `services.*`: inter-plugin service discovery (A18) and future invocation/subscriptions.
   - Domain namespaces (`topics.*`, `sessions.*`, `schedules.*`, `commands.*`, `tools.*`, `ui.*`):
     defined in P2+.
 
@@ -467,3 +468,37 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
      the next start.
    - Not running, connection closed (`-32004`), or timeout (`-32002`): values remain saved on disk;
      timeouts are reported as saved without confirmation that the plugin applied them.
+
+ ## 15. Service Discovery: `services.*`
+
+ Plugins that declare and are granted the `services.discover` capability may query the gateway's
+ service catalog for services listed in their own manifest's `services.uses`, and (with
+ `events.subscribe`) subscribe to change notifications on the `gateway.services` event source.
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `services.list` | Plugin → Gateway | `{ id?: string }` | `{ services: DiscoveredService[] }` |
+
+ - **Visibility boundary**: `services.list` only returns services declared in the calling plugin's
+   loaded manifest `services.uses` (preserving manifest order). Passing an `id` that is not in the
+   caller's `services.uses` returns `{ services: [] }` without revealing whether any other plugin
+   provides it.
+ - **Entry fields (`DiscoveredService`)**:
+   - `id` (`string`), `optional` (`boolean`), `requiredVersion` (`string`).
+   - `status`: `"available"` (provider running and version matches), `"unavailable"` (provider
+     enabled and version matches, but currently starting, stopping, stopped, failed/retrying, or
+     auto-disabled), `"version_mismatch"` (provider version does not satisfy `requiredVersion`), or
+     `"missing"` (no enabled plugin provides this service).
+   - `providerId`, `version`, `title`: present when a provider exists; omitted when `"missing"`.
+   - `reason`: present when `status` is not `"available"`, explaining the missing provider,
+     required vs. provided version mismatch, or provider unavailability.
+   - `actions` (`{ id, title, effect }[]`) and `events` (`{ id, title }[]`): intersection of actions
+     and events declared by both the provider's `services.provides` and the caller's
+     `services.uses` (empty for `"missing"` and `"version_mismatch"`).
+ - **Change notifications (`gateway.services`)**: Registered on the A12 event bus with `object` set
+   to the service `id` and `type` one of `service.added`, `service.removed`,
+   `service.version_changed`, or `service.status_changed`. Live delivery, cursor catch-up replay,
+   and `events.snapshot` are all strictly filtered to services declared in the subscribing plugin's
+   `services.uses` (`events.snapshot` accepts either a declared service `id` or `"*"`).
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/services-list.json`](../protocol/gateway-plugins/v1/payloads/services-list.json)
+   provides a canonical `services.list` payload verified by the gateway, Go SDK, and TypeScript SDK.

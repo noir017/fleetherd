@@ -184,6 +184,7 @@
   - `events.*`：事件订阅与快照补齐（A12）。
   - `operations.*`：有副作用操作的结果查询（A13）。
   - `settings.*`：运行参数读写与热更新（A14）。
+  - `services.*`：插件间服务发现（A18）及后续调用与订阅。
   - 领域命名空间（`topics.*`、`sessions.*`、`schedules.*`、`commands.*`、`tools.*`、`ui.*`）：归 P2 及后续阶段定义。
 
 ## 9. 最小双向方法：`protocol.ping`
@@ -292,3 +293,21 @@
   - 返回 `-32602`（`INVALID_PARAMS`）：插件拒绝该配置。用户发起的保存会自动恢复旧值并再次递增 `revision` 写盘，返回脱敏并截短后的错误说明。
   - 返回 `-32601`（`METHOD_NOT_FOUND`）：插件不支持热更新，新值已保存，下次启动生效。
   - 插件未运行、连接断开（`-32004`）或超时（`-32002`）：新值已保存；超时场景明确标示为「已保存，未确认生效」。
+
+## 15. 服务发现：`services.*`
+
+清单声明并在握手时获得 `services.discover` 能力的插件，可向网关查询自己清单 `services.uses` 中声明过的服务；同时拥有 `events.subscribe` 能力时，可订阅 `gateway.services` 事件源接收服务目录变化通知。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `services.list` | 插件 → 网关 | `{ id?: string }` | `{ services: DiscoveredService[] }` |
+
+- **可见范围**：`services.list` 只返回调用方已加载清单 `services.uses` 中写明的服务（按清单声明顺序）。若传入未在 `services.uses` 中声明的 `id`，统一返回 `{ services: [] }`，不透露该服务是否存在。
+- **返回条目字段（`DiscoveredService`）**：
+  - `id`（`string`）、`optional`（`boolean`）、`requiredVersion`（`string`）。
+  - `status`：`"available"`（提供方运行中且版本匹配）、`"unavailable"`（提供方已启用且版本匹配，但处于启动中、停止中、已停止、失败重试或自动停用状态）、`"version_mismatch"`（提供方版本不满足 `requiredVersion`）或 `"missing"`（没有已启用的插件提供该服务）。
+  - `providerId`、`version`、`title`：存在提供方时返回，`"missing"` 时省略。
+  - `reason`：当 `status` 不是 `"available"` 时给出原因，写明缺提供方、版本不符（要什么、有什么）或暂不可用原因。
+  - `actions`（`{ id, title, effect }[]`）与 `events`（`{ id, title }[]`）：提供方 `services.provides` 与调用方 `services.uses` 双方共同声明过的动作和事件（`"missing"` 和 `"version_mismatch"` 时为空数组）。
+- **变化通知（`gateway.services`）**：通过 A12 事件总线登记，事件 `object` 为服务 `id`，`type` 为 `service.added`、`service.removed`、`service.version_changed` 或 `service.status_changed`。实时投递、游标续读与 `events.snapshot` 均按订阅方清单中的 `services.uses` 严格过滤（`events.snapshot` 的 `object` 可传已声明的服务 `id` 或 `"*"`）。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/services-list.json`](../../protocol/gateway-plugins/v1/payloads/services-list.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
