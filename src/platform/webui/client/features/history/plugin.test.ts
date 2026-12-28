@@ -231,8 +231,8 @@ describe('history built-in plugin', () => {
     (rows[0] as HTMLElement).click();
     expect(h.openEditor).toHaveBeenCalledWith(
       'history',
-      { id: '10', title: 'Build pipeline', query: 'pipeline' },
-      undefined,
+      { id: '10', title: 'Build pipeline', query: 'pipeline', message: 1 },
+      { id: 'history:10' },
     );
 
     view.dispose();
@@ -338,7 +338,11 @@ describe('history built-in plugin', () => {
     });
     await h.manager.activate('history');
     await h.registry.commands.execute('history.open', { topic: 'a0000031', title: 'Job 31' });
-    expect(h.openEditor).toHaveBeenCalledWith('history', { id: '', topic: 'a0000031', title: 'Job 31', query: undefined }, undefined);
+    expect(h.openEditor).toHaveBeenCalledWith(
+      'history',
+      { id: '', topic: 'a0000031', title: 'Job 31', query: undefined },
+      { id: 'history:a0000031' },
+    );
 
     const editor = h.registry.getEditor('history')!.component();
     h.doc.getElementById('mount')!.appendChild(editor.element);
@@ -546,5 +550,178 @@ describe('history built-in plugin', () => {
     expect(view4.element.querySelector('.wb-history-count')?.textContent).toBe('2+ conversations');
     view4.dispose();
     h4.cleanup();
+  });
+
+  it('passes hit message id from search rows on click and keyboard Enter across same-session hits', async () => {
+    const h = setupHistoryHarness({
+      '/api/history': { enabled: true, sessions: [] },
+      '/api/history/search?q=hello%20First': {
+        enabled: true,
+        hits: [
+          {
+            session: 10,
+            message: 3,
+            at: 1_700_000_030_000,
+            title: 'Multi-term chat',
+            agent: 'alpha',
+            platform: 'web',
+            role: 'agent',
+            excerpt: 'First later hello',
+          },
+          {
+            session: 10,
+            message: 2,
+            at: 1_700_000_020_000,
+            title: 'Multi-term chat',
+            agent: 'alpha',
+            platform: 'web',
+            role: 'user',
+            excerpt: 'hello middle First',
+          },
+        ],
+        more: false,
+      },
+    });
+
+    await h.manager.activate('history');
+    const view = h.registry.getView('history')!.component();
+    h.doc.getElementById('mount')!.appendChild(view.element);
+    view.init(undefined, makePanelInitCtx('history').ctx);
+    await flushPromises();
+
+    const searchInput = view.element.querySelector<HTMLInputElement>('.wb-history-q')!;
+    searchInput.value = 'hello First';
+    view.element.querySelector<HTMLButtonElement>('.wb-history-go')!.click();
+    await flushPromises();
+
+    const rows = Array.from(view.element.querySelectorAll<HTMLElement>('[data-hist]'));
+    expect(rows.length).toBe(2);
+    expect(rows[0]?.getAttribute('data-hist-msg')).toBe('3');
+    expect(rows[1]?.getAttribute('data-hist-msg')).toBe('2');
+
+    // Mouse / touch click opens hit #3 with stable tab id for session 10
+    rows[0]!.click();
+    expect(h.openEditor).toHaveBeenLastCalledWith(
+      'history',
+      { id: '10', title: 'Multi-term chat', query: 'hello First', message: 3 },
+      { id: 'history:10' },
+    );
+
+    // Keyboard ArrowDown moves between same-session hits and Enter opens hit #2
+    const rowsAfterClick = Array.from(view.element.querySelectorAll<HTMLElement>('[data-hist]'));
+    rowsAfterClick[0]!.focus();
+    rowsAfterClick[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(h.doc.activeElement).toBe(rowsAfterClick[1]);
+    rowsAfterClick[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(h.openEditor).toHaveBeenLastCalledWith(
+      'history',
+      { id: '10', title: 'Multi-term chat', query: 'hello First', message: 2 },
+      { id: 'history:10' },
+    );
+
+    view.dispose();
+    h.cleanup();
+  });
+
+  it('highlights multi-word search terms separately, lands on the clicked message, and switches on same-session update', async () => {
+    const h = setupHistoryHarness({
+      '/api/history/read?id=10': {
+        session: {
+          id: 10,
+          key: 'web#main#t10',
+          title: 'Multi-term chat',
+          agent: 'alpha',
+          platform: 'web',
+          lastAt: 1_700_000_030_000,
+          messages: 3,
+        },
+        messages: [
+          { id: 'h1', own: true, html: '<p>hello alone</p>', at: 1_700_000_010_000, buttons: [] },
+          { id: 'h2', own: false, html: '<p>hello middle First</p>', at: 1_700_000_020_000, buttons: [] },
+          { id: 'h3', own: false, html: '<p>First later hello</p>', at: 1_700_000_030_000, buttons: [] },
+        ],
+      },
+    });
+
+    await h.manager.activate('history');
+    const editor = h.registry.getEditor('history')!.component();
+    h.doc.getElementById('mount')!.appendChild(editor.element);
+    const panel = makePanelInitCtx('history:10');
+    editor.init({ id: '10', title: 'Multi-term chat', query: 'hello First', message: 3 }, panel.ctx);
+    await flushPromises();
+
+    const msg1 = editor.element.querySelector<HTMLElement>('[data-k="h:h1"]')!;
+    const msg2 = editor.element.querySelector<HTMLElement>('[data-k="h:h2"]')!;
+    const msg3 = editor.element.querySelector<HTMLElement>('[data-k="h:h3"]')!;
+
+    // Both terms highlighted separately in messages 2 and 3; distractor message 1 does not steal focus
+    expect(Array.from(msg2.querySelectorAll('mark.fh-search-hit')).map((m) => m.textContent)).toEqual(['hello', 'First']);
+    expect(Array.from(msg3.querySelectorAll('mark.fh-search-hit')).map((m) => m.textContent)).toEqual(['First', 'hello']);
+    const current1 = editor.element.querySelector<HTMLElement>('mark.fh-search-hit.is-current');
+    expect(current1).not.toBeNull();
+    expect(msg3.contains(current1)).toBe(true);
+    expect(msg1.contains(current1)).toBe(false);
+    expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('4 / 5');
+
+    // Reusing the open tab for another hit in the same session moves focus to message 2 without re-fetching
+    editor.update?.({ id: '10', title: 'Multi-term chat', query: 'hello First', message: 2 });
+    expect(h.getJson).toHaveBeenCalledTimes(1);
+    const current2 = editor.element.querySelector<HTMLElement>('mark.fh-search-hit.is-current');
+    expect(current2).not.toBeNull();
+    expect(msg2.contains(current2)).toBe(true);
+    expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('2 / 5');
+
+    // Manual find, next/prev, and clear continue to work as before
+    const findInput = editor.element.querySelector<HTMLInputElement>('.wb-history-find-input')!;
+    findInput.value = 'middle';
+    findInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('1 / 1');
+    editor.element.querySelector<HTMLButtonElement>('.wb-history-find-clear')!.click();
+    expect(editor.element.querySelectorAll('mark.fh-search-hit').length).toBe(0);
+    expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('');
+
+    editor.dispose();
+    h.cleanup();
+  });
+
+  it('keeps truncation notice without focusing another message when the hit is outside loaded messages', async () => {
+    const h = setupHistoryHarness({
+      '/api/history/read?id=10': {
+        session: {
+          id: 10,
+          key: 'web#main#t10',
+          title: 'Long chat',
+          agent: 'alpha',
+          platform: 'web',
+          lastAt: 1_700_000_102_000,
+          messages: 600,
+        },
+        messages: [
+          { id: 'h101', own: true, html: '<p>hello alone</p>', at: 1_700_000_101_000, buttons: [] },
+          { id: 'h102', own: false, html: '<p>hello middle First</p>', at: 1_700_000_102_000, buttons: [] },
+        ],
+        note: 'Showing latest 500 messages.',
+      },
+    });
+
+    await h.manager.activate('history');
+    const editor = h.registry.getEditor('history')!.component();
+    h.doc.getElementById('mount')!.appendChild(editor.element);
+    const panel = makePanelInitCtx('history:10');
+    editor.init({ id: '10', title: 'Long chat', query: 'hello First', message: 3 }, panel.ctx);
+    await flushPromises();
+
+    expect(editor.element.querySelector('.wb-history-note')?.textContent).toContain('Showing latest 500 messages.');
+    expect(editor.element.querySelectorAll('mark.fh-search-hit').length).toBe(3);
+    expect(editor.element.querySelector('mark.fh-search-hit.is-current')).toBeNull();
+    expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('0 / 3');
+
+    // User can still step through loaded matches manually
+    editor.element.querySelector<HTMLButtonElement>('.wb-history-find-next')!.click();
+    expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('1 / 3');
+    expect(editor.element.querySelector('mark.fh-search-hit.is-current')).not.toBeNull();
+
+    editor.dispose();
+    h.cleanup();
   });
 });
