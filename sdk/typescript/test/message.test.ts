@@ -134,4 +134,39 @@ test('encodeFrame validates size, structure, and JSON serializability', () => {
   } as JsonRpcMessage);
   assert.equal(circularResult.ok, false);
   assert.equal(circularResult.reason, 'encode_error');
+
+  // Function, Symbol, and toJSON()->undefined on result must fail instead of emitting a frame missing result.
+  for (const badResult of [() => {}, Symbol('x'), { toJSON: () => undefined }]) {
+    const res = encodeFrame({ jsonrpc: '2.0', id: 1, result: badResult });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'encode_error');
+  }
+
+  // Date or custom toJSON() that turns params into a non-object or undefined must fail.
+  const dateParams = encodeFrame({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'protocol.ping',
+    params: new Date(0) as unknown as Record<string, unknown>,
+  });
+  assert.equal(dateParams.ok, false);
+  assert.equal(dateParams.reason, 'encode_error');
+
+  const arrayToJsonParams = encodeFrame({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'protocol.ping',
+    params: { toJSON: () => [1, 2] },
+  });
+  assert.equal(arrayToJsonParams.ok, false);
+  assert.equal(arrayToJsonParams.reason, 'encode_error');
+
+  const undefinedToJsonParams = encodeFrame({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'protocol.ping',
+    params: { toJSON: () => undefined },
+  });
+  assert.equal(undefinedToJsonParams.ok, false);
+  assert.equal(undefinedToJsonParams.reason, 'encode_error');
 });

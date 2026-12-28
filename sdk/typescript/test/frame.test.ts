@@ -161,7 +161,15 @@ test('malformed JSON, invalid UTF-8, and UTF-8 BOM reply -32700 then close and s
   const trailingValid = Buffer.from('{"jsonrpc":"2.0","id":99,"method":"protocol.ping"}\n', 'utf8');
   const badInputs: Array<{ name: string; buf: Buffer }> = [
     { name: 'malformed JSON', buf: Buffer.concat([Buffer.from('{bad\n', 'utf8'), trailingValid]) },
-    { name: 'invalid UTF-8', buf: Buffer.concat([Buffer.from([0x7b, 0xff, 0xfe, 0x7d, 0x0a]), trailingValid]) },
+    {
+      name: 'invalid UTF-8',
+      buf: Buffer.concat([
+        Buffer.from('{"jsonrpc":"2.0","id":1,"method":"protocol.ping","params":{"payload":"', 'utf8'),
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('"}}\n', 'utf8'),
+        trailingValid,
+      ]),
+    },
     { name: 'UTF-8 BOM + JSON', buf: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{}\n', 'utf8'), trailingValid]) },
     { name: 'UTF-8 BOM only', buf: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf, 0x0a]), trailingValid]) },
   ];

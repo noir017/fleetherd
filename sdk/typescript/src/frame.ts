@@ -96,6 +96,7 @@ export class FrameWriter {
   private terminalEvent: CloseEvent | null = null;
   private readonly handleOutputError: (err: unknown) => void;
   private readonly handleOutputClose: () => void;
+  private readonly handleOutputFinish: () => void;
 
   /** Creates a FrameWriter bound to output, keeping an error listener attached so late stream errors never crash the process. */
   constructor(output: Writable, options: FrameWriterOptions = {}) {
@@ -127,10 +128,20 @@ export class FrameWriter {
         }
       }
     };
+    this.handleOutputFinish = (): void => {
+      if (this.terminalEvent === null) {
+        if (this.output.errored) {
+          this.transitionClose('write_error', toError(this.output.errored));
+        } else {
+          this.transitionClose('closed');
+        }
+      }
+    };
 
     // Keep the error listener attached even after close so late EPIPE events cannot become unhandled errors.
     this.output.on('error', this.handleOutputError);
     this.output.on('close', this.handleOutputClose);
+    this.output.on('finish', this.handleOutputFinish);
   }
 
   /** Indicates whether the writer has closed or failed fatally. */
@@ -233,6 +244,7 @@ export class FrameWriter {
     const event: CloseEvent = error ? { reason, error } : { reason };
     this.terminalEvent = event;
     this.output.off('close', this.handleOutputClose);
+    this.output.off('finish', this.handleOutputFinish);
     const listeners = [...this.closeListeners];
     this.closeListeners.clear();
     for (const listener of listeners) {
@@ -297,9 +309,7 @@ export class FrameReader {
 
     if (this.writer !== null) {
       this.writer.onClose((event) => {
-        if (event.reason === 'write_error' || event.reason === 'write_buffer_overflow') {
-          this.finish(event.reason, event.error);
-        }
+        this.finish(event.reason, event.error);
       });
     }
 
@@ -469,9 +479,7 @@ export class FrameTransport {
       maxFrameBytes: options.maxFrameBytes,
       maxWriteBufferBytes: options.maxWriteBufferBytes,
       onClose: (event) => {
-        if (event.reason === 'write_error' || event.reason === 'write_buffer_overflow') {
-          this.handleTerminal(event);
-        }
+        this.handleTerminal(event);
       },
     });
     this.reader = new FrameReader(input, this.writer, {
@@ -485,6 +493,10 @@ export class FrameTransport {
         this.handleTerminal(event);
       },
     });
+    if (output.destroyed || output.writableEnded || output.writableFinished) {
+      const err = output.errored ? toError(output.errored) : undefined;
+      this.handleTerminal(err ? { reason: 'write_error', error: err } : { reason: 'closed' });
+    }
   }
 
   /** Indicates whether the transport has closed for any reason. */
