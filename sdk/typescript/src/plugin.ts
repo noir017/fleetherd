@@ -2,6 +2,7 @@ import type { Readable, Writable } from 'node:stream';
 import {
   API_VERSION,
   CAPABILITY_RE,
+  DEFAULT_MAX_WRITE_BUFFER_BYTES,
   ERROR_CODES,
   MAX_FRAME_BYTES,
   METHOD_NAME_RE,
@@ -270,7 +271,7 @@ export class Plugin {
   private readonly onShutdownCallback: ShutdownHandler | undefined;
   private readonly logger: PluginLogger;
   private readonly maxFrameBytes: number;
-  private readonly maxWriteBufferBytes: number | undefined;
+  private readonly maxWriteBufferBytes: number;
 
   private clock: PluginClock = DEFAULT_CLOCK;
   private nextRequestIdHook: (() => RequestId) | undefined;
@@ -329,8 +330,21 @@ export class Plugin {
     this.onInitializedCallback = options.onInitialized;
     this.onShutdownCallback = options.onShutdown;
     this.logger = options.logger ?? defaultLogger;
-    this.maxFrameBytes = options.maxFrameBytes ?? MAX_FRAME_BYTES;
-    this.maxWriteBufferBytes = options.maxWriteBufferBytes;
+
+    const maxFrameBytes = options.maxFrameBytes ?? MAX_FRAME_BYTES;
+    if (typeof maxFrameBytes !== 'number' || maxFrameBytes <= 0 || !Number.isInteger(maxFrameBytes)) {
+      throw new RangeError('maxFrameBytes must be a positive integer');
+    }
+    const maxWriteBufferBytes = options.maxWriteBufferBytes ?? DEFAULT_MAX_WRITE_BUFFER_BYTES;
+    if (
+      typeof maxWriteBufferBytes !== 'number' ||
+      maxWriteBufferBytes < maxFrameBytes + 1 ||
+      !Number.isInteger(maxWriteBufferBytes)
+    ) {
+      throw new RangeError('maxWriteBufferBytes must be an integer >= maxFrameBytes + 1');
+    }
+    this.maxFrameBytes = maxFrameBytes;
+    this.maxWriteBufferBytes = maxWriteBufferBytes;
 
     if (options.handlers !== undefined) {
       for (const [method, handler] of Object.entries(options.handlers)) {
