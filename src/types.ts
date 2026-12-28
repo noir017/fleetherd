@@ -1364,7 +1364,7 @@ export interface BackgroundTaskOutput {
 export type IterateTyped = Partial<
   Record<
     | 'name' | 'main' | 'worker' | 'reviewer' | 'look' | 'look-max' | 'hours' | 'lines' | 'verify' | 'merge' | 'only'
-    | 'work-rules' | 'check-rules' | 'setup' | 'checks' | 'after' | 'after-auto' | 'card-at' | 'quota-floor',
+    | 'work-rules' | 'check-rules' | 'setup' | 'checks' | 'after' | 'after-auto' | 'card-at' | 'quota-floor' | 'daily-tokens',
     string
   >
 >;

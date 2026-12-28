@@ -101,8 +101,29 @@ describe('settings as they are typed', () => {
     }
     expect(settingLines(now, { main: 'alpha', worker: 'beta,,high', reviewer: 'no agent' })).toEqual([
       'main: default (alpha)', 'worker: beta,,high', 'reviewer: alpha,big (no agent)', 'look: 0 9 * * *', 'look-max: 3', 'hours: 22:00-07:00 mon,fri', 'lines: 3', 'verify: some',
-      'merge: src, docs/', 'only: src, ask/', 'work-rules: |\n    one\n    two', 'check-rules: c', 'setup: s', 'checks: |\n    a b\n    c', 'after: |\n    x\n    y', 'after-auto: on', 'card-at: 08:30', 'quota-floor: 0',
+      'merge: src, docs/', 'only: src, ask/', 'work-rules: |\n    one\n    two', 'check-rules: c', 'setup: s', 'checks: |\n    a b\n    c', 'after: |\n    x\n    y', 'after-auto: on', 'card-at: 08:30', 'quota-floor: 0', 'daily-tokens: none',
     ]);
+  });
+
+  it('reads, clears, and formats daily-tokens and rejects invalid values', () => {
+    const base = settled();
+    const setRes = readTyped({ 'daily-tokens': '250000' } as IterateTyped, base, 'en');
+    expect(setRes).toEqual({ ok: true, edit: { settings: { dailyTokenBudget: 250_000 } } });
+    const withBudget = settled({ dailyTokenBudget: 250_000 });
+    expect(typedOf(withBudget)['daily-tokens' as keyof IterateTyped]).toBe('250000');
+    expect(changesOf(base, withBudget)).toEqual([{ option: 'daily-tokens', from: 'none', to: '250000' }]);
+    for (const clear of ['none', 'NONE', '']) {
+      const cleared = readTyped({ 'daily-tokens': clear } as IterateTyped, withBudget, 'en');
+      expect(cleared, clear).toEqual({ ok: true, edit: { settings: { dailyTokenBudget: null } } });
+      if (cleared.ok) expect(settledWith(withBudget, cleared.edit).settings.dailyTokenBudget).toBeUndefined();
+    }
+    for (const bad of ['0', '-5', '12.5', 'abc', '1000000000001']) {
+      expect(readTyped({ 'daily-tokens': bad } as IterateTyped, base, 'en').ok, bad).toBe(false);
+    }
+    for (const locale of ['en', 'zh-CN'] as const) {
+      expect(labelOf('daily-tokens' as keyof IterateTyped, locale)).not.toContain('setting.');
+      expect(valueText('daily-tokens' as keyof IterateTyped, 'none', locale)).not.toContain('value.');
+    }
   });
 
   it('waits for the person\'s tap with a command, whether it comes or goes, and with checking nothing', () => {

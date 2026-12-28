@@ -59,3 +59,5 @@ export const IterateSettingsFields = z
 
 export const IterateName = z.string().trim().min(1).max(100);
 export const IterateDirection = z.string().max(8000);
+/** `null` clears the daily limit; 0 is rejected to avoid stop-vs-unlimited ambiguity. */
+export const IterateDailyTokenBudget = z.number().int().min(1).max(1_000_000_000_000).nullable();

@@ -838,10 +838,10 @@ describe('iterate <action> [arg] [text]', () => {
   // `set`, `new`, `start` and `resume` are for whoever they ask, decided on 2026-12-25.
   // `accept`, `refuse`, `back`, `skip`, `go` and `after` are available when delegation.confirm is false, decided on 2026-12-27; the rest is theirs still.
   it('offers nothing that ends, clears or deletes one, or changes its direction or routines (security invariant 6)', () => {
-    for (const word of ['create', 'continue', 'unpause', 'end', 'edit', 'settings', 'rules', 'take', 'merge', 'delete', 'rm', 'clear', 'direction', 'routine', 'when']) {
+    for (const word of ['create', 'continue', 'unpause', 'end', 'edit', 'settings', 'rules', 'take', 'merge', 'delete', 'rm', 'clear', 'direction']) {
       expect(() => iterate([word, 'a1b2c3']), word).toThrow(/there is no `iterate \w+`: only the person can .*take a job.*on its web page/);
     }
-    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'done', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show', 'set', 'new', 'start', 'resume', 'accept', 'refuse', 'back', 'skip', 'go', 'after']);
+    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'done', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show', 'set', 'new', 'start', 'resume', 'accept', 'refuse', 'back', 'skip', 'go', 'after', 'when', 'routine', 'verify']);
   });
 
   it('parses accept, refuse, back, skip, go and after with optional --id and rejects bad arguments', () => {
@@ -880,6 +880,76 @@ describe('iterate <action> [arg] [text]', () => {
     }
     expect(() => iterate(['accept', '1'], { each: true })).toThrow(/--each/);
     expect(() => iterate(['after'], { lines: '2' })).toThrow(/--lines does not apply/);
+  });
+
+  it('parses when, verify, routine add|edit|drop|list, and set --daily-tokens with optional --id', () => {
+    expect(iterate(['when', '12', '+2h'])).toEqual({ kind: 'iterate-op', op: { op: 'when', item: 12, at: '+2h' } });
+    expect(iterate(['when', '#12', '2026-10-01', '08:00'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'when', item: 12, at: '2026-10-01 08:00' } });
+    expect(iterate(['when', '12', 'now'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'when', item: 12, at: null } });
+
+    expect(iterate(['verify', '12', 'on'])).toEqual({ kind: 'iterate-op', op: { op: 'verify', item: 12, need: true } });
+    expect(iterate(['verify', '#12', 'OFF'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'verify', item: 12, need: false } });
+
+    expect(iterate(['routine', 'list'])).toEqual({ kind: 'iterate-op', op: { op: 'routineList' } });
+    expect(iterate(['routine', 'list'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'routineList' } });
+    expect(
+      iterate(['routine', 'add'], { id: 'a1b2c3', cron: '0 9 * * *', what: 'Audit deps', verify: 'npm test', done: 'Clean', touches: 'src/,package.json', check: 'off', enabled: 'off' })
+    ).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'routine', cron: '0 9 * * *', what: 'Audit deps', verify: 'npm test', done: 'Clean', touches: ['src/', 'package.json'], check: false, off: true },
+    });
+    expect(
+      iterate(['routine', 'edit', 'rt01'], { id: 'a1b2c3', cron: '0 8 * * *', done: '', touches: '', check: 'default', enabled: 'on' })
+    ).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'routineEdit', id: 'rt01', cron: '0 8 * * *', done: null, touches: null, check: null, off: false },
+    });
+    expect(iterate(['routine', 'drop', 'rt01'], { id: 'a1b2c3' })).toEqual({ kind: 'iterate-op', id: 'a1b2c3', op: { op: 'routineDrop', id: 'rt01' } });
+
+    expect(iterate(['set', 'a1b2c3'], { dailyTokens: '100000' })).toEqual({ kind: 'iterate-set', id: 'a1b2c3', typed: { 'daily-tokens': '100000' } });
+    expect(iterate(['set', 'a1b2c3'], { dailyTokens: 'none', lines: '2' })).toEqual({ kind: 'iterate-set', id: 'a1b2c3', typed: { lines: '2', 'daily-tokens': 'none' } });
+    // Existing set --verify semantics remain unchanged.
+    expect(iterate(['set', 'a1b2c3'], { verify: 'none' })).toEqual({ kind: 'iterate-set', id: 'a1b2c3', typed: { verify: 'none' } });
+
+    for (const [args, opts] of [
+      [['when', '12', '+2h'], { id: 'a1b2c3' }],
+      [['when', '12', 'now'], {}],
+      [['verify', '12', 'off'], { id: 'a1b2c3' }],
+      [['routine', 'list'], { id: 'a1b2c3' }],
+      [['routine', 'add'], { cron: '0 9 * * *', what: 'Audit', verify: 'npm test' }],
+      [['routine', 'edit', 'rt01'], { cron: '0 8 * * *' }],
+      [['routine', 'drop', 'rt01'], {}],
+      [['set', 'a1b2c3'], { dailyTokens: '100000' }],
+    ] as const) {
+      expect(parseIpcRequest({ token: 't', action: iterate([...args], opts) }), args.join(' ')).toMatchObject({ ok: true });
+    }
+
+    for (const [args, opts] of [
+      [['when'], {}],
+      [['when', '12'], {}],
+      [['when', 'abc', 'now'], {}],
+      [['verify', '12'], {}],
+      [['verify', '12', 'maybe'], {}],
+      [['verify', '12', 'on', 'extra'], {}],
+      [['routine'], {}],
+      [['routine', 'unknown'], {}],
+      [['routine', 'list', 'extra'], {}],
+      [['routine', 'add'], { cron: '0 9 * * *', what: 'Audit' }],
+      [['routine', 'edit'], { cron: '0 8 * * *' }],
+      [['routine', 'edit', 'rt01'], {}],
+      [['routine', 'drop'], {}],
+      [['routine', 'add'], { cron: '0 9 * * *', what: 'Audit', verify: 'test', check: 'maybe' }],
+      [['routine', 'add'], { cron: '0 9 * * *', what: 'Audit', verify: 'test', enabled: 'maybe' }],
+      [['set', 'a1b2c3'], { cron: '0 9 * * *' }],
+      [['when', '12', 'now'], { lines: '2' }],
+    ] as const) {
+      expect(() => iterate([...args], opts), `${args.join(' ')} ${JSON.stringify(opts)}`).toThrow();
+    }
+    for (const word of ['when', 'routine', 'verify']) {
+      expect(renderHelpCommand('iterate', word), word).toBeDefined();
+    }
   });
 
   it('changes the settings that are given and no other, sets one up, starts it and goes on with it', () => {

@@ -529,4 +529,46 @@ describe('iterate panel operations on the command line', () => {
       op: { op: 'after' },
     });
   });
+
+  it('parses when, verify, routine add/edit/drop/list (with stdin), and set --daily-tokens', async () => {
+    expect(parse(['iterate', 'when', '12', 'now', '--id', 'a1b2c3'], iterateSpec)).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'when', item: 12, at: null },
+    });
+    expect(parse(['iterate', 'verify', '12', 'off', '--id', 'a1b2c3'], iterateSpec)).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'verify', item: 12, need: false },
+    });
+    expect(parse(['iterate', 'routine', 'list', '--id', 'a1b2c3'], iterateSpec)).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'routineList' },
+    });
+    const body = 'Check all dependencies\nand report issues';
+    expect(
+      await parseAsync(['iterate', 'routine', 'add', '--id', 'a1b2c3', '--cron', '0 9 * * *', '--what', '-', '--verify', 'npm test'], iterateSpec, piped(body))
+    ).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'routine', cron: '0 9 * * *', what: body, verify: 'npm test' },
+    });
+    expect(
+      await parseAsync(['iterate', 'routine', 'edit', 'rt01', '--verify', '-', '--enabled', 'off'], iterateSpec, piped('run e2e'))
+    ).toEqual({
+      kind: 'iterate-op',
+      op: { op: 'routineEdit', id: 'rt01', verify: 'run e2e', off: true },
+    });
+    expect(parse(['iterate', 'routine', 'drop', 'rt01', '--id', 'a1b2c3'], iterateSpec)).toEqual({
+      kind: 'iterate-op',
+      id: 'a1b2c3',
+      op: { op: 'routineDrop', id: 'rt01' },
+    });
+    expect(parse(['iterate', 'set', 'a1b2c3', '--daily-tokens', '50000'], iterateSpec)).toEqual({
+      kind: 'iterate-set',
+      id: 'a1b2c3',
+      typed: { 'daily-tokens': '50000' },
+    });
+  });
 });
