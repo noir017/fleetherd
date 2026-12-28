@@ -117,8 +117,12 @@ export function groupsOn(form: IteratePanelForm, host: string): LaunchGroup[] {
   return form.groups.map((g) => ({ name: g.name, agents: g.agents.filter((a) => here.has(a.id)) })).filter((g) => g.agents.length > 0);
 }
 
-export const agentOf = (form: IteratePanelForm, v: IterateFormValues, role: Role): string | undefined =>
-  v.roles[role].agent || defaultFor(form, role, v.host);
+export const agentOf = (form: IteratePanelForm, v: IterateFormValues, role: Role): string | undefined => {
+  const chosen = v.roles[role].agent;
+  if (!chosen) return defaultFor(form, role, v.host);
+  const found = form.agents.find((a) => a.id === chosen);
+  return found && (found.host ?? LOCAL) === v.host ? chosen : undefined;
+};
 
 export const roleChoice = ({ agent, model, effort }: IterateFormValues['roles'][Role]): RoleChoice =>
   agent
@@ -224,6 +228,8 @@ export interface NewFormView {
   readonly dirs: readonly { readonly path: string; readonly detail?: string }[];
   readonly wantDirs: (typed: string) => void;
   readonly patch: (change: Partial<IterateFormValues>) => void;
+  /** Optional custom handler when switching target machine (e.g. duplicate mode keeps roles for re-checking). */
+  readonly onHostChange?: (host: string) => void;
 }
 
 /**
@@ -332,8 +338,13 @@ export function projectFields(view: NewFormView): TemplateResult {
             class="skill-field it-host"
             .value=${values.host}
             @change=${(ev: Event) => {
+              const nextHost = (ev.currentTarget as FhDropdownElement).value;
+              if (view.onHostChange) {
+                view.onHostChange(nextHost);
+                return;
+              }
               const own = { agent: '', model: '', effort: '' };
-              patch({ host: (ev.currentTarget as FhDropdownElement).value, dir: '', roles: { main: own, worker: own, reviewer: own } });
+              patch({ host: nextHost, dir: '', roles: { main: own, worker: own, reviewer: own } });
             }}
           >
             ${machines.map((m) => html`<option value=${m} ?selected=${m === values.host}>${m || tr('taskPage.gatewayMachineCap')}</option>`)}

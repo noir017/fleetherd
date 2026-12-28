@@ -16,6 +16,7 @@ import { trPage } from './in-place.js';
 export interface IterateActions {
   open(id: string, tab?: string, job?: number): void;
   openTopic(row: IteratePanelRow): void;
+  duplicate(row: IteratePanelRow): void;
   /** Undefined once it is done; otherwise why it was not. */
   run(id: string, op: IteratePanelOp): Promise<string | undefined>;
   /** The same for a button with no place of its own to say it. */
@@ -124,25 +125,19 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     });
   };
 
-  const open = (id: string, tab?: string, job?: number): void => {
+  const open = (id: string, tab?: string, job?: number): void =>
     ctx.editors.open(
       ITERATE_EDITOR_KIND,
       { id, ...(tab ? { tab } : {}), ...(job === undefined ? {} : { job }), title: store.row(id)?.name ?? tr('iter.title') },
       { id: `iterate:${id}` },
     );
-  };
   const openTopic = (row: IteratePanelRow): void => {
-    const topic = row.topics.main;
-    if (topic) ctx.topics.open(topic);
+    if (row.topics.main) ctx.topics.open(row.topics.main);
   };
+  const duplicate = (row: IteratePanelRow): void => openDuplicate(ctx, row);
 
   return {
-    open,
-    openTopic,
-    run,
-    say,
-    skip,
-    clear,
+    open, openTopic, duplicate, run, say, skip, clear,
     dropRoutine: async (what) => Boolean(await openConfirmDialog({ ...dialog, title: tr('iterate.when.dropTitle', { what }), body: tr('iterate.when.dropBody'), confirmLabel: tr('common.delete') })),
     menu(row, other) {
       const skips = (of: IteratePanelRow): MenuEntry[] =>
@@ -169,6 +164,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
         ...(other === 'topic' && row.topics.main
           ? [{ id: 'iterate.topic', label: tr('iterate.topic'), icon: icon('chat'), onSelect: () => openTopic(row) }]
           : []),
+        { id: 'iterate.duplicate', label: tr('iterate.duplicate'), icon: icon('copy'), onSelect: () => duplicate(row) },
       ];
       const last: MenuEntry[] = [
         ...(row.status === 'ended' ? [] : [{ id: 'iterate.end', label: tr('iterate.end'), icon: icon('stop'), onSelect: () => void end(row) }]),
@@ -183,4 +179,8 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
 /** Whether a finished job still waits for the person's yes or no. */
 export function isWaiting(item: IteratePanelItem): boolean {
   return item.state === 'waiting' || item.state === 'blocked';
+}
+
+function openDuplicate(ctx: PluginContext, row: IteratePanelRow): void {
+  ctx.editors.open(ITERATE_EDITOR_KIND, { duplicateFrom: row.id, title: tr('iterate.duplicateTitle', { name: row.name }) }, { id: `iterate:duplicate:${row.id}` });
 }

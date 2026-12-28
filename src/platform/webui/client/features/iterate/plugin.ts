@@ -56,8 +56,10 @@ export function createIteratePlugin(deps: IteratePluginDeps = {}): WebuiPlugin {
       ctx.editors.register({
         kind: ITERATE_EDITOR_KIND,
         title: (input) => {
-          const { id, title } = (input ?? {}) as IterateEditorInput;
-          return id ? (store.row(id)?.name ?? title ?? tr('iter.title')) : tr('iter.new');
+          const { id, duplicateFrom, title } = (input ?? {}) as IterateEditorInput;
+          if (id) return store.row(id)?.name ?? title ?? tr('iter.title');
+          if (duplicateFrom) return title ?? tr('iterate.duplicate');
+          return tr('iter.new');
         },
         component: () => kept(createIterateEditor(ctx, store, actions, deps, repaint)),
       });

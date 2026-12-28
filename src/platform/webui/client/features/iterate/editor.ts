@@ -1,4 +1,4 @@
-import type { IterateAsk } from '../../../../../core/iterate.js';
+import type { IterateAsk, Role } from '../../../../../core/iterate.js';
 import type { FilesPanelExpect, IteratePanelDetail, IteratePanelForm, IteratePanelOp, IteratePanelPage, IteratePanelRow } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { focusSafely } from '../../base/dom.js';
@@ -14,12 +14,24 @@ import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { ageClock } from '../topics/age.js';
 import type { IterateActions } from './actions.js';
 import { besideNote, besideOf, directionField, fieldId, type IterateFormValues, kindField, newProblem, newRequest, newValues, projectFields, valuesOf, withEdit } from './form.js';
+import {
+  applyDuplicatePick,
+  buildDuplicatePreview,
+  defaultDuplicatePicks,
+  duplicateBanner,
+  duplicateConflictNote,
+  duplicateProblem,
+  duplicateValues,
+  renderDuplicatePreview,
+  type DuplicatePickKey,
+  type DuplicatePicks,
+} from './duplicate.js';
 import { IterateList, keepPlace } from './list.js';
 import { type PageActions, type PageDraft, renderDirection, renderStatusPage } from './pages.js';
 import { ProjectDirs } from './project-dirs.js';
 import { PICKER_ICONS, type SettingsNow } from './setting-fields.js';
 import { openSettingSheet, type SettingSheet, type SettingsHost } from './setting-sheet.js';
-import { type Setting, settingRows } from './settings.js';
+import { SETTINGS, type Setting, settingRows } from './settings.js';
 import type { IterateStore } from './store.js';
 import type { JobTalks } from './talks.js';
 import { ITERATE_TABS, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePanelInitContext, type IteratePluginDeps, type IterateTab, placeOf } from './types.js';
@@ -62,6 +74,9 @@ class IterateEditor implements IterateEditorController {
   private readonly _talks: JobTalks;
   private _api: IteratePanelInitContext['api'] | null = null;
   private _id = '';
+  private _duplicateFrom = '';
+  private _source: IteratePanelDetail | null = null;
+  private _picks: DuplicatePicks = defaultDuplicatePicks();
   private _tab: IterateTab = 'list';
   /** Nobody asked for a tab: the first answer opens the one that waits for the person. */
   private _choose = false;
@@ -192,8 +207,10 @@ class IterateEditor implements IterateEditorController {
   private _apply(params: unknown): void {
     const input = (params && typeof params === 'object' ? params : {}) as IterateEditorInput;
     const id = input.id ?? '';
-    if (id !== this._id || !id) this._forget();
+    const duplicateFrom = id ? '' : (input.duplicateFrom ?? '');
+    if (id !== this._id || duplicateFrom !== this._duplicateFrom || !id) this._forget();
     this._id = id;
+    this._duplicateFrom = duplicateFrom;
     const { tab, part } = placeOf(input.tab);
     if (tab) this._tab = tab;
     this._choose = !tab;
@@ -202,6 +219,8 @@ class IterateEditor implements IterateEditorController {
       this._list ??= this._newList(id);
       if (tab === 'list') this._list.goTo({ part, job: input.job });
       void this._load();
+    } else if (duplicateFrom) {
+      void this._loadDuplicate(duplicateFrom);
     } else void this._loadForm();
     this._paint();
   }
@@ -233,6 +252,8 @@ class IterateEditor implements IterateEditorController {
 
   private _forget(): void {
     this._detail = null;
+    this._source = null;
+    this._picks = defaultDuplicatePicks();
     this._notice = this._unread = null;
     this._tab = 'list';
     this._direction = { ...NO_DRAFT, base: 0 };
@@ -526,7 +547,29 @@ class IterateEditor implements IterateEditorController {
     this._unread = result.ok ? null : result.error;
     if (result.ok) {
       this._form = result.form;
-      if (!this._id && !this._values) this._values = this._valuesRead = newValues(result.form);
+      if (!this._id && !this._duplicateFrom && !this._values) this._values = this._valuesRead = newValues(result.form);
+    }
+    this._paint();
+  }
+
+  private async _loadDuplicate(sourceId: string): Promise<void> {
+    const seq = ++this._seq;
+    void this._store.load();
+    const [formRes, srcRes] = await Promise.all([this._store.form(), this._store.detail(sourceId)]);
+    if (this._disposed || seq !== this._seq || sourceId !== this._duplicateFrom) return;
+    if (!formRes.ok) {
+      this._unread = formRes.error;
+      return this._paint();
+    }
+    if (!srcRes.ok) {
+      this._unread = srcRes.error;
+      return this._paint();
+    }
+    this._unread = null;
+    this._form = formRes.form;
+    this._source = srcRes.detail;
+    if (!this._values) {
+      this._values = this._valuesRead = duplicateValues(srcRes.detail, formRes.form, this._picks);
     }
     this._paint();
   }
@@ -545,6 +588,17 @@ class IterateEditor implements IterateEditorController {
     this._values = { ...this._values, ...change };
     this._formDirty = true;
     this._paint();
+  }
+
+  private _toggleDuplicatePick(key: DuplicatePickKey, checked: boolean): void {
+    if (!this._values || !this._source) return;
+    this._picks = { ...this._picks, [key]: checked };
+    this._patch(applyDuplicatePick(this._values, this._source, key, checked));
+  }
+
+  private _chooseRole(role: Role): void {
+    const setting = SETTINGS[0]?.settings.find((s) => s.id === role);
+    if (setting) this._openSetting(setting);
   }
 
   /** The agent the project's folders are listed as: any of that machine's will do. */
@@ -575,7 +629,7 @@ class IterateEditor implements IterateEditorController {
   private async _create(): Promise<void> {
     const { _form: form, _values: values } = this;
     if (this._busy || !form || !values) return;
-    const problem = newProblem(form, values);
+    const problem = this._duplicateFrom ? duplicateProblem(form, values) : newProblem(form, values);
     if (problem) {
       this._notice = { tone: 'err', message: problem };
       this._paint();
@@ -674,17 +728,35 @@ class IterateEditor implements IterateEditorController {
   }
 
   private _newForm(): TemplateResult {
-    const { _form: form, _values: values } = this;
-    if (!form || !values) return this._waiting();
+    const { _form: form, _values: values, _source: source, _duplicateFrom: dup } = this;
+    if (!form || !values || (dup && !source)) return this._waiting();
+    const beside = besideOf(this._store.list().rows, { id: '', host: values.host, dir: values.dir });
     const view = {
       form,
       values,
       dir: this._dirField,
-      beside: besideOf(this._store.list().rows, { id: '', host: values.host, dir: values.dir }),
+      beside,
       dirs: this._dirs.list(values.host),
       wantDirs: (typed: string) => this._dirs.want(values.host, this._browser(), typed, () => this._openCombo(fieldId('', 'dir'))),
       patch: (change: Partial<IterateFormValues>) => this._patch(change),
+      ...(dup ? { onHostChange: (host: string) => this._patch({ host, dir: '' }) } : {}),
     };
+    if (dup && source) {
+      const preview = buildDuplicatePreview(source, form, values, this._picks);
+      return html`<form class="fh-task-form it-form" novalidate @submit=${(ev: Event) => this._submit(ev)}>
+        ${duplicateBanner(source)}${projectFields(view)}${duplicateConflictNote(beside)}${renderDuplicatePreview({
+          source,
+          preview,
+          onPick: (key, checked) => this._toggleDuplicatePick(key, checked),
+          onChooseRole: (role) => this._chooseRole(role),
+        })}${directionField(view)}${this._settingsRows()}
+        <div class="it-savebar">
+          <span class="it-savenote"></span>
+          <button type="button" class="fh-btn fh-btn--secondary" @click=${() => this._api?.requestClose?.()}>${tr('common.cancel')}</button>
+          <button type="submit" class="fh-btn fh-btn--primary" data-it-act="create" ?disabled=${this._busy}>${tr(this._busy ? 'iterate.creating' : 'iterate.create')}</button>
+        </div>
+      </form>`;
+    }
     return html`<form class="fh-task-form it-form" novalidate @submit=${(ev: Event) => this._submit(ev)}>
       ${kindField(view)}${projectFields(view)}${besideNote(view)}${directionField(view)}${this._settingsRows()}
       <div class="it-savebar">
@@ -724,8 +796,13 @@ class IterateEditor implements IterateEditorController {
     return html`<div class="it-none">${this._unread === null ? tr('common.loading') : nothing}</div>`;
   }
 
+  private _newTitle(): string {
+    if (!this._duplicateFrom) return tr('iter.new');
+    return this._source ? tr('iterate.duplicateTitle', { name: this._source.row.name }) : tr('iterate.duplicate');
+  }
+
   private _headOf(detail: IteratePanelDetail | null): TemplateResult | typeof nothing {
-    if (!this._id) return html`<div class="fh-schedule-editor-head"><span class="fh-schedule-editor-title">${tr('iter.new')}</span></div>`;
+    if (!this._id) return html`<div class="fh-schedule-editor-head"><span class="fh-schedule-editor-title">${this._newTitle()}</span></div>`;
     return detail ? this._head(detail) : nothing;
   }
 
@@ -733,7 +810,7 @@ class IterateEditor implements IterateEditorController {
     if (this._disposed) return;
     const detail = this._detail;
     const tab = this._id ? this._tab : undefined;
-    if (!tab) this._api?.setTitle(tr('iter.new'));
+    if (!tab) this._api?.setTitle(this._newTitle());
     const body = !tab ? this._newForm() : detail ? this._tabBody(detail) : this._waiting();
     const stay = tab === 'list' ? keepPlace(this.element) : undefined;
     const at = this._doc.activeElement;

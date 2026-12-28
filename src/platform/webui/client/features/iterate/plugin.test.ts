@@ -198,12 +198,12 @@ describe('the list of iterations', () => {
   });
 
   it.each([
-    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
-    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
-    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
-    [{ status: 'ended' as const }, ['Start again', 'Open its topic', 'Delete…']],
-    [{ status: 'draft' as const }, ['Open its topic', 'End…', 'Delete…']],
-    [{ status: 'draft' as const, wait: { why: 'draft' as const } }, ['Have the main agent draft the direction again', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation…', 'Open its topic', 'Duplicate as new iteration', 'End…', 'Delete…']],
+    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation…', 'Open its topic', 'Duplicate as new iteration', 'End…', 'Delete…']],
+    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Clear the main agent’s conversation…', 'Open its topic', 'Duplicate as new iteration', 'End…', 'Delete…']],
+    [{ status: 'ended' as const }, ['Start again', 'Open its topic', 'Duplicate as new iteration', 'Delete…']],
+    [{ status: 'draft' as const }, ['Open its topic', 'Duplicate as new iteration', 'End…', 'Delete…']],
+    [{ status: 'draft' as const, wait: { why: 'draft' as const } }, ['Have the main agent draft the direction again', 'Open its topic', 'Duplicate as new iteration', 'End…', 'Delete…']],
   ])('offers on a row what can be done to it now: %j', async (row, want) => {
     await start([sampleIteration({ row: { ...row, topics: { main: 't1' } } })]);
     const v = await r.view();
@@ -219,12 +219,12 @@ describe('the list of iterations', () => {
     expect(r.openTopic.mock.calls).toEqual([['t1']]);
     // What the strip over the composer runs.
     await r.registry.executeCommand('iterate.menu', 'abc123', v.el);
-    expect(menu()).toEqual(['Start again', 'Jobs and settings', 'Delete…']);
+    expect(menu()).toEqual(['Start again', 'Jobs and settings', 'Duplicate as new iteration', 'Delete…']);
     await pick('page');
     expect(r.openEditor.mock.calls).toEqual([['iterate', { id: 'abc123', title: 'sample-app' }, { id: 'iterate:abc123' }]]);
     const p = await r.page();
     await p.tap('[data-it-act="menu"]');
-    expect(menu()).toEqual(['Start again', 'Open its topic', 'Delete…']);
+    expect(menu()).toEqual(['Start again', 'Open its topic', 'Duplicate as new iteration', 'Delete…']);
   });
 
   it('runs a menu entry at once, and says why when it was refused', async () => {
