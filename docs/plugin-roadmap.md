@@ -1,0 +1,44 @@
+# Delivery plan for the gateway and three official plugins
+
+English | [简体中文](zh-CN/plugin-roadmap.md)
+
+**Start here.** This plan organizes development and acceptance. It grants no authority to launch live work, migrate data or release. See [Web UI plugins](webui-plugins.md) and [Iterations](iterations.md) for current behavior. The [actionable backlog](super-agent-tasks.md) retains its path and 80 IDs, adding 85 for a total of 165. A01 and A02 have protocol and manifest baselines. Verify progress against main and tests.
+
+## 1. Reading order
+
+| Design | What to check first |
+| --- | --- |
+| [Gateway architecture](gateway-plugin-plan.md) | Ownership, protocol, grants, SDKs, UI and distribution |
+| [Browser](browser-plugin-plan.md) | One context model, shared input, direct and forwarded routes, adapters |
+| [Super Agent](super-agent-plan.md) | Global follow-up, memory, duty transitions, delegated permissions and collaboration |
+| [Iteration](iteration-plugin-plan.md) | Unattended dispatch, dependencies, artifacts, workspaces, recovery and acceptance |
+
+All three plugins run as independent Go processes. Phase order governs development and verification only. For example, P4 uses P3 to test collaboration while operators can enable Iteration alone. Demonstrate new host interfaces with examples independent of official application logic.
+
+## 2. Five phases
+
+| Phase | Items | Entry condition | Acceptance and delivery |
+| --- | ---: | --- | --- |
+| P1 Infrastructure | 21 | [Wire contract](gateway-plugin-protocol.md) and [manifest](gateway-plugins.md) | A17 verifies both SDKs and isolated recovery. A21 verifies discovery, calls, events, revocation and reconciliation |
+| P2 Browser | 27 | A21 | Complete isolated Webviews in D01 and D02 before connecting the live UI. R25 verifies two routes, shared and separate contexts, both tools, concurrent input, mobile and files |
+| P3 Super Agent | 54 | R25 | B35 checks managed sessions, memory, controls and recovery. C19 verifies duty, delegation, handoff and rollback. Simulate the iteration service |
+| P4 Iteration | 46 | C19 | I46 runs overnight work, blocked branches, handoff, permissions and manual acceptance with and without Super Agent |
+| P5 Retirement and ecosystem | 17 | I46 and an independent executor | F02 rehearses handoff, F10 checks combinations and slim builds, D09 covers installation, upgrades, diagnostics, rollback and bilingual operations |
+
+Use reproducible evidence. Retain commit, steps, output, negative cases and relevant screenshots. Use isolated gateways, fake agents, fake clocks and temporary data. Choose focused tests from [verification](verification.md). Update guards and refusal tests for affected [security invariants](security-invariants.md). Record simulation and real-tool integration separately. Leave unverified checks outstanding.
+
+A17 and B35 remain intermediate checks. P2, P3 and P4 have changed meaning in existing directions. Reconcile IDs, scope and prerequisites before continuing. Legacy scheduling checks path overlap only. Verify landed dependencies during discovery. The new plugin can build a DAG from stable IDs and prerequisites. Block only affected work when authority or dependencies remain unresolved.
+
+## 3. Handoff from existing iterations
+
+1. Existing iterations can deliver P1 through P4. Separate entry points, storage and scheduling identities. Never dispatch the same work from both systems. Use a new database with no automatic import of legacy data, settings or grants.
+2. After I46 the operator assigns retirement to the new plugin or an independent executor. Rehearse in isolation. Live cutover needs separate authorization. Stop legacy dispatch, drain work and inventory active turns, worktrees, unmerged results, pending cards and schedule links. Keep the legacy system recoverable when ownership is uncertain.
+3. Back up the matching software version, raw configuration references, task state, evidence and unmerged commits. Compare counts and checksums and sample a restore in isolation. Retain records and backups without exporting expanded secrets. The operator recreates outstanding work separately with source references for deduplication.
+4. Remove old CLI, bridge, UI, schedule links, execution and core special cases. Update skills, documentation, tests and invariant references. Preserve human confirmation, provenance, file scope and host checks. Never redirect legacy schedule targets to ordinary topics automatically.
+5. On failure stop new dispatch, reconcile actions and restore the matching legacy build and backup. Confirm a single scheduler before resuming. Reconcile external effects separately. Before retirement, any phase can disable a failing plugin and retain data and ordinary chat.
+
+## 4. Distribution and remaining decisions
+
+Bundle three disabled plugins by default and offer a slim package without them. Version and upgrade independently. Verify Linux amd64 and arm64 builds, compatibility, rollback and a third-party example using only public SDKs. Test conflicts between bundled and independent versions, source verification and backup recovery before release. Follow the separate [release procedure](releasing.md).
+
+Check source and settled contracts first. P1 verifies configuration placement and backoff, P2 stream transport and external adapters, P3 multi-user identity, deadlines and tool scope, P4 unknown usage, workspace recovery and review thresholds, and P5 version precedence and retirement diagnostics. Initial values and examples confer no extra authority.

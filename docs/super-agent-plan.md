@@ -1,10 +1,10 @@
-# Gateway plugins and Super Agent design and delivery plan
+# Super Agent plugin design
 
 English | [简体中文](zh-CN/super-agent-plan.md)
 
 **Draft for review. Implementation is pending.** A single pinned topic follows work across the gateway. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
 
-The [iteration backlog](super-agent-tasks.md) splits the plan into 80 items with prerequisites and individual acceptance scenarios.
+P3 of the [roadmap](plugin-roadmap.md) covers this plugin. See groups B and C in the [backlog](super-agent-tasks.md). P4 connects the new iteration service.
 
 ## 1. A handoff from the operator and back
 
@@ -22,15 +22,7 @@ With delegation off, inactivity alone never approves anything. A request receive
 
 ## 2. Ownership
 
-```text
-Web UI pinned topic, workers, settings, permission cards     IM messages
-                          │                                     │
-                          └──────────── Gateway ────────────────┘
-                                     │    └── Agent runtimes, history, schedules, iterations
-           One bidirectional JSON-RPC connection per plugin over stdio
-                                     ├── Super Agent (Go) ── SQLite + Markdown
-                                     └── Third-party plugin (any language)
-```
+Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Its main agent supervises globally. Each iteration manager handles its own work.
 
 | Component | Owns |
 | --- | --- |
@@ -42,32 +34,19 @@ Web UI pinned topic, workers, settings, permission cards     IM messages
 
 **The topic and follow-up state persist.** The operator can change agents and the plugin can replace an underlying session. Progress belongs to the plugin. History and control stay with the gateway. The existing `/super` skill continues to split work from the current topic.
 
-## 3. Gateway plugin protocol
+## 3. Gateway plugin protocol and collaboration
 
-### Runtime and trust
+Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. It defaults off. Scope global reads to authorized data. P3 uses a simulated provider and preserves legacy permissions. P4 connects the real service.
 
-Official and third-party plugins share a public protocol and Go and TypeScript SDKs. Each gateway plugin runs in its own process with bidirectional JSON-RPC on standard input and output. Logs go to standard error. Super Agent ships disabled. Existing Web UI plugins keep their loading and trust model, described in [PluginHost](../src/platform/webui/plugins/host.ts).
+| Per-iteration grant | Allowed actions |
+| --- | --- |
+| Observe | Read progress, blockers and result references, analyze and report |
+| Assist (default) | Also add tasks, reprioritize and suggest solutions |
+| Manage | Also pause and resume authorized iterations, change dependencies, reassign and retry failed tasks |
 
-Use the VS Code model of trusted code. **Enabling a third-party plugin trusts its code with the runtime account's privileges.** Separate processes isolate crashes. Code running as the same user still has that user's file and network access. API checks govern calls through the gateway. Show this warning at installation and in `doctor`.
+Apply the default only after the operator enables collaboration. New iterations start as drafts requiring an operator start grant. Resume respects operator holds, takeover and revoked authority. Deletion, expanded grants, changes to user limits and acceptance policy need personal confirmation. Collaboration grants no delegated approval rights. Cross-topic messages and legacy commands cannot bypass service checks.
 
-- A manifest declares identity, plugin version, API major, gateway version range, entry point, activation events, required and optional capabilities, settings and UI contributions. Keep compatibility within an API major. A missing requirement prevents that plugin from loading and gives a reason. Missing optional capabilities disable only the affected features.
-- Only the operator installs or updates packages through local administration. Support local directories and GitHub Releases. The CLI prepares packages and `config.yaml` explicitly selects trusted plugins for activation. The Web UI manages runtime settings. Plugins, agents, external MCP clients and web pages cannot install, enable or replace code.
-- Support start, stop, configuration reload and independent upgrades. Back off on crashes, stop retrying and alert on repeated failure. Start a fresh process and recover persisted state after a gateway restart.
-- Proposed protocol details include request IDs, cancellation, timeouts, message limits and error codes. Identify the caller by its process connection. Give long operations stable IDs and query the result after a reconnect. Flag writes with an unknown outcome for reconciliation to avoid duplicate execution.
-
-### Seven initial extension points
-
-| Capability | Super Agent use | Gateway checks |
-| --- | --- | --- |
-| Events | Detect topic, turn, schedule and iteration changes | Attach origin and event ID. Recover missed events from snapshots |
-| Queries | Read history, changes, task results and iteration progress | Apply existing visibility rules, pagination and response limits |
-| Agent invocation | Manage topics, start and recover sessions, queue delivery and stop | Check bindings, authorization, pause state and target eligibility |
-| Commands | Request a briefing or follow-up | Namespace commands and protect built-ins |
-| Web UI | Pin topics, add icons, badges, menus, settings and work records | Start with declarative contributions. Add isolated Webviews for richer interfaces |
-| Agent tools | Offer scoped MCP tools to read, search, write and archive memory | Bind tools to a session and data scope. No change of permission level or instruction approval |
-| Schedules | Inspect work, prepare briefings and run maintenance | Preserve origin and run records. Coalesce duplicate triggers |
-
-Delivery is a session operation. Per-plugin storage, logs and lifecycle belong to the infrastructure. Message interception and modification, new chat platforms, new harnesses and a plugin marketplace are future work.
+After three reworks the iteration manager investigates first. On prolonged stalls Super Agent compares related iterations and suggests or performs authorized changes. On return, distinguish handled work, pending acceptance and outstanding decisions with links to tasks and evidence. Timestamp stale snapshots when the service is unavailable.
 
 ## 4. Managed topics and operator controls
 
@@ -92,7 +71,7 @@ Keep failed, waiting, paused and manually controlled topics visible. Restore con
 
 Support direct questions, periodic checks, event wake-ups and continuing follow-up on named topics. Inspect changes first and call the model for anomalies or judgments. Reuse incremental [sessions reads](../src/ipc/commands.ts) and [cross-session delivery](../src/daemon/cross-session.ts). Attribute messages, queue behind running turns and preserve confirmation, loop and rate limits. A delivery receipt only describes dispatch. Check the target topic later for the outcome.
 
-Existing boundaries qualify which conversations are reachable. Do not send directly to private agents, external coordination topics, iteration workers or checkers. Messages to iterations take the permitted path to the main topic, with existing confirmations. Separate iteration list commands allow eligible agents in other topics to act on the list directly. Plugins cannot use those commands or write to iterations through the existing Web UI plugin interface. Show the reason and a link to the original topic on refusal.
+Existing boundaries qualify which conversations are reachable. Do not send directly to private agents, external coordination topics, iteration workers or checkers. Messages to iterations take the permitted path to the main topic, with existing confirmations. Separate iteration list commands allow eligible agents in other topics to act on the list directly. Gateway plugins cannot use those legacy commands or write to iterations through the existing Web UI plugin interface. Show the reason and a link to the original topic on refusal.
 
 ## 5. Long-term memory and context
 
@@ -155,20 +134,10 @@ Generate Web UI settings from the manifest. Group main and worker selection, mon
 
 **Choices to verify during implementation**
 
-- P1 defines framing, errors, timeout and restart backoff. Decide where configuration fields belong and how the frozen configuration block applies.
-- P2 tests replacement and recovery when real harnesses omit usage, establishes input budgets and checks how fresh sessions discover tools without hidden per-turn instructions.
-- P3 verifies identity mapping across platforms for multiple users, the queue limit when the main agent is busy and deadline precedence. Check whether worker tools can be constrained. A task name alone cannot establish read-only execution.
-- P4 settles third-party package verification, version rollback and Webview isolation. Initial values, interface details and package commands remain subject to implementation review.
+- In P3 test missing usage, session replacement, recovery, input budgets and tool discovery on real harnesses. Avoid hidden per-turn instructions.
+- In P3 check cross-platform identity for multiple operators, queue limits while busy, expiry precedence and actual worker tools. Task names alone cannot establish read-only execution.
+- In P4 verify that narrower collaboration grants invalidate queued actions and that queries protect restricted artifacts.
 
-## 8. Delivery and acceptance
+## 8. Acceptance and rollback
 
-Use an isolated gateway and controlled test agents at each stage. Keep relevant logs and UI evidence. Add negative tests for each affected security boundary. See [verification](verification.md).
-
-| Phase | Work and dependencies | Acceptance |
-| --- | --- | --- |
-| P1 Plugin infrastructure | Protocol, shared fixtures, process lifecycle, SDKs, events, storage, settings and handshake | Go and TypeScript examples pass the same contract tests. Missing requirements, malformed frames, stalls and crash loops affect only the failing plugin. Recover missed events after restart |
-| P2 Super Agent core | On P1, add the Go plugin, managed topics, declarative UI, commands, tools, delivery and memory | Build both targets without CGO. Measure idle and inspection memory. Keep open work across agent changes, context loss, interrupted writes and restarts. Test steering, pause, takeover, handback, immediate and delayed archiving, and duplicate delivery prevention |
-| P3 Automation | On P2, add human activity, schedules, events, grants, duty, permission decisions, notifications and limits | Reproduce section 1 with a fake clock. Test multiple devices, expiry, withdrawal, self-approval, busy main agent, return to human control, duplicate answers and out-of-scope actions. No model calls for unchanged state or duplicate reminders |
-| P4 Plugin ecosystem | Use the proven APIs for isolated Webviews, local and GitHub installs and upgrades, compatibility diagnostics, developer docs and examples | A third-party example completes an end-to-end flow through the public SDK. Test incompatibility, damaged packages, failed upgrades, retaining user data on removal and Webview confinement |
-
-**Rollback** Disable delegated decisions and automatic scheduling first. Return pending items to the operator. Disabling the plugin preserves history, instruction versions and work records. Ordinary sessions and existing Web UI plugins stay available. Review each phase separately. This document covers design and planning only.
+B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, a busy main agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, memory, instruction versions and history. See [verification](verification.md).
