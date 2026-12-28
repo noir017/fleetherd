@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { secrets } from '../../config/redact.js';
 import type { Config } from '../../config/schema.js';
 import { packageVersion } from '../../remote/binaries.js';
 import type { PluginCapabilityRegistry } from './capabilities.js';
@@ -12,6 +13,21 @@ import {
   type RunningGatewayPlugin,
 } from './launcher.js';
 import type { ValidatedGatewayPlugin } from './manifest.js';
+import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS } from './protocol.js';
+import {
+  DEFAULT_PLUGIN_RESTART_POLICY,
+  INITIAL_PLUGIN_RESTART_STATE,
+  evaluatePluginExit,
+  evaluateValidationFailure,
+  formatPluginDisabledAlert,
+  markPluginReady,
+  markPluginStable,
+  resetPluginRestartState,
+  sanitizePluginReason,
+  type PluginRestartPolicy,
+  type PluginRestartState,
+} from './restart.js';
+import { PluginRpcError } from './rpc.js';
 import {
   resolveTrustedGatewayPlugins,
   type GatewayPluginDecision,
@@ -35,6 +51,9 @@ export interface GatewayPluginSnapshot {
   readonly pid?: number;
   readonly reason?: string;
   readonly capabilities?: readonly string[];
+  readonly failureCount?: number;
+  readonly nextRetryAt?: number;
+  readonly disabledReason?: string;
   readonly updatedAt: number;
 }
 
@@ -65,7 +84,9 @@ export interface GatewayPluginSupervisorOptions {
   readonly registry?: PluginCapabilityRegistry;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
+  readonly restartPolicy?: Partial<PluginRestartPolicy>;
   readonly onLog?: (message: string) => void;
+  readonly onError?: (message: string) => void;
   readonly onStderr?: (pluginId: string, entry: PluginLogLine) => void;
   readonly redact?: (text: string) => string;
   readonly env?: NodeJS.ProcessEnv;
@@ -90,6 +111,16 @@ interface DesiredState {
   readonly rejectedIds: ReadonlySet<string>;
 }
 
+interface PluginRuntime {
+  readonly id: string;
+  configPath: string;
+  name: string;
+  version: string;
+  restartState: PluginRestartState;
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
+  generation: number;
+}
+
 interface ActivePlugin {
   readonly id: string;
   readonly path: string;
@@ -97,9 +128,26 @@ interface ActivePlugin {
   readonly version: string;
   readonly fingerprint: string;
   readonly proc: RunningGatewayPlugin;
+  readonly generation: number;
   state: 'starting' | 'running' | 'stopping';
   capabilities?: readonly string[];
   updatedAt: number;
+  hungReason?: string;
+  pingStop?: () => void;
+  stableTimer?: ReturnType<typeof setTimeout>;
+}
+
+const DEFAULT_CLOCK: PluginLauncherClock = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (timer) => clearTimeout(timer),
+  now: () => Date.now(),
+};
+
+function unrefTimer(timer: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> {
+  if (timer && typeof (timer as { unref?: () => void }).unref === 'function') {
+    (timer as { unref: () => void }).unref();
+  }
+  return timer;
 }
 
 function canonicalJson(value: unknown): string {
@@ -173,6 +221,121 @@ export function mergePluginCheckPlatforms(
   return merged;
 }
 
+interface PingMonitorOptions {
+  readonly clock: PluginLauncherClock;
+  readonly policy: PluginRestartPolicy;
+  readonly isRunning: () => boolean;
+  readonly getSession: () => RunningGatewayPlugin['session'];
+  readonly onHang: (missedPings: number) => void;
+}
+
+function createPingMonitor(opts: PingMonitorOptions): () => void {
+  let cancelled = false;
+  let intervalTimer: ReturnType<typeof setTimeout> | undefined;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+  let inFlightAbort: AbortController | undefined;
+  let cancelWait: (() => void) | undefined;
+  let missedPings = 0;
+
+  const stop = (): void => {
+    if (cancelled) return;
+    cancelled = true;
+    if (intervalTimer !== undefined) {
+      opts.clock.clearTimeout(intervalTimer);
+      intervalTimer = undefined;
+    }
+    if (timeoutTimer !== undefined) {
+      opts.clock.clearTimeout(timeoutTimer);
+      timeoutTimer = undefined;
+    }
+    inFlightAbort?.abort();
+    inFlightAbort = undefined;
+    cancelWait?.();
+    cancelWait = undefined;
+  };
+
+  const scheduleNext = (): void => {
+    if (cancelled || !opts.isRunning()) return;
+    intervalTimer = unrefTimer(
+      opts.clock.setTimeout(() => {
+        intervalTimer = undefined;
+        void sendPing();
+      }, opts.policy.pingIntervalMs)
+    );
+  };
+
+  const sendPing = async (): Promise<void> => {
+    if (cancelled || !opts.isRunning()) return;
+    const session = opts.getSession();
+    if (!session || session.closed) {
+      stop();
+      return;
+    }
+
+    const ac = new AbortController();
+    inFlightAbort = ac;
+    let timedOut = false;
+
+    const pingPromise = session.request(PROTOCOL_METHODS.ping, {}, {
+      timeoutMs: opts.policy.pingTimeoutMs,
+      signal: ac.signal,
+    });
+    pingPromise.catch(() => {});
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        cancelWait = resolve;
+        timeoutTimer = unrefTimer(
+          opts.clock.setTimeout(() => {
+            timeoutTimer = undefined;
+            timedOut = true;
+            ac.abort();
+            reject(new PluginRpcError(PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT, 'ping timed out'));
+          }, opts.policy.pingTimeoutMs)
+        );
+        pingPromise.then(() => resolve(), reject);
+      });
+      if (cancelled) return;
+      missedPings = 0;
+      scheduleNext();
+    } catch (err) {
+      if (cancelled) return;
+      if (
+        timedOut ||
+        (err instanceof PluginRpcError && err.code === PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT)
+      ) {
+        missedPings += 1;
+        if (missedPings >= opts.policy.maxMissedPings) {
+          stop();
+          opts.onHang(missedPings);
+          return;
+        }
+        scheduleNext();
+        return;
+      }
+      if (err instanceof PluginRpcError && err.code === PROTOCOL_ERROR_CODES.CONNECTION_CLOSED) {
+        stop();
+        return;
+      }
+      // Any other RPC error from the plugin proves the process is still responsive.
+      missedPings = 0;
+      scheduleNext();
+    } finally {
+      cancelWait = undefined;
+      if (timeoutTimer !== undefined) {
+        opts.clock.clearTimeout(timeoutTimer);
+        timeoutTimer = undefined;
+      }
+      if (inFlightAbort === ac) {
+        inFlightAbort = undefined;
+      }
+    }
+  };
+
+  scheduleNext();
+  return stop;
+}
+
 export class GatewayPluginSupervisor {
   private readonly gatewayVersion: string;
   private readonly options: GatewayPluginSupervisorOptions;
@@ -180,14 +343,20 @@ export class GatewayPluginSupervisor {
     plugin: ValidatedGatewayPlugin,
     options: LaunchGatewayPluginOptions
   ) => RunningGatewayPlugin;
+  private readonly clock: PluginLauncherClock;
+  private readonly policy: PluginRestartPolicy;
   private readonly onLog: (message: string) => void;
-  private readonly now: () => number;
+  private readonly onError: (message: string) => void;
+  private readonly redact: (text: string) => string;
 
   private readonly active = new Map<string, ActivePlugin>();
+  private readonly runtimes = new Map<string, PluginRuntime>();
   private readonly terminal = new Map<string, GatewayPluginSnapshot>();
   private readonly plannedFingerprints = new Map<string, string>();
+  private readonly pluginQueues = new Map<string, Promise<void>>();
   private readonly listeners = new Set<GatewayPluginStateListener>();
 
+  private lastConfig: GatewayPluginSupervisorConfig | undefined;
   private lastEntries: readonly GatewayPluginDecision[] = [];
   private lastUpdatedAt = 0;
   private pendingDesired: DesiredState | undefined;
@@ -200,8 +369,11 @@ export class GatewayPluginSupervisor {
     this.options = options;
     this.gatewayVersion = options.gatewayVersion ?? packageVersion();
     this.launchFn = options.launch ?? launchGatewayPlugin;
+    this.clock = options.clock ?? DEFAULT_CLOCK;
+    this.policy = { ...DEFAULT_PLUGIN_RESTART_POLICY, ...options.restartPolicy };
     this.onLog = options.onLog ?? ((msg) => console.log(msg));
-    this.now = options.clock?.now ?? (() => Date.now());
+    this.onError = options.onError ?? ((msg) => console.error(msg));
+    this.redact = options.redact ?? secrets.redact;
   }
 
   subscribe(listener: GatewayPluginStateListener): () => void {
@@ -253,11 +425,13 @@ export class GatewayPluginSupervisor {
       this.active.size === 0 &&
       this.lastEntries.length === 0 &&
       this.plannedFingerprints.size === 0 &&
-      this.terminal.size === 0
+      this.terminal.size === 0 &&
+      this.runtimes.size === 0
     ) {
       return EMPTY_PLAN;
     }
 
+    this.lastConfig = config;
     const resolved = resolveTrustedGatewayPlugins(
       config,
       this.gatewayVersion,
@@ -266,8 +440,9 @@ export class GatewayPluginSupervisor {
     const desired = this.buildDesired(resolved.entries);
     const plan = this.computePlan(desired);
 
+    this.prepareRuntimesForConfigure(desired);
     this.lastEntries = desired.entries;
-    this.lastUpdatedAt = this.now();
+    this.lastUpdatedAt = this.clock.now();
     this.plannedFingerprints.clear();
     for (const item of desired.startable) {
       this.plannedFingerprints.set(item.plugin.id, item.fingerprint);
@@ -281,6 +456,7 @@ export class GatewayPluginSupervisor {
         path: rej.path,
         state: 'rejected',
         reason: rej.reason,
+        failureCount: 0,
         updatedAt: this.lastUpdatedAt,
       });
     }
@@ -296,8 +472,9 @@ export class GatewayPluginSupervisor {
     if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
     this.pendingDesired = undefined;
+    this.cancelAllRetryTimers();
 
-    if (this.active.size === 0 && !this.reconcileRunning) {
+    if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {
       this.stopPromise = Promise.resolve();
       return this.stopPromise;
     }
@@ -307,8 +484,10 @@ export class GatewayPluginSupervisor {
   }
 
   private async performStop(): Promise<void> {
+    this.cancelAllRetryTimers();
     await this.stopAllActive('gateway shutdown');
     await this.whenIdle();
+    await Promise.allSettled([...this.pluginQueues.values()]);
     // Catch any process started right as stop() was entered.
     if (this.active.size > 0) {
       await this.stopAllActive('gateway shutdown');
@@ -318,7 +497,84 @@ export class GatewayPluginSupervisor {
   private async stopAllActive(reason: string): Promise<void> {
     const running = [...this.active.values()];
     if (running.length === 0) return;
-    await Promise.allSettled(running.map((entry) => this.stopActivePlugin(entry, reason)));
+    await Promise.allSettled(
+      running.map((entry) => this.enqueuePluginOp(entry.id, () => this.stopActivePlugin(entry, reason)))
+    );
+  }
+
+  private enqueuePluginOp(id: string, op: () => Promise<void>): Promise<void> {
+    const prev = this.pluginQueues.get(id) ?? Promise.resolve();
+    const next = prev.then(op, op);
+    const tracked = next.finally(() => {
+      if (this.pluginQueues.get(id) === tracked) {
+        this.pluginQueues.delete(id);
+      }
+    });
+    this.pluginQueues.set(id, tracked);
+    return tracked;
+  }
+
+  private cancelRetryTimer(runtime: PluginRuntime): void {
+    if (runtime.retryTimer !== undefined) {
+      this.clock.clearTimeout(runtime.retryTimer);
+      runtime.retryTimer = undefined;
+    }
+  }
+
+  private cancelAllRetryTimers(): void {
+    for (const runtime of this.runtimes.values()) {
+      this.cancelRetryTimer(runtime);
+      runtime.generation += 1;
+    }
+  }
+
+  private prepareRuntimesForConfigure(desired: DesiredState): void {
+    for (const [id, runtime] of this.runtimes) {
+      const target = desired.byId.get(id);
+      if (!target) {
+        this.cancelRetryTimer(runtime);
+        runtime.generation += 1;
+        this.runtimes.delete(id);
+        this.terminal.delete(id);
+        continue;
+      }
+      const running = this.active.get(id);
+      const isUnchangedRunning =
+        running !== undefined && running.state !== 'stopping' && running.fingerprint === target.fingerprint;
+      if (isUnchangedRunning) {
+        runtime.configPath = target.configPath;
+        continue;
+      }
+      // Reloading a disabled, failed/backing-off, or changed plugin cancels pending retries and resets counters.
+      this.cancelRetryTimer(runtime);
+      runtime.generation += 1;
+      runtime.restartState = resetPluginRestartState();
+      runtime.configPath = target.configPath;
+      runtime.name = target.plugin.manifest.name;
+      runtime.version = target.plugin.manifest.version;
+      this.terminal.delete(id);
+    }
+  }
+
+  private ensureRuntime(item: DesiredStartable): PluginRuntime {
+    const existing = this.runtimes.get(item.plugin.id);
+    if (existing) {
+      existing.configPath = item.configPath;
+      existing.name = item.plugin.manifest.name;
+      existing.version = item.plugin.manifest.version;
+      return existing;
+    }
+    const created: PluginRuntime = {
+      id: item.plugin.id,
+      configPath: item.configPath,
+      name: item.plugin.manifest.name,
+      version: item.plugin.manifest.version,
+      restartState: INITIAL_PLUGIN_RESTART_STATE,
+      retryTimer: undefined,
+      generation: 1,
+    };
+    this.runtimes.set(item.plugin.id, created);
+    return created;
   }
 
   private buildDesired(entries: readonly GatewayPluginDecision[]): DesiredState {
@@ -360,7 +616,11 @@ export class GatewayPluginSupervisor {
       }
     }
 
-    const knownIds = new Set<string>([...this.active.keys(), ...this.plannedFingerprints.keys()]);
+    const knownIds = new Set<string>([
+      ...this.active.keys(),
+      ...this.plannedFingerprints.keys(),
+      ...this.runtimes.keys(),
+    ]);
     for (const id of knownIds) {
       if (!desired.byId.has(id)) {
         stopping.push(id);
@@ -375,9 +635,11 @@ export class GatewayPluginSupervisor {
         starting.push(id);
       } else if (prevFp !== item.fingerprint) {
         restarting.push(id);
-      } else if (running && running.state !== 'stopping') {
+      } else if (running && running.state === 'stopping') {
+        restarting.push(id);
+      } else if (running) {
         unchanged.push(id);
-      } else if (!running && this.terminal.has(id)) {
+      } else if (this.terminal.has(id) || this.runtimes.has(id)) {
         starting.push(id);
       } else {
         unchanged.push(id);
@@ -413,14 +675,16 @@ export class GatewayPluginSupervisor {
           ? 'rejected by reload'
           : 'removed or disabled by reload';
         toStop.push({ entry, reason });
-      } else if (entry.fingerprint !== target.fingerprint) {
+      } else if (entry.fingerprint !== target.fingerprint || entry.state === 'stopping') {
         toStop.push({ entry, reason: 'reloaded' });
       }
     }
 
     if (toStop.length > 0) {
       await Promise.allSettled(
-        toStop.map(({ entry, reason }) => this.stopActivePlugin(entry, reason))
+        toStop.map(({ entry, reason }) =>
+          this.enqueuePluginOp(entry.id, () => this.stopActivePlugin(entry, reason))
+        )
       );
     }
 
@@ -432,17 +696,35 @@ export class GatewayPluginSupervisor {
       }
     }
 
-    for (const item of desired.startable) {
-      if (this.stopped || this.pendingDesired !== undefined) return;
-      if (this.active.has(item.plugin.id)) continue;
-      this.startPlugin(item);
+    const toStart = desired.startable.filter((item) => !this.active.has(item.plugin.id));
+    if (toStart.length > 0) {
+      await Promise.allSettled(
+        toStart.map((item) =>
+          this.enqueuePluginOp(item.plugin.id, async () => {
+            if (this.stopped || this.pendingDesired !== undefined) return;
+            if (this.active.has(item.plugin.id)) return;
+            const runtime = this.ensureRuntime(item);
+            this.startPlugin(item, runtime);
+          })
+        )
+      );
+    }
+  }
+
+  private cleanupActiveTimers(active: ActivePlugin): void {
+    active.pingStop?.();
+    active.pingStop = undefined;
+    if (active.stableTimer !== undefined) {
+      this.clock.clearTimeout(active.stableTimer);
+      active.stableTimer = undefined;
     }
   }
 
   private async stopActivePlugin(entry: ActivePlugin, reason: string): Promise<void> {
+    this.cleanupActiveTimers(entry);
     if (entry.state !== 'stopping') {
       entry.state = 'stopping';
-      entry.updatedAt = this.now();
+      entry.updatedAt = this.clock.now();
       this.emitChange(this.snapshotForActive(entry));
     }
     try {
@@ -456,16 +738,16 @@ export class GatewayPluginSupervisor {
     }
   }
 
-  private startPlugin(item: DesiredStartable): void {
+  private startPlugin(item: DesiredStartable, runtime: PluginRuntime): void {
     const { plugin, configPath, fingerprint } = item;
     this.terminal.delete(plugin.id);
 
     const launchOpts: LaunchGatewayPluginOptions = {
       gatewayVersion: this.gatewayVersion,
       ...(this.options.registry ? { registry: this.options.registry } : {}),
-      ...(this.options.clock ? { clock: this.options.clock } : {}),
+      clock: this.clock,
       ...(this.options.timeouts ? { timeouts: this.options.timeouts } : {}),
-      ...(this.options.redact ? { redact: this.options.redact } : {}),
+      redact: this.redact,
       ...(this.options.env ? { env: this.options.env } : {}),
       ...(this.options.platform ? { platform: this.options.platform } : {}),
       ...(this.options.secretEnv ? { secretEnv: this.options.secretEnv } : {}),
@@ -483,23 +765,16 @@ export class GatewayPluginSupervisor {
       version: plugin.manifest.version,
       fingerprint,
       proc,
+      generation: runtime.generation,
       state: 'starting',
-      updatedAt: this.now(),
+      updatedAt: this.clock.now(),
     };
     this.active.set(plugin.id, active);
+    proc.onClosed(() => this.cleanupActiveTimers(active));
     this.emitChange(this.snapshotForActive(active));
 
     void proc.ready.then(
-      (info) => {
-        if (this.active.get(plugin.id)?.proc !== proc || active.state === 'stopping') return;
-        active.state = 'running';
-        active.capabilities = info.grantedCapabilities;
-        active.updatedAt = this.now();
-        this.safeLog(
-          `[plugin:${plugin.id}] ready (v${plugin.manifest.version}, pid=${proc.pid ?? '?'})`
-        );
-        this.emitChange(this.snapshotForActive(active));
-      },
+      (info) => this.handlePluginReady(active, runtime, info.grantedCapabilities),
       () => {
         // Handled uniformly in proc.exited so failures are logged and recorded once.
       }
@@ -508,7 +783,78 @@ export class GatewayPluginSupervisor {
     void proc.exited.then((exitInfo) => this.handlePluginExit(active, exitInfo));
   }
 
+  private handlePluginReady(
+    active: ActivePlugin,
+    runtime: PluginRuntime,
+    grantedCapabilities: readonly string[]
+  ): void {
+    if (
+      this.stopped ||
+      this.active.get(active.id)?.proc !== active.proc ||
+      active.state === 'stopping' ||
+      runtime.generation !== active.generation
+    ) {
+      return;
+    }
+
+    const readyAt = this.clock.now();
+    active.state = 'running';
+    active.capabilities = grantedCapabilities;
+    active.updatedAt = readyAt;
+    runtime.restartState = markPluginReady(runtime.restartState, readyAt);
+
+    this.safeLog(
+      `[plugin:${active.id}] ready (v${active.version}, pid=${active.proc.pid ?? '?'})`
+    );
+    this.emitChange(this.snapshotForActive(active));
+
+    active.pingStop = createPingMonitor({
+      clock: this.clock,
+      policy: this.policy,
+      isRunning: () =>
+        !this.stopped &&
+        this.active.get(active.id)?.proc === active.proc &&
+        active.state === 'running',
+      getSession: () => active.proc.session,
+      onHang: (missedPings) => this.handlePluginHang(active, missedPings),
+    });
+
+    if (runtime.restartState.consecutiveFailures > 0) {
+      active.stableTimer = unrefTimer(
+        this.clock.setTimeout(() => {
+          active.stableTimer = undefined;
+          if (
+            this.stopped ||
+            this.active.get(active.id)?.proc !== active.proc ||
+            active.state !== 'running'
+          ) {
+            return;
+          }
+          runtime.restartState = markPluginStable(runtime.restartState);
+          active.updatedAt = this.clock.now();
+          this.emitChange(this.snapshotForActive(active));
+        }, this.policy.stableRunMs)
+      );
+    }
+  }
+
+  private handlePluginHang(active: ActivePlugin, missedPings: number): void {
+    if (this.stopped || this.active.get(active.id)?.proc !== active.proc) return;
+    if (active.state === 'stopping') return;
+    this.cleanupActiveTimers(active);
+    active.hungReason = `unresponsive (missed ${missedPings} consecutive protocol.ping checks)`;
+    active.state = 'stopping';
+    active.updatedAt = this.clock.now();
+    this.emitChange(this.snapshotForActive(active));
+    this.safeLog(`[plugin:${active.id}] ⚠️ ${active.hungReason}; stopping and restarting`);
+    void this.enqueuePluginOp(active.id, async () => {
+      if (this.active.get(active.id)?.proc !== active.proc) return;
+      await this.stopActivePlugin(active, active.hungReason!);
+    });
+  }
+
   private handlePluginExit(active: ActivePlugin, exitInfo: PluginExitInfo): void {
+    this.cleanupActiveTimers(active);
     const isCurrent = this.active.get(active.id)?.proc === active.proc;
     if (isCurrent) {
       this.active.delete(active.id);
@@ -516,7 +862,7 @@ export class GatewayPluginSupervisor {
       return;
     }
 
-    const updatedAt = this.now();
+    const updatedAt = this.clock.now();
     if (this.stopped) {
       const snap: GatewayPluginSnapshot = {
         id: active.id,
@@ -524,6 +870,7 @@ export class GatewayPluginSupervisor {
         name: active.name,
         version: active.version,
         state: 'stopped',
+        failureCount: 0,
         updatedAt,
       };
       this.terminal.set(active.id, snap);
@@ -531,34 +878,156 @@ export class GatewayPluginSupervisor {
       return;
     }
 
-    if (exitInfo.stoppedByGateway) {
-      const snap: GatewayPluginSnapshot = {
+    const runtime = this.runtimes.get(active.id);
+    if (!runtime || runtime.generation !== active.generation) {
+      if (exitInfo.stoppedByGateway) {
+        this.emitChange({
+          id: active.id,
+          path: active.path,
+          name: active.name,
+          version: active.version,
+          state: 'stopped',
+          failureCount: 0,
+          updatedAt,
+        });
+      }
+      return;
+    }
+
+    const rawReason = active.hungReason ?? exitInfo.reason;
+    const sanitizedReason = sanitizePluginReason(rawReason, this.redact);
+    const decision = evaluatePluginExit(
+      runtime.restartState,
+      {
+        exitInfo,
+        hung: active.hungReason !== undefined,
+        reason: sanitizedReason,
+      },
+      updatedAt,
+      this.policy
+    );
+
+    runtime.restartState = decision.state;
+
+    if (decision.action === 'none') {
+      this.emitChange({
         id: active.id,
         path: active.path,
         name: active.name,
         version: active.version,
         state: 'stopped',
+        failureCount: runtime.restartState.consecutiveFailures,
         updatedAt,
-      };
-      this.emitChange(snap);
+      });
       return;
     }
 
-    this.safeLog(`[plugin:${active.id}] ⚠️ ${exitInfo.reason}`);
+    if (decision.action === 'disable') {
+      this.recordDisabledPlugin(runtime, decision.reason, decision.failureCount, updatedAt);
+      return;
+    }
+
+    this.safeLog(
+      `[plugin:${active.id}] ⚠️ ${sanitizedReason} (retry #${decision.state.consecutiveFailures} in ${decision.delayMs}ms)`
+    );
     const snap: GatewayPluginSnapshot = {
       id: active.id,
       path: active.path,
       name: active.name,
       version: active.version,
       state: 'failed',
-      reason: exitInfo.reason,
+      reason: sanitizedReason,
+      failureCount: decision.state.consecutiveFailures,
+      nextRetryAt: decision.nextRetryAt,
       updatedAt,
     };
     this.terminal.set(active.id, snap);
     this.emitChange(snap);
+
+    const expectedGen = runtime.generation;
+    runtime.retryTimer = unrefTimer(
+      this.clock.setTimeout(() => {
+        this.onRetryTimerFired(active.id, expectedGen);
+      }, decision.delayMs)
+    );
+  }
+
+  private onRetryTimerFired(id: string, expectedGen: number): void {
+    const runtime = this.runtimes.get(id);
+    if (!runtime || runtime.generation !== expectedGen || this.stopped) return;
+    runtime.retryTimer = undefined;
+    void this.enqueuePluginOp(id, () => this.performScheduledRestart(id, expectedGen));
+  }
+
+  private async performScheduledRestart(id: string, expectedGen: number): Promise<void> {
+    const runtime = this.runtimes.get(id);
+    if (!runtime || runtime.generation !== expectedGen || this.stopped) return;
+    if (this.active.has(id) || !this.lastConfig) return;
+
+    const resolved = resolveTrustedGatewayPlugins(
+      this.lastConfig,
+      this.gatewayVersion,
+      this.options.homeDir ? { homeDir: this.options.homeDir } : {}
+    );
+    const decision = resolved.entries.find((e) => e.entry.path === runtime.configPath);
+    if (!decision || decision.status === 'disabled') return;
+
+    const now = this.clock.now();
+    if (decision.status === 'rejected') {
+      const reason = sanitizePluginReason(decision.reason, this.redact);
+      const disabled = evaluateValidationFailure(runtime.restartState, reason);
+      runtime.restartState = disabled.state;
+      this.recordDisabledPlugin(runtime, disabled.reason, disabled.failureCount, now);
+      return;
+    }
+
+    if (decision.plugin.id !== id) {
+      const reason = sanitizePluginReason(
+        `plugin identity mismatch on restart: expected ${id}, got ${decision.plugin.id}`,
+        this.redact
+      );
+      const disabled = evaluateValidationFailure(runtime.restartState, reason);
+      runtime.restartState = disabled.state;
+      this.recordDisabledPlugin(runtime, disabled.reason, disabled.failureCount, now);
+      return;
+    }
+
+    const item: DesiredStartable = {
+      configPath: decision.entry.path,
+      plugin: decision.plugin,
+      fingerprint: pluginFingerprint(decision.plugin),
+    };
+    runtime.name = decision.plugin.manifest.name;
+    runtime.version = decision.plugin.manifest.version;
+    this.plannedFingerprints.set(id, item.fingerprint);
+    this.startPlugin(item, runtime);
+  }
+
+  private recordDisabledPlugin(
+    runtime: PluginRuntime,
+    reason: string,
+    failureCount: number,
+    updatedAt: number
+  ): void {
+    this.cancelRetryTimer(runtime);
+    const snap: GatewayPluginSnapshot = {
+      id: runtime.id,
+      path: runtime.configPath,
+      name: runtime.name,
+      version: runtime.version,
+      state: 'disabled',
+      reason,
+      disabledReason: reason,
+      failureCount,
+      updatedAt,
+    };
+    this.terminal.set(runtime.id, snap);
+    this.safeError(formatPluginDisabledAlert(runtime.id, failureCount, reason));
+    this.emitChange(snap);
   }
 
   private snapshotForActive(active: ActivePlugin): GatewayPluginSnapshot {
+    const failureCount = this.runtimes.get(active.id)?.restartState.consecutiveFailures ?? 0;
     return {
       id: active.id,
       path: active.path,
@@ -567,6 +1036,7 @@ export class GatewayPluginSupervisor {
       state: active.state,
       ...(active.proc.pid !== undefined ? { pid: active.proc.pid } : {}),
       ...(active.capabilities ? { capabilities: active.capabilities } : {}),
+      failureCount,
       updatedAt: active.updatedAt,
     };
   }
@@ -576,6 +1046,7 @@ export class GatewayPluginSupervisor {
       return {
         path: decision.entry.path,
         state: 'disabled',
+        failureCount: 0,
         updatedAt: this.lastUpdatedAt,
       };
     }
@@ -585,6 +1056,7 @@ export class GatewayPluginSupervisor {
         path: decision.entry.path,
         state: 'rejected',
         reason: decision.reason,
+        failureCount: 0,
         updatedAt: this.lastUpdatedAt,
       };
     }
@@ -594,12 +1066,14 @@ export class GatewayPluginSupervisor {
     if (active) return this.snapshotForActive(active);
     const term = this.terminal.get(id);
     if (term) return term;
+    const failureCount = this.runtimes.get(id)?.restartState.consecutiveFailures ?? 0;
     return {
       id,
       path: decision.entry.path,
       name: decision.plugin.manifest.name,
       version: decision.plugin.manifest.version,
       state: this.stopped ? 'stopped' : 'starting',
+      failureCount,
       updatedAt: this.lastUpdatedAt,
     };
   }
@@ -621,6 +1095,14 @@ export class GatewayPluginSupervisor {
       this.onLog(message);
     } catch {
       // Log callback errors must never crash the supervisor.
+    }
+  }
+
+  private safeError(message: string): void {
+    try {
+      this.onError(message);
+    } catch {
+      // Error log callback errors must never crash the supervisor.
     }
   }
 }
