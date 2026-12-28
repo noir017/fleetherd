@@ -1349,7 +1349,9 @@ matters here is the page's half:
   button that does nothing; the two URLs it hands over are `api/turn-changes/status` and
   `api/turn-changes/file`, and the window appends `&path=<the URL-encoded path>` to `fileUrl`.
 - **Side by side** (`transcript/turn-diff.ts`): the row's second button opens the turn's files as diff
-  tabs beside the topic, the first `MAX_SIDE_DIFF_FILES` of them. A press that opened nothing, or not
+  tabs beside the topic, the first `MAX_SIDE_DIFF_FILES` of them. `WorkbenchShell._resolveEditorPosition`
+  reuses an existing turn-diff group for the same topic instead of splitting a new column per turn, and
+  `DynamicDockEngine._addEditorPanel` keeps tabs in the current group when `allowSplit` is false. A press that opened nothing, or not
   every file, leaves a line in the row (`TurnDiffOutcome`, `.tc-note`): the daemon's reason, or how many
   of how many. It is kept by the transcript and not on the message, so a repaint keeps it, and the next
   press, leaving the topic or a reload drops it.

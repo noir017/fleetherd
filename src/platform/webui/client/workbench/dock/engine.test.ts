@@ -680,4 +680,41 @@ describe('closing an editor that holds something unsaved', () => {
     expect(h.engine.getGroupPanels()).toEqual(['two']);
     h.stop();
   });
+
+  it('keeps addPanel in the target group when allowSplit is false', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const engine = new DynamicDockEngine({ editorContainer: container, allowSplit: false });
+    engine.registerComponent('editor:topic', () => createStubComponent('topic').component);
+    engine.registerComponent('editor:diff', () => createStubComponent('diff').component);
+
+    engine.addPanel({ id: 't1', component: 'editor:topic', title: 'Topic 1' });
+    engine.addPanel({
+      id: 'd1',
+      component: 'editor:diff',
+      title: 'a.ts (turn 1)',
+      position: { referencePanel: 't1', direction: 'right' },
+    });
+    engine.addPanel({
+      id: 'd2',
+      component: 'editor:diff',
+      title: 'b.ts (turn 2)',
+      position: { group: MAIN_GROUP_ID, direction: 'right' },
+    });
+
+    expect(engine.getGroups()).toHaveLength(1);
+    expect(engine.getGroupPanels(MAIN_GROUP_ID)).toEqual(['t1', 'd1', 'd2']);
+
+    engine.setAllowSplit(true);
+    engine.addPanel({
+      id: 'd3',
+      component: 'editor:diff',
+      title: 'c.ts (turn 3)',
+      position: { referencePanel: 't1', direction: 'right' },
+    });
+    expect(engine.getGroups()).toHaveLength(2);
+
+    engine.dispose();
+    container.remove();
+  });
 });
