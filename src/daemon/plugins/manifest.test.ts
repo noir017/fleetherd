@@ -234,6 +234,41 @@ describe('parseGatewayPluginManifest', () => {
     expect(dupKey.ok).toBe(false);
     if (!dupKey.ok) expect(dupKey.error).toContain('contributes.settings');
   });
+
+  it('validates optional setting group (1..40 chars) and keeps manifests without group valid', () => {
+    const withGroup = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            { key: 'a', title: 'A', type: 'boolean', group: '巡检与通知' },
+            { key: 'b', title: 'B', type: 'string', group: '在线与值班' },
+            { key: 'c', title: 'C', type: 'integer', default: 1 },
+          ],
+        },
+      })
+    );
+    expect(withGroup.ok).toBe(true);
+
+    const emptyGroup = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [{ key: 'a', title: 'A', type: 'string', group: '   ' }],
+        },
+      })
+    );
+    expect(emptyGroup.ok).toBe(false);
+    if (!emptyGroup.ok) expect(emptyGroup.error).toContain('group');
+
+    const longGroup = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [{ key: 'a', title: 'A', type: 'string', group: 'x'.repeat(41) }],
+        },
+      })
+    );
+    expect(longGroup.ok).toBe(false);
+    if (!longGroup.ok) expect(longGroup.error).toContain('group');
+  });
 });
 
 describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
@@ -303,6 +338,80 @@ describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
       expect(res.reason).toContain('engines.fleetherd');
       expect(res.reason).toContain('4.1.1');
       expect(res.reason).toContain('>=5.0.0 <6.0.0');
+    }
+  });
+
+  it('checks apiVersion then engines.fleetherd before strict unknown-key validation', () => {
+    // Newer gateway required + unknown future field -> reports gateway version mismatch, not unrecognized key.
+    const newerWithExtra = makePluginDir(
+      minimalManifest({
+        engines: { fleetherd: '>=5.0.0' },
+        services: [{ name: 'future.svc' }],
+      })
+    );
+    const newerRes = validateGatewayPluginDir(newerWithExtra, '4.2.0');
+    expect(newerRes.ok).toBe(false);
+    if (!newerRes.ok) {
+      expect(newerRes.reason).toContain('engines.fleetherd');
+      expect(newerRes.reason).toContain('>=5.0.0');
+      expect(newerRes.reason).toContain('4.2.0');
+      expect(newerRes.reason).not.toContain('services');
+      expect(newerRes.pluginId).toBe('sample-plugin');
+    }
+
+    // Unsupported apiVersion + engines mismatch + unknown field -> reports apiVersion first.
+    const badApi = makePluginDir(
+      minimalManifest({
+        apiVersion: 2,
+        engines: { fleetherd: '>=5.0.0' },
+        services: [],
+      })
+    );
+    const badApiRes = validateGatewayPluginDir(badApi, '4.2.0');
+    expect(badApiRes.ok).toBe(false);
+    if (!badApiRes.ok) {
+      expect(badApiRes.reason).toContain('apiVersion');
+      expect(badApiRes.reason).not.toContain('services');
+    }
+
+    // Malformed engines still reports engines error.
+    const badEngines = makePluginDir(
+      minimalManifest({
+        engines: { fleetherd: 'not-a-range' },
+        services: [],
+      })
+    );
+    const badEnginesRes = validateGatewayPluginDir(badEngines, '4.2.0');
+    expect(badEnginesRes.ok).toBe(false);
+    if (!badEnginesRes.ok) {
+      expect(badEnginesRes.reason).toContain('engines.fleetherd');
+    }
+
+    // Satisfied engines + unknown field -> points out the unknown field directly without version hint.
+    const compatWithTypo = makePluginDir(
+      minimalManifest({
+        engines: { fleetherd: '>=4.0.0' },
+        bogusField: true,
+      })
+    );
+    const compatRes = validateGatewayPluginDir(compatWithTypo, '4.2.0');
+    expect(compatRes.ok).toBe(false);
+    if (!compatRes.ok) {
+      expect(compatRes.reason).toContain('bogusField');
+      expect(compatRes.reason).not.toContain('newer version');
+    }
+
+    // No engines + unknown field -> rejected and hints that gateway may be too old.
+    const noEnginesWithExtra = makePluginDir(
+      minimalManifest({
+        services: [],
+      })
+    );
+    const noEnginesRes = validateGatewayPluginDir(noEnginesWithExtra, '4.2.0');
+    expect(noEnginesRes.ok).toBe(false);
+    if (!noEnginesRes.ok) {
+      expect(noEnginesRes.reason).toContain('services');
+      expect(noEnginesRes.reason).toContain('newer version of fleetherd');
     }
   });
 

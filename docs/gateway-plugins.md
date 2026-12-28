@@ -74,6 +74,7 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
         "key": "poll.interval_sec",
         "title": "Poll interval (seconds)",
         "description": "How often to check for updates.",
+        "group": "Polling & Alerts",
         "type": "integer",
         "default": 60,
         "min": 10,
@@ -130,7 +131,7 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 
 ### Declarative settings (`contributes.settings[]`)
 
-Each setting declares `key`, `title`, optional `description`, optional `secret` (`boolean`), and `type`:
+Each setting declares `key`, `title`, optional `description`, optional `group` (1–40 characters display label; omitted settings fall under the default group `基础设置`, ordered by manifest order within each group), optional `secret` (`boolean`), and `type`:
 
 | `type` | Allowed fields | Constraints |
 |---|---|---|
@@ -138,3 +139,16 @@ Each setting declares `key`, `title`, optional `description`, optional `secret` 
 | `"number"` | `default` (`number`), `min` (`number`), `max` (`number`), `enum` (`number[]`) | Finite numbers only; `min <= max`; `enum` values unique and within `[min, max]`; `default` within `[min, max]` and in `enum` if set. |
 | `"integer"` | `default` (`integer`), `min` (`integer`), `max` (`integer`), `enum` (`integer[]`) | Same rules as `"number"`, restricted to integers. |
 | `"boolean"` | `default` (`boolean`) | No `min`, `max`, or `enum`. |
+
+## Runtime settings storage, secrets, and live updates
+
+- **Where settings live**: Runtime parameter values are stored separately from `config.yaml` in `<configDir>/plugin-settings.json` (mode `0600`). `config.yaml` only controls which plugins are registered and enabled (`path`, `enabled`). Each plugin entry tracks a monotonically increasing `revision` (starting at `0`) and only modified values; unmodified settings use manifest defaults and are not written to disk. If `plugin-settings.json` is damaged, the gateway moves it aside as `plugin-settings.json.damaged-<timestamp>` (`0600`), logs the error, and starts normally with defaults.
+- **Validation and upgrades**: Updates check `revision` first (rejecting stale writes with the current `revision`) and validate every key against the plugin's declared `contributes.settings[]` (undeclared keys, out-of-range/invalid values, and keys such as `path`, `enabled`, `entry`, or capability names are rejected without modifying the file). If a manifest upgrade makes a previously saved value invalid, the gateway falls back to the manifest default, preserves the old value on disk, and flags it in the settings view.
+- **Secrets**: Settings marked `"secret": true` never accept plaintext. They must be stored as an environment variable reference `{ "$env": "UPPER_SNAKE_NAME" }` (matching `^[A-Z_][A-Z0-9_]*$`). Values are resolved from `<configDir>/.env` or the gateway environment, immediately added to the gateway secret redactor, and never exposed in views, errors, or logs. If the referenced variable is unset, the view marks it as unset and the key is omitted from the config sent to the plugin.
+- **When changes take effect**: Resolved settings are passed in `protocol.initialize` (`params.config`) at plugin start. Saving a change while the plugin is running sends a `settings.changed` (`{ revision, values }`) request without restarting the plugin:
+  - Plugin replies `{}`: saved and applied immediately (same PID).
+  - Plugin replies `-32602` (`INVALID_PARAMS`): previous values are restored to disk with `revision` incremented again, and the plugin's redacted, truncated reason is returned.
+  - Plugin replies `-32601` (`METHOD_NOT_FOUND`): saved on disk; takes effect on next plugin start.
+  - Plugin is not running, disconnects, or times out: saved on disk (timeout is reported as saved, not confirmed as applied; restart if needed).
+- **Interaction with `/reload`**: `/reload` reloads `config.yaml` and `.env` without resetting `plugin-settings.json`. If a `.env` reload changes a secret variable referenced by a running plugin, the gateway pushes `settings.changed` with the updated resolved values without restarting the plugin.
+- **Manifest compatibility order**: Validation checks `apiVersion` first, then `engines.fleetherd` (reporting both the required range and the current gateway version), and only then runs strict field validation. If `engines` is omitted and an unrecognized field is encountered, the error notes that the plugin may require a newer version of `fleetherd`.

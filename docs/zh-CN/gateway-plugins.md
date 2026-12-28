@@ -74,6 +74,7 @@ plugins:
         "key": "poll.interval_sec",
         "title": "轮询间隔（秒）",
         "description": "每隔多久检查一次更新。",
+        "group": "巡检与通知",
         "type": "integer",
         "default": 60,
         "min": 10,
@@ -130,7 +131,7 @@ plugins:
 
 ### 声明式设置（`contributes.settings[]`）
 
-每条设置包含 `key`、`title`、可选 `description`、可选 `secret`（`boolean`）和 `type`：
+每条设置包含 `key`、`title`、可选 `description`、可选 `group`（1 到 40 个字的分组显示名；省略时归入「基础设置」，同组内按清单声明顺序排列）、可选 `secret`（`boolean`）和 `type`：
 
 | `type` | 允许的附加字段 | 约束 |
 |---|---|---|
@@ -138,3 +139,16 @@ plugins:
 | `"number"` | `default`（`number`）、`min`（`number`）、`max`（`number`）、`enum`（`number[]`） | 仅接受有限数值；`min <= max`；`enum` 无重复且均在 `[min, max]` 内；`default` 须满足 `[min, max]` 和 `enum`。 |
 | `"integer"` | `default`（`integer`）、`min`（`integer`）、`max`（`integer`）、`enum`（`integer[]`） | 同 `"number"`，且全部值须为整数。 |
 | `"boolean"` | `default`（`boolean`） | 不允许 `min`、`max` 或 `enum`。 |
+
+## 运行参数存储、秘密项与即时生效
+
+- **参数存在哪**：插件运行参数独立保存在 `<configDir>/plugin-settings.json`（权限 `0600`），不写入 `config.yaml`；`config.yaml` 只控制登记哪些插件以及是否启用。每个插件各自维护从 `0` 开始递增的版本号 `revision` 和修改过的值，未修改的项直接使用清单默认值，不写入文件。若参数文件损坏，网关会先将其挪开保留为 `plugin-settings.json.damaged-<时间戳>`（`0600`），记录日志后按默认值正常启动。
+- **校验与升级兼容**：保存前先核对 `revision`（不匹配时拒绝并返回当前版本号），再逐项按清单声明校验类型、范围与枚举；任意一项不合格或包含未声明键（包括 `path`、`enabled`、`entry`、能力名等）都会整次拒绝，文件保持不变。插件清单升级导致旧值不再合法时，网关回退使用默认值、保留文件中的旧值，并在设置视图中标出。
+- **秘密怎么配**：标记了 `"secret": true` 的设置不接受明文，必须写成环境变量引用 `{ "$env": "ENV_VAR_NAME" }`（变量名须匹配 `^[A-Z_][A-Z0-9_]*$`）。实际值从 `<configDir>/.env` 或进程环境读取，取到后立即加入网关脱敏表，不会出现在文件、视图、报错或日志中。环境变量未设置时，视图会标明「未设置」，插件不会收到该项。
+- **什么时候生效**：插件启动时，解析后的有效参数会随 `protocol.initialize` 的 `config` 传入；运行中保存修改后，网关向插件发送 `settings.changed`（`{ revision, values }`）请求，无需重启进程：
+  - 插件返回 `{}`：已保存并即时生效（原 PID 不变）。
+  - 插件返回 `-32602`（`INVALID_PARAMS`）：自动恢复旧值并再次递增 `revision` 写盘，同时返回脱敏并截短后的插件说明。
+  - 插件返回 `-32601`（`METHOD_NOT_FOUND`）：插件不支持热更新，已保存，下次启动生效。
+  - 插件未运行、断线或超时：已保存（超时时明确提示「已保存，未确认生效」，必要时可重启插件）。
+- **与 `/reload` 的关系**：`/reload` 只重读 `config.yaml` 和 `.env`，不会冲掉 `plugin-settings.json`；若 `.env` 中的秘密变量发生变化，网关会自动将最新解析值通过 `settings.changed` 推送给运行中的插件，不重启进程。
+- **清单校验顺序**：校验先检查 `apiVersion`，再检查 `engines.fleetherd`（不兼容时同时写明需要的版本范围与当前网关版本），最后才按严格模式检查其余字段；未声明 `engines` 但遇到未知字段时，会拒绝并提示可能是网关版本过旧。
