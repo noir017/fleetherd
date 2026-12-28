@@ -2,15 +2,17 @@
 
 English | [简体中文](zh-CN/gateway-plugin-protocol.md)
 
-**Not wired yet; cannot be used yet.** This document specifies the v1 wire protocol between the
-Fleetherd gateway and out-of-process gateway plugins (see [the design plan](super-agent-plan.md) §3
-and task A01 in [the task backlog](super-agent-tasks.md)). The gateway runtime reader/writer,
-request correlation, handshake, and Go SDK will be implemented in subsequent tasks against this
-contract and the shared fixtures in
-[`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md). The TypeScript SDK is
-available in [`sdk/typescript/`](../sdk/typescript/README.md) with a minimal echo example in
-[`examples/gateway-typescript/`](../examples/gateway-typescript/README.md), though the gateway
-does not launch plugins yet.
+**Not wired yet; the gateway does not launch plugins yet.** This document specifies the v1 wire
+protocol between the Fleetherd gateway and out-of-process gateway plugins (see
+[the design plan](super-agent-plan.md) §3 and task A01 in
+[the task backlog](super-agent-tasks.md)). The Go SDK lives in
+[`sdk/go/`](../sdk/go/README.md) with a runnable echo example in
+[`examples/gateway-go/`](../examples/gateway-go/README.md), and the TypeScript SDK lives in
+[`sdk/typescript/`](../sdk/typescript/README.md) with a runnable echo example in
+[`examples/gateway-typescript/`](../examples/gateway-typescript/README.md); both are verified
+against the shared fixtures in
+[`protocol/gateway-plugins/v1/`](../protocol/gateway-plugins/v1/README.md). The gateway-side plugin
+launcher will be completed in subsequent tasks.
 
 ## 1. Transport, Framing, and Limits
 

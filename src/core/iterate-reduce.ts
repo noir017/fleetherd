@@ -85,7 +85,7 @@ export type TurnEndFact =
   /** `done` also stands for an end nobody saw (the gateway was down): what was handed in decides. */
   | { kind: 'done' }
   | { kind: 'stopped' }
-  | { kind: 'failed'; note: string; limit?: boolean };
+  | { kind: 'failed'; note: string; limit?: boolean; resetAt?: number };
 
 export type MergeResult =
   | { kind: 'landed'; sha: string; old?: string[] }
@@ -194,7 +194,7 @@ export type IterateEvent =
   | { type: 'merged'; n: number; gen?: number; result: MergeResult }
   /** What waits for the person, at that commit, does not go onto the project's latest one any more. `because`: what came in there since. */
   | { type: 'collides'; n: number; commit: string; files: string[]; because?: string[] }
-  | { type: 'trouble'; gen: number; note: string; limit?: boolean }
+  | { type: 'trouble'; gen: number; note: string; limit?: boolean; resetAt?: number }
   | { type: 'problem'; why: 'foreign' | 'agent' | 'topic'; note?: string }
   | { type: 'main'; sha: string }
   /** The page of what was found out was changed, and not by the main agent. */
@@ -273,7 +273,10 @@ const ON: Handlers = {
   },
   go: (d, ev) => {
     if (ev.n !== undefined) return goesOn(lineOf(d.it, ev.n));
-    for (const owed of allOwed(d.it)) delete owed.notBefore;
+    for (const owed of allOwed(d.it)) {
+      delete owed.notBefore;
+      delete owed.limit;
+    }
     if (d.it.status !== 'running') return;
     waitNoMore(d.it);
     if (!d.it.pick && toPick(d.it) && budgetUntil(d.it, ev.tz ?? 'UTC', d.now) === undefined) openPicking(d, d.it.settings.look ? { room: roomFor(d.it) } : {});
@@ -281,8 +284,11 @@ const ON: Handlers = {
   clear: (d, ev) => {
     const drafts = d.it.status === 'draft';
     if (ev.done || !drafts) delete d.it.talk;
-    if (drafts) d.it.turn = turnFor('main', 'draft');
-    else d.it.chat = 'clear';
+    if (drafts) {
+      delete d.it.notBefore;
+      delete d.it.limit;
+      d.it.turn = turnFor('main', 'draft');
+    } else d.it.chat = 'clear';
   },
   skip: (d, ev) => {
     const item = onLine(d.it, ev.n);
@@ -515,7 +521,7 @@ const ON: Handlers = {
   },
   trouble: (d, ev) => {
     const owed = owedAt(d.it, ev.gen);
-    if (owed) troubled(d, owed, ev.note, ev.limit === true);
+    if (owed) troubled(d, owed, ev.note, ev.limit === true, ev.resetAt);
   },
   problem: (d, ev) => {
     // Paused already, the person still has to hear of commits that went around it: they are reported once.
@@ -558,6 +564,7 @@ const cronOf = ({ settings: { look } }: Iteration): string | undefined => (look?
 function nothingAsked(it: Iteration): void {
   delete it.turn;
   delete it.notBefore;
+  delete it.limit;
   it.fails = 0;
   it.gen = 0;
 }
@@ -574,6 +581,7 @@ function goesOn(line: IterateLine | undefined): void {
   if (!line) return;
   delete line.stopped;
   delete line.notBefore;
+  delete line.limit;
 }
 
 /** Whoever something may be asked of. */
@@ -597,6 +605,7 @@ function owes(d: Draft, owed: Owed, turn: IterateTurn | undefined): void {
   else delete owed.turn;
   owed.fails = 0;
   delete owed.notBefore;
+  delete owed.limit;
   moved(d, owed);
 }
 
@@ -663,6 +672,7 @@ function resume(d: Draft): void {
   delete it.slow;
   for (const owed of allOwed(it)) {
     delete owed.notBefore;
+    delete owed.limit;
     owed.fails = 0;
   }
   it.lines.forEach(goesOn);
@@ -851,11 +861,14 @@ function brokeOff(d: Draft, ev: Ended, owed: Owed, turn: IterateTurn, job: Itera
     return true;
   }
   // What was handed in stands, whatever became of the words after it.
-  if (ev.end.kind === 'done' || handedIn(d.it, ev.role, job?.n)) return false;
+  if (ev.end.kind === 'done' || handedIn(d.it, ev.role, job?.n)) {
+    delete owed.limit;
+    return false;
+  }
   // A turn can hang on something it left running, long after the work itself was committed: its check decides. Without one nobody can say whether it is all there.
   const tried = ev.role === 'worker' && !ev.end.limit && spentRetries(owed) ? job : undefined;
   if (tried && needsCheck(d.it.settings, tried) && committed(tried, ev) && !ev.dirty?.length) return false;
-  troubled(d, owed, ev.end.note, ev.end.limit === true);
+  troubled(d, owed, ev.end.note, ev.end.limit === true, ev.end.resetAt);
   return true;
 }
 
@@ -1098,10 +1111,46 @@ function again(it: Iteration, turn: IterateTurn, note: string): IterateTurn {
 }
 
 /** A step failed. It is tried again after a wait, and given up after the last. */
-function troubled(d: Draft, owed: Owed, note: string, limit: boolean): void {
-  if (!limit && spentRetries(owed)) return giveUp(d, owed, note);
-  owed.notBefore = d.now + (limit ? ITERATE.limitMs : ITERATE.retryMs[owed.fails]!);
-  if (!limit) owed.fails += 1;
+function troubled(d: Draft, owed: Owed, note: string, limit: boolean, resetAt?: number): void {
+  if (limit) return limitTroubled(d, owed, note, resetAt);
+  delete owed.limit;
+  if (spentRetries(owed)) return giveUp(d, owed, note);
+  owed.notBefore = d.now + ITERATE.retryMs[owed.fails]!;
+  owed.fails += 1;
+  if (owed.turn) owed.turn = again(d.it, owed.turn, note);
+  moved(d, owed);
+}
+
+function unknownLimitMs(prev: Owed['limit'], now: number): number {
+  if (!prev) return 0;
+  return (prev.unknownMs ?? 0) + (prev.known ? 0 : Math.max(0, now - prev.at));
+}
+
+function limitTroubled(d: Draft, owed: Owed, note: string, resetAt?: number): void {
+  const prev = owed.limit;
+  const unknownMs = unknownLimitMs(prev, d.now);
+  const known = resetAt !== undefined && resetAt > d.now;
+  if (!known && unknownMs >= ITERATE.limitCapMs) {
+    delete owed.limit;
+    delete owed.notBefore;
+    if (d.it.status === 'draft') return giveUp(d, owed, note);
+    if (owed.turn) owed.turn = again(d.it, owed.turn, note);
+    moved(d, owed);
+    pause(d, 'quota', note ? clip(note, ITERATE.noteChars) : undefined);
+    return;
+  }
+  const wait = unknownMs >= ITERATE.limitSlowAfterMs ? ITERATE.limitSlowMs : ITERATE.limitMs;
+  const until = known ? resetAt : d.now + wait;
+  owed.notBefore = until;
+  owed.limit = {
+    why: 'quota',
+    since: prev?.since ?? d.now,
+    tries: (prev?.tries ?? 0) + 1,
+    until,
+    at: d.now,
+    ...(unknownMs > 0 ? { unknownMs } : {}),
+    ...(known ? { known: true as const } : {}),
+  };
   if (owed.turn) owed.turn = again(d.it, owed.turn, note);
   moved(d, owed);
 }

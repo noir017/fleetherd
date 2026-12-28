@@ -74,7 +74,8 @@ const en = {
   'worker.outside':
     'Your commits also change what this iteration may not: {note}\nThe person lets it change only: {only}. Documentation and the changelog are no exception. Put those files back as they were at {base}, a new one by deleting it, and commit that on the same branch. A file that was moved counts at both its places. If the job cannot be done without them, commit nothing more and say so in your reply.',
   'worker.dirty': 'The commit is there, but this is still uncommitted:\n{note}\nCommit what belongs to the job and remove the rest.',
-  'worker.broke': 'Your last turn broke off ({note}). Go on from where you were, and commit when it is done.',
+  'worker.broke':
+    'Your last turn broke off ({note}). First check how far it got and whether any files, commits, or external writes already went out, then continue from where it stopped without replaying from scratch, and commit when it is done.',
 
   // ── The agent checking it. `reviewer.body` is the part tried against known good and bad changes. ──
   'reviewer.body':
@@ -574,6 +575,11 @@ const en = {
   'pause.agent': 'one of its agents cannot be used',
   'pause.topic': 'its topic is gone',
   'pause.after': 'the command that runs once work is in did not go through',
+  'pause.quota': 'an agent stayed out of quota for 24 hours',
+  'who.main': 'The main agent',
+  'who.worker': 'The worker',
+  'who.reviewer': 'The reviewer',
+  'wait.quota': '{who} is short of quota, goes on at {time}',
   'topic.main': 'Iteration · {name}',
   'topic.worker': 'Job {n}: {title}',
   'topic.reviewer': 'Check of job {n}',
@@ -824,7 +830,8 @@ const en = {
   // ── In place: no copies, no commits (`tIterateOn`). What is not here is said as above ──
   'here.worker.back': 'The person has looked at it and wants it changed:\n\n{note}\n\nWhen that is done, hand it in once more with `fleetherd iterate done`.',
   'here.worker.redo': 'The check did not pass. What has to change:\n\n{note}\n\nWhen that is done, hand it in once more with `fleetherd iterate done`.',
-  'here.worker.broke': 'Your last turn broke off ({note}). Go on from where you were, and hand it in when it is done.',
+  'here.worker.broke':
+    'Your last turn broke off ({note}). First check how far it got and whether any files or external writes already went out, then continue from where it stopped without replaying from scratch, and hand it in when it is done.',
   'here.work.rules': 'How to do it (set by the person)',
   'here.work.how':
     '{rules}The working directory is the project itself, no copy: what you do there counts at once. How you go about it is up to you, sub-agents included.\n\n' +
@@ -996,7 +1003,7 @@ const zhCN: DictOf<typeof en> = {
   'worker.outside':
     '你的提交里还改了这个迭代不能改的：{note}\n人只让它改这些地方：{only}。文档和更新日志也不例外。把上面这些文件恢复成 {base} 时的样子，新加的就删掉，在同一个分支上提交。移动过的文件，两头都算。不动它们就做不成的话，不要再提交，在回复里说明。',
   'worker.dirty': '提交看到了，但还有这些没提交：\n{note}\n属于这件活的提交上去，其余的删掉。',
-  'worker.broke': '你上一轮断了（{note}）。接着做，做完提交。',
+  'worker.broke': '你上一轮断了（{note}）。先核对上一轮做到哪一步、有哪些改动、提交或外部操作已经写出去，接着往下做，不要从头重做，做完提交。',
 
   'reviewer.body':
     '你来验收一件改动。你没参与过它；干活的人怎么说不给你看，提交信息只当线索。先假定它没做好，亲手用过再下结论。\n\n' +
@@ -1478,6 +1485,11 @@ const zhCN: DictOf<typeof en> = {
   'pause.agent': '有一个 agent 用不了',
   'pause.topic': '它的话题不在了',
   'pause.after': '合并后的命令没跑成',
+  'pause.quota': '有 agent 连续 24 小时额度不足',
+  'who.main': '主 agent',
+  'who.worker': '做活的',
+  'who.reviewer': '验收的',
+  'wait.quota': '{who} 的额度不够，{time} 继续',
   'topic.main': '迭代 · {name}',
   'topic.worker': '第 {n} 件 {title}',
   'topic.reviewer': '验收第 {n} 件',
@@ -1721,7 +1733,7 @@ const zhCN: DictOf<typeof en> = {
 
   'here.worker.back': '人看过了，要你改：\n\n{note}\n\n改好以后，用 `fleetherd iterate done` 再交一次。',
   'here.worker.redo': '验收没过，要改的是：\n\n{note}\n\n改好以后，用 `fleetherd iterate done` 再交一次。',
-  'here.worker.broke': '你上一轮断了（{note}）。接着做，做完交活。',
+  'here.worker.broke': '你上一轮断了（{note}）。先核对上一轮做到哪一步、有哪些文件或外部操作已经写出去，接着往下做，不要从头重做，做完交活。',
   'here.work.rules': '做法（人定的）',
   'here.work.how':
     '{rules}工作目录就是项目本身，不是副本，改了就算数。怎么做由你安排，要不要开子代理也由你定。\n\n' +
