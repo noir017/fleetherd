@@ -12,9 +12,21 @@ export type PluginCapabilityMethodHandler<TParams = unknown> = (
   context: PluginSessionRequestContext
 ) => unknown | Promise<unknown>;
 
+export interface PluginOperationRunInput {
+  readonly pluginId: string;
+  readonly operationId: string;
+  readonly method: string;
+  readonly params: Record<string, unknown>;
+}
+
+export interface PluginOperationRunner {
+  run<T>(input: PluginOperationRunInput, execute: () => T | Promise<T>): Promise<T>;
+}
+
 export interface PluginCapabilityMethodSpec {
   readonly paramsSchema: z.ZodType;
   readonly handler: PluginCapabilityMethodHandler<unknown>;
+  readonly sideEffect?: boolean;
 }
 
 export interface PluginCapabilitySpec {
@@ -22,18 +34,120 @@ export interface PluginCapabilitySpec {
   readonly methods: Readonly<Record<string, PluginCapabilityMethodSpec>>;
 }
 
+export interface PluginCapabilityRegistryOptions {
+  readonly operations?: PluginOperationRunner;
+}
+
+export interface ResolveForManifestOptions {
+  readonly operations?: PluginOperationRunner;
+}
+
 export interface ResolvedPluginCapabilities {
   readonly availableCapabilities: readonly string[];
   readonly methods: PluginSessionMethodTable;
 }
 
+const MAX_OPERATION_ID_BYTES = 128;
+
 export function defineCapabilityMethod<TSchema extends z.ZodType>(spec: {
   readonly paramsSchema: TSchema;
   readonly handler: PluginCapabilityMethodHandler<z.infer<TSchema>>;
+  readonly sideEffect?: boolean;
 }): PluginCapabilityMethodSpec {
   return {
     paramsSchema: spec.paramsSchema,
     handler: (params, context) => spec.handler(params as z.infer<TSchema>, context),
+    ...(spec.sideEffect ? { sideEffect: true } : {}),
+  };
+}
+
+function extractOperationId(params: Record<string, unknown>): {
+  readonly operationId: string;
+  readonly restParams: Record<string, unknown>;
+} {
+  const rawId = params.operationId;
+  if (typeof rawId !== 'string') {
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+      'operationId must be a string of 1 to 128 UTF-8 bytes',
+      { reason: 'invalid_operation_id', maxBytes: MAX_OPERATION_ID_BYTES }
+    );
+  }
+  const bytes = Buffer.byteLength(rawId, 'utf8');
+  if (bytes < 1 || bytes > MAX_OPERATION_ID_BYTES) {
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+      `operationId must be 1 to ${MAX_OPERATION_ID_BYTES} UTF-8 bytes`,
+      { reason: 'invalid_operation_id', maxBytes: MAX_OPERATION_ID_BYTES }
+    );
+  }
+  const { operationId: _ignored, ...restParams } = params;
+  return { operationId: rawId, restParams };
+}
+
+function isOnlyOperationIdUnrecognized(error: z.ZodError): boolean {
+  return (
+    error.issues.length === 1 &&
+    error.issues[0]?.code === 'unrecognized_keys' &&
+    'keys' in error.issues[0] &&
+    Array.isArray(error.issues[0].keys) &&
+    error.issues[0].keys.length === 1 &&
+    error.issues[0].keys[0] === 'operationId'
+  );
+}
+
+function parseMethodParams(
+  method: string,
+  schema: z.ZodType,
+  params: Record<string, unknown>,
+  fallbackParams?: Record<string, unknown>
+): unknown {
+  const parsed = schema.safeParse(params);
+  if (parsed.success) return parsed.data;
+  if (fallbackParams && isOnlyOperationIdUnrecognized(parsed.error)) {
+    const fallback = schema.safeParse(fallbackParams);
+    if (fallback.success) return fallback.data;
+  }
+  throw new PluginRpcError(
+    PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+    formatInvalidParamsError(method, parsed.error)
+  );
+}
+
+function buildMethodHandler(
+  method: string,
+  spec: PluginCapabilityMethodSpec,
+  operations: PluginOperationRunner | undefined
+): PluginSessionMethodTable[string]['handler'] {
+  if (!spec.sideEffect) {
+    return (params, context) => {
+      const data = parseMethodParams(method, spec.paramsSchema, params);
+      return spec.handler(data, context);
+    };
+  }
+
+  return (params, context) => {
+    const { operationId, restParams } = extractOperationId(params);
+    const data = parseMethodParams(method, spec.paramsSchema, params, restParams);
+    if (!operations) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
+        `operation ledger is not configured for side-effecting method ${method}`
+      );
+    }
+    return operations.run(
+      {
+        pluginId: context.pluginId,
+        operationId,
+        method,
+        params: restParams,
+      },
+      () =>
+        spec.handler(data, {
+          ...context,
+          signal: new AbortController().signal,
+        })
+    );
   };
 }
 
@@ -61,6 +175,11 @@ export class PluginCapabilityRegistry {
     string,
     { readonly capability: string; readonly spec: PluginCapabilityMethodSpec }
   >();
+  private readonly operations: PluginOperationRunner | undefined;
+
+  constructor(options: PluginCapabilityRegistryOptions = {}) {
+    this.operations = options.operations;
+  }
 
   register(spec: PluginCapabilitySpec): void {
     if (!CAPABILITY_RE.test(spec.name)) {
@@ -100,7 +219,8 @@ export class PluginCapabilityRegistry {
   }
 
   resolveForManifest(
-    manifest: Pick<GatewayPluginManifest, 'capabilities'>
+    manifest: Pick<GatewayPluginManifest, 'capabilities'>,
+    options: ResolveForManifestOptions = {}
   ): ResolvedPluginCapabilities {
     const declared = new Set<string>([
       ...(manifest.capabilities?.required ?? []),
@@ -111,6 +231,7 @@ export class PluginCapabilityRegistry {
       .filter((cap) => this.capabilities.has(cap))
       .sort();
 
+    const operations = options.operations ?? this.operations;
     const methods: Record<string, PluginSessionMethodTable[string]> = {};
     for (const cap of availableCapabilities) {
       const capMethods = this.capabilities.get(cap);
@@ -120,16 +241,7 @@ export class PluginCapabilityRegistry {
         if (!entry) continue;
         methods[method] = {
           capability: cap,
-          handler: (params, context) => {
-            const parsed = entry.spec.paramsSchema.safeParse(params);
-            if (!parsed.success) {
-              throw new PluginRpcError(
-                PROTOCOL_ERROR_CODES.INVALID_PARAMS,
-                formatInvalidParamsError(method, parsed.error)
-              );
-            }
-            return entry.spec.handler(parsed.data, context);
-          },
+          handler: buildMethodHandler(method, entry.spec, operations),
         };
       }
     }
@@ -141,8 +253,10 @@ export class PluginCapabilityRegistry {
   }
 }
 
-export function createPluginCapabilityRegistry(): PluginCapabilityRegistry {
-  return new PluginCapabilityRegistry();
+export function createPluginCapabilityRegistry(
+  options?: PluginCapabilityRegistryOptions
+): PluginCapabilityRegistry {
+  return new PluginCapabilityRegistry(options);
 }
 
 /** Formal gateway capability registry; stays empty until storage, events, and settings register. */

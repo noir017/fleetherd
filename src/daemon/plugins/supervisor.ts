@@ -11,6 +11,10 @@ import {
 import { PluginEventBus, registerEventsSubscribeCapability } from './events.js';
 import type { PluginLogLine } from './frames.js';
 import {
+  PluginOperationLedger,
+  registerOperationsQueryCapability,
+} from './operations.js';
+import {
   launchGatewayPlugin,
   type LaunchGatewayPluginOptions,
   type PluginExitInfo,
@@ -98,6 +102,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly kvStore?: PluginKvStore;
   readonly logStore?: PluginLogStore;
   readonly eventBus?: PluginEventBus;
+  readonly operationLedger?: PluginOperationLedger;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly restartPolicy?: Partial<PluginRestartPolicy>;
@@ -368,6 +373,7 @@ export class GatewayPluginSupervisor {
   private readonly kvStore: PluginKvStore;
   private readonly logStore: PluginLogStore;
   private readonly eventBus: PluginEventBus;
+  private readonly operationLedger: PluginOperationLedger;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -418,12 +424,21 @@ export class GatewayPluginSupervisor {
         clock: this.clock,
         onLog: (msg) => this.safeLog(msg),
       });
+    this.operationLedger =
+      options.operationLedger ??
+      new PluginOperationLedger({
+        baseDir: this.dataBaseDir,
+        clock: this.clock,
+        redact: this.redact,
+        onLog: (msg) => this.safeError(msg),
+      });
     if (options.registry) {
       this.registry = options.registry;
     } else {
-      const registry = createPluginCapabilityRegistry();
+      const registry = createPluginCapabilityRegistry({ operations: this.operationLedger });
       registerStorageKvCapability(registry, this.kvStore);
       registerEventsSubscribeCapability(registry, this.eventBus);
+      registerOperationsQueryCapability(registry, this.operationLedger);
       this.registry = registry;
     }
   }
@@ -442,6 +457,10 @@ export class GatewayPluginSupervisor {
 
   events(): PluginEventBus {
     return this.eventBus;
+  }
+
+  operations(): PluginOperationLedger {
+    return this.operationLedger;
   }
 
   subscribe(listener: GatewayPluginStateListener): () => void {
@@ -816,6 +835,7 @@ export class GatewayPluginSupervisor {
     try {
       dataDir = ensurePluginFilesDir(this.dataBaseDir, plugin.id);
       this.kvStore.cleanupTempFiles(plugin.id);
+      this.operationLedger.cleanupTempFiles(plugin.id);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       const reason = sanitizePluginReason(

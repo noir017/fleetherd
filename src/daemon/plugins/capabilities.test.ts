@@ -184,4 +184,52 @@ describe('PluginCapabilityRegistry', () => {
     expect((extraKeyErr as PluginRpcError).message).toContain('unexpectedKey');
     expect((extraKeyErr as PluginRpcError).message).not.toContain(secretRawValue);
   });
+
+  it('enforces operationId and routes side-effecting methods through the configured operation runner', async () => {
+    const runSpy = vi.fn();
+    const registry = createPluginCapabilityRegistry({
+      operations: {
+        async run(input, execute) {
+          runSpy(input);
+          return execute();
+        },
+      },
+    });
+    const handler = vi.fn(({ target }: { target: string }) => ({ done: target }));
+    registry.register({
+      name: 'demo.actions',
+      methods: {
+        'demo.apply': defineCapabilityMethod({
+          sideEffect: true,
+          paramsSchema: z.object({ target: z.string() }).strict(),
+          handler,
+        }),
+      },
+    });
+
+    const resolved = registry.resolveForManifest({
+      capabilities: { required: ['demo.actions'] },
+    });
+    const methodSpec = resolved.methods['demo.apply']!;
+    const ctx = {
+      pluginId: 'demo-plugin',
+      grantedCapabilities: new Set(['demo.actions']),
+      signal: new AbortController().signal,
+    };
+
+    expect(() => methodSpec.handler({ target: 'a' }, ctx)).toThrowError(PluginRpcError);
+    expect(handler).not.toHaveBeenCalled();
+    expect(runSpy).not.toHaveBeenCalled();
+
+    const res = await methodSpec.handler({ operationId: 'op-1', target: 'a' }, ctx);
+    expect(res).toEqual({ done: 'a' });
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(runSpy.mock.calls[0]?.[0]).toEqual({
+      pluginId: 'demo-plugin',
+      operationId: 'op-1',
+      method: 'demo.apply',
+      params: { target: 'a' },
+    });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
 });
