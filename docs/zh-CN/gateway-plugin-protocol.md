@@ -2,7 +2,7 @@
 
 [English](../gateway-plugin-protocol.md) | 简体中文
 
-**尚未接线，现在还不能用。** 本文定稿 Fleetherd 网关与独立进程网关插件之间的 v1 线协议（依据[设计稿](super-agent-plan.md)第 3 节与[迭代任务清单](super-agent-tasks.md) A01）。网关侧读写器、请求关联、握手逻辑以及 Go / TypeScript SDK 将在后续任务中按本文与 [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md) 的共用样例实现。
+**尚未接线，现在还不能用。** 本文定稿 Fleetherd 网关与独立进程网关插件之间的 v1 线协议（依据[设计稿](super-agent-plan.md)第 3 节与[迭代任务清单](super-agent-tasks.md) A01）。网关侧读写器、请求关联、握手逻辑以及 Go SDK 将在后续任务中按本文与 [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md) 的共用样例实现。TypeScript SDK 见 [`sdk/typescript/`](../../sdk/typescript/README.md)，回显示例见 [`examples/gateway-typescript/`](../../examples/gateway-typescript/README.md)；网关目前还不会启动插件。
 
 ## 1. 传输、分帧与上限
 
