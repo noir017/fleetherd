@@ -36,7 +36,7 @@ import {
 import { afterOwed } from '../core/iterate-after.js';
 import { judged } from '../core/iterate-check.js';
 import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
-import { holdsOf, landingOf, quotaHold, quotaNear, stepsIn, stepsOf, waitFacts, type Facts, type IterateHold, type Step, type Steps } from '../core/iterate-due.js';
+import { holdsOf, landingOf, quotaHold, quotaNear, quotaResetAt, stepsIn, stepsOf, waitFacts, type Facts, type IterateHold, type Step, type Steps } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, handInBlocks, listRefusal, noCheckText, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landHold } from '../core/iterate-merging.js';
@@ -951,7 +951,7 @@ export class IterateService {
       return false;
     }
     const since = seen.since ?? this.askedAt(it, at);
-    const end = this.endOf(key, seen, since);
+    const end = this.endOf(it, at, key, seen, since);
     const { outcome, line, reply } = this.saidIn(key, since);
     const blocks = await this.takeBlocks(it, at, reply, seen, end);
     const { refused, unsaved, paged, took, wrong = [] } = blocks;
@@ -1010,11 +1010,14 @@ export class IterateService {
     }
   }
 
-  private endOf(key: ConversationId, seen: Seen, since: number | undefined): TurnEndFact {
+  private endOf(it: Iteration, { desk }: Place, key: ConversationId, seen: Seen, since: number | undefined): TurnEndFact {
     if (seen.end === 'stopped') return { kind: 'stopped' };
     const outcome = this.outcomeOf(key, since);
     if (outcome?.kind !== 'failed') return { kind: 'done' };
-    return { kind: 'failed', note: outcome.line ?? '', ...(outcome.reason === 'limit' ? { limit: true } : {}) };
+    if (outcome.reason !== 'limit') return { kind: 'failed', note: outcome.line ?? '' };
+    const who = this.resolve(it, roleAt(desk));
+    const resetAt = who.ok ? quotaResetAt(this.deps.registry.quotaOf(key, who.value.agent) ?? [], this.deps.clock.now()) : undefined;
+    return { kind: 'failed', note: outcome.line ?? '', limit: true, ...(resetAt !== undefined ? { resetAt } : {}) };
   }
 
   /** When its turn began, as far as the state knows. */

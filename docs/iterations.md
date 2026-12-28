@@ -657,9 +657,12 @@ cd ~/app; setsid ./update.sh > ~/update.log 2>&1 < /dev/null &
 
 ## When something is wrong
 
-It handles the ordinary trouble itself. A turn that breaks off is tried again after 1, 5 and 15 minutes.
-An agent at its usage limit is waited for. An unreachable machine is waited for, and work goes on when it
-is back. A gateway restart carries on where it was.
+It handles the ordinary trouble itself. A turn that breaks off is tried again after 1, 5 and 15 minutes,
+and a worker resuming an interrupted turn is told to check what already went out before continuing.
+An agent at its usage limit is waited for without spending ordinary retries: if its latest quota reading
+names a future reset time, it waits until then; otherwise it tries every 15 minutes for 2 hours, then
+hourly, and pauses after 24 hours. An unreachable machine is waited for, and work goes on when it is
+back. A gateway restart carries on where it was.
 
 When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 
@@ -673,6 +676,7 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 | one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another in **Settings**, or change the default |
 | the command that runs once work is in did not go through | the end of what it printed is there. Put that right and press **Run it again**, or **Go on** without it. See [above](#a-command-once-work-is-in) |
 | its topic was deleted | the main one: **Go on** opens another. The topic of the job on hand is opened again by itself |
+| an agent stayed out of quota for 24 hours | the agent hit its usage limit without a known reset time for 24 hours straight. Top up, wait for reset, or switch agents in **Settings**, then press **Go on** to continue the job where it left off |
 
 A state file that cannot be read is set aside under another name, and the list says so at the top. That
 iteration does not run; the others do.

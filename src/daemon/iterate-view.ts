@@ -1,7 +1,7 @@
 import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
-import { tIterateOn } from '../core/i18n/iterate.js';
+import { tIterate, tIterateOn } from '../core/i18n/iterate.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { outcomeMessageKey, summarizeRecords } from '../core/iterate-outcome.js';
 import { settingLines } from '../core/iterate-typed.js';
@@ -11,7 +11,7 @@ import { totalUsageLines } from '../core/iterate-usage.js';
 import { holdsAll, needsDirection, jobOf, lineNo, linesOf, phaseOf, placeOf, roleAt, ROLES, waitingItems, type IterateRecord, type Iteration, type JobRole, type Role } from '../core/iterate.js';
 import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { budgetUntil } from '../core/iterate-when.js';
-import { formatDay, zonedToEpoch } from '../core/schedule.js';
+import { formatDay, formatInZone, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanelRow } from '../platform/workbench.js';
@@ -153,18 +153,32 @@ function doneToday({ deps }: IterateSource, it: Iteration): number {
 function listRow(source: IterateSource, it: Iteration): IterateRow {
   const row = rowOf(source, it);
   const main = it.topics.main;
-  const waits = row.wait ? `${row.wait.why}${row.wait.role ? ` (${row.wait.role})` : ''}` : '';
+  const locale = localeOf(source.deps.config);
+  const waits = row.wait ? formatWait(row.wait, locale, source.deps.tz) : '';
   return {
     id: it.id,
     name: it.name,
     project: `${it.project.host}:${it.project.dir}`,
     status: it.pause ? `${it.status} (${it.pause.why})` : it.status,
-    now: it.status === 'running' ? [row.lines.length > 1 ? row.lines.map((l) => `#${l.n} ${l.phase}`).join(', ') : row.phase, waits, row.lines.length && row.pick ? 'choose' : ''].filter(Boolean).join(', ') : '',
+    now:
+      it.status === 'running'
+        ? [row.lines.length > 1 ? row.lines.map((l) => `#${l.n} ${l.phase}`).join(', ') : row.phase, waits, row.lines.length && row.pick ? 'choose' : ''].filter(Boolean).join(', ')
+        : it.status === 'draft' && row.wait?.why === 'quota'
+          ? waits
+          : '',
     job: row.lines.map((l) => `#${l.n} ${l.title}`).join('; '),
     waiting: row.waiting,
     asks: it.asks.length,
     topic: main?.thread ? `${it.platform}:${main.channel}/${main.thread}` : '',
   };
+}
+
+function formatWait(wait: NonNullable<IteratePanelRow['wait']>, locale: ReturnType<typeof localeOf>, tz: string): string {
+  if (wait.why === 'quota' && wait.until !== undefined) {
+    const who = tIterate(locale, `who.${wait.role ?? 'main'}`);
+    return tIterate(locale, 'wait.quota', { who, time: `${formatInZone(wait.until, tz)} (${tz})` });
+  }
+  return `${wait.why}${wait.role ? ` (${wait.role})` : ''}`;
 }
 
 export function listResult(source: IterateSource): IterateListResult {

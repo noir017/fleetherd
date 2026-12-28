@@ -10,7 +10,7 @@ const DAY = 24 * HOUR;
 const T0 = Date.UTC(2026, 11, 28, 8, 0, 0);
 
 function runningWorker(inPlace = false): { it: Iteration; now: number } {
-  let now = T0;
+  const now = T0;
   let it = newIteration(
     {
       id: 'lim001',

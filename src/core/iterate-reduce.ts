@@ -1112,19 +1112,23 @@ function again(it: Iteration, turn: IterateTurn, note: string): IterateTurn {
 
 /** A step failed. It is tried again after a wait, and given up after the last. */
 function troubled(d: Draft, owed: Owed, note: string, limit: boolean, resetAt?: number): void {
-  if (!limit) {
-    delete owed.limit;
-    if (spentRetries(owed)) return giveUp(d, owed, note);
-    owed.notBefore = d.now + ITERATE.retryMs[owed.fails]!;
-    owed.fails += 1;
-    if (owed.turn) owed.turn = again(d.it, owed.turn, note);
-    moved(d, owed);
-    return;
-  }
+  if (limit) return limitTroubled(d, owed, note, resetAt);
+  delete owed.limit;
+  if (spentRetries(owed)) return giveUp(d, owed, note);
+  owed.notBefore = d.now + ITERATE.retryMs[owed.fails]!;
+  owed.fails += 1;
+  if (owed.turn) owed.turn = again(d.it, owed.turn, note);
+  moved(d, owed);
+}
+
+function unknownLimitMs(prev: Owed['limit'], now: number): number {
+  if (!prev) return 0;
+  return (prev.unknownMs ?? 0) + (prev.known ? 0 : Math.max(0, now - prev.at));
+}
+
+function limitTroubled(d: Draft, owed: Owed, note: string, resetAt?: number): void {
   const prev = owed.limit;
-  const unknownMs = prev ? (prev.unknownMs ?? 0) + (prev.known ? 0 : Math.max(0, d.now - prev.at)) : 0;
-  const tries = (prev?.tries ?? 0) + 1;
-  const since = prev?.since ?? d.now;
+  const unknownMs = unknownLimitMs(prev, d.now);
   const known = resetAt !== undefined && resetAt > d.now;
   if (!known && unknownMs >= ITERATE.limitCapMs) {
     delete owed.limit;
@@ -1135,12 +1139,13 @@ function troubled(d: Draft, owed: Owed, note: string, limit: boolean, resetAt?: 
     pause(d, 'quota', note ? clip(note, ITERATE.noteChars) : undefined);
     return;
   }
-  const until = known ? resetAt : d.now + (unknownMs >= ITERATE.limitSlowAfterMs ? ITERATE.limitSlowMs : ITERATE.limitMs);
+  const wait = unknownMs >= ITERATE.limitSlowAfterMs ? ITERATE.limitSlowMs : ITERATE.limitMs;
+  const until = known ? resetAt : d.now + wait;
   owed.notBefore = until;
   owed.limit = {
     why: 'quota',
-    since,
-    tries,
+    since: prev?.since ?? d.now,
+    tries: (prev?.tries ?? 0) + 1,
     until,
     at: d.now,
     ...(unknownMs > 0 ? { unknownMs } : {}),
