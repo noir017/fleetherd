@@ -2397,4 +2397,234 @@ describe('features/schedules plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it('updates task.row menu labels, tooltips, and disabled reasons on locale switches without duplicating items', async () => {
+    setLocale('en');
+    const activeTask: SchedulePanelTask = {
+      ...SAMPLE_TASK,
+      id: 'task-active',
+      name: 'active-job',
+      state: 'active',
+      running: false,
+    };
+    const pausedTask: SchedulePanelTask = {
+      ...SAMPLE_TASK,
+      id: 'task-paused',
+      name: 'paused-job',
+      state: 'paused',
+      running: false,
+    };
+    const runningTask: SchedulePanelTask = {
+      ...SAMPLE_TASK,
+      id: 'task-running',
+      name: 'running-job',
+      state: 'active',
+      running: true,
+    };
+    const allTasks = [activeTask, pausedTask, runningTask];
+    const { registry, events, manager, openEditor, postJson } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks: allTasks };
+        return {};
+      },
+      postJson: async () => ({ ok: true, tasks: allTasks }),
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    const view = registry.getView('schedules')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+    await flushMicrotasks();
+
+    const readOpenMenu = () => {
+      const menuEl = document.body.querySelector<HTMLElement>('.fh-menu:not([hidden])');
+      expect(menuEl).not.toBeNull();
+      return [...menuEl!.querySelectorAll<HTMLButtonElement>('[data-menu-id]')].map((btn) => ({
+        id: btn.dataset.menuId ?? '',
+        label: btn.querySelector('.fh-menu-label')?.textContent?.trim() ?? '',
+        title: btn.getAttribute('title'),
+        disabled: btn.disabled,
+      }));
+    };
+    const closeOpenMenu = () => {
+      const openMenu = document.body.querySelector<HTMLElement>('.fh-menu:not([hidden])');
+      if (openMenu) {
+        openMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      }
+      expect(document.body.querySelector('.fh-menu:not([hidden])')).toBeNull();
+    };
+    const openMenuFor = (taskId: string) => {
+      closeOpenMenu();
+      const btn = view.element.querySelector<HTMLButtonElement>(`[data-task-menu="${taskId}"]`)!;
+      expect(btn).not.toBeNull();
+      btn.click();
+      return readOpenMenu();
+    };
+    const switchLocale = (loc: 'en' | 'zh-CN') => {
+      closeOpenMenu();
+      setLocale(loc);
+      events.emit('locale.change', { locale: loc });
+    };
+
+    expect(openMenuFor('task-active')).toEqual([
+      {
+        id: 'schedules.run',
+        label: 'Run now',
+        title: 'Run this task now, without waiting for its next scheduled time',
+        disabled: false,
+      },
+      {
+        id: 'schedules.pause',
+        label: 'Pause',
+        title: 'Stop running this task on its schedule',
+        disabled: false,
+      },
+      {
+        id: 'schedules.edit',
+        label: 'Edit',
+        title: 'Change its schedule, prompt or command, agent, model or directory',
+        disabled: false,
+      },
+      { id: 'schedules.delete', label: 'Delete', title: null, disabled: false },
+    ]);
+
+    switchLocale('zh-CN');
+
+    expect(openMenuFor('task-active')).toEqual([
+      {
+        id: 'schedules.run',
+        label: '立即运行',
+        title: '立即运行此任务，无需等待下次调度时间',
+        disabled: false,
+      },
+      {
+        id: 'schedules.pause',
+        label: '暂停',
+        title: '暂停此任务的定时调度',
+        disabled: false,
+      },
+      {
+        id: 'schedules.edit',
+        label: '编辑',
+        title: '修改调度时间、提示词或命令、Agent、模型或目录',
+        disabled: false,
+      },
+      { id: 'schedules.delete', label: '删除', title: null, disabled: false },
+    ]);
+    expect(registry.listMenuItems('task.row', activeTask).map((m) => [m.id, m.label])).toEqual([
+      ['schedules.run', '立即运行'],
+      ['schedules.pause', '暂停'],
+      ['schedules.edit', '编辑'],
+      ['schedules.delete', '删除'],
+    ]);
+
+    expect(openMenuFor('task-paused')).toEqual([
+      {
+        id: 'schedules.run',
+        label: '立即运行',
+        title: '立即运行此任务，无需等待下次调度时间',
+        disabled: false,
+      },
+      {
+        id: 'schedules.resume',
+        label: '恢复',
+        title: '恢复此任务的定时调度',
+        disabled: false,
+      },
+      {
+        id: 'schedules.edit',
+        label: '编辑',
+        title: '修改调度时间、提示词或命令、Agent、模型或目录',
+        disabled: false,
+      },
+      { id: 'schedules.delete', label: '删除', title: null, disabled: false },
+    ]);
+
+    expect(openMenuFor('task-running')).toEqual([
+      {
+        id: 'schedules.run',
+        label: '立即运行',
+        title: '正在运行中 — 请等待本次运行完成',
+        disabled: true,
+      },
+      {
+        id: 'schedules.pause',
+        label: '暂停',
+        title: '暂停此任务的定时调度',
+        disabled: false,
+      },
+      {
+        id: 'schedules.edit',
+        label: '编辑',
+        title: '正在运行中 — 请等待本次运行完成后再编辑',
+        disabled: true,
+      },
+      { id: 'schedules.delete', label: '删除', title: null, disabled: false },
+    ]);
+
+    switchLocale('en');
+    switchLocale('zh-CN');
+    switchLocale('en');
+
+    expect(openMenuFor('task-running')).toEqual([
+      {
+        id: 'schedules.run',
+        label: 'Run now',
+        title: 'A run is in progress — wait for it to finish',
+        disabled: true,
+      },
+      {
+        id: 'schedules.pause',
+        label: 'Pause',
+        title: 'Stop running this task on its schedule',
+        disabled: false,
+      },
+      {
+        id: 'schedules.edit',
+        label: 'Edit',
+        title: 'A run is in progress — edit it once that run finishes',
+        disabled: true,
+      },
+      { id: 'schedules.delete', label: 'Delete', title: null, disabled: false },
+    ]);
+
+    expect(openMenuFor('task-paused')).toEqual([
+      {
+        id: 'schedules.run',
+        label: 'Run now',
+        title: 'Run this task now, without waiting for its next scheduled time',
+        disabled: false,
+      },
+      {
+        id: 'schedules.resume',
+        label: 'Resume',
+        title: 'Put this task back on its schedule',
+        disabled: false,
+      },
+      {
+        id: 'schedules.edit',
+        label: 'Edit',
+        title: 'Change its schedule, prompt or command, agent, model or directory',
+        disabled: false,
+      },
+      { id: 'schedules.delete', label: 'Delete', title: null, disabled: false },
+    ]);
+    document.body.querySelector<HTMLButtonElement>('[data-menu-id="schedules.resume"]')!.click();
+    await flushMicrotasks();
+    expect(postJson).toHaveBeenCalledWith('/api/schedules/op', { id: 'task-paused', action: 'resume' });
+
+    openMenuFor('task-active');
+    document.body.querySelector<HTMLButtonElement>('[data-menu-id="schedules.edit"]')!.click();
+    expect(openEditor).toHaveBeenCalledWith(
+      'schedule',
+      { id: 'task-active', mode: 'edit', title: 'active-job' },
+      { id: 'schedule:task-active' },
+    );
+
+    view.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });

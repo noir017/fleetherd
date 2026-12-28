@@ -1,6 +1,6 @@
 import type { SchedulePanelTask } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
-import { toDisposable } from '../../base/lifecycle.js';
+import { DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { type MenuEntry, openConfirmDialog } from '../../components/index.js';
 import { onLocaleChange, t as tr } from '../../i18n/index.js';
 import {
@@ -223,10 +223,17 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
       // Under the lazy shell the page script registered this already, and the shell drops the repeat.
       ctx.subscriptions.add(ctx.settings.registerSection(createFoldPrefSection(ctx, deps.doc)));
 
-      const menuItems = buildTaskRowMenuItems(ctx, store, deps);
-      for (const item of menuItems) {
-        ctx.menus.register('task.row', item);
-      }
+      const menuSubs = new DisposableStore();
+      ctx.subscriptions.add(menuSubs);
+      let menuItems: MenuItem[] = [];
+      const registerTaskRowMenus = (): void => {
+        menuSubs.clear();
+        menuItems = buildTaskRowMenuItems(ctx, store, deps);
+        for (const item of menuItems) {
+          menuSubs.add(ctx.menus.register('task.row', item));
+        }
+      };
+      registerTaskRowMenus();
 
       const resolveTaskMenu = (task: SchedulePanelTask): readonly MenuEntry[] => {
         if (deps.resolveMenuEntries) return deps.resolveMenuEntries('task.row', task);
@@ -318,6 +325,7 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
       );
 
       const handleLocaleChange = (): void => {
+        registerTaskRowMenus();
         for (const v of views) v.refreshLocale();
         for (const e of editors) e.refreshLocale();
       };
