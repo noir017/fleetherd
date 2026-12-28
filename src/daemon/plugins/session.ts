@@ -31,6 +31,7 @@ export interface PluginSessionRequestContext {
   readonly pluginId: string;
   readonly grantedCapabilities: ReadonlySet<string>;
   readonly signal: AbortSignal;
+  readonly session?: PluginSession;
 }
 
 export type PluginSessionMethodHandler = (
@@ -224,6 +225,8 @@ export class PluginSession {
   private reportedPluginVersion: string | undefined;
   private grantedSet: ReadonlySet<string> = new Set();
   private grantedList: readonly string[] = Object.freeze([]);
+  private readonly closeCleanups = new Set<() => void>();
+  private closedFired = false;
 
   constructor(options: PluginSessionOptions) {
     if (!PLUGIN_ID_RE.test(options.pluginId)) {
@@ -334,6 +337,17 @@ export class PluginSession {
     this.rpc.close(detail);
   }
 
+  onClosed(cleanup: () => void): () => void {
+    if (this.closedFired || this.sessionState === 'closed') {
+      this.runCleanupSafely(cleanup);
+      return () => {};
+    }
+    this.closeCleanups.add(cleanup);
+    return () => {
+      this.closeCleanups.delete(cleanup);
+    };
+  }
+
   private async performHandshake(): Promise<PluginHandshakeInfo> {
     const initParams: Record<string, unknown> = {
       apiVersion: GATEWAY_PLUGIN_API_VERSION,
@@ -428,13 +442,34 @@ export class PluginSession {
       pluginId: this.expectedPluginId,
       grantedCapabilities: this.grantedSet,
       signal: context.signal,
+      session: this,
     });
   }
 
   private handleClose(event: FrameCloseEvent): void {
     this.sessionState = 'closed';
+    this.fireClosedCleanups();
     if (this.onClose) {
       this.onClose(event);
+    }
+  }
+
+  private fireClosedCleanups(): void {
+    if (this.closedFired) return;
+    this.closedFired = true;
+    const snapshot = [...this.closeCleanups];
+    this.closeCleanups.clear();
+    for (const fn of snapshot) {
+      this.runCleanupSafely(fn);
+    }
+  }
+
+  private runCleanupSafely(fn: () => void): void {
+    try {
+      fn();
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      this.emitLog(`session onClosed cleanup threw: ${detail}`);
     }
   }
 
