@@ -157,6 +157,9 @@ error, it exits with a non-zero status code.
   }
   ```
   `params.id` always refers to a request previously sent by the **sender** of `protocol.cancel`.
+- **Local settlement on the requester**: When the requester actively cancels its own in-flight
+  request, it removes `id` from its pending table and settles the request locally with `-32800`
+  (`REQUEST_CANCELLED`) immediately, without waiting for a peer reply. The connection stays open.
 - **Response requirement**: Every request receives at most one and exactly one terminal response
   while the connection remains open. If the receiver aborts the handler before it finishes, the
   receiver MUST respond to `params.id` with error `-32800` (`REQUEST_CANCELLED`). If `params.id` is

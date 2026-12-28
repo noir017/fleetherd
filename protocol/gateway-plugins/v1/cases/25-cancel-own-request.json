@@ -1,0 +1,73 @@
+{
+  "id": "25-cancel-own-request",
+  "description": "Cancelling an own in-flight request settles it locally with -32800, ignores a late result, and leaves other requests unaffected.",
+  "role": "plugin",
+  "initialized": true,
+  "expectedPluginId": "demo-plugin",
+  "steps": [
+    {
+      "action": "send_request",
+      "direction": "plugin->gateway",
+      "id": 1,
+      "method": "protocol.ping",
+      "params": { "payload": "first" }
+    },
+    {
+      "action": "send_request",
+      "direction": "plugin->gateway",
+      "id": 2,
+      "method": "protocol.ping",
+      "params": { "payload": "second" }
+    },
+    {
+      "action": "send_cancel",
+      "direction": "plugin->gateway",
+      "id": 1,
+      "reason": "caller_cancelled"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true,\"echo\":\"first\"}}"
+    },
+    {
+      "action": "receive_line",
+      "direction": "gateway->plugin",
+      "raw": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true,\"echo\":\"second\"}}"
+    }
+  ],
+  "expect": {
+    "connection": "open",
+    "sentFrames": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "protocol.ping",
+        "params": { "payload": "first" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "protocol.ping",
+        "params": { "payload": "second" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "protocol.cancel",
+        "params": { "id": 1, "reason": "caller_cancelled" }
+      }
+    ],
+    "outcomes": [
+      {
+        "id": 1,
+        "status": "rejected",
+        "errorCode": -32800
+      },
+      {
+        "id": 2,
+        "status": "resolved",
+        "result": { "ok": true, "echo": "second" }
+      }
+    ]
+  }
+}

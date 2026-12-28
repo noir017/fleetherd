@@ -83,7 +83,10 @@ Every wire step carries `direction`: `"gateway->plugin"` or `"plugin->gateway"`.
    ```json
    { "action": "send_cancel", "direction": "gateway->plugin", "id": 1, "reason": "caller_cancelled" }
    ```
-   Instructs the SUT to cancel its own in-flight outgoing request `id` (sending `protocol.cancel`).
+   Instructs the SUT to cancel its own in-flight outgoing request `id`: emits `protocol.cancel`,
+   removes `id` from the pending table, and settles the request locally as `rejected` with
+   `errorCode: -32800` (`REQUEST_CANCELLED`) immediately without waiting for a peer reply
+   (connection stays open).
 
 6. **`complete_handler`**
    ```json
@@ -116,3 +119,15 @@ Every wire step carries `direction`: `"gateway->plugin"` or `"plugin->gateway"`.
 | `outcomes` | `Outcome[]` (optional) | Expected local settlement of outgoing requests sent by the SUT: `{ "id": ..., "status": "resolved", "result": ... }` or `{ "id": ..., "status": "rejected", "errorCode": ... }`. |
 | `handshakeErrorCode` | `number` (optional) | Expected protocol error code recorded when a handshake fails on the gateway. |
 | `grantedCapabilities` | `string[]` (optional) | Expected sorted capability list granted upon successful handshake (computed by the gateway, or received in `protocol.initialized` by the plugin). |
+
+### Running Fixtures on Both Sides
+
+Framing, request correlation, cancellation, timeout, and error-handling rules are symmetric between
+the gateway and plugins. A test runner for either side can reuse any symmetric fixture from the
+opposite `role` by swapping `role` (`"gateway"` ↔ `"plugin"`) and flipping every step's `direction`
+(`"gateway->plugin"` ↔ `"plugin->gateway"`):
+
+- **Symmetric (both sides)**: `01`–`11`, `14`–`18`, `24`–`29`.
+- **Role-specific (do not swap)**:
+  - Gateway-only handshake: `12`, `13`, `19`, `20`.
+  - Plugin-only shutdown and handshake: `21`, `22`, `23`.
