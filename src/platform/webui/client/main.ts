@@ -1280,8 +1280,8 @@ function iterateStripDeps(rt: AppRuntime, els: TopicEditorElements): NonNullable
     hereOf: (id) => iterateHere(topicById(rt.state, id), rt.state.topics),
     outcomeOf: async (id, job) => {
       const { records } = await rt.api.getJson<IterateRecordsResponse>(`/api/iterate/records?id=${encodeURIComponent(id)}`);
-      const outcome = records.find((r) => r.key === String(job))?.outcome;
-      return outcome === 'waiting' ? undefined : outcome;
+      const record = records.find((r) => r.key === String(job));
+      return !record || record.outcome === 'waiting' ? undefined : record;
     },
     actions: {
       open: (id, tab, job) => run('iterate.open', id, tab, job),
