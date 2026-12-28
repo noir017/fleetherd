@@ -1,6 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterateOn, type IterateMessageKey } from './i18n/iterate.js';
 import { unchecked } from './iterate-check.js';
+import { interpretRecord, type RecordKind } from './iterate-outcome.js';
 import { clip } from './iterate-record.js';
 import { minutesText, stepKey } from './iterate-tally.js';
 import { ITERATE, lineOf, topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
@@ -56,29 +57,35 @@ function standing(it: Iteration, item: IterateItem): Line {
   return line?.phase === 'merge' ? ['job.is.merging'] : undefined;
 }
 
+const ENDING_KEY: Readonly<Record<RecordKind, IterateMessageKey | undefined>> = {
+  bypassed_undelivered: 'job.was.bypassedUndelivered',
+  bypassed_unverified: 'job.was.bypassedUnverified',
+  legacy_unverified: 'job.was.legacyUnverified',
+  rejected_unchecked: 'job.was.rejectedAlone',
+  rejected: 'job.was.rejected',
+  verified_landed: 'job.was.landed',
+  delivered_landed: 'job.was.landed',
+  refused: 'job.was.refused',
+  empty: 'job.was.empty',
+  conflict: 'job.was.conflict',
+  trouble: 'job.was.trouble',
+  unneeded: 'job.was.unneeded',
+  declined: 'job.was.declined',
+  skipped: 'job.was.skipped',
+  undelivered_blocked: undefined,
+  unverified_blocked: undefined,
+  delivered_waiting: undefined,
+  verified_waiting: undefined,
+  picked: undefined,
+  none: undefined,
+};
+
 function ending(o: OverJob): Line {
-  switch (o.outcome) {
-    case 'rejected':
-      return [o.unchecked ? 'job.was.rejectedAlone' : 'job.was.rejected', o.note];
-    case 'landed':
-    case 'refused':
-    case 'empty':
-    case 'conflict':
-    case 'trouble':
-    case 'unneeded':
-    case 'declined':
-      return [`job.was.${o.outcome}`, o.note];
-    case 'skipped':
-      return o.note ? ['job.was.skippedWhy', o.note] : ['job.was.skipped'];
-    case 'waiting':
-    case 'picked':
-    case 'none':
-      return undefined;
-    default: {
-      const _exhaustive: never = o.outcome;
-      throw new Error(`unknown outcome: ${String(_exhaustive)}`);
-    }
-  }
+  const { kind } = interpretRecord(o);
+  if (kind === 'skipped') return o.note ? ['job.was.skippedWhy', o.note] : ['job.was.skipped'];
+  if (kind === 'legacy_unverified') return ['job.was.legacyUnverified'];
+  const key = ENDING_KEY[kind];
+  return key ? [key, o.note] : undefined;
 }
 
 /** What a reason comes to in one sentence, without the word it is headed by. */

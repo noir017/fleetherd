@@ -1,4 +1,5 @@
-import type { IterateRecord, Outcome, Role } from '../../../../../core/iterate.js';
+import type { Outcome, Role } from '../../../../../core/iterate.js';
+import { interpretRecord, type OutcomeSubject, type RecordKind } from '../../../../../core/iterate-outcome.js';
 import type { IterateMark, IteratePanelLine, IteratePanelRow } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { foreignZone } from '../schedules/describe.js';
@@ -235,8 +236,34 @@ export function iterateOutcome(outcome: Outcome, branch: string | undefined): st
   return trOn(branch, `iter.out.${outcome}`);
 }
 
+const KIND_OUTCOME_LABEL: Readonly<Record<RecordKind, { key: MessageKey; onBranch?: true }>> = {
+  undelivered_blocked: { key: 'iter.out.undeliveredBlocked' },
+  unverified_blocked: { key: 'iter.out.unverifiedBlocked' },
+  bypassed_undelivered: { key: 'iter.out.bypassedUndelivered' },
+  bypassed_unverified: { key: 'iter.out.bypassedUnverified' },
+  legacy_unverified: { key: 'iter.out.legacyUnverified' },
+  rejected_unchecked: { key: 'iterate.check.rejected' },
+  delivered_waiting: { key: 'iter.out.waiting', onBranch: true },
+  verified_waiting: { key: 'iter.out.waiting', onBranch: true },
+  delivered_landed: { key: 'iter.out.landed', onBranch: true },
+  verified_landed: { key: 'iter.out.landed', onBranch: true },
+  refused: { key: 'iter.out.refused', onBranch: true },
+  rejected: { key: 'iter.out.rejected', onBranch: true },
+  empty: { key: 'iter.out.empty', onBranch: true },
+  skipped: { key: 'iter.out.skipped', onBranch: true },
+  conflict: { key: 'iter.out.conflict', onBranch: true },
+  trouble: { key: 'iter.out.trouble', onBranch: true },
+  unneeded: { key: 'iter.out.unneeded', onBranch: true },
+  declined: { key: 'iter.out.declined', onBranch: true },
+  picked: { key: 'iter.out.picked', onBranch: true },
+  none: { key: 'iter.out.none', onBranch: true },
+};
+
 /** The same of a record: where nobody checked it, it cannot have failed that. */
-export const iterateCameTo = ({ outcome, unchecked }: Pick<IterateRecord, 'outcome' | 'unchecked'>, branch: string | undefined): string => (unchecked && outcome === 'rejected' ? tr('iterate.check.rejected') : iterateOutcome(outcome, branch));
+export function iterateCameTo(rec: OutcomeSubject, branch: string | undefined): string {
+  const entry = KIND_OUTCOME_LABEL[interpretRecord(rec).kind];
+  return entry.onBranch ? trOn(branch, entry.key) : tr(entry.key);
+}
 
 export function iterateJob(row: IteratePanelRow): string {
   return row.item && !several(row) ? tr('iter.job', { n: row.item.n }) : '';

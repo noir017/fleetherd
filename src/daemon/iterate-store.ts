@@ -55,6 +55,9 @@ const StepSchema = z
   })
   .strict();
 const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'unneeded', 'declined', 'picked', 'none']);
+const RecordDeliverySchema = z.enum(['delivered', 'none']);
+const RecordVerificationSchema = z.enum(['passed', 'waived', 'failed', 'none']);
+const RecordDecisionSchema = z.enum(['accepted', 'bypassed', 'refused', 'skipped', 'declined']);
 
 const LandHoldSchema = z.discriminatedUnion('why', [
   z.object({ why: z.literal('ask') }).strict(),
@@ -155,6 +158,9 @@ const RecordSchema = z
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
     unchecked: z.literal(true).optional(),
+    delivery: RecordDeliverySchema.optional(),
+    verification: RecordVerificationSchema.optional(),
+    decision: RecordDecisionSchema.optional(),
     topics: JobTopicsSchema.optional(),
     priorTopics: z.array(PastTopicSchema).optional(),
     picked: TallySchema.optional(),
@@ -302,6 +308,9 @@ const IterationSchema = z
             topics: JobTopicsSchema,
             steps: z.array(StepSchema),
             unchecked: z.literal(true).optional(),
+            delivery: RecordDeliverySchema.optional(),
+            verification: RecordVerificationSchema.optional(),
+            decision: RecordDecisionSchema.optional(),
           })
           .strict()
       )

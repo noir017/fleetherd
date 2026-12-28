@@ -19,6 +19,7 @@ import {
 } from './iterate.js';
 import { needsCheck, unchecked } from './iterate-check.js';
 import { withoutNotes } from './iterate-hand-in.js';
+import { interpretRecord, outcomeMessageKey } from './iterate-outcome.js';
 import { clip, spanText, stepsText, withMore, type AfterResult, type AskedJob, type JobStep } from './iterate-record.js';
 import type { Say } from './iterate-reduce.js';
 import { noteOf } from './iterate-tally.js';
@@ -209,11 +210,8 @@ export function recordTitle({ title, task, words, asked }: IterateRecord, t: Say
 /** One record as the main agent's opening and `iterate records` show it. */
 export function recordLine(r: IterateRecord, t: Say1, name = r.key.startsWith('r') ? '' : `#${r.key} `): string {
   const note = r.note && oneLine(r.note, 200) !== r.title ? `: ${oneLine(r.note, 200)}` : '';
-  return `- ${name}${recordTitle(r, t)} (${t(outcomeKey(r))})${note}`;
+  return `- ${name}${recordTitle(r, t)} (${t(outcomeMessageKey(r))})${note}`;
 }
-
-/** How it ended, in words that do not have one checked that nobody checked. */
-const outcomeKey = ({ outcome, unchecked: alone }: IterateRecord): IterateMessageKey => (alone && (outcome === 'waiting' || outcome === 'landed' || outcome === 'rejected') ? `outcome.${outcome}Alone` : `outcome.${outcome}`);
 
 /** `iterate records`: one line each, newest first; the older ones only with `all`. `id` is what the command was given. */
 export function recordsText(records: readonly IterateRecord[], o: { branch: string | undefined; locale: Locale; all?: boolean; id?: string }): string {
@@ -228,10 +226,11 @@ export function recordsText(records: readonly IterateRecord[], o: { branch: stri
 /** `iterate records 12`: everything there is about one. */
 export function recordText(r: IterateRecord, o: { branch: string | undefined; locale: Locale; tz: string; evidenceDir: string; reason?: string }): string {
   const t: Say1 = (key, params) => tIterateOn(o.locale, o.branch, key, params);
+  const interp = interpretRecord(r);
   const { reason, from } = reasonOf(r, o.reason);
   const facts = [
-    t('record.outcome', { outcome: t(outcomeKey(r)) }),
-    r.unchecked ? t('record.unchecked') : '',
+    t('record.outcome', { outcome: t(outcomeMessageKey(r)) }),
+    interp.kind === 'delivered_waiting' || interp.kind === 'delivered_landed' ? t('record.unchecked') : '',
     t('record.at', { at: `${formatInZone(r.at, o.tz)} (${o.tz})` }),
     r.commit ? t('record.commit', { commit: r.commit }) : '',
     r.landed ? t('record.landed', { commit: r.landed }) : '',
@@ -262,7 +261,7 @@ function afterText({ ok, note, ...times }: AfterResult, tz: string, t: Say1): st
 function reasonOf(r: IterateRecord, given = ''): { reason: string; from?: JobStep } {
   if (r.note !== undefined) return { reason: noteOf(r) };
   const last = r.steps?.filter((s) => s.why).at(-1);
-  const passed = r.outcome === 'landed' || r.outcome === 'waiting';
+  const passed = interpretRecord(r).countsAsVerifiedPassed;
   return passed && last?.why && !last.bad ? { reason: last.why, from: last } : { reason: given };
 }
 
@@ -323,9 +322,23 @@ export function cardText(it: Iteration, day: string, locale: Locale): string | u
   const list = (key: IterateMessageKey, lines: string[]): string =>
     lines.length ? `${tIterateOn(locale, it.project.branch, key, { count: lines.length })}\n${lines.join('\n')}` : '';
   const alone = (is = false): string => (is ? tIterate(locale, 'card.unchecked') : '');
+  const withNote = (note: string | undefined): string => (note ? `: ${oneLine(note, 200)}` : '');
+  const waiting = waitingItems(it);
+  const blocked = waiting.filter((i) => i.shelf === 'blocked');
+  const ready = waiting.filter((i) => i.shelf !== 'blocked');
+  const recent = it.recent.filter((r) => r.at > since);
+  const landed = recent.filter((r) => {
+    const interp = interpretRecord(r);
+    return interp.countsAsDelivered && !interp.isPendingAccept;
+  });
+  const bypassed = recent.filter((r) => interpretRecord(r).isManualBypass);
+  const legacy = recent.filter((r) => interpretRecord(r).isLegacyUnverified);
   const body = joined([
-    list('card.waiting', waitingItems(it).map((i) => `- #${i.n} ${i.title}${alone(unchecked(i))}`)),
-    list('card.landed', it.recent.filter((r) => r.outcome === 'landed' && r.at > since).map((r) => `- #${r.key} ${r.title}${alone(r.unchecked)}`)),
+    list('card.blocked', blocked.map((i) => `- #${i.n} ${i.title}${withNote(i.note)}`)),
+    list('card.waiting', ready.map((i) => `- #${i.n} ${i.title}${alone(unchecked(i))}`)),
+    list('card.landed', landed.map((r) => `- #${r.key} ${r.title}${alone(interpretRecord(r).kind === 'delivered_landed')}`)),
+    list('card.bypassed', bypassed.map((r) => `- #${r.key} ${r.title}${withNote(r.note)}`)),
+    list('card.legacy', legacy.map((r) => `- #${r.key} ${r.title}`)),
     list('card.asks', it.asks.map((a) => `- ${oneLine(a.question, 200)}`)),
   ]);
   return body ? joined([tIterate(locale, 'card.title', { day }), body]) : undefined;
