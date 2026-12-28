@@ -70,6 +70,7 @@ import { steeringModeOf, type SteeringMode } from './acp-steering.js';
 import {
   describeSessionFailure,
   failureReasonOf,
+  readPromptErrorFailure,
   readSessionFailure,
 } from './session-failure.js';
 import {
@@ -1785,7 +1786,7 @@ class AcpSession implements AgentSession {
         }
       }
       if (isNotSentRpcError(err)) throw asUndelivered(err);
-      throw err;
+      throw classifyPromptError(err);
     } finally {
       watchdog.clear();
       stopWatch.clear();
@@ -2160,4 +2161,13 @@ function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {
   if (!state.textMessageId) return;
   const sha256 = `sha256:${createHash('sha256').update(state.textMessageBody ?? '').digest('hex')}`;
   handlers.onTurnAnchor?.({ messageId: state.textMessageId, sha256 });
+}
+
+function classifyPromptError(err: unknown): unknown {
+  if (err instanceof TurnFailure) return err;
+  const classified = readPromptErrorFailure(err);
+  if (!classified) return err;
+  const failure = new TurnFailure(classified.message, classified.reason);
+  if (err instanceof Error && err.stack) failure.stack = err.stack;
+  return failure;
 }
