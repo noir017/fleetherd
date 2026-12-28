@@ -347,6 +347,26 @@ describe('services/reads', () => {
     expect(reads.needsRead(topics[0]!)).toBe(true);
   });
 
+  it('syncTopics does not mark a covered active topic as read when getVisibleTopics reports none on screen', () => {
+    const { storage } = createMemoryStorage({ aa_reads: JSON.stringify({ t1: 2 }) });
+    const topics: ReadTopicLike[] = [
+      { id: 't1', msgCount: 5, stage: 'idle' },
+      { id: 't2', msgCount: 7, stage: 'idle' },
+    ];
+    const reads = createReadsService({
+      storage,
+      getActiveTopic: () => 't1',
+      getVisibleTopics: () => [],
+      getTopics: () => topics,
+    });
+
+    reads.syncTopics(topics, 't1');
+    expect(reads.getCount('t1')).toBe(2);
+    expect(reads.getCount('t2')).toBe(7);
+    expect(reads.unreadOf(topics[0]!)).toBe(3);
+    expect(reads.unreadOf(topics[1]!)).toBe(0);
+  });
+
   it('reports a proposal read once per turn that made one, and says what is on screen', () => {
     const { storage } = createMemoryStorage();
     const posted: string[] = [];

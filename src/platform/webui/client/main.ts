@@ -160,6 +160,7 @@ interface TopicEditorSession {
 
 interface AppState {
   topics: Topic[];
+  topicsSynced: boolean;
   topic: string;
   focusedPanelId: string;
   epoch: number;
@@ -2767,10 +2768,17 @@ function applySyncGlobals(
   if (hasGlobals) {
     state.topics = ev.topics || [];
     state.offline = ev.offline || [];
+    seedInitialTopicReads(rt);
   }
   if (ev.commands !== undefined) state.commands = ev.commands;
   if (ev.tv !== undefined) rt.streamClient.setTopicsVersion(ev.tv);
   return { epochChanged: Boolean(prevEpoch && state.epoch && prevEpoch !== state.epoch), hasGlobals };
+}
+
+function seedInitialTopicReads(rt: AppRuntime): void {
+  if (rt.state.topicsSynced) return;
+  rt.state.topicsSynced = true;
+  rt.readsService.syncTopics(rt.state.topics);
 }
 
 function handleSyncEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): void {
@@ -2968,6 +2976,7 @@ function handleTopicsEvent(
   const { state } = rt;
   const was = state.topics;
   state.topics = ev.t === 'topics' ? ev.topics || [] : applyTopicRows(state.topics, ev);
+  if (ev.t === 'topics') seedInitialTopicReads(rt);
   rt.streamClient.setTopicsVersion(ev.tv || 0);
   rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
   rt.readsService.reportSeen();
@@ -3783,6 +3792,7 @@ function bootstrap(): void {
 
   const state: AppState = {
     topics: [],
+    topicsSynced: false,
     topic: new URLSearchParams(location.search).get('t') || '',
     focusedPanelId: MAIN_PANEL_ID,
     epoch: 0,
