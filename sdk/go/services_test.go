@@ -191,3 +191,142 @@ func TestPluginDataDirAndListServices(t *testing.T) {
 		t.Fatalf("expected empty DataDir for older gateway, got (%q, %v)", gotDir2, gotHasDir2)
 	}
 }
+
+func TestParseServiceInvokeRequestFixture(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "services-call.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var doc struct {
+		InvokeRequest json.RawMessage `json:"invokeRequest"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	parsed, err := ParseServiceInvokeRequest(doc.InvokeRequest)
+	if err != nil {
+		t.Fatalf("ParseServiceInvokeRequest: %v", err)
+	}
+	if parsed.Service != "notes.store" || parsed.Action != "put" {
+		t.Fatalf("unexpected service/action: %+v", parsed)
+	}
+	if parsed.Context.Caller != "summary-plugin" || parsed.Context.CallToken != "tok_child_example_02" {
+		t.Fatalf("unexpected context: %+v", parsed.Context)
+	}
+	if parsed.Context.OperationID != "op-put-note-42" || parsed.Context.DeadlineMs != 14800 {
+		t.Fatalf("unexpected op/deadline: %+v", parsed.Context)
+	}
+	denied := NewPermissionDeniedError("observe only", json.RawMessage(`{"level":"observe"}`))
+	if denied.Code != ErrCodePermissionDenied {
+		t.Fatalf("expected %d, got %d", ErrCodePermissionDenied, denied.Code)
+	}
+}
+
+func TestPluginHandleServiceActionAndCallServiceParentPropagation(t *testing.T) {
+	inR, inW := io.Pipe()
+	out := newFrameCaptureWriter()
+	var plug *Plugin
+	var err error
+	plug, err = NewPlugin(Options{
+		Reader:        inR,
+		Writer:        out,
+		PluginID:      "svc-go-call",
+		PluginVersion: "1.0.0",
+		Capabilities:  Capabilities{Required: []string{CapabilityServicesCall}},
+	})
+	if err != nil {
+		t.Fatalf("NewPlugin: %v", err)
+	}
+	err = plug.HandleServiceAction("notes.store", "put", func(ctx context.Context, _ json.RawMessage, callCtx ServiceCallContext) (any, error) {
+		if callCtx.Caller == "blocked-caller" {
+			return nil, NewPermissionDeniedError("observe only", nil)
+		}
+		nested, callErr := plug.CallService(ctx, ServiceCallParams{
+			Service: "audit.log",
+			Action:  "record",
+			Params:  map[string]any{"who": callCtx.Caller},
+		})
+		if callErr != nil {
+			return nil, callErr
+		}
+		return map[string]any{
+			"caller": callCtx.Caller,
+			"nested": json.RawMessage(nested),
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("HandleServiceAction: %v", err)
+	}
+
+	runDone := make(chan RunResult, 1)
+	go func() {
+		runDone <- plug.Run()
+	}()
+
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"protocol.initialize","params":{"apiVersion":1,"pluginId":"svc-go-call","gatewayVersion":"4.2.0","capabilities":{"available":["services.call"]}}}`+"\n")
+	select {
+	case <-out.lineCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for init resp")
+	}
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","method":"protocol.initialized","params":{"grantedCapabilities":["services.call"]}}`+"\n")
+
+	// 1. Denied caller -> -32008
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":10,"method":"services.invoke","params":{"service":"notes.store","action":"put","params":{},"context":{"caller":"blocked-caller","chain":["blocked-caller"],"deadlineMs":5000,"callToken":"tok-1"}}}`+"\n")
+	select {
+	case line := <-out.lineCh:
+		var resp struct {
+			Error *struct {
+				Code int `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(line), &resp); err != nil || resp.Error == nil || resp.Error.Code != ErrCodePermissionDenied {
+			t.Fatalf("expected -32008 error response, got: %s", line)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for denied response")
+	}
+
+	// 2. Allowed caller -> nested CallService auto-propagates parent token
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":11,"method":"services.invoke","params":{"service":"notes.store","action":"put","params":{},"context":{"caller":"trusted-caller","chain":["trusted-caller"],"deadlineMs":5000,"callToken":"tok-go-99"}}}`+"\n")
+	var nestedReq struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params map[string]any  `json:"params"`
+	}
+	select {
+	case line := <-out.lineCh:
+		if err := json.Unmarshal([]byte(line), &nestedReq); err != nil {
+			t.Fatalf("unmarshal nested req: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for nested services.call")
+	}
+	if nestedReq.Method != MethodServicesCall || nestedReq.Params["parent"] != "tok-go-99" {
+		t.Fatalf("expected services.call with parent tok-go-99, got: %+v", nestedReq)
+	}
+	respBytes, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      json.RawMessage(nestedReq.ID),
+		"result":  map[string]any{"recorded": true},
+	})
+	_, _ = io.WriteString(inW, string(respBytes)+"\n")
+
+	select {
+	case line := <-out.lineCh:
+		var okResp struct {
+			Result struct {
+				Caller string `json:"caller"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(line), &okResp); err != nil || okResp.Result.Caller != "trusted-caller" {
+			t.Fatalf("unexpected invoke result: %s", line)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for invoke result")
+	}
+
+	_ = inW.Close()
+	<-runDone
+}
