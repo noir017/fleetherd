@@ -3,12 +3,15 @@
 //   node scripts/test-sdk.mjs go               go vet, go test, CGO_ENABLED=0 build for sdk/go & examples/gateway-go
 //   node scripts/test-sdk.mjs ts               npm ci, build, typecheck, test for sdk/typescript & examples/gateway-typescript
 //   node scripts/test-sdk.mjs build-examples   build examples/gateway-go and examples/gateway-typescript for plugin tests
+//   node scripts/test-sdk.mjs plugins [args]   build examples and run gateway plugin integration tests
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const vitestBin = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'vitest.cmd' : 'vitest');
+let onFailureHint = null;
 
 function cleanEnv(extra = {}) {
   const env = {};
@@ -25,6 +28,7 @@ function requireGo() {
     execFileSync('go', ['version'], { stdio: 'ignore', env: cleanEnv() });
   } catch {
     console.error('test-sdk: Go is required (https://go.dev/dl/) to build and test the Go SDK and examples');
+    onFailureHint?.();
     process.exit(1);
   }
 }
@@ -36,6 +40,7 @@ function runStep(label, relDir, cmd, args, extraEnv = {}) {
     execFileSync(cmd, args, { cwd, stdio: 'inherit', env: cleanEnv(extraEnv) });
   } catch (err) {
     console.error(`[${label}] FAILED in ${relDir}: ${cmd} ${args.join(' ')}`);
+    onFailureHint?.();
     const status = typeof err?.status === 'number' && err.status !== 0 ? err.status : 1;
     process.exit(status);
   }
@@ -76,6 +81,31 @@ function buildExamples() {
   runStep('build-examples', 'examples/gateway-typescript', npmBin, ['run', 'build']);
 }
 
+function printPluginFailureHint() {
+  console.error('');
+  console.error('[test:plugins] How to reproduce and debug:');
+  console.error('  1. Build examples first: node scripts/test-sdk.mjs build-examples');
+  console.error('     (builds examples/gateway-go/bin/echo-go, sdk/typescript/dist/, examples/gateway-typescript/dist/)');
+  console.error('  2. Run one scenario:     npx vitest run test/gateway-plugins/dual-sdk-integration.test.ts -t "scenario 1"');
+  console.error('     (scenarios 1..4, or:  npm run test:plugins -- -t "scenario 2")');
+  console.error('  3. Check failure output: gateway stdout/stderr and /api/gateway-plugins/logs are printed on timeout;');
+  console.error('     isolate SDK issues with: npm run test:sdk-go && npm run test:sdk-ts');
+}
+
+function runPlugins(extraArgs) {
+  onFailureHint = printPluginFailureHint;
+  try {
+    buildExamples();
+    const args = ['run', '--project', 'plugins', ...extraArgs];
+    console.log(`[test:plugins] .: vitest ${args.join(' ')}`);
+    execFileSync(vitestBin, args, { cwd: root, stdio: 'inherit', env: cleanEnv() });
+  } catch (err) {
+    printPluginFailureHint();
+    const status = typeof err?.status === 'number' && err.status !== 0 ? err.status : 1;
+    process.exit(status);
+  }
+}
+
 const mode = process.argv[2];
 if (mode === 'go') {
   runGo();
@@ -83,7 +113,9 @@ if (mode === 'go') {
   runTs();
 } else if (mode === 'build-examples') {
   buildExamples();
+} else if (mode === 'plugins') {
+  runPlugins(process.argv.slice(3));
 } else {
-  console.error('Usage: node scripts/test-sdk.mjs <go|ts|build-examples>');
+  console.error('Usage: node scripts/test-sdk.mjs <go|ts|build-examples|plugins>');
   process.exit(1);
 }
