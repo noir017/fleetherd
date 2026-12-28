@@ -2,8 +2,6 @@
 
 [English](../gateway-plugins.md) | 简体中文
 
-> **本版尚不启动插件。** 现在可以在 `config.yaml` 中登记并校验网关插件，并用 `fleetherd doctor` 查看状态，但本版不会启动任何插件进程。
-
 网关插件作为独立的本地进程运行，通过标准输入输出（stdio）JSON-RPC 与 `fleetherd` 通信。它与[网页端插件](webui-plugins.md)（`fleetherd-plugin.json`）相互独立；同一个插件目录里可以同时放两份清单，互不影响。
 
 ## 配置与信任
@@ -21,7 +19,14 @@ plugins:
 - **只能通过 `config.yaml` 变更**：`/setting plugins` 会被点名拒绝，没有网页路由、反向命令或 MCP 工具可以安装或启用插件。
 - **禁放目录**：已启用的插件若位于任意网页端实例的 `files.roots`、任意本机智能体的 `cwd` 或 `~/.fleetherd/agents/<id>` 内（含软链接绕入），一律拒绝。单个无效或不兼容条目不影响其他插件，也不阻止网关启动。
 - **重复标识**：两个已启用条目的 `id` 相同时，先写的生效，后写的被拒绝。
-- **信任意味着什么**：启用网关插件等同于信任它以运行 `fleetherd` 的操作系统账户身份执行代码；独立进程只隔离崩溃，挡不住它读写该账户的文件和访问网络。`fleetherd doctor` 会列出所有登记条目与状态，并给出这条安全提示以及本版不会启动插件的说明。
+- **信任意味着什么**：启用网关插件等同于信任它以运行 `fleetherd` 的操作系统账户身份执行代码；独立进程只隔离崩溃，挡不住它读写该账户的文件和访问网络。`fleetherd doctor` 会列出所有登记条目、状态与这条安全提示。
+
+## 生命周期、更新、环境变量与日志
+
+- **什么时候启动和停止**：平台与 IPC 服务启动后，网关会异步启动已启用的插件，单个插件启动慢或失败不会阻塞网关及其他插件。执行 `/reload`（或发送 `SIGHUP`）时，网关会重新校验全部条目（包括新加入的智能体 `cwd` 或网页端 `files.roots`），启动新启用的插件，停掉已移除、关闭或新被拒绝的插件，未变化的插件保持运行。网关停机（`SIGTERM`/`SIGINT`）时，所有插件与其余收尾并行停止（依次发送 `protocol.shutdown`、`protocol.exit`，超时后发 `SIGTERM` 与 `SIGKILL`）。重启交接不携带插件：旧进程停掉插件，新进程重新启动。
+- **换了新版怎么生效**：在磁盘上替换插件清单或入口文件后执行 `/reload`（或 `fleetherd reload`）。网关检测到插件目录、清单内容、入口路径，或入口文件的修改时间与大小发生变化时，会先停掉旧进程并确认退出，再启动新进程；未变化的插件保持原 PID 不重启。
+- **插件能看到哪些环境变量**：插件不继承网关完整的 `process.env`，只收到最小白名单：`PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`LANG`、`LANGUAGE`、`TZ`、`TMPDIR` 与 `LC_*`（Windows 另含 `SystemRoot`、`ComSpec`、`PATHEXT`、`TEMP`、`TMP`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`）。在 `config.yaml` 中通过 `${VAR}` 引用的秘密变量会被剔除，会话令牌与无关密钥不会传给插件。
+- **日志在哪看**：插件的 `stderr` 输出与生命周期日志均会先脱敏，再以 `[plugin:<id>]` 前缀写入网关日志，可在终端标准输出以及 `<configDir>/logs/` 下的网关日志文件中查看。
 
 ## 清单格式（`fleetherd-gateway-plugin.json`）
 

@@ -84,6 +84,7 @@ import { commandSurface } from './delegation-surface.js';
 import { ExternalCalls } from './external-calls.js';
 import { ExternalMcp } from './external-mcp.js';
 import { ExternalTopics } from './external-topics.js';
+import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
 import { packageVersion } from '../remote/binaries.js';
 import { encode } from '@toon-format/toon';
 import type { ScheduleStore } from './schedule-store.js';
@@ -204,6 +205,7 @@ export class Daemon {
   private readonly externalTopics = new ExternalTopics(path.join(configDir(), 'external-topics.json'));
   private readonly externalCalls: ExternalCalls;
   private readonly externalMcp: ExternalMcp;
+  private readonly plugins: GatewayPluginSupervisor;
   private renderTool: (action: IpcAction, data: unknown) => string = (_action, data) => encode(data);
 
   constructor(
@@ -251,6 +253,7 @@ export class Daemon {
     this.delegation = this.buildDelegation(config, clock);
     this.crossSessionGuard = new CrossSessionGuard({ now: () => clock.now() });
     ({ calls: this.externalCalls, mcp: this.externalMcp } = this.buildExternal(clock));
+    this.plugins = new GatewayPluginSupervisor({ gatewayVersion: packageVersion() });
     if (schedules) {
       this.schedules = new ScheduleService(
         config,
@@ -572,6 +575,7 @@ export class Daemon {
     await this.externalMcp
       .configure()
       .catch((e: Error) => console.error(`[external-mcp] ⚠️  not listening: ${e.message}`));
+    this.plugins.configure(this.config);
     // Before the turns cut off or carried on are dealt with: how they end is what the parents are owed.
     if (this.carriedDelegation) {
       this.delegation.restore(this.carriedDelegation);
@@ -733,6 +737,8 @@ export class Daemon {
   async stop(): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
+    // Start stopping gateway plugins immediately in parallel with the rest of shutdown.
+    const pluginsStopped = this.plugins.stop();
     this.drainCancel?.();
     this.signalCleanup?.();
     this.signalCleanup = null;
@@ -774,6 +780,7 @@ export class Daemon {
     const owed = this.handOverOnStop ? this.delegation.carry() : undefined;
     this.delegation.dispose();
     this.registry.dispose();
+    await pluginsStopped;
     // Close history after registry.dispose() so unwinding turns flush their last row and SQLite WAL closes cleanly.
     this.history?.close();
     // Every host was told to hold its frames: closed by handing over, which sees them out, even
@@ -946,6 +953,11 @@ export class Daemon {
 
     read.commitEnv();
     applyConfig(this.config, next);
+    const pluginPlan = this.plugins.configure({
+      agents: this.config.agents,
+      plugins: this.config.plugins,
+      platforms: mergePluginCheckPlatforms(this.config.platforms, next.platforms),
+    });
     remoteHosts.configure(this.config, this.socketPath);
     this.availability.configure(this.config.hosts ?? {});
     this.pushOfflineMachines();
@@ -978,9 +990,13 @@ export class Daemon {
       warnings.push(`scheduled task(s) ${orphaned.map((t) => t.id).join(', ')} run a removed agent; they will fail until changed or removed`);
     }
 
-    const summary = describeReload(diff, respawn, read.envChanges, warnings);
+    const summary = describeReload(diff, respawn, read.envChanges, warnings, pluginPlan);
     console.log(`[reload] ${summary.replace(/\n/g, ' | ')}`);
     return { ok: true, summary };
+  }
+
+  gatewayPlugins(): GatewayPluginSupervisor {
+    return this.plugins;
   }
 
   /** What a running adapter takes from a reload; everything else in its entry waits for a restart (config-reload.ts). */
