@@ -261,6 +261,9 @@ Machine-readable constants and language-independent conformance test cases live 
 - `constants.json`: single machine-readable table of `apiVersion`, framing limits, request ID
   bounds, timeouts, regex patterns, built-in method names, and error codes.
 - `cases/*.json`: ordered test scenarios covering both directions, same-ID concurrency, out-of-order
-  responses, oversized frames (generated via rule, not committed as multi-MB blobs), malformed JSON,
-  unknown methods/notifications/fields, cancellation, timeout with late response, identity mismatch,
-  API version mismatch, capability checks, half-frame EOF, and graceful shutdown.
+  responses (including deferred plugin handlers completing out of order), oversized frames
+  (generated via rule, not committed as multi-MB blobs), malformed JSON, unknown
+  methods/notifications/fields, cancellation, timeout with late response, both sides of handshake
+  (including plugin-side handshake replies and pre-`protocol.initialized` rejection), identity
+  mismatch, API version mismatch (both gateway and plugin), capability checks, half-frame EOF, and
+  graceful shutdown.

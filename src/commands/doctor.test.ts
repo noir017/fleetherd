@@ -233,6 +233,72 @@ describe('commands/doctor i18n', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('lists configured gateway plugins with status and notices, and redacts ${VAR} secrets', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-doctor-gw-plugins-'));
+    try {
+      const okPlugin = path.join(dir, 'opt-gw', 'demo');
+      fs.mkdirSync(path.join(okPlugin, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(okPlugin, 'dist', 'index.mjs'), 'export {};\n');
+      fs.writeFileSync(
+        path.join(okPlugin, 'fleetherd-gateway-plugin.json'),
+        JSON.stringify({
+          id: 'demo-gw',
+          name: 'Demo',
+          version: '0.2.0',
+          apiVersion: 1,
+          entry: { runtime: 'node', path: 'dist/index.mjs' },
+        })
+      );
+      const disabledPlugin = path.join(dir, 'disabled-missing');
+      fs.writeFileSync(path.join(dir, '.env'), 'GW_PLUGIN_SECRET=top-secret-plugin-value-5555\n');
+      const cfgFile = path.join(dir, 'config.yaml');
+      fs.writeFileSync(
+        cfgFile,
+        [
+          'version: 1',
+          'agents:',
+          '  - id: claude',
+          '    harness: claude',
+          'platforms:',
+          '  web:',
+          '    type: webui',
+          '    token: test-token',
+          '    host: 127.0.0.1',
+          '    port: 19790',
+          'routing:',
+          '  default: claude',
+          'access:',
+          '  allowFrom: ["web:owner"]',
+          'plugins:',
+          `  - path: ${okPlugin}`,
+          '    enabled: true',
+          `  - path: ${disabledPlugin}`,
+          '    enabled: false',
+          '  - path: ${GW_PLUGIN_SECRET}',
+          '    enabled: true',
+        ].join('\n')
+      );
+      process.env.FLEETHERD_CONFIG_FILE = cfgFile;
+      const logs: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((msg: string) => {
+        logs.push(String(msg));
+      });
+
+      await runDoctor();
+
+      const gwLine = logs.find((l) => l.includes('Gateway plugins'));
+      expect(gwLine).toBeDefined();
+      expect(gwLine!.startsWith('⚠️')).toBe(true);
+      expect(gwLine).toContain('demo-gw@0.2.0 ✓');
+      expect(gwLine).toContain(`${disabledPlugin} (disabled)`);
+      expect(gwLine).toContain('gateway OS account');
+      expect(gwLine).toContain('does not start gateway plugins yet');
+      expect(logs.join('\n')).not.toContain('top-secret-plugin-value-5555');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('locateCommand', () => {

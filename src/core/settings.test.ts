@@ -774,6 +774,19 @@ describe('resolving what the user typed', () => {
     }
   });
 
+  it('refuses plugins BY NAME and never exposes plugins as an editable setting (security invariant 12)', () => {
+    const rows = settingsRows(cfg, undefined, undefined, 'en');
+    expect(rows.some((r) => r.id.toLowerCase().includes('plugin') || r.label.toLowerCase().includes('plugin'))).toBe(false);
+    for (const key of ['plugins', 'plugins.0.enabled', 'plugin']) {
+      const resolved = resolveSettingKey(key, cfg, ctx);
+      expect(resolved.kind).toBe('refused');
+      if (resolved.kind === 'refused') {
+        expect(resolved.text).toContain('config.yaml');
+        expect(resolved.text).toContain('OS account');
+      }
+    }
+  });
+
   it('refuses credentials without echoing anything about them', () => {
     const resolved = resolveSettingKey('platforms.tg.token', cfg, ctx);
     expect(resolved.kind).toBe('refused');

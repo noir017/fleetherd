@@ -399,6 +399,18 @@ describe('/reload in a running daemon', () => {
     expect(r.turnsBy).toEqual(['oc', 'cc']);
   });
 
+  it('reloads top-level plugins live in memory without spawning any plugin process', () => {
+    const r = rig();
+    expect(r.cfg.plugins).toEqual([]);
+    edit(
+      'routing:\n',
+      'plugins:\n  - path: /opt/fleetherd-plugins/demo\n    enabled: true\nrouting:\n'
+    );
+    const reply = r.daemon.reloadConfig().summary;
+    expect(reply).toContain('applied: plugins');
+    expect(r.cfg.plugins).toEqual([{ path: '/opt/fleetherd-plugins/demo', enabled: true }]);
+  });
+
   it('re-reads .env, and leaves process.env alone when the config fails', async () => {
     const r = rig();
     const env = path.join(dir, '.env');

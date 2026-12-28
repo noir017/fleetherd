@@ -235,6 +235,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       wakePrompt: z.string().min(1).max(20_000).optional(),
       // Shape only: core/schedule.ts withReason reads a blank one as none, and says how long one may be.
       keepContext: z.string().max(20_000).optional(),
+      iterate: z.string().min(1).max(64).nullable().optional(),
     })
     .strict(),
   // The same fields as schedule-add, plus the task's id. `channelId` moves the task: it is where its
@@ -269,6 +270,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       wakePrompt: z.string().min(1).max(20_000).optional(),
       // Shape only: core/schedule.ts withReason reads a blank one as none, and says how long one may be.
       keepContext: z.string().max(20_000).optional(),
+      iterate: z.string().min(1).max(64).nullable().optional(),
     })
     .strict(),
   z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional(), archived: z.number().int().min(1).max(MAX_ARCHIVED_ROWS).optional() }).strict(),
@@ -581,6 +583,7 @@ export type IpcAction =
       wakeMax?: number;
       wakePrompt?: string;
       keepContext?: string;
+      iterate?: string | null;
     }
   | {
       kind: 'schedule-edit';
@@ -607,6 +610,7 @@ export type IpcAction =
       wakeMax?: number;
       wakePrompt?: string;
       keepContext?: string;
+      iterate?: string | null;
     }
   | { kind: 'schedule-list'; id?: string; /** The newest this many archived tasks, instead of the list. */ archived?: number }
   | { kind: 'schedule-log'; id: string; run?: number }

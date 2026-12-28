@@ -27,8 +27,9 @@ Every case file is a JSON object with:
 | `role` | `"gateway" \| "plugin"` | Which endpoint is under test (SUT). |
 | `initialized` | `boolean` | Whether the SUT starts after a completed handshake (`true`) or pre-handshake (`false`). |
 | `expectedPluginId` | `string` | For `role: "gateway"`, the manifest/config plugin ID expected on this connection; for `role: "plugin"`, the plugin's own ID. |
+| `pluginVersion` | `string` (optional) | For `role: "plugin"`, the plugin version string returned in `protocol.initialize` results (e.g. `"0.1.0"`). |
 | `availableCapabilities` | `string[]` (optional) | Capabilities offered by the gateway during handshake. |
-| `pluginCapabilities` | `{ required: string[], optional: string[] }` (optional) | Capabilities declared by the plugin during handshake. |
+| `pluginCapabilities` | `{ required: string[], optional: string[] }` (optional) | For `role: "plugin"`, capabilities declared by the plugin in `protocol.initialize` results. |
 | `steps` | `Step[]` | Ordered inputs and local actions applied to the SUT. |
 | `expect` | `Expectation` | Required observable results after all steps complete. |
 
@@ -114,4 +115,4 @@ Every wire step carries `direction`: `"gateway->plugin"` or `"plugin->gateway"`.
 | `sentFrames` | `object[]` | Expected JSON-RPC messages emitted by the SUT, in exact order. Every field present in an expected object must match the emitted message; for error responses, if `error.message` is omitted in the expectation, only `error.code` (and `error.data` if specified) is checked. |
 | `outcomes` | `Outcome[]` (optional) | Expected local settlement of outgoing requests sent by the SUT: `{ "id": ..., "status": "resolved", "result": ... }` or `{ "id": ..., "status": "rejected", "errorCode": ... }`. |
 | `handshakeErrorCode` | `number` (optional) | Expected protocol error code recorded when a handshake fails on the gateway. |
-| `grantedCapabilities` | `string[]` (optional) | Expected sorted capability list granted upon successful handshake. |
+| `grantedCapabilities` | `string[]` (optional) | Expected sorted capability list granted upon successful handshake (computed by the gateway, or received in `protocol.initialized` by the plugin). |

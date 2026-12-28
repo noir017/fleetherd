@@ -355,13 +355,15 @@ another — for a bash task `--host` is the machine that runs the command, on `a
 `--host gateway` is the gateway's own machine, so `edit <id> --host gateway --cwd /srv/app` brings a
 command back from a remote host.
 
-Only you, on the web UI's Scheduled page, and the agents that run on the gateway's own machine can
-put a command there. An agent on a remote host, or a program on the [external MCP
-entrance](external-mcp.md), is refused, whether it named `--host gateway` or the command would have
-ended up there by default: it runs commands on its own machine, or on another host it names, as
-before. It can still list, pause, run and delete a task that runs on the gateway's machine, and
-change its time, name, notifications, priority and tags, but not the command, its directory or its
-machine.
+Under default confirmation (`delegation.confirm: true` or `'first'`), only you, on the web UI's
+Scheduled page, and the agents that run on the gateway's own machine can put a command there. An
+agent on a remote host, or a program on the [external MCP entrance](external-mcp.md), is refused,
+whether it named `--host gateway` or the command would have ended up there by default: it runs
+commands on its own machine, or on another host it names, as before. It can still list, pause, run
+and delete a task that runs on the gateway's machine, and change its time, name, notifications,
+priority and tags, but not the command, its directory or its machine. When `delegation.confirm` is
+`false`, an own agent on a remote host (including a trusted hosted topic bound to one) may also
+register and edit commands on the gateway's machine; non-hosted external callers are still refused.
 
 A command on the gateway's machine gets the gateway's environment without its secrets: the variables
 in `<configDir>/.env` and those `config.yaml` refers to as `${VAR}` are left out. A command that needs
@@ -462,11 +464,15 @@ set up, takes results too.
 Once the iteration has ended or is deleted, the task goes on without it: its row and its page say **ended** or
 **deleted**, and each run's record says that nothing was sent. An ended one you go on with takes results again.
 
-**Only you can connect a task, on the web UI.** No command, tool or external program can, and an agent sees which one it
-is in `schedule list` and `show` alone. From then on what the task runs is yours to change as well: an agent that tries to give it
-another command, prompt, agent, model, session, directory or machine is refused. It can still change its time, name and tags,
-pause it and delete it. This guards the task, not what it runs: a script on the disk can be changed by any agent that can
-write there.
+**Under default confirmation (`delegation.confirm: true` or `'first'`), only you can connect a task, on the web UI.**
+Agents see which iteration it is in `schedule list` and `show`, and any agent that tries to pass `--iterate` or change
+what a connected task runs (its command, prompt, agent, model, session, directory or machine) is refused; it can still
+change its time, name and tags, pause it and delete it. When `delegation.confirm` is `false`, an authorized own agent
+can also pass `--iterate <id>` on `schedule add` / `edit` (`--iterate none` to disconnect; ended or unknown iterations
+are still refused) and edit what a connected task runs, with an audit note posted in the iteration's main topic.
+Non-hosted external callers, private agents, and an iteration's picker, worker, or reviewer (and their sub-agents) are
+always refused. This guards the task, not what it runs: a script on the disk can be changed by any agent that can write
+there.
 
 ## If `schedules.json` cannot be read
 

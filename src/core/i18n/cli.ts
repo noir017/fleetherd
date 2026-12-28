@@ -113,6 +113,16 @@ export const en = {
   'doctor.detail.webuiSsoPassword': '{id}: the shared token is still a second way in; set sso.password: false once sso works',
   'doctor.detail.webuiPlugins': '{id}: plugins ({count}) — {list}. Security: plugins run in the gateway process with full permissions and in the signed-in browser session with no sandbox',
 
+  'doctor.check.gatewayPlugins': 'Gateway plugins',
+  'doctor.detail.configUnavailablePlugins': 'config unavailable, cannot check gateway plugins',
+  'doctor.detail.gatewayPluginsNone': 'none configured',
+  'doctor.detail.gatewayPluginsList':
+    '{count} registered — {list}. Security: plugins execute code as the gateway OS account; a separate process only isolates crashes and does not prevent file or network access as that account. Note: this version does not start gateway plugins yet',
+  'doctor.detail.gatewayPluginEnabled': '{path} (enabled, {id}@{version} ✓)',
+  'doctor.detail.gatewayPluginDisabled': '{path} (disabled)',
+  'doctor.detail.gatewayPluginRejected': '{path} (enabled, ✗ {reason})',
+  'doctor.detail.gatewayPluginRejectedWithId': '{path} (enabled, {id}, ✗ {reason})',
+
   'doctor.check.acpSdk': 'ACP SDK installed',
   'doctor.detail.acpSdkOk': '{sdk} loads successfully',
   'doctor.detail.acpSdkMissing': '{sdk} is not installed — run npm i first',
@@ -296,6 +306,16 @@ export const zhCN: DictOf<typeof en> = {
   'doctor.detail.webuiSsoError': '{id}：SSO 无法读取 {url}（{error}）— 在该 URL 正常响应前，任何人都无法通过此方式登录',
   'doctor.detail.webuiSsoPassword': '{id}：共享 Token 仍作为备用登录入口；SSO 验证正常后建议设置 sso.password: false',
   'doctor.detail.webuiPlugins': '{id}：插件（{count} 个）— {list}。安全提示：插件与网关同进程、同登录会话权限运行，无沙箱隔离',
+
+  'doctor.check.gatewayPlugins': '网关插件',
+  'doctor.detail.configUnavailablePlugins': '配置不可用，无法检查网关插件',
+  'doctor.detail.gatewayPluginsNone': '未配置',
+  'doctor.detail.gatewayPluginsList':
+    '已登记 {count} 个 — {list}。安全提示：插件以运行网关的账户身份执行代码，独立进程只隔离崩溃，挡不住它读写该账户的文件和网络。提示：本版不会启动网关插件',
+  'doctor.detail.gatewayPluginEnabled': '{path}（已启用，{id}@{version} ✓）',
+  'doctor.detail.gatewayPluginDisabled': '{path}（已禁用）',
+  'doctor.detail.gatewayPluginRejected': '{path}（已启用，✗ {reason}）',
+  'doctor.detail.gatewayPluginRejectedWithId': '{path}（已启用，{id}，✗ {reason}）',
 
   'doctor.check.acpSdk': 'ACP SDK 安装状态',
   'doctor.detail.acpSdkOk': '{sdk} 加载成功',

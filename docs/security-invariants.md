@@ -103,7 +103,12 @@ and a prompt task turned into a command are one case. A program on the external 
 as elsewhere unless it is `trusted` and acting from a `hosted` topic (`agents:`, section 11;
 decided with the operator on 2026-12-27), in which case it counts as that topic's agent — local if
 that agent runs on the gateway, on its host if that agent runs on a host. A non-hosted external
-call, and a conversation whose agent the config no longer has, still count as elsewhere. An edit from elsewhere that leaves the
+call, and a conversation whose agent the config no longer has, still count as elsewhere. When
+`delegation.confirm` is `false` (decided with the operator on 2026-12-27), an own agent on a remote
+host (including a trusted hosted topic bound to a remote agent) may also register and edit commands
+on the gateway's own machine; a non-hosted external call and a removed agent are still refused, and
+gateway secrets are still stripped from the command environment. Under `delegation.confirm: true` or
+`'first'`, remote host agents remain refused as before. An edit from elsewhere that leaves the
 command, its directory and its machine alone passes, so such an agent can still move the time or the
 notifications of a task that runs here. The web UI's task page is a person and is not checked. Do not
 add another way to write a task, or to start a command here, that skips it.
@@ -214,10 +219,13 @@ for it, as below. What keeps it that narrow:
   When `delegation.confirm` is `false` (decided with the operator on 2026-12-27), the main agent in the main topic and an agent
   outside with `--id` may also cross off person-added and routine entries with a reason (keeping the original words and reason in
   the declined record; `pick` still cannot, and begun entries remain immovable and uncrossable). The result of a scheduled task goes on the list only where a
-  person connected the two on the web UI's page (decided with the operator on 2026-12-24): `ScheduleTask.iterate` is in
-  no reverse command, tool or external call, `buildTask` and `editTask` do not know it, and it is set by
-  `ScheduleService.addFromPanel` and `editFromPanel` alone. From then on nobody but a person changes what the task runs
-  (`assertMayChangeWork`), or an agent could put its own words on the list through a task the person trusted. What it
+  person connected the two on the web UI's page (decided with the operator on 2026-12-24), or — when `delegation.confirm` is `false`
+  (decided with the operator on 2026-12-27) — where an authorized own agent connected it with `schedule add | edit --iterate <id>|none`
+  (still validated by `assertOpenIteration`, posting an audit note in the affected iteration's main topic). Under `delegation.confirm: true`
+  or `'first'`, `--iterate` is refused to every agent and nobody but a person changes what a connected task runs (`assertMayChangeWork`);
+  under `false`, an authorized own agent may also change what a connected task runs (with a main-topic audit note). Non-hosted external
+  callers, private agents, and an iteration's picker, worker, or reviewer (and their sub-agents) are always refused both `--iterate` and
+  connected work edits regardless of `delegation.confirm`. What it
   brought is quoted as data wherever an agent reads it, on the list, in a message and in the record of what was crossed off
   or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
   page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
@@ -594,3 +602,15 @@ sit behind the `GUARDED` session/SSO gate and same-origin POST check; static fil
 manifest-whitelisted entries with `realpath` containment re-checks, and `/api/plugins/` is matched
 last so plugins can never shadow built-in routes. Do not add an in-UI installer, relax the
 directory/manifest allowlist checks, or strip the `[plugin:<id>]` prefix.
+
+**Gateway plugins (`plugins:` at the top level of `config.yaml`) follow the same trust boundary.**
+They are off by default (`[]`, each entry `enabled: false`) and can only be registered or enabled by
+editing `config.yaml` directly (`/setting plugins` is refused by name in `core/settings.ts`, and no
+web route, reverse command, or MCP tool may write `plugins`). Enabling a gateway plugin trusts it to
+execute code as the gateway OS account — running in a separate process only isolates crashes and
+does not prevent file or network access as that account. Enabled directories are checked against the
+same shared forbidden roots (`core/plugin-roots.ts` `forbiddenPluginRoots`: every Web UI instance's
+`files.roots`, plus every local agent's `cwd` and `~/.fleetherd/agents/<id>`) via
+`assertSafePluginDir` before manifest validation (`daemon/plugins/trusted.ts`
+`resolveTrustedGatewayPlugins`), and `doctor` lists every registered entry with the OS-account
+execution warning.

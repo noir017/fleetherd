@@ -401,16 +401,16 @@ export class DaemonReverse {
         if (!caller) throw noConversation(external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        const { kind: _kind, channelId, ...input } = action;
-        return changed(await schedules.add(input, caller, { platform, address, typed: channelId }, { channel: channelId !== undefined, external }), external);
+        const { kind: _kind, channelId, iterate, ...input } = action;
+        return changed(await schedules.add(input, caller, { platform, address, typed: channelId }, { channel: channelId !== undefined, external }, iterate), external);
       }
       case 'schedule-edit': {
         if (!caller) throw noConversation(external);
-        const { kind: _kind, id: taskId, channelId, ...input } = action;
-        if (channelId === undefined) return changed(await schedules.edit(taskId, input, caller, undefined, external), external);
+        const { kind: _kind, id: taskId, channelId, iterate, ...input } = action;
+        if (channelId === undefined) return changed(await schedules.edit(taskId, input, caller, undefined, external, iterate), external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        return changed(await schedules.edit(taskId, input, caller, { platform, address, typed: channelId }, external), external);
+        return changed(await schedules.edit(taskId, input, caller, { platform, address, typed: channelId }, external, iterate), external);
       }
       case 'schedule-list':
         return schedules.list(caller, action.id, action.archived);

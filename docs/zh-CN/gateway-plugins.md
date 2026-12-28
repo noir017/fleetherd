@@ -2,9 +2,26 @@
 
 [English](../gateway-plugins.md) | 简体中文
 
-> **尚未接线，现在还不能用。** 当前只实现了清单格式和校验器，网关插件还不能在配置里启用或启动。
+> **本版尚不启动插件。** 现在可以在 `config.yaml` 中登记并校验网关插件，并用 `fleetherd doctor` 查看状态，但本版不会启动任何插件进程。
 
 网关插件作为独立的本地进程运行，通过标准输入输出（stdio）JSON-RPC 与 `fleetherd` 通信。它与[网页端插件](webui-plugins.md)（`fleetherd-plugin.json`）相互独立；同一个插件目录里可以同时放两份清单，互不影响。
+
+## 配置与信任
+
+网关插件**默认关闭**。登记位置在 `config.yaml` 最外层的 `plugins:` 列表（独立于 `platforms.<网页实例>.plugins`）：
+
+```yaml
+plugins:
+  - path: /opt/fleetherd-plugins/demo
+    enabled: true
+```
+
+- **如何启用**：直接在 `config.yaml` 中填写 `path` 和布尔值 `enabled: true`，然后执行 `/reload`（或 `fleetherd reload`）。字符串 `"true"`、环境变量展开 `${VAR}` 或拼错成 `enable` 都会在配置校验阶段直接报错。
+- **如何关闭**：将 `enabled` 设为 `false`、省略 `enabled`（默认 `false`）或删除该条目后重载。未启用的条目不会读取目录，也不会占用插件 `id`。
+- **只能通过 `config.yaml` 变更**：`/setting plugins` 会被点名拒绝，没有网页路由、反向命令或 MCP 工具可以安装或启用插件。
+- **禁放目录**：已启用的插件若位于任意网页端实例的 `files.roots`、任意本机智能体的 `cwd` 或 `~/.fleetherd/agents/<id>` 内（含软链接绕入），一律拒绝。单个无效或不兼容条目不影响其他插件，也不阻止网关启动。
+- **重复标识**：两个已启用条目的 `id` 相同时，先写的生效，后写的被拒绝。
+- **信任意味着什么**：启用网关插件等同于信任它以运行 `fleetherd` 的操作系统账户身份执行代码；独立进程只隔离崩溃，挡不住它读写该账户的文件和访问网络。`fleetherd doctor` 会列出所有登记条目与状态，并给出这条安全提示以及本版不会启动插件的说明。
 
 ## 清单格式（`fleetherd-gateway-plugin.json`）
 

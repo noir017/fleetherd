@@ -7,6 +7,7 @@ import { ConversationStore } from './conversation-store.js';
 import { ScheduleStore } from './schedule-store.js';
 import { remoteHosts } from './remote-hosts.js';
 import { parseConfig } from '../config/schema.js';
+import { setSecretEnvNames } from '../config/env-expand.js';
 import { callDaemon } from '../ipc/client.js';
 import type { IpcAction, ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -1908,6 +1909,61 @@ describe('a command on the gateway\'s own machine', () => {
       expect(saved(r)[0]!['run']).toMatchObject({ command: 'du -sh .', cwd: os.tmpdir() });
       expect(saved(r).every((t) => (t['run'] as { host?: string }).host === undefined)).toBe(true);
     }
+  });
+
+  it('allows a remote host agent to add, edit, and run a gateway command when delegation.confirm is false, without gateway secrets, while still refusing unhosted external callers and confirm=first', async () => {
+    const cfgOff = { ...cfgHosts, delegation: { ...cfgHosts.delegation, confirm: false as const } };
+    const cfgFirst = { ...cfgHosts, delegation: { ...cfgHosts.delegation, confirm: 'first' as const } };
+    const rOff = await both(cfgOff);
+    process.env.FLEETHERD_TEST_SECRET_5 = 'top-secret-value';
+    setSecretEnvNames(['FLEETHERD_TEST_SECRET_5']);
+    try {
+      // Remote host agent adds a gateway bash task, edits its command, and manually runs it.
+      const addedTask = await addedFrom(rOff, BOX_KEY, {
+        kind: 'schedule-add',
+        cron: '0 3 * * *',
+        bash: 'echo "initial:${FLEETHERD_TEST_SECRET_5:-unset}"',
+        host: 'gateway',
+        name: 'gw-from-box',
+      });
+      expect(saved(rOff)[0]).toMatchObject({ id: addedTask.id, run: { kind: 'bash', command: 'echo "initial:${FLEETHERD_TEST_SECRET_5:-unset}"' } });
+      expect((saved(rOff)[0]!['run'] as { host?: string }).host).toBeUndefined();
+
+      const edited = await rOff.callFrom(BOX_KEY, {
+        kind: 'schedule-edit',
+        id: addedTask.id,
+        bash: 'echo "edited:${FLEETHERD_TEST_SECRET_5:-unset}"',
+        host: 'gateway',
+        cwd: os.tmpdir(),
+      });
+      expect(edited.ok).toBe(true);
+      expect(saved(rOff)[0]!['run']).toMatchObject({ command: 'echo "edited:${FLEETHERD_TEST_SECRET_5:-unset}"', cwd: os.tmpdir() });
+
+      const ran = await rOff.callFrom(BOX_KEY, { kind: 'schedule-op', id: addedTask.id, op: 'run', waitMs: 10_000 });
+      expect(ran.ok).toBe(true);
+      const log = await rOff.callFrom(BOX_KEY, { kind: 'schedule-log', id: addedTask.id });
+      expect(log.ok).toBe(true);
+      expect((log as { ok: true; data: { content?: string } }).data.content).toContain('edited:unset');
+      expect((log as { ok: true; data: { content?: string } }).data.content).not.toContain('top-secret-value');
+
+      // Hosted topic bound to a remote agent is also allowed when delegation.confirm is false.
+      const hostedRemote = { conversationId: BOX_KEY, platformId: 'web', address: { channel: 'main', thread: 'tb' }, hosted: true };
+      await rOff.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'echo hosted-remote-gw', host: 'gateway' }, hostedRemote);
+
+      // Unhosted external caller is STILL refused even when delegation.confirm is false.
+      const nonHosted = { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' } };
+      await expect(rOff.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }, nonHosted)).rejects.toThrow(NOT_HERE);
+      await expect(rOff.external({ kind: 'schedule-edit', id: addedTask.id, bash: 'env' }, nonHosted)).rejects.toThrow(NOT_HERE);
+    } finally {
+      setSecretEnvNames([]);
+      delete process.env.FLEETHERD_TEST_SECRET_5;
+    }
+
+    // Under delegation.confirm: 'first', remote host agent is still refused as in 4.1.1.
+    const rFirst = await both(cfgFirst);
+    await refused(rFirst.callFrom(BOX_KEY, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }));
+    const localTask = await addedFrom(rFirst, WEB_KEY, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h' });
+    await refused(rFirst.callFrom(BOX_KEY, { kind: 'schedule-edit', id: localTask.id, bash: 'env' }));
   });
 });
 
