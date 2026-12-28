@@ -90,6 +90,10 @@ error, it exits with a non-zero status code.
      }
    }
    ```
+    The gateway also includes an optional `dataDir` string pointing to a pre-created `0700`
+    per-plugin directory (`<configDir>/plugin-data/<pluginId>/files/`) where the plugin may store its
+    own databases and files. The gateway does not read, modify, or delete `dataDir` on disable or
+    upgrade.
 2. **Plugin responds**: If the plugin supports `apiVersion: 1`, it returns:
    ```json
    {
@@ -278,3 +282,45 @@ Machine-readable constants and language-independent conformance test cases live 
   (including plugin-side handshake replies and pre-`protocol.initialized` rejection), identity
   mismatch, API version mismatch (both gateway and plugin), capability checks, half-frame EOF, and
   graceful shutdown.
+
+## 11. Per-Plugin Storage: `storage.*`
+
+Plugins that declare and are granted the `storage.kv` capability may call four JSON-RPC methods
+backed by per-plugin key-value storage under `<configDir>/plugin-data/<pluginId>/kv/`:
+
+| Method | Request `params` | Response `result` |
+| --- | --- | --- |
+| `storage.get` | `{ key: string }` | `{ found: boolean, value?: unknown }` |
+| `storage.set` | `{ key: string, value: unknown }` | `{}` |
+| `storage.delete` | `{ key: string }` | `{ deleted: boolean }` |
+| `storage.list` | `{ prefix?: string, after?: string, limit?: number }` | `{ keys: string[], next?: string }` |
+
+- **Keys & values**: `key` is a UTF-8 string of `1` to `256` bytes. `value` is any valid JSON value.
+  `storage.list` returns keys sorted in lexicographical order, up to `200` keys per page (default
+  `200`); when more keys follow, `next` is set to the last returned key for cursor pagination via
+  `after`.
+- **Connection-bound ownership**: Storage is scoped strictly to the session's authenticated
+  `pluginId`. Any `pluginId` field passed in `params` is ignored.
+- **Concurrency & durability**: Writes to the same key are serialized in arrival order; writes to
+  different keys proceed concurrently. Each key is stored in a `0600` file named by the SHA-256
+  digest of the key, written via temp file + `fsync` + atomic rename, and symlinks are refused on
+  every directory segment and file (`O_NOFOLLOW`).
+- **Limits**:
+  - Key length: `1..256` UTF-8 bytes.
+  - Single value size: `256 KiB` (`262_144` UTF-8 bytes of serialized JSON).
+  - Total storage per plugin: `64 MiB` (`67_108_864` bytes).
+  - Maximum keys per plugin: `10_000`.
+  - Maximum `storage.list` page size: `200`.
+- **Errors**:
+  - `-32005` (`CAPABILITY_UNAVAILABLE`) or `-32601` (`METHOD_NOT_FOUND`): `storage.kv` was not
+    declared in the manifest or not granted during handshake.
+  - `-32602` (`INVALID_PARAMS`): parameter validation or quota limit exceeded. `error.data.reason`
+    identifies the specific violation (`invalid_key`, `invalid_value`, `invalid_limit`,
+    `value_too_large`, `plugin_quota_exceeded`, or `max_keys_exceeded`). Any existing value is left
+    unchanged.
+  - `-32603` (`INTERNAL_ERROR`): corrupted storage entry (the damaged file is logged and left on
+    disk without affecting other keys), symlink refusal, or underlying filesystem error (existing
+    values remain intact).
+- **Trust boundary note**: This isolation is **attribution/namespace isolation only**. Enabled
+  gateway plugins run under the same OS user account as the gateway process, so `storage.*` cannot
+  stop a malicious plugin from reading or modifying files directly on disk.

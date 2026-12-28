@@ -20,6 +20,7 @@ import {
   type PluginHandshakeInfo,
   type PluginSession,
 } from './session.js';
+import { redactPluginLog, truncateUtf8 } from './plugin-logs.js';
 
 // Allowlist instead of inheriting process.env and deleting known keys: any new secret or session
 // token added to the gateway environment stays excluded by default (security invariants 2 & 4).
@@ -51,6 +52,7 @@ const LC_ENV_RE = /^LC_[A-Za-z0-9_]+$/;
 const LC_ENV_WIN_RE = /^LC_[A-Za-z0-9_]+$/i;
 const MAX_STDERR_TAIL_BYTES = 2048;
 const DEFAULT_EXIT_DRAIN_MS = 500;
+const MAX_RAW_LOG_LINE_BYTES = MAX_LOG_LINE_BYTES * 4;
 const LENIENT_UTF8_DECODER = new TextDecoder('utf-8', { fatal: false });
 
 export type PluginExitKind =
@@ -99,6 +101,7 @@ export interface LaunchGatewayPluginOptions {
   readonly registry?: PluginCapabilityRegistry;
   readonly gatewayVersion: string;
   readonly config?: Record<string, unknown>;
+  readonly dataDir?: string;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly onLog?: (message: string) => void;
@@ -404,7 +407,7 @@ class StderrCollector {
   private appendSegment(chunk: Buffer, start: number, end: number): void {
     const segLen = end - start;
     if (segLen <= 0 || this.truncated) return;
-    const room = MAX_LOG_LINE_BYTES - this.bytes;
+    const room = MAX_RAW_LOG_LINE_BYTES - this.bytes;
     if (segLen <= room) {
       this.chunks.push(Buffer.from(chunk.subarray(start, end)));
       this.bytes += segLen;
@@ -423,18 +426,21 @@ class StderrCollector {
       !this.truncated && combined.length > 0 && combined[combined.length - 1] === 0x0d
         ? combined.subarray(0, combined.length - 1)
         : combined;
-    const truncated = this.truncated;
+    const rawTruncated = this.truncated;
     this.chunks = [];
     this.bytes = 0;
     this.truncated = false;
 
-    const redacted = this.redact(LENIENT_UTF8_DECODER.decode(buf));
-    this.recordTailLine(redacted);
+    // Redact before truncating so a secret straddling MAX_LOG_LINE_BYTES is never cut in half.
+    const redacted = redactPluginLog(LENIENT_UTF8_DECODER.decode(buf), this.redact);
+    const clipped = truncateUtf8(redacted, MAX_LOG_LINE_BYTES);
+    const truncated = rawTruncated || clipped.truncated;
+    this.recordTailLine(clipped.text);
     try {
       if (this.onStderr) {
-        this.onStderr({ line: redacted, truncated });
+        this.onStderr({ line: clipped.text, truncated });
       } else {
-        this.onLog(`[plugin:${this.pluginId}] ${redacted}${truncated ? ' [truncated]' : ''}`);
+        this.onLog(`[plugin:${this.pluginId}] ${clipped.text}${truncated ? ' [truncated]' : ''}`);
       }
     } catch {
       // Log callback errors must never tear down the plugin lifecycle.
@@ -593,6 +599,7 @@ class PluginProcessController {
       pluginId: this.id,
       gatewayVersion: this.options.gatewayVersion,
       config: this.options.config,
+      ...(this.options.dataDir !== undefined ? { dataDir: this.options.dataDir } : {}),
       availableCapabilities,
       methods,
       onLog: (message) => this.emitSafeLog(message),

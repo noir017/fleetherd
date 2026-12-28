@@ -253,7 +253,10 @@ export class Daemon {
     this.delegation = this.buildDelegation(config, clock);
     this.crossSessionGuard = new CrossSessionGuard({ now: () => clock.now() });
     ({ calls: this.externalCalls, mcp: this.externalMcp } = this.buildExternal(clock));
-    this.plugins = new GatewayPluginSupervisor({ gatewayVersion: packageVersion() });
+    this.plugins = new GatewayPluginSupervisor({
+      gatewayVersion: packageVersion(),
+      configDir: configDir(),
+    });
     if (schedules) {
       this.schedules = new ScheduleService(
         config,
