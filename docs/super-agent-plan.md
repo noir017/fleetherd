@@ -4,6 +4,8 @@ English | [简体中文](zh-CN/super-agent-plan.md)
 
 **Draft for review. Implementation is pending.** A single pinned topic follows work across the gateway. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
 
+The [iteration backlog](super-agent-tasks.md) splits the plan into 80 items with prerequisites and individual acceptance scenarios.
+
 ## 1. A handoff from the operator and back
 
 Suppose the operator sets a 30-minute inactivity threshold, enables duty mode and delegated permission decisions, and includes a worker in scope.
