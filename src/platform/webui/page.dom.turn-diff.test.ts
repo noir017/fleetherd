@@ -87,4 +87,76 @@ describe('webui page: the side-by-side diff of a turn', () => {
     await zh.press();
     expect(zh.note()).toMatch(/^共改了 11 个文件，打开了 8 个。.*更改/);
   });
+
+  it('reuses the existing turn-diff column across turns on desktop and stays in one group on a phone', async () => {
+    const opened: Array<{ path: string; ref?: string; fileUrl?: string }> = [];
+    const makeChangesPlugin = (getDoc: () => Document) => () => ({
+      id: 'changes',
+      activate(ctx: { editors: { register(e: unknown): void } }) {
+        ctx.editors.register({
+          kind: 'diff',
+          title: (input: { path: string; ref?: string }) => `${input.path} (${input.ref ?? 'diff'})`,
+          component: () => {
+            const element = getDoc().createElement('div');
+            return {
+              element,
+              init: (input: { path: string; ref?: string; source?: { fileUrl?: string } }) => {
+                opened.push({ path: input.path, ref: input.ref, fileUrl: input.source?.fileUrl });
+              },
+              update() {},
+              dispose: () => element.remove(),
+            };
+          },
+        });
+      },
+    });
+    const status1 = `/api/turn-changes/status?t=${T}&turn=1`;
+    const status2 = `/api/turn-changes/status?t=${T}&turn=2`;
+    const replies = {
+      [status1]: { ok: true, files: [{ path: 'src/first.ts', status: 'modified' }] },
+      [status2]: { ok: true, files: [{ path: 'src/second.ts', status: 'added' }, { path: 'src/third.ts', status: 'modified' }] },
+    };
+
+    const h: Harness = await open({ width: 1280, replies, extras: { createChangesPlugin: makeChangesPlugin(() => h.doc) } });
+    const m1 = { ...message('m1', '<p>Turn 1.</p>'), turnChanges: { turn: 1, files: 1, additions: 2, deletions: 0 } };
+    const m2 = { ...message('m2', '<p>Turn 2.</p>'), turnChanges: { turn: 2, files: 2, additions: 4, deletions: 1 } };
+    await h.emit(sync(T, [m1, m2], [T]));
+
+    const pressTurn = async (turn: number) => {
+      const url = `/api/turn-changes/status?t=${T}&turn=${turn}`;
+      const asked = h.calls.filter((c) => c.path === url).length;
+      const btn = h.doc.querySelector<HTMLButtonElement>(`#log .tc-split[data-turns-split="${turn}"]`)!;
+      btn.click();
+      await until(`turn ${turn} list fetched`, () => h.calls.filter((c) => c.path === url).length > asked && !btn.disabled);
+      await tick();
+    };
+
+    await pressTurn(1);
+    expect(h.doc.querySelectorAll('.wb-editor-group').length).toBe(2);
+
+    await pressTurn(2);
+    const groups = [...h.doc.querySelectorAll('.wb-editor-group')];
+    expect(groups.length).toBe(2);
+    expect(groups[1]!.querySelectorAll('.wb-tab').length).toBe(3);
+    expect(opened).toEqual([
+      { path: 'src/first.ts', ref: 'turn 1', fileUrl: `/api/turn-changes/file?t=${T}&turn=1` },
+      { path: 'src/second.ts', ref: 'turn 2', fileUrl: `/api/turn-changes/file?t=${T}&turn=2` },
+      { path: 'src/third.ts', ref: 'turn 2', fileUrl: `/api/turn-changes/file?t=${T}&turn=2` },
+    ]);
+
+    // Phone layout (splitting disabled): opens as tabs in the single group, with the topic tab still clickable.
+    const phone: Harness = await open({ width: 390, replies, extras: { createChangesPlugin: makeChangesPlugin(() => phone.doc) } });
+    await phone.emit(sync(T, [m1, m2], [T]));
+    const phoneBtn = phone.doc.querySelector<HTMLButtonElement>('#log .tc-split[data-turns-split="1"]')!;
+    phoneBtn.click();
+    await until('phone turn 1 opened', () => phone.doc.querySelectorAll('.wb-tab').length >= 2 && !phoneBtn.disabled);
+    await tick();
+    expect(phone.doc.querySelectorAll('.wb-editor-group').length).toBe(1);
+    const tabs = [...phone.doc.querySelectorAll<HTMLElement>('.wb-tab')];
+    expect(tabs.length).toBe(2);
+    tabs[0]!.click();
+    await tick();
+    const afterClick = phone.doc.querySelectorAll<HTMLElement>('.wb-tab')[0]!;
+    expect(afterClick.getAttribute('aria-selected')).toBe('true');
+  });
 });

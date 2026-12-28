@@ -126,7 +126,7 @@ export async function openTurnDiffSideBySide(opts: OpenTurnDiffOptions): Promise
       ref,
       source: { title, fileUrl },
     };
-    const openOpts: OpenEditorOptions = i === 0 ? firstOpts : { preview: false };
+    const openOpts: OpenEditorOptions = opened === 0 ? firstOpts : { preview: false };
     if (await openOne(opts, input, openOpts)) opened++;
   }
   return { opened, total: listed.length, ...(res.truncated ? { truncated: true as const } : {}) };

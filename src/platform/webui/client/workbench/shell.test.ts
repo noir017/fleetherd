@@ -1437,3 +1437,146 @@ describe('leaving the page', () => {
     expect(wouldAsk()).toBe(false);
   });
 });
+
+describe('WorkbenchShell turn-diff side-by-side placement', () => {
+  function createDiffShell(initialWidth: number) {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({
+      root,
+      doc: document,
+      storage: makeMemoryStorage(),
+      initialWidth,
+      initialHeight: 900,
+    });
+    shell.editors.register({
+      kind: 'topic',
+      title: (input) => `Topic ${(input as { topicId: string }).topicId}`,
+      component: () => makePanel('topic'),
+    });
+    shell.editors.register({
+      kind: 'diff',
+      title: (input) => {
+        const d = input as { path: string; ref?: string };
+        return d.ref ? `${d.path} (${d.ref})` : `${d.path} (diff)`;
+      },
+      component: () => makePanel('diff'),
+    });
+    shell.editors.register({
+      kind: 'file',
+      title: (input) => (input as { path: string }).path,
+      component: () => makePanel('file'),
+    });
+    return { shell, root };
+  }
+
+  function turnDiffInput(topicId: string, turn: number, path: string) {
+    return {
+      topicId,
+      path,
+      ref: `turn ${turn}`,
+      source: {
+        title: `Turn ${turn} changes`,
+        fileUrl: `/api/turn-changes/file?t=${encodeURIComponent(topicId)}&turn=${turn}`,
+      },
+    };
+  }
+
+  it('reuses the topic’s existing turn-diff group across turns, re-splits once emptied, and ignores unrelated columns', () => {
+    const { shell, root } = createDiffShell(1440);
+    shell.editors.open('topic', { topicId: 't1' }, { id: 'topic:t1' });
+
+    // Turn 1: splits right beside topic t1.
+    shell.editors.open('diff', turnDiffInput('t1', 1, 'a.ts'), {
+      position: { referencePanel: 'topic:t1', direction: 'right' },
+      preview: false,
+    });
+    shell.editors.open('diff', turnDiffInput('t1', 1, 'b.ts'), { preview: false });
+    expect(shell.dock.getGroups()).toHaveLength(2);
+    const diffGroupId = shell.dock.getGroups()[1]!.id;
+    expect(shell.dock.getGroupPanels(diffGroupId)).toHaveLength(2);
+
+    // Focus back to topic t1, then open Turn 2 (multiple files) and Turn 3 (same path as Turn 1).
+    shell.dock.getPanel('topic:t1')!.focus();
+    shell.editors.open('diff', turnDiffInput('t1', 2, 'c.ts'), {
+      position: { referencePanel: 'topic:t1', direction: 'right' },
+      preview: false,
+    });
+    shell.editors.open('diff', turnDiffInput('t1', 2, 'd.ts'), { preview: false });
+    shell.dock.getPanel('topic:t1')!.focus();
+    shell.editors.open('diff', turnDiffInput('t1', 3, 'a.ts'), {
+      position: { referencePanel: 'topic:t1', direction: 'right' },
+      preview: false,
+    });
+
+    expect(shell.dock.getGroups()).toHaveLength(2);
+    const diffPanels = shell.dock.getGroupPanels(diffGroupId).map((id) => shell.dock.getPanel(id)!.params as { path: string; ref: string });
+    expect(diffPanels.map((p) => `${p.path}@${p.ref}`)).toEqual([
+      'a.ts@turn 1',
+      'b.ts@turn 1',
+      'c.ts@turn 2',
+      'd.ts@turn 2',
+      'a.ts@turn 3',
+    ]);
+
+    // Close every tab in the turn-diff group; opening an unrelated column next must not be hijacked.
+    for (const id of [...shell.dock.getGroupPanels(diffGroupId)]) shell.dock.removePanel(id);
+    expect(shell.dock.getGroups()).toHaveLength(1);
+
+    shell.editors.open('file', { path: 'notes.md' }, {
+      id: 'file:notes',
+      position: { referencePanel: 'topic:t1', direction: 'right' },
+    });
+    shell.editors.open('diff', { topicId: 't1', path: 'work.ts', ref: 'working' }, {
+      id: 'diff:working',
+      position: { referencePanel: 'file:notes', direction: 'within' },
+    });
+    expect(shell.dock.getGroups()).toHaveLength(2);
+    const unrelatedGroupId = shell.dock.getGroups()[1]!.id;
+
+    // Opening Turn 4 splits a fresh turn-diff column beside t1 without touching the unrelated column.
+    shell.dock.getPanel('topic:t1')!.focus();
+    shell.editors.open('diff', turnDiffInput('t1', 4, 'e.ts'), {
+      position: { referencePanel: 'topic:t1', direction: 'right' },
+      preview: false,
+    });
+    expect(shell.dock.getGroups()).toHaveLength(3);
+    expect(shell.dock.getGroupPanels(unrelatedGroupId)).toEqual(['file:notes', 'diff:working']);
+
+    // Manual split on the diff tab still creates a new column.
+    const turn4PanelId = shell.dock.getGroups()[1]!.getPanelIds()[0]!;
+    shell.editors.open('diff', turnDiffInput('t1', 4, 'f.ts'), { preview: false });
+    shell.dock.movePanel(turn4PanelId, { group: shell.dock.getGroups()[1]!.id, direction: 'right' });
+    expect(shell.dock.getGroups()).toHaveLength(4);
+
+    shell.dispose();
+    root.remove();
+  });
+
+  it('opens turn diffs as tabs in the current group on phone layout and keeps the topic reachable', () => {
+    const { shell, root } = createDiffShell(390);
+    expect(shell.getMode()).toBe('mobile');
+    expect(shell.dock.getAllowSplit()).toBe(false);
+
+    shell.editors.open('topic', { topicId: 't1' }, { id: 'topic:t1' });
+    shell.editors.open('diff', turnDiffInput('t1', 1, 'a.ts'), {
+      position: { referencePanel: 'topic:t1', direction: 'right' },
+      preview: false,
+    });
+    shell.editors.open('diff', turnDiffInput('t1', 2, 'b.ts'), {
+      position: { referencePanel: 'topic:t1', direction: 'right' },
+      preview: false,
+    });
+
+    expect(shell.dock.getGroups()).toHaveLength(1);
+    const mainPanels = shell.dock.getGroups()[0]!.getPanelIds();
+    expect(mainPanels).toHaveLength(3);
+    expect(mainPanels[0]).toBe('topic:t1');
+
+    shell.dock.getPanel('topic:t1')!.focus();
+    expect(shell.editors.active()?.id).toBe('topic:t1');
+
+    shell.dispose();
+    root.remove();
+  });
+});

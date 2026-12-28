@@ -958,7 +958,7 @@ export class DynamicDockEngine implements DockEngine {
       targetGroup = this._gridView.getGroups()[0]!;
     }
 
-    if (isSplitDirection(direction)) {
+    if (isSplitDirection(direction) && this.getAllowSplit()) {
       const created = this._gridView.splitGroup(targetGroup.id, direction);
       if (created) {
         targetGroup = created;
