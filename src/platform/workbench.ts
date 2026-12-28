@@ -11,6 +11,7 @@ import type {
   IterateStatus,
   Iteration,
   JobTopics,
+  LandHold,
   Phase,
   Role,
   RoleChoice,
@@ -985,6 +986,7 @@ export interface IteratePanelItem {
   /** No other agent looked at it. */
   unchecked?: true;
   oldFailures?: string[];
+  landHold?: LandHold;
   doneAt: number;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;

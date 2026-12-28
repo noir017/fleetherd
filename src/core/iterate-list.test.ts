@@ -129,10 +129,11 @@ describe('what a queued job waits for', () => {
     const one = entry(1, { touches: ['src/a.ts'] });
     const other = entry(2, { touches: ['src/b.ts'] });
     const waiting = entry(10, { state: 'waiting', touches: ['src/b.ts'], files: ['src/a.ts', 'CHANGELOG.md'] });
-    expect(waitOf(one, [one, other, waiting], free)).toEqual({ why: 'entry', n: 10 });
+    expect(waitOf(one, [one, other, waiting], free)).toEqual({ why: 'entry', n: 10, paths: ['src/a.ts'], basis: 'actual' });
     expect(waitOf(other, [one, other, waiting], free)).toBeUndefined();
     const doing = entry(11, { state: 'doing', touches: ['src/b.ts'], files: ['src/a.ts'] });
-    for (const e of [one, other]) expect(waitOf(e, [e, doing], { ...free, free: false })).toEqual({ why: 'entry', n: 11 });
+    expect(waitOf(one, [one, doing], { ...free, free: false })).toEqual({ why: 'entry', n: 11, paths: ['src/a.ts'], basis: 'actual' });
+    expect(waitOf(other, [other, doing], { ...free, free: false })).toEqual({ why: 'entry', n: 11, paths: ['src/b.ts'], basis: 'planned' });
   });
 
   it('is no job that is only queued too, or that says nothing of where it is', () => {
@@ -162,7 +163,7 @@ describe('what a queued job waits for', () => {
     expect(waitOf(all[2]!, [entry(5, { placed: true }), ...all], slow)).toBeUndefined();
     expect(waitOf(all[0]!, [all[0]!], { ...slow, now: NOW + HOUR })).toBeUndefined();
     const held = entry(6, { touches: ['src/a.ts'] });
-    expect(waitOf(held, [held, entry(10, { state: 'waiting', files: ['src/a.ts'] })], slow)).toEqual({ why: 'entry', n: 10 });
+    expect(waitOf(held, [held, entry(10, { state: 'waiting', files: ['src/a.ts'] })], slow)).toEqual({ why: 'entry', n: 10, paths: ['src/a.ts'], basis: 'actual' });
     expect(waitOf(all[0]!, all, { ...slow, paused: true })).toEqual({ why: 'paused' });
   });
 

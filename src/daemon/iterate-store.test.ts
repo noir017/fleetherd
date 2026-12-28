@@ -786,3 +786,54 @@ describe('daily token budget persistence', () => {
     expect(got.spent?.daily).toEqual(it.spent?.daily);
   });
 });
+
+describe('landHold persistence and backward compatibility', () => {
+  it('round-trips landHold variants, reads legacy items without landHold, and stays rollback-readable when stripped', () => {
+    const dir = tmp();
+    const { it: state } = lived();
+    const baseEntry: IterateEntry = {
+      n: 20,
+      title: 'Waiting job',
+      state: 'waiting',
+      source: 'main',
+      at: T0,
+      checks: 1,
+      sentBack: 0,
+      conflicts: 0,
+      rechecks: 0,
+      shelf: 'waiting',
+      files: ['src/a.ts'],
+      commit: 'c'.repeat(40),
+    };
+    const holds: NonNullable<IterateEntry['landHold']>[] = [
+      { why: 'ask' },
+      { why: 'empty' },
+      { why: 'docs', files: ['src/a.ts'] },
+      { why: 'paths', files: ['lib/b.ts'] },
+      { why: 'only', files: ['other/c.ts'] },
+      { why: 'protected', files: ['AGENTS.md'] },
+      { why: 'checks', checks: ['npm test'] },
+    ];
+    const entries: IterateEntry[] = [
+      ...holds.map((landHold, i) => ({ ...baseEntry, n: 20 + i, landHold })),
+      { ...baseEntry, n: 99 },
+    ];
+    const it: Iteration = { ...state, items: 99, entries };
+    new IterateStore(dir).save(it);
+
+    const reloaded = new IterateStore(dir);
+    expect(reloaded.problems).toEqual([]);
+    const got = reloaded.get('abc123')!;
+    expect(got.entries.slice(0, holds.length).map((e) => e.landHold)).toEqual(holds);
+    expect(got.entries.at(-1)!.landHold).toBeUndefined();
+
+    // Stripping landHold simulates rollback to an older state schema without the field.
+    const file = path.join(dir, 'abc123.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { entries: Array<Record<string, unknown>> };
+    for (const e of raw.entries) delete e.landHold;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const stripped = new IterateStore(dir);
+    expect(stripped.problems).toEqual([]);
+    expect(stripped.get('abc123')!.entries.every((e) => e.landHold === undefined)).toBe(true);
+  });
+});

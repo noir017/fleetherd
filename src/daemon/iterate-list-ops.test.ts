@@ -130,16 +130,16 @@ describe('what one waits for', () => {
     const [done] = r.it.entries.filter((e) => e.shelf === 'waiting');
     lay(r, done!, { n: 12, touches: ['src/'], ...TOUCHES }, { n: 13, touches: ['README.md', 'lib/b.ts'], ...TOUCHES }, { n: 14, source: 'person', state: 'rough' });
     // Its files say what the finished one changed.
-    expect(await next(r)).toEqual([[14, undefined], [12, { why: 'entry', n: 1 }], [13, { why: 'paused' }]]);
+    expect(await next(r)).toEqual([[14, undefined], [12, { why: 'entry', n: 1, paths: ['src/a.ts'], basis: 'actual' }], [13, { why: 'paused' }]]);
     // Taken it is still not in: what is said of it is that it goes in.
     const taken = (await op(r, { op: 'accept', items: [1] })) as { detail: IteratePanelDetail };
     expect(taken.detail.entries.find((e) => e.n === 1)!.item!.state).toBe('accepted');
-    expect(taken.detail.entries.find((e) => e.n === 12)!.wait).toEqual({ why: 'entry', n: 1 });
+    expect(taken.detail.entries.find((e) => e.n === 12)!.wait).toEqual({ why: 'entry', n: 1, paths: ['src/a.ts'], basis: 'actual' });
     await r.until(() => !r.it.entries.some((e) => e.n === 1), 'it to go in');
     expect((await next(r))[1]).toEqual([12, { why: 'paused' }]);
 
     lay(r, { ...done!, n: 20 }, { n: 12, touches: ['src/a.ts'], ...TOUCHES });
-    expect(await next(r)).toEqual([[12, { why: 'entry', n: 20 }]]);
+    expect(await next(r)).toEqual([[12, { why: 'entry', n: 20, paths: ['src/a.ts'], basis: 'actual' }]]);
     const refused = (await op(r, { op: 'refuse', item: 20, reason: 'no' })) as { detail: IteratePanelDetail };
     expect(refused.detail.entries.map((e) => [e.n, e.wait])).toEqual([[12, { why: 'paused' }]]);
   }, LONG);

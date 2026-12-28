@@ -196,7 +196,7 @@
 .it-next .it-item-title .fh-pill{flex:none}
 .it-next-sub{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;gap:0 12px;min-width:0;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs);line-height:1.6}
 .it-list[data-it-sort] .it-next-sub{padding-left:28px}
-.it-wait-for{color:var(--fh-fg)}
+.it-wait-for{color:var(--fh-fg);overflow-wrap:anywhere}
 .it-wait-for.is-held-up{color:var(--fh-warn)}
 .it-touch{min-width:0;overflow-wrap:anywhere}
 .it-task{padding:0;border:0;background:none;color:var(--fh-accent,var(--accent));font:inherit;cursor:pointer;text-align:left;overflow-wrap:anywhere}

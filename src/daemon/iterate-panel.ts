@@ -189,6 +189,7 @@ function itemOf(i: IterateEntry): IteratePanelItem {
     changed: i.files ?? [],
     sentBack: i.sentBack,
     ...(i.oldFailures ? { oldFailures: i.oldFailures } : {}),
+    ...(i.landHold ? { landHold: i.landHold } : {}),
     doneAt: i.doneAt ?? i.startedAt ?? i.at,
     ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
     ...(i.picked ? { picked: i.picked } : {}),

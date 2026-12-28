@@ -406,11 +406,15 @@ because the files are on the same machine.
 
 1. **Where it stands**, how many were done today, what the whole iteration used, and **Pause** or **Go on**. A job
    counts for the day it passed its check, or went in.
-2. **Needs you**: its questions, and the finished jobs you [accept or decline](#taking-the-results).
+2. **Needs you**: its questions, and the finished jobs you [accept or decline](#taking-the-results). In a code project,
+   each waiting job says why it did not merge automatically (for example, manual merge mode, non-document files, files
+   outside your auto-merge paths or allowed scope, protected files such as dot-files or agent instructions, or
+   pre-existing failing checks).
 3. **Under way**: the job being done, or each of [several](#several-jobs-at-a-time), and which of its four steps it is at (**Prepare**, **Do**, **Check**,
    **Merge**; one that is not checked has no **Check**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
 4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
-   changes the same place, the others to be done where it does not say what it changes, quota, [the hours or its own time](#when-it-works), your **Start**. What the main agent added also waits while the loop takes its time
+   changes the same place (naming the blocking job, the overlapping paths, and whether they are estimated planned files or
+   actual changes), the others to be done where it does not say what it changes, quota, [the hours or its own time](#when-it-works), your **Start**. What the main agent added also waits while the loop takes its time
    after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
    out, when jobs are picked. Below it you say whether that is **Right away**, **At a time** or **Repeating**. Drag a row by its grip to change the order, or put the focus on the grip and press the
    up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the

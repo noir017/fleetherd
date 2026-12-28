@@ -41,6 +41,7 @@ import {
   type JobPlaces,
   type JobRole,
   type JobText,
+  type LandHold,
   type LinePhase,
   type MainDesk,
   type NudgeWhy,
@@ -87,7 +88,7 @@ export type TurnEndFact =
 export type MergeResult =
   | { kind: 'landed'; sha: string; old?: string[] }
   /** It merges and passes, and waits for the person. */
-  | { kind: 'ready'; old?: string[] }
+  | { kind: 'ready'; old?: string[]; hold?: LandHold }
   | { kind: 'conflict'; main: string; files: string[] }
   | { kind: 'broken'; main: string; output: string }
   /** It merges and passes, and the project could not take it. */
@@ -926,6 +927,8 @@ function committedAt(d: Draft, item: IterateEntry, commit: string, files: string
   delete item.verdict;
   delete item.note;
   delete item.rework;
+  delete item.landHold;
+  delete item.oldFailures;
   const out = outOfPlace(d.it.settings, item.files);
   if (out.length) return sendBack(d, item, 'outside', out.join(', '));
   if (needsCheck(d.it.settings, item)) toCheck(d, item);
@@ -1307,6 +1310,8 @@ function mergedNow(d: Draft, item: IterateEntry, r: MergeResult): void {
     case 'ready':
       mergeOver(d, item);
       if (r.old?.length) item.oldFailures = r.old;
+      if (r.hold) item.landHold = r.hold;
+      else delete item.landHold;
       return shelve(d, item, 'waiting');
     case 'blocked':
       mergeOver(d, item, r.kind, r.note);
@@ -1343,6 +1348,8 @@ function mergedLater(d: Draft, item: IterateEntry, r: MergeResult): void {
     case 'ready':
     case 'moved':
       mergeOver(d, item, r.kind === 'moved' ? r.kind : undefined);
+      if (r.kind === 'ready' && r.hold) item.landHold = r.hold;
+      else delete item.landHold;
       item.steps?.push({ what: 'wait', at: d.now });
       item.shelf = 'waiting';
       return;

@@ -710,7 +710,10 @@ export class IterateCopies implements MergingSite {
     }
     const extra = old.length ? { old } : {};
     const failing = old.length > 0;
-    if (!o.lands(files, { failing }) || !o.lands(files, { failing, rules: await this.agentRules(sha) })) return { kind: 'ready', ...extra };
+    const merged = { failing, ...(old.length ? { old } : {}) };
+    const first = o.lands(files, merged);
+    const decision = first === true ? o.lands(files, { ...merged, rules: await this.agentRules(sha) }) : first;
+    if (decision !== true) return { kind: 'ready', ...extra, ...(decision ? { hold: decision } : {}) };
     if (!o.wanted() || o.signal.aborted) throw new CalledOff();
     const out = await this.land(sha);
     if (out.kind === 'moved') return undefined;
