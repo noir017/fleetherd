@@ -185,3 +185,37 @@ Each setting declares `key`, `title`, optional `description`, optional `group` (
   - Plugin is not running, disconnects, or times out: saved on disk (timeout is reported as saved, not confirmed as applied; restart if needed).
 - **Interaction with `/reload`**: `/reload` reloads `config.yaml` and `.env` without resetting `plugin-settings.json`. If a `.env` reload changes a secret variable referenced by a running plugin, the gateway pushes `settings.changed` with the updated resolved values without restarting the plugin.
 - **Manifest compatibility order**: Validation checks `apiVersion` first, then `engines.fleetherd` (reporting both the required range and the current gateway version), and only then runs strict field validation. If `engines` is omitted and an unrecognized field is encountered, the error notes that the plugin may require a newer version of `fleetherd`.
+
+## Collaborative plugin examples
+
+Two standalone cross-language examples demonstrate inter-plugin discovery, read/write service calls, event subscriptions, KV persistence, and live settings updates without confirmation prompts:
+
+- `examples/gateway-collab-go` (`collab-go`, provides `collab.go`, uses `collab.typescript`)
+- `examples/gateway-collab-typescript` (`collab-typescript`, provides `collab.typescript`, uses `collab.go`)
+
+Each exposes a read-only `list` action, a side-effecting `append` action (stored in its own KV namespace), an `entry.added` event with snapshots, and a `peer.access` setting (`"read"` or `"write"`, default `"write"`) that immediately controls whether peer writes are accepted.
+
+### Build
+
+```bash
+# Go collaborative plugin (CGO disabled, standalone binary)
+cd examples/gateway-collab-go
+CGO_ENABLED=0 go build -o bin/collab-go .
+
+# TypeScript collaborative plugin (self-contained node_modules via install-links)
+cd examples/gateway-collab-typescript
+npm install
+npm run build
+```
+
+### Run
+
+Copy the built directories outside the repository (and outside any agent `cwd` or Web UI `files.roots`), then enable both in `config.yaml` and reload:
+
+```yaml
+plugins:
+  - path: /opt/fleetherd-plugins/gateway-collab-go
+    enabled: true
+  - path: /opt/fleetherd-plugins/gateway-collab-typescript
+    enabled: true
+```

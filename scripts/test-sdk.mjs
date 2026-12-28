@@ -56,6 +56,9 @@ function runGo() {
   runStep('test:sdk-go', 'examples/gateway-go', 'go', ['vet', './...'], cgoOff);
   runStep('test:sdk-go', 'examples/gateway-go', 'go', ['test', '-count=1', './...'], cgoOff);
   runStep('test:sdk-go', 'examples/gateway-go', 'go', ['build', '-o', 'bin/echo-go', '.'], cgoOff);
+
+  runStep('test:sdk-go', 'examples/gateway-collab-go', 'go', ['vet', './...'], cgoOff);
+  runStep('test:sdk-go', 'examples/gateway-collab-go', 'go', ['build', '-o', 'bin/collab-go', '.'], cgoOff);
 }
 
 function runTs() {
@@ -69,16 +72,23 @@ function runTs() {
   runStep('test:sdk-ts', 'examples/gateway-typescript', npmBin, ['run', 'build']);
   runStep('test:sdk-ts', 'examples/gateway-typescript', npmBin, ['run', 'typecheck']);
   runStep('test:sdk-ts', 'examples/gateway-typescript', npmBin, ['test']);
+
+  runStep('test:sdk-ts', 'examples/gateway-collab-typescript', npmBin, ['ci']);
+  runStep('test:sdk-ts', 'examples/gateway-collab-typescript', npmBin, ['run', 'build']);
+  runStep('test:sdk-ts', 'examples/gateway-collab-typescript', npmBin, ['run', 'typecheck']);
 }
 
 function buildExamples() {
   requireGo();
   runStep('build-examples', 'examples/gateway-go', 'go', ['build', '-o', 'bin/echo-go', '.'], { CGO_ENABLED: '0' });
+  runStep('build-examples', 'examples/gateway-collab-go', 'go', ['build', '-o', 'bin/collab-go', '.'], { CGO_ENABLED: '0' });
 
   runStep('build-examples', 'sdk/typescript', npmBin, ['ci']);
   runStep('build-examples', 'sdk/typescript', npmBin, ['run', 'build']);
   runStep('build-examples', 'examples/gateway-typescript', npmBin, ['ci']);
   runStep('build-examples', 'examples/gateway-typescript', npmBin, ['run', 'build']);
+  runStep('build-examples', 'examples/gateway-collab-typescript', npmBin, ['ci']);
+  runStep('build-examples', 'examples/gateway-collab-typescript', npmBin, ['run', 'build']);
 }
 
 function printPluginFailureHint() {

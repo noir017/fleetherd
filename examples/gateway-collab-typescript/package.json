@@ -1,0 +1,21 @@
+{
+  "name": "fleetherd-gateway-plugin-collab-typescript",
+  "version": "0.1.0",
+  "description": "Collaborative TypeScript gateway plugin example for the Fleetherd Gateway Plugin v1 protocol",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "fleetherd-gateway-plugin-sdk": "file:../../sdk/typescript"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}
