@@ -9,7 +9,10 @@ import {
   type PluginLogLine,
 } from './frames.js';
 import {
+  CancelParamsSchema,
   PROTOCOL_ERROR_CODES,
+  PROTOCOL_METHODS,
+  PROTOCOL_TIMEOUTS_MS,
   type JsonRpcErrorObject,
   type JsonRpcErrorResponse,
   type JsonRpcNotification,
@@ -33,9 +36,21 @@ export class PluginRpcError extends Error {
   }
 }
 
-export type PluginRequestHandler = (request: JsonRpcRequest) => unknown | Promise<unknown>;
+export interface PluginRequestContext {
+  readonly signal: AbortSignal;
+}
+
+export type PluginRequestHandler = (
+  request: JsonRpcRequest,
+  context: PluginRequestContext
+) => unknown | Promise<unknown>;
 
 export type PluginNotificationHandler = (notification: JsonRpcNotification) => void | Promise<void>;
+
+export interface PluginRpcRequestOptions {
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
 
 export interface PluginRpcConnectionOptions {
   readonly stdout: Readable;
@@ -55,8 +70,11 @@ export interface PluginRpcConnectionOptions {
 
 interface PendingOutgoing {
   readonly id: RequestId;
+  readonly method: string;
   readonly promise: Promise<unknown>;
   settled: boolean;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  cleanupSignal: (() => void) | undefined;
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
 }
@@ -64,8 +82,33 @@ interface PendingOutgoing {
 interface PendingIncoming {
   readonly id: RequestId;
   readonly method: string;
+  readonly controller: AbortController;
 }
 
+// Node's setTimeout clamps values > 2^31-1 (and Infinity) to 1ms; cap at the 32-bit signed max.
+const MAX_TIMEOUT_MS = 0x7fffffff;
+
+function defaultTimeoutMs(method: string): number {
+  if (method === PROTOCOL_METHODS.initialize) return PROTOCOL_TIMEOUTS_MS.handshake;
+  if (method === PROTOCOL_METHODS.shutdown) return PROTOCOL_TIMEOUTS_MS.shutdown;
+  return PROTOCOL_TIMEOUTS_MS.defaultRequest;
+}
+
+function shouldSendTimeoutCancel(method: string): boolean {
+  return method !== PROTOCOL_METHODS.initialize && method !== PROTOCOL_METHODS.shutdown;
+}
+
+function isTimeoutAbortSignal(signal: AbortSignal): boolean {
+  const reason: unknown = signal.reason;
+  return typeof reason === 'object' && reason !== null && 'name' in reason && reason.name === 'TimeoutError';
+}
+
+function makeAbortError(signal: AbortSignal, method: string): PluginRpcError {
+  if (isTimeoutAbortSignal(signal)) {
+    return new PluginRpcError(PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT, `request timed out: ${method}`);
+  }
+  return new PluginRpcError(PROTOCOL_ERROR_CODES.REQUEST_CANCELLED, `request cancelled: ${method}`);
+}
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
     value !== null &&
@@ -79,8 +122,8 @@ function formatErrorDetail(err: unknown): string {
 }
 
 /**
- * Bidirectional JSON-RPC 2.0 request/response correlation over a plugin's frame transport.
- * Does not enforce handshake state, method dispatch, timeouts, or cancellation.
+ * Bidirectional JSON-RPC 2.0 request/response correlation over a plugin's frame transport,
+ * with request timeouts and cancellation. Does not enforce handshake state or method dispatch.
  */
 export class PluginRpcConnection {
   private readonly transport: PluginFrameTransport;
@@ -131,9 +174,28 @@ export class PluginRpcConnection {
     return this.pendingIncoming.size;
   }
 
-  request<TResult = unknown>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+  request<TResult = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    options?: PluginRpcRequestOptions
+  ): Promise<TResult> {
     if (this.isClosed) {
       return Promise.reject(this.makeClosedError());
+    }
+
+    const rawTimeoutMs = options?.timeoutMs ?? defaultTimeoutMs(method);
+    if (Number.isNaN(rawTimeoutMs) || rawTimeoutMs <= 0) {
+      return Promise.reject(
+        new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_REQUEST,
+          `invalid timeoutMs: ${rawTimeoutMs}`
+        )
+      );
+    }
+
+    const signal = options?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError(signal, method));
     }
 
     const id = this.allocateId();
@@ -155,22 +217,40 @@ export class PluginRpcConnection {
 
     const entry: PendingOutgoing = {
       id,
+      method,
       promise,
       settled: false,
+      timer: undefined,
+      cleanupSignal: undefined,
       resolve: (value) => {
         if (entry.settled) return;
         entry.settled = true;
+        this.cleanupOutgoing(entry);
         resolveFn(value as TResult);
       },
       reject: (reason) => {
         if (entry.settled) return;
         entry.settled = true;
+        this.cleanupOutgoing(entry);
         rejectFn(reason);
       },
     };
 
-    // Register before send(): a peer may reply synchronously or send() may trigger onClose().
+    // Register, start timer, and attach signal before send(): a peer may reply synchronously
+    // or send() may trigger onClose().
     this.pendingOutgoing.set(id, entry);
+    entry.timer = setTimeout(() => {
+      this.handleOutgoingTimeout(entry);
+    }, Math.min(rawTimeoutMs, MAX_TIMEOUT_MS));
+    if (signal) {
+      const onAbort = (): void => {
+        this.handleOutgoingAbort(entry, signal);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      entry.cleanupSignal = () => {
+        signal.removeEventListener('abort', onAbort);
+      };
+    }
 
     const frame: JsonRpcRequest =
       params !== undefined
@@ -179,7 +259,9 @@ export class PluginRpcConnection {
 
     const sendResult = this.transport.send(frame);
     if (!sendResult.ok) {
-      this.pendingOutgoing.delete(id);
+      if (this.pendingOutgoing.get(id) === entry) {
+        this.pendingOutgoing.delete(id);
+      }
       if (!entry.settled) {
         if (
           sendResult.error.code === 'frame_too_large' ||
@@ -210,6 +292,45 @@ export class PluginRpcConnection {
     const id = this.nextAutoId;
     this.nextAutoId += 1;
     return id;
+  }
+
+  private cleanupOutgoing(entry: PendingOutgoing): void {
+    if (entry.timer !== undefined) {
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+    }
+    if (entry.cleanupSignal !== undefined) {
+      entry.cleanupSignal();
+      entry.cleanupSignal = undefined;
+    }
+  }
+
+  private handleOutgoingTimeout(entry: PendingOutgoing): void {
+    if (entry.settled || this.isClosed || this.pendingOutgoing.get(entry.id) !== entry) return;
+    this.pendingOutgoing.delete(entry.id);
+    // Prevent unhandledRejection when a caller did not attach a handler to an in-flight request.
+    entry.promise.catch(() => {});
+    entry.reject(
+      new PluginRpcError(PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT, `request timed out: ${entry.method}`)
+    );
+    if (shouldSendTimeoutCancel(entry.method)) {
+      this.notify(PROTOCOL_METHODS.cancel, { id: entry.id, reason: 'timeout' });
+    }
+  }
+
+  private handleOutgoingAbort(entry: PendingOutgoing, signal: AbortSignal): void {
+    if (entry.settled || this.isClosed || this.pendingOutgoing.get(entry.id) !== entry) return;
+    this.pendingOutgoing.delete(entry.id);
+    const isTimeout = isTimeoutAbortSignal(signal);
+    // Prevent unhandledRejection when a caller did not attach a handler to an in-flight request.
+    entry.promise.catch(() => {});
+    entry.reject(makeAbortError(signal, entry.method));
+    if (!isTimeout || shouldSendTimeoutCancel(entry.method)) {
+      this.notify(PROTOCOL_METHODS.cancel, {
+        id: entry.id,
+        reason: isTimeout ? 'timeout' : 'caller_cancelled',
+      });
+    }
   }
 
   private makeClosedError(fallbackDetail?: string): PluginRpcError {
@@ -268,36 +389,45 @@ export class PluginRpcConnection {
       return;
     }
 
-    this.pendingIncoming.set(id, { id, method });
+    const entry: PendingIncoming = { id, method, controller: new AbortController() };
+    this.pendingIncoming.set(id, entry);
 
     let outcome: unknown;
     try {
-      outcome = this.onRequest(request);
+      outcome = this.onRequest(request, { signal: entry.controller.signal });
     } catch (err) {
-      this.finishIncomingError(id, method, err);
+      this.finishIncomingError(entry, err);
       return;
     }
 
     if (isPromiseLike(outcome)) {
       void Promise.resolve(outcome).then(
-        (value) => this.finishIncomingSuccess(id, method, value),
-        (err) => this.finishIncomingError(id, method, err)
+        (value) => this.finishIncomingSuccess(entry, value),
+        (err) => this.finishIncomingError(entry, err)
       );
       return;
     }
 
-    this.finishIncomingSuccess(id, method, outcome);
+    this.finishIncomingSuccess(entry, outcome);
   }
 
-  private finishIncomingSuccess(id: RequestId, method: string, value: unknown): void {
-    if (this.isClosed || !this.pendingIncoming.delete(id)) return;
+  private claimIncoming(entry: PendingIncoming): boolean {
+    if (this.isClosed || this.pendingIncoming.get(entry.id) !== entry) return false;
+    this.pendingIncoming.delete(entry.id);
+    return true;
+  }
+
+  private finishIncomingSuccess(entry: PendingIncoming, value: unknown): void {
+    if (!this.claimIncoming(entry)) return;
+    const { id, method } = entry;
     // JSON.stringify omits keys with undefined values, which would produce an invalid response frame.
     const result = value === undefined ? null : value;
     this.sendResponseWithFallback(id, method, { jsonrpc: '2.0', id, result });
   }
 
-  private finishIncomingError(id: RequestId, method: string, err: unknown): void {
-    if (this.isClosed || !this.pendingIncoming.delete(id)) return;
+  private finishIncomingError(entry: PendingIncoming, err: unknown): void {
+    if (!this.claimIncoming(entry)) return;
+    const { id, method } = entry;
     if (err instanceof PluginRpcError) {
       const errorObj: JsonRpcErrorObject =
         err.data !== undefined
@@ -339,6 +469,10 @@ export class PluginRpcConnection {
   }
 
   private handleIncomingNotification(notification: JsonRpcNotification): void {
+    if (notification.method === PROTOCOL_METHODS.cancel) {
+      this.handleIncomingCancel(notification);
+      return;
+    }
     if (!this.onNotification) return;
     try {
       const outcome = this.onNotification(notification);
@@ -354,6 +488,31 @@ export class PluginRpcConnection {
         `notification handler failed for ${notification.method}: ${formatErrorDetail(err)}`
       );
     }
+  }
+
+  private handleIncomingCancel(notification: JsonRpcNotification): void {
+    const parsed = CancelParamsSchema.safeParse(notification.params ?? {});
+    if (!parsed.success) {
+      this.emitLog('ignoring invalid protocol.cancel notification');
+      return;
+    }
+    const { id } = parsed.data;
+    const entry = this.pendingIncoming.get(id);
+    if (!entry) return;
+    this.pendingIncoming.delete(id);
+    const cancelError = new PluginRpcError(
+      PROTOCOL_ERROR_CODES.REQUEST_CANCELLED,
+      'Request cancelled'
+    );
+    this.transport.send({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: cancelError.code,
+        message: cancelError.message,
+      },
+    });
+    entry.controller.abort(cancelError);
   }
 
   private handleSuccessResponse(message: JsonRpcSuccessResponse): void {
@@ -393,14 +552,19 @@ export class PluginRpcConnection {
     this.closeDetail = event.detail;
 
     const closeError = this.makeClosedError();
-    const pending = [...this.pendingOutgoing.values()];
+    const outgoing = [...this.pendingOutgoing.values()];
+    const incoming = [...this.pendingIncoming.values()];
     this.pendingOutgoing.clear();
     this.pendingIncoming.clear();
 
-    for (const entry of pending) {
+    for (const entry of outgoing) {
       // Prevent unhandledRejection when a caller did not attach a handler to an in-flight request.
       entry.promise.catch(() => {});
       entry.reject(closeError);
+    }
+
+    for (const entry of incoming) {
+      entry.controller.abort(closeError);
     }
 
     if (this.onClose) {
