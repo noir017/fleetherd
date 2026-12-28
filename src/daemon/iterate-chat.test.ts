@@ -88,8 +88,8 @@ describe('the main agent, in the main topic', () => {
       expect.stringContaining('`iterate add`'),
       expect.stringContaining('only the agent doing the job'),
       expect.stringContaining('only the agent checking'),
-      ...Array(2).fill(expect.stringMatching(/^no: .*only as a command.*only the person can do it.*web page/)),
-      ...Array(4).fill(expect.stringMatching(/^no: .*only the person can take a job.*web page/)),
+      ...Array(4).fill(expect.stringMatching(/^no: .*only as a command.*only the person can do it.*web page/)),
+      ...Array(2).fill(expect.stringMatching(/^no: .*only the person can take a job.*web page/)),
     ]);
     expect(JSON.stringify(w.it)).toBe(before);
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { STATE_VERSION } from '../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
 import { CODE, DOCS, gate, git, JOB, LONG, picksOne, useWorlds, World } from './iterate-world.test-helpers.js';
 
@@ -242,8 +243,12 @@ it('is none of a state from before: every job there is checked', async () => {
   const file = path.join(w.root, 'config', 'iterate', `${w.id}.json`);
   const { settings, entries } = JSON.parse(fs.readFileSync(file, 'utf8')) as { settings: object; entries: object[] };
   expect([settings, ...entries].filter((x) => 'verify' in x || 'check' in x)).toEqual([]);
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"v": 4', '"v": 3'));
+  const now = fs.readFileSync(file, 'utf8');
+  const before = now.replace(`"v": ${STATE_VERSION}`, '"v": 3');
+  expect(before).not.toBe(now);
+  fs.writeFileSync(file, before);
   w.boot();
-  expect(w.it.v).toBe(5);
+  expect(w.it.v).toBe(STATE_VERSION);
+  expect(fs.readFileSync(`${file}.v3`, 'utf8')).toBe(before);
   expect((await detail(w)).entries.map((e) => e.check)).toEqual((await detail(w)).entries.map(() => ({ need: true, open: true })));
 }, LONG);
