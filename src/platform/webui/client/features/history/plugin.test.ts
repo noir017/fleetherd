@@ -724,4 +724,131 @@ describe('history built-in plugin', () => {
     editor.dispose();
     h.cleanup();
   });
+
+  it('highlights only the active hit message for same-session search hits across clicks, keyboard, redraws, and regular list', async () => {
+    const h = setupHistoryHarness({
+      '/api/history': {
+        enabled: true,
+        sessions: [
+          {
+            id: 10,
+            key: 'web#main#t10',
+            title: 'Multi-term chat',
+            agent: 'alpha',
+            platform: 'web',
+            lastAt: 1_700_000_030_000,
+            messages: 3,
+          },
+          {
+            id: 11,
+            key: 'web#main#t11',
+            title: 'Other chat',
+            agent: 'beta',
+            platform: 'web',
+            lastAt: 1_700_000_010_000,
+            messages: 2,
+          },
+        ],
+      },
+      '/api/history/search?q=hello%20First': {
+        enabled: true,
+        hits: [
+          {
+            session: 10,
+            message: 3,
+            at: 1_700_000_030_000,
+            title: 'Multi-term chat',
+            agent: 'alpha',
+            platform: 'web',
+            role: 'agent',
+            excerpt: 'First later hello',
+          },
+          {
+            session: 10,
+            message: 2,
+            at: 1_700_000_020_000,
+            title: 'Multi-term chat',
+            agent: 'alpha',
+            platform: 'web',
+            role: 'user',
+            excerpt: 'hello middle First',
+          },
+          {
+            session: 11,
+            message: 3,
+            at: 1_700_000_010_000,
+            title: 'Other chat',
+            agent: 'beta',
+            platform: 'web',
+            role: 'user',
+            excerpt: 'hello First other',
+          },
+        ],
+        more: false,
+      },
+    });
+
+    await h.manager.activate('history');
+    const view = h.registry.getView('history')!.component();
+    h.doc.getElementById('mount')!.appendChild(view.element);
+    view.init(undefined, makePanelInitCtx('history').ctx);
+    await flushPromises();
+
+    const activeHitKeys = () =>
+      Array.from(view.element.querySelectorAll<HTMLElement>('.hist-item.on')).map(
+        (el) => `${el.getAttribute('data-hist')}:${el.getAttribute('data-hist-msg') ?? ''}`,
+      );
+
+    const searchInput = view.element.querySelector<HTMLInputElement>('.wb-history-q')!;
+    searchInput.value = 'hello First';
+    view.element.querySelector<HTMLButtonElement>('.wb-history-go')!.click();
+    await flushPromises();
+
+    // Click hit #3 in session 10 -> only 10:3 is active
+    const initialRows = Array.from(view.element.querySelectorAll<HTMLElement>('[data-hist]'));
+    initialRows[0]!.click();
+    expect(activeHitKeys()).toEqual(['10:3']);
+
+    // Keyboard ArrowDown + Enter to hit #2 in session 10 -> only 10:2 is active
+    const rowsAfterClick = Array.from(view.element.querySelectorAll<HTMLElement>('[data-hist]'));
+    rowsAfterClick[0]!.focus();
+    rowsAfterClick[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    rowsAfterClick[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(activeHitKeys()).toEqual(['10:2']);
+
+    // List redraw (update + locale change + filter toggle) keeps only 10:2 active
+    view.update?.(undefined);
+    expect(activeHitKeys()).toEqual(['10:2']);
+    h.events.emit('locale.change', { locale: 'zh-CN' });
+    expect(activeHitKeys()).toEqual(['10:2']);
+    h.events.emit('locale.change', { locale: 'en' });
+    const alphaChip = view.element.querySelector<HTMLButtonElement>('[data-fb-group="agent"][data-fb-value="alpha"]')!;
+    alphaChip.click();
+    expect(activeHitKeys()).toEqual(['10:2']);
+    alphaChip.click();
+    expect(activeHitKeys()).toEqual(['10:2']);
+
+    // Multi-select checkboxes remain independent per hit row
+    const rowsForSelect = Array.from(view.element.querySelectorAll<HTMLElement>('[data-hist]'));
+    rowsForSelect[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    expect(rowsForSelect[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(rowsForSelect[1]!.getAttribute('aria-selected')).not.toBe('true');
+    expect(activeHitKeys()).toEqual(['10:2']);
+
+    // Opening via command switches active hit; opening without message does not light up multiple hits
+    await h.registry.commands.execute('history.open', { id: '10', message: 3 });
+    expect(activeHitKeys()).toEqual(['10:3']);
+    await h.registry.commands.execute('history.open', { id: '10' });
+    expect(activeHitKeys()).toEqual([]);
+
+    // Re-select hit 10:2, then clear search -> regular session list still highlights session 10
+    await h.registry.commands.execute('history.open', { id: '10', message: 2 });
+    expect(activeHitKeys()).toEqual(['10:2']);
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(activeHitKeys()).toEqual(['10:']);
+
+    view.dispose();
+    h.cleanup();
+  });
 });

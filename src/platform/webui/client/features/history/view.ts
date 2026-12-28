@@ -47,7 +47,7 @@ import {
 } from './helpers.js';
 
 export interface HistoryViewInstance extends HistoryPanelComponent {
-  setActiveId(id: string | null): void;
+  setActiveId(id: string | null, message?: number | null): void;
   refresh(): void;
   refreshLocale(): void;
 }
@@ -61,6 +61,7 @@ interface HistoryViewState {
   query: string;
   seq: number;
   activeId: string | null;
+  activeMessage: number | null;
   disabledLibrary: boolean;
   loading: boolean;
   copyTimers: Set<ReturnType<typeof setTimeout>>;
@@ -93,14 +94,33 @@ function renderSessionRow(s: HistoryPanelSession, activeId: string | null, icons
   );
 }
 
-function renderHitRow(h: HistoryPanelHit, activeId: string | null, icons: HistoryIcons): string {
+function isHistoryRowActive(
+  sessionId: string | number,
+  messageId: number | null,
+  activeId: string | null,
+  activeMessage: number | null,
+  isHitRow: boolean,
+): boolean {
+  if (activeId === null || String(sessionId) !== activeId) return false;
+  if (!isHitRow) return true;
+  return activeMessage === messageId;
+}
+
+function renderHitRow(
+  h: HistoryPanelHit,
+  activeId: string | null,
+  activeMessage: number | null,
+  icons: HistoryIcons,
+): string {
   const agent = h.agent || '';
   const badge = agent ? `<span class="${historyAgentClass(agent)}">${text(agent)}</span>` : '';
   const metaBits = [h.platform || tr('history.unknown')];
   const shortTime = formatHistoryShortTime(h.at);
-  const msgAttr = Number.isInteger(h.message) && h.message > 0 ? ` data-hist-msg="${text(h.message)}"` : '';
+  const hitMsg = parseHistoryMessageId(h.message) ?? null;
+  const msgAttr = hitMsg !== null ? ` data-hist-msg="${text(hitMsg)}"` : '';
+  const isOn = isHistoryRowActive(h.session, hitMsg, activeId, activeMessage, true);
   return (
-    `<div class="hist-item${activeId !== null && String(h.session) === activeId ? ' on' : ''}"` +
+    `<div class="hist-item${isOn ? ' on' : ''}"` +
     ` data-hist="${text(h.session)}"${msgAttr} data-hist-title="${text(h.title || '')}" title="${text(formatHistoryTime(h.at))}" role="button" tabindex="0">` +
     `<div class="hist-top"><div class="hist-title">${text(h.title || tr('history.untitled'))}</div>` +
     `<span class="hist-age">${text(shortTime)}</span>${renderCopyButton(h.title, h.session, icons)}</div>` +
@@ -141,6 +161,7 @@ class HistoryViewPanel implements HistoryViewInstance {
     query: '',
     seq: 0,
     activeId: null,
+    activeMessage: null,
     disabledLibrary: false,
     loading: false,
     copyTimers: new Set(),
@@ -392,7 +413,9 @@ class HistoryViewPanel implements HistoryViewInstance {
       this.listEl.innerHTML = `<div class="skills-empty">${text(tr('history.noMatches', { query: this.state.query }))}</div>`;
       this.countEl.textContent = '';
     } else {
-      this.listEl.innerHTML = visibleHits.map((h) => renderHitRow(h, this.state.activeId, icons)).join('');
+      this.listEl.innerHTML = visibleHits
+        .map((h) => renderHitRow(h, this.state.activeId, this.state.activeMessage, icons))
+        .join('');
       const countStr = `${visibleHits.length}${this.state.moreHits ? '+' : ''}`;
       this.countEl.textContent = tr(
         visibleHits.length === 1 && !this.state.moreHits ? 'history.matchOne' : 'history.matchMany',
@@ -556,6 +579,7 @@ class HistoryViewPanel implements HistoryViewInstance {
     const title = row.getAttribute('data-hist-title') || undefined;
     const message = parseHistoryMessageId(row.getAttribute('data-hist-msg'));
     this.state.activeId = id;
+    this.state.activeMessage = message ?? null;
     this.paintList();
     this.onOpen({
       id,
@@ -584,10 +608,18 @@ class HistoryViewPanel implements HistoryViewInstance {
     this.searchInput.focus();
   }
 
-  setActiveId(id: string | null): void {
+  setActiveId(id: string | null, message: number | null = null): void {
+    const normalizedMsg = id === null ? null : (parseHistoryMessageId(message) ?? null);
     this.state.activeId = id;
+    this.state.activeMessage = normalizedMsg;
+    const isHitList = Boolean(this.state.query);
     for (const row of this.listEl.querySelectorAll('[data-hist]')) {
-      row.classList.toggle('on', id !== null && row.getAttribute('data-hist') === id);
+      const rowSession = row.getAttribute('data-hist');
+      const rowMsg = parseHistoryMessageId(row.getAttribute('data-hist-msg')) ?? null;
+      const on =
+        rowSession !== null &&
+        isHistoryRowActive(rowSession, rowMsg, id, normalizedMsg, isHitList);
+      row.classList.toggle('on', on);
     }
   }
 
