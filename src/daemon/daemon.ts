@@ -86,6 +86,7 @@ import { ExternalMcp } from './external-mcp.js';
 import { ExternalTopics } from './external-topics.js';
 import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
 import { PluginTopicManager } from './plugins/topics.js';
+import { PluginCardManager } from './plugins/cards.js';
 import { PluginScopeGrantManager } from './plugins/scope-grants.js';
 import type { TurnEnd } from './turn-runner.js';
 import { packageVersion } from '../remote/binaries.js';
@@ -374,6 +375,18 @@ export class Daemon {
                   };
                 },
               }),
+            createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName }) =>
+              new PluginCardManager({
+                stateFile: path.join(configDir(), 'plugin-cards.json'),
+                store,
+                platforms: this.platforms,
+                eventBus,
+                isPluginEnabled,
+                isPluginReady,
+                pluginDisplayName,
+                clock,
+                isUserAllowed,
+              }),
           }
         : {}),
     });
@@ -656,6 +669,7 @@ export class Daemon {
       .configure()
       .catch((e: Error) => console.error(`[external-mcp] ⚠️  not listening: ${e.message}`));
     this.plugins.configure(this.config);
+    void this.plugins.cards()?.restore();
     // Before the turns cut off or carried on are dealt with: how they end is what the parents are owed.
     if (this.carriedDelegation) {
       this.delegation.restore(this.carriedDelegation);
@@ -1123,6 +1137,7 @@ export class Daemon {
   private onButton(ev: ButtonInteraction): void {
     if (this.plugins.scopeGrants().onButton(ev)) return;
     if (this.plugins.topics()?.onButton(ev)) return;
+    if (this.plugins.cards()?.onButton(ev)) return;
     this.menus.onButton(ev);
   }
 

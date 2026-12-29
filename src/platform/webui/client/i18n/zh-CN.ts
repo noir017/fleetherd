@@ -705,4 +705,12 @@ export const zhCN = {
   'topics.groupPinned': '置顶',
   'topic.pinnedTitle': '由插件 {plugin} 置顶',
   'topic.pluginInactive': '插件已停用（{plugin}）',
+  'msg.pluginCardSubmit': '提交',
+  'msg.pluginCardCancel': '取消',
+  'msg.pluginCardResolved': '已处理',
+  'msg.pluginCardDismissed': '已关闭',
+  'msg.pluginCardExpired': '已过期',
+  'msg.pluginCardUnavailable': '不可用',
+  'msg.pluginCardUnavailableHint': '该插件当前已停用。',
+  'msg.pluginCardInactive': '当前无法操作。',
 } as const satisfies Record<MessageKey, string>;

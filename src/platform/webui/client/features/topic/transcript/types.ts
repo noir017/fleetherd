@@ -1,4 +1,4 @@
-import type { ElicitField, FormValues, SubagentEnd } from '../../../../../../types.js';
+import type { ElicitField, FormValues, PluginCard, SubagentEnd } from '../../../../../../types.js';
 import type { LaunchGroup, OfflineMachine } from '../../../components/agentpicker/types.js';
 import type { WorkdirScreen } from '../../../components/workdirpicker/types.js';
 
@@ -80,6 +80,7 @@ export interface TranscriptMessage {
   readonly workdir?: WorkdirScreen;
   readonly handoff?: HandoffAction;
   readonly ask?: AskCard;
+  readonly pluginCard?: PluginCard;
   reactions?: string[];
   readonly quote?: MessageQuote;
   readonly file?: MessageFile;
