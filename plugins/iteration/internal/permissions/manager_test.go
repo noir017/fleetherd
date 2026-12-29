@@ -529,3 +529,36 @@ func TestARequestNobodyAnsweredIsNeverRecordedAsApproved(t *testing.T) {
 		})
 	}
 }
+
+// The person answers while the plugin starts: it finds nothing pending any more, and then hears the answer. That is what
+// is written down. What the gateway tells later about a request that has its answer changes nothing.
+func TestAnAnswerThatWasOnItsWayWhileThePluginStartedCounts(t *testing.T) {
+	ctx := context.Background()
+	for outcome, want := range map[gatewayplugin.TopicPermissionOutcome]store.PermissionWaitStatus{
+		gatewayplugin.TopicPermissionOutcomeApproved: store.PermissionWaitApproved,
+		gatewayplugin.TopicPermissionOutcomeDenied:   store.PermissionWaitDenied,
+	} {
+		st := openTestStore(t)
+		topics := newFakeTopicsClient()
+		seedRunningAttempt(t, st, "iter-1", "T1", "web:t:main:th-1")
+		mgr := NewManager(Dependencies{Store: st, Topics: topics, Now: func() int64 { return 50_000 }})
+		if err := mgr.HandlePermissionWaiting(ctx, gatewayplugin.TopicPermissionPending{RequestID: "p", TopicID: "web:t:main:th-1", Summary: "Bash: make", AskedAt: 10_000, ExpiresAt: 610_000}); err != nil {
+			t.Fatal(err)
+		}
+		topics.topics["web:t:main:th-1"] = gatewayplugin.GetTopicResult{Topic: gatewayplugin.TopicSummary{TopicID: "web:t:main:th-1", Busy: true}}
+		if _, err := mgr.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		tell := func(o gatewayplugin.TopicPermissionOutcome) {
+			t.Helper()
+			if err := mgr.HandlePermissionResolved(ctx, gatewayplugin.TopicPermissionResolution{RequestID: "p", TopicID: "web:t:main:th-1", Outcome: o, AskedAt: 10_000, ResolvedAt: 49_000}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := mgr.Get(ctx, "p"); err != nil || got.Status != want {
+				t.Fatalf("answered %s, on record %s, %v", outcome, got.Status, err)
+			}
+		}
+		tell(outcome)
+		tell(gatewayplugin.TopicPermissionOutcomeCancelled)
+	}
+}
