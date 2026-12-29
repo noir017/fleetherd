@@ -101,18 +101,30 @@ func (a *App) onVerificationPassedForAcceptance(ctx context.Context, ev verifica
 }
 
 func (a *App) wakeSchedulerAfterAccept(ctx context.Context, iterationID, taskID, reason string) {
-	schedMgr, err := a.SchedulerManager()
-	if err != nil {
-		return
+	st, sErr := a.Store()
+	hasProfile := false
+	if sErr == nil {
+		if _, ok, pErr := st.GetRunProfile(ctx, iterationID); pErr == nil && ok {
+			hasProfile = true
+		}
 	}
-	if _, err := schedMgr.Wake(ctx, scheduler.WakeRequest{
-		IterationID: iterationID,
-		Reason:      reason,
-	}); err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] scheduler wake after accept (%s/%s) failed: %v\n",
-			iterationID, taskID, err)
+	if hasProfile {
+		if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
+			if _, err := rpMgr.Evaluate(ctx, iterationID, reason); err != nil {
+				_, _ = fmt.Fprintf(a.logger, "[iteration] runprofile evaluate after accept (%s/%s) failed: %v\n",
+					iterationID, taskID, err)
+			}
+		}
+	} else if schedMgr, err := a.SchedulerManager(); err == nil {
+		if _, err := schedMgr.Wake(ctx, scheduler.WakeRequest{
+			IterationID: iterationID,
+			Reason:      reason,
+		}); err != nil {
+			_, _ = fmt.Fprintf(a.logger, "[iteration] scheduler wake after accept (%s/%s) failed: %v\n",
+				iterationID, taskID, err)
+		}
 	}
-	if st, sErr := a.Store(); sErr == nil {
+	if sErr == nil {
 		latestSeq, _ := st.LatestEventSeq(ctx)
 		_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
 			"reason":      "task.accepted",

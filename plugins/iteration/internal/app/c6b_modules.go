@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -161,6 +162,15 @@ func (a *App) handleC6bAssessGoal(ctx context.Context, req *gatewayplugin.Sessio
 	res, err := mgr.HandleAssessGoal(ctx, req.Params, req.Context)
 	if err != nil {
 		return nil, mapC6bError(err)
+	}
+	if res.GoalAchieved && res.IterationID != "" {
+		go func(iterID string) {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
+				_, _ = rpMgr.Evaluate(bgCtx, iterID, "goal_achieved")
+			}
+		}(res.IterationID)
 	}
 	return res, nil
 }

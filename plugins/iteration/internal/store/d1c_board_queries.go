@@ -278,3 +278,17 @@ func (s *Store) GetIterationMainTopicID(ctx context.Context, iterationID string)
 	}
 	return ""
 }
+
+// GetIterationLatestAttemptTopicID returns the most recent owned task attempt topicId for an iteration.
+func (s *Store) GetIterationLatestAttemptTopicID(ctx context.Context, iterationID string) string {
+	var topicID string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT topic_id FROM attempt_sessions
+		WHERE iteration_id = ? AND topic_id != ''
+		ORDER BY updated_at DESC LIMIT 1
+	`, iterationID).Scan(&topicID)
+	if err == nil && strings.TrimSpace(topicID) != "" {
+		return strings.TrimSpace(topicID)
+	}
+	return ""
+}

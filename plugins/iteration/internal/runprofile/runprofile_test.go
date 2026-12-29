@@ -745,3 +745,37 @@ func TestHumanPausedAndTerminatedIsolation(t *testing.T) {
 		t.Fatalf("terminated iteration must never revive on new task, got %v", err)
 	}
 }
+
+func TestOnCompletedNotifiesExactlyOnce(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC))
+	notifyCount := 0
+	var notifiedReason string
+	h.profMgr.onCompleted = func(_ context.Context, _ domain.Iteration, summary CompletionSummary) {
+		notifyCount++
+		notifiedReason = summary.StopReason
+	}
+
+	seedDraftIteration(t, ctx, h.st, "iter-notify", "", false)
+	addTask(t, ctx, h.st, "iter-notify", "T1", domain.SourceManual, domain.TaskAccepted)
+	if _, err := h.profMgr.ApplyPreset(ctx, "iter-notify", PresetChecklist, nil); err != nil {
+		t.Fatalf("apply preset: %v", err)
+	}
+	res, err := h.profMgr.StartIteration(ctx, StartRequest{IterationID: "iter-notify", Actor: "human:alice"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if res.Status != domain.IterationCompleted {
+		t.Fatalf("expected completed, got %s", res.Status)
+	}
+	if notifyCount != 1 || notifiedReason != StopReasonQueueDrained {
+		t.Fatalf("expected 1 notification (%s), got count=%d reason=%s", StopReasonQueueDrained, notifyCount, notifiedReason)
+	}
+	// Re-evaluating must not trigger a second notification.
+	if _, err := h.profMgr.Evaluate(ctx, "iter-notify", "recheck"); err != nil {
+		t.Fatalf("re-evaluate: %v", err)
+	}
+	if notifyCount != 1 {
+		t.Fatalf("expected notification count to remain 1, got %d", notifyCount)
+	}
+}
