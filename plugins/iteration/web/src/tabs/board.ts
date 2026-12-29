@@ -19,7 +19,7 @@ import { landingHoldText } from '../core/landing-hold.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext, TabHandle } from '../core/types.js';
 import { waitReasonText } from '../core/wait-reason.js';
-import { columnLabel, triggerLabel, waitingKindLabel } from './board/labels.js';
+import { columnLabel, extraTriggerLabels, waitingKindLabel } from './board/labels.js';
 import { registerLifecycleDetailActions, rememberIterationMainTopic } from './board/lifecycle.js';
 import { ensureBoardStyles } from './board/styles.js';
 import { openTaskDetailDialog } from './board/task-detail.js';
@@ -281,6 +281,8 @@ registerTab({
       const isWaitingCol = card.column === 'waiting_human';
       const isRejectOpen = inlineRejectTaskId === card.id;
       const isBusy = busyTaskId === card.id;
+      const summaryText = card.waitingSummary ? waitReasonText(card.waitingSummary, t) : '';
+      const triggerTags = isWaitingCol ? extraTriggerLabels(card.waitingTriggers, summaryText, t, 2) : [];
 
       return ui.html`
         <article
@@ -309,7 +311,7 @@ registerTab({
               ? ui.html`
                   <div class="iter-task-waiting-box">
                     <div><strong>${waitingKindLabel(card.waitingKind, t)}</strong></div>
-                    ${card.waitingSummary ? ui.html`<div>${waitReasonText(card.waitingSummary, t)}</div>` : ui.nothing}
+                    ${summaryText ? ui.html`<div>${summaryText}</div>` : ui.nothing}
                   </div>
                 `
               : ui.nothing}
@@ -326,7 +328,7 @@ registerTab({
                 ? ui.html`<span>· ${t('board.badgeFiles', { n: card.changedFileCount ?? 0 })}</span>`
                 : ui.nothing}
             </div>
-            ${card.needsRecheck || card.humanConfirmMarked || (card.waitingTriggers?.length ?? 0) > 0
+            ${card.needsRecheck || card.humanConfirmMarked || triggerTags.length > 0
               ? ui.html`
                   <div class="iter-chip-row">
                     ${card.needsRecheck
@@ -335,11 +337,7 @@ registerTab({
                     ${card.humanConfirmMarked
                       ? ui.renderTag({ label: t('board.badgeHumanCheck'), tone: 'warn' })
                       : ui.nothing}
-                    ${isWaitingCol && card.waitingTriggers
-                      ? card.waitingTriggers.slice(0, 2).map((tr) =>
-                          ui.renderTag({ label: triggerLabel(tr, t), tone: 'warn' }),
-                        )
-                      : ui.nothing}
+                    ${triggerTags.map((label) => ui.renderTag({ label, tone: 'warn' }))}
                   </div>
                 `
               : ui.nothing}

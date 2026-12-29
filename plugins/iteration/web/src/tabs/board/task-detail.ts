@@ -5,10 +5,10 @@ import {
 import { waitReasonText } from '../../core/wait-reason.js';
 import type { PageContext } from '../../core/types.js';
 import {
+  extraTriggerLabels,
   roleLabel,
   taskStatusLabel,
   taskStatusTone,
-  triggerLabel,
   verifyOutcomeLabel,
   verifyOutcomeTone,
   waitingKindLabel,
@@ -144,16 +144,20 @@ export function openTaskDetailDialog(
                 <h4 class="iter-detail-sec-title">${t('board.detailWaitingDecision')}</h4>
                 <div class="iter-task-waiting-box">
                   <div><strong>${waitingKindLabel(d.waitingKind, t)}</strong></div>
-                  ${d.waitingSummary ? ui.html`<div>${waitReasonText(d.waitingSummary, t)}</div>` : ui.nothing}
-                  ${d.waitingTriggers && d.waitingTriggers.length > 0
-                    ? ui.html`
-                        <div class="iter-chip-row" style="margin-top:6px">
-                          ${d.waitingTriggers.map((tr) =>
-                            ui.renderTag({ label: triggerLabel(tr, t), tone: 'warn' }),
-                          )}
-                        </div>
-                      `
-                    : ui.nothing}
+                  ${(() => {
+                    const summaryText = d.waitingSummary ? waitReasonText(d.waitingSummary, t) : '';
+                    const triggerTags = extraTriggerLabels(d.waitingTriggers, summaryText, t);
+                    return ui.html`
+                      ${summaryText ? ui.html`<div>${summaryText}</div>` : ui.nothing}
+                      ${triggerTags.length > 0
+                        ? ui.html`
+                            <div class="iter-chip-row" style="margin-top:6px">
+                              ${triggerTags.map((label) => ui.renderTag({ label, tone: 'warn' }))}
+                            </div>
+                          `
+                        : ui.nothing}
+                    `;
+                  })()}
                 </div>
                 <div class="iter-detail-action-row">
                   ${d.canAccept

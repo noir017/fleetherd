@@ -86,23 +86,31 @@ export function waitingKindLabel(kind: string | undefined, t: TranslateFn): stri
 
 export function triggerLabel(trigger: ConfirmationTrigger, t: TranslateFn): string {
   if (trigger.detail && trigger.detail.trim()) {
-    return waitReasonText(trigger.detail, t);
+    const raw = trigger.code ? `${trigger.code}: ${trigger.detail.trim()}` : trigger.detail.trim();
+    return waitReasonText(raw, t);
   }
-  switch (trigger.code) {
-    case 'manual_mark':
-    case 'human_override':
-      return t('board.triggerManualMark');
-    case 'high_risk':
-      return t('board.triggerHighRisk');
-    case 'verifier_request':
-      return t('board.triggerVerifierRequest');
-    case 'policy_always':
-      return t('board.triggerPolicyAlways');
-    case 'out_of_scope':
-      return t('board.triggerOutOfScope');
-    default:
-      return t('board.triggerOther');
+  if (trigger.code && trigger.code.trim()) {
+    return waitReasonText(trigger.code.trim(), t);
   }
+  return t('board.triggerOther');
+}
+
+/** Deduplicated trigger labels excluding any already shown in waitingSummary. */
+export function extraTriggerLabels(
+  triggers: readonly ConfirmationTrigger[] | undefined,
+  summaryText: string,
+  t: TranslateFn,
+  limit?: number,
+): string[] {
+  if (!triggers || triggers.length === 0) return [];
+  const out: string[] = [];
+  for (const tr of triggers) {
+    const label = triggerLabel(tr, t);
+    if (!label || label === summaryText || out.includes(label)) continue;
+    out.push(label);
+    if (limit !== undefined && out.length >= limit) break;
+  }
+  return out;
 }
 
 export function roleLabel(role: string, t: TranslateFn): string {
