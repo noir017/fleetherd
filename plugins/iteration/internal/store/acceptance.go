@@ -134,6 +134,7 @@ type AcceptanceRecord struct {
 	DecidedBy            string              `json:"decidedBy,omitempty"`
 	DecidedAt            int64               `json:"decidedAt,omitempty"`
 	Reason               string              `json:"reason,omitempty"`
+	HumanReason          string              `json:"humanReason,omitempty"` // the person's own, where Reason says why the landing failed
 	TriggersJSON         string              `json:"triggersJson"`
 	ArtifactManifestHash string              `json:"artifactManifestHash,omitempty"`
 	ArtifactSnapshotJSON string              `json:"artifactSnapshotJson"`
@@ -599,14 +600,14 @@ func (s *Store) CreateAcceptanceRecord(
 				policy_mode, status, decision_source, decided_by, decided_at, reason,
 				triggers_json, artifact_manifest_hash, artifact_snapshot_json, changed_files_json,
 				landing_status, landing_detail, landing_next, invalidated_reason, invalidated_by, invalidated_at,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				created_at, updated_at, human_reason
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			rec.IterationID, rec.TaskID, rec.AcceptanceNo, rec.AttemptNo, rec.VerificationNo, string(rec.VerificationOutcome),
 			string(rec.PolicyMode), string(rec.Status), rec.DecisionSource, rec.DecidedBy, rec.DecidedAt, rec.Reason,
 			rec.TriggersJSON, rec.ArtifactManifestHash, rec.ArtifactSnapshotJSON, rec.ChangedFilesJSON,
 			rec.LandingStatus, rec.LandingDetail, string(rec.LandingNext), rec.InvalidatedReason, rec.InvalidatedBy, rec.InvalidatedAt,
-			rec.CreatedAt, rec.UpdatedAt,
+			rec.CreatedAt, rec.UpdatedAt, rec.HumanReason,
 		)
 		if err != nil {
 			return fmt.Errorf("insert acceptance_record: %w", err)
@@ -699,7 +700,7 @@ func scanAcceptanceRecord(row interface{ Scan(dest ...any) error }) (AcceptanceR
 		&mode, &status, &rec.DecisionSource, &rec.DecidedBy, &rec.DecidedAt, &rec.Reason,
 		&rec.TriggersJSON, &rec.ArtifactManifestHash, &rec.ArtifactSnapshotJSON, &rec.ChangedFilesJSON,
 		&rec.LandingStatus, &rec.LandingDetail, &rec.LandingNext, &rec.InvalidatedReason, &rec.InvalidatedBy, &rec.InvalidatedAt,
-		&rec.CreatedAt, &rec.UpdatedAt,
+		&rec.CreatedAt, &rec.UpdatedAt, &rec.HumanReason,
 	)
 	if err != nil {
 		return AcceptanceRecord{}, err
@@ -715,7 +716,7 @@ const acceptanceRecordSelectColumns = `
 	policy_mode, status, decision_source, decided_by, decided_at, reason,
 	triggers_json, artifact_manifest_hash, artifact_snapshot_json, changed_files_json,
 	landing_status, landing_detail, landing_next, invalidated_reason, invalidated_by, invalidated_at,
-	created_at, updated_at
+	created_at, updated_at, human_reason
 `
 
 func (s *Store) GetAcceptanceRecord(ctx context.Context, iterationID, taskID string, acceptanceNo int) (AcceptanceRecord, error) {

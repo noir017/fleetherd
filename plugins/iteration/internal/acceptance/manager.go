@@ -617,6 +617,9 @@ func (m *Manager) beginHumanAccept(ctx context.Context, req *HumanAcceptRequest)
 	if !isHumanActor(req.Actor) {
 		return h, fmt.Errorf("%w: only a human may accept a task waiting for human confirmation", ErrHumanActorRequired)
 	}
+	if err := m.notOver(ctx, req.IterationID); err != nil {
+		return h, err
+	}
 	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 	if err != nil {
 		return h, err
@@ -636,6 +639,15 @@ func (m *Manager) beginHumanAccept(ctx context.Context, req *HumanAcceptRequest)
 		h.fresh = verification.FreshnessResult{Outcome: run.Outcome, Run: &run}
 	}
 	return h, nil
+}
+
+// notOver refuses what would be decided about an iteration the person has terminated: nothing of it is landed any more.
+func (m *Manager) notOver(ctx context.Context, iterationID string) error {
+	it, err := m.store.GetIteration(ctx, iterationID)
+	if err == nil && it.Status == domain.IterationTerminated {
+		err = ErrIterationTerminated
+	}
+	return err
 }
 
 // checkHumanAcceptLocked ties the accept to what was handed in. A result means the task is accepted already.
@@ -837,6 +849,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 				DecisionSource:       "landing_hook",
 				DecidedBy:            req.Actor,
 				Reason:               detail,
+				HumanReason:          req.Reason,
 				TriggersJSON:         "[]",
 				ArtifactManifestHash: manifestHash,
 				ArtifactSnapshotJSON: snapshotJSON,
@@ -940,6 +953,9 @@ func (m *Manager) HumanReject(ctx context.Context, req HumanRejectRequest) (*Pro
 	err := func() error {
 		defer m.lockTask(req.IterationID, req.TaskID)()
 
+		if err := m.notOver(ctx, req.IterationID); err != nil {
+			return err
+		}
 		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 		if err != nil {
 			return err
