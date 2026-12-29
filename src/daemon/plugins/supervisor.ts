@@ -44,6 +44,10 @@ import {
   registerServicesCallCapability,
 } from './service-calls.js';
 import {
+  type PluginTopicManager,
+  registerTopicsManageCapability,
+} from './topics.js';
+import {
   PluginServiceEvents,
   registerServicesProvideCapability,
 } from './service-events.js';
@@ -141,6 +145,11 @@ export interface GatewayPluginSupervisorOptions {
   readonly serviceCaller?: PluginServiceCaller;
   readonly serviceEvents?: PluginServiceEvents;
   readonly workspaceService?: PluginWorkspaceService;
+  readonly topics?: PluginTopicManager;
+  readonly createTopics?: (ctx: {
+    readonly eventBus: PluginEventBus;
+    readonly isPluginReady: (pluginId: string) => boolean;
+  }) => PluginTopicManager;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
   readonly clock?: PluginLauncherClock;
@@ -437,6 +446,7 @@ export class GatewayPluginSupervisor {
   private readonly serviceCaller: PluginServiceCaller;
   private readonly serviceEventManager: PluginServiceEvents;
   private readonly workspaceService: PluginWorkspaceService;
+  private readonly topicManager: PluginTopicManager | undefined;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -523,6 +533,12 @@ export class GatewayPluginSupervisor {
         redact: this.redact,
         clock: () => this.clock.now(),
       });
+    this.topicManager =
+      options.topics ??
+      options.createTopics?.({
+        eventBus: this.eventBus,
+        isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+      });
     this.registry = this.initRegistry(options.registry);
   }
 
@@ -565,6 +581,9 @@ export class GatewayPluginSupervisor {
     registerServicesProvideCapability(registry, this.serviceEventManager);
     registerWorkspaceFilesCapability(registry, this.workspaceService);
     registerWorkspaceExecCapability(registry, this.workspaceService);
+    if (this.topicManager) {
+      registerTopicsManageCapability(registry, this.topicManager);
+    }
     return registry;
   }
 
@@ -594,6 +613,10 @@ export class GatewayPluginSupervisor {
 
   services(): PluginServiceCatalog {
     return this.serviceCatalog;
+  }
+
+  topics(): PluginTopicManager | undefined {
+    return this.topicManager;
   }
 
   serviceCalls(): PluginServiceCaller {
@@ -725,6 +748,7 @@ export class GatewayPluginSupervisor {
     this.stopped = true;
     this.pendingDesired = undefined;
     this.cancelAllRetryTimers();
+    this.topicManager?.dispose();
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {
       this.logStore.flush();
