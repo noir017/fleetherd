@@ -77,6 +77,7 @@ import {
 import {
   killChildProcess,
   resolveConversationCwd,
+  sessionDirectory,
   trimReason,
   watchRemoteLink,
   type AgentChild,
@@ -861,9 +862,10 @@ class AcpSession implements AgentSession {
   private async startSession(sessionToken: string, topic?: string): Promise<void> {
     if (this.active) return;
 
-    this.cwd = resolveConversationCwd(this.def, this.conversationId, this.store);
+    const { cwd, owned } = sessionDirectory(this.def, this.conversationId, this.store);
+    this.cwd = cwd;
     const provisions = provisionsFor(this.def, this.provisions);
-    const placed = await placeOnHost(this.def, this.cwd, provisions);
+    const placed = await placeOnHost(this.def, this.cwd, provisions, owned);
     if (placed) this.cwd = placed.cwd;
     const place = placed?.place;
 

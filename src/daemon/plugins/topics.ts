@@ -24,10 +24,11 @@ import type {
   PermissionAnswer,
   TurnUsage,
 } from '../../types.js';
-import { turnFailureReason } from '../agent.js';
+import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js';
 import type {
   ConversationRecord,
   ConversationStore,
+  ManagedTopicDefect,
   ManagedTopicRecord,
   ManagedTopicRole,
   ManagedTopicVisibility,
@@ -159,6 +160,8 @@ export interface PluginTopicSummary {
   readonly pinned?: boolean;
   readonly visibility: ManagedTopicVisibility;
   readonly busy: boolean;
+  /** Nobody works there: `topics.open` or `topics.ensure` under its key makes it whole, in its place. */
+  readonly broken?: ManagedTopicDefect;
   readonly controlStatus: ManagedTopicControlStatus;
   readonly pausedBy?: ManagedTopicControlActor;
   readonly pausedAll: boolean;
@@ -291,8 +294,22 @@ export interface PluginTopicManagerDeps {
     model?: string;
     effort?: string;
     queue?: boolean;
+    assertOpen?: () => void;
   }) => Promise<'started' | 'joined' | 'queued'>;
-  readonly closeManagedSession: (key: ConversationId) => void;
+  /** Why a topic cannot be worked in (ConversationRegistry.managedDefect). */
+  readonly defectOf?: (key: ConversationId) => ManagedTopicDefect | undefined;
+  readonly mendManagedTopic?: (opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    agentId: string;
+    managed: ManagedTopicRecord;
+    cwd?: string;
+    model?: string;
+    effort?: string;
+  }) => Promise<void>;
+  /** `undelivered`: a message waited there, and no turn had begun for it, so no turn's end told of it. */
+  readonly closeManagedSession: (key: ConversationId) => { undelivered: boolean } | void;
   readonly stopManagedTopic?: (
     key: ConversationId,
     opts?: { stopRunning?: boolean; stopBackground?: boolean; dropAll?: boolean }
@@ -326,11 +343,23 @@ export interface PluginTopicManagerDeps {
   ) => { ok: true; tools: string[] } | { ok: false; error: string };
 }
 
+type ConfirmationOutcome = 'approved' | 'declined' | 'timeout' | 'withdrawn';
+
+const CONFIRMATION_STATUS: Readonly<Record<ConfirmationOutcome, string>> = {
+  approved: '✓ Started',
+  declined: '✕ Cancelled',
+  timeout: '⏱ Confirmation timed out',
+  withdrawn: '✕ No longer needed',
+};
+
 interface PendingConfirmation {
   readonly confirmId: string;
   readonly platform: string;
+  readonly pluginId: string;
+  /** The session it asks about. */
+  readonly key: string;
   readonly grantId?: string;
-  readonly resolve: (approved: boolean) => void;
+  readonly resolve: (outcome: ConfirmationOutcome) => void;
   readonly cancelTimer: () => void;
   settled: boolean;
 }
@@ -667,6 +696,8 @@ export class PluginTopicManager {
   private readonly pendingInbounds = new Map<ConversationId, PendingInboundItem[]>();
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
+  /** How often each topic was closed: a send that sees it change is refused, not delivered into a closed topic. */
+  private readonly closings = new Map<ConversationId, number>();
   private readonly pendingPermissionByTopic = new Map<ConversationId, TopicPermissionPending>();
   private readonly controlListeners = new Set<() => void>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
@@ -680,6 +711,10 @@ export class PluginTopicManager {
     this.humanVisibilityHoldMs = deps.humanVisibilityHoldMs ?? DEFAULT_HUMAN_VISIBILITY_HOLD_MS;
     this.pauseStore = new PluginPauseStore(deps.controlStateFile);
     this.registerEventSource();
+    for (const { conversationId, record } of deps.store.listManaged()) {
+      const defect = deps.defectOf?.(conversationId);
+      if (defect) console.warn(`[topics] ${conversationId}: nobody works in this topic of "${record.managed?.pluginId}" until it opens it again: ${defect}`);
+    }
     this.unsubGrantRevoked = deps.onGrantRevoked?.((grantId) => {
       this.cancelPendingForGrant(grantId);
     });
@@ -726,8 +761,10 @@ export class PluginTopicManager {
     const controlStatus = controlStatusOf(managed.control);
     const pausedBy = controlStatus === 'paused' ? managed.control?.pausedBy : undefined;
     const pendingPermission = this.pendingPermissionByTopic.get(topicId);
+    const broken = this.deps.defectOf?.(topicId);
     return {
       topicId,
+      ...(broken ? { broken } : {}),
       key: managed.key,
       role: managed.role,
       pluginId: managed.pluginId,
@@ -802,7 +839,10 @@ export class PluginTopicManager {
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
     if (existing) {
-      return this.updateExistingPrimaryTopic(existing, params, validatedTools);
+      const updated = this.updateExistingPrimaryTopic(existing, params, validatedTools);
+      if (!this.deps.defectOf?.(existing.conversationId)) return updated;
+      await this.mendTopic(existing, params, this.deps.store.managedOf(existing.conversationId)!);
+      return { topic: this.describeTopic(existing.conversationId, this.deps.store.recordOf(existing.conversationId)!), created: false };
     }
 
     return this.createPrimaryTopic(pluginId, params, validatedTools);
@@ -890,25 +930,16 @@ export class PluginTopicManager {
     const validatedTools =
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
+    const broken = existing !== undefined && this.deps.defectOf?.(existing.conversationId) !== undefined;
     if (existing) {
-      return this.existingWorkSessionResult(existing, params.key);
+      const found = this.existingWorkSessionResult(existing, params.key);
+      if (!broken) return found;
     }
     if (this.pauseStore.isPaused(pluginId)) {
       deny('plugin automation is paused', { reason: 'control_blocked', pausedAll: true });
     }
 
-    let parentRecord: ConversationRecord | undefined;
-    if (params.parentTopicId) {
-      parentRecord = this.requireOwned(pluginId, params.parentTopicId).record;
-      // Single-session pause/takeover on the primary topic affects only that topic;
-      // only a terminated parent (or plugin-wide pauseAll above) blocks new work sessions.
-      if (ignoresLateEvents(parentRecord.managed?.control)) {
-        deny('parent topic is terminated', {
-          reason: 'control_blocked',
-          controlStatus: 'terminated',
-        });
-      }
-    }
+    const parentRecord = params.parentTopicId ? this.openParent(pluginId, params.parentTopicId) : undefined;
 
     const target = this.resolveTargetLane({
       ...(params.platform ? { platform: params.platform } : {}),
@@ -932,9 +963,9 @@ export class PluginTopicManager {
       createdAt: this.clock.now(),
       ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
     };
-    const opened = await this.openTopicOnRegistry(
-      buildOpenTopicRequest(target, params, managed)
-    );
+    const opened = await this.openOrMend(existing, buildOpenTopicRequest(target, params, managed));
+    // An earlier call may still be asking about it, under a permission that has since been taken back and given anew.
+    this.settleConfirmations('withdrawn', (p) => p.pluginId === pluginId && p.key === params.key);
     const record = this.deps.store.recordOf(opened.key)!;
     const summary = this.describeTopic(opened.key, record);
 
@@ -945,6 +976,50 @@ export class PluginTopicManager {
     }
     this.publishEvent(opened.key, TOPIC_EVENT_TYPES.opened, { topic: summary });
     return { topic: summary, created: true };
+  }
+
+  private openOrMend(
+    broken: { conversationId: ConversationId; record: ConversationRecord } | undefined,
+    request: Parameters<PluginTopicManagerDeps['openManagedTopic']>[0]
+  ): Promise<{ key: ConversationId }> {
+    return broken ? this.mendTopic(broken, request, request.managed) : this.openTopicOnRegistry(request);
+  }
+
+  private openParent(pluginId: string, topicId: ConversationId): ConversationRecord {
+    const { record } = this.requireOwned(pluginId, topicId);
+    // Single-session pause/takeover on the primary topic affects only that topic;
+    // only a terminated parent (or plugin-wide pauseAll above) blocks new work sessions.
+    if (ignoresLateEvents(record.managed?.control)) {
+      deny('parent topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
+    }
+    return record;
+  }
+
+  /** A topic whose record is not whole becomes what is asked for now, in its place. What went on there before does not count for it. */
+  private async mendTopic(
+    { conversationId: key, record }: { conversationId: ConversationId; record: ConversationRecord },
+    params: { agentId: string; cwd?: string; model?: string; effort?: string },
+    managed: ManagedTopicRecord
+  ): Promise<{ key: ConversationId }> {
+    if (!record.lane || !this.deps.mendManagedTopic) invalidParams('managed topic has no persisted platform lane');
+    this.turnsByTopic.delete(key);
+    this.activeTurnByTopic.delete(key);
+    try {
+      await this.deps.mendManagedTopic({
+        key,
+        platform: record.lane.platform,
+        address: laneToAddress(record.lane),
+        agentId: params.agentId,
+        managed,
+        ...(params.cwd ? { cwd: params.cwd } : {}),
+        ...(params.model ? { model: params.model } : {}),
+        ...(params.effort ? { effort: params.effort } : {}),
+      });
+    } catch (err) {
+      invalidParams(err instanceof Error ? err.message : String(err));
+    }
+    console.log(`[topics] ${key}: made whole again for "${params.agentId}"`);
+    return { key };
   }
 
   private existingWorkSessionResult(
@@ -983,7 +1058,7 @@ export class PluginTopicManager {
       this.deps.store.clear(topicId);
       this.turnsByTopic.delete(topicId);
       this.activeTurnByTopic.delete(topicId);
-      this.deps.closeManagedSession(topicId);
+      this.closeSession(topicId);
       throw err;
     }
   }
@@ -1035,40 +1110,36 @@ export class PluginTopicManager {
       { id: `${PLUGIN_TOPIC_CONFIRM_PREFIX}${confirmId}:cancel`, label: 'Cancel', style: 'danger' as const },
     ];
 
+    // Asked again under another call: one card for one session.
+    this.settleConfirmations('withdrawn', (p) => p.pluginId === req.pluginId && p.key === req.key);
+    // On the books before it is posted: the permission may be taken back, or the session opened, while it goes out.
+    const answered = new Promise<ConfirmationOutcome>((resolve) => {
+      this.confirmations.set(confirmId, {
+        confirmId,
+        platform: platformId,
+        pluginId: req.pluginId,
+        key: req.key,
+        ...(req.grantId ? { grantId: req.grantId } : {}),
+        cancelTimer: this.clock.schedule(
+          () => this.settleConfirmations('timeout', (p) => p.confirmId === confirmId),
+          this.confirmTimeoutMs
+        ),
+        settled: false,
+        resolve,
+      });
+    });
+
     let msgRef;
     try {
       msgRef = await adapter.sendButtons(address, cardText, buttons, undefined, { kind: 'dispatch' });
     } catch {
+      this.settleConfirmations('withdrawn', (p) => p.confirmId === confirmId);
       deny('failed to post confirmation card', { reason: 'confirmation_unavailable' });
     }
 
-    const outcome = await new Promise<'approved' | 'declined' | 'timeout'>((resolve) => {
-      const cancelTimer = this.clock.schedule(() => {
-        const entry = this.confirmations.get(confirmId);
-        if (!entry || entry.settled) return;
-        entry.settled = true;
-        this.confirmations.delete(confirmId);
-        resolve('timeout');
-      }, this.confirmTimeoutMs);
-
-      this.confirmations.set(confirmId, {
-        confirmId,
-        platform: platformId,
-        ...(req.grantId ? { grantId: req.grantId } : {}),
-        cancelTimer,
-        settled: false,
-        resolve: (approved) => resolve(approved ? 'approved' : 'declined'),
-      });
-    });
-
+    const outcome = await answered;
     if (adapter.capabilities.editButtons) {
-      const statusLine =
-        outcome === 'approved'
-          ? '✓ Started'
-          : outcome === 'declined'
-            ? '✕ Cancelled'
-            : '⏱ Confirmation timed out';
-      void adapter.editButtons(msgRef, `${cardText}\n\n${statusLine}`, []).catch(() => {});
+      void adapter.editButtons(msgRef, `${cardText}\n\n${CONFIRMATION_STATUS[outcome]}`, []).catch(() => {});
     }
 
     if (outcome === 'declined') {
@@ -1076,6 +1147,9 @@ export class PluginTopicManager {
     }
     if (outcome === 'timeout') {
       deny('work session confirmation timed out', { reason: 'confirmation_timeout' });
+    }
+    if (outcome === 'withdrawn') {
+      deny('work session launch denied: it was opened, or asked about, again since', { reason: 'confirmation_withdrawn' });
     }
   }
 
@@ -1101,11 +1175,18 @@ export class PluginTopicManager {
       return true;
     }
 
-    pending.settled = true;
-    pending.cancelTimer();
-    this.confirmations.delete(confirmId);
-    pending.resolve(action === 'start');
+    this.settleConfirmations(action === 'start' ? 'approved' : 'declined', (p) => p === pending);
     return true;
+  }
+
+  private settleConfirmations(outcome: ConfirmationOutcome, which: (pending: PendingConfirmation) => boolean): void {
+    for (const [id, pending] of this.confirmations) {
+      if (pending.settled || !which(pending)) continue;
+      pending.settled = true;
+      pending.cancelTimer();
+      this.confirmations.delete(id);
+      pending.resolve(outcome);
+    }
   }
 
   async dispatchMessage(
@@ -1117,14 +1198,21 @@ export class PluginTopicManager {
     const { record, managed } = this.requireOwned(pluginId, topicId);
     if (!record.lane) invalidParams('managed topic has no persisted platform lane');
     this.assertCanSchedule(pluginId, record.managed?.control);
+    const closings = this.closings.get(topicId);
+    const assertOpen = (): void => {
+      if (this.closings.get(topicId) !== closings) deny('the topic was closed while this message was on its way; send it again', { reason: 'topic_closed' });
+    };
 
     const resolved = this.resolveDispatchInput(topicId, params);
     if (resolved.deduplicated) return resolved.response;
     const { source, sender, text, messageId, inboundItem } = resolved;
 
     const targetAgentId = params.agentId ?? record.agent;
+    const broken = this.deps.defectOf?.(topicId);
+    if (broken) deny(`nobody works in this topic (${broken}); open it again under its key "${managed.key}"`, { reason: 'topic_broken', broken });
     const address = laneToAddress(record.lane);
     await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
+    assertOpen();
 
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
     const turnRecord: PluginTurnRecord = {
@@ -1156,6 +1244,7 @@ export class PluginTopicManager {
         ...(params.model ? { model: params.model } : {}),
         ...(params.effort ? { effort: params.effort } : {}),
         ...(params.queue ? { queue: true } : {}),
+        assertOpen,
       });
     } catch (err) {
       if (inboundItem) {
@@ -1166,6 +1255,7 @@ export class PluginTopicManager {
       turnRecord.status = 'failed';
       turnRecord.error = err instanceof Error ? err.message : String(err);
       turnRecord.endedAt = this.clock.now();
+      if (err instanceof PluginRpcError) throw err;
       invalidParams(turnRecord.error);
     }
 
@@ -1279,10 +1369,18 @@ export class PluginTopicManager {
       });
     }
     this.deps.store.setManagedTools(topicId, pluginId, []);
-    this.deps.closeManagedSession(topicId);
+    if (this.closeSession(topicId) && this.activeTurnByTopic.has(topicId)) {
+      this.onTurnEnded(topicId, { kind: 'failed', error: new TurnFailure(CLOSED_BEFORE_DONE, 'other') });
+    }
     this.pendingPermissionByTopic.delete(topicId);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.closed, { topicId });
     return { topicId, closed: true };
+  }
+
+  /** True when a message was waiting there for a turn, and its sender has yet to be told that there will be none. */
+  private closeSession(topicId: ConversationId): boolean {
+    this.closings.set(topicId, (this.closings.get(topicId) ?? 0) + 1);
+    return this.deps.closeManagedSession(topicId)?.undelivered === true;
   }
 
   setTopicTools(
@@ -1511,7 +1609,7 @@ export class PluginTopicManager {
       this.activeTurnByTopic.delete(topicId);
       const info =
         this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? empty;
-      this.deps.closeManagedSession(topicId);
+      this.closeSession(topicId);
       return info;
     }
     return empty;
@@ -2013,7 +2111,7 @@ export class PluginTopicManager {
       if (!pending.settled) {
         pending.settled = true;
         pending.cancelTimer();
-        pending.resolve(false);
+        pending.resolve('declined');
       }
     }
     this.confirmations.clear();
@@ -2051,14 +2149,7 @@ export class PluginTopicManager {
   }
 
   private cancelPendingForGrant(grantId: string): void {
-    for (const [id, pending] of this.confirmations) {
-      if (pending.grantId === grantId && !pending.settled) {
-        pending.settled = true;
-        pending.cancelTimer();
-        this.confirmations.delete(id);
-        pending.resolve(false);
-      }
-    }
+    this.settleConfirmations('declined', (p) => p.grantId === grantId);
   }
 }
 

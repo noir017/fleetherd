@@ -282,11 +282,12 @@ export interface RemotePlace {
 export async function placeOnHost(
   def: AgentDef,
   cwd: string,
-  provisions: readonly AgentProvision[]
+  provisions: readonly AgentProvision[],
+  owned = false
 ): Promise<{ place: RemotePlace; cwd: string } | undefined> {
   const host = remoteHosts.hostFor(def);
   if (!host) return undefined;
-  const prepared = await prepareRemoteSpawn(def, host, cwd, provisions);
+  const prepared = await prepareRemoteSpawn(def, host, cwd, provisions, owned);
   return { place: { host, welcome: prepared.welcome }, cwd: prepared.cwd };
 }
 
