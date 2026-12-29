@@ -121,6 +121,9 @@ type TopicSummary struct {
 	Pinned        bool             `json:"pinned,omitempty"`
 	Visibility    TopicVisibility  `json:"visibility,omitempty"`
 	Busy          bool             `json:"busy"`
+	// Broken says why nobody works in the topic (TopicBroken...), "" when it is whole. Opening it again under its key,
+	// or ensuring it, makes it whole in its place; until then a message to it is refused with reason "topic_broken".
+	Broken string `json:"broken,omitempty"`
 	ControlStatus TopicControlStatus `json:"controlStatus,omitempty"`
 	PausedBy      TopicControlActor  `json:"pausedBy,omitempty"`
 	PausedAll     bool               `json:"pausedAll,omitempty"`
@@ -128,6 +131,13 @@ type TopicSummary struct {
 	CreatedAt     int64            `json:"createdAt"`
 	PendingPermission *TopicPermissionPending `json:"pendingPermission,omitempty"`
 }
+
+const (
+	// TopicBrokenNoDirectory: the gateway has no directory on record for the topic.
+	TopicBrokenNoDirectory = "no_directory"
+	// TopicBrokenNoAgent: the topic's agent is no longer configured.
+	TopicBrokenNoAgent = "no_agent"
+)
 
 // TopicInboundMessage is an inbound user message recorded on a managed primary topic.
 type TopicInboundMessage struct {

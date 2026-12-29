@@ -1317,3 +1317,72 @@ describe('turn changes: the records', () => {
     expect(file.ok).toBe(false);
   });
 });
+
+describe('turn changes: what a plugin leaves behind', () => {
+  const snapDirOf = (root: string): string =>
+    path.join(os.homedir(), '.fleetherd/snapshots', createHash('sha256').update(fs.realpathSync(root)).digest('hex').slice(0, 16));
+  const turn = async (b: Bench, id: string, body: string): Promise<TurnChangeEntry> => {
+    const h = await b.changes.start(id, REF, b.platform, ADDRESS);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), body);
+    b.changes.finish(h!);
+    return b.next();
+  };
+  const refs = (b: Bench): string[] => sh('/', 'git', `--git-dir=${snapDirOf(b.repo)}/.git`, 'for-each-ref', '--format=%(refname)').split('\n').filter(Boolean);
+
+  it('a closed session lets go of its trees, after the snapshot still running, and its count goes on over a restart', async () => {
+    const b = bench({ opts: { isPlugins: () => true } });
+    await turn(b, ID, 'first\n');
+    expect(refs(b)).toHaveLength(2);
+    const h = await b.changes.start(ID, REF, b.platform, ADDRESS);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), 'second\n');
+    b.changes.finish(h!);
+    b.changes.letGo(ID);
+    expect(await b.next()).toMatchObject({ turn: 2, files: 1 });
+    await vi.waitFor(() => expect(refs(b)).toEqual([]));
+    expect(await b.changes.status(ID, REF, 2)).toMatchObject({ ok: false, text: expect.stringMatching(/no longer kept/) });
+    await vi.waitFor(() => expect(fs.readFileSync(path.join(b.dir, 'turn-changes.json'), 'utf8')).toContain('"next":3'));
+    const later = bench({ opts: { isPlugins: () => true, dir: b.dir } });
+    expect(await turn(later, ID, 'third\n')).toMatchObject({ turn: 3 });
+    expect(await later.changes.status(ID, REF, 1)).toMatchObject({ ok: false });
+  });
+
+  it.each([['here', 'local'], ['on a host', 'h1']])('the snapshots of a work tree %s go with it, whichever of the two went first', async (_where, host) => {
+    for (const closedFirst of [true, false]) {
+      let there: Workspace | undefined;
+      const b = bench({ ws: (ws) => (there = { ...ws, host }), opts: { isPlugins: () => true, workspaceOn: (h) => (h === host ? there : undefined) } });
+      const root = fs.realpathSync(b.repo);
+      await turn(b, ID, 'first\n');
+      const dir = snapDirOf(root);
+      expect(fs.existsSync(dir)).toBe(true);
+      if (closedFirst) b.changes.letGo(ID);
+      fs.rmSync(b.repo, { recursive: true });
+      if (closedFirst) await b.changes.dropTree(b.ws, root);
+      else b.changes.letGo(ID);
+      await vi.waitFor(() => expect(fs.existsSync(dir)).toBe(false));
+    }
+  });
+
+  it('a turn that ends as its work tree is deleted leaves nothing, and one that starts there anew is kept', async () => {
+    const b = bench({ opts: { isPlugins: () => true } });
+    const root = fs.realpathSync(b.repo);
+    const h = await b.changes.start(ID, REF, b.platform, ADDRESS);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), 'x\n');
+    b.changes.finish(h!);
+    await b.changes.dropTree(b.ws, root);
+    expect(fs.existsSync(snapDirOf(root))).toBe(false);
+    expect(await turn(b, 'web#main#other', 'y\n')).toMatchObject({ files: 1 });
+    expect(fs.existsSync(snapDirOf(root))).toBe(true);
+  });
+
+  it("what a person's conversation has there stays, whatever the plugin closes and deletes", async () => {
+    const mine = 'web#main#mine';
+    const b = bench({ opts: { isPlugins: (id) => id === ID } });
+    const root = fs.realpathSync(b.repo);
+    await turn(b, mine, 'mine\n');
+    await turn(b, ID, 'the plugin\'s\n');
+    b.changes.letGo(ID);
+    await vi.waitFor(() => expect(refs(b)).toHaveLength(2));
+    await b.changes.dropTree(b.ws, root);
+    expect(await b.changes.status(mine, REF, 1)).toMatchObject({ ok: true, files: [{ path: 'a.txt' }] });
+  });
+});

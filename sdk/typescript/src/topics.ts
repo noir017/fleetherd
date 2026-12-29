@@ -84,6 +84,11 @@ export interface TopicSummary {
   readonly pinned?: boolean;
   readonly visibility?: TopicVisibility;
   readonly busy: boolean;
+  /**
+   * Why nobody works in the topic, absent when it is whole. Opening it again under its key, or ensuring it, makes it
+   * whole in its place; until then a message to it is refused with reason `topic_broken`.
+   */
+  readonly broken?: 'no_directory' | 'no_agent';
   readonly controlStatus?: TopicControlStatus;
   readonly pausedBy?: TopicControlActor;
   readonly pausedAll?: boolean;

@@ -177,17 +177,32 @@ func (a *App) leavesDirectory(ctx context.Context, st *store.Store, iterationID 
 	return err != nil || due && h.FromDir != ""
 }
 
-// grantedAgents is what topicsclient.Granted asks.
-func (a *App) grantedAgents(ctx context.Context, grantID string) []string {
-	getter := a.scopeGrantGetter()
-	if getter == nil {
-		return nil
+// agentRemoved is what topicsclient.Granted asks.
+func (a *App) agentRemoved(ctx context.Context, grantID, agentID string) bool {
+	getter, lister := a.scopeGrantGetter(), a.scopeGrantsLister()
+	if getter == nil || lister == nil {
+		return false
 	}
-	res, err := getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: grantID})
+	now, err := getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: grantID})
+	if err != nil || slices.Contains(now.Grant.Agents, agentID) {
+		return false
+	}
+	all, err := lister(ctx, gatewayplugin.ListScopeGrantsParams{ScopeID: now.Grant.ScopeID, IncludeRevoked: true})
+	return err == nil && slices.ContainsFunc(all.Grants, func(g gatewayplugin.ScopeGrant) bool { return slices.Contains(g.Agents, agentID) })
+}
+
+// sessionTools is what topicsclient.Resending asks.
+func (a *App) sessionTools(ctx context.Context, topicKey string) []string {
+	st, err := a.Store()
 	if err != nil {
 		return nil
 	}
-	return res.Grant.Agents
+	rec, err := st.GetSessionOpening(ctx, topicKey)
+	var p gatewayplugin.OpenWorkSessionParams
+	if err != nil || json.Unmarshal([]byte(rec.ParamsJSON), &p) != nil {
+		return nil
+	}
+	return p.Tools
 }
 
 func (a *App) agentsInUse(ctx context.Context, st *store.Store, iterationID string) []string {

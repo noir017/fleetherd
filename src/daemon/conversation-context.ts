@@ -22,7 +22,7 @@ import type {
 } from '../types.js';
 import type { AgentFactory, AgentUsage } from './agent.js';
 import type { runAgyCliCommand } from './agy-cli.js';
-import type { ConversationStore } from './conversation-store.js';
+import type { ConversationStore, ManagedTopicDefect } from './conversation-store.js';
 import type { SessionTokenRegistry } from './conversation-token-registry.js';
 import type { ModelCatalog } from './model-catalog.js';
 import type { StatusBoard } from './status-board.js';
@@ -223,6 +223,8 @@ export interface ConversationContext {
   laneOf(id: ConversationId): ConversationLane | undefined;
   laneFor(id: ConversationId): ConversationLane | undefined;
   agentIdOf(id: ConversationId): string;
+  managedDefect(id: ConversationId): ManagedTopicDefect | undefined;
+  tellDefect(id: ConversationId, platformId: string, address: ConversationAddress): void;
   boundAgentOf(id: ConversationId): string | undefined;
   boundAgentFor(id: ConversationId, fallback: string): string;
   workdirOf(id: ConversationId, agentId?: string): string | undefined;

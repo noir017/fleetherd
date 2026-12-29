@@ -243,3 +243,62 @@ func TestStageTaskInputsGitCommitInPlaceSkipAndGitInfoExclude(t *testing.T) {
 		t.Fatalf("unexpected prompt:\n%s", prompt)
 	}
 }
+
+// A job may hand over a file of that very name, and its next one gets it as it was written.
+func TestStagedManifestLeavesAHandedOverFileOfThatNameAlone(t *testing.T) {
+	ctx := context.Background()
+	fx := setupFixture(t)
+	ws := newLocalFileOpsWorkspace()
+	artMgr := artifacts.NewManager(fx.st, ws)
+	mgr := NewManager(fx.st, ws)
+
+	mustCreateTask(t, fx.st, "iter1", "T1", "List")
+	mustCreateTask(t, fx.st, "iter1", "T2", "Read")
+	if _, err := dag.ApplyUpdate(ctx, fx.st, "iter1", dag.GraphUpdate{
+		Add: []dag.EdgeInput{{TaskID: "T2", DependsOnTaskID: "T1"}},
+	}, "evt-dep-1", "test"); err != nil {
+		t.Fatalf("ApplyUpdate: %v", err)
+	}
+	_, att := mustAcceptTaskWithSummary(t, fx.st, "iter1", "T1", "Wrote the list")
+	from := t.TempDir()
+	for name, body := range map[string]string{"MANIFEST.md": "the job's own list\n", "MANIFEST-1.md": "and its second\n", "big.bin": strings.Repeat("X", 2048)} {
+		mustWriteFile(t, filepath.Join(from, name), body)
+		if _, err := artMgr.Register(ctx, artifacts.RegisterInput{
+			IterationID: "iter1", TaskID: "T1", AttemptNo: att.AttemptNo,
+			Kind: store.ArtifactKindFile, Title: name, Host: "local", WorkspaceRoot: from, RelPath: name,
+		}); err != nil {
+			t.Fatalf("Register %s: %v", name, err)
+		}
+	}
+	workDir := t.TempDir()
+	t.Cleanup(func() { worktree.MakeLocalTreeWritable(filepath.Join(workDir, ".fleetherd-iter", "inputs")) })
+	inputs, err := mgr.GetTaskInputs(ctx, GetTaskInputsRequest{IterationID: "iter1", TaskID: "T2", BindAttemptNo: 1})
+	if err != nil {
+		t.Fatalf("GetTaskInputs: %v", err)
+	}
+	dir := filepath.Join(workDir, ".fleetherd-iter", "inputs", "T1")
+	// The second time over what the first left there, as a job that is done again has it.
+	for round := 1; round <= 2; round++ {
+		staged, err := mgr.StageTaskInputs(ctx, StageInputsRequest{Host: "local", WorkDir: workDir, Inputs: inputs, MaxFileBytes: 512})
+		if err != nil {
+			t.Fatalf("StageTaskInputs: %v", err)
+		}
+		for name, want := range map[string]string{"MANIFEST.md": "the job's own list\n", "MANIFEST-1.md": "and its second\n"} {
+			if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+				t.Fatalf("round %d: %s = %q, %v", round, name, got, err)
+			}
+		}
+		list, err := os.ReadFile(filepath.Join(dir, "MANIFEST-2.md"))
+		if err != nil || !strings.Contains(string(list), "oversized (2048 bytes") {
+			t.Fatalf("round %d: our own list: %q, %v", round, list, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "MANIFEST-3.md")); !os.IsNotExist(err) {
+			t.Fatalf("round %d: a list of the round before was left: %v", round, err)
+		}
+		for _, a := range staged.Prerequisites[0].Artifacts {
+			if a.Oversized && a.ManifestPath != ".fleetherd-iter/inputs/T1/MANIFEST-2.md" {
+				t.Fatalf("round %d: the brief points at %q", round, a.ManifestPath)
+			}
+		}
+	}
+}

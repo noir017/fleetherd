@@ -86,6 +86,7 @@ function makeHarness(opts: {
   authorizer?: WorkSessionAuthorizer;
   confirmTimeoutMs?: number;
   readyPlugins?: Set<string>;
+  onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
 }) {
   const clock = new FakeClock();
   const storeFile = path.join(opts.dir, 'conversations.json');
@@ -139,6 +140,7 @@ function makeHarness(opts: {
     },
     lastReplyFromHistory: (key) => historyReplies.get(key),
     ...(opts.authorizer ? { authorizer: opts.authorizer } : {}),
+    ...(opts.onGrantRevoked ? { onGrantRevoked: opts.onGrantRevoked } : {}),
     ...(opts.confirmTimeoutMs !== undefined ? { confirmTimeoutMs: opts.confirmTimeoutMs } : {}),
   });
 
@@ -513,6 +515,52 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     expect(listed.topics).toHaveLength(1);
     expect(listed.topics[0]!.topicId).toBe(opened.topic.topicId);
     expect(listed.topics[0]!.key).toBe('job-ok');
+  });
+
+  it('no Start / Cancel card outlives what it asks: the permission taken back while it is posted, the session opened anew', async () => {
+    const revoked: Array<(grantId: string) => void> = [];
+    const h = makeHarness({
+      dir: mkDir(),
+      authorizer: (req) => ({ decision: req.grantId === 'new' ? 'allow' : 'confirm' }),
+      onGrantRevoked: (listener) => {
+        revoked.push(listener);
+        return () => {};
+      },
+    });
+    const open = (operationId: string, grantId: string) => {
+      const opening = h.callAs('alpha', TOPICS_METHODS.open, { operationId, key: 'check', agentId: 'worker-1', grantId });
+      opening.catch(() => {}); // looked at below, once the next one is under way
+      return opening;
+    };
+    const buttonsLeft = () => h.fake.cards.filter((c) => (c.edits.at(-1)?.buttons ?? c.buttons).length > 0);
+
+    // Taken back while the card is on its way out.
+    let out = (): void => {};
+    vi.mocked(h.fake.adapter.sendButtons).mockImplementationOnce(async (address, text, buttons) => {
+      await new Promise<void>((done) => (out = done));
+      h.fake.cards.push({ address, text, buttons, edits: [] });
+      return { address, messageId: 'slow' };
+    });
+    const first = open('op-1', 'old');
+    await vi.waitFor(() => expect(h.fake.adapter.sendButtons).toHaveBeenCalledTimes(1));
+    for (const tell of revoked) tell('old');
+    out();
+    await expect(first).rejects.toMatchObject({ data: { reason: 'confirmation_declined' } });
+    expect(h.fake.cards).toHaveLength(1);
+    expect(buttonsLeft()).toEqual([]);
+
+    // Asked for under the permission that is gone, asked again, and then opened under the new one.
+    const second = open('op-2', 'old');
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(2));
+    const third = open('op-3', 'old');
+    await expect(second).rejects.toMatchObject({ data: { reason: 'confirmation_withdrawn' } });
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(3));
+    const start = h.fake.cards[2]!.buttons.find((b) => b.id.endsWith(':start'))!;
+    expect(await open('op-4', 'new')).toMatchObject({ created: true });
+    await expect(third).rejects.toMatchObject({ data: { reason: 'confirmation_withdrawn' } });
+    expect(h.fake.cards[2]!.edits.at(-1)?.buttons).toEqual([]);
+    h.manager.onButton(makeButtonClick(start.id));
+    expect(h.openCalls).toHaveLength(1);
   });
 
   it('B16: refuses launch when confirmation channel lacks button capability (failure to ask never becomes yes)', async () => {

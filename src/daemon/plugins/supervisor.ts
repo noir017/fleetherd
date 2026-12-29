@@ -121,6 +121,7 @@ import {
 } from './trusted.js';
 import {
   PluginWorkspaceService,
+  type PluginWorkspaceServiceOptions,
   registerWorkspaceExecCapability,
   registerWorkspaceFilesCapability,
 } from './workspace.js';
@@ -250,6 +251,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly getRemoteHost?: (hostId: string) => RemoteHost | undefined;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
+  readonly onTreeRemoved?: PluginWorkspaceServiceOptions['onTreeRemoved'];
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly restartPolicy?: Partial<PluginRestartPolicy>;
@@ -813,6 +815,7 @@ export class GatewayPluginSupervisor {
         getHosts: () => this.options.getHosts?.() ?? this.configuredHosts,
         redact: this.redact,
         clock: () => this.clock.now(),
+        ...(options.onTreeRemoved ? { onTreeRemoved: options.onTreeRemoved } : {}),
       })
     );
   }

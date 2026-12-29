@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -15,23 +14,24 @@ var ErrAgentRemoved = errors.New("agent_not_granted")
 
 type granted struct {
 	Client
-	agents func(ctx context.Context, grantID string) []string
+	removed func(ctx context.Context, grantID, agentID string) bool
 }
 
-// Granted refuses what goes to an agent its grant does not have: the gateway would put a card into the topic, and
-// answer once a person has found it there. agents returns nil when it does not know.
-func Granted(c Client, agents func(ctx context.Context, grantID string) []string) Client {
+// Granted refuses what goes to an agent the person has taken off: the gateway would put a card into the topic, and
+// answer once they have found it there. An agent that never was allowed is asked about, as ever. removed tells whether
+// the grants before this one had the agent and this one does not.
+func Granted(c Client, removed func(ctx context.Context, grantID, agentID string) bool) Client {
 	if c == nil {
 		return nil
 	}
-	return granted{c, agents}
+	return granted{c, removed}
 }
 
 func (g granted) check(ctx context.Context, grantID, agentID string) error {
 	if strings.TrimSpace(grantID) == "" || agentID == "" {
 		return nil
 	}
-	if list := g.agents(ctx, grantID); len(list) > 0 && !slices.Contains(list, agentID) {
+	if g.removed(ctx, grantID, agentID) {
 		return fmt.Errorf("%w: %s is no longer among the agents this iteration may use", ErrAgentRemoved, agentID)
 	}
 	return nil

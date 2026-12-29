@@ -28,7 +28,7 @@ import { SubagentCards } from './subagent-cards.js';
 import { CompactionNotices } from './compaction-notices.js';
 import { commandSurface } from './delegation-surface.js';
 import type { AgentFactory, AgentFile, AgentImage, AgentSession, AgentStreamHandlers, AgentUsage, FollowUpSink, TurnAnchor, TurnFile, TurnImage } from './agent.js';
-import { promptUndelivered } from './agent.js';
+import { CLOSED_BEFORE_DONE, promptUndelivered, TurnFailure } from './agent.js';
 import { promptIdOf } from './failed-input.js';
 import { retryButtons } from '../core/turn-retry.js';
 import { undeliveredLine } from '../core/topic-stage.js';
@@ -758,13 +758,21 @@ export class TurnRunner {
    * `signal` (from the merger) trips when `/stop` cuts this turn short: the agent is cancelled in
    * parallel, and here it switches the final flush to a clean finalize — finalize with no footer and
    * no command fallback, since the turn did not finish. Absent = never stopped (treat as a normal turn).
+   *
+   * `closed` says whether the conversation was let go of (ConversationTurns.closeInput): its agent is gone and must not
+   * be started again, and the end of a turn that was going has been told. This one ends without another word.
    */
-  async runTurn(conversationId: ConversationId, own: InboundMessage[], signal?: AbortSignal): Promise<TurnVerdict | undefined> {
+  async runTurn(
+    conversationId: ConversationId,
+    own: InboundMessage[],
+    signal?: AbortSignal,
+    closed: () => boolean = () => false
+  ): Promise<TurnVerdict | undefined> {
     const isReconnect = own.length > 0 && own.every((m) => m.conversation.user === RECONNECT_SENDER);
     // A reconnect asks nothing new: its turn is with the agent already.
     if (!isReconnect) this.asking.set(conversationId, { batch: own });
     try {
-      return await this.driveTurn(conversationId, own, isReconnect, signal);
+      return await this.driveTurn(conversationId, own, isReconnect, signal, closed);
     } finally {
       this.asking.delete(conversationId);
     }
@@ -781,7 +789,8 @@ export class TurnRunner {
     conversationId: ConversationId,
     own: InboundMessage[],
     isReconnect: boolean,
-    signal?: AbortSignal
+    signal: AbortSignal | undefined,
+    closed: () => boolean
   ): Promise<TurnVerdict | undefined> {
     // The turn's platform is the batch's platform instance (all messages of one batch come from
     // one merger, i.e. one channel — same instance; a shared-scope session may hop instances
@@ -850,6 +859,10 @@ export class TurnRunner {
     // can throw (spawning an agent, building a prompt), and a turn opened before it would be left
     // running until the next start. A failure HERE leaves turnId undefined, and every later row
     // is written exactly as it was before turns existed.
+    if (closed()) {
+      await releaseTyping();
+      throw new TurnFailure(CLOSED_BEFORE_DONE, 'other');
+    }
     const historyTurn = this.beginHistoryTurn(conversationId, {
       agent: agentId,
       trigger,
@@ -907,6 +920,7 @@ export class TurnRunner {
     // Exactly one end per start, whichever way out the turn takes (see TurnRunnerDeps.recordTurnEnd).
     let end: TurnEnd = { kind: 'stopped' };
     const stopped = (): boolean => signal?.aborted === true;
+    const cut = (): boolean => stopped() || closed();
     // The "before" half of the turn's change list, when the platform shows one. Taken as late as
     // possible — right before the prompt — so it cannot include an edit made while the batch was
     // being merged or its attachments downloaded.
@@ -916,9 +930,9 @@ export class TurnRunner {
       // Stopped before the agent was even asked — `/stop` landed while the lane was resolved or the
       // prompt built (attachments are downloaded there). The abort found no turn in the runtime to
       // cancel, and starting one now would run what the person just stopped.
-      if (!stopped()) changes = await this.beginTurnChanges(conversationId, last.conversation, platform, address);
+      if (!cut()) changes = await this.beginTurnChanges(conversationId, last.conversation, platform, address);
       // Asked again: a `/stop` during the snapshot kept the input for the next message (unsentInput).
-      if (!stopped()) {
+      if (!cut()) {
         this.asking.set(conversationId, { batch, agent });
         await agent.runTurn(
           {
@@ -933,7 +947,7 @@ export class TurnRunner {
           turnHandlers
         );
       }
-      if (stopped()) {
+      if (cut()) {
         // Stopped (`/stop`): finalize the partial reply cleanly — drop the streaming reply with no
         // footer (it didn't finish), and skip the command fallback.
         //
@@ -942,7 +956,7 @@ export class TurnRunner {
         render.abort();
         await render.finalize('');
         console.log(`[turn] ${conversationId} turn stopped`);
-        end = { kind: 'stopped' };
+        end = stopped() ? { kind: 'stopped' } : { kind: 'failed', error: new TurnFailure(CLOSED_BEFORE_DONE, 'other') };
       } else {
         // Final flush: footer only on the last stream (intermediate segments carry none).
         await render.finalize(this.buildFooter(conversationId, ref));
@@ -975,7 +989,7 @@ export class TurnRunner {
       await releaseTyping();
       // After typing is released, so a platform listing what needs a person sees the turn's end and
       // its outcome together rather than "failed" over a dot that still says running.
-      this.reportEnd(conversationId, withTurn(end, historyTurn));
+      if (!closed()) this.reportEnd(conversationId, withTurn(end, historyTurn));
       // The permanent record, in every way out — including the failure path that rethrows above,
       // which is why this is in the finally rather than after the try.
       this.closeHistoryTurn(conversationId, turnId, historyKind, end, turnAnchor);

@@ -69,7 +69,7 @@ import {
   taskDirectory,
 } from './conversation-delegation.js';
 import { ConversationHistory } from './conversation-history.js';
-import type { ConversationRecord, ConversationStore, ManagedTopicRecord } from './conversation-store.js';
+import type { ConversationRecord, ConversationStore, ManagedTopicDefect, ManagedTopicRecord } from './conversation-store.js';
 import { SessionTokenRegistry } from './conversation-token-registry.js';
 import type { CarriedConversation, HandedOverConversation } from './handover.js';
 import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult } from './conversation-turns.js';
@@ -148,7 +148,7 @@ export class ConversationRegistry {
   ) {
     this.progress = new TurnProgressBoard(this.clock);
     this.modelCatalog = this.makeModelCatalog();
-    this.turnChanges = new TurnChanges({ dir: configDir(), clock: this.clock, workspaceFor: (ref) => this.workspaceForRef(ref) });
+    this.turnChanges = new TurnChanges({ dir: configDir(), clock: this.clock, workspaceFor: (ref) => this.workspaceForRef(ref), isPlugins: (id) => this.store?.managedOf?.(id) !== undefined });
     this.status = new StatusBoard({
       laneOf: (id) => this.laneOf(id),
       platforms: this.platforms,
@@ -194,6 +194,8 @@ export class ConversationRegistry {
       laneOf: (id) => this.laneOf(id),
       laneFor: (id) => this.laneFor(id),
       agentIdOf: (id) => this.agentIdOf(id),
+      managedDefect: (id) => this.managedDefect(id),
+      tellDefect: (id, platformId, address) => this.tellDefect(id, platformId, address),
       boundAgentOf: (id) => this.boundAgentOf(id),
       boundAgentFor: (id, fallback) => this.boundAgentFor(id, fallback),
       workdirOf: (id, agentId) => this.workdirOf(id, agentId),
@@ -276,6 +278,7 @@ export class ConversationRegistry {
 
     if (this.commands.intercept(key, msg, address, choice)) return;
 
+    if (this.managedDefect(key) && !choice.explicit) return this.tellDefect(key, conv.platform, address);
     const state = this.stateFor(key, choice, conv, address);
     // A bare `/oc` is a binding instruction, not a prompt.
     if (stripped.bare !== undefined) {
@@ -376,6 +379,17 @@ export class ConversationRegistry {
   private storedBinding(key: ConversationId): string | undefined {
     const stored = this.store?.boundAgent(key);
     return stored !== undefined && findAgent(this.config, stored) ? stored : undefined;
+  }
+
+  /** To a person who writes in a plugin's topic that cannot be worked in: a conversation of their own would go to the default agent. */
+  tellDefect(key: ConversationId, platformId: string, address: ConversationAddress): void {
+    const agent = this.store?.boundAgent(key);
+    const why = this.managedDefect(key) === 'no_agent' ? `the agent "${agent}", which is no longer configured` : 'a directory that is not on record';
+    console.log(`[route] ${key}: not started — a plugin opened it for ${why}`);
+    void this.platforms
+      .get(platformId)
+      ?.sendMessage(address, `Not sent: a plugin opened this topic for ${why}.`)
+      .catch((e) => console.warn('[conversation] failed to answer a message:', e instanceof Error ? e.message : e));
   }
 
   private mustRebind(key: ConversationId, state: ConversationState, choice: AgentChoice): boolean {
@@ -595,7 +609,24 @@ export class ConversationRegistry {
   }
 
   private agentIdOf(id: ConversationId): string {
-    return this.conversations.get(id)?.agentId ?? this.config.routing.default;
+    return this.conversations.get(id)?.agentId ?? this.ownedAgent(id) ?? this.config.routing.default;
+  }
+
+  /** A plugin's topic is worked in by the agent on its record and by no other, whether or not it is in memory. */
+  private ownedAgent(id: ConversationId): string | undefined {
+    return this.store?.managedOf?.(id) ? this.store.boundAgent(id) : undefined;
+  }
+
+  managedDefect(id: ConversationId): ManagedTopicDefect | undefined {
+    const record = this.store?.managedOf?.(id) ? this.store.recordOf(id) : undefined;
+    if (!record) return undefined;
+    if (record.cwd === undefined) return 'no_directory';
+    return findAgent(this.config, record.agent) ? undefined : 'no_agent';
+  }
+
+  /** What `work` writes about a conversation reaches the disk whole or not at all (ConversationStore.once). */
+  private keptAtOnce<T>(work: () => T): T {
+    return this.store?.once ? this.store.once(work) : work();
   }
 
   boundAgentOf(key: ConversationId): string | undefined {
@@ -1343,7 +1374,7 @@ export class ConversationRegistry {
     if (def.private) throw new Error(`agent "${opts.agentId}" is private`);
     if (this.turns.draining) throw new Error('the gateway is restarting');
 
-    const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : undefined;
+    const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : resolveAgentCwd(def);
     const bare = opts.title?.trim() || opts.managed.key;
     const name = formatLaneTitle(opts.agentId, bare);
     const opened = (
@@ -1361,28 +1392,98 @@ export class ConversationRegistry {
       channel: opened.channel,
       ...(opened.thread ? { thread: opened.thread } : {}),
     };
-    if (this.store && !this.store.setManaged(conv.key, opts.agentId, opts.managed, lane)) {
-      throw new Error('conversation is already owned by another plugin or user');
-    }
+    const drop = (): void => {
+      this.closeManagedSession(conv.key);
+      this.store?.clear(conv.key);
+    };
+    this.keptAtOnce(() => {
+      if (this.store && !this.store.setManaged(conv.key, opts.agentId, opts.managed, lane)) {
+        throw new Error('conversation is already owned by another plugin or user');
+      }
+      try {
+        // On record before they are tried below: a gateway killed in between must not come back to a topic that
+        // runs on the agent's own model.
+        this.keepManagedSetup(conv.key, opts.agentId, { cwd, model: opts.model, effort: opts.effort });
+        this.ensureState(conv.key, opts.platform, opts.agentId, { fresh: true });
+        this.store?.setConversationTitle(conv.key, opts.agentId, name, true);
+      } catch (err) {
+        drop();
+        throw err;
+      }
+    });
     try {
-      this.ensureState(conv.key, opts.platform, opts.agentId, { fresh: true });
-      this.store?.setConversationTitle(conv.key, opts.agentId, name, true);
-      this.applyManagedWorkdir(conv.key, opts.agentId, cwd);
       adapter.workbench?.refreshWorkdir(opened);
       await this.applyManagedChoices(conv.key, opts.platform, opts.agentId, opts.model, opts.effort);
     } catch (err) {
-      this.store?.clear(conv.key);
+      drop();
       throw err;
     }
     return { key: conv.key, platform: opts.platform, address: opened, title: name };
   }
 
-  private applyManagedWorkdir(key: ConversationId, agentId: string, cwd: string | undefined): void {
-    if (!cwd) return;
-    const moved = this.controls.setWorkdir(key, agentId, cwd);
-    if (moved.kind === 'missing') throw new Error(`no directory ${cwd} on the machine "${agentId}" runs on`);
-    if (moved.kind === 'failed') throw new Error(moved.reason);
+  /**
+   * Make a plugin's topic that cannot be worked in (managedDefect) what is asked for now, in its place: its name and what
+   * was said there stay. What an agent did there under a wrong roof is not gone on with. It stays as it was when this fails.
+   */
+  async mendManagedTopic(opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    agentId: string;
+    managed: ManagedTopicRecord;
+    cwd?: string;
+    model?: string;
+    effort?: string;
+  }): Promise<void> {
+    const def = findAgent(this.config, opts.agentId);
+    if (!def) throw new Error(`no agent "${opts.agentId}" is configured`);
+    if (def.private) throw new Error(`agent "${opts.agentId}" is private`);
+    if (this.turns.draining) throw new Error('the gateway is restarting');
+    const before = this.store?.recordOf(opts.key);
+    const [snapshot, managed] = [snapshotRecord(before), before?.managed];
+    const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : resolveAgentCwd(def);
+    this.closeManagedSession(opts.key);
+    try {
+      this.keptAtOnce(() => {
+        this.store?.setManaged(opts.key, opts.agentId, opts.managed);
+        this.store?.clearAgentSessions(opts.key);
+        this.keepManagedSetup(opts.key, opts.agentId, { cwd, model: opts.model, effort: opts.effort });
+        this.store?.setGeneration(opts.key, opts.agentId, (snapshot?.generation ?? 0) + 1);
+        this.ensureState(opts.key, opts.platform, opts.agentId, { fresh: true });
+      });
+      this.platforms.get(opts.platform)?.workbench?.refreshWorkdir(opts.address);
+      await this.applyManagedChoices(opts.key, opts.platform, opts.agentId, opts.model, opts.effort);
+    } catch (err) {
+      this.closeManagedSession(opts.key);
+      this.keptAtOnce(() => {
+        if (managed && snapshot) this.store?.setManaged(opts.key, snapshot.agent, managed);
+        if (snapshot) this.store?.restoreSessionBinding(opts.key, snapshot);
+      });
+      throw err;
+    }
   }
+
+  /** A plugin deleted the work tree at `root`: what the page keeps of the turns in there goes with it. */
+  workTreeRemoved(ws: Workspace, root: string): void {
+    void this.turnChanges.dropTree(ws, root);
+  }
+
+  /** A plugin's topic as it was asked for. The directory is kept even where it is the agent's own, which may move. */
+  private keepManagedSetup(
+    key: ConversationId,
+    agentId: string,
+    setup: { cwd?: string | undefined; model?: string | undefined; effort?: string | undefined }
+  ): void {
+    if (setup.cwd) {
+      const moved = this.controls.setWorkdir(key, agentId, setup.cwd);
+      if (moved.kind === 'missing') throw new Error(`no directory ${setup.cwd} on the machine "${agentId}" runs on`);
+      if (moved.kind === 'failed') throw new Error(moved.reason);
+      this.store?.setConversationCwd(key, agentId, setup.cwd);
+    }
+    if (setup.model) this.store?.setConversationChoice?.(key, agentId, 'model', setup.model);
+    if (setup.effort) this.store?.setConversationChoice?.(key, agentId, 'effort', setup.effort);
+  }
+
   /** Dispatch a turn into a plugin-managed topic, preserving verbatim user input or plugin attribution. */
   async sendManagedMessage(opts: {
     key: ConversationId;
@@ -1397,6 +1498,8 @@ export class ConversationRegistry {
     model?: string;
     effort?: string;
     queue?: boolean;
+    /** Asked last thing before the message goes in: throws when the topic was closed since the send began. */
+    assertOpen?: () => void;
   }): Promise<'started' | 'joined' | 'queued'> {
     const def = findAgent(this.config, opts.agentId);
     if (!def) throw new Error(`no agent "${opts.agentId}" is configured`);
@@ -1406,9 +1509,11 @@ export class ConversationRegistry {
       this.rebind(opts.key, state, opts.agentId, opts.platform, opts.address, false);
     }
     await this.applyManagedChoices(opts.key, opts.platform, opts.agentId, opts.model, opts.effort);
+    opts.assertOpen?.();
     if (opts.source === 'plugin') {
       return this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, `[plugin:${opts.pluginId}]`, {
         ...(opts.queue ? { queue: true } : {}),
+        onPosted: () => opts.assertOpen?.(),
         promptText: opts.text,
       });
     }
@@ -1436,10 +1541,16 @@ export class ConversationRegistry {
     return !busy ? 'started' : joins ? 'joined' : 'queued';
   }
 
-  /** Release runtime resources of a managed session while keeping its persisted record and history. */
-  closeManagedSession(key: ConversationId): void {
+  /**
+   * Release runtime resources of a managed session while keeping its persisted record and history. What waits for a
+   * turn there gets none: `undelivered` when that was a message no turn had begun for, so no turn's end told of it.
+   */
+  closeManagedSession(key: ConversationId): { undelivered: boolean } {
+    const undelivered = this.turns.closeInput(key);
     this.agents.dispose(key);
     this.releaseState(key);
+    this.turnChanges.letGo(key);
+    return { undelivered };
   }
 
   /** Stop running turns/background work and discard queued automated turns on a managed topic (B17/B18). */
@@ -1479,13 +1590,15 @@ export class ConversationRegistry {
     try {
       this.agents.dispose(opts.key);
       this.takenOverTurns.delete(opts.key);
-      this.stageReplacedStoreBinding(opts.key, targetAgent, snapshot?.agent, nextGeneration);
-      const state = this.ensureState(opts.key, opts.platform, targetAgent);
-      state.agentId = targetAgent;
-      if (nextCwd) {
-        this.applyManagedWorkdir(opts.key, targetAgent, nextCwd);
-        this.platforms.get(opts.platform)?.workbench?.refreshWorkdir(opts.address);
-      }
+      const state = this.keptAtOnce(() => {
+        this.keepManagedSetup(opts.key, targetAgent, { cwd: nextCwd });
+        this.stageReplacedStoreBinding(opts.key, targetAgent, snapshot?.agent, nextGeneration);
+        this.keepManagedSetup(opts.key, targetAgent, { model: preservedModel, effort: preservedEffort });
+        const staged = this.ensureState(opts.key, opts.platform, targetAgent);
+        if (staged.agentId !== targetAgent) staged.modelOverride = undefined;
+        return Object.assign(staged, { agentId: targetAgent }, this.restoredModel(opts.key, targetAgent));
+      });
+      if (nextCwd) this.platforms.get(opts.platform)?.workbench?.refreshWorkdir(opts.address);
       const session = this.agents.getOrCreate(opts.key, targetAgent);
       if (session.ensureSession) {
         await session.ensureSession(this.tokens.tokenFor(opts.key));
@@ -1598,18 +1711,19 @@ export class ConversationRegistry {
     const putSetupBack = this.keepSetup(id, agentId);
     this.agents.dispose(id);
     this.takenOverTurns.delete(id);
-    this.store?.clear(id);
+    this.keptAtOnce(() => {
+      this.store?.clear(id);
+      if (!agentId) return;
+      putSetupBack();
+      this.store?.bind(id, agentId);
+      this.store?.setGeneration?.(id, agentId, generation);
+    });
     this.turns.forgetTurns(id);
     this.progress.forget(id);
     const state = this.conversations.get(id);
     if (state) {
       state.headerSent = false;
       this.forgetUsage(id, state);
-    }
-    if (agentId) {
-      putSetupBack();
-      this.store?.bind(id, agentId);
-      this.store?.setGeneration?.(id, agentId, generation);
     }
     if (!opts?.keepRewindMarkers) this.clearRewindMarkers(id);
     this.hooks?.onConversationEnded?.(id);

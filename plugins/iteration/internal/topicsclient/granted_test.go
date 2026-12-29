@@ -35,7 +35,7 @@ func (r *reached) GetTopic(_ context.Context, p gatewayplugin.GetTopicParams) (g
 func TestAnAgentTheGrantDoesNotHaveIsNotEvenTried(t *testing.T) {
 	ctx := context.Background()
 	gw := &reached{}
-	c := Granted(gw, func(_ context.Context, id string) []string { return map[string][]string{"g": {"here"}}[id] })
+	c := Granted(gw, func(_ context.Context, grant, agent string) bool { return grant == "g" && agent == "gone" })
 	open := func(grant, agent string) error {
 		_, err := c.OpenWorkSession(ctx, gatewayplugin.OpenWorkSessionParams{GrantID: grant, AgentID: agent})
 		return err
@@ -53,7 +53,7 @@ func TestAnAgentTheGrantDoesNotHaveIsNotEvenTried(t *testing.T) {
 		t.Fatalf("the gateway was called %d times", gw.calls)
 	}
 	_, main := c.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{TopicID: "main", GrantID: "g", AgentID: "gone"})
-	for name, err := range map[string]error{"the main agent's own topic": main, "allowed": open("g", "here"), "unknown grant": open("x", "gone"), "no grant": send("", "gone")} {
+	for name, err := range map[string]error{"the main agent's own topic": main, "allowed": open("g", "here"), "never allowed, for the gateway to ask about": open("g", "stranger"), "no grant": send("", "gone")} {
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
