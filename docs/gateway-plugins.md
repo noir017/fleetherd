@@ -189,6 +189,16 @@ Each setting declares `key`, `title`, optional `description`, optional `group` (
 
 ## Collaborative plugin examples
 
+## Session actions and MCP tools
+
+Plugins can expose actions directly to gateway-driven agent sessions (both local and remote hosts) without any human confirmation card:
+
+- **CLI entry point (`fleetherd plugin-call`)**: Declare `capabilities.required: ["sessions.actions"]` and `contributes.sessionActions: [{ id, title }]`. Agents invoke `fleetherd plugin-call <plugin> <action> [<json> | -]` using their session turn token; the gateway attaches verified session identity (`conversation`, `platform`, `agent`, plus optional `topic`, `host`, `cwd`) on the `sessions.call` RPC and never merges caller params into `context`. External MCP callers cannot use `plugin-call`.
+- **Optional MCP tool exposure (`contributes.tools`)**: Plugins may additionally declare `contributes.tools[]` entries (`{ name, description, action, inputSchema }`), where `action` references a declared `sessionActions` ID and `inputSchema` follows a strict JSON Schema subset (`type: "object"` with `string`/`number`/`integer`/`boolean` properties, optional `enum`, `required`, and `additionalProperties`; `array`, nested `object`, `null`, `$ref`, `oneOf`/`anyOf`/`allOf`, and `patternProperties` are rejected at load time).
+- **Naming and collision precedence**: Enabled, running plugins appear in `fleetherd mcp`'s `tools/list` as `<plugin>_<tool>` (replacing `-` with `_` in `<plugin>`). Built-in native tools (`send_file`, `schedule`, `skills`) always win; among plugins, earlier entries in `config.yaml` win and later colliding tools are omitted with a notice in the plugin detail view.
+- **Context overhead and deferred loading**: Plugin tools intentionally omit `_meta["anthropic/alwaysLoad"]` (reserved for the 3 native tools) so harnesses like Claude Code and Codex can defer them. Measured on `fleetherd mcp` `tools/list`: adding 1 typical 2-parameter plugin tool adds **267 bytes** (~70 tokens) to the JSON tool list; when no plugin exposes tools, `tools/list` output is byte-for-byte identical to before.
+- **Safety and availability**: `tools/call` validates arguments against `inputSchema`, routes through `sessions.call`, caps returned text at **64 KiB** (UTF-8) with an explicit truncation notice, and turns invalid arguments, plugin rejections, timeouts, or mid-session plugin stops into `isError: true` tool results without breaking the session. Note: `connect` agents do not use `fleetherd mcp` and continue to use CLI commands (`fleetherd plugin-call`) where available.
+
 Two standalone cross-language examples demonstrate inter-plugin discovery, read/write service calls, event subscriptions, KV persistence, and live settings updates without confirmation prompts:
 
 - `examples/gateway-collab-go` (`collab-go`, provides `collab.go`, uses `collab.typescript`)

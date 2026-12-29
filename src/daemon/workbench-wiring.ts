@@ -78,6 +78,13 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   // A topic something will still post to is not one to push out of the list.
   wb.useScheduleLookup((ref) => (deps.schedules?.targets(ref) ?? false) || (deps.iterates?.topics.owns(ref) ?? false));
   wb.useQuietGone?.((ref) => deps.registry.forgetUnused(ref));
+  wb.useTopicDeleted?.((ref) => {
+    const conv = deps.registry.conversationAt(ref.platform, {
+      channel: ref.channel,
+      ...(ref.thread !== undefined ? { thread: ref.thread } : {}),
+    });
+    if (conv) deps.plugins?.notifyConversationEnded(conv.key, 'deleted');
+  });
   if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
   if (deps.plugins) {
     wb.useGatewayPlugins?.(buildGatewayPluginsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));

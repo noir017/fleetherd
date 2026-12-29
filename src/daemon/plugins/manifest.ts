@@ -3,6 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 
+import {
+  PLUGIN_TOOL_DESCRIPTION_MAX_CHARS,
+  PLUGIN_TOOL_NAME_RE,
+} from '../../ipc/plugin-tool-schema.js';
 import { isPathWithin, resolveContainedFile } from '../../platform/webui/plugins/loader.js';
 import {
   isSafeRelativePath,
@@ -19,6 +23,7 @@ export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SERVICE_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const VIEW_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const VIEW_PLACES = ['page', 'topic'] as const;
+export const SESSION_ACTION_ID_RE = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
 
@@ -516,6 +521,137 @@ export const GatewayPluginServiceActionSchema = z
   })
   .strict();
 
+const SessionActionIdSchema = z
+  .string()
+  .regex(SESSION_ACTION_ID_RE, 'session action id must be lowercase dot-separated segments');
+
+export const GatewayPluginSessionActionSchema = z
+  .object({
+    id: SessionActionIdSchema,
+    title: z.string().min(1),
+  })
+  .strict();
+
+const ToolStringPropertySchema = z
+  .object({
+    type: z.literal('string'),
+    description: z.string().min(1).optional(),
+    enum: z
+      .array(z.string())
+      .min(1)
+      .superRefine((items, ctx) => {
+        const dup = hasDuplicateValues(items);
+        if (dup !== undefined) {
+          ctx.addIssue({ code: 'custom', message: `duplicate enum value "${dup}"` });
+        }
+      })
+      .optional(),
+  })
+  .strict();
+
+const ToolNumberPropertySchema = z
+  .object({
+    type: z.literal('number'),
+    description: z.string().min(1).optional(),
+    enum: z
+      .array(z.number().finite())
+      .min(1)
+      .superRefine((items, ctx) => {
+        const dup = hasDuplicateValues(items);
+        if (dup !== undefined) {
+          ctx.addIssue({ code: 'custom', message: `duplicate enum value ${dup}` });
+        }
+      })
+      .optional(),
+  })
+  .strict();
+
+const ToolIntegerPropertySchema = z
+  .object({
+    type: z.literal('integer'),
+    description: z.string().min(1).optional(),
+    enum: z
+      .array(z.number().int())
+      .min(1)
+      .superRefine((items, ctx) => {
+        const dup = hasDuplicateValues(items);
+        if (dup !== undefined) {
+          ctx.addIssue({ code: 'custom', message: `duplicate enum value ${dup}` });
+        }
+      })
+      .optional(),
+  })
+  .strict();
+
+const ToolBooleanPropertySchema = z
+  .object({
+    type: z.literal('boolean'),
+    description: z.string().min(1).optional(),
+    enum: z
+      .array(z.boolean())
+      .min(1)
+      .superRefine((items, ctx) => {
+        const dup = hasDuplicateValues(items);
+        if (dup !== undefined) {
+          ctx.addIssue({ code: 'custom', message: `duplicate enum value ${String(dup)}` });
+        }
+      })
+      .optional(),
+  })
+  .strict();
+
+export const GatewayPluginToolPropertySchema = z.discriminatedUnion('type', [
+  ToolStringPropertySchema,
+  ToolNumberPropertySchema,
+  ToolIntegerPropertySchema,
+  ToolBooleanPropertySchema,
+]);
+
+export const GatewayPluginToolInputSchema = z
+  .object({
+    type: z.literal('object'),
+    properties: z.record(z.string().min(1), GatewayPluginToolPropertySchema).optional(),
+    required: z
+      .array(z.string().min(1))
+      .superRefine((items, ctx) => checkUniqueStrings(items, 'required property', ctx))
+      .optional(),
+    additionalProperties: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((schema, ctx) => {
+    if (!schema.required) return;
+    const props = schema.properties ?? {};
+    for (let i = 0; i < schema.required.length; i++) {
+      const req = schema.required[i]!;
+      if (!(req in props)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['required', i],
+          message: `required property "${req}" is not declared in properties`,
+        });
+        return;
+      }
+    }
+  });
+
+export const GatewayPluginToolSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(PLUGIN_TOOL_NAME_RE, 'tool name must match /^[a-z][a-z0-9_]{0,63}$/'),
+    description: z
+      .string()
+      .min(1, 'tool description must not be empty')
+      .max(
+        PLUGIN_TOOL_DESCRIPTION_MAX_CHARS,
+        `tool description must be at most ${PLUGIN_TOOL_DESCRIPTION_MAX_CHARS} characters`
+      )
+      .refine((s) => s.trim().length > 0, 'tool description must not be blank'),
+    action: SessionActionIdSchema,
+    inputSchema: GatewayPluginToolInputSchema,
+  })
+  .strict();
+
 export const GatewayPluginServiceEventSchema = z
   .object({
     id: ServiceIdSchema,
@@ -602,8 +738,41 @@ const ContributesSchema = z
       .array(GatewayPluginViewSchema)
       .superRefine((items, ctx) => checkUniqueIds(items, 'view id', ctx))
       .optional(),
+    sessionActions: z
+      .array(GatewayPluginSessionActionSchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'session action id', ctx))
+      .optional(),
+    tools: z
+      .array(GatewayPluginToolSchema)
+      .superRefine((items, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < items.length; i++) {
+          const name = items[i]!.name;
+          if (seen.has(name)) {
+            ctx.addIssue({ code: 'custom', path: [i, 'name'], message: `duplicate tool name "${name}"` });
+            return;
+          }
+          seen.add(name);
+        }
+      })
+      .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((contributes, ctx) => {
+    if (!contributes.tools || contributes.tools.length === 0) return;
+    const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
+    for (let i = 0; i < contributes.tools.length; i++) {
+      const tool = contributes.tools[i]!;
+      if (!declaredActions.has(tool.action)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tools', i, 'action'],
+          message: `tool "${tool.name}" references undeclared session action "${tool.action}"`,
+        });
+        return;
+      }
+    }
+  });
 
 const ApiVersionFieldSchema = z
   .number()
@@ -644,6 +813,8 @@ export type GatewayPluginListField = z.infer<typeof GatewayPluginListFieldSchema
 export type GatewayPluginListSetting = z.infer<typeof ListSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
 export type GatewayPluginView = z.infer<typeof GatewayPluginViewSchema>;
+export type GatewayPluginSessionAction = z.infer<typeof GatewayPluginSessionActionSchema>;
+export type GatewayPluginTool = z.infer<typeof GatewayPluginToolSchema>;
 export type GatewayPluginServiceAction = z.infer<typeof GatewayPluginServiceActionSchema>;
 export type GatewayPluginServiceEvent = z.infer<typeof GatewayPluginServiceEventSchema>;
 export type GatewayPluginServiceProvide = z.infer<typeof GatewayPluginServiceProvideSchema>;

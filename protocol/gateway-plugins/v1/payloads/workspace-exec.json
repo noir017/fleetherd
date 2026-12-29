@@ -1,0 +1,67 @@
+{
+  "execRequest": {
+    "workspaceRef": "ws_example_01",
+    "host": "local",
+    "cwd": ".",
+    "kind": "check",
+    "command": "go test ./...",
+    "env": {
+      "CI": "1"
+    },
+    "timeoutMs": 60000,
+    "execId": "exec_example_01",
+    "grantId": "grant_example_01"
+  },
+  "execReceipt": {
+    "execId": "exec_example_01",
+    "pluginId": "iteration",
+    "workspaceRef": "ws_example_01",
+    "host": "local",
+    "root": "/srv/repos/demo",
+    "cwd": "/srv/repos/demo",
+    "kind": "check",
+    "commandHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "status": "cancelled",
+    "exitCode": null,
+    "timedOut": false,
+    "cancelled": true,
+    "tail": "stopped\n",
+    "bytes": 8,
+    "startedAt": 1700000000000,
+    "finishedAt": 1700000000500,
+    "cancelReason": "user_stopped"
+  },
+  "execCancelRequest": {
+    "execId": "exec_example_01",
+    "reason": "user_stopped"
+  },
+  "execCancelResult": {
+    "execId": "exec_example_01",
+    "status": "cancelled",
+    "cancelled": true
+  },
+  "gitRequest": {
+    "workspaceRef": "ws_example_01",
+    "host": "local",
+    "cwd": ".",
+    "args": ["rev-parse", "HEAD"],
+    "timeoutMs": 15000
+  },
+  "gitResult": {
+    "exitCode": 0,
+    "stdout": "0123456789abcdef0123456789abcdef01234567\n",
+    "stderr": "",
+    "truncated": false,
+    "timedOut": false
+  },
+  "reapprovalError": {
+    "code": -32008,
+    "message": "command changed for \"check\" and requires re-approval",
+    "data": {
+      "reason": "command_changed_reapproval_required",
+      "kind": "check",
+      "commandHash": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "holdScope": "task"
+    }
+  }
+}

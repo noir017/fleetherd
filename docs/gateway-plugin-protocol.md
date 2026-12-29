@@ -659,7 +659,35 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    provides canonical publish, authorize, snapshot, revoke, deliver, gap, ended, and denial payloads
    verified by the gateway, Go SDK, and TypeScript SDK.
 
- ## 18. Isolated Views: `views.asset`, `views.open`, `views.close`, `views.call`, and `ui.emit`
+ ## 18. Session-Authenticated Actions and MCP Tools: `sessions.call`
+
+ Plugins that declare `capabilities.required: ["sessions.actions"]` and `contributes.sessionActions`
+ receive authenticated calls from gateway-driven agent sessions via `fleetherd plugin-call` or
+ (optionally) `contributes.tools` over `fleetherd mcp`.
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `sessions.call` | Gateway → Plugin | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd? } }` | `unknown` (JSON value) |
+
+ - **Trusted `context`**: The gateway constructs `context` solely from the verified IPC session turn
+   token and never merges caller-supplied `params` into `context`. External MCP callers are always
+   rejected (even on `hosted: true` topics).
+ - **Limits and cancellation**: `params` must be a JSON object of at most `64 KiB` (`65_536` bytes).
+   Default timeout is `5_000` ms (max `30_000` ms); timeout or caller disconnect propagates
+   `protocol.cancel` to the plugin.
+ - **Conversation lifecycle events (`gateway.conversations`)**: Plugins declaring `sessionActions`
+   may subscribe to `source: "gateway.conversations"` (`conversation.ended` / `conversation.deleted`)
+   and only receive events for conversations that actually called them.
+ - **Optional MCP tools (`contributes.tools`)**: Each tool `{ name, description, action, inputSchema }`
+   maps to a declared `sessionActions` ID (`name`: `/^[a-z][a-z0-9_]{0,63}$/`, `description` ≤ 500
+   chars, strict object `inputSchema` with primitive properties only). `fleetherd mcp` queries active
+   plugin tools with a `3_000` ms timeout fallback, exposes them as `<plugin>_<tool>` without
+   `_meta["anthropic/alwaysLoad"]`, validates arguments, routes through `sessions.call`, and caps
+   text output at `64 KiB` UTF-8.
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../protocol/gateway-plugins/v1/payloads/sessions-call.json)
+   is verified by the gateway, Go SDK, and TypeScript SDK.
+
+ ## 19. Isolated Views: `views.asset`, `views.open`, `views.close`, `views.call`, and `ui.emit`
 
  Plugins granted the `ui.views` capability may declare sandboxed web views in `manifest.json` under `contributes.views: [{ id, title, place: "page" | "topic" }]`.
 

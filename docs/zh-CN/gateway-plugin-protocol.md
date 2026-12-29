@@ -378,7 +378,21 @@
 - **慢订阅方隔离**：`services.publish` 不等待任何订阅方确认；每个订阅方拥有独立有界队列，慢订阅方只触发自身的 `queue_overflow` 断档，不影响提供方或其他订阅方。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/services-events.json`](../../protocol/gateway-plugins/v1/payloads/services-events.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
 
-## 18. 隔离视图：`views.asset`、`views.open`、`views.close`、`views.call` 与 `ui.emit`
+## 18. 会话鉴权动作与 MCP 工具：`sessions.call`
+
+插件在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions` 后，可接收来自网关驱动智能体会话的 `fleetherd plugin-call` 或（可选）`fleetherd mcp` 工具调用。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `sessions.call` | 网关 → 插件 | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd? } }` | `unknown`（任意 JSON 值） |
+
+- **可信 `context`**：`context` 仅由网关依据已验签的会话令牌构造，绝不与调用方 `params` 合并。外部 MCP 调用方一律拒绝（包括 `hosted: true` 话题）。
+- **限额与取消**：`params` 须为 JSON 对象且不超过 `64 KiB`（`65_536` 字节）；默认超时 `5_000` ms（上限 `30_000` ms），超时或调用方断开会向插件转发 `protocol.cancel`。
+- **会话结束事件（`gateway.conversations`）**：声明了 `sessionActions` 的插件可订阅 `source: "gateway.conversations"`（`conversation.ended` / `conversation.deleted`），且仅会收到曾调用过自己的会话事件。
+- **可选 MCP 工具（`contributes.tools`）**：每条 `{ name, description, action, inputSchema }` 必须绑定已声明的 `sessionActions`（`name` 匹配 `/^[a-z][a-z0-9_]{0,63}$/`，`description` ≤ 500 字符，`inputSchema` 仅允许顶层 `object` 与基础类型属性）。`fleetherd mcp` 在 `tools/list` 时以 `3_000` ms 超时查询运行中插件工具、以 `<plugin>_<tool>` 暴露且不加 `_meta["anthropic/alwaysLoad"]`，调用时校验参数并走 `sessions.call`，文本结果上限 `64 KiB` UTF-8。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../../protocol/gateway-plugins/v1/payloads/sessions-call.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
+
+## 19. 隔离视图：`views.asset`、`views.open`、`views.close`、`views.call` 与 `ui.emit`
 
 获得 `ui.views` 能力的插件可在 `manifest.json` 的 `contributes.views` 中声明沙箱视图数组 `[{ id, title, place: "page" | "topic" }]`。
 

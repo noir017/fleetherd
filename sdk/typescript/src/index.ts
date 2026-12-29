@@ -142,6 +142,53 @@ export {
 } from './service-events.js';
 
 export {
+  WORKSPACE_EXEC_CAPABILITY,
+  WORKSPACE_FILES_CAPABILITY,
+  WORKSPACE_METHODS,
+  WorkspaceClient,
+  createWorkspaceClient,
+  type WorkspaceCloseParams,
+  type WorkspaceCloseResult,
+  type WorkspaceDirEntry,
+  type WorkspaceExecCancelParams,
+  type WorkspaceExecCancelResult,
+  type WorkspaceExecKind,
+  type WorkspaceExecParams,
+  type WorkspaceExecReceipt,
+  type WorkspaceExecReceiptParams,
+  type WorkspaceExecStatus,
+  type WorkspaceGitParams,
+  type WorkspaceGitResult,
+  type WorkspaceListDirParams,
+  type WorkspaceListDirResult,
+  type WorkspaceMkdirpResult,
+  type WorkspaceOpenParams,
+  type WorkspaceOpenResult,
+  type WorkspacePathParams,
+  type WorkspaceReadFileParams,
+  type WorkspaceReadFileResult,
+  type WorkspaceRemoveResult,
+  type WorkspaceRenameParams,
+  type WorkspaceRenameResult,
+  type WorkspaceStatParams,
+  type WorkspaceStatResult,
+  type WorkspaceWriteExpect,
+  type WorkspaceWriteFileParams,
+  type WorkspaceWriteFileResult,
+} from './workspace.js';
+
+export {
+  CONVERSATIONS_EVENT_SOURCE,
+  SESSIONS_ACTIONS_CAPABILITY,
+  SESSIONS_CALL_METHOD,
+  parseSessionCallRequest,
+  type SessionActionContext,
+  type SessionActionHandler,
+  type SessionActionHandlerContext,
+  type SessionCallRequest,
+} from './session-actions.js';
+
+export {
   UI_VIEWS_CAPABILITY,
   UI_EMIT_METHOD,
   VIEW_ASSET_CHUNK_BYTES,

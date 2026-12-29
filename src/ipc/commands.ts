@@ -1,6 +1,25 @@
 import type { IterateTyped } from '../types.js';
 import type { IpcAction, SkillReplacement } from './protocol.js';
-import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_ARCHIVED_ROWS, MAX_RUN_WAIT_MS, publishedFileToken, SKILL_REPLACE_MAX } from './protocol.js';
+import {
+  DEFAULT_ASK_TIMEOUT_MS,
+  DEFAULT_CHANNEL_LIMIT,
+  MAX_ARCHIVED_ROWS,
+  MAX_RUN_WAIT_MS,
+  PLUGIN_CALL_EXIT_CODES,
+  PLUGIN_CALL_MAX_PARAMS_BYTES,
+  publishedFileToken,
+  SKILL_REPLACE_MAX,
+} from './protocol.js';
+
+/** Error thrown during CLI argument parsing when the command specifies a non-1 exit code. */
+export class CliExitError extends Error {
+  readonly exitCode: number;
+  constructor(exitCode: number, message: string) {
+    super(message);
+    this.name = 'CliExitError';
+    this.exitCode = exitCode;
+  }
+}
 
 /**
  * Reverse-command catalog: single source of truth.
@@ -28,8 +47,8 @@ export interface ReverseOption {
 
 /** A positional or option slot whose CLI value `-` reads long text from stdin. */
 export type StdinTarget =
-  | { kind: 'positional'; index: number; label: string; actions?: readonly string[] }
-  | { kind: 'option'; key: string; flag: string; actions?: readonly string[] };
+  | { kind: 'positional'; index: number; label: string; actions?: readonly string[]; maxBytes?: number; oversizeExitCode?: number }
+  | { kind: 'option'; key: string; flag: string; actions?: readonly string[]; maxBytes?: number; oversizeExitCode?: number };
 
 export interface ReverseCommandSpec {
   /** Commander command signature, e.g. 'send-file <path>'. */
@@ -197,6 +216,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'read <session> prints the whole conversation (up to 500 messages), each run of tool calls folded into one line; --around <message> --window <n> shows n messages on each side of a hit, calls included. Adding --role, --turn (last | done | n), --turns (at most 100), --since (in write order; its note names the id to continue from; not with --turn/--turns/--tail; with --limit <n>, the first n after it — a page), --grep, --tail or --limit selects rows instead, and each row then prints its turn number, that turn\'s outcome (done | stopped | failed | restart | running) and the agent. --tail <n> (like --limit <n>) keeps the newest n matching messages, oldest first (with --role tool, the newest n tool calls). --role tool lists the calls with their arguments. --full is accepted for task-read\'s sake and changes nothing. list [--days <n>] [--limit <n>] is the recent conversations; a full page says how to continue with --before <id>.',
       'read takes a session id (#12 or 12), the topic id other commands print (web:main/c962cd3f), or an unambiguous 8-char short topic id (c962cd3f). `sessions list` prints both id and key.',
       'send <session> <text> delivers a one-way message to another conversation\'s agent (starts a turn when idle, queues behind a running turn, never interrupts). Accepts web:main/xxxxxxxx, an 8-char short topic id, or #sessionId. Pass `-` for <text> to read from stdin. Subject to confirmation gating (`delegation.confirm`), private-agent isolation, and anti-loop limits. Of an iteration only the main agent takes one, in its main topic: that is how a job gets on its list, or first on it, when the person asks you for that (`iterate list` has the topic).',
+      'plugin-call <plugin> <action> [json] invokes an action declared by an enabled gateway plugin on behalf of this session (pass `-` for [json] to read a JSON object up to 64 KiB from stdin). The gateway attaches your verified session identity; concurrent calls within one session have no ordering guarantee. Exit codes: 0 ok, 1 auth/IPC error, 2 invalid/oversized params, 3 plugin not enabled or not running, 4 undeclared action, 5 plugin rejected, 6 timeout (5 s default).',
     ],
   },
   {
@@ -2527,6 +2547,55 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       // About the whole deployment, like `channels`: a target would mean nothing.
       if (str(opts.channel) !== undefined) throw new Error('reload applies to the whole gateway; --channel does not apply');
       return { kind: 'reload-config' };
+    },
+  },
+  {
+    usage: 'plugin-call <plugin> <action> [json]',
+    topic: 'sessions',
+    channel: false,
+    description: 'Call a session action declared by an enabled gateway plugin; [json] is an optional JSON object (or `-` to read up to 64 KiB from stdin)',
+    stdin: [
+      {
+        kind: 'positional',
+        index: 2,
+        label: '<json>',
+        maxBytes: PLUGIN_CALL_MAX_PARAMS_BYTES,
+        oversizeExitCode: PLUGIN_CALL_EXIT_CODES.invalid_params,
+      },
+    ],
+    options: [],
+    build: (positionals, opts) => {
+      if (str(opts.channel) !== undefined) {
+        throw new CliExitError(PLUGIN_CALL_EXIT_CODES.invalid_params, 'plugin-call uses the current session identity; --channel does not apply');
+      }
+      if (positionals.length > 3) {
+        throw new CliExitError(PLUGIN_CALL_EXIT_CODES.invalid_params, 'plugin-call takes at most 3 arguments: <plugin> <action> [json]');
+      }
+      const plugin = positionals[0]?.trim() ?? '';
+      const action = positionals[1]?.trim() ?? '';
+      if (!plugin) throw new CliExitError(PLUGIN_CALL_EXIT_CODES.invalid_params, 'plugin-call requires <plugin>');
+      if (!action) throw new CliExitError(PLUGIN_CALL_EXIT_CODES.invalid_params, 'plugin-call requires <action>');
+      const rawJson = positionals[2];
+      if (rawJson === undefined) {
+        return { kind: 'plugin-call', plugin, action };
+      }
+      if (Buffer.byteLength(rawJson, 'utf8') > PLUGIN_CALL_MAX_PARAMS_BYTES) {
+        throw new CliExitError(
+          PLUGIN_CALL_EXIT_CODES.invalid_params,
+          `plugin-call params exceed the ${PLUGIN_CALL_MAX_PARAMS_BYTES} byte limit`
+        );
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new CliExitError(PLUGIN_CALL_EXIT_CODES.invalid_params, `plugin-call [json] must be valid JSON: ${msg}`);
+      }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new CliExitError(PLUGIN_CALL_EXIT_CODES.invalid_params, 'plugin-call [json] must be a JSON object');
+      }
+      return { kind: 'plugin-call', plugin, action, params: parsed as Record<string, unknown> };
     },
   },
 ];

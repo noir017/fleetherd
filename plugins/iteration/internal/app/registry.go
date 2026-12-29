@@ -41,6 +41,7 @@ func (r *Registry) Handlers() map[string]gatewayplugin.Handler {
 // C2-C9 each add one line here without reordering existing entries.
 func registerModules(r *Registry, a *App) {
 	r.Register("iteration.info", a.handleInfo)
+	registerC2Modules(r, a)
 }
 
 func (a *App) handleInfo(ctx context.Context, _ json.RawMessage) (any, error) {

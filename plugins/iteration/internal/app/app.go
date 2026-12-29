@@ -13,6 +13,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
 var ErrStoreNotReady = errors.New("iteration storage is not initialized")
@@ -33,6 +34,7 @@ type App struct {
 
 	mu    sync.RWMutex
 	store *store.Store
+	ws    workspaceclient.Client
 	initE error
 }
 
@@ -58,6 +60,16 @@ func (a *App) Store() (*store.Store, error) {
 		return nil, ErrStoreNotReady
 	}
 	return a.store, nil
+}
+
+// WorkspaceClient returns the gateway workspace client once initialized.
+func (a *App) WorkspaceClient() (workspaceclient.Client, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.ws == nil {
+		return nil, ErrStoreNotReady
+	}
+	return a.ws, nil
 }
 
 func (a *App) initStorage(ctx context.Context, dataDir string) error {
@@ -104,6 +116,9 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 		Logger:        a.logger,
 		Handlers:      reg.Handlers(),
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
+			a.mu.Lock()
+			a.ws = workspaceclient.NewPluginClient(p)
+			a.mu.Unlock()
 			dataDir := a.opts.DataDirOverride
 			if dataDir == "" {
 				var ok bool

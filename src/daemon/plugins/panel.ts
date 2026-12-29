@@ -16,6 +16,7 @@ import type {
   GatewayPluginSettingsView,
   GatewayPluginsPanel,
   GatewayPluginViewsPanel,
+  GatewayPluginToolsView,
 } from '../../platform/workbench.js';
 import { PLUGIN_LOG_MAX_LINES, redactPluginLog } from './plugin-logs.js';
 import {
@@ -26,6 +27,7 @@ import {
   type PluginSettingsView,
 } from './settings.js';
 import type { PluginServicesView } from './services.js';
+import type { PluginToolsView } from './plugin-tools.js';
 import type { GatewayPluginSnapshot, GatewayPluginSupervisor } from './supervisor.js';
 
 export const DEFAULT_GATEWAY_PLUGIN_LOG_LIMIT = 200;
@@ -221,6 +223,26 @@ function toServicesView(
       ...(d.providerVersion !== undefined ? { providerVersion: d.providerVersion } : {}),
       message: sanitizePanelText(d.message, knownPath, redact),
     })),
+  };
+}
+
+function toToolsView(
+  view: PluginToolsView,
+  knownPath: string | undefined,
+  redact: (value: string) => string
+): GatewayPluginToolsView {
+  return {
+    tools: view.tools.map((item) => ({
+      name: item.name,
+      exposedName: item.exposedName,
+      action: item.action,
+      description: item.description,
+      status: item.status,
+      ...(item.notice !== undefined
+        ? { notice: sanitizePanelText(item.notice, knownPath, redact) }
+        : {}),
+    })),
+    notices: view.notices.map((n) => sanitizePanelText(n, knownPath, redact)),
   };
 }
 
@@ -436,11 +458,16 @@ export function buildGatewayPluginsPanel(
         entry.snapshot.id && typeof supervisor.viewServices === 'function'
           ? supervisor.viewServices(entry.snapshot.id)
           : undefined;
+      const toolsView =
+        entry.snapshot.id && typeof supervisor.viewTools === 'function'
+          ? supervisor.viewTools(entry.snapshot.id)
+          : undefined;
       const plugin = toListItem(entry, view, redact);
       return {
         plugin,
         ...(view ? { settings: toSettingsView(view, redact) } : {}),
         ...(servicesView ? { services: toServicesView(servicesView, entry.snapshot.path, redact) } : {}),
+        ...(toolsView ? { tools: toToolsView(toolsView, entry.snapshot.path, redact) } : {}),
       };
     },
 

@@ -189,6 +189,16 @@ plugins:
 
 ## 协同示例插件
 
+## 会话动作与 MCP 工具暴露
+
+插件可以直接向网关驱动的智能体会话（本地与远端主机均支持）暴露动作，启用插件即信任，不弹人工确认卡片：
+
+- **CLI 入口（`fleetherd plugin-call`）**：在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions: [{ id, title }]`。智能体通过自身会话令牌执行 `fleetherd plugin-call <plugin> <action> [<json> | -]`，网关在发往插件的 `sessions.call` 中自动注入真实会话身份（`conversation`、`platform`、`agent` 及可选 `topic`、`host`、`cwd`），绝不信任调用方传入的上下文。外部 MCP 调用方禁止调用 `plugin-call`。
+- **可选 MCP 工具暴露（`contributes.tools`）**：插件还可声明 `contributes.tools[]`（`{ name, description, action, inputSchema }`），其中 `action` 必须指向 `contributes.sessionActions` 中已声明的 ID，`inputSchema` 须符合严格 JSON Schema 子集（顶层 `type: "object"`，属性仅支持 `string`/`number`/`integer`/`boolean` 及可选 `enum`、`required`、`additionalProperties`；`array`、嵌套 `object`、`null`、`$ref`、`oneOf`/`anyOf`/`allOf`、`patternProperties` 在加载清单时直接拒绝）。
+- **命名与重名规则**：已启用且运行中的插件工具会出现在 `fleetherd mcp` 的 `tools/list` 中，命名为 `<plugin>_<tool>`（`<plugin>` 中的 `-` 转为 `_`）。内置原生工具（`send_file`、`schedule`、`skills`）永远优先；插件之间按 `config.yaml` 排列顺序，先声明者优先，后声明的重名工具会被省略并在插件详情视图给出提示。
+- **上下文开销与延迟加载**：插件工具刻意不加 `_meta["anthropic/alwaysLoad"]`（仅 3 个原生工具保留），让 Claude Code / Codex 等 harness 按需延迟加载。基于真实 `fleetherd mcp` `tools/list` 实测：增加 1 个典型的双参数插件工具约增加 **267 字节**（约 70 tokens）；无插件暴露工具时，`tools/list` 输出与之前逐字节一致。
+- **容错与适用范围**：`tools/call` 会按 `inputSchema` 校验参数、走同一 `sessions.call` 链路，文本输出上限 **64 KiB**（UTF-8，超出附带截断说明）；参数错误、插件拒绝、超时或会话中途停用插件均返回 `isError: true` 给模型阅读修正，不会打断会话。注意：`connect` 智能体不走 `fleetherd mcp`，不受此机制影响。
+
 仓库内置一对可独立复制运行的跨语言协同示例，用于演示插件间服务发现、只读/有副作用调用、事件订阅、KV 持久化与运行参数即时生效：
 
 - `examples/gateway-collab-go`（`collab-go`，提供 `collab.go`，使用 `collab.typescript`）
