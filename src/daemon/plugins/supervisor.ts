@@ -57,6 +57,10 @@ import {
   registerTopicsManageCapability,
 } from './topics.js';
 import {
+  type PluginCardManager,
+  registerUiCardsCapability,
+} from './cards.js';
+import {
   PluginServiceEvents,
   registerServicesProvideCapability,
 } from './service-events.js';
@@ -170,6 +174,13 @@ export interface GatewayPluginSupervisorOptions {
     readonly eventBus: PluginEventBus;
     readonly isPluginReady: (pluginId: string) => boolean;
   }) => PluginTopicManager;
+  readonly cards?: PluginCardManager;
+  readonly createCards?: (ctx: {
+    readonly eventBus: PluginEventBus;
+    readonly isPluginEnabled: (pluginId: string) => boolean;
+    readonly isPluginReady: (pluginId: string) => boolean;
+    readonly pluginDisplayName: (pluginId: string) => string | undefined;
+  }) => PluginCardManager;
   readonly triggers?: PluginTriggerManager;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
@@ -471,6 +482,7 @@ export class GatewayPluginSupervisor {
   private readonly workspaceService: PluginWorkspaceService;
   private readonly sessionActionsManager: PluginSessionActions;
   private readonly topicManager: PluginTopicManager | undefined;
+  private readonly cardManager: PluginCardManager | undefined;
   private readonly triggerManager: PluginTriggerManager;
   private readonly registry: PluginCapabilityRegistry;
 
@@ -557,6 +569,7 @@ export class GatewayPluginSupervisor {
     this.workspaceService = this.initWorkspaceService(options);
     this.sessionActionsManager = services.sessionActions;
     this.topicManager = services.topics;
+    this.cardManager = services.cards;
     this.triggerManager = this.initTriggerManager(options.triggers);
     this.registry = this.initRegistry(options.registry);
   }
@@ -585,6 +598,7 @@ export class GatewayPluginSupervisor {
     events: PluginServiceEvents;
     sessionActions: PluginSessionActions;
     topics: PluginTopicManager | undefined;
+    cards: PluginCardManager | undefined;
   } {
     const catalog = options.serviceCatalog ?? new PluginServiceCatalog();
     catalog.attachEventBus(this.eventBus);
@@ -618,7 +632,15 @@ export class GatewayPluginSupervisor {
         eventBus: this.eventBus,
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
       });
-    return { catalog, caller, events, sessionActions, topics };
+    const cards =
+      options.cards ??
+      options.createCards?.({
+        eventBus: this.eventBus,
+        isPluginEnabled: (pluginId) => this.plannedFingerprints.has(pluginId),
+        isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+        pluginDisplayName: (pluginId) => this.active.get(pluginId)?.manifest.name,
+      });
+    return { catalog, caller, events, sessionActions, topics, cards };
   }
 
   private initWorkspaceService(options: GatewayPluginSupervisorOptions): PluginWorkspaceService {
@@ -649,6 +671,9 @@ export class GatewayPluginSupervisor {
     registerSessionsActionsCapability(registry);
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
+    }
+    if (this.cardManager) {
+      registerUiCardsCapability(registry, this.cardManager);
     }
     registerTriggersManageCapability(registry, this.triggerManager);
     return registry;
@@ -684,6 +709,10 @@ export class GatewayPluginSupervisor {
 
   topics(): PluginTopicManager | undefined {
     return this.topicManager;
+  }
+
+  cards(): PluginCardManager | undefined {
+    return this.cardManager;
   }
 
   triggers(): PluginTriggerManager {
@@ -846,9 +875,15 @@ export class GatewayPluginSupervisor {
     this.prepareRuntimesForConfigure(desired);
     this.lastEntries = desired.entries;
     this.lastUpdatedAt = this.clock.now();
+    const prevPlanned = new Set(this.plannedFingerprints.keys());
     this.plannedFingerprints.clear();
     for (const item of desired.startable) {
       this.plannedFingerprints.set(item.plugin.id, item.fingerprint);
+    }
+    for (const removedId of prevPlanned) {
+      if (!this.plannedFingerprints.has(removedId)) {
+        void this.cardManager?.onPluginDisabled(removedId);
+      }
     }
     this.syncServiceCatalog(desired);
     this.triggerManager.start();
