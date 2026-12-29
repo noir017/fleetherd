@@ -613,12 +613,12 @@ export class PluginTopicManager {
     let parentRecord: ConversationRecord | undefined;
     if (params.parentTopicId) {
       parentRecord = this.requireOwned(pluginId, params.parentTopicId).record;
-      const parentGate = canPluginSchedule(parentRecord.managed?.control, this.pauseStore.get(pluginId));
-      if (!parentGate.allowed) {
-        deny(parentGate.reason, {
+      // Single-session pause/takeover on the primary topic affects only that topic;
+      // only a terminated parent (or plugin-wide pauseAll above) blocks new work sessions.
+      if (ignoresLateEvents(parentRecord.managed?.control)) {
+        deny('parent topic is terminated', {
           reason: 'control_blocked',
-          controlStatus: controlStatusOf(parentRecord.managed?.control),
-          pausedAll: this.pauseStore.isPaused(pluginId),
+          controlStatus: 'terminated',
         });
       }
     }

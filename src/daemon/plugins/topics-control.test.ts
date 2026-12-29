@@ -51,6 +51,8 @@ const EFFORTS = [
   { value: 'high', name: 'high' },
 ];
 
+let globalThreadSeq = 0;
+
 function makeTestRig(opts: {
   dir: string;
   readyPlugins?: Set<string>;
@@ -84,7 +86,6 @@ function makeTestRig(opts: {
     },
   };
 
-  let threadSeq = 0;
   let msgSeq = 0;
   const cards: PostedCard[] = [];
   const platform = {
@@ -97,8 +98,8 @@ function makeTestRig(opts: {
       wholeMessages: true,
     },
     createThread: vi.fn(async (_ref: { address: ConversationAddress }, _name: string) => ({
-      address: { channel: 'main', thread: `th-${++threadSeq}` },
-      messageId: `tmsg-${threadSeq}`,
+      address: { channel: 'main', thread: `th-${++globalThreadSeq}` },
+      messageId: `tmsg-${globalThreadSeq}`,
     })),
     sendMessage: vi.fn(async (address: ConversationAddress): Promise<MessageRef> => ({
       address,
@@ -357,12 +358,25 @@ describe('Managed topic control, pause-all, and turn-boundary reset (B17, B18, B
     ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });
     expect(rig2.executedTurns).toHaveLength(0);
 
-    // Opening a work session under a taken-over primary topic is also rejected.
+    // Taking over the primary topic affects ONLY that topic: opening a new work session
+    // under its parentTopicId still succeeds and can run while the primary remains taken_over.
+    const openedWork = await rig2.manager.openWorkSession('plugin-a', {
+      key: 'w1',
+      agentId: 'worker',
+      parentTopicId: topic.topicId,
+      prompt: 'background work continues',
+    });
+    const workTopic = openedWork.topic as { topicId: ConversationId; controlStatus: string };
+    expect(workTopic.controlStatus).toBe('active');
+    await drain(80);
+    expect(rig2.executedTurns).toHaveLength(1);
+    expect(rig2.executedTurns[0]!.prompt).toContain('background work continues');
+
+    // Primary topic is still taken_over and still rejects direct plugin dispatch.
     await expect(
-      rig2.manager.openWorkSession('plugin-a', {
-        key: 'w1',
-        agentId: 'worker',
-        parentTopicId: topic.topicId,
+      rig2.manager.dispatchMessage('plugin-a', topic.topicId, {
+        topicId: topic.topicId,
+        text: 'still blocked on primary',
       })
     ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });
 
@@ -371,10 +385,10 @@ describe('Managed topic control, pause-all, and turn-boundary reset (B17, B18, B
     expect(rig2.manager.interceptInbound(humanMsg)).toBe(false);
     rig2.registry.route(humanMsg);
     await drain(80);
-    expect(rig2.executedTurns).toHaveLength(1);
-    expect(rig2.executedTurns[0]!.prompt).toContain('human direct message');
+    expect(rig2.executedTurns).toHaveLength(2);
+    expect(rig2.executedTurns[1]!.prompt).toContain('human direct message');
 
-    // Explicit handback restores plugin scheduling.
+    // Explicit handback restores plugin scheduling automatically without extra confirmation.
     const handed = rig2.manager.humanControlTopic(topic.topicId, 'handback');
     expect((handed.topic as { controlStatus: string }).controlStatus).toBe('active');
     const sent = await rig2.manager.dispatchMessage('plugin-a', topic.topicId, {
@@ -383,7 +397,7 @@ describe('Managed topic control, pause-all, and turn-boundary reset (B17, B18, B
     });
     expect(sent.status).toBe('started');
     await drain(80);
-    expect(rig2.executedTurns).toHaveLength(2);
+    expect(rig2.executedTurns).toHaveLength(3);
   });
 
   it('B17: terminate persists across restart, keeps history, and ignores late events without reviving', async () => {
