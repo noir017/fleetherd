@@ -163,6 +163,7 @@ export interface PendingDecisionItem {
   readonly topicId?: string;
   readonly agentId?: string;
   readonly fallbackBranch?: string;
+  readonly taskIds?: readonly string[];
   readonly targetRef?: string;
   readonly blockingDir?: string;
   readonly blockingReason?: string;
@@ -277,6 +278,7 @@ const INTERNAL_TOKEN_KEYS: Record<string, string> = {
   paused_scheduling: 'hist.token.paused_scheduling',
   paused_immediate: 'hist.token.paused_immediate',
   terminated: 'hist.token.terminated',
+  superseded: 'hist.token.superseded',
 };
 
 const UUID_OR_RAW_ID_RE = /^[a-z0-9_.-]+:[0-9a-f-]{8,}$/i;

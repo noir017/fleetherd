@@ -42,6 +42,7 @@ func mergeFallbacksBack(ctx context.Context, a *App) error {
 			errs = append(errs, fmt.Errorf("merge %s back: %w", h.FallbackBranch, err))
 		}
 		if res.Merged {
+			a.reportMergedBack(ctx, h.IterationID)
 			a.viewHub().NotifyStoreChange()
 			_, _ = a.badgeHub().SyncNow(ctx)
 		}

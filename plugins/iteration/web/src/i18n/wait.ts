@@ -30,6 +30,7 @@ registerMessages('wait', {
     'waiting_human_stuck_accept': 'It was done and reviewed, but it was never merged. Open it again or skip it; the other tasks go on.',
     'waiting_human_stuck_iteration': 'Nothing is going on and nothing is due. The board shows what is left.',
     'waiting_human_authorization': 'It is not covered by the startup authorization. Re-authorize to go on.',
+    'waiting_human_arrived_after_stop': 'It was brought after the iteration had finished. Say whether it is to be done.',
     'unknown_external_outcome_needs_human': 'It may or may not have had an effect outside. Look into it before it is done again.',
 
     // Acceptance confirmation trigger & wait codes
@@ -74,6 +75,11 @@ registerMessages('wait', {
     'scope_grant_revoked': 'Startup authorization was taken back.',
     'no_approved_plan': 'The plan has not been approved yet.',
     'scope_grant_missing': 'No startup authorization yet.',
+    'paused_all': 'Everything is paused from the main topic.',
+    'changing_directory': 'The directory was changed; what was begun in the one before is being put back into the queue.',
+    'directory_changed': 'The iteration has moved to another directory.',
+    'agent_removed': 'The agent is no longer among those of this iteration; another one takes over.',
+    'prerequisite_changed': 'What it was given has changed.',
 
     // Limits & run-profile stop/wait codes
     'outside_time_window': 'Outside the allowed working hours.',
@@ -128,6 +134,7 @@ registerMessages('wait', {
     'waiting_human_stuck_accept': '做完也验收过了，却一直没合进去。重开或者跳过，别的任务照常。',
     'waiting_human_stuck_iteration': '没有谁在做事，也没有到点要做的事。打开看板看看还剩什么。',
     'waiting_human_authorization': '不在启动授权的范围里，重新授权后继续。',
+    'waiting_human_arrived_after_stop': '迭代做完以后别处投进来的，要不要做由你定。',
     'unknown_external_outcome_needs_human': '不确定它对外面有没有产生影响，先查清楚再决定要不要重做。',
 
     // Acceptance confirmation trigger & wait codes
@@ -172,6 +179,11 @@ registerMessages('wait', {
     'scope_grant_revoked': '启动授权已收回。',
     'no_approved_plan': '计划还没批准。',
     'scope_grant_missing': '尚未完成启动授权。',
+    'paused_all': '主话题里点了「全部暂停」。',
+    'changing_directory': '目录换了，正在把原目录里没做完的放回队列。',
+    'directory_changed': '迭代换到了别的目录。',
+    'agent_removed': '这个智能体已不在本迭代里，换别人接手。',
+    'prerequisite_changed': '前置成果变了。',
 
     // Limits & run-profile stop/wait codes
     'outside_time_window': '当前不在允许的工作时段内。',

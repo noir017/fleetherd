@@ -349,6 +349,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		agentIDs = append(agentIDs, ag.AgentID)
 	}
 
+	defer a.handOver(iterID)
 	defer a.hold(ctx, iterID)()
 	grantID := ""
 	if dc, ok, dcErr := st.GetDispatchConfig(ctx, iterID); dcErr == nil && ok {
@@ -381,6 +382,18 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 			return nil, gErr
 		}
 		grantID = grantRes.Grant.GrantID
+	}
+	startedOver := []string{}
+	if was := a.buildScopeBaseline(ctx, st, iterID); was.Directory != "" &&
+		(was.Directory != preview.Summary.Directory || was.Host != preview.Summary.Host) {
+		if err := st.MoveIteration(ctx, iterID, was.Host, was.Directory); err != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("move the iteration: %v", err), nil)
+		}
+		left, err := st.LeftBehind(ctx, iterID)
+		if err != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("move the iteration: %v", err), nil)
+		}
+		startedOver = append(startedOver, left...)
 	}
 
 	if _, err := st.UpdateIterationSettings(ctx, iterID, store.IterationSettingsPatch{
@@ -588,6 +601,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		"iterationId":   iterID,
 		"saved":         true,
 		"reauthorized":  reauthNeeded,
+		"startedOver":   startedOver,
 		"changedFields": changedFields,
 		"grantId":       grantID,
 		"warnings":      preview.Warnings,

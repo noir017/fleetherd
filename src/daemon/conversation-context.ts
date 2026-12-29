@@ -120,6 +120,8 @@ export interface ConversationHooks {
   onEffortMenuRequest?(id: ConversationId, agentId: string, msg: InboundMessage, selector: EffortSelector): void;
   /** A person's `/model` took: a daily task's topic stops applying its own model (survives a restart). */
   onModelSet?(id: ConversationId): void;
+  /** The agent took messages into a turn it began by itself, whose end is not told: nothing more is heard of them. */
+  onAnsweredApart?(id: ConversationId, messageIds: readonly string[]): void;
   /** Fired after `/new` resets a conversation so plugins tracking per-conversation resources can clean up. */
   onConversationEnded?(id: ConversationId): void;
   onReloadRequest?(): Promise<string>;

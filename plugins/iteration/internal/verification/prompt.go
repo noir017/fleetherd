@@ -25,6 +25,7 @@ type BriefInput struct {
 	VerificationNo       int
 	WorkDir              string
 	WorkspaceChanges     string
+	RecheckNote          string
 	Artifacts            []ArtifactSnapshotEntry
 	ArtifactManifestHash string
 	VerdictToolName      string
@@ -103,6 +104,9 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 	}
 	if s := strings.TrimSpace(in.AcceptanceCriteria); s != "" {
 		sections = append(sections, briefSection{name: "acceptance_criteria", heading: "## Acceptance Criteria", body: s, trimOrder: 5})
+	}
+	if s := strings.TrimSpace(in.RecheckNote); s != "" {
+		sections = append(sections, briefSection{name: "recheck", heading: "## Why This Is Verified Again", body: s, trimOrder: 5})
 	}
 	if s := strings.TrimSpace(in.HumanHint); s != "" {
 		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s, trimOrder: 6})

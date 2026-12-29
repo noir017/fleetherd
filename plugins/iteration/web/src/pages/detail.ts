@@ -1,6 +1,7 @@
 import type { UiActionBarController, UiTabsController } from 'fleetherd-webview-sdk';
 import { formatTokens, formatUsageBreakdown, statusDotTone, statusTagTone } from '../core/format.js';
 import { withLocale } from '../core/i18n.js';
+import { heldTag } from '../core/landing-hold.js';
 import { listDetailActions, listTabs, registerPage } from '../core/registry.js';
 import type { IterationStatus, IterationSummary, PageContext, PageHandle, TabContext, TabHandle } from '../core/types.js';
 
@@ -102,6 +103,7 @@ registerPage({
               label: t(statusLabelKey(header.status)),
               tone: statusTagTone(header.status),
             })}
+            ${header.landingHold ? ui.renderTag({ label: heldTag(header.landingHold, t), tone: 'warn' }) : ui.nothing}
             <span class="iter-card-id">${header.id}</span>
           `,
           titleRow,

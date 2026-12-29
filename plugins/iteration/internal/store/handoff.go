@@ -111,3 +111,17 @@ func (s *Store) ListHandoffBindings(ctx context.Context, iterationID, taskID str
 	}
 	return out, rows.Err()
 }
+
+// RebindHandoff has an attempt's bindings name the attempts its prerequisites are accepted with now.
+func (s *Store) RebindHandoff(ctx context.Context, iterationID, taskID string, attemptNo int) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE task_handoff_bindings SET upstream_attempt_no = (
+		  SELECT u.current_attempt FROM tasks u WHERE u.iteration_id = task_handoff_bindings.iteration_id AND u.id = task_handoff_bindings.upstream_task_id)
+		WHERE iteration_id = ? AND task_id = ? AND attempt_no = ? AND EXISTS (
+		  SELECT 1 FROM tasks u WHERE u.iteration_id = task_handoff_bindings.iteration_id AND u.id = task_handoff_bindings.upstream_task_id AND u.status = 'accepted')
+	`, iterationID, taskID, attemptNo)
+	if err != nil {
+		return fmt.Errorf("rebind handoff: %w", err)
+	}
+	return nil
+}

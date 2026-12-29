@@ -80,6 +80,18 @@ func (a *App) postOwedReportCards(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
+// reportMergedBack has the card put right that said that not everything was in the target branch.
+func (a *App) reportMergedBack(ctx context.Context, iterationID string) {
+	st, err := a.Store()
+	if err != nil {
+		return
+	}
+	a.logSweepError("report merged back "+iterationID, st.OweReportCardAgain(ctx, iterationID))
+	a.background().do("house:"+reportCardsStep, func(ctx context.Context) {
+		a.logSweepError(reportCardsStep, a.postOwedReportCards(ctx))
+	})
+}
+
 type postCardFunc func(context.Context, gatewayplugin.PostCardParams) (gatewayplugin.PostCardResult, error)
 
 func (a *App) postReportCard(ctx context.Context, st *store.Store, post postCardFunc, it domain.Iteration, rec store.CompletionSummaryRecord) error {
@@ -109,6 +121,12 @@ var errNoReportTopic = errors.New("no topic to post the report in")
 // is new every time, because the gateway answers a repeated one with the failure of the first.
 func (a *App) reportCard(ctx context.Context, it domain.Iteration, rec store.CompletionSummaryRecord) gatewayplugin.PostCardParams {
 	sum := *runprofile.DecodeSummary(rec)
+	if st, err := a.Store(); err == nil {
+		if held, err := st.HeldWork(ctx, it.ID); err == nil {
+			_, now := runprofile.AsOfNow(rec, held[it.ID])
+			sum = *now
+		}
+	}
 	locale, completed := a.UILocale(), it.Status == domain.IterationCompleted
 	say := func(en, zh string) string {
 		if locale == "en" {
@@ -136,6 +154,9 @@ func (a *App) reportCard(ctx context.Context, it domain.Iteration, rec store.Com
 		if sum.WaitingHumanCount > 0 || sum.BlockedCount > 0 || runprofile.StoppedForPerson(sum.StopReason) {
 			tone = gatewayplugin.CardToneWarning
 		}
+	}
+	if sum.FallbackBranch != "" {
+		tone = gatewayplugin.CardToneWarning
 	}
 	rows := []gatewayplugin.CardRow{
 		{Label: say("Progress", "进展"), Value: fmt.Sprintf(say("%d accepted / %d awaiting acceptance / %d blocked (%d total)", "已收 %d / 待收 %d / 受阻 %d（共 %d）"), sum.SucceededCount, sum.PendingAcceptCount, sum.BlockedCount, sum.TotalTasks)},

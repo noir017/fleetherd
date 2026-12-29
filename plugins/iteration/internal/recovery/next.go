@@ -53,6 +53,9 @@ var plans = map[FailureClass]Plan{
 	ClassAgentUnavailable: {Handover: true, Benched: true, Last: LastWait},
 	ClassAgentSignedOut:   {Handover: true, Benched: true, Last: LastWait, Tell: true},
 
+	// The person has taken the agent off the iteration. Nothing is wrong with it elsewhere.
+	ClassAgentRemoved: {Handover: true, Last: LastWait},
+
 	ClassNotAuthorized: {Last: LastPermission},
 	// The machine or the setup: no git identity, a full disk, a directory or branch that is not there.
 	ClassEnvironment: {Last: LastPerson},

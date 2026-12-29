@@ -11,6 +11,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/session"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 // Words an agent, its harness or the gateway uses, lower case. The gateway's own category comes first (Classify): only
@@ -184,6 +185,9 @@ func classifyAt(sig FailureSignal, now time.Time) Classification {
 
 	if category == "stopped" || sig.RPCCode == gatewayplugin.ErrCodeRequestCancelled {
 		return named(ClassCancelled, "cancelled")
+	}
+	if strings.Contains(text, topicsclient.ErrAgentRemoved.Error()) {
+		return named(ClassAgentRemoved, "agent_removed")
 	}
 	// Permission denials/timeouts are human decisions, never transient errors or agent failures.
 	if r := permissionReason(category, text); r != "" {

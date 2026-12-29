@@ -383,7 +383,11 @@ export class PluginScopeGrantManager {
     } else {
       await this.confirmGrantViaCard(pluginId, params);
     }
-    const grant = this.approveByHuman(this.buildGrantInput(pluginId, params));
+    const input = this.buildGrantInput(pluginId, params);
+    // As they are on that machine, links followed: what works in them later is compared the same way.
+    // A host that does not answer now does not undo what the person just said.
+    const roots = input.roots && (await this.deps.workspace.realPaths(input.host ?? 'local', input.roots).catch(() => input.roots));
+    const grant = this.approveByHuman({ ...input, ...(roots ? { roots } : {}) });
     return { grant: toPublicScopeGrant(grant) };
   }
 
@@ -560,13 +564,14 @@ export class PluginScopeGrantManager {
    * impersonated-purpose, or revoked grant falls back to the per-call human confirmation card.
    */
   createWorkSessionAuthorizer(): WorkSessionAuthorizer {
-    return (req: WorkSessionLaunchRequest): WorkSessionAuthorization => {
+    return async (req: WorkSessionLaunchRequest): Promise<WorkSessionAuthorization> => {
       if (!req.grantId) {
         return { decision: 'confirm', fallbackReason: 'no_grant' };
       }
       const host = req.host ?? 'local';
       const P = (host === 'local' ? path : path.posix) as typeof path.posix;
-      const normalizedCwd = req.cwd ? normalizeCheckPath(host, req.cwd) : undefined;
+      const [cwd] = req.cwd ? await this.deps.workspace.realPaths(host, [req.cwd]) : [];
+      const normalizedCwd = cwd !== undefined ? normalizeCheckPath(host, cwd) : undefined;
       const check = this.grantStore().checkWorkSessionGrant({
         pluginId: req.pluginId,
         grantId: req.grantId,

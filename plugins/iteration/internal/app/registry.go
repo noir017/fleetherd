@@ -436,6 +436,9 @@ func (a *App) handleViewsCall(ctx context.Context, raw json.RawMessage) (any, er
 			nil,
 		)
 	}
+	if err := a.refuseWhenOver(ctx, &req); err != nil {
+		return nil, err
+	}
 	return h(ctx, &req)
 }
 

@@ -84,6 +84,7 @@ func (s *Store) UpsertLandingFallbackHold(ctx context.Context, h LandingFallback
 			status = excluded.status,
 			last_task_id = excluded.last_task_id,
 			last_attempt_no = excluded.last_attempt_no,
+			created_at = CASE WHEN landing_fallback_holds.status = 'active' THEN landing_fallback_holds.created_at ELSE excluded.created_at END,
 			updated_at = excluded.updated_at,
 			resolved_at = excluded.resolved_at
 	`,

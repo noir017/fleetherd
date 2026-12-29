@@ -171,7 +171,9 @@ func (s *Store) ResolvePermissionWait(
 		existing, err := scanPermissionWait(tx.QueryRowContext(ctx,
 			`SELECT `+permissionWaitColumns+` FROM permission_waits WHERE request_id = ?`, p.RequestID))
 		if err == nil {
-			if existing.Status != PermissionWaitWaiting {
+			// Interrupted only says that nobody knew the answer: one that comes after all, on its way while the plugin
+			// started, is the answer.
+			if existing.Status != PermissionWaitWaiting && (existing.Status != PermissionWaitInterrupted || p.Status == PermissionWaitInterrupted) {
 				out = existing
 				changed = false
 				return nil
@@ -181,7 +183,7 @@ func (s *Store) ResolvePermissionWait(
 				SET status = ?, scope = ?, reason = ?, retry_guidance = ?, resolved_at = ?, updated_at = ?
 				WHERE request_id = ? AND status = ?`,
 				string(p.Status), p.Scope, p.Reason, p.RetryGuidance, p.ResolvedAt, now,
-				p.RequestID, string(PermissionWaitWaiting),
+				p.RequestID, string(existing.Status),
 			)
 			if err != nil {
 				return err
@@ -226,19 +228,6 @@ func (s *Store) ResolvePermissionWait(
 		return nil
 	})
 	return out, changed, err
-}
-
-// UnresolvePermissionWait takes back an interruption that was only concluded, for the given reason, from a card that was
-// gone: the answer has come after all.
-func (s *Store) UnresolvePermissionWait(ctx context.Context, requestID, reason string) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE permission_waits SET status = ?, reason = '', retry_guidance = '', resolved_at = 0, updated_at = ?
-		WHERE request_id = ? AND status = ? AND reason = ?
-	`, string(PermissionWaitWaiting), s.now().UnixMilli(), requestID, string(PermissionWaitInterrupted), reason)
-	if err != nil {
-		return fmt.Errorf("take back an interrupted permission wait: %w", err)
-	}
-	return nil
 }
 
 // GetPermissionWait retrieves a permission wait by requestId.

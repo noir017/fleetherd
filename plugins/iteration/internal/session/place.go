@@ -79,5 +79,9 @@ func (o *Opener) mend(ctx context.Context, rec store.SessionOpening, p gatewaypl
 		return Opened{}, err
 	}
 	p.OperationID = fmt.Sprintf("%s:o%d", p.OperationID, n)
-	return o.call(ctx, p)
+	out, err := o.call(ctx, p)
+	if err != nil {
+		return out, err
+	}
+	return out, o.store.PaySessionBrief(ctx, rec.TopicKey)
 }

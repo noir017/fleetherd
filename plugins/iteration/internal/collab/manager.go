@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -722,7 +723,7 @@ func (m *Manager) AddTask(ctx context.Context, callerPluginID string, in AddTask
 	if err != nil {
 		return nil, err
 	}
-	if it.Status == domain.IterationTerminated || it.Status == domain.IterationCompleted {
+	if it.Status == domain.IterationTerminated {
 		return nil, fmt.Errorf("%w: cannot add task to %s iteration", ErrInvalidInput, it.Status)
 	}
 	title := strings.TrimSpace(in.Title)
@@ -747,6 +748,13 @@ func (m *Manager) AddTask(ctx context.Context, callerPluginID string, in AddTask
 		}
 	}
 
+	// Whoever is woken may well come back here to report: that is for after the lock is given up.
+	wake := false
+	defer func() {
+		if wake {
+			_, _ = m.scheduler.Wake(ctx, scheduler.WakeRequest{IterationID: it.ID, Reason: "collab_add_task"})
+		}
+	}()
 	unlock := m.lockIteration(it.ID)
 	defer unlock()
 
@@ -771,19 +779,37 @@ func (m *Manager) AddTask(ctx context.Context, callerPluginID string, in AddTask
 	if dedupKey != "" {
 		taskDedup = fmt.Sprintf("collab:%s:%s", callerPluginID, dedupKey)
 	}
-	created, replayed, err := m.store.CreateTask(ctx, domain.Task{
-		IterationID:        it.ID,
-		ID:                 taskID,
-		Title:              title,
-		Description:        strings.TrimSpace(in.Description),
-		AcceptanceCriteria: strings.TrimSpace(in.AcceptanceCriteria),
-		Kind:               kind,
-		Source:             domain.SourceExternal,
-		Originator:         "plugin:" + callerPluginID,
-		DedupKey:           taskDedup,
-		Priority:           in.Priority,
-		Status:             domain.TaskQueued,
-	}, newID("evt-collab-add-task"), "plugin:"+callerPluginID)
+	var created domain.Task
+	var replayed, held, revives bool
+	err = m.store.WithTx(ctx, func(tx *sql.Tx) error {
+		status, waitReason, again, err := m.store.ArrivalTx(ctx, tx, it.ID)
+		if errors.Is(err, store.ErrNotTakingTasks) {
+			return fmt.Errorf("%w: cannot add a task: %v", ErrInvalidInput, err)
+		}
+		if err != nil {
+			return err
+		}
+		held, revives = waitReason != "", again
+		created, replayed, err = m.store.CreateTaskTx(ctx, tx, domain.Task{
+			IterationID:        it.ID,
+			ID:                 taskID,
+			Title:              title,
+			Description:        strings.TrimSpace(in.Description),
+			AcceptanceCriteria: strings.TrimSpace(in.AcceptanceCriteria),
+			Kind:               kind,
+			Source:             domain.SourceExternal,
+			Originator:         "plugin:" + callerPluginID,
+			DedupKey:           taskDedup,
+			Priority:           in.Priority,
+			Status:             status,
+			WaitReason:         waitReason,
+		}, newID("evt-collab-add-task"), "plugin:"+callerPluginID)
+		if err != nil || replayed {
+			return err
+		}
+		_, err = m.store.RefreshPlanFingerprintTx(ctx, tx, it.ID)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -795,8 +821,10 @@ func (m *Manager) AddTask(ctx context.Context, callerPluginID string, in AddTask
 		CallerPluginID: callerPluginID,
 	}
 
-	// Route through unified plan review preserving existing direction and scope.
-	if !replayed {
+	// Route through unified plan review preserving existing direction and scope. What is held for the person is in no plan.
+	if held && !replayed {
+		res.PlanStatus = string(store.PlanVersionPendingApproval)
+	} else if !replayed {
 		prMgr := planreview.NewManager(m.store)
 		var existingScope *planreview.ScopeSnapshot
 		if disp, derr := prMgr.DispatchablePlan(ctx, it.ID); derr == nil && disp.ActiveSnapshot != nil {
@@ -811,12 +839,12 @@ func (m *Manager) AddTask(ctx context.Context, callerPluginID string, in AddTask
 		}); perr == nil {
 			res.PlanVersion = prop.Version.VersionNo
 			res.PlanStatus = string(prop.Version.Status)
-			if prop.Version.Status == store.PlanVersionApproved && it.Status == domain.IterationRunning && m.scheduler != nil {
-				_, _ = m.scheduler.Wake(ctx, scheduler.WakeRequest{
-					IterationID: it.ID,
-					Reason:      "collab_add_task:" + created.ID,
-				})
+			if prop.Version.Status == store.PlanVersionApproved && revives {
+				if it, err = m.store.ReopenCompletedIteration(ctx, it.ID, "plugin:"+callerPluginID, "new_task_arrived:"+string(domain.SourceExternal)); err != nil {
+					return nil, err
+				}
 			}
+			wake = prop.Version.Status == store.PlanVersionApproved && it.Status == domain.IterationRunning && m.scheduler != nil
 		}
 	}
 
@@ -1057,8 +1085,8 @@ func (m *Manager) Resume(ctx context.Context, callerPluginID string, in ResumeIn
 		return nil, err
 	} else if ok && IsHumanActor(activePause.Actor) {
 		m.recordAuditBestEffort(ctx, it.ID, "collab.restricted_action_blocked", "plugin:"+callerPluginID, map[string]any{
-			"action": ActionResume,
-			"reason": "human_paused",
+			"action":   ActionResume,
+			"reason":   "human_paused",
 			"pausedBy": activePause.Actor,
 		})
 		return nil, fmt.Errorf("%w: cannot resume iteration paused by human (%s)", ErrHumanConfirmationRequired, activePause.Actor)

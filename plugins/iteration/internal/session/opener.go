@@ -164,7 +164,7 @@ func (o *Opener) RedeliverWithin(ctx context.Context, key, topicID, why string, 
 		if err != nil {
 			return "", err
 		}
-		if limit > 0 && n > limit {
+		if limit > 0 && !rec.Owed && n-rec.Excused > limit {
 			return "", ErrTooOften
 		}
 		if len(p.Tools) > 0 { // a closing in between has taken them away
@@ -187,13 +187,13 @@ func (o *Opener) RedeliverWithin(ctx context.Context, key, topicID, why string, 
 		})
 		switch {
 		case err == nil:
-			return sent.TurnID, nil
+			return sent.TurnID, o.store.PaySessionBrief(ctx, key)
 		case topicsclient.IsBroken(err):
 			out, err := o.mend(ctx, rec, p, gatewayplugin.TopicSummary{TopicID: topicID})
 			return out.TurnID, err
 		case topicsclient.NotDelivered(err) && !again:
 			continue
-		case topicsclient.IsUnsure(err), topicsclient.NotDelivered(err), ctx.Err() != nil:
+		case topicsclient.IsUnsure(err), topicsclient.NotDelivered(err), topicsclient.IsPausedAll(err), ctx.Err() != nil:
 			return "", fmt.Errorf("%w: %v", ErrUnsure, err)
 		}
 		return "", err
@@ -209,13 +209,13 @@ func (o *Opener) Brief(ctx context.Context, key string) string {
 	return p.Prompt
 }
 
-// Briefs returns how often the brief recorded under key was sent again.
+// Briefs returns how often the brief recorded under key was sent again after something had gone wrong.
 func (o *Opener) Briefs(ctx context.Context, key string) int {
 	rec, err := o.store.GetSessionOpening(ctx, key)
 	if err != nil {
 		return 0
 	}
-	return rec.Briefs
+	return rec.Briefs - rec.Excused
 }
 
 // Allowed reports whether the iteration has the person's permission to work.
@@ -258,16 +258,17 @@ func (o *Opener) call(ctx context.Context, p gatewayplugin.OpenWorkSessionParams
 }
 
 // spent reports whether an operation id can never succeed again: its call died with the gateway that ran it, the params
-// are no longer the same, or another call overtook it.
+// are no longer the same, or it was turned down for something that passes, which the gateway answers again whenever it is asked.
 func spent(err error) bool {
 	var rpc *gatewayplugin.RPCError
 	return errors.As(err, &rpc) && (rpc.Code == gatewayplugin.ErrCodeOutcomeUnknown || topicsclient.Reason(err) == "operation_conflict") || overtaken(err)
 }
 
 // overtaken reports whether an opening came to nothing because of something else that happened: the topic was closed on
-// the way, or opened, or asked about, once more, or the gateway went down. That is no refusal.
+// the way, or opened, or asked about, once more, the gateway went down, or the person pressed "Pause all". Nothing is
+// wrong with the session; it opens once that is over.
 func overtaken(err error) bool {
-	return topicsclient.NotDelivered(err) || topicsclient.Reason(err) == "confirmation_withdrawn"
+	return topicsclient.NotDelivered(err) || topicsclient.IsPausedAll(err) || topicsclient.Reason(err) == "confirmation_withdrawn"
 }
 
 func (o *Opener) allowed(ctx context.Context, iterationID string) bool {

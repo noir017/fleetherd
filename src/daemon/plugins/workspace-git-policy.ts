@@ -254,33 +254,23 @@ const READ_COMMANDS = {
 export type ReadGitCommand = keyof typeof READ_COMMANDS;
 export const isReadGitCommand = (command: string): command is ReadGitCommand => Object.hasOwn(READ_COMMANDS, command);
 
-/** What git is given for a command that only reads. `assertPath` refuses a path outside the workspace, links followed. */
-export function readGitArgv(
-  command: ReadGitCommand,
-  words: readonly string[],
-  assertPath: (rawPath: string) => void
-): string[] {
+/** What git is given for a command that only reads, and the words of it that are to stay in the workspace, links followed. */
+export function readGitArgv(command: ReadGitCommand, words: readonly string[]): { argv: string[]; paths: string[] } {
   const rule: { dashDash?: true; paths?: true; min?: number; max?: number } = READ_COMMANDS[command];
   const read = readGitWords(command, words, rule.dashDash);
   const count = read.positionals.length + (read.paths?.length ?? 0);
   if (count < (rule.min ?? 0)) invalid(`git ${command} requires at least ${rule.min} argument(s)`);
   if (count > (rule.max ?? Infinity)) invalid(`git ${command} accepts at most ${rule.max} argument(s)`);
-  for (const word of read.positionals) {
-    if (rule.paths) {
-      assertPath(word);
-      continue;
-    }
-    assertStaysInside(command, word);
-    // A revision, or a file: outside a repository `git diff` compares any two, links followed.
-    assertPath(`./${word}`);
-  }
-  read.paths?.forEach(assertPath);
-  return [
+  if (!rule.paths) read.positionals.forEach((word) => assertStaysInside(command, word));
+  // A revision may be a file as well: outside a repository `git diff` compares any two, links followed.
+  const paths = [...read.positionals.map((word) => (rule.paths ? word : `./${word}`)), ...(read.paths ?? [])];
+  const argv = [
     ...(command === 'diff' || command === 'log' || command === 'show' ? [command, '--no-ext-diff', '--no-textconv'] : [command]),
     ...optionWords(read),
     ...read.positionals,
     ...(read.paths ? ['--', ...read.paths] : []),
   ];
+  return { argv, paths };
 }
 
 const NO_PROGRAM = '/dev/null';
@@ -288,12 +278,18 @@ const SIGNATURE_PROGRAMS = ['gpg.program', 'gpg.openpgp.program', 'gpg.x509.prog
 
 /**
  * Put before every command. A repository's own config can name programs for git to start (a hook, a file watcher, a
- * signature checker, a submodule's diff tool); a plugin's command must not start them. Left alone: the filters the
- * repository's files are stored with (git-lfs), without which a checkout is wrong, and for a merge or a push, which
- * a person granted, what it signs, merges and connects with.
+ * signature checker, a submodule's diff tool); a plugin's command must not start them, nor find a repository in a
+ * directory that merely looks like one, whose config may be the plugin's own.
+ *
+ * What stays on, and cannot be turned off here:
+ * - `filter.<name>.clean`, `.smudge` and `.process` (git-lfs), run by `status`, `diff`, `worktree add` and `merge` for
+ *   the files `.gitattributes` names: without them a checkout is wrong, and git has no switch for all of them;
+ * - for a merge or a push, which a person granted: `merge.<name>.driver`, the program that signs (`commit.gpgSign`),
+ *   ssh and the credential helper.
+ * These come from the person's config. A plugin cannot write one: `workspace.*` refuses every git directory.
  */
 export function gitPreamble(subcommand: string): string[] {
-  const config = [`core.hooksPath=${NO_PROGRAM}`, 'core.fsmonitor=', 'diff.submodule=short'];
+  const config = [`core.hooksPath=${NO_PROGRAM}`, 'core.fsmonitor=', 'diff.submodule=short', 'safe.bareRepository=explicit'];
   if (subcommand !== 'merge' && subcommand !== 'push') config.push(...SIGNATURE_PROGRAMS.map((key) => `${key}=${NO_PROGRAM}`));
   return ['--no-pager', ...config.flatMap((entry) => ['-c', entry])];
 }

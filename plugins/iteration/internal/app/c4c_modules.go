@@ -43,6 +43,7 @@ func mapC4cError(err error) error {
 		errors.Is(err, acceptance.ErrReasonRequired),
 		errors.Is(err, acceptance.ErrVerificationRequired),
 		errors.Is(err, acceptance.ErrArtifactNotVerified),
+		errors.Is(err, acceptance.ErrIterationTerminated),
 		errors.Is(err, acceptance.ErrTaskNotReadyForAccept):
 		return gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
 	case errors.Is(err, acceptance.ErrStaleAcceptance):

@@ -199,6 +199,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"permission declined", FailureSignal{TurnFailureReason: "permission_denied"}, "person(permission_denied)"},
 		{"permission taken back", FailureSignal{NotAuthorized: true}, "wait for permission"},
 		{"taken back while it was at it, and given again since", said("git worktree add: workspace grant for git write has been revoked"), "wait for permission"},
+		{"taken off the iteration", said("open work session: agent_not_granted: a is no longer among the agents this iteration may use"), "again b, wait 1h0m0s"},
 		{"outside what was allowed", said("failed to post confirmation card"), "person(waiting_human_out_of_scope)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,6 +217,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		ClassAgentUnavailable: said("host offline"), ClassAgentSignedOut: said("not logged in"), ClassNotAuthorized: {NotAuthorized: true},
 		ClassEnvironment: said("no space left on device"), ClassPermission: {TurnFailureReason: "permission_timeout"},
 		ClassCancelled: {TurnFailureReason: "stopped"}, ClassUnknownOutcome: {DisconnectedAfterSubmit: true},
+		ClassAgentRemoved: said("agent_not_granted: a is no longer among the agents this iteration may use"),
 	}
 	for class := range plans {
 		sig, ok := signals[class]

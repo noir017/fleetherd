@@ -19,10 +19,10 @@ import (
 )
 
 const (
-	IterationTasksServiceID   = "iteration.tasks"
-	IterationTasksActionSub   = "submit"
-	IterationTasksEventSub    = "task.submitted"
-	SessionActionTasksSubmit  = "tasks.submit"
+	IterationTasksServiceID  = "iteration.tasks"
+	IterationTasksActionSub  = "submit"
+	IterationTasksEventSub   = "task.submitted"
+	SessionActionTasksSubmit = "tasks.submit"
 )
 
 // ServiceEventPublisher abstracts gateway services.publish for testability.
@@ -68,16 +68,16 @@ type RevokeSubmitterInput struct {
 }
 
 type ExternalSubmitInput struct {
-	IterationID        string            `json:"iterationId"`
-	ID                 string            `json:"id,omitempty"`
-	Title              string            `json:"title"`
-	Description        string            `json:"description,omitempty"`
-	AcceptanceCriteria string            `json:"acceptanceCriteria,omitempty"`
-	Kind               domain.TaskKind   `json:"kind,omitempty"`
-	Priority           int               `json:"priority,omitempty"`
-	DedupKey           string            `json:"dedupKey,omitempty"`
-	OperationID        string            `json:"operationId,omitempty"`
-	RawRequest         string            `json:"rawRequest,omitempty"`
+	IterationID        string          `json:"iterationId"`
+	ID                 string          `json:"id,omitempty"`
+	Title              string          `json:"title"`
+	Description        string          `json:"description,omitempty"`
+	AcceptanceCriteria string          `json:"acceptanceCriteria,omitempty"`
+	Kind               domain.TaskKind `json:"kind,omitempty"`
+	Priority           int             `json:"priority,omitempty"`
+	DedupKey           string          `json:"dedupKey,omitempty"`
+	OperationID        string          `json:"operationId,omitempty"`
+	RawRequest         string          `json:"rawRequest,omitempty"`
 
 	// Explicit spoofing / scope-expansion trap fields: any attempt to set these is rejected.
 	Source        domain.TaskSource `json:"source,omitempty"`
@@ -352,6 +352,7 @@ func (m *ExternalManager) Submit(ctx context.Context, caller VerifiedCaller, in 
 		res           ExternalSubmitResult
 		needsPlanSync bool
 		scopeLabel    string
+		arrival       arrived
 	)
 
 	err := m.st.WithTx(ctx, func(tx *sql.Tx) error {
@@ -359,7 +360,7 @@ func (m *ExternalManager) Submit(ctx context.Context, caller VerifiedCaller, in 
 		if err != nil {
 			return err
 		}
-		if it.Status == domain.IterationTerminated || it.Status == domain.IterationCompleted {
+		if it.Status == domain.IterationTerminated {
 			return fmt.Errorf("%w: iteration %q is %s", ErrScopeViolation, in.IterationID, it.Status)
 		}
 
@@ -400,6 +401,15 @@ func (m *ExternalManager) Submit(ctx context.Context, caller VerifiedCaller, in 
 		} else if !errors.Is(delErr, domain.ErrNotFound) {
 			return delErr
 		}
+
+		status, waitReason, revives, err := m.st.ArrivalTx(ctx, tx, in.IterationID)
+		if errors.Is(err, store.ErrNotTakingTasks) {
+			return fmt.Errorf("%w: %v", ErrScopeViolation, err)
+		}
+		if err != nil {
+			return err
+		}
+		arrival = arrived{held: waitReason != "", revives: revives}
 
 		provenanceBytes, _ := json.Marshal(map[string]any{
 			"callerKind":   caller.Kind,
@@ -448,7 +458,8 @@ func (m *ExternalManager) Submit(ctx context.Context, caller VerifiedCaller, in 
 			Originator:         originator,
 			DedupKey:           taskDedupKey,
 			Priority:           in.Priority,
-			Status:             domain.TaskQueued,
+			Status:             status,
+			WaitReason:         waitReason,
 		}, fmt.Sprintf("ext-task:%s:%s:%s:%s", in.IterationID, caller.Kind, caller.ID, dedupKey), originator)
 		if err != nil {
 			return err
@@ -497,16 +508,16 @@ func (m *ExternalManager) Submit(ctx context.Context, caller VerifiedCaller, in 
 		if err != nil {
 			return ExternalSubmitResult{}, err
 		}
-		_ = m.st.UpdateExternalDeliveryPlan(ctx, in.IterationID, string(caller.Kind), caller.ID, dedupKey, propRes.Version.VersionNo, propRes.RequiresHuman)
-		canDispatch, _, err := m.pm.CanDispatchTask(ctx, in.IterationID, res.Task.ID)
+		_ = m.st.UpdateExternalDeliveryPlan(ctx, in.IterationID, string(caller.Kind), caller.ID, dedupKey, propRes.Version.VersionNo, propRes.RequiresHuman || arrival.held)
+		canDispatch, err := arrival.goOn(ctx, m.st, m.pm, res.Task, originator)
 		if err != nil {
 			return ExternalSubmitResult{}, err
 		}
 		res.PlanVersionNo = propRes.Version.VersionNo
-		res.RequiresHuman = propRes.RequiresHuman
+		res.RequiresHuman = propRes.RequiresHuman || arrival.held
 		res.Dispatchable = canDispatch
 		res.Delivery.PlanVersionNo = propRes.Version.VersionNo
-		res.Delivery.RequiresHuman = propRes.RequiresHuman
+		res.Delivery.RequiresHuman = res.RequiresHuman
 
 		if m.publisher != nil {
 			_, _ = m.publisher.PublishServiceEvent(ctx, gatewayplugin.ServicePublishParams{

@@ -10,6 +10,8 @@ import {
   CARDS_EVENT_SOURCE,
   CARDS_METHODS,
   CARD_EVENT_TYPES,
+  type CardPostParams,
+  MAX_CARDS_PER_PLUGIN,
   PluginCardManager,
   UI_CARDS_CAPABILITY,
   cardActionButtonId,
@@ -534,5 +536,96 @@ describe('PluginCardManager (R01)', () => {
       statusText: 'Cancelled by plugin',
     })) as { card: { state: string } };
     expect(closed.card.state).toBe('dismissed');
+  });
+
+  describe('past the limit', () => {
+    /** Posts one after the other, a second apart; `ask` puts a button on it. */
+    const poster = (env: ReturnType<typeof makeEnv>) => {
+      let n = 0;
+      return async (params: Partial<CardPostParams> = {}, ask = false): Promise<string> => {
+        env.advance(1000);
+        const p = { topicId: 'web:main/t1', title: `card ${++n}`, ...(ask ? { actions: [{ id: 'go', label: 'Go' }] } : {}), ...params };
+        return (await env.manager.postCard(p.topicId === 'web:main/t2' ? 'other' : 'iter', p)).card.cardId;
+      };
+    };
+    const kept = async (env: ReturnType<typeof makeEnv>): Promise<string[]> =>
+      ((await env.call(CARDS_METHODS.list, {})) as { cards: Array<{ cardId: string }> }).cards.map((c) => c.cardId);
+
+    it('reports and questions both still go out after 200 cards, and a question asked long ago can still be answered', async () => {
+      const env = makeEnv();
+      const post = poster(env);
+      const asked = await post({ closeOnAction: true }, true);
+      const reports: string[] = [];
+      for (let i = 1; i < MAX_CARDS_PER_PLUGIN; i += 1) reports.push(await post());
+      const report = await post();
+      const question = await post({}, true);
+      const now = await kept(env);
+      expect(now).toHaveLength(MAX_CARDS_PER_PLUGIN);
+      expect(now).toEqual([asked, ...reports.slice(2), report, question]);
+      // In the topic nothing has changed: every message is there, and none was edited.
+      expect(env.messages.size).toBe(MAX_CARDS_PER_PLUGIN + 2);
+      expect(env.edits).toEqual([]);
+      await expect(env.call(CARDS_METHODS.update, { operationId: 'late', cardId: reports[0], title: 'x' })).rejects.toMatchObject({ data: { reason: 'card_not_found' } });
+      const delivered = env.subscribe('iter');
+      env.manager.onButton(makeButtonEvent('m1', cardActionButtonId(asked, 'go')));
+      await vi.waitFor(() => expect(delivered).toMatchObject([{ type: 'card.action', object: asked }]));
+      // So it is after a restart.
+      const later = new PluginCardManager({ stateFile: env.stateFile, store: env.store, platforms: env.platforms, eventBus: new PluginEventBus() });
+      expect(later.listCards('iter', {}).cards).toHaveLength(MAX_CARDS_PER_PLUGIN);
+    });
+
+    it('those that go are the longest untouched of what is answered, void or only told; a plugin has its own 200', async () => {
+      const env = makeEnv();
+      const post = poster(env);
+      const theirs = await post({ topicId: 'web:main/t2' });
+      const answered = await post({ closeOnAction: true }, true);
+      const withdrawn = await post({}, true);
+      const expired = await post({}, true);
+      const form = await post({ closeOnAction: true, form: { fields: [{ kind: 'text', key: 'k', label: 'K', required: false }] } });
+      env.store.setManaged('web:main/gone', 'claude', { pluginId: 'iter', key: 'gone', role: 'primary', createdAt: 1000 }, { platform: 'web', channel: 'main', thread: 'gone' });
+      const topicDeleted = await post({ topicId: 'web:main/gone' }, true);
+      const pressedOff = await post({ actions: [{ id: 'go', label: 'Go', disabled: true }] });
+      const touched = await post();
+      const waiting: string[] = [];
+      while ((await kept(env)).length < MAX_CARDS_PER_PLUGIN) waiting.push(await post({}, true));
+      env.advance(1000);
+      env.manager.onButton(makeButtonEvent('m2', cardActionButtonId(answered, 'go')));
+      env.advance(1000);
+      await env.call(CARDS_METHODS.close, { operationId: 'c1', cardId: withdrawn });
+      env.advance(1000);
+      await env.call(CARDS_METHODS.close, { operationId: 'c2', cardId: expired, state: 'expired' });
+      env.store.clear('web:main/gone');
+      env.advance(1000);
+      await env.call(CARDS_METHODS.update, { operationId: 'c3', cardId: touched, body: 'more' });
+      const order = [topicDeleted, pressedOff, answered, withdrawn, expired, touched];
+      for (const next of order) {
+        expect(await kept(env)).toContain(next);
+        await post({}, true);
+        expect(await kept(env)).not.toContain(next);
+      }
+      // Now all wait: this one is refused by a name of its own, posts nothing, and any answer makes room again.
+      const before = await kept(env);
+      expect(before).toEqual(expect.arrayContaining([form, ...waiting]));
+      const sent = env.messages.size;
+      await expect(post()).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.RATE_LIMITED, data: { reason: 'card_limit_reached', limit: MAX_CARDS_PER_PLUGIN } });
+      expect(env.messages.size).toBe(sent);
+      expect(await kept(env)).toEqual(before);
+      env.manager.onButton(makeButtonEvent('m5', cardSubmitButtonId(form), { form: { k: 'v' } }));
+      await post();
+      expect(env.manager.listCards('other', {}).cards.map((c) => c.cardId)).toEqual([theirs]);
+    });
+
+    it('a card that could not be posted costs none, and those posted at the same time take one each', async () => {
+      const env = makeEnv();
+      const post = poster(env);
+      for (let i = 0; i < MAX_CARDS_PER_PLUGIN; i += 1) await post();
+      const before = await kept(env);
+      vi.mocked(env.adapter.sendButtons!).mockRejectedValueOnce(new Error('offline'));
+      await expect(post()).rejects.toThrow();
+      expect(await kept(env)).toEqual(before);
+      const more = await Promise.all([post(), post(), post()]);
+      expect((await kept(env)).slice(0, -3)).toEqual(before.slice(3));
+      expect(new Set((await kept(env)).slice(-3))).toEqual(new Set(more));
+    });
   });
 });

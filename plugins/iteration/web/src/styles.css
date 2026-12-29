@@ -124,6 +124,12 @@ body {
   flex-wrap: wrap;
 }
 
+.iter-status-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .iter-card-name-group {
   display: flex;
   align-items: center;

@@ -851,7 +851,11 @@ func (m *Manager) HandleNewTaskArrived(ctx context.Context, req NewTaskArrivedRe
 		if err != nil {
 			return NewTaskDecision{}, err
 		}
-		switch profile.Stop.OnNewTaskAfterStop {
+		policy := profile.Stop.OnNewTaskAfterStop
+		if req.ByPerson {
+			policy = AfterStopReopen
+		}
+		switch policy {
 		case AfterStopReject:
 			return NewTaskDecision{
 				IterationID:     iterID,
@@ -998,7 +1002,7 @@ func (m *Manager) completeIterationLocked(
 	if err != nil {
 		return EvaluateResult{}, err
 	}
-	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.fallbackHold(ctx, it.ID), stopReason, stopDetail, 0, nowMs)
+	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, 0, nowMs)
 	payloadBytes, _ := json.Marshal(summary)
 
 	savedRec, alreadyCompleted, err := m.store.SaveCompletionSummaryAndComplete(ctx, store.CompletionSummaryRecord{
@@ -1018,6 +1022,7 @@ func (m *Manager) completeIterationLocked(
 		OnNewTaskAfterStop:      string(summary.OnNewTaskAfterStop),
 		SummaryText:             summary.SummaryText,
 		PayloadJSON:             string(payloadBytes),
+		PlanFingerprint:         it.PlanFingerprint,
 		CompletedAt:             nowMs,
 	}, "plugin:iteration")
 	if err != nil {
@@ -1058,7 +1063,7 @@ func (m *Manager) attachWrapUpReportLocked(
 	if err != nil {
 		return
 	}
-	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.fallbackHold(ctx, it.ID), stopReason, stopDetail, nextWakeAt, nowMs)
+	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, nextWakeAt, nowMs)
 	payloadBytes, _ := json.Marshal(summary)
 	savedRec, alreadyRecorded, err := m.store.SaveWrapUpSummary(ctx, store.CompletionSummaryRecord{
 		IterationID:             it.ID,
@@ -1084,6 +1089,12 @@ func (m *Manager) attachWrapUpReportLocked(
 	}
 	res.Report = DecodeSummary(savedRec)
 	res.ReportAlreadySent = alreadyRecorded
+}
+
+// held is nil unless what was landed waits on a branch of its own.
+func (m *Manager) held(ctx context.Context, iterationID string) *store.HeldWork {
+	all, _ := m.store.HeldWork(ctx, iterationID)
+	return all[iterationID]
 }
 
 // lateUsage is how long after a stop the turns that led to it may still end: the reviewer hands in its verdict, which is
@@ -1138,12 +1149,6 @@ func begun(tasks []domain.Task) bool {
 	return slices.ContainsFunc(tasks, func(t domain.Task) bool {
 		return t.CurrentAttempt > 0 || t.Status != domain.TaskQueued && t.Status != domain.TaskPendingApproval
 	})
-}
-
-// fallbackHold is empty unless what was landed waits on a branch of its own.
-func (m *Manager) fallbackHold(ctx context.Context, iterationID string) store.LandingFallbackHold {
-	hold, _, _ := m.store.GetActiveLandingFallbackHold(ctx, iterationID)
-	return hold
 }
 
 type taskClassification struct {
@@ -1210,7 +1215,8 @@ func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveri
 
 	var c taskClassification
 	for _, t := range tasks {
-		if unsettled[t.ID] {
+		// Accepted, and to be looked at again because something before it was done over: not done yet.
+		if unsettled[t.ID] || t.NeedsRecheck && t.Status == domain.TaskAccepted {
 			c.inFlight++
 			continue
 		}
@@ -1308,7 +1314,7 @@ func buildCompletionSummary(
 	profile RunProfile,
 	tasks []domain.Task,
 	usage store.TotalUsageSummary,
-	hold store.LandingFallbackHold,
+	held *store.HeldWork,
 	stopReason string,
 	stopDetail string,
 	nextWakeAt int64,
@@ -1361,10 +1367,7 @@ func buildCompletionSummary(
 		}
 	}
 
-	if hold.FallbackBranch != "" {
-		sum.FallbackBranch, sum.FallbackTargetRef = hold.FallbackBranch, hold.TargetRef
-		sum.WaitingHumanCount++
-	}
+	sum.setHeld(held)
 
 	sum.NextStep = formatNextStep(sum, profile)
 	sum.ReportKey = buildReportKey(iterID, sum)
@@ -1608,10 +1611,7 @@ func FormatSummaryTextLocale(sum CompletionSummary, locale string) string {
 		if sum.Usage.UnknownTurnCount > 0 {
 			parts = append(parts, fmt.Sprintf("%d turn(s) had unknown usage", sum.Usage.UnknownTurnCount))
 		}
-		if sum.FallbackBranch != "" {
-			parts = append(parts, fmt.Sprintf("Changes are held on %s instead of %s and will merge once the worktree is clear", sum.FallbackBranch, sum.FallbackTargetRef))
-		}
-		return strings.Join(parts, "; ") + "."
+		return HeldSentence(sum, true) + strings.Join(parts, "; ") + "."
 	}
 	reasonLabel := StopReasonLabel(sum.StopReason)
 	prefix := "阶段小结"
@@ -1647,10 +1647,7 @@ func FormatSummaryTextLocale(sum CompletionSummary, locale string) string {
 	if sum.Usage.UnknownTurnCount > 0 {
 		parts = append(parts, fmt.Sprintf("另有 %d 轮用量未知", sum.Usage.UnknownTurnCount))
 	}
-	if sum.FallbackBranch != "" {
-		parts = append(parts, fmt.Sprintf("代码暂时落在 %s，还没进 %s；你的目录腾出来后会自动合回", sum.FallbackBranch, sum.FallbackTargetRef))
-	}
-	return strings.Join(parts, "；") + "。"
+	return HeldSentence(sum, false) + strings.Join(parts, "；") + "。"
 }
 
 // DecodeSummary is the summary as it was recorded.

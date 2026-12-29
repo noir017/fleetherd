@@ -1408,24 +1408,52 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		}
 		return m.handleInterventionTurnEndedLocked(ctx, topicID, gatewayplugin.TopicTurnRecord{}) // its turn says what became of it
 	case gatewayplugin.EventTopicControlChanged:
-		var data struct {
-			TopicID       string `json:"topicId"`
-			ControlStatus string `json:"controlStatus"`
-		}
-		if err := json.Unmarshal(ev.Data, &data); err != nil {
+		change, err := topicsclient.ChangedControl(ev)
+		if err != nil {
 			return nil
 		}
-		if data.ControlStatus == "stopped" ||
-			data.ControlStatus == string(gatewayplugin.TopicControlStatusTerminated) {
-			topicID := strings.TrimSpace(data.TopicID)
-			if topicID == "" {
-				topicID = ev.Object
-			}
-			defer m.lockTopic(ctx, topicID)()
-			return m.failInterventionByTopicLocked(ctx, topicID, "manager_session_"+data.ControlStatus)
-		}
+		defer m.lockTopic(ctx, change.TopicID)()
+		return m.handleControlChangedLocked(ctx, change)
 	}
 	return nil
+}
+
+func (m *Manager) handleControlChangedLocked(ctx context.Context, change topicsclient.ControlChange) error {
+	switch change.Status {
+	case gatewayplugin.TopicControlStatusTerminated, "stopped":
+		return m.failInterventionByTopicLocked(ctx, change.TopicID, "manager_session_"+string(change.Status))
+	}
+	iv, err := m.store.GetReworkInterventionByTopicID(ctx, change.TopicID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if iv.State.IsTerminal() || iv.DecisionID != "" || change.ByPlugin() {
+		return nil
+	}
+	switch change.Status {
+	case gatewayplugin.TopicControlStatusPaused, gatewayplugin.TopicControlStatusTakenOver:
+		return m.sessions.Owe(ctx, iv.TopicKey)
+	case gatewayplugin.TopicControlStatusActive:
+		return m.goOnLocked(ctx, iv)
+	}
+	return nil
+}
+
+// goOnLocked has the main agent's session that was paused or taken over, and is given back, hear the question again.
+// While the turn that was stopped is still winding down it does nothing: the end of that turn, or the next Reconcile,
+// comes back to it.
+func (m *Manager) goOnLocked(ctx context.Context, iv store.ReworkIntervention) error {
+	if m.topics == nil || iv.TopicID == "" || !m.sessions.Owed(ctx, iv.TopicKey) {
+		return nil
+	}
+	got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: iv.TopicID})
+	if err != nil || !topicsclient.Idle(got) {
+		return err
+	}
+	return m.redeliverLocked(ctx, iv)
 }
 
 func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID string, turn gatewayplugin.TopicTurnRecord) error {
@@ -1452,6 +1480,9 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 	it, err := m.store.GetIteration(ctx, iv.IterationID)
 	if err != nil || it.Status != domain.IterationRunning {
 		return err // stopped by the pause, perhaps; the resume sends the brief
+	}
+	if m.sessions.Owed(ctx, iv.TopicKey) {
+		return m.goOnLocked(ctx, iv) // it was a pause or a takeover that ended this turn
 	}
 	if turn.Status == gatewayplugin.TopicTurnStatusFailed || turn.Status == gatewayplugin.TopicTurnStatusStopped {
 		return m.tryAgainLocked(ctx, iv, turn)
@@ -1620,7 +1651,7 @@ func (m *Manager) itsOwnFaultLocked(ctx context.Context, iv store.ReworkInterven
 	return !counted || f.Out || !alone, err
 }
 
-const cutOffNote = "The gateway was restarted, or your turn ended with an error, before you submitted a decision. Below is the whole question again."
+const cutOffNote = "Your turn ended before you submitted a decision: this session was paused or taken over for a while, the gateway was restarted, or there was an error. Below is the whole question again."
 
 func (m *Manager) redeliverLocked(ctx context.Context, iv store.ReworkIntervention) error {
 	return m.redeliverWithinLocked(ctx, iv, session.MaxBriefs)
@@ -1730,13 +1761,16 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, iv store.ReworkInterve
 		return false, err
 	}
 	turn := got.LatestTurn
-	if got.Topic.Busy || got.Topic.PendingPermission != nil || turn != nil && turn.Status == gatewayplugin.TopicTurnStatusRunning ||
-		got.Topic.ControlStatus != "" && got.Topic.ControlStatus != gatewayplugin.TopicControlStatusActive {
+	if ctrl := topicsclient.ControlOf(got.Topic); ctrl == gatewayplugin.TopicControlStatusPaused || ctrl == gatewayplugin.TopicControlStatusTakenOver {
+		report.StillRunning++
+		return false, m.sessions.Owe(ctx, iv.TopicKey)
+	}
+	if !topicsclient.Idle(got) {
 		report.StillRunning++
 		return false, nil
 	}
 	before := m.sessions.Briefs(ctx, iv.TopicKey) + iv.ReminderCount
-	if turn == nil || strings.HasPrefix(turn.TurnID, "history-") {
+	if turn == nil || strings.HasPrefix(turn.TurnID, "history-") || m.sessions.Owed(ctx, iv.TopicKey) {
 		err = m.redeliverLocked(ctx, iv) // the gateway keeps turns in memory: it was restarted
 	} else {
 		err = m.handleInterventionTurnEndedLocked(ctx, iv.TopicID, *turn)

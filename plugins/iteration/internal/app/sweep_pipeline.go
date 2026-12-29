@@ -52,6 +52,10 @@ func sweepPipeline(ctx context.Context, a *App, it domain.Iteration) error {
 		return err
 	}
 	for _, t := range tasks {
+		if t.NeedsRecheck && (t.Status == domain.TaskAccepted || t.Status == domain.TaskQueued) {
+			a.nudgeTask(it.ID, t.ID)
+			continue
+		}
 		switch t.Status {
 		case domain.TaskQueued, domain.TaskRunning, domain.TaskVerifying, domain.TaskPendingAccept, domain.TaskReopened, domain.TaskFailed, domain.TaskBlocked:
 			if t.Status != domain.TaskQueued || t.CurrentAttempt > 0 {

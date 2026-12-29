@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { secretEnvNames, setSecretEnvNames } from '../../config/env-expand.js';
 import type { RemoteHost } from '../../remote/host.js';
-import { localWorkspace, WorkspaceConflictError, type Workspace } from '../workspace.js';
+import { localWorkspace, WorkspaceConflictError, type Workspace, type WorkspaceRunResult } from '../workspace.js';
 import { createPluginCapabilityRegistry } from './capabilities.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
@@ -30,6 +30,13 @@ function initGitRepo(dir: string): void {
   fs.writeFileSync(path.join(dir, 'README.md'), 'hello\n', 'utf8');
   execFileSync('git', ['add', 'README.md'], { cwd: dir, stdio: 'ignore' });
   execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+}
+
+/** A host without links, asked where paths lead (`placesOf`): each to itself. */
+function placesWithoutLinks(argv: readonly string[]): WorkspaceRunResult | undefined {
+  if (argv[3] !== 'fleetherd' || !['follow', 'entry'].includes(argv[4] ?? '')) return undefined;
+  const output = Buffer.from(argv.slice(5).map((p) => `${p}\0none\x000\0`).join(''));
+  return { code: 0, output, stderr: '', truncated: false, timedOut: false };
 }
 
 function expectRpcError(
@@ -226,6 +233,8 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       host: 'build-box',
       root: '/srv/project',
       run: async (argv) => {
+        const places = placesWithoutLinks(argv);
+        if (places) return places;
         if (argv[0] === 'sh' && argv[1] === '-c' && argv[2]?.includes('pwd -P')) {
           const target = argv[4] ?? '';
           if (target === '/srv/project' || target === '/srv/project/app') {
@@ -527,6 +536,8 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       host: 'build-box',
       root: '/srv/app',
       run: async (argv) => {
+        const places = placesWithoutLinks(argv);
+        if (places) return places;
         if (argv[0] === 'sh' && argv[4] === '/srv/app') {
           return { code: 0, output: Buffer.from('/srv/app\n'), stderr: '', truncated: false, timedOut: false };
         }
@@ -1061,6 +1072,88 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
       return true;
     });
+  });
+
+  it('takes back a fast-forward the branch lock stopped half way, and nothing else', async () => {
+    const { baseDir, allowedRoot } = setupLocal();
+    const repoDir = path.join(allowedRoot, 'repo-undo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const identity = { GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com' };
+    const git = (args: string[], cwd = repoDir) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...identity } }).trimEnd();
+    const write = (name: string, text: string) => fs.writeFileSync(path.join(repoDir, name), text);
+    git(['init', '-b', 'main']);
+    for (const name of ['a.txt', 'mine.txt', 'staged.txt']) write(name, `base ${name}\n`);
+    git(['add', '.']);
+    git(['commit', '-m', 'init']);
+    const base = git(['rev-parse', 'HEAD']);
+    const wt = path.join(repoDir, '.worktrees/m');
+    git(['worktree', 'add', '--detach', wt, base]);
+    fs.writeFileSync(path.join(wt, 'a.txt'), 'new a\n');
+    fs.writeFileSync(path.join(wt, 'c.txt'), 'new c\n');
+    git(['add', '.'], wt);
+    git(['commit', '-m', 'feat'], wt);
+    const merged = git(['rev-parse', 'HEAD'], wt);
+    git(['worktree', 'remove', '--force', wt]);
+
+    const service = new PluginWorkspaceService({ baseDir, allowedRoots: { local: [allowedRoot] } });
+    const open = async (allowCheckoutFastForward: boolean) => {
+      const { grantId } = service.approveScopeGrant({
+        pluginId: 'iteration',
+        host: 'local',
+        roots: [repoDir],
+        git: { targetBranches: ['main'], allowCheckoutFastForward },
+      });
+      return (await service.open('iteration', { host: 'local', root: repoDir, grantId })).workspaceRef;
+    };
+    const workspaceRef = await open(true);
+    const run = (args: string[], ref = workspaceRef) => service.git('iteration', { workspaceRef: ref, cwd: '.', args });
+    const refused = async (args: string[], reason: string, ref = workspaceRef) =>
+      expect(run(args, ref)).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, reason);
+        return true;
+      });
+    const undo = ['read-tree', '-m', '-u', merged, 'HEAD'];
+
+    write('mine.txt', 'being written\n');
+    write('staged.txt', 'staged by the person\n');
+    git(['add', 'staged.txt']);
+    write('note.txt', 'not in git\n');
+    const before = git(['status', '--porcelain=v1', '-uall']);
+
+    for (const lock of ['refs/heads/main.lock', 'HEAD.lock']) {
+      fs.writeFileSync(path.join(repoDir, '.git', lock), '');
+      expect((await run(['merge', '--ff-only', merged])).exitCode).not.toBe(0);
+      expect(git(['status', '--porcelain=v1', '-uall'])).not.toBe(before); // what git leaves behind
+      expect((await run(undo)).exitCode).toBe(0);
+      fs.unlinkSync(path.join(repoDir, '.git', lock));
+      expect(git(['status', '--porcelain=v1', '-uall'])).toBe(before);
+      expect(git(['rev-parse', 'HEAD'])).toBe(base);
+    }
+    expect(fs.readFileSync(path.join(repoDir, 'a.txt'), 'utf8')).toBe('base a.txt\n');
+    expect(fs.existsSync(path.join(repoDir, 'c.txt'))).toBe(false);
+    expect(fs.readFileSync(path.join(repoDir, 'mine.txt'), 'utf8')).toBe('being written\n');
+    expect(git(['show', ':staged.txt'])).toBe('staged by the person');
+
+    for (const args of [
+      ['read-tree', merged],
+      ['read-tree', 'HEAD'],
+      ['read-tree', '-m', '-u', 'main', 'HEAD'],
+      ['read-tree', '-m', '-u', merged, base],
+      ['read-tree', '--reset', '-u', merged, 'HEAD'],
+      ['read-tree', '-m', '-u', merged, 'HEAD', '--prefix=x'],
+      ['read-tree', '--index-output=/tmp/x', '-u', merged, 'HEAD'],
+      ['read-tree', '-m', '-u', '0'.repeat(40), 'HEAD'],
+    ]) {
+      await refused(args, 'git_flag_forbidden');
+    }
+    await refused(['read-tree', '-m', '-u', base, 'HEAD'], 'git_nothing_to_undo');
+    await refused(undo, 'git_checkout_ff_not_granted', await open(false));
+    git(['checkout', '-q', '--detach']);
+    await refused(undo, 'git_checkout_not_on_branch');
+    git(['checkout', '-q', 'main']);
+    fs.writeFileSync(path.join(repoDir, '.git/MERGE_HEAD'), `${merged}\n`);
+    await refused(undo, 'git_operation_in_progress');
   });
 
   it('supports ranged readFile with offset/maxBytes and full-file sha256 over 512 KiB', async () => {

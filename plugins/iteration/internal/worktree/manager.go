@@ -280,6 +280,31 @@ func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorkt
 	return m.store.MarkWorktreeReclaimed(ctx, wt.ID)
 }
 
+// Restore makes the worktree that was at dir once more, from its base branch as it is now, after it was reclaimed: the
+// result that landed is to be looked at again together with what came after it. One that is still there is left alone, and
+// a directory that is none of our worktrees is not found. It is reclaimed again like any other.
+func (m *Manager) Restore(ctx context.Context, iterationID, taskID, dir string) error {
+	all, err := m.store.ListWorktrees(ctx, iterationID)
+	if err != nil {
+		return err
+	}
+	for _, wt := range all {
+		if wt.TaskID != taskID || path.Clean(wt.WorktreeAbs) != path.Clean(dir) {
+			continue
+		}
+		if wt.Status == store.WorktreeStatusReclaimed {
+			if err := m.store.DeleteWorktree(ctx, wt.ID); err != nil {
+				return err
+			}
+		}
+		_, err := m.Create(ctx, CreateInput{
+			IterationID: wt.IterationID, TaskID: wt.TaskID, AttemptNo: wt.AttemptNo, Host: wt.Host, RepoRoot: wt.RepoRoot, BaseRef: wt.BaseRef,
+		})
+		return err
+	}
+	return fmt.Errorf("%w: worktree %s of task %s", domain.ErrNotFound, dir, taskID)
+}
+
 func (m *Manager) List(ctx context.Context, iterationID string) ([]store.TaskWorktree, error) {
 	return m.store.ListWorktrees(ctx, iterationID)
 }

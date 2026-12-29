@@ -38,6 +38,7 @@ import {
   type WorkspaceScopeGrant,
   type WorkspaceScopeGrantInput,
 } from './workspace-grants.js';
+import { namesGit, placesOf, type PathMode, type PathPlace } from './workspace-paths.js';
 import {
   gitPreamble,
   hasOption,
@@ -138,7 +139,7 @@ export interface PluginWorkspaceServiceOptions {
   readonly remoteHostFor?: (host: string) => RemoteHost | undefined;
   readonly allowedRoots?: Readonly<Record<string, readonly string[]>>;
   readonly redact?: (text: string) => string;
-  /** A plugin deleted the work tree at `root` (a git worktree, or a repository taken apart file by file). */
+  /** A plugin deleted the git worktree at `root`. */
   readonly onTreeRemoved?: (ws: Workspace, root: string) => void;
   readonly clock?: () => number;
   readonly runLocalBash?: typeof runBashCommand;
@@ -445,6 +446,15 @@ export class PluginWorkspaceService {
     return this.grantStore;
   }
 
+  /** Directories on a host as they are once links are followed; here, `normalizeScopeRoot` does it. One that cannot be told stays as written. */
+  async realPaths(host: string, paths: readonly string[]): Promise<string[]> {
+    const ws = host === 'local' ? undefined : this.workspaceFor(host, '/');
+    const absolute = paths.map((p) => path.posix.normalize(p));
+    if (!ws || absolute.some((p) => !p.startsWith('/'))) return [...paths];
+    const places = await placesOf(ws, absolute);
+    return absolute.map((p, i) => places[i]?.real ?? p);
+  }
+
   normalizeScopeRoot(host: string, rawRoot: string): string {
     const P = (host === 'local' ? path : path.posix) as typeof path.posix;
     return this.normalizeKnownRoot(host, rawRoot, P);
@@ -558,7 +568,7 @@ export class PluginWorkspaceService {
     sha256?: string;
   }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: true });
+    const abs = await this.resolveScopedPath(handle, ws, raw.path, { allowRoot: true });
     const st = await ws.stat(abs);
     if (!st.exists || st.dir || !raw.includeSha256) {
       return st;
@@ -575,7 +585,7 @@ export class PluginWorkspaceService {
     raw: z.infer<typeof listDirSchema>
   ): Promise<{ entries: Array<{ name: string; dir: boolean }> }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const abs = this.resolveScopedPath(handle, ws, raw.path ?? '.', { allowRoot: true });
+    const abs = await this.resolveScopedPath(handle, ws, raw.path ?? '.', { allowRoot: true });
     const entries = await ws.listDir(abs);
     return { entries };
   }
@@ -594,7 +604,7 @@ export class PluginWorkspaceService {
     sha256: string;
   }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
+    const abs = await this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
     const limit = raw.maxBytes ?? MAX_WORKSPACE_READ_BYTES;
     const st = await ws.stat(abs);
     if (!st.exists || st.dir) {
@@ -643,7 +653,7 @@ export class PluginWorkspaceService {
       );
     }
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
+    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: false, exclude: 'file' })) as [string];
     const encoding = raw.encoding ?? 'utf8';
     const data = Buffer.from(raw.content, encoding);
     if (data.length > MAX_WORKSPACE_WRITE_BYTES) {
@@ -685,7 +695,7 @@ export class PluginWorkspaceService {
     raw: z.infer<typeof pathOpSchema>
   ): Promise<{ created: boolean }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: true });
+    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: true, exclude: 'dir' })) as [string];
     await ws.mkdirp(abs);
     return { created: true };
   }
@@ -695,8 +705,7 @@ export class PluginWorkspaceService {
     raw: z.infer<typeof renameSchema>
   ): Promise<{ renamed: boolean }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const fromAbs = this.resolveScopedPath(handle, ws, raw.from, { allowRoot: false });
-    const toAbs = this.resolveScopedPath(handle, ws, raw.to, { allowRoot: false });
+    const [fromAbs, toAbs] = (await this.writablePaths(handle, ws, [raw.from, raw.to], { allowRoot: false, mode: 'entry' })) as [string, string];
     await ws.rename(fromAbs, toAbs, handle.root);
     return { renamed: true };
   }
@@ -706,11 +715,8 @@ export class PluginWorkspaceService {
     raw: z.infer<typeof pathOpSchema>
   ): Promise<{ removed: boolean; notEmpty?: boolean }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
-    const res = await ws.remove(abs, handle.root);
-    const P = sep(ws);
-    if (res.removed && P.basename(abs) === '.git') this.onTreeRemoved(ws, P.dirname(abs));
-    return res;
+    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: false, mode: 'entry' })) as [string];
+    return ws.remove(abs, handle.root);
   }
 
   async exec(
@@ -719,7 +725,7 @@ export class PluginWorkspaceService {
     signal: AbortSignal
   ): Promise<WorkspaceExecReceipt> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const cwd = this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
+    const cwd = await this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
     const commandHash = hashCommand(raw.command);
     const effectiveGrantId = raw.grantId ?? handle.grantId;
     this.grantStore.assertCommandAllowed({
@@ -850,7 +856,7 @@ export class PluginWorkspaceService {
     spawnError?: string;
   }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const cwd = this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
+    const cwd = await this.gitCwd(handle, ws, raw.cwd ?? '.');
     const effectiveGrantId = raw.grantId ?? handle.grantId;
     if (raw.grantId) {
       this.grantStore.assertScopeRootAllowed(pluginId, handle.host, handle.root, raw.grantId, sep(ws));
@@ -1098,46 +1104,83 @@ export class PluginWorkspaceService {
     return undefined;
   }
 
-  private resolveScopedPath(
+  /**
+   * Where paths of a plugin's lead, links followed, the same way on every machine: refused unless that is in the
+   * workspace, and what is done is done there, not to the path as it was written.
+   */
+  private async scopedPlaces(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    rawPaths: readonly string[],
+    opts: { readonly allowRoot: boolean; readonly mode?: PathMode }
+  ): Promise<Array<PathPlace & { readonly asWritten: string }>> {
+    const P = sep(ws);
+    const outside = (rawPath: string, verb: string): never => {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `path "${rawPath}" ${verb} workspace root "${handle.root}"`,
+        { reason: 'path_outside_workspace', path: rawPath }
+      );
+    };
+    const asWritten = rawPaths.map((rawPath) => {
+      if (rawPath.includes('\0')) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+          'path contains invalid NUL character',
+          { reason: 'invalid_path' }
+        );
+      }
+      const candidate = tidyPath(P.isAbsolute(rawPath) ? rawPath : P.resolve(handle.root, rawPath), P);
+      return inside(candidate, handle.root, P) ? candidate : outside(rawPath, 'escapes');
+    });
+    const places = await placesOf(ws, asWritten, opts.mode);
+    return places.map((place, i) => {
+      if (!place || !inside(place.real, handle.root, P)) return outside(rawPaths[i]!, 'resolves outside');
+      if (!opts.allowRoot && place.real === handle.root) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          'operation cannot target the workspace root itself',
+          { reason: 'root_target_forbidden' }
+        );
+      }
+      return { ...place, asWritten: asWritten[i]! };
+    });
+  }
+
+  private async resolveScopedPath(
     handle: WorkspaceHandle,
     ws: Workspace,
     rawPath: string,
     opts: { readonly allowRoot: boolean }
-  ): string {
-    if (rawPath.includes('\0')) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
-        'path contains invalid NUL character',
-        { reason: 'invalid_path' }
-      );
-    }
-    const P = sep(ws);
-    const candidate = P.isAbsolute(rawPath)
-      ? tidyPath(rawPath, P)
-      : tidyPath(P.resolve(handle.root, rawPath), P);
-    if (!inside(candidate, handle.root, P)) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `path "${rawPath}" escapes workspace root "${handle.root}"`,
-        { reason: 'path_outside_workspace', path: rawPath }
-      );
-    }
-    const finalPath = ws.host === 'local' ? tidyPath(resolveLocalExistingRealpath(candidate), P) : candidate;
-    if (!inside(finalPath, handle.root, P)) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `path "${rawPath}" resolves outside workspace root "${handle.root}"`,
-        { reason: 'path_outside_workspace', path: rawPath }
-      );
-    }
-    if (!opts.allowRoot && finalPath === handle.root) {
+  ): Promise<string> {
+    return (await this.scopedPlaces(handle, ws, [rawPath], opts))[0]!.real;
+  }
+
+  /**
+   * Paths a plugin may change something at: none in a git directory, however it is reached or called. What a
+   * repository's config, hooks and index say, git and everybody who runs it there act on, programs included. The one
+   * file that is let through is `.git/info/exclude`, for writing, where it is a plain file on a way without links.
+   */
+  private async writablePaths(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    rawPaths: readonly string[],
+    opts: { readonly allowRoot: boolean; readonly mode?: PathMode; readonly exclude?: 'file' | 'dir' }
+  ): Promise<string[]> {
+    const places = await this.scopedPlaces(handle, ws, rawPaths, opts);
+    places.forEach((place, i) => {
+      if (!place.inGitDir && !namesGit(place.real) && !namesGit(place.asWritten)) return;
+      const tail = opts.exclude === 'file' ? '/.git/info/exclude' : '/.git/info';
+      const at = place.real.replaceAll('\\', '/');
+      const plain = place.real === place.asWritten && (place.kind === 'none' || place.kind === opts.exclude);
+      if (opts.exclude && plain && at.endsWith(tail) && !namesGit(at.slice(0, -tail.length))) return;
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        'operation cannot target the workspace root itself',
-        { reason: 'root_target_forbidden' }
+        `path "${rawPaths[i]}" is in a git directory, which plugins may not change`,
+        { reason: 'git_dir_forbidden', path: rawPaths[i]! }
       );
-    }
-    return finalPath;
+    });
+    return places.map((place) => place.real);
   }
 
   private async hashFile(ws: Workspace, abs: string, maxBytes: number): Promise<string> {
@@ -1241,7 +1284,9 @@ export class PluginWorkspaceService {
   ): Promise<string[]> {
     const [subcommand = '', ...rest] = args;
     if (isReadGitCommand(subcommand)) {
-      return readGitArgv(subcommand, rest, (rawPath) => this.assertScopedGitPath(handle, ws, cwd, rawPath));
+      const { argv, paths } = readGitArgv(subcommand, rest);
+      await this.assertScopedGitPaths(handle, ws, cwd, paths);
+      return argv;
     }
     switch (subcommand) {
       case 'symbolic-ref':
@@ -1252,6 +1297,8 @@ export class PluginWorkspaceService {
         return this.branchArgv(handle, ws, rest, grantId);
       case 'merge':
         return this.mergeArgv(handle, ws, cwd, rest, grantId);
+      case 'read-tree':
+        return this.checkoutUndoArgv(handle, ws, cwd, rest, grantId);
       case 'update-ref':
         return this.updateRefArgv(handle, ws, rest, grantId);
       case 'push':
@@ -1265,22 +1312,35 @@ export class PluginWorkspaceService {
     }
   }
 
-  private assertScopedGitPath(
+  /** Where a git command runs: not in a git directory, one the plugin put together itself included, whose config git would take. */
+  private async gitCwd(handle: WorkspaceHandle, ws: Workspace, rawPath: string): Promise<string> {
+    const place = (await this.scopedPlaces(handle, ws, [rawPath], { allowRoot: true }))[0]!;
+    if (place.inGitDir) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git does not run in "${rawPath}": it is in a git directory`,
+        { reason: 'git_dir_forbidden', path: rawPath }
+      );
+    }
+    return place.real;
+  }
+
+  private async assertScopedGitPaths(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
-    rawPath: string
-  ): void {
-    if (rawPath.startsWith(':')) {
+    rawPaths: readonly string[]
+  ): Promise<void> {
+    const magic = rawPaths.find((p) => p.startsWith(':'));
+    if (magic !== undefined) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `git magic pathspec "${rawPath}" is not allowed`,
-        { reason: 'path_outside_workspace', path: rawPath }
+        `git magic pathspec "${magic}" is not allowed`,
+        { reason: 'path_outside_workspace', path: magic }
       );
     }
     const P = sep(ws);
-    const candidate = P.isAbsolute(rawPath) ? rawPath : P.resolve(cwd, rawPath);
-    this.resolveScopedPath(handle, ws, candidate, { allowRoot: true });
+    await this.scopedPlaces(handle, ws, rawPaths.map((p) => (P.isAbsolute(p) ? p : P.resolve(cwd, p))), { allowRoot: true });
   }
 
   private symbolicRefArgv(rest: readonly string[]): string[] {
@@ -1433,13 +1493,13 @@ export class PluginWorkspaceService {
     }
   }
 
-  private async validateCheckoutFastForward(
+  /** The checked-out branch a grant allows to be moved, with no git operation of the person's under way. */
+  private async assertMovableCheckout(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
-    newOid: string,
     grantId: string | undefined
-  ): Promise<void> {
+  ): Promise<{ readonly branch: string; readonly runEnv: Record<string, string> | undefined }> {
     const runEnv =
       handle.host === 'local'
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
@@ -1466,6 +1526,17 @@ export class PluginWorkspaceService {
       P: sep(ws),
     });
     await this.assertNoGitOperationInProgress(handle, ws, cwd, branch, runEnv);
+    return { branch, runEnv };
+  }
+
+  private async validateCheckoutFastForward(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    newOid: string,
+    grantId: string | undefined
+  ): Promise<void> {
+    const { branch, runEnv } = await this.assertMovableCheckout(handle, ws, cwd, grantId);
     const anc = await ws.run(
       ['git', ...gitPreamble('merge-base'), 'merge-base', '--is-ancestor', 'HEAD', newOid],
       { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
@@ -1477,6 +1548,48 @@ export class PluginWorkspaceService {
         { reason: 'git_history_rewrite_forbidden', branch, newOid }
       );
     }
+  }
+
+  /**
+   * A fast-forward git gave up on after it had already changed the files (the branch was locked) is taken back with
+   * `read-tree -m -u <commit> HEAD`, and in no other form: it resets only what is, byte for byte, what that commit has.
+   */
+  private async checkoutUndoArgv(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    rest: readonly string[],
+    grantId: string | undefined
+  ): Promise<string[]> {
+    const [merge, update, oid = '', head] = rest;
+    if (
+      rest.length !== 4 ||
+      merge !== '-m' ||
+      update !== '-u' ||
+      head !== 'HEAD' ||
+      !GIT_OID_RE.test(oid) ||
+      ZERO_GIT_OID_RE.test(oid)
+    ) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git read-tree is only allowed as: -m -u <full commit SHA> HEAD',
+        { reason: 'git_flag_forbidden' }
+      );
+    }
+    const { branch, runEnv } = await this.assertMovableCheckout(handle, ws, cwd, grantId);
+    const landed = await ws.run(['git', ...gitPreamble('merge-base'), 'merge-base', '--is-ancestor', oid, 'HEAD'], {
+      cwd,
+      timeoutMs: DEFAULT_GIT_TIMEOUT_MS,
+      ...(runEnv ? { env: runEnv } : {}),
+    });
+    if (landed.code !== 1) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git read-tree refused: ${oid} is not a commit that failed to reach ${branch}`,
+        { reason: 'git_nothing_to_undo', branch, oid }
+      );
+    }
+    return ['read-tree', '-m', '-u', oid, 'HEAD'];
   }
 
   private async getCheckedOutBranch(
@@ -1732,13 +1845,13 @@ export class PluginWorkspaceService {
     return ['push', ...optionWords(read), remote, refspec];
   }
 
-  private worktreeArgv(
+  private async worktreeArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
     rest: readonly string[],
     grantId: string | undefined
-  ): string[] {
+  ): Promise<string[]> {
     const [action = '', ...words] = rest;
     switch (action) {
       case 'add':
@@ -1770,19 +1883,19 @@ export class PluginWorkspaceService {
    * Where a worktree command's path leads, as git is given it: in full, because `git worktree remove x` takes any
    * worktree whose path ends in `x`, one outside the workspace included.
    */
-  private worktreePath(handle: WorkspaceHandle, ws: Workspace, cwd: string, rawPath: string): string {
+  private async worktreePath(handle: WorkspaceHandle, ws: Workspace, cwd: string, rawPath: string): Promise<string> {
     const P = sep(ws);
     const full = P.isAbsolute(rawPath) ? rawPath : P.resolve(cwd, rawPath);
-    return this.resolveScopedPath(handle, ws, full, { allowRoot: false });
+    return (await this.writablePaths(handle, ws, [full], { allowRoot: false }))[0]!;
   }
 
-  private worktreeAddArgv(
+  private async worktreeAddArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
     rest: readonly string[],
     grantId: string | undefined
-  ): string[] {
+  ): Promise<string[]> {
     const read = readGitWords('worktree add', rest, true);
     const isDetach = hasOption(read, '--detach', '-d');
     const branches = read.options.filter((o) => o.name === '-b');
@@ -1820,19 +1933,19 @@ export class PluginWorkspaceService {
         'git worktree add accepts at most <path> [<commit-ish>]'
       );
     }
-    const target = this.worktreePath(handle, ws, cwd, targetPath);
+    const target = await this.worktreePath(handle, ws, cwd, targetPath);
     if (newBranch !== undefined) {
       this.assertAuthorizedShortBranch(handle, ws, newBranch, grantId);
     }
     return ['worktree', 'add', ...optionWords(read), '--', target, ...from];
   }
 
-  private worktreeRemoveArgv(
+  private async worktreeRemoveArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
     rest: readonly string[]
-  ): string[] {
+  ): Promise<string[]> {
     const read = readGitWords('worktree remove', rest, true);
     const [targetPath, ...more] = [...read.positionals, ...(read.paths ?? [])];
     if (!targetPath || more.length > 0) {
@@ -1842,7 +1955,7 @@ export class PluginWorkspaceService {
         { reason: 'invalid_path' }
       );
     }
-    return ['worktree', 'remove', ...optionWords(read), '--', this.worktreePath(handle, ws, cwd, targetPath)];
+    return ['worktree', 'remove', ...optionWords(read), '--', await this.worktreePath(handle, ws, cwd, targetPath)];
   }
 }
 

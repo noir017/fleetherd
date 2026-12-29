@@ -566,6 +566,7 @@ func reasonInWords(e Escalation) string {
 		ClassPermission:     "needs something that was not allowed",
 		ClassCancelled:      "was stopped",
 		ClassNotAuthorized:  "needs something outside what this iteration was allowed",
+		ClassAgentRemoved:   "is no longer among this iteration's agents",
 		ClassUnknownOutcome: "may or may not have had an effect outside",
 	}[e.Class]
 	if why == "" {

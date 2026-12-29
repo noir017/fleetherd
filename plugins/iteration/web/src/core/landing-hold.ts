@@ -7,6 +7,16 @@ export interface LandingHold {
   readonly dir?: string;
   readonly reason: string;
   readonly files?: readonly string[];
+  readonly taskIds?: readonly string[];
+}
+
+/** The same as far as the list and the title of an iteration need it. */
+export type HeldWork = Pick<LandingHold, 'branch' | 'targetRef' | 'taskIds'>;
+
+/** Beside the status: "completed" alone would say that the target branch has all of it. */
+export function heldTag(hold: HeldWork, t: TabContext['t']): string {
+  const count = hold.taskIds?.length ?? 0;
+  return count > 0 ? t('hold.tag', { count, target: hold.targetRef }) : t('hold.tagSome', { target: hold.targetRef });
 }
 
 const REASONS: readonly string[] = [
@@ -26,5 +36,6 @@ export function landingHoldText(hold: LandingHold, t: TabContext['t']): string {
     branch: hold.branch,
     target: hold.targetRef,
   });
-  return t('hold.text', { branch: hold.branch, target: hold.targetRef, why });
+  const count = hold.taskIds?.length ?? 0;
+  return t(count > 0 ? 'hold.textCount' : 'hold.text', { count, branch: hold.branch, target: hold.targetRef, why });
 }

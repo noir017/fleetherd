@@ -17,6 +17,8 @@ type SessionOpening struct {
 	ParamsJSON  string
 	Opens       int // calls of topics.open so far; each after the first has an operation id of its own
 	Briefs      int // times the brief was sent again
+	Excused     int // of those, the ones after somebody had it stopped for a while
+	Owed        bool
 	CreatedAt   int64
 }
 
@@ -42,8 +44,8 @@ func (s *Store) SaveSessionOpening(ctx context.Context, o SessionOpening) (saved
 func (s *Store) GetSessionOpening(ctx context.Context, topicKey string) (SessionOpening, error) {
 	o := SessionOpening{TopicKey: topicKey}
 	err := s.db.QueryRowContext(ctx, `
-		SELECT iteration_id, params_json, opens, briefs, created_at FROM session_openings WHERE topic_key = ?
-	`, topicKey).Scan(&o.IterationID, &o.ParamsJSON, &o.Opens, &o.Briefs, &o.CreatedAt)
+		SELECT iteration_id, params_json, opens, briefs, excused, owed, created_at FROM session_openings WHERE topic_key = ?
+	`, topicKey).Scan(&o.IterationID, &o.ParamsJSON, &o.Opens, &o.Briefs, &o.Excused, &o.Owed, &o.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SessionOpening{}, fmt.Errorf("%w: session opening %q", domain.ErrNotFound, topicKey)
 	}
@@ -76,18 +78,16 @@ func (s *Store) countSessionCall(ctx context.Context, column, topicKey string) (
 	return n, nil
 }
 
-// ForgetAttemptTurn takes back the turn on record as given to an attempt's session: it is owed its brief.
-func (s *Store) ForgetAttemptTurn(ctx context.Context, iterationID, taskID string, attemptNo int) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE attempt_sessions SET last_turn_id = '', updated_at = ? WHERE iteration_id = ? AND task_id = ? AND attempt_no = ?
-	`, s.NowMs(), iterationID, taskID, attemptNo)
+// OweSessionBrief puts down that a session was stopped for a while and hears its brief again when it goes on.
+func (s *Store) OweSessionBrief(ctx context.Context, topicKey string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE session_openings SET owed = 1, updated_at = ? WHERE topic_key = ?`, s.NowMs(), topicKey)
 	return err
 }
 
-// ForgetVerificationTurn does the same for a reviewer's session.
-func (s *Store) ForgetVerificationTurn(ctx context.Context, iterationID, taskID string, verificationNo int) error {
+// PaySessionBrief puts down that it has heard it.
+func (s *Store) PaySessionBrief(ctx context.Context, topicKey string) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE verification_runs SET last_turn_id = '', updated_at = ? WHERE iteration_id = ? AND task_id = ? AND verification_no = ?
-	`, s.NowMs(), iterationID, taskID, verificationNo)
+		UPDATE session_openings SET owed = 0, excused = excused + 1, updated_at = ? WHERE topic_key = ? AND owed = 1
+	`, s.NowMs(), topicKey)
 	return err
 }
