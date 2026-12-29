@@ -1557,7 +1557,6 @@ export class ConversationRegistry {
     const undelivered = this.turns.closeInput(key);
     this.agents.dispose(key);
     this.releaseState(key);
-    this.turnChanges.letGo(key);
     return { undelivered };
   }
 

@@ -84,8 +84,9 @@ import {
  * `write-tree`. A topic deleted from the page forgets its records and their refs at once.
  *
  * A plugin's topics come by the dozen a night, each in a work tree of its own, and nobody deletes them from the page.
- * So a plugin's session that is closed lets go of its trees (`letGo`), and a work tree the plugin deletes takes its
- * whole snapshot repository with it (`dropTree`), unless a person's conversation has turns in there.
+ * So a work tree the plugin deletes takes its whole snapshot repository with it (`dropTree`), unless a person's
+ * conversation has turns in there. Until then its turns can be opened, their session closed or not; topics that work in
+ * a directory that stays share one snapshot repository, which holds what they changed and not a copy for each.
  */
 
 /** The start snapshot's budget, the whole of it — see the header. */
@@ -286,8 +287,6 @@ export class TurnChanges {
    * when the last of them lands, so this set holds only conversations with work in flight.
    */
   private readonly openHandles = new Map<string, number>();
-  /** Plugin sessions closed while an end snapshot was running: let go of when it has landed. */
-  private readonly closing = new Set<string>();
   /** Snapshot repositories deleted with their work trees, by `placeOf`, until a turn starts there again. */
   private readonly gone = new Set<string>();
   /** Diffs already computed, by `<git dir>\0<start tree>\0<end tree>` — the trees never change. */
@@ -316,7 +315,6 @@ export class TurnChanges {
     if (!platform.workbench) return undefined;
     const ws = this.opts.workspaceFor(ref);
     if (!ws) return undefined;
-    this.closing.delete(id);
     const key = `${ws.host}\u0000${ws.root}`;
     if ((this.slow.get(key) ?? 0) > Date.now()) return undefined;
     const budget = this.opts.startTimeoutMs ?? SNAPSHOT_START_TIMEOUT_MS;
@@ -368,7 +366,6 @@ export class TurnChanges {
     }
     this.openHandles.delete(id);
     this.forgotten.delete(id);
-    if (this.closing.has(id)) this.letGo(id);
   }
 
   /** One turn's change list, for the git window's status tab. */
@@ -457,31 +454,6 @@ export class TurnChanges {
   }
 
   /**
-   * A plugin's session was closed: the trees of its turns are let go of, after the end snapshot still running has put
-   * its counts under the reply. A turn that starts there again before that keeps them until the next close.
-   */
-  letGo(id: string): void {
-    if ((this.openHandles.get(id) ?? 0) > 0) {
-      this.closing.add(id);
-      return;
-    }
-    this.closing.delete(id);
-    const turns = this.takeRecords(id, () => true);
-    if (turns.length === 0) return;
-    void this.save();
-    for (const list of byPlace(turns)) void this.releasePlace(id, list);
-  }
-
-  private async releasePlace(id: string, list: TurnRecord[]): Promise<void> {
-    const { host, root, gitDir } = list[0]!;
-    const ws = (this.opts.workspaceOn ?? workspaceOn)(host, root);
-    if (!ws) return;
-    const tree = await ws.stat(root).catch(() => undefined);
-    if (tree && !tree.exists) await this.dropTree(ws, root);
-    else await this.releaseRefs(ws, gitDir, id, list, DROPPED);
-  }
-
-  /**
    * The work tree at `root` was deleted by a plugin: its snapshot repository goes too, unless a person's conversation
    * has turns in there. The project's own snapshots, which any topic there shares, are of another root.
    */
@@ -516,7 +488,7 @@ export class TurnChanges {
 
   private whyNone(id: string, turn: number): string {
     const released = turn < (this.state.conversations[id]?.next ?? 0);
-    return released ? `the changes of turn ${turn} are no longer kept: the plugin closed this session` : `no changes were recorded for turn ${turn}`;
+    return released ? `the changes of turn ${turn} are no longer kept: the work tree it was in was deleted` : `no changes were recorded for turn ${turn}`;
   }
 
   /** Drop a `forgotten` mark once no started turn is left that could act on it. */
@@ -1122,16 +1094,6 @@ function byGitDir(records: readonly TurnRecord[]): Map<string, TurnRecord[]> {
 }
 
 const placeOf = (host: string, gitDir: string): string => `${host}\0${gitDir}`;
-
-/** By machine and snapshot repository: two machines may have one at the same path. */
-function byPlace(records: readonly TurnRecord[]): TurnRecord[][] {
-  const out = new Map<string, TurnRecord[]>();
-  for (const r of records) {
-    const place = placeOf(r.host, r.gitDir);
-    out.set(place, [...(out.get(place) ?? []), r]);
-  }
-  return [...out.values()];
-}
 
 /** The path of `p` under `root`, or undefined when it is not under it. POSIX, as the host is. */
 function relativeUnder(root: string, p: string): string | undefined {
