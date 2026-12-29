@@ -690,6 +690,12 @@ func (m *Manager) finishAfterLanded(
 // cleans leftover merge worktrees, confirms whether the commit already reached targetRef
 // (avoiding duplicate landings), and closes out half-states.
 func (m *Manager) Recover(ctx context.Context) (RecoverReport, error) {
+	return m.RecoverIteration(ctx, "")
+}
+
+// RecoverIteration reconciles interrupted landing runs for a single iteration
+// (or all iterations when iterationID is empty).
+func (m *Manager) RecoverIteration(ctx context.Context, iterationID string) (RecoverReport, error) {
 	var report RecoverReport
 	if m.ws == nil {
 		return report, nil
@@ -699,6 +705,9 @@ func (m *Manager) Recover(ctx context.Context) (RecoverReport, error) {
 		return report, err
 	}
 	for _, run := range runs {
+		if iterationID != "" && run.IterationID != iterationID {
+			continue
+		}
 		report.Checked++
 		unlock := m.lockRepo(run.RepoKey)
 		m.recoverOneLocked(ctx, run, &report)

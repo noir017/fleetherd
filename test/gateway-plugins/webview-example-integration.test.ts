@@ -17,11 +17,10 @@ import { WebRoom, type WebuiInstance } from '../../src/platform/webui/room.js';
 import { createWebServer, type WebServer } from '../../src/platform/webui/server.js';
 import { TerminalSessions } from '../../src/platform/webui/terminal-sessions.js';
 import { TopicStore } from '../../src/platform/webui/topics.js';
+import { ensureWebviewExample } from './ensure-artifacts.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const webviewExampleDir = path.join(root, 'examples', 'gateway-webview');
-const webviewExampleBin = path.join(webviewExampleDir, 'bin', 'webview-demo-go');
-const webviewBoardJs = path.join(webviewExampleDir, 'web', 'dist', 'board', 'index.js');
 
 const runningServers: WebServer[] = [];
 const activeSupervisors: GatewayPluginSupervisor[] = [];
@@ -69,12 +68,8 @@ afterEach(async () => {
 
 describe('examples/gateway-webview integration (R03)', () => {
   beforeAll(() => {
-    if (!fs.existsSync(webviewExampleBin) || !fs.existsSync(webviewBoardJs)) {
-      throw new Error(
-        'Missing built webview example. Run `node scripts/test-sdk.mjs build-examples` first.',
-      );
-    }
-  });
+    ensureWebviewExample();
+  }, 120_000);
 
   it('serves embedded Go assets offline with strict CSP, handles RPC mutations, pushes ticks, and invalidates after close', async () => {
     const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-webview-int-'));
@@ -148,7 +143,7 @@ describe('examples/gateway-webview integration (R03)', () => {
     expect(csp).toContain('sandbox allow-scripts allow-forms');
     const html = await docRes.text();
     expect(html).toContain('<html data-theme="dark">');
-    expect(html).toContain('id="item-list"');
+    expect(html).toContain('id="list-slot"');
     expect(html).not.toMatch(/<script[^>]+src=/i);
     expect(html).not.toMatch(/<link[^>]+rel=["']stylesheet["']/i);
 

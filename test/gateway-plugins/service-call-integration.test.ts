@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PROTOCOL_ERROR_CODES } from '../../src/daemon/plugins/protocol.js';
 import { GatewayPluginSupervisor } from '../../src/daemon/plugins/supervisor.js';
+import { ensureTsSdk, requireGoToolchain } from './ensure-artifacts.js';
 
 const REPO_ROOT = path.resolve(process.cwd());
 const GO_SDK_DIR = path.join(REPO_ROOT, 'sdk/go');
@@ -246,6 +247,11 @@ plugin.run().then((res) => process.exit(exitCodeForResult(res)));
 }
 
 describe('Cross-SDK Go <-> TypeScript inter-plugin service calls (A19)', () => {
+  beforeAll(() => {
+    requireGoToolchain('service-call-integration Go probe plugin');
+    ensureTsSdk();
+  }, 120_000);
+
   it('routes calls bidirectionally between Go and TypeScript plugins with real caller, denial forwarding, and cycle blocking', async () => {
     expect(fs.existsSync(TS_SDK_DIST)).toBe(true);
     const root = makeTempDir();
