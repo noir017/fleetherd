@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginCallResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginCallResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -91,6 +91,9 @@ const SESSIONS_QUERY_KINDS = {
 export type SessionsQuery = Extract<IpcAction, { kind: keyof typeof SESSIONS_QUERY_KINDS }>;
 type SessionsAction = SessionsQuery | Extract<IpcAction, { kind: 'sessions-send' }>;
 const isSessionsAction = (a: IpcAction): a is SessionsAction => a.kind in SESSIONS_QUERY_KINDS || a.kind === 'sessions-send';
+
+type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' }>;
+const isPluginAction = (a: IpcAction): a is PluginAction => a.kind === 'plugin-call' || a.kind === 'plugin-tools';
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
 type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
@@ -176,8 +179,8 @@ export class DaemonReverse {
     action: IpcAction,
     target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress; hosted?: boolean }
   ): Promise<unknown> {
-    if (action.kind === 'plugin-call') {
-      throw new Error('plugin-call is only available to agent sessions driven by the gateway, not external MCP callers');
+    if (isPluginAction(action)) {
+      throw new Error(`${action.kind} is only available to agent sessions driven by the gateway, not external MCP callers`);
     }
     this.setResolved(target.conversationId, target.platformId, !target.hosted);
     return this.handleReverse(action, target.address);
@@ -262,6 +265,7 @@ export class DaemonReverse {
     if (isOwnAction(action)) return this.dispatchOwn(action, source);
     if (isSessionsAction(action)) return this.dispatchSessions(action, source);
     if (isGatewayQuery(action)) return this.handleGatewayQuery(action, address);
+    if (isPluginAction(action)) return this.dispatchPlugin(action, source, signal);
     this.assertAgentMayWrite(platformId, address, action);
     switch (action.kind) {
       case 'send-message':
@@ -295,13 +299,48 @@ export class DaemonReverse {
         return this.createThread(platform, address, action);
       case 'ask':
         return this.handleAsk(platform, action, address, conversation, signal);
-      case 'plugin-call':
-        return this.handlePluginCall(action, conversation, platformId, platform, address, external, signal);
       default: {
         const _exhaustive: never = action;
         throw new Error(`unknown reverse command: ${JSON.stringify(_exhaustive)}`);
       }
     }
+  }
+
+  private async dispatchPlugin(
+    action: PluginAction,
+    source: {
+      conversationId: ConversationId | undefined;
+      platformId: string;
+      adapter: PlatformAdapter;
+      address: ConversationAddress;
+      external: boolean;
+    },
+    signal?: AbortSignal
+  ): Promise<PluginCallResult | PluginToolsResult> {
+    if (action.kind === 'plugin-tools') {
+      return this.handlePluginTools(source.conversationId, source.external);
+    }
+    return this.handlePluginCall(
+      action,
+      source.conversationId,
+      source.platformId,
+      source.adapter,
+      source.address,
+      source.external,
+      signal
+    );
+  }
+
+  private handlePluginTools(
+    conversation: ConversationId | undefined,
+    external: boolean
+  ): PluginToolsResult {
+    if (external || !conversation) {
+      throw new Error('plugin-tools requires an active gateway agent session');
+    }
+    const plugins = this.ctx.plugins;
+    if (!plugins) return { tools: [] };
+    return { tools: plugins.listMcpTools() };
   }
 
   private async handlePluginCall(

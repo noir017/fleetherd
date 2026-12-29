@@ -1332,10 +1332,25 @@ export interface GatewayPluginServicesView {
   diagnostics: GatewayPluginServiceDiagnostic[];
 }
 
+export interface GatewayPluginToolView {
+  name: string;
+  exposedName: string;
+  action: string;
+  description: string;
+  status: 'active' | 'inactive' | 'shadowed';
+  notice?: string;
+}
+
+export interface GatewayPluginToolsView {
+  tools: GatewayPluginToolView[];
+  notices: string[];
+}
+
 export interface GatewayPluginDetail {
   plugin: GatewayPluginListItem;
   settings?: GatewayPluginSettingsView;
   services?: GatewayPluginServicesView;
+  tools?: GatewayPluginToolsView;
 }
 
 export interface GatewayPluginLogEntry {

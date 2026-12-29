@@ -87,7 +87,7 @@ describe('tools/list', () => {
     const r = await result(req('tools/list'), d);
     const skills = (r.tools as { name: string; description: string }[]).find((t) => t.name === 'skills')!;
     expect(skills.description).toMatch(/ In the library: vpn-edge-join, email-reader\.$/);
-    expect(d.sent).toEqual([{ kind: 'skills', action: 'categories' }]);
+    expect(d.sent).toEqual([{ kind: 'skills', action: 'categories' }, { kind: 'plugin-tools' }]);
   });
 
   it('keeps the description as written when the daemon cannot say', async () => {

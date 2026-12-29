@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { InboundMessage, IterateTyped } from '../types.js';
+import type { PluginMcpToolDescriptor } from './plugin-tool-schema.js';
 
 /**
  * IPC protocol for reverse commands (daemon <-> short-lived CLI process, unix
@@ -131,6 +132,10 @@ export const PLUGIN_CALL_EXIT_CODES: Readonly<Record<PluginCallErrorCode, number
 export type PluginCallResult =
   | { ok: true; result: unknown }
   | { ok: false; code: PluginCallErrorCode; error: string; rpcCode?: number };
+
+export interface PluginToolsResult {
+  tools: PluginMcpToolDescriptor[];
+}
 
 /**
  * Zod schema per action kind. Each arm maps one-to-one to the IpcAction union below;
@@ -593,6 +598,11 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       timeoutMs: z.number().int().positive().max(PLUGIN_CALL_MAX_TIMEOUT_MS).optional(),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('plugin-tools'),
+    })
+    .strict(),
 ]);
 
 const IpcRequestSchema = z
@@ -773,7 +783,8 @@ export type IpcAction =
     }
   | { kind: 'sessions-list'; days?: number; limit?: number; before?: number }
   | { kind: 'sessions-send'; session: string; text: string }
-  | { kind: 'plugin-call'; plugin: string; action: string; params?: Record<string, unknown>; timeoutMs?: number };
+  | { kind: 'plugin-call'; plugin: string; action: string; params?: Record<string, unknown>; timeoutMs?: number }
+  | { kind: 'plugin-tools' };
 
 // Compile-time alignment: the zod-inferred type must equal the hand-written union;
 // if either side drifts, this type errors.

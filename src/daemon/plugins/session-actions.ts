@@ -1,8 +1,15 @@
 import { secrets } from '../../config/redact.js';
+import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
 import type { PluginCallResult } from '../../ipc/protocol.js';
 import type { PluginCapabilityRegistry, PluginCapabilitySpec } from './capabilities.js';
 import type { PluginEvent, PluginEventBus } from './events.js';
 import type { GatewayPluginManifest } from './manifest.js';
+import {
+  buildPluginToolsView,
+  resolveActivePluginMcpTools,
+  type PluginToolSource,
+  type PluginToolsView,
+} from './plugin-tools.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
 import type { PluginSession } from './session.js';
@@ -107,6 +114,7 @@ function clampTimeoutMs(timeoutMs: number | undefined): number {
 export class PluginSessionActions {
   private readonly eventBus: PluginEventBus | undefined;
   private readonly redact: (text: string) => string;
+  private configuredPlugins: SessionActionPluginDecl[] = [];
   private readonly declaredActions = new Map<string, ReadonlySet<string>>();
   private readonly sessions = new Map<string, PluginSession>();
   private readonly interactedByPlugin = new Map<string, Set<string>>();
@@ -127,6 +135,7 @@ export class PluginSessionActions {
 
   configure(plugins: readonly SessionActionPluginDecl[]): void {
     const activeIds = new Set<string>();
+    this.configuredPlugins = [...plugins];
     this.declaredActions.clear();
     for (const p of plugins) {
       activeIds.add(p.id);
@@ -143,6 +152,12 @@ export class PluginSessionActions {
   }
 
   updatePluginManifest(decl: SessionActionPluginDecl): void {
+    const idx = this.configuredPlugins.findIndex((p) => p.id === decl.id);
+    if (idx >= 0) {
+      this.configuredPlugins[idx] = decl;
+    } else {
+      this.configuredPlugins.push(decl);
+    }
     const actions = decl.manifest.contributes?.sessionActions ?? [];
     if (actions.length > 0) {
       this.declaredActions.set(decl.id, new Set(actions.map((a) => a.id)));
@@ -176,6 +191,25 @@ export class PluginSessionActions {
   isRunning(pluginId: string): boolean {
     const session = this.sessions.get(pluginId);
     return session !== undefined && !session.closed;
+  }
+
+  listMcpTools(): PluginMcpToolDescriptor[] {
+    return resolveActivePluginMcpTools(this.buildToolSources());
+  }
+
+  viewTools(pluginId: string): PluginToolsView | undefined {
+    return buildPluginToolsView(this.buildToolSources(), pluginId);
+  }
+
+  private buildToolSources(): PluginToolSource[] {
+    return this.configuredPlugins.map((plugin) => {
+      const session = this.sessions.get(plugin.id);
+      const runningWithCapability =
+        session !== undefined &&
+        !session.closed &&
+        session.grantedCapabilities.includes(SESSIONS_ACTIONS_CAPABILITY);
+      return { id: plugin.id, manifest: plugin.manifest, runningWithCapability };
+    });
   }
 
   async call(input: SessionActionCallInput): Promise<PluginCallResult> {

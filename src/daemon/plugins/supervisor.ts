@@ -52,7 +52,9 @@ import {
   registerServicesProvideCapability,
 } from './service-events.js';
 import type { PluginSession } from './session.js';
+import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
 import type { PluginCallResult } from '../../ipc/protocol.js';
+import type { PluginToolsView } from './plugin-tools.js';
 import {
   PluginSessionActions,
   registerSessionsActionsCapability,
@@ -526,18 +528,8 @@ export class GatewayPluginSupervisor {
     this.serviceCatalog = services.catalog;
     this.serviceCaller = services.caller;
     this.serviceEventManager = services.events;
-    this.sessionActionsManager =
-      options.sessionActions ??
-      new PluginSessionActions({
-        eventBus: this.eventBus,
-        redact: this.redact,
-      });
-    this.topicManager =
-      options.topics ??
-      options.createTopics?.({
-        eventBus: this.eventBus,
-        isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
-      });
+    this.sessionActionsManager = services.sessionActions;
+    this.topicManager = services.topics;
     this.registry = this.initRegistry(options.registry);
   }
 
@@ -545,6 +537,8 @@ export class GatewayPluginSupervisor {
     catalog: PluginServiceCatalog;
     caller: PluginServiceCaller;
     events: PluginServiceEvents;
+    sessionActions: PluginSessionActions;
+    topics: PluginTopicManager | undefined;
   } {
     const catalog = options.serviceCatalog ?? new PluginServiceCatalog();
     catalog.attachEventBus(this.eventBus);
@@ -566,7 +560,19 @@ export class GatewayPluginSupervisor {
         getSession: (pluginId) => this.getReadySession(pluginId),
         onLog: (msg) => this.safeLog(msg),
       });
-    return { catalog, caller, events };
+    const sessionActions =
+      options.sessionActions ??
+      new PluginSessionActions({
+        eventBus: this.eventBus,
+        redact: this.redact,
+      });
+    const topics =
+      options.topics ??
+      options.createTopics?.({
+        eventBus: this.eventBus,
+        isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+      });
+    return { catalog, caller, events, sessionActions, topics };
   }
 
   private initRegistry(customRegistry?: PluginCapabilityRegistry): PluginCapabilityRegistry {
@@ -631,6 +637,14 @@ export class GatewayPluginSupervisor {
 
   callSessionAction(input: SessionActionCallInput): Promise<PluginCallResult> {
     return this.sessionActionsManager.call(input);
+  }
+
+  listMcpTools(): PluginMcpToolDescriptor[] {
+    return this.sessionActionsManager.listMcpTools();
+  }
+
+  viewTools(pluginId: string): PluginToolsView | undefined {
+    return this.sessionActionsManager.viewTools(pluginId);
   }
 
   notifyConversationEnded(conversation: string, reason: ConversationEndReason = 'ended'): void {
