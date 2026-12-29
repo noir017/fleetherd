@@ -217,7 +217,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
       if (!entry) throw new Error(`missing method ${method}`);
       return await entry.handler(params, {
         pluginId,
-        requestId: `req-${Math.random().toString(36).slice(2)}`,
+        grantedCapabilities: new Set([TOPICS_MANAGE_CAPABILITY]),
         signal: new AbortController().signal,
       });
     }
@@ -483,7 +483,8 @@ describe('B14: bound session tools on plugin-managed topics', () => {
       } as unknown as ReverseDeps['registry'],
       plugins: {
         listMcpTools: (conv?: string) => env.sessionActions.listMcpTools(conv),
-        callSessionAction: (input) => env.sessionActions.call(input),
+        callSessionAction: (input: Parameters<typeof env.sessionActions.call>[0]) =>
+          env.sessionActions.call(input),
       },
     } as unknown as ReverseDeps);
 
@@ -663,7 +664,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
       } as unknown as Parameters<typeof createAcpAgentFactory>[0],
       path.join(dir, 'reverse.sock'),
       store,
-      { liveConfig: () => ({ agents: [{ id: 'worker-a', harness: 'claude', cwd: dir, permissions: 'ask' }] }) as unknown as Parameters<typeof createAcpAgentFactory>[0] }
+      { provisions: [] }
     );
     const managedSession = factory.getOrCreate(topicId, 'worker-a') as unknown as {
       answerPermission: (req: RequestPermissionRequest, signal: AbortSignal) => Promise<{ outcome: { outcome: string; optionId?: string } }>;

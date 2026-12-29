@@ -696,18 +696,7 @@ export class PluginTopicManager {
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
     if (existing) {
-      if (existing.record.managed?.role !== 'work') {
-        invalidParams(`key "${params.key}" is already bound to a primary topic`);
-      }
-      if (ignoresLateEvents(existing.record.managed.control)) {
-        deny('topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
-      }
-      const latest = this.latestTurnFor(existing.conversationId);
-      return {
-        topic: this.describeTopic(existing.conversationId, existing.record),
-        created: false,
-        ...(latest ? { turn: toPublicTurn(latest) } : {}),
-      };
+      return this.existingWorkSessionResult(existing, params.key);
     }
     if (this.pauseStore.isPaused(pluginId)) {
       deny('plugin automation is paused', { reason: 'control_blocked', pausedAll: true });
@@ -755,30 +744,53 @@ export class PluginTopicManager {
     const summary = this.describeTopic(opened.key, record);
 
     if (params.prompt) {
-      let sent: Record<string, unknown>;
-      try {
-        sent = await this.dispatchMessage(
-          pluginId,
-          opened.key,
-          {
-            topicId: opened.key,
-            text: params.prompt,
-            agentId: params.agentId,
-          },
-          { alreadyAuthorized: authVia === 'confirmed' }
-        );
-      } catch (err) {
-        this.deps.store.clear(opened.key);
-        this.turnsByTopic.delete(opened.key);
-        this.activeTurnByTopic.delete(opened.key);
-        void this.deps.closeManagedSession(opened.key).catch(() => {});
-        throw err;
-      }
+      const sent = await this.dispatchInitialPrompt(pluginId, opened.key, params.prompt, params.agentId, authVia);
       this.publishEvent(opened.key, TOPIC_EVENT_TYPES.opened, { topic: summary });
       return { topic: summary, created: true, turn: sent };
     }
     this.publishEvent(opened.key, TOPIC_EVENT_TYPES.opened, { topic: summary });
     return { topic: summary, created: true };
+  }
+
+  private existingWorkSessionResult(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    key: string
+  ): Record<string, unknown> {
+    if (existing.record.managed?.role !== 'work') {
+      invalidParams(`key "${key}" is already bound to a primary topic`);
+    }
+    if (ignoresLateEvents(existing.record.managed.control)) {
+      deny('topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
+    }
+    const latest = this.latestTurnFor(existing.conversationId);
+    return {
+      topic: this.describeTopic(existing.conversationId, existing.record),
+      created: false,
+      ...(latest ? { turn: toPublicTurn(latest) } : {}),
+    };
+  }
+
+  private async dispatchInitialPrompt(
+    pluginId: string,
+    topicId: ConversationId,
+    prompt: string,
+    agentId: string,
+    authVia: 'grant' | 'confirmed'
+  ): Promise<Record<string, unknown>> {
+    try {
+      return await this.dispatchMessage(
+        pluginId,
+        topicId,
+        { topicId, text: prompt, agentId },
+        { alreadyAuthorized: authVia === 'confirmed' }
+      );
+    } catch (err) {
+      this.deps.store.clear(topicId);
+      this.turnsByTopic.delete(topicId);
+      this.activeTurnByTopic.delete(topicId);
+      this.deps.closeManagedSession(topicId);
+      throw err;
+    }
   }
 
   private async openTopicOnRegistry(
@@ -1104,8 +1116,7 @@ export class PluginTopicManager {
       }
     }
     return out;
-  })
-  .strict();
+  }
 
   /** Plugin RPC: apply `pause`, `resume`, or `terminate` to an owned topic (B17/B18). */
   controlTopic(

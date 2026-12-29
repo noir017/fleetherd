@@ -689,38 +689,54 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (typeof o.key !== 'string' || !o.key) return {};
   if (o.role !== 'primary' && o.role !== 'work') return {};
   if (typeof o.createdAt !== 'number' || !Number.isFinite(o.createdAt)) return {};
-  const parentTopicId = optStr(o.parentTopicId);
-  const grantId = optStr(o.grantId);
-  const scopeId = optStr(o.scopeId);
-  const purpose = optStr(o.purpose);
-  const host = optStr(o.host);
-  const tools: string[] = [];
-  if (Array.isArray(o.tools)) {
-    const seen = new Set<string>();
-    for (const item of o.tools) {
-      if (typeof item === 'string' && item && !seen.has(item)) {
-        seen.add(item);
-        tools.push(item);
-      }
-    }
-  }
+  const tools = managedToolsField(o.tools);
   const control = managedControlField(o.control);
   return {
     managed: {
       pluginId: o.pluginId,
       key: o.key,
       role: o.role,
-      ...(parentTopicId ? { parentTopicId } : {}),
-      ...(grantId ? { grantId } : {}),
-      ...(scopeId ? { scopeId } : {}),
-      ...(purpose ? { purpose } : {}),
-      ...(host ? { host } : {}),
+      ...managedMetaFields(o),
       ...(o.pinned === true ? { pinned: true } : {}),
       createdAt: o.createdAt,
       ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),
     },
   };
+}
+
+function managedMetaFields(o: {
+  parentTopicId?: unknown;
+  grantId?: unknown;
+  scopeId?: unknown;
+  purpose?: unknown;
+  host?: unknown;
+}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host'> {
+  const parentTopicId = optStr(o.parentTopicId);
+  const grantId = optStr(o.grantId);
+  const scopeId = optStr(o.scopeId);
+  const purpose = optStr(o.purpose);
+  const host = optStr(o.host);
+  return {
+    ...(parentTopicId ? { parentTopicId } : {}),
+    ...(grantId ? { grantId } : {}),
+    ...(scopeId ? { scopeId } : {}),
+    ...(purpose ? { purpose } : {}),
+    ...(host ? { host } : {}),
+  };
+}
+
+function managedToolsField(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const tools: string[] = [];
+  for (const item of v) {
+    if (typeof item === 'string' && item && !seen.has(item)) {
+      seen.add(item);
+      tools.push(item);
+    }
+  }
+  return tools;
 }
 
 function managedControlField(v: unknown): ManagedTopicControlState | undefined {

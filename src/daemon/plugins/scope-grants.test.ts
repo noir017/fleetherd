@@ -103,7 +103,15 @@ function makeButtonClick(buttonId: string, user = 'owner-1'): ButtonInteraction 
 function makeHarness(
   baseDir: string,
   repoRoot: string,
-  opts: { buttons?: boolean; clock?: ReturnType<typeof makeFakeClock> } = {}
+  opts: {
+    buttons?: boolean;
+    clock?: ReturnType<typeof makeFakeClock>;
+    validateTools?: (
+      pluginId: string,
+      tools: readonly string[]
+    ) => { ok: true; tools: string[] } | { ok: false; error: string };
+    onSend?: (sendOpts: Record<string, unknown>) => void;
+  } = {}
 ) {
   const clock = opts.clock ?? makeFakeClock();
   const store = new ConversationStore(path.join(baseDir, 'conversations.json'));
@@ -143,6 +151,7 @@ function makeHarness(
     store,
     eventBus,
     isPluginReady: () => true,
+    ...(opts.validateTools ? { validateTools: opts.validateTools } : {}),
     platforms,
     clock,
     authorizer: scopeGrants.createWorkSessionAuthorizer(),
@@ -166,6 +175,7 @@ function makeHarness(
     },
     sendManagedMessage: async (sendOpts) => {
       sendCalls.push(sendOpts as unknown as Record<string, unknown>);
+      opts.onSend?.(sendOpts as unknown as Record<string, unknown>);
       return 'started';
     },
     closeManagedSession: () => {},
@@ -656,6 +666,130 @@ describe('I07 unified startup scope grants', () => {
     // No reverse command exposed to agents can create, approve, or modify scope grants.
     const grantReverseCmds = REVERSE_COMMANDS.filter((c) => /grant/i.test(c.usage) || /scope.?grant/i.test(c.description));
     expect(grantReverseCmds).toEqual([]);
+
+    h.topics.dispose();
+    h.scopeGrants.dispose();
+  });
+
+  it('combines startup scope grant and bound tools in topics.open without leaking half-created topics', async () => {
+    const { baseDir, repoRoot, worktreeDir } = mkDirs();
+    let failSend = false;
+    const allowedTools = new Set(['submit_result', 'report_progress']);
+    const h = makeHarness(baseDir, repoRoot, {
+      validateTools: (_pluginId, tools) => {
+        const bad = tools.filter((t) => !allowedTools.has(t));
+        if (bad.length > 0) return { ok: false, error: `undeclared tools: ${bad.join(', ')}` };
+        return { ok: true, tools: [...new Set(tools)] };
+      },
+      onSend: () => {
+        if (failSend) throw new Error('simulated dispatch failure');
+      },
+    });
+
+    // Approve startup scope grant once.
+    const reqPromise = h.call(
+      'alpha',
+      GRANTS_METHODS.request,
+      {
+        scopeId: 'scope-combo',
+        agents: ['coder-a'],
+        roots: [repoRoot],
+        purposes: ['execute'],
+      },
+      'op-combo-grant'
+    );
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(1));
+    const approveBtn = h.fake.cards[0]!.buttons.find((b) => b.id.endsWith(':approve'))!;
+    h.scopeGrants.onButton(makeButtonClick(approveBtn.id, 'owner-1'));
+    const { grant } = (await reqPromise) as { grant: { grantId: string } };
+
+    // 1. In-scope topics.open with bound tools succeeds with 0 extra confirmation cards and persists tools.
+    const opened = (await h.call(
+      'alpha',
+      TOPICS_METHODS.open,
+      {
+        key: 'job-combo-1',
+        agentId: 'coder-a',
+        cwd: worktreeDir,
+        grantId: grant.grantId,
+        scopeId: 'scope-combo',
+        purpose: 'execute',
+        tools: ['submit_result'],
+        prompt: 'Run task 1',
+      },
+      'op-combo-open-1'
+    )) as { topic: { topicId: string; tools?: string[] }; created: boolean };
+    expect(opened.created).toBe(true);
+    expect(opened.topic.tools).toEqual(['submit_result']);
+    expect(h.fake.cards).toHaveLength(1); // still only the initial grant card
+    expect(h.store.managedOf(opened.topic.topicId)?.tools).toEqual(['submit_result']);
+    expect(h.store.managedOf(opened.topic.topicId)?.grantId).toBe(grant.grantId);
+
+    // 2. Duplicate request (new operationId, same key) returns existing topic without re-opening or extra cards.
+    const dup = (await h.call(
+      'alpha',
+      TOPICS_METHODS.open,
+      {
+        key: 'job-combo-1',
+        agentId: 'coder-a',
+        cwd: worktreeDir,
+        grantId: grant.grantId,
+        scopeId: 'scope-combo',
+        purpose: 'execute',
+        tools: ['submit_result', 'report_progress'],
+      },
+      'op-combo-open-dup'
+    )) as { topic: { topicId: string; tools?: string[] }; created: boolean };
+    expect(dup.created).toBe(false);
+    expect(dup.topic.topicId).toBe(opened.topic.topicId);
+    expect(h.openCalls).toHaveLength(1);
+    expect(h.fake.cards).toHaveLength(1);
+    expect(h.store.managedOf(opened.topic.topicId)?.tools).toEqual(['submit_result']);
+
+    // 3. Out-of-scope agent falls back to confirmation card; if denied, leaves no topic or bound tools.
+    const deniedOpen = h.call(
+      'alpha',
+      TOPICS_METHODS.open,
+      {
+        key: 'job-combo-denied',
+        agentId: 'coder-other',
+        cwd: worktreeDir,
+        grantId: grant.grantId,
+        scopeId: 'scope-combo',
+        purpose: 'execute',
+        tools: ['submit_result'],
+      },
+      'op-combo-open-denied'
+    );
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(2));
+    const cancelBtn = h.fake.cards[1]!.buttons.find((b) => b.id.endsWith(':cancel'))!;
+    h.topics.onButton(makeButtonClick(cancelBtn.id, 'owner-1'));
+    await expect(deniedOpen).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'confirmation_declined' },
+    });
+    expect(h.store.findManaged('alpha', 'job-combo-denied')).toBeUndefined();
+
+    // 4. Midway dispatch failure rolls back the newly opened topic so no half-created topic with bound tools remains.
+    failSend = true;
+    await expect(
+      h.call(
+        'alpha',
+        TOPICS_METHODS.open,
+        {
+          key: 'job-combo-fail',
+          agentId: 'coder-a',
+          cwd: worktreeDir,
+          grantId: grant.grantId,
+          scopeId: 'scope-combo',
+          purpose: 'execute',
+          tools: ['submit_result'],
+          prompt: 'Trigger dispatch failure',
+        },
+        'op-combo-open-fail'
+      )
+    ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.INVALID_PARAMS });
+    expect(h.store.findManaged('alpha', 'job-combo-fail')).toBeUndefined();
 
     h.topics.dispose();
     h.scopeGrants.dispose();
