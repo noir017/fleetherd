@@ -193,9 +193,10 @@ describe('PluginViewHost (D01)', () => {
     await vi.waitFor(() => expect(openedEditors).toHaveLength(1));
     expect(openedEditors[0]).toEqual({ kind: 'gateway-plugin', input: { id: 'demo' } });
 
-    // openTopic opens target topic in host workbench
+    // openTopic opens target topic in host workbench (normalizing canonical daemon topic IDs)
     receivedPort!.postMessage({ type: 'openTopic', topicId: 'topic-work-1' });
-    await vi.waitFor(() => expect(openedTopics).toEqual(['topic-work-1']));
+    receivedPort!.postMessage({ type: 'openTopic', topicId: 'web:main/ca000001' });
+    await vi.waitFor(() => expect(openedTopics).toEqual(['topic-work-1', 'ca000001']));
 
     // Targeted view event forwarded only for matching instance
     emitEvent('gatewayPlugins.viewEvent', { instance: 'wrong', plugin: 'demo', view: 'board', event: 'ignored' });

@@ -642,7 +642,9 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
     } else if (type === 'streamClose') {
       this._streams.handleClose(msg);
     } else if (type === 'openTopic') {
-      const topicId = typeof msg.topicId === 'string' ? msg.topicId.trim() : '';
+      const rawTopicId = typeof msg.topicId === 'string' ? msg.topicId.trim() : '';
+      const slashIdx = rawTopicId.lastIndexOf('/');
+      const topicId = slashIdx >= 0 ? rawTopicId.slice(slashIdx + 1).trim() : rawTopicId;
       if (topicId) {
         this._onExitFullscreen?.();
         void this._opts.ctx?.topics.open(topicId);

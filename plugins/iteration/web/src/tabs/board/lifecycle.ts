@@ -337,7 +337,7 @@ export function openDeleteDialog(
 }
 
 let lifecycleRegistered = false;
-let latestMainTopicByIteration = new Map<string, string>();
+const latestMainTopicByIteration = new Map<string, string>();
 
 export function rememberIterationMainTopic(iterationId: string, topicId: string | undefined): void {
   if (topicId) {
