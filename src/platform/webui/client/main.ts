@@ -2440,6 +2440,7 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
             shell.isPartVisible(tool.defaultPart) &&
             shell.dock.getActivePartPanel(tool.defaultPart) === `tool:${tool.id}`,
           badge: tool.badge?.(topic) ?? null,
+          ...(tool.danger ? { danger: true } : {}),
         })),
       onToggleTopicTool: (toolId, topicId) => {
         const tool = registry.getTopicTool(toolId);

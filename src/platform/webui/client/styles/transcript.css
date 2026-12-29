@@ -453,6 +453,7 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
 .wb-topic-editor .wb-topic-tool-btn:hover{color:var(--fh-fg-hi);background:transparent;border-color:transparent}
 .wb-topic-editor .wb-topic-tool-btn.on,
 .wb-topic-editor .wb-topic-tool-btn.is-active{background:var(--fh-sel-inactive);color:var(--fh-fg-hi)}
+.wb-topic-editor .wb-topic-tool-btn.is-danger{color:var(--fh-err)}
 .wb-topic-editor .wb-topic-tool-icon,
 .wb-topic-editor .wb-topic-tool-icon svg{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;flex:none}
 .wb-topic-editor .wb-topic-tool-btn .fh-badge{font-size:var(--fh-fs-2xs);min-width:17px;height:17px;line-height:17px;padding:0 4px;border-radius:9px;background:var(--fh-accent);color:var(--fh-on-accent)}

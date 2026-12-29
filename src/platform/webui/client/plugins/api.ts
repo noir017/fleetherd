@@ -1,4 +1,5 @@
 import type { Disposable, DisposableStore } from '../base/lifecycle.js';
+import type { ManagedTopicMeta } from '../../../workbench.js';
 import type { PanelComponent, PanelPosition, PartId } from '../workbench/contracts.js';
 
 export type MenuLocation = 'topic.row' | 'topic.title' | 'task.row' | 'message' | 'message.selection' | 'message.link';
@@ -42,6 +43,8 @@ export interface TopicInfo {
   readonly task?: string;
   /** With `scheduled`: a run nobody was told of (`--notify`), and nothing in it was news since. */
   readonly quiet?: boolean;
+  /** Gateway-plugin ownership and control state (B04/B17/B18). */
+  readonly managed?: ManagedTopicMeta;
 }
 
 export interface WebuiEvents {
@@ -98,6 +101,7 @@ export interface TopicToolContribution {
   titleForTopic?(topic: TopicInfo): string;
   badge?(topic: TopicInfo): number | 'dot' | null;
   onClick?(topic: TopicInfo): void;
+  readonly danger?: boolean;
 }
 
 export interface ActivityContribution {

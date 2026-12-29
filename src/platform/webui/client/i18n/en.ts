@@ -708,6 +708,17 @@ export const en = {
   'gwPlugins.entryUnavailable': 'This plugin entry is no longer available.',
   'gwPlugins.entryActionFailed': 'Plugin action failed: {error}',
   'gwPlugins.entryActionFailedGeneric': 'Plugin action could not be completed.',
+  'topic.managed.pause': 'Pause',
+  'topic.managed.resume': 'Resume',
+  'topic.managed.takeover': 'Take over',
+  'topic.managed.handback': 'Hand back',
+  'topic.managed.terminate': 'Terminate',
+  'topic.managed.pauseAll': 'Pause all',
+  'topic.managed.resumeAll': 'Resume all',
+  'topic.managed.confirmTerminateTitle': 'Terminate "{title}"?',
+  'topic.managed.confirmTerminateBody': 'This permanently ends this plugin-managed topic and stops any running turn. Its history stays readable.',
+  'topic.managed.controlFailed': 'Topic control failed: {error}',
+  'topic.managed.controlFailedGeneric': 'Could not update topic control state.',
 } as const;
 
 export type MessageKey = keyof typeof en;

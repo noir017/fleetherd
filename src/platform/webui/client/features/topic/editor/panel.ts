@@ -273,6 +273,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
         icon: this._resolveIcon(tool.icon),
         active: Boolean(tool.active),
         badge: tool.badge ?? null,
+        ...(tool.danger ? { danger: true } : {}),
         run: () => this._deps.onToggleTopicTool?.(tool.id, topicId),
       })),
     );

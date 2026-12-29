@@ -167,7 +167,7 @@ function renderToolsList(
       const iconMarkup = deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon;
       return html`<button
         type="button"
-        class=${`wb-topic-tool-btn${tool.active ? ' on is-active' : ''}`}
+        class=${`wb-topic-tool-btn${tool.active ? ' on is-active' : ''}${tool.danger ? ' is-danger' : ''}`}
         data-tool-id=${tool.id}
         title=${tool.title}
         aria-pressed=${tool.active ? 'true' : 'false'}
@@ -198,6 +198,7 @@ function renderToolsList(
                 label: formatOverflowToolLabel(tool),
                 icon: deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon,
                 title: tool.title,
+                danger: tool.danger,
                 onSelect: () => deps.onToggleTopicTool?.(tool.id, topicId),
               })),
             );

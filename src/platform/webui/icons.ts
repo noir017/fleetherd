@@ -172,6 +172,9 @@ const PATHS = {
   hand:
     '<path d="M18 11V6a1.5 1.5 0 0 0-3 0v4M15 10V4.5a1.5 1.5 0 0 0-3 0V10M12 10V5.5a1.5 1.5 0 0 0-3 0V12"/>' +
     '<path d="M9 12v-1.5a1.5 1.5 0 0 0-3 0V15a6 6 0 0 0 6 6h1.5a5.5 5.5 0 0 0 5.5-5.5V11a1.5 1.5 0 0 0-3 0"/>',
+  // Plugin-wide pause/resume on a managed primary topic: pause/play inside a ring.
+  pauseAll: '<circle cx="12" cy="12" r="9"/><path d="M9.5 8.5v7M14.5 8.5v7"/>',
+  resumeAll: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;
