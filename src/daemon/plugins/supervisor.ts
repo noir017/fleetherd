@@ -115,9 +115,16 @@ import {
   PluginScopeGrantManager,
   registerGrantsScopeCapability,
 } from './scope-grants.js';
+import {
+  AGENTS_EVENT_SOURCE,
+  PluginAgentHealthService,
+  registerAgentsHealthCapability,
+  type PluginAgentHealthDeps,
+} from './agent-health.js';
 
 export const BUILTIN_EVENT_SOURCES: readonly string[] = Object.freeze(
   [
+    AGENTS_EVENT_SOURCE,
     CONVERSATIONS_EVENT_SOURCE,
     GRANTS_EVENT_SOURCE,
     SERVICES_EVENT_SOURCE,
@@ -215,6 +222,8 @@ export interface GatewayPluginSupervisorOptions {
     readonly pluginDisplayName: (pluginId: string) => string | undefined;
   }) => PluginCardManager;
   readonly triggers?: PluginTriggerManager;
+  readonly agentHealth?: PluginAgentHealthService;
+  readonly agentHealthDeps?: Omit<PluginAgentHealthDeps, 'eventBus' | 'clock'>;
   readonly dataChannels?: PluginDataChannelServer;
   readonly hostForwards?: PluginHostForwardManager;
   readonly getRemoteHost?: (hostId: string) => RemoteHost | undefined;
@@ -521,6 +530,7 @@ export class GatewayPluginSupervisor {
   private readonly topicManager: PluginTopicManager | undefined;
   private readonly cardManager: PluginCardManager | undefined;
   private readonly triggerManager: PluginTriggerManager;
+  private readonly agentHealthService: PluginAgentHealthService;
   private readonly dataChannelServer: PluginDataChannelServer;
   private readonly hostForwardManager: PluginHostForwardManager;
   private readonly registry: PluginCapabilityRegistry;
@@ -612,6 +622,13 @@ export class GatewayPluginSupervisor {
     this.topicManager = services.topics;
     this.cardManager = services.cards;
     this.triggerManager = this.initTriggerManager(options.triggers);
+    this.agentHealthService =
+      options.agentHealth ??
+      new PluginAgentHealthService({
+        eventBus: this.eventBus,
+        clock: this.clock,
+        ...options.agentHealthDeps,
+      });
     this.dataChannelServer =
       options.dataChannels ??
       new PluginDataChannelServer({
@@ -758,6 +775,7 @@ export class GatewayPluginSupervisor {
       registerUiCardsCapability(registry, this.cardManager);
     }
     registerTriggersManageCapability(registry, this.triggerManager);
+    registerAgentsHealthCapability(registry, this.agentHealthService);
     this.hostForwardManager.registerOn(registry);
     return registry;
   }
@@ -796,6 +814,10 @@ export class GatewayPluginSupervisor {
 
   cards(): PluginCardManager | undefined {
     return this.cardManager;
+  }
+
+  agentHealth(): PluginAgentHealthService {
+    return this.agentHealthService;
   }
 
   triggers(): PluginTriggerManager {
@@ -943,6 +965,7 @@ export class GatewayPluginSupervisor {
     if (this.stopped) return EMPTY_PLAN;
 
     this.configuredHosts = Object.keys(config.hosts ?? {}).sort();
+    this.agentHealthService.configure(config);
     const configured = config.plugins ?? [];
     if (
       configured.length === 0 &&
@@ -1016,6 +1039,7 @@ export class GatewayPluginSupervisor {
     this.topicManager?.dispose();
     this.scopeGrantManager.dispose();
     this.triggerManager.stop();
+    this.agentHealthService.dispose();
     this.hostForwardManager.closeAll('gateway_shutdown');
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {

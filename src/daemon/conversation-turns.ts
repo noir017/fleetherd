@@ -165,6 +165,7 @@ export class ConversationTurns {
       onNeedsPerson: (id) => ctx.hooks?.onNeedsPerson?.(id),
       onStopped: (id) => ctx.hooks?.onTurnStopped?.(id),
       onCooldownOver: (agentId) => ctx.hooks?.onCooldownOver?.(agentId),
+      onCooldownChange: (agentId) => ctx.hooks?.onCooldownChange?.(agentId),
       onUnseenEnd: (id, agentId, began) => {
         const session = ctx.store?.agentSession(id, agentId);
         // Without one the agent was never handed anything.

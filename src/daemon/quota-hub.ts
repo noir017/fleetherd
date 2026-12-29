@@ -1,5 +1,5 @@
 import type { AgentDef } from '../config/schema.js';
-import { nextRefill, quotaView, type QuotaFacts } from '../core/quota-view.js';
+import { nextRefill, quotaView, refilled, type QuotaFacts } from '../core/quota-view.js';
 import type { QuotaPool } from '../types.js';
 import type { QuotaReadout } from './agent.js';
 import { HARNESS_PROFILES } from './harness/index.js';
@@ -125,6 +125,12 @@ class Hub implements QuotaHub {
     if (!pools) return undefined;
     const f = this.known.get(conversationId);
     return quotaView(pools, f?.agent === def.id ? f : undefined, Boolean(def.quotaAccountHeader), now);
+  }
+
+  cachedPools(def: AgentDef, now: number): QuotaPool[] | undefined {
+    const key = this.sourceOf(def);
+    const pools = key === undefined ? undefined : this.sources.get(key)?.pools;
+    return pools ? refilled(pools, now) : undefined;
   }
 
   subscribe(listener: (source: string) => void): () => void {

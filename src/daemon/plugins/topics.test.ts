@@ -619,4 +619,80 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('records read-only per-turn token and cost usage on topic turns and turn.ended events (G1)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-g1-usage-'));
+    try {
+      const h = makeHarness({ dir });
+      const opened = (await h.callAs('alpha', TOPICS_METHODS.ensure, {
+        operationId: 'op-usage-topic',
+        key: 'usage-main',
+        agentId: 'assistant-a',
+      })) as { topic: { topicId: string } };
+      const sent = (await h.callAs('alpha', TOPICS_METHODS.send, {
+        operationId: 'op-usage-turn-1',
+        topicId: opened.topic.topicId,
+        text: 'Count my tokens',
+      })) as { turnId: string };
+
+      h.manager.onTurnStarted(opened.topic.topicId);
+      h.manager.onTurnUsage(opened.topic.topicId, {
+        session: 'internal-harness-session-id',
+        tokens: { total: 1500, input: 800, cacheRead: 400, cacheWrite: 100, output: 200 },
+        tokensShort: true,
+        sessionCost: { amount: 0.042, currency: 'USD' },
+        subagents: 1,
+      });
+      h.manager.onTurnEnded(opened.topic.topicId, { kind: 'done', text: 'Done', turn: 1 });
+
+      const gotTurn = (await h.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId: opened.topic.topicId,
+        turnId: sent.turnId,
+      })) as {
+        turn: {
+          turnId: string;
+          usage?: {
+            tokens?: { total: number; input: number; cacheRead: number; cacheWrite: number; output: number };
+            tokensShort?: boolean;
+            sessionCost?: { amount: number; currency: string };
+            subagents: number;
+            session?: string;
+          };
+        };
+      };
+      expect(gotTurn.turn.usage).toEqual({
+        tokens: { total: 1500, input: 800, cacheRead: 400, cacheWrite: 100, output: 200 },
+        tokensShort: true,
+        sessionCost: { amount: 0.042, currency: 'USD' },
+        subagents: 1,
+      });
+      expect(gotTurn.turn.usage?.session).toBeUndefined();
+
+      const gotTopic = (await h.callAs('alpha', TOPICS_METHODS.get, {
+        topicId: opened.topic.topicId,
+      })) as { latestTurn?: { usage?: { tokens?: { total: number } } } };
+      expect(gotTopic.latestTurn?.usage?.tokens?.total).toBe(1500);
+
+      // When harness does not report tokens, omit tokens rather than fabricating zero.
+      const sent2 = (await h.callAs('alpha', TOPICS_METHODS.send, {
+        operationId: 'op-usage-turn-2',
+        topicId: opened.topic.topicId,
+        text: 'No token report',
+      })) as { turnId: string };
+      h.manager.onTurnStarted(opened.topic.topicId);
+      h.manager.onTurnUsage(opened.topic.topicId, {
+        session: 'internal-harness-session-id',
+        subagents: 0,
+      });
+      h.manager.onTurnEnded(opened.topic.topicId, { kind: 'done', text: 'Done 2', turn: 2 });
+      const gotTurn2 = (await h.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId: opened.topic.topicId,
+        turnId: sent2.turnId,
+      })) as { turn: { usage?: { tokens?: unknown; subagents: number } } };
+      expect(gotTurn2.turn.usage).toEqual({ subagents: 0 });
+      expect(gotTurn2.turn.usage?.tokens).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

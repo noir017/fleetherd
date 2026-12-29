@@ -15,7 +15,7 @@ import {
   type ManagedTopicControlStatus,
 } from '../../core/managed-topic-control.js';
 import type { PlatformAdapter } from '../../platform/adapter.js';
-import type { ButtonInteraction, ConversationId, InboundMessage } from '../../types.js';
+import type { ButtonInteraction, ConversationId, InboundMessage, TurnUsage } from '../../types.js';
 import { turnFailureReason } from '../agent.js';
 import type { ConversationRecord, ConversationStore, ManagedTopicRecord, ManagedTopicRole } from '../conversation-store.js';
 import type { TurnEnd } from '../turn-runner.js';
@@ -112,6 +112,27 @@ export interface PendingInboundItem {
   dispatchedTurnId?: string;
 }
 
+export interface TopicTurnTokenCount {
+  readonly total: number;
+  readonly input: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number;
+}
+
+export interface TopicTurnMoney {
+  readonly amount: number;
+  readonly currency: string;
+}
+
+export interface TopicTurnUsage {
+  readonly tokens?: TopicTurnTokenCount;
+  readonly tokensShort?: boolean;
+  readonly sessionCost?: TopicTurnMoney;
+  readonly subagents: number;
+  readonly unseen?: number;
+}
+
 export interface PluginTurnRecord {
   readonly turnId: string;
   readonly topicId: ConversationId;
@@ -125,6 +146,7 @@ export interface PluginTurnRecord {
   failureReason?: string;
   refused?: string;
   turnSeq?: number;
+  usage?: TopicTurnUsage;
 }
 
 export interface WorkSessionLaunchRequest {
@@ -436,6 +458,33 @@ function toPublicInbound(item: PendingInboundItem): Record<string, unknown> {
   };
 }
 
+function toPublicTurnUsage(used: TurnUsage): TopicTurnUsage {
+  return {
+    ...(used.tokens
+      ? {
+          tokens: {
+            total: used.tokens.total,
+            input: used.tokens.input,
+            cacheRead: used.tokens.cacheRead,
+            cacheWrite: used.tokens.cacheWrite,
+            output: used.tokens.output,
+          },
+        }
+      : {}),
+    ...(used.tokensShort ? { tokensShort: true } : {}),
+    ...(used.sessionCost
+      ? {
+          sessionCost: {
+            amount: used.sessionCost.amount,
+            currency: used.sessionCost.currency,
+          },
+        }
+      : {}),
+    subagents: used.subagents,
+    ...(used.unseen !== undefined ? { unseen: used.unseen } : {}),
+  };
+}
+
 function toPublicTurn(turn: PluginTurnRecord): Record<string, unknown> {
   return {
     turnId: turn.turnId,
@@ -450,6 +499,7 @@ function toPublicTurn(turn: PluginTurnRecord): Record<string, unknown> {
     ...(turn.failureReason !== undefined ? { failureReason: turn.failureReason } : {}),
     ...(turn.refused !== undefined ? { refused: turn.refused } : {}),
     ...(turn.turnSeq !== undefined ? { turnSeq: turn.turnSeq } : {}),
+    ...(turn.usage !== undefined ? { usage: turn.usage } : {}),
   };
 }
 
@@ -1531,6 +1581,16 @@ export class PluginTopicManager {
       source: active.source,
       startedAt: active.startedAt,
     });
+  }
+
+  /** Hook called by ConversationTurns when a turn reports token/cost usage. */
+  onTurnUsage(topicId: ConversationId, used: TurnUsage): void {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed) return;
+    if (ignoresLateEvents(record.managed.control)) return;
+    const target = this.activeTurnByTopic.get(topicId) ?? this.latestTurnFor(topicId);
+    if (!target) return;
+    target.usage = toPublicTurnUsage(used);
   }
 
   /** Hook called by ConversationTurns when any turn ends (done, failed, or stopped). */
