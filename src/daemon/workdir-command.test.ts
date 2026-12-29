@@ -476,6 +476,24 @@ describe('resolveConversationCwd (read by the runtime at spawn)', () => {
     store.setConversationCwd('k', 'cc', join(root, 'deleted-since'));
     expect(resolveConversationCwd(def, 'k', store)).toBe(root);
   });
+
+  // The page's topic list asks for every topic each time it is drawn: one line per topic and drawing filled the log.
+  it('says once that a directory is gone, and again when it came back in between', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const dir = join(root, 'comes-and-goes');
+    const store = new ConversationStore(file());
+    store.setConversationCwd('k', 'cc', dir);
+    const ask = (times: number) => {
+      for (let i = 0; i < times; i++) resolveConversationCwd(def, 'k', store);
+      return warn.mock.calls.length;
+    };
+    expect(ask(3)).toBe(1);
+    mkdirSync(dir);
+    expect(ask(1)).toBe(1);
+    rmSync(dir, { recursive: true });
+    expect(ask(3)).toBe(2);
+    warn.mockRestore();
+  });
 });
 
 /**
