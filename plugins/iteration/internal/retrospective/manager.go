@@ -630,8 +630,9 @@ func (m *Manager) HandleSubmitRetrospective(
 	m.releaseLeaseBestEffort(ctx, run)
 	if m.topics != nil && run.TopicID != "" {
 		_, _ = m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
-			TopicID: run.TopicID,
-			Tools:   []string{},
+			OperationID: fmt.Sprintf("retro-revoke:%s:%d", run.IterationID, run.RunNo),
+			TopicID:     run.TopicID,
+			Tools:       []string{},
 		})
 	}
 
