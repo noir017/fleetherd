@@ -170,6 +170,7 @@ async function setupLandingIteration(
     purposes: ['work'],
     git: {
       targetBranches: ['main', opts.fallbackBranch],
+      branchPrefixes: ['iter/'],
       allowCheckoutFastForward: true,
     },
   });
@@ -565,6 +566,7 @@ describe('F5 checked-out target branch landing integration', () => {
       },
       git: {
         targetBranches: ['main', 'iteration/sigkill-landing'],
+        branchPrefixes: ['iter/'],
         allowCheckoutFastForward: true,
       },
     });

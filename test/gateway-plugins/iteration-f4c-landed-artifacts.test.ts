@@ -160,7 +160,7 @@ describe('F4c: landed code task artifacts stay verifiable, readable, previewable
       roots: [repoDir],
       agents: ['worker-a'],
       purposes: ['work', 'verify', 'landing'],
-      git: { targetBranches: ['main'] },
+      git: { targetBranches: ['main'], branchPrefixes: ['iter/'], allowCheckoutFastForward: true },
     });
 
     await h.callIteration('iteration.landing.config.set', {
@@ -584,6 +584,7 @@ describe('F4c: landed code task artifacts stay verifiable, readable, previewable
       purposes: ['work', 'verify', 'landing'],
       git: {
         targetBranches: ['main', fallbackBranch],
+        branchPrefixes: ['iter/'],
         allowCheckoutFastForward: true,
       },
     });

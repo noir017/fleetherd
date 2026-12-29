@@ -461,6 +461,25 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       return true;
     });
 
+    // Creating a branch via worktree add -b without a git grant is denied (F7).
+    await expect(
+      service.git('plugin-a', {
+        workspaceRef,
+        args: ['worktree', 'add', '-b', 'iter/test-1', '.worktrees/wt-1', 'HEAD'],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_write_not_granted');
+      return true;
+    });
+
+    service.approveScopeGrant({
+      pluginId: 'plugin-a',
+      scopeId: 'wt-basic',
+      host: 'local',
+      roots: [allowedRoot],
+      git: { branchPrefixes: ['iter/'] },
+    });
+
     const added = await service.git('plugin-a', {
       workspaceRef,
       args: ['worktree', 'add', '-b', 'iter/test-1', '.worktrees/wt-1', 'HEAD'],
@@ -1101,5 +1120,291 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     });
     expect(tail.size).toBe(0);
     expect(tail.eof).toBe(true);
+  });
+
+  it('enforces grant-scoped branch and ref authorization across branch, worktree, symbolic-ref, merge, update-ref, push, tag, and bypasses (F7)', async () => {
+    const { baseDir, allowedRoot } = setupLocal();
+    const bareRemote = path.join(baseDir, 'f7-remote.git');
+    fs.mkdirSync(bareRemote, { recursive: true });
+    execFileSync('git', ['init', '--bare', bareRemote]);
+
+    const repoDir = path.join(allowedRoot, 'repo-f7');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const git = (args: string[], cwd = repoDir) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    git(['init', '-b', 'main']);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test User']);
+    git(['remote', 'add', 'origin', bareRemote]);
+    fs.writeFileSync(path.join(repoDir, 'base.txt'), 'base\n', 'utf8');
+    git(['add', '.']);
+    git(['commit', '-m', 'init']);
+    git(['push', '-u', 'origin', 'main']);
+    const baseSha = git(['rev-parse', 'HEAD']);
+
+    // Unapproved branch and a feature commit for merge/update-ref checks.
+    git(['branch', 'other', baseSha]);
+    git(['checkout', '-b', 'feat-src', 'main']);
+    fs.writeFileSync(path.join(repoDir, 'feat.txt'), 'feat\n', 'utf8');
+    git(['add', '.']);
+    git(['commit', '-m', 'feat']);
+    const featSha = git(['rev-parse', 'HEAD']);
+    git(['checkout', 'main']);
+
+    const service = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [allowedRoot] },
+    });
+
+    // Read-only git branch & symbolic-ref work even without a git grant.
+    const noGrantOpen = await service.open('iteration', { host: 'local', root: repoDir });
+    expect((await service.git('iteration', { workspaceRef: noGrantOpen.workspaceRef, args: ['branch'] })).exitCode).toBe(0);
+    expect(
+      (await service.git('iteration', { workspaceRef: noGrantOpen.workspaceRef, args: ['branch', '--show-current'] })).stdout.trim()
+    ).toBe('main');
+    expect(
+      (await service.git('iteration', { workspaceRef: noGrantOpen.workspaceRef, args: ['branch', '--list', 'main'] })).exitCode
+    ).toBe(0);
+    expect(
+      (await service.git('iteration', { workspaceRef: noGrantOpen.workspaceRef, args: ['symbolic-ref', '--short', 'HEAD'] })).stdout.trim()
+    ).toBe('main');
+
+    // Approve grant for exact targetBranches + scoped scratch branchPrefixes.
+    const grant = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'f7-scope',
+      host: 'local',
+      roots: [repoDir],
+      git: {
+        targetBranches: ['main', 'iteration/f7-fallback'],
+        branchPrefixes: ['iter/f7/'],
+        allowPush: true,
+        pushRemotes: ['origin'],
+      },
+    });
+    const { workspaceRef } = await service.open('iteration', {
+      host: 'local',
+      root: repoDir,
+      grantId: grant.grantId,
+    });
+
+    const expectDenied = async (args: string[], reason: string, cwd?: string) => {
+      await expect(
+        service.git('iteration', { workspaceRef, ...(cwd ? { cwd } : {}), args })
+      ).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, reason);
+        return true;
+      });
+    };
+
+    // 1. `git branch` create/delete/flag/bypass matrix
+    for (const [args, reason] of [
+      [['branch', 'unapproved', baseSha], 'git_ref_not_granted'],
+      [['branch', '--', 'unapproved', baseSha], 'git_ref_not_granted'],
+      [['branch', 'MAIN', baseSha], 'git_ref_not_granted'],
+      [['branch', 'refs/heads/main', baseSha], 'git_ref_not_granted'],
+      [['branch', 'REFS/HEADS/main', baseSha], 'git_ref_not_granted'],
+      [['branch', 'refs/tags/v1', baseSha], 'git_ref_not_granted'],
+      [['branch', 'HEAD', baseSha], 'git_ref_not_granted'],
+      [['branch', 'head', baseSha], 'git_ref_not_granted'],
+      [['branch', 'iter/other/t1', baseSha], 'git_ref_not_granted'],
+      [['branch', 'iter/f7/../evil', baseSha], 'git_ref_not_granted'],
+      [['branch', '-D', 'other'], 'git_ref_not_granted'],
+      [['branch', '-D', '--', 'other'], 'git_ref_not_granted'],
+      [['branch', '-D', 'iteration/f7-fallback', 'other'], 'git_ref_not_granted'],
+      [['branch', '-d', 'refs/heads/main'], 'git_ref_not_granted'],
+      [['branch', '-Df', 'main'], 'git_flag_forbidden'],
+      [['branch', '-fD', 'main'], 'git_flag_forbidden'],
+      [['branch', '-C', 'main', 'iteration/f7-fallback'], 'git_flag_forbidden'],
+      [['branch', '-m', 'main', 'iteration/f7-fallback'], 'git_flag_forbidden'],
+      [['branch', '--list', '-D', 'main'], 'git_flag_forbidden'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+
+    // Authorized branch create & delete succeed (both exact targetBranches and branchPrefixes).
+    expect(
+      (await service.git('iteration', { workspaceRef, args: ['branch', 'iteration/f7-fallback', baseSha] })).exitCode
+    ).toBe(0);
+    expect(
+      (await service.git('iteration', { workspaceRef, args: ['branch', '-D', 'iteration/f7-fallback'] })).exitCode
+    ).toBe(0);
+    expect(
+      (await service.git('iteration', { workspaceRef, args: ['branch', 'iter/f7/t1/a1', baseSha] })).exitCode
+    ).toBe(0);
+    expect(
+      (await service.git('iteration', { workspaceRef, args: ['branch', '-D', 'iter/f7/t1/a1'] })).exitCode
+    ).toBe(0);
+
+    // 2. `git worktree add` & `remove` matrix
+    for (const [args, reason] of [
+      [['worktree', 'add', '-b', 'unapproved', '.worktrees/wt-bad', baseSha], 'git_ref_not_granted'],
+      [['worktree', 'add', '-b', 'refs/heads/main', '.worktrees/wt-bad', baseSha], 'git_ref_not_granted'],
+      [['worktree', 'add', '-b', 'MAIN', '.worktrees/wt-bad', baseSha], 'git_ref_not_granted'],
+      [['worktree', 'add', '-b', 'iter/other/t1', '.worktrees/wt-bad', baseSha], 'git_ref_not_granted'],
+      [['worktree', 'add', '-B', 'main', '.worktrees/wt-bad', baseSha], 'git_flag_forbidden'],
+      [['worktree', 'add', '--orphan', '-b', 'iter/f7/o1', '.worktrees/wt-bad'], 'git_flag_forbidden'],
+      [['worktree', 'add', '.worktrees/implicit-evil', baseSha], 'git_worktree_branch_required'],
+      [['worktree', 'add', '.worktrees/implicit-evil'], 'git_worktree_branch_required'],
+      [['worktree', 'add', '--', '.worktrees/implicit-evil', baseSha], 'git_worktree_branch_required'],
+      [['worktree', 'remove', '--', '../outside'], 'path_outside_workspace'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+
+    // Authorized worktree add -b with prefix succeeds and cleans up cleanly.
+    expect(
+      (await service.git('iteration', {
+        workspaceRef,
+        args: ['worktree', 'add', '-b', 'iter/f7/t1/a1', '.worktrees/wt-ok', baseSha],
+      })).exitCode
+    ).toBe(0);
+    expect(
+      (await service.git('iteration', { workspaceRef, args: ['worktree', 'remove', '--force', '.worktrees/wt-ok'] })).exitCode
+    ).toBe(0);
+    expect(
+      (await service.git('iteration', { workspaceRef, args: ['branch', '-D', 'iter/f7/t1/a1'] })).exitCode
+    ).toBe(0);
+
+    // 3. `git symbolic-ref` write/delete matrix
+    for (const [args, reason] of [
+      [['symbolic-ref', 'HEAD', 'refs/heads/other'], 'git_symbolic_ref_write_forbidden'],
+      [['symbolic-ref', 'refs/heads/evil', 'refs/heads/main'], 'git_symbolic_ref_write_forbidden'],
+      [['symbolic-ref', '-d', 'HEAD'], 'git_flag_forbidden'],
+      [['symbolic-ref', '--delete', 'HEAD'], 'git_flag_forbidden'],
+      [['symbolic-ref', '-m', 'hijack', 'HEAD', 'refs/heads/other'], 'git_flag_forbidden'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+
+    // 4. `git merge` inside a sub-worktree checked out on an unapproved branch is refused.
+    git(['worktree', 'add', '.worktrees/wt-other', 'other']);
+    await expectDenied(['merge', '--no-ff', '--no-edit', featSha], 'git_ref_not_granted', '.worktrees/wt-other');
+    git(['worktree', 'remove', '--force', '.worktrees/wt-other']);
+
+    // 5. `git update-ref` bypasses (case, prefix-only branch, tag ref, `--` smuggling)
+    git(['branch', 'iter/f7/prefix-only', baseSha]);
+    for (const [args, reason] of [
+      [['update-ref', 'refs/heads/MAIN', featSha, baseSha], 'git_ref_not_granted'],
+      [['update-ref', 'REFS/HEADS/main', featSha, baseSha], 'git_ref_not_granted'],
+      [['update-ref', 'refs/tags/main', featSha, baseSha], 'git_ref_not_granted'],
+      [['update-ref', '--', 'refs/heads/main', featSha, baseSha], 'git_flag_forbidden'],
+      [['update-ref', 'refs/heads/iter/f7/prefix-only', featSha, baseSha], 'git_ref_not_granted'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+
+    // 6. `git push` bypasses (same-name tag ambiguity, case, prefix-only branch, `--`)
+    git(['tag', 'main', baseSha]);
+    for (const [args, reason] of [
+      [['push', 'origin', 'main'], 'git_ambiguous_ref'],
+      [['push', 'origin', 'main:main'], 'git_ambiguous_ref'],
+      [['push', 'origin', 'MAIN'], 'git_ref_not_granted'],
+      [['push', 'origin', 'refs/tags/main:refs/heads/main'], 'git_ref_not_granted'],
+      [['push', 'origin', 'iter/f7/prefix-only'], 'git_ref_not_granted'],
+      [['push', '--', 'origin', 'refs/heads/main:refs/heads/main'], 'git_flag_forbidden'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+    // Explicit refs/heads/main:refs/heads/main succeeds even when a same-name tag exists.
+    expect(
+      (await service.git('iteration', {
+        workspaceRef,
+        args: ['push', 'origin', 'refs/heads/main:refs/heads/main'],
+      })).exitCode
+    ).toBe(0);
+
+    // 7. `git tag`, `-C` directory switch, and `--namespace=` are all refused.
+    for (const [args, reason] of [
+      [['tag', 'v1'], 'git_subcommand_forbidden'],
+      [['tag', 'main'], 'git_subcommand_forbidden'],
+      [['-C', bareRemote, 'branch', 'main'], 'git_subcommand_forbidden'],
+      [['-C', bareRemote, 'status'], 'git_subcommand_forbidden'],
+      [['status', '--namespace=evil'], 'git_flag_forbidden'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+
+    // Confirm no unauthorized branch was created anywhere in the repo.
+    const branches = git(['for-each-ref', '--format=%(refname)', 'refs/heads'])
+      .split('\n')
+      .filter(Boolean)
+      .sort();
+    expect(branches).toEqual([
+      'refs/heads/feat-src',
+      'refs/heads/iter/f7/prefix-only',
+      'refs/heads/main',
+      'refs/heads/other',
+    ]);
+  });
+
+  it('enforces strict per-subcommand allowlists on read git subcommands and blocks file writes or out-of-repo reads (F7/E1b)', async () => {
+    const { service, allowedRoot } = setupLocal();
+    const tempRoot = path.dirname(allowedRoot);
+    initGitRepo(allowedRoot);
+    const victimFile = path.join(tempRoot, 'victim.txt');
+    const secretFile = path.join(tempRoot, 'secret.txt');
+    fs.writeFileSync(victimFile, 'keep-me');
+    fs.writeFileSync(secretFile, 'SECRET-VALUE-991');
+
+    const { workspaceRef } = await service.open('iteration', { host: 'local', root: allowedRoot });
+    const expectDenied = async (args: string[], reason: string): Promise<void> => {
+      await expect(
+        service.git('iteration', { workspaceRef, args })
+      ).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, reason);
+        return true;
+      });
+    };
+
+    for (const [args, reason] of [
+      [['log', `--output=${victimFile}`], 'git_flag_forbidden'],
+      [['log', '--output', victimFile], 'git_flag_forbidden'],
+      [['show', `--output=${victimFile}`], 'git_flag_forbidden'],
+      [['show', '--output', victimFile], 'git_flag_forbidden'],
+      [['diff', `--output=${victimFile}`], 'git_flag_forbidden'],
+      [['diff', '--no-index', '/dev/null', secretFile], 'git_flag_forbidden'],
+      [['diff', '--ext-diff'], 'git_flag_forbidden'],
+      [['diff', '--textconv'], 'git_flag_forbidden'],
+      [['diff', 'HEAD', '--', '../secret.txt'], 'path_outside_workspace'],
+      [['diff', 'HEAD', '--', secretFile], 'path_outside_workspace'],
+      [['diff', 'HEAD', '--', ':(top)../secret.txt'], 'path_outside_workspace'],
+      [['status', '../secret.txt'], 'path_outside_workspace'],
+      [['status', '--ignored=matching', '--unknown-flag'], 'git_flag_forbidden'],
+      [['ls-files', '--exclude-from=/etc/passwd'], 'git_flag_forbidden'],
+      [['ls-files', '../secret.txt'], 'path_outside_workspace'],
+      [['rev-parse', '--git-path', '../../etc/passwd'], 'path_outside_workspace'],
+      [['rev-parse', '--resolve-git-dir', tempRoot], 'git_flag_forbidden'],
+      [['cat-file', '--batch'], 'git_flag_forbidden'],
+      [['worktree', 'list', '--unknown'], 'git_flag_forbidden'],
+      [['worktree', 'prune', '--expire=now'], 'git_flag_forbidden'],
+      [['worktree', 'lock', '.worktrees/x'], 'git_subcommand_forbidden'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+
+    expect(fs.readFileSync(victimFile, 'utf8')).toBe('keep-me');
+
+    // Legitimate allowlisted read commands still work without a git write grant.
+    for (const args of [
+      ['rev-parse', '--verify', 'HEAD^{commit}'],
+      ['rev-parse', '--git-path', 'MERGE_HEAD'],
+      ['status', '--porcelain=v1', '-uall', '-z'],
+      ['log', '--reverse', '-n', '5', '--format=%H', 'HEAD'],
+      ['diff', '--name-status', '--find-renames', '-z', 'HEAD'],
+      ['show', '--stat', '--no-color', 'HEAD'],
+      ['ls-files', '--cached'],
+      ['ls-tree', 'HEAD'],
+      ['cat-file', '-t', 'HEAD'],
+      ['for-each-ref', '--format=%(refname)'],
+      ['merge-base', '--is-ancestor', 'HEAD', 'HEAD'],
+      ['show-ref', '--verify', '--quiet', 'refs/heads/main'],
+      ['rev-list', '--count', 'refs/heads/main'],
+      ['worktree', 'list', '--porcelain'],
+      ['worktree', 'prune'],
+    ]) {
+      const res = await service.git('iteration', { workspaceRef, args });
+      expect(res.exitCode, `git ${args.join(' ')}`).toBe(0);
+    }
   });
 });
