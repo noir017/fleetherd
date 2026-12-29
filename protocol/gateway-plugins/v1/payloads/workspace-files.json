@@ -1,0 +1,51 @@
+{
+  "openRequest": {
+    "host": "local",
+    "root": "/srv/repos/demo"
+  },
+  "openResult": {
+    "workspaceRef": "ws_example_01",
+    "host": "local",
+    "root": "/srv/repos/demo"
+  },
+  "statRequest": {
+    "workspaceRef": "ws_example_01",
+    "host": "local",
+    "path": "README.md",
+    "includeSha256": true
+  },
+  "statResult": {
+    "exists": true,
+    "dir": false,
+    "size": 128,
+    "mtimeMs": 1700000000000,
+    "mode": 420,
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  "writeFileRequest": {
+    "workspaceRef": "ws_example_01",
+    "host": "local",
+    "path": "notes/summary.md",
+    "content": "hello world\n",
+    "encoding": "utf8",
+    "expect": {
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size": 12
+    }
+  },
+  "writeFileResult": {
+    "mtimeMs": 1700000001000,
+    "size": 12,
+    "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
+  },
+  "versionConflictError": {
+    "code": -32602,
+    "message": "file changed since it was read",
+    "data": {
+      "reason": "version_conflict",
+      "exists": true,
+      "size": 24,
+      "mtimeMs": 1700000002000
+    }
+  }
+}

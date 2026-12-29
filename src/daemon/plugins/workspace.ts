@@ -1,0 +1,1327 @@
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+import { secretEnvNames } from '../../config/env-expand.js';
+import { secrets } from '../../config/redact.js';
+import type { Config } from '../../config/schema.js';
+import { deleteEnv } from '../../legacy-name.js';
+import type { RemoteHost } from '../../remote/host.js';
+import { expandHome, inside, sep } from '../file-reach.js';
+import { remoteHosts } from '../remote-hosts.js';
+import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from '../shell-run.js';
+import {
+  WorkspaceConflictError,
+  WorkspaceReplaceError,
+  workspaceOn,
+  type Workspace,
+} from '../workspace.js';
+import {
+  defineCapabilityMethod,
+  type PluginCapabilityRegistry,
+} from './capabilities.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PluginRpcError } from './rpc.js';
+
+export const WORKSPACE_FILES_CAPABILITY = 'workspace.files';
+export const WORKSPACE_EXEC_CAPABILITY = 'workspace.exec';
+
+export const WORKSPACE_METHODS = {
+  open: 'workspace.open',
+  close: 'workspace.close',
+  stat: 'workspace.stat',
+  listDir: 'workspace.list-dir',
+  readFile: 'workspace.read-file',
+  writeFile: 'workspace.write-file',
+  mkdirp: 'workspace.mkdirp',
+  rename: 'workspace.rename',
+  remove: 'workspace.remove',
+  exec: 'workspace.exec',
+  execCancel: 'workspace.exec.cancel',
+  execReceipt: 'workspace.exec.receipt',
+  git: 'workspace.git',
+} as const;
+
+export const MAX_WORKSPACE_READ_BYTES = 512 * 1024;
+export const MAX_WORKSPACE_WRITE_BYTES = 512 * 1024;
+export const DEFAULT_EXEC_TIMEOUT_MS = 120_000;
+export const MAX_EXEC_TIMEOUT_MS = 1_800_000;
+export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
+export const MAX_GIT_TIMEOUT_MS = 300_000;
+const MAX_RECEIPTS_PER_PLUGIN = 200;
+
+export type WorkspaceExecKind = 'prepare' | 'check' | 'post' | 'deploy';
+
+export type WorkspaceExecStatus =
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'timed_out'
+  | 'spawn_error';
+
+export interface WorkspaceCommandGrant {
+  readonly pluginId: string;
+  readonly host: string;
+  readonly root: string;
+  readonly kind: WorkspaceExecKind;
+  readonly commandHash: string;
+  readonly grantedAt: number;
+}
+
+export interface WorkspaceExecReceipt {
+  readonly execId: string;
+  readonly pluginId: string;
+  readonly workspaceRef: string;
+  readonly host: string;
+  readonly root: string;
+  readonly cwd: string;
+  readonly kind: WorkspaceExecKind;
+  readonly commandHash: string;
+  readonly status: WorkspaceExecStatus;
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+  readonly cancelled: boolean;
+  readonly tail: string;
+  readonly bytes: number;
+  readonly startedAt: number;
+  readonly finishedAt?: number;
+  readonly cancelReason?: string;
+  readonly spawnError?: string;
+}
+
+export interface PluginWorkspaceConfigView {
+  readonly agents?: Config['agents'];
+  readonly platforms?: Config['platforms'];
+  readonly hosts?: Config['hosts'];
+}
+
+export interface PluginWorkspaceServiceOptions {
+  readonly baseDir: string;
+  readonly getConfig?: () => PluginWorkspaceConfigView | undefined;
+  readonly getHosts?: () => readonly string[];
+  readonly workspaceFor?: (host: string, root: string) => Workspace | undefined;
+  readonly remoteHostFor?: (host: string) => RemoteHost | undefined;
+  readonly allowedRoots?: Readonly<Record<string, readonly string[]>>;
+  readonly redact?: (text: string) => string;
+  readonly clock?: () => number;
+  readonly runLocalBash?: typeof runBashCommand;
+  readonly runRemoteBash?: typeof runRemoteBashCommand;
+}
+
+interface WorkspaceHandle {
+  readonly ref: string;
+  readonly pluginId: string;
+  readonly host: string;
+  readonly root: string;
+  readonly authorizedRoot: string;
+  readonly openedAt: number;
+}
+
+interface ActiveExec {
+  readonly execId: string;
+  readonly pluginId: string;
+  readonly controller: AbortController;
+  cancelReason?: string;
+}
+
+const FORBIDDEN_ENV_EXACT = new Set([
+  'TURN_TOKEN',
+  'GIT_LOCATION',
+  'NODE_OPTIONS',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'BASH_ENV',
+  'ENV',
+  'IFS',
+]);
+
+const FORBIDDEN_ENV_PREFIXES = ['FLEETHERD_', 'TALKCODE_', 'LD_', 'DYLD_'];
+
+const ALLOWED_GIT_SUBCOMMANDS = new Set([
+  'rev-parse',
+  'status',
+  'diff',
+  'log',
+  'show',
+  'ls-files',
+  'ls-tree',
+  'cat-file',
+  'branch',
+  'symbolic-ref',
+  'for-each-ref',
+  'merge-base',
+  'check-ref-format',
+  'show-ref',
+  'worktree',
+  'rev-list',
+]);
+
+const ALLOWED_WORKTREE_ACTIONS = new Set([
+  'add',
+  'list',
+  'remove',
+  'prune',
+  'repair',
+  'lock',
+  'unlock',
+]);
+
+const FORBIDDEN_GIT_FLAGS = new Set([
+  '-c',
+  '--config-env',
+  '--exec-path',
+  '--git-dir',
+  '--work-tree',
+  '--upload-pack',
+  '--receive-pack',
+  '--namespace',
+]);
+
+const openSchema = z
+  .object({
+    host: z.string().min(1),
+    root: z.string().min(1),
+  })
+  .strict();
+
+const closeSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+  })
+  .strict();
+
+const statSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    path: z.string(),
+    includeSha256: z.boolean().optional(),
+  })
+  .strict();
+
+const listDirSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    path: z.string().optional(),
+  })
+  .strict();
+
+const readFileSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    path: z.string().min(1),
+    maxBytes: z.number().int().positive().max(MAX_WORKSPACE_READ_BYTES).optional(),
+    encoding: z.enum(['utf8', 'base64']).optional(),
+  })
+  .strict();
+
+const writeExpectSchema = z
+  .object({
+    mtimeMs: z.number().finite().optional(),
+    size: z.number().int().nonnegative().optional(),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
+    missing: z.boolean().optional(),
+    force: z.boolean().optional(),
+  })
+  .strict();
+
+const writeFileSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    path: z.string().min(1),
+    content: z.string(),
+    encoding: z.enum(['utf8', 'base64']).optional(),
+    expect: writeExpectSchema,
+  })
+  .strict();
+
+const pathOpSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    path: z.string().min(1),
+  })
+  .strict();
+
+const renameSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    from: z.string().min(1),
+    to: z.string().min(1),
+  })
+  .strict();
+
+const execKindSchema = z.enum(['prepare', 'check', 'post', 'deploy']);
+
+const execSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    cwd: z.string().optional(),
+    kind: execKindSchema,
+    command: z.string().min(1),
+    env: z.record(z.string(), z.string()).optional(),
+    timeoutMs: z.number().int().positive().max(MAX_EXEC_TIMEOUT_MS).optional(),
+    execId: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+const execCancelSchema = z
+  .object({
+    execId: z.string().min(1).max(128),
+    reason: z.string().max(256).optional(),
+  })
+  .strict();
+
+const execReceiptSchema = z
+  .object({
+    execId: z.string().min(1).max(128),
+  })
+  .strict();
+
+const gitSchema = z
+  .object({
+    workspaceRef: z.string().min(1),
+    host: z.string().min(1).optional(),
+    cwd: z.string().optional(),
+    args: z.array(z.string()).min(1).max(64),
+    timeoutMs: z.number().int().positive().max(MAX_GIT_TIMEOUT_MS).optional(),
+  })
+  .strict();
+
+export function hashCommand(command: string): string {
+  return createHash('sha256').update(command, 'utf8').digest('hex');
+}
+
+function sha256Hex(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+function tidyPath(p: string, P: typeof path.posix): string {
+  const n = P.normalize(p);
+  return n.length > P.parse(n).root.length && n.endsWith(P.sep) ? n.slice(0, -1) : n;
+}
+
+function grantSlotKey(pluginId: string, host: string, root: string, kind: WorkspaceExecKind): string {
+  return `${pluginId}\0${host}\0${root}\0${kind}`;
+}
+
+function isForbiddenEnvKey(key: string, secretKeys: ReadonlySet<string>): boolean {
+  if (FORBIDDEN_ENV_EXACT.has(key) || secretKeys.has(key)) return true;
+  return FORBIDDEN_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+function validateEnvOverlay(
+  overlay: Record<string, string> | undefined
+): Record<string, string> {
+  if (!overlay) return {};
+  const secretKeys = secretEnvNames();
+  const clean: Record<string, string> = {};
+  for (const [key, value] of Object.entries(overlay)) {
+    if (!key || key.includes('\0') || key.includes('=')) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `invalid env variable name "${key}"`,
+        { reason: 'invalid_env_key', key }
+      );
+    }
+    if (isForbiddenEnvKey(key, secretKeys)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `environment variable "${key}" is forbidden in workspace execution`,
+        { reason: 'forbidden_env_key', key }
+      );
+    }
+    clean[key] = value;
+  }
+  return clean;
+}
+
+function buildSanitizedLocalEnv(overlay: Record<string, string>): Record<string, string | undefined> {
+  const env = commandEnv();
+  deleteEnv(env, 'TURN_TOKEN');
+  delete env.GIT_LOCATION;
+  for (const key of Object.keys(env)) {
+    if (FORBIDDEN_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+      delete env[key];
+    }
+  }
+  return { ...env, ...overlay };
+}
+
+function hasWriteExpectation(expect: z.infer<typeof writeExpectSchema>): boolean {
+  return (
+    expect.mtimeMs !== undefined ||
+    expect.size !== undefined ||
+    expect.sha256 !== undefined ||
+    expect.missing === true ||
+    expect.force === true
+  );
+}
+
+function resolveLocalExistingRealpath(abs: string): string {
+  let cursor = abs;
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      const real = fs.realpathSync(cursor);
+      return suffix.length === 0 ? real : path.join(real, ...suffix.reverse());
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return abs;
+      suffix.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+export class PluginWorkspaceService {
+  private readonly baseDir: string;
+  private readonly getConfig: () => PluginWorkspaceConfigView | undefined;
+  private readonly getHosts: () => readonly string[];
+  private readonly workspaceFor: (host: string, root: string) => Workspace | undefined;
+  private readonly remoteHostFor: (host: string) => RemoteHost | undefined;
+  private readonly extraAllowedRoots: Readonly<Record<string, readonly string[]>>;
+  private readonly redact: (text: string) => string;
+  private readonly clock: () => number;
+  private readonly runLocalBash: typeof runBashCommand;
+  private readonly runRemoteBash: typeof runRemoteBashCommand;
+
+  private readonly handles = new Map<string, WorkspaceHandle>();
+  private readonly grants = new Map<string, WorkspaceCommandGrant[]>();
+  private readonly activeExecs = new Map<string, ActiveExec>();
+  private readonly receipts = new Map<string, WorkspaceExecReceipt>();
+  private readonly pluginReceiptOrder = new Map<string, string[]>();
+
+  constructor(options: PluginWorkspaceServiceOptions) {
+    this.baseDir = options.baseDir;
+    this.getConfig = options.getConfig ?? (() => undefined);
+    this.getHosts = options.getHosts ?? (() => []);
+    this.workspaceFor = options.workspaceFor ?? workspaceOn;
+    this.remoteHostFor = options.remoteHostFor ?? ((id) => remoteHosts.get(id));
+    this.extraAllowedRoots = options.allowedRoots ?? {};
+    this.redact = options.redact ?? secrets.redact;
+    this.clock = options.clock ?? (() => Date.now());
+    this.runLocalBash = options.runLocalBash ?? runBashCommand;
+    this.runRemoteBash = options.runRemoteBash ?? runRemoteBashCommand;
+  }
+
+  grantCommand(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly kind: WorkspaceExecKind;
+    readonly command: string;
+  }): WorkspaceCommandGrant {
+    const P = (input.host === 'local' ? path : path.posix) as typeof path.posix;
+    const normalizedRoot = this.normalizeKnownRoot(input.host, input.root, P);
+    const grant: WorkspaceCommandGrant = {
+      pluginId: input.pluginId,
+      host: input.host,
+      root: normalizedRoot,
+      kind: input.kind,
+      commandHash: hashCommand(input.command),
+      grantedAt: this.clock(),
+    };
+    const key = grantSlotKey(grant.pluginId, grant.host, grant.root, grant.kind);
+    const list = this.grants.get(key) ?? [];
+    if (!list.some((g) => g.commandHash === grant.commandHash)) {
+      list.push(grant);
+      this.grants.set(key, list);
+    }
+    return grant;
+  }
+
+  revokeCommands(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly kind?: WorkspaceExecKind;
+  }): void {
+    const P = (input.host === 'local' ? path : path.posix) as typeof path.posix;
+    const normalizedRoot = this.normalizeKnownRoot(input.host, input.root, P);
+    const kinds: readonly WorkspaceExecKind[] = input.kind
+      ? [input.kind]
+      : ['prepare', 'check', 'post', 'deploy'];
+    for (const kind of kinds) {
+      this.grants.delete(grantSlotKey(input.pluginId, input.host, normalizedRoot, kind));
+    }
+  }
+
+  clearPlugin(pluginId: string): void {
+    for (const [ref, handle] of this.handles) {
+      if (handle.pluginId === pluginId) {
+        this.handles.delete(ref);
+      }
+    }
+    for (const active of this.activeExecs.values()) {
+      if (active.pluginId === pluginId) {
+        active.cancelReason = 'plugin_closed';
+        active.controller.abort();
+      }
+    }
+  }
+
+  async open(
+    pluginId: string,
+    raw: z.infer<typeof openSchema>
+  ): Promise<{ workspaceRef: string; host: string; root: string }> {
+    const host = raw.host;
+    this.assertHostConfigured(host);
+    const ws = this.workspaceFor(host, raw.root);
+    if (!ws) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace host "${host}" is not configured or reachable`,
+        { reason: 'unknown_host', host }
+      );
+    }
+
+    const resolvedRoot = await this.resolveDirectory(ws, raw.root);
+    const authorizedRoot = await this.findAuthorizedRoot(ws, resolvedRoot);
+    if (!authorizedRoot) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace root "${resolvedRoot}" on "${host}" is outside authorized roots`,
+        { reason: 'unauthorized_root', host, root: resolvedRoot }
+      );
+    }
+
+    const ref = `ws_${randomUUID()}`;
+    this.handles.set(ref, {
+      ref,
+      pluginId,
+      host,
+      root: resolvedRoot,
+      authorizedRoot,
+      openedAt: this.clock(),
+    });
+    return { workspaceRef: ref, host, root: resolvedRoot };
+  }
+
+  close(
+    pluginId: string,
+    raw: z.infer<typeof closeSchema>
+  ): { closed: boolean } {
+    const handle = this.requireHandle(pluginId, raw.workspaceRef, raw.host);
+    this.handles.delete(handle.ref);
+    return { closed: true };
+  }
+
+  async stat(
+    pluginId: string,
+    raw: z.infer<typeof statSchema>
+  ): Promise<{
+    exists: boolean;
+    dir?: boolean;
+    size?: number;
+    mtimeMs?: number;
+    mode?: number;
+    sha256?: string;
+  }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: true });
+    const st = await ws.stat(abs);
+    if (!st.exists || st.dir || !raw.includeSha256) {
+      return st;
+    }
+    const sha256 = await this.hashFile(ws, abs);
+    return { ...st, sha256 };
+  }
+
+  async listDir(
+    pluginId: string,
+    raw: z.infer<typeof listDirSchema>
+  ): Promise<{ entries: Array<{ name: string; dir: boolean }> }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const abs = this.resolveScopedPath(handle, ws, raw.path ?? '.', { allowRoot: true });
+    const entries = await ws.listDir(abs);
+    return { entries };
+  }
+
+  async readFile(
+    pluginId: string,
+    raw: z.infer<typeof readFileSchema>
+  ): Promise<{
+    content: string;
+    encoding: 'utf8' | 'base64';
+    size: number;
+    mtimeMs: number;
+    sha256: string;
+  }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
+    const limit = raw.maxBytes ?? MAX_WORKSPACE_READ_BYTES;
+    const st = await ws.stat(abs);
+    if (!st.exists || st.dir) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `file does not exist: ${raw.path}`,
+        { reason: 'not_found', path: raw.path }
+      );
+    }
+    const buf = await ws.readFile(abs, limit);
+    const encoding = raw.encoding ?? 'utf8';
+    return {
+      content: buf.toString(encoding),
+      encoding,
+      size: buf.length,
+      mtimeMs: st.mtimeMs ?? 0,
+      sha256: sha256Hex(buf),
+    };
+  }
+
+  async writeFile(
+    pluginId: string,
+    raw: z.infer<typeof writeFileSchema>
+  ): Promise<{ mtimeMs: number; size: number; sha256: string }> {
+    if (!hasWriteExpectation(raw.expect)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        'writeFile requires an explicit version expectation (mtimeMs, size, sha256, missing, or force)',
+        { reason: 'missing_version_expectation' }
+      );
+    }
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
+    const encoding = raw.encoding ?? 'utf8';
+    const data = Buffer.from(raw.content, encoding);
+    if (data.length > MAX_WORKSPACE_WRITE_BYTES) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `write payload exceeds ${MAX_WORKSPACE_WRITE_BYTES} bytes`,
+        { reason: 'payload_too_large', maxBytes: MAX_WORKSPACE_WRITE_BYTES }
+      );
+    }
+    try {
+      const res = await ws.writeFile(abs, data, raw.expect);
+      return { mtimeMs: res.mtimeMs, size: res.size, sha256: sha256Hex(data) };
+    } catch (err) {
+      if (err instanceof WorkspaceConflictError) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+          err.message,
+          {
+            reason: 'version_conflict',
+            exists: err.exists,
+            ...(err.size !== undefined ? { size: err.size } : {}),
+            ...(err.mtimeMs !== undefined ? { mtimeMs: err.mtimeMs } : {}),
+          }
+        );
+      }
+      if (err instanceof WorkspaceReplaceError) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+          err.message,
+          { reason: 'payload_too_large', limit: err.limit }
+        );
+      }
+      throw err;
+    }
+  }
+
+  async mkdirp(
+    pluginId: string,
+    raw: z.infer<typeof pathOpSchema>
+  ): Promise<{ created: boolean }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: true });
+    await ws.mkdirp(abs);
+    return { created: true };
+  }
+
+  async rename(
+    pluginId: string,
+    raw: z.infer<typeof renameSchema>
+  ): Promise<{ renamed: boolean }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const fromAbs = this.resolveScopedPath(handle, ws, raw.from, { allowRoot: false });
+    const toAbs = this.resolveScopedPath(handle, ws, raw.to, { allowRoot: false });
+    await ws.rename(fromAbs, toAbs, handle.root);
+    return { renamed: true };
+  }
+
+  async remove(
+    pluginId: string,
+    raw: z.infer<typeof pathOpSchema>
+  ): Promise<{ removed: boolean; notEmpty?: boolean }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
+    return ws.remove(abs, handle.root);
+  }
+
+  async exec(
+    pluginId: string,
+    raw: z.infer<typeof execSchema>,
+    signal: AbortSignal
+  ): Promise<WorkspaceExecReceipt> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const cwd = this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
+    const commandHash = hashCommand(raw.command);
+    this.assertCommandAuthorized(pluginId, handle, raw.kind, commandHash);
+    const envOverlay = validateEnvOverlay(raw.env);
+
+    const execId = raw.execId ?? `exec_${randomUUID()}`;
+    if (this.receipts.has(execId) || this.activeExecs.has(execId)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `execId "${execId}" already exists`,
+        { reason: 'duplicate_exec_id', execId }
+      );
+    }
+
+    const startedAt = this.clock();
+    const runningReceipt: WorkspaceExecReceipt = {
+      execId,
+      pluginId,
+      workspaceRef: handle.ref,
+      host: handle.host,
+      root: handle.root,
+      cwd,
+      kind: raw.kind,
+      commandHash,
+      status: 'running',
+      exitCode: null,
+      timedOut: false,
+      cancelled: false,
+      tail: '',
+      bytes: 0,
+      startedAt,
+    };
+    this.storeReceipt(runningReceipt);
+
+    const controller = new AbortController();
+    const active: ActiveExec = { execId, pluginId, controller };
+    this.activeExecs.set(execId, active);
+    const onParentAbort = (): void => {
+      if (!active.cancelReason) active.cancelReason = 'rpc_cancelled';
+      controller.abort();
+    };
+    if (signal.aborted) {
+      onParentAbort();
+    } else {
+      signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+
+    try {
+      const result = await this.runCommandOnHost(
+        handle.host,
+        raw.command,
+        cwd,
+        raw.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+        envOverlay,
+        execId,
+        controller.signal
+      );
+      const receipt = this.finalizeExecReceipt(runningReceipt, result, active.cancelReason);
+      this.storeReceipt(receipt);
+      return receipt;
+    } finally {
+      signal.removeEventListener('abort', onParentAbort);
+      this.activeExecs.delete(execId);
+    }
+  }
+
+  execCancel(
+    pluginId: string,
+    raw: z.infer<typeof execCancelSchema>
+  ): { execId: string; status: WorkspaceExecStatus; cancelled: boolean } {
+    const receipt = this.receipts.get(raw.execId);
+    if (!receipt || receipt.pluginId !== pluginId) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `execution "${raw.execId}" not found`,
+        { reason: 'exec_not_found', execId: raw.execId }
+      );
+    }
+    const active = this.activeExecs.get(raw.execId);
+    if (!active) {
+      return {
+        execId: raw.execId,
+        status: receipt.status,
+        cancelled: receipt.cancelled,
+      };
+    }
+    active.cancelReason = raw.reason ?? 'explicit_cancel';
+    active.controller.abort();
+    return {
+      execId: raw.execId,
+      status: 'cancelled',
+      cancelled: true,
+    };
+  }
+
+  execReceipt(
+    pluginId: string,
+    raw: z.infer<typeof execReceiptSchema>
+  ): WorkspaceExecReceipt {
+    const receipt = this.receipts.get(raw.execId);
+    if (!receipt || receipt.pluginId !== pluginId) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `execution receipt "${raw.execId}" not found`,
+        { reason: 'exec_not_found', execId: raw.execId }
+      );
+    }
+    return receipt;
+  }
+
+  async git(
+    pluginId: string,
+    raw: z.infer<typeof gitSchema>
+  ): Promise<{
+    exitCode: number | null;
+    stdout: string;
+    stderr: string;
+    truncated: boolean;
+    timedOut: boolean;
+    spawnError?: string;
+  }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const cwd = this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
+    this.validateGitArgs(handle, ws, raw.args);
+
+    const argv = ['git', '-c', 'core.hooksPath=/dev/null', ...raw.args];
+    const runEnv =
+      handle.host === 'local'
+        ? (buildSanitizedLocalEnv({}) as Record<string, string>)
+        : undefined;
+    const res = await ws.run(argv, {
+      cwd,
+      timeoutMs: raw.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
+      ...(runEnv ? { env: runEnv } : {}),
+    });
+    return {
+      exitCode: res.code,
+      stdout: this.redact(res.output.toString('utf8')),
+      stderr: this.redact(res.stderr),
+      truncated: res.truncated,
+      timedOut: res.timedOut,
+      ...(res.spawnError ? { spawnError: this.redact(res.spawnError) } : {}),
+    };
+  }
+
+  private assertHostConfigured(host: string): void {
+    if (host === 'local') return;
+    const known = new Set<string>(this.getHosts());
+    const cfgHosts = this.getConfig()?.hosts;
+    if (cfgHosts) {
+      for (const id of Object.keys(cfgHosts)) known.add(id);
+    }
+    if (this.extraAllowedRoots[host]) known.add(host);
+    if (!known.has(host)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace host "${host}" is not configured`,
+        { reason: 'unknown_host', host }
+      );
+    }
+  }
+
+  private requireHandle(
+    pluginId: string,
+    workspaceRef: string,
+    expectedHost?: string
+  ): WorkspaceHandle {
+    const handle = this.handles.get(workspaceRef);
+    if (!handle || handle.pluginId !== pluginId) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace handle "${workspaceRef}" is not open for this plugin`,
+        { reason: 'unknown_workspace_ref', workspaceRef }
+      );
+    }
+    if (expectedHost !== undefined && expectedHost !== handle.host) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace host mismatch: expected "${handle.host}", got "${expectedHost}"`,
+        { reason: 'host_mismatch', expectedHost: handle.host, actualHost: expectedHost }
+      );
+    }
+    return handle;
+  }
+
+  private async resolveActiveWorkspace(
+    pluginId: string,
+    workspaceRef: string,
+    expectedHost?: string
+  ): Promise<{ handle: WorkspaceHandle; ws: Workspace }> {
+    const handle = this.requireHandle(pluginId, workspaceRef, expectedHost);
+    this.assertHostConfigured(handle.host);
+    const ws = this.workspaceFor(handle.host, handle.root);
+    if (!ws) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace host "${handle.host}" is no longer reachable`,
+        { reason: 'unknown_host', host: handle.host }
+      );
+    }
+    const stillAuthorized = await this.findAuthorizedRoot(ws, handle.root);
+    if (!stillAuthorized) {
+      this.handles.delete(handle.ref);
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace root "${handle.root}" on "${handle.host}" is no longer authorized`,
+        { reason: 'unauthorized_root', host: handle.host, root: handle.root }
+      );
+    }
+    return { handle, ws };
+  }
+
+  private normalizeKnownRoot(host: string, rawRoot: string, P: typeof path.posix): string {
+    if (host === 'local') {
+      const expanded = expandHome(rawRoot, os.homedir(), P);
+      const resolved = P.resolve(expanded);
+      try {
+        return tidyPath(fs.realpathSync(resolved), P);
+      } catch {
+        return tidyPath(resolved, P);
+      }
+    }
+    return tidyPath(rawRoot, P);
+  }
+
+  private async resolveDirectory(ws: Workspace, rawRoot: string): Promise<string> {
+    if (rawRoot.includes('\0')) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        'workspace root contains invalid NUL character',
+        { reason: 'invalid_path' }
+      );
+    }
+    const P = sep(ws);
+    if (ws.host === 'local') {
+      const expanded = expandHome(rawRoot, os.homedir(), P);
+      if (!P.isAbsolute(expanded)) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+          'workspace root must be an absolute path',
+          { reason: 'invalid_path' }
+        );
+      }
+      let real: string;
+      try {
+        real = fs.realpathSync(expanded);
+      } catch {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+          `workspace root does not exist: ${rawRoot}`,
+          { reason: 'root_not_directory' }
+        );
+      }
+      const st = await ws.stat(real);
+      if (!st.exists || !st.dir) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+          `workspace root is not a directory: ${rawRoot}`,
+          { reason: 'root_not_directory' }
+        );
+      }
+      return tidyPath(real, P);
+    }
+
+    const res = await ws.run(['sh', '-c', 'cd -- "$1" && pwd -P', '_', rawRoot], {
+      timeoutMs: 10_000,
+    });
+    const resolved = res.code === 0 ? res.output.toString('utf8').trim() : '';
+    if (!resolved || !P.isAbsolute(resolved)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `workspace root is not a reachable directory on "${ws.host}": ${rawRoot}`,
+        { reason: 'root_not_directory' }
+      );
+    }
+    return tidyPath(resolved, P);
+  }
+
+  private async collectAuthorizedRoots(ws: Workspace): Promise<string[]> {
+    const P = sep(ws);
+    const rawCandidates: string[] = [];
+    const cfg = this.getConfig();
+
+    if (cfg?.agents) {
+      for (const agent of Object.values(cfg.agents)) {
+        const agentHost = agent.host ?? 'local';
+        if (agentHost === ws.host && agent.cwd) {
+          rawCandidates.push(agent.cwd);
+        }
+      }
+    }
+    if (cfg?.platforms) {
+      for (const platform of Object.values(cfg.platforms)) {
+        if (platform.type === 'webui' && platform.files?.roots) {
+          rawCandidates.push(...platform.files.roots);
+        }
+      }
+    }
+    const extra = this.extraAllowedRoots[ws.host];
+    if (extra) rawCandidates.push(...extra);
+
+    const resolved = new Set<string>();
+    for (const candidate of rawCandidates) {
+      const dir = await this.tryResolveAuthDir(ws, candidate, P);
+      if (!dir) continue;
+      resolved.add(dir);
+      const top = await this.tryGitTopLevel(ws, dir, P);
+      if (top) resolved.add(top);
+    }
+    return [...resolved];
+  }
+
+  private async tryResolveAuthDir(
+    ws: Workspace,
+    candidate: string,
+    P: typeof path.posix
+  ): Promise<string | undefined> {
+    if (ws.host === 'local') {
+      const expanded = expandHome(candidate, os.homedir(), P);
+      if (!P.isAbsolute(expanded)) return undefined;
+      try {
+        return tidyPath(fs.realpathSync(expanded), P);
+      } catch {
+        return tidyPath(expanded, P);
+      }
+    }
+    const res = await ws.run(['sh', '-c', 'cd -- "$1" 2>/dev/null && pwd -P', '_', candidate], {
+      timeoutMs: 10_000,
+    });
+    const out = res.code === 0 ? res.output.toString('utf8').trim() : '';
+    if (out && P.isAbsolute(out)) return tidyPath(out, P);
+    return P.isAbsolute(candidate) ? tidyPath(candidate, P) : undefined;
+  }
+
+  private async tryGitTopLevel(
+    ws: Workspace,
+    dir: string,
+    P: typeof path.posix
+  ): Promise<string | undefined> {
+    const res = await ws.run(['git', '-C', dir, 'rev-parse', '--show-toplevel'], {
+      timeoutMs: 10_000,
+    });
+    if (res.spawnError || res.code !== 0) return undefined;
+    const out = res.output.toString('utf8').trim();
+    return out && P.isAbsolute(out) ? tidyPath(out, P) : undefined;
+  }
+
+  private async findAuthorizedRoot(ws: Workspace, targetRoot: string): Promise<string | undefined> {
+    const P = sep(ws);
+    const roots = await this.collectAuthorizedRoots(ws);
+    for (const root of roots) {
+      if (inside(targetRoot, root, P)) return root;
+    }
+    return undefined;
+  }
+
+  private resolveScopedPath(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    rawPath: string,
+    opts: { readonly allowRoot: boolean }
+  ): string {
+    if (rawPath.includes('\0')) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        'path contains invalid NUL character',
+        { reason: 'invalid_path' }
+      );
+    }
+    const P = sep(ws);
+    const candidate = P.isAbsolute(rawPath)
+      ? tidyPath(rawPath, P)
+      : tidyPath(P.resolve(handle.root, rawPath), P);
+    if (!inside(candidate, handle.root, P)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `path "${rawPath}" escapes workspace root "${handle.root}"`,
+        { reason: 'path_outside_workspace', path: rawPath }
+      );
+    }
+    const finalPath = ws.host === 'local' ? tidyPath(resolveLocalExistingRealpath(candidate), P) : candidate;
+    if (!inside(finalPath, handle.root, P)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `path "${rawPath}" resolves outside workspace root "${handle.root}"`,
+        { reason: 'path_outside_workspace', path: rawPath }
+      );
+    }
+    if (!opts.allowRoot && finalPath === handle.root) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'operation cannot target the workspace root itself',
+        { reason: 'root_target_forbidden' }
+      );
+    }
+    return finalPath;
+  }
+
+  private async hashFile(ws: Workspace, abs: string): Promise<string> {
+    const hash = createHash('sha256');
+    for await (const chunk of ws.readPieces(abs, MAX_WORKSPACE_READ_BYTES)) {
+      hash.update(chunk);
+    }
+    return hash.digest('hex');
+  }
+
+  private assertCommandAuthorized(
+    pluginId: string,
+    handle: WorkspaceHandle,
+    kind: WorkspaceExecKind,
+    commandHash: string
+  ): void {
+    const key = grantSlotKey(pluginId, handle.host, handle.root, kind);
+    const granted = this.grants.get(key) ?? [];
+    if (granted.some((g) => g.commandHash === commandHash)) {
+      return;
+    }
+    if (kind === 'deploy' && granted.length === 0) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'deploy commands require a dedicated deploy authorization grant',
+        { reason: 'deploy_grant_required', kind, commandHash }
+      );
+    }
+    if (granted.length > 0) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `command changed for "${kind}" and requires re-approval`,
+        { reason: 'command_changed_reapproval_required', kind, commandHash }
+      );
+    }
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      `command is not authorized for "${kind}" in this workspace`,
+      { reason: 'command_not_granted', kind, commandHash }
+    );
+  }
+
+  private async runCommandOnHost(
+    host: string,
+    command: string,
+    cwd: string,
+    timeoutMs: number,
+    envOverlay: Record<string, string>,
+    execId: string,
+    signal: AbortSignal
+  ): Promise<BashRunResult> {
+    const logDir = path.join(this.baseDir, 'plugin-data', '_workspace', 'exec-logs');
+    if (host === 'local') {
+      return this.runLocalBash({
+        command,
+        cwd,
+        timeoutMs,
+        logDir,
+        stamp: execId,
+        signal,
+        env: buildSanitizedLocalEnv(envOverlay),
+      });
+    }
+    const remote = this.remoteHostFor(host);
+    if (!remote) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `remote host "${host}" is not available for command execution`,
+        { reason: 'unknown_host', host }
+      );
+    }
+    return this.runRemoteBash(remote, {
+      command,
+      cwd,
+      timeoutMs,
+      logDir,
+      stamp: execId,
+      signal,
+      env: envOverlay,
+    });
+  }
+
+  private finalizeExecReceipt(
+    base: WorkspaceExecReceipt,
+    result: BashRunResult,
+    cancelReason?: string
+  ): WorkspaceExecReceipt {
+    const status: WorkspaceExecStatus = result.aborted
+      ? 'cancelled'
+      : result.timedOut
+        ? 'timed_out'
+        : result.spawnError
+          ? 'spawn_error'
+          : result.exitCode === 0
+            ? 'completed'
+            : 'failed';
+    return {
+      ...base,
+      status,
+      exitCode: result.exitCode,
+      timedOut: result.timedOut,
+      cancelled: result.aborted,
+      tail: this.redact(result.tail),
+      bytes: result.bytes,
+      finishedAt: this.clock(),
+      ...(cancelReason && result.aborted ? { cancelReason } : {}),
+      ...(result.spawnError ? { spawnError: this.redact(result.spawnError) } : {}),
+    };
+  }
+
+  private storeReceipt(receipt: WorkspaceExecReceipt): void {
+    const existed = this.receipts.has(receipt.execId);
+    this.receipts.set(receipt.execId, receipt);
+    if (existed) return;
+    const order = this.pluginReceiptOrder.get(receipt.pluginId) ?? [];
+    order.push(receipt.execId);
+    while (order.length > MAX_RECEIPTS_PER_PLUGIN) {
+      const oldest = order.shift();
+      if (oldest && !this.activeExecs.has(oldest)) {
+        this.receipts.delete(oldest);
+      }
+    }
+    this.pluginReceiptOrder.set(receipt.pluginId, order);
+  }
+
+  private validateGitArgs(handle: WorkspaceHandle, ws: Workspace, args: readonly string[]): void {
+    const subcommand = args[0];
+    if (!subcommand || !ALLOWED_GIT_SUBCOMMANDS.has(subcommand)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git subcommand "${subcommand ?? ''}" is not allowed`,
+        { reason: 'git_subcommand_forbidden', subcommand: subcommand ?? '' }
+      );
+    }
+    for (const arg of args) {
+      if (
+        FORBIDDEN_GIT_FLAGS.has(arg) ||
+        arg.startsWith('--config-env=') ||
+        arg.startsWith('--exec-path=') ||
+        arg.startsWith('--git-dir=') ||
+        arg.startsWith('--work-tree=') ||
+        arg.startsWith('--upload-pack=')
+      ) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git option "${arg}" is not allowed`,
+          { reason: 'git_flag_forbidden', flag: arg }
+        );
+      }
+    }
+    if (subcommand === 'worktree') {
+      this.validateGitWorktreeArgs(handle, ws, args.slice(1));
+    }
+  }
+
+  private validateGitWorktreeArgs(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    rest: readonly string[]
+  ): void {
+    const action = rest[0];
+    if (!action || !ALLOWED_WORKTREE_ACTIONS.has(action)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git worktree action "${action ?? ''}" is not allowed`,
+        { reason: 'git_subcommand_forbidden', action: action ?? '' }
+      );
+    }
+    if (action !== 'add' && action !== 'remove') return;
+    const positionals: string[] = [];
+    for (let i = 1; i < rest.length; i += 1) {
+      const token = rest[i]!;
+      if (token === '-b' || token === '-B' || token === '--orphan') {
+        i += 1;
+        continue;
+      }
+      if (token.startsWith('-')) continue;
+      positionals.push(token);
+    }
+    const targetPath = positionals[0];
+    if (!targetPath) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `git worktree ${action} requires a target path`,
+        { reason: 'invalid_path' }
+      );
+    }
+    this.resolveScopedPath(handle, ws, targetPath, { allowRoot: false });
+  }
+}
+
+export function registerWorkspaceFilesCapability(
+  registry: PluginCapabilityRegistry,
+  service: PluginWorkspaceService
+): void {
+  registry.register({
+    name: WORKSPACE_FILES_CAPABILITY,
+    methods: {
+      [WORKSPACE_METHODS.open]: defineCapabilityMethod({
+        paramsSchema: openSchema,
+        handler: (params, ctx) => service.open(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.close]: defineCapabilityMethod({
+        paramsSchema: closeSchema,
+        handler: (params, ctx) => service.close(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.stat]: defineCapabilityMethod({
+        paramsSchema: statSchema,
+        handler: (params, ctx) => service.stat(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.listDir]: defineCapabilityMethod({
+        paramsSchema: listDirSchema,
+        handler: (params, ctx) => service.listDir(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.readFile]: defineCapabilityMethod({
+        paramsSchema: readFileSchema,
+        handler: (params, ctx) => service.readFile(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.writeFile]: defineCapabilityMethod({
+        paramsSchema: writeFileSchema,
+        handler: (params, ctx) => service.writeFile(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.mkdirp]: defineCapabilityMethod({
+        paramsSchema: pathOpSchema,
+        handler: (params, ctx) => service.mkdirp(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.rename]: defineCapabilityMethod({
+        paramsSchema: renameSchema,
+        handler: (params, ctx) => service.rename(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.remove]: defineCapabilityMethod({
+        paramsSchema: pathOpSchema,
+        handler: (params, ctx) => service.remove(ctx.pluginId, params),
+      }),
+    },
+  });
+}
+
+export function registerWorkspaceExecCapability(
+  registry: PluginCapabilityRegistry,
+  service: PluginWorkspaceService
+): void {
+  registry.register({
+    name: WORKSPACE_EXEC_CAPABILITY,
+    methods: {
+      [WORKSPACE_METHODS.exec]: defineCapabilityMethod({
+        paramsSchema: execSchema,
+        handler: (params, ctx) => service.exec(ctx.pluginId, params, ctx.signal),
+      }),
+      [WORKSPACE_METHODS.execCancel]: defineCapabilityMethod({
+        paramsSchema: execCancelSchema,
+        handler: (params, ctx) => service.execCancel(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.execReceipt]: defineCapabilityMethod({
+        paramsSchema: execReceiptSchema,
+        handler: (params, ctx) => service.execReceipt(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.git]: defineCapabilityMethod({
+        paramsSchema: gitSchema,
+        handler: (params, ctx) => service.git(ctx.pluginId, params),
+      }),
+    },
+  });
+}

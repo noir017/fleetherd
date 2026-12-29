@@ -71,6 +71,11 @@ import {
   resolveTrustedGatewayPlugins,
   type GatewayPluginDecision,
 } from './trusted.js';
+import {
+  PluginWorkspaceService,
+  registerWorkspaceExecCapability,
+  registerWorkspaceFilesCapability,
+} from './workspace.js';
 
 export type GatewayPluginState =
   | 'starting'
@@ -135,6 +140,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly serviceCatalog?: PluginServiceCatalog;
   readonly serviceCaller?: PluginServiceCaller;
   readonly serviceEvents?: PluginServiceEvents;
+  readonly workspaceService?: PluginWorkspaceService;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
   readonly clock?: PluginLauncherClock;
@@ -430,6 +436,7 @@ export class GatewayPluginSupervisor {
   private readonly serviceCatalog: PluginServiceCatalog;
   private readonly serviceCaller: PluginServiceCaller;
   private readonly serviceEventManager: PluginServiceEvents;
+  private readonly workspaceService: PluginWorkspaceService;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -507,6 +514,15 @@ export class GatewayPluginSupervisor {
     this.serviceCatalog = services.catalog;
     this.serviceCaller = services.caller;
     this.serviceEventManager = services.events;
+    this.workspaceService =
+      options.workspaceService ??
+      new PluginWorkspaceService({
+        baseDir: this.dataBaseDir,
+        getConfig: () => this.lastConfig,
+        getHosts: () => this.options.getHosts?.() ?? this.configuredHosts,
+        redact: this.redact,
+        clock: () => this.clock.now(),
+      });
     this.registry = this.initRegistry(options.registry);
   }
 
@@ -547,6 +563,8 @@ export class GatewayPluginSupervisor {
     registerServicesDiscoverCapability(registry, this.serviceCatalog);
     registerServicesCallCapability(registry, this.serviceCaller);
     registerServicesProvideCapability(registry, this.serviceEventManager);
+    registerWorkspaceFilesCapability(registry, this.workspaceService);
+    registerWorkspaceExecCapability(registry, this.workspaceService);
     return registry;
   }
 
@@ -584,6 +602,10 @@ export class GatewayPluginSupervisor {
 
   serviceEvents(): PluginServiceEvents {
     return this.serviceEventManager;
+  }
+
+  workspace(): PluginWorkspaceService {
+    return this.workspaceService;
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -1046,6 +1068,7 @@ export class GatewayPluginSupervisor {
         this.eventBus.detachSession(proc.session);
       }
       this.serviceEventManager.handleProviderUnavailable(plugin.id);
+      this.workspaceService.clearPlugin(plugin.id);
     });
     this.emitChange(this.snapshotForActive(active));
 
