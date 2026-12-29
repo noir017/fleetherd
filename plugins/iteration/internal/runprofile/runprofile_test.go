@@ -408,14 +408,20 @@ func TestWaitingHumanOrDependencyNeverFalselyCompletes(t *testing.T) {
 		t.Fatalf("expected active wrap-up stopReason waiting_human, got ok=%v rec=%+v err=%v", ok, rec, sErr)
 	}
 
-	// Cancel T1 so nothing waits on human, leaving T2 queued behind cancelled T1 -> must show waiting_dependency.
-	finishTask(t, ctx, h.st, "iter-wait", "T1", domain.TaskCancelled)
-	ev, err := h.profMgr.Evaluate(ctx, "iter-wait", "after_cancel_t1")
+	// Nothing waits on the human, and T2 is behind a T1 that failed -> must show waiting_dependency.
+	finishTask(t, ctx, h.st, "iter-wait", "T1", domain.TaskFailed)
+	ev, err := h.profMgr.Evaluate(ctx, "iter-wait", "after_t1_failed")
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
 	if ev.Completed || ev.RuntimeState != StateWaitingDependency || !strings.Contains(ev.WaitReason, "T2") {
 		t.Fatalf("expected waiting_dependency mentioning T2, got %+v", ev)
+	}
+
+	// With T1 cancelled nothing will ever come of it: T2 is done without it.
+	finishTask(t, ctx, h.st, "iter-wait", "T1", domain.TaskCancelled)
+	if ev, err = h.profMgr.Evaluate(ctx, "iter-wait", "after_cancel_t1"); err != nil || ev.Completed || ev.DispatchedCount != 1 {
+		t.Fatalf("expected T2 to be handed out, got %+v, %v", ev, err)
 	}
 }
 

@@ -1549,6 +1549,11 @@ export class ConversationRegistry {
     return new Set(this.conversations.get(key)?.merger.awaiting().map((m) => m.messageId));
   }
 
+  /** Whether the agent has been given the text of the turn that runs here, rather than still starting up for it. */
+  isPrompted(key: ConversationId): boolean {
+    return this.turns.runner.isPrompted(key);
+  }
+
   /**
    * Release runtime resources of a managed session while keeping its persisted record and history. What waits for a
    * turn there gets none: `undelivered` when that was a message no turn had begun for, so no turn's end told of it.

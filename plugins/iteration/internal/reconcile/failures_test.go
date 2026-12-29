@@ -34,7 +34,9 @@ func (n *deafNode) decided(id string, state store.RecoveryState, no int) {
 
 func (n *deafNode) turnFailed(topicID, text string) {
 	n.t.Helper()
-	data, _ := json.Marshal(gatewayplugin.TopicTurnRecord{TopicID: topicID, TurnID: "turn-x", Status: gatewayplugin.TopicTurnStatusFailed, Error: text})
+	turn := gatewayplugin.TopicTurnRecord{TopicID: topicID, TurnID: "turn-x", Status: gatewayplugin.TopicTurnStatusFailed, Error: text}
+	n.gw.ended(turn)
+	data, _ := json.Marshal(turn)
 	if err := n.exec.HandleTopicEvent(context.Background(), gatewayplugin.PluginEvent{
 		Source: gatewayplugin.EventSourceGatewayTopics, Type: gatewayplugin.EventTopicTurnEnded, Object: topicID, Data: data,
 	}); err != nil {

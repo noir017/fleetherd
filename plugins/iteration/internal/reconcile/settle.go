@@ -266,6 +266,9 @@ func (c *Coordinator) nextStep(ctx context.Context, s taskState) (step, error) {
 		}
 		if s.run.Outcome == store.VerificationFailed && !s.told(rec, store.RecoveryStageReview, s.run.VerificationNo) &&
 			(s.task.Status == domain.TaskVerifying || s.task.Status == domain.TaskFailed) {
+			if s.task.Status == domain.TaskVerifying && rec.Stage == store.RecoveryStageReview && rec.LastAttemptNo == s.run.VerificationNo {
+				return stepVerify, nil // recovery has given its answer to this failure, and since then somebody wanted it to go on
+			}
 			return stepAskReview, nil
 		}
 	}

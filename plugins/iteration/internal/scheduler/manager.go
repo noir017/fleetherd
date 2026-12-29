@@ -13,7 +13,9 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/progress"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
@@ -27,6 +29,7 @@ type Manager struct {
 	planReview       *planreview.Manager
 	starter          AttemptStarter
 	availability     AgentAvailabilityProvider
+	trial            func(ctx context.Context, agentID, iterationID, taskID string) (bool, error)
 	leaseTTL         time.Duration
 	onTaskSucceeded  func(ctx context.Context, it domain.Iteration, ev execution.AttemptFinishedEvent) (domain.TaskStatus, string)
 	keepFailedClaims bool
@@ -35,8 +38,12 @@ type Manager struct {
 	gatesMu sync.RWMutex
 	gates   []DispatchGate
 
-	iterLocksMu sync.Mutex
-	iterLocks   map[string]*sync.Mutex
+	iterLocks keylock.Locks
+
+	// opening holds the operations of the claims whose session this process is opening right now. Any other claim that
+	// is still `claimed` was left behind by a start that was cut off or could not write down how it ended.
+	openingMu sync.Mutex
+	opening   map[string]int
 
 	// slotMu makes "is the slot free" and "take it" one step across iterations, which may share a directory.
 	slotMu sync.Mutex
@@ -52,11 +59,12 @@ func NewManager(deps Dependencies) *Manager {
 		planReview:       deps.PlanReview,
 		starter:          deps.Starter,
 		availability:     deps.Availability,
+		trial:            deps.Trial,
 		leaseTTL:         ttl,
 		onTaskSucceeded:  deps.OnTaskAttemptSucceeded,
 		keepFailedClaims: deps.KeepFailedClaims,
 		onEnded:          deps.OnEnded,
-		iterLocks:        make(map[string]*sync.Mutex),
+		opening:          map[string]int{},
 	}
 	// Built-in gates run first: iteration status (I34/lifecycle) and plan approval (I09).
 	m.gates = []DispatchGate{
@@ -69,16 +77,28 @@ func NewManager(deps Dependencies) *Manager {
 	return m
 }
 
-func (m *Manager) lockIteration(iterationID string) func() {
-	m.iterLocksMu.Lock()
-	mu, ok := m.iterLocks[iterationID]
-	if !ok {
-		mu = &sync.Mutex{}
-		m.iterLocks[iterationID] = mu
+func (m *Manager) lockIteration(ctx context.Context, iterationID string) (func(), error) {
+	return m.iterLocks.LockCtx(ctx, iterationID)
+}
+
+// nowOpening marks a claim's operation as being started, until the returned function is called.
+func (m *Manager) nowOpening(operationID string) func() {
+	m.openingMu.Lock()
+	m.opening[operationID]++
+	m.openingMu.Unlock()
+	return func() {
+		m.openingMu.Lock()
+		if m.opening[operationID]--; m.opening[operationID] <= 0 {
+			delete(m.opening, operationID)
+		}
+		m.openingMu.Unlock()
 	}
-	m.iterLocksMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+}
+
+func (m *Manager) isOpening(operationID string) bool {
+	m.openingMu.Lock()
+	defer m.openingMu.Unlock()
+	return m.opening[operationID] > 0
 }
 
 // RegisterGate appends a custom DispatchGate (e.g. time window, token budget, task cap, shared-dir).
@@ -232,7 +252,10 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 			m.onEnded(iterID, taskID)
 		}
 	}()
-	unlock := m.lockIteration(iterID)
+	unlock, err := m.lockIteration(ctx, iterID)
+	if err != nil {
+		return WakeResult{IterationID: iterID}, err
+	}
 	defer unlock()
 
 	result := WakeResult{
@@ -341,6 +364,7 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 
 		// 4. Launch isolated work sessions outside the SQLite transaction.
 		slotFreed := false
+		var unwritten []error
 		resolvedGrant := m.store.ResolveIterationGrant(ctx, iterID, cfg.GrantID, cfg.ScopeID, cfg.Purpose)
 		for _, item := range claimed {
 			attemptedTasks[item.claim.TaskID] = struct{}{}
@@ -366,7 +390,11 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 				MaxPromptRunes: cfg.MaxPromptRunes,
 				Actor:          actor,
 			}
-			started, startErr := m.starter.StartAttempt(ctx, startReq)
+			started, startErr := m.open(ctx, startReq)
+			if ctx.Err() != nil {
+				// Let go of in the middle. Nothing can be written down now: SettleClaims takes up what was begun.
+				return result, errors.Join(ctx.Err(), startErr)
+			}
 			if startErr != nil {
 				// No attempt was used up (no permission, no gateway): non-auth failures return to queued;
 				// authorization/confirmation-card errors route the task to human decisions.
@@ -378,7 +406,7 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 					nextStatus = domain.TaskBlocked
 					waitReason = "waiting_human_authorization"
 				}
-				_, _, _ = m.store.ReleaseDispatchClaim(
+				if _, _, err := m.store.ReleaseDispatchClaim(
 					ctx,
 					item.claim.ID,
 					store.ClaimStateFailed,
@@ -388,7 +416,10 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 					waitReason,
 					fmt.Sprintf("evt-claim-fail:%s:%s:c%d", iterID, item.claim.TaskID, item.claim.ClaimNo),
 					actor,
-				)
+				); err != nil {
+					// The slot stays taken until SettleClaims gives it back.
+					unwritten = append(unwritten, fmt.Errorf("start %s: %w; give its slot back: %w", item.claim.TaskID, startErr, err))
+				}
 				result.FailedStarts = append(result.FailedStarts, FailedStartItem{
 					TaskID:  item.claim.TaskID,
 					ClaimID: item.claim.ID,
@@ -406,7 +437,8 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 				started.Session.TopicID,
 			)
 			if markErr != nil {
-				return result, markErr
+				unwritten = append(unwritten, fmt.Errorf("%s was started: %w", item.claim.TaskID, markErr))
+				continue
 			}
 			if started.Session.State.IsTerminal() {
 				result.FailedStarts = append(result.FailedStarts, FailedStartItem{
@@ -430,10 +462,17 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 		}
 		result.ActiveAfter = len(afterClaims)
 
-		if !slotFreed || len(afterClaims) >= it.MaxConcurrency {
-			return result, nil
+		if len(unwritten) > 0 || !slotFreed || len(afterClaims) >= it.MaxConcurrency {
+			return result, errors.Join(unwritten...)
 		}
 	}
+}
+
+// open starts the attempt of a claim that is marked as being opened meanwhile.
+func (m *Manager) open(ctx context.Context, req execution.StartAttemptRequest) (*execution.StartAttemptResult, error) {
+	defer m.nowOpening(req.OperationID)()
+	defer progress.At(ctx, 0, "starting "+req.TaskID)()
+	return m.starter.StartAttempt(ctx, req)
 }
 
 type claimedTask struct {
@@ -627,10 +666,8 @@ func (m *Manager) selectCandidateWithGates(
 	approvedAgents map[string]struct{},
 	gates []DispatchGate,
 ) (roles.SelectionResult, []BlockedItem, error) {
-	states := make(map[string]roles.AgentAvailability, len(baseStates))
-	for k, v := range baseStates {
-		states[k] = v
-	}
+	self := it.ID + "/" + task.ID
+	states := roles.For(self, baseStates)
 	var blocked []BlockedItem
 
 	for i := range workerCandidates {
@@ -659,8 +696,22 @@ func (m *Manager) selectCandidateWithGates(
 		}
 	}
 
-	sel, err := roles.SelectCandidate(workerCandidates, states, approvedAgents)
-	return sel, blocked, err
+	for {
+		sel, err := roles.SelectOrTry(workerCandidates, states, approvedAgents)
+		id := sel.Candidate.AgentID
+		if err != nil || !states[id].Trial || m.trial == nil {
+			return sel, blocked, err
+		}
+		if ok, err := m.trial(ctx, id, it.ID, task.ID); err != nil {
+			return sel, blocked, err
+		} else if ok {
+			st := baseStates[id]
+			st.Holder = self // out for the next job of this round
+			baseStates[id] = st
+			return sel, blocked, nil
+		}
+		states[id] = roles.AgentAvailability{Status: roles.AgentUnavailable, Reason: "on_trial"}
+	}
 }
 
 func (m *Manager) loadAgentStates(
@@ -779,12 +830,14 @@ func (m *Manager) FinishAttempt(ctx context.Context, ev execution.AttemptFinishe
 	}
 	if it.Status == domain.IterationTerminated {
 		if claim, cErr := m.store.GetActiveDispatchClaimByTask(ctx, ev.IterationID, ev.TaskID); cErr == nil {
-			_, _, _ = m.store.ReleaseDispatchClaim(
+			if _, _, err := m.store.ReleaseDispatchClaim(
 				ctx, claim.ID, store.ClaimStateReleased, "iteration_terminated", "",
 				domain.TaskCancelled, "iteration_terminated",
 				fmt.Sprintf("evt-claim-term:%s:%s:a%d", ev.IterationID, ev.TaskID, ev.AttemptNo),
 				"plugin:iteration",
-			)
+			); err != nil {
+				return "", err
+			}
 		}
 		return "iteration_terminated_ignored", nil
 	}
@@ -918,9 +971,38 @@ func (m *Manager) RecoverClaims(ctx context.Context) (RecoverReport, error) {
 	return report, nil
 }
 
+// claimSettles is how old a claim without a session is when a sweep looks into it. Whoever took it may be about to start.
+const claimSettles = 10 * time.Second
+
+// SettleClaims takes up the claims of one iteration whose start was cut off, or whose end could not be written down,
+// while the plugin went on running: the session is there and is bound to its slot, or it is not and the slot is free
+// again. Until then such a claim holds a slot, and its task reads as running, with nobody at work.
+func (m *Manager) SettleClaims(ctx context.Context, iterationID string) error {
+	claims, err := m.store.ListActiveDispatchClaims(ctx, iterationID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range claims {
+		if c.State != store.ClaimStateClaimed || m.isOpening(c.OperationID) || m.store.NowMs()-c.UpdatedAt < claimSettles.Milliseconds() {
+			continue
+		}
+		if err := m.reconcileClaim(ctx, c, &RecoverReport{}); err != nil {
+			errs = append(errs, fmt.Errorf("slot of %s: %w", c.TaskID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (m *Manager) reconcileClaim(ctx context.Context, claim store.DispatchClaim, report *RecoverReport) error {
-	unlock := m.lockIteration(claim.IterationID)
+	unlock, err := m.lockIteration(ctx, claim.IterationID)
+	if err != nil {
+		return err
+	}
 	defer unlock()
+	if m.isOpening(claim.OperationID) {
+		return nil
+	}
 
 	// Re-read active claims under the iteration lock so an in-flight Wake/StartAttempt
 	// claim is never mistaken for a pre-crash leftover.
@@ -983,10 +1065,11 @@ func (m *Manager) reconcileClaim(ctx context.Context, claim store.DispatchClaim,
 		if sessErr != nil {
 			return sessErr
 		}
+		// First what the start would have written, whatever has become of the session since: the task runs in this slot.
+		if claim, err = m.store.MarkDispatchClaimDispatched(ctx, claim.ID, sess.AttemptNo, sess.TopicID); err != nil {
+			return err
+		}
 		if !sess.State.IsTerminal() {
-			if _, err := m.store.MarkDispatchClaimDispatched(ctx, claim.ID, sess.AttemptNo, sess.TopicID); err != nil {
-				return err
-			}
 			report.ClaimsReattached++
 			return nil
 		}
@@ -1026,9 +1109,6 @@ func (m *Manager) releaseClaimForTerminalSession(
 	report *RecoverReport,
 ) error {
 	if m.keepFailedClaims && sess.State == store.SessionStateFailed {
-		if _, err := m.store.MarkDispatchClaimDispatched(ctx, claim.ID, sess.AttemptNo, sess.TopicID); err != nil {
-			return err
-		}
 		report.ClaimsReattached++
 		return nil
 	}

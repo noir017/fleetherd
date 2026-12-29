@@ -15,7 +15,10 @@ import (
 )
 
 // permits is what the gateway keeps about permissions.
-type permits struct{ all []gatewayplugin.ScopeGrant }
+type permits struct {
+	all     []gatewayplugin.ScopeGrant
+	revoked func(grantID string)
+}
 
 func (p *permits) give(q gatewayplugin.RequestScopeGrantParams) gatewayplugin.ScopeGrant {
 	g := gatewayplugin.ScopeGrant{GrantID: fmt.Sprintf("g%d", len(p.all)+1), ScopeID: q.ScopeID, Host: q.Host, Roots: q.Roots, Agents: q.Agents, Purposes: q.Purposes}
@@ -57,6 +60,9 @@ func (p *permits) serve(a *App) {
 		for i := range p.all {
 			if p.all[i].GrantID == q.GrantID {
 				p.all[i].RevokedAt = 1
+				if p.revoked != nil {
+					p.revoked(q.GrantID)
+				}
 			}
 		}
 		return gatewayplugin.RevokeScopeGrantResult{GrantID: q.GrantID, Revoked: true}, nil

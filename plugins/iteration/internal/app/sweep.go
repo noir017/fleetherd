@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/progress"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 )
@@ -111,6 +113,7 @@ func (a *App) sweepLoop(ctx context.Context) {
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
 	for {
+		a.background().letGo(a.logLetGo) // before anything that may itself have to wait for what is stuck
 		a.nudgeAll()
 		a.keepHouse()
 		select {
@@ -130,12 +133,17 @@ func (a *App) nudge(iterationID string) {
 	a.background().do("iteration:"+iterationID, func(ctx context.Context) { a.advanceIteration(ctx, iterationID) })
 }
 
+// nudgePatience: the loop that lets go of stuck work must not wait for the database behind that work.
+const nudgePatience = 10 * time.Second
+
 func (a *App) nudgeAll() {
 	st, err := a.Store()
 	if err != nil {
 		return
 	}
-	ids, err := st.ListIterationIDsByStatus(a.background().context(), domain.IterationRunning)
+	ctx, cancel := context.WithTimeout(a.background().context(), nudgePatience)
+	defer cancel()
+	ids, err := st.ListIterationIDsByStatus(ctx, domain.IterationRunning)
 	if err != nil {
 		a.logSweepError("sweep", err)
 		return
@@ -145,11 +153,14 @@ func (a *App) nudgeAll() {
 	}
 }
 
+// advanceIteration takes one step after the other. One that gets nowhere is let go of, and the next has its turn all the
+// same; what it had begun is on record, and the next sweep takes it up there.
 func (a *App) advanceIteration(ctx context.Context, iterationID string) {
 	st, err := a.Store()
 	if err != nil {
 		return
 	}
+	end := progress.Clock() + advanceLimit
 	for _, step := range orderedSweepSteps() {
 		if ctx.Err() != nil || a.background().held(iterationID) {
 			return
@@ -159,8 +170,34 @@ func (a *App) advanceIteration(ctx context.Context, iterationID string) {
 		if err != nil || it.Status != domain.IterationRunning {
 			return
 		}
-		a.logSweepError(step.name+" "+iterationID, step.fn(ctx, a, it))
+		where := step.name + " " + iterationID
+		a.logSweepError(where, a.background().guard(ctx, where, progress.Ordinary, end-progress.Clock(), func(ctx context.Context) error {
+			return step.fn(ctx, a, it)
+		}))
 	}
+}
+
+// The most one job may take in all, and in one place that has no limit of its own (progress.At). Calls to the gateway
+// have theirs, git and the person's own commands half an hour each; the rest takes seconds.
+const (
+	advanceLimit = 45 * time.Minute
+	taskLimit    = 4 * time.Hour
+	taskPlace    = time.Hour // behind the landings of other tasks in the same repository
+)
+
+func jobLimits(key string) (place, total time.Duration) {
+	if strings.HasPrefix(key, "iteration:") {
+		return advanceLimit, advanceLimit // its steps are watched one by one
+	}
+	return taskPlace, taskLimit
+}
+
+func (a *App) logLetGo(what, where string, after time.Duration, gone bool) {
+	how := "stopped; the next sweep takes it up"
+	if !gone {
+		how = "told to stop and did not; going on without it"
+	}
+	_, _ = fmt.Fprintf(a.logger, "[%s] %s got nowhere for %s and was %s. It was at: %s\n", version.PluginID, what, after.Round(time.Second), how, where)
 }
 
 // hold keeps an iteration from beginning anything until release is called, so that nothing starts under a new
@@ -234,12 +271,96 @@ type background struct {
 	closed   bool
 	lastErr  map[string]string
 	holds    map[string]int // iterations that are being changed
+	watched  map[*watchedJob]struct{}
+}
+
+// watchedJob is a piece of work that is let go of when it gets nowhere. All fields but gaveUp are guarded by background.mu.
+type watchedJob struct {
+	what   string
+	track  *progress.Tracker
+	cancel context.CancelFunc
+	began  time.Duration // by progress.Clock
+	total  time.Duration
+	where  string // it was cut off here; "" while it goes on
+	gaveUp chan struct{}
+}
+
+// guard runs fn and waits for it, though not for ever: letGo cuts it off when it has been in one place, or at it in
+// all, for too long. One that does not even stop then is left behind. Its context has ended, so it can write nothing and
+// ask the gateway for nothing any more, and may be done anew beside it.
+func (b *background) guard(ctx context.Context, what string, place, total time.Duration, fn func(context.Context) error) error {
+	if b.inline {
+		return fn(ctx)
+	}
+	own, cancel := context.WithCancel(ctx)
+	defer cancel()
+	own, track := progress.Track(own, what, place)
+	job := &watchedJob{what: what, track: track, cancel: cancel, began: progress.Clock(), total: total, gaveUp: make(chan struct{})}
+	b.mu.Lock()
+	if b.watched == nil {
+		b.watched = map[*watchedJob]struct{}{}
+	}
+	b.watched[job] = struct{}{}
+	b.mu.Unlock()
+	done := make(chan error, 1)
+	b.wg.Add(1)
+	go func() {
+		defer b.wg.Done()
+		done <- fn(own)
+	}()
+	select {
+	case err := <-done:
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.watched, job)
+		if job.where != "" {
+			return fmt.Errorf("let go of at: %s", job.where)
+		}
+		return err
+	case <-job.gaveUp:
+		return fmt.Errorf("left behind at: %s", job.where)
+	}
+}
+
+// letGo cuts off the jobs that get nowhere, and leaves behind those it cut off the last time and that are still there.
+// The sweep calls it.
+func (b *background) letGo(log func(what, where string, after time.Duration, gone bool)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for job := range b.watched {
+		if job.where != "" {
+			log(job.what, job.where, progress.Clock()-job.began, false)
+			delete(b.watched, job)
+			close(job.gaveUp)
+			continue
+		}
+		where, stayed, overdue := job.track.Overdue()
+		if in := progress.Clock()-job.began; in > job.total {
+			stayed, overdue = in, true
+		}
+		if overdue {
+			job.where = where
+			job.cancel()
+			log(job.what, where, stayed, true)
+		}
+	}
 }
 
 type backgroundJob struct {
 	fn      func(context.Context)
 	running bool
 	again   bool
+	since   time.Duration // progress.Clock when the run that is going began
+}
+
+// runningFor is how long the job of this key has been running, 0 when it is not.
+func (b *background) runningFor(key string) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if job := b.jobs[key]; job != nil && job.running {
+		return progress.Clock() - job.since
+	}
+	return 0
 }
 
 func (a *App) background() *background {
@@ -331,11 +452,12 @@ func (b *background) run(key string) {
 			b.mu.Unlock()
 			return
 		}
-		job.running, job.again = true, false
+		job.running, job.again, job.since = true, false, progress.Clock()
 		fn, ctx := job.fn, b.ctx
 		b.mu.Unlock()
 
-		fn(ctx)
+		place, total := jobLimits(key)
+		_ = b.guard(ctx, key, place, total, func(ctx context.Context) error { fn(ctx); return nil })
 
 		b.mu.Lock()
 		if !job.again {
@@ -411,7 +533,7 @@ func (b *background) track(fn func(context.Context)) bool {
 	ctx := b.ctx
 	go func() {
 		defer b.wg.Done()
-		fn(ctx)
+		_ = b.guard(ctx, "a call", taskPlace, taskLimit, func(ctx context.Context) error { fn(ctx); return nil })
 	}()
 	return true
 }

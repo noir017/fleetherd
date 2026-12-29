@@ -127,7 +127,7 @@ func (h *appRecoveryHooks) RecordAgentHealth(ctx context.Context, obs recovery.H
 	if err != nil {
 		return store.AgentHealthRecord{}, err
 	}
-	return recMgr.RecordAgentHealth(ctx, obs)
+	return recMgr.HearFromGateway(ctx, obs)
 }
 
 func (h *appRecoveryHooks) TickRecovery(ctx context.Context, iterationID string, approvedAgents map[string]struct{}) (*recovery.RecoveryTickResult, error) {

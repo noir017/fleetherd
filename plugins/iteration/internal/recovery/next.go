@@ -25,7 +25,7 @@ const (
 
 // Plan says what follows one kind of failure. The steps are taken in order, each until it is used up.
 type Plan struct {
-	Retries  int  // a new session with the same agent, after a wait that doubles
+	Retries  int  // a new session with the same agent, after a wait that doubles. With Benched, failures count per agent
 	Soon     bool // ... without the wait: the trouble is that session's, not the agent's
 	Handover bool // the next candidate who has not had this job yet, in the same directory
 	Benched  bool // the agent is out for other jobs too, until its cooldown is over
@@ -37,6 +37,8 @@ type Plan struct {
 var plans = map[FailureClass]Plan{
 	// The network, or a service that is down or overloaded.
 	ClassTransient: {Retries: 3, Handover: true, Benched: true, Last: LastWait},
+	// Not a sign of life until the gateway gave up on it, which takes ten minutes, or half an hour with a command open.
+	ClassSilent: {Retries: 1, Handover: true, Benched: true, Last: LastWait},
 	// The agent's program failed or said something nobody here knows: maybe temporary, maybe not. After so many failures
 	// in a row the next job does not start with that agent either.
 	ClassAgentError: {Retries: 3, Handover: true, Benched: true, Last: LastManager},

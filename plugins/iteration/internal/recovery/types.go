@@ -21,6 +21,7 @@ type FailureClass string
 
 const (
 	ClassTransient        FailureClass = "transient"
+	ClassSilent           FailureClass = "silent"
 	ClassAgentError       FailureClass = "agent_error"
 	ClassSessionBroken    FailureClass = "session_broken"
 	ClassNoResult         FailureClass = "no_result"
@@ -76,26 +77,18 @@ type Classification struct {
 
 // Policy holds the waiting times. How often something is tried is in next.go.
 type Policy struct {
-	InitialBackoff             time.Duration
-	MaxBackoff                 time.Duration
-	QuotaCooldownDefault       time.Duration
-	UnavailableCooldownDefault time.Duration
-	RecoveryCheckIntervals     []time.Duration
+	InitialBackoff time.Duration
+	MaxBackoff     time.Duration
+	// RecoveryCheckIntervals are the rests of an agent that is out, one after the other; the last is taken from then on.
+	RecoveryCheckIntervals []time.Duration
 }
 
 // DefaultPolicy returns bounded, non-tight-polling defaults for I28/I29.
 func DefaultPolicy() Policy {
 	return Policy{
-		InitialBackoff:             30 * time.Second,
-		MaxBackoff:                 15 * time.Minute,
-		QuotaCooldownDefault:       15 * time.Minute,
-		UnavailableCooldownDefault: 5 * time.Minute,
-		RecoveryCheckIntervals: []time.Duration{
-			5 * time.Minute,
-			15 * time.Minute,
-			30 * time.Minute,
-			60 * time.Minute,
-		},
+		InitialBackoff:         30 * time.Second,
+		MaxBackoff:             15 * time.Minute,
+		RecoveryCheckIntervals: []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour},
 	}
 }
 
@@ -106,12 +99,6 @@ func (p Policy) normalized() Policy {
 	}
 	if p.MaxBackoff < p.InitialBackoff {
 		p.MaxBackoff = max(def.MaxBackoff, p.InitialBackoff)
-	}
-	if p.QuotaCooldownDefault <= 0 {
-		p.QuotaCooldownDefault = def.QuotaCooldownDefault
-	}
-	if p.UnavailableCooldownDefault <= 0 {
-		p.UnavailableCooldownDefault = def.UnavailableCooldownDefault
 	}
 	if len(p.RecoveryCheckIntervals) == 0 {
 		p.RecoveryCheckIntervals = def.RecoveryCheckIntervals
@@ -150,6 +137,8 @@ type HealthObservation struct {
 	Status        string `json:"status,omitempty"` // available | quota_exhausted | unavailable
 	Reason        string `json:"reason,omitempty"`
 	CooldownUntil int64  `json:"cooldownUntil,omitempty"`
+	// QuotaSeenAt is of when the gateway knows that there is quota left; 0 when it cannot read this agent's quota.
+	QuotaSeenAt int64 `json:"quotaSeenAt,omitempty"`
 }
 
 // HealthProbe is the read-only seam for a future gateway agents.health capability.

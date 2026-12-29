@@ -162,6 +162,25 @@ func TestARefusalIsNotUnsure(t *testing.T) {
 	}
 }
 
+// An opening that another call overtook came to nothing, and its operation id is used up. It is asked for anew.
+func TestAnOpeningThatWasOvertakenIsAskedForAnew(t *testing.T) {
+	for reason, refuse := range map[string]error{
+		"closed":     gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "denied", json.RawMessage(`{"reason":"topic_closed"}`)),
+		"withdrawn":  gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "denied", json.RawMessage(`{"reason":"confirmation_withdrawn"}`)),
+		"going down": gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "the gateway is restarting", nil),
+	} {
+		ctx, _, g, o := setup(t)
+		g.refuse = refuse
+		if _, err := o.Open(ctx, "it", brief); !errors.Is(err, ErrUnsure) {
+			t.Fatalf("%s: %v", reason, err)
+		}
+		g.refuse = nil
+		if got, err := o.Settle(ctx, "k"); err != nil || got.TopicID != "topic-k" || !slices.Equal(g.opens, []string{"op", "op:o2"}) {
+			t.Fatalf("%s: %+v %v %v", reason, got, err, g.opens)
+		}
+	}
+}
+
 func TestTheBriefIsSentWholeUnderThePermissionOfNow(t *testing.T) {
 	ctx, st, g, o := setup(t)
 	if _, err := o.Open(ctx, "it", brief); err != nil {
@@ -180,14 +199,14 @@ func TestTheBriefIsSentWholeUnderThePermissionOfNow(t *testing.T) {
 
 	// Each under an operation id of its own, and not for ever.
 	var last error
-	for range maxBriefs {
+	for range MaxBriefs {
 		_, last = o.Redeliver(ctx, "k", "topic-k", "Cut off.")
 	}
 	ids := map[string]bool{}
 	for _, s := range g.sent {
 		ids[s.OperationID] = true
 	}
-	if !errors.Is(last, ErrTooOften) || len(g.sent) != maxBriefs || len(ids) != maxBriefs {
+	if !errors.Is(last, ErrTooOften) || len(g.sent) != MaxBriefs || len(ids) != MaxBriefs {
 		t.Fatalf("%d sent under %d ids, then %v", len(g.sent), len(ids), last)
 	}
 }

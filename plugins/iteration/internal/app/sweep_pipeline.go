@@ -36,7 +36,7 @@ func sweepSessions(ctx context.Context, a *App, it domain.Iteration) error {
 		errs = append(errs, mgr.ReconcileIteration(ctx, it.ID))
 	}
 	if mgr, err := a.SchedulerManager(); err == nil {
-		errs = append(errs, mgr.AdoptRunning(ctx, it.ID))
+		errs = append(errs, mgr.SettleClaims(ctx, it.ID), mgr.AdoptRunning(ctx, it.ID))
 	}
 	return errors.Join(errs...)
 }

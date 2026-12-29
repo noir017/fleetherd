@@ -93,6 +93,12 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 	leftover := false
 	if existing, err := m.store.GetWorktreeByAttempt(ctx, in.IterationID, in.TaskID, in.AttemptNo); err == nil {
 		if existing.Status == store.WorktreeStatusActive {
+			// Nor is it made anew under the same name: what is there may be all that is left of the work.
+			if ok, err := m.InPlace(ctx, existing); err != nil {
+				return store.TaskWorktree{}, err
+			} else if !ok {
+				return store.TaskWorktree{}, fmt.Errorf("%w: %s is not the worktree that was made there any more", ErrUnsafeWorktreePath, existing.WorktreeAbs)
+			}
 			return existing, nil
 		}
 		leftover = existing.Status == store.WorktreeStatusCreating
@@ -197,6 +203,28 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 	}
 	wt.Status = store.WorktreeStatusActive
 	return wt, nil
+}
+
+// InPlace reports whether wt is still where it was made. The agent before may have put a link in its place, or taken the
+// repository out of it: whoever goes on there would work in somebody else's files.
+func (m *Manager) InPlace(ctx context.Context, wt store.TaskWorktree) (bool, error) {
+	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{Host: wt.Host, Root: wt.RepoRoot})
+	if err != nil {
+		return false, fmt.Errorf("open workspace: %w", err)
+	}
+	defer func() {
+		_, _ = m.ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host})
+	}()
+	res, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef, Host: opened.Host, Cwd: wt.WorktreeRel, Args: []string{"rev-parse", "--show-toplevel"},
+	})
+	var refused *gatewayplugin.RPCError
+	if err != nil && (topicsclient.IsUnsure(err) || !errors.As(err, &refused)) {
+		return false, fmt.Errorf("look at the worktree %s: %w", wt.WorktreeRel, err)
+	}
+	// Refused, it leads out of the repository; git names the directory it is really in.
+	return err == nil && res.ExitCode != nil && *res.ExitCode == 0 &&
+		strings.HasSuffix(strings.TrimSpace(res.Stdout), "/"+wt.WorktreeRel), nil
 }
 
 // removeWorktreeDir removes a worktree of ours; the second --force is for one git had not finished making.

@@ -38,6 +38,8 @@ registerListAction({
 export function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
   switch (item.kind) {
     case 'grant_reauth':
+    case 'stray_files':
+    case 'held_session':
       return [];
     case 'landing_hold':
       return item.blockingReason === 'check_failed' ? dedupeWaitReasons([item.detail], t) : [];
@@ -63,6 +65,7 @@ export function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): s
     case 'permission':
       return t('dec.oneLine.permission');
     case 'blocked':
+      if (!item.taskId) return t('dec.oneLine.blocked_iteration');
       return t('dec.oneLine.blocked', { task: item.taskTitle || item.taskId || '' });
     case 'grant_reauth':
       return item.summary === 'scope_grant_revoked'
@@ -72,6 +75,12 @@ export function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): s
       return t('dec.oneLine.suggestion', {
         plugin: item.callerPluginId || '',
         title: item.summary || '',
+      });
+    case 'stray_files':
+      return t('dec.oneLine.stray_files', { session: item.summary, dir: item.blockingDir || '' });
+    case 'held_session':
+      return t(item.summary === 'taken_over' ? 'dec.oneLine.session_taken_over' : 'dec.oneLine.session_paused', {
+        task: item.taskTitle || item.taskId || '',
       });
     case 'landing_hold':
       return landingHoldText(
@@ -250,6 +259,7 @@ registerPage({
           `;
 
         case 'permission':
+        case 'held_session':
           return ui.html`
             ${item.topicId
               ? ui.html`
@@ -258,7 +268,7 @@ registerPage({
                     class="fh-btn fh-btn--primary"
                     @click=${() => void sdk.openTopic(item.topicId!)}
                   >
-                    ${t('dec.action.openCard')}
+                    ${t(item.kind === 'permission' ? 'dec.action.openCard' : 'dec.action.openHeld')}
                   </button>
                 `
               : ui.nothing}
@@ -268,6 +278,13 @@ registerPage({
           `;
 
         case 'blocked':
+          if (!item.taskId) {
+            return ui.html`
+              <button type="button" class="fh-btn fh-btn--primary" @click=${jump}>
+                ${t('dec.action.openIteration')}
+              </button>
+            `;
+          }
           return ui.html`
             <button
               type="button"
@@ -331,6 +348,23 @@ registerPage({
                 })}
             >
               ${t('dec.action.dismissSuggestion')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
+
+        case 'stray_files':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.decisions.stray.seen', { requestId: item.requestId });
+                })}
+            >
+              ${t('dec.action.straySeen')}
             </button>
             <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
               ${t('dec.action.openIteration')}
@@ -501,7 +535,8 @@ registerPage({
                                   tone:
                                     item.kind === 'permission' ||
                                     item.kind === 'blocked' ||
-                                    item.kind === 'landing_hold'
+                                    item.kind === 'landing_hold' ||
+                                    item.kind === 'stray_files'
                                       ? 'warn'
                                       : 'accent',
                                 })}
@@ -511,7 +546,7 @@ registerPage({
                             </div>
                             <p class="d2c-card-body"><strong>${oneLinePrompt(item, t)}</strong></p>
                             ${whyLines(item, t).map((line) => ui.html`<p class="d2c-section-sub">${line}</p>`)}
-                            ${item.kind === 'landing_hold' && item.reasons && item.reasons.length > 0
+                            ${(item.kind === 'landing_hold' || item.kind === 'stray_files') && item.reasons && item.reasons.length > 0
                               ? ui.html`<p class="d2c-section-sub">${t('hold.files', { files: item.reasons.join(', ') })}</p>`
                               : ui.nothing}
                             <div class="d2c-actions">${renderItemActions(item)}</div>

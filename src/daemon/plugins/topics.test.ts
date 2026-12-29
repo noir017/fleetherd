@@ -561,6 +561,19 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     expect(h.fake.cards[2]!.edits.at(-1)?.buttons).toEqual([]);
     h.manager.onButton(makeButtonClick(start.id));
     expect(h.openCalls).toHaveLength(1);
+
+    // The same for a message: asked for under the one that is gone, then sent under the new one.
+    const topicId = h.store.findManaged('alpha', 'check')!.conversationId;
+    const send = (operationId: string, grantId: string) => {
+      const sending = h.callAs('alpha', TOPICS_METHODS.send, { operationId, topicId, text: 'go on', grantId });
+      sending.catch(() => {});
+      return sending;
+    };
+    const asked = send('op-5', 'old');
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(4));
+    await send('op-6', 'new');
+    await expect(asked).rejects.toMatchObject({ data: { reason: 'confirmation_withdrawn' } });
+    expect(h.fake.cards[3]!.edits.at(-1)?.buttons).toEqual([]);
   });
 
   it('B16: refuses launch when confirmation channel lacks button capability (failure to ask never becomes yes)', async () => {

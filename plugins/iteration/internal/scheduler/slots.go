@@ -40,10 +40,13 @@ func (m *Manager) StartInSlot(ctx context.Context, req execution.StartAttemptReq
 	if err != nil {
 		return nil, err
 	}
-	res, err := m.starter.StartAttempt(ctx, req)
+	res, err := m.open(ctx, req)
+	if ctx.Err() != nil {
+		return nil, errors.Join(ctx.Err(), err) // SettleClaims takes up what was begun
+	}
 	if err != nil {
-		if ctx.Err() == nil {
-			_, _, _ = m.store.ReleaseDispatchClaim(ctx, claim.ID, store.ClaimStateFailed, "start_failed", err.Error(), "", "", "", "plugin:iteration")
+		if _, _, rErr := m.store.ReleaseDispatchClaim(ctx, claim.ID, store.ClaimStateFailed, "start_failed", err.Error(), "", "", "", "plugin:iteration"); rErr != nil {
+			return nil, fmt.Errorf("%w; give its slot back: %w", err, rErr)
 		}
 		return nil, err
 	}
@@ -78,7 +81,10 @@ func (s SlotStarter) TakeSlot(ctx context.Context, req execution.StartAttemptReq
 }
 
 func (m *Manager) takeSlot(ctx context.Context, req execution.StartAttemptRequest) (store.DispatchClaim, error) {
-	unlock := m.lockIteration(req.IterationID)
+	unlock, err := m.lockIteration(ctx, req.IterationID)
+	if err != nil {
+		return store.DispatchClaim{}, err
+	}
 	defer unlock()
 	it, err := m.store.GetIteration(ctx, req.IterationID)
 	if err != nil {
@@ -151,7 +157,11 @@ func (m *Manager) AdoptRunning(ctx context.Context, iterationID string) error {
 }
 
 func (m *Manager) adopt(ctx context.Context, sess store.AttemptSession) error {
-	defer m.lockIteration(sess.IterationID)()
+	unlock, err := m.lockIteration(ctx, sess.IterationID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	task, err := m.store.GetTask(ctx, sess.IterationID, sess.TaskID)
 	if err != nil || task.Status != domain.TaskRunning {
 		return err

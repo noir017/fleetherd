@@ -53,6 +53,7 @@ func (w *landingWorkspaceAdapter) Exec(
 	if params.TimeoutMs == 0 {
 		params.TimeoutMs = workspaceclient.MaxExecTimeoutMs
 	}
+	defer workspaceclient.Doing(ctx, params.TimeoutMs, "running a command")()
 	return w.plug.WorkspaceExec(ctx, params, workspaceclient.CallTimeout(params.TimeoutMs))
 }
 

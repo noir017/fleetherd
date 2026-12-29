@@ -785,6 +785,12 @@ export class TurnRunner {
     return asking.batch;
   }
 
+  /** Whether a turn is running whose prompt the agent has. */
+  isPrompted(conversationId: ConversationId): boolean {
+    const agent = this.asking.get(conversationId)?.agent;
+    return agent !== undefined && agent.turnNotStarted?.() !== true;
+  }
+
   private async driveTurn(
     conversationId: ConversationId,
     own: InboundMessage[],

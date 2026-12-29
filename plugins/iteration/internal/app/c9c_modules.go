@@ -136,6 +136,7 @@ func (a *App) RetrospectiveManager() (*retrospective.Manager, error) {
 		Triggers:     &pluginRetroTriggersAdapter{app: a},
 		Scheduler:    nudgeWaker{a},
 		Availability: retrospective.AvailabilityFunc(a.agentAvailabilityStates),
+		Authorized:   a.iterationAuthorized,
 	})
 	return a.setService("c9c.retrospective", mgr).(*retrospective.Manager), nil
 }

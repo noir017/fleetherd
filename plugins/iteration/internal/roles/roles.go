@@ -121,6 +121,13 @@ type AgentAvailability struct {
 	Status         AgentStatus
 	ActiveSessions int
 	Reason         string
+	// Trial: its last failure is not followed by anything handed in yet. One job at a time finds out whether it is back.
+	Trial bool
+	// Holder is that job, "iteration/task", while it is at it. For any other the agent is out.
+	Holder string
+	// Early, with Trial and a Status that says it is out: it still rests, but since then it may be tried when nobody else
+	// can work (SelectOrTry).
+	Early int64
 }
 
 // SkippedCandidate records why a higher-priority candidate was passed over.
@@ -135,6 +142,38 @@ type SelectionResult struct {
 	Skipped   []SkippedCandidate   `json:"skipped,omitempty"`
 }
 
+// For returns states as the job self, "iteration/task", finds them: an agent whose trial another job has is out for it.
+func For(self string, states map[string]AgentAvailability) map[string]AgentAvailability {
+	out := make(map[string]AgentAvailability, len(states))
+	for id, st := range states {
+		if st.Trial && st.Holder != "" && st.Holder != self {
+			st = AgentAvailability{Status: AgentUnavailable, Reason: "on_trial"}
+		}
+		out[id] = st
+	}
+	return out
+}
+
+// Able reports whether c may be chosen and is not out; reason says why not.
+func Able(c domain.RoleCandidate, states map[string]AgentAvailability, approvedAgents map[string]struct{}) (reason string, ok bool) {
+	if approvedAgents != nil {
+		if _, ok := approvedAgents[c.AgentID]; !ok {
+			return "unapproved", false
+		}
+	}
+	st := states[c.AgentID]
+	switch st.Status {
+	case "", AgentAvailable, AgentBusy:
+		return "", true
+	case AgentQuotaExhausted, AgentUnavailable:
+		if st.Reason != "" {
+			return st.Reason, false
+		}
+		return string(st.Status), false
+	}
+	return "unknown_status", false
+}
+
 // SelectCandidate chooses the highest-priority selectable candidate.
 // Pure priority rule: a busy primary candidate is STILL selected (same agent may run
 // concurrent sessions up to the iteration's max_concurrency). Selection falls through to
@@ -144,45 +183,39 @@ func SelectCandidate(
 	states map[string]AgentAvailability,
 	approvedAgents map[string]struct{},
 ) (SelectionResult, error) {
-	if len(candidates) == 0 {
-		return SelectionResult{}, ErrNoAvailableCandidate
-	}
 	var skipped []SkippedCandidate
 	for _, c := range candidates {
-		if approvedAgents != nil {
-			if _, ok := approvedAgents[c.AgentID]; !ok {
-				skipped = append(skipped, SkippedCandidate{
-					AgentID: c.AgentID,
-					Reason:  "unapproved",
-				})
-				continue
-			}
+		reason, ok := Able(c, states, approvedAgents)
+		if ok {
+			return SelectionResult{Candidate: c, Skipped: skipped}, nil
 		}
-		st, hasState := states[c.AgentID]
-		if !hasState || st.Status == "" {
-			st.Status = AgentAvailable
-		}
-		switch st.Status {
-		case AgentAvailable, AgentBusy:
-			return SelectionResult{
-				Candidate: c,
-				Skipped:   skipped,
-			}, nil
-		case AgentQuotaExhausted:
-			reason := st.Reason
-			if reason == "" {
-				reason = string(AgentQuotaExhausted)
-			}
-			skipped = append(skipped, SkippedCandidate{AgentID: c.AgentID, Reason: reason})
-		case AgentUnavailable:
-			reason := st.Reason
-			if reason == "" {
-				reason = string(AgentUnavailable)
-			}
-			skipped = append(skipped, SkippedCandidate{AgentID: c.AgentID, Reason: reason})
-		default:
-			skipped = append(skipped, SkippedCandidate{AgentID: c.AgentID, Reason: "unknown_status"})
-		}
+		skipped = append(skipped, SkippedCandidate{AgentID: c.AgentID, Reason: reason})
 	}
 	return SelectionResult{Skipped: skipped}, ErrNoAvailableCandidate
+}
+
+// SelectOrTry is SelectCandidate for work that has to be done by somebody: with every candidate resting, the one that may
+// be tried first is taken, before its rest is over.
+func SelectOrTry(
+	candidates []domain.RoleCandidate,
+	states map[string]AgentAvailability,
+	approvedAgents map[string]struct{},
+) (SelectionResult, error) {
+	res, err := SelectCandidate(candidates, states, approvedAgents)
+	if err == nil {
+		return res, nil
+	}
+	var first domain.RoleCandidate
+	for _, c := range candidates {
+		if reason, _ := Able(c, states, approvedAgents); reason == "unapproved" || states[c.AgentID].Early == 0 {
+			continue
+		}
+		if first.AgentID == "" || states[c.AgentID].Early < states[first.AgentID].Early {
+			first = c
+		}
+	}
+	if first.AgentID == "" {
+		return res, err
+	}
+	return SelectionResult{Candidate: first, Skipped: res.Skipped}, nil
 }

@@ -11,7 +11,11 @@ import (
 
 // CallOff ends whatever a task has under way, because it does not count any more. Nobody is told that it failed.
 func (m *Manager) CallOff(ctx context.Context, iterationID, taskID, outcome, reason string) error {
-	defer m.lockTask(iterationID, taskID)()
+	unlock, err := m.lockTask(ctx, iterationID, taskID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	all, err := m.store.ListAttemptSessions(ctx, iterationID, taskID)
 	if err != nil || len(all) == 0 {
 		return err

@@ -45,7 +45,9 @@ type Dependencies struct {
 	PlanReview   *planreview.Manager
 	Starter      AttemptStarter
 	Availability AgentAvailabilityProvider
-	LeaseTTL     time.Duration
+	// Trial gives a job the one try of an agent that is on trial (roles.AgentAvailability); false: another has it.
+	Trial    func(ctx context.Context, agentID, iterationID, taskID string) (bool, error)
+	LeaseTTL time.Duration
 	// OnTaskAttemptSucceeded optionally chooses the next TaskStatus and waitReason
 	// when an execution attempt finishes with SessionStateSucceeded.
 	// If nil or returning "", defaults to TaskVerifying (or TaskPendingAccept when VerificationMode == VerifyNone).

@@ -108,6 +108,26 @@ func EvaluateAgentQuota(agentID string, rec *gatewayplugin.AgentHealthRecord, th
 	return snap
 }
 
+// quotaSeenAt is of when every pool of the agent is known to have something left: when it was read, or refilled since.
+// 0 when the gateway cannot read them.
+func quotaSeenAt(rec *gatewayplugin.AgentHealthRecord, nowMs int64) int64 {
+	if rec == nil || rec.QuotaStatus != gatewayplugin.AgentQuotaStatusKnown || len(rec.Quota) == 0 {
+		return 0
+	}
+	seen := int64(math.MaxInt64)
+	for _, p := range rec.Quota {
+		at := int64(0)
+		if p.ReadAt != nil {
+			at = *p.ReadAt
+		}
+		if p.ResetsAt != nil && *p.ResetsAt <= nowMs {
+			at = max(at, *p.ResetsAt)
+		}
+		seen = min(seen, at)
+	}
+	return seen
+}
+
 // EvaluateAgentHealth evaluates host reachability, cooldown, gateway availability, and quota threshold
 // into a recovery.HealthObservation and a DispatchGate denial code (empty when allowed).
 // Unknown host, availability, or quota readings are treated as available.
@@ -123,6 +143,7 @@ func EvaluateAgentHealth(
 		Available: true,
 		Status:    string(roles.AgentAvailable),
 	}
+	obs.QuotaSeenAt = quotaSeenAt(rec, nowMs)
 	if rec == nil {
 		obs.Reason = "unknown_treated_as_available"
 		return obs, "", quotaSnap

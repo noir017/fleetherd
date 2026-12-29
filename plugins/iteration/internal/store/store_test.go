@@ -299,3 +299,35 @@ func TestOpenWaitsForWhoeverIsInTheFile(t *testing.T) {
 	}
 	_ = st.Close()
 }
+
+// A transaction that reads first and then writes is refused on the spot while somebody else writes, unless it asked for
+// the write lock to begin with; then it waits, as everything else does.
+func TestATransactionWaitsWhileSomebodyElseWrites(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	st, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	other, err := sql.Open("sqlite", filepath.Join(dir, "store", "iteration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.SetMaxOpenConns(1)
+	if _, err := other.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { _, _ = other.Exec("COMMIT") })
+	if _, err := st.CreateIteration(ctx, domain.Iteration{ID: "it", Title: "it", Status: domain.IterationRunning}, "ev", "human"); err != nil {
+		t.Fatalf("it did not wait: %v", err)
+	}
+
+	// The driver drops a connection whose query was cut off. The next one is no different.
+	cut, cancel := context.WithCancel(ctx)
+	cancel()
+	_ = st.WithTx(cut, func(*sql.Tx) error { return nil })
+	if _, _, err := st.CreateTask(ctx, domain.Task{IterationID: "nowhere", ID: "T", Title: "T"}, "ev-t", "human"); err == nil {
+		t.Fatal("a task of no iteration was taken: foreign keys are off")
+	}
+}

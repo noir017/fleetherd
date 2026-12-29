@@ -367,6 +367,7 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		PlanReview:             planreview.NewManager(st),
 		Starter:                execMgr,
 		Availability:           scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
+		Trial:                  a.agentTrial,
 		OnTaskAttemptSucceeded: a.onTaskAttemptSucceeded,
 		KeepFailedClaims:       true,
 		OnEnded:                a.nudgeTask,
@@ -402,7 +403,7 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 			return scheduler.DenyIteration("paused_all", "everything is paused from the main topic"), nil
 		}
 		if a.leavesDirectory(ctx, st, gctx.Iteration.ID) {
-			return scheduler.DenyIteration("changing_directory", "what was begun in the directory before is being put back into the queue"), nil
+			return scheduler.DenyIteration(codeChangingDirectory, "what was begun in the directory before is being put back into the queue"), nil
 		}
 		return scheduler.AllowDecision(), nil
 	}))

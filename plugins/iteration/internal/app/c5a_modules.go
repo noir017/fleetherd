@@ -100,33 +100,19 @@ type executionDispatcher struct {
 }
 
 func (a *App) agentAvailabilityStates(ctx context.Context, _ string) (map[string]roles.AgentAvailability, error) {
-	st, err := a.Store()
+	mgr, err := a.RecoveryManager()
 	if err != nil {
 		return nil, err
 	}
-	records, err := st.ListAgentHealth(ctx)
+	return mgr.AgentStates(ctx)
+}
+
+func (a *App) agentTrial(ctx context.Context, agentID, iterationID, taskID string) (bool, error) {
+	mgr, err := a.RecoveryManager()
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	nowMs := time.Now().UnixMilli()
-	if a.opts.Now != nil {
-		nowMs = a.opts.Now().UnixMilli()
-	}
-	out := make(map[string]roles.AgentAvailability, len(records))
-	for _, rec := range records {
-		if rec.CooldownUntil > 0 && rec.CooldownUntil <= nowMs {
-			continue
-		}
-		status := roles.AgentStatus(rec.Status)
-		switch status {
-		case roles.AgentQuotaExhausted, roles.AgentUnavailable, roles.AgentBusy:
-			out[rec.AgentID] = roles.AgentAvailability{
-				Status: status,
-				Reason: rec.Reason,
-			}
-		}
-	}
-	return out, nil
+	return mgr.Trial(ctx, agentID, iterationID, taskID)
 }
 
 // RecoveryManager returns the singleton recovery.Manager wired to App stores and gateway clients.

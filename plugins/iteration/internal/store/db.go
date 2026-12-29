@@ -58,7 +58,7 @@ func Open(ctx context.Context, dataDir string, opts ...Options) (*Store, error) 
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite", dbPath+connOptions)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", dbPath, err)
 	}
@@ -93,6 +93,11 @@ func Open(ctx context.Context, dataDir string, opts ...Options) (*Store, error) 
 	}
 	return s, nil
 }
+
+// connOptions hold for every connection: the driver drops one whose query was cut off, and the next would be without them.
+// A transaction asks for the write lock at once: one that reads first and then writes is refused on the spot while
+// somebody else writes, however long busy_timeout is.
+const connOptions = "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(1)"
 
 func configurePragmas(ctx context.Context, db *sql.DB) error {
 	pragmas := []string{

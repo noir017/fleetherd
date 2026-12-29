@@ -2,10 +2,13 @@ package retrospective
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
 	"time"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -74,5 +77,63 @@ func TestARetrospectiveThatFailsIsRestedFrom(t *testing.T) {
 	}
 	if res, err := env.mgr.Trigger(ctx, TriggerRequest{IterationID: "it", TriggerKind: ReasonHuman}); err != nil || res.Action != "started" {
 		t.Fatalf("the person asks: %+v, %v; want it started at once", res, err)
+	}
+}
+
+// One that was cut off, by a restart or a permission that was taken back, is asked again soon; one that keeps being cut
+// off rests like any other that fails.
+func TestARetrospectiveThatWasCutOffIsAskedAgainSoon(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.seedIteration(t, "it", true)
+	for i := 1; i <= 10; i++ {
+		env.addTask(t, "it", fmt.Sprintf("T%d", i), domain.SourceGoal, domain.TaskAccepted, 0)
+	}
+	var at []time.Duration
+	began := env.now
+	for env.now.Sub(began) < 90*time.Minute {
+		res, err := env.mgr.Evaluate(ctx, TriggerRequest{IterationID: "it"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Action == "started" {
+			at = append(at, env.now.Sub(began))
+			run, err := env.st.GetRetrospectiveRun(ctx, "it", res.RunNo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
+				TopicID: run.TopicID, TurnID: run.TurnID, Status: gatewayplugin.TopicTurnStatusFailed, Error: "the topic was closed before this message was answered",
+			})
+			if _, err := env.mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{Source: gatewayplugin.EventSourceGatewayTopics, Type: gatewayplugin.EventTopicTurnEnded, Object: run.TopicID, Data: raw}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env.advance(5 * time.Minute)
+	}
+	want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 75 * time.Minute}
+	if !slices.Equal(at, want) {
+		t.Fatalf("asked at %v, want %v", at, want)
+	}
+}
+
+// Without the person's permission the gateway would ask them with a card. It is looked back once the permission is there.
+func TestNobodyLooksBackWithoutAPermission(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.seedIteration(t, "it", true)
+	for i := 1; i <= 10; i++ {
+		env.addTask(t, "it", fmt.Sprintf("T%d", i), domain.SourceGoal, domain.TaskAccepted, 0)
+	}
+	allowed := false
+	env.mgr.authorized = func(context.Context, string) bool { return allowed }
+	for _, kind := range []string{"", ReasonHuman} {
+		if res, err := env.mgr.Trigger(ctx, TriggerRequest{IterationID: "it", TriggerKind: kind}); err != nil || res.Action == "started" || len(env.topics.openCalls) != 0 {
+			t.Fatalf("%q: %+v, %v, %d opened", kind, res, err, len(env.topics.openCalls))
+		}
+	}
+	allowed = true
+	if res, err := env.mgr.Evaluate(ctx, TriggerRequest{IterationID: "it"}); err != nil || res.Action != "started" {
+		t.Fatalf("allowed again: %+v, %v", res, err)
 	}
 }

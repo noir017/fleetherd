@@ -19,7 +19,11 @@ import (
 // on, so it is called off and done again; what is just landing there is let through first. Only then is the old one
 // taken back.
 
-const movedAway = "directory_changed"
+const (
+	movedAway = "directory_changed"
+	// codeChangingDirectory is why nothing is begun meanwhile.
+	codeChangingDirectory = "changing_directory"
+)
 
 func init() {
 	registerSweep("w2.handover", OrderSweepLease-50, func(_ context.Context, a *App, it domain.Iteration) error {

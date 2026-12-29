@@ -10,7 +10,11 @@ import (
 
 // CallOff ends whatever is being verified of a task, and what was found out about it, because it does not count any more.
 func (m *Manager) CallOff(ctx context.Context, iterationID, taskID, reason string) error {
-	defer m.lockTask(iterationID, taskID)()
+	unlock, err := m.lockTask(ctx, iterationID, taskID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	runs, err := m.store.ListVerificationRuns(ctx, iterationID, taskID)
 	if err != nil || len(runs) == 0 {
 		return err

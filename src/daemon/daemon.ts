@@ -376,6 +376,7 @@ export class Daemon {
                 sendManagedMessage: (opts) => this.registry.sendManagedMessage(opts),
                 closeManagedSession: (key) => this.registry.closeManagedSession(key),
                 awaitingMessages: (key) => this.registry.awaitingMessages(key),
+                isPrompted: (key) => this.registry.isPrompted(key),
                 defectOf: (key) => this.registry.managedDefect(key),
                 mendManagedTopic: (opts) => this.registry.mendManagedTopic(opts),
                 stopManagedTopic: (key, opts) => this.registry.stopManagedTopic(key, opts),

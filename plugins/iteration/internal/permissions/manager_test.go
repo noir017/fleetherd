@@ -560,5 +560,8 @@ func TestAnAnswerThatWasOnItsWayWhileThePluginStartedCounts(t *testing.T) {
 		}
 		tell(outcome)
 		tell(gatewayplugin.TopicPermissionOutcomeCancelled)
+		if task, err := st.GetTask(ctx, "iter-1", "T1"); err != nil || (task.Status == domain.TaskBlocked) != (want == store.PermissionWaitDenied) {
+			t.Fatalf("answered %s, task %s(%s), %v", outcome, task.Status, task.WaitReason, err)
+		}
 	}
 }

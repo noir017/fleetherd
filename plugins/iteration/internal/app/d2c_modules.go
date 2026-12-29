@@ -26,6 +26,7 @@ func registerD2cModules(r *Registry, a *App) {
 
 	r.RegisterViewMethod("ui.decisions.list", a.handleUIDecisionsList)
 	r.RegisterViewMethod("ui.decisions.suggestion.decide", a.handleUIDecisionsSuggestionDecide)
+	r.RegisterViewMethod("ui.decisions.stray.seen", a.handleUIStraySeen)
 	r.RegisterViewMethod("ui.decisions.task.decide", a.handleUIDecisionsTaskDecide)
 	r.RegisterViewMethod("ui.iteration.grants.get", a.handleUIIterationGrantsGet)
 	r.RegisterViewMethod("ui.iteration.grants.revoke-scope", a.handleUIIterationGrantsRevokeScope)

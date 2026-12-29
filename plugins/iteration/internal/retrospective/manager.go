@@ -31,6 +31,7 @@ type Manager struct {
 	triggers   TriggerScheduler
 	scheduler  SchedulerWaker
 	avail      AvailabilityProvider
+	authorized func(ctx context.Context, iterationID string) bool
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -49,6 +50,7 @@ func NewManager(deps Dependencies) *Manager {
 		triggers:   deps.Triggers,
 		scheduler:  deps.Scheduler,
 		avail:      deps.Availability,
+		authorized: deps.Authorized,
 		locks:      make(map[string]*sync.Mutex),
 	}
 }
@@ -273,6 +275,10 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 
 	if m.topics == nil {
 		return res, ErrTopicsUnavailable
+	}
+	if m.authorized != nil && !m.authorized(ctx, req.IterationID) {
+		// The gateway would ask the person with a card, though they have just taken the permission back.
+		return m.recordSkipped(ctx, req.IterationID, triggerKey, triggerKind, "not_authorized", res)
 	}
 
 	// Select an approved, available manager candidate.
@@ -1094,6 +1100,9 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 	// If the turn finished without submitting submit_retrospective, fail cleanly and release lease.
 	if run.State.IsActive() {
 		reason := fmt.Sprintf("turn ended (%s) without submit_retrospective", turn.Status)
+		if topicsclient.CutOff(turn) {
+			reason = interrupted + strings.TrimSpace(turn.Error)
+		}
 		_, _ = m.st.FailRetrospectiveRun(ctx, run.IterationID, run.RunNo, reason)
 		m.releaseLeaseBestEffort(ctx, run)
 	}
@@ -1167,7 +1176,7 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		if stillLive {
 			rep.ActiveStillRunning++
 		} else {
-			_, _ = m.st.FailRetrospectiveRun(ctx, cur.IterationID, cur.RunNo, "reconciled_inactive_turn")
+			_, _ = m.st.FailRetrospectiveRun(ctx, cur.IterationID, cur.RunNo, interrupted+"reconciled_inactive_turn")
 			m.releaseLeaseBestEffort(ctx, cur)
 			rep.ActiveFailed++
 		}
@@ -1361,6 +1370,11 @@ func (m *Manager) recordSkipped(
 const (
 	failedRetroRest    = time.Hour
 	failedRetroRestMax = 8 * time.Hour
+
+	// interrupted begins the reason of a run that was cut off by a restart, or by a permission taken back. A few of those
+	// say nothing about whether it can be done.
+	interrupted     = "interrupted: "
+	interruptedFree = 3
 )
 
 // afterFailures is when a retrospective may be tried again by itself: the reason for one that failed is still there on
@@ -1371,9 +1385,12 @@ func (m *Manager) afterFailures(ctx context.Context, iterationID string) (int64,
 		return 0, err
 	}
 	rest := time.Duration(0)
-	for _, r := range runs { // the latest first
+	for i, r := range runs { // the latest first
 		if r.State != store.RetroRunFailed {
 			break
+		}
+		if i < interruptedFree && strings.HasPrefix(r.ErrorMessage, interrupted) {
+			continue
 		}
 		if rest = min(2*rest, failedRetroRestMax); rest == 0 {
 			rest = failedRetroRest

@@ -2,6 +2,7 @@ cap ui.entries
 shutdown 210 d2c.badge.stop
 startup 260 d2c.badge.sync
 viewmethod ui.decisions.list
+viewmethod ui.decisions.stray.seen
 viewmethod ui.decisions.suggestion.decide
 viewmethod ui.decisions.task.decide
 viewmethod ui.iteration.grants.get

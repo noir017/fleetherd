@@ -123,6 +123,7 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 		Sessions:     opener,
 		OnOpened:     a.onSessionOpened,
 		Availability: a.agentAvailabilityStates,
+		Trial:        a.agentTrial,
 	})
 	return a.setService("c4a.verify", mgr).(*verification.Manager), nil
 }

@@ -60,7 +60,10 @@ func (c *localWorkspaceClient) Git(ctx context.Context, params gatewayplugin.Wor
 	root := c.roots[params.WorkspaceRef]
 	args := append([]string{"-c", "core.hooksPath=/dev/null"}, params.Args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = root
+	cmd.Dir = filepath.Join(root, params.Cwd)
+	if _, err := os.Stat(cmd.Dir); err != nil {
+		return gatewayplugin.WorkspaceGitResult{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -201,4 +204,79 @@ func TestValidateManagedRelPathRejectsEscapes(t *testing.T) {
 	if err := ValidateManagedRelPath(".worktrees/iter-i1-t1-a1"); err != nil {
 		t.Fatalf("expected valid managed path, got %v", err)
 	}
+}
+
+// The agent of the attempt before has put a link to the person's files in place of its worktree, or taken the repository
+// out of it. Nobody goes on there, and what the link leads to stays as it is.
+func TestAWorktreeThatIsALinkByNowIsNotGoneOnIn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(t *testing.T, tree, theirs string)
+	}{
+		{"a link to another repository", func(t *testing.T, tree, theirs string) {
+			runGit(t, theirs, "init", "-q")
+			if err := os.RemoveAll(tree); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(theirs, tree); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"no repository in it any more", func(t *testing.T, tree, _ string) {
+			if err := os.Remove(filepath.Join(tree, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"gone", func(t *testing.T, tree, _ string) {
+			if err := os.RemoveAll(tree); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			mgr, in := newWorktreeForTest(t)
+			wt, err := mgr.Create(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again, err := mgr.Create(ctx, in); err != nil || again.WorktreeAbs != wt.WorktreeAbs {
+				t.Fatalf("as it was made it is gone on in: %+v, %v", again, err)
+			}
+			theirs := t.TempDir()
+			if err := os.WriteFile(filepath.Join(theirs, "mine.txt"), []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tc.do(t, wt.WorktreeAbs, theirs)
+			if ok, err := mgr.InPlace(ctx, wt); err != nil || ok {
+				t.Fatalf("in place: %v, %v", ok, err)
+			}
+			if again, err := mgr.Create(ctx, in); !errors.Is(err, ErrUnsafeWorktreePath) {
+				t.Fatalf("handed out: %+v, %v", again, err)
+			}
+			if b, err := os.ReadFile(filepath.Join(theirs, "mine.txt")); err != nil || string(b) != "mine" {
+				t.Fatalf("the person's file: %q, %v", b, err)
+			}
+		})
+	}
+}
+
+func newWorktreeForTest(t *testing.T) (*Manager, CreateInput) {
+	t.Helper()
+	ctx := context.Background()
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "-c", "user.email=test@example.com", "-c", "user.name=Test User", "commit", "--allow-empty", "-m", "v1")
+	st, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := st.CreateIteration(ctx, domain.Iteration{ID: "it", Title: "it"}, "ev", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.CreateTask(ctx, domain.Task{IterationID: "it", ID: "T1", Title: "one", Source: domain.SourceManual}, "ev-t", "test"); err != nil {
+		t.Fatal(err)
+	}
+	return NewManager(st, newLocalWorkspaceClient()), CreateInput{IterationID: "it", TaskID: "T1", AttemptNo: 1, Host: "local", RepoRoot: repo, BaseRef: "main"}
 }

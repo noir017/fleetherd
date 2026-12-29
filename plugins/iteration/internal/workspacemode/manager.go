@@ -491,6 +491,13 @@ func (m *Manager) prepareGitWorktree(
 					continue
 				}
 				if wt.WorktreeAbs == preserved || (wt.WorktreeRel != "" && strings.HasSuffix(filepath.ToSlash(preserved), "/"+filepath.ToSlash(wt.WorktreeRel))) {
+					if m.worktree != nil {
+						if ok, err := m.worktree.InPlace(ctx, wt); err != nil {
+							return nil, err
+						} else if !ok {
+							break // begun anew in a worktree of its own
+						}
+					}
 					notice := fmt.Sprintf(
 						"Workspace mode: git_worktree (preserved from attempt #%d). You are resuming in the preserved git worktree on branch %s. Inspect existing files/commits and commit your changes before submitting results.",
 						wt.AttemptNo, wt.Branch,

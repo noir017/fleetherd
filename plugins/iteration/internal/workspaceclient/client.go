@@ -5,6 +5,8 @@ import (
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/progress"
 )
 
 // Client abstracts the gateway workspace.files and workspace.exec RPC methods
@@ -42,6 +44,11 @@ func CallTimeout(workMs int) gatewayplugin.CallOptions {
 	return gatewayplugin.CallOptions{Timeout: time.Duration(workMs)*time.Millisecond + 30*time.Second}
 }
 
+// Doing says in ctx's progress that the gateway is at work on what for at most workMs.
+func Doing(ctx context.Context, workMs int, what string) func() {
+	return progress.At(ctx, CallTimeout(workMs).Timeout+time.Minute, what)
+}
+
 type pluginAdapter struct {
 	plugin *gatewayplugin.Plugin
 }
@@ -52,22 +59,27 @@ func NewPluginClient(p *gatewayplugin.Plugin) Client {
 }
 
 func (a *pluginAdapter) Open(ctx context.Context, params gatewayplugin.WorkspaceOpenParams) (gatewayplugin.WorkspaceOpenResult, error) {
+	defer progress.At(ctx, 0, "workspace.open")()
 	return a.plugin.WorkspaceOpen(ctx, params)
 }
 
 func (a *pluginAdapter) Close(ctx context.Context, params gatewayplugin.WorkspaceCloseParams) (gatewayplugin.WorkspaceCloseResult, error) {
+	defer progress.At(ctx, 0, "workspace.close")()
 	return a.plugin.WorkspaceClose(ctx, params)
 }
 
 func (a *pluginAdapter) Stat(ctx context.Context, params gatewayplugin.WorkspaceStatParams) (gatewayplugin.WorkspaceStatResult, error) {
+	defer progress.At(ctx, 0, "workspace.stat")()
 	return a.plugin.WorkspaceStat(ctx, params)
 }
 
 func (a *pluginAdapter) ListDir(ctx context.Context, params gatewayplugin.WorkspaceListDirParams) (gatewayplugin.WorkspaceListDirResult, error) {
+	defer progress.At(ctx, 0, "workspace.list")()
 	return a.plugin.WorkspaceListDir(ctx, params)
 }
 
 func (a *pluginAdapter) ReadFile(ctx context.Context, params gatewayplugin.WorkspaceReadFileParams) (gatewayplugin.WorkspaceReadFileResult, error) {
+	defer progress.At(ctx, 0, "workspace.read")()
 	return a.plugin.WorkspaceReadFile(ctx, params)
 }
 
@@ -76,21 +88,30 @@ func (a *pluginAdapter) Git(ctx context.Context, params gatewayplugin.WorkspaceG
 	if params.TimeoutMs == 0 {
 		params.TimeoutMs = MaxGitTimeoutMs
 	}
+	what := "git"
+	if len(params.Args) > 0 {
+		what += " " + params.Args[0]
+	}
+	defer Doing(ctx, params.TimeoutMs, what)()
 	return a.plugin.WorkspaceGit(ctx, params, CallTimeout(params.TimeoutMs))
 }
 
 func (a *pluginAdapter) WriteFile(ctx context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error) {
+	defer progress.At(ctx, 0, "workspace.write")()
 	return a.plugin.WorkspaceWriteFile(ctx, params)
 }
 
 func (a *pluginAdapter) Mkdirp(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceMkdirpResult, error) {
+	defer progress.At(ctx, 0, "workspace.mkdirp")()
 	return a.plugin.WorkspaceMkdirp(ctx, params)
 }
 
 func (a *pluginAdapter) RemoveTree(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveTreeResult, error) {
+	defer Doing(ctx, MaxExecTimeoutMs, "workspace.remove-tree")()
 	return a.plugin.WorkspaceRemoveTree(ctx, params, CallTimeout(MaxExecTimeoutMs))
 }
 
 func (a *pluginAdapter) LinkFile(ctx context.Context, params gatewayplugin.WorkspaceLinkFileParams) (gatewayplugin.WorkspaceLinkFileResult, error) {
+	defer Doing(ctx, MaxExecTimeoutMs, "workspace.link-file")()
 	return a.plugin.WorkspaceLinkFile(ctx, params, CallTimeout(MaxExecTimeoutMs))
 }

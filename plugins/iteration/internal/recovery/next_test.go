@@ -139,6 +139,10 @@ func (w *world) play(sig FailureSignal) string {
 	for i := 0; i < 40; i++ {
 		had := len(w.steps)
 		res := w.fail(sig)
+		if res.Action == "waiting_all_candidates_unavailable" {
+			w.steps = append(w.steps, "wait "+time.UnixMilli(res.NextCheckAt).Sub(w.now).String())
+			return strings.Join(w.steps, ", ")
+		}
 		switch res.Recovery.State {
 		case store.RecoveryStateBackoffWaiting:
 			if w.now.UnixMilli() < res.NextRetryAt {
@@ -146,9 +150,6 @@ func (w *world) play(sig FailureSignal) string {
 				w.now = time.UnixMilli(res.NextRetryAt).UTC()
 				w.tick()
 			}
-		case store.RecoveryStateWaitingCandidates:
-			w.steps = append(w.steps, "wait "+time.UnixMilli(res.NextCheckAt).Sub(w.now).String())
-			return strings.Join(w.steps, ", ")
 		case store.RecoveryStateWaitingAuthorization:
 			w.steps = append(w.steps, "wait for permission")
 			return strings.Join(w.steps, ", ")
@@ -173,12 +174,13 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		sig  FailureSignal
-		work string // worked on by a, then b; a's own 5 minutes of rest began when b took over
+		work string // worked on by a, then b; then it waits for an hour, or until the time an agent named
 	}{
-		{"529", said(`API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`), retries + ", again b, " + retriesB + ", wait 1m30s"},
-		{"503", said("API Error: 503 no available channel for model"), retries + ", again b, " + retriesB + ", wait 1m30s"},
-		{"socket hang up", said("socket hang up"), retries + ", again b, " + retriesB + ", wait 1m30s"},
-		{"the gateway says service", FailureSignal{TurnFailureReason: "service", ErrorMessage: "whatever"}, retries + ", again b, " + retriesB + ", wait 1m30s"},
+		{"529", said(`API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`), retries + ", again b, " + retriesB + ", wait 1h0m0s"},
+		{"503", said("API Error: 503 no available channel for model"), retries + ", again b, " + retriesB + ", wait 1h0m0s"},
+		{"socket hang up", said("socket hang up"), retries + ", again b, " + retriesB + ", wait 1h0m0s"},
+		{"the gateway says service", FailureSignal{TurnFailureReason: "service", ErrorMessage: "whatever"}, retries + ", again b, " + retriesB + ", wait 1h0m0s"},
+		{"hung", FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output for 10 minutes"}, "rest 30s, again a, again b, rest 30s, again b, wait 1h0m0s"},
 		{"Internal error", said("Internal error"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
 		{"never heard of", said("flux capacitor misaligned"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
 		{"crash", said("Claude Code process exited with code 1"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
@@ -187,9 +189,9 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"empty system block", said("API Error: 400 system content must contain at least one block"), "again a, again a, again b, again b, again b, manager(waiting_human_failed)"},
 		{"session gone", said("Session not found"), "again a, again a, again b, again b, again b, manager(waiting_human_failed)"},
 		{"session limit", said("You've hit your session limit · resets 3am"), "again b, wait 2h1m0s"},
-		{"quota", said("You have hit your usage limit (429 quota_exhausted). Please try again later."), "again b, wait 15m0s"},
-		{"signed out", said("API Error: 401 authentication_error invalid x-api-key"), "again b, wait 5m0s"},
-		{"host offline", said("host offline"), "again b, wait 5m0s"},
+		{"quota", said("You have hit your usage limit (429 quota_exhausted). Please try again later."), "again b, wait 1h0m0s"},
+		{"signed out", said("API Error: 401 authentication_error invalid x-api-key"), "again b, wait 1h0m0s"},
+		{"host offline", said("host offline"), "again b, wait 1h0m0s"},
 		{"nothing handed in", FailureSignal{NoResult: true, ErrorMessage: "agent finished without calling iteration_submit_result after 2 reminder(s)"}, "again b, rework(waiting_human_failed)"},
 		{"the agent gives up", FailureSignal{ReportedByAgent: true, ErrorMessage: "the API returns 503, connection refused"}, "rework(waiting_human_failed)"},
 		{"no git identity", said("git merge failed: Committer identity unknown"), "person(waiting_human_environment)"},
@@ -197,7 +199,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"permission declined", FailureSignal{TurnFailureReason: "permission_denied"}, "person(permission_denied)"},
 		{"permission taken back", FailureSignal{NotAuthorized: true}, "wait for permission"},
 		{"taken back while it was at it, and given again since", said("git worktree add: workspace grant for git write has been revoked"), "wait for permission"},
-		{"taken off the iteration", said("open work session: agent_not_granted: a is no longer among the agents this iteration may use"), "again b, wait 5m0s"},
+		{"taken off the iteration", said("open work session: agent_not_granted: a is no longer among the agents this iteration may use"), "again b, wait 1h0m0s"},
 		{"outside what was allowed", said("failed to post confirmation card"), "person(waiting_human_out_of_scope)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -210,7 +212,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 
 	// Every class there is, in every stage, with one agent and with two.
 	signals := map[FailureClass]FailureSignal{
-		ClassTransient: said("socket hang up"), ClassAgentError: said("Internal error"), ClassSessionBroken: said("prompt is too long"),
+		ClassTransient: said("socket hang up"), ClassSilent: {TurnFailureReason: "hung"}, ClassAgentError: said("Internal error"), ClassSessionBroken: said("prompt is too long"),
 		ClassNoResult: {NoResult: true}, ClassTaskFailed: {ReportedByAgent: true}, ClassAgentQuota: said("quota exceeded"),
 		ClassAgentUnavailable: said("host offline"), ClassAgentSignedOut: said("not logged in"), ClassNotAuthorized: {NotAuthorized: true},
 		ClassEnvironment: said("no space left on device"), ClassPermission: {TurnFailureReason: "permission_timeout"},
@@ -244,7 +246,7 @@ func TestAReviewerWhoIsOutLeavesTheWorkAlone(t *testing.T) {
 	if res.TaskStatus != domain.TaskVerifying || res.KeepSlot {
 		t.Fatalf("while the reviewer is out: %+v", res)
 	}
-	w.now = w.now.Add(14 * time.Minute)
+	w.now = w.now.Add(59 * time.Minute)
 	if w.tick(); len(w.steps) != 0 {
 		t.Fatalf("before its time: %v", w.steps)
 	}
@@ -358,6 +360,9 @@ func TestCountsDoNotOutliveTheirOccasion(t *testing.T) {
 	w := newWorld(t, store.RecoveryStageWork, "a", "")
 	sig := FailureSignal{ErrorMessage: "Internal error"}
 	w.play(sig)
+	if _, err := w.mgr.PersonGoesOn(context.Background(), "it", "T1"); err != nil {
+		t.Fatal(err)
+	}
 	w.no += 1
 	w.setTask(domain.TaskRunning, "")
 	if res := w.fail(sig); res.Action != "scheduled_backoff_retry" || res.Recovery.RetryCount != 1 {

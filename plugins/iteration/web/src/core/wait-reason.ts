@@ -25,6 +25,7 @@ const PLUGIN_SENTENCES = [
   'Manager daily token limit reached',
   'Manager intervention failed',
   'Review the rejection findings and rework history',
+  'Nothing has gone on with it for',
 ];
 
 /** True when a string looks like an internal snake_case reason code from Go. */
