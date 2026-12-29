@@ -12,6 +12,7 @@ export interface IterationUsageSummary {
   readonly dayKey: string;
   readonly managerTokens: number;
   readonly workerTokens: number;
+  readonly reviewerTokens?: number;
   readonly totalTokens: number;
   readonly managerDailyLimit: number;
   readonly workerDailyLimit: number;
@@ -70,7 +71,7 @@ export interface IterationHeaderResponse {
 
 export type IterationViewMethods = {
   'ui.sync': {
-    params?: { sinceSeq?: number; sinceRevision?: number; limit?: number };
+    params?: { sinceSeq?: number; sinceRevision?: number; limit?: number; locale?: string };
     result: SyncResponse;
   };
   'ui.iterations.list': {

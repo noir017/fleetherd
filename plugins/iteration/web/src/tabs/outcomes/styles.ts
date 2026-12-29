@@ -162,6 +162,10 @@ const OUTCOMES_CSS = `
   border: 1px solid var(--fh-line, rgba(128, 128, 128, 0.25));
   background: var(--fh-bg, transparent);
   color: var(--fh-fg, inherit);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .iter-out-pill--ok {

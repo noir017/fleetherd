@@ -68,6 +68,7 @@ type Dependencies struct {
 	Topics       TopicsClient
 	Scheduler    SchedulerWaker
 	Availability scheduler.AgentAvailabilityProvider
+	Locale       func() string
 }
 
 type EnsureTopicRequest struct {

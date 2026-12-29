@@ -289,14 +289,18 @@ func (a *App) handleViewSync(ctx context.Context, req *gatewayplugin.ViewCallReq
 		return nil, err
 	}
 	var in struct {
-		SinceSeq      int64 `json:"sinceSeq"`
-		SinceRevision int64 `json:"sinceRevision"`
-		Limit         int   `json:"limit"`
+		SinceSeq      int64  `json:"sinceSeq"`
+		SinceRevision int64  `json:"sinceRevision"`
+		Limit         int    `json:"limit"`
+		Locale        string `json:"locale,omitempty"`
 	}
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &in); err != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid ui.sync params", nil)
 		}
+	}
+	if strings.TrimSpace(in.Locale) != "" {
+		a.SetUILocale(in.Locale)
 	}
 	if in.SinceSeq < 0 || in.SinceRevision < 0 {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "sinceSeq and sinceRevision must be non-negative", nil)
