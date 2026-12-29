@@ -935,6 +935,14 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 	if err != nil {
 		return fmt.Errorf("send missing-receipt reminder: %w", err)
 	}
+	if endedTurnID != "" && sent.TurnID == endedTurnID {
+		// Sent before the plugin went away and could write it down: the turn that has ended is the answer to it.
+		sess, _, err = m.store.RecordAttemptReminder(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, "", sent.TurnID, "plugin:iteration")
+		if err != nil || sess.State.IsTerminal() {
+			return err
+		}
+		return m.handleMissingReceiptLocked(ctx, sess, endedTurnID)
+	}
 	_, _, err = m.store.RecordAttemptReminder(
 		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
 		endedTurnID, sent.TurnID, "plugin:iteration",

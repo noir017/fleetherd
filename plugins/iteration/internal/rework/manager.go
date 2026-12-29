@@ -1364,7 +1364,13 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 			topicID = ev.Object
 		}
 		defer m.lockTopic(ctx, topicID)()
-		return m.failInterventionByTopicLocked(ctx, topicID, "manager_topic_closed")
+		iv, err := m.store.GetReworkInterventionByTopicID(ctx, topicID)
+		if errors.Is(err, domain.ErrNotFound) || err == nil && (iv.State.IsTerminal() || iv.DecisionID != "") {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		return m.handleInterventionTurnEndedLocked(ctx, topicID, gatewayplugin.TopicTurnRecord{}) // its turn says what became of it
 	case gatewayplugin.EventTopicControlChanged:
 		var data struct {
 			TopicID       string `json:"topicId"`
@@ -1400,6 +1406,13 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 		}
 		return nil
 	}
+	if m.topics != nil { // the news may be late, or told twice, and be of a turn before the one it is in now
+		now, ok, err := topicsclient.Ended(ctx, m.topics, topicID, turn.TurnID)
+		if err != nil || !ok {
+			return err
+		}
+		turn = now
+	}
 	it, err := m.store.GetIteration(ctx, iv.IterationID)
 	if err != nil || it.Status != domain.IterationRunning {
 		return err // stopped by the pause, perhaps; the resume sends the brief
@@ -1419,7 +1432,7 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 		}
 		cfg, _, _ := m.store.GetDispatchConfig(ctx, iv.IterationID)
 		grant := m.store.ResolveIterationGrant(ctx, iv.IterationID, cfg.GrantID, cfg.ScopeID, DefaultManagerPurpose)
-		_, sendErr := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
+		sent, sendErr := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 			OperationID: fmt.Sprintf("rework-mgr-remind:%s:%s:i%d:r%d", iv.IterationID, iv.TaskID, iv.InterventionNo, iv.ReminderCount+1),
 			TopicID:     iv.TopicID,
 			Text:        fmt.Sprintf("Reminder %d/%d: please call `%s` with your decision (`reassign`, `split`, `change_approach`, or `escalate`).", iv.ReminderCount+1, iv.MaxReminders, ExposedSubmitInterventionToolName),
@@ -1433,6 +1446,13 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 		}
 		if sendErr != nil {
 			return m.failInterventionLocked(ctx, iv, "manager_reminder_failed: "+sendErr.Error())
+		}
+		if turn.TurnID != "" && sent.TurnID == turn.TurnID {
+			// Sent before the plugin went away and could write it down: the turn that has ended is the answer to it.
+			if _, err := m.store.RecordReworkInterventionReminder(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, ""); err != nil {
+				return err
+			}
+			return m.handleInterventionTurnEndedLocked(ctx, topicID, turn)
 		}
 		_, _ = m.store.RecordReworkInterventionReminder(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, turn.TurnID)
 	}

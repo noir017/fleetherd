@@ -201,12 +201,12 @@ func (m *Manager) decideLocked(
 		plan.Last, code = LastPerson, "waiting_human_out_of_scope"
 	}
 
-	had := false
+	had, shared := false, false
 	switch {
 	case cls.Class == ClassTaskFailed:
 		err = m.backLocked(ctx, req.AgentID, "answered") // it could not do the job, but it is there
 	case plan.Benched:
-		had, err = m.hadItsTriesLocked(ctx, req.AgentID, plan)
+		had, shared, err = m.hadItsTriesLocked(ctx, req, plan)
 	}
 	if err != nil {
 		return decision{}, err
@@ -214,7 +214,7 @@ func (m *Manager) decideLocked(
 	if rec.RetryCount < plan.Retries && !had {
 		return m.retryLocked(ctx, task, rec, req, plan, cls, res)
 	}
-	if had && rec.RetryCount < plan.Retries && plan.Last == LastManager {
+	if (shared || had && rec.RetryCount < plan.Retries) && plan.Last == LastManager {
 		plan.Last = LastWait // it is the agent that fails, with whatever job it gets: this one waits for it
 	}
 	return m.nextLocked(ctx, task, rec, req, plan, cls, code, res)

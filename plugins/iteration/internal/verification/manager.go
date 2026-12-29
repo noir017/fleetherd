@@ -1220,6 +1220,14 @@ func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.Veri
 	if err != nil {
 		return err
 	}
+	if endedTurnID != "" && sent.TurnID == endedTurnID {
+		// Sent before the plugin went away and could write it down: the turn that has ended is the answer to it.
+		run, _, err = m.store.RecordVerificationReminder(ctx, run.IterationID, run.TaskID, run.VerificationNo, "", sent.TurnID, "system:verification")
+		if err != nil || run.Outcome.IsTerminal() {
+			return err
+		}
+		return m.handleMissingVerdictLocked(ctx, run, endedTurnID)
+	}
 	_, _, err = m.store.RecordVerificationReminder(ctx, run.IterationID, run.TaskID, run.VerificationNo, endedTurnID, sent.TurnID, "system:verification")
 	return err
 }

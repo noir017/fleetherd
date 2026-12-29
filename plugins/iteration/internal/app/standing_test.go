@@ -383,6 +383,11 @@ func (l *life) finish(t *gateTopic, good bool) {
 			how = "quota"
 		}
 	}
+	l.finishAs(t, how)
+}
+
+func (l *life) finishAs(t *gateTopic, how string) {
+	agent := t.sum.AgentID
 	var err error
 	switch how {
 	case "crash":

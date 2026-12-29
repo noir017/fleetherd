@@ -65,24 +65,56 @@ func (m *Manager) NoteAgentFailed(ctx context.Context, agentID string, sig Failu
 	return m.benchLocked(ctx, agentID, cls, sig.ErrorMessage)
 }
 
-// hadItsTriesLocked counts a failure that is the agent's own, whichever job it was with, and reports whether the agent
-// is to rest now: after as many in a row as one job gives it, or after the one try it has once a rest is over.
-func (m *Manager) hadItsTriesLocked(ctx context.Context, agentID string, plan Plan) (bool, error) {
-	if agentID == "" {
-		return false, nil
+// hadItsTriesLocked counts a failure that is the agent's own, whichever job it was with. rest says whether the agent is to
+// rest now: after as many in a row as one job gives it, or after the one try it has once a rest is over. Jobs that were
+// all at work when the first thing went wrong have seen the same thing go wrong, and count as one. shared says that other
+// jobs of the agent fail as well, so that it is not this one.
+func (m *Manager) hadItsTriesLocked(ctx context.Context, req HandleFailureRequest, plan Plan) (rest, shared bool, err error) {
+	if req.AgentID == "" {
+		return false, false, nil
 	}
-	h, err := m.store.GetAgentHealth(ctx, agentID)
+	h, err := m.store.GetAgentHealth(ctx, req.AgentID)
 	if errors.Is(err, domain.ErrNotFound) {
-		h, err = store.AgentHealthRecord{AgentID: agentID, Status: string(roles.AgentAvailable)}, nil
+		h, err = store.AgentHealthRecord{AgentID: req.AgentID, Status: string(roles.AgentAvailable)}, nil
 	}
-	if err != nil || h.Status != string(roles.AgentAvailable) {
-		return err == nil, err
+	if err != nil {
+		return false, false, err
+	}
+	if h.Status != string(roles.AgentAvailable) {
+		return true, true, nil
+	}
+	if h.CheckCount == 1 {
+		if began, err := m.began(ctx, req); err != nil {
+			return false, false, err
+		} else if began > 0 && began <= h.UpdatedAt {
+			return false, true, nil
+		}
 	}
 	if h.CheckCount++; h.CheckCount > plan.Retries {
-		return true, nil
+		return true, false, nil
 	}
 	_, err = m.store.UpsertAgentHealth(ctx, h)
-	return false, err
+	return false, false, err
+}
+
+// began is when the session that failed was begun, 0 when that is not known.
+func (m *Manager) began(ctx context.Context, req HandleFailureRequest) (int64, error) {
+	var at int64
+	var err error
+	switch req.Stage {
+	case store.RecoveryStageWork:
+		var s store.AttemptSession
+		s, err = m.store.GetAttemptSession(ctx, req.IterationID, req.TaskID, req.AttemptNo)
+		at = s.CreatedAt
+	case store.RecoveryStageReview:
+		var v store.VerificationRun
+		v, err = m.store.GetVerificationRun(ctx, req.IterationID, req.TaskID, req.AttemptNo)
+		at = v.CreatedAt
+	}
+	if errors.Is(err, domain.ErrNotFound) {
+		return 0, nil
+	}
+	return at, err
 }
 
 // backLocked: the agent has shown that it works. All that was counted against it is forgotten.

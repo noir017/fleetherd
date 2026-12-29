@@ -16,17 +16,22 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
-// until lets time pass, everybody who is asked doing the job, until somebody whose name begins with who is at work.
+// until lets time pass until somebody whose name begins with who is at work. Whoever is asked before that does the job, or
+// cannot when it is the main agent that is to be asked.
 func (l *life) until(who string) *gateTopic {
 	l.t.Helper()
 	for range 40 {
 		l.deliver()
 		l.sweep()
 		for _, r := range l.running() {
+			if strings.Contains(r.sum.Key, ":retro:") {
+				l.finishAs(r, "nothing")
+				continue
+			}
 			if strings.HasPrefix(r.sum.AgentID, who) {
 				return r
 			}
-			l.finish(r, true)
+			l.finishAs(r, map[bool]string{false: "good", true: "cannot"}[who == "b"])
 		}
 		l.now = l.now.Add(15 * time.Second)
 	}
@@ -64,9 +69,9 @@ func (l *life) wantNobodyAsked() {
 // News of a turn that ended, or of a topic that was closed, comes late and more than once. The session has been given
 // something else to do since, and that goes on.
 func TestLateNewsIsNotTakenForWhatGoesOnNow(t *testing.T) {
-	for _, who := range []string{"w", "r"} {
+	for _, who := range []string{"w", "r", "b"} {
 		t.Run(who, func(t *testing.T) {
-			l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+			l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
 			defer l.end()
 			top := l.until(who)
 			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "") // it forgot to hand anything in
@@ -87,7 +92,46 @@ func TestLateNewsIsNotTakenForWhatGoesOnNow(t *testing.T) {
 			if top.said != 2 || top.turn.TurnID != turn || len(l.running()) != 1 {
 				l.fail("late news: told %d things, in turn %s, %d at work; want 2, %s, 1", top.said, top.turn.TurnID, len(l.running()), turn)
 			}
-			l.wantNobodyAsked()
+			if who != "b" { // a task the main agent looks at is listed as such
+				l.wantNobodyAsked()
+			}
+			l.wantDone()
+		})
+	}
+}
+
+// The plugin is killed right after a reminder has gone out, and the turn it began is over, with nothing handed in, by the
+// time the plugin is back. That reminder counts, and the next one follows; it does not wait for an answer to it for ever.
+func TestAReminderSentAsThePluginDiedIsCounted(t *testing.T) {
+	for _, who := range []string{"w", "r", "b"} {
+		t.Run(who, func(t *testing.T) {
+			l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
+			defer l.end()
+			top := l.until(who)
+			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+			l.g.fault = func(call string, after bool) error {
+				if call == "send" && after {
+					l.kill()
+					return context.Canceled
+				}
+				return nil
+			}
+			l.deliver()
+			l.g.fault = func(string, bool) error { return nil }
+			if top.said != 2 || l.ctx.Err() == nil {
+				l.fail("told %d things, plugin gone: %v", top.said, l.ctx.Err())
+			}
+			l.now = l.now.Add(time.Second)
+			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+			l.reboot()
+			for range 3 {
+				l.now = l.now.Add(15 * time.Second)
+				l.deliver()
+				l.sweep()
+			}
+			if top.said != 3 || !top.sum.Busy {
+				l.fail("told %d things and busy is %v, want the second reminder", top.said, top.sum.Busy)
+			}
 			l.wantDone()
 		})
 	}
