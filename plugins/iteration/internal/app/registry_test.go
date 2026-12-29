@@ -1,149 +1,191 @@
 package app
 
 import (
+	"bufio"
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sort"
+	"strconv"
+	"strings"
 	"testing"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 )
 
+type registryBaseline struct {
+	methods   []string
+	viewMethods []string
+	actions   []string
+	sources   []string
+	caps      []string
+	startups  []orderedName
+	shutdowns []orderedName
+}
+
+type orderedName struct {
+	order int
+	name  string
+}
+
+func loadRegistryBaseline(t *testing.T) registryBaseline {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("testdata", "registry", "*.txt"))
+	if err != nil {
+		t.Fatalf("glob registry baseline files: %v", err)
+	}
+	if len(paths) == 0 {
+		t.Fatalf("no registry baseline files found under testdata/registry/*.txt")
+	}
+	sort.Strings(paths)
+
+	methods := make(map[string]string)
+	viewMethods := make(map[string]string)
+	actions := make(map[string]string)
+	sources := make(map[string]struct{})
+	caps := make(map[string]struct{})
+	startups := make(map[string]orderedName)
+	shutdowns := make(map[string]orderedName)
+
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatalf("open %s: %v", p, err)
+		}
+		sc := bufio.NewScanner(f)
+		lineNo := 0
+		for sc.Scan() {
+			lineNo++
+			line := strings.TrimSpace(sc.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			fields := strings.Fields(line)
+			switch fields[0] {
+			case "method":
+				if len(fields) != 2 {
+					t.Fatalf("%s:%d: want 'method <name>'", p, lineNo)
+				}
+				if prev, dup := methods[fields[1]]; dup {
+					t.Fatalf("%s:%d: duplicate method %q (already in %s)", p, lineNo, fields[1], prev)
+				}
+				methods[fields[1]] = p
+			case "viewmethod":
+				if len(fields) != 2 {
+					t.Fatalf("%s:%d: want 'viewmethod <name>'", p, lineNo)
+				}
+				if prev, dup := viewMethods[fields[1]]; dup {
+					t.Fatalf("%s:%d: duplicate viewmethod %q (already in %s)", p, lineNo, fields[1], prev)
+				}
+				viewMethods[fields[1]] = p
+			case "action":
+				if len(fields) != 2 {
+					t.Fatalf("%s:%d: want 'action <name>'", p, lineNo)
+				}
+				if prev, dup := actions[fields[1]]; dup {
+					t.Fatalf("%s:%d: duplicate action %q (already in %s)", p, lineNo, fields[1], prev)
+				}
+				actions[fields[1]] = p
+			case "source":
+				if len(fields) != 2 {
+					t.Fatalf("%s:%d: want 'source <name>'", p, lineNo)
+				}
+				sources[fields[1]] = struct{}{}
+			case "cap":
+				if len(fields) != 2 {
+					t.Fatalf("%s:%d: want 'cap <name>'", p, lineNo)
+				}
+				caps[fields[1]] = struct{}{}
+			case "startup", "shutdown":
+				if len(fields) != 3 {
+					t.Fatalf("%s:%d: want '%s <order> <name>'", p, lineNo, fields[0])
+				}
+				ord, err := strconv.Atoi(fields[1])
+				if err != nil {
+					t.Fatalf("%s:%d: invalid order %q: %v", p, lineNo, fields[1], err)
+				}
+				target := startups
+				if fields[0] == "shutdown" {
+					target = shutdowns
+				}
+				if _, dup := target[fields[2]]; dup {
+					t.Fatalf("%s:%d: duplicate %s hook %q", p, lineNo, fields[0], fields[2])
+				}
+				target[fields[2]] = orderedName{order: ord, name: fields[2]}
+			default:
+				t.Fatalf("%s:%d: unknown entry kind %q", p, lineNo, fields[0])
+			}
+		}
+		if err := sc.Err(); err != nil {
+			_ = f.Close()
+			t.Fatalf("scan %s: %v", p, err)
+		}
+		_ = f.Close()
+	}
+
+	out := registryBaseline{}
+	for k := range methods {
+		out.methods = append(out.methods, k)
+	}
+	sort.Strings(out.methods)
+	for k := range viewMethods {
+		out.viewMethods = append(out.viewMethods, k)
+	}
+	sort.Strings(out.viewMethods)
+	for k := range actions {
+		out.actions = append(out.actions, k)
+	}
+	sort.Strings(out.actions)
+	for k := range sources {
+		out.sources = append(out.sources, k)
+	}
+	sort.Strings(out.sources)
+	for k := range caps {
+		out.caps = append(out.caps, k)
+	}
+	sort.Strings(out.caps)
+	for _, v := range startups {
+		out.startups = append(out.startups, v)
+	}
+	sort.Slice(out.startups, func(i, j int) bool {
+		if out.startups[i].order != out.startups[j].order {
+			return out.startups[i].order < out.startups[j].order
+		}
+		return out.startups[i].name < out.startups[j].name
+	})
+	for _, v := range shutdowns {
+		out.shutdowns = append(out.shutdowns, v)
+	}
+	sort.Slice(out.shutdowns, func(i, j int) bool {
+		if out.shutdowns[i].order != out.shutdowns[j].order {
+			return out.shutdowns[i].order < out.shutdowns[j].order
+		}
+		return out.shutdowns[i].name < out.shutdowns[j].name
+	})
+	return out
+}
+
 func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 	a := New(Options{})
 	reg := NewRegistry()
 	registerModules(reg, a)
+	want := loadRegistryBaseline(t)
 
-	wantMethods := []string{
-		"events.deliver",
-		"iteration.artifact.list",
-		"iteration.artifact.register",
-		"iteration.artifact.verify",
-		"iteration.execution.get",
-		"iteration.execution.list",
-		"iteration.execution.reconcile",
-		"iteration.execution.start",
-		"iteration.external.deliveries",
-		"iteration.external.grant",
-		"iteration.external.list",
-		"iteration.external.revoke",
-		"iteration.external.submit",
-		"iteration.git.record.capture",
-		"iteration.git.record.get",
-		"iteration.git.record.list",
-		"iteration.git.record.verify",
-		"iteration.git.scope.get",
-		"iteration.git.scope.set",
-		"iteration.handoff.check",
-		"iteration.handoff.inputs",
-		"iteration.handoff.read",
-		"iteration.info",
-		"iteration.memory.archive",
-		"iteration.memory.context",
-		"iteration.memory.delete",
-		"iteration.memory.get",
-		"iteration.memory.list",
-		"iteration.memory.purge",
-		"iteration.memory.put",
-		"iteration.memory.restore",
-		"iteration.memory.revisions",
-		"iteration.memory.search",
-		"iteration.plan.approve",
-		"iteration.plan.dispatchable",
-		"iteration.plan.get",
-		"iteration.plan.list",
-		"iteration.plan.policy.get",
-		"iteration.plan.policy.set",
-		"iteration.plan.propose",
-		"iteration.plan.reject",
-		"iteration.recovery.audit.list",
-		"iteration.recovery.get",
-		"iteration.recovery.handle-failure",
-		"iteration.recovery.health.list",
-		"iteration.recovery.health.record",
-		"iteration.recovery.reconcile",
-		"iteration.recovery.tick",
-		"iteration.schedule.delete",
-		"iteration.schedule.fire",
-		"iteration.schedule.get",
-		"iteration.schedule.list",
-		"iteration.schedule.occurrences",
-		"iteration.schedule.pause",
-		"iteration.schedule.resume",
-		"iteration.schedule.upsert",
-		"iteration.scheduler.config.get",
-		"iteration.scheduler.config.set",
-		"iteration.scheduler.lease.acquire",
-		"iteration.scheduler.lease.get",
-		"iteration.scheduler.lease.release",
-		"iteration.scheduler.lease.renew",
-		"iteration.scheduler.recover",
-		"iteration.scheduler.status",
-		"iteration.scheduler.wake",
-		"iteration.verification.evaluate",
-		"iteration.verification.freshness",
-		"iteration.verification.get",
-		"iteration.verification.invalidate",
-		"iteration.verification.list",
-		"iteration.verification.override.human",
-		"iteration.verification.override.manager",
-		"iteration.verification.policy.get",
-		"iteration.verification.policy.set",
-		"iteration.verification.reconcile",
-		"iteration.verification.start",
-		"iteration.worktree.create",
-		"iteration.worktree.list",
-		"iteration.worktree.reclaim",
-		"services.invoke",
-		"sessions.call",
-		"views.asset",
-		"views.call",
-		"views.close",
-		"views.open",
+	if got := reg.Methods(); !reflect.DeepEqual(got, want.methods) {
+		t.Fatalf("registered RPC methods mismatch:\ngot:  %v\nwant: %v", got, want.methods)
 	}
-	if got := reg.Methods(); !reflect.DeepEqual(got, wantMethods) {
-		t.Fatalf("registered RPC methods mismatch:\ngot:  %v\nwant: %v", got, wantMethods)
+	if got := reg.ViewMethods(); !reflect.DeepEqual(got, want.viewMethods) {
+		t.Fatalf("registered view methods mismatch:\ngot:  %v\nwant: %v", got, want.viewMethods)
 	}
-
-	wantActions := []string{
-		"reviewer.submit_verdict",
-		"tasks.submit",
-		"worker.submit_result",
+	if got := reg.SessionActions(); !reflect.DeepEqual(got, want.actions) {
+		t.Fatalf("registered session actions mismatch:\ngot:  %v\nwant: %v", got, want.actions)
 	}
-	if got := reg.SessionActions(); !reflect.DeepEqual(got, wantActions) {
-		t.Fatalf("registered session actions mismatch:\ngot:  %v\nwant: %v", got, wantActions)
+	if got := reg.EventSources(); !reflect.DeepEqual(got, want.sources) {
+		t.Fatalf("registered event sources mismatch:\ngot:  %v\nwant: %v", got, want.sources)
 	}
-
-	wantViewMethods := []string{
-		"ui.iteration.header",
-		"ui.iterations.list",
-		"ui.sync",
-	}
-	if got := reg.ViewMethods(); !reflect.DeepEqual(got, wantViewMethods) {
-		t.Fatalf("registered view methods mismatch:\ngot:  %v\nwant: %v", got, wantViewMethods)
-	}
-
-	wantSources := []string{
-		gatewayplugin.EventSourceGatewayTopics,
-		gatewayplugin.TriggersEventSource,
-	}
-	if got := reg.EventSources(); !reflect.DeepEqual(got, wantSources) {
-		t.Fatalf("registered event sources mismatch:\ngot:  %v\nwant: %v", got, wantSources)
-	}
-
-	wantCaps := []string{
-		gatewayplugin.CapabilityEventsSubscribe,
-		gatewayplugin.CapabilityGrantsScope,
-		"operations.query",
-		gatewayplugin.CapabilityServicesProvide,
-		gatewayplugin.CapabilitySessionsActions,
-		gatewayplugin.CapabilityTopicsManage,
-		gatewayplugin.CapabilityTriggersManage,
-		gatewayplugin.CapabilityUIViews,
-		gatewayplugin.CapabilityWorkspaceExec,
-		gatewayplugin.CapabilityWorkspaceFiles,
-	}
-	if got := reg.OptionalCapabilities(); !reflect.DeepEqual(got, wantCaps) {
-		t.Fatalf("registered optional capabilities mismatch:\ngot:  %v\nwant: %v", got, wantCaps)
+	if got := reg.OptionalCapabilities(); !reflect.DeepEqual(got, want.caps) {
+		t.Fatalf("registered optional capabilities mismatch:\ngot:  %v\nwant: %v", got, want.caps)
 	}
 }
 
@@ -151,14 +193,12 @@ func TestRegistryLifecycleExplicitOrdering(t *testing.T) {
 	a := New(Options{})
 	reg := NewRegistry()
 	registerModules(reg, a)
+	want := loadRegistryBaseline(t)
 
 	startups := reg.StartupHooks()
-	wantStartups := []string{
-		"core.subscribe-events",
-		"c3b.execution.reconcile",
-		"c4a.verification.reconcile",
-		"d1a.views.watch",
-		"c3c.scheduler.recover",
+	wantStartups := make([]string, len(want.startups))
+	for i, h := range want.startups {
+		wantStartups[i] = h.name
 	}
 	gotStartups := make([]string, len(startups))
 	for i, h := range startups {
@@ -169,10 +209,9 @@ func TestRegistryLifecycleExplicitOrdering(t *testing.T) {
 	}
 
 	shutdowns := reg.ShutdownHooks()
-	wantShutdowns := []string{
-		"core.stop-bg",
-		"d1a.views.stop",
-		"core.close-storage",
+	wantShutdowns := make([]string, len(want.shutdowns))
+	for i, h := range want.shutdowns {
+		wantShutdowns[i] = h.name
 	}
 	gotShutdowns := make([]string, len(shutdowns))
 	for i, h := range shutdowns {

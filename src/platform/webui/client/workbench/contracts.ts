@@ -34,6 +34,7 @@ export interface PanelHeaderAction {
   /** A toggle's state; omitted for a plain button. */
   readonly active?: boolean;
   readonly badge?: number | string | null;
+  readonly danger?: boolean;
   run(): void;
 }
 

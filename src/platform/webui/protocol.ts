@@ -812,6 +812,24 @@ export const GatewayPluginViewInstanceRequestSchema = z
   .strict();
 export type GatewayPluginViewInstanceRequest = z.infer<typeof GatewayPluginViewInstanceRequestSchema>;
 
+export const GatewayPluginEntryActionRequestSchema = z
+  .object({
+    plugin: GatewayPluginId,
+    entry: z.string().regex(GATEWAY_PLUGIN_VIEW_ID_RE, 'not a gateway plugin entry id'),
+    topic: z.string().min(1).max(64).optional(),
+    message: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+export type GatewayPluginEntryActionRequest = z.infer<typeof GatewayPluginEntryActionRequestSchema>;
+
+export const ManagedTopicControlRequestSchema = z
+  .object({
+    topic: z.string().min(1).max(64),
+    action: z.enum(['pause', 'resume', 'takeover', 'handback', 'terminate', 'pause-all', 'resume-all']),
+  })
+  .strict();
+export type ManagedTopicControlRequest = z.infer<typeof ManagedTopicControlRequestSchema>;
+
 /**
  * Validate one inbound body against a schema.
  *
@@ -977,6 +995,10 @@ export type WebEvent =
    * A gateway plugin's state or settings changed: tell open pages to re-fetch from `/api/gateway-plugins`.
    */
   | { t: 'gateway-plugins-changed' }
+  /**
+   * Gateway plugin declarative UI entries changed: tell open pages to re-fetch from `/api/gateway-plugins/entries`.
+   */
+  | { t: 'gateway-plugin-entries-changed' }
   /**
    * Targeted gateway plugin view event (`ui.emit`), routed only to SSE connections belonging
    * to the login session that owns the target view instance.

@@ -36,6 +36,7 @@ import { basename } from 'node:path';
 import {
   addressListed,
   addressOf,
+  conversationKey,
   describeConversation,
   formatTarget,
   type ConversationRef,
@@ -101,6 +102,7 @@ import type {
   FilesPanelWriteResult,
   FilesTarget,
   GatewayPluginsPanel,
+  GatewayPluginEntriesPanel,
   GatewayPluginViewEvent,
   GatewayPluginViewsPanel,
   HistoryPanel,
@@ -108,6 +110,8 @@ import type {
   IterateMark,
   IteratePanel,
   ManagedTopicMeta,
+  ManagedTopicControlActionName,
+  ManagedTopicControlResult,
   HistoryPanelHit,
   HistoryPanelPage,
   HistoryPanelRead,
@@ -713,8 +717,14 @@ export class WebRoom {
   /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
   private gatewayPluginViewsPanel: GatewayPluginViewsPanel | null = null;
   private unsubscribeGatewayPluginViewEvents: (() => void) | null = null;
+  /** Declarative WebUI entries panel for gateway plugins (R01-1). */
+  private gatewayPluginEntriesPanel: GatewayPluginEntriesPanel | null = null;
   /** Gateway-plugin ownership & pin metadata — see `useManagedTopicLookup`. */
   private managedLookup: ((ref: ConversationRef) => ManagedTopicMeta | undefined) | null = null;
+  /** Human control action handler for plugin-managed topics. */
+  private managedControl:
+    | ((ref: ConversationRef, action: ManagedTopicControlActionName) => ManagedTopicControlResult)
+    | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
   private modelPicker: ModelPicker | null = null;
   /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
@@ -1366,6 +1376,51 @@ export class WebRoom {
 
   gatewayPluginViews(): GatewayPluginViewsPanel | null {
     return this.gatewayPluginViewsPanel;
+  }
+
+  useGatewayPluginEntries(panel: GatewayPluginEntriesPanel): void {
+    this.gatewayPluginEntriesPanel = panel;
+  }
+
+  gatewayPluginEntries(): GatewayPluginEntriesPanel | null {
+    return this.gatewayPluginEntriesPanel;
+  }
+
+  gatewayPluginEntriesChanged(): void {
+    if (this.clients.size === 0) return;
+    const ev: WebEvent = { t: 'gateway-plugin-entries-changed' };
+    const data = JSON.stringify(ev);
+    for (const client of this.clients) this.deliver(client, ev, undefined, data);
+  }
+
+  resolveTopicIdForConversation(conversation: string): string | undefined {
+    const prefix = conversationKey('per_thread', this.conversation(''));
+    if (!conversation.startsWith(prefix)) return undefined;
+    const topicId = conversation.slice(prefix.length);
+    return topicId && this.topics.has(topicId) ? topicId : undefined;
+  }
+
+  conversationKeyForTopic(topicId: string): string {
+    return conversationKey('per_thread', this.conversation(topicId));
+  }
+
+  useManagedTopicControl(
+    control: (ref: ConversationRef, action: ManagedTopicControlActionName) => ManagedTopicControlResult
+  ): void {
+    this.managedControl = control;
+  }
+
+  managedTopicsChanged(): void {
+    if (this.clients.size > 0) this.announceTopics();
+  }
+
+  controlManagedTopic(topicId: string, action: ManagedTopicControlActionName): ManagedTopicControlResult {
+    if (!this.managedControl) {
+      return { ok: false, status: 503, error: 'Managed topic control is not available.' };
+    }
+    const result = this.managedControl(this.conversation(topicId), action);
+    if (result.ok && this.clients.size > 0) this.announceTopics();
+    return result;
   }
 
   currentLocale(): Locale {

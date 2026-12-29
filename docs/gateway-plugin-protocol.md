@@ -707,3 +707,18 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    - `POST /api/gateway-plugins/views/call` verifies instance ownership, enforces a maximum of `32` in-flight calls per instance (`429`), a `30s` default/max timeout, and a `1 MiB` minus envelope (`1044480` bytes) payload cap (`413`), then forwards `views.call` with gateway-minted `context`. Cancellation or instance close aborts in-flight calls and sends `protocol.cancel` to the plugin. Audit logs record plugin, view, method, outcome, and duration — never `params` or `result`.
    - `ui.emit` targets either a single `instance` or all open instances of `view` owned by the calling plugin, routing over the existing WebUI SSE stream only to connections belonging to the owning login session. SSE reconnect notifies open views with `missedEvents`; plugin restart invalidates old instances and the host auto-reopens once when the plugin returns to `running`.
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/views.json`](../protocol/gateway-plugins/v1/payloads/views.json).
+
+ ## 20. Declarative WebUI Entries and Managed-Topic Controls: `ui.set-entries` and `ui.action`
+
+ Plugins granted the `ui.entries` capability declare static entry descriptors in `manifest.json` under `contributes.entries: [{ id, where, title, icon, show, view?, action? }]` (`where`: `"activity" | "topic-tool" | "topic-menu" | "message-menu"`; `show`: `"always" | "set"`; `view` and `action` are mutually exclusive; `icon` must match `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`).
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `ui.set-entries` | Plugin → Gateway | `{ conversation?, items: [{ id, visible, title?, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
+ | `ui.action` | Gateway → Plugin | `{ entry, action, context: { operator, actor, pluginId, conversation?, topic?, message? } }` | `{ message?, openView?: { view, topic?, params? } }` |
+
+ - **Scope and replacement**: `ui.set-entries` replaces the entire dynamic entry set for the specified scope (`"global"` when `conversation` is omitted, or that specific `conversation`). Conversation-scoped updates require the plugin to own the managed topic or have prior session-action authorization for that conversation.
+ - **Action invocation and `openView` validation**: `POST /api/gateway-plugins/entries/action` forwards to `ui.action` with gateway-minted `context`. If the plugin returns `openView`, `openView.view` must be declared in that plugin's `contributes.views`.
+ - **HTTP routes and SSE**: `GET /api/gateway-plugins/entries` returns resolved entries across running plugins; changes broadcast `gateway-plugin-entries-changed` over WebUI SSE. Entries clear automatically when a plugin stops, crashes, or is disabled, or when a conversation ends.
+ - **Managed-topic human controls**: `POST /api/topics/managed-control` accepts `{ topic, action }` (`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`), enforces B17/B18 human-over-plugin transition rules (`pause-all`/`resume-all` on `primary` topics only), works even when the owning plugin is offline, and re-broadcasts the updated topic list.
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/entries.json`](../protocol/gateway-plugins/v1/payloads/entries.json) is verified by the gateway, Go SDK (`sdk/go/entries.go`), and TypeScript SDK (`sdk/typescript/src/entries.ts`).

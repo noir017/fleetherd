@@ -1,0 +1,10 @@
+method views.asset
+method views.call
+method views.close
+method views.open
+viewmethod ui.iteration.header
+viewmethod ui.iterations.list
+viewmethod ui.sync
+cap ui.views
+startup 250 d1a.views.watch
+shutdown 200 d1a.views.stop

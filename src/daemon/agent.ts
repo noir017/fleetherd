@@ -774,6 +774,8 @@ export interface QuotaReadout {
   sourceOf(def: AgentDef): string | undefined;
   /** What this conversation shows: its share of the latest reading; undefined before there is one. */
   view(def: AgentDef, conversationId: string, now: number): QuotaPool[] | undefined;
+  /** Latest cached reading for `def` (refill-adjusted for `now`), without triggering any read; undefined if none. */
+  cachedPools?(def: AgentDef, now: number): QuotaPool[] | undefined;
   /** Called with a source's key whenever what its conversations show may have changed. */
   subscribe(listener: (source: string) => void): () => void;
   /** A conversation the gateway has let go of. */

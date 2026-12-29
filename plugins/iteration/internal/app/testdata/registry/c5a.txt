@@ -1,0 +1,14 @@
+cap events.subscribe
+cap operations.query
+cap topics.manage
+cap triggers.manage
+cap workspace.exec
+cap workspace.files
+method iteration.recovery.audit.list
+method iteration.recovery.get
+method iteration.recovery.handle-failure
+method iteration.recovery.health.list
+method iteration.recovery.health.record
+method iteration.recovery.reconcile
+method iteration.recovery.tick
+source gateway.triggers
