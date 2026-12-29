@@ -85,6 +85,8 @@ import { ExternalCalls } from './external-calls.js';
 import { ExternalMcp } from './external-mcp.js';
 import { ExternalTopics } from './external-topics.js';
 import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
+import { PluginTopicManager } from './plugins/topics.js';
+import type { TurnEnd } from './turn-runner.js';
 import { packageVersion } from '../remote/binaries.js';
 import { encode } from '@toon-format/toon';
 import type { ScheduleStore } from './schedule-store.js';
@@ -256,6 +258,42 @@ export class Daemon {
     this.plugins = new GatewayPluginSupervisor({
       gatewayVersion: packageVersion(),
       configDir: configDir(),
+      ...(store
+        ? {
+            createTopics: ({ eventBus, isPluginReady }) =>
+              new PluginTopicManager({
+                store,
+                eventBus,
+                isPluginReady,
+                platforms: this.platforms,
+                clock,
+                isUserAllowed: (platform, userId) => {
+                  const allow = this.config.access.allowFrom;
+                  return allow.length === 0 || allow.includes(`${platform}:${userId}`);
+                },
+                defaultPlatform: () => {
+                  for (const [id, adapter] of this.platforms) {
+                    if (adapter.capabilities.thread) return { platform: id, channel: 'main' };
+                  }
+                  return undefined;
+                },
+                conversationKeyForMessage: (msg) => this.registry.conversationKeyForMessage(msg),
+                openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
+                sendManagedMessage: (opts) => this.registry.sendManagedMessage(opts),
+                closeManagedSession: (key) => this.registry.closeManagedSession(key),
+                isBusy: (key) => this.registry.isBusy(key),
+                lastReplyFromHistory: (key) => {
+                  const kept = this.registry.replyOf(key);
+                  if (!kept) return undefined;
+                  return {
+                    text: kept.text,
+                    outcome: 'done',
+                    ...(kept.turn !== undefined ? { turnSeq: kept.turn } : {}),
+                  };
+                },
+              }),
+          }
+        : {}),
     });
     if (schedules) {
       this.schedules = new ScheduleService(
@@ -408,6 +446,8 @@ export class Daemon {
         if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
       },
       onTurnUsage: (id: ConversationId, used: TurnUsage) => this.iterates?.used(id, used),
+      onTurnStarted: (id: ConversationId) => this.plugins.topics()?.onTurnStarted(id),
+      onTurnEnded: (id: ConversationId, end: TurnEnd) => this.plugins.topics()?.onTurnEnded(id, end),
       stopSubAgents: (id: ConversationId) => this.delegation.stopOpened(id),
       hasActiveSubAgents: (id: ConversationId) => this.delegation.hasActiveSubAgents(id),
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
@@ -1046,6 +1086,7 @@ export class Daemon {
   }
 
   private onButton(ev: ButtonInteraction): void {
+    if (this.plugins.topics()?.onButton(ev)) return;
     this.menus.onButton(ev);
   }
 
@@ -1061,6 +1102,7 @@ export class Daemon {
       this.recentRouted.set(key, now);
     }
     if (this.externalCalls.intercept(msg)) return;
+    if (this.plugins.topics()?.interceptInbound(msg)) return;
     this.registry.route(msg);
   }
 

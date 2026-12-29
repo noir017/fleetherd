@@ -1,0 +1,591 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ConversationAddress } from '../../core/conversation.js';
+import type { ButtonSpec, PlatformAdapter } from '../../platform/adapter.js';
+import type { ButtonInteraction, ConversationId, InboundMessage, MessageRef } from '../../types.js';
+import { ConversationStore } from '../conversation-store.js';
+import { createPluginCapabilityRegistry } from './capabilities.js';
+import { PluginEventBus } from './events.js';
+import { PluginOperationLedger } from './operations.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PluginRpcError } from './rpc.js';
+import {
+  PLUGIN_TOPIC_CONFIRM_PREFIX,
+  PluginTopicManager,
+  TOPICS_EVENT_SOURCE,
+  TOPICS_MANAGE_CAPABILITY,
+  TOPICS_METHODS,
+  TOPIC_EVENT_TYPES,
+  registerTopicsManageCapability,
+  type WorkSessionAuthorizer,
+} from './topics.js';
+
+interface PostedCard {
+  address: ConversationAddress;
+  text: string;
+  buttons: ButtonSpec[];
+  edits: Array<{ text: string; buttons: ButtonSpec[] }>;
+}
+
+function makeFakeAdapter(opts: { buttons?: boolean } = {}) {
+  const sent: Array<{ address: ConversationAddress; text: string }> = [];
+  const cards: PostedCard[] = [];
+  let seq = 0;
+  const adapter = {
+    platform: 'web',
+    capabilities: {
+      thread: true,
+      buttons: opts.buttons ?? true,
+      editButtons: true,
+    },
+    sendMessage: vi.fn(async (address: ConversationAddress, text: string): Promise<MessageRef> => {
+      sent.push({ address, text });
+      return { address, messageId: `m-${++seq}` };
+    }),
+    sendButtons: vi.fn(
+      async (address: ConversationAddress, text: string, buttons: ButtonSpec[]): Promise<MessageRef> => {
+        cards.push({ address, text, buttons, edits: [] });
+        return { address, messageId: `card-${++seq}` };
+      }
+    ),
+    editButtons: vi.fn(async (_ref: MessageRef, text: string, buttons: ButtonSpec[]) => {
+      const last = cards[cards.length - 1];
+      if (last) last.edits.push({ text, buttons });
+    }),
+  } as unknown as PlatformAdapter;
+  return { adapter, sent, cards };
+}
+
+class FakeClock {
+  nowMs = 1_700_000_000_000;
+  private timers: Array<{ at: number; fn: () => void; cancelled: boolean }> = [];
+
+  now = (): number => this.nowMs;
+
+  schedule = (fn: () => void, ms: number): (() => void) => {
+    const entry = { at: this.nowMs + ms, fn, cancelled: false };
+    this.timers.push(entry);
+    return () => {
+      entry.cancelled = true;
+    };
+  };
+
+  advance(ms: number): void {
+    this.nowMs += ms;
+    const due = this.timers.filter((t) => !t.cancelled && t.at <= this.nowMs);
+    this.timers = this.timers.filter((t) => !t.cancelled && t.at > this.nowMs);
+    for (const t of due) t.fn();
+  }
+}
+
+function makeHarness(opts: {
+  dir: string;
+  buttons?: boolean;
+  authorizer?: WorkSessionAuthorizer;
+  confirmTimeoutMs?: number;
+  readyPlugins?: Set<string>;
+}) {
+  const clock = new FakeClock();
+  const storeFile = path.join(opts.dir, 'conversations.json');
+  const store = new ConversationStore(storeFile);
+  const eventBus = new PluginEventBus({ clock });
+  const operations = new PluginOperationLedger({ baseDir: opts.dir, clock });
+  const fake = makeFakeAdapter({ buttons: opts.buttons ?? true });
+  const platforms = new Map<string, PlatformAdapter>([['web', fake.adapter]]);
+  const readyPlugins = opts.readyPlugins ?? new Set(['alpha', 'beta']);
+
+  let threadSeq = 0;
+  const openCalls: Array<Record<string, unknown>> = [];
+  const sendCalls: Array<Record<string, unknown>> = [];
+  const closedKeys: ConversationId[] = [];
+  const historyReplies = new Map<ConversationId, { text: string; outcome?: 'done'; turnSeq?: number }>();
+
+  const manager = new PluginTopicManager({
+    store,
+    eventBus,
+    isPluginReady: (id) => readyPlugins.has(id),
+    platforms,
+    clock,
+    isUserAllowed: (_platform, userId) => userId === 'owner-1',
+    defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+    conversationKeyForMessage: (msg) =>
+      `web:t:${msg.conversation.channel}:${msg.conversation.thread ?? 'root'}`,
+    openManagedTopic: async (openOpts) => {
+      openCalls.push(openOpts as unknown as Record<string, unknown>);
+      const thread = `th-${++threadSeq}`;
+      const key = `web:t:${openOpts.channel}:${thread}`;
+      const address = { channel: openOpts.channel, thread };
+      const title = `[${openOpts.agentId}] ${openOpts.title ?? openOpts.managed.key}`;
+      const ok = store.setManaged(key, openOpts.agentId, openOpts.managed, {
+        platform: openOpts.platform,
+        channel: openOpts.channel,
+        thread,
+      });
+      if (!ok) throw new Error('conversation is already owned by another plugin or user');
+      store.setConversationTitle(key, openOpts.agentId, title, true);
+      if (openOpts.cwd) store.setConversationCwd(key, openOpts.agentId, openOpts.cwd);
+      if (openOpts.model) store.setConversationChoice(key, openOpts.agentId, 'model', openOpts.model);
+      if (openOpts.effort) store.setConversationChoice(key, openOpts.agentId, 'effort', openOpts.effort);
+      return { key, platform: openOpts.platform, address, title };
+    },
+    sendManagedMessage: async (sendOpts) => {
+      sendCalls.push(sendOpts as unknown as Record<string, unknown>);
+      return 'started';
+    },
+    closeManagedSession: (key) => {
+      closedKeys.push(key);
+    },
+    lastReplyFromHistory: (key) => historyReplies.get(key),
+    ...(opts.authorizer ? { authorizer: opts.authorizer } : {}),
+    ...(opts.confirmTimeoutMs !== undefined ? { confirmTimeoutMs: opts.confirmTimeoutMs } : {}),
+  });
+
+  const registry = createPluginCapabilityRegistry({ operations });
+  registerTopicsManageCapability(registry, manager);
+
+  async function callAs(pluginId: string, method: string, params: Record<string, unknown>) {
+    const resolved = registry.resolveForManifest({
+      capabilities: { required: [TOPICS_MANAGE_CAPABILITY] },
+    });
+    const entry = resolved.methods[method];
+    if (!entry) throw new Error(`method ${method} not resolved`);
+    return await entry.handler(params, {
+      pluginId,
+      grantedCapabilities: new Set([TOPICS_MANAGE_CAPABILITY]),
+      signal: new AbortController().signal,
+    });
+  }
+
+  return {
+    clock,
+    store,
+    storeFile,
+    eventBus,
+    operations,
+    fake,
+    readyPlugins,
+    openCalls,
+    sendCalls,
+    closedKeys,
+    historyReplies,
+    manager,
+    callAs,
+  };
+}
+
+function makeButtonClick(buttonId: string, user = 'owner-1'): ButtonInteraction {
+  return {
+    conversation: { platform: 'web', channel: 'main', thread: 'th-1', kind: 'direct', user },
+    messageId: 'card-1',
+    buttonId,
+  };
+}
+
+describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  function mkDir(): string {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-b2-'));
+    dirs.push(d);
+    return d;
+  }
+
+  it('B02: persists managed topic ownership across restart, reclaims once, and blocks cross-plugin or ordinary-topic hijacking', async () => {
+    const dir = mkDir();
+    const h1 = makeHarness({ dir });
+
+    // Seed an ordinary user conversation that no plugin may hijack.
+    h1.store.bind('web:t:main:ordinary-1', 'cc');
+
+    const first = (await h1.callAs('alpha', TOPICS_METHODS.ensure, {
+      operationId: 'op-1',
+      key: 'main',
+      agentId: 'agent-a',
+      title: 'Alpha Main',
+    })) as { topic: { topicId: string; agentId: string }; created: boolean };
+    expect(first.created).toBe(true);
+    expect(h1.openCalls).toHaveLength(1);
+
+    // Cross-plugin access refused with -32008.
+    await expect(
+      h1.callAs('beta', TOPICS_METHODS.get, { topicId: first.topic.topicId })
+    ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });
+    await expect(
+      h1.callAs('beta', TOPICS_METHODS.send, {
+        operationId: 'op-beta-hijack',
+        topicId: first.topic.topicId,
+        text: 'hijack',
+      })
+    ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });
+
+    // Ordinary conversation cannot be claimed or read as a managed topic.
+    expect(
+      h1.store.setManaged('web:t:main:ordinary-1', 'agent-a', {
+        pluginId: 'alpha',
+        key: 'stolen',
+        role: 'primary',
+        createdAt: 1,
+      })
+    ).toBe(false);
+    await expect(
+      h1.callAs('alpha', TOPICS_METHODS.get, { topicId: 'web:t:main:ordinary-1' })
+    ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });
+
+    // Simulate gateway restart (new ConversationStore + PluginTopicManager on same dir).
+    const h2 = makeHarness({ dir });
+    const reclaimed = (await h2.callAs('alpha', TOPICS_METHODS.ensure, {
+      operationId: 'op-2-after-restart',
+      key: 'main',
+      agentId: 'agent-b',
+    })) as { topic: { topicId: string; agentId: string }; created: boolean };
+
+    expect(reclaimed.created).toBe(false);
+    expect(reclaimed.topic.topicId).toBe(first.topic.topicId);
+    expect(reclaimed.topic.agentId).toBe('agent-b');
+    expect(h2.openCalls).toHaveLength(0);
+
+    // Even when plugin is offline, persisted record & history remain readable.
+    h2.readyPlugins.delete('alpha');
+    expect(h2.store.recordOf(first.topic.topicId)?.agent).toBe('agent-b');
+    expect(h2.store.managedOf(first.topic.topicId)?.pluginId).toBe('alpha');
+  });
+
+  it('B03: routes primary-topic inbound messages verbatim with user source, deduplicates replays, and keeps input when plugin is offline', async () => {
+    const dir = mkDir();
+    const h = makeHarness({ dir });
+
+    const ensured = (await h.callAs('alpha', TOPICS_METHODS.ensure, {
+      operationId: 'op-main',
+      key: 'main',
+      agentId: 'agent-a',
+      title: 'Primary',
+    })) as { topic: { topicId: string; thread: string } };
+    const topicId = ensured.topic.topicId;
+
+    const inboundMsg: InboundMessage = {
+      conversation: {
+        platform: 'web',
+        channel: 'main',
+        thread: ensured.topic.thread,
+        kind: 'direct',
+        user: 'owner-1',
+      },
+      messageId: 'u-msg-1',
+      content: 'Check deployment status verbatim!',
+      timestamp: 1_700_000_000_500,
+    };
+
+    expect(h.manager.interceptInbound(inboundMsg)).toBe(true);
+
+    const detail = (await h.callAs('alpha', TOPICS_METHODS.get, { topicId })) as {
+      pendingInbound: Array<{ inboundId: string; text: string; source: string }>;
+    };
+    expect(detail.pendingInbound).toHaveLength(1);
+    const inboundId = detail.pendingInbound[0]!.inboundId;
+    expect(detail.pendingInbound[0]!.text).toBe('Check deployment status verbatim!');
+    expect(detail.pendingInbound[0]!.source).toBe('user');
+
+    // Dispatch with inboundId: fake agent receives verbatim text and user source.
+    const sent1 = (await h.callAs('alpha', TOPICS_METHODS.send, {
+      operationId: 'op-dispatch-1',
+      topicId,
+      inboundId,
+      agentId: 'agent-target',
+      text: 'tampered text must be ignored when inboundId is used',
+    })) as { turnId: string; status: string; source: string; deduplicated: boolean };
+    expect(sent1.status).toBe('started');
+    expect(sent1.source).toBe('user');
+    expect(sent1.deduplicated).toBe(false);
+    expect(h.sendCalls).toHaveLength(1);
+    expect(h.sendCalls[0]).toMatchObject({
+      text: 'Check deployment status verbatim!',
+      source: 'user',
+      sender: 'owner-1',
+      agentId: 'agent-target',
+    });
+
+    // Replaying same inboundId with a new operationId must NOT run a second turn.
+    const sent2 = (await h.callAs('alpha', TOPICS_METHODS.send, {
+      operationId: 'op-dispatch-2-replay',
+      topicId,
+      inboundId,
+      agentId: 'agent-target',
+    })) as { turnId: string; status: string; deduplicated: boolean };
+    expect(sent2.deduplicated).toBe(true);
+    expect(sent2.turnId).toBe(sent1.turnId);
+    expect(h.sendCalls).toHaveLength(1);
+
+    // Replaying same operationId via ledger also must NOT run a second turn.
+    const sent3 = (await h.callAs('alpha', TOPICS_METHODS.send, {
+      operationId: 'op-dispatch-1',
+      topicId,
+      inboundId,
+      agentId: 'agent-target',
+      text: 'tampered text must be ignored when inboundId is used',
+    })) as { turnId: string };
+    expect(sent3.turnId).toBe(sent1.turnId);
+    expect(h.sendCalls).toHaveLength(1);
+
+    // Plugin offline: user message is kept and an explicit offline status notice is posted.
+    h.readyPlugins.delete('alpha');
+    const offlineMsg: InboundMessage = {
+      ...inboundMsg,
+      messageId: 'u-msg-2',
+      content: 'Message while offline',
+      timestamp: 1_700_000_001_000,
+    };
+    expect(h.manager.interceptInbound(offlineMsg)).toBe(true);
+    expect(h.sendCalls).toHaveLength(1);
+    expect(h.fake.sent).toHaveLength(1);
+    expect(h.fake.sent[0]!.text).toContain('offline');
+
+    // When plugin comes back online, the kept message is still in pendingInbound.
+    h.readyPlugins.add('alpha');
+    const afterReconnect = (await h.callAs('alpha', TOPICS_METHODS.get, { topicId })) as {
+      pendingInbound: Array<{ text: string }>;
+    };
+    expect(afterReconnect.pendingInbound.map((i) => i.text)).toEqual(['Message while offline']);
+  });
+
+  it('B16: enforces human confirmation card by default (cancel, timeout, unavailable, and start)', async () => {
+    const dir = mkDir();
+    const h = makeHarness({ dir, confirmTimeoutMs: 5_000 });
+
+    const primary = (await h.callAs('alpha', TOPICS_METHODS.ensure, {
+      operationId: 'op-p',
+      key: 'main',
+      agentId: 'agent-main',
+    })) as { topic: { topicId: string } };
+
+    // 1. Cancel button refuses launch and opens 0 sessions.
+    const cancelPromise = h.callAs('alpha', TOPICS_METHODS.open, {
+      operationId: 'op-open-cancel',
+      key: 'job-cancel',
+      agentId: 'worker-1',
+      parentTopicId: primary.topic.topicId,
+      prompt: 'Do work',
+    });
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(1));
+    const cancelBtn = h.fake.cards[0]!.buttons.find((b) => b.id.endsWith(':cancel'))!;
+    expect(cancelBtn.id.startsWith(PLUGIN_TOPIC_CONFIRM_PREFIX)).toBe(true);
+
+    // Non-allowed user cannot approve/cancel.
+    expect(h.manager.onButton(makeButtonClick(cancelBtn.id, 'stranger'))).toBe(true);
+    // Allowed user cancels.
+    expect(h.manager.onButton(makeButtonClick(cancelBtn.id, 'owner-1'))).toBe(true);
+
+    await expect(cancelPromise).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'confirmation_declined' },
+    });
+    expect(h.openCalls).toHaveLength(1); // only primary, 0 work sessions
+
+    // 2. Timeout refuses launch and opens 0 sessions.
+    const timeoutPromise = h.callAs('alpha', TOPICS_METHODS.open, {
+      operationId: 'op-open-timeout',
+      key: 'job-timeout',
+      agentId: 'worker-1',
+      parentTopicId: primary.topic.topicId,
+      prompt: 'Do work',
+    });
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(2));
+    h.clock.advance(5_001);
+    await expect(timeoutPromise).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'confirmation_timeout' },
+    });
+    expect(h.openCalls).toHaveLength(1);
+
+    // 3. Start button approves launch, creates child work session with model/effort/cwd/title and runs prompt.
+    const startPromise = h.callAs('alpha', TOPICS_METHODS.open, {
+      operationId: 'op-open-ok',
+      key: 'job-ok',
+      agentId: 'worker-1',
+      parentTopicId: primary.topic.topicId,
+      model: 'model-fast',
+      effort: 'high',
+      cwd: '/tmp/repo',
+      title: 'Job OK',
+      prompt: 'Inspect build',
+    });
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(3));
+    const startBtn = h.fake.cards[2]!.buttons.find((b) => b.id.endsWith(':start'))!;
+    expect(h.manager.onButton(makeButtonClick(startBtn.id, 'owner-1'))).toBe(true);
+
+    const opened = (await startPromise) as {
+      topic: {
+        topicId: string;
+        role: string;
+        parentTopicId: string;
+        model: string;
+        effort: string;
+        cwd: string;
+      };
+      created: boolean;
+      turn: { turnId: string; status: string };
+    };
+    expect(opened.created).toBe(true);
+    expect(opened.topic.role).toBe('work');
+    expect(opened.topic.parentTopicId).toBe(primary.topic.topicId);
+    expect(opened.topic.model).toBe('model-fast');
+    expect(opened.topic.effort).toBe('high');
+    expect(opened.topic.cwd).toBe('/tmp/repo');
+    expect(opened.turn.status).toBe('started');
+    expect(h.openCalls).toHaveLength(2);
+    expect(h.sendCalls).toHaveLength(1);
+
+    // 4. Duplicate topics.open with same key does NOT open a second session or prompt again.
+    const dup = (await h.callAs('alpha', TOPICS_METHODS.open, {
+      operationId: 'op-open-ok-dup',
+      key: 'job-ok',
+      agentId: 'worker-1',
+      parentTopicId: primary.topic.topicId,
+    })) as { topic: { topicId: string }; created: boolean };
+    expect(dup.created).toBe(false);
+    expect(dup.topic.topicId).toBe(opened.topic.topicId);
+    expect(h.openCalls).toHaveLength(2);
+    expect(h.fake.cards).toHaveLength(3);
+
+    // 5. Turn outcomes: done, failed, stopped are clearly distinguished and retrievable.
+    h.manager.onTurnStarted(opened.topic.topicId);
+    h.manager.onTurnEnded(opened.topic.topicId, { kind: 'done', text: 'All green', turn: 1 });
+    const doneTurn = (await h.callAs('alpha', TOPICS_METHODS.getTurn, {
+      topicId: opened.topic.topicId,
+      turnId: opened.turn.turnId,
+    })) as { turn: { status: string; reply: string; turnSeq: number } };
+    expect(doneTurn.turn.status).toBe('done');
+    expect(doneTurn.turn.reply).toBe('All green');
+    expect(doneTurn.turn.turnSeq).toBe(1);
+
+    const failSend = (await h.callAs('alpha', TOPICS_METHODS.send, {
+      operationId: 'op-send-fail',
+      topicId: opened.topic.topicId,
+      text: 'Second step',
+    })) as { turnId: string };
+    h.manager.onTurnStarted(opened.topic.topicId);
+    h.manager.onTurnEnded(opened.topic.topicId, {
+      kind: 'failed',
+      error: new Error('rate limit exceeded'),
+      turn: 2,
+    });
+    const failedTurn = (await h.callAs('alpha', TOPICS_METHODS.getTurn, {
+      topicId: opened.topic.topicId,
+      turnId: failSend.turnId,
+    })) as { turn: { status: string; error: string } };
+    expect(failedTurn.turn.status).toBe('failed');
+    expect(failedTurn.turn.error).toContain('rate limit');
+
+    const stopSend = (await h.callAs('alpha', TOPICS_METHODS.send, {
+      operationId: 'op-send-stop',
+      topicId: opened.topic.topicId,
+      text: 'Third step',
+    })) as { turnId: string };
+    h.manager.onTurnStarted(opened.topic.topicId);
+    h.manager.onTurnEnded(opened.topic.topicId, { kind: 'stopped', turn: 3 });
+    const stoppedTurn = (await h.callAs('alpha', TOPICS_METHODS.getTurn, {
+      topicId: opened.topic.topicId,
+      turnId: stopSend.turnId,
+    })) as { turn: { status: string; turnSeq: number } };
+    expect(stoppedTurn.turn.status).toBe('stopped');
+    expect(stoppedTurn.turn.turnSeq).toBe(3);
+
+    // 6. Close releases runtime resources while preserving persisted topic record.
+    const closed = (await h.callAs('alpha', TOPICS_METHODS.close, {
+      operationId: 'op-close-ok',
+      topicId: opened.topic.topicId,
+    })) as { closed: boolean };
+    expect(closed.closed).toBe(true);
+    expect(h.closedKeys).toEqual([opened.topic.topicId]);
+    expect(h.store.managedOf(opened.topic.topicId)?.key).toBe('job-ok');
+
+    // 7. After gateway restart, plugin still recognizes its opened work session via list/open.
+    const hRestart = makeHarness({ dir });
+    const listed = (await hRestart.callAs('alpha', TOPICS_METHODS.list, { role: 'work' })) as {
+      topics: Array<{ topicId: string; key: string }>;
+    };
+    expect(listed.topics).toHaveLength(1);
+    expect(listed.topics[0]!.topicId).toBe(opened.topic.topicId);
+    expect(listed.topics[0]!.key).toBe('job-ok');
+  });
+
+  it('B16: refuses launch when confirmation channel lacks button capability (failure to ask never becomes yes)', async () => {
+    const dir = mkDir();
+    const h = makeHarness({ dir, buttons: false });
+    await expect(
+      h.callAs('alpha', TOPICS_METHODS.open, {
+        operationId: 'op-no-buttons',
+        key: 'job-no-buttons',
+        agentId: 'worker-1',
+        prompt: 'Do work',
+      })
+    ).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'confirmation_unavailable' },
+    });
+    expect(h.openCalls).toHaveLength(0);
+  });
+
+  it('B02/B16: isolates gateway.topics event delivery and snapshots per owning plugin', async () => {
+    const dir = mkDir();
+    const h = makeHarness({ dir, authorizer: () => ({ decision: 'allow' }) });
+
+    const opened = (await h.callAs('alpha', TOPICS_METHODS.open, {
+      operationId: 'op-evt-1',
+      key: 'job-evt',
+      agentId: 'worker-1',
+    })) as { topic: { topicId: string } };
+
+    // Alpha snapshot succeeds; beta snapshot on alpha's topic fails with -32008.
+    const alphaSnap = await h.eventBus.snapshot(
+      TOPICS_EVENT_SOURCE,
+      opened.topic.topicId,
+      'alpha'
+    );
+    expect((alphaSnap.data as { topic: { topicId: string } }).topic.topicId).toBe(
+      opened.topic.topicId
+    );
+    await expect(
+      h.eventBus.snapshot(TOPICS_EVENT_SOURCE, opened.topic.topicId, 'beta')
+    ).rejects.toBeInstanceOf(PluginRpcError);
+
+    // Event visibility filter only delivers turnEnded to alpha, not beta.
+    const deliveredToBeta: unknown[] = [];
+    const deliveredToAlpha: unknown[] = [];
+    await h.eventBus.subscribe(
+      {
+        pluginId: 'alpha',
+        closed: false,
+        request: async (_m, p) => {
+          deliveredToAlpha.push(p);
+          return {} as never;
+        },
+      },
+      { source: TOPICS_EVENT_SOURCE }
+    );
+    await h.eventBus.subscribe(
+      {
+        pluginId: 'beta',
+        closed: false,
+        request: async (_m, p) => {
+          deliveredToBeta.push(p);
+          return {} as never;
+        },
+      },
+      { source: TOPICS_EVENT_SOURCE }
+    );
+
+    h.manager.onTurnEnded(opened.topic.topicId, { kind: 'done', text: 'secret result', turn: 1 });
+    await vi.waitFor(() => expect(deliveredToAlpha.length).toBeGreaterThan(0));
+    expect(deliveredToBeta).toHaveLength(0);
+    const firstBatch = deliveredToAlpha[0] as { events: Array<{ type: string; data: { reply: string } }> };
+    expect(firstBatch.events[0]!.type).toBe(TOPIC_EVENT_TYPES.turnEnded);
+    expect(firstBatch.events[0]!.data.reply).toBe('secret result');
+  });
+});

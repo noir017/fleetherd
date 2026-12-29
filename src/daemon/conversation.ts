@@ -14,8 +14,9 @@ import {
   type ConversationAddress,
   type ConversationRef,
 } from '../core/conversation.js';
-import type { EffortChoiceResult } from '../core/effort-menu.js';
-import type { Locale } from '../core/i18n/index.js';
+import { effortChoiceText, type EffortChoiceResult } from '../core/effort-menu.js';
+import { localeOf, type Locale } from '../core/i18n/index.js';
+import { formatLaneTitle } from '../core/lane-title.js';
 import { shouldRespond, type GateConfig } from '../core/inbound-gate.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
 import type { ModelChoiceResult } from '../core/model-menu.js';
@@ -65,9 +66,10 @@ import {
   type Resolved,
   type ScheduledConversationOptions,
   type TaskChoice,
+  taskDirectory,
 } from './conversation-delegation.js';
 import { ConversationHistory } from './conversation-history.js';
-import type { ConversationStore } from './conversation-store.js';
+import type { ConversationStore, ManagedTopicRecord } from './conversation-store.js';
 import { SessionTokenRegistry } from './conversation-token-registry.js';
 import type { CarriedConversation, HandedOverConversation } from './handover.js';
 import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult } from './conversation-turns.js';
@@ -1296,6 +1298,148 @@ export class ConversationRegistry {
     return this.delegation.handTo(key, platformId, address, text, header, opts);
   }
 
+  /** Resolve the canonical conversation key for an inbound message without mutating state. */
+  conversationKeyForMessage(msg: InboundMessage): ConversationId {
+    const input = routeInputFromMessage(msg);
+    const rawKey = conversationKey(resolveScope(this.config, input), msg.conversation);
+    return this.threadAliases.get(rawKey) ?? rawKey;
+  }
+
+  /** Open a new plugin-managed topic (primary or work) and persist its ownership + binding. */
+  async openManagedTopic(opts: {
+    platform: string;
+    channel: string;
+    under?: ConversationAddress;
+    agentId: string;
+    managed: ManagedTopicRecord;
+    title?: string;
+    cwd?: string;
+    model?: string;
+    effort?: string;
+  }): Promise<{ key: ConversationId; platform: string; address: ConversationAddress; title: string }> {
+    const adapter = this.platforms.get(opts.platform);
+    if (!adapter?.capabilities.thread) {
+      throw new Error(`platform instance "${opts.platform}" cannot open a topic`);
+    }
+    const def = findAgent(this.config, opts.agentId);
+    if (!def) throw new Error(`no agent "${opts.agentId}" is configured`);
+    if (def.private) throw new Error(`agent "${opts.agentId}" is private`);
+    if (this.turns.draining) throw new Error('the gateway is restarting');
+
+    const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : undefined;
+    const bare = opts.title?.trim() || opts.managed.key;
+    const name = formatLaneTitle(opts.agentId, bare);
+    const opened = (
+      await adapter.createThread(
+        { address: { channel: opts.channel }, messageId: '' },
+        name,
+        opts.under ? { under: opts.under } : undefined
+      )
+    ).address;
+    const conv = this.conversationAt(opts.platform, opened);
+    if (!conv) throw new Error('the new topic does not map to a conversation under this scope');
+
+    const lane = {
+      platform: opts.platform,
+      channel: opened.channel,
+      ...(opened.thread ? { thread: opened.thread } : {}),
+    };
+    if (this.store && !this.store.setManaged(conv.key, opts.agentId, opts.managed, lane)) {
+      throw new Error('conversation is already owned by another plugin or user');
+    }
+    this.ensureState(conv.key, opts.platform, opts.agentId, { fresh: true });
+    this.store?.setConversationTitle(conv.key, opts.agentId, name, true);
+    this.applyManagedWorkdir(conv.key, opts.agentId, cwd);
+    adapter.workbench?.refreshWorkdir(opened);
+    await this.applyManagedChoices(conv.key, opts.platform, opts.agentId, opts.model, opts.effort);
+    return { key: conv.key, platform: opts.platform, address: opened, title: name };
+  }
+
+  private applyManagedWorkdir(key: ConversationId, agentId: string, cwd: string | undefined): void {
+    if (!cwd) return;
+    const moved = this.controls.setWorkdir(key, agentId, cwd);
+    if (moved.kind === 'missing') throw new Error(`no directory ${cwd} on the machine "${agentId}" runs on`);
+    if (moved.kind === 'failed') throw new Error(moved.reason);
+  }
+  /** Dispatch a turn into a plugin-managed topic, preserving verbatim user input or plugin attribution. */
+  async sendManagedMessage(opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    agentId: string;
+    text: string;
+    source: 'user' | 'plugin';
+    sender: string;
+    pluginId: string;
+    messageId?: string;
+    model?: string;
+    effort?: string;
+    queue?: boolean;
+  }): Promise<'started' | 'joined' | 'queued'> {
+    const def = findAgent(this.config, opts.agentId);
+    if (!def) throw new Error(`no agent "${opts.agentId}" is configured`);
+    if (def.private) throw new Error(`agent "${opts.agentId}" is private`);
+    const state = this.ensureState(opts.key, opts.platform, opts.agentId);
+    if (state.agentId !== opts.agentId) {
+      this.rebind(opts.key, state, opts.agentId, opts.platform, opts.address, false);
+    }
+    await this.applyManagedChoices(opts.key, opts.platform, opts.agentId, opts.model, opts.effort);
+    if (opts.source === 'plugin') {
+      return this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, `[plugin:${opts.pluginId}]`, {
+        ...(opts.queue ? { queue: true } : {}),
+        promptText: opts.text,
+      });
+    }
+    if (this.turns.draining && state.merger.isIdle()) throw new Error('the gateway is restarting');
+    const busy = !state.merger.isIdle();
+    const joins = !opts.queue && busy && this.turns.runner.canSteer(opts.key);
+    this.turns.outcomes.personActed(opts.key);
+    this.touch(opts.key);
+    state.reclaimOnIdle = false;
+    const msg: InboundMessage = {
+      conversation: {
+        platform: opts.platform,
+        channel: opts.address.channel,
+        ...(opts.address.thread ? { thread: opts.address.thread } : {}),
+        kind: 'direct',
+        user: opts.sender,
+      },
+      messageId: opts.messageId ?? '',
+      content: opts.text,
+      timestamp: this.clock.now(),
+      immediate: !opts.queue,
+    };
+    if (opts.queue) state.merger.queueBehind(msg);
+    else void state.merger.ingest(msg);
+    return !busy ? 'started' : joins ? 'joined' : 'queued';
+  }
+
+  /** Release runtime resources of a managed session while keeping its persisted record and history. */
+  closeManagedSession(key: ConversationId): void {
+    this.agents.dispose(key);
+    this.releaseState(key);
+  }
+
+  private async applyManagedChoices(
+    key: ConversationId,
+    platform: string,
+    agentId: string,
+    model?: string,
+    effort?: string
+  ): Promise<void> {
+    if (model) {
+      const why = await this.delegation.applyScheduledModel(key, platform, agentId, model);
+      if (why) throw new Error(why);
+      this.store?.setConversationChoice?.(key, agentId, 'model', model);
+    }
+    if (effort) {
+      const set = await this.controls.applyEffortChoice(key, agentId, effort);
+      if (set.kind !== 'applied') {
+        throw new Error(`effort "${effort}" on "${agentId}": ${effortChoiceText(set, localeOf(this.config))}`);
+      }
+    }
+  }
+
   // ───────────────────────────── reset and shutdown ─────────────────────────────
 
   /**
@@ -1319,9 +1463,9 @@ export class ConversationRegistry {
       this.forgetUsage(id, state);
     }
     if (agentId) {
+      putSetupBack();
       this.store?.bind(id, agentId);
       this.store?.setGeneration?.(id, agentId, generation);
-      putSetupBack();
     }
     if (!opts?.keepRewindMarkers) this.clearRewindMarkers(id);
   }
@@ -1338,7 +1482,11 @@ export class ConversationRegistry {
     const cwd = store.conversationCwd(id);
     const model = store.conversationChoice?.(id, agentId, 'model');
     const effort = store.conversationChoice?.(id, agentId, 'effort');
+    const managed = store.managedOf?.(id);
+    const lane = store.recordOf?.(id)?.lane;
     return () => {
+      if (managed) store.setManaged(id, agentId, managed, lane);
+      else store.bind(id, agentId);
       if (cwd) store.setConversationCwd(id, agentId, cwd);
       if (model) store.setConversationChoice?.(id, agentId, 'model', model);
       if (effort) store.setConversationChoice?.(id, agentId, 'effort', effort);

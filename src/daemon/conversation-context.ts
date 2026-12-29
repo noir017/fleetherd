@@ -28,6 +28,7 @@ import type { ModelCatalog } from './model-catalog.js';
 import type { StatusBoard } from './status-board.js';
 import type { TurnChanges } from './turn-changes.js';
 import type { TurnProgressBoard } from './turn-progress.js';
+import type { TurnEnd } from './turn-runner.js';
 import type { Introduction, PersonWords, WordsOf } from './turn-senders.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 
@@ -185,6 +186,10 @@ export interface ConversationHooks {
   onWroteInOver?(id: ConversationId, words: PersonWords): void;
   /** The topic's name says what it is for (an iteration's): the namer finds none for it, also after a `/clear` that took the one on record. */
   keepsName?(id: ConversationId): boolean;
+  /** A turn began running on this conversation. */
+  onTurnStarted?(id: ConversationId): void;
+  /** A turn finished (done, failed, or stopped) on this conversation. */
+  onTurnEnded?(id: ConversationId, end: TurnEnd): void;
 }
 
 /**
