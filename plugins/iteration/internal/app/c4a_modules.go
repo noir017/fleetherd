@@ -1,0 +1,327 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
+)
+
+func registerC4aModules(r *Registry, a *App) {
+	r.Register("iteration.verification.policy.set", a.handleVerificationPolicySet)
+	r.Register("iteration.verification.policy.get", a.handleVerificationPolicyGet)
+	r.Register("iteration.verification.override.human", a.handleVerificationOverrideHuman)
+	r.Register("iteration.verification.override.manager", a.handleVerificationOverrideManager)
+	r.Register("iteration.verification.evaluate", a.handleVerificationEvaluate)
+	r.Register("iteration.verification.start", a.handleVerificationStart)
+	r.Register("iteration.verification.get", a.handleVerificationGet)
+	r.Register("iteration.verification.list", a.handleVerificationList)
+	r.Register("iteration.verification.freshness", a.handleVerificationFreshness)
+	r.Register("iteration.verification.invalidate", a.handleVerificationInvalidate)
+	r.Register("iteration.verification.reconcile", a.handleVerificationReconcile)
+}
+
+func mapC4aError(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrNotFound),
+		errors.Is(err, domain.ErrInvalidInput),
+		errors.Is(err, verification.ErrInvalidInput),
+		errors.Is(err, verification.ErrMissingEvidence),
+		errors.Is(err, verification.ErrInvalidEvidence),
+		errors.Is(err, verification.ErrArtifactNotVerified),
+		errors.Is(err, verification.ErrNoReviewerAvailable):
+		return gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
+	case errors.Is(err, verification.ErrStaleVerification):
+		return gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), json.RawMessage(`{"code":"stale_verification"}`))
+	case errors.Is(err, verification.ErrHumanActorRequired),
+		errors.Is(err, verification.ErrManagerDecisionNotAllowed),
+		errors.Is(err, verification.ErrSessionNotBound),
+		errors.Is(err, verification.ErrAgentMismatch),
+		errors.Is(err, verification.ErrSessionClosed),
+		errors.Is(err, roles.ErrUnapprovedAgent):
+		return gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, err.Error(), nil)
+	default:
+		return gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+	}
+}
+
+// VerificationManager returns the singleton verification.Manager bound to this App's initialized stores and clients.
+func (a *App) VerificationManager() (*verification.Manager, error) {
+	a.mu.RLock()
+	if a.verify != nil {
+		mgr := a.verify
+		a.mu.RUnlock()
+		return mgr, nil
+	}
+	a.mu.RUnlock()
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.verify != nil {
+		return a.verify, nil
+	}
+	if a.store == nil {
+		if a.initE != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, a.initE.Error(), nil)
+		}
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
+	}
+	var artMgr *artifacts.Manager
+	if a.ws != nil {
+		artMgr = artifacts.NewManager(a.store, a.ws)
+	}
+	a.verify = verification.NewManager(verification.Dependencies{
+		Store:     a.store,
+		Topics:    a.topics,
+		Artifacts: artMgr,
+	})
+	return a.verify, nil
+}
+
+func (a *App) handleC4aSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.HandleSubmitVerdict(ctx, req.Params, req.Context)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationPolicySet(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID         string                  `json:"iterationId"`
+		Mode                domain.VerificationMode `json:"mode"`
+		AllowManagerDecide  bool                    `json:"allowManagerDecide"`
+		UnifiedRequirements string                  `json:"unifiedRequirements,omitempty"`
+		Actor               string                  `json:"actor,omitempty"`
+		EventID             string                  `json:"eventId,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid verification policy params", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.SetPolicy(ctx, store.VerificationPolicy{
+		IterationID:         in.IterationID,
+		Mode:                in.Mode,
+		AllowManagerDecide:  in.AllowManagerDecide,
+		UnifiedRequirements: in.UnifiedRequirements,
+	}, in.Actor, in.EventID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationPolicyGet(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID string `json:"iterationId"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil || in.IterationID == "" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId is required", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.GetPolicy(ctx, in.IterationID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationOverrideHuman(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID string                         `json:"iterationId"`
+		TaskID      string                         `json:"taskId"`
+		Decision    store.TaskVerificationDecision `json:"decision"`
+		Reason      string                         `json:"reason,omitempty"`
+		Actor       string                         `json:"actor,omitempty"`
+		EventID     string                         `json:"eventId,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid human override params", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.SetHumanTaskOverride(ctx, in.IterationID, in.TaskID, in.Decision, in.Reason, in.Actor, in.EventID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationOverrideManager(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID string                         `json:"iterationId"`
+		TaskID      string                         `json:"taskId"`
+		Decision    store.TaskVerificationDecision `json:"decision"`
+		Reason      string                         `json:"reason,omitempty"`
+		Actor       string                         `json:"actor,omitempty"`
+		EventID     string                         `json:"eventId,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid manager decision params", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.SetManagerTaskDecision(ctx, in.IterationID, in.TaskID, in.Decision, in.Reason, in.Actor, in.EventID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationEvaluate(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID string `json:"iterationId"`
+		TaskID      string `json:"taskId"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil || in.IterationID == "" || in.TaskID == "" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId and taskId are required", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.EvaluateTaskPolicy(ctx, in.IterationID, in.TaskID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationStart(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in verification.StartVerificationRequest
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid verification start params", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.StartVerification(ctx, in)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationGet(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID    string `json:"iterationId"`
+		TaskID         string `json:"taskId"`
+		VerificationNo int    `json:"verificationNo"`
+		TopicID        string `json:"topicId"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid verification get params", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	if in.TopicID != "" {
+		res, err := mgr.GetRunByTopicID(ctx, in.TopicID)
+		if err != nil {
+			return nil, mapC4aError(err)
+		}
+		return res, nil
+	}
+	if in.IterationID == "" || in.TaskID == "" || in.VerificationNo <= 0 {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "either topicId or (iterationId, taskId, verificationNo) is required", nil)
+	}
+	res, err := mgr.GetRun(ctx, in.IterationID, in.TaskID, in.VerificationNo)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationList(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID string `json:"iterationId"`
+		TaskID      string `json:"taskId,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil || in.IterationID == "" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId is required", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	items, err := mgr.ListRuns(ctx, in.IterationID, in.TaskID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return map[string]any{"runs": items}, nil
+}
+
+func (a *App) handleVerificationFreshness(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID string `json:"iterationId"`
+		TaskID      string `json:"taskId"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil || in.IterationID == "" || in.TaskID == "" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId and taskId are required", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.CheckVerdictFreshness(ctx, in.IterationID, in.TaskID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return res, nil
+}
+
+func (a *App) handleVerificationInvalidate(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in struct {
+		IterationID string `json:"iterationId"`
+		TaskID      string `json:"taskId"`
+		Reason      string `json:"reason,omitempty"`
+		Actor       string `json:"actor,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil || in.IterationID == "" || in.TaskID == "" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId and taskId are required", nil)
+	}
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	count, err := mgr.InvalidateForRework(ctx, in.IterationID, in.TaskID, in.Reason, in.Actor)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return map[string]any{"invalidated": count}, nil
+}
+
+func (a *App) handleVerificationReconcile(ctx context.Context, _ json.RawMessage) (any, error) {
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return nil, err
+	}
+	report, err := mgr.Reconcile(ctx)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	return report, nil
+}
