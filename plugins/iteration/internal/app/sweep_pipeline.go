@@ -29,6 +29,9 @@ func sweepSessions(ctx context.Context, a *App, it domain.Iteration) error {
 	if mgr, err := a.VerificationManager(); err == nil {
 		errs = append(errs, mgr.ReconcileIteration(ctx, it.ID))
 	}
+	if mgr, err := a.ReworkManager(); err == nil {
+		errs = append(errs, mgr.ReconcileIteration(ctx, it.ID))
+	}
 	if mgr, err := a.PlannerManager(); err == nil {
 		errs = append(errs, mgr.ReconcileIteration(ctx, it.ID))
 	}
@@ -50,8 +53,10 @@ func sweepPipeline(ctx context.Context, a *App, it domain.Iteration) error {
 	}
 	for _, t := range tasks {
 		switch t.Status {
-		case domain.TaskRunning, domain.TaskVerifying, domain.TaskPendingAccept, domain.TaskReopened, domain.TaskFailed, domain.TaskBlocked:
-			a.nudgeTask(it.ID, t.ID)
+		case domain.TaskQueued, domain.TaskRunning, domain.TaskVerifying, domain.TaskPendingAccept, domain.TaskReopened, domain.TaskFailed, domain.TaskBlocked:
+			if t.Status != domain.TaskQueued || t.CurrentAttempt > 0 {
+				a.nudgeTask(it.ID, t.ID)
+			}
 		}
 	}
 	return nil

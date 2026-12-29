@@ -79,7 +79,11 @@ type Dependencies struct {
 	Worktrees WorktreeReclaimer
 	Memory    MemoryPurger
 	Scheduler SchedulerWaker
-	Now       func() time.Time
+	// Brief returns what the session under a topic key was asked to do, "" when that is not known.
+	Brief func(ctx context.Context, topicKey string) string
+	// Authorized reports whether the iteration has the person's permission to work; nil means it always has.
+	Authorized func(ctx context.Context, iterationID string) bool
+	Now        func() time.Time
 }
 
 // SideEffects counts every concrete external/state side effect performed by a lifecycle operation.
@@ -175,16 +179,16 @@ type SessionOutcome struct {
 }
 
 type LifecycleResult struct {
-	IterationID    string                       `json:"iterationId"`
-	Status         domain.IterationStatus       `json:"status,omitempty"`
-	Deleted        bool                         `json:"deleted,omitempty"`
-	Changed        bool                         `json:"changed"`
-	PauseID        string                       `json:"pauseId,omitempty"`
-	ConfirmationID string                       `json:"confirmationId,omitempty"`
-	SideEffects    SideEffects                  `json:"sideEffects"`
-	Sessions       []SessionOutcome             `json:"sessions,omitempty"`
-	Tombstone      *store.IterationTombstone    `json:"tombstone,omitempty"`
-	PauseRecord    *store.IterationPauseRecord  `json:"pauseRecord,omitempty"`
+	IterationID    string                      `json:"iterationId"`
+	Status         domain.IterationStatus      `json:"status,omitempty"`
+	Deleted        bool                        `json:"deleted,omitempty"`
+	Changed        bool                        `json:"changed"`
+	PauseID        string                      `json:"pauseId,omitempty"`
+	ConfirmationID string                      `json:"confirmationId,omitempty"`
+	SideEffects    SideEffects                 `json:"sideEffects"`
+	Sessions       []SessionOutcome            `json:"sessions,omitempty"`
+	Tombstone      *store.IterationTombstone   `json:"tombstone,omitempty"`
+	PauseRecord    *store.IterationPauseRecord `json:"pauseRecord,omitempty"`
 }
 
 type LifecycleStatus struct {

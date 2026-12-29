@@ -11,12 +11,9 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/reconcile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
 func init() {
@@ -87,6 +84,8 @@ func (s *pluginTriggerScheduler) ScheduleAt(ctx context.Context, key string, at 
 	if s == nil || s.plugin == nil || !s.plugin.HasCapability(gatewayplugin.CapabilityTriggersManage) {
 		return nil
 	}
+	// A trigger has whole seconds. One that fires in the second before the time finds nothing due.
+	at = at.Add(time.Second - time.Nanosecond).Truncate(time.Second)
 	_, err := s.plugin.UpsertTrigger(ctx, gatewayplugin.UpsertTriggerParams{
 		OperationID: fmt.Sprintf("op-trigger:%s:%d", key, at.UnixMilli()),
 		Key:         key,
@@ -98,123 +97,6 @@ func (s *pluginTriggerScheduler) ScheduleAt(ctx context.Context, key string, at 
 
 type executionDispatcher struct {
 	app *App
-}
-
-func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.DispatchRequest) (recovery.DispatchResult, error) {
-	st, _ := d.app.Store()
-	var cfg store.DispatchConfig
-	if st != nil {
-		cfg, _, _ = st.GetDispatchConfig(ctx, req.IterationID)
-	}
-	if req.Candidate.Role == domain.RoleReviewer {
-		vMgr, err := d.app.VerificationManager()
-		if err != nil {
-			return recovery.DispatchResult{}, err
-		}
-		grant := st.ResolveIterationGrant(ctx, req.IterationID, cfg.GrantID, cfg.ScopeID, verification.DefaultVerificationPurpose)
-		attemptNo := 0
-		cwd := strings.TrimSpace(req.PreservedCwd)
-		host := grant.Host
-		if st != nil {
-			if task, tErr := st.GetTask(ctx, req.IterationID, req.TaskID); tErr == nil && task.CurrentAttempt > 0 {
-				attemptNo = task.CurrentAttempt
-			}
-			if attemptNo > 0 {
-				if sess, sErr := st.GetAttemptSession(ctx, req.IterationID, req.TaskID, attemptNo); sErr == nil {
-					if cwd == "" {
-						cwd = strings.TrimSpace(sess.Cwd)
-					}
-					if strings.TrimSpace(sess.Host) != "" {
-						host = strings.TrimSpace(sess.Host)
-					}
-				}
-			}
-		}
-		if cwd == "" {
-			cwd = grant.Cwd
-		}
-		res, err := vMgr.StartVerification(ctx, verification.StartVerificationRequest{
-			IterationID:   req.IterationID,
-			TaskID:        req.TaskID,
-			AttemptNo:     attemptNo,
-			AgentID:       req.Candidate.AgentID,
-			Model:         req.Candidate.Model,
-			Thinking:      req.Candidate.Thinking,
-			Host:          host,
-			Cwd:           cwd,
-			GrantID:       grant.GrantID,
-			ScopeID:       grant.ScopeID,
-			Purpose:       grant.Purpose,
-			ParentTopicID: grant.ParentTopicID,
-			Platform:      grant.Platform,
-			Channel:       grant.Channel,
-			OperationID:   req.OperationID,
-			Actor:         "recovery",
-		})
-		if err != nil {
-			return recovery.DispatchResult{}, err
-		}
-		if res.Run == nil {
-			return recovery.DispatchResult{Replayed: res.Replayed}, nil
-		}
-		return recovery.DispatchResult{
-			AttemptNo: res.Run.VerificationNo,
-			TopicID:   res.Run.TopicID,
-			Replayed:  res.Replayed,
-		}, nil
-	}
-	schedMgr, err := d.app.SchedulerManager()
-	if err != nil {
-		return recovery.DispatchResult{}, err
-	}
-	grant := st.ResolveIterationGrant(ctx, req.IterationID, cfg.GrantID, cfg.ScopeID, "work")
-	if grant.Purpose == "" {
-		grant.Purpose = "work"
-	}
-	extraBrief := strings.TrimSpace(req.HandoffBrief)
-	if reason := strings.TrimSpace(req.ResumeReason); reason != "" {
-		if extraBrief != "" {
-			extraBrief = "Recovery reason: " + reason + "\n\n" + extraBrief
-		} else {
-			extraBrief = "Recovery reason: " + reason
-		}
-	}
-	cwd := strings.TrimSpace(req.PreservedCwd)
-	useWorktree := cfg.UseWorktree
-	if cwd == "" {
-		cwd = grant.Cwd
-	}
-	res, err := schedMgr.StartInSlot(ctx, execution.StartAttemptRequest{
-		IterationID:    req.IterationID,
-		TaskID:         req.TaskID,
-		AgentID:        req.Candidate.AgentID,
-		Model:          req.Candidate.Model,
-		Thinking:       req.Candidate.Thinking,
-		Host:           grant.Host,
-		Cwd:            cwd,
-		RepoRoot:       cfg.RepoRoot,
-		BaseRef:        cfg.BaseRef,
-		UseWorktree:    useWorktree,
-		GrantID:        grant.GrantID,
-		ScopeID:        grant.ScopeID,
-		Purpose:        grant.Purpose,
-		ParentTopicID:  grant.ParentTopicID,
-		Platform:       grant.Platform,
-		Channel:        grant.Channel,
-		ExtraBrief:     extraBrief,
-		MaxReminders:   cfg.MaxReminders,
-		MaxPromptRunes: cfg.MaxPromptRunes,
-		OperationID:    req.OperationID,
-		Actor:          "recovery",
-	})
-	if err != nil {
-		return recovery.DispatchResult{}, err
-	}
-	return recovery.DispatchResult{
-		AttemptNo: res.Session.AttemptNo,
-		TopicID:   res.Session.TopicID,
-		Replayed:  res.Replayed,
-	}, nil
 }
 
 func (a *App) agentAvailabilityStates(ctx context.Context, _ string) (map[string]roles.AgentAvailability, error) {
@@ -245,88 +127,6 @@ func (a *App) agentAvailabilityStates(ctx context.Context, _ string) (map[string
 		}
 	}
 	return out, nil
-}
-
-func failureSignalFromExecution(ev execution.AttemptFinishedEvent) recovery.FailureSignal {
-	reason := strings.TrimSpace(ev.TurnFailureReason)
-	outcome := strings.TrimSpace(ev.OutcomeReason)
-	errMsg := strings.TrimSpace(ev.ErrorMessage)
-	if errMsg == "" {
-		errMsg = outcome
-	}
-	if reason == "" {
-		switch outcome {
-		case "terminated_by_human", "turn_stopped":
-			reason = "stopped"
-		case "limit", "startup", "preLaunch", "prelaunch", "access", "connection", "service", "hung", "provider", "restart":
-			reason = outcome
-		default:
-			if strings.HasPrefix(outcome, "open_failed") {
-				reason = "preLaunch"
-			}
-		}
-	}
-	return recovery.FailureSignal{
-		TurnFailureReason: reason,
-		ErrorMessage:      errMsg,
-	}
-}
-
-func failureSignalFromVerification(ev verification.VerificationCompletedEvent) recovery.FailureSignal {
-	reason := strings.TrimSpace(ev.TurnFailureReason)
-	outcome := strings.TrimSpace(ev.OutcomeReason)
-	if reason == "" {
-		switch outcome {
-		case "terminated_by_human", "turn_stopped":
-			reason = "stopped"
-		case "limit", "startup", "preLaunch", "prelaunch", "access", "connection", "service", "hung", "provider", "restart":
-			reason = outcome
-		default:
-			if strings.HasPrefix(outcome, "open_failed:") {
-				reason = "preLaunch"
-			}
-		}
-	}
-	return recovery.FailureSignal{
-		TurnFailureReason: reason,
-		ErrorMessage:      outcome,
-	}
-}
-
-// askRecovery is asked by the coordinator about every worker or reviewer session that ended without a result, a worker's
-// while its slot is still held.
-func (a *App) askRecovery(ctx context.Context, f reconcile.FailedWork) (keepSlot bool, err error) {
-	mgr, err := a.RecoveryManager()
-	if err != nil {
-		return false, err
-	}
-	if f.Stage == reconcile.StageLand {
-		return false, nil // R2: recovery decides whether it is tried again, waits for a grant, or for a person
-	}
-	req := recovery.HandleFailureRequest{
-		IterationID: f.IterationID,
-		TaskID:      f.TaskID,
-		AttemptNo:   f.No,
-		AgentID:     f.AgentID,
-		Role:        domain.RoleWorker,
-		TopicID:     f.TopicID,
-		Actor:       "execution",
-		Signal: failureSignalFromExecution(execution.AttemptFinishedEvent{
-			OutcomeReason: f.OutcomeReason, TurnFailureReason: f.TurnFailureReason, ErrorMessage: f.ErrorMessage,
-		}),
-	}
-	if f.Stage == reconcile.StageReview {
-		req.Role = domain.RoleReviewer
-		req.Actor = "verification"
-		req.Signal = failureSignalFromVerification(verification.VerificationCompletedEvent{
-			OutcomeReason: f.OutcomeReason, TurnFailureReason: f.TurnFailureReason,
-		})
-	}
-	res, err := mgr.HandleFailure(ctx, req)
-	if err != nil {
-		return false, err
-	}
-	return res.Dispatched != nil, nil
 }
 
 // RecoveryManager returns the singleton recovery.Manager wired to App stores and gateway clients.
@@ -360,6 +160,8 @@ func (a *App) RecoveryManager() (*recovery.Manager, error) {
 		Health:     &appLimitsHealthProbe{app: a},
 		Triggers:   tr,
 		Dispatcher: disp,
+		Escalator:  reworkEscalator{a},
+		Authorized: a.iterationAuthorized,
 		Now:        a.opts.Now,
 	})
 	return a.setService("c5a.recovery", mgr).(*recovery.Manager), nil

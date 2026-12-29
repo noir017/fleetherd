@@ -127,9 +127,14 @@ type TriggerInput struct {
 	Evidence             []verification.EvidenceItem `json:"evidence,omitempty"`
 	ArtifactManifestHash string                      `json:"artifactManifestHash,omitempty"`
 	FailureSignal        *recovery.FailureSignal     `json:"failureSignal,omitempty"`
-	ApprovedAgents       []string                    `json:"approvedAgents,omitempty"`
-	ManagerPurpose       string                      `json:"managerPurpose,omitempty"`
-	Actor                string                      `json:"actor,omitempty"`
+	// To skips what comes before it: recovery.LastManager the rework, recovery.LastPerson the main agent too.
+	To recovery.Last `json:"to,omitempty"`
+	// WaitReason is the task's wait_reason when it ends with the person, and Decision what they have to decide or do.
+	WaitReason     string   `json:"waitReason,omitempty"`
+	Decision       string   `json:"decision,omitempty"`
+	ApprovedAgents []string `json:"approvedAgents,omitempty"`
+	ManagerPurpose string   `json:"managerPurpose,omitempty"`
+	Actor          string   `json:"actor,omitempty"`
 }
 
 // HandleResult reports the deterministic action taken for a rework trigger.

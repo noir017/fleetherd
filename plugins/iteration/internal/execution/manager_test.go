@@ -23,6 +23,9 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
+// What the gateway answers for a topic it does not have, or that is not this plugin's.
+var errNotOwner = gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "topic is not owned by this plugin", json.RawMessage(`{"reason":"not_topic_owner"}`))
+
 type fakeTopicsClient struct {
 	mu           sync.Mutex
 	nextTopicNum int
@@ -33,6 +36,7 @@ type fakeTopicsClient struct {
 	sendCalls    []gatewayplugin.SendTopicMessageParams
 	setToolCalls []gatewayplugin.SetTopicToolsParams
 	openErr      error
+	sendErr      error
 }
 
 func newFakeTopicsClient() *fakeTopicsClient {
@@ -95,6 +99,9 @@ func (f *fakeTopicsClient) SendTopicMessage(_ context.Context, params gatewayplu
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sendCalls = append(f.sendCalls, params)
+	if f.sendErr != nil {
+		return gatewayplugin.SendTopicMessageResult{}, f.sendErr
+	}
 	f.nextTurnNum++
 	turnID := fmt.Sprintf("turn-%d", f.nextTurnNum)
 	if cur, ok := f.byID[params.TopicID]; ok {
@@ -121,11 +128,11 @@ func (f *fakeTopicsClient) GetTopic(_ context.Context, params gatewayplugin.GetT
 		id = f.byKey[params.Key]
 	}
 	if id == "" {
-		return gatewayplugin.GetTopicResult{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "not found", nil)
+		return gatewayplugin.GetTopicResult{}, errNotOwner
 	}
 	res, ok := f.byID[id]
 	if !ok {
-		return gatewayplugin.GetTopicResult{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "not found", nil)
+		return gatewayplugin.GetTopicResult{}, errNotOwner
 	}
 	return res, nil
 }

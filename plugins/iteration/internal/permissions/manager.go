@@ -216,22 +216,17 @@ func (m *Manager) handleResolvedLocked(ctx context.Context, resolved gatewayplug
 	if err != nil || it.Status == domain.IterationTerminated {
 		return err
 	}
+	// Withdrawn with its turn (stopped, paused): nobody said no, so the session decides how the task goes on.
+	if status == store.PermissionWaitApproved || status == store.PermissionWaitCancelled {
+		actor := "human"
+		if status == store.PermissionWaitCancelled {
+			actor = "gateway"
+		}
+		return m.backToWorkLocked(ctx, iterID, taskID, fmt.Sprintf("evt-perm-%s:%s:%s:%s", status, iterID, taskID, resolved.RequestID), actor)
+	}
 	task, err := m.store.GetTask(ctx, iterID, taskID)
 	if err != nil {
 		return err
-	}
-
-	if status == store.PermissionWaitApproved {
-		if task.Status == domain.TaskBlocked && task.WaitReason == WaitReasonWaitingPermission {
-			_, err = m.store.UpdateTaskStatus(
-				ctx, iterID, taskID, task.Version,
-				domain.TaskRunning, "",
-				fmt.Sprintf("evt-perm-approved:%s:%s:%s", iterID, taskID, resolved.RequestID),
-				"human",
-			)
-			return err
-		}
-		return nil
 	}
 
 	// Non-approved outcomes keep the task in blocked ("waiting for human") without counting rework or failing over.
@@ -312,7 +307,7 @@ func (m *Manager) RetryBlockedTask(ctx context.Context, req RetryRequest) (Retry
 
 // Reconcile synchronizes persisted waiting permissions against live gateway topic state after
 // a plugin or gateway restart. It recognizes still-pending cards without re-asking and settles
-// orphaned waits cleanly without re-dispatching.
+// orphaned waits without claiming an answer nobody gave.
 func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -368,8 +363,8 @@ func (m *Manager) reconcileWaitingRowLocked(ctx context.Context, w store.Permiss
 	if err != nil {
 		return err
 	}
-	// 1. Gateway still has a live permission card pending on this topic -> keep waiting, do not re-ask!
-	if topicRes.Topic.PendingPermission != nil {
+	pending := topicRes.Topic.PendingPermission
+	if pending != nil && pending.RequestID == w.RequestID {
 		report.StillWaiting++
 		sess, sErr := m.store.GetAttemptSession(ctx, w.IterationID, w.TaskID, w.AttemptNo)
 		if sErr == nil && !sess.State.IsTerminal() {
@@ -384,58 +379,9 @@ func (m *Manager) reconcileWaitingRowLocked(ctx context.Context, w store.Permiss
 		return nil
 	}
 
-	// 2. No pending permission in gateway, but session is actively running -> approved while plugin was down.
-	if topicRes.Topic.Busy {
-		report.ResolvedApproved++
-		return m.handleResolvedLocked(ctx, gatewayplugin.TopicPermissionResolution{
-			RequestID:  w.RequestID,
-			TopicID:    w.TopicID,
-			TurnID:     w.TurnID,
-			AgentID:    w.AgentID,
-			Summary:    w.Summary,
-			Outcome:    gatewayplugin.TopicPermissionOutcomeApproved,
-			AskedAt:    w.AskedAt,
-			ResolvedAt: m.now(),
-			Reason:     "resolved_during_downtime",
-		})
-	}
-
-	// 3. Check if attempt already submitted a receipt while plugin was down.
-	if sess, sErr := m.store.GetAttemptSession(ctx, w.IterationID, w.TaskID, w.AttemptNo); sErr == nil {
-		if sess.State == store.SessionStateSucceeded || sess.ReceiptID != "" {
-			report.ResolvedApproved++
-			return m.handleResolvedLocked(ctx, gatewayplugin.TopicPermissionResolution{
-				RequestID:  w.RequestID,
-				TopicID:    w.TopicID,
-				TurnID:     w.TurnID,
-				AgentID:    w.AgentID,
-				Summary:    w.Summary,
-				Outcome:    gatewayplugin.TopicPermissionOutcomeApproved,
-				AskedAt:    w.AskedAt,
-				ResolvedAt: m.now(),
-				Reason:     "completed_during_downtime",
-			})
-		}
-	}
-
-	// 4. Gateway restarted or prompt expired while plugin was down -> keep in "waiting for human", never re-ask.
-	now := m.now()
-	if w.ExpiresAt > 0 && now >= w.ExpiresAt {
-		report.ResolvedTimeout++
-		return m.handleResolvedLocked(ctx, gatewayplugin.TopicPermissionResolution{
-			RequestID:  w.RequestID,
-			TopicID:    w.TopicID,
-			TurnID:     w.TurnID,
-			AgentID:    w.AgentID,
-			Summary:    w.Summary,
-			Outcome:    gatewayplugin.TopicPermissionOutcomeTimeout,
-			AskedAt:    w.AskedAt,
-			ResolvedAt: now,
-		})
-	}
-
+	// The card is gone and nobody told how it ended: it went down with the gateway. That is what is written down, never
+	// an approval, whatever the session is doing now. The agent asks again when it still needs to.
 	report.ResolvedInterrupted++
-	guidance := buildInterruptedGuidance(w.Summary)
 	_, changed, err := m.store.ResolvePermissionWait(ctx, store.PermissionWait{
 		RequestID:     w.RequestID,
 		IterationID:   w.IterationID,
@@ -446,29 +392,32 @@ func (m *Manager) reconcileWaitingRowLocked(ctx context.Context, w store.Permiss
 		AgentID:       w.AgentID,
 		Summary:       w.Summary,
 		Status:        store.PermissionWaitInterrupted,
-		Reason:        "gateway_restarted_while_waiting",
-		RetryGuidance: guidance,
+		Reason:        ReasonNoAnswerWhileDown,
+		RetryGuidance: fmt.Sprintf("网关停着时没有结果（%s）：没有人批准，也没有人拒绝。智能体还需要时会重新问。", w.Summary),
 		ReviewMode:    m.mode,
 		AskedAt:       w.AskedAt,
-		ResolvedAt:    now,
+		ResolvedAt:    m.now(),
 	})
 	if err != nil || !changed {
 		return err
 	}
-	task, err := m.store.GetTask(ctx, w.IterationID, w.TaskID)
+	if pending != nil {
+		return m.handleWaitingLocked(ctx, *pending)
+	}
+	return m.backToWorkLocked(ctx, w.IterationID, w.TaskID, "evt-perm-interrupted:"+w.RequestID, "gateway")
+}
+
+// backToWorkLocked returns a task from waiting for an answer to its session, which decides how it goes on.
+func (m *Manager) backToWorkLocked(ctx context.Context, iterID, taskID, eventID, actor string) error {
+	task, err := m.store.GetTask(ctx, iterID, taskID)
 	if err != nil {
 		return err
 	}
-	if task.Status == domain.TaskRunning || (task.Status == domain.TaskBlocked && task.WaitReason == WaitReasonWaitingPermission) {
-		_, err = m.store.UpdateTaskStatus(
-			ctx, w.IterationID, w.TaskID, task.Version,
-			domain.TaskBlocked, WaitReasonPermissionInterrupted,
-			fmt.Sprintf("evt-perm-interrupted:%s:%s:%s", w.IterationID, w.TaskID, w.RequestID),
-			"gateway",
-		)
-		return err
+	if task.Status != domain.TaskBlocked || task.WaitReason != WaitReasonWaitingPermission {
+		return nil
 	}
-	return nil
+	_, err = m.store.UpdateTaskStatus(ctx, iterID, taskID, task.Version, domain.TaskRunning, "", eventID, actor)
+	return err
 }
 
 // Get retrieves a single permission wait by requestId.

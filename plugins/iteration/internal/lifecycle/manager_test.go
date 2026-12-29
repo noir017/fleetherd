@@ -123,9 +123,9 @@ func (f *fakeTriggers) DeleteTrigger(_ context.Context, p gatewayplugin.MutateTr
 }
 
 type fakeGrants struct {
-	mu          sync.Mutex
-	revoked     []string
-	callOrder   *[]string
+	mu        sync.Mutex
+	revoked   []string
+	callOrder *[]string
 }
 
 func (f *fakeGrants) RevokeScopeGrant(_ context.Context, p gatewayplugin.RevokeScopeGrantParams) (gatewayplugin.RevokeScopeGrantResult, error) {

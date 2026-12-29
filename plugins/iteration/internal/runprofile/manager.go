@@ -1020,13 +1020,7 @@ type taskClassification struct {
 }
 
 func (m *Manager) loadPendingRecoveries(ctx context.Context, iterID string) map[string]store.TaskRecoveryRecord {
-	states := []store.RecoveryState{
-		store.RecoveryStateBackoffWaiting,
-		store.RecoveryStateWaitingCandidates,
-		store.RecoveryStateReconciling,
-		store.RecoveryStateHandoffPending,
-		store.RecoveryStateWaitingHumanReconcile,
-	}
+	states := append([]store.RecoveryState{store.RecoveryStateReconciling, store.RecoveryStateWaitingHumanReconcile}, store.RecoveryWaitingStates...)
 	var out map[string]store.TaskRecoveryRecord
 	for _, st := range states {
 		recs, err := m.store.ListTaskRecoveriesByState(ctx, iterID, st)

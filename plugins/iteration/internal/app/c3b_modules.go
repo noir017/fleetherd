@@ -12,6 +12,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/handoff"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
@@ -111,6 +112,7 @@ func (a *App) ExecutionManager() (*execution.Manager, error) {
 		artMgr = artifacts.NewManager(st, ws)
 		wtMgr = worktree.NewManager(st, ws)
 	}
+	opener, _ := a.SessionOpener()
 	mgr := execution.NewManager(execution.Dependencies{
 		Store:      st,
 		Topics:     topics,
@@ -120,6 +122,8 @@ func (a *App) ExecutionManager() (*execution.Manager, error) {
 		Worktree:   wtMgr,
 		Workspace:  a.executionWorkspaceAdapter(),
 		OnFinished: a.onExecutionAttemptFinished,
+		Sessions:   opener,
+		OnOpened:   a.onSessionOpened,
 	})
 	return a.setService("c3b.exec", mgr).(*execution.Manager), nil
 }
@@ -148,6 +152,15 @@ func (a *App) handleExecutionStart(ctx context.Context, raw json.RawMessage) (an
 	res, err := mgr.StartAttempt(ctx, in)
 	if err != nil {
 		return nil, mapC3bError(err)
+	}
+	if res.Session.State == store.SessionStateFailed && res.Session.TopicID == "" {
+		msg := res.Session.OutcomeReason
+		if st, stErr := a.Store(); stErr == nil {
+			if _, text, fErr := st.GetAttemptFailure(ctx, in.IterationID, in.TaskID, res.Session.AttemptNo); fErr == nil && text != "" {
+				msg = text
+			}
+		}
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, msg, nil)
 	}
 	return res, nil
 }

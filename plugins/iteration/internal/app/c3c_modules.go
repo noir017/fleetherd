@@ -357,6 +357,7 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		Availability:           scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
 		OnTaskAttemptSucceeded: a.onTaskAttemptSucceeded,
 		KeepFailedClaims:       true,
+		OnEnded:                a.nudgeTask,
 	})
 	if wm, wmErr := a.WorkspaceModeManager(); wmErr == nil {
 		mgr.RegisterGate(wm.BuildSharedDirGate())
@@ -395,14 +396,10 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		if err != nil {
 			return scheduler.AllowDecision(), nil
 		}
-		switch rec.State {
-		case store.RecoveryStateBackoffWaiting:
-			return scheduler.DenyTask("recovery_backoff_waiting", "task is waiting for recovery backoff retry"), nil
-		case store.RecoveryStateWaitingCandidates:
-			return scheduler.DenyTask("recovery_waiting_candidates", "task is waiting for an unavailable candidate to recover"), nil
-		default:
-			return scheduler.AllowDecision(), nil
+		if rec.State.Waits() {
+			return scheduler.DenyTask("recovery_"+string(rec.State), "recovery takes this task's next step when its time comes"), nil
 		}
+		return scheduler.AllowDecision(), nil
 	}))
 	return a.setService("c3c.sched", mgr).(*scheduler.Manager), nil
 }

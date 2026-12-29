@@ -219,7 +219,11 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 	if pErr == nil && strings.TrimSpace(policy.IsolatedRootRel) != "" {
 		isolatedRootRel = policy.IsolatedRootRel
 	}
-	if err := ValidateManagedIsolatedRelPath(isolatedRootRel, wsRec.IterationID, wsRec.TaskID, wsRec.AttemptNo, wsRec.WorkDirRel); err != nil {
+	owner, err := m.firstInDir(ctx, wsRec)
+	if err != nil {
+		return CleanupResult{}, err
+	}
+	if err := ValidateManagedIsolatedRelPath(isolatedRootRel, wsRec.IterationID, wsRec.TaskID, owner, wsRec.WorkDirRel); err != nil {
 		return CleanupResult{}, err
 	}
 
@@ -311,6 +315,44 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 		RemovedFiles: removedFiles,
 		RemovedDirs:  removedDirs,
 	}, nil
+}
+
+// firstInDir returns the number of the attempt the directory was made for; later ones went on in it.
+func (m *Manager) firstInDir(ctx context.Context, ws store.TaskWorkspace) (int, error) {
+	all, err := m.store.ListTaskWorkspaces(ctx, ws.IterationID, ws.TaskID, "")
+	if err != nil {
+		return 0, err
+	}
+	first := ws.AttemptNo
+	for _, o := range all {
+		if o.Mode == ws.Mode && o.Host == ws.Host && o.WorkDirRel == ws.WorkDirRel {
+			first = min(first, o.AttemptNo)
+		}
+	}
+	return first, nil
+}
+
+// restoreDeliverables puts what was kept of an attempt back where it was, in a new directory.
+func (m *Manager) restoreDeliverables(
+	ctx context.Context, fc workspaceclient.FileOpsClient, from store.TaskWorkspace, dstRef, dstRel, grantID string,
+) (int, error) {
+	var kept []PreservedArtifact
+	if from.PreservedAt == 0 || json.Unmarshal([]byte(from.PreservedArtifactsJSON), &kept) != nil {
+		return 0, nil
+	}
+	for _, art := range kept {
+		var err error
+		to := path.Join(dstRel, art.OrigRelPath)
+		if art.Kind == store.ArtifactKindDirectory {
+			err = copyDirAcrossWorkspace(ctx, fc, from.Host, grantID, art.PreservedRoot, art.PreservedRelPath, dstRef, to)
+		} else {
+			err = copyFileAcrossWorkspace(ctx, fc, from.Host, grantID, art.PreservedRoot, art.PreservedRelPath, dstRef, to, art.Digest)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("bring back %s of attempt #%d: %w", art.OrigRelPath, from.AttemptNo, err)
+		}
+	}
+	return len(kept), nil
 }
 
 func (m *Manager) hasUnpreservedFileArtifacts(ctx context.Context, wsRec store.TaskWorkspace) (bool, error) {
