@@ -984,8 +984,9 @@ func (m *Manager) tryReuseWorkerTopic(
 		return store.AttemptSession{}, false
 	}
 	if _, err := m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
-		TopicID: topicID,
-		Tools:   []string{SubmitResultToolName},
+		OperationID: fmt.Sprintf("iter-rework-tools:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
+		TopicID:     topicID,
+		Tools:       []string{SubmitResultToolName},
 	}); err != nil {
 		return store.AttemptSession{}, false
 	}
