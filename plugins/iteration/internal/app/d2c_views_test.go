@@ -261,11 +261,11 @@ func TestD2cHistoryAndOptionalRetrospective(t *testing.T) {
 		ReportMarkdown: "### 做成什么\n- 完成 API 构建\n\n### 下一步\n- 补齐集成测试",
 		ReportJSON:     `{"summary":"API 已完成"}`,
 		PlanStatus:     "none",
-		InputTokens:    1200,
-		OutputTokens:   450,
-		TotalTokens:    1650,
 	}); err != nil {
 		t.Fatalf("CompleteRetrospectiveRun: %v", err)
+	}
+	if err := st.SetRetrospectiveRunTokens(ctx, "iter-hist", createdRun.RunNo, 1200, 450, 1650); err != nil {
+		t.Fatal(err)
 	}
 
 	res, err := a.handleUIIterationHistoryList(ctx, humanViewReq("ui.iteration.history.list", map[string]any{

@@ -830,16 +830,12 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 
 	switch ev.Type {
 	case gatewayplugin.EventTopicTurnEnded:
-		var turn gatewayplugin.TopicTurnRecord
-		if err := json.Unmarshal(ev.Data, &turn); err != nil {
-			return fmt.Errorf("decode %s: %w", ev.Type, err)
+		turn, ok := topicsclient.EndedTurn(ev)
+		if !ok {
+			return fmt.Errorf("decode %s: no turn in it", ev.Type)
 		}
-		topicID := turn.TopicID
-		if topicID == "" {
-			topicID = ev.Object
-		}
-		defer m.lockTopic(ctx, topicID)()
-		return m.handleTurnEndedLocked(ctx, topicID, turn)
+		defer m.lockTopic(ctx, turn.TopicID)()
+		return m.handleTurnEndedLocked(ctx, turn.TopicID, turn)
 
 	case gatewayplugin.EventTopicControlChanged:
 		var payload struct {
@@ -1351,19 +1347,10 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, run store.Veri
 }
 
 func (m *Manager) closeTopicBestEffort(ctx context.Context, run store.VerificationRun, endedTurnID string) {
-	if m.topics == nil || strings.TrimSpace(run.TopicID) == "" {
+	if m.topics == nil || run.Outcome == store.VerificationTakenOver || run.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
 		return
 	}
-	if run.Outcome == store.VerificationTakenOver || run.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
-		return
-	}
-	if got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: run.TopicID}); err != nil || topicsclient.GoesOn(got, endedTurnID) {
-		return
-	}
-	_, _ = m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
-		OperationID: fmt.Sprintf("iter-verify-close:%s:%s:v%d:%s", run.IterationID, run.TaskID, run.VerificationNo, endedTurnID),
-		TopicID:     run.TopicID,
-	})
+	topicsclient.CloseEnded(ctx, m.topics, run.TopicID, endedTurnID, fmt.Sprintf("iter-verify-close:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo))
 }
 
 func (m *Manager) notifyCompleted(_ context.Context, ev VerificationCompletedEvent) {

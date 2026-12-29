@@ -179,18 +179,12 @@ func TestC5cReworkRPCsAndVerificationRejectionWiring(t *testing.T) {
 		t.Fatalf("expected one manager intervention, got %+v, %v", ivs, err)
 	}
 	scRes := call(rework.SubmitInterventionActionID, ivs[0].TopicID, "manager-1",
-		`{"action":"change_approach","summary":"Use streaming parser","approach":"Switch from DOM to streaming parser","totalTokens":800}`).(*rework.SubmitInterventionResponse)
+		`{"action":"change_approach","summary":"Use streaming parser","approach":"Switch from DOM to streaming parser"}`).(*rework.SubmitInterventionResponse)
 	if !scRes.Accepted || scRes.Action != rework.InterventionChangeApproach {
 		t.Fatalf("unexpected manager submission result: %+v", scRes)
 	}
 	if n, err := st.GetLatestAttemptNo(ctx, "iter-c5c", "T1"); err != nil || n != 3 {
 		t.Fatalf("latest attempt = %d, %v; want 3, started after the main agent's decision", n, err)
-	}
-
-	// Verify manager usage recorded under scope="manager".
-	mgrTokens, err := st.SumDailyUsage(ctx, "iter-c5c", domain.UsageScopeManager, "2026-12-29")
-	if err != nil || mgrTokens != 800 {
-		t.Fatalf("expected 800 manager tokens, got %d err=%v", mgrTokens, err)
 	}
 
 	// A person turns a finished task down -> rework too.

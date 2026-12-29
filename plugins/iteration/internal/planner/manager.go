@@ -606,7 +606,11 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 	case gatewayplugin.EventTopicInbound:
 		return m.handleTopicInbound(ctx, ev.Data)
 	case gatewayplugin.EventTopicTurnEnded:
-		return m.handleTopicTurnEnded(ctx, ev.Data)
+		turn, ok := topicsclient.EndedTurn(ev)
+		if !ok {
+			return false, nil
+		}
+		return m.handleTopicTurnEnded(ctx, turn)
 	case gatewayplugin.EventTopicControlChanged:
 		return m.handleTopicControlChanged(ctx, ev.Data)
 	case gatewayplugin.EventTopicSessionReset:
@@ -668,14 +672,7 @@ func (m *Manager) handleTopicInbound(ctx context.Context, payload json.RawMessag
 	return true, err
 }
 
-func (m *Manager) handleTopicTurnEnded(ctx context.Context, payload json.RawMessage) (bool, error) {
-	var turn gatewayplugin.TopicTurnRecord
-	if err := json.Unmarshal(payload, &turn); err != nil {
-		return false, nil
-	}
-	if turn.TopicID == "" {
-		return false, nil
-	}
+func (m *Manager) handleTopicTurnEnded(ctx context.Context, turn gatewayplugin.TopicTurnRecord) (bool, error) {
 	sess, err := m.st.GetManagerSessionByTopicID(ctx, turn.TopicID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -690,40 +687,8 @@ func (m *Manager) handleTopicTurnEnded(ctx context.Context, payload json.RawMess
 	if err != nil {
 		return false, err
 	}
-	cfg, _, err := m.st.GetManagerConfig(ctx, sess.IterationID)
-	if err != nil {
-		return false, err
-	}
-
-	// Record separate manager token usage from G1 TurnUsage (idempotent by turnId).
-	var turnTokens int64
-	if turn.Usage != nil && turn.Usage.Tokens != nil {
-		inTok := int64(turn.Usage.Tokens.Input)
-		outTok := int64(turn.Usage.Tokens.Output)
-		totTok := int64(turn.Usage.Tokens.Total)
-		if totTok == 0 {
-			totTok = inTok + outTok
-		}
-		if totTok > 0 {
-			turnTokens = totTok
-			dayKey := m.dayKey(cfg.Timezone)
-			replayed, uErr := m.st.RecordUsage(ctx, domain.UsageRecord{
-				IterationID:    sess.IterationID,
-				Scope:          domain.UsageScopeManager,
-				SessionID:      sess.TopicID,
-				DayKey:         dayKey,
-				InputTokens:    inTok,
-				OutputTokens:   outTok,
-				TotalTokens:    totTok,
-				IdempotencyKey: "manager-turn:" + turn.TurnID,
-			})
-			if uErr != nil {
-				return true, uErr
-			}
-			if !replayed {
-				sess.SessionTokens += totTok
-			}
-		}
+	if _, _, sess.SessionTokens, err = m.st.SumTopicUsage(ctx, sess.IterationID, sess.TopicID, sess.LastResetAt); err != nil {
+		return true, err
 	}
 
 	// Update turn counter & release planner lease if this is the active turn.
@@ -746,8 +711,6 @@ func (m *Manager) handleTopicTurnEnded(ctx context.Context, payload json.RawMess
 		sess.ActiveLeaseToken = ""
 		sess.ActiveFingerprint = ""
 	}
-	_ = turnTokens
-
 	_, err = m.st.SaveManagerSession(ctx, sess)
 	return true, err
 }
@@ -2172,8 +2135,7 @@ func (m *Manager) reconcileSession(ctx context.Context, sess store.ManagerSessio
 	if turn.TopicID == "" {
 		turn.TopicID = sess.TopicID
 	}
-	raw, _ := json.Marshal(turn)
-	if _, hErr := m.handleTopicTurnEnded(ctx, raw); hErr != nil {
+	if _, hErr := m.handleTopicTurnEnded(ctx, turn); hErr != nil {
 		report.Errors++
 		return
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -232,6 +233,11 @@ func emitTurnEnded(t *testing.T, mgr *Manager, topicID, turnID string, status ga
 				Total:  inTok + outTok,
 			},
 		}
+	}
+	// The limits are told first, as in the plugin: they keep the ledger.
+	pay := limits.NewManager(limits.Dependencies{Store: mgr.st, Now: func() time.Time { return time.UnixMilli(mgr.st.NowMs()) }})
+	if _, err := pay.HandleTopicTurnEnded(context.Background(), rec); err != nil {
+		t.Fatalf("record usage: %v", err)
 	}
 	data, _ := json.Marshal(rec)
 	if _, err := mgr.HandleTopicEvent(context.Background(), gatewayplugin.PluginEvent{

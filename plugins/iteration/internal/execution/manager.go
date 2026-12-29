@@ -635,16 +635,12 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 
 	switch ev.Type {
 	case gatewayplugin.EventTopicTurnEnded:
-		var turn gatewayplugin.TopicTurnRecord
-		if err := json.Unmarshal(ev.Data, &turn); err != nil {
-			return fmt.Errorf("decode %s: %w", ev.Type, err)
+		turn, ok := topicsclient.EndedTurn(ev)
+		if !ok {
+			return fmt.Errorf("decode %s: no turn in it", ev.Type)
 		}
-		topicID := turn.TopicID
-		if topicID == "" {
-			topicID = ev.Object
-		}
-		defer m.lockTopic(ctx, topicID)()
-		return m.handleTurnEndedLocked(ctx, topicID, turn)
+		defer m.lockTopic(ctx, turn.TopicID)()
+		return m.handleTurnEndedLocked(ctx, turn.TopicID, turn)
 
 	case gatewayplugin.EventTopicControlChanged:
 		var payload struct {
@@ -1235,22 +1231,11 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, sess store.Att
 	})
 }
 
-// closeTopicBestEffort ends the agent's process of a session that is done. What was said there stays, and a message, a
-// rework or the person's, starts it again where it was. One in which another turn has begun is left alone.
 func (m *Manager) closeTopicBestEffort(ctx context.Context, sess store.AttemptSession, endedTurnID string) {
-	if m.topics == nil || strings.TrimSpace(sess.TopicID) == "" {
+	if m.topics == nil || sess.State == store.SessionStateTakenOver || sess.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
 		return
 	}
-	if sess.State == store.SessionStateTakenOver || sess.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
-		return
-	}
-	if got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID}); err != nil || topicsclient.GoesOn(got, endedTurnID) {
-		return
-	}
-	_, _ = m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
-		OperationID: fmt.Sprintf("iter-close:%s:%s:a%d:%s", sess.IterationID, sess.TaskID, sess.AttemptNo, endedTurnID),
-		TopicID:     sess.TopicID,
-	})
+	topicsclient.CloseEnded(ctx, m.topics, sess.TopicID, endedTurnID, fmt.Sprintf("iter-close:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo))
 }
 
 func (m *Manager) notifyFinished(_ context.Context, ev AttemptFinishedEvent) {

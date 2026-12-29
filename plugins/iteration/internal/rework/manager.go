@@ -808,9 +808,6 @@ type submitInterventionParams struct {
 	TriedSummary        string `json:"triedSummary,omitempty"`
 	HumanDecisionNeeded string `json:"humanDecisionNeeded,omitempty"`
 	DecisionID          string `json:"decisionId,omitempty"`
-	InputTokens         int64  `json:"inputTokens,omitempty"`
-	OutputTokens        int64  `json:"outputTokens,omitempty"`
-	TotalTokens         int64  `json:"totalTokens,omitempty"`
 }
 
 // HandleSubmitIntervention processes the bound `submit_rework_intervention` tool call from the manager agent.
@@ -987,9 +984,6 @@ func (m *Manager) submitIntervention(
 	m.revokeInterventionToolsBestEffort(ctx, iv.TopicID)
 	m.releaseLeaseBestEffort(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
 
-	// Record manager usage separately under scope="manager".
-	m.recordManagerUsageBestEffort(ctx, iv, p.InputTokens, p.OutputTokens, p.TotalTokens)
-
 	finalIvState := store.InterventionApplied
 	if action == InterventionEscalate {
 		finalIvState = store.InterventionEscalated
@@ -997,7 +991,6 @@ func (m *Manager) submitIntervention(
 	if _, err := m.store.FinishReworkIntervention(
 		ctx, iv.IterationID, iv.TaskID, iv.InterventionNo,
 		finalIvState, string(action), decisionID, string(rawParams), summary,
-		p.InputTokens, p.OutputTokens, p.TotalTokens,
 	); err != nil {
 		return nil, err
 	}
@@ -1355,26 +1348,12 @@ func (m *Manager) applySplitLocked(
 func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) error {
 	switch ev.Type {
 	case gatewayplugin.EventTopicTurnEnded:
-		var data struct {
-			TopicID string                        `json:"topicId"`
-			Turn    gatewayplugin.TopicTurnRecord `json:"turn"`
-		}
-		if err := json.Unmarshal(ev.Data, &data); err != nil {
+		turn, ok := topicsclient.EndedTurn(ev)
+		if !ok {
 			return nil
 		}
-		topicID := strings.TrimSpace(data.TopicID)
-		if topicID == "" {
-			topicID = strings.TrimSpace(data.Turn.TopicID)
-		}
-		if topicID == "" {
-			topicID = ev.Object
-		}
-		// The gateway sends the turn itself, not one wrapped in "turn".
-		if data.Turn.TurnID == "" {
-			_ = json.Unmarshal(ev.Data, &data.Turn)
-		}
-		defer m.lockTopic(ctx, topicID)()
-		return m.handleInterventionTurnEndedLocked(ctx, topicID, data.Turn)
+		defer m.lockTopic(ctx, turn.TopicID)()
+		return m.handleInterventionTurnEndedLocked(ctx, turn.TopicID, turn)
 	case gatewayplugin.EventTopicClosed:
 		var data struct {
 			TopicID string `json:"topicId"`
@@ -1416,6 +1395,9 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 		return err
 	}
 	if iv.State.IsTerminal() || iv.DecisionID != "" {
+		if m.topics != nil {
+			topicsclient.CloseEnded(ctx, m.topics, topicID, turn.TurnID, "rework-mgr-close:"+interventionOperation(iv))
+		}
 		return nil
 	}
 	it, err := m.store.GetIteration(ctx, iv.IterationID)
@@ -1474,8 +1456,7 @@ func (m *Manager) failInterventionByTopicLocked(ctx context.Context, topicID, re
 func (m *Manager) endInterventionLocked(ctx context.Context, iv store.ReworkIntervention, reason string) error {
 	m.revokeInterventionToolsBestEffort(ctx, iv.TopicID)
 	m.releaseLeaseBestEffort(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
-	m.recordManagerUsageBestEffort(ctx, iv, 0, 0, 0)
-	_, err := m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", reason, 0, 0, 0)
+	_, err := m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", reason)
 	return err
 }
 
@@ -1722,31 +1703,6 @@ func (m *Manager) buildBlockReport(ctx context.Context, iterID, taskID, latestRe
 		DecisionNeeded: decisionNeeded,
 		BlockedAt:      m.now().UnixMilli(),
 	}
-}
-
-func (m *Manager) recordManagerUsageBestEffort(ctx context.Context, iv store.ReworkIntervention, inTok, outTok, totalTok int64) {
-	if inTok < 0 {
-		inTok = 0
-	}
-	if outTok < 0 {
-		outTok = 0
-	}
-	if totalTok < 0 {
-		totalTok = 0
-	}
-	_, _ = m.store.RecordUsage(ctx, domain.UsageRecord{
-		IterationID:    iv.IterationID,
-		Scope:          domain.UsageScopeManager,
-		TaskID:         iv.TaskID,
-		AttemptNo:      iv.InterventionNo,
-		SessionID:      iv.TopicID,
-		DayKey:         m.now().UTC().Format("2006-01-02"),
-		InputTokens:    inTok,
-		OutputTokens:   outTok,
-		TotalTokens:    totalTok,
-		IdempotencyKey: fmt.Sprintf("rework-mgr-usage:%s:%s:i%d", iv.IterationID, iv.TaskID, iv.InterventionNo),
-		RecordedAt:     m.now().UnixMilli(),
-	})
 }
 
 func (m *Manager) releaseLeaseBestEffort(ctx context.Context, iterID, sessionID, token string) {

@@ -15,17 +15,17 @@ import (
 )
 
 const (
-	ActionSubmitRetrospective   = "manager.submit_retrospective"
-	ToolSubmitRetrospective     = "submit_retrospective"
-	IntervalTriggerKeyPrefix    = "iter:"
-	IntervalTriggerKeySuffix    = ":retro:interval"
-	MaxReportItemsPerSection    = 8
-	MaxReportItemRunes          = 240
-	MaxReportSummaryRunes       = 360
-	MaxBriefTasks               = 40
-	MaxBriefReworkTriggers      = 25
-	DefaultManagerContextBytes  = 6 * 1024
-	DefaultManagerContextItems  = 20
+	ActionSubmitRetrospective  = "manager.submit_retrospective"
+	ToolSubmitRetrospective    = "submit_retrospective"
+	IntervalTriggerKeyPrefix   = "iter:"
+	IntervalTriggerKeySuffix   = ":retro:interval"
+	MaxReportItemsPerSection   = 8
+	MaxReportItemRunes         = 240
+	MaxReportSummaryRunes      = 360
+	MaxBriefTasks              = 40
+	MaxBriefReworkTriggers     = 25
+	DefaultManagerContextBytes = 6 * 1024
+	DefaultManagerContextItems = 20
 )
 
 const (
@@ -46,9 +46,10 @@ var (
 
 type TopicsClient interface {
 	OpenWorkSession(ctx context.Context, params gatewayplugin.OpenWorkSessionParams) (gatewayplugin.OpenWorkSessionResult, error)
-	GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error)
 	GetTopicTurn(ctx context.Context, params gatewayplugin.GetTopicTurnParams) (gatewayplugin.GetTopicTurnResult, error)
 	SetTopicTools(ctx context.Context, params gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error)
+	GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error)
+	CloseTopic(ctx context.Context, params gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error)
 }
 
 type TriggerScheduler interface {
@@ -97,12 +98,12 @@ type ConfigInput struct {
 }
 
 type TriggerRequest struct {
-	IterationID string   `json:"iterationId"`
-	TriggerKind string   `json:"triggerKind,omitempty"` // "", "auto", "human", "completed_count", "interval", "anomaly_burst"
-	TriggerKey  string   `json:"triggerKey,omitempty"`
-	Force       bool     `json:"force,omitempty"`
-	Actor       string   `json:"actor,omitempty"`
-	ExtraNotes  string   `json:"extraNotes,omitempty"`
+	IterationID string `json:"iterationId"`
+	TriggerKind string `json:"triggerKind,omitempty"` // "", "auto", "human", "completed_count", "interval", "anomaly_burst"
+	TriggerKey  string `json:"triggerKey,omitempty"`
+	Force       bool   `json:"force,omitempty"`
+	Actor       string `json:"actor,omitempty"`
+	ExtraNotes  string `json:"extraNotes,omitempty"`
 }
 
 type TriggerResult struct {
@@ -218,9 +219,6 @@ type SubmitRetrospectiveInput struct {
 	MemoryUpdatesJson  string `json:"memoryUpdatesJson,omitempty"`
 	ReworkAnalysesJson string `json:"reworkAnalysesJson,omitempty"`
 	PlanChangesJson    string `json:"planChangesJson,omitempty"`
-	InputTokens        int64  `json:"inputTokens,omitempty"`
-	OutputTokens       int64  `json:"outputTokens,omitempty"`
-	TotalTokens        int64  `json:"totalTokens,omitempty"`
 }
 
 type SubmitRetrospectiveResult struct {

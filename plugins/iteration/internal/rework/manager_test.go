@@ -351,9 +351,7 @@ func TestDefaultThreePlusOneLifecycleAndIndependentBranch(t *testing.T) {
 		"action":"reassign",
 		"summary":"Switch to worker-b for fresh perspective",
 		"targetAgentId":"worker-b",
-		"approach":"Rewrite parser cleanly",
-		"inputTokens":1200,
-		"outputTokens":300
+		"approach":"Rewrite parser cleanly"
 	}`), gatewayplugin.SessionActionContext{
 		Conversation: ivRes.TopicID,
 		Agent:        "manager-1",
@@ -365,20 +363,11 @@ func TestDefaultThreePlusOneLifecycleAndIndependentBranch(t *testing.T) {
 		t.Fatalf("unexpected submit response: %+v", subRes)
 	}
 
-	// Confirm planner lease was released and manager usage recorded under scope="manager".
+	// Confirm planner lease was released.
 	leaseAfter, _ := env.schedMgr.GetPlannerLease(ctx, "iter-1")
 	if leaseAfter.Active {
 		t.Fatalf("expected planner lease released after submission, got %+v", leaseAfter)
 	}
-	mgrUsage, err := env.st.SumDailyUsage(ctx, "iter-1", domain.UsageScopeManager, "2026-12-29")
-	if err != nil || mgrUsage != 1500 {
-		t.Fatalf("expected manager daily usage 1500, got %d err=%v", mgrUsage, err)
-	}
-	workerUsage, _ := env.st.SumDailyUsage(ctx, "iter-1", domain.UsageScopeWorker, "2026-12-29")
-	if workerUsage != 0 {
-		t.Fatalf("expected worker usage 0 (manager usage must stay under manager scope), got %d", workerUsage)
-	}
-
 	// Finish worker-b's attempt, then 5th rejection -> blocked for human (manager already used once).
 	env.submitAttemptSuccess(t, subRes.DispatchedTopicID, "worker-b", "wb-1")
 	blkRes, err := env.mgr.HandleTrigger(ctx, TriggerInput{
@@ -563,8 +552,7 @@ func TestManagerActionsSplitChangeApproachEscalateAndGuard(t *testing.T) {
 		"summary":"External credential required",
 		"cannotSolveReason":"Missing OAuth client secret",
 		"triedSummary":"Tried local mock but real endpoint needed",
-		"humanDecisionNeeded":"Provide staging OAuth secret or approve mock-only scope",
-		"totalTokens":420
+		"humanDecisionNeeded":"Provide staging OAuth secret or approve mock-only scope"
 	}`), gatewayplugin.SessionActionContext{Conversation: iv2.TopicID, Agent: "manager-1"})
 	if err != nil || escRes.BlockReport == nil || escRes.BlockReport.DecisionNeeded == "" {
 		t.Fatalf("unexpected escalate result: %+v err=%v", escRes, err)

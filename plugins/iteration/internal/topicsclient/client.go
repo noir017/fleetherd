@@ -2,6 +2,7 @@ package topicsclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -120,4 +121,72 @@ func GoesOn(got gatewayplugin.GetTopicResult, endedTurnID string) bool {
 		return true
 	}
 	return got.LatestTurn != nil && got.LatestTurn.TurnID != endedTurnID && got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning
+}
+
+// EndedTurn reads the turn a topic.turn.ended event is about; the gateway sends the turn itself.
+func EndedTurn(ev gatewayplugin.PluginEvent) (gatewayplugin.TopicTurnRecord, bool) {
+	var turn gatewayplugin.TopicTurnRecord
+	if ev.Type != gatewayplugin.EventTopicTurnEnded || json.Unmarshal(ev.Data, &turn) != nil {
+		return turn, false
+	}
+	turn.TopicID = strings.TrimSpace(turn.TopicID)
+	if turn.TopicID == "" {
+		turn.TopicID = strings.TrimSpace(ev.Object)
+	}
+	return turn, turn.TopicID != ""
+}
+
+type counting struct {
+	Client
+	ended func(ctx context.Context, turn gatewayplugin.TopicTurnRecord)
+}
+
+// Counting has every ended turn that is looked up told to ended, with what it used: the end of one that ended while the
+// plugin or the gateway was away is not told in any other way. The same turn may be told more than once.
+func Counting(c Client, ended func(ctx context.Context, turn gatewayplugin.TopicTurnRecord)) Client {
+	return counting{Client: c, ended: ended}
+}
+
+func (c counting) tell(ctx context.Context, topicID string, turn *gatewayplugin.TopicTurnRecord) {
+	if turn == nil || turn.Usage == nil || turn.Status == gatewayplugin.TopicTurnStatusRunning {
+		return
+	}
+	t := *turn
+	t.TopicID = topicID
+	c.ended(ctx, t)
+}
+
+func (c counting) GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+	res, err := c.Client.GetTopic(ctx, params)
+	if err == nil {
+		c.tell(ctx, params.TopicID, res.LatestTurn)
+	}
+	return res, err
+}
+
+func (c counting) GetTopicTurn(ctx context.Context, params gatewayplugin.GetTopicTurnParams) (gatewayplugin.GetTopicTurnResult, error) {
+	res, err := c.Client.GetTopicTurn(ctx, params)
+	if err == nil {
+		c.tell(ctx, params.TopicID, res.Turn)
+	}
+	return res, err
+}
+
+type closer interface {
+	GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error)
+	CloseTopic(ctx context.Context, params gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error)
+}
+
+// CloseEnded ends the agent's process of a session that is done. What was said there stays, and a message, a rework or
+// the person's, starts it again where it was. One in which another turn has begun, or a person has taken over, is left
+// alone.
+func CloseEnded(ctx context.Context, topics closer, topicID, endedTurnID, operation string) {
+	if strings.TrimSpace(topicID) == "" {
+		return
+	}
+	got, err := topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: topicID})
+	if err != nil || GoesOn(got, endedTurnID) || got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTakenOver {
+		return
+	}
+	_, _ = topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{OperationID: operation + ":" + endedTurnID, TopicID: topicID})
 }

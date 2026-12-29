@@ -754,23 +754,17 @@ func (s *Store) FinishReworkIntervention(
 	interventionNo int,
 	state InterventionState,
 	decisionAction, decisionID, decisionJSON, summary string,
-	inputTokens, outputTokens, totalTokens int64,
 ) (ReworkIntervention, error) {
 	now := s.NowMs()
 	if decisionJSON == "" {
 		decisionJSON = "{}"
 	}
-	if totalTokens == 0 {
-		totalTokens = inputTokens + outputTokens
-	}
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE rework_interventions
 		SET state = ?, decision_action = ?, decision_id = ?, decision_json = ?, summary = ?,
-		    input_tokens = ?, output_tokens = ?, total_tokens = ?,
 		    updated_at = ?, finished_at = ?
 		WHERE iteration_id = ? AND task_id = ? AND intervention_no = ?
 	`, string(state), decisionAction, decisionID, decisionJSON, summary,
-		inputTokens, outputTokens, totalTokens,
 		now, now, iterationID, taskID, interventionNo); err != nil {
 		return ReworkIntervention{}, fmt.Errorf("finish rework intervention: %w", err)
 	}

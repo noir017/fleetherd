@@ -343,8 +343,6 @@ describe('R5 regression integration (scope globs, trigger catch-up, retrospectiv
                 blockersJson: JSON.stringify([]),
                 decisionsJson: JSON.stringify([]),
                 nextStepsJson: JSON.stringify(['Continue']),
-                inputTokens: 120,
-                outputTokens: 60,
               },
             },
           },

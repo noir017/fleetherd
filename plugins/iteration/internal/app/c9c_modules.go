@@ -14,7 +14,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 func init() {
@@ -82,27 +81,6 @@ func registerC9cModules(r *Registry, a *App) {
 	})
 }
 
-type pluginRetroTopicsAdapter struct {
-	p *gatewayplugin.Plugin
-}
-
-func (c *pluginRetroTopicsAdapter) OpenWorkSession(ctx context.Context, params gatewayplugin.OpenWorkSessionParams) (gatewayplugin.OpenWorkSessionResult, error) {
-	params.Title = topicsclient.TruncateTitle(params.Title)
-	return c.p.OpenWorkSession(ctx, params)
-}
-
-func (c *pluginRetroTopicsAdapter) GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
-	return c.p.GetTopic(ctx, params)
-}
-
-func (c *pluginRetroTopicsAdapter) GetTopicTurn(ctx context.Context, params gatewayplugin.GetTopicTurnParams) (gatewayplugin.GetTopicTurnResult, error) {
-	return c.p.GetTopicTurn(ctx, params)
-}
-
-func (c *pluginRetroTopicsAdapter) SetTopicTools(ctx context.Context, params gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
-	return c.p.SetTopicTools(ctx, params)
-}
-
 type pluginRetroTriggersAdapter struct {
 	app *App
 }
@@ -147,8 +125,8 @@ func (a *App) RetrospectiveManager() (*retrospective.Manager, error) {
 		memMgr = itermemory.NewManager(st, mem)
 	}
 	var topicsClient retrospective.TopicsClient
-	if p := a.Plugin(); p != nil {
-		topicsClient = &pluginRetroTopicsAdapter{p: p}
+	if topics, err := a.TopicsClient(); err == nil {
+		topicsClient = topics
 	}
 	mgr := retrospective.NewManager(retrospective.Dependencies{
 		Store:        st,

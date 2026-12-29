@@ -454,18 +454,32 @@ func (s *Store) ResolveTopicUsageTarget(ctx context.Context, topicID string) (To
 		return TopicUsageTarget{}, false, fmt.Errorf("select iteration_usage_topics: %w", err)
 	}
 
+	// The main agent's: its own session, a retrospective, a rework it was asked about, the topic above the work sessions.
+	var taskID string
+	var attemptNo int
 	err = s.db.QueryRowContext(ctx, `
-		SELECT iteration_id FROM iteration_dispatch_configs WHERE parent_topic_id = ? LIMIT 1
-	`, topicID).Scan(&iterID)
-	if err == nil {
-		return TopicUsageTarget{
-			IterationID: iterID,
-			Scope:       domain.UsageScopeManager,
-		}, true, nil
+		SELECT iteration_id, '', 0 FROM manager_sessions WHERE topic_id = ?1
+		UNION ALL SELECT iteration_id, '', 0 FROM retrospective_runs WHERE topic_id = ?1
+		UNION ALL SELECT iteration_id, task_id, intervention_no FROM rework_interventions WHERE topic_id = ?1
+		UNION ALL SELECT iteration_id, '', 0 FROM iteration_dispatch_configs WHERE parent_topic_id = ?1
+		LIMIT 1
+	`, topicID).Scan(&iterID, &taskID, &attemptNo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TopicUsageTarget{}, false, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return TopicUsageTarget{}, false, fmt.Errorf("select parent_topic_id dispatch config: %w", err)
+	if err != nil {
+		return TopicUsageTarget{}, false, fmt.Errorf("find whose topic it is: %w", err)
 	}
+	return TopicUsageTarget{IterationID: iterID, Scope: domain.UsageScopeManager, TaskID: taskID, AttemptNo: attemptNo}, true, nil
+}
 
-	return TopicUsageTarget{}, false, nil
+// SumTopicUsage adds up what the turns of a topic since then used, as far as it is known.
+func (s *Store) SumTopicUsage(ctx context.Context, iterationID, topicID string, sinceMs int64) (in, out, total int64, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(total_tokens), 0)
+		FROM usage_turn_reports WHERE iteration_id = ? AND topic_id = ? AND recorded_at >= ?`, iterationID, topicID, sinceMs).Scan(&in, &out, &total)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("sum usage of topic %s: %w", topicID, err)
+	}
+	return in, out, total, nil
 }

@@ -1135,7 +1135,7 @@ func (m *Manager) executeTerminateLocked(
 			if iv.IterationID != iterID {
 				continue
 			}
-			_, _ = m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", "iteration_terminated", 0, 0, 0)
+			_, _ = m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", "iteration_terminated")
 			if iv.PlannerSessionID != "" && iv.PlannerLeaseToken != "" {
 				_, _ = m.store.ReleasePlannerLease(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
 			}

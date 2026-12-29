@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -341,50 +342,38 @@ func (s *Store) ListManagerCalls(ctx context.Context, iterationID string, limit 
 	}
 	_ = rows.Close()
 
-	// 2. Rework interventions by manager (has explicit trigger reason & tokens).
+	// 2. What it was asked about a rework, and what it decided.
 	rwRows, err := s.db.QueryContext(ctx, `
-		SELECT id, task_id, topic_id, turn_id, agent_id, action, summary,
-		       input_tokens, output_tokens, total_tokens, created_at
+		SELECT intervention_no, task_id, topic_id, agent_id, decision_action, summary, created_at
 		FROM rework_interventions
 		WHERE iteration_id = ?
-		ORDER BY created_at DESC, id DESC
+		ORDER BY created_at DESC
 		LIMIT ?`, iterationID, limit)
-	if err == nil {
-		for rwRows.Next() {
-			var id int64
-			var r ManagerCallRow
-			var action, summary string
-			if err := rwRows.Scan(
-				&id, &r.TaskID, &r.TopicID, &r.TurnID, &r.AgentID, &action, &summary,
-				&r.InputTokens, &r.OutputTokens, &r.TotalTokens, &r.CreatedAt,
-			); err != nil {
-				break
+	if err != nil {
+		return nil, fmt.Errorf("list rework interventions: %w", err)
+	}
+	defer rwRows.Close()
+	for rwRows.Next() {
+		r := ManagerCallRow{IterationID: iterationID, Kind: "rework_intervention"}
+		var no int
+		var action, summary string
+		if err := rwRows.Scan(&no, &r.TaskID, &r.TopicID, &r.AgentID, &action, &summary, &r.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan rework intervention: %w", err)
+		}
+		r.ID, r.Reason = fmt.Sprintf("rework-%s-%d", r.TaskID, no), cmp.Or(strings.TrimSpace(summary), action)
+		known := false
+		for i := range out {
+			if r.TopicID != "" && out[i].TopicID == r.TopicID {
+				known, out[i].Kind = true, r.Kind
+				out[i].Reason = cmp.Or(r.Reason, out[i].Reason)
 			}
-			if r.TurnID != "" {
-				if _, exists := seenTurns[r.TurnID]; exists {
-					// Enrich existing usage row with the explicit rework reason.
-					for i := range out {
-						if out[i].TurnID == r.TurnID {
-							out[i].Kind = "rework_intervention"
-							if strings.TrimSpace(summary) != "" {
-								out[i].Reason = summary
-							}
-						}
-					}
-					continue
-				}
-				seenTurns[r.TurnID] = struct{}{}
-			}
-			r.ID = fmt.Sprintf("rework-%d", id)
-			r.IterationID = iterationID
-			r.Kind = "rework_intervention"
-			r.Reason = strings.TrimSpace(summary)
-			if r.Reason == "" {
-				r.Reason = action
-			}
+		}
+		if !known {
 			out = append(out, r)
 		}
-		_ = rwRows.Close()
+	}
+	if err := rwRows.Err(); err != nil {
+		return nil, err
 	}
 
 	// 3. Goal assessments by manager.
