@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
 func (m *Manager) fileOpsClient() (workspaceclient.FileOpsClient, error) {
@@ -119,6 +117,7 @@ func (m *Manager) PreserveDeliverables(
 		WorkspaceRef: openedBase.WorkspaceRef,
 		Host:         openedBase.Host,
 		Path:         preservedDirRel,
+		NoLinks:      true,
 	}); err != nil {
 		return PreserveResult{}, fmt.Errorf("mkdirp preserved root: %w", err)
 	}
@@ -248,26 +247,12 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 		})
 	}()
 
-	st, err := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{
-		WorkspaceRef: openedBase.WorkspaceRef,
-		Host:         openedBase.Host,
-		Path:         wsRec.WorkDirRel,
-	})
+	gone, err := fc.RemoveTree(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: openedBase.WorkspaceRef, Host: openedBase.Host, Path: wsRec.WorkDirRel})
 	if err != nil {
-		return CleanupResult{}, fmt.Errorf("stat isolated dir: %w", err)
+		return CleanupResult{}, fmt.Errorf("remove isolated dir %q: %w", wsRec.WorkDirRel, err)
 	}
-
-	removedFiles, removedDirs := 0, 0
-	if st.Exists {
-		if wsRec.Host == "local" && strings.TrimSpace(wsRec.WorkDirAbs) != "" {
-			worktree.MakeLocalTreeWritable(filepath.Join(wsRec.WorkDirAbs, worktree.StagedInputsRel))
-		}
-		rf, rd, err := removeDirRecursive(ctx, fc, openedBase.WorkspaceRef, openedBase.Host, wsRec.WorkDirRel)
-		if err != nil {
-			return CleanupResult{}, fmt.Errorf("remove isolated dir %q: %w", wsRec.WorkDirRel, err)
-		}
-		removedFiles = rf
-		removedDirs = rd
+	if gone.Left != "" {
+		return CleanupResult{}, fmt.Errorf("some of isolated dir %q cannot be deleted: %s", wsRec.WorkDirRel, gone.Left)
 	}
 
 	updated, err := m.store.UpdateTaskWorkspaceCleaned(ctx, in.IterationID, in.TaskID, in.AttemptNo)
@@ -280,8 +265,8 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 		"workspace.isolated_cleaned", in.Actor,
 		map[string]any{
 			"workDirRel":   wsRec.WorkDirRel,
-			"removedFiles": removedFiles,
-			"removedDirs":  removedDirs,
+			"removedFiles": gone.Files,
+			"removedDirs":  gone.Dirs,
 			"preserved":    preserveRes != nil || wsRec.PreservedAt > 0,
 		},
 	))
@@ -289,8 +274,8 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 	return CleanupResult{
 		Workspace:    updated,
 		Preserved:    preserveRes,
-		RemovedFiles: removedFiles,
-		RemovedDirs:  removedDirs,
+		RemovedFiles: gone.Files,
+		RemovedDirs:  gone.Dirs,
 	}, nil
 }
 
@@ -326,10 +311,11 @@ func (m *Manager) restoreDeliverables(
 		return nil
 	}
 	for _, art := range kept {
-		srcRel, inside := relWithin(base.Root, path.Join(art.PreservedRoot, art.PreservedRelPath))
+		srcRel, inside := workspaceclient.RelWithin(base.Root, path.Join(art.PreservedRoot, art.PreservedRelPath))
 		if !inside || art.PreservedRoot == art.OrigWorkspace {
 			continue
 		}
+		c.within, _ = workspaceclient.RelWithin(base.Root, art.PreservedRoot)
 		if err := c.artifact(ctx, art.Kind, srcRel, path.Join(dstRel, art.OrigRelPath), art.Digest); err != nil {
 			return 0, nil, fmt.Errorf("bring back %s of attempt #%d: %w", art.OrigRelPath, from.AttemptNo, err)
 		}
@@ -352,57 +338,4 @@ func (m *Manager) hasUnpreservedFileArtifacts(ctx context.Context, wsRec store.T
 		}
 	}
 	return false, nil
-}
-
-func removeDirRecursive(
-	ctx context.Context,
-	fc workspaceclient.FileOpsClient,
-	workspaceRef, host, targetRel string,
-) (removedFiles int, removedDirs int, err error) {
-	listed, err := fc.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{
-		WorkspaceRef: workspaceRef,
-		Host:         host,
-		Path:         targetRel,
-	})
-	if err != nil {
-		return 0, 0, fmt.Errorf("list %q: %w", targetRel, err)
-	}
-	for _, entry := range listed.Entries {
-		childRel := path.Join(targetRel, entry.Name)
-		if entry.Dir {
-			rf, rd, err := removeDirRecursive(ctx, fc, workspaceRef, host, childRel)
-			if err != nil {
-				return removedFiles + rf, removedDirs + rd, err
-			}
-			removedFiles += rf
-			removedDirs += rd
-			continue
-		}
-		res, err := fc.Remove(ctx, gatewayplugin.WorkspacePathParams{
-			WorkspaceRef: workspaceRef,
-			Host:         host,
-			Path:         childRel,
-		})
-		if err != nil {
-			return removedFiles, removedDirs, fmt.Errorf("remove file %q: %w", childRel, err)
-		}
-		if res.Removed {
-			removedFiles++
-		}
-	}
-	res, err := fc.Remove(ctx, gatewayplugin.WorkspacePathParams{
-		WorkspaceRef: workspaceRef,
-		Host:         host,
-		Path:         targetRel,
-	})
-	if err != nil {
-		return removedFiles, removedDirs, fmt.Errorf("remove dir %q: %w", targetRel, err)
-	}
-	if res.NotEmpty {
-		return removedFiles, removedDirs, fmt.Errorf("directory %q remained non-empty after cleanup", targetRel)
-	}
-	if res.Removed {
-		removedDirs++
-	}
-	return removedFiles, removedDirs, nil
 }

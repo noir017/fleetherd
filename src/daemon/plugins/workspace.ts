@@ -16,6 +16,7 @@ import {
   WorkspaceReplaceError,
   workspaceOn,
   type Workspace,
+  type WorkspaceRunOptions,
 } from '../workspace.js';
 import {
   defineCapabilityMethod,
@@ -38,7 +39,9 @@ import {
   type WorkspaceScopeGrant,
   type WorkspaceScopeGrantInput,
 } from './workspace-grants.js';
-import { namesGit, placesOf, type PathMode, type PathPlace } from './workspace-paths.js';
+import { linkFile, makeTree, removeTree } from '../remove-tree.js';
+import { PluginOwnDirs } from './own-dirs.js';
+import { linksIn, namesGit, placesOf, type PathMode, type PathPlace } from './workspace-paths.js';
 import {
   gitPreamble,
   hasOption,
@@ -72,6 +75,8 @@ export const WORKSPACE_METHODS = {
   mkdirp: 'workspace.mkdirp',
   rename: 'workspace.rename',
   remove: 'workspace.remove',
+  removeTree: 'workspace.remove-tree',
+  linkFile: 'workspace.link-file',
   exec: 'workspace.exec',
   execCancel: 'workspace.exec.cancel',
   execReceipt: 'workspace.exec.receipt',
@@ -242,6 +247,7 @@ const writeFileSchema = z
     content: z.string(),
     encoding: z.enum(['utf8', 'base64']).optional(),
     expect: writeExpectSchema,
+    noLinks: z.boolean().optional(),
   })
   .strict();
 
@@ -252,6 +258,8 @@ const pathOpSchema = z
     path: z.string().min(1),
   })
   .strict();
+
+const mkdirpSchema = pathOpSchema.extend({ noLinks: z.boolean().optional(), own: z.boolean().optional() }).strict();
 
 const renameSchema = z
   .object({
@@ -308,6 +316,14 @@ export function hashCommand(command: string): string {
 
 function sha256Hex(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex');
+}
+
+function linkInTheWay(asWritten: string): never {
+  throw new PluginRpcError(
+    PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+    `the way to "${asWritten}" goes through a link, and none is followed for this`,
+    { reason: 'link_forbidden', path: asWritten }
+  );
 }
 
 function tidyPath(p: string, P: typeof path.posix): string {
@@ -383,6 +399,7 @@ export class PluginWorkspaceService {
 
   private readonly handles = new Map<string, WorkspaceHandle>();
   private readonly grantStore: PluginWorkspaceGrantStore;
+  private readonly ownDirs: PluginOwnDirs;
   private readonly activeExecs = new Map<string, ActiveExec>();
   private readonly receipts = new Map<string, WorkspaceExecReceipt>();
   private readonly pluginReceiptOrder = new Map<string, string[]>();
@@ -399,6 +416,7 @@ export class PluginWorkspaceService {
     this.clock = options.clock ?? (() => Date.now());
     this.runLocalBash = options.runLocalBash ?? runBashCommand;
     this.runRemoteBash = options.runRemoteBash ?? runRemoteBashCommand;
+    this.ownDirs = new PluginOwnDirs(this.baseDir);
     this.grantStore = new PluginWorkspaceGrantStore({
       baseDir: this.baseDir,
       clock: this.clock,
@@ -566,10 +584,14 @@ export class PluginWorkspaceService {
     mtimeMs?: number;
     mode?: number;
     sha256?: string;
+    leadsTo?: string;
   }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const abs = await this.resolveScopedPath(handle, ws, raw.path, { allowRoot: true });
-    const st = await ws.stat(abs);
+    const place = (await this.scopedPlaces(handle, ws, [raw.path], { allowRoot: true }))[0]!;
+    const abs = place.real;
+    // By way of a link: where it is, from the root of the workspace.
+    const leadsTo = abs !== place.asWritten ? sep(ws).relative(handle.root, abs).replaceAll('\\', '/') || '.' : undefined;
+    const st = { ...(await ws.stat(abs)), ...(leadsTo !== undefined ? { leadsTo } : {}) };
     if (!st.exists || st.dir || !raw.includeSha256) {
       return st;
     }
@@ -583,11 +605,11 @@ export class PluginWorkspaceService {
   async listDir(
     pluginId: string,
     raw: z.infer<typeof listDirSchema>
-  ): Promise<{ entries: Array<{ name: string; dir: boolean }> }> {
+  ): Promise<{ entries: Array<{ name: string; dir: boolean; link?: true }> }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
     const abs = await this.resolveScopedPath(handle, ws, raw.path ?? '.', { allowRoot: true });
-    const entries = await ws.listDir(abs);
-    return { entries };
+    const [entries, links] = await Promise.all([ws.listDir(abs), linksIn(ws, abs)]);
+    return { entries: entries.map((e) => (links.has(e.name) ? { ...e, link: true } : e)) };
   }
 
   async readFile(
@@ -653,7 +675,7 @@ export class PluginWorkspaceService {
       );
     }
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: false, exclude: 'file' })) as [string];
+    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: false, exclude: 'file', noLinks: raw.noLinks })) as [string];
     const encoding = raw.encoding ?? 'utf8';
     const data = Buffer.from(raw.content, encoding);
     if (data.length > MAX_WORKSPACE_WRITE_BYTES) {
@@ -692,10 +714,17 @@ export class PluginWorkspaceService {
 
   async mkdirp(
     pluginId: string,
-    raw: z.infer<typeof pathOpSchema>
+    raw: z.infer<typeof mkdirpSchema>
   ): Promise<{ created: boolean }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: true, exclude: 'dir' })) as [string];
+    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: true, exclude: 'dir', noLinks: raw.noLinks || raw.own })) as [string];
+    if (raw.own) {
+      const inode = await makeTree(ws, abs);
+      if (inode) {
+        this.ownDirs.add({ pluginId, host: ws.host, path: abs, inode });
+        return { created: true };
+      }
+    }
     await ws.mkdirp(abs);
     return { created: true };
   }
@@ -706,6 +735,15 @@ export class PluginWorkspaceService {
   ): Promise<{ renamed: boolean }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
     const [fromAbs, toAbs] = (await this.writablePaths(handle, ws, [raw.from, raw.to], { allowRoot: false, mode: 'entry' })) as [string, string];
+    const into = this.ownDirs.around(ws.host, toAbs);
+    // What is in a plugin's own directory may be deleted whole, git directories included: none comes in from elsewhere.
+    if (into !== undefined && this.ownDirs.around(ws.host, fromAbs) !== into && (await ws.stat(fromAbs)).dir) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `directory "${raw.from}" may not be moved into one the plugin can delete whole`,
+        { reason: 'own_dir_forbidden', path: raw.from }
+      );
+    }
     await ws.rename(fromAbs, toAbs, handle.root);
     return { renamed: true };
   }
@@ -717,6 +755,52 @@ export class PluginWorkspaceService {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
     const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: false, mode: 'entry' })) as [string];
     return ws.remove(abs, handle.root);
+  }
+
+  async linkFile(pluginId: string, raw: z.infer<typeof renameSchema>): Promise<{ linked: boolean }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const [from, to] = (await this.writablePaths(handle, ws, [raw.from, raw.to], { allowRoot: false, mode: 'entry', noLinks: true })) as [string, string];
+    if (!(await linkFile(ws, from, to))) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, `"${raw.from}" is no file of its own, or "${raw.to}" is no place for one`, { reason: 'not_a_file' });
+    }
+    return { linked: true };
+  }
+
+  /** A directory with all that is in it. No link in there is followed; one in its place is deleted as the link it is. */
+  async removeTree(
+    pluginId: string,
+    raw: z.infer<typeof pathOpSchema>
+  ): Promise<{ removed: boolean; files: number; dirs: number; left?: string }> {
+    const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
+    const [abs] = (await this.writablePaths(handle, ws, [raw.path], { allowRoot: false, mode: 'entry', noLinks: true })) as [string];
+    const gone = await this.deleteTree(ws, abs, raw.path, { inode: this.ownDirs.inodeOf(pluginId, ws.host, abs) });
+    if (gone.left === undefined) this.ownDirs.forget(ws.host, abs);
+    return gone;
+  }
+
+  private async deleteTree(ws: Workspace, abs: string, asWritten: string, own: Parameters<typeof removeTree>[2]): Promise<{ removed: boolean; files: number; dirs: number; left?: string }> {
+    const none = { removed: false, files: 0, dirs: 0 };
+    const gone = await removeTree(ws, abs, own);
+    switch (gone.kind) {
+      case 'removed':
+        return { removed: true, files: gone.files, dirs: gone.dirs };
+      case 'none':
+        return none;
+      case 'left':
+        return { ...none, left: gone.some };
+      case 'git':
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `"${asWritten}" has a git directory in it (${gone.at}), and was not made as the plugin's own`,
+          { reason: 'git_dir_forbidden', path: asWritten }
+        );
+      case 'moved':
+        return linkInTheWay(asWritten);
+      default: {
+        const _exhaustive: never = gone;
+        return _exhaustive;
+      }
+    }
   }
 
   async exec(
@@ -856,7 +940,7 @@ export class PluginWorkspaceService {
     spawnError?: string;
   }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
-    const cwd = await this.gitCwd(handle, ws, raw.cwd ?? '.');
+    const cwd = await this.gitCwd(handle, ws, raw.cwd ?? '.', !isReadGitCommand(raw.args[0]!));
     const effectiveGrantId = raw.grantId ?? handle.grantId;
     if (raw.grantId) {
       this.grantStore.assertScopeRootAllowed(pluginId, handle.host, handle.root, raw.grantId, sep(ws));
@@ -868,13 +952,13 @@ export class PluginWorkspaceService {
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
     const identity = raw.args[0] === 'merge' ? await this.identityArgs(ws, cwd, runEnv) : [];
+    const opts = { cwd, timeoutMs: raw.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) };
+    const removes = gitArgs[0] === 'worktree' && gitArgs[1] === 'remove';
+    const refused = removes ? await this.clearWorktree(ws, gitArgs, opts) : undefined;
+    if (refused !== undefined) return { exitCode: 128, stdout: '', stderr: this.redact(`fatal: ${refused}`), truncated: false, timedOut: false };
     const argv = ['git', ...gitPreamble(raw.args[0]!), ...identity, ...gitArgs];
-    const res = await ws.run(argv, {
-      cwd,
-      timeoutMs: raw.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
-      ...(runEnv ? { env: runEnv } : {}),
-    });
-    if (res.code === 0 && gitArgs[0] === 'worktree' && gitArgs[1] === 'remove') this.onTreeRemoved(ws, gitArgs.at(-1)!);
+    const res = await ws.run(argv, opts);
+    if (res.code === 0 && removes) this.onTreeRemoved(ws, gitArgs.at(-1)!);
     return {
       exitCode: res.code,
       stdout: this.redact(res.output.toString('utf8')),
@@ -883,6 +967,27 @@ export class PluginWorkspaceService {
       timedOut: res.timedOut,
       ...(res.spawnError ? { spawnError: this.redact(res.spawnError) } : {}),
     };
+  }
+
+  /**
+   * Deletes what is in a worktree git is about to remove, and would delete by path (`removeTree`). Only what git itself
+   * would: a worktree of this repository, not locked, and with nothing in it that is not committed unless forced. Returns
+   * why it did not.
+   */
+  private async clearWorktree(ws: Workspace, gitArgs: readonly string[], opts: WorkspaceRunOptions & { cwd: string }): Promise<string | undefined> {
+    const target = gitArgs.at(-1)!;
+    const forced = gitArgs.filter((a) => a === '--force' || a === '-f').length;
+    const listed = await ws.run(['git', ...gitPreamble('worktree'), 'worktree', 'list', '--porcelain'], opts);
+    const [, ...trees] = listed.output.toString('utf8').split('\n\n').map((t) => t.split('\n'));
+    const tree = trees.find((lines) => lines[0] === `worktree ${target}`);
+    if (listed.code !== 0 || !tree) return `'${target}' is not a working tree`;
+    if (forced < 2 && tree.some((line) => /^locked\b/.test(line))) return `'${target}' is locked`;
+    if (forced === 0) {
+      const status = await ws.run(['git', ...gitPreamble('status'), 'status', '--porcelain', '--ignore-submodules=none'], { ...opts, cwd: target });
+      if (status.code !== 0 || status.output.length > 0) return `'${target}' contains modified or untracked files, use --force to delete it`;
+    }
+    const gone = await this.deleteTree(ws, target, target, 'any');
+    return gone.left !== undefined ? `some of '${target}' cannot be deleted: ${gone.left}` : undefined;
   }
 
   /** Who a merge commit is by where the machine's git has nobody set. */
@@ -1165,10 +1270,11 @@ export class PluginWorkspaceService {
     handle: WorkspaceHandle,
     ws: Workspace,
     rawPaths: readonly string[],
-    opts: { readonly allowRoot: boolean; readonly mode?: PathMode; readonly exclude?: 'file' | 'dir' }
+    opts: { readonly allowRoot: boolean; readonly mode?: PathMode; readonly exclude?: 'file' | 'dir'; readonly noLinks?: boolean | undefined }
   ): Promise<string[]> {
     const places = await this.scopedPlaces(handle, ws, rawPaths, opts);
     places.forEach((place, i) => {
+      if (opts.noLinks && place.real !== place.asWritten) linkInTheWay(rawPaths[i]!);
       if (!place.inGitDir && !namesGit(place.real) && !namesGit(place.asWritten)) return;
       const tail = opts.exclude === 'file' ? '/.git/info/exclude' : '/.git/info';
       const at = place.real.replaceAll('\\', '/');
@@ -1311,8 +1417,9 @@ export class PluginWorkspaceService {
   }
 
   /** Where a git command runs: not in a git directory, one the plugin put together itself included, whose config git would take. */
-  private async gitCwd(handle: WorkspaceHandle, ws: Workspace, rawPath: string): Promise<string> {
+  private async gitCwd(handle: WorkspaceHandle, ws: Workspace, rawPath: string, changes: boolean): Promise<string> {
     const place = (await this.scopedPlaces(handle, ws, [rawPath], { allowRoot: true }))[0]!;
+    if (changes && place.real !== place.asWritten) linkInTheWay(rawPath);
     if (place.inGitDir) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -1826,12 +1933,13 @@ export class PluginWorkspaceService {
 
   /**
    * Where a worktree command's path leads, as git is given it: in full, because `git worktree remove x` takes any
-   * worktree whose path ends in `x`, one outside the workspace included.
+   * worktree whose path ends in `x`, one outside the workspace included. No link is followed: it could be to another
+   * worktree, and that one would go.
    */
-  private async worktreePath(handle: WorkspaceHandle, ws: Workspace, cwd: string, rawPath: string): Promise<string> {
+  private async worktreePath(handle: WorkspaceHandle, ws: Workspace, cwd: string, rawPath: string, mode: PathMode): Promise<string> {
     const P = sep(ws);
     const full = P.isAbsolute(rawPath) ? rawPath : P.resolve(cwd, rawPath);
-    return (await this.writablePaths(handle, ws, [full], { allowRoot: false }))[0]!;
+    return (await this.writablePaths(handle, ws, [full], { allowRoot: false, mode, noLinks: true }))[0]!;
   }
 
   private async worktreeAddArgv(
@@ -1878,7 +1986,7 @@ export class PluginWorkspaceService {
         'git worktree add accepts at most <path> [<commit-ish>]'
       );
     }
-    const target = await this.worktreePath(handle, ws, cwd, targetPath);
+    const target = await this.worktreePath(handle, ws, cwd, targetPath, 'follow');
     if (newBranch !== undefined) {
       this.assertAuthorizedShortBranch(handle, ws, newBranch, grantId);
     }
@@ -1900,7 +2008,7 @@ export class PluginWorkspaceService {
         { reason: 'invalid_path' }
       );
     }
-    return ['worktree', 'remove', ...optionWords(read), '--', await this.worktreePath(handle, ws, cwd, targetPath)];
+    return ['worktree', 'remove', ...optionWords(read), '--', await this.worktreePath(handle, ws, cwd, targetPath, 'entry')];
   }
 }
 
@@ -1936,7 +2044,7 @@ export function registerWorkspaceFilesCapability(
         handler: (params, ctx) => service.writeFile(ctx.pluginId, params),
       }),
       [WORKSPACE_METHODS.mkdirp]: defineCapabilityMethod({
-        paramsSchema: pathOpSchema,
+        paramsSchema: mkdirpSchema,
         handler: (params, ctx) => service.mkdirp(ctx.pluginId, params),
       }),
       [WORKSPACE_METHODS.rename]: defineCapabilityMethod({
@@ -1946,6 +2054,14 @@ export function registerWorkspaceFilesCapability(
       [WORKSPACE_METHODS.remove]: defineCapabilityMethod({
         paramsSchema: pathOpSchema,
         handler: (params, ctx) => service.remove(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.removeTree]: defineCapabilityMethod({
+        paramsSchema: pathOpSchema,
+        handler: (params, ctx) => service.removeTree(ctx.pluginId, params),
+      }),
+      [WORKSPACE_METHODS.linkFile]: defineCapabilityMethod({
+        paramsSchema: renameSchema,
+        handler: (params, ctx) => service.linkFile(ctx.pluginId, params),
       }),
     },
   });

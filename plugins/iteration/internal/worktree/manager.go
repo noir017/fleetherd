@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -13,6 +12,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
@@ -250,17 +250,12 @@ func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorkt
 		Host:         opened.Host,
 		Path:         wt.WorktreeRel,
 	})
-	if err != nil {
+	// A link in its place that leads out of the project: the gateway deletes it as the link it is.
+	swapped := topicsclient.Reason(err) == "path_outside_workspace"
+	if err != nil && !swapped {
 		return store.TaskWorktree{}, fmt.Errorf("stat worktree: %w", err)
 	}
-	if st.Exists {
-		if wt.Host == "local" {
-			wtAbs := wt.WorktreeAbs
-			if strings.TrimSpace(wtAbs) == "" {
-				wtAbs = filepath.Join(wt.RepoRoot, filepath.FromSlash(wt.WorktreeRel))
-			}
-			MakeLocalTreeWritable(filepath.Join(wtAbs, StagedInputsRel))
-		}
+	if st.Exists || swapped {
 		if err := m.removeWorktreeDir(ctx, opened, wt.WorktreeRel); err != nil {
 			return store.TaskWorktree{}, err
 		}

@@ -145,8 +145,8 @@ const GC_MIN_GAP_MS = 60 * 60 * 1000;
 /** Objects younger than this survive a gc — see the header for why not `now`. */
 const GC_PRUNE = '1.day.ago';
 /** `rm -f -- "$1" "$1.lock"`: the dynamic half is a positional argument, never part of the text. */
+const RM_DIR_SCRIPT = 'cd -- "${1%/*}" && rm -rf -- "./${1##*/}"';
 const RM_SCRIPT = 'rm -f -- "$1" "$1.lock"';
-const RM_DIR_SCRIPT = 'rm -rf -- "$1"';
 /**
  * Where git starts when it needs the snapshot repository alone. Never the topic's directory: that
  * one is often deleted before anybody looks back, and a process cannot start in it then.
@@ -1255,6 +1255,7 @@ async function removeIndexPair(ws: Workspace, indexPath: string): Promise<void> 
 /** Delete one snapshot repository, and nothing that is not one. */
 async function removeDir(ws: Workspace, snapDir: string): Promise<void> {
   if (!/\/\.fleetherd\/snapshots\/[0-9a-f]{16}$/.test(snapDir)) return;
-  if (ws.host === 'local') await fs.promises.rm(snapDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  // Not Node's: a directory swapped for a link while it runs is followed (remove-tree.ts).
+  if (ws.host === 'local' && process.platform === 'win32') await fs.promises.rm(snapDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   else await shell(ws, RM_DIR_SCRIPT, [snapDir], END_TIMEOUT_MS);
 }

@@ -13,6 +13,8 @@ export const WORKSPACE_METHODS = Object.freeze({
   mkdirp: 'workspace.mkdirp',
   rename: 'workspace.rename',
   remove: 'workspace.remove',
+  removeTree: 'workspace.remove-tree',
+  linkFile: 'workspace.link-file',
   exec: 'workspace.exec',
   execCancel: 'workspace.exec.cancel',
   execReceipt: 'workspace.exec.receipt',
@@ -64,6 +66,8 @@ export interface WorkspaceStatResult {
   readonly mtimeMs?: number;
   readonly mode?: number;
   readonly sha256?: string;
+  /** Set when the path goes through a link: where that leads, from the root of the workspace. */
+  readonly leadsTo?: string;
 }
 
 export interface WorkspaceListDirParams {
@@ -74,7 +78,9 @@ export interface WorkspaceListDirParams {
 
 export interface WorkspaceDirEntry {
   readonly name: string;
+  /** Also true for a link to a directory. */
   readonly dir: boolean;
+  readonly link?: boolean;
 }
 
 export interface WorkspaceListDirResult {
@@ -116,6 +122,8 @@ export interface WorkspaceWriteFileParams {
   readonly content: string;
   readonly encoding?: 'utf8' | 'base64';
   readonly expect: WorkspaceWriteExpect;
+  /** Refuse when there is a link on the way. */
+  readonly noLinks?: boolean;
 }
 
 export interface WorkspaceWriteFileResult {
@@ -130,6 +138,16 @@ export interface WorkspacePathParams {
   readonly path: string;
 }
 
+export interface WorkspaceMkdirpParams extends WorkspacePathParams {
+  /** Refuse when there is a link on the way. */
+  readonly noLinks?: boolean;
+  /**
+   * Makes the directory, when it is not there yet, one that `removeTree` deletes whatever comes to be in it, git
+   * repositories included. Implies `noLinks`.
+   */
+  readonly own?: boolean;
+}
+
 export interface WorkspaceMkdirpResult {
   readonly created: boolean;
 }
@@ -141,6 +159,17 @@ export interface WorkspaceRenameParams {
   readonly to: string;
 }
 
+export interface WorkspaceLinkFileParams {
+  readonly workspaceRef: string;
+  readonly host?: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface WorkspaceLinkFileResult {
+  readonly linked: boolean;
+}
+
 export interface WorkspaceRenameResult {
   readonly renamed: boolean;
 }
@@ -148,6 +177,14 @@ export interface WorkspaceRenameResult {
 export interface WorkspaceRemoveResult {
   readonly removed: boolean;
   readonly notEmpty?: boolean;
+}
+
+export interface WorkspaceRemoveTreeResult {
+  readonly removed: boolean;
+  readonly files: number;
+  readonly dirs: number;
+  /** Some of what could not be deleted. */
+  readonly left?: string;
 }
 
 export interface WorkspaceExecParams {
@@ -255,7 +292,7 @@ export class WorkspaceClient {
     return this.call<WorkspaceWriteFileResult>(WORKSPACE_METHODS.writeFile, params, opts);
   }
 
-  mkdirp(params: WorkspacePathParams, opts?: RequestOptions): Promise<WorkspaceMkdirpResult> {
+  mkdirp(params: WorkspaceMkdirpParams, opts?: RequestOptions): Promise<WorkspaceMkdirpResult> {
     return this.call<WorkspaceMkdirpResult>(WORKSPACE_METHODS.mkdirp, params, opts);
   }
 
@@ -265,6 +302,22 @@ export class WorkspaceClient {
 
   remove(params: WorkspacePathParams, opts?: RequestOptions): Promise<WorkspaceRemoveResult> {
     return this.call<WorkspaceRemoveResult>(WORKSPACE_METHODS.remove, params, opts);
+  }
+
+  /**
+   * Deletes a file, or a directory with all that is in it. No link is followed: one in there, or in its place, is
+   * deleted as the link it is. A directory with a git repository in it has to have been made with `own`.
+   */
+  removeTree(params: WorkspacePathParams, opts?: RequestOptions): Promise<WorkspaceRemoveTreeResult> {
+    return this.call<WorkspaceRemoveTreeResult>(WORKSPACE_METHODS.removeTree, params, opts);
+  }
+
+  /**
+   * Gives a file of any size a second place in the workspace: as another name for it where the file system has that,
+   * else as a copy. No link is followed on either way, and a file already at `to` is replaced.
+   */
+  linkFile(params: WorkspaceLinkFileParams, opts?: RequestOptions): Promise<WorkspaceLinkFileResult> {
+    return this.call<WorkspaceLinkFileResult>(WORKSPACE_METHODS.linkFile, params, opts);
   }
 
   exec(params: WorkspaceExecParams, opts?: RequestOptions): Promise<WorkspaceExecReceipt> {
