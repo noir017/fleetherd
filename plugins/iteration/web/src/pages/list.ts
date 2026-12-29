@@ -1,5 +1,6 @@
 import type { UiActionBarController, UiFilterBarController, UiFilterBarState } from 'fleetherd-webview-sdk';
 import { formatTokens, formatUsageBreakdown, statusDotTone, statusTagTone } from '../core/format.js';
+import { withLocale } from '../core/i18n.js';
 import { listListActions, registerPage } from '../core/registry.js';
 import type { IterationStatus, IterationSummary, PageContext, PageHandle } from '../core/types.js';
 
@@ -34,7 +35,7 @@ registerPage({
   id: 'list',
   order: 10,
   mount(ctx: PageContext): PageHandle {
-    const currentCtx = ctx;
+    let currentCtx = ctx;
     let items: readonly IterationSummary[] = [];
     let loading = true;
     let loadError: string | null = null;
@@ -299,7 +300,13 @@ registerPage({
     void fetchList();
 
     return {
-      onLocaleChange() {
+      update(nextCtx) {
+        currentCtx = nextCtx;
+        renderHeader();
+        renderList();
+      },
+      onLocaleChange(nextLocale) {
+        currentCtx = withLocale(currentCtx, nextLocale);
         renderHeader();
         renderList();
       },

@@ -13,9 +13,18 @@ const catalogs: Record<LocaleCode, Map<string, string>> = {
 const registeredNamespaces = new Set<string>();
 
 export function normalizeLocale(raw: string | undefined | null): LocaleCode {
-  const lc = (raw ?? '').trim().toLowerCase();
+  const lc = (raw ?? '').trim().toLowerCase().replace(/_/g, '-');
   if (lc === 'zh' || lc.startsWith('zh-')) return 'zh-CN';
   return 'en';
+}
+
+export function isZhLocale(raw: string | undefined | null): boolean {
+  return normalizeLocale(raw) === 'zh-CN';
+}
+
+export function withLocale<T extends { readonly locale: string }>(ctx: T, nextLocale: string): T {
+  if (ctx.locale === nextLocale) return ctx;
+  return { ...ctx, locale: nextLocale };
 }
 
 export function registerMessages(namespace: string, bundles: MessageBundles): void {

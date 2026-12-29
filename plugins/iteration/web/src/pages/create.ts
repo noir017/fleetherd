@@ -1,3 +1,4 @@
+import { isZhLocale, withLocale } from '../core/i18n.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 import {
@@ -320,10 +321,6 @@ export function buildDraftPayload(draft: CreateDraft) {
     workerDailyTokenLimit: draft.workerDailyTokenLimit,
     managerDailyTokenLimit: draft.managerDailyTokenLimit,
   };
-}
-
-function isZhLocale(locale: string): boolean {
-  return locale.toLowerCase().startsWith('zh');
 }
 
 function templateCopyKeys(id: string): { name: string; desc: string } {
@@ -1255,7 +1252,7 @@ registerPage({
                     ${summary && summary.agents.length > 0
                       ? summary.agents
                           .map((a) => `${a.agentId} (${a.roles.map((r) => t(roleLabelKey(r))).join(' / ')})`)
-                          .join('、')
+                          .join(t('create.summaryAgentSep'))
                       : t('create.summaryNone')}
                   </span>
                 </div>
@@ -1366,7 +1363,8 @@ registerPage({
         currentCtx = nextCtx;
         renderView();
       },
-      onLocaleChange() {
+      onLocaleChange(nextLocale) {
+        currentCtx = withLocale(currentCtx, nextLocale);
         renderView();
       },
       dispose() {

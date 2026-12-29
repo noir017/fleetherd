@@ -7,6 +7,7 @@ import {
 } from '../core/d2c-state.js';
 import { ensureD2cStyles } from '../core/d2c-styles.js';
 import { formatTokens } from '../core/format.js';
+import { withLocale } from '../core/i18n.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext, TabHandle } from '../core/types.js';
 
@@ -396,7 +397,8 @@ registerTab({
         }
         void load();
       },
-      onLocaleChange() {
+      onLocaleChange(nextLocale) {
+        currentCtx = withLocale(currentCtx, nextLocale);
         render();
       },
       dispose() {

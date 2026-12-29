@@ -6,6 +6,7 @@ import {
   type PendingDecisionItem,
 } from '../core/d2c-state.js';
 import { ensureD2cStyles } from '../core/d2c-styles.js';
+import { withLocale } from '../core/i18n.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 
@@ -496,7 +497,8 @@ registerPage({
         currentCtx = nextCtx;
         void load();
       },
-      onLocaleChange() {
+      onLocaleChange(nextLocale) {
+        currentCtx = withLocale(currentCtx, nextLocale);
         render();
       },
       dispose() {

@@ -1,7 +1,8 @@
 import type { UiActionBarController, UiTabsController } from 'fleetherd-webview-sdk';
 import { formatTokens, formatUsageBreakdown, statusDotTone, statusTagTone } from '../core/format.js';
+import { withLocale } from '../core/i18n.js';
 import { listDetailActions, listTabs, registerPage } from '../core/registry.js';
-import type { IterationStatus, IterationSummary, PageContext, PageHandle, TabHandle } from '../core/types.js';
+import type { IterationStatus, IterationSummary, PageContext, PageHandle, TabContext, TabHandle } from '../core/types.js';
 
 function statusLabelKey(status: IterationStatus): string {
   switch (status) {
@@ -222,9 +223,18 @@ registerPage({
         tabsCtrl.update({ items: tabItems, activeId: activeTabId });
       }
 
-      const tabCtx = {
-        ...currentCtx,
+      const tabCtx: TabContext = {
+        sdk: currentCtx.sdk,
+        ui: currentCtx.ui,
         container: tabBodySlot,
+        route: currentCtx.route,
+        get locale() {
+          return currentCtx.locale;
+        },
+        t: currentCtx.t,
+        navigate: currentCtx.navigate,
+        onPush: currentCtx.onPush,
+        recordCursor: currentCtx.recordCursor,
         iterationId,
         header,
       };
@@ -328,8 +338,27 @@ registerPage({
         }
       },
       onLocaleChange(locale) {
+        currentCtx = withLocale(currentCtx, locale);
         renderHeader();
-        renderBodyState();
+        if (loadError || (loading && !header)) {
+          renderBodyState();
+          return;
+        }
+        renderSummary();
+        if (header && tabsCtrl) {
+          const tabs = listTabs();
+          tabsCtrl.update({
+            items: tabs.map((tb) => ({
+              id: tb.id,
+              label: currentCtx.t(tb.labelKey),
+              icon: tb.icon ? currentCtx.ui.icon(tb.icon) : undefined,
+              badge: tb.badge ? tb.badge(header!) : undefined,
+            })),
+            activeId: activeTabId,
+          });
+        } else if (header) {
+          void mountActiveTab();
+        }
         activeTabHandle?.onLocaleChange?.(locale);
       },
       dispose() {

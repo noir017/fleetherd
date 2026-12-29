@@ -1,3 +1,5 @@
+import '../i18n/board.js';
+import { translate } from './i18n.js';
 import type { IterationSummary } from './types.js';
 
 export type BoardColumnId =
@@ -310,20 +312,18 @@ export function formatResumeTime(resumeAtMs: number, nowMs: number, locale: stri
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
   const clock = `${hh}:${mm}`;
-  const isZh = locale.toLowerCase().startsWith('zh');
   if (resumeAtMs <= nowMs) {
-    return isZh ? '即将恢复' : 'shortly';
+    return translate(locale, 'board.resumeShortly');
   }
   if (diffMin < 60) {
-    return isZh ? `${diffMin} 分钟后（${clock}）` : `in ${diffMin}m (${clock})`;
+    return translate(locale, 'board.resumeInMinutes', { min: diffMin, clock });
   }
   const hrs = Math.floor(diffMin / 60);
   const rem = diffMin % 60;
   if (hrs < 24) {
-    if (isZh) {
-      return rem > 0 ? `${hrs} 小时 ${rem} 分钟后（${clock}）` : `${hrs} 小时后（${clock}）`;
-    }
-    return rem > 0 ? `in ${hrs}h ${rem}m (${clock})` : `in ${hrs}h (${clock})`;
+    return rem > 0
+      ? translate(locale, 'board.resumeInHoursMinutes', { hrs, min: rem, clock })
+      : translate(locale, 'board.resumeInHours', { hrs, clock });
   }
   const mo = String(date.getMonth() + 1).padStart(2, '0');
   const da = String(date.getDate()).padStart(2, '0');

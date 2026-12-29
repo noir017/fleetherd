@@ -13,6 +13,7 @@ import {
   type BoardTaskCard,
   type PendingConfirmationRecord,
 } from '../core/board-state.js';
+import { withLocale } from '../core/i18n.js';
 import { formatTokens } from '../core/format.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext, TabHandle } from '../core/types.js';
@@ -660,7 +661,8 @@ registerTab({
           renderBoard();
         }
       },
-      onLocaleChange() {
+      onLocaleChange(nextLocale) {
+        currentCtx = withLocale(currentCtx, nextLocale);
         renderBoard();
       },
       dispose() {

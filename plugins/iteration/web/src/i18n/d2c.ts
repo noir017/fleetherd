@@ -150,6 +150,8 @@ registerMessages('hist', {
     'kind.goal_assessment': 'Goal check',
     'kind.manager_turn': 'Manager run',
     'kind.default': 'Activity',
+    'actorSystem': 'System',
+    'actorHuman': 'Human ({name})',
   },
   'zh-CN': {
     'tabTitle': '历史',
@@ -193,6 +195,8 @@ registerMessages('hist', {
     'kind.goal_assessment': '目标检查',
     'kind.manager_turn': '主智能体调度',
     'kind.default': '动态',
+    'actorSystem': '系统',
+    'actorHuman': '人工 ({name})',
   },
 });
 

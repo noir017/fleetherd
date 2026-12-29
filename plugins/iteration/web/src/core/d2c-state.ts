@@ -1,3 +1,6 @@
+import '../i18n/d2c.js';
+import { isZhLocale, translate } from './i18n.js';
+
 export type MemoryCategory =
   | 'experience'
   | 'rejection'
@@ -200,7 +203,7 @@ export function extractVersionConflictLatest(err: unknown): MemoryNote | null {
 export function formatShortTime(tsMs: number, locale: string): string {
   if (!tsMs || tsMs <= 0) return '—';
   try {
-    return new Intl.DateTimeFormat(locale === 'zh-CN' ? 'zh-CN' : 'en-US', {
+    return new Intl.DateTimeFormat(isZhLocale(locale) ? 'zh-CN' : 'en-US', {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -213,10 +216,10 @@ export function formatShortTime(tsMs: number, locale: string): string {
 
 export function formatActorLabel(actor: string | undefined, locale: string): string {
   const raw = (actor ?? '').trim();
-  if (!raw) return locale === 'zh-CN' ? '系统' : 'System';
+  if (!raw) return translate(locale, 'hist.actorSystem');
   if (raw.startsWith('human:')) {
     const name = raw.slice('human:'.length);
-    return locale === 'zh-CN' ? `人工 (${name})` : `Human (${name})`;
+    return translate(locale, 'hist.actorHuman', { name });
   }
   if (raw.startsWith('worker:')) {
     return raw.slice('worker:'.length);
