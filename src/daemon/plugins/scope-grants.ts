@@ -317,23 +317,30 @@ export class PluginScopeGrantManager {
       invalidParams('grants.request requires at least one purpose when agents are requested');
     }
     if (params.git) {
-      const branches = params.git.targetBranches ?? [];
-      for (const b of branches) {
-        if (!normalizeGitBranchName(b)) {
-          invalidParams(`invalid git target branch "${b}"`);
-        }
+      this.validateGitScopeRequest(params.git, hasRoots);
+    }
+  }
+
+  private validateGitScopeRequest(
+    git: NonNullable<z.infer<typeof RequestGrantParamsSchema>['git']>,
+    hasRoots: boolean
+  ): void {
+    const branches = git.targetBranches ?? [];
+    for (const b of branches) {
+      if (!normalizeGitBranchName(b)) {
+        invalidParams(`invalid git target branch "${b}"`);
       }
-      if (params.git.allowPush && branches.length === 0) {
-        invalidParams('git allowPush requires at least one targetBranch');
+    }
+    if (git.allowPush && branches.length === 0) {
+      invalidParams('git allowPush requires at least one targetBranch');
+    }
+    for (const r of git.pushRemotes ?? []) {
+      if (!normalizeGitRemoteName(r)) {
+        invalidParams(`invalid git remote "${r}"`);
       }
-      for (const r of params.git.pushRemotes ?? []) {
-        if (!normalizeGitRemoteName(r)) {
-          invalidParams(`invalid git remote "${r}"`);
-        }
-      }
-      if (branches.length > 0 && !hasRoots) {
-        invalidParams('git targetBranches requires at least one root');
-      }
+    }
+    if (branches.length > 0 && !hasRoots) {
+      invalidParams('git targetBranches requires at least one root');
     }
   }
 

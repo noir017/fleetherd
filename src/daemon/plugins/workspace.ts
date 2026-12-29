@@ -897,7 +897,7 @@ export class PluginWorkspaceService {
     const cwd = this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
     const effectiveGrantId = raw.grantId ?? handle.grantId;
     if (raw.grantId) {
-      this.grantStore.assertScopeRootAllowed(pluginId, handle.host, handle.root, raw.grantId, ws.P);
+      this.grantStore.assertScopeRootAllowed(pluginId, handle.host, handle.root, raw.grantId, sep(ws));
     }
     await this.validateGitArgs(handle, ws, cwd, raw.args, effectiveGrantId);
 
@@ -1349,7 +1349,7 @@ export class PluginWorkspaceService {
       host: handle.host,
       root: handle.root,
       ...(grantId ? { grantId } : {}),
-      P: ws.P,
+      P: sep(ws),
     });
     if (cwd === handle.root) {
       throw new PluginRpcError(
@@ -1459,7 +1459,7 @@ export class PluginWorkspaceService {
       root: handle.root,
       ...(grantId ? { grantId } : {}),
       targetBranch: branch,
-      P: ws.P,
+      P: sep(ws),
     });
     // Enforce fast-forward only: oldOid must be an ancestor of newOid (no history rewrite).
     const runEnv =
@@ -1549,7 +1549,7 @@ export class PluginWorkspaceService {
       targetBranch: dstBranch,
       requirePush: true,
       remote,
-      P: ws.P,
+      P: sep(ws),
     });
   }
 
