@@ -538,4 +538,247 @@ describe('F4c: landed code task artifacts stay verifiable, readable, previewable
       : [];
     expect(wtEntries.filter((e) => e.startsWith('iter-read-'))).toEqual([]);
   }, 60_000);
+
+  it('reads artifacts from git when F5 lands onto fallback branch iteration/<name> and after fallback merges back', async () => {
+    const h = await bootHarness();
+    const repoDir = h.workDir;
+    const git = (...args: string[]): string =>
+      execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' }).trim();
+
+    git('init', '-b', 'main');
+    git('checkout', '-B', 'main');
+    git('config', 'user.email', 'owner@example.com');
+    git('config', 'user.name', 'Repo Owner');
+    fs.writeFileSync(path.join(repoDir, 'shared.txt'), 'base-line\n', 'utf8');
+    git('add', 'shared.txt');
+    git('commit', '-m', 'init');
+    const initialMain = git('rev-parse', 'refs/heads/main');
+
+    const iterationId = 'iter-f4c-fallback';
+    const fallbackBranch = 'iteration/f4c-fallback-branch';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'F4c Fallback Branch',
+      direction: 'Verify artifacts stay readable when landed onto an F5 fallback branch',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Deliver artifacts onto fallback branch',
+          description: 'Touches shared.txt and writes outputs',
+          acceptanceCriteria: 'Artifacts committed and landed onto fallback branch.',
+        },
+        {
+          id: 'T2',
+          title: 'Downstream reader on fallback branch',
+          description: 'Reads T1 artifacts from fallback commit',
+          acceptanceCriteria: 'Reads T1 artifacts cleanly.',
+        },
+      ],
+      edges: [{ taskId: 'T2', dependsOnTaskId: 'T1' }],
+    });
+
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [repoDir],
+      agents: ['worker-a'],
+      purposes: ['work', 'verify', 'landing'],
+      git: {
+        targetBranches: ['main', fallbackBranch],
+        allowCheckoutFastForward: true,
+      },
+    });
+
+    await h.callIteration('iteration.landing.config.set', {
+      iterationId,
+      host: 'local',
+      repoRoot: repoDir,
+      targetRef: 'main',
+      grantId: grant.grantId,
+      reclaimTaskWorktree: true,
+    });
+    await h.callIteration('iteration.acceptance.policy.set', {
+      iterationId,
+      mode: 'auto',
+      actor: 'human:owner',
+    });
+    await h.callIteration('iteration.verification.policy.set', {
+      iterationId,
+      mode: 'none',
+      actor: 'human:owner',
+    });
+
+    // Human edits shared.txt in checked-out main so F5 diverts landing to iteration/<name>
+    fs.writeFileSync(path.join(repoDir, 'shared.txt'), 'human-local-wip\n', 'utf8');
+
+    const wt1 = await h.callIteration<{ worktreeAbs: string; branch: string }>(
+      'iteration.worktree.create',
+      {
+        iterationId,
+        taskId: 'T1',
+        attemptNo: 1,
+        host: 'local',
+        repoRoot: repoDir,
+        baseRef: 'main',
+      },
+    );
+
+    const reportText = '# Fallback Branch Report\n\nReadable directly from git.\n';
+    const bundleItemText = 'bundle-item-on-fallback\n';
+    fs.writeFileSync(path.join(wt1.worktreeAbs, 'shared.txt'), 'base-line\nt1-change\n', 'utf8');
+    fs.mkdirSync(path.join(wt1.worktreeAbs, 'outputs', 'bundle'), { recursive: true });
+    fs.writeFileSync(path.join(wt1.worktreeAbs, 'outputs', 'fallback-report.md'), reportText, 'utf8');
+    fs.writeFileSync(path.join(wt1.worktreeAbs, 'outputs', 'bundle', 'item.txt'), bundleItemText, 'utf8');
+
+    const gitWT1 = (...args: string[]): string =>
+      execFileSync('git', args, { cwd: wt1.worktreeAbs, encoding: 'utf8' }).trim();
+    gitWT1('add', '-A');
+    gitWT1('commit', '-m', 'feat(T1): fallback branch deliverables');
+
+    const artFile = await h.callIteration<{ refId: string }>('iteration.artifact.register', {
+      iterationId,
+      taskId: 'T1',
+      attemptNo: 1,
+      kind: 'file',
+      title: 'Fallback Report',
+      host: 'local',
+      workspaceRoot: wt1.worktreeAbs,
+      relPath: 'outputs/fallback-report.md',
+    });
+    const artDir = await h.callIteration<{ refId: string }>('iteration.artifact.register', {
+      iterationId,
+      taskId: 'T1',
+      attemptNo: 1,
+      kind: 'directory',
+      title: 'Fallback Bundle',
+      host: 'local',
+      workspaceRoot: wt1.worktreeAbs,
+      relPath: 'outputs/bundle',
+    });
+
+    await h.callIteration('iteration.git.record.capture', {
+      iterationId,
+      taskId: 'T1',
+      attemptNo: 1,
+      host: 'local',
+      repoRoot: repoDir,
+      worktreeRoot: wt1.worktreeAbs,
+      branch: wt1.branch,
+      baseRef: 'main',
+    });
+
+    const db = openSqlite(h.iterationDbPath);
+    try {
+      const now = Date.now();
+      db.prepare(`
+        INSERT INTO task_attempts (iteration_id, task_id, attempt_no, role, agent_id, status, summary, started_at, finished_at)
+        VALUES (?, 'T1', 1, 'worker', 'worker-a', 'succeeded', 'T1 delivered on fallback', ?, ?)
+      `).run(iterationId, now - 1000, now);
+      db.prepare(`UPDATE tasks SET current_attempt = 1, status = 'pending_accept' WHERE iteration_id = ? AND id = 'T1'`).run(iterationId);
+    } finally {
+      db.close();
+    }
+
+    await h.callIteration('iteration.verification.start', {
+      iterationId,
+      taskId: 'T1',
+      attemptNo: 1,
+    });
+    const accRes = await h.callIteration<{ accepted: boolean; record: { status: string } }>(
+      'iteration.acceptance.process',
+      { iterationId, taskId: 'T1' },
+    );
+    expect(accRes.accepted).toBe(true);
+    expect(accRes.record.status).toBe('accepted');
+
+    // Confirm landed onto fallback branch iteration/<name>, main untouched, and T1 worktree reclaimed
+    expect(git('rev-parse', 'refs/heads/main')).toBe(initialMain);
+    const fallbackTip = git('rev-parse', `refs/heads/${fallbackBranch}`);
+    expect(fallbackTip).toMatch(/^[0-9a-f]{40}$/);
+    expect(fs.readFileSync(path.join(repoDir, 'shared.txt'), 'utf8')).toBe('human-local-wip\n');
+    expect(fs.existsSync(wt1.worktreeAbs)).toBe(false);
+
+    // 1. Verify artifacts point to fallback commit and pass verification
+    for (const refId of [artFile.refId, artDir.refId]) {
+      const v = await h.callIteration<{
+        status: string;
+        needsRepair: boolean;
+        artifact: { landedCommit: string };
+      }>('iteration.artifact.verify', { iterationId, refId });
+      expect(v.status).toBe('verified');
+      expect(v.needsRepair).toBe(false);
+      expect(v.artifact.landedCommit).toBe(fallbackTip);
+    }
+
+    // 2. Downstream handoff inputs & reads succeed from fallback branch commit
+    const inputs = await h.callIteration<{
+      hasStaleInputs: boolean;
+      prerequisites: Array<{ artifacts: Array<{ refId: string; status: string; needsRepair: boolean }> }>;
+    }>('iteration.handoff.inputs', {
+      iterationId,
+      taskId: 'T2',
+      bindAttemptNo: 1,
+    });
+    expect(Boolean(inputs.hasStaleInputs)).toBe(false);
+    expect(inputs.prerequisites[0]!.artifacts.every((a) => a.status === 'verified' && !a.needsRepair)).toBe(true);
+
+    const readFile = await h.callIteration<{ content: string }>('iteration.handoff.read', {
+      iterationId,
+      taskId: 'T2',
+      attemptNo: 1,
+      refId: artFile.refId,
+    });
+    expect(readFile.content).toBe(reportText);
+
+    const readDirItem = await h.callIteration<{ content: string }>('iteration.handoff.read', {
+      iterationId,
+      taskId: 'T2',
+      attemptNo: 1,
+      refId: artDir.refId,
+      subPath: 'item.txt',
+    });
+    expect(readDirItem.content).toBe(bundleItemText);
+
+    // 3. WebUI Outcomes preview & stream download succeed from fallback branch commit
+    const view = await openOutcomesView(h);
+    const prevFile = await view.callView<{ missing?: boolean; stale: boolean; content?: string }>(
+      'ui.iteration.outcomes.preview',
+      { iterationId, refId: artFile.refId },
+    );
+    expect(prevFile.missing).toBeFalsy();
+    expect(prevFile.stale).toBe(false);
+    expect(prevFile.content).toBe(reportText);
+
+    const downloaded = await downloadStream(view.streams, view.opened.instance, view.sessionKey, {
+      iterationId,
+      refId: artFile.refId,
+    });
+    expect(downloaded.toString('utf8')).toBe(reportText);
+
+    // 4. After human clears local edit and merges fallback branch back into main (deleting iteration/<name>),
+    // artifacts MUST remain verifiable and readable from git.
+    git('checkout', '--', 'shared.txt');
+    const merged = await h.callIteration<{ merged: boolean }>('iteration.landing.fallback.merge', {
+      iterationId,
+    });
+    expect(merged.merged).toBe(true);
+
+    const vAfterMerge = await h.callIteration<{ status: string; needsRepair: boolean }>('iteration.artifact.verify', {
+      iterationId,
+      refId: artFile.refId,
+    });
+    expect(vAfterMerge).toMatchObject({ status: 'verified', needsRepair: false });
+
+    const prevAfterMerge = await view.callView<{ missing?: boolean; stale: boolean; content?: string }>(
+      'ui.iteration.outcomes.preview',
+      { iterationId, refId: artFile.refId },
+    );
+    expect(prevAfterMerge.missing).toBeFalsy();
+    expect(prevAfterMerge.stale).toBe(false);
+    expect(prevAfterMerge.content).toBe(reportText);
+
+    const wtEntries = fs.existsSync(path.join(repoDir, '.worktrees'))
+      ? fs.readdirSync(path.join(repoDir, '.worktrees'))
+      : [];
+    expect(wtEntries.filter((e) => e.startsWith('iter-read-'))).toEqual([]);
+  }, 60_000);
 });
