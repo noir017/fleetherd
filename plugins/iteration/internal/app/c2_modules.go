@@ -12,7 +12,15 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
+func init() {
+	registerModule("c2", registerC2Modules)
+}
+
 func registerC2Modules(r *Registry, a *App) {
+	r.UseCapabilities(
+		gatewayplugin.CapabilityWorkspaceFiles,
+		gatewayplugin.CapabilityWorkspaceExec,
+	)
 	r.Register("iteration.worktree.create", a.handleWorktreeCreate)
 	r.Register("iteration.worktree.reclaim", a.handleWorktreeReclaim)
 	r.Register("iteration.worktree.list", a.handleWorktreeList)

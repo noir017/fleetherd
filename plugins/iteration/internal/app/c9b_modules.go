@@ -12,6 +12,10 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
 )
 
+func init() {
+	registerModule("c9b", registerC9bModules)
+}
+
 func registerC9bModules(r *Registry, a *App) {
 	r.Register("iteration.memory.put", a.handleMemoryPut)
 	r.Register("iteration.memory.get", a.handleMemoryGet)
