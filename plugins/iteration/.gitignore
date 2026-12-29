@@ -2,3 +2,4 @@ bin/
 web/dist/*
 !web/dist/placeholder.txt
 web/.generated-entry.ts
+web/.test-out/
