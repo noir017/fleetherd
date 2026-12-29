@@ -102,6 +102,7 @@ export interface LaunchGatewayPluginOptions {
   readonly gatewayVersion: string;
   readonly config?: Record<string, unknown>;
   readonly dataDir?: string;
+  readonly dataSocket?: string;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly onLog?: (message: string) => void;
@@ -600,6 +601,7 @@ class PluginProcessController {
       gatewayVersion: this.options.gatewayVersion,
       config: this.options.config,
       ...(this.options.dataDir !== undefined ? { dataDir: this.options.dataDir } : {}),
+      ...(this.options.dataSocket !== undefined ? { dataSocket: this.options.dataSocket } : {}),
       availableCapabilities,
       methods,
       onLog: (message) => this.emitSafeLog(message),

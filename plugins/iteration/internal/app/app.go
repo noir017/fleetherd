@@ -37,6 +37,7 @@ type App struct {
 	store *store.Store
 	mem   *memory.Store
 	ws    workspaceclient.Client
+	plug  *gatewayplugin.Plugin
 	initE error
 }
 
@@ -85,6 +86,13 @@ func (a *App) WorkspaceClient() (workspaceclient.Client, error) {
 		return nil, ErrStoreNotReady
 	}
 	return a.ws, nil
+}
+
+// Plugin returns the underlying gateway plugin handle once initialized.
+func (a *App) Plugin() *gatewayplugin.Plugin {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.plug
 }
 
 func (a *App) initStorage(ctx context.Context, dataDir string) error {
@@ -154,6 +162,7 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
 			a.mu.Lock()
 			a.ws = workspaceclient.NewPluginClient(p)
+			a.plug = p
 			a.mu.Unlock()
 			dataDir := a.opts.DataDirOverride
 			if dataDir == "" {
@@ -166,6 +175,14 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 			}
 			if err := a.initStorage(ctx, dataDir); err != nil {
 				_, _ = fmt.Fprintf(a.logger, "[%s] failed to open isolated store: %v\n", version.PluginID, err)
+				return
+			}
+			if p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) && p.HasCapability(gatewayplugin.CapabilityTriggersManage) {
+				if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
+					"source": gatewayplugin.TriggersEventSource,
+				}); err != nil {
+					_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.TriggersEventSource, err)
+				}
 			}
 		},
 		OnShutdown: func(_ context.Context) error {

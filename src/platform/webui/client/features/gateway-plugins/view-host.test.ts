@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../../i18n/index.js';
+import { setTheme } from '../../theme.js';
 import { PluginViewHost } from './view-host.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -34,7 +36,7 @@ describe('PluginViewHost (D01)', () => {
     const iframe = host.iframeElement();
     expect(iframe).not.toBeNull();
     expect(iframe!.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
-    expect(iframe!.getAttribute('src')).toBe(`/plugin-view/${'a'.repeat(64)}`);
+    expect(iframe!.getAttribute('src')).toBe(`/plugin-view/${'a'.repeat(64)}?theme=dark`);
 
     // First load -> ready, iframe stays in place
     iframe!.dispatchEvent(new Event('load'));
@@ -215,5 +217,88 @@ describe('PluginViewHost (D01)', () => {
     expect(openCount).toBe(2);
 
     host.dispose();
+  });
+
+  it('syncs theme, locale, visibility, and sends dispose on teardown (R03)', async () => {
+    setTheme('dark');
+    setLocale('en');
+    document.documentElement.style.setProperty('--fh-bg', '#1f1f1f');
+    document.documentElement.style.setProperty('--fh-fg', '#cccccc');
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/gateway-plugins/views/open') {
+        return jsonResponse({ ok: true, instance: 'c'.repeat(64), url: `/plugin-view/${'c'.repeat(64)}`, title: 'Board' });
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    const host = new PluginViewHost({
+      plugin: 'demo',
+      view: 'board',
+      deps: { doc: document, fetchFn, heartbeatMs: 0 },
+    });
+    document.body.appendChild(host.element);
+    await host.open();
+
+    const iframe = host.iframeElement()!;
+    expect(iframe.getAttribute('src')).toBe(`/plugin-view/${'c'.repeat(64)}?theme=dark`);
+
+    let initMsg: Record<string, unknown> | null = null;
+    let receivedPort: MessagePort | null = null;
+    const inbound: unknown[] = [];
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      value: {
+        postMessage: (msg: Record<string, unknown>, _origin: string, transfer?: Transferable[]) => {
+          initMsg = msg;
+          receivedPort = (transfer?.[0] as MessagePort | undefined) ?? null;
+          if (receivedPort) {
+            receivedPort.onmessage = (ev: MessageEvent) => inbound.push(ev.data);
+          }
+        },
+      },
+    });
+
+    iframe.dispatchEvent(new Event('load'));
+    expect(initMsg).not.toBeNull();
+    expect(initMsg!['locale']).toBe('en');
+    expect(initMsg!['visible']).toBe(true);
+    const initTheme = initMsg!['theme'] as { resolved: string; tokens: Record<string, string> };
+    expect(initTheme.resolved).toBe('dark');
+    expect(initTheme.tokens['--fh-bg']).toBe('#1f1f1f');
+
+    // Theme switch pushes theme update
+    document.documentElement.style.setProperty('--fh-bg', '#ffffff');
+    setTheme('light');
+    await vi.waitFor(() =>
+      expect(inbound.some((m) => (m as { type?: string; resolved?: string }).type === 'theme' && (m as { resolved?: string }).resolved === 'light')).toBe(true),
+    );
+
+    // Locale switch pushes locale update
+    setLocale('zh-CN');
+    await vi.waitFor(() =>
+      expect(inbound.some((m) => (m as { type?: string; locale?: string }).type === 'locale' && (m as { locale?: string }).locale === 'zh-CN')).toBe(true),
+    );
+
+    // Visibility toggle pushes visibility update
+    host.setVisible(false);
+    host.setVisible(true);
+    await vi.waitFor(() =>
+      expect(inbound.filter((m) => (m as { type?: string }).type === 'visibility')).toEqual([
+        { type: 'visibility', visible: false },
+        { type: 'visibility', visible: true },
+      ]),
+    );
+
+    // Dispose notifies port before closing
+    host.dispose();
+    await vi.waitFor(() =>
+      expect(inbound.some((m) => (m as { type?: string }).type === 'dispose')).toBe(true),
+    );
+
+    // Reset globals for subsequent tests
+    setTheme('dark');
+    setLocale('en');
   });
 });

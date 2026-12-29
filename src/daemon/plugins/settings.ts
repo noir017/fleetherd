@@ -155,6 +155,7 @@ export interface PluginSettingsStoreOptions {
     params: { readonly revision: number; readonly values: Record<string, unknown> },
     timeoutMs: number
   ) => Promise<SettingsChangedDeliveryResult>;
+  readonly onValuesChanged?: (pluginId: string) => void;
 }
 
 interface StoredPluginRecord {
@@ -400,6 +401,7 @@ export class PluginSettingsStore {
   private readonly onLog: ((message: string) => void) | undefined;
   private readonly applyTimeoutMs: number;
   private readonly deliverChanged: PluginSettingsStoreOptions['deliverChanged'];
+  private readonly onValuesChanged: ((pluginId: string) => void) | undefined;
 
   private readonly manifests = new Map<string, GatewayPluginManifest>();
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -420,6 +422,7 @@ export class PluginSettingsStore {
     this.onLog = options.onLog;
     this.applyTimeoutMs = options.applyTimeoutMs ?? PROTOCOL_TIMEOUTS_MS.defaultRequest;
     this.deliverChanged = options.deliverChanged;
+    this.onValuesChanged = options.onValuesChanged;
     this.load();
   }
 
@@ -429,6 +432,16 @@ export class PluginSettingsStore {
 
   registerManifest(pluginId: string, manifest: GatewayPluginManifest): void {
     this.manifests.set(pluginId, manifest);
+  }
+
+  getManifest(pluginId: string): GatewayPluginManifest | undefined {
+    return this.manifests.get(pluginId);
+  }
+
+  getResolvedValues(pluginId: string): Record<string, unknown> | undefined {
+    const manifest = this.manifests.get(pluginId);
+    if (!manifest) return undefined;
+    return this.resolveValues(pluginId, manifest).values;
   }
 
   clearDeliveredState(pluginId: string): void {
@@ -750,6 +763,7 @@ export class PluginSettingsStore {
     const newRevision = currentRevision + 1;
     this.records[pluginId] = { revision: newRevision, values: nextValues };
     this.persist();
+    this.onValuesChanged?.(pluginId);
 
     const resolved = this.resolveValues(pluginId, manifest);
     if (!this.deliverChanged) {
@@ -790,6 +804,7 @@ export class PluginSettingsStore {
         const rollbackRevision = newRevision + 1;
         this.records[pluginId] = { revision: rollbackRevision, values: prevValues };
         this.persist();
+        this.onValuesChanged?.(pluginId);
         const pluginError = maskKnownSecrets(
           delivery.errorMessage,
           resolved.secretValues,

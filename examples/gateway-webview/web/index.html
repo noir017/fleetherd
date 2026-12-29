@@ -1,0 +1,42 @@
+<div class="board-shell" id="app">
+  <header class="board-header">
+    <div class="board-title-group">
+      <h1 class="board-title" id="title">Live Task Board</h1>
+      <p class="board-subtitle" id="subtitle">Isolated plugin view synced with host theme &amp; locale</p>
+    </div>
+    <div class="board-actions">
+      <span class="board-pill" id="meta-pill">dark · en</span>
+      <button type="button" class="board-btn board-btn--secondary" id="settings-btn">Settings</button>
+    </div>
+  </header>
+
+  <section class="board-metrics" aria-label="Live metrics">
+    <article class="board-card">
+      <span class="board-card-label" id="tick-label">Backend push counter</span>
+      <strong class="board-card-value" id="tick-value">0</strong>
+      <span class="board-card-hint" id="tick-hint">Waiting for push…</span>
+    </article>
+    <article class="board-card">
+      <span class="board-card-label" id="progress-label">Completed</span>
+      <strong class="board-card-value" id="progress-value">0 / 0</strong>
+      <span class="board-card-hint" id="vis-hint">Visible</span>
+    </article>
+  </section>
+
+  <div class="board-error" id="error-banner" hidden role="alert"></div>
+
+  <section class="board-panel">
+    <form class="board-form" id="add-form">
+      <input
+        type="text"
+        class="board-input"
+        id="item-input"
+        maxlength="120"
+        placeholder="Add a new item…"
+        autocomplete="off"
+      />
+      <button type="submit" class="board-btn board-btn--primary" id="add-btn">Add item</button>
+    </form>
+    <ul class="board-list" id="item-list"></ul>
+  </section>
+</div>

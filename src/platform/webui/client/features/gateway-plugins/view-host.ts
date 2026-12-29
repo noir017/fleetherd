@@ -1,8 +1,9 @@
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { renderNotice } from '../../components/index.js';
-import { onLocaleChange, t as tr } from '../../i18n/index.js';
+import { getLocale, onLocaleChange, t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
+import { onThemeChange } from '../../theme.js';
 import type { GatewayPluginsStore } from './store.js';
 import {
   GATEWAY_PLUGIN_EDITOR_KIND,
@@ -12,6 +13,12 @@ import {
   type GatewayPluginViewEditorInput,
   type GatewayPluginsPluginDeps,
 } from './types.js';
+import {
+  appendThemeQuery,
+  collectThemeSnapshot,
+  resolveDocTheme,
+  type PluginViewThemeSnapshot,
+} from './view-theme.js';
 
 export type PluginViewHostState =
   | 'loading'
@@ -41,6 +48,9 @@ export type PluginViewOutboundMessage =
       readonly instance: string;
       readonly topic?: string;
       readonly params?: Record<string, unknown>;
+      readonly locale?: string;
+      readonly theme?: PluginViewThemeSnapshot;
+      readonly visible?: boolean;
     }
   | {
       readonly type: 'callResult';
@@ -67,6 +77,23 @@ export type PluginViewOutboundMessage =
     }
   | {
       readonly type: 'missedEvents';
+    }
+  | {
+      readonly type: 'theme';
+      readonly resolved: 'dark' | 'light';
+      readonly tokens: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly type: 'locale';
+      readonly locale: string;
+    }
+  | {
+      readonly type: 'visibility';
+      readonly visible: boolean;
+    }
+  | {
+      readonly type: 'dispose';
+      readonly reason?: string;
     };
 
 export interface PluginViewHostOptions {
@@ -144,6 +171,9 @@ export class PluginViewHost implements Disposable {
   private _autoReopened = false;
   private _heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private _disposed = false;
+  private _hostVisible = true;
+  private _lastSentVisible = true;
+  private _lastSentTheme: 'dark' | 'light' | null = null;
 
   constructor(opts: PluginViewHostOptions) {
     this._opts = opts;
@@ -165,7 +195,16 @@ export class PluginViewHost implements Disposable {
     this.element.appendChild(this._frameSlot);
     this.element.appendChild(this._overlaySlot);
 
-    this._disposables.add(toDisposable(onLocaleChange(() => this._paintOverlay())));
+    this._disposables.add(
+      toDisposable(
+        onLocaleChange((locale) => {
+          this._paintOverlay();
+          if (this._port) {
+            this._postToPort(this._port, { type: 'locale', locale });
+          }
+        }),
+      ),
+    );
     this._wireEvents();
     this._paintOverlay();
   }
@@ -180,6 +219,12 @@ export class PluginViewHost implements Disposable {
 
   iframeElement(): HTMLIFrameElement | null {
     return this._iframe;
+  }
+
+  setVisible(visible: boolean): void {
+    if (this._disposed) return;
+    this._hostVisible = visible;
+    this._syncVisibility();
   }
 
   async open(): Promise<void> {
@@ -319,6 +364,43 @@ export class PluginViewHost implements Disposable {
     };
     this._win.addEventListener('message', onWindowMessage);
     this._disposables.add(toDisposable(() => this._win.removeEventListener('message', onWindowMessage)));
+    this._wireEnvironmentSync();
+  }
+
+  private _wireEnvironmentSync(): void {
+    const pushTheme = (): void => {
+      if (this._disposed || !this._port) return;
+      const snap = collectThemeSnapshot(this._doc, this._win);
+      if (this._lastSentTheme === snap.resolved) return;
+      this._lastSentTheme = snap.resolved;
+      this._postToPort(this._port, { type: 'theme', resolved: snap.resolved, tokens: snap.tokens });
+    };
+    this._disposables.add(toDisposable(onThemeChange(pushTheme)));
+    if (typeof MutationObserver !== 'undefined' && this._doc.documentElement) {
+      const observer = new MutationObserver(pushTheme);
+      observer.observe(this._doc.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
+      });
+      this._disposables.add(toDisposable(() => observer.disconnect()));
+    }
+
+    const onVisibility = (): void => this._syncVisibility();
+    this._doc.addEventListener('visibilitychange', onVisibility);
+    this._disposables.add(toDisposable(() => this._doc.removeEventListener('visibilitychange', onVisibility)));
+  }
+
+  private _effectiveVisible(): boolean {
+    return this._hostVisible && this._doc.visibilityState !== 'hidden';
+  }
+
+  private _syncVisibility(): void {
+    const visible = this._effectiveVisible();
+    if (visible === this._lastSentVisible) return;
+    this._lastSentVisible = visible;
+    if (this._port) {
+      this._postToPort(this._port, { type: 'visibility', visible });
+    }
   }
 
   private _mountIframe(instance: string, url: string, title: string): void {
@@ -347,7 +429,7 @@ export class PluginViewHost implements Disposable {
     });
 
     this._iframe = iframe;
-    iframe.src = url;
+    iframe.src = appendThemeQuery(url, resolveDocTheme(this._doc));
     this._frameSlot.appendChild(iframe);
   }
 
@@ -373,6 +455,10 @@ export class PluginViewHost implements Disposable {
       this._handlePortMessage(port, instance, ev.data);
     };
 
+    const theme = collectThemeSnapshot(this._doc, this._win);
+    const visible = this._effectiveVisible();
+    this._lastSentTheme = theme.resolved;
+    this._lastSentVisible = visible;
     const initMsg: PluginViewOutboundMessage = {
       type: 'init',
       plugin: this._opts.plugin,
@@ -380,24 +466,34 @@ export class PluginViewHost implements Disposable {
       instance,
       ...(this._opts.topic ? { topic: this._opts.topic } : {}),
       ...(this._opts.params ? { params: this._opts.params } : {}),
+      locale: getLocale(),
+      theme,
+      visible,
     };
     try {
       targetWindow.postMessage(initMsg, '*', [channel.port2]);
     } catch {
-      this._closeBridge();
+      this._closeBridge('handshake_failed');
     }
   }
 
-  private _closeBridge(): void {
+  private _closeBridge(reason = 'closed'): void {
     if (this._port) {
-      this._port.onmessage = null;
+      const port = this._port;
+      this._port = null;
+      port.onmessage = null;
       try {
-        this._port.close();
+        port.postMessage({ type: 'dispose', reason } satisfies PluginViewOutboundMessage);
+      } catch {
+        // ignore postMessage errors on detached port
+      }
+      try {
+        port.close();
       } catch {
         // ignore close errors on detached port
       }
-      this._port = null;
     }
+    this._lastSentTheme = null;
     if (this._inFlight.size > 0) {
       const controllers = [...this._inFlight.values()];
       this._inFlight.clear();

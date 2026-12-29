@@ -326,6 +326,7 @@ export class Daemon {
     return new GatewayPluginSupervisor({
       gatewayVersion: packageVersion(),
       configDir: configDir(),
+      getRemoteHost: (id) => remoteHosts.get(id),
       createScopeGrants: ({ workspace, eventBus }) =>
         new PluginScopeGrantManager({
           workspace,

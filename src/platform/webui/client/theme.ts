@@ -20,6 +20,16 @@ export const THEMES: readonly ThemeEntry[] = [
   { id: 'light', label: 'Light' },
 ];
 
+const themeListeners = new Set<(resolved: ResolvedTheme) => void>();
+let lastAppliedTheme: ResolvedTheme | null = null;
+
+export function onThemeChange(cb: (resolved: ResolvedTheme) => void): () => void {
+  themeListeners.add(cb);
+  return () => {
+    themeListeners.delete(cb);
+  };
+}
+
 export function isThemeId(value: unknown): value is ThemeId {
   return typeof value === 'string' && THEMES.some((entry) => entry.id === value);
 }
@@ -48,6 +58,10 @@ export function applyTheme(theme: ThemeId = getTheme()): ResolvedTheme {
   document.documentElement.dataset.theme = resolved;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', THEME_COLORS[resolved]);
+  if (lastAppliedTheme !== resolved) {
+    lastAppliedTheme = resolved;
+    for (const cb of themeListeners) cb(resolved);
+  }
   return resolved;
 }
 

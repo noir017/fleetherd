@@ -315,6 +315,18 @@ export {
 } from './triggers.js';
 
 export {
+  DataChannelError,
+  HOSTS_FORWARD_CAPABILITY,
+  HOSTS_OPEN_METHOD,
+  dialDataChannel,
+  openHostForward,
+  type DataChannelDialOptions,
+  type HostForwardClient,
+  type HostsOpenParams,
+  type HostsOpenResult,
+} from './hosts.js';
+
+export {
   CARDS_EVENT_SOURCE,
   CARDS_METHODS,
   CARD_EVENT_TYPES,
