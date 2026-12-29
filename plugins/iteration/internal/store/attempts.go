@@ -190,6 +190,22 @@ func (s *Store) ListAttempts(ctx context.Context, iterationID, taskID string) ([
 	return out, rows.Err()
 }
 
+// GetAttempt fetches a single task attempt by (iterationID, taskID, attemptNo).
+func (s *Store) GetAttempt(ctx context.Context, iterationID, taskID string, attemptNo int) (domain.TaskAttempt, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT iteration_id, task_id, attempt_no, role, agent_id, model, thinking,
+			status, version, session_id, operation_id, summary, error_message,
+			started_at, finished_at
+		FROM task_attempts
+		WHERE iteration_id = ? AND task_id = ? AND attempt_no = ?
+	`, iterationID, taskID, attemptNo)
+	a, err := scanAttempt(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.TaskAttempt{}, fmt.Errorf("%w: attempt %s/%s#%d", domain.ErrNotFound, iterationID, taskID, attemptNo)
+	}
+	return a, err
+}
+
 func getAttemptTx(ctx context.Context, tx *sql.Tx, iterationID, taskID string, attemptNo int) (domain.TaskAttempt, error) {
 	row := tx.QueryRowContext(ctx, `
 		SELECT iteration_id, task_id, attempt_no, role, agent_id, model, thinking,

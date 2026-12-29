@@ -23,7 +23,6 @@ func registerC6aModules(r *Registry, a *App) {
 	r.Register("iteration.schedule.delete", a.handleScheduleDelete)
 	r.Register("iteration.schedule.fire", a.handleScheduleFire)
 	r.Register("iteration.schedule.occurrences", a.handleScheduleOccurrences)
-	r.Register(gatewayplugin.MethodEventsDeliver, a.handleEventsDeliver)
 
 	// I14: External agent & plugin delivery + authorization management.
 	r.Register("iteration.external.grant", a.handleExternalGrant)
@@ -32,7 +31,6 @@ func registerC6aModules(r *Registry, a *App) {
 	r.Register("iteration.external.submit", a.handleExternalSubmit)
 	r.Register("iteration.external.deliveries", a.handleExternalDeliveries)
 	r.Register(gatewayplugin.MethodServicesInvoke, a.handleServiceInvoke)
-	r.Register(gatewayplugin.MethodSessionsCall, a.handleSessionCall)
 }
 
 func mapC6aError(err error) error {
@@ -227,31 +225,6 @@ func (a *App) handleScheduleOccurrences(ctx context.Context, raw json.RawMessage
 	return map[string]any{"occurrences": items}, nil
 }
 
-func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any, error) {
-	req, err := gatewayplugin.ParseEventsDeliverRequest(raw)
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
-	}
-	mgr, err := a.scheduleManager()
-	if err != nil {
-		return nil, err
-	}
-	processed := 0
-	for _, ev := range req.Events {
-		if ev.Source != gatewayplugin.TriggersEventSource || ev.Type != gatewayplugin.TriggerEventFired {
-			continue
-		}
-		var data gatewayplugin.TriggerFiredEventData
-		if err := json.Unmarshal(ev.Data, &data); err != nil {
-			continue
-		}
-		if _, err := mgr.HandleTriggerFired(ctx, data); err == nil {
-			processed++
-		}
-	}
-	return map[string]any{"ok": true, "processed": processed}, nil
-}
-
 func (a *App) handleExternalGrant(ctx context.Context, raw json.RawMessage) (any, error) {
 	var in sources.GrantSubmitterInput
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -373,18 +346,7 @@ func (a *App) handleServiceInvoke(ctx context.Context, raw json.RawMessage) (any
 	return res, nil
 }
 
-func (a *App) handleSessionCall(ctx context.Context, raw json.RawMessage) (any, error) {
-	req, err := gatewayplugin.ParseSessionCallRequest(raw)
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
-	}
-	if req.Action != sources.SessionActionTasksSubmit {
-		return nil, gatewayplugin.NewRPCError(
-			gatewayplugin.ErrCodeMethodNotFound,
-			fmt.Sprintf("session action not found: %s", req.Action),
-			nil,
-		)
-	}
+func (a *App) handleC6aSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {
 	var in sources.ExternalSubmitInput
 	if err := json.Unmarshal(req.Params, &in); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid tasks.submit params", nil)
