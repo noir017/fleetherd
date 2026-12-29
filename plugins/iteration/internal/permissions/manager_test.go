@@ -453,14 +453,14 @@ func TestPermissionReconcileAcrossPluginAndGatewayRestarts(t *testing.T) {
 	if w1.Status != store.PermissionWaitWaiting {
 		t.Fatalf("expected perm-still to remain waiting, got %s", w1.Status)
 	}
-	// T2 marked interrupted and stays blocked with retry guidance (never re-dispatched).
+	// T2's card went down with the gateway: written down as that, and the session is free to ask again.
 	w2, _ := mgr.Get(ctx, "perm-gwrestart")
-	if w2.Status != store.PermissionWaitInterrupted || w2.RetryGuidance == "" {
-		t.Fatalf("expected perm-gwrestart interrupted with guidance, got %+v", w2)
+	if w2.Status != store.PermissionWaitInterrupted || w2.Reason != ReasonNoAnswerWhileDown {
+		t.Fatalf("expected perm-gwrestart interrupted, got %+v", w2)
 	}
 	t2, _ := st.GetTask(ctx, "iter-1", "T2")
-	if t2.Status != domain.TaskBlocked || t2.WaitReason != WaitReasonPermissionInterrupted {
-		t.Fatalf("expected T2 blocked(permission_interrupted), got %s(%s)", t2.Status, t2.WaitReason)
+	if t2.Status != domain.TaskRunning || t2.WaitReason != "" {
+		t.Fatalf("expected T2 back with its session, got %s(%s)", t2.Status, t2.WaitReason)
 	}
 	// T3 discovered as waiting and blocked.
 	t3, _ := st.GetTask(ctx, "iter-1", "T3")
@@ -469,5 +469,63 @@ func TestPermissionReconcileAcrossPluginAndGatewayRestarts(t *testing.T) {
 	}
 	if len(topics.sent) != 0 {
 		t.Fatalf("expected 0 messages sent during reconcile, got %d", len(topics.sent))
+	}
+}
+
+// Nobody tapped anything while the gateway was down. Whatever the session is found doing afterwards, the record of the
+// old request must not say that a person allowed it (docs/security-invariants.md, 1).
+func TestARequestNobodyAnsweredIsNeverRecordedAsApproved(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		now  int64
+		live gatewayplugin.TopicSummary
+		done bool
+	}{
+		{name: "the session is at work again", now: 50_000, live: gatewayplugin.TopicSummary{Busy: true}},
+		{name: "the session is idle", now: 50_000},
+		{name: "its time ran out meanwhile", now: 9_000_000},
+		{name: "the session has handed in meanwhile", now: 50_000, done: true},
+		{name: "a new request is up", now: 50_000, live: gatewayplugin.TopicSummary{Busy: true, PendingPermission: &gatewayplugin.TopicPermissionPending{
+			RequestID: "perm-new", TopicID: "web:t:main:th-1", Summary: "Bash: rm -rf build", AskedAt: 40_000,
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openTestStore(t)
+			topics := newFakeTopicsClient()
+			seedRunningAttempt(t, st, "iter-1", "T1", "web:t:main:th-1")
+			mgr := NewManager(Dependencies{Store: st, Topics: topics, Now: func() int64 { return tc.now }})
+			if err := mgr.HandlePermissionWaiting(ctx, gatewayplugin.TopicPermissionPending{
+				RequestID: "perm-old", TopicID: "web:t:main:th-1", Summary: "Bash: rm -rf build", AskedAt: 10_000, ExpiresAt: 610_000,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.done {
+				if _, _, err := st.RecordAttemptReceipt(ctx, store.RecordAttemptReceiptInput{
+					IterationID: "iter-1", TaskID: "T1", AttemptNo: 1, ReceiptKey: "r1", Fingerprint: "f", TopicID: "web:t:main:th-1",
+					AgentID: "worker", Status: "succeeded", Summary: "done", ArtifactRefsJSON: "[]", Actor: "agent",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tc.live.TopicID = "web:t:main:th-1"
+			topics.topics["web:t:main:th-1"] = gatewayplugin.GetTopicResult{Topic: tc.live}
+			if _, err := mgr.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			old, err := mgr.Get(ctx, "perm-old")
+			if err != nil || old.Status != store.PermissionWaitInterrupted || old.Reason != ReasonNoAnswerWhileDown {
+				t.Fatalf("old request: %+v, %v", old, err)
+			}
+			waiting, _ := mgr.List(ctx, "iter-1", "", store.PermissionWaitWaiting)
+			task, _ := st.GetTask(ctx, "iter-1", "T1")
+			if tc.live.PendingPermission != nil {
+				if len(waiting) != 1 || waiting[0].RequestID != "perm-new" || task.WaitReason != WaitReasonWaitingPermission {
+					t.Fatalf("new request: %+v, task %s(%s)", waiting, task.Status, task.WaitReason)
+				}
+			} else if len(waiting) != 0 || task.Status == domain.TaskBlocked {
+				t.Fatalf("waiting %+v, task %s(%s)", waiting, task.Status, task.WaitReason)
+			}
+		})
 	}
 }

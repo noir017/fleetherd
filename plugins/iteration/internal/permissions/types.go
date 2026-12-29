@@ -17,6 +17,9 @@ const (
 	WaitReasonPermissionInterrupted = "permission_interrupted"
 
 	ReviewModeHumanOnly = "human_only"
+
+	// ReasonNoAnswerWhileDown is written on a request whose card went down with the gateway: no answer is known.
+	ReasonNoAnswerWhileDown = "no_answer_while_gateway_was_down"
 )
 
 var (
@@ -105,8 +108,6 @@ type ReconcileReport struct {
 	Checked             int `json:"checked"`
 	StillWaiting        int `json:"stillWaiting"`
 	RecoveredWaiting    int `json:"recoveredWaiting"`
-	ResolvedApproved    int `json:"resolvedApproved"`
-	ResolvedTimeout     int `json:"resolvedTimeout"`
 	ResolvedInterrupted int `json:"resolvedInterrupted"`
 	Errors              int `json:"errors"`
 }
