@@ -55,7 +55,9 @@ type Dependencies struct {
 	Limits       LimitsReconciler
 	RunProfile   RunProfileReconciler
 	AskRecovery  AskRecovery
-	Now          func() time.Time
+	// RecheckInputs may be nil: then an accepted result is looked at where it was made.
+	RecheckInputs RecheckInputs
+	Now           func() time.Time
 }
 
 // Report summarizes one full or pipeline reconciliation pass.

@@ -422,41 +422,110 @@ func (a *App) handleViewTasksAdd(ctx context.Context, req *gatewayplugin.ViewCal
 		}
 	}
 
-	prMgr, err := a.planReviewManager()
+	taken, err := a.takeUpPersonsTasks(ctx, iterID, addedIDs, actor, fmt.Sprintf("r7:add:plan:%s:%d", iterID, nowMs))
 	if err != nil {
-		return nil, err
-	}
-	propRes, err := prMgr.ProposeVersion(ctx, planreview.ProposeInput{
-		IterationID: iterID,
-		CreatedBy:   actor,
-		EventID:     fmt.Sprintf("r7:add:plan:%s:%d", iterID, nowMs),
-	})
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("propose plan version: %v", err), nil)
-	}
-
-	if !propRes.RequiresHuman {
-		if profMgr, pErr := a.RunProfileManager(); pErr == nil && profMgr != nil {
-			for _, tid := range addedIDs {
-				_, _ = profMgr.HandleNewTaskArrived(ctx, runprofile.NewTaskArrivedRequest{
-					IterationID: iterID,
-					Source:      domain.SourceManual,
-					TaskID:      tid,
-					Actor:       actor,
-				})
-			}
-		}
-		a.triggerAutoWake(iterID, "r7_tasks_added")
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 
 	a.viewHub().NotifyStoreChange()
 	latestSeq, _ := st.LatestEventSeq(ctx)
 	return map[string]any{
-		"addedCount":    len(addedIDs),
-		"taskIds":       addedIDs,
-		"planVersionNo": propRes.Version.VersionNo,
-		"requiresHuman": propRes.RequiresHuman,
-		"revision":      a.viewHub().Revision(),
-		"latestSeq":     latestSeq,
+		"addedCount":      len(addedIDs),
+		"taskIds":         addedIDs,
+		"planVersionNo":   taken.PlanVersionNo,
+		"requiresHuman":   taken.RequiresHuman,
+		"iterationStatus": taken.IterationStatus,
+		"needsReauth":     taken.NeedsReauth,
+		"revision":        a.viewHub().Revision(),
+		"latestSeq":       latestSeq,
+	}, nil
+}
+
+// takenUp is what became of tasks the person added, or let in.
+type takenUp struct {
+	PlanVersionNo   int
+	RequiresHuman   bool // the person reviews every plan: approving this one has the iteration go on
+	IterationStatus domain.IterationStatus
+	NeedsReauth     bool // nothing starts until the person has authorized the iteration again
+}
+
+// takeUpPersonsTasks has the iteration go on with tasks the person added themselves, or let in. One that was done runs
+// again whatever "new work after it stopped" says: that setting is for what others bring.
+func (a *App) takeUpPersonsTasks(ctx context.Context, iterID string, taskIDs []string, actor, eventID string) (takenUp, error) {
+	var out takenUp
+	st, err := a.Store()
+	if err != nil {
+		return out, err
+	}
+	prMgr, err := a.planReviewManager()
+	if err != nil {
+		return out, err
+	}
+	prop, err := prMgr.ProposeVersion(ctx, planreview.ProposeInput{IterationID: iterID, CreatedBy: actor, EventID: eventID})
+	if err != nil {
+		return out, fmt.Errorf("propose plan version: %w", err)
+	}
+	out.PlanVersionNo, out.RequiresHuman = prop.Version.VersionNo, prop.RequiresHuman
+	if !out.RequiresHuman {
+		profMgr, err := a.RunProfileManager()
+		if err != nil {
+			return out, err
+		}
+		if _, err := profMgr.HandleNewTaskArrived(ctx, runprofile.NewTaskArrivedRequest{
+			IterationID: iterID, Source: domain.SourceManual, TaskID: taskIDs[0], Actor: actor, ByPerson: true,
+		}); err != nil {
+			return out, err
+		}
+		a.triggerAutoWake(iterID, "r7_tasks_added")
+	}
+	it, err := st.GetIteration(ctx, iterID)
+	if err != nil {
+		return out, err
+	}
+	out.IterationStatus = it.Status
+	out.NeedsReauth = it.Status != domain.IterationDraft && !a.hasGrant(ctx, iterID)
+	return out, nil
+}
+
+type uiDecideTaskParams struct {
+	IterationID string `json:"iterationId"`
+	TaskID      string `json:"taskId"`
+	Decision    string `json:"decision"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// handleUIDecisionsTaskDecide is the person's yes or no to a task somebody else brought after the iteration was done.
+func (a *App) handleUIDecisionsTaskDecide(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
+	actor, err := RequireHumanViewActor(req)
+	if err != nil {
+		return nil, err
+	}
+	st, err := a.Store()
+	if err != nil {
+		return nil, err
+	}
+	var in uiDecideTaskParams
+	if json.Unmarshal(req.Params, &in) != nil || in.IterationID == "" || in.TaskID == "" || in.Decision != "accepted" && in.Decision != "dismissed" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId, taskId and decision (accepted|dismissed) are required", nil)
+	}
+	take := in.Decision == "accepted"
+	eventID := fmt.Sprintf("ui-arrival:%s:%s:%s", in.IterationID, in.TaskID, in.Decision)
+	task, err := st.DecideArrival(ctx, in.IterationID, in.TaskID, take, strings.TrimSpace(in.Reason), eventID, actor)
+	if err != nil {
+		return nil, d2cMapStoreErr(err)
+	}
+	var taken takenUp
+	if take {
+		if taken, err = a.takeUpPersonsTasks(ctx, in.IterationID, []string{in.TaskID}, actor, eventID+":plan"); err != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+		}
+	}
+	a.viewHub().NotifyStoreChange()
+	_, _ = a.badgeHub().SyncNow(ctx)
+	return map[string]any{
+		"task":        task,
+		"needsReauth": taken.NeedsReauth,
+		"revision":    a.viewHub().Revision(),
+		"latestSeq":   a.d2cLatestEventSeq(ctx),
 	}, nil
 }

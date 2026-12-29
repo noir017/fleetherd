@@ -46,7 +46,12 @@ func (a *App) SessionOpener() (*session.Opener, error) {
 	return a.setService("r2.opener", session.NewOpener(st, topics, a.iterationAuthorized)).(*session.Opener), nil
 }
 
+// iterationAuthorized reports whether anything of the iteration may be begun right now.
 func (a *App) iterationAuthorized(ctx context.Context, iterationID string) bool {
+	return a.hasGrant(ctx, iterationID) && !a.pausedAll(ctx)
+}
+
+func (a *App) hasGrant(ctx context.Context, iterationID string) bool {
 	if a.Plugin() == nil && a.scopeGrantGetter() == nil {
 		return true // no gateway to ask
 	}
@@ -55,7 +60,7 @@ func (a *App) iterationAuthorized(ctx context.Context, iterationID string) bool 
 		return false
 	}
 	_, _, ok := a.checkIterationScopeGrant(ctx, st, iterationID)
-	return ok && !a.pausedAll(ctx)
+	return ok
 }
 
 // onSessionOpened pauses a session that was still opening when its iteration was paused at once.

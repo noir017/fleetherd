@@ -621,7 +621,8 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 			_ = tpaRows.Close()
 			return nil, err
 		}
-		if _, covered := pendingPlanIters[iterID]; covered {
+		held := waitReason == WaitArrivedAfterStop
+		if _, covered := pendingPlanIters[iterID]; covered && !held {
 			continue
 		}
 		summary := strings.TrimSpace(waitReason)
@@ -636,7 +637,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 			TaskID:         taskID,
 			TaskTitle:      taskTitle,
 			Summary:        summary,
-			CanInline:      false,
+			CanInline:      held,
 			TargetTab:      "plan",
 			CreatedAt:      updatedAt,
 		})

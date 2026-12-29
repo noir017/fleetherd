@@ -37,6 +37,7 @@ type Coordinator struct {
 	limits       LimitsReconciler
 	runProfile   RunProfileReconciler
 	askRecovery  AskRecovery
+	inputs       RecheckInputs
 	now          func() time.Time
 
 	// tasks lets one task be settled by one caller at a time.
@@ -62,6 +63,7 @@ func NewCoordinator(deps Dependencies) *Coordinator {
 		limits:       deps.Limits,
 		runProfile:   deps.RunProfile,
 		askRecovery:  deps.AskRecovery,
+		inputs:       deps.RecheckInputs,
 		now:          nowFn,
 	}
 }

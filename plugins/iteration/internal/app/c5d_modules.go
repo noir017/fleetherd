@@ -84,6 +84,8 @@ func (a *App) ReconcileCoordinator() (*reconcile.Coordinator, error) {
 		Limits:       limitsMgr,
 		RunProfile:   runProfileMgr,
 		AskRecovery:  a.askRecovery,
+
+		RecheckInputs: a.recheckInputs,
 	})
 	return a.setService("c5d.reconcile", coord).(*reconcile.Coordinator), nil
 }

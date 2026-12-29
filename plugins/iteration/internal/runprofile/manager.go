@@ -840,7 +840,11 @@ func (m *Manager) HandleNewTaskArrived(ctx context.Context, req NewTaskArrivedRe
 		if err != nil {
 			return NewTaskDecision{}, err
 		}
-		switch profile.Stop.OnNewTaskAfterStop {
+		policy := profile.Stop.OnNewTaskAfterStop
+		if req.ByPerson {
+			policy = AfterStopReopen
+		}
+		switch policy {
 		case AfterStopReject:
 			return NewTaskDecision{
 				IterationID:     iterID,
@@ -1007,6 +1011,7 @@ func (m *Manager) completeIterationLocked(
 		OnNewTaskAfterStop:      string(summary.OnNewTaskAfterStop),
 		SummaryText:             summary.SummaryText,
 		PayloadJSON:             string(payloadBytes),
+		PlanFingerprint:         it.PlanFingerprint,
 		CompletedAt:             nowMs,
 	}, "plugin:iteration")
 	if err != nil {
@@ -1142,7 +1147,8 @@ func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveri
 
 	var c taskClassification
 	for _, t := range tasks {
-		if unsettled[t.ID] {
+		// Accepted, and to be looked at again because something before it was done over: not done yet.
+		if unsettled[t.ID] || t.NeedsRecheck && t.Status == domain.TaskAccepted {
 			c.inFlight++
 			continue
 		}

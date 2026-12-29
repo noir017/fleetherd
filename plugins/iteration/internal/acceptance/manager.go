@@ -354,6 +354,14 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 
 		nlEval := m.evalNaturalLanguage(ctx, policy, task, snapshot, req.ChangedFiles, manifestHash)
 		eval := EvaluatePolicy(policy, override, verSnap, snapshot, req.ChangedFiles, manifestHash, nlEval)
+		source, reason := "auto_policy", "auto-accepted by policy"
+		// Accepted before, and verified again only because what it had been given was done over: the same result is not
+		// put to the person twice, unless the reviewer asks for them.
+		if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil && latest.Rechecking() &&
+			latest.AttemptNo == attemptNo && latest.ArtifactManifestHash == manifestHash && !verSnap.RequestHumanAccept {
+			eval.RequiresHuman = false
+			source, reason = "recheck", "still holds with "+strings.TrimPrefix(latest.InvalidatedReason, store.PrerequisiteChanged)+" done over"
+		}
 
 		triggersJSON, _ := json.Marshal(eval.Triggers)
 		changedJSON, _ := json.Marshal(eval.ChangedFiles)
@@ -416,7 +424,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 			VerificationNo:       verificationNo,
 			VerificationOutcome:  verSnap.Outcome,
 			PolicyMode:           eval.PolicyMode,
-			DecisionSource:       "auto_policy",
+			DecisionSource:       source,
 			Actor:                "system:acceptance",
 			ArtifactManifestHash: manifestHash,
 			Artifacts:            snapshot,
@@ -542,9 +550,9 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 			VerificationOutcome:  verSnap.Outcome,
 			PolicyMode:           eval.PolicyMode,
 			Status:               store.AcceptanceStatusAccepted,
-			DecisionSource:       "auto_policy",
+			DecisionSource:       source,
 			DecidedBy:            "system:acceptance",
-			Reason:               "auto-accepted by policy",
+			Reason:               reason,
 			TriggersJSON:         string(triggersJSON),
 			ArtifactManifestHash: manifestHash,
 			ArtifactSnapshotJSON: snapshotJSON,

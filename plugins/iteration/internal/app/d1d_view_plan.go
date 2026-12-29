@@ -366,7 +366,7 @@ func (a *App) handleViewPlanEditApprove(ctx context.Context, req *gatewayplugin.
 		if _, err := st.UpsertPlanSettingsTx(ctx, tx, settings); err != nil {
 			return err
 		}
-		return nil
+		return st.GoOnWithApprovedPlanTx(ctx, tx, in.IterationID, actor)
 	})
 	if err != nil {
 		return nil, mapC3aError(err)

@@ -642,6 +642,9 @@ func (s *Store) CreateAcceptanceRecord(
 				`, now, rec.IterationID, rec.TaskID, string(domain.TaskQueued)); err != nil {
 					return fmt.Errorf("release downstream recheck: %w", err)
 				}
+				if err := s.markStaleInputsTx(ctx, tx, rec.IterationID, rec.TaskID, now); err != nil {
+					return err
+				}
 			}
 			task, err = getTaskQuery(ctx, tx, rec.IterationID, rec.TaskID)
 			if err != nil {

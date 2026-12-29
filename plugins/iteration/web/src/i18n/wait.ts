@@ -19,6 +19,7 @@ registerMessages('wait', {
     'waiting_human_manager_unavailable': 'The main agent is not available. Open it again with a hint, or skip it.',
     'waiting_human_manager_limit_reached': 'The main agent has used up its limit for today. Open it again with a hint, or raise the limit.',
     'waiting_human_authorization': 'It is not covered by the startup authorization. Re-authorize to go on.',
+    'waiting_human_arrived_after_stop': 'It was brought after the iteration had finished. Say whether it is to be done.',
     'unknown_external_outcome_needs_human': 'It may or may not have had an effect outside. Look into it before it is done again.',
   },
   'zh-CN': {
@@ -38,6 +39,7 @@ registerMessages('wait', {
     'waiting_human_manager_unavailable': '主智能体暂时用不了。写句提示后重开，或者跳过。',
     'waiting_human_manager_limit_reached': '主智能体今天的用量到上限了。写句提示后重开，或者调高上限。',
     'waiting_human_authorization': '不在启动授权的范围里，重新授权后继续。',
+    'waiting_human_arrived_after_stop': '迭代做完以后别处投进来的，要不要做由你定。',
     'unknown_external_outcome_needs_human': '不确定它对外面有没有产生影响，先查清楚再决定要不要重做。',
   },
 });

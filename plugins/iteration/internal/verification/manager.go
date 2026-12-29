@@ -274,7 +274,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 	}
 
 	// Verify artifacts are intact before launching the reviewer.
-	if !req.SkipArtifactRecheck && m.artifacts != nil {
+	if !req.SkipArtifactRecheck && req.RecheckNote == "" && m.artifacts != nil {
 		for _, art := range taskArtifacts {
 			vr, err := m.artifacts.Verify(ctx, artifacts.VerifyInput{
 				IterationID: req.IterationID,
@@ -360,6 +360,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		VerificationNo:       nextVerNo,
 		WorkDir:              effectiveCwd,
 		WorkspaceChanges:     workspaceChanges,
+		RecheckNote:          req.RecheckNote,
 		Artifacts:            snapshot,
 		ArtifactManifestHash: manifestHash,
 		VerdictToolName:      ExposedSubmitVerificationToolName,

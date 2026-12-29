@@ -63,6 +63,7 @@ const (
 	stepReopen             // accepted once, and a person wants it done over
 	stepIntervention       // the main agent decided what to do about it
 	stepResume             // a rework, or the main agent's turn, was decided and never started
+	stepRecheck            // something before it was done over: see recheck.go
 )
 
 const maxStepsInARow = 12
@@ -156,6 +157,10 @@ func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (tas
 	}
 	running := s.iteration.Status == domain.IterationRunning
 	if s.task, err = c.store.GetTask(ctx, iterationID, taskID); err != nil {
+		return s, err
+	}
+	if due, err := c.recheckDue(ctx, s.task); err != nil || due && running {
+		s.step = stepRecheck
 		return s, err
 	}
 	switch s.task.Status {
@@ -424,6 +429,8 @@ func (c *Coordinator) take(ctx context.Context, s taskState) error {
 		return c.rework.ApplyIntervention(ctx, s.task.IterationID, s.task.ID)
 	case stepResume:
 		return c.rework.Resume(ctx, s.task.IterationID, s.task.ID)
+	case stepRecheck:
+		return c.recheck(ctx, s)
 	default:
 		return nil
 	}
@@ -527,7 +534,20 @@ func (c *Coordinator) verificationRequest(ctx context.Context, s taskState) (ver
 	if s.session.Cwd != "" {
 		cwd = s.session.Cwd
 	}
+	note := ""
+	if s.record.Rechecking() {
+		inputs := ""
+		if c.inputs != nil {
+			if cwd, inputs, err = c.inputs(ctx, s.task, s.session); err != nil {
+				return verification.StartVerificationRequest{}, err
+			}
+		} else if err := c.store.RebindHandoff(ctx, s.task.IterationID, s.task.ID, s.session.AttemptNo); err != nil {
+			return verification.StartVerificationRequest{}, err
+		}
+		note = recheckNote(s.record, inputs)
+	}
 	return verification.StartVerificationRequest{
+		RecheckNote:   note,
 		IterationID:   s.task.IterationID,
 		TaskID:        s.task.ID,
 		AttemptNo:     s.session.AttemptNo,
