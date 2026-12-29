@@ -95,6 +95,10 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 		"iteration.worktree.reclaim",
 		"services.invoke",
 		"sessions.call",
+		"views.asset",
+		"views.call",
+		"views.close",
+		"views.open",
 	}
 	if got := reg.Methods(); !reflect.DeepEqual(got, wantMethods) {
 		t.Fatalf("registered RPC methods mismatch:\ngot:  %v\nwant: %v", got, wantMethods)
@@ -107,6 +111,15 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 	}
 	if got := reg.SessionActions(); !reflect.DeepEqual(got, wantActions) {
 		t.Fatalf("registered session actions mismatch:\ngot:  %v\nwant: %v", got, wantActions)
+	}
+
+	wantViewMethods := []string{
+		"ui.iteration.header",
+		"ui.iterations.list",
+		"ui.sync",
+	}
+	if got := reg.ViewMethods(); !reflect.DeepEqual(got, wantViewMethods) {
+		t.Fatalf("registered view methods mismatch:\ngot:  %v\nwant: %v", got, wantViewMethods)
 	}
 
 	wantSources := []string{
@@ -125,6 +138,7 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 		gatewayplugin.CapabilitySessionsActions,
 		gatewayplugin.CapabilityTopicsManage,
 		gatewayplugin.CapabilityTriggersManage,
+		gatewayplugin.CapabilityUIViews,
 		gatewayplugin.CapabilityWorkspaceExec,
 		gatewayplugin.CapabilityWorkspaceFiles,
 	}
@@ -143,6 +157,7 @@ func TestRegistryLifecycleExplicitOrdering(t *testing.T) {
 		"core.subscribe-events",
 		"c3b.execution.reconcile",
 		"c4a.verification.reconcile",
+		"d1a.views.watch",
 		"c3c.scheduler.recover",
 	}
 	gotStartups := make([]string, len(startups))
@@ -156,6 +171,7 @@ func TestRegistryLifecycleExplicitOrdering(t *testing.T) {
 	shutdowns := reg.ShutdownHooks()
 	wantShutdowns := []string{
 		"core.stop-bg",
+		"d1a.views.stop",
 		"core.close-storage",
 	}
 	gotShutdowns := make([]string, len(shutdowns))
@@ -182,6 +198,11 @@ func TestRegistryRejectsDuplicateRegistrations(t *testing.T) {
 		r := NewRegistry()
 		r.RegisterSessionAction("dup.action", nil)
 		r.RegisterSessionAction("dup.action", nil)
+	})
+	expectPanic("viewMethod", func() {
+		r := NewRegistry()
+		r.RegisterViewMethod("dup.view", nil)
+		r.RegisterViewMethod("dup.view", nil)
 	})
 	expectPanic("eventHandler", func() {
 		r := NewRegistry()

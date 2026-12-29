@@ -19,10 +19,19 @@
       "services.provide",
       "sessions.actions",
       "events.subscribe",
-      "operations.query"
+      "operations.query",
+      "ui.views"
     ]
   },
   "contributes": {
+    "views": [
+      {
+        "id": "iterations",
+        "title": "Iterations",
+        "place": "page",
+        "ui": 1
+      }
+    ],
     "sessionActions": [
       {
         "id": "tasks.submit",
