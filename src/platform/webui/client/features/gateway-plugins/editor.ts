@@ -24,6 +24,7 @@ import {
   type GatewayPluginPanelInitContext,
   type GatewayPluginsPluginDeps,
 } from './types.js';
+import { pluginViewPanelId } from './view-placement.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { stateLabel, stateTone } from './view.js';
 
@@ -580,10 +581,15 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
 
   private _handleOpenView(view: GatewayPluginViewSummary): void {
     if (!this._ctx || !this._pluginId) return;
+    const req = { plugin: this._pluginId, view: view.id, title: view.title };
+    if (this._deps.placement) {
+      this._deps.placement.openView(req);
+      return;
+    }
     this._ctx.editors.open(
       GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
-      { plugin: this._pluginId, view: view.id, title: view.title },
-      { id: `${GATEWAY_PLUGIN_VIEW_EDITOR_KIND}:${this._pluginId}:${view.id}` },
+      req,
+      { id: pluginViewPanelId(req) },
     );
   }
 

@@ -4,14 +4,18 @@
 //
 //   node plugins/iteration/build.mjs           build amd64 + arm64 + native bin/iteration
 //   node plugins/iteration/build.mjs --native  build only native arch
-//   node plugins/iteration/build.mjs --check   run go vet + go test (CGO_ENABLED=0)
+//   node plugins/iteration/build.mjs --check   build/typecheck/test web + run go vet + go test (CGO_ENABLED=0)
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(dir, '..', '..');
+const sdkWebviewDir = path.join(repoRoot, 'sdk', 'webview');
+const webDir = path.join(dir, 'web');
 const outDir = path.join(dir, 'bin');
+const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 const go = (args, env = {}) =>
   execFileSync('go', args, {
@@ -19,6 +23,31 @@ const go = (args, env = {}) =>
     stdio: 'inherit',
     env: { ...process.env, CGO_ENABLED: '0', ...env },
   });
+
+const npmIn = (cwd, args) =>
+  execFileSync(npmBin, args, {
+    cwd,
+    stdio: 'inherit',
+    env: { ...process.env, OFFLOAD: '0' },
+  });
+
+function ensureWebAssets({ runTests = false } = {}) {
+  if (!fs.existsSync(path.join(sdkWebviewDir, 'dist', 'index.js'))) {
+    if (!fs.existsSync(path.join(sdkWebviewDir, 'node_modules'))) {
+      npmIn(sdkWebviewDir, ['ci', '--no-audit', '--no-fund']);
+    }
+    npmIn(sdkWebviewDir, ['run', 'build']);
+  }
+  if (!fs.existsSync(path.join(webDir, 'node_modules'))) {
+    const hasLock = fs.existsSync(path.join(webDir, 'package-lock.json'));
+    npmIn(webDir, [hasLock ? 'ci' : 'install', '--no-audit', '--no-fund']);
+  }
+  npmIn(webDir, ['run', 'typecheck']);
+  if (runTests) {
+    npmIn(webDir, ['test']);
+  }
+  npmIn(webDir, ['run', 'build']);
+}
 
 try {
   execFileSync('go', ['version'], { stdio: 'ignore' });
@@ -28,30 +57,45 @@ try {
 }
 
 if (process.argv.includes('--check')) {
+  ensureWebAssets({ runTests: true });
   go(['vet', './...']);
   go(['test', '-count=1', './...']);
   process.exit(0);
 }
 
+ensureWebAssets();
+
 const native = process.arch === 'arm64' ? 'arm64' : 'amd64';
-const arches = process.argv.includes('--native') ? [native] : ['amd64', 'arm64'];
+const nativeOnly = process.argv.includes('--native');
+const nativeOs = process.platform === 'darwin' ? 'darwin' : 'linux';
+const targets = nativeOnly
+  ? [{ goos: nativeOs, goarch: native }]
+  : [
+      { goos: 'linux', goarch: 'amd64' },
+      { goos: 'linux', goarch: 'arm64' },
+    ];
 fs.mkdirSync(outDir, { recursive: true });
 
-for (const arch of arches) {
-  const target = path.join(outDir, `iteration-linux-${arch}`);
-  go(['build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w', '-o', target, './cmd/iteration'], {
-    GOOS: 'linux',
-    GOARCH: arch,
+for (const { goos, goarch } of targets) {
+  const target = path.join(outDir, `iteration-${goos}-${goarch}`);
+  const tmpTarget = `${target}.tmp.${process.pid}`;
+  go(['build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w', '-o', tmpTarget, './cmd/iteration'], {
+    GOOS: goos,
+    GOARCH: goarch,
   });
+  fs.chmodSync(tmpTarget, 0o755);
+  fs.renameSync(tmpTarget, target);
   const mib = (fs.statSync(target).size / 1048576).toFixed(2);
-  console.log(`build-iteration: bin/iteration-linux-${arch} (${mib} MiB)`);
+  console.log(`build-iteration: bin/iteration-${goos}-${goarch} (${mib} MiB)`);
 }
 
-if (process.platform === 'linux') {
-  const nativeSrc = path.join(outDir, `iteration-linux-${native}`);
+if (process.platform === 'linux' || process.platform === 'darwin') {
+  const nativeSrc = path.join(outDir, `iteration-${nativeOs}-${native}`);
   const nativeDst = path.join(outDir, 'iteration');
   if (fs.existsSync(nativeSrc)) {
-    fs.copyFileSync(nativeSrc, nativeDst);
-    fs.chmodSync(nativeDst, 0o755);
+    const tmpDst = `${nativeDst}.tmp.${process.pid}`;
+    fs.copyFileSync(nativeSrc, tmpDst);
+    fs.chmodSync(tmpDst, 0o755);
+    fs.renameSync(tmpDst, nativeDst);
   }
 }

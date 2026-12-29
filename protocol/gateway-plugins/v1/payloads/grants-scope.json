@@ -16,6 +16,10 @@
           "prepare": ["npm ci"],
           "check": ["npm test"],
           "post": ["git status --short"]
+        },
+        "git": {
+          "targetBranches": ["main"],
+          "allowPush": false
         }
       },
       "response": {
@@ -31,6 +35,9 @@
             "prepare": ["a1b2c3"],
             "check": ["d4e5f6"],
             "post": ["098765"]
+          },
+          "git": {
+            "targetBranches": ["main"]
           },
           "approvedBy": "human",
           "createdAt": 1767000000000,
@@ -55,6 +62,9 @@
             "prepare": ["a1b2c3"],
             "check": ["d4e5f6"],
             "post": ["098765"]
+          },
+          "git": {
+            "targetBranches": ["main"]
           },
           "approvedBy": "human",
           "createdAt": 1767000000000,

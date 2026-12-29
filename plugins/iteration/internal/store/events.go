@@ -81,3 +81,43 @@ func (s *Store) ListEvents(ctx context.Context, iterationID string, afterSeq int
 	}
 	return out, rows.Err()
 }
+
+// LatestEventSeq returns the highest event seq recorded across all iterations, or 0 if empty.
+func (s *Store) LatestEventSeq(ctx context.Context) (int64, error) {
+	var seq int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("latest event seq: %w", err)
+	}
+	return seq, nil
+}
+
+// ListEventsSince returns events across all iterations with seq > afterSeq ordered ascending.
+func (s *Store) ListEventsSince(ctx context.Context, afterSeq int64, limit int) ([]domain.Event, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT seq, event_id, iteration_id, task_id, attempt_no, kind, actor, payload_json, created_at
+		FROM events
+		WHERE seq > ?
+		ORDER BY seq ASC
+		LIMIT ?
+	`, afterSeq, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list events since: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.Event
+	for rows.Next() {
+		var ev domain.Event
+		if err := rows.Scan(
+			&ev.Seq, &ev.EventID, &ev.IterationID, &ev.TaskID, &ev.AttemptNo,
+			&ev.Kind, &ev.Actor, &ev.PayloadJSON, &ev.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan event: %w", err)
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}

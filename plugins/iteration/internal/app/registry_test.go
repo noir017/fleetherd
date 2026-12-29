@@ -16,6 +16,7 @@ import (
 
 type registryBaseline struct {
 	methods   []string
+	viewMethods []string
 	actions   []string
 	sources   []string
 	caps      []string
@@ -40,6 +41,7 @@ func loadRegistryBaseline(t *testing.T) registryBaseline {
 	sort.Strings(paths)
 
 	methods := make(map[string]string)
+	viewMethods := make(map[string]string)
 	actions := make(map[string]string)
 	sources := make(map[string]struct{})
 	caps := make(map[string]struct{})
@@ -69,6 +71,14 @@ func loadRegistryBaseline(t *testing.T) registryBaseline {
 					t.Fatalf("%s:%d: duplicate method %q (already in %s)", p, lineNo, fields[1], prev)
 				}
 				methods[fields[1]] = p
+			case "viewmethod":
+				if len(fields) != 2 {
+					t.Fatalf("%s:%d: want 'viewmethod <name>'", p, lineNo)
+				}
+				if prev, dup := viewMethods[fields[1]]; dup {
+					t.Fatalf("%s:%d: duplicate viewmethod %q (already in %s)", p, lineNo, fields[1], prev)
+				}
+				viewMethods[fields[1]] = p
 			case "action":
 				if len(fields) != 2 {
 					t.Fatalf("%s:%d: want 'action <name>'", p, lineNo)
@@ -119,6 +129,10 @@ func loadRegistryBaseline(t *testing.T) registryBaseline {
 		out.methods = append(out.methods, k)
 	}
 	sort.Strings(out.methods)
+	for k := range viewMethods {
+		out.viewMethods = append(out.viewMethods, k)
+	}
+	sort.Strings(out.viewMethods)
 	for k := range actions {
 		out.actions = append(out.actions, k)
 	}
@@ -160,6 +174,9 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 
 	if got := reg.Methods(); !reflect.DeepEqual(got, want.methods) {
 		t.Fatalf("registered RPC methods mismatch:\ngot:  %v\nwant: %v", got, want.methods)
+	}
+	if got := reg.ViewMethods(); !reflect.DeepEqual(got, want.viewMethods) {
+		t.Fatalf("registered view methods mismatch:\ngot:  %v\nwant: %v", got, want.viewMethods)
 	}
 	if got := reg.SessionActions(); !reflect.DeepEqual(got, want.actions) {
 		t.Fatalf("registered session actions mismatch:\ngot:  %v\nwant: %v", got, want.actions)
@@ -220,6 +237,11 @@ func TestRegistryRejectsDuplicateRegistrations(t *testing.T) {
 		r := NewRegistry()
 		r.RegisterSessionAction("dup.action", nil)
 		r.RegisterSessionAction("dup.action", nil)
+	})
+	expectPanic("viewMethod", func() {
+		r := NewRegistry()
+		r.RegisterViewMethod("dup.view", nil)
+		r.RegisterViewMethod("dup.view", nil)
 	})
 	expectPanic("eventHandler", func() {
 		r := NewRegistry()

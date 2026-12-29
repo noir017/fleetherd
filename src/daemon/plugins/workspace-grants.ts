@@ -14,6 +14,18 @@ export interface WorkspaceScopeCommands {
   readonly post?: readonly string[];
 }
 
+export interface WorkspaceScopeGitGrant {
+  readonly targetBranches: readonly string[];
+  readonly allowPush?: boolean;
+  readonly pushRemotes?: readonly string[];
+}
+
+export interface WorkspaceScopeGitGrantInput {
+  readonly targetBranches?: readonly string[];
+  readonly allowPush?: boolean;
+  readonly pushRemotes?: readonly string[];
+}
+
 export interface WorkspaceScopeGrant {
   readonly grantId: string;
   readonly pluginId: string;
@@ -22,6 +34,7 @@ export interface WorkspaceScopeGrant {
   readonly roots: readonly string[];
   readonly agents?: readonly string[];
   readonly purposes?: readonly string[];
+  readonly git?: WorkspaceScopeGitGrant;
   readonly commandHashes: {
     readonly prepare: readonly string[];
     readonly check: readonly string[];
@@ -53,6 +66,7 @@ export interface WorkspaceScopeGrantInput {
   readonly agents?: readonly string[];
   readonly purposes?: readonly string[];
   readonly commands?: WorkspaceScopeCommands;
+  readonly git?: WorkspaceScopeGitGrantInput;
 }
 
 export type WorkSessionGrantRejectReason =
@@ -106,6 +120,63 @@ function uniqueStrings(items: readonly string[]): readonly string[] {
   return [...new Set(items.filter(Boolean))];
 }
 
+const SAFE_GIT_REMOTE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const FORBIDDEN_GIT_REF_CHARS_RE = /[\x00-\x1f\x7f\s~^:?*[\]\\]/;
+
+export function normalizeGitBranchName(raw: string): string | null {
+  const trimmed = raw.trim();
+  const stripped = trimmed.startsWith('refs/heads/') ? trimmed.slice('refs/heads/'.length) : trimmed;
+  if (!stripped || stripped.length > 256) return null;
+  if (stripped === 'HEAD' || stripped.startsWith('refs/')) return null;
+  if (stripped.startsWith('/') || stripped.endsWith('/') || stripped.startsWith('-') || stripped.startsWith('.')) {
+    return null;
+  }
+  if (stripped.endsWith('.') || stripped.endsWith('.lock') || stripped.includes('..') || stripped.includes('@{')) {
+    return null;
+  }
+  if (stripped.includes('//') || stripped.includes('/.') || FORBIDDEN_GIT_REF_CHARS_RE.test(stripped)) {
+    return null;
+  }
+  return stripped;
+}
+
+export function normalizeGitRemoteName(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!SAFE_GIT_REMOTE_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function normalizeScopeGitGrant(input: WorkspaceScopeGitGrantInput | undefined): WorkspaceScopeGitGrant | undefined {
+  if (!input) return undefined;
+  const rawBranches = input.targetBranches ?? [];
+  const branches: string[] = [];
+  for (const raw of rawBranches) {
+    const norm = normalizeGitBranchName(raw);
+    if (!norm) {
+      throw new Error(`invalid git target branch "${raw}"`);
+    }
+    if (!branches.includes(norm)) branches.push(norm);
+  }
+  const allowPush = input.allowPush === true;
+  if (allowPush && branches.length === 0) {
+    throw new Error('git allowPush requires at least one targetBranch');
+  }
+  const remotes: string[] = [];
+  for (const raw of input.pushRemotes ?? []) {
+    const norm = normalizeGitRemoteName(raw);
+    if (!norm) {
+      throw new Error(`invalid git remote "${raw}"`);
+    }
+    if (!remotes.includes(norm)) remotes.push(norm);
+  }
+  if (branches.length === 0 && !allowPush && remotes.length === 0) return undefined;
+  return {
+    targetBranches: branches,
+    ...(allowPush ? { allowPush: true } : {}),
+    ...(remotes.length > 0 ? { pushRemotes: remotes } : {}),
+  };
+}
+
 function coversRoot(targetRoot: string, grantRoots: readonly string[], P: typeof path.posix): boolean {
   return grantRoots.some((r) => inside(targetRoot, r, P));
 }
@@ -140,6 +211,7 @@ export class PluginWorkspaceGrantStore {
     if (agents.length > 0 && purposes.length === 0) {
       throw new Error('approveScopeGrant requires at least one purpose when agents are granted');
     }
+    const git = normalizeScopeGitGrant(input.git);
     const grant: WorkspaceScopeGrant = {
       grantId,
       pluginId: input.pluginId,
@@ -148,6 +220,7 @@ export class PluginWorkspaceGrantStore {
       roots,
       ...(agents.length > 0 ? { agents } : {}),
       ...(purposes.length > 0 ? { purposes } : {}),
+      ...(git ? { git } : {}),
       commandHashes: {
         prepare: hashList(input.commands?.prepare),
         check: hashList(input.commands?.check),
@@ -465,6 +538,111 @@ export class PluginWorkspaceGrantStore {
     this.assertCommandAgainstAnyScopeGrant({ ...input, kind: input.kind });
   }
 
+  assertGitWriteAllowed(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly grantId?: string;
+    readonly targetBranch?: string;
+    readonly requirePush?: boolean;
+    readonly remote?: string;
+    readonly P: typeof path.posix;
+  }): WorkspaceScopeGrant {
+    if (input.grantId) {
+      this.assertScopeRootAllowed(input.pluginId, input.host, input.root, input.grantId, input.P);
+      const grant = this.scopes.get(input.grantId)!;
+      this.assertGrantCoversGitWrite(grant, input);
+      return grant;
+    }
+    return this.assertAnyGrantCoversGitWrite(input);
+  }
+
+  private assertGrantCoversGitWrite(
+    grant: WorkspaceScopeGrant,
+    input: {
+      readonly targetBranch?: string;
+      readonly requirePush?: boolean;
+      readonly remote?: string;
+    }
+  ): void {
+    const git = grant.git;
+    if (!git || git.targetBranches.length === 0) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git write is not authorized in grant "${grant.grantId}"`,
+        { reason: 'git_write_not_granted', grantId: grant.grantId, holdScope: 'task' }
+      );
+    }
+    if (input.targetBranch !== undefined) {
+      const branch = normalizeGitBranchName(input.targetBranch);
+      if (!branch || !git.targetBranches.includes(branch)) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git target branch "${input.targetBranch}" is not authorized in grant "${grant.grantId}"`,
+          { reason: 'git_ref_not_granted', branch: input.targetBranch, grantId: grant.grantId, holdScope: 'task' }
+        );
+      }
+    }
+    if (input.requirePush) {
+      if (!git.allowPush) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git push is not authorized in grant "${grant.grantId}"`,
+          { reason: 'git_push_not_granted', grantId: grant.grantId, holdScope: 'task' }
+        );
+      }
+      const allowedRemotes = git.pushRemotes?.length ? git.pushRemotes : ['origin'];
+      const remote = input.remote ? normalizeGitRemoteName(input.remote) : null;
+      if (!remote || !allowedRemotes.includes(remote)) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git push remote "${input.remote ?? ''}" is not authorized in grant "${grant.grantId}"`,
+          { reason: 'git_remote_not_granted', remote: input.remote ?? '', grantId: grant.grantId, holdScope: 'task' }
+        );
+      }
+    }
+  }
+
+  private assertAnyGrantCoversGitWrite(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly targetBranch?: string;
+    readonly requirePush?: boolean;
+    readonly remote?: string;
+    readonly P: typeof path.posix;
+  }): WorkspaceScopeGrant {
+    let sawRevoked = false;
+    let lastErr: PluginRpcError | undefined;
+    for (const grant of this.scopes.values()) {
+      if (grant.pluginId !== input.pluginId || grant.host !== input.host) continue;
+      if (!coversRoot(input.root, grant.roots, input.P)) continue;
+      if (grant.revokedAt !== undefined) {
+        sawRevoked = true;
+        continue;
+      }
+      try {
+        this.assertGrantCoversGitWrite(grant, input);
+        return grant;
+      } catch (err) {
+        if (err instanceof PluginRpcError) lastErr = err;
+      }
+    }
+    if (lastErr) throw lastErr;
+    if (sawRevoked) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'workspace grant for git write has been revoked',
+        { reason: 'grant_revoked', holdScope: 'task' }
+      );
+    }
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      'git write is not authorized in this workspace',
+      { reason: 'git_write_not_granted', holdScope: 'task' }
+    );
+  }
+
   private assertDeployAllowed(input: {
     readonly pluginId: string;
     readonly host: string;
@@ -600,10 +778,19 @@ export class PluginWorkspaceGrantStore {
       if (!s?.grantId || !s.pluginId || !s.host || s.approvedBy !== 'human') continue;
       const agents = Array.isArray(s.agents) ? uniqueStrings(s.agents.filter((a): a is string => typeof a === 'string')) : [];
       const purposes = Array.isArray(s.purposes) ? uniqueStrings(s.purposes.filter((p): p is string => typeof p === 'string')) : [];
+      let git: WorkspaceScopeGitGrant | undefined;
+      if (s.git && typeof s.git === 'object') {
+        try {
+          git = normalizeScopeGitGrant(s.git);
+        } catch {
+          git = undefined;
+        }
+      }
       this.scopes.set(s.grantId, {
         ...s,
         ...(agents.length > 0 ? { agents } : {}),
         ...(purposes.length > 0 ? { purposes } : {}),
+        ...(git ? { git } : {}),
       });
     }
   }

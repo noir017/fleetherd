@@ -8,7 +8,12 @@ import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import { ApiError } from '../../services/api.js';
 import type { GatewayPluginsShellState } from './shell-state.js';
-import { GATEWAY_PLUGIN_VIEW_EDITOR_KIND, type GatewayPluginsPluginDeps } from './types.js';
+import {
+  GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
+  type GatewayPluginViewEditorInput,
+  type GatewayPluginsPluginDeps,
+} from './types.js';
+import { openPluginView, pluginViewPanelId } from './view-placement.js';
 
 const ENTRY_ID_PREFIX = 'gw-plugin-entry:';
 const ACTIVITY_ORDER_BASE = 110;
@@ -275,7 +280,7 @@ export class GatewayPluginEntriesController implements Disposable {
     }
 
     if (entry.view && !entry.action) {
-      this._ctx.editors.open(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, {
+      await this._openView({
         plugin: entry.pluginId,
         view: entry.view,
         title: truncateEntryText(resolveTopicTitle(entry, target?.topicId), MAX_EDITOR_TITLE),
@@ -304,7 +309,7 @@ export class GatewayPluginEntriesController implements Disposable {
         return;
       }
       if (res.openView) {
-        this._ctx.editors.open(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, {
+        await this._openView({
           plugin: res.openView.plugin,
           view: res.openView.view,
           title: truncateEntryText(res.openView.title, MAX_EDITOR_TITLE),
@@ -317,6 +322,19 @@ export class GatewayPluginEntriesController implements Disposable {
     } catch (err) {
       const info = extractApiErrorInfo(err);
       this._handleActionFailure(info.code, info.error);
+    }
+  }
+
+  private async _openView(input: GatewayPluginViewEditorInput): Promise<void> {
+    if (this._deps.placement) {
+      this._deps.placement.openView(input);
+      return;
+    }
+    try {
+      await openPluginView(this._ctx, input);
+    } catch {
+      if (this._disposed) return;
+      this._ctx.editors.open(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, input, { id: pluginViewPanelId(input) });
     }
   }
 

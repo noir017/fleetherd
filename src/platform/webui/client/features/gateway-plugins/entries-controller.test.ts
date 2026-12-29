@@ -16,6 +16,7 @@ import { GatewayPluginEntriesController, truncateEntryText } from './entries-con
 import { GatewayPluginsShellState } from './shell-state.js';
 import { GatewayPluginsStore } from './store.js';
 import { GATEWAY_PLUGIN_VIEW_EDITOR_KIND } from './types.js';
+import { CMD_GATEWAY_PLUGINS_OPEN_VIEW } from './view-placement.js';
 
 function makePlugin(overrides: Partial<GatewayPluginListItem> = {}): GatewayPluginListItem {
   return {
@@ -437,5 +438,63 @@ describe('GatewayPluginEntriesController (R01-1)', () => {
 
     header.dispose();
     els.toolsHost.remove();
+  });
+
+  it('routes entry view opens through CMD_GATEWAY_PLUGINS_OPEN_VIEW when registered (A2c placement)', async () => {
+    const resolved: GatewayPluginResolvedEntry[] = [
+      {
+        pluginId: 'demo',
+        id: 'board',
+        where: 'activity',
+        title: 'Board',
+        icon: 'plug',
+        show: 'always',
+        visible: true,
+        badge: null,
+        view: 'board',
+      },
+      {
+        pluginId: 'demo',
+        id: 'inspect',
+        where: 'topic-tool',
+        title: 'Inspect',
+        icon: 'search',
+        show: 'always',
+        visible: true,
+        badge: null,
+        action: 'inspect',
+      },
+    ];
+    const h = createHarness({
+      get: async () => ({ ok: true, entries: resolved }),
+      post: async () => ({
+        ok: true,
+        openView: { plugin: 'demo', view: 'inspector', title: 'Inspector', topic: '11111111', params: { tab: 'log' } },
+      }),
+    });
+    const placed: unknown[] = [];
+    h.registry.registerCommand(CMD_GATEWAY_PLUGINS_OPEN_VIEW, (req: unknown) => {
+      placed.push(req);
+    });
+
+    h.shellState.setPlugins([makePlugin()]);
+    await flush();
+
+    const activities = h.registry.listActivities();
+    activities[0]!.onClick?.();
+    await flush();
+
+    const topicA = { id: '11111111', title: 'A', running: false, live: true, lastAt: 1 };
+    const tools = h.registry.listAvailableTopicTools(topicA);
+    tools[0]!.onClick?.(topicA);
+    await flush();
+
+    expect(placed).toEqual([
+      { plugin: 'demo', view: 'board', title: 'Board' },
+      { plugin: 'demo', view: 'inspector', title: 'Inspector', topic: '11111111', params: { tab: 'log' } },
+    ]);
+    expect(h.openedEditors).toHaveLength(0);
+
+    h.controller.dispose();
   });
 });

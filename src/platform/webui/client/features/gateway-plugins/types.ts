@@ -4,6 +4,7 @@ import type { ViewContribution } from '../../plugins/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import type { GatewayPluginDetail, GatewayPluginListItem } from '../../../../workbench.js';
 import type { GatewayPluginsShellState } from './shell-state.js';
+import type { PluginViewDockAdapter, PluginViewPlacementController } from './view-placement.js';
 
 export type GatewayPluginPanelComponent = ReturnType<ViewContribution['component']>;
 export type GatewayPluginPanelInitContext = Parameters<GatewayPluginPanelComponent['init']>[1];
@@ -46,6 +47,8 @@ export interface GatewayPluginsPluginDeps {
   readonly isDesktop?: () => boolean;
   readonly sections?: readonly GatewayPluginPageSection[];
   readonly heartbeatMs?: number;
+  readonly dock?: PluginViewDockAdapter;
+  readonly placement?: PluginViewPlacementController;
   readonly notify?: (message: string) => void;
 }
 

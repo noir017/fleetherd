@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -27,10 +28,13 @@ type Options struct {
 
 // Store owns the plugin's isolated SQLite database.
 type Store struct {
-	db      *sql.DB
-	dataDir string
-	dbPath  string
-	now     func() time.Time
+	db              *sql.DB
+	dataDir         string
+	dbPath          string
+	now             func() time.Time
+	changeMu        sync.RWMutex
+	nextListenerID  int
+	changeListeners map[int]func()
 }
 
 // Open initializes the isolated SQLite database inside dataDir/store/iteration.db.
@@ -148,6 +152,49 @@ func (s *Store) DataDir() string { return s.dataDir }
 // NowMs returns the current timestamp in Unix milliseconds using the store's clock.
 func (s *Store) NowMs() int64 { return s.now().UnixMilli() }
 
+// TodayDayKey returns the current UTC calendar date (YYYY-MM-DD) using the store's clock.
+func (s *Store) TodayDayKey() string { return s.now().UTC().Format("2006-01-02") }
+
+// OnChange registers a listener invoked after any committed write transaction.
+// Calling the returned function unregisters the listener.
+func (s *Store) OnChange(fn func()) func() {
+	if s == nil || fn == nil {
+		return func() {}
+	}
+	s.changeMu.Lock()
+	if s.changeListeners == nil {
+		s.changeListeners = make(map[int]func())
+	}
+	s.nextListenerID++
+	id := s.nextListenerID
+	s.changeListeners[id] = fn
+	s.changeMu.Unlock()
+	return func() {
+		s.changeMu.Lock()
+		delete(s.changeListeners, id)
+		s.changeMu.Unlock()
+	}
+}
+
+func (s *Store) notifyChange() {
+	if s == nil {
+		return
+	}
+	s.changeMu.RLock()
+	if len(s.changeListeners) == 0 {
+		s.changeMu.RUnlock()
+		return
+	}
+	fns := make([]func(), 0, len(s.changeListeners))
+	for _, fn := range s.changeListeners {
+		fns = append(fns, fn)
+	}
+	s.changeMu.RUnlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
 // Close closes the underlying SQLite database connection.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
@@ -177,6 +224,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(tx *sql.Tx) error) (err erro
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}
+	s.notifyChange()
 	return nil
 }
 

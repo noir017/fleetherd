@@ -12,8 +12,12 @@ import type {
   WebviewCallOptions,
   WebviewClient,
   WebviewContext,
+  WebviewDownloadOptions,
+  WebviewDownloadResult,
   WebviewEventMap,
   WebviewMethodMap,
+  WebviewStream,
+  WebviewStreamOpenOptions,
   WebviewTheme,
   WindowLike,
 } from './types.js';
@@ -24,6 +28,15 @@ interface PendingCall {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   cleanup: () => void;
+}
+
+interface ActiveStreamHandle {
+  readonly id: string;
+  readonly maxBytes?: number;
+  readonly maxFrameBytes: number;
+  closed: boolean;
+  readonly dataListeners: Set<(data: Uint8Array) => void>;
+  readonly closeListeners: Set<(reason: string) => void>;
 }
 
 interface ParsedInit {
@@ -87,6 +100,8 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
   private _closed = false;
   private _nextId = 1;
   private readonly _pending = new Map<number, PendingCall>();
+  private readonly _pendingStreams = new Map<number, PendingCall>();
+  private readonly _streams = new Map<string, ActiveStreamHandle>();
   private readonly _eventListeners = new Map<string, Set<(data: unknown) => void>>();
   private readonly _themeListeners = new Set<(theme: WebviewTheme) => void>();
   private readonly _localeListeners = new Set<(locale: string) => void>();
@@ -94,6 +109,7 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
   private readonly _missedListeners = new Set<() => void>();
   private readonly _closeListeners = new Set<(reason: string) => void>();
   private readonly _onPageHide: () => void;
+  private readonly _onKeyDown: (ev: Event) => void;
 
   constructor(
     port: MessagePortLike,
@@ -134,7 +150,13 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     this._onPageHide = () => {
       this._terminate('pagehide');
     };
+    this._onKeyDown = (rawEv: Event) => {
+      const ev = rawEv as { readonly key?: unknown; readonly defaultPrevented?: unknown; readonly isComposing?: unknown };
+      if (ev.key !== 'Escape' || ev.defaultPrevented || ev.isComposing) return;
+      this._safePost({ type: 'exitFullscreen' });
+    };
     this._win.addEventListener('pagehide', this._onPageHide);
+    this._win.addEventListener('keydown', this._onKeyDown);
 
     this._safePost({ type: 'ready' });
   }
@@ -286,6 +308,141 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     };
   }
 
+  openStream(purpose: string, options?: WebviewStreamOpenOptions): Promise<WebviewStream> {
+    return this._requestStreamOpen(purpose, 'duplex', options).then((res) => {
+      const handle: ActiveStreamHandle = {
+        id: res.streamId,
+        ...(res.maxBytes !== undefined ? { maxBytes: res.maxBytes } : {}),
+        maxFrameBytes: res.maxFrameBytes,
+        closed: false,
+        dataListeners: new Set(),
+        closeListeners: new Set(),
+      };
+      this._streams.set(handle.id, handle);
+      const isClosed = (): boolean => handle.closed || this._closed;
+      const sendFrame = (data: ArrayBuffer | Uint8Array): void => {
+        if (handle.closed || this._closed || !this._port) {
+          throw new WebviewBridgeError('closed', 'Stream is closed.');
+        }
+        let buf: ArrayBuffer;
+        if (data instanceof ArrayBuffer) {
+          buf = data;
+        } else if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) {
+          buf = data.buffer as ArrayBuffer;
+        } else {
+          buf = data.slice().buffer as ArrayBuffer;
+        }
+        if (buf.byteLength > handle.maxFrameBytes) {
+          throw new WebviewBridgeError(
+            'invalid_request',
+            `Frame exceeds maxFrameBytes (${buf.byteLength} > ${handle.maxFrameBytes}).`,
+          );
+        }
+        this._port.postMessage({ type: 'streamSend', streamId: handle.id, data: buf }, [buf]);
+      };
+      const closeStream = (reason = 'closed'): void => {
+        if (handle.closed) return;
+        handle.closed = true;
+        this._streams.delete(handle.id);
+        this._safePost({ type: 'streamClose', streamId: handle.id, reason });
+        for (const cb of [...handle.closeListeners]) cb(reason);
+      };
+      return {
+        get id() {
+          return handle.id;
+        },
+        get maxBytes() {
+          return handle.maxBytes;
+        },
+        get maxFrameBytes() {
+          return handle.maxFrameBytes;
+        },
+        get closed() {
+          return isClosed();
+        },
+        send(data: ArrayBuffer | Uint8Array): void {
+          sendFrame(data);
+        },
+        onData(handler: (data: Uint8Array) => void): Unsubscribe {
+          handle.dataListeners.add(handler);
+          return () => {
+            handle.dataListeners.delete(handler);
+          };
+        },
+        onClose(handler: (reason: string) => void): Unsubscribe {
+          handle.closeListeners.add(handler);
+          return () => {
+            handle.closeListeners.delete(handler);
+          };
+        },
+        close(reason = 'closed'): void {
+          closeStream(reason);
+        },
+      };
+    });
+  }
+
+  downloadFile(purpose: string, options?: WebviewDownloadOptions): Promise<WebviewDownloadResult> {
+    return this._requestStreamOpen(purpose, 'download', options).then((res) => ({
+      streamId: res.streamId,
+      ...(res.filename !== undefined ? { filename: res.filename } : {}),
+      ...(res.maxBytes !== undefined ? { maxBytes: res.maxBytes } : {}),
+    }));
+  }
+
+  private _requestStreamOpen(
+    purpose: string,
+    mode: 'duplex' | 'download',
+    options?: WebviewStreamOpenOptions,
+  ): Promise<{ streamId: string; maxBytes?: number; maxFrameBytes: number; filename?: string }> {
+    if (this._closed || !this._port) {
+      return Promise.reject(new WebviewBridgeError('closed', 'Webview bridge is closed.'));
+    }
+    if (options?.signal?.aborted) {
+      return Promise.reject(new WebviewBridgeError('aborted', 'Stream open aborted.'));
+    }
+    const id = this._nextId++;
+    return new Promise((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        if (!this._pendingStreams.delete(id)) return;
+        cleanup();
+        reject(new WebviewBridgeError('aborted', 'Stream open aborted.'));
+      };
+      const cleanup = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        options?.signal?.removeEventListener('abort', onAbort);
+      };
+      if (options?.signal) {
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      if (typeof options?.timeoutMs === 'number' && options.timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (!this._pendingStreams.delete(id)) return;
+          cleanup();
+          reject(new WebviewBridgeError('timeout', `Stream open timed out after ${options.timeoutMs}ms.`));
+        }, Math.floor(options.timeoutMs));
+      }
+      this._pendingStreams.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        cleanup,
+      });
+      this._safePost({
+        type: 'streamOpen',
+        id,
+        purpose,
+        mode,
+        ...(options?.params !== undefined ? { params: options.params } : {}),
+        ...(options?.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
+        ...(options?.dropPolicy !== undefined ? { dropPolicy: options.dropPolicy } : {}),
+      });
+    });
+  }
+
   close(): void {
     if (this._closed) return;
     this._safePost({ type: 'close' });
@@ -314,6 +471,7 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     if (this._closed) return;
     this._closed = true;
     this._win.removeEventListener('pagehide', this._onPageHide);
+    this._win.removeEventListener('keydown', this._onKeyDown);
     const port = this._port;
     this._port = null;
     if (port) {
@@ -334,6 +492,19 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
       entry.cleanup();
       entry.reject(err);
     }
+    const pendingStreams = [...this._pendingStreams.values()];
+    this._pendingStreams.clear();
+    for (const entry of pendingStreams) {
+      entry.cleanup();
+      entry.reject(err);
+    }
+    const openStreams = [...this._streams.values()];
+    this._streams.clear();
+    for (const st of openStreams) {
+      if (st.closed) continue;
+      st.closed = true;
+      for (const cb of [...st.closeListeners]) cb(reason);
+    }
     for (const cb of [...this._closeListeners]) {
       cb(reason);
     }
@@ -345,6 +516,15 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     switch (msg.type) {
       case 'callResult':
         this._handleCallResult(msg);
+        return;
+      case 'streamOpenResult':
+        this._handleStreamOpenResult(msg);
+        return;
+      case 'streamData':
+        this._handleStreamData(msg);
+        return;
+      case 'streamClose':
+        this._handleStreamClose(msg);
         return;
       case 'event':
         this._handleEvent(msg);
@@ -390,6 +570,64 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
         data: errObj.data,
       }),
     );
+  }
+
+  private _handleStreamOpenResult(msg: Record<string, unknown>): void {
+    const id = typeof msg.id === 'number' ? msg.id : Number(msg.id);
+    if (!Number.isFinite(id)) return;
+    const pending = this._pendingStreams.get(id);
+    if (!pending) return;
+    this._pendingStreams.delete(id);
+    pending.cleanup();
+    if (msg.ok === true && typeof msg.streamId === 'string') {
+      pending.resolve({
+        streamId: msg.streamId,
+        ...(typeof msg.maxBytes === 'number' ? { maxBytes: msg.maxBytes } : {}),
+        maxFrameBytes: typeof msg.maxFrameBytes === 'number' ? msg.maxFrameBytes : 16 * 1024 * 1024,
+        ...(typeof msg.filename === 'string' ? { filename: msg.filename } : {}),
+      });
+      return;
+    }
+    const errObj =
+      msg.error && typeof msg.error === 'object' ? (msg.error as Record<string, unknown>) : {};
+    const code = typeof errObj.code === 'string' && errObj.code ? errObj.code : 'stream_error';
+    const message =
+      typeof errObj.message === 'string' && errObj.message ? errObj.message : 'Failed to open stream.';
+    pending.reject(
+      new WebviewBridgeError(code, message, {
+        status: typeof errObj.status === 'number' ? errObj.status : undefined,
+        rpcCode: typeof errObj.rpcCode === 'number' ? errObj.rpcCode : undefined,
+        data: errObj.data,
+      }),
+    );
+  }
+
+  private _handleStreamData(msg: Record<string, unknown>): void {
+    const streamId = typeof msg.streamId === 'string' ? msg.streamId : '';
+    const handle = this._streams.get(streamId);
+    if (!handle || handle.closed) return;
+    let bytes: Uint8Array | null = null;
+    if (msg.data instanceof ArrayBuffer) {
+      bytes = new Uint8Array(msg.data);
+    } else if (ArrayBuffer.isView(msg.data)) {
+      bytes = new Uint8Array(msg.data.buffer, msg.data.byteOffset, msg.data.byteLength);
+    }
+    if (!bytes) return;
+    for (const cb of [...handle.dataListeners]) {
+      cb(bytes);
+    }
+  }
+
+  private _handleStreamClose(msg: Record<string, unknown>): void {
+    const streamId = typeof msg.streamId === 'string' ? msg.streamId : '';
+    const handle = this._streams.get(streamId);
+    if (!handle || handle.closed) return;
+    handle.closed = true;
+    this._streams.delete(streamId);
+    const reason = typeof msg.reason === 'string' && msg.reason ? msg.reason : 'closed';
+    for (const cb of [...handle.closeListeners]) {
+      cb(reason);
+    }
   }
 
   private _handleEvent(msg: Record<string, unknown>): void {
