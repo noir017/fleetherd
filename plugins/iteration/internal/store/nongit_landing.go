@@ -295,8 +295,8 @@ func (s *Store) GetSessionCollapsePolicy(ctx context.Context, iterationID string
 }
 
 func (s *Store) UpsertSessionCollapseState(ctx context.Context, st SessionCollapseState) (SessionCollapseState, error) {
-	if strings.TrimSpace(st.IterationID) == "" || strings.TrimSpace(st.TaskID) == "" || st.AttemptNo <= 0 {
-		return SessionCollapseState{}, fmt.Errorf("%w: iterationId, taskId, and positive attemptNo are required", domain.ErrInvalidInput)
+	if strings.TrimSpace(st.IterationID) == "" || strings.TrimSpace(st.TaskID) == "" || st.AttemptNo == 0 {
+		return SessionCollapseState{}, fmt.Errorf("%w: iterationId, taskId, and non-zero attemptNo are required", domain.ErrInvalidInput)
 	}
 	now := s.now().UnixMilli()
 	if st.UpdatedAt == 0 {
@@ -432,4 +432,46 @@ func scanSessionCollapseState(sc interface{ Scan(dest ...any) error }) (SessionC
 	st.GatewayClosed = gwClosed != 0
 	st.SidebarCollapsePendingGatewayAPI = sidebarPending != 0
 	return st, nil
+}
+
+// ListUnscheduledTerminalVerificationRuns returns terminal verification runs with a topicId
+// that do not yet have a corresponding session_collapse_states row (keyed by attempt_no = -verification_no).
+func (s *Store) ListUnscheduledTerminalVerificationRuns(ctx context.Context, iterationID string) ([]VerificationRun, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	base := `
+		SELECT v.iteration_id, v.task_id, v.verification_no, v.attempt_no, v.topic_id,
+		       v.outcome, v.control_status, v.finished_at
+		FROM verification_runs v
+		LEFT JOIN session_collapse_states s
+		  ON s.iteration_id = v.iteration_id
+		 AND s.task_id = v.task_id
+		 AND s.attempt_no = -v.verification_no
+		WHERE s.iteration_id IS NULL
+		  AND v.topic_id != ''
+		  AND v.outcome IN ('passed', 'rejected', 'invalidated')
+		  AND v.control_status != 'taken_over'
+	`
+	if strings.TrimSpace(iterationID) != "" {
+		rows, err = s.db.QueryContext(ctx, base+` AND v.iteration_id = ? ORDER BY v.finished_at ASC`, strings.TrimSpace(iterationID))
+	} else {
+		rows, err = s.db.QueryContext(ctx, base+` ORDER BY v.finished_at ASC`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VerificationRun
+	for rows.Next() {
+		var r VerificationRun
+		var outcome string
+		if err := rows.Scan(&r.IterationID, &r.TaskID, &r.VerificationNo, &r.AttemptNo, &r.TopicID, &outcome, &r.ControlStatus, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		r.Outcome = VerificationOutcome(outcome)
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

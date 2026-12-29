@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -37,6 +38,9 @@ type Manager struct {
 
 	// locks queues landings by host, repository and target branch; other repositories do not wait.
 	locks keylock.Locks
+
+	triesMu sync.Mutex
+	tries   map[string]fallbackTry // by iteration
 }
 
 func NewManager(deps Dependencies) *Manager {

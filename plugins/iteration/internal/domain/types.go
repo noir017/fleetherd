@@ -137,9 +137,9 @@ func AllTaskStatuses() []TaskStatus {
 // without human intervention and therefore must appear in the pending-decisions inbox.
 func TaskStatusNeedsHuman(s TaskStatus) bool {
 	switch s {
-	case TaskPendingApproval, TaskPendingAccept, TaskFailed, TaskBlocked, TaskReopened:
+	case TaskPendingApproval, TaskPendingAccept, TaskFailed, TaskBlocked:
 		return true
-	case TaskQueued, TaskRunning, TaskVerifying, TaskAccepted, TaskSkipped, TaskCancelled:
+	case TaskQueued, TaskRunning, TaskVerifying, TaskReopened, TaskAccepted, TaskSkipped, TaskCancelled:
 		return false
 	default:
 		return false

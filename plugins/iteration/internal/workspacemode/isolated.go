@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
 func (m *Manager) fileOpsClient() (workspaceclient.FileOpsClient, error) {
@@ -285,6 +287,9 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 
 	removedFiles, removedDirs := 0, 0
 	if st.Exists {
+		if wsRec.Host == "local" && strings.TrimSpace(wsRec.WorkDirAbs) != "" {
+			worktree.MakeLocalTreeWritable(filepath.Join(wsRec.WorkDirAbs, worktree.StagedInputsRel))
+		}
 		rf, rd, err := removeDirRecursive(ctx, fc, openedBase.WorkspaceRef, openedBase.Host, wsRec.WorkDirRel)
 		if err != nil {
 			return CleanupResult{}, fmt.Errorf("remove isolated dir %q: %w", wsRec.WorkDirRel, err)

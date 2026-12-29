@@ -21,11 +21,12 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/ingest"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/planner"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 const (
@@ -206,12 +207,12 @@ type d1bTemplateOption struct {
 }
 
 type d1bAgentOption struct {
-	AgentID            string                               `json:"agentId"`
-	Host               string                               `json:"host,omitempty"`
-	HostStatus         gatewayplugin.AgentHostStatus        `json:"hostStatus"`
-	Availability       gatewayplugin.AgentAvailabilityStatus `json:"availability"`
+	AgentID            string                                 `json:"agentId"`
+	Host               string                                 `json:"host,omitempty"`
+	HostStatus         gatewayplugin.AgentHostStatus          `json:"hostStatus"`
+	Availability       gatewayplugin.AgentAvailabilityStatus  `json:"availability"`
 	UnavailableReasons []gatewayplugin.AgentUnavailableReason `json:"unavailableReasons,omitempty"`
-	QuotaStatus        gatewayplugin.AgentQuotaStatus       `json:"quotaStatus"`
+	QuotaStatus        gatewayplugin.AgentQuotaStatus         `json:"quotaStatus"`
 }
 
 type d1bParsedTask struct {
@@ -233,10 +234,10 @@ type d1bParseError struct {
 }
 
 type d1bParseResult struct {
-	Valid  bool             `json:"valid"`
-	Tasks  []d1bParsedTask  `json:"tasks"`
-	Edges  []dag.EdgeInput  `json:"edges"`
-	Errors []d1bParseError  `json:"errors"`
+	Valid  bool            `json:"valid"`
+	Tasks  []d1bParsedTask `json:"tasks"`
+	Edges  []dag.EdgeInput `json:"edges"`
+	Errors []d1bParseError `json:"errors"`
 }
 
 type d1bRoleCandidateInput struct {
@@ -325,13 +326,13 @@ type d1bPreviewSummary struct {
 }
 
 type d1bPreviewResult struct {
-	Valid           bool                 `json:"valid"`
-	Issues          []d1bValidationIssue `json:"issues"`
-	Parsed          d1bParseResult       `json:"parsed"`
-	Summary         d1bPreviewSummary    `json:"summary"`
-	RequiresReauth  []string             `json:"requiresReauth"`
-	NoReauthNeeded  []string             `json:"noReauthNeeded"`
-	BaselineImpact  *d1bReauthImpact     `json:"baselineImpact,omitempty"`
+	Valid          bool                 `json:"valid"`
+	Issues         []d1bValidationIssue `json:"issues"`
+	Parsed         d1bParseResult       `json:"parsed"`
+	Summary        d1bPreviewSummary    `json:"summary"`
+	RequiresReauth []string             `json:"requiresReauth"`
+	NoReauthNeeded []string             `json:"noReauthNeeded"`
+	BaselineImpact *d1bReauthImpact     `json:"baselineImpact,omitempty"`
 }
 
 var (
@@ -646,6 +647,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 	if err != nil {
 		return nil, err
 	}
+	parentTopicID := a.ensureIterationPrimaryTopic(ctx, iterID, preview.Summary.Title, preview.Summary.Directory, roleCfg, agentIDs)
 	dispatchCfg := store.DispatchConfig{
 		IterationID:       iterID,
 		Host:              preview.Summary.Host,
@@ -653,6 +655,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		RepoRoot:          preview.Summary.Directory,
 		BaseRef:           preview.Summary.TargetBranch,
 		UseWorktree:       preview.Summary.WorkspaceMode == d1bWorkspaceWorktree,
+		ParentTopicID:     parentTopicID,
 		GrantID:           grantRes.Grant.GrantID,
 		ScopeID:           iterID,
 		Purpose:           domain.PurposeWork,
@@ -691,13 +694,60 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 	})
 
 	return map[string]any{
-		"iterationId":     updated.ID,
-		"grantId":         grantRes.Grant.GrantID,
-		"status":          string(updated.Status),
-		"taskCount":       preview.Summary.TaskCount,
-		"revision":        a.viewHub().Revision(),
-		"latestSeq":       latestSeq,
+		"iterationId": updated.ID,
+		"grantId":     grantRes.Grant.GrantID,
+		"status":      string(updated.Status),
+		"taskCount":   preview.Summary.TaskCount,
+		"revision":    a.viewHub().Revision(),
+		"latestSeq":   latestSeq,
 	}, nil
+}
+
+func (a *App) ensureIterationPrimaryTopic(ctx context.Context, iterID, title, cwd string, roleCfg roles.Config, fallbackAgents []string) string {
+	p := a.Plugin()
+	if p == nil {
+		return ""
+	}
+	var agentID, model, effort string
+	var tools []string
+	if len(roleCfg.Manager) > 0 && strings.TrimSpace(roleCfg.Manager[0].AgentID) != "" {
+		cand := roleCfg.Manager[0]
+		agentID = strings.TrimSpace(cand.AgentID)
+		model = strings.TrimSpace(cand.Model)
+		effort = strings.TrimSpace(cand.Thinking)
+		tools = append([]string(nil), planner.BoundManagerTools...)
+	} else if len(roleCfg.Worker) > 0 && strings.TrimSpace(roleCfg.Worker[0].AgentID) != "" {
+		cand := roleCfg.Worker[0]
+		agentID = strings.TrimSpace(cand.AgentID)
+		model = strings.TrimSpace(cand.Model)
+		effort = strings.TrimSpace(cand.Thinking)
+	} else {
+		for _, id := range fallbackAgents {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				agentID = trimmed
+				break
+			}
+		}
+	}
+	if agentID == "" {
+		return ""
+	}
+	ensured, err := p.EnsureTopic(ctx, gatewayplugin.EnsureTopicParams{
+		OperationID: "manager-ensure:" + iterID,
+		Key:         planner.PrimaryTopicKey(iterID),
+		Role:        gatewayplugin.ManagedTopicRolePrimary,
+		AgentID:     agentID,
+		Title:       fmt.Sprintf("Iteration: %s", strings.TrimSpace(title)),
+		Cwd:         strings.TrimSpace(cwd),
+		Model:       model,
+		Effort:      effort,
+		Tools:       tools,
+	})
+	if err != nil {
+		a.logSweepError("ensure_primary_topic "+iterID, err)
+		return ""
+	}
+	return strings.TrimSpace(ensured.Topic.TopicID)
 }
 
 func generateIterationID() string {

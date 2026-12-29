@@ -10,9 +10,10 @@ import (
 )
 
 const (
+	// WorktreeStatusCreating is written before git is asked, so that a crash in between leaves something to clean up by.
+	WorktreeStatusCreating  = "creating"
 	WorktreeStatusActive    = "active"
 	WorktreeStatusReclaimed = "reclaimed"
-	WorktreeStatusFailed    = "failed"
 )
 
 type TaskWorktree struct {
@@ -132,6 +133,21 @@ func (s *Store) ListWorktrees(ctx context.Context, iterationID string) ([]TaskWo
 	return out, nil
 }
 
+func (s *Store) MarkWorktreeActive(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE task_worktrees SET status = ?, updated_at = ? WHERE id = ?`,
+		WorktreeStatusActive, s.now().UnixMilli(), id); err != nil {
+		return fmt.Errorf("mark worktree active: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) DeleteWorktree(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM task_worktrees WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete worktree: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) MarkWorktreeReclaimed(ctx context.Context, id string) (TaskWorktree, error) {
 	now := s.now().UnixMilli()
 	res, err := s.db.ExecContext(ctx, `
@@ -175,22 +191,28 @@ func scanWorktree(sc rowScanner) (TaskWorktree, error) {
 	return wt, nil
 }
 
-// ListReclaimableWorktrees returns the worktrees, of any iteration, whose task has been landed and accepted since.
+// ListReclaimableWorktrees returns the worktrees, of any iteration, nobody will use again: those of tasks that were
+// landed and accepted since, and those a crash left behind before any session was there to work in them.
 func (s *Store) ListReclaimableWorktrees(ctx context.Context) ([]TaskWorktree, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT w.id, w.iteration_id, w.task_id, w.attempt_no, w.host, w.repo_root,
 		       w.worktree_rel, w.worktree_abs, w.branch, w.base_ref, w.base_commit,
 		       w.status, w.created_at, w.updated_at, w.reclaimed_at
 		FROM task_worktrees w
-		JOIN tasks t ON t.iteration_id = w.iteration_id AND t.id = w.task_id AND t.status = 'accepted'
+		JOIN tasks t ON t.iteration_id = w.iteration_id AND t.id = w.task_id
 		LEFT JOIN landing_configs c ON c.iteration_id = w.iteration_id
-		WHERE w.status = ? AND COALESCE(c.reclaim_task_worktree, 1) = 1
+		WHERE w.status = ? AND t.status = 'accepted' AND COALESCE(c.reclaim_task_worktree, 1) = 1
 		  AND EXISTS (
 		    SELECT 1 FROM landing_runs l
 		    WHERE l.iteration_id = w.iteration_id AND l.task_id = w.task_id AND l.state = 'landed' AND l.attempt_no >= w.attempt_no
 		  )
+		OR w.status IN (?, ?) AND (t.current_attempt > w.attempt_no OR t.status IN ('accepted', 'cancelled', 'skipped'))
+		  AND NOT EXISTS (
+		    SELECT 1 FROM attempt_sessions s
+		    WHERE s.iteration_id = w.iteration_id AND s.task_id = w.task_id AND s.attempt_no = w.attempt_no AND s.cwd != ''
+		  )
 		ORDER BY w.created_at ASC, w.id ASC
-	`, WorktreeStatusActive)
+	`, WorktreeStatusActive, WorktreeStatusActive, WorktreeStatusCreating)
 	if err != nil {
 		return nil, fmt.Errorf("list reclaimable worktrees: %w", err)
 	}

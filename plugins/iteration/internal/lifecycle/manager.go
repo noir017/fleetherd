@@ -1258,7 +1258,7 @@ func (m *Manager) executeTerminateLocked(
 		wts, wtErr := m.worktrees.List(ctx, iterID)
 		if wtErr == nil {
 			for _, wt := range wts {
-				if wt.Status != store.WorktreeStatusActive {
+				if wt.Status == store.WorktreeStatusReclaimed {
 					continue
 				}
 				if _, rErr := m.worktrees.Reclaim(ctx, worktree.ReclaimInput{
@@ -1546,7 +1546,7 @@ func (m *Manager) ReconcileStartup(ctx context.Context) (*StartupReconcileReport
 		if m.worktrees != nil {
 			wts, _ := m.worktrees.List(ctx, iterID)
 			for _, wt := range wts {
-				if wt.Status == store.WorktreeStatusActive {
+				if wt.Status != store.WorktreeStatusReclaimed {
 					if _, rErr := m.worktrees.Reclaim(ctx, worktree.ReclaimInput{
 						IterationID: iterID,
 						TaskID:      wt.TaskID,

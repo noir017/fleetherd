@@ -299,6 +299,19 @@ func (m *Manager) startAttemptLocked(
 		if inErr != nil {
 			return nil, fmt.Errorf("load prerequisite inputs: %w", inErr)
 		}
+		if len(inputs.Prerequisites) > 0 && strings.TrimSpace(cwd) != "" {
+			staged, stageErr := m.handoff.StageTaskInputs(ctx, handoff.StageInputsRequest{
+				Host:     host,
+				WorkDir:  cwd,
+				RepoRoot: strings.TrimSpace(req.RepoRoot),
+				GrantID:  strings.TrimSpace(req.GrantID),
+				Inputs:   inputs,
+			})
+			if stageErr != nil {
+				return nil, fmt.Errorf("stage prerequisite inputs: %w", stageErr)
+			}
+			inputs = staged
+		}
 		prereqBlock = handoff.FormatPromptInputs(inputs)
 	}
 
@@ -381,7 +394,7 @@ func (m *Manager) startAttemptLocked(
 		ParentTopicID: strings.TrimSpace(req.ParentTopicID),
 		Platform:      strings.TrimSpace(req.Platform),
 		Channel:       strings.TrimSpace(req.Channel),
-		Title:         topicsclient.TruncateTitle(fmt.Sprintf("[%s] %s (#%d)", task.ID, task.Title, attempt.AttemptNo)),
+		Title:         topicsclient.TruncateTitle(fmt.Sprintf("Work %s · %s (#%d)", task.ID, task.Title, attempt.AttemptNo)),
 		Cwd:           cwd,
 		Model:         attempt.Model,
 		Effort:        attempt.Thinking,
@@ -677,6 +690,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return err
 	}
 	if sess.State.IsTerminal() || sess.ReceiptID != "" {
+		m.closeTopicBestEffort(ctx, sess)
 		return nil
 	}
 	if sess.State == store.SessionStateTakenOver || sess.State == store.SessionStatePaused {
@@ -716,6 +730,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -761,6 +776,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:       updated.IterationID,
@@ -792,6 +808,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -827,6 +844,7 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 			return err
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -1209,6 +1227,19 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, sess store.Att
 		OperationID: fmt.Sprintf("iter-revoke:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
 		TopicID:     sess.TopicID,
 		Tools:       []string{},
+	})
+}
+
+func (m *Manager) closeTopicBestEffort(ctx context.Context, sess store.AttemptSession) {
+	if m.topics == nil || strings.TrimSpace(sess.TopicID) == "" {
+		return
+	}
+	if sess.State == store.SessionStateTakenOver || sess.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
+		return
+	}
+	_, _ = m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
+		OperationID: fmt.Sprintf("iter-close:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
+		TopicID:     sess.TopicID,
 	})
 }
 

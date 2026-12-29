@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -24,6 +25,8 @@ const (
 	BlockingReasonCheckoutFFDenied    = "checkout_ff_not_granted"
 	BlockingReasonTargetBranchBusy    = "target_branch_busy"
 	BlockingReasonFallbackNotGranted  = "fallback_branch_not_granted"
+	BlockingReasonMergeConflict       = "merge_conflict"
+	BlockingReasonCheckFailed         = "check_failed"
 )
 
 var nonSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -847,7 +850,9 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 			if len(conflicts) == 0 {
 				detail = "merge failed: " + trimOutput(mergeRes.Stdout+"\n"+mergeRes.Stderr)
 			}
-			hv := fallbackHoldFromStore(hold)
+			hv := m.stillHeld(ctx, hold, fbTip, checkoutInspection{
+				CheckoutDir: hold.BlockingDir, Reason: BlockingReasonMergeConflict, BlockingFiles: conflicts, Detail: detail,
+			})
 			return MergeFallbackResult{
 				Merged:         false,
 				NeedsRework:    true,
@@ -867,14 +872,17 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 		}
 		if failedCmd, failedOut, needsRework, _, reason := m.runPreMergeCommands(ctx, opened, mergeRel, cfg.GrantID, cfg); reason != "" {
 			m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
-			hv := fallbackHoldFromStore(hold)
+			detail := fmt.Sprintf("pre-merge check failed (%s): %s", failedCmd, failedOut)
+			hv := m.stillHeld(ctx, hold, fbTip, checkoutInspection{
+				CheckoutDir: hold.BlockingDir, Reason: BlockingReasonCheckFailed, Detail: detail,
+			})
 			return MergeFallbackResult{
 				Merged:         false,
 				NeedsRework:    needsRework,
 				TargetRef:      hold.TargetRef,
 				FallbackBranch: hold.FallbackBranch,
 				Reason:         reason,
-				Detail:         fmt.Sprintf("pre-merge check failed (%s): %s", failedCmd, failedOut),
+				Detail:         detail,
 				Hold:           &hv,
 			}, nil
 		}
@@ -934,23 +942,7 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 		m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
 
 		if blockedInsp != nil {
-			filesJSON, _ := json.Marshal(nonNilSlice(blockedInsp.BlockingFiles))
-			updated, _ := m.store.UpsertLandingFallbackHold(ctx, store.LandingFallbackHold{
-				IterationID:       hold.IterationID,
-				Host:              hold.Host,
-				RepoRoot:          hold.RepoRoot,
-				TargetRef:         hold.TargetRef,
-				FallbackBranch:    hold.FallbackBranch,
-				FallbackCommit:    fbTip,
-				BlockingDir:       blockedInsp.CheckoutDir,
-				BlockingReason:    blockedInsp.Reason,
-				BlockingFilesJSON: string(filesJSON),
-				Detail:            blockedInsp.Detail,
-				Status:            store.FallbackHoldStatusActive,
-				LastTaskID:        hold.LastTaskID,
-				LastAttemptNo:     hold.LastAttemptNo,
-			})
-			hv := fallbackHoldFromStore(updated)
+			hv := m.stillHeld(ctx, hold, fbTip, *blockedInsp)
 			return MergeFallbackResult{
 				Merged:         false,
 				StillBlocked:   true,
@@ -999,6 +991,121 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 	}
 
 	return MergeFallbackResult{}, fmt.Errorf("landing: fallback merge CAS retries exhausted")
+}
+
+// stillHeld writes down why the fallback branch is not back yet, if that is news.
+func (m *Manager) stillHeld(ctx context.Context, hold store.LandingFallbackHold, fallbackTip string, why checkoutInspection) FallbackHoldView {
+	filesJSON, _ := json.Marshal(nonNilSlice(why.BlockingFiles))
+	next := hold
+	next.FallbackCommit, next.BlockingDir, next.BlockingReason = fallbackTip, why.CheckoutDir, why.Reason
+	next.BlockingFilesJSON, next.Detail = string(filesJSON), why.Detail
+	if next != hold {
+		if saved, err := m.store.UpsertLandingFallbackHold(ctx, next); err == nil {
+			next = saved
+		}
+	}
+	return fallbackHoldFromStore(next)
+}
+
+const (
+	fallbackRetryFirst = time.Minute
+	fallbackRetryMax   = time.Hour
+)
+
+// fallbackTry is the last merge back that did not go through although nothing in the person's directory was in its way.
+type fallbackTry struct {
+	tips string // of both branches: once either has moved it is worth trying again
+	wait time.Duration
+	next int64
+}
+
+// RetryFallback is MergeFallback for the periodic sweep, which may ask all night long. It looks at the person's
+// directory first and leaves it at that while it is in the way: merging, and running their checks, is for when there is
+// a chance. A conflict or a failed check is tried again when a branch has moved, else after longer and longer waits.
+func (m *Manager) RetryFallback(ctx context.Context, iterationID, actor string) (MergeFallbackResult, error) {
+	if m.ws == nil {
+		return MergeFallbackResult{}, ErrWorkspaceUnavailable
+	}
+	hold, ok, err := m.store.GetActiveLandingFallbackHold(ctx, iterationID)
+	if err != nil || !ok {
+		return MergeFallbackResult{}, err
+	}
+	unlock := m.lockRepo(hold.Host + "\x00" + hold.RepoRoot + "\x00" + hold.TargetRef)
+	var tips string
+	var clear bool
+	if hold, ok, err = m.store.GetActiveLandingFallbackHold(ctx, iterationID); err == nil && ok {
+		tips, clear, err = m.fallbackClear(ctx, hold)
+	}
+	unlock()
+	if err != nil || !ok || !clear {
+		return MergeFallbackResult{StillBlocked: true, TargetRef: hold.TargetRef, FallbackBranch: hold.FallbackBranch}, err
+	}
+	now := m.store.NowMs()
+	m.triesMu.Lock()
+	last := m.tries[iterationID]
+	m.triesMu.Unlock()
+	if last.tips == tips && now < last.next {
+		return MergeFallbackResult{StillBlocked: true, TargetRef: hold.TargetRef, FallbackBranch: hold.FallbackBranch}, nil
+	}
+	res, err := m.MergeFallback(ctx, MergeFallbackInput{IterationID: iterationID, Actor: actor})
+	m.triesMu.Lock()
+	defer m.triesMu.Unlock()
+	if err == nil && res.Merged {
+		delete(m.tries, iterationID)
+		return res, nil
+	}
+	wait := fallbackRetryFirst
+	if last.tips == tips {
+		wait = min(2*last.wait, fallbackRetryMax)
+	}
+	if m.tries == nil {
+		m.tries = map[string]fallbackTry{}
+	}
+	m.tries[iterationID] = fallbackTry{tips: tips, wait: wait, next: now + wait.Milliseconds()}
+	return res, err
+}
+
+// fallbackClear says whether the directory with the target branch would take what is on the fallback branch, changing
+// nothing but the reason on record.
+func (m *Manager) fallbackClear(ctx context.Context, hold store.LandingFallbackHold) (tips string, clear bool, err error) {
+	cfg, err := m.resolveEffectiveConfig(ctx, hold.IterationID, hold.LastTaskID, hold.LastAttemptNo, "")
+	if err != nil {
+		return "", false, err
+	}
+	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{Host: hold.Host, Root: hold.RepoRoot, GrantID: cfg.GrantID})
+	if err != nil {
+		return "", false, err
+	}
+	defer func() {
+		_, _ = m.ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host})
+	}()
+	target, err := m.resolveRefCommit(ctx, opened, "refs/heads/"+hold.TargetRef, cfg.GrantID)
+	if err != nil {
+		return "", false, err
+	}
+	fallback, err := m.resolveRefCommit(ctx, opened, "refs/heads/"+hold.FallbackBranch, cfg.GrantID)
+	if err != nil {
+		return target, true, nil // removed by the person: MergeFallback closes the hold
+	}
+	tips = target + " " + fallback
+	wt, err := m.findTargetBranchCheckout(ctx, opened, hold.TargetRef, cfg.GrantID)
+	if err != nil || !wt.Found {
+		return tips, err == nil, err
+	}
+	base := target
+	if res, gErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef, Host: opened.Host, GrantID: cfg.GrantID, Args: []string{"merge-base", target, fallback},
+	}); gErr == nil && res.ExitCode != nil && *res.ExitCode == 0 {
+		base = strings.TrimSpace(res.Stdout)
+	}
+	insp, err := m.inspectCheckoutForMerge(ctx, opened, wt, base, fallback, cfg.GrantID)
+	if err != nil {
+		return tips, false, err
+	}
+	if !insp.CanFastForward {
+		m.stillHeld(ctx, hold, fallback, insp)
+	}
+	return tips, insp.CanFastForward, nil
 }
 
 // ProbeTargetCheckout inspects which directory (if any) currently has targetBranch checked out

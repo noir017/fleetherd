@@ -403,7 +403,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		}, nil
 	}
 
-	title := topicsclient.TruncateTitle(fmt.Sprintf("[Verify %s] %s (#%d)", task.ID, task.Title, run.VerificationNo))
+	title := topicsclient.TruncateTitle(fmt.Sprintf("Verify %s · %s (#%d)", task.ID, task.Title, run.VerificationNo))
 	opened, openErr := m.sessions.Open(ctx, run.IterationID, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   openOpID,
 		Key:           run.TopicKey,
@@ -1047,6 +1047,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return err
 	}
 	if run.Outcome.IsTerminal() || run.VerdictID != "" {
+		m.closeTopicBestEffort(ctx, run)
 		return nil
 	}
 	if run.Outcome == store.VerificationTakenOver || run.Outcome == store.VerificationPaused {
@@ -1072,6 +1073,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		}
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, reason, "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
+		m.closeTopicBestEffort(ctx, run)
 		if err == nil && transitioned {
 			ev := buildCompletedEvent(failed)
 			ev.TurnFailureReason = strings.TrimSpace(turn.FailureReason)
@@ -1088,6 +1090,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		}
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, "turn_stopped", "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
+		m.closeTopicBestEffort(ctx, run)
 		if err == nil && transitioned {
 			ev := buildCompletedEvent(failed)
 			ev.TurnFailureReason = "stopped"
@@ -1112,6 +1115,7 @@ func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.Veri
 			"system:verification",
 		)
 		m.revokeBoundToolsBestEffort(ctx, run)
+		m.closeTopicBestEffort(ctx, run)
 		if err == nil && transitioned {
 			m.notifyCompleted(ctx, buildCompletedEvent(failed))
 		}
@@ -1343,6 +1347,19 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, run store.Veri
 		OperationID: fmt.Sprintf("iter-verify-revoke:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
 		TopicID:     run.TopicID,
 		Tools:       []string{},
+	})
+}
+
+func (m *Manager) closeTopicBestEffort(ctx context.Context, run store.VerificationRun) {
+	if m.topics == nil || strings.TrimSpace(run.TopicID) == "" {
+		return
+	}
+	if run.Outcome == store.VerificationTakenOver || run.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
+		return
+	}
+	_, _ = m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
+		OperationID: fmt.Sprintf("iter-verify-close:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
+		TopicID:     run.TopicID,
 	})
 }
 

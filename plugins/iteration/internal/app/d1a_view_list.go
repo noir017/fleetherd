@@ -24,6 +24,13 @@ func (a *App) handleViewIterationsList(ctx context.Context, _ *gatewayplugin.Vie
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list iterations", nil)
 	}
+	waiting, err := a.waiting(ctx, st, "")
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what waits for you", nil)
+	}
+	for i := range items {
+		items[i].WaitingHumanCount = len(waiting[items[i].ID])
+	}
 	latestSeq, err := st.LatestEventSeq(ctx)
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to read event cursor", nil)

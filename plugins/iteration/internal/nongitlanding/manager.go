@@ -347,6 +347,13 @@ func (m *Manager) HandleAcceptanceDecision(ctx context.Context, ev acceptance.Ac
 		if ev.AttemptNo > 0 {
 			_, _ = m.ScheduleOrCollapseSession(ctx, ev.IterationID, ev.TaskID, ev.AttemptNo, ev.Actor)
 		}
+		if runs, err := m.store.ListVerificationRuns(ctx, ev.IterationID, ev.TaskID); err == nil {
+			for _, vr := range runs {
+				if vr.TopicID != "" && vr.Outcome.IsTerminal() && vr.Outcome != store.VerificationFailed {
+					_, _ = m.ScheduleOrCollapseReviewSession(ctx, ev.IterationID, ev.TaskID, vr.VerificationNo, ev.Actor)
+				}
+			}
+		}
 	}
 }
 

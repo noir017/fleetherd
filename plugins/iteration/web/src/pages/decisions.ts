@@ -7,6 +7,7 @@ import {
 } from '../core/d2c-state.js';
 import { ensureD2cStyles } from '../core/d2c-styles.js';
 import { withLocale } from '../core/i18n.js';
+import { landingHoldText } from '../core/landing-hold.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 
@@ -31,18 +32,10 @@ registerListAction({
   }),
 });
 
-function localizeDecisionReason(raw: string | undefined, item: PendingDecisionItem, t: PageContext['t']): string {
+function localizeDecisionReason(raw: string | undefined, t: PageContext['t']): string {
   const text = (raw ?? '').trim();
   if (!text) return '';
   const low = text.toLowerCase();
-  if (item.kind === 'landing_hold') {
-    if (low.includes('overlap') || low.includes('uncommitted') || low.includes('dirty') || item.blockingReason === 'overlapping_local_changes' || item.blockingReason === 'untracked_overlap') {
-      return t('dec.reason.overlappingChanges');
-    }
-    if (low.includes('in progress') || low.includes('rebase') || low.includes('merge') || item.blockingReason === 'git_in_progress') {
-      return t('dec.reason.gitInProgress');
-    }
-  }
   if (low.includes('all_confirm') || low.includes('every task') || low.includes('human confirmation for all')) {
     return t('dec.reason.allConfirm');
   }
@@ -64,6 +57,8 @@ function localizeDecisionReason(raw: string | undefined, item: PendingDecisionIt
   return text;
 }
 
+const SAID_IN_ONE_LINE: readonly DecisionKind[] = ['suggestion', 'landing_hold', 'grant_reauth'];
+
 function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
   switch (item.kind) {
     case 'plan_review':
@@ -84,21 +79,15 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
         title: item.summary || '',
       });
     case 'landing_hold':
-      if (item.blockingReason === 'target_branch_busy') {
-        return t('dec.oneLine.landing_hold_busy', {
+      return landingHoldText(
+        {
           branch: item.fallbackBranch || '',
-        });
-      }
-      if (item.blockingReason === 'checkout_ff_not_granted') {
-        return t('dec.oneLine.landing_hold_not_granted', {
-          branch: item.fallbackBranch || '',
-          dir: item.blockingDir || '',
-        });
-      }
-      return t('dec.oneLine.landing_hold', {
-        branch: item.fallbackBranch || '',
-        dir: item.blockingDir || '',
-      });
+          targetRef: item.targetRef || '',
+          dir: item.blockingDir,
+          reason: item.blockingReason || '',
+        },
+        t,
+      );
   }
 }
 
@@ -540,14 +529,14 @@ registerPage({
                               <span class="d2c-kv-label">${formatShortTime(item.createdAt, locale)}</span>
                             </div>
                             <p class="d2c-card-body"><strong>${oneLinePrompt(item, t)}</strong></p>
-                            ${item.summary && item.kind !== 'suggestion'
-                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.summary, item, t)}</p>`
+                            ${item.summary && !SAID_IN_ONE_LINE.includes(item.kind)
+                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.summary, t)}</p>`
                               : ui.nothing}
-                            ${item.detail
-                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.detail, item, t)}</p>`
+                            ${item.detail && (item.kind !== 'landing_hold' || item.blockingReason === 'check_failed')
+                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.detail, t)}</p>`
                               : ui.nothing}
                             ${item.kind === 'landing_hold' && item.reasons && item.reasons.length > 0
-                              ? ui.html`<p class="d2c-section-sub">${item.reasons.join(', ')}</p>`
+                              ? ui.html`<p class="d2c-section-sub">${t('hold.files', { files: item.reasons.join(', ') })}</p>`
                               : ui.nothing}
                             <div class="d2c-actions">${renderItemActions(item)}</div>
                           </article>

@@ -74,6 +74,8 @@ export function waitingKindLabel(kind: string | undefined, t: TranslateFn): stri
       return t('board.waitingAccept');
     case 'plan_approval':
       return t('board.waitingPlanApproval');
+    case 'landing':
+      return t('board.waitingLanding');
     case 'reopened':
       return t('board.waitingReopened');
     default:

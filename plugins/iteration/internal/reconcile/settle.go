@@ -401,11 +401,10 @@ func (c *Coordinator) take(ctx context.Context, s taskState) error {
 		_, err := c.acceptance.ProcessTask(ctx, acceptance.ProcessRequest{IterationID: s.task.IterationID, TaskID: s.task.ID})
 		return landingIsOnRecord(err)
 	case stepHumanAccept:
-		override := s.task.Status == domain.TaskBlocked || s.task.Status == domain.TaskFailed
 		_, err := c.acceptance.HumanAccept(ctx, acceptance.HumanAcceptRequest{
 			IterationID: s.task.IterationID, TaskID: s.task.ID, Actor: s.accept.Actor, Reason: s.accept.Reason,
 			ExpectedManifestHash: s.accept.ManifestHash,
-			OverrideVerification: override,
+			OverrideVerification: s.accept.Override,
 		})
 		if errors.Is(err, acceptance.ErrStaleAcceptance) {
 			// Accepted was another version than the one there is now: that one has to be asked about again.

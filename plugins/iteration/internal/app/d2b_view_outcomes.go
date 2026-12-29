@@ -65,28 +65,30 @@ type outcomesCounts struct {
 }
 
 type outcomesCompletionSummary struct {
-	ID                      int64  `json:"id"`
-	Active                  bool   `json:"active"`
-	StopReason              string `json:"stopReason"`
-	StopDetail              string `json:"stopDetail,omitempty"`
-	SucceededCount          int    `json:"succeededCount"`
-	PendingAcceptCount      int    `json:"pendingAcceptCount"`
-	BlockedCount            int    `json:"blockedCount"`
-	FailedCount             int    `json:"failedCount"`
-	WaitingHumanCount       int    `json:"waitingHumanCount"`
-	SkippedOrCancelledCount int    `json:"skippedOrCancelledCount"`
-	TotalTasks              int    `json:"totalTasks"`
-	NextWakeAt              int64  `json:"nextWakeAt,omitempty"`
-	NextStep                string `json:"nextStep,omitempty"`
+	ID                      int64    `json:"id"`
+	Active                  bool     `json:"active"`
+	StopReason              string   `json:"stopReason"`
+	StopDetail              string   `json:"stopDetail,omitempty"`
+	SucceededCount          int      `json:"succeededCount"`
+	PendingAcceptCount      int      `json:"pendingAcceptCount"`
+	BlockedCount            int      `json:"blockedCount"`
+	FailedCount             int      `json:"failedCount"`
+	WaitingHumanCount       int      `json:"waitingHumanCount"`
+	SkippedOrCancelledCount int      `json:"skippedOrCancelledCount"`
+	TotalTasks              int      `json:"totalTasks"`
+	NextWakeAt              int64    `json:"nextWakeAt,omitempty"`
+	NextStep                string   `json:"nextStep,omitempty"`
 	WaitingHumanItems       []string `json:"waitingHumanItems,omitempty"`
-	TotalTokens             int64  `json:"totalTokens"`
-	ManagerTokens           int64  `json:"managerTokens"`
-	WorkerTokens            int64  `json:"workerTokens"`
-	ReviewerTokens          int64  `json:"reviewerTokens"`
-	UnknownTurnCount        int    `json:"unknownTurnCount"`
-	OnNewTaskAfterStop      string `json:"onNewTaskAfterStop,omitempty"`
-	SummaryText             string `json:"summaryText"`
-	CompletedAt             int64  `json:"completedAt"`
+	TotalTokens             int64    `json:"totalTokens"`
+	ManagerTokens           int64    `json:"managerTokens"`
+	WorkerTokens            int64    `json:"workerTokens"`
+	ReviewerTokens          int64    `json:"reviewerTokens"`
+	UnknownTurnCount        int      `json:"unknownTurnCount"`
+	OnNewTaskAfterStop      string   `json:"onNewTaskAfterStop,omitempty"`
+	SummaryText             string   `json:"summaryText"`
+	CompletedAt             int64    `json:"completedAt"`
+
+	held int // 1 when WaitingHumanCount has work in it that waited on a branch of its own
 }
 
 type outcomesArtifactItem struct {
@@ -131,6 +133,7 @@ type outcomesCodeDelivery struct {
 	PushAttempted   bool     `json:"pushAttempted,omitempty"`
 	PushSucceeded   bool     `json:"pushSucceeded,omitempty"`
 	PushError       string   `json:"pushError,omitempty"`
+	FallbackBranch  string   `json:"fallbackBranch,omitempty"`
 	CanLoadDiff     bool     `json:"canLoadDiff"`
 }
 
@@ -270,11 +273,15 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 		TotalTasks:    len(tasks),
 		ArtifactCount: len(allArtifacts),
 	}
+	hold := activeLandingHold(ctx, st, iterID)
+	if completionSummary != nil && hold == nil {
+		completionSummary.WaitingHumanCount -= completionSummary.held // merged back since it was written
+	}
 	taskViews := make([]outcomesTaskItem, 0, len(tasks))
 	batchItems := make([]outcomesBatchItem, 0)
 
 	for _, t := range tasks {
-		tv := buildOutcomesTaskItem(ctx, st, iterID, t, artifactsByTask[t.ID])
+		tv := buildOutcomesTaskItem(ctx, st, iterID, t, artifactsByTask[t.ID], hold)
 		switch tv.DeliveryState {
 		case "accepted":
 			counts.AcceptedCount++
@@ -331,6 +338,7 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 			AcceptanceMode:   acceptMode,
 		},
 		"completionSummary": completionSummary,
+		"landingHold":       hold,
 		"counts":            counts,
 		"batchAcceptable":   batchItems,
 		"tasks":             taskViews,
@@ -365,6 +373,7 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 			BlockedCount       int    `json:"blockedCount"`
 			NextWakeAt         int64  `json:"nextWakeAt"`
 			NextStep           string `json:"nextStep"`
+			FallbackBranch     string `json:"fallbackBranch"`
 			WaitingHumanTasks  []struct {
 				TaskID string `json:"taskId"`
 				Title  string `json:"title"`
@@ -375,6 +384,9 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 			out.BlockedCount = extra.BlockedCount
 			out.NextWakeAt = extra.NextWakeAt
 			out.NextStep = extra.NextStep
+			if extra.FallbackBranch != "" {
+				out.held = 1
+			}
 			for _, item := range extra.WaitingHumanTasks {
 				label := strings.TrimSpace(item.Title)
 				if label == "" {
@@ -410,6 +422,7 @@ func buildOutcomesTaskItem(
 	iterID string,
 	t domain.Task,
 	rawArtifacts []store.TaskArtifact,
+	hold *landingHoldView,
 ) outcomesTaskItem {
 	arts := make([]outcomesArtifactItem, 0, len(rawArtifacts))
 	hasBrokenArtifact := false
@@ -435,7 +448,7 @@ func buildOutcomesTaskItem(
 
 	verifView := buildOutcomesVerificationView(ctx, st, iterID, t.ID, currentManifestHash, hasBrokenArtifact)
 	acceptView := buildOutcomesAcceptanceView(ctx, st, iterID, t, verifView, currentManifestHash)
-	codeView := buildOutcomesCodeDelivery(ctx, st, iterID, t.ID)
+	codeView := buildOutcomesCodeDelivery(ctx, st, iterID, t.ID, hold)
 	nonGitView := buildOutcomesNonGitDelivery(ctx, st, iterID, t.ID)
 
 	deliveryState := classifyDeliveryState(t.Status, len(arts) > 0, deliverySummary != "", codeView != nil)
@@ -596,7 +609,7 @@ func buildOutcomesAcceptanceView(
 	return view
 }
 
-func buildOutcomesCodeDelivery(ctx context.Context, st *store.Store, iterID, taskID string) *outcomesCodeDelivery {
+func buildOutcomesCodeDelivery(ctx context.Context, st *store.Store, iterID, taskID string, hold *landingHoldView) *outcomesCodeDelivery {
 	gitRecs, gitErr := st.ListTaskGitRecords(ctx, iterID, taskID)
 	landingRuns, landErr := st.ListLandingRuns(ctx, iterID, taskID, 1)
 	hasGit := gitErr == nil && len(gitRecs) > 0
@@ -645,6 +658,12 @@ func buildOutcomesCodeDelivery(ctx context.Context, st *store.Store, iterID, tas
 		out.PushError = lr.PushError
 		if lr.RepoRoot != "" && (lr.TaskHeadCommit != "" || lr.LandedCommit != "") {
 			out.CanLoadDiff = true
+		}
+		if out.LandingState == string(store.LandingStateLanded) && hold != nil {
+			if co, ok, cErr := st.GetLandingCheckoutAttempt(ctx, lr.ID); cErr == nil && ok && co.FallbackBranch == hold.Branch {
+				out.FallbackBranch = hold.Branch
+				out.LandingState = "landed_fallback"
+			}
 		}
 	}
 	return out

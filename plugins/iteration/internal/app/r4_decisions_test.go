@@ -330,6 +330,9 @@ func TestR4RecoveryPlansTableWaitingHumanInDecisions(t *testing.T) {
 				sig := signalForFailureClass(class)
 				// Exhaust same-agent retries so HandleFailure reaches Handover/Last/Tell.
 				for attempt := 1; attempt <= plan.Retries+2; attempt++ {
+					if stage == store.RecoveryStageLand {
+						putAcceptance(t, st, iterID, taskID, store.AcceptanceStatusLandingFailed) // one for each landing that fails
+					}
 					res, herr := recMgr.HandleFailure(ctx, recovery.HandleFailureRequest{
 						IterationID: iterID,
 						TaskID:      taskID,

@@ -15,6 +15,7 @@ import {
 } from '../core/board-state.js';
 import { withLocale } from '../core/i18n.js';
 import { formatTokens } from '../core/format.js';
+import { landingHoldText } from '../core/landing-hold.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext, TabHandle } from '../core/types.js';
 import { columnLabel, triggerLabel, waitingKindLabel } from './board/labels.js';
@@ -57,6 +58,13 @@ function describeLimit(
             ? t('board.limitWaitingGrantRevokedBody')
             : t('board.limitWaitingGrantBody'),
         resume: t('board.limitResumeGrant'),
+        tone: 'warn',
+      };
+    case 'landing_hold':
+      return {
+        title: t('hold.title'),
+        body: notice.hold ? landingHoldText(notice.hold, t) : '',
+        resume: notice.hold?.files?.length ? t('hold.files', { files: notice.hold.files.join(', ') }) : '',
         tone: 'warn',
       };
     case 'paused_scheduling':

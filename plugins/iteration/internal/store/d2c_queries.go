@@ -91,19 +91,20 @@ type PendingDecisionRow struct {
 	VersionNo       int      `json:"versionNo,omitempty"`
 	PlanFingerprint string   `json:"planFingerprint,omitempty"`
 	RequestID       string   `json:"requestId,omitempty"`
-	SuggestionID   string   `json:"suggestionId,omitempty"`
-	CallerPluginID string   `json:"callerPluginId,omitempty"`
-	TopicID        string   `json:"topicId,omitempty"`
-	AgentID        string   `json:"agentId,omitempty"`
-	FallbackBranch string   `json:"fallbackBranch,omitempty"`
-	BlockingDir    string   `json:"blockingDir,omitempty"`
-	BlockingReason string   `json:"blockingReason,omitempty"`
-	Summary        string   `json:"summary"`
-	Detail         string   `json:"detail,omitempty"`
-	Reasons        []string `json:"reasons,omitempty"`
-	CanInline      bool     `json:"canInline"`
-	TargetTab      string   `json:"targetTab,omitempty"`
-	CreatedAt      int64    `json:"createdAt"`
+	SuggestionID    string   `json:"suggestionId,omitempty"`
+	CallerPluginID  string   `json:"callerPluginId,omitempty"`
+	TopicID         string   `json:"topicId,omitempty"`
+	AgentID         string   `json:"agentId,omitempty"`
+	FallbackBranch  string   `json:"fallbackBranch,omitempty"`
+	TargetRef       string   `json:"targetRef,omitempty"`
+	BlockingDir     string   `json:"blockingDir,omitempty"`
+	BlockingReason  string   `json:"blockingReason,omitempty"`
+	Summary         string   `json:"summary"`
+	Detail          string   `json:"detail,omitempty"`
+	Reasons         []string `json:"reasons,omitempty"`
+	CanInline       bool     `json:"canInline"`
+	TargetTab       string   `json:"targetTab,omitempty"`
+	CreatedAt       int64    `json:"createdAt"`
 }
 
 // ScopeCommandMetadata holds human-readable command strings recorded on an iteration's scope.
@@ -802,11 +803,10 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 	}
 	_ = pwRows.Close()
 
-	// 4. Blocked, failed, or reopened tasks (excluding tasks already represented by an active permission wait).
+	// 4. Blocked or failed tasks (excluding tasks already represented by an active permission wait).
 	blkArgs := []any{
 		string(domain.TaskBlocked),
 		string(domain.TaskFailed),
-		string(domain.TaskReopened),
 	}
 	blkIterFilter := ""
 	if strings.TrimSpace(filterIterationID) != "" {
@@ -824,7 +824,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		FROM tasks t
 		JOIN iterations i ON i.id = t.iteration_id
 		LEFT JOIN task_rework_states rs ON rs.iteration_id = t.iteration_id AND rs.task_id = t.id
-		WHERE t.status IN (?, ?, ?) AND i.status NOT IN ('terminated')
+		WHERE t.status IN (?, ?) AND i.status NOT IN ('terminated')
 		  AND NOT EXISTS (
 		      SELECT 1 FROM human_accepts ha
 		      WHERE ha.iteration_id = t.iteration_id AND ha.task_id = t.id
@@ -967,6 +967,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 			IterationTitle: iterTitle,
 			TaskID:         lastTaskID,
 			FallbackBranch: fallbackBranch,
+			TargetRef:      targetRef,
 			BlockingDir:    blockingDir,
 			BlockingReason: blockingReason,
 			Summary:        fmt.Sprintf("%s → %s (%s)", fallbackBranch, targetRef, blockingDir),

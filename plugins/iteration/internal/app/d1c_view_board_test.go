@@ -113,6 +113,7 @@ func TestD1cBoardBucketsLimitsAndScale(t *testing.T) {
 			t.Fatalf("CreateTask %s: %v", tk.ID, err)
 		}
 	}
+	putAcceptance(t, st, "iter-board", "T-wait", store.AcceptanceStatusPendingHuman)
 	for i := 0; i < 250; i++ {
 		tk := domain.Task{
 			IterationID: "iter-board",

@@ -1,3 +1,5 @@
+import type { LandingHold } from '../../core/landing-hold.js';
+
 export interface OutcomesIterationMeta {
   readonly id: string;
   readonly title: string;
@@ -92,6 +94,7 @@ export interface OutcomesCodeDelivery {
   readonly pushAttempted?: boolean;
   readonly pushSucceeded?: boolean;
   readonly pushError?: string;
+  readonly fallbackBranch?: string;
   readonly canLoadDiff: boolean;
 }
 
@@ -192,6 +195,7 @@ export interface OutcomesBatchItem {
 
 export interface OutcomesResponse {
   readonly iteration: OutcomesIterationMeta;
+  readonly landingHold?: LandingHold | null;
   readonly completionSummary?: OutcomesCompletionSummary | null;
   readonly counts: OutcomesCounts;
   readonly batchAcceptable: readonly OutcomesBatchItem[];

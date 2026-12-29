@@ -163,9 +163,13 @@ func (d *executionDispatcher) land(ctx context.Context, req recovery.DispatchReq
 	if rec.Status == store.AcceptanceStatusLandingFailed {
 		// The person's "accept" still holds: it was the landing that failed.
 		if !strings.HasPrefix(rec.DecidedBy, "system:") {
-			if err := st.PutHumanAccept(ctx, store.HumanAccept{
+			accept := store.HumanAccept{
 				IterationID: rec.IterationID, TaskID: rec.TaskID, AttemptNo: rec.AttemptNo, ManifestHash: rec.ArtifactManifestHash, Actor: rec.DecidedBy,
-			}); err != nil {
+			}
+			if rec.VerificationOutcome != store.VerificationPassed && rec.VerificationOutcome != store.VerificationWaived {
+				accept.Override, accept.Reason = true, "accepted anyway; landing again"
+			}
+			if err := st.PutHumanAccept(ctx, accept); err != nil {
 				return recovery.DispatchResult{}, err
 			}
 		}

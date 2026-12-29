@@ -77,14 +77,14 @@ const (
 
 // StopReason constants recorded on natural completion.
 const (
-	StopReasonQueueDrained     = "queue_drained"
-	StopReasonGoalAchieved     = "goal_achieved"
-	StopReasonExploreExhausted = "explore_exhausted"
-	StopReasonDeadlineReached  = "deadline_reached"
-	StopReasonTaskLimitReached = "task_limit_reached"
+	StopReasonQueueDrained      = "queue_drained"
+	StopReasonGoalAchieved      = "goal_achieved"
+	StopReasonExploreExhausted  = "explore_exhausted"
+	StopReasonDeadlineReached   = "deadline_reached"
+	StopReasonTaskLimitReached  = "task_limit_reached"
 	StopReasonOutsideTimeWindow = "outside_time_window"
-	StopReasonDailyTokenLimit  = "daily_token_limit"
-	StopReasonWaitingHuman     = "waiting_human"
+	StopReasonDailyTokenLimit   = "daily_token_limit"
+	StopReasonWaitingHuman      = "waiting_human"
 	StopReasonWaitingDependency = "waiting_dependency"
 )
 
@@ -170,10 +170,10 @@ type StartRequest struct {
 }
 
 type StartResult struct {
-	IterationID string                `json:"iterationId"`
+	IterationID string                 `json:"iterationId"`
 	Status      domain.IterationStatus `json:"status"`
-	Validation  StartValidationResult `json:"validation"`
-	Evaluation  *EvaluateResult       `json:"evaluation,omitempty"`
+	Validation  StartValidationResult  `json:"validation"`
+	Evaluation  *EvaluateResult        `json:"evaluation,omitempty"`
 }
 
 // TaskOutcomeItem summarizes one failed or waiting-human task in a completion summary.
@@ -217,6 +217,8 @@ type CompletionSummary struct {
 	NextStep                string                 `json:"nextStep,omitempty"`
 	Usage                   CompletionUsageSummary `json:"usage"`
 	OnNewTaskAfterStop      NewTaskAfterStopPolicy `json:"onNewTaskAfterStop"`
+	FallbackBranch          string                 `json:"fallbackBranch,omitempty"`
+	FallbackTargetRef       string                 `json:"fallbackTargetRef,omitempty"`
 	SummaryText             string                 `json:"summaryText"`
 }
 

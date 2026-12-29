@@ -157,6 +157,7 @@ export interface PendingDecisionItem {
   readonly topicId?: string;
   readonly agentId?: string;
   readonly fallbackBranch?: string;
+  readonly targetRef?: string;
   readonly blockingDir?: string;
   readonly blockingReason?: string;
   readonly summary: string;

@@ -8,5 +8,4 @@ method iteration.sessions.collapse.list
 method iteration.sessions.collapse.policy.get
 method iteration.sessions.collapse.policy.set
 method iteration.sessions.collapse.sweep
-shutdown 110 c8c.collapse.stop
 startup 320 c8c.landing.init

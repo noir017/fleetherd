@@ -39,7 +39,8 @@ registerMessages('board', {
 
     waitingAccept: 'Needs your acceptance',
     waitingPlanApproval: 'Needs plan approval',
-    waitingReopened: 'Reopened — needs follow-up',
+    waitingLanding: 'Being merged',
+    waitingReopened: 'Reopened, starts again by itself',
     triggerManualMark: 'Marked for human review',
     triggerHighRisk: 'High-risk change',
     triggerVerifierRequest: 'Verifier requested human review',
@@ -237,7 +238,8 @@ registerMessages('board', {
 
     waitingAccept: '需要你确认验收',
     waitingPlanApproval: '需要你确认计划',
-    waitingReopened: '已重开，待跟进处理',
+    waitingLanding: '正在合并落盘',
+    waitingReopened: '已重开，会自动重做',
     triggerManualMark: '已标记需人工确认',
     triggerHighRisk: '涉及高风险改动',
     triggerVerifierRequest: '验收方请求人工复核',

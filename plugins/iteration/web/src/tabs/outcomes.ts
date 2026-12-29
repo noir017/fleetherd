@@ -1,4 +1,5 @@
 import { formatShortTime } from '../core/d2c-state.js';
+import { landingHoldText, type LandingHold } from '../core/landing-hold.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext } from '../core/types.js';
 import { openCodeDiffDialog } from './outcomes/diff-dialog.js';
@@ -54,6 +55,7 @@ registerTab({
       const filtered = filterTasks(data.tasks, filter);
       ctx.ui.render(
         ctx.ui.html`
+          ${data.landingHold ? renderLandingHold(ctx, data.landingHold) : ctx.ui.nothing}
           ${data.completionSummary ? renderCompletionSummary(ctx, data.completionSummary) : ctx.ui.nothing}
           ${renderToolbar(ctx, data, filter, (next) => {
             filter = next;
@@ -200,6 +202,16 @@ function stopReasonLabel(ctx: TabContext, reason: string): string {
   const key = `outcomes.stopReason.${reason}`;
   const val = ctx.t(key);
   return val === key ? ctx.t('outcomes.stopReason.default') : val;
+}
+
+function renderLandingHold(ctx: TabContext, hold: LandingHold): unknown {
+  return ctx.ui.html`
+    <div class="iter-out-stale-banner" role="status" data-testid="outcomes-landing-hold">
+      <span class="iter-out-stale-title">${ctx.t('hold.title')}</span>
+      <span>${landingHoldText(hold, ctx.t)}</span>
+      ${hold.files?.length ? ctx.ui.html`<span>${ctx.t('hold.files', { files: hold.files.join(', ') })}</span>` : ctx.ui.nothing}
+    </div>
+  `;
 }
 
 const NATURAL_STOPS: readonly string[] = [
@@ -453,7 +465,7 @@ function renderCodeSection(ctx: TabContext, taskId: string, taskTitle: string, c
       <div class="iter-out-code-box">
         <div class="iter-out-kv-row">
           ${code.branch ? ctx.ui.html`<span>${ctx.t('outcomes.codeBranch')}: <code class="iter-out-mono">${code.branch}</code></span>` : ctx.ui.nothing}
-          ${code.targetRef ? ctx.ui.html`<span>→ <code class="iter-out-mono">${code.targetRef}</code></span>` : ctx.ui.nothing}
+          ${code.targetRef ? ctx.ui.html`<span>→ <code class="iter-out-mono">${code.fallbackBranch || code.targetRef}</code></span>` : ctx.ui.nothing}
           ${code.landedCommit ? ctx.ui.html`<span>${ctx.t('outcomes.codeLanded')}: <code class="iter-out-mono">${shortHash(code.landedCommit)}</code></span>` : ctx.ui.nothing}
           ${code.landingState
             ? ctx.ui.html`<span class="iter-out-pill ${code.landingState === 'landed' ? 'iter-out-pill--ok' : hasFailure ? 'iter-out-pill--err' : 'iter-out-pill--info'}">

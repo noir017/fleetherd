@@ -207,7 +207,29 @@ func (s *Store) queryTaskCounts(ctx context.Context, iterationID string) (map[st
 		}
 		out[iterID] = c
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// What waits on a branch of its own waits for the person too, as in ListPendingDecisions.
+	holds, err := s.db.QueryContext(ctx, `
+		SELECT h.iteration_id FROM landing_fallback_holds h
+		JOIN iterations i ON i.id = h.iteration_id
+		WHERE h.status = 'active' AND i.status != 'terminated' AND (? = '' OR h.iteration_id = ?)
+	`, iterationID, iterationID)
+	if err != nil {
+		return nil, fmt.Errorf("count fallback holds: %w", err)
+	}
+	defer holds.Close()
+	for holds.Next() {
+		var id string
+		if err := holds.Scan(&id); err != nil {
+			return nil, err
+		}
+		c := out[id]
+		c.waitingHuman++
+		out[id] = c
+	}
+	return out, holds.Err()
 }
 
 func (s *Store) queryDailyUsageByIteration(ctx context.Context, iterationID, dayKey string) (map[string]usageTotals, error) {

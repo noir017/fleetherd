@@ -62,6 +62,11 @@ type ArtifactEntry struct {
 	Status        string `json:"status"`
 	NeedsRepair   bool   `json:"needsRepair,omitempty"`
 	LastCheckNote string `json:"lastCheckNote,omitempty"`
+	StagedPath    string `json:"stagedPath,omitempty"`
+	InWorkspace   bool   `json:"inWorkspace,omitempty"`
+	Oversized     bool   `json:"oversized,omitempty"`
+	ReadablePath  string `json:"readablePath,omitempty"`
+	ManifestPath  string `json:"manifestPath,omitempty"`
 }
 
 // PrerequisiteDelivery holds the accepted summary and artifact entry points of one direct prerequisite.

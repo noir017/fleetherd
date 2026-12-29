@@ -375,7 +375,8 @@ func (m *Manager) HandleTrigger(ctx context.Context, in TriggerInput) (*HandleRe
 	}
 
 	// Branch 1: Automatic rework budget remaining.
-	if st.ReworkCount < maxRew && in.To != recovery.LastManager {
+	// Explicit human reopen of an accepted task always dispatches a rework attempt.
+	if (st.ReworkCount < maxRew || task.Status == domain.TaskReopened) && in.To != recovery.LastManager {
 		return m.executeReworkLocked(ctx, it, task, st, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, actor, false)
 	}
 
@@ -494,7 +495,15 @@ func (m *Manager) executeReworkLocked(
 		RevisedApproach:      st.RevisedApproach,
 	})
 
-	startReq := buildStartAttemptReq(it.ID, task.ID, chosen, cfg, prevSess, reuseTopicID, feedback, opID, actor)
+	freshWorktree := false
+	if task.Status == domain.TaskReopened {
+		if cfg.UseWorktree {
+			freshWorktree = true
+		} else if pol, pErr := m.store.GetWorkspacePolicy(ctx, it.ID); pErr == nil && pol.Mode == store.WorkspaceModeGitWorktree {
+			freshWorktree = true
+		}
+	}
+	startReq := buildStartAttemptReq(it.ID, task.ID, chosen, cfg, prevSess, reuseTopicID, feedback, opID, actor, freshWorktree)
 	started, err := m.starter.StartAttempt(ctx, startReq)
 	if err != nil {
 		return nil, fmt.Errorf("dispatch rework attempt: %w", err)
@@ -674,7 +683,7 @@ func (m *Manager) startManagerInterventionLocked(
 		ParentTopicID: parentTopicID,
 		Platform:      cfg.Platform,
 		Channel:       cfg.Channel,
-		Title:         fmt.Sprintf("[Manager] Rework %s (#%d)", task.ID, iv.InterventionNo),
+		Title:         fmt.Sprintf("Rework %s (#%d)", task.ID, iv.InterventionNo),
 		Cwd:           cfg.Cwd,
 		Model:         sel.Candidate.Model,
 		Effort:        sel.Candidate.Thinking,
@@ -1222,7 +1231,7 @@ func (m *Manager) applyReassignOrApproachLocked(
 		ManagerGuidance:      strings.TrimSpace(p.Summary),
 	})
 
-	startReq := buildStartAttemptReq(iv.IterationID, iv.TaskID, chosen, cfg, prevSess, reuseTopicID, feedback, interventionOperation(iv), actor)
+	startReq := buildStartAttemptReq(iv.IterationID, iv.TaskID, chosen, cfg, prevSess, reuseTopicID, feedback, interventionOperation(iv), actor, false)
 	started, err := m.starter.StartAttempt(ctx, startReq)
 	if err != nil {
 		return fmt.Errorf("dispatch worker after manager intervention: %w", err)
@@ -1882,11 +1891,19 @@ func buildStartAttemptReq(
 	cfg store.DispatchConfig,
 	prevSess *store.AttemptSession,
 	reuseTopicID, extraBrief, opID, actor string,
+	freshWorktree bool,
 ) execution.StartAttemptRequest {
 	cwd := cfg.Cwd
 	host := cfg.Host
 	useWorktree := cfg.UseWorktree
-	if prevSess != nil {
+	if freshWorktree {
+		// Reopened code tasks must start a fresh worktree from the current target branch
+		// instead of reusing a reclaimed or pre-landing worktree/session.
+		reuseTopicID = ""
+		if prevSess != nil && strings.TrimSpace(prevSess.Host) != "" {
+			host = prevSess.Host
+		}
+	} else if prevSess != nil {
 		if strings.TrimSpace(prevSess.Cwd) != "" {
 			cwd = prevSess.Cwd
 			// Preserve existing worktree directory rather than creating a fresh one on rework.

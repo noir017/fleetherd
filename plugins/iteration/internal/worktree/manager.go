@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -89,10 +90,12 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 	}
 
 	// Idempotent return if this attempt's active worktree already exists.
+	leftover := false
 	if existing, err := m.store.GetWorktreeByAttempt(ctx, in.IterationID, in.TaskID, in.AttemptNo); err == nil {
 		if existing.Status == store.WorktreeStatusActive {
 			return existing, nil
 		}
+		leftover = existing.Status == store.WorktreeStatusCreating
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return store.TaskWorktree{}, err
 	}
@@ -140,23 +143,23 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 	if err := ValidateManagedRelPath(worktreeRel); err != nil {
 		return store.TaskWorktree{}, err
 	}
+	_ = EnsureGitInfoExclude(ctx, m.ws, in.Host, in.RepoRoot, "", DefaultGitExcludePatterns...)
 	branch := fmt.Sprintf("iter/%s/%s/a%d", iterSeg, taskSeg, in.AttemptNo)
 	id := fmt.Sprintf("wt_%s_%s_a%d", iterSeg, taskSeg, in.AttemptNo)
 
-	addRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
-		WorkspaceRef: opened.WorkspaceRef,
-		Host:         opened.Host,
-		Args:         []string{"worktree", "add", "-b", branch, worktreeRel, baseCommit},
-	})
-	if err != nil {
-		return store.TaskWorktree{}, fmt.Errorf("git worktree add: %w", err)
+	removeHalf := func() {
+		_ = m.removeWorktreeDir(ctx, opened, worktreeRel)
+		_, _ = m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+			Args:         []string{"branch", "-D", branch},
+		})
+		_ = m.store.DeleteWorktree(ctx, id)
 	}
-	if addRes.ExitCode == nil || *addRes.ExitCode != 0 {
-		return store.TaskWorktree{}, fmt.Errorf("%w: worktree add %s: %s", ErrGitCommandFailed, worktreeRel, strings.TrimSpace(addRes.Stderr))
+	if leftover {
+		removeHalf()
 	}
-
-	worktreeAbs := path.Join(opened.Root, worktreeRel)
-	wt := store.TaskWorktree{
+	wt, err := m.store.CreateWorktree(ctx, store.TaskWorktree{
 		ID:          id,
 		IterationID: in.IterationID,
 		TaskID:      in.TaskID,
@@ -164,28 +167,52 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 		Host:        opened.Host,
 		RepoRoot:    opened.Root,
 		WorktreeRel: worktreeRel,
-		WorktreeAbs: worktreeAbs,
+		WorktreeAbs: path.Join(opened.Root, worktreeRel),
 		Branch:      branch,
 		BaseRef:     baseRef,
 		BaseCommit:  baseCommit,
-		Status:      store.WorktreeStatusActive,
-	}
-	saved, err := m.store.CreateWorktree(ctx, wt)
+		Status:      store.WorktreeStatusCreating,
+	})
 	if err != nil {
-		// Roll back created worktree on DB failure.
-		_, _ = m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
-			WorkspaceRef: opened.WorkspaceRef,
-			Host:         opened.Host,
-			Args:         []string{"worktree", "remove", "--force", worktreeRel},
-		})
-		_, _ = m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
-			WorkspaceRef: opened.WorkspaceRef,
-			Host:         opened.Host,
-			Args:         []string{"branch", "-D", branch},
-		})
 		return store.TaskWorktree{}, err
 	}
-	return saved, nil
+	addRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef,
+		Host:         opened.Host,
+		Args:         []string{"worktree", "add", "-b", branch, worktreeRel, baseCommit},
+	})
+	if err != nil {
+		if ctx.Err() == nil { // cut off, git may still be at it: the record stays, and what is there goes next time
+			removeHalf()
+		}
+		return store.TaskWorktree{}, fmt.Errorf("git worktree add: %w", err)
+	}
+	if addRes.ExitCode == nil || *addRes.ExitCode != 0 {
+		_ = m.store.DeleteWorktree(ctx, id)
+		return store.TaskWorktree{}, fmt.Errorf("%w: worktree add %s: %s", ErrGitCommandFailed, worktreeRel, strings.TrimSpace(addRes.Stderr))
+	}
+	if err := m.store.MarkWorktreeActive(ctx, id); err != nil {
+		removeHalf()
+		return store.TaskWorktree{}, err
+	}
+	wt.Status = store.WorktreeStatusActive
+	return wt, nil
+}
+
+// removeWorktreeDir removes a worktree of ours; the second --force is for one git had not finished making.
+func (m *Manager) removeWorktreeDir(ctx context.Context, opened gatewayplugin.WorkspaceOpenResult, rel string) error {
+	res, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef,
+		Host:         opened.Host,
+		Args:         []string{"worktree", "remove", "--force", "--force", rel},
+	})
+	if err != nil {
+		return fmt.Errorf("git worktree remove: %w", err)
+	}
+	if res.ExitCode == nil || *res.ExitCode != 0 {
+		return fmt.Errorf("%w: worktree remove %s: %s", ErrGitCommandFailed, rel, strings.TrimSpace(res.Stderr))
+	}
+	return nil
 }
 
 func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorktree, error) {
@@ -227,16 +254,15 @@ func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorkt
 		return store.TaskWorktree{}, fmt.Errorf("stat worktree: %w", err)
 	}
 	if st.Exists {
-		remRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
-			WorkspaceRef: opened.WorkspaceRef,
-			Host:         opened.Host,
-			Args:         []string{"worktree", "remove", "--force", wt.WorktreeRel},
-		})
-		if err != nil {
-			return store.TaskWorktree{}, fmt.Errorf("git worktree remove: %w", err)
+		if wt.Host == "local" {
+			wtAbs := wt.WorktreeAbs
+			if strings.TrimSpace(wtAbs) == "" {
+				wtAbs = filepath.Join(wt.RepoRoot, filepath.FromSlash(wt.WorktreeRel))
+			}
+			MakeLocalTreeWritable(filepath.Join(wtAbs, StagedInputsRel))
 		}
-		if remRes.ExitCode == nil || *remRes.ExitCode != 0 {
-			return store.TaskWorktree{}, fmt.Errorf("%w: worktree remove %s: %s", ErrGitCommandFailed, wt.WorktreeRel, strings.TrimSpace(remRes.Stderr))
+		if err := m.removeWorktreeDir(ctx, opened, wt.WorktreeRel); err != nil {
+			return store.TaskWorktree{}, err
 		}
 	}
 

@@ -49,6 +49,26 @@ func registerSweep(name string, order int, fn SweepFunc) {
 	sweepSteps[name] = sweepStep{name: name, order: order, fn: fn}
 }
 
+// housekeeping is done on every sweep whatever the iterations are doing: it is for what outlives them.
+var housekeeping = map[string]func(ctx context.Context, a *App) error{}
+
+// registerHousekeeping adds to it from a package's own init(). The same holds as for a SweepFunc.
+func registerHousekeeping(name string, fn func(ctx context.Context, a *App) error) {
+	if name == "" || fn == nil {
+		panic("iteration plugin: housekeeping needs a name and a function")
+	}
+	if _, dup := housekeeping[name]; dup {
+		panic(fmt.Sprintf("iteration plugin: duplicate housekeeping %q", name))
+	}
+	housekeeping[name] = fn
+}
+
+func (a *App) keepHouse() {
+	for name, fn := range housekeeping {
+		a.background().do("house:"+name, func(ctx context.Context) { a.logSweepError(name, fn(ctx, a)) })
+	}
+}
+
 func orderedSweepSteps() []sweepStep {
 	out := make([]sweepStep, 0, len(sweepSteps))
 	for _, s := range sweepSteps {
@@ -92,6 +112,7 @@ func (a *App) sweepLoop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		a.nudgeAll()
+		a.keepHouse()
 		select {
 		case <-ctx.Done():
 			return
