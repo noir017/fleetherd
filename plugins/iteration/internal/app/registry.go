@@ -54,6 +54,7 @@ func registerModules(r *Registry, a *App) {
 	registerC6aModules(r, a)
 	registerC3cModules(r, a)
 	registerC4aModules(r, a)
+	registerC4cModules(r, a)
 }
 
 func (a *App) handleSessionsCall(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -78,9 +78,10 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 		artMgr = artifacts.NewManager(a.store, a.ws)
 	}
 	a.verify = verification.NewManager(verification.Dependencies{
-		Store:     a.store,
-		Topics:    a.topics,
-		Artifacts: artMgr,
+		Store:       a.store,
+		Topics:      a.topics,
+		Artifacts:   artMgr,
+		OnCompleted: a.onVerificationCompleted,
 	})
 	return a.verify, nil
 }

@@ -12,6 +12,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 	"github.com/noir017/fleetherd/sdk/go/memory"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -46,6 +47,7 @@ type App struct {
 	exec     *execution.Manager
 	sched    *scheduler.Manager
 	verify   *verification.Manager
+	accept   *acceptance.Manager
 	bgCancel context.CancelFunc
 	initE    error
 }
@@ -155,6 +157,7 @@ func (a *App) closeStorage() error {
 	a.exec = nil
 	a.sched = nil
 	a.verify = nil
+	a.accept = nil
 	a.bgCancel = nil
 	a.mu.Unlock()
 	if cancel != nil {

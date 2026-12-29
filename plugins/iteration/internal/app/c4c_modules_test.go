@@ -1,0 +1,215 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
+)
+
+// TestC4cEndToEndSelectiveBlockingAndAutoWake verifies:
+//   - Reviewer escalation via submit_verification automatically routes into I25 acceptance -> pending_human
+//   - Waiting on T1 only blocks T1's downstream (T3), while independent T2 auto-accepts and wakes its downstream (T4)
+//   - Human accepting T1 immediately wakes T3
+//   - Acceptance policy & records survive plugin store restart
+func TestC4cEndToEndSelectiveBlockingAndAutoWake(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	a := New(Options{DataDirOverride: dataDir})
+	if err := a.initStorage(ctx, dataDir); err != nil {
+		t.Fatalf("initStorage: %v", err)
+	}
+	topics := newFakeC3bTopics()
+	a.mu.Lock()
+	a.topics = topics
+	a.mu.Unlock()
+
+	reg := NewRegistry()
+	registerModules(reg, a)
+	handlers := reg.Handlers()
+
+	st, err := a.Store()
+	if err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+	iterID := "iter-c4c-e2e"
+	if _, err := st.CreateIteration(ctx, domain.Iteration{
+		ID:               iterID,
+		Title:            "C4c E2E",
+		Status:           domain.IterationRunning,
+		MaxConcurrency:   2,
+		VerificationMode: domain.VerifyAll,
+	}, "evt-iter", "human:owner"); err != nil {
+		t.Fatalf("create iteration: %v", err)
+	}
+	if err := st.SetRoleCandidates(ctx, iterID, domain.RoleWorker, []domain.RoleCandidate{
+		{Role: domain.RoleWorker, Ordinal: 1, AgentID: "worker-a"},
+	}); err != nil {
+		t.Fatalf("set workers: %v", err)
+	}
+	if err := st.SetRoleCandidates(ctx, iterID, domain.RoleReviewer, []domain.RoleCandidate{
+		{Role: domain.RoleReviewer, Ordinal: 1, AgentID: "reviewer-a"},
+	}); err != nil {
+		t.Fatalf("set reviewers: %v", err)
+	}
+
+	// DAG: T1 -> T3, and independent T2 -> T4.
+	for _, tk := range []domain.Task{
+		{IterationID: iterID, ID: "T1", Title: "Needs human", Kind: domain.TaskKindComplete, Source: domain.SourceManual, Status: domain.TaskVerifying, CurrentAttempt: 1},
+		{IterationID: iterID, ID: "T2", Title: "Auto accept", Kind: domain.TaskKindComplete, Source: domain.SourceManual, Status: domain.TaskVerifying, CurrentAttempt: 1},
+		{IterationID: iterID, ID: "T3", Title: "Downstream of T1", Kind: domain.TaskKindComplete, Source: domain.SourceManual, Status: domain.TaskQueued, Priority: 10},
+		{IterationID: iterID, ID: "T4", Title: "Downstream of T2", Kind: domain.TaskKindComplete, Source: domain.SourceManual, Status: domain.TaskQueued, Priority: 5},
+	} {
+		if _, _, err := st.CreateTask(ctx, tk, "evt-"+tk.ID, "human:owner"); err != nil {
+			t.Fatalf("create %s: %v", tk.ID, err)
+		}
+	}
+	if err := st.AddDependency(ctx, iterID, "T3", "T1"); err != nil {
+		t.Fatalf("dep T3->T1: %v", err)
+	}
+	if err := st.AddDependency(ctx, iterID, "T4", "T2"); err != nil {
+		t.Fatalf("dep T4->T2: %v", err)
+	}
+
+	cfgRaw, _ := json.Marshal(store.DispatchConfig{
+		IterationID: iterID,
+		Cwd:         "/tmp/repo",
+		GrantID:     "grant-1",
+		ScopeID:     "scope-1",
+	})
+	if _, err := handlers["iteration.scheduler.config.set"](ctx, cfgRaw); err != nil {
+		t.Fatalf("scheduler config.set: %v", err)
+	}
+
+	// Default policy is on_demand; confirm via RPC.
+	polAny, err := handlers["iteration.acceptance.policy.get"](ctx, json.RawMessage(`{"iterationId":"iter-c4c-e2e"}`))
+	if err != nil {
+		t.Fatalf("policy.get: %v", err)
+	}
+	if polAny.(store.AcceptancePolicy).Mode != store.AcceptanceOnDemand {
+		t.Fatalf("expected default mode on_demand, got %+v", polAny)
+	}
+
+	// Start verification for T1 and T2.
+	startV1Raw, _ := json.Marshal(verification.StartVerificationRequest{
+		IterationID: iterID, TaskID: "T1", GrantID: "grant-1", ScopeID: "scope-1", SkipArtifactRecheck: true,
+	})
+	v1Any, err := handlers["iteration.verification.start"](ctx, startV1Raw)
+	if err != nil {
+		t.Fatalf("start verify T1: %v", err)
+	}
+	v1Topic := v1Any.(*verification.StartVerificationResult).Run.TopicID
+
+	startV2Raw, _ := json.Marshal(verification.StartVerificationRequest{
+		IterationID: iterID, TaskID: "T2", GrantID: "grant-1", ScopeID: "scope-1", SkipArtifactRecheck: true,
+	})
+	v2Any, err := handlers["iteration.verification.start"](ctx, startV2Raw)
+	if err != nil {
+		t.Fatalf("start verify T2: %v", err)
+	}
+	v2Topic := v2Any.(*verification.StartVerificationResult).Run.TopicID
+
+	// Reviewer passes T1 WITH requestHumanAccept=true -> T1 stays pending_accept (waiting human), T3 stays queued!
+	verdictT1, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+		Action: verification.SubmitVerificationActionID,
+		Params: json.RawMessage(`{
+			"verdict":"pass",
+			"summary":"Tests pass but touches auth",
+			"evidence":[{"kind":"test_result","command":"go test","exitCode":0,"summary":"ok"}],
+			"requestHumanAccept":true,
+			"humanAcceptReason":"auth flow changed"
+		}`),
+		Context: gatewayplugin.SessionActionContext{Platform: "web", Conversation: v1Topic, Agent: "reviewer-a", Session: "s1", Turn: 1},
+	})
+	if _, err := handlers[gatewayplugin.MethodSessionsCall](ctx, verdictT1); err != nil {
+		t.Fatalf("submit verdict T1: %v", err)
+	}
+	t1, _ := st.GetTask(ctx, iterID, "T1")
+	t3, _ := st.GetTask(ctx, iterID, "T3")
+	if t1.Status != domain.TaskPendingAccept || t3.Status != domain.TaskQueued {
+		t.Fatalf("expected T1 pending_accept & T3 queued while awaiting human, got T1=%s T3=%s", t1.Status, t3.Status)
+	}
+
+	// Reviewer passes T2 WITHOUT requestHumanAccept -> T2 auto-accepts immediately and wakes T4 (independent branch)!
+	verdictT2, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+		Action: verification.SubmitVerificationActionID,
+		Params: json.RawMessage(`{
+			"verdict":"pass",
+			"summary":"Clean",
+			"evidence":[{"kind":"test_result","command":"go test","exitCode":0,"summary":"ok"}]
+		}`),
+		Context: gatewayplugin.SessionActionContext{Platform: "web", Conversation: v2Topic, Agent: "reviewer-a", Session: "s2", Turn: 1},
+	})
+	if _, err := handlers[gatewayplugin.MethodSessionsCall](ctx, verdictT2); err != nil {
+		t.Fatalf("submit verdict T2: %v", err)
+	}
+	t2, _ := st.GetTask(ctx, iterID, "T2")
+	t4, _ := st.GetTask(ctx, iterID, "T4")
+	if t2.Status != domain.TaskAccepted {
+		t.Fatalf("expected T2 auto-accepted in on_demand mode, got %s", t2.Status)
+	}
+	if t4.Status != domain.TaskRunning {
+		t.Fatalf("expected independent downstream T4 immediately woken and running while T1 waits for human, got %s", t4.Status)
+	}
+	t3, _ = st.GetTask(ctx, iterID, "T3")
+	if t3.Status != domain.TaskQueued {
+		t.Fatalf("expected T3 still blocked on T1, got %s", t3.Status)
+	}
+
+	// Human accepts T1 via RPC -> T1 becomes accepted and T3 immediately wakes and starts running!
+	accT1Raw, _ := json.Marshal(acceptance.HumanAcceptRequest{
+		IterationID:         iterID,
+		TaskID:              "T1",
+		Actor:               "human:owner",
+		Reason:              "reviewed auth diff",
+		SkipArtifactRecheck: true,
+	})
+	accResAny, err := handlers["iteration.acceptance.human.accept"](ctx, accT1Raw)
+	if err != nil {
+		t.Fatalf("human.accept T1: %v", err)
+	}
+	accRes := accResAny.(*acceptance.ProcessResult)
+	if !accRes.Accepted || !accRes.WokeSched {
+		t.Fatalf("expected T1 accepted + scheduler woken, got %+v", accRes)
+	}
+	t3, _ = st.GetTask(ctx, iterID, "T3")
+	if t3.Status != domain.TaskRunning {
+		t.Fatalf("expected T3 running after human accepted T1, got %s", t3.Status)
+	}
+
+	// Restart persistence check: close and reopen App on same dataDir.
+	if err := a.closeStorage(); err != nil {
+		t.Fatalf("closeStorage: %v", err)
+	}
+	a2 := New(Options{DataDirOverride: dataDir})
+	if err := a2.initStorage(ctx, dataDir); err != nil {
+		t.Fatalf("reopen initStorage: %v", err)
+	}
+	t.Cleanup(func() { _ = a2.closeStorage() })
+	reg2 := NewRegistry()
+	registerModules(reg2, a2)
+	h2 := reg2.Handlers()
+
+	recAny, err := h2["iteration.acceptance.get"](ctx, json.RawMessage(`{"iterationId":"iter-c4c-e2e","taskId":"T1"}`))
+	if err != nil {
+		t.Fatalf("acceptance.get after restart: %v", err)
+	}
+	rec := recAny.(store.AcceptanceRecord)
+	if rec.Status != store.AcceptanceStatusAccepted || rec.DecidedBy != "human:owner" {
+		t.Fatalf("expected persisted human acceptance after restart, got %+v", rec)
+	}
+	schedStatusAny, err := h2["iteration.scheduler.status"](ctx, json.RawMessage(`{"iterationId":"iter-c4c-e2e"}`))
+	if err != nil {
+		t.Fatalf("scheduler.status after restart: %v", err)
+	}
+	if schedStatusAny.(scheduler.QueueStatus).ActiveCount != 2 {
+		t.Fatalf("expected T3 and T4 active claims persisted, got %+v", schedStatusAny)
+	}
+}

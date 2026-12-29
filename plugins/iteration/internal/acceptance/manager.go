@@ -1,0 +1,1124 @@
+package acceptance
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
+)
+
+// Dependencies wires storage, verification, artifact verification, landing hooks, and downstream callbacks.
+type Dependencies struct {
+	Store          *store.Store
+	Verification   *verification.Manager
+	Artifacts      *artifacts.Manager
+	NLEvaluator    NaturalLanguageRuleEvaluator
+	WakeDownstream func(ctx context.Context, iterationID, taskID, reason string)
+	OnDecision     func(ctx context.Context, ev AcceptanceEvent)
+}
+
+// Manager coordinates I25 acceptance policies, human confirmation, version-bound decisions,
+// and pre-accept landing hooks for downstream I26/I27/I30 packages.
+type Manager struct {
+	store          *store.Store
+	verify         *verification.Manager
+	artifacts      *artifacts.Manager
+	wakeDownstream func(ctx context.Context, iterationID, taskID, reason string)
+	onDecision     func(ctx context.Context, ev AcceptanceEvent)
+
+	mu          sync.Mutex
+	nlEvaluator NaturalLanguageRuleEvaluator
+	hooks       []PreAcceptHook
+}
+
+func NewManager(deps Dependencies) *Manager {
+	return &Manager{
+		store:          deps.Store,
+		verify:         deps.Verification,
+		artifacts:      deps.Artifacts,
+		wakeDownstream: deps.WakeDownstream,
+		onDecision:     deps.OnDecision,
+		nlEvaluator:    deps.NLEvaluator,
+	}
+}
+
+// RegisterPreAcceptHook registers or replaces (by Name) a pre-accept landing hook (I26/I27 seam).
+func (m *Manager) RegisterPreAcceptHook(hook PreAcceptHook) {
+	if hook == nil || strings.TrimSpace(hook.Name()) == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, existing := range m.hooks {
+		if existing.Name() == hook.Name() {
+			m.hooks[i] = hook
+			return
+		}
+	}
+	m.hooks = append(m.hooks, hook)
+}
+
+// UnregisterPreAcceptHook removes a previously registered pre-accept hook by name.
+func (m *Manager) UnregisterPreAcceptHook(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, existing := range m.hooks {
+		if existing.Name() == name {
+			m.hooks = append(m.hooks[:i], m.hooks[i+1:]...)
+			return
+		}
+	}
+}
+
+// SetNLEvaluator sets or clears the optional natural-language rule evaluator.
+func (m *Manager) SetNLEvaluator(eval NaturalLanguageRuleEvaluator) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nlEvaluator = eval
+}
+
+// SetPolicy sets the iteration's acceptance policy. Only human actors may modify acceptance policy.
+func (m *Manager) SetPolicy(ctx context.Context, policy store.AcceptancePolicy, actor, eventID string) (store.AcceptancePolicy, error) {
+	if !isHumanActor(actor) {
+		return store.AcceptancePolicy{}, fmt.Errorf("%w: only a human may change acceptance policy", ErrHumanActorRequired)
+	}
+	policy.UpdatedBy = strings.TrimSpace(actor)
+	return m.store.UpsertAcceptancePolicy(ctx, policy, eventID)
+}
+
+// GetPolicy returns the iteration's acceptance policy (defaults to on_demand).
+func (m *Manager) GetPolicy(ctx context.Context, iterationID string) (store.AcceptancePolicy, error) {
+	return m.store.GetAcceptancePolicy(ctx, iterationID)
+}
+
+// SetHumanTaskOverride lets a human mark or clear require_human on a task. Agents are always rejected.
+func (m *Manager) SetHumanTaskOverride(
+	ctx context.Context,
+	iterationID, taskID string,
+	decision store.TaskAcceptanceHumanDecision,
+	reason, actor, eventID string,
+) (store.TaskAcceptanceOverride, error) {
+	if !isHumanActor(actor) {
+		return store.TaskAcceptanceOverride{}, fmt.Errorf("%w: only a human may set or clear human acceptance marks", ErrHumanActorRequired)
+	}
+	return m.store.SetTaskAcceptanceHumanOverride(ctx, iterationID, taskID, decision, reason, actor, eventID)
+}
+
+// EscalateToHuman records a manager or reviewer proactive request for human confirmation.
+func (m *Manager) EscalateToHuman(
+	ctx context.Context,
+	iterationID, taskID, role, reason, actor, manifestHash, eventID string,
+) (store.TaskAcceptanceOverride, error) {
+	if strings.TrimSpace(actor) == "" {
+		return store.TaskAcceptanceOverride{}, fmt.Errorf("%w: actor is required", ErrInvalidInput)
+	}
+	return m.store.SetTaskAcceptanceAgentEscalation(ctx, iterationID, taskID, role, reason, actor, manifestHash, eventID)
+}
+
+// RecordNLJudgment stores a version-bound natural language rule judgment for a task.
+func (m *Manager) RecordNLJudgment(
+	ctx context.Context,
+	iterationID, taskID string,
+	judgment store.NLRuleJudgment,
+	reason, actor, manifestHash, eventID string,
+) (store.TaskAcceptanceOverride, error) {
+	if strings.TrimSpace(actor) == "" {
+		return store.TaskAcceptanceOverride{}, fmt.Errorf("%w: actor is required", ErrInvalidInput)
+	}
+	return m.store.SetTaskAcceptanceNLJudgment(ctx, iterationID, taskID, judgment, reason, actor, manifestHash, eventID)
+}
+
+// EvaluateTask performs a dry-run evaluation of acceptance policy for the task's current artifact version.
+func (m *Manager) EvaluateTask(ctx context.Context, iterationID, taskID string, changedFiles []string) (PolicyEvaluation, error) {
+	task, err := m.store.GetTask(ctx, iterationID, taskID)
+	if err != nil {
+		return PolicyEvaluation{}, err
+	}
+	policy, err := m.store.GetAcceptancePolicy(ctx, iterationID)
+	if err != nil {
+		return PolicyEvaluation{}, err
+	}
+	override, err := m.store.GetTaskAcceptanceOverride(ctx, iterationID, taskID)
+	if err != nil {
+		return PolicyEvaluation{}, err
+	}
+
+	var verSnap VerificationSnapshot
+	if m.verify != nil {
+		fresh, err := m.verify.CheckVerdictFreshness(ctx, iterationID, taskID)
+		if err != nil {
+			return PolicyEvaluation{}, err
+		}
+		if fresh.Valid && fresh.Run != nil {
+			verSnap = VerificationSnapshot{
+				Outcome:            fresh.Run.Outcome,
+				RequestHumanAccept: fresh.Run.RequestHumanAccept,
+				HumanAcceptReason:  fresh.Run.HumanAcceptReason,
+				AgentID:            fresh.Run.AgentID,
+			}
+		}
+	}
+
+	taskArts, err := m.listAttemptArtifacts(ctx, iterationID, taskID, task.CurrentAttempt)
+	if err != nil {
+		return PolicyEvaluation{}, err
+	}
+	snapshot, _, manifestHash := verification.BuildArtifactSnapshot(taskArts)
+	nlEval := m.evalNaturalLanguage(ctx, policy, task, snapshot, changedFiles, manifestHash)
+	return EvaluatePolicy(policy, override, verSnap, snapshot, changedFiles, manifestHash, nlEval), nil
+}
+
+// HandleVerificationCompleted wires C4a VerificationManager.OnCompleted into I25 acceptance.
+// Only passed and waived outcomes enter acceptance; rejected/failed/invalidated are ignored here (for I30).
+func (m *Manager) HandleVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) (*ProcessResult, error) {
+	if ev.Outcome != store.VerificationPassed && ev.Outcome != store.VerificationWaived {
+		return nil, nil
+	}
+	if ev.RequestHumanAccept {
+		reason := strings.TrimSpace(ev.HumanAcceptReason)
+		if reason == "" {
+			reason = "reviewer requested human confirmation"
+		}
+		actor := strings.TrimSpace(ev.AgentID)
+		if actor == "" {
+			actor = "reviewer:unknown"
+		} else if !strings.HasPrefix(strings.ToLower(actor), "reviewer:") {
+			actor = "reviewer:" + actor
+		}
+		_, _ = m.store.SetTaskAcceptanceAgentEscalation(
+			ctx,
+			ev.IterationID, ev.TaskID,
+			string(domain.RoleReviewer),
+			reason, actor, ev.ArtifactManifestHash,
+			fmt.Sprintf("acceptance.reviewer_escalate:%s:%s:v%d", ev.IterationID, ev.TaskID, ev.VerificationNo),
+		)
+	}
+	return m.ProcessTask(ctx, ProcessRequest{
+		IterationID: ev.IterationID,
+		TaskID:      ev.TaskID,
+	})
+}
+
+// ProcessTask runs the full I25 acceptance pipeline for a task:
+//  1. Verifies fresh passing or waived verification (waived tasks still pass through full acceptance).
+//  2. Evaluates policy (auto / on_demand / all_confirm) + all triggers.
+//  3. If human confirmation is required, persists pending_human and keeps downstream blocked.
+//  4. If auto-accept is allowed, runs all PreAcceptHooks (I26/I27); only on success commits accepted and wakes downstream.
+func (m *Manager) ProcessTask(ctx context.Context, req ProcessRequest) (*ProcessResult, error) {
+	req.IterationID = strings.TrimSpace(req.IterationID)
+	req.TaskID = strings.TrimSpace(req.TaskID)
+	if req.IterationID == "" || req.TaskID == "" {
+		return nil, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
+	}
+
+	// Step 1 (outside m.mu to avoid re-entrancy deadlock if StartVerification fires OnCompleted):
+	// ensure we have a fresh passing or waived verification record.
+	fresh, err := m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
+	if err != nil {
+		return nil, err
+	}
+
+	var eventToEmit *AcceptanceEvent
+	var wakeIter, wakeTask, wakeReason string
+	var result *ProcessResult
+
+	err = func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+
+		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
+		if err != nil {
+			return err
+		}
+		if task.Status == domain.TaskAccepted {
+			// Idempotent replay when already accepted for the same artifact version.
+			if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil &&
+				latest.Status == store.AcceptanceStatusAccepted &&
+				latest.ArtifactManifestHash == fresh.VerifiedManifestHash {
+				result = &ProcessResult{
+					Record:   latest,
+					Task:     task,
+					Accepted: true,
+				}
+				return nil
+			}
+		}
+		if task.Status != domain.TaskPendingAccept {
+			return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+		}
+
+		policy, err := m.store.GetAcceptancePolicy(ctx, req.IterationID)
+		if err != nil {
+			return err
+		}
+		override, err := m.store.GetTaskAcceptanceOverride(ctx, req.IterationID, req.TaskID)
+		if err != nil {
+			return err
+		}
+
+		attemptNo := task.CurrentAttempt
+		if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
+			attemptNo = fresh.Run.AttemptNo
+		}
+		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
+		if err != nil {
+			return err
+		}
+		if fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
+			return fmt.Errorf("%w: artifacts changed after verification (verified=%s current=%s)",
+				ErrStaleAcceptance, shortHash(fresh.VerifiedManifestHash), shortHash(manifestHash))
+		}
+
+		verSnap := VerificationSnapshot{
+			Outcome: fresh.Outcome,
+		}
+		var verificationNo int
+		if fresh.Run != nil {
+			verificationNo = fresh.Run.VerificationNo
+			verSnap.RequestHumanAccept = fresh.Run.RequestHumanAccept
+			verSnap.HumanAcceptReason = fresh.Run.HumanAcceptReason
+			verSnap.AgentID = fresh.Run.AgentID
+		}
+
+		nlEval := m.evalNaturalLanguageLocked(ctx, policy, task, snapshot, req.ChangedFiles, manifestHash)
+		eval := EvaluatePolicy(policy, override, verSnap, snapshot, req.ChangedFiles, manifestHash, nlEval)
+
+		triggersJSON, _ := json.Marshal(eval.Triggers)
+		changedJSON, _ := json.Marshal(eval.ChangedFiles)
+
+		// Branch A: requires human confirmation -> persist pending_human and keep task in pending_accept.
+		if eval.RequiresHuman {
+			summary := summarizeTriggers(eval.Triggers)
+			// Avoid duplicating identical pending_human record for the same manifest hash.
+			if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil &&
+				latest.Status == store.AcceptanceStatusPendingHuman &&
+				latest.ArtifactManifestHash == manifestHash &&
+				latest.TriggersJSON == string(triggersJSON) {
+				result = &ProcessResult{
+					Evaluation:   eval,
+					Record:       latest,
+					Task:         task,
+					WaitingHuman: true,
+				}
+				return nil
+			}
+			rec, updatedTask, err := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+				IterationID:          req.IterationID,
+				TaskID:               req.TaskID,
+				AttemptNo:            attemptNo,
+				VerificationNo:       verificationNo,
+				VerificationOutcome:  verSnap.Outcome,
+				PolicyMode:           eval.PolicyMode,
+				Status:               store.AcceptanceStatusPendingHuman,
+				DecisionSource:       "policy_wait_human",
+				DecidedBy:            "system:acceptance",
+				Reason:               summary,
+				TriggersJSON:         string(triggersJSON),
+				ArtifactManifestHash: manifestHash,
+				ArtifactSnapshotJSON: snapshotJSON,
+				ChangedFilesJSON:     string(changedJSON),
+			}, store.TaskAcceptanceUpdate{
+				Apply:      true,
+				Status:     domain.TaskPendingAccept,
+				WaitReason: "awaiting_human_accept: " + summary,
+			}, "acceptance.pending_human", req.EventID, "system:acceptance")
+			if err != nil {
+				return err
+			}
+			ev := buildAcceptanceEvent(rec, eval.Triggers, false, false, false, nil)
+			eventToEmit = &ev
+			result = &ProcessResult{
+				Evaluation:   eval,
+				Record:       rec,
+				Task:         updatedTask,
+				WaitingHuman: true,
+			}
+			return nil
+		}
+
+		// Branch B: auto-accept allowed -> run PreAcceptHooks (I26/I27 seam) before finalizing.
+		hookRes, hookErr := m.runPreAcceptHooksLocked(ctx, PreAcceptRequest{
+			IterationID:          req.IterationID,
+			Task:                 task,
+			AttemptNo:            attemptNo,
+			VerificationNo:       verificationNo,
+			VerificationOutcome:  verSnap.Outcome,
+			PolicyMode:           eval.PolicyMode,
+			DecisionSource:       "auto_policy",
+			Actor:                "system:acceptance",
+			ArtifactManifestHash: manifestHash,
+			Artifacts:            snapshot,
+			ChangedFiles:         eval.ChangedFiles,
+		})
+		if hookErr != nil || !hookRes.Allowed {
+			detail := hookRes.Detail
+			if detail == "" {
+				detail = hookRes.Reason
+			}
+			if hookErr != nil {
+				detail = hookErr.Error()
+			}
+			if detail == "" {
+				detail = "pre-accept landing hook denied acceptance"
+			}
+			rec, updatedTask, cerr := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+				IterationID:          req.IterationID,
+				TaskID:               req.TaskID,
+				AttemptNo:            attemptNo,
+				VerificationNo:       verificationNo,
+				VerificationOutcome:  verSnap.Outcome,
+				PolicyMode:           eval.PolicyMode,
+				Status:               store.AcceptanceStatusLandingFailed,
+				DecisionSource:       "landing_hook",
+				DecidedBy:            "system:acceptance",
+				Reason:               detail,
+				TriggersJSON:         string(triggersJSON),
+				ArtifactManifestHash: manifestHash,
+				ArtifactSnapshotJSON: snapshotJSON,
+				ChangedFilesJSON:     string(changedJSON),
+				LandingStatus:        "failed",
+				LandingDetail:        detail,
+			}, store.TaskAcceptanceUpdate{
+				Apply:      true,
+				Status:     domain.TaskPendingAccept,
+				WaitReason: "landing_failed: " + detail,
+			}, "acceptance.landing_failed", req.EventID, "system:acceptance")
+			if cerr != nil {
+				return cerr
+			}
+			ev := buildAcceptanceEvent(rec, eval.Triggers, false, hookRes.NeedsRework, hookRes.Retryable, nil)
+			eventToEmit = &ev
+			result = &ProcessResult{
+				Evaluation:   eval,
+				Record:       rec,
+				Task:         updatedTask,
+				LandingError: detail,
+				NeedsRework:  hookRes.NeedsRework,
+			}
+			return fmt.Errorf("%w: %s", ErrLandingFailed, detail)
+		}
+
+		landingStatus := "skipped"
+		if len(m.hooks) > 0 {
+			landingStatus = "succeeded"
+		}
+		rec, updatedTask, err := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+			IterationID:          req.IterationID,
+			TaskID:               req.TaskID,
+			AttemptNo:            attemptNo,
+			VerificationNo:       verificationNo,
+			VerificationOutcome:  verSnap.Outcome,
+			PolicyMode:           eval.PolicyMode,
+			Status:               store.AcceptanceStatusAccepted,
+			DecisionSource:       "auto_policy",
+			DecidedBy:            "system:acceptance",
+			Reason:               "auto-accepted by policy",
+			TriggersJSON:         string(triggersJSON),
+			ArtifactManifestHash: manifestHash,
+			ArtifactSnapshotJSON: snapshotJSON,
+			ChangedFilesJSON:     string(changedJSON),
+			LandingStatus:        landingStatus,
+			LandingDetail:        hookRes.Detail,
+		}, store.TaskAcceptanceUpdate{
+			Apply:      true,
+			Status:     domain.TaskAccepted,
+			WaitReason: "",
+		}, "acceptance.accepted", req.EventID, "system:acceptance")
+		if err != nil {
+			return err
+		}
+		ev := buildAcceptanceEvent(rec, eval.Triggers, true, false, false, nil)
+		eventToEmit = &ev
+		wakeIter = req.IterationID
+		wakeTask = req.TaskID
+		wakeReason = "task_accepted"
+		result = &ProcessResult{
+			Evaluation: eval,
+			Record:     rec,
+			Task:       updatedTask,
+			Accepted:   true,
+		}
+		return nil
+	}()
+
+	if eventToEmit != nil {
+		m.notifyDecision(ctx, *eventToEmit)
+	}
+	if err == nil && wakeIter != "" && m.wakeDownstream != nil {
+		m.wakeDownstream(ctx, wakeIter, wakeTask, wakeReason)
+		if result != nil {
+			result.WokeSched = true
+		}
+	}
+	return result, err
+}
+
+// HumanAccept explicitly accepts a task on behalf of a human actor, bound strictly to the current artifact version.
+// Runs PreAcceptHooks (I26/I27) before committing; only on success marks accepted and wakes downstream.
+func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*ProcessResult, error) {
+	req.IterationID = strings.TrimSpace(req.IterationID)
+	req.TaskID = strings.TrimSpace(req.TaskID)
+	req.Actor = strings.TrimSpace(req.Actor)
+	if req.IterationID == "" || req.TaskID == "" {
+		return nil, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
+	}
+	if !isHumanActor(req.Actor) {
+		return nil, fmt.Errorf("%w: only a human may accept a task waiting for human confirmation", ErrHumanActorRequired)
+	}
+
+	fresh, err := m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
+	if err != nil {
+		return nil, err
+	}
+
+	var eventToEmit *AcceptanceEvent
+	var wakeIter, wakeTask, wakeReason string
+	var result *ProcessResult
+
+	err = func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+
+		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
+		if err != nil {
+			return err
+		}
+		if task.Status != domain.TaskPendingAccept {
+			return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+		}
+		policy, err := m.store.GetAcceptancePolicy(ctx, req.IterationID)
+		if err != nil {
+			return err
+		}
+
+		attemptNo := task.CurrentAttempt
+		if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
+			attemptNo = fresh.Run.AttemptNo
+		}
+		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
+		if err != nil {
+			return err
+		}
+		if fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
+			return fmt.Errorf("%w: artifacts changed after verification (verified=%s current=%s)",
+				ErrStaleAcceptance, shortHash(fresh.VerifiedManifestHash), shortHash(manifestHash))
+		}
+		if exp := strings.TrimSpace(req.ExpectedManifestHash); exp != "" && exp != manifestHash {
+			return fmt.Errorf("%w: approval bound to manifest %s does not match current %s",
+				ErrStaleAcceptance, shortHash(exp), shortHash(manifestHash))
+		}
+
+		var verificationNo int
+		if fresh.Run != nil {
+			verificationNo = fresh.Run.VerificationNo
+		}
+		changedFiles := collectChangedFiles(snapshot, req.ChangedFiles)
+		changedJSON, _ := json.Marshal(changedFiles)
+
+		hookRes, hookErr := m.runPreAcceptHooksLocked(ctx, PreAcceptRequest{
+			IterationID:          req.IterationID,
+			Task:                 task,
+			AttemptNo:            attemptNo,
+			VerificationNo:       verificationNo,
+			VerificationOutcome:  fresh.Outcome,
+			PolicyMode:           policy.Mode,
+			DecisionSource:       "human_accept",
+			Actor:                req.Actor,
+			ArtifactManifestHash: manifestHash,
+			Artifacts:            snapshot,
+			ChangedFiles:         changedFiles,
+		})
+		if hookErr != nil || !hookRes.Allowed {
+			detail := hookRes.Detail
+			if detail == "" {
+				detail = hookRes.Reason
+			}
+			if hookErr != nil {
+				detail = hookErr.Error()
+			}
+			if detail == "" {
+				detail = "pre-accept landing hook denied acceptance"
+			}
+			rec, updatedTask, cerr := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+				IterationID:          req.IterationID,
+				TaskID:               req.TaskID,
+				AttemptNo:            attemptNo,
+				VerificationNo:       verificationNo,
+				VerificationOutcome:  fresh.Outcome,
+				PolicyMode:           policy.Mode,
+				Status:               store.AcceptanceStatusLandingFailed,
+				DecisionSource:       "landing_hook",
+				DecidedBy:            req.Actor,
+				Reason:               detail,
+				TriggersJSON:         "[]",
+				ArtifactManifestHash: manifestHash,
+				ArtifactSnapshotJSON: snapshotJSON,
+				ChangedFilesJSON:     string(changedJSON),
+				LandingStatus:        "failed",
+				LandingDetail:        detail,
+			}, store.TaskAcceptanceUpdate{
+				Apply:      true,
+				Status:     domain.TaskPendingAccept,
+				WaitReason: "landing_failed: " + detail,
+			}, "acceptance.landing_failed", req.EventID, req.Actor)
+			if cerr != nil {
+				return cerr
+			}
+			ev := buildAcceptanceEvent(rec, nil, false, hookRes.NeedsRework, hookRes.Retryable, nil)
+			eventToEmit = &ev
+			result = &ProcessResult{
+				Record:       rec,
+				Task:         updatedTask,
+				LandingError: detail,
+				NeedsRework:  hookRes.NeedsRework,
+			}
+			return fmt.Errorf("%w: %s", ErrLandingFailed, detail)
+		}
+
+		landingStatus := "skipped"
+		if len(m.hooks) > 0 {
+			landingStatus = "succeeded"
+		}
+		rec, updatedTask, err := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+			IterationID:          req.IterationID,
+			TaskID:               req.TaskID,
+			AttemptNo:            attemptNo,
+			VerificationNo:       verificationNo,
+			VerificationOutcome:  fresh.Outcome,
+			PolicyMode:           policy.Mode,
+			Status:               store.AcceptanceStatusAccepted,
+			DecisionSource:       "human_accept",
+			DecidedBy:            req.Actor,
+			Reason:               strings.TrimSpace(req.Reason),
+			TriggersJSON:         "[]",
+			ArtifactManifestHash: manifestHash,
+			ArtifactSnapshotJSON: snapshotJSON,
+			ChangedFilesJSON:     string(changedJSON),
+			LandingStatus:        landingStatus,
+			LandingDetail:        hookRes.Detail,
+		}, store.TaskAcceptanceUpdate{
+			Apply:      true,
+			Status:     domain.TaskAccepted,
+			WaitReason: "",
+		}, "acceptance.accepted", req.EventID, req.Actor)
+		if err != nil {
+			return err
+		}
+		ev := buildAcceptanceEvent(rec, nil, false, false, false, nil)
+		eventToEmit = &ev
+		wakeIter = req.IterationID
+		wakeTask = req.TaskID
+		wakeReason = "task_accepted"
+		result = &ProcessResult{
+			Record:   rec,
+			Task:     updatedTask,
+			Accepted: true,
+		}
+		return nil
+	}()
+
+	if eventToEmit != nil {
+		m.notifyDecision(ctx, *eventToEmit)
+	}
+	if err == nil && wakeIter != "" && m.wakeDownstream != nil {
+		m.wakeDownstream(ctx, wakeIter, wakeTask, wakeReason)
+		if result != nil {
+			result.WokeSched = true
+		}
+	}
+	return result, err
+}
+
+// HumanReject rejects a task with a mandatory reason, recording who/when/version, invalidating verification,
+// and moving the task to reopened so downstream stays blocked until rework passes verification and acceptance.
+func (m *Manager) HumanReject(ctx context.Context, req HumanRejectRequest) (*ProcessResult, error) {
+	req.IterationID = strings.TrimSpace(req.IterationID)
+	req.TaskID = strings.TrimSpace(req.TaskID)
+	req.Actor = strings.TrimSpace(req.Actor)
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.IterationID == "" || req.TaskID == "" {
+		return nil, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
+	}
+	if !isHumanActor(req.Actor) {
+		return nil, fmt.Errorf("%w: only a human may reject a task during acceptance", ErrHumanActorRequired)
+	}
+	if req.Reason == "" {
+		return nil, fmt.Errorf("%w: human rejection must include a reason", ErrReasonRequired)
+	}
+
+	var eventToEmit *AcceptanceEvent
+	var result *ProcessResult
+
+	err := func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+
+		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
+		if err != nil {
+			return err
+		}
+		if task.Status != domain.TaskPendingAccept {
+			return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+		}
+		policy, err := m.store.GetAcceptancePolicy(ctx, req.IterationID)
+		if err != nil {
+			return err
+		}
+
+		taskArts, err := m.listAttemptArtifacts(ctx, req.IterationID, req.TaskID, task.CurrentAttempt)
+		if err != nil {
+			return err
+		}
+		snapshot, snapshotJSON, manifestHash := verification.BuildArtifactSnapshot(taskArts)
+		if exp := strings.TrimSpace(req.ExpectedManifestHash); exp != "" && exp != manifestHash {
+			return fmt.Errorf("%w: rejection bound to manifest %s does not match current %s",
+				ErrStaleAcceptance, shortHash(exp), shortHash(manifestHash))
+		}
+
+		var verificationNo int
+		var verOutcome store.VerificationOutcome
+		if latestVer, verr := m.store.GetLatestVerificationRun(ctx, req.IterationID, req.TaskID); verr == nil {
+			verificationNo = latestVer.VerificationNo
+			verOutcome = latestVer.Outcome
+		}
+
+		changedFiles := collectChangedFiles(snapshot, nil)
+		changedJSON, _ := json.Marshal(changedFiles)
+
+		rec, updatedTask, err := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+			IterationID:          req.IterationID,
+			TaskID:               req.TaskID,
+			AttemptNo:            task.CurrentAttempt,
+			VerificationNo:       verificationNo,
+			VerificationOutcome:  verOutcome,
+			PolicyMode:           policy.Mode,
+			Status:               store.AcceptanceStatusRejected,
+			DecisionSource:       "human_reject",
+			DecidedBy:            req.Actor,
+			Reason:               req.Reason,
+			TriggersJSON:         "[]",
+			ArtifactManifestHash: manifestHash,
+			ArtifactSnapshotJSON: snapshotJSON,
+			ChangedFilesJSON:     string(changedJSON),
+		}, store.TaskAcceptanceUpdate{
+			Apply:         true,
+			Status:        domain.TaskReopened,
+			WaitReason:    "rejected_by_human: " + req.Reason,
+			NeedsRecheck:  true,
+			RecheckReason: "rejected_by_human: " + req.Reason,
+		}, "acceptance.rejected", req.EventID, req.Actor)
+		if err != nil {
+			return err
+		}
+		ev := buildAcceptanceEvent(rec, nil, false, true, false, nil)
+		eventToEmit = &ev
+		result = &ProcessResult{
+			Record:      rec,
+			Task:        updatedTask,
+			NeedsRework: true,
+		}
+		return nil
+	}()
+	if err != nil {
+		return nil, err
+	}
+
+	// Invalidate prior passing/waived verification so rework must re-verify (outside m.mu).
+	if m.verify != nil {
+		_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, "human_rejected: "+req.Reason, req.Actor)
+	}
+	if eventToEmit != nil {
+		m.notifyDecision(ctx, *eventToEmit)
+	}
+	return result, nil
+}
+
+// CheckAcceptanceFreshness verifies that a task's latest acceptance record still matches the current
+// attempt and artifact versions. If artifacts changed after acceptance, the old acceptance is invalidated,
+// an accepted task is reopened (marking transitive downstream tasks needs_recheck), and Valid=false is returned.
+func (m *Manager) CheckAcceptanceFreshness(ctx context.Context, iterationID, taskID string) (FreshnessResult, error) {
+	var eventToEmit *AcceptanceEvent
+	var out FreshnessResult
+
+	err := func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+
+		rec, err := m.store.GetLatestAcceptanceRecord(ctx, iterationID, taskID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				out = FreshnessResult{Valid: false, Reason: "no_acceptance_record"}
+				return nil
+			}
+			return err
+		}
+
+		if rec.Status != store.AcceptanceStatusAccepted && rec.Status != store.AcceptanceStatusPendingHuman {
+			out = FreshnessResult{
+				Valid:                false,
+				Stale:                rec.Status == store.AcceptanceStatusInvalidated,
+				Status:               rec.Status,
+				Reason:               rec.InvalidatedReason,
+				AcceptedManifestHash: rec.ArtifactManifestHash,
+				Record:               &rec,
+			}
+			return nil
+		}
+
+		stale, staleReason, curHash := m.checkRecordFreshnessLocked(ctx, rec)
+		if !stale {
+			out = FreshnessResult{
+				Valid:                rec.Status == store.AcceptanceStatusAccepted,
+				Stale:                false,
+				Status:               rec.Status,
+				CurrentManifestHash:  curHash,
+				AcceptedManifestHash: rec.ArtifactManifestHash,
+				Record:               &rec,
+			}
+			return nil
+		}
+
+		wasAccepted := rec.Status == store.AcceptanceStatusAccepted
+		invalidated, changed, err := m.store.InvalidateAcceptanceRecord(
+			ctx, rec.IterationID, rec.TaskID, rec.AcceptanceNo,
+			staleReason, "system:acceptance", "",
+		)
+		if err != nil {
+			return err
+		}
+
+		var affected []string
+		if wasAccepted {
+			task, terr := m.store.GetTask(ctx, iterationID, taskID)
+			if terr == nil && task.Status == domain.TaskAccepted {
+				reopenRes, rerr := dag.ReopenTask(ctx, m.store, iterationID, taskID, task.Version, staleReason, "system:acceptance", "")
+				if rerr == nil {
+					affected = reopenRes.AffectedDownstream
+				}
+			}
+		} else if changed {
+			// pending_human invalidated -> flag task needs_recheck
+			if task, terr := m.store.GetTask(ctx, iterationID, taskID); terr == nil && task.Status == domain.TaskPendingAccept {
+				_, _ = m.store.UpdateTaskStatus(ctx, iterationID, taskID, task.Version, domain.TaskPendingAccept, "artifacts_changed_reverify_required", "", "system:acceptance")
+			}
+		}
+
+		if changed {
+			ev := buildAcceptanceEvent(invalidated, nil, false, false, false, affected)
+			eventToEmit = &ev
+		}
+		out = FreshnessResult{
+			Valid:                false,
+			Stale:                true,
+			Status:               invalidated.Status,
+			Reason:               staleReason,
+			CurrentManifestHash:  curHash,
+			AcceptedManifestHash: rec.ArtifactManifestHash,
+			AffectedDownstream:   affected,
+			Record:               &invalidated,
+		}
+		return nil
+	}()
+	if err != nil {
+		return FreshnessResult{}, err
+	}
+	if eventToEmit != nil {
+		m.notifyDecision(ctx, *eventToEmit)
+	}
+	return out, nil
+}
+
+func (m *Manager) GetRecord(ctx context.Context, iterationID, taskID string, acceptanceNo int) (store.AcceptanceRecord, error) {
+	return m.store.GetAcceptanceRecord(ctx, iterationID, taskID, acceptanceNo)
+}
+
+func (m *Manager) GetLatestRecord(ctx context.Context, iterationID, taskID string) (store.AcceptanceRecord, error) {
+	return m.store.GetLatestAcceptanceRecord(ctx, iterationID, taskID)
+}
+
+func (m *Manager) ListRecords(ctx context.Context, iterationID, taskID string, status store.AcceptanceStatus) ([]store.AcceptanceRecord, error) {
+	return m.store.ListAcceptanceRecords(ctx, iterationID, taskID, status)
+}
+
+func (m *Manager) ensureFreshVerification(ctx context.Context, iterationID, taskID string, skipRecheck bool) (verification.FreshnessResult, error) {
+	if m.verify == nil {
+		return verification.FreshnessResult{}, fmt.Errorf("%w: verification manager is unavailable", ErrVerificationRequired)
+	}
+	fresh, err := m.verify.CheckVerdictFreshness(ctx, iterationID, taskID)
+	if err != nil {
+		return verification.FreshnessResult{}, err
+	}
+	if fresh.Valid && (fresh.Passed || fresh.Waived) {
+		return fresh, nil
+	}
+	if fresh.Stale {
+		return verification.FreshnessResult{}, fmt.Errorf("%w: %s", ErrStaleAcceptance, fresh.Reason)
+	}
+	if fresh.Reason == "no_verification_record" {
+		eval, err := m.verify.EvaluateTaskPolicy(ctx, iterationID, taskID)
+		if err != nil {
+			return verification.FreshnessResult{}, err
+		}
+		if eval.Action == verification.ActionWaive {
+			if _, err := m.verify.StartVerification(ctx, verification.StartVerificationRequest{
+				IterationID:         iterationID,
+				TaskID:              taskID,
+				Actor:               "system:acceptance",
+				SkipArtifactRecheck: skipRecheck,
+			}); err != nil {
+				return verification.FreshnessResult{}, err
+			}
+			fresh, err = m.verify.CheckVerdictFreshness(ctx, iterationID, taskID)
+			if err != nil {
+				return verification.FreshnessResult{}, err
+			}
+			if fresh.Valid && fresh.Waived {
+				return fresh, nil
+			}
+		}
+	}
+	reason := fresh.Reason
+	if reason == "" {
+		reason = string(fresh.Outcome)
+	}
+	return verification.FreshnessResult{}, fmt.Errorf("%w: %s", ErrVerificationRequired, reason)
+}
+
+func (m *Manager) buildVerifiedArtifactsLocked(
+	ctx context.Context,
+	iterationID, taskID string,
+	attemptNo int,
+	skipRecheck bool,
+) ([]verification.ArtifactSnapshotEntry, string, string, error) {
+	items, err := m.listAttemptArtifacts(ctx, iterationID, taskID, attemptNo)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if !skipRecheck && m.artifacts != nil {
+		verified := make([]store.TaskArtifact, 0, len(items))
+		for _, a := range items {
+			vr, verr := m.artifacts.Verify(ctx, artifacts.VerifyInput{
+				IterationID: iterationID,
+				RefID:       a.RefID,
+			})
+			if verr != nil {
+				return nil, "", "", fmt.Errorf("%w: artifact %s check failed: %v", ErrArtifactNotVerified, a.RefID, verr)
+			}
+			if vr.NeedsRepair || vr.Status != store.ArtifactStatusVerified {
+				return nil, "", "", fmt.Errorf("%w: artifact %s status=%s (%s)", ErrArtifactNotVerified, a.RefID, vr.Status, vr.Reason)
+			}
+			verified = append(verified, vr.Artifact)
+		}
+		items = verified
+	}
+	entries, rawJSON, hash := verification.BuildArtifactSnapshot(items)
+	return entries, rawJSON, hash, nil
+}
+
+func (m *Manager) checkRecordFreshnessLocked(ctx context.Context, rec store.AcceptanceRecord) (stale bool, reason string, curHash string) {
+	task, err := m.store.GetTask(ctx, rec.IterationID, rec.TaskID)
+	if err != nil {
+		return true, "task_not_found", ""
+	}
+	if rec.AttemptNo > 0 && task.CurrentAttempt > rec.AttemptNo {
+		return true, fmt.Sprintf("task moved to newer attempt #%d (accepted attempt #%d)", task.CurrentAttempt, rec.AttemptNo), ""
+	}
+	curArtifacts, err := m.listAttemptArtifacts(ctx, rec.IterationID, rec.TaskID, rec.AttemptNo)
+	if err != nil {
+		return true, "failed_to_list_artifacts", ""
+	}
+	_, _, curHash = verification.BuildArtifactSnapshot(curArtifacts)
+	if curHash != rec.ArtifactManifestHash {
+		return true, fmt.Sprintf("artifact manifest changed after acceptance (accepted=%s current=%s)",
+			shortHash(rec.ArtifactManifestHash), shortHash(curHash)), curHash
+	}
+	if m.artifacts != nil {
+		var snapshot []verification.ArtifactSnapshotEntry
+		_ = json.Unmarshal([]byte(rec.ArtifactSnapshotJSON), &snapshot)
+		for _, entry := range snapshot {
+			vr, err := m.artifacts.Verify(ctx, artifacts.VerifyInput{
+				IterationID: rec.IterationID,
+				RefID:       entry.RefID,
+			})
+			if err != nil {
+				return true, fmt.Sprintf("artifact %s verification error: %v", entry.RefID, err), curHash
+			}
+			if vr.NeedsRepair || vr.Artifact.Digest != entry.Digest {
+				return true, fmt.Sprintf("artifact %s changed after acceptance (%s: %s)", entry.RefID, vr.Status, vr.Reason), curHash
+			}
+		}
+	}
+	return false, "", curHash
+}
+
+func (m *Manager) listAttemptArtifacts(ctx context.Context, iterationID, taskID string, attemptNo int) ([]store.TaskArtifact, error) {
+	all, err := m.store.ListArtifacts(ctx, iterationID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if attemptNo <= 0 {
+		return all, nil
+	}
+	filtered := make([]store.TaskArtifact, 0, len(all))
+	for _, a := range all {
+		if a.AttemptNo == attemptNo {
+			filtered = append(filtered, a)
+		}
+	}
+	if len(filtered) > 0 {
+		return filtered, nil
+	}
+	return all, nil
+}
+
+func (m *Manager) evalNaturalLanguage(
+	ctx context.Context,
+	policy store.AcceptancePolicy,
+	task domain.Task,
+	snapshot []verification.ArtifactSnapshotEntry,
+	changedFiles []string,
+	manifestHash string,
+) *NaturalLanguageEvalResult {
+	m.mu.Lock()
+	eval := m.nlEvaluator
+	m.mu.Unlock()
+	return invokeNLEvaluator(ctx, eval, policy, task, snapshot, changedFiles, manifestHash)
+}
+
+func (m *Manager) evalNaturalLanguageLocked(
+	ctx context.Context,
+	policy store.AcceptancePolicy,
+	task domain.Task,
+	snapshot []verification.ArtifactSnapshotEntry,
+	changedFiles []string,
+	manifestHash string,
+) *NaturalLanguageEvalResult {
+	return invokeNLEvaluator(ctx, m.nlEvaluator, policy, task, snapshot, changedFiles, manifestHash)
+}
+
+func invokeNLEvaluator(
+	ctx context.Context,
+	eval NaturalLanguageRuleEvaluator,
+	policy store.AcceptancePolicy,
+	task domain.Task,
+	snapshot []verification.ArtifactSnapshotEntry,
+	changedFiles []string,
+	manifestHash string,
+) *NaturalLanguageEvalResult {
+	if eval == nil || strings.TrimSpace(policy.NaturalLanguageRule) == "" {
+		return nil
+	}
+	res, err := eval.Evaluate(ctx, NaturalLanguageEvalRequest{
+		IterationID:          policy.IterationID,
+		Task:                 task,
+		Rule:                 policy.NaturalLanguageRule,
+		ArtifactManifestHash: manifestHash,
+		Artifacts:            snapshot,
+		ChangedFiles:         collectChangedFiles(snapshot, changedFiles),
+	})
+	if err != nil {
+		return &NaturalLanguageEvalResult{
+			Judgment: store.NLRuleUncertain,
+			Reason:   fmt.Sprintf("evaluator error: %v", err),
+		}
+	}
+	if !res.Judgment.Valid() || res.Judgment == store.NLRuleUnset {
+		return &NaturalLanguageEvalResult{
+			Judgment: store.NLRuleUncertain,
+			Reason:   "evaluator returned empty judgment",
+		}
+	}
+	return &res
+}
+
+func (m *Manager) runPreAcceptHooksLocked(ctx context.Context, req PreAcceptRequest) (PreAcceptResult, error) {
+	if len(m.hooks) == 0 {
+		return PreAcceptResult{Allowed: true}, nil
+	}
+	var details []string
+	for _, hook := range m.hooks {
+		res, err := hook.BeforeAccept(ctx, req)
+		if err != nil {
+			return PreAcceptResult{
+				Allowed:     false,
+				Reason:      fmt.Sprintf("hook %s failed", hook.Name()),
+				Detail:      err.Error(),
+				NeedsRework: res.NeedsRework,
+				Retryable:   res.Retryable,
+			}, err
+		}
+		if !res.Allowed {
+			if res.Reason == "" {
+				res.Reason = fmt.Sprintf("hook %s rejected acceptance", hook.Name())
+			}
+			return res, nil
+		}
+		if strings.TrimSpace(res.Detail) != "" {
+			details = append(details, fmt.Sprintf("%s: %s", hook.Name(), strings.TrimSpace(res.Detail)))
+		}
+	}
+	return PreAcceptResult{
+		Allowed: true,
+		Detail:  strings.Join(details, "; "),
+	}, nil
+}
+
+func (m *Manager) notifyDecision(ctx context.Context, ev AcceptanceEvent) {
+	if m.onDecision != nil {
+		m.onDecision(ctx, ev)
+	}
+}
+
+func buildAcceptanceEvent(
+	rec store.AcceptanceRecord,
+	triggers []ConfirmationTrigger,
+	autoAccepted, needsRework, retryable bool,
+	affected []string,
+) AcceptanceEvent {
+	return AcceptanceEvent{
+		IterationID:          rec.IterationID,
+		TaskID:               rec.TaskID,
+		AcceptanceNo:         rec.AcceptanceNo,
+		AttemptNo:            rec.AttemptNo,
+		VerificationNo:       rec.VerificationNo,
+		VerificationOutcome:  rec.VerificationOutcome,
+		PolicyMode:           rec.PolicyMode,
+		Status:               rec.Status,
+		DecisionSource:       rec.DecisionSource,
+		Actor:                rec.DecidedBy,
+		DecidedAt:            rec.DecidedAt,
+		Reason:               rec.Reason,
+		Triggers:             triggers,
+		ArtifactManifestHash: rec.ArtifactManifestHash,
+		AutoAccepted:         autoAccepted,
+		NeedsRework:          needsRework,
+		Retryable:            retryable,
+		AffectedDownstream:   affected,
+	}
+}
+
+func summarizeTriggers(triggers []ConfirmationTrigger) string {
+	if len(triggers) == 0 {
+		return "human confirmation required"
+	}
+	parts := make([]string, 0, len(triggers))
+	for _, t := range triggers {
+		parts = append(parts, fmt.Sprintf("%s: %s", t.Code, t.Detail))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func shortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
