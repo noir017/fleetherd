@@ -826,10 +826,36 @@ export class PluginCardManager {
     }
 
     const rec = this.records.get(parsed.cardId);
-    if (!rec || rec.card.state !== 'open') return true;
+    if (!rec) return true;
     if (ev.messageId && ev.messageId !== rec.messageId) return true;
-    if (this.deps.isPluginEnabled && !this.deps.isPluginEnabled(rec.pluginId)) return true;
-    if (this.deps.isPluginReady && !this.deps.isPluginReady(rec.pluginId)) return true;
+    if (rec.card.state !== 'open') {
+      void this.renderUpdate(rec).catch(() => {});
+      return true;
+    }
+    if (this.deps.isPluginEnabled && !this.deps.isPluginEnabled(rec.pluginId)) {
+      const retired: StoredPluginCard = {
+        ...rec,
+        card: { ...rec.card, state: 'unavailable', version: rec.card.version + 1 },
+        updatedAt: this.now(),
+      };
+      this.records.set(rec.cardId, retired);
+      this.save();
+      void this.renderUpdate(retired).catch(() => {});
+      return true;
+    }
+    if (this.deps.isPluginReady && !this.deps.isPluginReady(rec.pluginId)) {
+      const locale: Locale = normalizeLocale(ev.locale) ?? 'en';
+      const statusText =
+        locale === 'zh-CN' ? '插件当前未运行，请稍后重试。' : 'Plugin is not running right now. Please try again shortly.';
+      const noticed: StoredPluginCard = {
+        ...rec,
+        card: { ...rec.card, statusText, version: rec.card.version + 1 },
+        updatedAt: this.now(),
+      };
+      this.records.set(rec.cardId, noticed);
+      void this.renderUpdate(noticed).catch(() => {});
+      return true;
+    }
 
     if (parsed.kind === 'btn') {
       this.handleActionClick(rec, parsed.actionId, ev);

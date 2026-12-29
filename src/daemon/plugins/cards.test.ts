@@ -459,18 +459,34 @@ describe('PluginCardManager (R01)', () => {
     env.manager.onButton(makeButtonEvent(res.card.messageId, cardActionButtonId(res.card.cardId, 'go'), { user: 'stranger' }));
     expect(events).toHaveLength(0);
 
-    // Temporarily offline plugin: click ignored, card stays open
+    // Temporarily offline plugin: click explains status without emitting event, card stays open
     pluginReady = false;
-    env.manager.onButton(makeButtonEvent(res.card.messageId, cardActionButtonId(res.card.cardId, 'go')));
+    env.manager.onButton({
+      ...makeButtonEvent(res.card.messageId, cardActionButtonId(res.card.cardId, 'go')),
+      locale: 'zh-CN',
+    });
     expect(events).toHaveLength(0);
     expect(env.manager.getCard('iter', res.card.cardId).card.state).toBe('open');
+    expect(env.messages.get(res.card.messageId)?.pluginCard?.statusText).toContain('未运行');
 
-    // Plugin disabled: card retired to unavailable, buttons stripped, clicks fail
+    // Stale click arriving after plugin is disabled retires card immediately to unavailable
+    const second = (await env.call(CARDS_METHODS.post, {
+      operationId: 'op-sec-2',
+      topicId: 'web:main/t1',
+      title: 'Second Sensitive',
+      actions: [{ id: 'go', label: 'Go' }],
+    })) as { card: { cardId: string; messageId: string } };
     pluginEnabled = false;
+    pluginReady = true;
+    env.manager.onButton(makeButtonEvent(second.card.messageId, cardActionButtonId(second.card.cardId, 'go')));
+    expect(events).toHaveLength(0);
+    expect(env.messages.get(second.card.messageId)?.pluginCard?.state).toBe('unavailable');
+    expect(env.messages.get(second.card.messageId)?.buttons).toEqual([]);
+
+    // Plugin disabled: remaining open card retired to unavailable, buttons stripped, clicks fail
     await env.manager.onPluginDisabled('iter');
     expect(env.messages.get(res.card.messageId)?.pluginCard?.state).toBe('unavailable');
     expect(env.messages.get(res.card.messageId)?.buttons).toEqual([]);
-    pluginReady = true;
     env.manager.onButton(makeButtonEvent(res.card.messageId, cardActionButtonId(res.card.cardId, 'go')));
     expect(events).toHaveLength(0);
   });
