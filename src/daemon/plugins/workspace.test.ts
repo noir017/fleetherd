@@ -1,0 +1,625 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { secretEnvNames, setSecretEnvNames } from '../../config/env-expand.js';
+import type { RemoteHost } from '../../remote/host.js';
+import { localWorkspace, WorkspaceConflictError, type Workspace } from '../workspace.js';
+import { createPluginCapabilityRegistry } from './capabilities.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PluginRpcError } from './rpc.js';
+import {
+  PluginWorkspaceService,
+  WORKSPACE_EXEC_CAPABILITY,
+  WORKSPACE_FILES_CAPABILITY,
+  WORKSPACE_METHODS,
+  registerWorkspaceExecCapability,
+  registerWorkspaceFilesCapability,
+} from './workspace.js';
+
+function makeTempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function initGitRepo(dir: string): void {
+  execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' });
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hello\n', 'utf8');
+  execFileSync('git', ['add', 'README.md'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+}
+
+function expectRpcError(
+  err: unknown,
+  code: number,
+  reason: string
+): PluginRpcError {
+  expect(err).toBeInstanceOf(PluginRpcError);
+  const rpc = err as PluginRpcError;
+  expect(rpc.code).toBe(code);
+  expect((rpc.data as { reason?: string } | undefined)?.reason).toBe(reason);
+  return rpc;
+}
+
+describe('PluginWorkspaceService (I15 & I16)', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    for (const d of dirs.splice(0)) {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  function setupLocal(): {
+    baseDir: string;
+    allowedRoot: string;
+    outsideDir: string;
+    service: PluginWorkspaceService;
+  } {
+    const baseDir = makeTempDir('fl-ws-base-');
+    const allowedRoot = makeTempDir('fl-ws-root-');
+    const outsideDir = makeTempDir('fl-ws-out-');
+    dirs.push(baseDir, allowedRoot, outsideDir);
+
+    const service = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [allowedRoot] },
+      redact: (text) => text.replace(/TOP_SECRET_VALUE/g, '***'),
+    });
+    return { baseDir, allowedRoot, outsideDir, service };
+  }
+
+  it('rejects unauthorized roots, unknown hosts, wrong host assertions, and escaping paths (I15)', async () => {
+    const { allowedRoot, outsideDir, service } = setupLocal();
+
+    await expect(
+      service.open('plugin-a', { host: 'local', root: outsideDir })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'unauthorized_root');
+      return true;
+    });
+
+    await expect(
+      service.open('plugin-a', { host: 'ghost-host', root: '/srv/app' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'unknown_host');
+      return true;
+    });
+
+    const opened = await service.open('plugin-a', { host: 'local', root: allowedRoot });
+    expect(opened.host).toBe('local');
+    expect(opened.root).toBe(fs.realpathSync(allowedRoot));
+
+    await expect(
+      service.stat('plugin-a', { workspaceRef: opened.workspaceRef, host: 'other-host', path: '.' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'host_mismatch');
+      return true;
+    });
+
+    await expect(
+      service.stat('plugin-b', { workspaceRef: opened.workspaceRef, path: '.' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'unknown_workspace_ref');
+      return true;
+    });
+
+    await expect(
+      service.stat('plugin-a', { workspaceRef: opened.workspaceRef, path: '../outside.txt' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'path_outside_workspace');
+      return true;
+    });
+
+    fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'nope', 'utf8');
+    fs.symlinkSync(path.join(outsideDir, 'secret.txt'), path.join(allowedRoot, 'escape-link'));
+    await expect(
+      service.readFile('plugin-a', { workspaceRef: opened.workspaceRef, path: 'escape-link' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'path_outside_workspace');
+      return true;
+    });
+  });
+
+  it('supports version-checked writes and rejects stale versions (I15)', async () => {
+    const { allowedRoot, service } = setupLocal();
+    const { workspaceRef } = await service.open('plugin-a', { host: 'local', root: allowedRoot });
+
+    await service.mkdirp('plugin-a', { workspaceRef, path: 'sub/dir' });
+    const created = await service.writeFile('plugin-a', {
+      workspaceRef,
+      path: 'sub/dir/note.txt',
+      content: 'v1',
+      expect: { missing: true },
+    });
+    expect(created.size).toBe(2);
+
+    const read1 = await service.readFile('plugin-a', { workspaceRef, path: 'sub/dir/note.txt' });
+    expect(read1.content).toBe('v1');
+    expect(read1.sha256).toBe(created.sha256);
+
+    const updated = await service.writeFile('plugin-a', {
+      workspaceRef,
+      path: 'sub/dir/note.txt',
+      content: 'v2-longer',
+      expect: { sha256: read1.sha256, size: read1.size, mtimeMs: read1.mtimeMs },
+    });
+    expect(updated.size).toBe(9);
+
+    // Stale version write using old sha256/size must fail with version_conflict
+    await expect(
+      service.writeFile('plugin-a', {
+        workspaceRef,
+        path: 'sub/dir/note.txt',
+        content: 'v3-stale',
+        expect: { sha256: read1.sha256, size: read1.size },
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.INVALID_PARAMS, 'version_conflict');
+      return true;
+    });
+
+    await service.rename('plugin-a', {
+      workspaceRef,
+      from: 'sub/dir/note.txt',
+      to: 'sub/dir/renamed.txt',
+    });
+    const list = await service.listDir('plugin-a', { workspaceRef, path: 'sub/dir' });
+    expect(list.entries.map((e) => e.name)).toContain('renamed.txt');
+
+    const removed = await service.remove('plugin-a', { workspaceRef, path: 'sub/dir/renamed.txt' });
+    expect(removed.removed).toBe(true);
+    expect(service.close('plugin-a', { workspaceRef }).closed).toBe(true);
+  });
+
+  it('supports remote workspaces and enforces remote root boundaries (I15)', async () => {
+    const baseDir = makeTempDir('fl-ws-rem-base-');
+    const backingDir = makeTempDir('fl-ws-rem-backing-');
+    dirs.push(baseDir, backingDir);
+    const localBacking = localWorkspace(backingDir);
+
+    const fakeRemoteWs: Workspace = {
+      ...localBacking,
+      host: 'build-box',
+      root: '/srv/project',
+      run: async (argv) => {
+        if (argv[0] === 'sh' && argv[1] === '-c' && argv[2]?.includes('pwd -P')) {
+          const target = argv[4] ?? '';
+          if (target === '/srv/project' || target === '/srv/project/app') {
+            return { code: 0, output: Buffer.from(`${target}\n`), stderr: '', truncated: false, timedOut: false };
+          }
+          if (target === '/etc') {
+            return { code: 0, output: Buffer.from('/etc\n'), stderr: '', truncated: false, timedOut: false };
+          }
+          return { code: 1, output: Buffer.alloc(0), stderr: 'not found', truncated: false, timedOut: false };
+        }
+        return { code: 1, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: false };
+      },
+      writeFile: async (_p, _d, expectOpt) => {
+        if (expectOpt.sha256 === '0'.repeat(64)) {
+          throw new WorkspaceConflictError('stale remote file', true, 12, 1000);
+        }
+        return { mtimeMs: 2000, size: 5 };
+      },
+    };
+
+    const service = new PluginWorkspaceService({
+      baseDir,
+      getHosts: () => ['build-box'],
+      allowedRoots: { 'build-box': ['/srv/project'] },
+      workspaceFor: (host) => (host === 'build-box' ? fakeRemoteWs : undefined),
+    });
+
+    await expect(
+      service.open('plugin-a', { host: 'build-box', root: '/etc' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'unauthorized_root');
+      return true;
+    });
+
+    const opened = await service.open('plugin-a', { host: 'build-box', root: '/srv/project/app' });
+    expect(opened.host).toBe('build-box');
+    expect(opened.root).toBe('/srv/project/app');
+
+    await expect(
+      service.writeFile('plugin-a', {
+        workspaceRef: opened.workspaceRef,
+        host: 'build-box',
+        path: 'a.txt',
+        content: 'hello',
+        expect: { sha256: '0'.repeat(64) },
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.INVALID_PARAMS, 'version_conflict');
+      return true;
+    });
+  });
+
+  it('enforces command grants, re-approval on change, deploy separation, env isolation, and redaction (I16)', async () => {
+    const { allowedRoot, service } = setupLocal();
+    const { workspaceRef, root } = await service.open('plugin-a', { host: 'local', root: allowedRoot });
+
+    // Unapproved check fails
+    await expect(
+      service.exec(
+        'plugin-a',
+        { workspaceRef, kind: 'check', command: 'echo ok' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'command_not_granted');
+      return true;
+    });
+
+    // Grant check command
+    service.grantCommand({
+      pluginId: 'plugin-a',
+      host: 'local',
+      root,
+      kind: 'check',
+      command: 'echo "ok TOP_SECRET_VALUE $MY_CUSTOM_VAR ${FLEETHERD_SECRET_TEST:-none} ${UNIT_TEST_SECRET_ENV:-none}"',
+    });
+
+    // Secret env var in gateway process must not leak into child
+    process.env.FLEETHERD_SECRET_TEST = 'leaked-gateway-env';
+    process.env.UNIT_TEST_SECRET_ENV = 'leaked-registered-secret';
+    const prevSecrets = [...secretEnvNames()];
+    setSecretEnvNames([...prevSecrets, 'UNIT_TEST_SECRET_ENV']);
+    try {
+      const receipt = await service.exec(
+        'plugin-a',
+        {
+          workspaceRef,
+          kind: 'check',
+          command: 'echo "ok TOP_SECRET_VALUE $MY_CUSTOM_VAR ${FLEETHERD_SECRET_TEST:-none} ${UNIT_TEST_SECRET_ENV:-none}"',
+          env: { MY_CUSTOM_VAR: 'safe123' },
+        },
+        new AbortController().signal
+      );
+      expect(receipt.status).toBe('completed');
+      expect(receipt.exitCode).toBe(0);
+      expect(receipt.tail).toContain('ok *** safe123 none none');
+      expect(receipt.tail).not.toContain('TOP_SECRET_VALUE');
+      expect(receipt.tail).not.toContain('leaked-gateway-env');
+      expect(receipt.tail).not.toContain('leaked-registered-secret');
+
+      // Querying receipt works for owning plugin, fails for other plugin
+      expect(service.execReceipt('plugin-a', { execId: receipt.execId }).status).toBe('completed');
+      expect(() => service.execReceipt('plugin-b', { execId: receipt.execId })).toThrow(PluginRpcError);
+    } finally {
+      delete process.env.FLEETHERD_SECRET_TEST;
+      delete process.env.UNIT_TEST_SECRET_ENV;
+      setSecretEnvNames(prevSecrets);
+    }
+
+    // Forbidden env key in overlay is rejected
+    await expect(
+      service.exec(
+        'plugin-a',
+        {
+          workspaceRef,
+          kind: 'check',
+          command: 'echo "ok TOP_SECRET_VALUE $MY_CUSTOM_VAR ${FLEETHERD_SECRET_TEST:-none} ${UNIT_TEST_SECRET_ENV:-none}"',
+          env: { NODE_OPTIONS: '--require /tmp/evil.js' },
+        },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'forbidden_env_key');
+      return true;
+    });
+
+    // Modified command requires re-approval
+    await expect(
+      service.exec(
+        'plugin-a',
+        { workspaceRef, kind: 'check', command: 'echo changed' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'command_changed_reapproval_required');
+      return true;
+    });
+
+    // Deploy requires dedicated deploy grant
+    await expect(
+      service.exec(
+        'plugin-a',
+        { workspaceRef, kind: 'deploy', command: 'echo deploy' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'deploy_grant_required');
+      return true;
+    });
+
+    service.grantCommand({
+      pluginId: 'plugin-a',
+      host: 'local',
+      root,
+      kind: 'deploy',
+      command: 'echo deploy',
+    });
+    const deployReceipt = await service.exec(
+      'plugin-a',
+      { workspaceRef, kind: 'deploy', command: 'echo deploy' },
+      new AbortController().signal
+    );
+    expect(deployReceipt.status).toBe('completed');
+  });
+
+  it('cancels running commands and preserves queryable cancellation receipt (I16)', async () => {
+    const { allowedRoot, service } = setupLocal();
+    const { workspaceRef, root } = await service.open('plugin-a', { host: 'local', root: allowedRoot });
+    service.grantCommand({
+      pluginId: 'plugin-a',
+      host: 'local',
+      root,
+      kind: 'prepare',
+      command: 'sleep 30',
+    });
+
+    const execId = 'exec-cancel-test-1';
+    const running = service.exec(
+      'plugin-a',
+      { workspaceRef, kind: 'prepare', command: 'sleep 30', execId },
+      new AbortController().signal
+    );
+
+    await new Promise((r) => setTimeout(r, 100));
+    const cancelRes = service.execCancel('plugin-a', { execId, reason: 'user_stopped' });
+    expect(cancelRes.cancelled).toBe(true);
+    expect(cancelRes.status).toBe('cancelled');
+
+    const finalReceipt = await running;
+    expect(finalReceipt.status).toBe('cancelled');
+    expect(finalReceipt.cancelled).toBe(true);
+    expect(finalReceipt.cancelReason).toBe('user_stopped');
+    expect(finalReceipt.finishedAt).toBeGreaterThanOrEqual(finalReceipt.startedAt);
+
+    const queried = service.execReceipt('plugin-a', { execId });
+    expect(queried.status).toBe('cancelled');
+    expect(queried.cancelReason).toBe('user_stopped');
+  });
+
+  it('supports structured workspace.git and blocks forbidden subcommands/flags/escaping worktree paths (I16)', async () => {
+    const { allowedRoot, service } = setupLocal();
+    initGitRepo(allowedRoot);
+    const { workspaceRef } = await service.open('plugin-a', { host: 'local', root: allowedRoot });
+
+    const rev = await service.git('plugin-a', {
+      workspaceRef,
+      args: ['rev-parse', '--abbrev-ref', 'HEAD'],
+    });
+    expect(rev.exitCode).toBe(0);
+    expect(rev.stdout.trim()).toBe('main');
+
+    await expect(
+      service.git('plugin-a', { workspaceRef, args: ['push', 'origin', 'main'] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_subcommand_forbidden');
+      return true;
+    });
+
+    await expect(
+      service.git('plugin-a', { workspaceRef, args: ['status', '-c', 'core.pager=cat'] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_flag_forbidden');
+      return true;
+    });
+
+    await expect(
+      service.git('plugin-a', {
+        workspaceRef,
+        args: ['worktree', 'add', '-b', 'iter/test', '../escaped-wt', 'HEAD'],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'path_outside_workspace');
+      return true;
+    });
+
+    const added = await service.git('plugin-a', {
+      workspaceRef,
+      args: ['worktree', 'add', '-b', 'iter/test-1', '.worktrees/wt-1', 'HEAD'],
+    });
+    expect(added.exitCode).toBe(0);
+
+    const removed = await service.git('plugin-a', {
+      workspaceRef,
+      args: ['worktree', 'remove', '--force', '.worktrees/wt-1'],
+    });
+    expect(removed.exitCode).toBe(0);
+  });
+
+  it('registers workspace.files and workspace.exec capabilities on PluginCapabilityRegistry', () => {
+    const { service } = setupLocal();
+    const registry = createPluginCapabilityRegistry();
+    registerWorkspaceFilesCapability(registry, service);
+    registerWorkspaceExecCapability(registry, service);
+
+    expect(registry.hasCapability(WORKSPACE_FILES_CAPABILITY)).toBe(true);
+    expect(registry.hasCapability(WORKSPACE_EXEC_CAPABILITY)).toBe(true);
+
+    const resolved = registry.resolveForManifest({
+      capabilities: {
+        required: [WORKSPACE_FILES_CAPABILITY],
+        optional: [WORKSPACE_EXEC_CAPABILITY],
+      },
+    });
+    expect(resolved.availableCapabilities).toEqual([
+      WORKSPACE_EXEC_CAPABILITY,
+      WORKSPACE_FILES_CAPABILITY,
+    ]);
+    expect(Object.keys(resolved.methods)).toContain(WORKSPACE_METHODS.open);
+    expect(Object.keys(resolved.methods)).toContain(WORKSPACE_METHODS.exec);
+    expect(Object.keys(resolved.methods)).toContain(WORKSPACE_METHODS.git);
+  });
+
+  it('routes remote exec through runRemoteBash without leaking local env (I16)', async () => {
+    const baseDir = makeTempDir('fl-ws-rem-exec-');
+    dirs.push(baseDir);
+    let capturedEnv: Record<string, string> | undefined;
+    const fakeRemoteHost = { id: 'build-box' } as unknown as RemoteHost;
+    const fakeRemoteWs: Workspace = {
+      ...localWorkspace(baseDir),
+      host: 'build-box',
+      root: '/srv/app',
+      run: async (argv) => {
+        if (argv[0] === 'sh' && argv[4] === '/srv/app') {
+          return { code: 0, output: Buffer.from('/srv/app\n'), stderr: '', truncated: false, timedOut: false };
+        }
+        return { code: 1, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: false };
+      },
+    };
+
+    const service = new PluginWorkspaceService({
+      baseDir,
+      getHosts: () => ['build-box'],
+      allowedRoots: { 'build-box': ['/srv/app'] },
+      workspaceFor: (host) => (host === 'build-box' ? fakeRemoteWs : undefined),
+      remoteHostFor: (host) => (host === 'build-box' ? fakeRemoteHost : undefined),
+      runRemoteBash: async (_host, opts) => {
+        capturedEnv = opts.env;
+        return { exitCode: 0, timedOut: false, aborted: false, tail: 'remote-ok\n', bytes: 10 };
+      },
+    });
+
+    const opened = await service.open('plugin-a', { host: 'build-box', root: '/srv/app' });
+    service.grantCommand({
+      pluginId: 'plugin-a',
+      host: 'build-box',
+      root: '/srv/app',
+      kind: 'post',
+      command: 'npm test',
+    });
+
+    const receipt = await service.exec(
+      'plugin-a',
+      { workspaceRef: opened.workspaceRef, host: 'build-box', kind: 'post', command: 'npm test', env: { CI: '1' } },
+      new AbortController().signal
+    );
+    expect(receipt.status).toBe('completed');
+    expect(receipt.tail).toBe('remote-ok\n');
+    expect(capturedEnv).toEqual({ CI: '1' });
+  });
+
+  it('supports startup scope grant, worktree inheritance, restart persistence, human edit approval, task-scoped refusal, revocation, and separate deploy (decisions.md)', async () => {
+    const { baseDir, allowedRoot, service } = setupLocal();
+    const worktreeDir = path.join(allowedRoot, '.worktrees', 'iter-1-t1-a1');
+    fs.mkdirSync(worktreeDir, { recursive: true });
+
+    // 1. One-click startup approval covers root + prepare/check/post (never deploy).
+    const scopeGrant = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'iter-1',
+      host: 'local',
+      roots: [allowedRoot],
+      commands: {
+        prepare: ['echo prep'],
+        check: ['echo test-v1'],
+        post: ['echo post-merge'],
+      },
+    });
+
+    // Repeated execution in repo root and inside worktree subdir passes with zero re-approval.
+    const wtOpen = await service.open('iteration', {
+      host: 'local',
+      root: worktreeDir,
+      grantId: scopeGrant.grantId,
+    });
+    for (const [kind, command] of [
+      ['prepare', 'echo prep'],
+      ['check', 'echo test-v1'],
+      ['post', 'echo post-merge'],
+      ['check', 'echo test-v1'],
+    ] as const) {
+      const r = await service.exec(
+        'iteration',
+        { workspaceRef: wtOpen.workspaceRef, kind, command },
+        new AbortController().signal
+      );
+      expect(r.status).toBe('completed');
+    }
+
+    // 2. Deploy is still separately authorized even under an active startup scope grant.
+    await expect(
+      service.exec(
+        'iteration',
+        { workspaceRef: wtOpen.workspaceRef, kind: 'deploy', command: 'echo release' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      const rpc = expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'deploy_grant_required');
+      expect((rpc.data as { holdScope?: string }).holdScope).toBe('task');
+      return true;
+    });
+
+    // 3. Agent changing a command outside approved scope fails with holdScope='task'; other approved tasks continue.
+    await expect(
+      service.exec(
+        'iteration',
+        { workspaceRef: wtOpen.workspaceRef, kind: 'check', command: 'echo agent-mutated' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      const rpc = expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'command_changed_reapproval_required');
+      expect((rpc.data as { holdScope?: string }).holdScope).toBe('task');
+      return true;
+    });
+    const siblingRun = await service.exec(
+      'iteration',
+      { workspaceRef: wtOpen.workspaceRef, kind: 'prepare', command: 'echo prep' },
+      new AbortController().signal
+    );
+    expect(siblingRun.status).toBe('completed');
+
+    // 4. Human editing command = immediate approval.
+    service.updateScopeCommandsByHuman(scopeGrant.grantId, { check: ['echo test-v2'] });
+    const v2Run = await service.exec(
+      'iteration',
+      { workspaceRef: wtOpen.workspaceRef, kind: 'check', command: 'echo test-v2' },
+      new AbortController().signal
+    );
+    expect(v2Run.status).toBe('completed');
+    expect(v2Run.tail.trim()).toBe('test-v2');
+
+    // 5. Gateway restart: fresh PluginWorkspaceService loads persisted grants and runs without human click.
+    const restarted = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [allowedRoot] },
+    });
+    const reopened = await restarted.open('iteration', {
+      host: 'local',
+      root: worktreeDir,
+      grantId: scopeGrant.grantId,
+    });
+    const afterRestart = await restarted.exec(
+      'iteration',
+      { workspaceRef: reopened.workspaceRef, kind: 'check', command: 'echo test-v2' },
+      new AbortController().signal
+    );
+    expect(afterRestart.status).toBe('completed');
+    expect(afterRestart.tail.trim()).toBe('test-v2');
+
+    // 6. Revoking grant immediately blocks file ops and execs on that grant.
+    expect(restarted.revokeGrant(scopeGrant.grantId)).toBe(true);
+    await expect(
+      restarted.stat('iteration', { workspaceRef: reopened.workspaceRef, path: '.' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
+      return true;
+    });
+    await expect(
+      restarted.exec(
+        'iteration',
+        { workspaceRef: reopened.workspaceRef, kind: 'check', command: 'echo test-v2' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
+      return true;
+    });
+  });
+});
