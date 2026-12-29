@@ -1297,4 +1297,74 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       'refs/heads/other',
     ]);
   });
+
+  it('enforces strict per-subcommand allowlists on read git subcommands and blocks file writes or out-of-repo reads (F7/E1b)', async () => {
+    const { service, allowedRoot } = setupLocal();
+    const tempRoot = path.dirname(allowedRoot);
+    initGitRepo(allowedRoot);
+    const victimFile = path.join(tempRoot, 'victim.txt');
+    const secretFile = path.join(tempRoot, 'secret.txt');
+    fs.writeFileSync(victimFile, 'keep-me');
+    fs.writeFileSync(secretFile, 'SECRET-VALUE-991');
+
+    const { workspaceRef } = await service.open('iteration', { host: 'local', root: allowedRoot });
+    const expectDenied = async (args: string[], reason: string): Promise<void> => {
+      await expect(
+        service.git('iteration', { workspaceRef, args })
+      ).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, reason);
+        return true;
+      });
+    };
+
+    for (const [args, reason] of [
+      [['log', `--output=${victimFile}`], 'git_flag_forbidden'],
+      [['log', '--output', victimFile], 'git_flag_forbidden'],
+      [['show', `--output=${victimFile}`], 'git_flag_forbidden'],
+      [['show', '--output', victimFile], 'git_flag_forbidden'],
+      [['diff', `--output=${victimFile}`], 'git_flag_forbidden'],
+      [['diff', '--no-index', '/dev/null', secretFile], 'git_flag_forbidden'],
+      [['diff', '--ext-diff'], 'git_flag_forbidden'],
+      [['diff', '--textconv'], 'git_flag_forbidden'],
+      [['diff', 'HEAD', '--', '../secret.txt'], 'path_outside_workspace'],
+      [['diff', 'HEAD', '--', secretFile], 'path_outside_workspace'],
+      [['diff', 'HEAD', '--', ':(top)../secret.txt'], 'path_outside_workspace'],
+      [['status', '../secret.txt'], 'path_outside_workspace'],
+      [['status', '--ignored=matching', '--unknown-flag'], 'git_flag_forbidden'],
+      [['ls-files', '--exclude-from=/etc/passwd'], 'git_flag_forbidden'],
+      [['ls-files', '../secret.txt'], 'path_outside_workspace'],
+      [['rev-parse', '--git-path', '../../etc/passwd'], 'path_outside_workspace'],
+      [['rev-parse', '--resolve-git-dir', tempRoot], 'git_flag_forbidden'],
+      [['cat-file', '--batch'], 'git_flag_forbidden'],
+      [['worktree', 'list', '--unknown'], 'git_flag_forbidden'],
+      [['worktree', 'prune', '--expire=now'], 'git_flag_forbidden'],
+      [['worktree', 'lock', '.worktrees/x'], 'git_subcommand_forbidden'],
+    ] as const) {
+      await expectDenied([...args], reason);
+    }
+
+    expect(fs.readFileSync(victimFile, 'utf8')).toBe('keep-me');
+
+    // Legitimate allowlisted read commands still work without a git write grant.
+    for (const args of [
+      ['rev-parse', '--verify', 'HEAD^{commit}'],
+      ['rev-parse', '--git-path', 'MERGE_HEAD'],
+      ['status', '--porcelain=v1', '-uall', '-z'],
+      ['log', '--reverse', '-n', '5', '--format=%H', 'HEAD'],
+      ['diff', '--name-status', '--find-renames', '-z', 'HEAD'],
+      ['show', '--stat', '--no-color', 'HEAD'],
+      ['ls-files', '--cached'],
+      ['ls-tree', 'HEAD'],
+      ['cat-file', '-t', 'HEAD'],
+      ['for-each-ref', '--format=%(refname)'],
+      ['merge-base', '--is-ancestor', 'HEAD', 'HEAD'],
+      ['show-ref', '--verify', '--quiet', 'refs/heads/main'],
+      ['rev-list', '--count', 'refs/heads/main'],
+      ['worktree', 'list', '--porcelain'],
+      ['worktree', 'prune'],
+    ]) {
+      const res = await service.git('iteration', { workspaceRef, args });
+      expect(res.exitCode, `git ${args.join(' ')}`).toBe(0);
+    }
+  });
 });

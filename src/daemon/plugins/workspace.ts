@@ -37,6 +37,11 @@ import {
   type WorkspaceScopeGrant,
   type WorkspaceScopeGrantInput,
 } from './workspace-grants.js';
+import {
+  ALLOWED_WORKTREE_LIST_FLAGS,
+  ALLOWED_WORKTREE_PRUNE_FLAGS,
+  validateReadGitSubcommandArgs,
+} from './workspace-git-policy.js';
 
 export type {
   WorkspaceDeployGrant,
@@ -260,9 +265,6 @@ const ALLOWED_WORKTREE_ACTIONS = new Set([
   'list',
   'remove',
   'prune',
-  'repair',
-  'lock',
-  'unlock',
 ]);
 
 const FORBIDDEN_GIT_FLAGS = new Set([
@@ -1399,7 +1401,29 @@ export class PluginWorkspaceService {
     }
     if (subcommand === 'push') {
       await this.validateGitPushArgs(handle, ws, args.slice(1), grantId);
+      return;
     }
+    validateReadGitSubcommandArgs(subcommand, args.slice(1), (rawPath) =>
+      this.assertScopedGitPath(handle, ws, cwd, rawPath)
+    );
+  }
+
+  private assertScopedGitPath(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    rawPath: string
+  ): void {
+    if (rawPath.startsWith(':')) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git magic pathspec "${rawPath}" is not allowed`,
+        { reason: 'path_outside_workspace', path: rawPath }
+      );
+    }
+    const P = sep(ws);
+    const candidate = P.isAbsolute(rawPath) ? rawPath : P.resolve(cwd, rawPath);
+    this.resolveScopedPath(handle, ws, candidate, { allowRoot: true });
   }
 
   private validateGitSymbolicRefArgs(rest: readonly string[]): void {
@@ -1985,15 +2009,24 @@ export class PluginWorkspaceService {
     }
     if (action === 'remove') {
       this.validateGitWorktreeRemoveArgs(handle, ws, rest.slice(1));
+      return;
+    }
+    const allowedFlags = action === 'list' ? ALLOWED_WORKTREE_LIST_FLAGS : ALLOWED_WORKTREE_PRUNE_FLAGS;
+    for (const token of rest.slice(1)) {
+      if (allowedFlags.has(token)) continue;
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git worktree ${action} argument "${token}" is not allowed`,
+        { reason: 'git_flag_forbidden', flag: token }
+      );
     }
   }
 
-  private validateGitWorktreeAddArgs(
-    handle: WorkspaceHandle,
-    ws: Workspace,
-    rest: readonly string[],
-    grantId: string | undefined
-  ): void {
+  private parseWorktreeAddArgs(rest: readonly string[]): {
+    readonly isDetach: boolean;
+    readonly newBranch: string | undefined;
+    readonly positionals: readonly string[];
+  } {
     let isDetach = false;
     let newBranch: string | undefined;
     let afterDashDash = false;
@@ -2028,6 +2061,16 @@ export class PluginWorkspaceService {
       }
       positionals.push(token);
     }
+    return { isDetach, newBranch, positionals };
+  }
+
+  private validateGitWorktreeAddArgs(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    rest: readonly string[],
+    grantId: string | undefined
+  ): void {
+    const { isDetach, newBranch, positionals } = this.parseWorktreeAddArgs(rest);
     if (isDetach && newBranch !== undefined) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
@@ -2047,6 +2090,12 @@ export class PluginWorkspaceService {
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
         'git worktree add requires a target path',
         { reason: 'invalid_path' }
+      );
+    }
+    if (positionals.length > 2) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        'git worktree add accepts at most <path> [<commit-ish>]'
       );
     }
     this.resolveScopedPath(handle, ws, targetPath, { allowRoot: false });
