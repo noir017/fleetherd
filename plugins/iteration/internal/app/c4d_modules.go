@@ -199,7 +199,7 @@ func (a *App) handleLandingRun(ctx context.Context, raw json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	res, err := mgr.Land(ctx, in)
+	res, err := mgr.LandAndReclaim(ctx, in)
 	if err != nil {
 		return nil, mapC4dError(err)
 	}

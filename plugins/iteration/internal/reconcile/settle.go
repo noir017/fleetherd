@@ -60,6 +60,7 @@ const (
 	stepAccept             // to be accepted, or landed
 	stepHumanAccept        // a person accepted it and the landing was cut off
 	stepReworkAccept       // turned down by a person, or not landable as it is
+	stepReopen             // accepted once, and a person wants it done over
 	stepIntervention       // the main agent decided what to do about it
 	stepResume             // a rework, or the main agent's turn, was decided and never started
 )
@@ -150,9 +151,10 @@ func notNow(err error) bool {
 func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (taskState, error) {
 	var s taskState
 	var err error
-	if s.iteration, err = c.store.GetIteration(ctx, iterationID); err != nil || s.iteration.Status != domain.IterationRunning {
+	if s.iteration, err = c.store.GetIteration(ctx, iterationID); err != nil {
 		return s, err
 	}
+	running := s.iteration.Status == domain.IterationRunning
 	if s.task, err = c.store.GetTask(ctx, iterationID, taskID); err != nil {
 		return s, err
 	}
@@ -165,7 +167,7 @@ func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (tas
 	default:
 		return s, nil
 	}
-	if c.rework != nil && s.task.Status != domain.TaskQueued {
+	if c.rework != nil && running && s.task.Status != domain.TaskQueued {
 		if _, todo, err := c.rework.InterventionToApply(ctx, iterationID, taskID); err != nil {
 			return s, err
 		} else if todo {
@@ -199,6 +201,14 @@ func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (tas
 	}
 	if err := c.lookAtLatest(ctx, &s); err != nil {
 		return s, err
+	}
+	if !running {
+		// Paused or stopped: nothing new begins, but work that has ended is put down as ended.
+		if ended, err := c.endedUnnoticed(ctx, s); err != nil || !ended {
+			return s, err
+		}
+		s.step = stepFinish
+		return s, nil
 	}
 	s.step, err = c.nextStep(ctx, s)
 	return s, err
@@ -253,6 +263,11 @@ func (c *Coordinator) nextStep(ctx context.Context, s taskState) (step, error) {
 			s.record.Status == store.AcceptanceStatusLandingFailed && s.record.LandingNext == store.LandingNextRework
 		if todo, err := c.reworkDue(ctx, s, due, acceptanceKey(s.record)); err != nil || todo {
 			return stepReworkAccept, err
+		}
+	}
+	if s.task.Status == domain.TaskReopened && s.record.Status != store.AcceptanceStatusRejected {
+		if todo, err := c.reworkDue(ctx, s, true, reopenKey(s)); err != nil || todo {
+			return stepReopen, err
 		}
 	}
 	if s.session.State == store.SessionStateFailed && s.task.Status == domain.TaskFailed &&
@@ -358,6 +373,10 @@ func acceptanceKey(rec store.AcceptanceRecord) string {
 	return fmt.Sprintf("acceptance:%s:%s:a%d:%s", rec.IterationID, rec.TaskID, rec.AcceptanceNo, rec.Status)
 }
 
+func reopenKey(s taskState) string {
+	return fmt.Sprintf("reopen:%s:%s:a%d", s.task.IterationID, s.task.ID, s.session.AttemptNo)
+}
+
 func (c *Coordinator) take(ctx context.Context, s taskState) error {
 	switch s.step {
 	case stepFinish:
@@ -390,6 +409,13 @@ func (c *Coordinator) take(ctx context.Context, s taskState) error {
 		return landingIsOnRecord(err)
 	case stepReworkAccept:
 		return c.reworkAcceptance(ctx, s)
+	case stepReopen:
+		_, err := c.rework.HandleTrigger(ctx, rework.TriggerInput{
+			IterationID: s.task.IterationID, TaskID: s.task.ID, TriggerKey: reopenKey(s),
+			Source: rework.SourceHumanRejected, AttemptNo: s.session.AttemptNo,
+			Summary: s.task.WaitReason, Reason: s.task.WaitReason, Actor: "human",
+		})
+		return err
 	case stepIntervention:
 		return c.rework.ApplyIntervention(ctx, s.task.IterationID, s.task.ID)
 	case stepResume:

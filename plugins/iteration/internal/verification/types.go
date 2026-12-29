@@ -149,6 +149,8 @@ type FreshnessResult struct {
 	CurrentManifestHash  string                    `json:"currentManifestHash,omitempty"`
 	VerifiedManifestHash string                    `json:"verifiedManifestHash,omitempty"`
 	Run                  *store.VerificationRun    `json:"run,omitempty"`
+	// ArtifactsChecked says every artifact was compared with what is on disk for this very answer.
+	ArtifactsChecked bool `json:"-"`
 }
 
 // VerificationCompletedEvent notifies downstream consumers (I25 acceptance, I30 rework).

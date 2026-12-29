@@ -15,6 +15,7 @@ import {
   startIterationHarness,
   type IterationTestHarness,
 } from './iteration-test-helpers.js';
+import { waitFor } from './plugin-test-helpers.js';
 
 interface SqliteDb {
   prepare(sql: string): { run(...params: unknown[]): unknown };
@@ -316,7 +317,7 @@ describe('F4c: landed code task artifacts stay verifiable, readable, previewable
     expect(accRes.record.status).toBe('accepted');
 
     // Confirm T1 worktree was reclaimed (deleted from disk)
-    expect(fs.existsSync(wt1.worktreeAbs)).toBe(false);
+    await waitFor(() => !fs.existsSync(wt1.worktreeAbs), { timeoutMs: 15_000, label: 'T1 worktree reclaimed' });
 
     // 2. Every artifact MUST still verify as 'verified' (NOT 'missing')
     for (const refId of [artMd.refId, artBin.refId, artLarge.refId, artDir.refId, artCommit.refId]) {
@@ -694,7 +695,7 @@ describe('F4c: landed code task artifacts stay verifiable, readable, previewable
     const fallbackTip = git('rev-parse', `refs/heads/${fallbackBranch}`);
     expect(fallbackTip).toMatch(/^[0-9a-f]{40}$/);
     expect(fs.readFileSync(path.join(repoDir, 'shared.txt'), 'utf8')).toBe('human-local-wip\n');
-    expect(fs.existsSync(wt1.worktreeAbs)).toBe(false);
+    await waitFor(() => !fs.existsSync(wt1.worktreeAbs), { timeoutMs: 15_000, label: 'T1 worktree reclaimed' });
 
     // 1. Verify artifacts point to fallback commit and pass verification
     for (const refId of [artFile.refId, artDir.refId]) {

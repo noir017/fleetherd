@@ -749,6 +749,7 @@ func (m *Manager) CheckVerdictFreshness(ctx context.Context, iterationID, taskID
 	return FreshnessResult{
 		Valid:                true,
 		Stale:                false,
+		ArtifactsChecked:     m.artifacts != nil,
 		Waived:               run.Outcome == store.VerificationWaived,
 		Passed:               run.Outcome == store.VerificationPassed,
 		Outcome:              run.Outcome,

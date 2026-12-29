@@ -329,7 +329,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 			}
 			attemptNo = fresh.Run.AttemptNo
 		}
-		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
+		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck || fresh.ArtifactsChecked)
 		if err != nil {
 			if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
 				_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), "system:acceptance")
@@ -633,7 +633,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
 			attemptNo = fresh.Run.AttemptNo
 		}
-		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
+		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck || fresh.ArtifactsChecked)
 		if err != nil {
 			if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
 				_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), req.Actor)

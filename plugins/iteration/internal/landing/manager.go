@@ -272,6 +272,28 @@ func (m *Manager) Land(ctx context.Context, in LandInput) (LandResult, error) {
 		targetBranch = resolved
 	}
 
+	policy, err := m.gitRec.ResolveEffectivePolicy(ctx, in.IterationID, in.TaskID)
+	if err != nil {
+		return LandResult{}, err
+	}
+	// C4b authoritative pre-merge verification (live recheck against worktree).
+	live := true
+	var verRes gitrecord.VerifyResult
+	var verErr error
+	verify := func() {
+		verRes, verErr = m.gitRec.VerifyForMerge(ctx, gitrecord.VerifyInput{
+			IterationID: in.IterationID,
+			TaskID:      in.TaskID,
+			AttemptNo:   attemptNo,
+			GrantID:     cfg.GrantID,
+			LiveRecheck: &live,
+		})
+	}
+	// It looks at the task's own worktree, which nobody has to queue for, unless what lands before this one counts.
+	if !policy.ForbidBaselineDrift {
+		verify()
+	}
+
 	repoKey := host + "\x00" + repoRoot + "\x00" + targetBranch
 	unlock := m.lockRepo(repoKey)
 	defer unlock()
@@ -298,17 +320,11 @@ func (m *Manager) Land(ctx context.Context, in LandInput) (LandResult, error) {
 		}
 	}
 
-	// C4b authoritative pre-merge verification (live recheck against worktree).
-	live := true
-	verRes, err := m.gitRec.VerifyForMerge(ctx, gitrecord.VerifyInput{
-		IterationID: in.IterationID,
-		TaskID:      in.TaskID,
-		AttemptNo:   attemptNo,
-		GrantID:     cfg.GrantID,
-		LiveRecheck: &live,
-	})
-	if err != nil {
-		return LandResult{}, err
+	if policy.ForbidBaselineDrift {
+		verify()
+	}
+	if verErr != nil {
+		return LandResult{}, verErr
 	}
 
 	runID := newLandingRunID(in.IterationID, in.TaskID, attemptNo)
@@ -815,21 +831,8 @@ func (m *Manager) finishAfterLanded(
 		m.onLanded(ctx, run)
 	}
 
-	// Best-effort reclaim of task worktree after landing succeeds.
-	reclaim := !m.reclaimLater
-	if cfg.ReclaimTaskWorktree != nil {
-		reclaim = reclaim && *cfg.ReclaimTaskWorktree
-	}
-	if reclaim && m.worktrees != nil {
-		reclaimAttempt := run.AttemptNo
-		if wt, wtErr := m.store.GetWorktreeForAttemptOrLatest(ctx, run.IterationID, run.TaskID, run.AttemptNo); wtErr == nil {
-			reclaimAttempt = wt.AttemptNo
-		}
-		_, _ = m.worktrees.Reclaim(ctx, worktree.ReclaimInput{
-			IterationID: run.IterationID,
-			TaskID:      run.TaskID,
-			AttemptNo:   reclaimAttempt,
-		})
+	if !m.reclaimLater {
+		m.reclaimAttempt(ctx, run.IterationID, run.TaskID, run.AttemptNo, cfg)
 	}
 
 	return LandResult{
@@ -837,6 +840,29 @@ func (m *Manager) finishAfterLanded(
 		Landed: true,
 		Detail: fmt.Sprintf("landed %s onto %s", shortSHA(run.LandedCommit), run.TargetRef),
 	}, nil
+}
+
+// reclaimAttempt removes, as far as it can, the worktree an attempt worked in, unless the iteration keeps them.
+func (m *Manager) reclaimAttempt(ctx context.Context, iterationID, taskID string, attemptNo int, cfg Config) {
+	if m.worktrees == nil || cfg.ReclaimTaskWorktree != nil && !*cfg.ReclaimTaskWorktree {
+		return
+	}
+	if wt, err := m.store.GetWorktreeForAttemptOrLatest(ctx, iterationID, taskID, attemptNo); err == nil {
+		attemptNo = wt.AttemptNo
+	}
+	_, _ = m.worktrees.Reclaim(ctx, worktree.ReclaimInput{IterationID: iterationID, TaskID: taskID, AttemptNo: attemptNo})
+}
+
+// LandAndReclaim is for a landing that is asked for by itself: no acceptance follows after which the worktree would go.
+func (m *Manager) LandAndReclaim(ctx context.Context, in LandInput) (LandResult, error) {
+	res, err := m.Land(ctx, in)
+	if err != nil || !res.Landed || !m.reclaimLater {
+		return res, err
+	}
+	if cfg, cErr := m.resolveEffectiveConfig(ctx, in.IterationID, in.TaskID, res.Run.AttemptNo, in.GrantID); cErr == nil {
+		m.reclaimAttempt(ctx, in.IterationID, in.TaskID, res.Run.AttemptNo, cfg)
+	}
+	return res, nil
 }
 
 // ReclaimLanded removes the worktrees of tasks that are landed and accepted, whenever that was.

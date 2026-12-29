@@ -634,6 +634,15 @@ func (s *Store) CreateAcceptanceRecord(
 			if err != nil {
 				return fmt.Errorf("update task for acceptance: %w", err)
 			}
+			if taskUpd.Status == domain.TaskAccepted {
+				// Tasks that have not begun yet were held back only because this one was being done over.
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE tasks SET needs_recheck = 0, recheck_reason = '', version = version + 1, updated_at = ?
+					WHERE iteration_id = ? AND recheck_source_task_id = ? AND needs_recheck = 1 AND status = ? AND current_attempt = 0
+				`, now, rec.IterationID, rec.TaskID, string(domain.TaskQueued)); err != nil {
+					return fmt.Errorf("release downstream recheck: %w", err)
+				}
+			}
 			task, err = getTaskQuery(ctx, tx, rec.IterationID, rec.TaskID)
 			if err != nil {
 				return err
