@@ -381,7 +381,7 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 		ParentTopicID: dispatchCfg.ParentTopicID,
 		Platform:      dispatchCfg.Platform,
 		Channel:       dispatchCfg.Channel,
-		Title:         fmt.Sprintf("[Manager] Retrospective #%d", run.RunNo),
+		Title:         fmt.Sprintf("Retrospective #%d", run.RunNo),
 		Cwd:           dispatchCfg.Cwd,
 		Model:         sel.Candidate.Model,
 		Effort:        sel.Candidate.Thinking,

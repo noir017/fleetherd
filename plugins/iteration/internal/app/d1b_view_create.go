@@ -21,6 +21,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/ingest"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/planner"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
@@ -646,6 +647,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 	if err != nil {
 		return nil, err
 	}
+	parentTopicID := a.ensureIterationPrimaryTopic(ctx, iterID, preview.Summary.Title, preview.Summary.Directory, roleCfg, agentIDs)
 	dispatchCfg := store.DispatchConfig{
 		IterationID:       iterID,
 		Host:              preview.Summary.Host,
@@ -653,6 +655,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		RepoRoot:          preview.Summary.Directory,
 		BaseRef:           preview.Summary.TargetBranch,
 		UseWorktree:       preview.Summary.WorkspaceMode == d1bWorkspaceWorktree,
+		ParentTopicID:     parentTopicID,
 		GrantID:           grantRes.Grant.GrantID,
 		ScopeID:           iterID,
 		Purpose:           "work",
@@ -692,6 +695,53 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		"revision":        a.viewHub().Revision(),
 		"latestSeq":       latestSeq,
 	}, nil
+}
+
+func (a *App) ensureIterationPrimaryTopic(ctx context.Context, iterID, title, cwd string, roleCfg roles.Config, fallbackAgents []string) string {
+	p := a.Plugin()
+	if p == nil {
+		return ""
+	}
+	var agentID, model, effort string
+	var tools []string
+	if len(roleCfg.Manager) > 0 && strings.TrimSpace(roleCfg.Manager[0].AgentID) != "" {
+		cand := roleCfg.Manager[0]
+		agentID = strings.TrimSpace(cand.AgentID)
+		model = strings.TrimSpace(cand.Model)
+		effort = strings.TrimSpace(cand.Thinking)
+		tools = append([]string(nil), planner.BoundManagerTools...)
+	} else if len(roleCfg.Worker) > 0 && strings.TrimSpace(roleCfg.Worker[0].AgentID) != "" {
+		cand := roleCfg.Worker[0]
+		agentID = strings.TrimSpace(cand.AgentID)
+		model = strings.TrimSpace(cand.Model)
+		effort = strings.TrimSpace(cand.Thinking)
+	} else {
+		for _, id := range fallbackAgents {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				agentID = trimmed
+				break
+			}
+		}
+	}
+	if agentID == "" {
+		return ""
+	}
+	ensured, err := p.EnsureTopic(ctx, gatewayplugin.EnsureTopicParams{
+		OperationID: "manager-ensure:" + iterID,
+		Key:         planner.PrimaryTopicKey(iterID),
+		Role:        gatewayplugin.ManagedTopicRolePrimary,
+		AgentID:     agentID,
+		Title:       fmt.Sprintf("Iteration: %s", strings.TrimSpace(title)),
+		Cwd:         strings.TrimSpace(cwd),
+		Model:       model,
+		Effort:      effort,
+		Tools:       tools,
+	})
+	if err != nil {
+		a.logSweepError("ensure_primary_topic "+iterID, err)
+		return ""
+	}
+	return strings.TrimSpace(ensured.Topic.TopicID)
 }
 
 func generateIterationID() string {

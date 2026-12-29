@@ -403,7 +403,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		}, nil
 	}
 
-	title := fmt.Sprintf("[Verify %s] %s (#%d)", task.ID, task.Title, run.VerificationNo)
+	title := fmt.Sprintf("Verify %s · %s (#%d)", task.ID, task.Title, run.VerificationNo)
 	opened, openErr := m.sessions.Open(ctx, run.IterationID, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   openOpID,
 		Key:           run.TopicKey,

@@ -679,7 +679,7 @@ func (m *Manager) startManagerInterventionLocked(
 		ParentTopicID: cfg.ParentTopicID,
 		Platform:      cfg.Platform,
 		Channel:       cfg.Channel,
-		Title:         fmt.Sprintf("[Manager] Rework %s (#%d)", task.ID, iv.InterventionNo),
+		Title:         fmt.Sprintf("Rework %s (#%d)", task.ID, iv.InterventionNo),
 		Cwd:           cfg.Cwd,
 		Model:         sel.Candidate.Model,
 		Effort:        sel.Candidate.Thinking,

@@ -199,6 +199,12 @@ func (m *Manager) ensurePrimaryTopicLocked(ctx context.Context, req EnsureTopicR
 	if err != nil {
 		return EnsureTopicResult{}, err
 	}
+	if tid := strings.TrimSpace(ensured.Topic.TopicID); tid != "" {
+		if dcfg, ok, dErr := m.st.GetDispatchConfig(ctx, req.IterationID); dErr == nil && ok && strings.TrimSpace(dcfg.ParentTopicID) == "" {
+			dcfg.ParentTopicID = tid
+			_, _ = m.st.SaveDispatchConfig(ctx, dcfg)
+		}
+	}
 	return EnsureTopicResult{Session: sess, Created: ensured.Created}, nil
 }
 

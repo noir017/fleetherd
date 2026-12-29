@@ -893,6 +893,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 	if err != nil {
 		return nil, err
 	}
+	parentTopicID := a.ensureIterationPrimaryTopic(ctx, iterID, preview.Summary.Title, preview.Summary.Directory, roleCfg, agentIDs)
 	dispatchCfg := store.DispatchConfig{
 		IterationID:       iterID,
 		Host:              preview.Summary.Host,
@@ -900,6 +901,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		RepoRoot:          preview.Summary.Directory,
 		BaseRef:           preview.Summary.TargetBranch,
 		UseWorktree:       preview.Summary.WorkspaceMode == d1bWorkspaceWorktree,
+		ParentTopicID:     parentTopicID,
 		GrantID:           grantRes.Grant.GrantID,
 		ScopeID:           iterID,
 		Purpose:           "work",

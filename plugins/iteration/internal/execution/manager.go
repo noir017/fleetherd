@@ -394,7 +394,7 @@ func (m *Manager) startAttemptLocked(
 		ParentTopicID: strings.TrimSpace(req.ParentTopicID),
 		Platform:      strings.TrimSpace(req.Platform),
 		Channel:       strings.TrimSpace(req.Channel),
-		Title:         fmt.Sprintf("[%s] %s (#%d)", task.ID, task.Title, attempt.AttemptNo),
+		Title:         fmt.Sprintf("Work %s · %s (#%d)", task.ID, task.Title, attempt.AttemptNo),
 		Cwd:           cwd,
 		Model:         attempt.Model,
 		Effort:        attempt.Thinking,
