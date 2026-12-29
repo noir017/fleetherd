@@ -61,6 +61,8 @@ type parsedInitializeParams struct {
 	config         json.RawMessage
 	dataDir        string
 	hasDataDir     bool
+	dataSocket     string
+	hasDataSocket  bool
 }
 
 // parseInitializeParams validates protocol.initialize params using exact case-sensitive keys.
@@ -138,6 +140,17 @@ func parseInitializeParams(raw json.RawMessage) (parsedInitializeParams, int, st
 		hasDataDir = true
 	}
 
+	var dataSocket string
+	var hasDataSocket bool
+	if rawDataSocket, exists := fields["dataSocket"]; exists {
+		s, ok := decodeJSONString(rawDataSocket)
+		if !ok || len(s) == 0 || !utf8.ValidString(s) {
+			return parsedInitializeParams{}, ErrCodeInvalidParams, "Invalid dataSocket"
+		}
+		dataSocket = s
+		hasDataSocket = true
+	}
+
 	return parsedInitializeParams{
 		apiVersion:     apiVer,
 		pluginID:       pluginID,
@@ -146,6 +159,8 @@ func parseInitializeParams(raw json.RawMessage) (parsedInitializeParams, int, st
 		config:         cfg,
 		dataDir:        dataDir,
 		hasDataDir:     hasDataDir,
+		dataSocket:     dataSocket,
+		hasDataSocket:  hasDataSocket,
 	}, 0, ""
 }
 

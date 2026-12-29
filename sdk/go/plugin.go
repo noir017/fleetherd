@@ -150,6 +150,8 @@ type Plugin struct {
 	config             json.RawMessage
 	dataDir            string
 	hasDataDir         bool
+	dataSocket         string
+	hasDataSocket      bool
 	grantedCaps        []string
 	grantedSet         map[string]bool
 	handlers           map[string]Handler
@@ -355,6 +357,18 @@ func (p *Plugin) DataDir() (string, bool) {
 		return "", false
 	}
 	return p.dataDir, true
+}
+
+// DataSocket returns the per-plugin Unix domain socket path supplied in protocol.initialize
+// for out-of-band binary data channels (e.g. hosts.forward, views.stream).
+// It returns ("", false) when an older gateway did not provide dataSocket or before handshake completes.
+func (p *Plugin) DataSocket() (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.hasDataSocket {
+		return "", false
+	}
+	return p.dataSocket, true
 }
 
 type readEvent struct {
@@ -853,6 +867,8 @@ func (p *Plugin) handleInitialize(msg Message, initialized, initAnswered bool) (
 	p.config = parsed.config
 	p.dataDir = parsed.dataDir
 	p.hasDataDir = parsed.hasDataDir
+	p.dataSocket = parsed.dataSocket
+	p.hasDataSocket = parsed.hasDataSocket
 	p.mu.Unlock()
 
 	resultBytes, err := json.Marshal(struct {
