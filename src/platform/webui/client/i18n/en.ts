@@ -701,6 +701,9 @@ export const en = {
   'gwPlugins.activityTitle': 'Gateway Plugins',
   'gwPlugins.title': 'Gateway Plugins',
   'gwPlugins.refresh': 'Refresh',
+  'topics.groupPinned': 'Pinned',
+  'topic.pinnedTitle': 'Pinned by plugin {plugin}',
+  'topic.pluginInactive': 'Plugin inactive ({plugin})',
 } as const;
 
 export type MessageKey = keyof typeof en;

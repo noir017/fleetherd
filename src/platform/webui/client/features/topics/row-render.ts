@@ -5,6 +5,7 @@ import { ageHtml } from './age.js';
 import { activeIterTopicIds, isFinishedCacheCurrent, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
+import { isPluginPinned } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
 
 export function rowHtml(o: RowHtmlOpts, rowMenuKey: string | null, icons: TopicIcons): string {
@@ -258,6 +259,9 @@ function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, n
   if (t.line && (needs || t.asking || t.stage === 'failed' || t.stage === 'answer')) {
     return `<span class="topic-dir">${text(lineOf(t))}</span>`;
   }
+  if (t.managed && !t.managed.pluginActive) {
+    return `<span class="topic-dir topic-plugin-offline">${text(tr('topic.pluginInactive', { plugin: t.managed.pluginId }))}</span>`;
+  }
   return topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
 }
 
@@ -339,6 +343,9 @@ function wbTopicRowClasses(
     isRunning ? 'running' : 'idle',
     t.live ? 'live' : '',
     t.starred ? 'starred' : '',
+    t.managed ? 'is-managed' : '',
+    isPluginPinned(t) ? 'is-pinned' : '',
+    t.managed && !t.managed.pluginActive ? 'is-plugin-offline' : '',
     untitled ? 'is-untitled' : '',
     isDraftTopic(t) ? 'is-draft' : '',
     o.cls ? o.cls.trim() : '',
@@ -368,6 +375,10 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
   const starMark = t.starred
     ? `<span class="topic-star-mark" title="${text(tr('topic.starredTitle'))}" aria-hidden="true">${ctx.icons.star}</span>`
     : '';
+  const pinMark =
+    isPluginPinned(t) && ctx.icons.pin
+      ? `<span class="topic-pin-mark" title="${text(tr('topic.pinnedTitle', { plugin: t.managed!.pluginId }))}" aria-hidden="true">${ctx.icons.pin}</span>`
+      : '';
   const badge = unread > 0 ? `<span class="topic-badge">${unread > 99 ? '99+' : unread}</span>` : '';
   const term = t.term ? `<span class="topic-term" title="${text(tr('topic.termAttached'))}">&gt;_</span>` : '';
   const age = o.time !== undefined ? o.time : shown.time ?? ageHtml(t, ctx.topics, ctx.now);
@@ -376,7 +387,7 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
     `<div class="topic-item wb-topic-row ${cls}" ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}>` +
     `${isDraftTopic(t) && t.draft === 'failed' ? '<span class="topic-dot failed"></span>' : dotHtmlFor(t, isRunning, ctx.icons)}` +
     `${title}` +
-    `<span class="topic-tail">${term}${badge}${starMark}${age}</span>` +
+    `<span class="topic-tail">${term}${badge}${pinMark}${starMark}${age}</span>` +
     `${meta}` +
     `<span class="topic-acts">${more}</span>` +
     `</div>`;

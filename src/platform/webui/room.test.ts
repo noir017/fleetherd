@@ -4894,4 +4894,47 @@ describe('WebRoom: unanswered ask cards (asks state and button-only persistence)
     const asksEv = resumed.find((e) => e.t === 'asks');
     expect(asksEv).toEqual({ t: 'asks', items: [{ id: msg.id, line: 'Confirm?' }] });
   });
+
+  it('exposes managed topic metadata, preserves history when plugin is inactive, and protects pinned primary topics (B04)', () => {
+    const { room } = attached();
+    const primary = room.createTopic('[assistant] Super');
+    const work = room.createTopic('[worker] Job 1', primary.id);
+    const plain = room.createTopic('[cc] Ordinary');
+    room.post(primary.id, { own: false, html: '<p>Saved report</p>' }, 'Saved report');
+
+    let active = true;
+    room.useManagedTopicLookup((ref) => {
+      if (ref.thread === primary.id) {
+        return { pluginId: 'super-agent', key: 'main', role: 'primary', pinned: true, pluginActive: active };
+      }
+      if (ref.thread === work.id) {
+        return { pluginId: 'super-agent', key: 'job-1', role: 'work', pluginActive: active };
+      }
+      return undefined;
+    });
+
+    const activeRow = room.topicList().find((t) => t.id === primary.id);
+    expect(activeRow?.managed).toEqual({
+      pluginId: 'super-agent',
+      key: 'main',
+      role: 'primary',
+      pinned: true,
+      pluginActive: true,
+    });
+    const workRow = room.topicList().find((t) => t.id === work.id);
+    expect(workRow?.parent).toBe(primary.id);
+    expect(workRow?.managed?.role).toBe('work');
+
+    // Clear all topics must spare pinned/primary managed topics while clearing plain ones.
+    room.clearTopics();
+    expect(room.topicList().some((t) => t.id === primary.id)).toBe(true);
+    expect(room.topicList().some((t) => t.id === plain.id)).toBe(false);
+
+    // When the owning plugin is disabled/inactive, the topic and its transcript remain readable.
+    active = false;
+    room.gatewayPluginsChanged();
+    const inactiveRow = room.topicList().find((t) => t.id === primary.id);
+    expect(inactiveRow?.managed?.pluginActive).toBe(false);
+    expect(room.snapshot(primary.id)?.messages.some((m) => m.html.includes('Saved report'))).toBe(true);
+  });
 });

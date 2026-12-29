@@ -58,6 +58,16 @@ export interface ConversationWorkdir {
   agent?: { id: string; harness: string; canFork?: boolean };
 }
 
+/** Gateway-plugin ownership metadata exposed to the workbench (`WorkbenchHost.useManagedTopicLookup`). */
+export interface ManagedTopicMeta {
+  readonly pluginId: string;
+  readonly key: string;
+  readonly role: 'primary' | 'work';
+  readonly pinned?: boolean;
+  /** False when the owning plugin is disabled, stopped, or unavailable; the topic and its history remain readable. */
+  readonly pluginActive: boolean;
+}
+
 /** One scheduled task DTO for the web UI side panel (`daemon/schedule-panel.ts`). */
 export type SchedulePanelRunStatus = 'ok' | 'failed' | 'refused' | 'interrupted' | 'skipped' | 'missed';
 
@@ -1655,4 +1665,6 @@ export interface WorkbenchHost {
   clearRewindTurns?: (address: ConversationAddress) => void;
   /** Truncates stored messages from the first user message of `turn` onward and emits a `rewound` SSE event. */
   rewindTopic?: (address: ConversationAddress, turn: number, text: string) => boolean;
+  /** Gateway-plugin ownership & pin metadata for a topic (`ConversationStore.managedOf`). */
+  useManagedTopicLookup?: (lookup: (ref: ConversationRef) => ManagedTopicMeta | undefined) => void;
 }

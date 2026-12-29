@@ -93,6 +93,17 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
       deps.plugins.subscribe(() => wb.gatewayPluginsChanged?.());
     }
   }
+  wb.useManagedTopicLookup?.((ref) => {
+    const managed = deps.registry.managedForRef(ref);
+    if (!managed) return undefined;
+    return {
+      pluginId: managed.pluginId,
+      key: managed.key,
+      role: managed.role,
+      ...(managed.pinned ? { pinned: true } : {}),
+      pluginActive: deps.plugins?.isPluginReady(managed.pluginId) ?? false,
+    };
+  });
 
   const schedulePanel = buildSchedulePanel(deps);
   if (schedulePanel) wb.useSchedulePanel(schedulePanel);

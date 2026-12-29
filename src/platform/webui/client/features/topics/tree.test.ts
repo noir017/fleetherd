@@ -666,4 +666,60 @@ describe('topics/tree', () => {
     expect(filtered.filtering).toBe(true);
     expect(filtered.rows[0]?.shut).toBe(false);
   });
+
+  it('pins managed primary topic uniquely at the top across refreshes and filter toggles, folds work children, and preserves starred order (B04)', () => {
+    const pinnedMain = makeTopic({
+      id: 'm1',
+      title: '[assistant] Assistant',
+      lastAt: 100,
+      live: true,
+      stage: 'review',
+      managed: { pluginId: 'demo-plugin', key: 'main', role: 'primary', pinned: true, pluginActive: true },
+    });
+    const work1 = makeTopic({
+      id: 'w1',
+      parent: 'm1',
+      title: '[worker] Job 1',
+      lastAt: 500,
+      live: true,
+      running: true,
+      managed: { pluginId: 'demo-plugin', key: 'job-1', role: 'work', pinned: true, pluginActive: true },
+    });
+    const work2 = makeTopic({
+      id: 'w2',
+      parent: 'm1',
+      title: '[worker] Job 2',
+      lastAt: 400,
+      managed: { pluginId: 'demo-plugin', key: 'job-2', role: 'work', pluginActive: true },
+    });
+    const needsTopic = makeTopic({ id: 'n1', title: '[cc] Needs answer', lastAt: 600, asking: true, stage: 'answer' });
+    const starredIdle = makeTopic({ id: 's1', title: '[cc] Starred', lastAt: 200, live: true, starred: true });
+    const plainIdle = makeTopic({ id: 'p1', title: '[cc] Plain newer', lastAt: 900, live: true });
+
+    const topics = [plainIdle, starredIdle, needsTopic, work2, work1, pinnedMain];
+    const view = { topics, activeTopicId: 'p1', onScreen: [], now: 1000 };
+
+    const runOnce = (filterState: Parameters<typeof buildTopicRows>[3]) => {
+      const forest = buildTopicForest(view);
+      return buildTopicRows(forest, view, {}, filterState);
+    };
+
+    // Pass 1: pinned primary is first and unique; work children are folded underneath; starred stays before plain in idle.
+    const first = runOnce(null);
+    expect(first.rows.map((r) => r.t.id)).toEqual(['m1', 'n1', 's1', 'p1']);
+    expect(first.rows[0]?.kids).toBe(2);
+    expect(first.rows[0]?.shut).toBe(true);
+    expect(first.rows[0]?.under).toBe('running');
+    expect(first.rows.filter((r) => r.t.id === 'm1')).toHaveLength(1);
+
+    // Filter by plugin keyword, then clear filter (refresh 2): m1 remains unique and at the top.
+    const filtered = runOnce({ q: 'demo-plugin', sel: {}, sort: '', dir: '', open: false });
+    expect(filtered.rows.map((r) => r.t.id)).toEqual(['m1']);
+    const second = runOnce(null);
+    expect(second.rows.map((r) => r.t.id)).toEqual(['m1', 'n1', 's1', 'p1']);
+
+    // Expanding m1 reveals its work children nested at depth 1 (not promoted to top even if work1 had pinned: true).
+    const expanded = buildTopicRows(buildTopicForest(view), view, { m1: false }, null);
+    expect(expanded.rows.map((r) => `${r.t.id}:${r.depth}`)).toEqual(['m1:0', 'w2:1', 'w1:1', 'n1:0', 's1:0', 'p1:0']);
+  });
 });

@@ -49,6 +49,10 @@ import {
   registerServicesCallCapability,
 } from './service-calls.js';
 import {
+  PluginTriggerManager,
+  registerTriggersManageCapability,
+} from './triggers.js';
+import {
   type PluginTopicManager,
   registerTopicsManageCapability,
 } from './topics.js';
@@ -166,6 +170,7 @@ export interface GatewayPluginSupervisorOptions {
     readonly eventBus: PluginEventBus;
     readonly isPluginReady: (pluginId: string) => boolean;
   }) => PluginTopicManager;
+  readonly triggers?: PluginTriggerManager;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
   readonly clock?: PluginLauncherClock;
@@ -466,6 +471,7 @@ export class GatewayPluginSupervisor {
   private readonly workspaceService: PluginWorkspaceService;
   private readonly sessionActionsManager: PluginSessionActions;
   private readonly topicManager: PluginTopicManager | undefined;
+  private readonly triggerManager: PluginTriggerManager;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -551,7 +557,26 @@ export class GatewayPluginSupervisor {
     this.workspaceService = this.initWorkspaceService(options);
     this.sessionActionsManager = services.sessionActions;
     this.topicManager = services.topics;
+    this.triggerManager = this.initTriggerManager(options.triggers);
     this.registry = this.initRegistry(options.registry);
+  }
+
+  private initTriggerManager(custom?: PluginTriggerManager): PluginTriggerManager {
+    if (custom) return custom;
+    return new PluginTriggerManager({
+      baseDir: this.dataBaseDir,
+      eventBus: this.eventBus,
+      isPluginEnabled: (pluginId) => this.plannedFingerprints.has(pluginId),
+      isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+      clock: {
+        now: () => this.clock.now(),
+        schedule: (fn, ms) => {
+          const timer = unrefTimer(this.clock.setTimeout(fn, ms));
+          return () => this.clock.clearTimeout(timer);
+        },
+      },
+      onLog: (msg) => this.safeLog(msg),
+    });
   }
 
   private initServiceSubsystems(options: GatewayPluginSupervisorOptions): {
@@ -625,6 +650,7 @@ export class GatewayPluginSupervisor {
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
     }
+    registerTriggersManageCapability(registry, this.triggerManager);
     return registry;
   }
 
@@ -658,6 +684,10 @@ export class GatewayPluginSupervisor {
 
   topics(): PluginTopicManager | undefined {
     return this.topicManager;
+  }
+
+  triggers(): PluginTriggerManager {
+    return this.triggerManager;
   }
 
   serviceCalls(): PluginServiceCaller {
@@ -747,6 +777,11 @@ export class GatewayPluginSupervisor {
     };
   }
 
+  /** Whether the given plugin currently has a ready live session. */
+  isPluginReady(pluginId: string): boolean {
+    return this.getReadySession(pluginId) !== undefined;
+  }
+
   list(): readonly GatewayPluginSnapshot[] {
     const snapshots: GatewayPluginSnapshot[] = [];
     const seenIds = new Set<string>();
@@ -816,6 +851,7 @@ export class GatewayPluginSupervisor {
       this.plannedFingerprints.set(item.plugin.id, item.fingerprint);
     }
     this.syncServiceCatalog(desired);
+    this.triggerManager.start();
 
     for (const rej of plan.rejected) {
       const target = rej.id ? `${rej.id} (${rej.path})` : rej.path;
@@ -843,6 +879,7 @@ export class GatewayPluginSupervisor {
     this.pendingDesired = undefined;
     this.cancelAllRetryTimers();
     this.topicManager?.dispose();
+    this.triggerManager.stop();
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {
       this.logStore.flush();
@@ -1233,6 +1270,7 @@ export class GatewayPluginSupervisor {
     }
     this.emitChange(this.snapshotForActive(active));
     void this.serviceEventManager.handleProviderAvailable(active.id);
+    this.triggerManager.onPluginReady(active.id);
 
     active.pingStop = createPingMonitor({
       clock: this.clock,

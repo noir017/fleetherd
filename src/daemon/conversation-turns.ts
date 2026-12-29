@@ -24,7 +24,7 @@ import {
   type TurnEnd,
   type TurnRunnerDeps,
 } from './turn-runner.js';
-import { attachmentNames, CONTINUE_SENDER, GATEWAY_SENDERS, RECONNECT_SENDER, SCHEDULED_SENDER } from './turn-senders.js';
+import { attachmentNames, CONTINUE_SENDER, GATEWAY_SENDERS, isPersons, RECONNECT_SENDER, SCHEDULED_SENDER } from './turn-senders.js';
 
 /** What `/stop` found; `background` is what the merger cannot see (AgentSession.stopBackground). */
 export type StopOutcome = 'running' | 'collecting' | 'background' | 'idle';
@@ -291,15 +291,21 @@ export class ConversationTurns {
         addReaction: (ref, emoji) => this.adapterFor(conversationId).addReaction(ref, emoji),
         runTurn: async (batch, signal) => {
           if (this.refusesTurn(conversationId, batch)) return 'refused';
-          beginSkillTurn(conversationId, ctx.agentIdOf(conversationId), batch);
-          return this.runner.runTurn(conversationId, batch, signal);
+          const effective = this.filterAutomatedBatch(conversationId, batch);
+          if (effective.length === 0) return 'refused';
+          beginSkillTurn(conversationId, ctx.agentIdOf(conversationId), effective);
+          return this.runner.runTurn(conversationId, effective, signal);
         },
         isWhole: (msg) => ctx.platforms.get(msg.conversation.platform)?.capabilities.wholeMessages === true,
         unsentInput: () => {
           const input = this.runner.unsentInput(conversationId);
           return input && this.failedInputs.unsent(input);
         },
-        steer: (batch) => this.runner.steer(conversationId, batch),
+        steer: (batch) => {
+          const effective = this.filterAutomatedBatch(conversationId, batch);
+          if (effective.length === 0) return Promise.resolve('refused' as const);
+          return this.runner.steer(conversationId, effective);
+        },
         canSteer: () => this.runner.canSteer(conversationId),
         onPendingChange: (items) => this.pushPendingQueue(conversationId, items),
         onPendingDeliver: (msgs) => this.notifyPendingDelivered(conversationId, msgs),
@@ -398,6 +404,17 @@ export class ConversationTurns {
     console.log(`[conversation] ${key}: no turn for ${batch.length} message(s), nobody works here any more`);
     if (theirs.length > 0) this.ctx.hooks.onWroteInOver?.(key, { text: theirs.map((m) => m.content).join('\n'), attachments: attachmentNames(theirs) });
     return true;
+  }
+
+  /** Execution-time B18 gate: drop automated messages when the topic is paused, taken over, terminated, or under pause-all. */
+  private filterAutomatedBatch(key: ConversationId, batch: InboundMessage[]): InboundMessage[] {
+    const reason = this.ctx.hooks?.refusesAutomatedTurn?.(key);
+    if (reason === undefined) return batch;
+    const kept = batch.filter((m) => isPersons(m) || m.conversation.user === RECONNECT_SENDER);
+    if (kept.length !== batch.length) {
+      console.log(`[conversation] ${key}: dropped ${batch.length - kept.length} automated message(s) at execution (${reason})`);
+    }
+    return kept;
   }
 
   /** Offer a message for transcription; never a transcript itself. */
@@ -533,6 +550,47 @@ export class ConversationTurns {
     const report = state.merger.interrupt();
     if (report.outcome !== 'idle') return report;
     return { ...report, outcome: this.ctx.agents.peek(id)?.stopBackground?.() ? 'background' : 'idle' };
+  }
+
+  /**
+   * Stop running work and purge queued automated messages on a managed topic (B17/B18).
+   * Unlike `interruptConversation`, always stops background tasks & side questions even when a turn was running,
+   * and discards automated backlog without discarding human-typed messages.
+   */
+  stopAndDiscardAutomated(
+    id: ConversationId,
+    opts?: { stopRunning?: boolean; stopBackground?: boolean; dropAll?: boolean }
+  ): { stopped: boolean; discarded: number; backgroundStopped: boolean } {
+    const predicate = opts?.dropAll ? () => true : (m: InboundMessage) => !isPersons(m);
+    const state = this.ctx.conversations.get(id);
+    let discarded = state ? state.merger.discardMatching(predicate) : 0;
+    let stopped = false;
+    if (opts?.stopRunning !== false && state && !state.merger.isIdle()) {
+      this.ctx.hooks?.cancelPendingAsks?.(id, 'stopped');
+      const report = state.merger.interrupt();
+      stopped = report.outcome !== 'idle';
+      discarded += state.merger.discardMatching(predicate);
+    }
+    const backgroundStopped = opts?.stopBackground !== false ? this.stopSessionBackground(id) : false;
+    return { stopped, discarded, backgroundStopped };
+  }
+
+  private stopSessionBackground(id: ConversationId): boolean {
+    const session = this.ctx.agents.peek(id);
+    const bg = session?.stopBackground?.() === true;
+    const side = (session?.stopSideQuestions?.() ?? 0) > 0;
+    const subs = (this.ctx.hooks?.stopSubAgents?.(id) ?? 0) > 0;
+    return bg || side || subs;
+  }
+
+  /** Whether this conversation has any running turn, background work, or pending ask/sub-agent (B28). */
+  hasActiveWork(id: ConversationId): boolean {
+    const state = this.ctx.conversations.get(id);
+    if (state && !state.merger.isIdle()) return true;
+    const session = this.ctx.agents.peek(id);
+    if (this.backgroundRunning(id) > 0 || session?.backgroundActive?.() === true) return true;
+    if (this.ctx.hooks?.hasPendingWork?.(id) || this.ctx.hooks?.hasActiveSubAgents?.(id)) return true;
+    return false;
   }
 
   private sayInputNote(id: ConversationId, kept: readonly InboundMessage[], dropped: readonly InboundMessage[]): void {
@@ -740,6 +798,7 @@ export class ConversationTurns {
    * someone's task is the one degradation refused. True when the child was disposed.
    */
   reclaimSession(id: ConversationId, reason: string): boolean {
+    if (this.ctx.hooks?.keepsFromReclaim?.(id)) return false;
     if (this.ctx.hooks?.hasPendingWork?.(id)) return false;
     // The child is where the background tasks run: reclaiming it would end them, unasked.
     const background = this.backgroundRunning(id);
@@ -890,6 +949,7 @@ export class ConversationTurns {
 
   /** `hooks.turnFailed.continue.message` as a solo turn, filed as CONTINUE_SENDER; false when it cannot run here. */
   private runContinue(id: ConversationId, text: string): boolean {
+    if (this.ctx.hooks?.refusesAutomatedTurn?.(id) !== undefined) return false;
     const lane = this.ctx.laneFor(id);
     const agentId = this.ctx.boundAgentOf(id);
     if (!lane || !agentId || !findAgent(this.ctx.config, agentId)) return false;

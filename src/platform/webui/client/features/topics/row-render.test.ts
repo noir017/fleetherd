@@ -3,7 +3,7 @@ import { icon } from '../../../icons.js';
 import type { IteratePanelRow } from '../../../../workbench.js';
 import { setLocale } from '../../i18n/index.js';
 import type { FinishedSubagentState } from './iterate-subagents.js';
-import { forkFromText, forkMarkHtml, rowHtml, topicDirHtml, treeRowHtml, wbTopicRowHtml } from './row-render.js';
+import { forkFromText, forkMarkHtml, rowHtml, topicDirHtml, treeRowHtml, wbTopicRowHtml, type TreeRowRenderContext } from './row-render.js';
 import type { DraftTopic, Topic, TopicIcons } from './types.js';
 
 const ICONS: TopicIcons = {
@@ -650,5 +650,44 @@ describe('topics/row-render', () => {
       expect(resFresh.title).toBe('Show the 4 topics its agent opened');
       expect(resFresh.html).toContain('> 4</button>');
     });
+  });
+
+  it('renders pin mark for pinned managed primary topic and inactive label when plugin is stopped (B04)', () => {
+    const activeMain = makeTopic({
+      id: 'pm1',
+      title: '[assistant] Assistant',
+      managed: { pluginId: 'demo-plugin', key: 'main', role: 'primary', pinned: true, pluginActive: true },
+    });
+    const inactiveMain = makeTopic({
+      id: 'pm2',
+      title: '[assistant] Offline Assistant',
+      managed: { pluginId: 'demo-plugin', key: 'main-2', role: 'primary', pinned: true, pluginActive: false },
+    });
+    const baseCtx: TreeRowRenderContext = {
+      activeTopicId: '',
+      topics: [activeMain, inactiveMain],
+      rowMenuKey: null,
+      icons: { ...ICONS, pin: '<svg data-ic="pin"></svg>' },
+      unreadOf: () => 0,
+      topicById: (id) => ([activeMain, inactiveMain].find((t) => t.id === id) ?? null),
+      offSince: () => 0,
+      offTitle: () => '',
+    };
+    const htmlActive = wbTopicRowHtml(
+      { t: activeMain, depth: 0, kids: 2, shut: true, under: '' },
+      { attr: 'data-topic', menu: 'topic' },
+      baseCtx,
+    );
+    expect(htmlActive).toContain('is-managed is-pinned');
+    expect(htmlActive).toContain('topic-pin-mark');
+    expect(htmlActive).toContain('data-fold="pm1"');
+
+    const htmlInactive = wbTopicRowHtml(
+      { t: inactiveMain, depth: 0, kids: 0, shut: false, under: '' },
+      { attr: 'data-topic', menu: 'topic' },
+      baseCtx,
+    );
+    expect(htmlInactive).toContain('is-plugin-offline');
+    expect(htmlInactive).toContain('Plugin inactive (demo-plugin)');
   });
 });

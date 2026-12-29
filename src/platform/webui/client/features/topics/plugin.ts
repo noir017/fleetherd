@@ -292,6 +292,7 @@ async function confirmAction(
 }
 
 const SECTION_TITLE: Readonly<Record<ListSection, MessageKey>> = {
+  pinned: 'topics.groupPinned',
   decide: 'topics.groupDecide',
   failed: 'topics.groupFailed',
   review: 'topics.groupReview',
