@@ -19,6 +19,7 @@ const (
 	MethodTopicsList    = "topics.list"
 	MethodTopicsGetTurn = "topics.turn"
 	MethodTopicsClose   = "topics.close"
+	MethodTopicsSetTools = "topics.set-tools"
 	MethodTopicsControl   = "topics.control"
 	MethodTopicsPauseAll  = "topics.pause-all"
 	MethodTopicsResumeAll = "topics.resume-all"
@@ -66,6 +67,7 @@ type TopicSummary struct {
 	Cwd           string           `json:"cwd,omitempty"`
 	Model         string           `json:"model,omitempty"`
 	Effort        string           `json:"effort,omitempty"`
+	Tools         []string         `json:"tools,omitempty"`
 	Pinned        bool             `json:"pinned,omitempty"`
 	Busy          bool             `json:"busy"`
 	ControlStatus TopicControlStatus `json:"controlStatus,omitempty"`
@@ -117,6 +119,7 @@ type EnsureTopicParams struct {
 	Cwd         string           `json:"cwd,omitempty"`
 	Model       string           `json:"model,omitempty"`
 	Effort      string           `json:"effort,omitempty"`
+	Tools       []string         `json:"tools,omitempty"`
 	Pinned      *bool            `json:"pinned,omitempty"`
 }
 
@@ -137,10 +140,11 @@ type OpenWorkSessionParams struct {
 	Model         string `json:"model,omitempty"`
 	Effort        string `json:"effort,omitempty"`
 	Prompt        string `json:"prompt,omitempty"`
-	GrantID       string `json:"grantId,omitempty"`
-	ScopeID       string `json:"scopeId,omitempty"`
-	Purpose       string `json:"purpose,omitempty"`
-	Host          string `json:"host,omitempty"`
+	GrantID       string   `json:"grantId,omitempty"`
+	ScopeID       string   `json:"scopeId,omitempty"`
+	Purpose       string   `json:"purpose,omitempty"`
+	Host          string   `json:"host,omitempty"`
+	Tools         []string `json:"tools,omitempty"`
 }
 
 type SendTopicMessageResult struct {
@@ -211,6 +215,17 @@ type CloseTopicResult struct {
 	Closed  bool   `json:"closed"`
 }
 
+type SetTopicToolsParams struct {
+	OperationID string   `json:"operationId"`
+	TopicID     string   `json:"topicId"`
+	Tools       []string `json:"tools"`
+}
+
+type SetTopicToolsResult struct {
+	TopicID string   `json:"topicId"`
+	Tools   []string `json:"tools"`
+}
+
 func callTopicRPC[T any](p *Plugin, ctx context.Context, method string, params any, opts ...CallOptions) (T, error) {
 	var zero T
 	raw, err := p.Call(ctx, method, params, opts...)
@@ -257,6 +272,14 @@ func (p *Plugin) GetTopicTurn(ctx context.Context, params GetTopicTurnParams, op
 // CloseTopic releases runtime resources of an owned work session while preserving history.
 func (p *Plugin) CloseTopic(ctx context.Context, params CloseTopicParams, opts ...CallOptions) (CloseTopicResult, error) {
 	return callTopicRPC[CloseTopicResult](p, ctx, MethodTopicsClose, params, opts...)
+}
+
+// SetTopicTools replaces the bound session tool list for an owned managed topic (empty slice revokes all).
+func (p *Plugin) SetTopicTools(ctx context.Context, params SetTopicToolsParams, opts ...CallOptions) (SetTopicToolsResult, error) {
+	if params.Tools == nil {
+		params.Tools = []string{}
+	}
+	return callTopicRPC[SetTopicToolsResult](p, ctx, MethodTopicsSetTools, params, opts...)
 }
 
 // TopicControlStatus describes the per-session control state of a managed topic.

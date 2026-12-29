@@ -781,6 +781,36 @@ export const GatewayPluginSettingsUpdateRequestSchema = z
   .strict();
 export type GatewayPluginSettingsUpdateRequest = z.infer<typeof GatewayPluginSettingsUpdateRequestSchema>;
 
+export const GATEWAY_PLUGIN_VIEW_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const GATEWAY_PLUGIN_VIEW_INSTANCE_RE = /^[0-9a-f]{64}$/;
+
+export const GatewayPluginViewOpenRequestSchema = z
+  .object({
+    plugin: GatewayPluginId,
+    view: z.string().regex(GATEWAY_PLUGIN_VIEW_ID_RE, 'not a gateway plugin view id'),
+    params: z.record(z.string(), z.unknown()).optional(),
+    topic: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+export const GatewayPluginViewCallRequestSchema = z
+  .object({
+    instance: z.string().regex(GATEWAY_PLUGIN_VIEW_INSTANCE_RE, 'not a gateway plugin view instance'),
+    method: z.string().min(1).max(128),
+    params: z.unknown().optional(),
+    timeoutMs: z.number().int().min(1).max(30_000).optional(),
+  })
+  .strict();
+export type GatewayPluginViewCallRequest = z.infer<typeof GatewayPluginViewCallRequestSchema>;
+export type GatewayPluginViewOpenRequest = z.infer<typeof GatewayPluginViewOpenRequestSchema>;
+
+export const GatewayPluginViewInstanceRequestSchema = z
+  .object({
+    instance: z.string().regex(GATEWAY_PLUGIN_VIEW_INSTANCE_RE, 'not a view instance id'),
+  })
+  .strict();
+export type GatewayPluginViewInstanceRequest = z.infer<typeof GatewayPluginViewInstanceRequestSchema>;
+
 /**
  * Validate one inbound body against a schema.
  *
@@ -946,6 +976,18 @@ export type WebEvent =
    * A gateway plugin's state or settings changed: tell open pages to re-fetch from `/api/gateway-plugins`.
    */
   | { t: 'gateway-plugins-changed' }
+  /**
+   * Targeted gateway plugin view event (`ui.emit`), routed only to SSE connections belonging
+   * to the login session that owns the target view instance.
+   */
+  | {
+      t: 'gateway-plugin-view-event';
+      instance: string;
+      plugin: string;
+      view: string;
+      event: string;
+      data?: unknown;
+    }
   /**
    * Server-side plugin broadcast event (`PluginHost.events.push`), fanned out to all connected
    * SSE clients without sequence numbering or backlog retention.

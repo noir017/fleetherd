@@ -1,0 +1,219 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
+import { PluginViewHost } from './view-host.js';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('PluginViewHost (D01)', () => {
+  it('mounts sandboxed iframe, transitions loading -> ready -> navigated on second load, and sends close', async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, body });
+      if (url === '/api/gateway-plugins/views/open') {
+        return jsonResponse({ ok: true, instance: 'a'.repeat(64), url: `/plugin-view/${'a'.repeat(64)}`, title: 'Board' });
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    const host = new PluginViewHost({
+      plugin: 'demo',
+      view: 'board',
+      deps: { doc: document, fetchFn, heartbeatMs: 0 },
+    });
+    document.body.appendChild(host.element);
+    expect(host.state()).toBe('loading');
+
+    await host.open();
+    const iframe = host.iframeElement();
+    expect(iframe).not.toBeNull();
+    expect(iframe!.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    expect(iframe!.getAttribute('src')).toBe(`/plugin-view/${'a'.repeat(64)}`);
+
+    // First load -> ready, iframe stays in place
+    iframe!.dispatchEvent(new Event('load'));
+    expect(host.state()).toBe('ready');
+    expect(host.iframeElement()).toBe(iframe);
+
+    // Second load -> navigated, iframe torn down and close sent
+    iframe!.dispatchEvent(new Event('load'));
+    expect(host.state()).toBe('navigated');
+    expect(host.iframeElement()).toBeNull();
+    expect(calls.some((c) => c.url === '/api/gateway-plugins/views/close')).toBe(true);
+
+    host.dispose();
+  });
+
+  it('shows plugin-stopped on 503 and rejected on 403', async () => {
+    let status = 503;
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({ ok: false, code: status === 503 ? 'plugin_not_running' : 'capability_denied', error: 'err' }, status),
+    );
+    const host = new PluginViewHost({
+      plugin: 'demo',
+      view: 'board',
+      deps: { doc: document, fetchFn, heartbeatMs: 0 },
+    });
+
+    await host.open();
+    expect(host.state()).toBe('plugin-stopped');
+
+    status = 403;
+    await host.open();
+    expect(host.state()).toBe('rejected');
+
+    host.dispose();
+  });
+
+  it('transfers MessageChannel port, validates messages, drops late results after cancel/dispose, forwards events & missedEvents, and auto-reopens once (D02)', async () => {
+    const events = new Map<string, Set<(payload: unknown) => void>>();
+    const emitEvent = (name: string, payload: unknown) => {
+      for (const fn of events.get(name) ?? []) fn(payload);
+    };
+    const openedEditors: Array<{ kind: string; input: unknown }> = [];
+    const fakeCtx = {
+      events: {
+        on: (name: string, fn: (payload: unknown) => void) => {
+          if (!events.has(name)) events.set(name, new Set());
+          events.get(name)!.add(fn);
+          return { dispose: () => events.get(name)?.delete(fn) };
+        },
+      },
+      editors: {
+        open: (kind: string, input: unknown) => {
+          openedEditors.push({ kind, input });
+        },
+      },
+    } as unknown as import('../../plugins/api.js').PluginContext;
+
+    let pluginState = 'running';
+    const storeListeners = new Set<() => void>();
+    const fakeStore = {
+      plugins: () => [{ id: 'demo', state: pluginState }],
+      onDidChange: (fn: () => void) => {
+        storeListeners.add(fn);
+        return { dispose: () => storeListeners.delete(fn) };
+      },
+    } as unknown as import('./store.js').GatewayPluginsStore;
+
+    let openCount = 0;
+    let resolveSlow: ((res: Response) => void) | null = null;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/gateway-plugins/views/open') {
+        openCount += 1;
+        const inst = String(openCount).padStart(64, '0');
+        return jsonResponse({ ok: true, instance: inst, url: `plugin-view/${inst}`, title: 'Board' });
+      }
+      if (url === '/api/gateway-plugins/views/call') {
+        const body = JSON.parse(String(init?.body)) as { method: string; params?: unknown };
+        if (body.method === 'slow') {
+          return await new Promise<Response>((resolve, reject) => {
+            resolveSlow = resolve;
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+          });
+        }
+        return jsonResponse({ ok: true, result: { okMethod: body.method } });
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    const warnings: string[] = [];
+    const host = new PluginViewHost({
+      plugin: 'demo',
+      view: 'board',
+      ctx: fakeCtx,
+      store: fakeStore,
+      deps: { doc: document, win: window, fetchFn, heartbeatMs: 0 },
+      onWarn: (msg) => warnings.push(msg),
+    });
+    document.body.appendChild(host.element);
+
+    // Capture port2 transferred via iframe.contentWindow.postMessage
+    let receivedPort: MessagePort | null = null;
+    let initPayload: unknown = null;
+    await host.open();
+    const iframe = host.iframeElement()!;
+    const fakeWin = {
+      postMessage: (data: unknown, _origin: string, transfer?: Transferable[]) => {
+        initPayload = data;
+        receivedPort = (transfer?.[0] as MessagePort | undefined) ?? null;
+      },
+    };
+    Object.defineProperty(iframe, 'contentWindow', { value: fakeWin, configurable: true });
+    iframe.dispatchEvent(new Event('load'));
+
+    expect(initPayload).toMatchObject({ type: 'init', plugin: 'demo', view: 'board' });
+    expect(receivedPort).not.toBeNull();
+
+    const inbound: unknown[] = [];
+    receivedPort!.onmessage = (ev) => inbound.push(ev.data);
+
+    // Valid call -> callResult over MessagePort
+    receivedPort!.postMessage({ type: 'call', id: 'c1', method: 'ping' });
+    await vi.waitFor(() => expect(inbound.some((m) => (m as { id?: string }).id === 'c1')).toBe(true));
+    expect(inbound.find((m) => (m as { id?: string }).id === 'c1')).toEqual({
+      type: 'callResult',
+      id: 'c1',
+      ok: true,
+      result: { okMethod: 'ping' },
+    });
+
+    // Unknown message type dropped & logged once
+    receivedPort!.postMessage({ type: 'bogusType' });
+    receivedPort!.postMessage({ type: 'bogusType' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(warnings).toHaveLength(1);
+
+    // Cancel drops late result
+    receivedPort!.postMessage({ type: 'call', id: 'c2', method: 'slow' });
+    await vi.waitFor(() => expect(resolveSlow).not.toBeNull());
+    receivedPort!.postMessage({ type: 'cancel', id: 'c2' });
+    await new Promise((r) => setTimeout(r, 20));
+    resolveSlow!(jsonResponse({ ok: true, result: { late: true } }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(inbound.some((m) => (m as { id?: string }).id === 'c2')).toBe(false);
+
+    // openSettings opens plugin editor
+    receivedPort!.postMessage({ type: 'openSettings' });
+    await vi.waitFor(() => expect(openedEditors).toHaveLength(1));
+    expect(openedEditors[0]).toEqual({ kind: 'gateway-plugin', input: { id: 'demo' } });
+
+    // Targeted view event forwarded only for matching instance
+    emitEvent('gatewayPlugins.viewEvent', { instance: 'wrong', plugin: 'demo', view: 'board', event: 'ignored' });
+    emitEvent('gatewayPlugins.viewEvent', { instance: host.instanceId(), plugin: 'demo', view: 'board', event: 'updated', data: { v: 1 } });
+    await vi.waitFor(() => expect(inbound.some((m) => (m as { type?: string; event?: string }).event === 'updated')).toBe(true));
+    expect(inbound.some((m) => (m as { event?: string }).event === 'ignored')).toBe(false);
+
+    // SSE reconnect sends missedEvents
+    emitEvent('stream.state', { state: 'reconnecting' });
+    emitEvent('stream.state', { state: 'open' });
+    await vi.waitFor(() => expect(inbound.some((m) => (m as { type?: string }).type === 'missedEvents')).toBe(true));
+
+    // Plugin stops -> recovers -> auto-reopens ONCE
+    pluginState = 'stopped';
+    for (const fn of storeListeners) fn();
+    expect(host.state()).toBe('plugin-stopped');
+    expect(openCount).toBe(1);
+
+    pluginState = 'running';
+    for (const fn of storeListeners) fn();
+    await vi.waitFor(() => expect(openCount).toBe(2));
+
+    // Second stop/recover without manual retry does NOT auto-reopen again
+    pluginState = 'stopped';
+    for (const fn of storeListeners) fn();
+    pluginState = 'running';
+    for (const fn of storeListeners) fn();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(openCount).toBe(2);
+
+    host.dispose();
+  });
+});

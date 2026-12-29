@@ -18,6 +18,8 @@ export interface SessionActionContext {
   readonly agent: string;
   readonly host?: string;
   readonly cwd?: string;
+  readonly session?: string;
+  readonly turn?: number;
 }
 
 /** Parsed `sessions.call` request payload delivered by the gateway. */
@@ -68,6 +70,19 @@ function optionalString(
   return value;
 }
 
+function optionalPositiveInt(
+  obj: Record<string, unknown>,
+  key: string,
+  label: string
+): number | undefined {
+  const value = obj[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, `${label} must be a positive integer`);
+  }
+  return value;
+}
+
 /** Parses and validates a raw `sessions.call` JSON-RPC params object from the gateway. */
 export function parseSessionCallRequest(raw: unknown): SessionCallRequest {
   if (!isPlainRecord(raw)) {
@@ -88,6 +103,8 @@ export function parseSessionCallRequest(raw: unknown): SessionCallRequest {
   const topic = optionalString(rawCtx, 'topic', 'context.topic');
   const host = optionalString(rawCtx, 'host', 'context.host');
   const cwd = optionalString(rawCtx, 'cwd', 'context.cwd');
+  const session = optionalString(rawCtx, 'session', 'context.session');
+  const turn = optionalPositiveInt(rawCtx, 'turn', 'context.turn');
   return {
     action,
     params: rawParams ?? {},
@@ -98,6 +115,8 @@ export function parseSessionCallRequest(raw: unknown): SessionCallRequest {
       ...(topic !== undefined ? { topic } : {}),
       ...(host !== undefined ? { host } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
+      ...(session !== undefined ? { session } : {}),
+      ...(turn !== undefined ? { turn } : {}),
     },
   };
 }

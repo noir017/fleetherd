@@ -5,13 +5,16 @@ import { GatewayPluginsStore } from './store.js';
 import {
   CMD_GATEWAY_PLUGINS_REFRESH,
   GATEWAY_PLUGIN_EDITOR_KIND,
+  GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
   GATEWAY_PLUGINS_ACTIVITY_ID,
   GATEWAY_PLUGINS_PLUGIN_ID,
   GATEWAY_PLUGINS_VIEW_ID,
   parseGatewayPluginEditorInput,
+  parseGatewayPluginViewEditorInput,
   type GatewayPluginsPluginDeps,
 } from './types.js';
 import { createGatewayPluginsView } from './view.js';
+import { createGatewayPluginViewEditor } from './view-host.js';
 
 export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}): WebuiPlugin {
   return definePlugin({
@@ -63,7 +66,16 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
           const parsed = parseGatewayPluginEditorInput(input);
           return parsed?.name ?? parsed?.id ?? tr('gwPlugins.title');
         },
-        component: () => createGatewayPluginEditor(store, deps),
+        component: () => createGatewayPluginEditor(store, deps, ctx),
+      });
+
+      ctx.editors.register({
+        kind: GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
+        title: (input) => {
+          const parsed = parseGatewayPluginViewEditorInput(input);
+          return parsed?.title ?? parsed?.view ?? tr('gwPlugins.title');
+        },
+        component: () => createGatewayPluginViewEditor(ctx, store, deps),
       });
 
       ctx.commands.register(

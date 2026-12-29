@@ -340,7 +340,7 @@ export class DaemonReverse {
     }
     const plugins = this.ctx.plugins;
     if (!plugins) return { tools: [] };
-    return { tools: plugins.listMcpTools() };
+    return { tools: plugins.listMcpTools(conversation) };
   }
 
   private async handlePluginCall(
@@ -362,6 +362,8 @@ export class DaemonReverse {
     const agent = this.ctx.registry.boundAgentOf(conversation) ?? this.ctx.config.routing.default;
     const host = remoteHosts.hostFor(findAgent(this.ctx.config, agent))?.id;
     const cwd = this.ctx.registry.workdirOf(conversation, agent);
+    const session = this.ctx.store?.agentSession(conversation, agent);
+    const turn = this.ctx.registry.currentTurnNumber?.(conversation);
     const context: SessionActionContext = {
       conversation,
       platform: platformId,
@@ -369,6 +371,8 @@ export class DaemonReverse {
       ...(platform.platformType === 'webui' && address.thread ? { topic: address.thread } : {}),
       ...(host ? { host } : {}),
       ...(cwd ? { cwd } : {}),
+      ...(session ? { session } : {}),
+      ...(turn !== undefined ? { turn } : {}),
     };
     return plugins.callSessionAction({
       pluginId: action.plugin,

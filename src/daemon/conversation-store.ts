@@ -98,6 +98,7 @@ export interface ManagedTopicRecord {
   readonly host?: string;
   readonly pinned?: boolean;
   readonly createdAt: number;
+  readonly tools?: readonly string[];
   readonly control?: ManagedTopicControlState;
 }
 
@@ -482,6 +483,25 @@ export class ConversationStore {
   }
 
   /** Locate a persisted managed conversation by `(pluginId, key)`. */
+  /** Replace bound plugin tool names on a managed conversation owned by `pluginId`. */
+  setManagedTools(key: string, pluginId: string, tools: readonly string[]): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed || existing.managed.pluginId !== pluginId) {
+      return false;
+    }
+    const normalized: string[] = [];
+    const seen = new Set<string>();
+    for (const name of tools) {
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      normalized.push(name);
+    }
+    const { tools: _prev, ...rest } = existing.managed;
+    existing.managed = normalized.length > 0 ? { ...rest, tools: normalized } : rest;
+    this.write();
+    return true;
+  }
+
   findManaged(
     pluginId: string,
     managedKey: string
@@ -662,6 +682,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     host?: unknown;
     pinned?: unknown;
     createdAt?: unknown;
+    tools?: unknown;
     control?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
@@ -673,6 +694,16 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   const scopeId = optStr(o.scopeId);
   const purpose = optStr(o.purpose);
   const host = optStr(o.host);
+  const tools: string[] = [];
+  if (Array.isArray(o.tools)) {
+    const seen = new Set<string>();
+    for (const item of o.tools) {
+      if (typeof item === 'string' && item && !seen.has(item)) {
+        seen.add(item);
+        tools.push(item);
+      }
+    }
+  }
   const control = managedControlField(o.control);
   return {
     managed: {
@@ -686,6 +717,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       ...(host ? { host } : {}),
       ...(o.pinned === true ? { pinned: true } : {}),
       createdAt: o.createdAt,
+      ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),
     },
   };

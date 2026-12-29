@@ -686,3 +686,24 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    text output at `64 KiB` UTF-8.
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../protocol/gateway-plugins/v1/payloads/sessions-call.json)
    is verified by the gateway, Go SDK, and TypeScript SDK.
+
+ ## 19. Isolated Views: `views.asset`, `views.open`, `views.close`, `views.call`, and `ui.emit`
+
+ Plugins granted the `ui.views` capability may declare sandboxed web views in `manifest.json` under `contributes.views: [{ id, title, place: "page" | "topic" }]`.
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `views.asset` | Gateway → Plugin | `{ view, part: "html" \| "js" \| "css", offset }` | `{ text, next? }` |
+ | `views.open` | Gateway → Plugin | `{ instance, view, params?, context: { operator, topic?, view } }` | `{ ok?: boolean }` |
+ | `views.close` | Gateway → Plugin (notification) | `{ instance, view, reason }` | — |
+ | `views.call` | Gateway → Plugin | `{ instance, view, method, params?, context: { operator, actor, pluginId, topic?, view } }` | arbitrary JSON value (<= 1 MiB minus envelope) |
+ | `ui.emit` | Plugin → Gateway | `{ instance?, view?, event, data? }` | `{ delivered: number }` |
+
+ - **Asset loading and validation**: Each `views.asset` chunk MUST be at most `256 KiB` UTF-8; combined `html + js + css` per view MUST NOT exceed `5 MiB`. `next` is omitted on the final chunk and must strictly advance past `offset`. Scripts containing `</script` and styles containing `</style` (case-insensitive) are rejected before rendering. Assembled documents are cached until plugin restart, stop, disable, or version change.
+ - **Session binding and isolation**: `POST /api/gateway-plugins/views/open` mints a 32-byte random hex `instance` bound to the caller's login session. `GET /plugin-view/<instance>` returns `404` (identical to an unknown instance) for unauthenticated requests, other sessions, logged-out sessions, or expired instances (10 minutes without `POST /api/gateway-plugins/views/heartbeat`). Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a strict CSP with `script-src 'sha256-...'` (or `'none'`) and `sandbox allow-scripts allow-forms`.
+ - **Bounded `MessageChannel` bridge & bidirectional messaging**: After the iframe loads, the WebUI host creates a `MessageChannel` and transfers `port2` via `postMessage` (`type: "init"`, verifying `event.source === iframe.contentWindow`); all subsequent messages travel strictly over that port.
+   - Iframe → host messages: `call`, `cancel`, `ready`, `close`, `openSettings`. Unknown types are dropped and logged once.
+   - Host → iframe messages: `init`, `callResult`, `event`, `missedEvents`.
+   - `POST /api/gateway-plugins/views/call` verifies instance ownership, enforces a maximum of `32` in-flight calls per instance (`429`), a `30s` default/max timeout, and a `1 MiB` minus envelope (`1044480` bytes) payload cap (`413`), then forwards `views.call` with gateway-minted `context`. Cancellation or instance close aborts in-flight calls and sends `protocol.cancel` to the plugin. Audit logs record plugin, view, method, outcome, and duration — never `params` or `result`.
+   - `ui.emit` targets either a single `instance` or all open instances of `view` owned by the calling plugin, routing over the existing WebUI SSE stream only to connections belonging to the owning login session. SSE reconnect notifies open views with `missedEvents`; plugin restart invalidates old instances and the host auto-reopens once when the plugin returns to `running`.
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/views.json`](../protocol/gateway-plugins/v1/payloads/views.json).

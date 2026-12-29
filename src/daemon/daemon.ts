@@ -337,11 +337,16 @@ export class Daemon {
         }),
       ...(store
         ? {
-            createTopics: ({ eventBus, isPluginReady, scopeGrants }) =>
+            getTopicBinding: (conversationId) => {
+              const managed = store.managedOf(conversationId);
+              return managed ? { pluginId: managed.pluginId, tools: managed.tools ?? [] } : undefined;
+            },
+            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools }) =>
               new PluginTopicManager({
                 store,
                 eventBus,
                 isPluginReady,
+                validateTools,
                 platforms: this.platforms,
                 clock,
                 authorizer: scopeGrants.createWorkSessionAuthorizer(),

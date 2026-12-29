@@ -209,6 +209,27 @@ export function decidePermission(req: RequestPermissionRequest): RequestPermissi
 }
 
 /**
+ * Extracts the bare tool name when a permission request targets the gateway's native MCP server
+ * (`NATIVE_TOOLS_SERVER`). Returns `undefined` for non-MCP calls, other MCP servers, or shell executions.
+ */
+export function nativeMcpToolOf(req: RequestPermissionRequest, serverName = 'chat'): string | undefined {
+  const tc = req.toolCall;
+  if (tc.kind === 'execute') return undefined;
+  const agy = agyMcpCall(tc.rawInput);
+  if (agy) return agy.server === serverName ? agy.tool : undefined;
+  const codex = codexMcpCall(tc.title ?? undefined, tc.rawInput);
+  if (codex) return codex.server === serverName ? codex.tool : undefined;
+  if (tc.kind && tc.kind !== 'other') return undefined;
+  const prefix = `mcp__${serverName}__`;
+  for (const candidate of [metaString(tc._meta, /(^|\/)toolName$/)?.trim(), stripCode(tc.title ?? '').trim()]) {
+    if (!candidate || !candidate.startsWith(prefix)) continue;
+    const tool = candidate.slice(prefix.length);
+    if (/^[a-z][a-z0-9_]*$/.test(tool)) return tool;
+  }
+  return undefined;
+}
+
+/**
  * The JSON-RPC error code a declined-without-an-answer permission request is returned with. In the
  * range JSON-RPC leaves to implementations, and not one ACP itself uses (-32000 is auth_required,
  * -32002 resource_not_found).

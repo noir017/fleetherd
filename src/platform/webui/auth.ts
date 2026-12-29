@@ -130,31 +130,42 @@ export class WebAuth {
    * this one would have rejected.
    */
   check(cookieHeader: string | undefined): boolean {
+    return this.sessionKey(cookieHeader) !== undefined;
+  }
+
+  /** Validate a session cookie (refreshing if needed) and return its opaque digest key. */
+  sessionKey(cookieHeader: string | undefined): string | undefined {
     const id = readCookie(cookieHeader, SESSION_COOKIE);
-    if (!id) return false;
+    if (!id) return undefined;
     const key = this.digest(id);
     const expires = this.sessions.get(key);
-    if (expires === undefined) return false;
+    if (expires === undefined) return undefined;
     const now = this.now();
     if (expires <= now) {
       this.sessions.delete(key);
       this.persist();
-      return false;
+      return undefined;
     }
     const next = now + SESSION_TTL_MS;
-    if (next - expires < REFRESH_SLACK_MS) return true;
+    if (next - expires < REFRESH_SLACK_MS) return key;
     // Re-insert rather than assign: Map preserves insertion order, and eviction below leans
     // on that to drop the least recently used session instead of an arbitrary one.
     this.sessions.delete(key);
     this.sessions.set(key, next);
     this.persist();
-    return true;
+    return key;
   }
 
   /** Drop a session (the page's logout). No-op on an unknown or absent cookie. */
-  revoke(cookieHeader: string | undefined): void {
+  revoke(cookieHeader: string | undefined): string | undefined {
     const id = readCookie(cookieHeader, SESSION_COOKIE);
-    if (id && this.sessions.delete(this.digest(id))) this.persist();
+    if (!id) return undefined;
+    const key = this.digest(id);
+    if (this.sessions.delete(key)) {
+      this.persist();
+      return key;
+    }
+    return undefined;
   }
 
   /**

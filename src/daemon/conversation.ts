@@ -1126,6 +1126,10 @@ export class ConversationRegistry {
     return this.turns.runner.runsScheduled(id);
   }
 
+  currentTurnNumber(id: ConversationId): number | undefined {
+    return this.turns.runner.currentTurnNumber(id);
+  }
+
   turnsInProgress(): number {
     return this.turns.turnsInProgress();
   }
@@ -1352,11 +1356,16 @@ export class ConversationRegistry {
     if (this.store && !this.store.setManaged(conv.key, opts.agentId, opts.managed, lane)) {
       throw new Error('conversation is already owned by another plugin or user');
     }
-    this.ensureState(conv.key, opts.platform, opts.agentId, { fresh: true });
-    this.store?.setConversationTitle(conv.key, opts.agentId, name, true);
-    this.applyManagedWorkdir(conv.key, opts.agentId, cwd);
-    adapter.workbench?.refreshWorkdir(opened);
-    await this.applyManagedChoices(conv.key, opts.platform, opts.agentId, opts.model, opts.effort);
+    try {
+      this.ensureState(conv.key, opts.platform, opts.agentId, { fresh: true });
+      this.store?.setConversationTitle(conv.key, opts.agentId, name, true);
+      this.applyManagedWorkdir(conv.key, opts.agentId, cwd);
+      adapter.workbench?.refreshWorkdir(opened);
+      await this.applyManagedChoices(conv.key, opts.platform, opts.agentId, opts.model, opts.effort);
+    } catch (err) {
+      this.store?.clear(conv.key);
+      throw err;
+    }
     return { key: conv.key, platform: opts.platform, address: opened, title: name };
   }
 
