@@ -704,6 +704,14 @@ export const en = {
   'topics.groupPinned': 'Pinned',
   'topic.pinnedTitle': 'Pinned by plugin {plugin}',
   'topic.pluginInactive': 'Plugin inactive ({plugin})',
+  'msg.pluginCardSubmit': 'Submit',
+  'msg.pluginCardCancel': 'Cancel',
+  'msg.pluginCardResolved': 'Completed',
+  'msg.pluginCardDismissed': 'Dismissed',
+  'msg.pluginCardExpired': 'Expired',
+  'msg.pluginCardUnavailable': 'Unavailable',
+  'msg.pluginCardUnavailableHint': 'This plugin is currently disabled.',
+  'msg.pluginCardInactive': 'Actions are not currently active.',
 } as const;
 
 export type MessageKey = keyof typeof en;

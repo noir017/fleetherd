@@ -1267,6 +1267,72 @@ export interface AskCardOption {
  */
 export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withdrawn' | 'cancelled' | 'sent' | 'failed';
 
+// ───────────────────────── Declarative plugin cards (R01) ─────────────────────────
+
+export const PLUGIN_CARD_ICONS = [
+  'bell',
+  'bolt',
+  'check',
+  'clock',
+  'done',
+  'failed',
+  'folder',
+  'git',
+  'note',
+  'pause',
+  'play',
+  'search',
+  'star',
+  'tag',
+] as const;
+
+export type PluginCardIcon = (typeof PLUGIN_CARD_ICONS)[number];
+export type PluginCardTone = 'neutral' | 'info' | 'warning' | 'danger' | 'success';
+export type PluginCardState = 'open' | 'resolved' | 'dismissed' | 'expired' | 'unavailable';
+
+export interface PluginCardRow {
+  label: string;
+  value: string;
+}
+
+export interface PluginCardAction {
+  id: string;
+  label: string;
+  style?: 'primary' | 'secondary' | 'danger';
+  disabled?: boolean;
+}
+
+export interface PluginCardForm {
+  fields: ElicitField[];
+  submitLabel?: string;
+  cancelLabel?: string;
+  submitted?: FormValues;
+  problem?: string;
+}
+
+/**
+ * A declarative card posted into a topic by a gateway plugin (`ui.cards`).
+ * The web UI draws the card, buttons, and optional form from this data; other platforms show the fallback text.
+ * Open persistent cards keep their live buttons across gateway restarts.
+ */
+export interface PluginCard {
+  cardId: string;
+  pluginId: string;
+  pluginName?: string;
+  title: string;
+  subtitle?: string;
+  body?: string;
+  icon?: PluginCardIcon;
+  tone?: PluginCardTone;
+  badge?: string;
+  rows?: PluginCardRow[];
+  actions?: PluginCardAction[];
+  form?: PluginCardForm;
+  statusText?: string;
+  state: PluginCardState;
+  version: number;
+}
+
 /**
  * One topic in an "end this topic and everything under it" answer, from
  * `WorkbenchHost.useTopicKill` (the web UI's row menu).
