@@ -347,8 +347,8 @@ export class PluginViewHost implements Disposable {
     });
 
     this._iframe = iframe;
-    this._frameSlot.appendChild(iframe);
     iframe.src = url;
+    this._frameSlot.appendChild(iframe);
   }
 
   private _isHandshakeRequest(data: unknown): boolean {
