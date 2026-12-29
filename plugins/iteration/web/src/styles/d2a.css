@@ -213,4 +213,8 @@
   .d2a-usage-grid {
     grid-template-columns: 1fr;
   }
+
+  .d2a-check-row {
+    min-height: 40px;
+  }
 }

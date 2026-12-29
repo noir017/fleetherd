@@ -227,6 +227,16 @@ body {
   .iter-tab-body {
     padding: 12px;
   }
+
+  .iter-app .fh-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .iter-app .fh-tabs,
+  .iter-app .fh-tab-btn {
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 390px) {

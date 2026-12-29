@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   applyTemplateDefaultsToExtras,
   buildD2aPayloadFragment,
@@ -47,4 +50,17 @@ test('d2a-create-helpers describes changed fields when switching templates and p
   assert.equal(extras.sources.goalCriteria, 'All tests green');
   const payload = buildD2aPayloadFragment(extras);
   assert.deepEqual(payload.sources.exploreForbiddenScopes, ['deploy/**', 'secrets/**']);
+});
+
+test('mobile media queries keep interactive controls at least 40px tall', () => {
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
+  const stylesCss = fs.readFileSync(path.join(srcDir, 'styles.css'), 'utf8');
+  const createCss = fs.readFileSync(path.join(srcDir, 'styles', 'create.css'), 'utf8');
+  const d2aCss = fs.readFileSync(path.join(srcDir, 'styles', 'd2a.css'), 'utf8');
+
+  assert.match(stylesCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-app \.fh-btn\s*\{[^}]*min-height:\s*40px/);
+  assert.match(stylesCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-app \.fh-tab-btn\s*\{[^}]*min-height:\s*44px/);
+  assert.match(createCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-mini-btn\s*\{[^}]*min-height:\s*40px/);
+  assert.match(createCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-advanced > summary\s*\{[^}]*min-height:\s*40px/);
+  assert.match(d2aCss, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.d2a-check-row\s*\{[^}]*min-height:\s*40px/);
 });

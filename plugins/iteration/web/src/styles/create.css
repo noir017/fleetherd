@@ -418,6 +418,15 @@
   .iter-start-btn {
     width: 100%;
   }
+
+  .iter-mini-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .iter-advanced > summary {
+    min-height: 40px;
+  }
 }
 
 @media (max-width: 390px) {
