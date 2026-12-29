@@ -3,9 +3,11 @@
 TypeScript SDK for out-of-process plugins speaking the Fleetherd Gateway Plugin v1 wire protocol
 ([`docs/gateway-plugin-protocol.md`](../../docs/gateway-plugin-protocol.md)).
 
-> **Status:** The gateway does not launch gateway plugins yet. This package is not published to npm;
-> consume it locally from this repository (for example via a `file:` dependency as shown in
-> [`examples/gateway-typescript/`](../../examples/gateway-typescript/README.md)).
+> **Status:** The gateway launches enabled local plugins listed under `plugins:` in `config.yaml`.
+> This package is not published to npm; consume it locally from this repository (for example via a
+> `file:` dependency as shown in [`examples/gateway-typescript/`](../../examples/gateway-typescript/README.md)
+> and `examples/gateway-collab-typescript/`). It covers handshake/`dataDir`, `listServices`,
+> `callService`/`handleServiceAction`, and inter-plugin service event publish/authorize/snapshot/revoke/subscribe.
 
 ## Requirements
 

@@ -44,7 +44,7 @@ Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract]
 | Assist (default) | Also add tasks, reprioritize and suggest solutions |
 | Manage | Also pause and resume authorized iterations, change dependencies, reassign and retry failed tasks |
 
-Apply the default only after the operator enables collaboration. New iterations start as drafts requiring an operator start grant. Resume respects operator holds, takeover and revoked authority. Deletion, expanded grants, changes to user limits and acceptance policy need personal confirmation. Collaboration grants no delegated approval rights. Cross-topic messages and legacy commands cannot bypass service checks.
+Once both plugins are enabled, the default Assist level applies; each iteration can raise, lower, or turn it off individually. New iterations start as drafts requiring an operator start grant. Resume respects operator holds, takeover and revoked authority. Deletion, expanded grants, changes to user limits and acceptance policy need personal confirmation. Collaboration grants no delegated approval rights. Cross-topic messages and legacy commands cannot bypass service checks.
 
 After three reworks the iteration manager investigates first. On prolonged stalls Super Agent compares related iterations and suggests or performs authorized changes. On return, distinguish handled work, pending acceptance and outstanding decisions with links to tasks and evidence. Timestamp stale snapshots when the service is unavailable.
 

@@ -15,6 +15,9 @@ fixtures directly without reading each other's source code.
   file exactly.
 - `cases/*.json`: Ordered conformance test cases. Each file describes one scenario with explicit
   direction, inputs, and expected outputs.
+- `payloads/*.json`: Shared wire-payload fixtures for higher-level capability methods
+  (`services-list.json`, `services-call.json`, `services-events.json`), keeping field names,
+  optionality, and JSON shapes aligned across the gateway and every SDK.
 
 ## Fixture Schema (`cases/*.json`)
 
@@ -131,3 +134,24 @@ opposite `role` by swapping `role` (`"gateway"` ↔ `"plugin"`) and flipping eve
 - **Role-specific (do not swap)**:
   - Gateway-only handshake: `12`, `13`, `19`, `20`.
   - Plugin-only shutdown and handshake: `21`, `22`, `23`.
+
+## Shared Payload Fixtures (`payloads/*.json`)
+
+`cases/*.json` tests transport framing, RPC correlation, and handshake state transitions.
+`payloads/*.json` complements it by pinning the exact JSON request, response, and event payload
+shapes for higher-level gateway capabilities (`services-list.json`, `services-call.json`,
+`services-events.json`).
+
+- **Who reads them:**
+  - Gateway tests: `src/daemon/plugins/services.test.ts`, `src/daemon/plugins/service-calls.test.ts`,
+    `src/daemon/plugins/service-events.test.ts`.
+  - Go SDK tests: `sdk/go/services_test.go`, `sdk/go/service_events_test.go`.
+  - TypeScript SDK tests: `sdk/typescript/test/services.test.ts`,
+    `sdk/typescript/test/service-events.test.ts`.
+- **How to add a fixture:**
+  1. Add `protocol/gateway-plugins/v1/payloads/<capability-topic>.json` containing canonical
+     request/response/event samples matching `docs/gateway-plugin-protocol.md` (and its Chinese
+     translation).
+  2. Link the new file from the corresponding section in both protocol docs.
+  3. Add parse and round-trip assertions against the file in the gateway test suite, `sdk/go`, and
+     `sdk/typescript` so any schema drift fails all three suites together.

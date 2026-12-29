@@ -2,7 +2,7 @@
 
 Minimal runnable example of an out-of-process Fleetherd gateway plugin written with the [Go SDK](../../sdk/go/README.md).
 
-> **Status:** The gateway does not launch external plugins yet. Build and run this example standalone over `stdin`/`stdout` pipes as shown below.
+> **Status:** Build this example and run it either directly under `fleetherd` (by listing its directory under `plugins:` in `config.yaml` with `enabled: true`) or standalone over `stdin`/`stdout` pipes as shown below.
 
 ## What It Does
 

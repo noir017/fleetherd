@@ -103,6 +103,8 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `background-tasks.ts` | A session's background tasks (claude's AIR asyncTasks) and its harness's own subagents as a board: live ones kept until their own end, the last few ended kept apart; which kind the agent waits on (`holdsWork`, `isSleepTimer`, after T3 Code) |
 | `agent-menu.ts` | `/agent` and the web UI's new-topic catalog: agents grouped by machine, matching a typed name |
 | `title-namer.ts` | A topic's automatic name: the request to the namer model, cleaning its answer, the fallback from the first message |
+| `plugin-roots.ts` | Shared `forbiddenPluginRoots` calculation (every Web UI `files.roots` plus every local agent `cwd` and `~/.fleetherd/agents/<id>`) used by Web UI and gateway plugin loaders (invariant 12) |
+| `i18n/plugins.ts` | `en` / `zh-CN` strings for gateway plugin panel errors and settings save outcomes |
 | `proxy.ts` | The one impure file — see below |
 
 `proxy.ts` is the deliberate exception: it patches undici's global dispatcher and the

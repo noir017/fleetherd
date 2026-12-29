@@ -63,8 +63,19 @@ npm run build:assets
 npx playwright test -c test/e2e/webui/playwright.config.ts smoke.spec.ts   # 4 tests, ~22 s
 
 Specs live in `test/e2e/webui/` (`smoke`, `workbench`, `topic-window`, `split-topics`, `dock`, `side-widths`,
-`plugins`, `i18n-extras`, `wb2-*`); the whole suite is `npm run test:e2e` (one worker). A change to
+`plugins`, `gateway-plugins`, `gateway-collab-plugins`, `i18n-extras`, `wb2-*`); the whole suite is `npm run test:e2e` (one worker). A change to
 `src/remote/` also runs `npx vitest run src/remote/` with Go installed (33 tests, ~32 s).
+
+**Gateway plugins and SDKs** (`src/daemon/plugins/`, `sdk/`, `examples/gateway-*`, `protocol/gateway-plugins/`):
+these scripts strip `FLEETHERD_*` and `TALKCODE_*` automatically and run outside the default `npm test` / `npm run test:coverage` project:
+
+npm run test:sdk-go                              # sdk/go + examples/gateway-go + examples/gateway-collab-go (CGO_ENABLED=0 vet/test/build)
+npm run test:sdk-ts                              # sdk/typescript + examples/gateway-typescript + examples/gateway-collab-typescript
+npm run test:plugins                             # builds examples, then runs Vitest --project plugins (test/gateway-plugins/)
+npm run test:plugins -- -t "scenario 2"          # run a single integration scenario (or pass collab-integration.test.ts)
+npx playwright test -c test/e2e/webui/playwright.config.ts gateway-plugins.spec.ts gateway-collab-plugins.spec.ts
+
+If you invoke `npx vitest run --project plugins` directly without building the examples first, run `node scripts/test-sdk.mjs build-examples` (or `npm run test:plugins`) so the example binaries/bundles exist.
 
 **Before a release**, the gates `npm run release` itself runs, in its order:
 
@@ -144,6 +155,7 @@ Two pitfalls across all of the checks above:
 | Remote, gateway side | `src/remote/link.ts` | `remote.test.ts`, `remote.integration.test.ts` (Go) | `npx vitest run src/remote/` |
 | Remote, host side (Go) | `remote/*.go` | `remote/*_test.go` | `npm run test:remote` (see tier 1 for env and umask) |
 | History | `src/history/store.ts` | `src/history/*.test.ts` | `npx vitest run src/history/` |
+| Gateway plugins | `src/daemon/plugins/supervisor.ts`, `sdk/` | `src/daemon/plugins/*.test.ts`, `test/gateway-plugins/*.test.ts` | `npx vitest run src/daemon/plugins/` + `npm run test:sdk-go` / `test:sdk-ts` / `test:plugins` |
 | Release scripts | `scripts/*.mjs` | `scripts/*.test.mjs` | `npx vitest run scripts/` |
 
 ## 5. Cleanup

@@ -3,8 +3,9 @@
 Minimal runnable TypeScript example for the Fleetherd Gateway Plugin v1 wire protocol, built on
 [`sdk/typescript/`](../../sdk/typescript/README.md).
 
-> **Status:** The gateway does not launch gateway plugins yet. Run this example directly over stdio
-> pipes or through its test suite.
+> **Status:** Build this example and run it either directly under `fleetherd` (by listing its
+> directory under `plugins:` in `config.yaml` with `enabled: true`) or standalone over stdio pipes
+> and its test suite.
 
 ## What It Does
 

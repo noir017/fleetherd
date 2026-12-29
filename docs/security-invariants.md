@@ -622,3 +622,45 @@ same shared forbidden roots (`core/plugin-roots.ts` `forbiddenPluginRoots`: ever
 `assertSafePluginDir` before manifest validation (`daemon/plugins/trusted.ts`
 `resolveTrustedGatewayPlugins`), and `doctor` lists every registered entry with the OS-account
 execution warning.
+
+What else holds gateway plugins at runtime:
+- **Separate process with minimal allowlisted environment** (`daemon/plugins/launcher.ts`
+  `buildPluginEnv`, `daemon/plugins/supervisor.ts`): each enabled plugin spawns as its own child
+  process (`shell: false`, separate process group on POSIX) with an environment built from an empty
+  object using `PLUGIN_ENV_ALLOWLIST_POSIX` / `PLUGIN_ENV_ALLOWLIST_WINDOWS` plus `LC_*`, explicitly
+  excluding `secretEnvNames()`, proxy variables, `NODE_OPTIONS`, and gateway/session tokens. Never
+  switch to inheriting `process.env` and deleting known keys.
+- **Re-checked on every `/reload` and before every restart** (`daemon/plugins/supervisor.ts`):
+  every reload re-runs `resolveTrustedGatewayPlugins` against both existing and newly added
+  `files.roots` and `agent.cwd` (`mergePluginCheckPlatforms`) and stops any running plugin that
+  becomes enclosed or rejected; backoff restarts re-validate directory, manifest, and identity from
+  disk before spawning.
+- **Connection-bound identity** (`daemon/plugins/session.ts`, `storage.ts`, `operations.ts`,
+  `services.ts`, `service-calls.ts`, `service-events.ts`): the daemon identifies a plugin strictly by
+  its verified stdio connection (`context.pluginId`), ignoring any self-reported `pluginId` in
+  request `params`. For inter-plugin calls and event authorizations, the gateway mints `context`
+  (`caller`, `chain`, `deadlineMs`, `operationId`, one-time `callToken`) itself and rewrites
+  forged/transport-level error codes from providers (`-32700`, `-32600`, `-32001`, `-32004`,
+  `-32005`) to `-32603`.
+- **Manifest-gated capabilities and inter-plugin services** (`daemon/plugins/capabilities.ts`,
+  `services.ts`, `service-calls.ts`, `service-events.ts`): `capabilities.available` includes only
+  capabilities both registered by the gateway and declared in the plugin's manifest. Inter-plugin
+  discovery, calls, and subscriptions are gated solely on the caller's manifest `services.uses`
+  declaration (checked before enqueueing and again before dispatch); per-resource authorization
+  belongs to the provider (`services.authorize` / action handlers), and the gateway stores no
+  inter-plugin grants.
+- **Isolated data and settings files with strict permissions** (`daemon/plugins/storage.ts`,
+  `operations.ts`, `plugin-logs.ts`, `settings.ts`): plugin data lives under
+  `<configDir>/plugin-data/<pluginId>/{kv,files,log,operations}/` (`0700` directories, `0600` files,
+  symlinks rejected at every level and `O_NOFOLLOW` on file I/O). Runtime settings live separately in
+  `<configDir>/plugin-settings.json` (`0600`, atomic `StateFile` writes) and never modify
+  `config.yaml`.
+- **Secrets stored only as env references** (`daemon/plugins/settings.ts`, `panel.ts`): `secret: true`
+  settings accept only `{ "$env": "VAR" }`; plaintext writes are rejected without echoing the value,
+  resolved values are registered with `secrets` redaction immediately, and the Web UI panel exposes
+  only `secretSet`, `secretState`, and `envVar`.
+- **Bounded Web UI management surface** (`platform/webui/gateway-plugin-routes.ts`,
+  `daemon/plugins/panel.ts`): the Web UI exposes only four `GUARDED` routes mounted before
+  `/api/plugins/` (`GET /api/gateway-plugins`, `GET /api/gateway-plugins/detail`,
+  `GET /api/gateway-plugins/logs`, `POST /api/gateway-plugins/settings` with a 64 KiB body cap) and
+  no install, enable, disable, or restart controls.

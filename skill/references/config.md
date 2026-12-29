@@ -444,7 +444,8 @@ workdir:
 
 plugins:                   # optional local gateway plugins (default []; each entry defaults to enabled: false)
   - path: /opt/fleetherd-plugins/demo
-    enabled: true          # strict boolean; only config.yaml may edit (refused in /setting); not started yet in this version
+    enabled: true          # strict boolean; only config.yaml may edit (refused in /setting); enabled entries run as managed child processes
+                           # runtime settings live in <configDir>/plugin-settings.json (0600); secret values use {"$env":"VAR"} from .env; fix and /reload to recover an auto-disabled plugin
 ```
 
 ## Not configurable (don't add these)
