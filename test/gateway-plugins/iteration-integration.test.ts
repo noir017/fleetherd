@@ -1065,24 +1065,8 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
       ],
     });
 
-    // Approve plan and ONE startup scope grant (which must NOT bypass tool permissions).
-    const proposed = await h.callIteration<{
-      requiresHuman: boolean;
-      version: { versionNo: number };
-    }>('iteration.plan.propose', {
-      iterationId,
-      createdBy: 'owner-1',
-      eventId: 'evt-c7c-propose',
-    });
-    if (proposed.requiresHuman) {
-      await h.callIteration('iteration.plan.approve', {
-        iterationId,
-        versionNo: proposed.version.versionNo,
-        humanActor: 'owner-1',
-        eventId: 'evt-c7c-approve',
-      });
-    }
-
+    // Approve ONE startup scope grant and configure scheduler BEFORE plan.approve
+    // so any auto-wake triggered by plan approval already has the grant and cwd.
     const grant = await h.approveScopeGrantByClick({
       scopeId: iterationId,
       roots: [h.workDir],
@@ -1107,6 +1091,23 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
       approvedAgents: ['worker-a'],
       hasApprovedAgents: true,
     });
+
+    const proposed = await h.callIteration<{
+      requiresHuman: boolean;
+      version: { versionNo: number };
+    }>('iteration.plan.propose', {
+      iterationId,
+      createdBy: 'owner-1',
+      eventId: 'evt-c7c-propose',
+    });
+    if (proposed.requiresHuman) {
+      await h.callIteration('iteration.plan.approve', {
+        iterationId,
+        versionNo: proposed.version.versionNo,
+        humanActor: 'owner-1',
+        eventId: 'evt-c7c-approve',
+      });
+    }
 
     // Kick off scheduler: maxConcurrency=1 dispatches T1 first.
     await h.callIteration('iteration.scheduler.wake', {

@@ -582,6 +582,63 @@ function formatConfirmCard(req: WorkSessionLaunchRequest): string {
   return lines.join('\n');
 }
 
+function optionalRecordTopicFields(
+  record: ConversationRecord
+): Partial<PluginTopicSummary> {
+  return {
+    ...(record.lane ? { platform: record.lane.platform, channel: record.lane.channel } : {}),
+    ...(record.lane?.thread ? { thread: record.lane.thread } : {}),
+    ...(record.title ? { title: record.title } : {}),
+    ...(record.cwd ? { cwd: record.cwd } : {}),
+    ...(record.model ? { model: record.model } : {}),
+    ...(record.effort ? { effort: record.effort } : {}),
+  };
+}
+
+function optionalManagedTopicFields(
+  managed: ManagedTopicRecord,
+  pausedBy: ManagedTopicControlActor | undefined,
+  pendingPermission: TopicPermissionPending | undefined
+): Partial<PluginTopicSummary> {
+  return {
+    ...(managed.parentTopicId ? { parentTopicId: managed.parentTopicId } : {}),
+    ...(managed.pinned ? { pinned: true } : {}),
+    ...(pausedBy ? { pausedBy } : {}),
+    ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
+    ...(pendingPermission ? { pendingPermission } : {}),
+  };
+}
+
+function buildPermissionResolution(input: {
+  topicId: ConversationId;
+  requestId: string;
+  record: ConversationRecord;
+  current: TopicPermissionPending | undefined;
+  activeTurnId: string | undefined;
+  request: AgentPermissionRequest;
+  answer: PermissionAnswer;
+  resolvedAt: number;
+}): TopicPermissionResolution {
+  const { topicId, requestId, record, current, activeTurnId, request, answer, resolvedAt } = input;
+  const askedAt = current?.askedAt ?? resolvedAt;
+  const turnId = current?.turnId ?? activeTurnId;
+  const summary = current?.summary ?? sanitizePermissionSummary(request.title);
+  const mapped = mapPermissionAnswer(request, answer);
+  return {
+    requestId,
+    topicId,
+    ...(turnId ? { turnId } : {}),
+    agentId: current?.agentId ?? record.agent,
+    summary,
+    outcome: mapped.outcome,
+    ...(mapped.scope ? { scope: mapped.scope } : {}),
+    askedAt,
+    resolvedAt,
+    ...(mapped.waitedMs !== undefined ? { waitedMs: mapped.waitedMs } : {}),
+    ...(mapped.reason ? { reason: mapped.reason } : {}),
+  };
+}
+
 export class PluginTopicManager {
   private readonly clock: PluginTopicClock;
   private readonly confirmTimeoutMs: number;
@@ -652,22 +709,13 @@ export class PluginTopicManager {
       role: managed.role,
       pluginId: managed.pluginId,
       agentId: record.agent,
-      ...(record.lane ? { platform: record.lane.platform, channel: record.lane.channel } : {}),
-      ...(record.lane?.thread ? { thread: record.lane.thread } : {}),
-      ...(managed.parentTopicId ? { parentTopicId: managed.parentTopicId } : {}),
-      ...(record.title ? { title: record.title } : {}),
-      ...(record.cwd ? { cwd: record.cwd } : {}),
-      ...(record.model ? { model: record.model } : {}),
-      ...(record.effort ? { effort: record.effort } : {}),
-      ...(managed.pinned ? { pinned: true } : {}),
+      ...optionalRecordTopicFields(record),
+      ...optionalManagedTopicFields(managed, pausedBy, pendingPermission),
       busy: this.deps.isBusy?.(topicId) ?? this.activeTurnByTopic.has(topicId),
       controlStatus,
-      ...(pausedBy ? { pausedBy } : {}),
       pausedAll: this.pauseStore.isPaused(managed.pluginId),
       generation: record.generation ?? 0,
       createdAt: managed.createdAt,
-      ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
-      ...(pendingPermission ? { pendingPermission } : {}),
     };
   }
 
@@ -1773,23 +1821,16 @@ export class PluginTopicManager {
     if (ignoresLateEvents(record.managed.control)) return;
 
     const resolvedAt = this.clock.now();
-    const askedAt = current?.askedAt ?? resolvedAt;
-    const turnId = current?.turnId ?? this.activeTurnByTopic.get(topicId)?.turnId;
-    const summary = current?.summary ?? sanitizePermissionSummary(request.title);
-    const mapped = mapPermissionAnswer(request, answer);
-    const payload: TopicPermissionResolution = {
-      requestId,
+    const payload = buildPermissionResolution({
       topicId,
-      ...(turnId ? { turnId } : {}),
-      agentId: current?.agentId ?? record.agent,
-      summary,
-      outcome: mapped.outcome,
-      ...(mapped.scope ? { scope: mapped.scope } : {}),
-      askedAt,
+      requestId,
+      record,
+      current,
+      activeTurnId: this.activeTurnByTopic.get(topicId)?.turnId,
+      request,
+      answer,
       resolvedAt,
-      ...(mapped.waitedMs !== undefined ? { waitedMs: mapped.waitedMs } : {}),
-      ...(mapped.reason ? { reason: mapped.reason } : {}),
-    };
+    });
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.permissionResolved, payload);
   }
 

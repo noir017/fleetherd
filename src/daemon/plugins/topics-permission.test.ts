@@ -29,23 +29,27 @@ async function createHarness(nowStart = 1_700_000_000_000) {
   const capabilities = new PluginCapabilityRegistry();
   const delivered = new Map<string, PluginEvent[]>();
 
-  const manager = new PluginTopicManager(
-    {
-      store,
-      eventBus,
-      configDir: dir,
-      knownAgents: () => new Set(['worker-a']),
-      resolvePlatform: () => undefined,
-      defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
-      dispatchPrompt: async () => {},
-      closeManagedSession: () => {},
-      isBusy: () => true,
-      clock: {
-        now: () => now,
-        schedule: () => () => {},
-      },
-    }
-  );
+  const manager = new PluginTopicManager({
+    store,
+    eventBus,
+    isPluginReady: () => true,
+    platforms: new Map(),
+    defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+    conversationKeyForMessage: () => 'web:t:main:th-perm-work' as ConversationId,
+    openManagedTopic: async ({ platform, channel, title }) => ({
+      key: `${platform}:t:${channel}:th-new` as ConversationId,
+      platform,
+      address: { channel, thread: 'th-new' },
+      title: title ?? 'topic',
+    }),
+    sendManagedMessage: async () => 'started',
+    closeManagedSession: () => {},
+    isBusy: () => true,
+    clock: {
+      now: () => now,
+      schedule: () => () => {},
+    },
+  });
   capabilities.register(createTopicsManageCapability(manager));
 
   const topicId = 'web:t:main:th-perm-work' as ConversationId;
