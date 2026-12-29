@@ -31,6 +31,7 @@ type Manager struct {
 	gitRec        *gitrecord.Manager
 	worktrees     *worktree.Manager
 	grants        ScopeGrantReader
+	reclaimLater  bool
 	beforeAdvance func(ctx context.Context, run store.LandingRun) error
 	onLanded      func(ctx context.Context, run store.LandingRun)
 
@@ -45,6 +46,7 @@ func NewManager(deps Dependencies) *Manager {
 		gitRec:        deps.GitRecord,
 		worktrees:     deps.Worktree,
 		grants:        deps.Grants,
+		reclaimLater:  deps.ReclaimLater,
 		beforeAdvance: deps.BeforeAdvance,
 	}
 }
@@ -809,9 +811,9 @@ func (m *Manager) finishAfterLanded(
 	}
 
 	// Best-effort reclaim of task worktree after landing succeeds.
-	reclaim := true
+	reclaim := !m.reclaimLater
 	if cfg.ReclaimTaskWorktree != nil {
-		reclaim = *cfg.ReclaimTaskWorktree
+		reclaim = reclaim && *cfg.ReclaimTaskWorktree
 	}
 	if reclaim && m.worktrees != nil {
 		reclaimAttempt := run.AttemptNo
@@ -830,6 +832,24 @@ func (m *Manager) finishAfterLanded(
 		Landed: true,
 		Detail: fmt.Sprintf("landed %s onto %s", shortSHA(run.LandedCommit), run.TargetRef),
 	}, nil
+}
+
+// ReclaimLanded removes the worktrees of tasks that are landed and accepted, whenever that was.
+func (m *Manager) ReclaimLanded(ctx context.Context) error {
+	if m.worktrees == nil {
+		return nil
+	}
+	list, err := m.store.ListReclaimableWorktrees(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, wt := range list {
+		if _, err := m.worktrees.Reclaim(ctx, worktree.ReclaimInput{IterationID: wt.IterationID, TaskID: wt.TaskID, AttemptNo: wt.AttemptNo}); err != nil {
+			errs = append(errs, fmt.Errorf("worktree %s: %w", wt.WorktreeRel, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Recover reconciles any landing runs interrupted by a gateway/plugin crash:
