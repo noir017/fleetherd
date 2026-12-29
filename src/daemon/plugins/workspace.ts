@@ -26,6 +26,8 @@ import { PluginRpcError } from './rpc.js';
 import {
   PluginWorkspaceGrantStore,
   hashWorkspaceCommand,
+  normalizeGitBranchName,
+  normalizeGitRemoteName,
   type WorkspaceDeployGrant,
   type WorkspaceDeployGrantInput,
   type WorkspaceExecKind,
@@ -178,7 +180,40 @@ const ALLOWED_GIT_SUBCOMMANDS = new Set([
   'show-ref',
   'worktree',
   'rev-list',
+  'merge',
+  'update-ref',
+  'push',
 ]);
+
+const FORBIDDEN_BRANCH_FLAGS = new Set([
+  '-f',
+  '--force',
+  '-m',
+  '-M',
+  '--move',
+  '-c',
+  '-C',
+  '--copy',
+  '-u',
+  '--set-upstream-to',
+  '--unset-upstream',
+  '--edit-description',
+]);
+
+const ALLOWED_MERGE_FLAGS = new Set([
+  '--no-ff',
+  '--ff-only',
+  '--ff',
+  '--no-edit',
+  '--no-commit',
+  '--abort',
+  '--quit',
+]);
+
+const ALLOWED_MERGE_VALUE_FLAGS = new Set(['-m', '--message', '-s', '--strategy', '-X', '--strategy-option']);
+
+const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const ZERO_GIT_OID_RE = /^0+$/;
 
 const ALLOWED_WORKTREE_ACTIONS = new Set([
   'add',
@@ -317,6 +352,7 @@ const gitSchema = z
     cwd: z.string().optional(),
     args: z.array(z.string()).min(1).max(64),
     timeoutMs: z.number().int().positive().max(MAX_GIT_TIMEOUT_MS).optional(),
+    grantId: z.string().min(1).max(128).optional(),
   })
   .strict();
 
@@ -859,7 +895,11 @@ export class PluginWorkspaceService {
   }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
     const cwd = this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
-    this.validateGitArgs(handle, ws, raw.args);
+    const effectiveGrantId = raw.grantId ?? handle.grantId;
+    if (raw.grantId) {
+      this.grantStore.assertScopeRootAllowed(pluginId, handle.host, handle.root, raw.grantId, ws.P);
+    }
+    await this.validateGitArgs(handle, ws, cwd, raw.args, effectiveGrantId);
 
     const argv = ['git', '-c', 'core.hooksPath=/dev/null', ...raw.args];
     const runEnv =
@@ -1228,7 +1268,13 @@ export class PluginWorkspaceService {
     this.pluginReceiptOrder.set(receipt.pluginId, order);
   }
 
-  private validateGitArgs(handle: WorkspaceHandle, ws: Workspace, args: readonly string[]): void {
+  private async validateGitArgs(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    args: readonly string[],
+    grantId: string | undefined
+  ): Promise<void> {
     const subcommand = args[0];
     if (!subcommand || !ALLOWED_GIT_SUBCOMMANDS.has(subcommand)) {
       throw new PluginRpcError(
@@ -1244,7 +1290,8 @@ export class PluginWorkspaceService {
         arg.startsWith('--exec-path=') ||
         arg.startsWith('--git-dir=') ||
         arg.startsWith('--work-tree=') ||
-        arg.startsWith('--upload-pack=')
+        arg.startsWith('--upload-pack=') ||
+        arg.startsWith('--receive-pack=')
       ) {
         throw new PluginRpcError(
           PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -1255,7 +1302,255 @@ export class PluginWorkspaceService {
     }
     if (subcommand === 'worktree') {
       this.validateGitWorktreeArgs(handle, ws, args.slice(1));
+      return;
     }
+    if (subcommand === 'branch') {
+      this.validateGitBranchArgs(args.slice(1));
+      return;
+    }
+    if (subcommand === 'merge') {
+      this.validateGitMergeArgs(handle, ws, cwd, args.slice(1), grantId);
+      return;
+    }
+    if (subcommand === 'update-ref') {
+      await this.validateGitUpdateRefArgs(handle, ws, args.slice(1), grantId);
+      return;
+    }
+    if (subcommand === 'push') {
+      this.validateGitPushArgs(handle, ws, args.slice(1), grantId);
+    }
+  }
+
+  private validateGitBranchArgs(rest: readonly string[]): void {
+    for (const arg of rest) {
+      if (
+        FORBIDDEN_BRANCH_FLAGS.has(arg) ||
+        arg.startsWith('--set-upstream-to=') ||
+        arg.startsWith('--force=')
+      ) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git branch option "${arg}" is not allowed`,
+          { reason: 'git_flag_forbidden', flag: arg }
+        );
+      }
+    }
+  }
+
+  private validateGitMergeArgs(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    rest: readonly string[],
+    grantId: string | undefined
+  ): void {
+    this.grantStore.assertGitWriteAllowed({
+      pluginId: handle.pluginId,
+      host: handle.host,
+      root: handle.root,
+      ...(grantId ? { grantId } : {}),
+      P: ws.P,
+    });
+    if (cwd === handle.root) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git merge must run inside an isolated worktree, not the repository root',
+        { reason: 'git_merge_root_forbidden' }
+      );
+    }
+    let positionalCount = 0;
+    let sawAbort = false;
+    for (let i = 0; i < rest.length; i += 1) {
+      const token = rest[i]!;
+      if (ALLOWED_MERGE_FLAGS.has(token)) {
+        if (token === '--abort' || token === '--quit') sawAbort = true;
+        continue;
+      }
+      if (ALLOWED_MERGE_VALUE_FLAGS.has(token)) {
+        if (i + 1 >= rest.length) {
+          throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, `git merge option "${token}" requires a value`);
+        }
+        i += 1;
+        continue;
+      }
+      if (
+        token.startsWith('--message=') ||
+        token.startsWith('--strategy=') ||
+        token.startsWith('--strategy-option=')
+      ) {
+        continue;
+      }
+      if (token.startsWith('-')) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git merge option "${token}" is not allowed`,
+          { reason: 'git_flag_forbidden', flag: token }
+        );
+      }
+      positionalCount += 1;
+    }
+    if (!sawAbort && positionalCount !== 1) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        'git merge requires a single commit/branch argument (or --abort/--quit)'
+      );
+    }
+  }
+
+  private async validateGitUpdateRefArgs(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    rest: readonly string[],
+    grantId: string | undefined
+  ): Promise<void> {
+    const positionals: string[] = [];
+    for (let i = 0; i < rest.length; i += 1) {
+      const token = rest[i]!;
+      if (token === '--no-deref') continue;
+      if (token === '-m') {
+        if (i + 1 >= rest.length) {
+          throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, 'git update-ref -m requires a message');
+        }
+        i += 1;
+        continue;
+      }
+      if (token.startsWith('-')) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git update-ref option "${token}" is not allowed`,
+          { reason: 'git_flag_forbidden', flag: token }
+        );
+      }
+      positionals.push(token);
+    }
+    if (positionals.length !== 3) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git update-ref requires exact CAS form: <refs/heads/branch> <new-oid> <old-oid>',
+        { reason: 'git_cas_required' }
+      );
+    }
+    const [ref, newOid, oldOid] = positionals as [string, string, string];
+    if (!ref.startsWith('refs/heads/')) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git update-ref target "${ref}" must be under refs/heads/`,
+        { reason: 'git_ref_not_granted', ref }
+      );
+    }
+    const branch = normalizeGitBranchName(ref);
+    if (!branch) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git update-ref target "${ref}" is not a valid branch ref`,
+        { reason: 'git_ref_not_granted', ref }
+      );
+    }
+    if (!GIT_OID_RE.test(newOid) || !GIT_OID_RE.test(oldOid) || ZERO_GIT_OID_RE.test(newOid) || ZERO_GIT_OID_RE.test(oldOid)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git update-ref requires non-zero full commit SHAs for both new and expected old OIDs',
+        { reason: 'git_invalid_oid' }
+      );
+    }
+    this.grantStore.assertGitWriteAllowed({
+      pluginId: handle.pluginId,
+      host: handle.host,
+      root: handle.root,
+      ...(grantId ? { grantId } : {}),
+      targetBranch: branch,
+      P: ws.P,
+    });
+    // Enforce fast-forward only: oldOid must be an ancestor of newOid (no history rewrite).
+    const runEnv =
+      handle.host === 'local'
+        ? (buildSanitizedLocalEnv({}) as Record<string, string>)
+        : undefined;
+    const anc = await ws.run(
+      ['git', '-c', 'core.hooksPath=/dev/null', 'merge-base', '--is-ancestor', oldOid, newOid],
+      {
+        cwd: handle.root,
+        timeoutMs: DEFAULT_GIT_TIMEOUT_MS,
+        ...(runEnv ? { env: runEnv } : {}),
+      }
+    );
+    if (anc.code !== 0) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git update-ref refused: ${oldOid} is not an ancestor of ${newOid} (history rewrite forbidden)`,
+        { reason: 'git_history_rewrite_forbidden', branch, oldOid, newOid }
+      );
+    }
+  }
+
+  private validateGitPushArgs(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    rest: readonly string[],
+    grantId: string | undefined
+  ): void {
+    const positionals: string[] = [];
+    for (const token of rest) {
+      if (token === '--porcelain') continue;
+      if (token.startsWith('-')) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git push option "${token}" is not allowed`,
+          { reason: 'git_flag_forbidden', flag: token }
+        );
+      }
+      positionals.push(token);
+    }
+    if (positionals.length !== 2) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git push requires exact form: <remote> <branch-refspec>',
+        { reason: 'git_push_invalid_args' }
+      );
+    }
+    const [rawRemote, refspec] = positionals as [string, string];
+    const remote = normalizeGitRemoteName(rawRemote);
+    if (!remote) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git push remote "${rawRemote}" is not a valid remote name`,
+        { reason: 'git_remote_not_granted', remote: rawRemote }
+      );
+    }
+    if (refspec.startsWith('+') || refspec.startsWith(':')) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git push refspec "${refspec}" (force or delete) is forbidden`,
+        { reason: 'git_force_push_forbidden', refspec }
+      );
+    }
+    const parts = refspec.split(':');
+    if (parts.length > 2) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git push refspec "${refspec}" is invalid`,
+        { reason: 'git_ref_not_granted', refspec }
+      );
+    }
+    const srcBranch = normalizeGitBranchName(parts[0]!);
+    const dstBranch = parts.length === 2 ? normalizeGitBranchName(parts[1]!) : srcBranch;
+    if (!srcBranch || !dstBranch || srcBranch !== dstBranch) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git push refspec "${refspec}" must target the same approved branch`,
+        { reason: 'git_ref_not_granted', refspec }
+      );
+    }
+    this.grantStore.assertGitWriteAllowed({
+      pluginId: handle.pluginId,
+      host: handle.host,
+      root: handle.root,
+      ...(grantId ? { grantId } : {}),
+      targetBranch: dstBranch,
+      requirePush: true,
+      remote,
+      P: ws.P,
+    });
   }
 
   private validateGitWorktreeArgs(

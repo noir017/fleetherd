@@ -17,9 +17,11 @@ import type { WorkSessionAuthorization, WorkSessionAuthorizer, WorkSessionLaunch
 import type {
   PluginWorkspaceGrantStore,
   WorkspaceScopeCommands,
+  WorkspaceScopeGitGrant,
   WorkspaceScopeGrant,
   WorkspaceScopeGrantInput,
 } from './workspace-grants.js';
+import { normalizeGitBranchName, normalizeGitRemoteName } from './workspace-grants.js';
 import type { PluginWorkspaceService } from './workspace.js';
 
 export const GRANTS_SCOPE_CAPABILITY = 'grants.scope' as const;
@@ -61,6 +63,7 @@ export interface PublicScopeGrant {
   readonly roots: readonly string[];
   readonly agents: readonly string[];
   readonly purposes: readonly string[];
+  readonly git?: WorkspaceScopeGitGrant;
   readonly commandHashes: {
     readonly prepare: readonly string[];
     readonly check: readonly string[];
@@ -113,6 +116,14 @@ const RequestGrantParamsSchema = z
       })
       .strict()
       .optional(),
+    git: z
+      .object({
+        targetBranches: z.array(z.string().min(1).max(256)).max(16).optional(),
+        allowPush: z.boolean().optional(),
+        pushRemotes: z.array(NonEmptyShort).max(8).optional(),
+      })
+      .strict()
+      .optional(),
     parentTopicId: z.string().min(1).max(256).optional(),
     platform: NonEmptyShort.optional(),
     channel: NonEmptyShort.optional(),
@@ -159,6 +170,15 @@ export function toPublicScopeGrant(grant: WorkspaceScopeGrant): PublicScopeGrant
     roots: [...grant.roots],
     agents: [...(grant.agents ?? [])],
     purposes: [...(grant.purposes ?? [])],
+    ...(grant.git
+      ? {
+          git: {
+            targetBranches: [...grant.git.targetBranches],
+            ...(grant.git.allowPush ? { allowPush: true } : {}),
+            ...(grant.git.pushRemotes?.length ? { pushRemotes: [...grant.git.pushRemotes] } : {}),
+          },
+        }
+      : {}),
     commandHashes: {
       prepare: [...grant.commandHashes.prepare],
       check: [...grant.commandHashes.check],
@@ -190,6 +210,13 @@ function formatGrantCard(pluginId: string, params: z.infer<typeof RequestGrantPa
   pushListLine(lines, 'Prepare commands', cmds?.prepare, ' ; ');
   pushListLine(lines, 'Check commands', cmds?.check, ' ; ');
   pushListLine(lines, 'Post commands', cmds?.post, ' ; ');
+  if (params.git?.targetBranches?.length) {
+    pushListLine(lines, 'Git target branches', params.git.targetBranches);
+  }
+  if (params.git?.allowPush) {
+    const remotes = params.git.pushRemotes?.length ? params.git.pushRemotes.join(', ') : 'origin';
+    lines.push(`• Git push: enabled (${remotes})`);
+  }
   return lines.join('\n');
 }
 
@@ -289,6 +316,25 @@ export class PluginScopeGrantManager {
     if (hasAgents && (params.purposes?.length ?? 0) === 0) {
       invalidParams('grants.request requires at least one purpose when agents are requested');
     }
+    if (params.git) {
+      const branches = params.git.targetBranches ?? [];
+      for (const b of branches) {
+        if (!normalizeGitBranchName(b)) {
+          invalidParams(`invalid git target branch "${b}"`);
+        }
+      }
+      if (params.git.allowPush && branches.length === 0) {
+        invalidParams('git allowPush requires at least one targetBranch');
+      }
+      for (const r of params.git.pushRemotes ?? []) {
+        if (!normalizeGitRemoteName(r)) {
+          invalidParams(`invalid git remote "${r}"`);
+        }
+      }
+      if (branches.length > 0 && !hasRoots) {
+        invalidParams('git targetBranches requires at least one root');
+      }
+    }
   }
 
   async requestScopeGrant(
@@ -344,6 +390,7 @@ export class PluginScopeGrantManager {
       ...(params.agents ? { agents: params.agents } : {}),
       ...(params.purposes ? { purposes: params.purposes } : {}),
       ...(params.commands ? { commands: params.commands } : {}),
+      ...(params.git ? { git: params.git } : {}),
     });
     return { grant: toPublicScopeGrant(grant) };
   }

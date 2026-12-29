@@ -289,6 +289,7 @@ export {
   type RevokeScopeGrantResult,
   type ScopeGrant,
   type ScopeGrantCommands,
+  type ScopeGrantGit,
 } from './grants.js';
 
 export {
