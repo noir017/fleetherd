@@ -1,5 +1,17 @@
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
+import {
+  applyTemplateDefaultsToExtras,
+  buildD2aPayloadFragment,
+  defaultD2aExtras,
+  describeTemplateSwitchChanges,
+  renderD2aComposableGroups,
+  renderD2aTemplatePanels,
+  renderD2aWorkspaceSection,
+  type D2aExtrasState,
+  type D2aTemplateMeta,
+  type SchedulePreviewItem,
+} from '../core/d2a-create-helpers.js';
 
 export const DRAFT_STORAGE_KEY = 'fleetherd.iteration.create.draft.v1';
 
@@ -39,12 +51,7 @@ export interface CreateMetaAgent {
   readonly quotaStatus: string;
 }
 
-export interface CreateTemplateOption {
-  readonly id: string;
-  readonly enabled: boolean;
-  readonly comingSoon: boolean;
-  readonly requiresManager: boolean;
-}
+export type CreateTemplateOption = D2aTemplateMeta;
 
 export interface CreateMetaResponse {
   readonly agents: readonly CreateMetaAgent[];
@@ -125,6 +132,7 @@ export interface CreatePreviewResponse {
   readonly summary: PreviewSummary;
   readonly requiresReauth: readonly string[];
   readonly noReauthNeeded: readonly string[];
+  readonly managerRequirement?: { readonly required: boolean; readonly reasons?: readonly string[]; readonly message?: string };
 }
 
 export interface CreateStartResponse {
@@ -412,12 +420,43 @@ registerPage({
       agentsAvailable: false,
       templates: [
         { id: 'checklist', enabled: true, comingSoon: false, requiresManager: false },
-        { id: 'goal', enabled: false, comingSoon: true, requiresManager: true },
-        { id: 'daemon', enabled: false, comingSoon: true, requiresManager: false },
-        { id: 'explore', enabled: false, comingSoon: true, requiresManager: true },
+        { id: 'goal', enabled: true, comingSoon: false, requiresManager: true },
+        { id: 'daemon', enabled: true, comingSoon: false, requiresManager: false },
+        { id: 'explore', enabled: true, comingSoon: false, requiresManager: true },
       ],
       revision: 0,
       latestSeq: 0,
+    };
+
+    let extras: D2aExtrasState = defaultD2aExtras();
+    let pendingSwitchTpl: CreateTemplateOption | null = null;
+    let pendingSwitchChanges: string[] = [];
+    const schedulePreviews: Record<number, SchedulePreviewItem | 'loading'> = {};
+
+    const buildFullPayload = () => ({
+      ...buildDraftPayload(draft),
+      ...buildD2aPayloadFragment(extras),
+    });
+
+    const previewScheduleRule = async (idx: number) => {
+      const rule = extras.scheduleRules[idx];
+      if (!rule) return;
+      schedulePreviews[idx] = 'loading';
+      renderView();
+      try {
+        const res = (await currentCtx.sdk.call('ui.d2a.schedule.preview', {
+          cron: rule.exprKind === 'cron' ? rule.cron : '',
+          at: rule.exprKind === 'at' ? rule.at : '',
+          tz: rule.tz || extras.timezone || 'UTC',
+          count: 5,
+        })) as SchedulePreviewItem;
+        if (disposed) return;
+        schedulePreviews[idx] = res;
+        renderView();
+      } catch {
+        delete schedulePreviews[idx];
+        renderView();
+      }
     };
 
     let preview: CreatePreviewResponse | null = null;
@@ -456,7 +495,7 @@ registerPage({
     const runPreview = async () => {
       const seq = ++previewSeq;
       try {
-        const res = (await currentCtx.sdk.call('ui.create.preview', buildDraftPayload(draft))) as CreatePreviewResponse;
+        const res = (await currentCtx.sdk.call('ui.create.preview', buildFullPayload())) as CreatePreviewResponse;
         if (disposed || seq !== previewSeq) return;
         preview = res;
         renderView();
@@ -500,7 +539,7 @@ registerPage({
       submitting = true;
       renderView();
       try {
-        const res = (await currentCtx.sdk.call('ui.create.start', buildDraftPayload(draft))) as CreateStartResponse;
+        const res = (await currentCtx.sdk.call('ui.create.start', buildFullPayload())) as CreateStartResponse;
         if (disposed) return;
         clearDraft();
         currentCtx.recordCursor(res.revision, res.latestSeq);
@@ -518,6 +557,10 @@ registerPage({
       clearDraft();
       void currentCtx.sdk.call('ui.create.draft.clear').catch(() => {});
       draft = defaultDraft();
+      const firstTpl = meta.templates.find((x) => x.id === draft.template);
+      extras = defaultD2aExtras(firstTpl);
+      pendingSwitchTpl = null;
+      pendingSwitchChanges = [];
       restoredBanner = false;
       submitError = '';
       manualAgentInput = { worker: '', reviewer: '', manager: '' };
@@ -725,6 +768,7 @@ registerPage({
 
             <section class="fh-card iter-create-section">
               <h2 class="iter-create-section-title">${t('create.sectionTemplate')}</h2>
+              <p class="d2a-note">${t('d2a.tplNote')}</p>
               <div class="iter-template-grid">
                 ${meta.templates.map((tpl) => {
                   const keys = templateCopyKeys(tpl.id);
@@ -736,8 +780,18 @@ registerPage({
                       ?disabled=${!tpl.enabled}
                       data-template=${tpl.id}
                       @click=${() => {
-                        if (!tpl.enabled) return;
+                        if (!tpl.enabled || tpl.id === draft.template) return;
+                        const changes = describeTemplateSwitchChanges(extras, tpl, t);
+                        if (changes.length > 0 && isDraftNonEmpty(draft)) {
+                          pendingSwitchTpl = tpl;
+                          pendingSwitchChanges = changes;
+                          renderView();
+                          return;
+                        }
                         draft.template = tpl.id;
+                        applyTemplateDefaultsToExtras(extras, tpl);
+                        pendingSwitchTpl = null;
+                        pendingSwitchChanges = [];
                         renderView();
                         persistAndSchedulePreview(true);
                       }}
@@ -746,6 +800,8 @@ registerPage({
                         <span class="iter-template-name">${t(keys.name)}</span>
                         ${tpl.comingSoon
                           ? renderTag({ label: t('create.comingSoon'), tone: 'neutral' })
+                          : tpl.requiresManager
+                            ? renderTag({ label: t('d2a.managerRequiredBadge'), tone: 'accent' })
                           : ''}
                       </div>
                       <p class="iter-template-desc">${t(keys.desc)}</p>
@@ -753,7 +809,111 @@ registerPage({
                   `;
                 })}
               </div>
+              ${pendingSwitchTpl
+                ? html`
+                    <div class="d2a-switch-banner" data-testid="template-switch-confirm">
+                      <strong>${t('d2a.switchConfirmTitle', { name: t(templateCopyKeys(pendingSwitchTpl.id).name) })}</strong>
+                      <span class="d2a-note">${t('d2a.switchConfirmBody')}</span>
+                      <ul class="d2a-switch-list">
+                        ${pendingSwitchChanges.map((item) => html`<li>${item}</li>`)}
+                      </ul>
+                      <div class="d2a-switch-actions">
+                        <button
+                          type="button"
+                          class="fh-btn fh-btn--primary"
+                          data-action="confirm-template-switch"
+                          @click=${() => {
+                            if (!pendingSwitchTpl) return;
+                            draft.template = pendingSwitchTpl.id;
+                            applyTemplateDefaultsToExtras(extras, pendingSwitchTpl);
+                            pendingSwitchTpl = null;
+                            pendingSwitchChanges = [];
+                            renderView();
+                            persistAndSchedulePreview(true);
+                          }}
+                        >
+                          ${t('d2a.switchConfirmBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          class="fh-btn fh-btn--ghost"
+                          @click=${() => {
+                            pendingSwitchTpl = null;
+                            pendingSwitchChanges = [];
+                            renderView();
+                          }}
+                        >
+                          ${t('d2a.switchCancelBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  `
+                : ''}
             </section>
+
+            ${renderD2aWorkspaceSection({
+              ui: currentCtx.ui,
+              t,
+              workspaceMode: draft.workspaceMode,
+              targetBranch: draft.targetBranch,
+              extras,
+              onChangeMode: (m) => {
+                draft.workspaceMode = m;
+                if (m === 'shared' && !extras.workspaceAllowParallel) draft.maxConcurrency = 1;
+                renderView();
+                persistAndSchedulePreview(true);
+              },
+              onChangeBranch: (b) => {
+                draft.targetBranch = b;
+                persistAndSchedulePreview(false);
+              },
+              onMutate: (imm) => {
+                renderView();
+                persistAndSchedulePreview(Boolean(imm));
+              },
+            })}
+
+            ${renderD2aTemplatePanels({
+              ui: currentCtx.ui,
+              t,
+              locale: currentCtx.locale,
+              direction: draft.direction,
+              extras,
+              schedulePreviews,
+              onDirectionChange: (v) => {
+                draft.direction = v;
+                persistAndSchedulePreview(false);
+              },
+              cb: {
+                onMutate: (imm) => {
+                  renderView();
+                  persistAndSchedulePreview(Boolean(imm));
+                },
+                onPreviewSchedule: (idx) => {
+                  void previewScheduleRule(idx);
+                },
+              },
+            })}
+
+            ${renderD2aComposableGroups({
+              ui: currentCtx.ui,
+              t,
+              extras,
+              workerDailyTokenLimit: draft.workerDailyTokenLimit,
+              managerDailyTokenLimit: draft.managerDailyTokenLimit,
+              onWorkerLimitChange: (v) => {
+                draft.workerDailyTokenLimit = v;
+                persistAndSchedulePreview(false);
+              },
+              onManagerLimitChange: (v) => {
+                draft.managerDailyTokenLimit = v;
+                persistAndSchedulePreview(false);
+              },
+              onMutate: (imm) => {
+                renderView();
+                persistAndSchedulePreview(Boolean(imm));
+              },
+            })}
 
             <section class="fh-card iter-create-section">
               <h2 class="iter-create-section-title">${t('create.sectionBasics')}</h2>
@@ -904,8 +1064,8 @@ registerPage({
                 ${renderRoleBox(
                   'manager',
                   'create.roleManager',
-                  false,
-                  t('create.roleManagerChecklistHint'),
+                  Boolean(preview?.managerRequirement?.required),
+                  preview?.managerRequirement?.required ? t('d2a.managerRequiredHint') : t('d2a.managerOptionalHint'),
                 )}
               </div>
             </section>

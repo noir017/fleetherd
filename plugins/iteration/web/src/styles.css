@@ -1,4 +1,5 @@
 @import './styles/create.css';
+@import './styles/d2a.css';
 
 *,
 *::before,
@@ -225,6 +226,16 @@ body {
 
   .iter-tab-body {
     padding: 12px;
+  }
+
+  .iter-app .fh-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .iter-app .fh-tabs,
+  .iter-app .fh-tab-btn {
+    min-height: 44px;
   }
 }
 
