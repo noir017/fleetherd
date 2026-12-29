@@ -2,10 +2,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PROTOCOL_ERROR_CODES } from '../../src/daemon/plugins/protocol.js';
 import { UNIFORM_ACCESS_DENIED_MESSAGE } from '../../src/daemon/plugins/service-events.js';
 import { GatewayPluginSupervisor } from '../../src/daemon/plugins/supervisor.js';
+import { ensureTsSdk, requireGoToolchain } from './ensure-artifacts.js';
 
 const REPO_ROOT = path.resolve(process.cwd());
 const GO_SDK_DIR = path.join(REPO_ROOT, 'sdk/go');
@@ -324,6 +325,11 @@ process.exit(exitCodeForResult(res));
 }
 
 describe('A20 dual-SDK inter-plugin event subscriptions (Go <-> TypeScript)', () => {
+  beforeAll(() => {
+    requireGoToolchain('service-events-integration Go probe plugin');
+    ensureTsSdk();
+  }, 120_000);
+
   it('supports Go->TS and TS->Go publish, authorize, snapshot, restart gap recovery, and revoke', async () => {
     const tmp = makeTempDir();
     const configDir = path.join(tmp, 'cfg');
@@ -432,8 +438,8 @@ describe('A20 dual-SDK inter-plugin event subscriptions (Go <-> TypeScript)', ()
     await goSess().request('test.subscribe-ts', { object: 'doc-1' });
     await tsSess().request('test.publish', { object: 'doc-1', id: 'ts-ev-1', data: { ok: true } });
     await waitFor(async () => {
-      const st = (await goSess().request('test.state', {})) as { events: string[] };
-      return st.events.includes('ts-ev-1');
+      const st = (await goSess().request('test.state', {})) as { events: string[] | null };
+      return Array.isArray(st.events) && st.events.includes('ts-ev-1');
     });
 
     await tsSess().request('test.revoke', { object: 'doc-1', caller: 'go-ev-plugin' });

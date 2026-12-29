@@ -789,7 +789,29 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 		if relErr != nil {
 			return WakeResult{}, relErr
 		}
-	} else if !errors.Is(err, domain.ErrNotFound) {
+	} else if errors.Is(err, domain.ErrNotFound) {
+		// Rework and direct attempts may run without a scheduler dispatch claim; still transition
+		// a running task for the latest attempt so verification/acceptance can proceed cleanly.
+		if ev.AttemptNo > 0 {
+			if latestNo, lErr := m.store.GetLatestAttemptNo(ctx, ev.IterationID, ev.TaskID); lErr == nil && latestNo > ev.AttemptNo {
+				return WakeResult{IterationID: ev.IterationID, Reason: "stale_attempt_ignored"}, nil
+			}
+		}
+		if task, tErr := m.store.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil && task.Status == domain.TaskRunning {
+			if _, uErr := m.store.UpdateTaskStatus(
+				ctx,
+				ev.IterationID,
+				ev.TaskID,
+				task.Version,
+				nextStatus,
+				waitReason,
+				fmt.Sprintf("evt-attempt-done:%s:%s:a%d", ev.IterationID, ev.TaskID, ev.AttemptNo),
+				"plugin:iteration",
+			); uErr != nil && !errors.Is(uErr, domain.ErrVersionConflict) {
+				return WakeResult{}, uErr
+			}
+		}
+	} else {
 		return WakeResult{}, err
 	} else {
 		// If the dispatch claim was already yielded (e.g. while waiting on a human permission card

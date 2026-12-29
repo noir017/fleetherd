@@ -404,6 +404,25 @@ func (s *Store) GetManagerSessionByTopicID(ctx context.Context, topicID string) 
 	return sess, err
 }
 
+// ListActiveManagerSessions returns all manager sessions that currently have an active turn recorded.
+func (s *Store) ListActiveManagerSessions(ctx context.Context) ([]ManagerSession, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+selectManagerSessionCols+` FROM manager_sessions WHERE active_turn_id != '' ORDER BY updated_at ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list active manager sessions: %w", err)
+	}
+	defer rows.Close()
+	var out []ManagerSession
+	for rows.Next() {
+		sess, scanErr := scanManagerSession(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan manager session: %w", scanErr)
+		}
+		out = append(out, sess)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SaveManagerSession(ctx context.Context, sess ManagerSession) (ManagerSession, error) {
 	if strings.TrimSpace(sess.IterationID) == "" {
 		return ManagerSession{}, fmt.Errorf("%w: iterationId is required", domain.ErrInvalidInput)

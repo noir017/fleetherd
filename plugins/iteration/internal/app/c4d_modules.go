@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/landing"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/reconcile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
@@ -112,15 +112,34 @@ func (a *App) attachLandingPreAcceptHook(mgr *landing.Manager) {
 	acceptMgr.RegisterPreAcceptHook(mgr.PreAcceptHook())
 }
 
-func (a *App) initC4dLanding(ctx context.Context, _ *gatewayplugin.Plugin) error {
-	mgr, err := a.LandingManager()
+type landingReconcilerAdapter struct {
+	mgr *landing.Manager
+}
+
+func (l *landingReconcilerAdapter) Name() string {
+	return "c4d.landing"
+}
+
+func (l *landingReconcilerAdapter) ReconcileLanding(ctx context.Context, iterationID string) (reconcile.LandingReconcileStats, error) {
+	if l == nil || l.mgr == nil {
+		return reconcile.LandingReconcileStats{}, nil
+	}
+	rep, err := l.mgr.RecoverIteration(ctx, iterationID)
 	if err != nil {
-		return err
+		return reconcile.LandingReconcileStats{Errors: 1}, err
 	}
-	if _, err := mgr.Recover(ctx); err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] landing startup recover warning: %v\n", err)
-	}
-	return nil
+	return reconcile.LandingReconcileStats{
+		Checked:  rep.Checked,
+		Finished: rep.ConfirmedLanded + rep.MarkedFailed,
+		Errors:   len(rep.Errors),
+	}, nil
+}
+
+// initC4dLanding ensures the landing manager and its pre-accept hook are initialized.
+// Crash recovery itself runs once via reconcile.Coordinator's LandingReconciler seam.
+func (a *App) initC4dLanding(_ context.Context, _ *gatewayplugin.Plugin) error {
+	_, err := a.LandingManager()
+	return err
 }
 
 func (a *App) handleLandingConfigSet(ctx context.Context, raw json.RawMessage) (any, error) {
