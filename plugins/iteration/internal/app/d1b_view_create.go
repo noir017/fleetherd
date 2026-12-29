@@ -207,6 +207,7 @@ type d1bTemplateOption struct {
 
 type d1bAgentOption struct {
 	AgentID            string                               `json:"agentId"`
+	Host               string                               `json:"host,omitempty"`
 	HostStatus         gatewayplugin.AgentHostStatus        `json:"hostStatus"`
 	Availability       gatewayplugin.AgentAvailabilityStatus `json:"availability"`
 	UnavailableReasons []gatewayplugin.AgentUnavailableReason `json:"unavailableReasons,omitempty"`
@@ -369,6 +370,7 @@ func mapAgentHealthOptions(recs []gatewayplugin.AgentHealthRecord) []d1bAgentOpt
 		}
 		out = append(out, d1bAgentOption{
 			AgentID:            r.AgentID,
+			Host:               r.Host,
 			HostStatus:         r.HostStatus,
 			Availability:       r.Availability,
 			UnavailableReasons: r.UnavailableReasons,
@@ -459,6 +461,7 @@ func (a *App) handleViewCreatePreview(ctx context.Context, req *gatewayplugin.Vi
 		}
 	}
 	res := d2aEvaluateCreateDraft(in, time.Now())
+	a.applyCreatePreflight(ctx, &res)
 	a.populateCheckoutPreview(ctx, &res.Summary)
 	return res, nil
 }

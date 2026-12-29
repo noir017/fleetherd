@@ -36,6 +36,7 @@ export interface AgentQuotaPool {
 
 export interface AgentHealthRecord {
   readonly agentId: string;
+  readonly host?: string;
   readonly hostStatus: AgentHostStatus;
   readonly hostOnline?: boolean;
   readonly availability: AgentAvailabilityStatus;
@@ -391,6 +392,7 @@ export class PluginAgentHealthService {
 
     return {
       agentId,
+      host: def.host ?? 'local',
       hostStatus: host.hostStatus,
       ...(host.hostOnline !== undefined ? { hostOnline: host.hostOnline } : {}),
       availability: avail.availability,

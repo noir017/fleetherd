@@ -26,6 +26,7 @@ export interface AgentQuotaPool {
 
 export interface AgentHealthRecord {
   readonly agentId: string;
+  readonly host?: string;
   readonly hostStatus: AgentHostStatus;
   readonly hostOnline?: boolean;
   readonly availability: AgentAvailabilityStatus;

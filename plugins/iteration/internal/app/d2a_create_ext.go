@@ -617,6 +617,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 	}
 
 	preview := d2aEvaluateCreateDraft(in, time.Now())
+	a.applyCreatePreflight(ctx, &preview)
 	if !preview.Valid {
 		msg := "iteration configuration is incomplete"
 		if len(preview.Issues) > 0 {
