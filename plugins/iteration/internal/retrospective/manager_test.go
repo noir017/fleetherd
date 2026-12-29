@@ -675,3 +675,253 @@ func TestRestartAndDuplicateEventsNoExtraCall(t *testing.T) {
 		t.Fatalf("expected lease released after unsubmitted turn ended")
 	}
 }
+
+type leaseAcquiringWaker struct {
+	st    *store.Store
+	wakes int
+}
+
+func (w *leaseAcquiringWaker) Wake(ctx context.Context, req scheduler.WakeRequest) (scheduler.WakeResult, error) {
+	w.wakes++
+	// Mirrors real scheduler.Manager.Wake: acquires and releases the planner lease
+	// (which appends a planner.lease_acquired event) even when 0 tasks are claimed.
+	lease, err := w.st.AcquirePlannerLease(ctx, req.IterationID, "scheduler:test", time.Minute)
+	if err != nil {
+		return scheduler.WakeResult{IterationID: req.IterationID}, err
+	}
+	_, _ = w.st.ReleasePlannerLease(ctx, req.IterationID, "scheduler:test", lease.Token)
+	return scheduler.WakeResult{IterationID: req.IterationID}, nil
+}
+
+func TestSelfSideEffectsDoNotTriggerAndNewWorkDoesAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	openStack := func(topics *fakeTopics) (*store.Store, *memory.Store, *planreview.Manager, *leaseAcquiringWaker, *Manager) {
+		st, err := store.Open(ctx, filepath.Join(dir, "store"), store.Options{Now: clock})
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		memStore, err := memory.Open(ctx, filepath.Join(dir, "memory"), memory.Options{Now: clock})
+		if err != nil {
+			_ = st.Close()
+			t.Fatalf("open memory: %v", err)
+		}
+		pr := planreview.NewManager(st)
+		waker := &leaseAcquiringWaker{st: st}
+		mgr := NewManager(Dependencies{
+			Store:      st,
+			PlanReview: pr,
+			Memory:     itermemory.NewManager(st, memStore),
+			Topics:     topics,
+			Triggers:   newFakeTriggers(),
+			Scheduler:  waker,
+		})
+		return st, memStore, pr, waker, mgr
+	}
+
+	topics := newFakeTopics()
+	st, memStore, pr, waker, mgr := openStack(topics)
+	iterID := "iter-self-effects"
+
+	if _, err := st.CreateIteration(ctx, domain.Iteration{
+		ID:             iterID,
+		Title:          "Self Effects",
+		Direction:      "Ship cleanly",
+		Status:         domain.IterationRunning,
+		MaxConcurrency: 1,
+		CreatedAt:      now.UnixMilli(),
+		UpdatedAt:      now.UnixMilli(),
+	}, "evt-create-self", "human"); err != nil {
+		t.Fatalf("create iteration: %v", err)
+	}
+	if err := st.SaveRoleCandidates(ctx, iterID, []domain.RoleCandidate{
+		{Role: domain.RoleManager, Ordinal: 0, AgentID: "manager-a"},
+	}); err != nil {
+		t.Fatalf("save roles: %v", err)
+	}
+
+	for i, spec := range []struct {
+		id     string
+		status domain.TaskStatus
+	}{
+		{"T1", domain.TaskAccepted},
+		{"T2", domain.TaskAccepted},
+		{"T3", domain.TaskQueued},
+		{"T4", domain.TaskQueued},
+	} {
+		if _, _, err := st.CreateTask(ctx, domain.Task{
+			IterationID:        iterID,
+			ID:                 spec.id,
+			Title:              "Task " + spec.id,
+			AcceptanceCriteria: "tests pass",
+			Kind:               domain.TaskKindComplete,
+			Source:             domain.SourceGoal,
+			Priority:           5,
+			Seq:                int64(i + 1),
+			Status:             spec.status,
+			CreatedAt:          now.UnixMilli(),
+			UpdatedAt:          now.UnixMilli(),
+		}, fmt.Sprintf("evt-task-%s", spec.id), "human"); err != nil {
+			t.Fatalf("create task %s: %v", spec.id, err)
+		}
+	}
+
+	// Approve initial plan so retrospective plan changes auto-apply and wake the scheduler.
+	v1, err := pr.ProposeVersion(ctx, planreview.ProposeInput{
+		IterationID: iterID,
+		CreatedBy:   "manager",
+	})
+	if err != nil {
+		t.Fatalf("propose v1: %v", err)
+	}
+	if _, err := pr.ApproveVersion(ctx, planreview.DecideInput{
+		IterationID: iterID,
+		VersionNo:   v1.Version.VersionNo,
+		HumanActor:  "human",
+	}); err != nil {
+		t.Fatalf("approve v1: %v", err)
+	}
+
+	completedThreshold := 2
+	if _, err := mgr.SaveConfig(ctx, ConfigInput{
+		IterationID:        iterID,
+		CompletedThreshold: &completedThreshold,
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	// 1. Trigger retrospective #1.
+	tr1, err := mgr.Evaluate(ctx, TriggerRequest{IterationID: iterID})
+	if err != nil || tr1.Action != "started" || tr1.RunNo != 1 {
+		t.Fatalf("expected run #1 started, got %+v err=%v", tr1, err)
+	}
+	if len(topics.openCalls) != 1 {
+		t.Fatalf("expected 1 manager call after run #1 start, got %d", len(topics.openCalls))
+	}
+
+	// Submit retrospective #1 with memory write, report, auto-applied plan changes, usage,
+	// and scheduler wake (which acquires & releases the planner lease).
+	payload1, _ := json.Marshal(SubmitRetrospectiveInput{
+		Summary:          "Completed T1-T2, dropped T4, boosted T3",
+		AccomplishedJson: `["T1 and T2 done"]`,
+		BlockersJson:     `[]`,
+		DecisionsJson:    `[]`,
+		NextStepsJson:    `["Work on T3"]`,
+		MemoryUpdatesJson: `[{"key":"self-mem","category":"experience","title":"Pitfall","content":"Watch leases","sourceNote":"r1"}]`,
+		PlanChangesJson:  `{"summary":"Drop T4, boost T3","dropObsolete":[{"taskId":"T4","reason":"obsolete"}],"reprioritize":[{"taskId":"T3","priority":20}]}`,
+		InputTokens:      120,
+		OutputTokens:     80,
+	})
+	sub1, err := mgr.HandleSubmitRetrospective(ctx, payload1, gatewayplugin.SessionActionContext{
+		Topic: tr1.TopicID,
+		Agent: "manager-a",
+	})
+	if err != nil || sub1.PlanStatus != "auto_applied" {
+		t.Fatalf("submit run #1: res=%+v err=%v", sub1, err)
+	}
+	if waker.wakes != 1 {
+		t.Fatalf("expected scheduler wake after auto-applied plan, got %d", waker.wakes)
+	}
+
+	// Simulate turn.ended usage recording + limits bookkeeping event after submission.
+	turnEnd1, _ := json.Marshal(map[string]any{
+		"topicId": tr1.TopicID,
+		"turn": gatewayplugin.TopicTurnRecord{
+			TurnID: "turn-retro-1",
+			Status: gatewayplugin.TopicTurnStatusDone,
+			Usage:  &gatewayplugin.TopicTurnUsage{Tokens: &gatewayplugin.TopicTurnTokenCount{Input: 10, Output: 5, Total: 15}},
+		},
+	})
+	if _, err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
+		ID:     "ev-turn-end-self-1",
+		Source: gatewayplugin.EventSourceGatewayTopics,
+		Type:   gatewayplugin.EventTopicTurnEnded,
+		Data:   turnEnd1,
+	}); err != nil {
+		t.Fatalf("turn ended event: %v", err)
+	}
+	_, _ = st.AppendEvent(ctx, domain.Event{
+		EventID:     "evt-limits-bookkeeping",
+		IterationID: iterID,
+		Kind:        "limits.usage_unknown",
+		Actor:       "plugin:iteration",
+	})
+
+	// 2. Re-evaluate immediately (human trigger) AND after 6h interval -> MUST skip nothing_new, 0 extra manager calls.
+	resHuman, err := mgr.Trigger(ctx, TriggerRequest{IterationID: iterID, TriggerKind: ReasonHuman})
+	if err != nil || !resHuman.Skipped || resHuman.SkipReason != "nothing_new" {
+		t.Fatalf("expected nothing_new on human trigger after self side-effects, got %+v err=%v", resHuman, err)
+	}
+	now = now.Add(6 * time.Hour)
+	resInterval, err := mgr.Evaluate(ctx, TriggerRequest{IterationID: iterID})
+	if err != nil || !resInterval.Skipped || resInterval.SkipReason != "nothing_new" {
+		t.Fatalf("expected nothing_new on 6h interval after self side-effects, got %+v err=%v", resInterval, err)
+	}
+	if len(topics.openCalls) != 1 {
+		t.Fatalf("expected manager calls to remain 1, got %d", len(topics.openCalls))
+	}
+
+	// 3. Simulate restart: close and reopen SQLite + memory store + fresh Manager.
+	_ = st.Close()
+	_ = memStore.Close()
+	st, memStore, _, waker, mgr = openStack(topics)
+	t.Cleanup(func() {
+		_ = st.Close()
+		_ = memStore.Close()
+	})
+
+	if _, err := mgr.Reconcile(ctx); err != nil {
+		t.Fatalf("reconcile after restart: %v", err)
+	}
+	resAfterRestart, err := mgr.Trigger(ctx, TriggerRequest{IterationID: iterID, TriggerKind: ReasonHuman})
+	if err != nil || !resAfterRestart.Skipped || resAfterRestart.SkipReason != "nothing_new" {
+		t.Fatalf("expected nothing_new after restart with no new work, got %+v err=%v", resAfterRestart, err)
+	}
+	if len(topics.openCalls) != 1 {
+		t.Fatalf("expected manager calls to remain 1 after restart, got %d", len(topics.openCalls))
+	}
+
+	// 4. Complete a real task (T3 -> accepted) -> NOW it counts as new work and triggers run #2.
+	t3, err := st.GetTask(ctx, iterID, "T3")
+	if err != nil {
+		t.Fatalf("get T3: %v", err)
+	}
+	if _, err := st.UpdateTaskStatus(ctx, iterID, "T3", t3.Version, domain.TaskAccepted, "", "evt-t3-accepted", "worker-a"); err != nil {
+		t.Fatalf("accept T3: %v", err)
+	}
+
+	tr2, err := mgr.Trigger(ctx, TriggerRequest{IterationID: iterID, TriggerKind: ReasonHuman})
+	if err != nil || tr2.Action != "started" || tr2.RunNo != 2 {
+		t.Fatalf("expected run #2 started after real task completion, got %+v err=%v", tr2, err)
+	}
+	if len(topics.openCalls) != 2 {
+		t.Fatalf("expected 2 manager calls after real task completion, got %d", len(topics.openCalls))
+	}
+
+	// Submit run #2 (no plan changes) and verify re-evaluate skips again with 2 total calls.
+	payload2, _ := json.Marshal(SubmitRetrospectiveInput{
+		Summary:          "Completed T3",
+		AccomplishedJson: `["T3 done"]`,
+		BlockersJson:     `[]`,
+		DecisionsJson:    `[]`,
+		NextStepsJson:    `["Done"]`,
+		InputTokens:      60,
+		OutputTokens:     40,
+	})
+	if _, err := mgr.HandleSubmitRetrospective(ctx, payload2, gatewayplugin.SessionActionContext{
+		Topic: tr2.TopicID,
+		Agent: "manager-a",
+	}); err != nil {
+		t.Fatalf("submit run #2: %v", err)
+	}
+	resAfterRun2, err := mgr.Trigger(ctx, TriggerRequest{IterationID: iterID, TriggerKind: ReasonHuman})
+	if err != nil || !resAfterRun2.Skipped || resAfterRun2.SkipReason != "nothing_new" {
+		t.Fatalf("expected nothing_new after run #2, got %+v err=%v", resAfterRun2, err)
+	}
+	if len(topics.openCalls) != 2 {
+		t.Fatalf("expected total manager calls to stay 2, got %d", len(topics.openCalls))
+	}
+}

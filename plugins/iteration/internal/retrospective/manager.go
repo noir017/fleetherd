@@ -578,7 +578,10 @@ func (m *Manager) HandleSubmitRetrospective(
 
 	// 5. Recompute post-retrospective activity stats so watermark reflects any auto-applied plan changes.
 	now := m.st.NowMs()
-	postStats, _ := m.st.QueryRetrospectiveActivityStats(ctx, run.IterationID, now)
+	postStats, err := m.st.QueryRetrospectiveActivityStats(ctx, run.IterationID, now)
+	if err != nil {
+		return SubmitRetrospectiveResult{}, err
+	}
 	var triggerReasons []string
 	_ = json.Unmarshal([]byte(run.TriggerReasonsJSON), &triggerReasons)
 	hadAnomaly := false

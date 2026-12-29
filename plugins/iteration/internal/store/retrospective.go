@@ -764,16 +764,18 @@ func (s *Store) QueryRetrospectiveActivityStats(ctx context.Context, iterationID
 		return RetrospectiveActivityStats{}, fmt.Errorf("query rework stats: %w", err)
 	}
 
-	// Exclude retrospective.*, planner.lease.*, and scheduler.* bookkeeping events from the
-	// activity digest so completing a retrospective or releasing its lease doesn't look like new work.
+	// Exclude retrospective.*, planner.lease* (lease_acquired / lease_taken_over), scheduler.*,
+	// and limits.* bookkeeping events from the activity digest so completing a retrospective,
+	// releasing/acquiring leases on scheduler wake, or recording turn usage doesn't look like new work.
 	var maxWorkEventSeq int64
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(seq), 0)
 		FROM events
 		WHERE iteration_id = ?
 		  AND kind NOT LIKE 'retrospective.%'
-		  AND kind NOT LIKE 'planner.lease.%'
+		  AND kind NOT LIKE 'planner.lease%'
 		  AND kind NOT LIKE 'scheduler.%'
+		  AND kind NOT LIKE 'limits.%'
 	`, iterationID).Scan(&maxWorkEventSeq); err != nil {
 		return RetrospectiveActivityStats{}, fmt.Errorf("query max event seq: %w", err)
 	}
