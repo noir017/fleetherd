@@ -1,6 +1,9 @@
 import {
   formatActorLabel,
+  formatHistoryResult,
   formatShortTime,
+  groupHistoryEventsByTask,
+  localizeHistoryToken,
   type HistoryEventRow,
   type ManagerCallRow,
   type RetrospectiveReportRow,
@@ -38,20 +41,6 @@ function kindLabel(kind: string, t: TabContext['t']): string {
   return translated === key ? t('hist.kind.default') : translated;
 }
 
-function summarizePayload(raw: string): string {
-  if (!raw || raw === '{}') return '';
-  try {
-    const obj = JSON.parse(raw) as Record<string, unknown>;
-    for (const k of ['summary', 'reason', 'title', 'error', 'errorMessage', 'decision']) {
-      const v = obj[k];
-      if (typeof v === 'string' && v.trim()) return v.trim();
-    }
-  } catch {
-    return '';
-  }
-  return '';
-}
-
 registerTab({
   id: 'history',
   order: 60,
@@ -64,6 +53,8 @@ registerTab({
     let filterTaskId = '';
     let filterActor = '';
     let searchQuery = '';
+    let groupByTask = true;
+    const expandedGroups = new Set<string>();
     let events: readonly HistoryEventRow[] = [];
     let managerCalls: readonly ManagerCallRow[] = [];
     let managerTotalTokens = 0;
@@ -122,34 +113,83 @@ registerTab({
           </div>
         `;
       }
+
+      const renderEventRow = (ev: HistoryEventRow, compact = false) => {
+        const resultText = formatHistoryResult(ev, locale);
+        const targetLabel = ev.taskTitle || t('hist.targetIteration');
+        return ui.html`
+          <article class=${compact ? 'd2c-substep-row' : 'fh-card d2c-card'} style=${compact ? 'padding:8px 0;border-top:1px solid var(--fh-border);' : ''}>
+            <div class="d2c-card-head">
+              <div class="d2c-card-title-row">
+                <strong>${formatActorLabel(ev.actor, locale)}</strong>
+                <span class="d2c-kv-label">${targetLabel}</span>
+                ${ui.renderTag({ label: kindLabel(ev.kind, t), tone: 'accent' })}
+              </div>
+              <div class="d2c-actions">
+                <span class="d2c-kv-label">${formatShortTime(ev.createdAt, locale)}</span>
+                ${ev.topicId
+                  ? ui.html`
+                      <button
+                        type="button"
+                        class="fh-btn fh-btn--secondary"
+                        @click=${() => void sdk.openTopic(ev.topicId!)}
+                      >
+                        ${t('hist.openSession')}
+                      </button>
+                    `
+                  : ui.nothing}
+              </div>
+            </div>
+            ${resultText ? ui.html`<p class="d2c-card-body">${resultText}</p>` : ui.nothing}
+          </article>
+        `;
+      };
+
+      if (!groupByTask) {
+        return ui.html`
+          <div class="d2c-list">
+            ${events.map((ev) => renderEventRow(ev, false))}
+          </div>
+        `;
+      }
+
+      const groups = groupHistoryEventsByTask(events);
       return ui.html`
         <div class="d2c-list">
-          ${events.map((ev) => {
-            const summary = summarizePayload(ev.payloadJson);
+          ${groups.map((grp) => {
+            if (grp.events.length <= 1) {
+              return renderEventRow(grp.events[0]!, false);
+            }
+            const latest = grp.events[0]!;
+            const isOpen = expandedGroups.has(grp.key);
+            const latestResult = formatHistoryResult(latest, locale);
             return ui.html`
-              <article class="fh-card d2c-card">
+              <article class="fh-card d2c-card" data-history-group=${grp.key}>
                 <div class="d2c-card-head">
                   <div class="d2c-card-title-row">
-                    ${ui.renderTag({ label: kindLabel(ev.kind, t), tone: 'accent' })}
-                    <strong>${formatActorLabel(ev.actor, locale)}</strong>
-                    ${ev.taskTitle ? ui.html`<span class="d2c-kv-label">${ev.taskTitle}</span>` : ui.nothing}
+                    <strong>${grp.taskTitle || t('hist.targetIteration')}</strong>
+                    ${ui.renderTag({ label: kindLabel(latest.kind, t), tone: 'accent' })}
+                    <span class="d2c-kv-label">${formatActorLabel(latest.actor, locale)}</span>
                   </div>
                   <div class="d2c-actions">
-                    <span class="d2c-kv-label">${formatShortTime(ev.createdAt, locale)}</span>
-                    ${ev.topicId
-                      ? ui.html`
-                          <button
-                            type="button"
-                            class="fh-btn fh-btn--secondary"
-                            @click=${() => void sdk.openTopic(ev.topicId!)}
-                          >
-                            ${t('hist.openSession')}
-                          </button>
-                        `
-                      : ui.nothing}
+                    <span class="d2c-kv-label">${formatShortTime(latest.createdAt, locale)}</span>
+                    <button
+                      type="button"
+                      class="fh-btn fh-btn--ghost"
+                      @click=${() => {
+                        if (isOpen) expandedGroups.delete(grp.key);
+                        else expandedGroups.add(grp.key);
+                        render();
+                      }}
+                    >
+                      ${t(isOpen ? 'hist.groupCollapseSteps' : 'hist.groupExpandSteps', { count: grp.events.length })}
+                    </button>
                   </div>
                 </div>
-                ${summary ? ui.html`<p class="d2c-card-body">${summary}</p>` : ui.nothing}
+                ${latestResult ? ui.html`<p class="d2c-card-body">${latestResult}</p>` : ui.nothing}
+                ${isOpen
+                  ? ui.html`<div style="margin-top:8px;">${grp.events.map((ev) => renderEventRow(ev, true))}</div>`
+                  : ui.nothing}
               </article>
             `;
           })}
@@ -195,7 +235,7 @@ registerTab({
                       : ui.nothing}
                   </div>
                 </div>
-                <p class="d2c-card-body">${mc.reason}</p>
+                <p class="d2c-card-body">${localizeHistoryToken(mc.reason, locale) || kindLabel(mc.kind, t)}</p>
                 ${mc.totalTokens > 0
                   ? ui.html`
                       <div class="d2c-meta">
@@ -360,6 +400,17 @@ registerTab({
                       void load();
                     }}
                   />
+                  <button
+                    type="button"
+                    class="fh-btn fh-btn--ghost"
+                    data-action="toggle-history-grouping"
+                    @click=${() => {
+                      groupByTask = !groupByTask;
+                      render();
+                    }}
+                  >
+                    ${groupByTask ? t('hist.groupToggleGrouped') : t('hist.groupToggleFlat')}
+                  </button>
                 </div>
               `
             : ui.nothing}

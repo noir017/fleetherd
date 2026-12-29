@@ -421,10 +421,18 @@ func (s *Store) ListManagerCalls(ctx context.Context, iterationID string, limit 
 	}
 
 	// 4. Manager-related events (plan/explore/retrospective wakeups) without duplicate turn IDs.
+	// Exclude human/system plan approvals and config updates so iterations that never called
+	// the manager report 0 manager calls.
 	evRows, err := s.db.QueryContext(ctx, `
 		SELECT seq, task_id, kind, actor, payload_json, created_at
 		FROM events
-		WHERE iteration_id = ? AND (kind LIKE 'manager.%' OR kind LIKE 'plan.%' OR kind LIKE 'retrospective.%')
+		WHERE iteration_id = ?
+		  AND (
+		    (kind LIKE 'manager.%' AND kind <> 'manager.token_limit_updated')
+		    OR kind LIKE 'retrospective.%'
+		    OR (kind LIKE 'plan.%' AND (actor LIKE 'manager:%' OR actor LIKE 'agent:%'))
+		  )
+		  AND kind NOT IN ('plan.version_approved', 'plan.approved', 'plan.rejected', 'plan.policy_changed')
 		ORDER BY seq DESC
 		LIMIT ?`, iterationID, limit)
 	if err == nil {

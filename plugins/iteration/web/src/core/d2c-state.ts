@@ -216,7 +216,12 @@ export function formatShortTime(tsMs: number, locale: string): string {
 
 export function formatActorLabel(actor: string | undefined, locale: string): string {
   const raw = (actor ?? '').trim();
-  if (!raw) return translate(locale, 'hist.actorSystem');
+  if (!raw || raw === 'system' || raw.startsWith('system:')) {
+    return translate(locale, 'hist.actorSystem');
+  }
+  if (raw === 'scheduler' || raw.startsWith('scheduler:')) {
+    return translate(locale, 'hist.actorScheduler');
+  }
   if (raw.startsWith('human:')) {
     const name = raw.slice('human:'.length);
     return translate(locale, 'hist.actorHuman', { name });
@@ -230,10 +235,111 @@ export function formatActorLabel(actor: string | undefined, locale: string): str
   if (raw.startsWith('manager:')) {
     return raw.slice('manager:'.length);
   }
+  if (raw.startsWith('agent:')) {
+    return raw.slice('agent:'.length);
+  }
   if (raw.startsWith('plugin:')) {
     return raw.slice('plugin:'.length);
   }
   return raw;
+}
+
+const INTERNAL_TOKEN_KEYS: Record<string, string> = {
+  receipt_submitted: 'hist.token.receipt_submitted',
+  'approved via startup preview': 'hist.token.approved_startup',
+  rework_or_task: 'hist.token.rework_or_task',
+  plan_or_review: 'hist.token.plan_or_review',
+  goal_achieved: 'hist.token.goal_achieved',
+  queue_drained: 'hist.token.queue_drained',
+  limits_reached: 'hist.token.limits_reached',
+  passed: 'hist.token.passed',
+  rejected: 'hist.token.rejected',
+  accepted: 'hist.token.accepted',
+  failed: 'hist.token.failed',
+  running: 'hist.token.running',
+  queued: 'hist.token.queued',
+  done: 'hist.token.done',
+  waiting_human: 'hist.token.waiting_human',
+  verifying: 'hist.token.verifying',
+  reworking: 'hist.token.reworking',
+  blocked: 'hist.token.blocked',
+  paused_scheduling: 'hist.token.paused_scheduling',
+  paused_immediate: 'hist.token.paused_immediate',
+  terminated: 'hist.token.terminated',
+};
+
+const UUID_OR_RAW_ID_RE = /^[a-z0-9_.-]+:[0-9a-f-]{8,}$/i;
+
+export function localizeHistoryToken(raw: string, locale: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const exactKey = INTERNAL_TOKEN_KEYS[trimmed.toLowerCase()];
+  if (exactKey) return translate(locale, exactKey);
+  // If it looks like a dotted event kind (e.g. "plan.version_approved"), translate via hist.kind.*
+  if (/^[a-z0-9_]+(\.[a-z0-9_]+)+$/i.test(trimmed)) {
+    const kKey = `hist.kind.${trimmed}`;
+    const tr = translate(locale, kKey);
+    if (tr !== kKey) return tr;
+  }
+  if (UUID_OR_RAW_ID_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
+export function formatHistoryResult(ev: HistoryEventRow, locale: string): string {
+  const raw = ev.payloadJson;
+  if (!raw || raw === '{}') return '';
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return '';
+  }
+  // Status transition (from -> to)
+  if (typeof obj.from === 'string' && typeof obj.to === 'string' && obj.from && obj.to) {
+    const fromLabel = localizeHistoryToken(obj.from, locale) || obj.from;
+    const toLabel = localizeHistoryToken(obj.to, locale) || obj.to;
+    const note = typeof obj.reason === 'string' ? localizeHistoryToken(obj.reason, locale) : '';
+    const base = `${fromLabel} → ${toLabel}`;
+    return note && note !== toLabel ? `${base} (${note})` : base;
+  }
+  for (const k of ['summary', 'reason', 'errorMessage', 'error', 'decision', 'outcome', 'status', 'title']) {
+    const v = obj[k];
+    if (typeof v === 'string' && v.trim()) {
+      const localized = localizeHistoryToken(v, locale);
+      if (localized) return localized;
+    }
+  }
+  return '';
+}
+
+export interface HistoryEventGroup {
+  readonly key: string;
+  readonly taskId?: string;
+  readonly taskTitle?: string;
+  readonly events: readonly HistoryEventRow[];
+}
+
+export function groupHistoryEventsByTask(events: readonly HistoryEventRow[]): HistoryEventGroup[] {
+  const groups: { key: string; taskId?: string; taskTitle?: string; events: HistoryEventRow[] }[] = [];
+  const byTask = new Map<string, { key: string; taskId?: string; taskTitle?: string; events: HistoryEventRow[] }>();
+  for (const ev of events) {
+    const tid = (ev.taskId ?? '').trim();
+    if (!tid) {
+      groups.push({ key: `ev:${ev.seq}`, events: [ev] });
+      continue;
+    }
+    let g = byTask.get(tid);
+    if (!g) {
+      g = { key: `task:${tid}`, taskId: tid, taskTitle: ev.taskTitle, events: [] };
+      byTask.set(tid, g);
+      groups.push(g);
+    }
+    if (!g.taskTitle && ev.taskTitle) {
+      g.taskTitle = ev.taskTitle;
+    }
+    g.events.push(ev);
+  }
+  return groups;
 }
 
 export function summarizeScopeCommands(grant: ScopeGrantView): string[] {
