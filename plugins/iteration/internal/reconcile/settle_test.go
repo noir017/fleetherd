@@ -11,6 +11,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/reconcile"
@@ -186,8 +187,10 @@ func TestSettleLeavesAPausedIterationAloneAndCatchesUpAfterwards(t *testing.T) {
 	}
 	setStatus(domain.IterationPausedScheduling)
 	n.handIn("T1")
-	if n.settle("T1") || n.gw.openCalls != 1 {
-		t.Fatalf("a paused iteration moved; sessions = %d", n.gw.openCalls)
+	n.settle("T1")
+	n.want("T1", domain.TaskVerifying)
+	if n.settle("T1") || n.gw.openCalls != 1 || n.slots() != 0 {
+		t.Fatalf("paused: the end of T1 is put down and nothing begins; sessions = %d, slots = %d", n.gw.openCalls, n.slots())
 	}
 	setStatus(domain.IterationRunning)
 	n.settle("T1")
@@ -339,4 +342,31 @@ func TestSettleAsksRecoveryBeforeTheSlotIsGivenBack(t *testing.T) {
 			t.Fatalf("keep = %v: %d slots taken, want %d", keep, n.slots(), want)
 		}
 	}
+}
+
+// A person has an accepted task done over: it is, and what waits for it goes on once it is in again.
+func TestSettleDoesAReopenedTaskOver(t *testing.T) {
+	ctx := context.Background()
+	n := newDeafNode(t, 1, "T1", "T2")
+	if _, err := dag.ApplyUpdate(ctx, n.st, "it", dag.GraphUpdate{Add: []dag.EdgeInput{{TaskID: "T2", DependsOnTaskID: "T1"}}}, "", "human"); err != nil {
+		t.Fatal(err)
+	}
+	through := func() {
+		n.handIn("T1")
+		n.settle("T1")
+		n.verdict("T1", passes)
+		n.settle("T1")
+		n.want("T1", domain.TaskAccepted)
+	}
+	n.wake()
+	through()
+	t1 := n.want("T1", domain.TaskAccepted)
+	if _, err := dag.ReopenTask(ctx, n.st, "it", "T1", t1.Version, "the numbers are off", "", "human"); err != nil {
+		t.Fatal(err)
+	}
+	n.settle("T1")
+	n.want("T1", domain.TaskRunning)
+	through()
+	n.wake()
+	n.want("T2", domain.TaskRunning)
 }

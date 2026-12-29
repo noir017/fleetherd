@@ -91,16 +91,16 @@ func (a *App) ReworkManager() (*rework.Manager, error) {
 	}
 
 	mgr := rework.NewManager(rework.Dependencies{
-		Store:        st,
-		Topics:       topics,
-		Starter:      starter,
-		Verifier:     verifier,
-		Lease:        lease,
-		PlanReview:   planreview.NewManager(st),
-		Availability: rework.AvailabilityFunc(a.agentAvailabilityStates),
+		Store:         st,
+		Topics:        topics,
+		Starter:       starter,
+		Verifier:      verifier,
+		Lease:         lease,
+		PlanReview:    planreview.NewManager(st),
+		Availability:  rework.AvailabilityFunc(a.agentAvailabilityStates),
 		WakeScheduler: func(_ context.Context, iterationID, _ string) { a.nudge(iterationID) },
 		Later:         func(iterationID, _ string) { a.nudge(iterationID) },
-		Now: a.opts.Now,
+		Now:           a.opts.Now,
 	})
 	return a.setService("c5c.rework", mgr).(*rework.Manager), nil
 }

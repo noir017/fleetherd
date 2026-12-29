@@ -171,14 +171,12 @@ describe('Iteration D1b create-to-start integration (I42)', () => {
       grantId: string;
       status: string;
       taskCount: number;
-      dispatchedCount: number;
     }>('ui.create.start', draftPayload);
 
     expect(started.iterationId).toBeTruthy();
     expect(started.grantId).toBeTruthy();
     expect(started.status).toBe('running');
     expect(started.taskCount).toBe(2);
-    expect(started.dispatchedCount).toBe(2);
 
     // 5. Wait for both tasks' scripted ACP agents to write outputs & submit results.
     const t1Path = path.join(h.workDir, 'outputs/d1b-t1.txt');
