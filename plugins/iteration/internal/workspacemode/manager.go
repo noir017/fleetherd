@@ -498,8 +498,8 @@ func buildSharedDirPromptNotice(baseRoot string, allowParallel bool, customNotic
 // never blocking other iterations that work in different directories.
 func (m *Manager) BuildSharedDirGate() scheduler.DispatchGate {
 	return scheduler.NewGateFunc("shared_dir_serial", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
-		// Evaluate once per Wake pass at iteration scope.
-		if gctx.Task != nil || gctx.Candidate != nil {
+		// Evaluate at iteration scope and task scope (when claiming a batch); skip per-candidate repeats.
+		if gctx.Candidate != nil {
 			return scheduler.AllowDecision(), nil
 		}
 
@@ -517,7 +517,7 @@ func (m *Manager) BuildSharedDirGate() scheduler.DispatchGate {
 			return scheduler.AllowDecision(), nil
 		}
 
-		// Serial within this iteration.
+		// Serial within this iteration (including tasks already planned in the current Wake batch).
 		if gctx.ActiveClaims >= 1 {
 			return scheduler.DenyIteration(
 				"shared_dir_serial_busy",
@@ -526,7 +526,7 @@ func (m *Manager) BuildSharedDirGate() scheduler.DispatchGate {
 		}
 
 		// Serial across iterations sharing the exact same (host, baseRoot), without blocking other directories.
-		if policy.BaseRoot != "" {
+		if gctx.Task == nil && policy.BaseRoot != "" {
 			owners, err := m.store.ListActiveSharedDirOwners(ctx, policy.Host, policy.BaseRoot)
 			if err != nil {
 				return scheduler.GateDecision{}, err
