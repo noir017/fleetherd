@@ -27,14 +27,16 @@ import (
 
 // Dependencies wires optional and required collaborators into Manager.
 type Dependencies struct {
-	Store      *store.Store
-	Topics     topicsclient.Client
-	Handoff    *handoff.Manager
-	Memory     *itermemory.Manager
-	Artifacts  *artifacts.Manager
-	Worktree   *worktree.Manager
-	Workspace  WorkspacePreparer
-	Sessions   *session.Opener
+	Store     *store.Store
+	Topics    topicsclient.Client
+	Handoff   *handoff.Manager
+	Memory    *itermemory.Manager
+	Artifacts *artifacts.Manager
+	Worktree  *worktree.Manager
+	Workspace WorkspacePreparer
+	Sessions  *session.Opener
+	// OnOpened is told of every session that has just been opened, before its agent can have got far.
+	OnOpened   func(ctx context.Context, iterationID string)
 	OnFinished func(ctx context.Context, ev AttemptFinishedEvent)
 }
 
@@ -49,6 +51,7 @@ type Manager struct {
 	worktree   *worktree.Manager
 	workspace  WorkspacePreparer
 	sessions   *session.Opener
+	onOpened   func(ctx context.Context, iterationID string)
 	onFinished func(ctx context.Context, ev AttemptFinishedEvent)
 
 	// locks serializes what happens to one task: its receipts, its topic's events, reconciling it.
@@ -78,6 +81,7 @@ func NewManager(deps Dependencies) *Manager {
 	}
 	return &Manager{
 		sessions:   sessions,
+		onOpened:   deps.OnOpened,
 		store:      deps.Store,
 		topics:     deps.Topics,
 		handoff:    deps.Handoff,
@@ -401,10 +405,15 @@ func (m *Manager) startAttemptLocked(
 }
 
 func (m *Manager) bindOpened(ctx context.Context, sess store.AttemptSession, opened session.Opened, actor string) (store.AttemptSession, error) {
-	return m.store.BindAttemptSessionTopic(
+	bound, err := m.store.BindAttemptSessionTopic(
 		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, opened.TopicID, opened.TurnID,
 		fmt.Sprintf("evt-open:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo), actor,
 	)
+	if err != nil || m.onOpened == nil {
+		return bound, err
+	}
+	m.onOpened(ctx, sess.IterationID)
+	return m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
 }
 
 // HandleSubmitResult processes the bound `submit_result` session action using gateway-verified identity.
@@ -745,6 +754,10 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return nil
 
 	case gatewayplugin.TopicTurnStatusStopped:
+		// Stopped by the pause of the whole iteration, which may be heard of before the pause is on record here.
+		if it, iErr := m.store.GetIteration(ctx, sess.IterationID); iErr != nil || it.Status == domain.IterationPausedImmediate {
+			return iErr
+		}
 		updated, changed, fErr := m.store.FinishAttemptSession(
 			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
 			store.SessionStateStopped, domain.AttemptCancelled,
@@ -1076,7 +1089,7 @@ const cutOffNote = "The gateway was restarted and cut this session off, or this 
 // heardLocked reports whether turn is one this session was given and the gateway saw the end of. The gateway keeps turns
 // in memory: after it was restarted it knows none, or only the last reply in its history.
 func (m *Manager) heardLocked(ctx context.Context, sess store.AttemptSession, turn *gatewayplugin.TopicTurnRecord) (bool, error) {
-	if turn == nil || strings.HasPrefix(turn.TurnID, "history-") {
+	if turn == nil || sess.LastTurnID == "" || strings.HasPrefix(turn.TurnID, "history-") {
 		return false, nil
 	}
 	prior, err := m.store.IsTurnFromPriorAttempt(ctx, sess.TopicID, sess.AttemptNo, turn.TurnID)
@@ -1254,6 +1267,8 @@ func (m *Manager) tryReuseWorkerTopic(
 	if err != nil || strings.TrimSpace(got.Topic.TopicID) == "" ||
 		strings.TrimSpace(got.Topic.AgentID) != attempt.AgentID ||
 		got.Topic.PausedAll ||
+		// A session stays in the directory it was started in.
+		got.Topic.Cwd != "" && params.Cwd != "" && path.Clean(got.Topic.Cwd) != path.Clean(params.Cwd) ||
 		got.Topic.ControlStatus != "" && got.Topic.ControlStatus != gatewayplugin.TopicControlStatusActive {
 		return store.AttemptSession{}, false, ctx.Err()
 	}

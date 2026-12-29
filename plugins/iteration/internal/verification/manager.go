@@ -36,7 +36,9 @@ type Dependencies struct {
 	Sessions  *session.Opener
 	// Availability says which agents are out at the moment, so that a review does not start with one of them.
 	Availability func(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error)
-	OnCompleted  func(ctx context.Context, ev VerificationCompletedEvent)
+	// OnOpened is told of every session that has just been opened, before its agent can have got far.
+	OnOpened    func(ctx context.Context, iterationID string)
+	OnCompleted func(ctx context.Context, ev VerificationCompletedEvent)
 }
 
 // Manager coordinates I23 verification policies and I24 clean verification sessions.
@@ -47,6 +49,7 @@ type Manager struct {
 	workspace   WorkspaceContextProvider
 	sessions    *session.Opener
 	available   func(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error)
+	onOpened    func(ctx context.Context, iterationID string)
 	onCompleted func(ctx context.Context, ev VerificationCompletedEvent)
 
 	// locks serializes what happens to one task's verification.
@@ -79,6 +82,7 @@ func NewManager(deps Dependencies) *Manager {
 	return &Manager{
 		sessions:    sessions,
 		available:   deps.Availability,
+		onOpened:    deps.OnOpened,
 		store:       deps.Store,
 		topics:      deps.Topics,
 		artifacts:   deps.Artifacts,
@@ -449,10 +453,15 @@ func (m *Manager) failOpening(ctx context.Context, run store.VerificationRun, op
 }
 
 func (m *Manager) bindOpened(ctx context.Context, run store.VerificationRun, opened session.Opened, actor string) (store.VerificationRun, error) {
-	return m.store.BindVerificationTopic(
+	bound, err := m.store.BindVerificationTopic(
 		ctx, run.IterationID, run.TaskID, run.VerificationNo, opened.TopicID, opened.TurnID,
 		fmt.Sprintf("evt-verify-open:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo), actor,
 	)
+	if err != nil || m.onOpened == nil {
+		return bound, err
+	}
+	m.onOpened(ctx, run.IterationID)
+	return m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
 }
 
 // createRunInSlot writes the run down unless as many reviewers are at work as the person allows at once. One that a
@@ -933,7 +942,7 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 	}
 	// The gateway keeps turns in memory: after it was restarted it knows none, or only the last reply in its history.
 	turn := got.LatestTurn
-	if turn == nil || strings.HasPrefix(turn.TurnID, "history-") {
+	if turn == nil || run.LastTurnID == "" || strings.HasPrefix(turn.TurnID, "history-") {
 		if err := m.redeliverLocked(ctx, run); err != nil {
 			report.Errors++
 			return
@@ -1023,6 +1032,10 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		}
 		return err
 	case gatewayplugin.TopicTurnStatusStopped:
+		// Stopped by the pause of the whole iteration, which may be heard of before the pause is on record here.
+		if it, err := m.store.GetIteration(ctx, run.IterationID); err != nil || it.Status == domain.IterationPausedImmediate {
+			return err
+		}
 		if err := m.store.SetVerificationTurnFailure(ctx, run.IterationID, run.TaskID, run.VerificationNo, "stopped"); err != nil {
 			return err
 		}

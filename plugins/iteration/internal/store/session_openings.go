@@ -72,3 +72,19 @@ func (s *Store) countSessionCall(ctx context.Context, column, topicKey string) (
 	}
 	return n, nil
 }
+
+// ForgetAttemptTurn takes back the turn on record as given to an attempt's session: it is owed its brief.
+func (s *Store) ForgetAttemptTurn(ctx context.Context, iterationID, taskID string, attemptNo int) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE attempt_sessions SET last_turn_id = '', updated_at = ? WHERE iteration_id = ? AND task_id = ? AND attempt_no = ?
+	`, s.NowMs(), iterationID, taskID, attemptNo)
+	return err
+}
+
+// ForgetVerificationTurn does the same for a reviewer's session.
+func (s *Store) ForgetVerificationTurn(ctx context.Context, iterationID, taskID string, verificationNo int) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE verification_runs SET last_turn_id = '', updated_at = ? WHERE iteration_id = ? AND task_id = ? AND verification_no = ?
+	`, s.NowMs(), iterationID, taskID, verificationNo)
+	return err
+}
