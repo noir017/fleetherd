@@ -178,17 +178,17 @@ describe('PluginHostForwardManager with FakeHost (R10)', () => {
 
     const logs: string[] = [];
     const audits: HostForwardAuditEntry[] = [];
-    let manager!: PluginHostForwardManager;
+    const hooks: { onValuesChanged?: (pluginId: string) => void } = {};
 
     const settings = new PluginSettingsStore({
       baseDir: dir,
       getHosts: () => [...hosts.keys()],
-      onValuesChanged: (pluginId) => manager.handleSettingsChanged(pluginId),
+      onValuesChanged: (pluginId) => hooks.onValuesChanged?.(pluginId),
     });
     settings.registerManifest('plugin-a', makeManifest('plugin-a'));
     settings.registerManifest('plugin-b', makeManifest('plugin-b'));
 
-    manager = new PluginHostForwardManager({
+    const manager = new PluginHostForwardManager({
       settings,
       dataChannels,
       getRemoteHost: (id) => hosts.get(id),
@@ -197,6 +197,7 @@ describe('PluginHostForwardManager with FakeHost (R10)', () => {
       onLog: (m) => logs.push(m),
       onAudit: (a) => audits.push(a),
     });
+    hooks.onValuesChanged = (pluginId) => manager.handleSettingsChanged(pluginId);
     cleanups.push(() => manager.closeAll('test_teardown'));
 
     const registry = createPluginCapabilityRegistry();

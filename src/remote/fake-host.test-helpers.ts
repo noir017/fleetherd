@@ -62,12 +62,7 @@ export class FakeHost {
 
   private take(ssh: FakeSsh, h: FrameHeader, body: Buffer): void {
     if (h.t === 'hello') {
-      const resumed = this.epoch === h.epoch;
-      if (!resumed) this.link.reset();
-      this.epoch = h.epoch;
-      const write = (buf: Buffer): void => void ssh.stdout.write(buf);
-      write(encodeFrame({ t: 'welcome', version: 'fake', instance: 'i', home: '/home/u', pid: 1, os: 'linux', arch: 'amd64', resumed, recv: this.link.recvSeq }));
-      this.link.attach({ write }, h.recv ?? 0);
+      this.handleHello(ssh, h);
       return;
     }
     if (h.t === 'ping') return this.link.control({ t: 'pong', n: h.n });
@@ -96,36 +91,48 @@ export class FakeHost {
     }
   }
 
+  private handleHello(ssh: FakeSsh, h: FrameHeader): void {
+    const resumed = this.epoch === h.epoch;
+    if (!resumed) this.link.reset();
+    this.epoch = h.epoch;
+    const write = (buf: Buffer): void => void ssh.stdout.write(buf);
+    write(encodeFrame({ t: 'welcome', version: 'fake', instance: 'i', home: '/home/u', pid: 1, os: 'linux', arch: 'amd64', resumed, recv: this.link.recvSeq }));
+    this.link.attach({ write }, h.recv ?? 0);
+  }
+
+  private handleConnectSpawn(id: string, address: string): void {
+    this.connectedAddresses.push(address);
+    if (!this.onConnect) {
+      this.link.send({ t: 'exit', id, error: 'connect not configured on FakeHost' });
+      return;
+    }
+    let stream: Duplex;
+    try {
+      stream = this.onConnect(address);
+    } catch (err) {
+      this.link.send({ t: 'exit', id, error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    this.connected.set(id, stream);
+    this.link.send({ t: 'spawned', id, pid: 0 });
+    let ended = false;
+    const finish = (code: number, error?: string): void => {
+      if (ended) return;
+      ended = true;
+      this.connected.delete(id);
+      this.link.send({ t: 'exit', id, code, ...(error ? { error } : {}) });
+    };
+    stream.on('data', (chunk: Buffer) => {
+      if (!ended) this.link.send({ t: 'out', id, fd: 1 }, chunk);
+    });
+    stream.on('end', () => finish(0));
+    stream.on('close', () => finish(0));
+    stream.on('error', (err: Error) => finish(1, err.message));
+  }
+
   private takeConnectFrame(h: FrameHeader, body: Buffer): boolean {
     if (h.t === 'spawn' && typeof h.connect === 'string' && h.id) {
-      const id = h.id;
-      this.connectedAddresses.push(h.connect);
-      if (!this.onConnect) {
-        this.link.send({ t: 'exit', id, error: 'connect not configured on FakeHost' });
-        return true;
-      }
-      let stream: Duplex;
-      try {
-        stream = this.onConnect(h.connect);
-      } catch (err) {
-        this.link.send({ t: 'exit', id, error: err instanceof Error ? err.message : String(err) });
-        return true;
-      }
-      this.connected.set(id, stream);
-      this.link.send({ t: 'spawned', id, pid: 0 });
-      let ended = false;
-      const finish = (code: number, error?: string): void => {
-        if (ended) return;
-        ended = true;
-        this.connected.delete(id);
-        this.link.send({ t: 'exit', id, code, ...(error ? { error } : {}) });
-      };
-      stream.on('data', (chunk: Buffer) => {
-        if (!ended) this.link.send({ t: 'out', id, fd: 1 }, chunk);
-      });
-      stream.on('end', () => finish(0));
-      stream.on('close', () => finish(0));
-      stream.on('error', (err: Error) => finish(1, err.message));
+      this.handleConnectSpawn(h.id, h.connect);
       return true;
     }
     if (h.t === 'stdin' && h.id) {
