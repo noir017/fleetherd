@@ -21,7 +21,7 @@ func registerC4cModules(r *Registry, a *App) {
 	r.Register("iteration.acceptance.policy.get", a.handleAcceptancePolicyGet)
 	r.Register("iteration.acceptance.override.human", a.handleAcceptanceOverrideHuman)
 	r.Register("iteration.acceptance.escalate", a.handleAcceptanceEscalate)
-	r.Register("iteration.acceptance.nl_judgment", a.handleAcceptanceNLJudgment)
+	r.Register("iteration.acceptance.nl.judgment", a.handleAcceptanceNLJudgment)
 	r.Register("iteration.acceptance.evaluate", a.handleAcceptanceEvaluate)
 	r.Register("iteration.acceptance.process", a.handleAcceptanceProcess)
 	r.Register("iteration.acceptance.human.accept", a.handleAcceptanceHumanAccept)

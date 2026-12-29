@@ -8,7 +8,10 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -26,7 +29,7 @@ func TestC4cEndToEndSelectiveBlockingAndAutoWake(t *testing.T) {
 	if err := a.initStorage(ctx, dataDir); err != nil {
 		t.Fatalf("initStorage: %v", err)
 	}
-	topics := newFakeC3bTopics()
+	topics := &fakeC3cTopics{}
 	a.mu.Lock()
 	a.topics = topics
 	a.mu.Unlock()
@@ -49,15 +52,11 @@ func TestC4cEndToEndSelectiveBlockingAndAutoWake(t *testing.T) {
 	}, "evt-iter", "human:owner"); err != nil {
 		t.Fatalf("create iteration: %v", err)
 	}
-	if err := st.SetRoleCandidates(ctx, iterID, domain.RoleWorker, []domain.RoleCandidate{
-		{Role: domain.RoleWorker, Ordinal: 1, AgentID: "worker-a"},
-	}); err != nil {
-		t.Fatalf("set workers: %v", err)
-	}
-	if err := st.SetRoleCandidates(ctx, iterID, domain.RoleReviewer, []domain.RoleCandidate{
-		{Role: domain.RoleReviewer, Ordinal: 1, AgentID: "reviewer-a"},
-	}); err != nil {
-		t.Fatalf("set reviewers: %v", err)
+	if err := st.SaveRoleCandidates(ctx, iterID, roles.Flatten(roles.Config{
+		Worker:   []domain.RoleCandidate{{AgentID: "worker-a"}},
+		Reviewer: []domain.RoleCandidate{{AgentID: "reviewer-a"}},
+	})); err != nil {
+		t.Fatalf("save roles: %v", err)
 	}
 
 	// DAG: T1 -> T3, and independent T2 -> T4.
@@ -71,11 +70,21 @@ func TestC4cEndToEndSelectiveBlockingAndAutoWake(t *testing.T) {
 			t.Fatalf("create %s: %v", tk.ID, err)
 		}
 	}
-	if err := st.AddDependency(ctx, iterID, "T3", "T1"); err != nil {
-		t.Fatalf("dep T3->T1: %v", err)
+	if _, err := dag.ApplyUpdate(ctx, st, iterID, dag.GraphUpdate{
+		Add: []dag.EdgeInput{
+			{TaskID: "T3", DependsOnTaskID: "T1"},
+			{TaskID: "T4", DependsOnTaskID: "T2"},
+		},
+	}, "evt-deps", "human:owner"); err != nil {
+		t.Fatalf("apply deps: %v", err)
 	}
-	if err := st.AddDependency(ctx, iterID, "T4", "T2"); err != nil {
-		t.Fatalf("dep T4->T2: %v", err)
+	pr := planreview.NewManager(st)
+	prop, err := pr.ProposeVersion(ctx, planreview.ProposeInput{IterationID: iterID, CreatedBy: "human:owner"})
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if _, err := pr.ApproveVersion(ctx, planreview.DecideInput{IterationID: iterID, VersionNo: prop.Version.VersionNo, HumanActor: "human:owner"}); err != nil {
+		t.Fatalf("approve: %v", err)
 	}
 
 	cfgRaw, _ := json.Marshal(store.DispatchConfig{

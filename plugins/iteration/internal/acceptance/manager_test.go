@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
@@ -136,7 +137,7 @@ func seedPassedVerification(t *testing.T, st *store.Store, iterID, taskID string
 		DecisionSource:       "policy_all",
 		Outcome:              store.VerificationPassed,
 		AgentID:              "reviewer-a",
-		OperationID:          "op-verify-" + iterID + "-" + taskID + "-" + manifestHash[:8],
+		OpenOperationID:      "op-verify-" + iterID + "-" + taskID + "-" + manifestHash[:8],
 		ArtifactSnapshotJSON: snapJSON,
 		ArtifactManifestHash: manifestHash,
 		VerdictSummary:       "verified ok",
@@ -145,6 +146,15 @@ func seedPassedVerification(t *testing.T, st *store.Store, iterID, taskID string
 	}, "evt-ver-"+iterID+"-"+taskID+"-"+manifestHash[:8], "reviewer:reviewer-a")
 	if err != nil {
 		t.Fatalf("create verification run: %v", err)
+	}
+	tk, err := st.GetTask(ctx, iterID, taskID)
+	if err != nil {
+		t.Fatalf("get task %s: %v", taskID, err)
+	}
+	if tk.Status != domain.TaskPendingAccept {
+		if _, err := st.UpdateTaskStatus(ctx, iterID, taskID, tk.Version, domain.TaskPendingAccept, "", "evt-pa-"+iterID+"-"+taskID+"-"+manifestHash[:8], "reviewer:reviewer-a"); err != nil {
+			t.Fatalf("move task %s to pending_accept: %v", taskID, err)
+		}
 	}
 	return run
 }
@@ -353,7 +363,9 @@ func TestHumanAcceptRejectVersionBindingAndStaleInvalidation(t *testing.T) {
 
 	seedIterAndTask(t, st, "iter-v", "T1", domain.VerifyAll)
 	seedIterAndTask(t, st, "iter-v", "T2", domain.VerifyAll)
-	if err := st.AddDependency(ctx, "iter-v", "T2", "T1"); err != nil {
+	if _, err := dag.ApplyUpdate(ctx, st, "iter-v", dag.GraphUpdate{
+		Add: []dag.EdgeInput{{TaskID: "T2", DependsOnTaskID: "T1"}},
+	}, "evt-dep-t2-t1", "human:owner"); err != nil {
 		t.Fatalf("add dep: %v", err)
 	}
 	art := seedArtifact(t, st, "iter-v", "T1", "art-v1", store.ArtifactKindFile, "report.md", "sha256:v1")
@@ -404,10 +416,9 @@ func TestHumanAcceptRejectVersionBindingAndStaleInvalidation(t *testing.T) {
 		t.Fatalf("expected 1 wake after human accept, got %v", *wakes)
 	}
 
-	// Artifact mutates AFTER acceptance -> CheckAcceptanceFreshness invalidates old acceptance & marks downstream T2 needs_recheck!
-	if err := st.UpdateArtifactVerification(ctx, art.RefID, store.ArtifactStatusVerified, "sha256:v2-mutated", 10, 20, 1, "mutated"); err != nil {
-		t.Fatalf("mutate artifact digest: %v", err)
-	}
+	// Artifact set mutates AFTER acceptance -> CheckAcceptanceFreshness invalidates old acceptance & marks downstream T2 needs_recheck!
+	_ = art
+	seedArtifact(t, st, "iter-v", "T1", "art-v2-added", store.ArtifactKindFile, "report.md", "sha256:v2-mutated")
 	fresh, err := aMgr.CheckAcceptanceFreshness(ctx, "iter-v", "T1")
 	if err != nil {
 		t.Fatalf("check acceptance freshness: %v", err)

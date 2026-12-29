@@ -201,10 +201,33 @@ func (m *Manager) HandleVerificationCompleted(ctx context.Context, ev verificati
 			fmt.Sprintf("acceptance.reviewer_escalate:%s:%s:v%d", ev.IterationID, ev.TaskID, ev.VerificationNo),
 		)
 	}
-	return m.ProcessTask(ctx, ProcessRequest{
+	// Build freshness directly from the event just emitted by VerificationManager to avoid
+	// re-entering VerificationManager.mu while OnCompleted is invoked synchronously.
+	run := store.VerificationRun{
+		IterationID:          ev.IterationID,
+		TaskID:               ev.TaskID,
+		AttemptNo:            ev.AttemptNo,
+		VerificationNo:       ev.VerificationNo,
+		Outcome:              ev.Outcome,
+		AgentID:              ev.AgentID,
+		ArtifactManifestHash: ev.ArtifactManifestHash,
+		RequestHumanAccept:   ev.RequestHumanAccept,
+		HumanAcceptReason:    ev.HumanAcceptReason,
+	}
+	fresh := verification.FreshnessResult{
+		Valid:                true,
+		Stale:                false,
+		Passed:               ev.Outcome == store.VerificationPassed,
+		Waived:               ev.Outcome == store.VerificationWaived,
+		Outcome:              ev.Outcome,
+		CurrentManifestHash:  ev.ArtifactManifestHash,
+		VerifiedManifestHash: ev.ArtifactManifestHash,
+		Run:                  &run,
+	}
+	return m.processTaskWithFresh(ctx, ProcessRequest{
 		IterationID: ev.IterationID,
 		TaskID:      ev.TaskID,
-	})
+	}, fresh)
 }
 
 // ProcessTask runs the full I25 acceptance pipeline for a task:
@@ -225,12 +248,16 @@ func (m *Manager) ProcessTask(ctx context.Context, req ProcessRequest) (*Process
 	if err != nil {
 		return nil, err
 	}
+	return m.processTaskWithFresh(ctx, req, fresh)
+}
+
+func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, fresh verification.FreshnessResult) (*ProcessResult, error) {
 
 	var eventToEmit *AcceptanceEvent
 	var wakeIter, wakeTask, wakeReason string
 	var result *ProcessResult
 
-	err = func() error {
+	err := func() error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 
