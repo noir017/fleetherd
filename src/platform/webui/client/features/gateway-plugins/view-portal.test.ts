@@ -97,4 +97,37 @@ describe('PluginViewPortalLayer (R02)', () => {
     slot.remove();
     overlays.dispose();
   });
+
+  it('re-syncs and unparks when the same slot is detached and reconnected (topic switch restore)', () => {
+    const layer = new PluginViewPortalLayer(document, window);
+    const iframe = document.createElement('iframe');
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+    stubRect(slot, { left: 798, top: 38, width: 482, height: 736 });
+
+    const entry = layer.attach(slot, iframe);
+    const itemEl = iframe.parentElement!;
+    expect(itemEl.classList.contains('is-parked')).toBe(false);
+
+    // Detach slot (simulating topic park) and mark invisible
+    entry.setVisible(false);
+    slot.remove();
+    expect(itemEl.classList.contains('is-parked')).toBe(true);
+
+    // Re-set visible before slot is reconnected (dock.openEditor runs init before DOM attach)
+    entry.setSlot(slot);
+    entry.setVisible(true);
+    expect(itemEl.classList.contains('is-parked')).toBe(true);
+
+    // Now slot is reconnected and re-synced via setSlot/sync — must unpark onto its rect
+    document.body.appendChild(slot);
+    entry.setSlot(slot);
+    expect(itemEl.classList.contains('is-parked')).toBe(false);
+    expect(itemEl.style.left).toBe('798px');
+    expect(itemEl.style.width).toBe('482px');
+
+    entry.dispose();
+    layer.dispose();
+    slot.remove();
+  });
 });

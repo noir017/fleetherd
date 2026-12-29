@@ -87,7 +87,7 @@ export class PluginViewPortalLayer implements Disposable {
     let disposed = false;
     return {
       setSlot: (nextSlot: HTMLElement) => {
-        if (disposed || managed.slot === nextSlot) return;
+        if (disposed) return;
         managed.resizeObserver?.disconnect();
         managed.resizeObserver = null;
         managed.slot = nextSlot;

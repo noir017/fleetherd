@@ -272,6 +272,11 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
     this._portalAttachment?.setSlot(this._frameSlot);
     this._syncPortalVisibility();
     this._portalAttachment?.sync();
+    if (typeof this._win.requestAnimationFrame === 'function') {
+      this._win.requestAnimationFrame(() => {
+        if (!this._disposed) this._portalAttachment?.sync();
+      });
+    }
   }
 
   updateCallbacks(cbs: {
