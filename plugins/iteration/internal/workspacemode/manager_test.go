@@ -687,6 +687,70 @@ func TestIsolatedDirParallelNoOverwritePreserveCleanupAndRestartOwnership(t *tes
 	}
 }
 
+// A job sent back goes on in the directory it was in; once that is cleaned away, what was kept of it is brought back.
+func TestIsolatedDirAcrossAttempts(t *testing.T) {
+	ctx := context.Background()
+	st, _ := openTestStore(t)
+	wsClient := newLocalFileOpsClient()
+	mgr := NewManager(Dependencies{Store: st, WS: wsClient})
+	artMgr := artifacts.NewManager(st, wsClient)
+	baseRoot := t.TempDir()
+	it := seedIterationAndTasks(t, st, "iter-again", "T1")
+	if _, err := mgr.SetPolicy(ctx, SetPolicyInput{IterationID: it.ID, Mode: store.WorkspaceModeIsolatedDir, Host: "local", BaseRoot: baseRoot, Actor: "human:alice"}); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func(no int) *PrepareResult {
+		t.Helper()
+		p, err := mgr.Prepare(ctx, PrepareInput{IterationID: it.ID, TaskID: "T1", AttemptNo: no, Host: "local"})
+		if err != nil {
+			t.Fatalf("attempt %d: %v", no, err)
+		}
+		return p
+	}
+	write := func(p *PrepareResult, body string) {
+		t.Helper()
+		f := filepath.Join(p.Workspace.WorkDirAbs, "out", "T1.txt")
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p1 := prepare(1)
+	write(p1, "first")
+	p2 := prepare(2)
+	if p2.Workspace.WorkDirAbs != p1.Workspace.WorkDirAbs || !strings.Contains(p2.PromptNotice, "directory of attempt #1") {
+		t.Fatalf("attempt 2 works in %s, not %s: %s", p2.Workspace.WorkDirAbs, p1.Workspace.WorkDirAbs, p2.PromptNotice)
+	}
+	write(p2, "second")
+	if _, err := artMgr.Register(ctx, artifacts.RegisterInput{
+		IterationID: it.ID, TaskID: "T1", AttemptNo: 2, Kind: store.ArtifactKindFile, Host: "local", WorkspaceRoot: p2.Workspace.WorkDirAbs, RelPath: "out/T1.txt",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.CleanupIsolatedDir(ctx, CleanupInput{IterationID: it.ID, TaskID: "T1", AttemptNo: 2, Actor: "plugin:iteration"}); err != nil {
+		t.Fatalf("accepted and cleaned: %v", err)
+	}
+	if _, err := os.Stat(p1.Workspace.WorkDirAbs); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the directory is left behind: %v", err)
+	}
+
+	// Reopened after that.
+	p3 := prepare(3)
+	got, err := os.ReadFile(filepath.Join(p3.Workspace.WorkDirAbs, "out", "T1.txt"))
+	if err != nil || string(got) != "second" || p3.Reused {
+		t.Fatalf("attempt 3 finds %q, %v", got, err)
+	}
+	if !strings.Contains(p3.PromptNotice, "1 of the deliverables") {
+		t.Fatalf("not told: %s", p3.PromptNotice)
+	}
+	if _, err := mgr.CleanupIsolatedDir(ctx, CleanupInput{IterationID: it.ID, TaskID: "T1", AttemptNo: 3}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidateManagedIsolatedRelPathRefusesUnsafeTargets(t *testing.T) {
 	bad := []string{
 		"",

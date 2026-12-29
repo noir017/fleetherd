@@ -49,7 +49,11 @@ func (w *landingWorkspaceAdapter) Exec(
 	if w.plug == nil {
 		return gatewayplugin.WorkspaceExecReceipt{}, landing.ErrWorkspaceUnavailable
 	}
-	return w.plug.WorkspaceExec(ctx, params)
+	// The person's own checks may take minutes; the default ends them after two.
+	if params.TimeoutMs == 0 {
+		params.TimeoutMs = workspaceclient.MaxExecTimeoutMs
+	}
+	return w.plug.WorkspaceExec(ctx, params, workspaceclient.CallTimeout(params.TimeoutMs))
 }
 
 func mapC4dError(err error) error {
@@ -100,6 +104,8 @@ func (a *App) LandingManager() (*landing.Manager, error) {
 		GitRecord: gitMgr,
 		Worktree:  wtMgr,
 		Grants:    grantsReader,
+
+		ReclaimLater: true,
 	})
 	stored := a.setService("c4d.landing", mgr).(*landing.Manager)
 	a.attachLandingPreAcceptHook(stored)
@@ -193,7 +199,7 @@ func (a *App) handleLandingRun(ctx context.Context, raw json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	res, err := mgr.Land(ctx, in)
+	res, err := mgr.LandAndReclaim(ctx, in)
 	if err != nil {
 		return nil, mapC4dError(err)
 	}

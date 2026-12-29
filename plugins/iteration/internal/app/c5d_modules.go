@@ -83,6 +83,7 @@ func (a *App) ReconcileCoordinator() (*reconcile.Coordinator, error) {
 		Landing:      landingRec,
 		Limits:       limitsMgr,
 		RunProfile:   runProfileMgr,
+		AskRecovery:  a.askRecovery,
 	})
 	return a.setService("c5d.reconcile", coord).(*reconcile.Coordinator), nil
 }
@@ -125,44 +126,33 @@ func (a *App) startupResumeEventCursors(ctx context.Context, p *gatewayplugin.Pl
 	return nil
 }
 
+// startupReconcilePipeline settles what the main agent's turns left open. Tasks are settled by the sweep, which begins
+// once start-up is through: a landing that takes minutes must not hold up everything else.
 func (a *App) startupReconcilePipeline(ctx context.Context, _ *gatewayplugin.Plugin) error {
-	coord, err := a.ReconcileCoordinator()
+	mgr, err := a.PlannerManager()
 	if err != nil {
 		return err
 	}
-	_, err = coord.ReconcilePipeline(ctx, "startup", "plugin_startup")
+	_, err = mgr.Reconcile(ctx)
+	a.recoverLandings()
 	return err
 }
 
 func (a *App) gapReconcileC5d(ctx context.Context) error {
-	st, err := a.Store()
-	if err == nil {
+	if st, err := a.Store(); err == nil {
 		_ = st.RecordEventGap(ctx, "_gap", "", "events_deliver_gap")
 	}
-	coord, err := a.ReconcileCoordinator()
-	if err != nil {
-		return err
-	}
-	// Submodule gap handlers (c3b, c4a, c5c) already ran at orders 200..220;
-	// run lifecycle -> planner + cross-stage stitch + C4d landing -> C7a limits -> scheduler recover -> C7b runprofile.
-	if lc, lErr := a.LifecycleManager(); lErr == nil {
+	// Submodule gap handlers (c3b, c4a, c5c) already ran at orders 200..220.
+	if lc, err := a.LifecycleManager(); err == nil {
 		_, _ = lc.ReconcileStartup(ctx)
 	}
-	if _, rErr := coord.ReconcilePipeline(ctx, "gap", "events_deliver_gap"); rErr != nil {
-		return rErr
+	if mgr, err := a.PlannerManager(); err == nil {
+		_, _ = mgr.Reconcile(ctx)
 	}
-	if limMgr, limErr := a.LimitsManager(); limErr == nil {
-		if sched, sErr := a.SchedulerManager(); sErr == nil {
-			sched.RegisterGate(limMgr.DispatchGate())
-		}
+	if limMgr, err := a.LimitsManager(); err == nil {
 		_ = limMgr.ReconcileTriggers(ctx)
 	}
-	if sched, sErr := a.SchedulerManager(); sErr == nil {
-		_, _ = sched.Recover(ctx)
-	}
-	if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
-		_ = rpMgr.ReconcileStartup(ctx)
-	}
+	a.nudgeAll()
 	return nil
 }
 

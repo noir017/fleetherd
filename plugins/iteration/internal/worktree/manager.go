@@ -67,6 +67,14 @@ func ValidateManagedRelPath(rel string) error {
 	return nil
 }
 
+// BranchPrefix returns the scoped git branch prefix used for an iteration's task worktrees.
+func BranchPrefix(iterationID string) string {
+	if seg, err := sanitizeSegment(iterationID); err == nil {
+		return fmt.Sprintf("iter/%s/", seg)
+	}
+	return "iter/"
+}
+
 func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktree, error) {
 	if in.AttemptNo <= 0 || strings.TrimSpace(in.Host) == "" || strings.TrimSpace(in.RepoRoot) == "" {
 		return store.TaskWorktree{}, fmt.Errorf("%w: host, repoRoot, and positive attemptNo are required", ErrInvalidWorktreeInput)

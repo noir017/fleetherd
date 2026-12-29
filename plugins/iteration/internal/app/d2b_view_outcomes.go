@@ -1286,67 +1286,56 @@ func (a *App) handleViewOutcomesAcceptBatch(ctx context.Context, req *gatewayplu
 	if iterID == "" || len(in.Items) == 0 {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId and at least one item are required", nil)
 	}
-	mgr, err := a.AcceptanceManager()
-	if err != nil {
-		return nil, err
-	}
-
 	type batchItemResult struct {
 		TaskID string `json:"taskId"`
 		OK     bool   `json:"ok"`
 		Status string `json:"status,omitempty"`
 		Error  string `json:"error,omitempty"`
 	}
-	results := make([]batchItemResult, 0, len(in.Items))
-	acceptedCount := 0
-	failedCount := 0
+	var reqs []acceptance.HumanAcceptRequest
 	seen := make(map[string]struct{}, len(in.Items))
-
 	for _, item := range in.Items {
 		tid := strings.TrimSpace(item.TaskID)
-		if tid == "" {
-			continue
-		}
-		if _, dup := seen[tid]; dup {
+		if _, dup := seen[tid]; dup || tid == "" {
 			continue
 		}
 		seen[tid] = struct{}{}
-		res, acceptErr := mgr.HumanAccept(ctx, acceptance.HumanAcceptRequest{
+		reqs = append(reqs, acceptance.HumanAcceptRequest{
 			IterationID:          iterID,
 			TaskID:               tid,
 			Actor:                actor,
 			Reason:               strings.TrimSpace(in.Reason),
 			ExpectedManifestHash: strings.TrimSpace(item.ExpectedManifestHash),
 		})
-		if acceptErr != nil {
-			failedCount++
-			results = append(results, batchItemResult{
-				TaskID: tid,
-				OK:     false,
-				Error:  acceptErr.Error(),
-			})
-			continue
+	}
+	done, err := a.acceptByHuman(ctx, reqs)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]batchItemResult, 0, len(done))
+	acceptedCount := 0
+	failedCount := 0
+	for i, d := range done {
+		r := batchItemResult{TaskID: reqs[i].TaskID}
+		switch {
+		case d.err != nil:
+			r.Error = d.err.Error()
+		case d.res.Landing:
+			r.OK, r.Status = true, "landing"
+		case d.res.Accepted:
+			r.OK, r.Status = true, string(d.res.Record.Status)
+		default:
+			r.Status = string(d.res.Record.Status)
+			if r.Error = d.res.LandingError; r.Error == "" {
+				r.Error = r.Status
+			}
 		}
-		if res.Accepted {
+		if r.OK {
 			acceptedCount++
-			results = append(results, batchItemResult{
-				TaskID: tid,
-				OK:     true,
-				Status: string(res.Record.Status),
-			})
 		} else {
 			failedCount++
-			errMsg := res.LandingError
-			if errMsg == "" {
-				errMsg = string(res.Record.Status)
-			}
-			results = append(results, batchItemResult{
-				TaskID: tid,
-				OK:     false,
-				Status: string(res.Record.Status),
-				Error:  errMsg,
-			})
 		}
+		results = append(results, r)
 	}
 
 	st, _ := a.Store()

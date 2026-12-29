@@ -24,6 +24,9 @@ func TestF5BuildStartupGitGrant(t *testing.T) {
 	if len(g.TargetBranches) != 2 || g.TargetBranches[0] != "main" || g.TargetBranches[1] != "iteration/payments-refactor" {
 		t.Fatalf("unexpected target branches: %#v", g.TargetBranches)
 	}
+	if len(g.BranchPrefixes) != 1 || g.BranchPrefixes[0] != "iter/iter-1/" {
+		t.Fatalf("unexpected branch prefixes: %#v", g.BranchPrefixes)
+	}
 
 	sharedSummary := d1bPreviewSummary{
 		Title:         "Shared Mode",

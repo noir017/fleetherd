@@ -1,35 +1,99 @@
 package recovery
 
 import (
+	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/session"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
+// Words an agent, its harness or the gateway uses, lower case. The gateway's own category comes first (Classify): only
+// a harness that reports plain text gets here.
 var (
+	// The machine's own trouble. Also believed when the agent tells it: it could do nothing about it either.
+	machinePatterns = []string{
+		"please tell me who you are",
+		"identity unknown", // git: "Committer identity unknown", "Author identity unknown"
+		"empty ident name",
+		"no space left on device",
+		"disk quota exceeded",
+		"read-only file system",
+	}
+	environmentPatterns = []string{
+		"outside authorized roots",
+		"workspace root does not exist",
+		"not a git repository",
+		"needed a single revision",
+		"unknown revision",
+		"not a valid object name",
+		"target branch does not exist",
+	}
+	notAuthorizedPatterns = []string{
+		"no permission to work at the moment", // session.ErrNotAuthorized
+		"has been revoked",
+		"scope grant is revoked",
+		"failed to post confirmation card",
+		"human confirmation is required",
+		"work session launch denied",
+		"work session cancelled by user",
+		"work session confirmation timed out",
+	}
 	quotaPatterns = []string{
 		"quota exceeded",
 		"quota_exhausted",
 		"insufficient_quota",
 		"out of credits",
 		"usage limit",
+		"session limit",
+		"weekly limit",
+		"hit your limit",
+		"limit reached",
 		"credit balance",
 		"billing limit",
 		"rate limit",
+		"rate_limit",
 		"too many requests",
 		"status 429",
 		"http 429",
+		"error: 429",
 		"429 ",
+	}
+	signedOutPatterns = []string{
+		"authentication_error",
+		"authentication failed",
+		"invalid api key",
+		"invalid x-api-key",
+		"unauthorized",
+		"error: 401",
+		"status 401",
+		"http 401",
+		"not logged in",
+		"please run /login",
+		"token has expired",
+		"token expired",
+	}
+	sessionPatterns = []string{
+		"prompt is too long",
+		"context length",
+		"context window",
+		"maximum context",
+		"session not found",
+		"no such session",
+		"no conversation found",
+		"must contain at least one",
+		"invalid_request_error",
+		"error: 400",
 	}
 	unavailablePatterns = []string{
 		"agent unavailable",
 		"host offline",
 		"host unreachable",
-		"not logged in",
-		"authentication failed",
-		"invalid api key",
-		"unauthorized",
 		"binary not found",
 		"executable file not found",
 		"failed to start agent",
@@ -43,17 +107,34 @@ var (
 		"connection refused",
 		"econnrefused",
 		"econnreset",
+		"etimedout",
+		"enotfound",
+		"eai_again",
+		"socket hang up",
+		"fetch failed",
+		"overloaded",
 		"temporary failure",
 		"temporarily unavailable",
 		"service unavailable",
+		"internal server error",
 		"bad gateway",
 		"gateway timeout",
-		"502",
-		"503",
-		"504",
-		"eof",
+		"error: 500",
+		"error: 502",
+		"error: 503",
+		"error: 504",
+		"error: 529",
+		"529 ",
+		"502 ",
+		"503 ",
+		"504 ",
 		"network is unreachable",
 		"dns",
+		"stream closed",
+		".lock': file exists", // git: another one is at work in the repository
+	}
+	// Also an error nobody listed here, ClassAgentError being what is left; these are written down to have a name.
+	crashPatterns = []string{
 		"process exited",
 		"exited with code",
 		"exited unexpectedly",
@@ -84,117 +165,128 @@ var (
 	}
 )
 
-// Classify deterministically categorizes a failure signal.
-// Unknown-outcome and external-side-effect uncertainty always take precedence over blind retry.
-func Classify(sig FailureSignal) Classification {
-	reason := strings.ToLower(strings.TrimSpace(sig.TurnFailureReason))
-	errLower := strings.ToLower(strings.TrimSpace(sig.ErrorMessage))
-	actionLower := strings.ToLower(strings.TrimSpace(sig.ActionKind))
+// rpcCodeInText finds the code in what gatewayplugin.RPCError prints: all that is left of an error once it is on record.
+var rpcCodeInText = regexp.MustCompile(`rpc error (-?\d+):`)
 
-	if reason == "stopped" || sig.RPCCode == gatewayplugin.ErrCodeRequestCancelled {
-		return Classification{
-			Class:       ClassCancelled,
-			Reason:      "cancelled",
-			SafeToRetry: false,
-		}
+// Classify names a failure. Nothing it does not know is final: an unknown error is ClassAgentError, which is tried again
+// and handed on before anybody is bothered.
+func Classify(sig FailureSignal) Classification { return classifyAt(sig, time.Now()) }
+
+func classifyAt(sig FailureSignal, now time.Time) Classification {
+	category := strings.ToLower(strings.TrimSpace(sig.TurnFailureReason))
+	text := strings.ToLower(strings.TrimSpace(sig.ErrorMessage))
+	if m := rpcCodeInText.FindStringSubmatch(text); m != nil && sig.RPCCode == 0 {
+		sig.RPCCode, _ = strconv.Atoi(m[1])
+	}
+	named := func(class FailureClass, reason string) Classification {
+		return Classification{Class: class, Reason: reason, ResetsAtMs: sig.ResetsAtMs, RetryAfterMs: sig.RetryAfterMs}
 	}
 
+	if category == "stopped" || sig.RPCCode == gatewayplugin.ErrCodeRequestCancelled {
+		return named(ClassCancelled, "cancelled")
+	}
 	// Permission denials/timeouts are human decisions, never transient errors or agent failures.
-	if reason == "permission_denied" || reason == "permission_timeout" ||
-		reason == "permission_unavailable" || reason == "permission_interrupted" ||
-		reason == "waiting_permission" ||
-		strings.Contains(errLower, "permission_denied") ||
-		strings.Contains(errLower, "permission_timeout") ||
-		strings.Contains(errLower, "declined automatically") {
-		r := reason
-		if r == "" {
-			r = "permission_declined"
-		}
-		return Classification{
-			Class:       ClassPermanent,
-			Reason:      r,
-			SafeToRetry: false,
-		}
+	if r := permissionReason(category, text); r != "" {
+		return named(ClassPermission, r)
+	}
+	if containsAny(text, machinePatterns) {
+		return named(ClassEnvironment, "machine")
+	}
+	if sig.ReportedByAgent {
+		return named(ClassTaskFailed, "reported_by_agent")
 	}
 
-	effectiveRisk := sig.ExternalEffectRisk
-	if effectiveRisk < EffectExternalIrreversible && containsAny(actionLower, irreversibleActionHints) {
-		effectiveRisk = EffectExternalIrreversible
+	// What may have had an effect outside is looked into before anything is done again.
+	if sig.RPCCode == gatewayplugin.ErrCodeOutcomeUnknown || sig.RPCCode == gatewayplugin.ErrCodeConnectionClosed || sig.DisconnectedAfterSubmit {
+		c := named(ClassUnknownOutcome, unknownOutcomeReason(sig))
+		c.MustReconcile = true
+		return c
+	}
+	if isIrreversibleEffect(sig) && isUncertainDeliveryFailure(category, sig.RPCCode, text) {
+		c := named(ClassUnknownOutcome, "external_effect_outcome_unknown")
+		c.MustReconcile = true
+		return c
 	}
 
-	// 1. Unknown outcome takes highest safety priority: never blindly retry.
-	if sig.RPCCode == gatewayplugin.ErrCodeOutcomeUnknown ||
-		sig.RPCCode == gatewayplugin.ErrCodeConnectionClosed ||
-		sig.DisconnectedAfterSubmit {
-		return Classification{
-			Class:         ClassUnknownOutcome,
-			Reason:        unknownOutcomeReason(sig),
-			SafeToRetry:   false,
-			MustReconcile: true,
+	switch {
+	case sig.NotAuthorized || containsAny(text, notAuthorizedPatterns):
+		return named(ClassNotAuthorized, "not_authorized")
+	case sig.NoResult:
+		return named(ClassNoResult, "nothing_handed_in")
+	case containsAny(text, environmentPatterns):
+		return named(ClassEnvironment, "environment")
+	}
+	class, reason := classifyCategory(category)
+	if class == "" {
+		class, reason = classifyText(sig, text)
+	}
+	c := named(class, reason)
+	c.SafeToRetry = PlanFor(store.RecoveryStageWork, class).Retries > 0
+	if class == ClassAgentQuota && c.ResetsAtMs == 0 {
+		if at, ok := parseReset(sig.ErrorMessage, now); ok {
+			c.ResetsAtMs = at.UnixMilli()
 		}
 	}
-	if effectiveRisk == EffectExternalIrreversible && isUncertainDeliveryFailure(reason, sig.RPCCode, errLower) {
-		return Classification{
-			Class:         ClassUnknownOutcome,
-			Reason:        "external_effect_outcome_unknown",
-			SafeToRetry:   false,
-			MustReconcile: true,
-		}
-	}
+	return c
+}
 
-	// 2. Agent quota / rate limit exhaustion -> preserve site and fail over to next candidate.
-	if reason == "limit" || containsAny(errLower, quotaPatterns) {
-		return Classification{
-			Class:        ClassAgentQuota,
-			Reason:       "quota_exhausted",
-			SafeToRetry:  false,
-			ResetsAtMs:   sig.ResetsAtMs,
-			RetryAfterMs: sig.RetryAfterMs,
-		}
+// classifyCategory maps the gateway's TurnFailureReason (src/types.ts). "" and "other" say nothing.
+func classifyCategory(category string) (FailureClass, string) {
+	switch category {
+	case "limit":
+		return ClassAgentQuota, "quota_exhausted"
+	case "access":
+		return ClassAgentSignedOut, "signed_out"
+	case "startup", "prelaunch":
+		return ClassAgentUnavailable, category
+	case "connection", "service", "hung", "provider", "restart":
+		return ClassTransient, category
+	case "request":
+		return ClassSessionBroken, "request_refused"
 	}
+	return "", ""
+}
 
-	// 3. Agent unavailable (startup/preLaunch/access/offline) -> fail over to next candidate.
-	if reason == "startup" || reason == "prelaunch" || reason == "access" || containsAny(errLower, unavailablePatterns) {
-		r := reason
-		if r == "" {
-			r = "agent_unavailable"
-		}
-		return Classification{
-			Class:       ClassAgentUnavailable,
-			Reason:      r,
-			SafeToRetry: false,
-		}
+func classifyText(sig FailureSignal, text string) (FailureClass, string) {
+	switch {
+	case containsAny(text, quotaPatterns):
+		return ClassAgentQuota, "quota_exhausted"
+	case containsAny(text, signedOutPatterns):
+		return ClassAgentSignedOut, "signed_out"
+	case containsAny(text, sessionPatterns):
+		return ClassSessionBroken, "session_broken"
+	case containsAny(text, unavailablePatterns):
+		return ClassAgentUnavailable, "agent_unavailable"
+	case sig.Retryable, containsAny(text, transientPatterns),
+		sig.RPCCode == gatewayplugin.ErrCodeRequestTimeout,
+		sig.RPCCode == gatewayplugin.ErrCodeRateLimited,
+		sig.RPCCode == gatewayplugin.ErrCodeNotInitialized:
+		return ClassTransient, "transient_network_or_timeout"
+	case containsAny(text, crashPatterns):
+		return ClassAgentError, "crashed"
 	}
+	return ClassAgentError, "unrecognized_error"
+}
 
-	// 4. Transient network / service timeout -> bounded exponential backoff retry.
-	if reason == "connection" || reason == "service" || reason == "hung" || reason == "provider" || reason == "restart" ||
-		sig.RPCCode == gatewayplugin.ErrCodeRequestTimeout ||
-		sig.RPCCode == gatewayplugin.ErrCodeRateLimited ||
-		sig.RPCCode == gatewayplugin.ErrCodeInternalError ||
-		sig.RPCCode == gatewayplugin.ErrCodeNotInitialized ||
-		containsAny(errLower, transientPatterns) {
-		r := reason
-		if r == "" {
-			r = "transient_network_or_timeout"
-		}
-		return Classification{
-			Class:        ClassTransient,
-			Reason:       r,
-			SafeToRetry:  true,
-			RetryAfterMs: sig.RetryAfterMs,
-		}
+func permissionReason(category, text string) string {
+	switch category {
+	case "permission_denied", "permission_timeout", "permission_unavailable", "waiting_permission":
+		return category
 	}
+	if containsAny(text, []string{"permission_denied", "permission_timeout", "declined automatically"}) {
+		return "permission_declined"
+	}
+	return ""
+}
 
-	// 5. Non-transient / logic failure (handled by I30 rework/escalation in a later package).
-	r := reason
-	if r == "" {
-		r = "permanent_failure"
+// SignalFromError turns an error of a call to the gateway, or of getting ready for one, into a signal.
+func SignalFromError(err error) FailureSignal {
+	sig := FailureSignal{ErrorMessage: err.Error(), NotAuthorized: errors.Is(err, session.ErrNotAuthorized)}
+	var rpc *gatewayplugin.RPCError
+	if errors.As(err, &rpc) && rpc != nil {
+		sig.RPCCode = rpc.Code
 	}
-	return Classification{
-		Class:       ClassPermanent,
-		Reason:      r,
-		SafeToRetry: false,
-	}
+	return sig
 }
 
 // ComputeBackoff returns bounded exponential backoff for the 1-indexed retryAttempt.

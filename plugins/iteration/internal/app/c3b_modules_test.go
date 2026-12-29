@@ -16,6 +16,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/app"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 )
 
@@ -257,6 +258,9 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 		Status:    domain.IterationRunning,
 	}, "ev-it-1", "human"); err != nil {
 		t.Fatalf("CreateIteration: %v", err)
+	}
+	if _, err := st.SaveDispatchConfig(ctx, store.DispatchConfig{IterationID: "iter-wire-1", GrantID: "grant-1", ScopeID: "scope-1"}); err != nil {
+		t.Fatalf("SaveDispatchConfig: %v", err)
 	}
 	if _, _, err := st.CreateTask(ctx, domain.Task{
 		ID:                 "T1",

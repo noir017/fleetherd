@@ -23,6 +23,7 @@ export interface ScopeGrantCommands {
 
 export interface ScopeGrantGit {
   readonly targetBranches?: readonly string[];
+  readonly branchPrefixes?: readonly string[];
   readonly allowCheckoutFastForward?: boolean;
   readonly allowPush?: boolean;
   readonly pushRemotes?: readonly string[];

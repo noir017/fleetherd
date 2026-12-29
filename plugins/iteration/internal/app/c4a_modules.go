@@ -9,6 +9,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -36,7 +37,7 @@ func registerC4aModules(r *Registry, a *App) {
 	r.Register("iteration.verification.freshness", a.handleVerificationFreshness)
 	r.Register("iteration.verification.invalidate", a.handleVerificationInvalidate)
 	r.Register("iteration.verification.reconcile", a.handleVerificationReconcile)
-	r.RegisterSessionAction(verification.SubmitVerificationActionID, a.handleC4aSessionCall)
+	r.RegisterSessionAction(verification.SubmitVerificationActionID, a.detachedAction(a.handleC4aSessionCall))
 	r.RegisterEventSource(
 		gatewayplugin.EventSourceGatewayTopics,
 		gatewayplugin.CapabilityEventsSubscribe,
@@ -80,6 +81,7 @@ func mapC4aError(err error) error {
 		errors.Is(err, verification.ErrMissingEvidence),
 		errors.Is(err, verification.ErrInvalidEvidence),
 		errors.Is(err, verification.ErrArtifactNotVerified),
+		errors.Is(err, verification.ErrNoReviewer),
 		errors.Is(err, verification.ErrNoReviewerAvailable):
 		return gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
 	case errors.Is(err, verification.ErrStaleVerification):
@@ -111,25 +113,32 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 	if ws != nil {
 		artMgr = artifacts.NewManager(st, ws)
 	}
+	opener, _ := a.SessionOpener()
 	mgr := verification.NewManager(verification.Dependencies{
-		Store:       st,
-		Topics:      topics,
-		Artifacts:   artMgr,
-		Workspace:   a.verificationWorkspaceAdapter(),
-		OnCompleted: a.onVerificationCompleted,
+		Store:        st,
+		Topics:       topics,
+		Artifacts:    artMgr,
+		Workspace:    a.verificationWorkspaceAdapter(),
+		OnCompleted:  a.onVerificationCompleted,
+		Sessions:     opener,
+		OnOpened:     a.onSessionOpened,
+		Availability: a.agentAvailabilityStates,
 	})
 	return a.setService("c4a.verify", mgr).(*verification.Manager), nil
 }
 
+// onVerificationCompleted only has the task looked at: what follows a verdict (acceptance, landing, rework, recovery)
+// is read from the database by the coordinator's SettleTask, in the background.
 func (a *App) onVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) {
 	if (ev.Outcome == store.VerificationPassed || ev.Outcome == store.VerificationRejected) && ev.AgentID != "" {
 		if rMgr, rErr := a.RecoveryManager(); rErr == nil && rMgr != nil {
 			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
 		}
 	}
-	a.onVerificationFailedForRecovery(ctx, ev)
-	a.onVerificationPassedForAcceptance(ctx, ev)
-	a.onVerificationRejectedForRework(ctx, ev)
+	if ev.Outcome == store.VerificationRejected {
+		a.triggerRetrospectiveEvaluate(ev.IterationID, retrospective.ReasonAnomalyBurst)
+	}
+	a.nudgeTask(ev.IterationID, ev.TaskID)
 }
 
 func (a *App) handleC4aSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {

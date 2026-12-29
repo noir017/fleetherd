@@ -249,7 +249,8 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 				return
 			}
 			if len(reg.StartupHooks()) > 0 {
-				bgCtx, cancel := context.WithCancel(context.Background())
+				// ctx ends with the connection to the gateway, and so must everything started here.
+				bgCtx, cancel := context.WithCancel(ctx)
 				a.mu.Lock()
 				a.bgCancel = cancel
 				a.mu.Unlock()

@@ -27,7 +27,7 @@ const (
 // missing-receipt reminders, rework counting, or agent failover.
 func (s PermissionWaitStatus) IsBlockingOutcome() bool {
 	switch s {
-	case PermissionWaitDenied, PermissionWaitTimeout, PermissionWaitUnavailable, PermissionWaitInterrupted:
+	case PermissionWaitDenied, PermissionWaitTimeout, PermissionWaitUnavailable:
 		return true
 	default:
 		return false
@@ -278,7 +278,7 @@ func (s *Store) GetLatestBlockingPermissionForAttempt(
 		SELECT `+permissionWaitColumns+`
 		FROM permission_waits
 		WHERE iteration_id = ? AND task_id = ? AND attempt_no = ?
-		  AND status IN ('denied', 'timeout', 'unavailable', 'interrupted')
+		  AND status IN ('denied', 'timeout', 'unavailable')
 		ORDER BY id DESC
 		LIMIT 1`,
 		iterationID, taskID, attemptNo,

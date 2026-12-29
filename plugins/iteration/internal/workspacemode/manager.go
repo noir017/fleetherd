@@ -365,12 +365,33 @@ func (m *Manager) prepareIsolatedDir(
 		})
 	}()
 
+	before, err := m.lastIsolatedDir(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	kept := false
+	if before != nil && before.Status != store.TaskWorkspaceStatusCleaned && before.Host == opened.Host {
+		st, err := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host, Path: before.WorkDirRel})
+		if err != nil {
+			return nil, fmt.Errorf("look for the directory of attempt #%d: %w", before.AttemptNo, err)
+		}
+		if kept = st.Exists; kept {
+			workDirRel = before.WorkDirRel
+		}
+	}
+
 	if _, err := fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{
 		WorkspaceRef: opened.WorkspaceRef,
 		Host:         opened.Host,
 		Path:         workDirRel,
 	}); err != nil {
 		return nil, fmt.Errorf("mkdirp isolated_dir %q: %w", workDirRel, err)
+	}
+	restored := 0
+	if before != nil && !kept {
+		if restored, err = m.restoreDeliverables(ctx, fc, *before, opened.WorkspaceRef, workDirRel, strings.TrimSpace(in.GrantID)); err != nil {
+			return nil, err
+		}
 	}
 
 	resolvedBase := store.NormalizeWorkspaceRoot(opened.Root)
@@ -385,6 +406,12 @@ func (m *Manager) prepareIsolatedDir(
 		"Workspace mode: isolated_dir. Your dedicated working directory is %s. Write all deliverables inside this directory and declare them in submit_result so they are preserved before temporary cleanup. Read prerequisite outputs on demand via their artifact refIds rather than modifying other tasks' directories.",
 		workDirAbs,
 	)
+	switch {
+	case kept:
+		notice += fmt.Sprintf(" It is the directory of attempt #%d, with everything that was left in it: look at what is there and go on from it.", before.AttemptNo)
+	case before != nil:
+		notice += fmt.Sprintf(" It is new: the directory of attempt #%d is gone. %d of the deliverables that were kept from it are in here again.", before.AttemptNo, restored)
+	}
 
 	saved, err := m.store.UpsertTaskWorkspace(ctx, store.TaskWorkspace{
 		ID:            recID,
@@ -412,13 +439,32 @@ func (m *Manager) prepareIsolatedDir(
 			"host":       saved.Host,
 			"workDirRel": saved.WorkDirRel,
 			"workDirAbs": saved.WorkDirAbs,
+			"kept":       kept,
+			"restored":   restored,
 		},
 	))
 
 	return &PrepareResult{
 		Workspace:    saved,
+		Reused:       kept,
 		PromptNotice: notice,
 	}, nil
+}
+
+// lastIsolatedDir returns the directory record of the attempt before this one, nil when there is none.
+func (m *Manager) lastIsolatedDir(ctx context.Context, in PrepareInput) (*store.TaskWorkspace, error) {
+	all, err := m.store.ListTaskWorkspaces(ctx, in.IterationID, in.TaskID, "")
+	if err != nil {
+		return nil, err
+	}
+	var last *store.TaskWorkspace
+	for i := range all {
+		ws := &all[i]
+		if ws.Mode == store.WorkspaceModeIsolatedDir && ws.AttemptNo < in.AttemptNo && (last == nil || ws.AttemptNo > last.AttemptNo) {
+			last = ws
+		}
+	}
+	return last, nil
 }
 
 func (m *Manager) prepareGitWorktree(
@@ -544,7 +590,7 @@ func buildSharedDirPromptNotice(baseRoot string, allowParallel bool, customNotic
 // shared_dir defaults to serial execution scoped strictly to its (host, baseRoot) directory,
 // never blocking other iterations that work in different directories.
 func (m *Manager) BuildSharedDirGate() scheduler.DispatchGate {
-	return scheduler.NewGateFunc("shared_dir_serial", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+	return scheduler.NewSlotGate(scheduler.NewGateFunc("shared_dir_serial", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
 		// Evaluate at iteration scope and task scope (when claiming a batch); skip per-candidate repeats.
 		if gctx.Candidate != nil {
 			return scheduler.AllowDecision(), nil
@@ -588,7 +634,7 @@ func (m *Manager) BuildSharedDirGate() scheduler.DispatchGate {
 		}
 
 		return scheduler.AllowDecision(), nil
-	})
+	}))
 }
 
 // ComputeDiff compares the current files in a shared_dir workspace against its pre-attempt baseline snapshot.
