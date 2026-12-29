@@ -756,6 +756,17 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 	if err != nil {
 		return WakeResult{}, err
 	}
+	if it.Status == domain.IterationTerminated {
+		if claim, cErr := m.store.GetActiveDispatchClaimByTask(ctx, ev.IterationID, ev.TaskID); cErr == nil {
+			_, _, _ = m.store.ReleaseDispatchClaim(
+				ctx, claim.ID, store.ClaimStateReleased, "iteration_terminated", "",
+				domain.TaskCancelled, "iteration_terminated",
+				fmt.Sprintf("evt-claim-term:%s:%s:a%d", ev.IterationID, ev.TaskID, ev.AttemptNo),
+				"plugin:iteration",
+			)
+		}
+		return WakeResult{IterationID: ev.IterationID, Reason: "iteration_terminated_ignored"}, nil
+	}
 
 	nextStatus, waitReason, claimState := m.resolveFinishedTransition(ctx, it, ev)
 
