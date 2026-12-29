@@ -11,7 +11,12 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/gitrecord"
 )
 
+func init() {
+	registerModule("c4b", registerC4bModules)
+}
+
 func registerC4bModules(r *Registry, a *App) {
+	r.UseCapabilities(gatewayplugin.CapabilityWorkspaceExec)
 	r.Register("iteration.git.scope.set", a.handleGitScopeSet)
 	r.Register("iteration.git.scope.get", a.handleGitScopeGet)
 	r.Register("iteration.git.record.capture", a.handleGitRecordCapture)
@@ -36,27 +41,16 @@ func mapC4bError(err error) error {
 
 // GitRecordManager returns the singleton gitrecord.Manager bound to this App's store and workspace client.
 func (a *App) GitRecordManager() (*gitrecord.Manager, error) {
-	a.mu.RLock()
-	if a.gitRec != nil {
-		mgr := a.gitRec
-		a.mu.RUnlock()
-		return mgr, nil
+	if v, ok := a.service("c4b.gitrecord"); ok {
+		return v.(*gitrecord.Manager), nil
 	}
-	a.mu.RUnlock()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.gitRec != nil {
-		return a.gitRec, nil
+	st, err := a.Store()
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
-	if a.store == nil {
-		if a.initE != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, a.initE.Error(), nil)
-		}
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
-	}
-	a.gitRec = gitrecord.NewManager(a.store, a.ws)
-	return a.gitRec, nil
+	ws, _ := a.WorkspaceClient()
+	mgr := gitrecord.NewManager(st, ws)
+	return a.setService("c4b.gitrecord", mgr).(*gitrecord.Manager), nil
 }
 
 func (a *App) handleGitScopeSet(ctx context.Context, raw json.RawMessage) (any, error) {

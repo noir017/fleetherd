@@ -44,6 +44,7 @@ import { PluginRpcError } from './rpc.js';
 import {
   PluginViewManager,
   registerUiViewsCapability,
+  type PluginViewUiAssets,
   type PluginViewRuntime,
 } from './views.js';
 import {
@@ -236,6 +237,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly onError?: (message: string) => void;
   readonly onStderr?: (pluginId: string, entry: PluginLogLine) => void;
   readonly redact?: (text: string) => string;
+  readonly getViewUiAssets?: (version: number) => PluginViewUiAssets | null;
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly secretEnv?: ReadonlySet<string>;
@@ -615,6 +617,7 @@ export class GatewayPluginSupervisor {
     this.serviceEventManager = services.events;
     this.viewManager = new PluginViewManager({
       getPlugin: (pluginId) => this.resolveViewRuntime(pluginId),
+      getUiAssets: options.getViewUiAssets,
       now: () => this.clock.now(),
       onLog: (msg) => this.safeLog(msg),
     });

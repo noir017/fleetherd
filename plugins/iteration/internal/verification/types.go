@@ -157,6 +157,7 @@ type VerificationCompletedEvent struct {
 	DecisionSource       string                    `json:"decisionSource"`
 	Outcome              store.VerificationOutcome `json:"outcome"`
 	OutcomeReason        string                    `json:"outcomeReason,omitempty"`
+	TurnFailureReason    string                    `json:"turnFailureReason,omitempty"`
 	TopicID              string                    `json:"topicId,omitempty"`
 	AgentID              string                    `json:"agentId,omitempty"`
 	VerdictID            string                    `json:"verdictId,omitempty"`

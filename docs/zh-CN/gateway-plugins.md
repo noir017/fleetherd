@@ -236,6 +236,7 @@ plugins:
 ## 隔离插件视图（`ui.views`）
 
 插件可在 `manifest.json` 中声明 `ui.views` 能力并在 `contributes.views` 下注册沙箱网页视图。每项视图包含 `{ "id", "title", "place" }`，其中 `place` 可为 `"page"`（在插件管理页中通过按钮以独立标签页打开）或 `"topic"`（供话题侧视图使用）。
+另可声明可选正整数 `"ui"`（当前为 `1`），让网关直接向视图注入与主界面同源的 WebUI 组件运行时与样式。
 
 ```json
 {
@@ -253,7 +254,7 @@ plugins:
   },
   "contributes": {
     "views": [
-      { "id": "dashboard", "title": "Dashboard", "place": "page" }
+      { "id": "dashboard", "title": "Dashboard", "place": "page", "ui": 1 }
     ]
   }
 }
@@ -271,6 +272,26 @@ plugins:
 - `sdk.context`（`plugin`、`view`、`instance`、`topic?`、`params?`、`locale`）、`sdk.onThemeChange`、`sdk.onLocaleChange`、`sdk.onVisibilityChange`、`sdk.onMissedEvents`、`sdk.close()` 与 `sdk.openSettings()`。
 - **沙箱存储提示**：隔离视图的来源为 `null`，不能访问 `localStorage`、`sessionStorage` 或 cookie（直接访问会抛 `SecurityError`）。需要持久化的状态请通过 `sdk.call(...)` 交给插件后端存储。
 - **打包工具**：`fleetherd-webview-sdk/build`（`sdk/webview/build.mjs`）提供基于 `esbuild` 的最小打包配置，直接产出 `index.html`、`index.js`、`index.css` 三个文件，不发外部请求并拦截原始 `</script` 或 `</style`。
+
+### 网关提供 WebUI 组件（`ui: 1`）
+
+为了让插件体积更小、界面与 Fleetherd 主界面保持一致，视图可在 `contributes.views[]` 中声明 `"ui": 1`，无需插件自己打包任何组件代码或样式：
+
+- **按需注入与版本协商**：
+  - 不写 `"ui"`：网关不注入组件 JS/CSS，对自定义界面零额外开销。
+  - `"ui": 1`：网关把与主界面同源编译的组件 CSS 拼在插件 `index.css` 之前、组件运行时 JS（`window.__FLEETHERD_UI__`）拼在插件 `index.js` 之前，并将两段脚本的 SHA-256 哈希一并写入视图的 `Content-Security-Policy`。升级网关时，组件视觉与修复会自动同步到所有 `"ui": 1` 插件，无需重编插件。
+  - 声明高于网关支持的版本（例如在仅支持 `1` 的网关上声明 `"ui": 2`）：网关会在视图窗口内展示清晰的升级提示，而不是白屏或报错崩溃。
+- **通过 `sdk/webview/` 取用组件**：
+  - 从 `fleetherd-webview-sdk` 调用 `requireUI()`（或可选调用 `getUI()`）。`sdk/webview/` 仅包含类型定义与薄访问器，不会向插件里打包任何组件实现。
+  - `connect()` 会自动把宿主语言（`en` / `zh-CN`）同步到 `window.__FLEETHERD_UI__.setLocale(...)`，深浅主题由 `--fh-*` 变量自动跟随。
+- **`ui: 1` 可用组件列表**：
+  - **按钮与操作栏**：`createActionBar`、`renderActionBar`、`.fh-btn`（`--primary`、`--secondary`、`--ghost`、`--danger`）
+  - **弹层与菜单**：`openDialog`、`openConfirmDialog`、`openBottomSheet`、`createMenu`、`openQuickPick`
+  - **提示与状态**：`createNotice`、`renderNotice`、`createEmptyState`、`renderEmptyState`、`showToast`、`mountBadge`/`renderBadge`、`mountTag`/`renderTag`、`mountStatusDot`/`renderStatusDot`
+  - **表单与下拉**：`renderFieldRow`、`renderTextInput`、`renderSelect`、`renderSwitch`、`renderRadioGroup`、`renderSegmentedField`、`renderGroupedList`，自定义元素 `<fh-dropdown>`、`<fh-combobox>`
+  - **导航、数据与布局**：`createTabs`/`renderTabs`、`createSegmented`/`renderSegmented`、`createFilterBar`（沙箱内默认走内存态，避免触碰 `localStorage` 报错）、`createList`、`createTree`、`createSplitter`、`.fh-card`（`.fh-card-head`、`.fh-card-body`、`.fh-card-foot`）
+  - **图标与模板**：`ui.icon(name)`（复用网关内置行内 SVG 图标集，可用名见 `ui.iconNames`）、`ui.html`、`ui.nothing`、`ui.render`
+- **不包含的组件**：`agentpicker` 与 `workdirpicker` 强耦合于网关内部的智能体列表与宿主机目录接口，不在插件组件集合中提供；插件如需这些值应通过视图 `params` 或后端 RPC 获取。
 
 ### 嵌入式 Go + TypeScript 示例插件（`examples/gateway-webview/`）
 

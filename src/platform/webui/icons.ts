@@ -166,6 +166,7 @@ const PATHS = {
 } as const;
 
 export type IconName = keyof typeof PATHS;
+export const ICON_NAMES: readonly IconName[] = Object.keys(PATHS) as readonly IconName[];
 
 /** One icon's markup. `ic-<name>` names it for CSS and for tests; `extra` adds classes. */
 export function icon(name: IconName, extra?: string): string {

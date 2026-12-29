@@ -44,6 +44,18 @@ export interface EmptyStateController extends Disposable {
   update(opts: EmptyStateOptions): void;
 }
 
+export interface ToastOptions {
+  readonly tone?: NoticeTone;
+  readonly durationMs?: number;
+  readonly className?: string;
+  readonly container?: HTMLElement;
+}
+
+export interface ToastController extends Disposable {
+  readonly el: HTMLElement;
+  dismiss(): void;
+}
+
 export function renderNotice(opts: NoticeOptions): TemplateResult {
   const tone = opts.tone ?? 'info';
   const role = opts.role ?? (tone === 'err' || tone === 'warn' ? 'alert' : 'status');
@@ -149,3 +161,35 @@ export function createEmptyState(opts: EmptyStateOptions, doc: Document = docume
 }
 
 export const EmptyState = renderEmptyState;
+
+export function showToast(
+  message: string,
+  opts: ToastOptions = {},
+  doc: Document = document,
+): ToastController {
+  const tone = opts.tone ?? 'info';
+  const el = doc.createElement('div');
+  el.className = `fh-toast fh-toast--${tone}${opts.className ? ` ${opts.className}` : ''}`;
+  el.setAttribute('role', tone === 'err' || tone === 'warn' ? 'alert' : 'status');
+  el.textContent = message;
+  const parent = opts.container ?? doc.body;
+  parent.appendChild(el);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  const dismiss = (): void => {
+    if (disposed) return;
+    disposed = true;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    el.remove();
+  };
+
+  const durationMs = opts.durationMs ?? 2800;
+  if (durationMs > 0) {
+    timer = setTimeout(dismiss, durationMs);
+  }
+  return { el, dismiss, dispose: dismiss };
+}

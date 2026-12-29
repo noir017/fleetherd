@@ -32,6 +32,15 @@ export interface WebAssets {
   style: string | null;
   /** The entry module the code view imports, relative to `dir`; null when nothing was built. */
   codeview: string | null;
+  /** Gateway-provided component script for sandboxed plugin webviews (`plugin-ui-<hash>.js`). */
+  pluginUiJs: string | null;
+  /** Gateway-provided component stylesheet for sandboxed plugin webviews (`plugin-ui-<hash>.css`). */
+  pluginUiCss: string | null;
+}
+
+export interface PluginUiAssetBundle {
+  readonly js: string;
+  readonly css: string;
 }
 
 /**
@@ -67,8 +76,30 @@ export function loadAssets(dir: string = assetDir()): WebAssets {
       boot: entry(manifest, 'boot'),
       style: entry(manifest, 'style'),
       codeview: entry(manifest, 'codeview'),
+      pluginUiJs: entry(manifest, 'pluginUiJs'),
+      pluginUiCss: entry(manifest, 'pluginUiCss'),
     };
   } catch {
-    return { dir, app: null, boot: null, style: null, codeview: null };
+    return { dir, app: null, boot: null, style: null, codeview: null, pluginUiJs: null, pluginUiCss: null };
+  }
+}
+
+const pluginUiCache = new Map<string, { readonly key: string; readonly bundle: PluginUiAssetBundle }>();
+
+/** Load the built component JS & CSS bundle for plugin views (`ui: 1`), or null if assets were not built. */
+export function loadPluginUiAssets(dir: string = assetDir()): PluginUiAssetBundle | null {
+  const assets = loadAssets(dir);
+  if (!assets.pluginUiJs || !assets.pluginUiCss) return null;
+  const key = `${assets.pluginUiJs}\0${assets.pluginUiCss}`;
+  const cached = pluginUiCache.get(dir);
+  if (cached && cached.key === key) return cached.bundle;
+  try {
+    const js = readFileSync(path.join(dir, assets.pluginUiJs), 'utf8');
+    const css = readFileSync(path.join(dir, assets.pluginUiCss), 'utf8');
+    const bundle: PluginUiAssetBundle = { js, css };
+    pluginUiCache.set(dir, { key, bundle });
+    return bundle;
+  } catch {
+    return null;
   }
 }
