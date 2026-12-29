@@ -1309,7 +1309,7 @@ export class PluginWorkspaceService {
       return;
     }
     if (subcommand === 'merge') {
-      this.validateGitMergeArgs(handle, ws, cwd, args.slice(1), grantId);
+      await this.validateGitMergeArgs(handle, ws, cwd, args.slice(1), grantId);
       return;
     }
     if (subcommand === 'update-ref') {
@@ -1337,13 +1337,156 @@ export class PluginWorkspaceService {
     }
   }
 
-  private validateGitMergeArgs(
+  private isStrictCheckoutFastForward(rest: readonly string[]): boolean {
+    if (rest.length !== 2 || rest[0] !== '--ff-only') return false;
+    const oid = rest[1]!;
+    return GIT_OID_RE.test(oid) && !ZERO_GIT_OID_RE.test(oid);
+  }
+
+  private async assertNoGitOperationInProgress(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    branch: string,
+    runEnv: Record<string, string> | undefined
+  ): Promise<void> {
+    const pathsRes = await ws.run(
+      [
+        'git',
+        '-c',
+        'core.hooksPath=/dev/null',
+        'rev-parse',
+        '--git-path',
+        'MERGE_HEAD',
+        '--git-path',
+        'REBASE_HEAD',
+        '--git-path',
+        'CHERRY_PICK_HEAD',
+        '--git-path',
+        'REVERT_HEAD',
+        '--git-path',
+        'BISECT_LOG',
+        '--git-path',
+        'rebase-merge',
+        '--git-path',
+        'rebase-apply',
+      ],
+      { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
+    );
+    const P = sep(ws);
+    if (pathsRes.code === 0) {
+      for (const rawLine of pathsRes.output.toString('utf8').split('\n')) {
+        const rel = rawLine.trim();
+        if (!rel) continue;
+        const full = P.isAbsolute(rel) ? rel : P.resolve(cwd, rel);
+        const st = await ws.stat(full);
+        if (st.exists) {
+          throw new PluginRpcError(
+            PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+            'git checkout fast-forward refused: a merge, rebase, or other git operation is in progress',
+            { reason: 'git_operation_in_progress', branch }
+          );
+        }
+      }
+    }
+    const unmerged = await ws.run(
+      ['git', '-c', 'core.hooksPath=/dev/null', 'diff', '--name-only', '--diff-filter=U'],
+      { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
+    );
+    if (unmerged.code === 0 && unmerged.output.toString('utf8').trim() !== '') {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git checkout fast-forward refused: repository has unmerged conflict entries',
+        { reason: 'git_operation_in_progress', branch }
+      );
+    }
+  }
+
+  private async validateCheckoutFastForward(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    newOid: string,
+    grantId: string | undefined
+  ): Promise<void> {
+    const runEnv =
+      handle.host === 'local'
+        ? (buildSanitizedLocalEnv({}) as Record<string, string>)
+        : undefined;
+    const sym = await ws.run(
+      ['git', '-c', 'core.hooksPath=/dev/null', 'symbolic-ref', '--short', 'HEAD'],
+      { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
+    );
+    const branch = sym.code === 0 ? normalizeGitBranchName(sym.output.toString('utf8')) : null;
+    if (!branch) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git checkout fast-forward requires HEAD to be on an authorized target branch (not detached)',
+        { reason: 'git_checkout_not_on_branch' }
+      );
+    }
+    this.grantStore.assertGitWriteAllowed({
+      pluginId: handle.pluginId,
+      host: handle.host,
+      root: handle.root,
+      ...(grantId ? { grantId } : {}),
+      targetBranch: branch,
+      requireCheckoutFastForward: true,
+      P: sep(ws),
+    });
+    await this.assertNoGitOperationInProgress(handle, ws, cwd, branch, runEnv);
+    const anc = await ws.run(
+      ['git', '-c', 'core.hooksPath=/dev/null', 'merge-base', '--is-ancestor', 'HEAD', newOid],
+      { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
+    );
+    if (anc.code !== 0) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git checkout fast-forward refused: HEAD is not an ancestor of ${newOid} (history rewrite forbidden)`,
+        { reason: 'git_history_rewrite_forbidden', branch, newOid }
+      );
+    }
+  }
+
+  private async validateGitMergeArgs(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
     rest: readonly string[],
     grantId: string | undefined
-  ): void {
+  ): Promise<void> {
+    if (cwd === handle.root) {
+      if (this.isStrictCheckoutFastForward(rest)) {
+        await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
+        return;
+      }
+      this.grantStore.assertGitWriteAllowed({
+        pluginId: handle.pluginId,
+        host: handle.host,
+        root: handle.root,
+        ...(grantId ? { grantId } : {}),
+        P: sep(ws),
+      });
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git merge must run inside an isolated worktree, not the repository root',
+        { reason: 'git_merge_root_forbidden' }
+      );
+    }
+    if (this.isStrictCheckoutFastForward(rest)) {
+      const runEnv =
+        handle.host === 'local'
+          ? (buildSanitizedLocalEnv({}) as Record<string, string>)
+          : undefined;
+      const sym = await ws.run(
+        ['git', '-c', 'core.hooksPath=/dev/null', 'symbolic-ref', '--short', 'HEAD'],
+        { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
+      );
+      if (sym.code === 0 && normalizeGitBranchName(sym.output.toString('utf8'))) {
+        await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
+        return;
+      }
+    }
     this.grantStore.assertGitWriteAllowed({
       pluginId: handle.pluginId,
       host: handle.host,
@@ -1351,13 +1494,6 @@ export class PluginWorkspaceService {
       ...(grantId ? { grantId } : {}),
       P: sep(ws),
     });
-    if (cwd === handle.root) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        'git merge must run inside an isolated worktree, not the repository root',
-        { reason: 'git_merge_root_forbidden' }
-      );
-    }
     let positionalCount = 0;
     let sawAbort = false;
     for (let i = 0; i < rest.length; i += 1) {
