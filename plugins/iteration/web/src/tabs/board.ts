@@ -220,7 +220,7 @@ registerTab({
     const handleCancelConfirmation = async (conf: PendingConfirmationRecord): Promise<void> => {
       try {
         await currentCtx.sdk.call('ui.iteration.lifecycle.confirm.cancel', {
-          token: conf.token,
+          confirmationId: conf.confirmationId,
         });
         currentCtx.ui.showToast(currentCtx.t('board.pendingConfirmCancelled'), { tone: 'ok' });
         await fetchBoard();
@@ -446,14 +446,14 @@ registerTab({
                           </div>
                         </div>
                         <div class="iter-detail-action-row">
-                          ${conf.topicId || board?.mainTopicId
+                          ${board?.mainTopicId
                             ? ui.html`
                                 <button
                                   type="button"
                                   class="fh-btn fh-btn--primary"
                                   @click=${() =>
                                     currentCtx.sdk.openTopic(
-                                      conf.topicId || board!.mainTopicId!,
+                                      board!.mainTopicId!,
                                     )}
                                 >
                                   ${t('board.pendingConfirmOpenTopic')}

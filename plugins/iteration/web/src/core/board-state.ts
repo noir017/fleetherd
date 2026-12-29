@@ -50,14 +50,15 @@ export interface ActivePauseRecord {
 }
 
 export interface PendingConfirmationRecord {
-  readonly token: string;
+  readonly confirmationId: string;
   readonly iterationId: string;
   readonly action: 'terminate' | 'delete' | string;
-  readonly topicId?: string;
+  readonly actor?: string;
   readonly cardId?: string;
   readonly reason?: string;
-  readonly requestedBy?: string;
-  readonly expiresAt: number;
+  readonly status?: string;
+  readonly requestedAt?: number;
+  readonly expiresAt?: number;
 }
 
 export interface BoardLifecycleView {

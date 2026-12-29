@@ -216,8 +216,15 @@ export function openTerminateDialog(
       dlgRef?.setError(null);
       dlgRef?.setLoading(true);
       try {
+        const req = (await sdk.call('ui.iteration.lifecycle.confirm.request', {
+          iterationId: header.id,
+          action: 'terminate',
+          skipCard: true,
+        })) as { confirmation: { confirmationId: string } };
         await sdk.call('ui.iteration.lifecycle.terminate', {
           iterationId: header.id,
+          confirmationId: req.confirmation.confirmationId,
+          confirmed: true,
         });
         ui.showToast(t('board.lifeTerminatedToast'), { tone: 'ok' });
         onMutated?.();
@@ -306,8 +313,15 @@ export function openDeleteDialog(
       dlgRef?.setError(null);
       dlgRef?.setLoading(true);
       try {
+        const req = (await sdk.call('ui.iteration.lifecycle.confirm.request', {
+          iterationId: header.id,
+          action: 'delete',
+          skipCard: true,
+        })) as { confirmation: { confirmationId: string } };
         await sdk.call('ui.iteration.lifecycle.delete', {
           iterationId: header.id,
+          confirmationId: req.confirmation.confirmationId,
+          confirmed: true,
         });
         ui.showToast(t('board.lifeDeletedToast'), { tone: 'ok' });
         onMutated?.();

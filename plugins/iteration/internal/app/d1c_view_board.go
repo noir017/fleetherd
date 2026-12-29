@@ -1364,18 +1364,22 @@ func (a *App) handleViewLifecycleConfirmRequest(ctx context.Context, req *gatewa
 		Action      store.ConfirmationAction `json:"action"`
 		Reason      string                   `json:"reason,omitempty"`
 		TopicID     string                   `json:"topicId,omitempty"`
+		SkipCard    bool                     `json:"skipCard,omitempty"`
 		TTLSeconds  int64                    `json:"ttlSeconds,omitempty"`
 	}
 	if err := json.Unmarshal(req.Params, &in); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid confirm.request params", nil)
 	}
-	topicID := strings.TrimSpace(in.TopicID)
-	if topicID == "" {
-		topicID = strings.TrimSpace(req.Context.Topic)
-	}
-	if topicID == "" {
-		if st, sErr := a.Store(); sErr == nil {
-			topicID = st.GetIterationMainTopicID(ctx, strings.TrimSpace(in.IterationID))
+	var topicID string
+	if !in.SkipCard {
+		topicID = strings.TrimSpace(in.TopicID)
+		if topicID == "" {
+			topicID = strings.TrimSpace(req.Context.Topic)
+		}
+		if topicID == "" {
+			if st, sErr := a.Store(); sErr == nil {
+				topicID = st.GetIterationMainTopicID(ctx, strings.TrimSpace(in.IterationID))
+			}
 		}
 	}
 	mgr, err := a.LifecycleManager()
