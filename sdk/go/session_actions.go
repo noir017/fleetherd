@@ -23,6 +23,8 @@ type SessionActionContext struct {
 	Agent        string `json:"agent"`
 	Host         string `json:"host,omitempty"`
 	Cwd          string `json:"cwd,omitempty"`
+	Session      string `json:"session,omitempty"`
+	Turn         int    `json:"turn,omitempty"`
 }
 
 // SessionCallRequest is the parsed payload of a sessions.call JSON-RPC request.
@@ -73,6 +75,9 @@ func ParseSessionCallRequest(raw json.RawMessage) (*SessionCallRequest, error) {
 	}
 	if wire.Context.Agent == "" {
 		return nil, fmt.Errorf("sessions.call: context.agent must be a non-empty string")
+	}
+	if wire.Context.Turn < 0 {
+		return nil, fmt.Errorf("sessions.call: context.turn must be a positive integer")
 	}
 	params := wire.Params
 	if len(params) == 0 || string(params) == "null" {

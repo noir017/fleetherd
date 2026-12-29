@@ -189,3 +189,29 @@ func TestHandleSessionActionDispatchAndCancel(t *testing.T) {
 	_ = inW.Close()
 	<-done
 }
+
+func TestParseSessionCallBoundRequestFixture(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "sessions-call.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fixture struct {
+		SessionsCallBoundRequest struct {
+			Params json.RawMessage `json:"params"`
+		} `json:"sessionsCallBoundRequest"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	req, err := ParseSessionCallRequest(fixture.SessionsCallBoundRequest.Params)
+	if err != nil {
+		t.Fatalf("ParseSessionCallRequest: %v", err)
+	}
+	if req.Action != "submit_result" || req.Context.Session != "acp-sess-101" || req.Context.Turn != 2 {
+		t.Fatalf("unexpected bound request: %+v", req)
+	}
+	if _, err := ParseSessionCallRequest(json.RawMessage(`{"action":"x","params":{},"context":{"conversation":"c","platform":"web","agent":"a","turn":-1}}`)); err == nil {
+		t.Fatalf("expected negative turn to be rejected")
+	}
+}

@@ -88,6 +88,7 @@ export interface ManagedTopicRecord {
   readonly role: ManagedTopicRole;
   readonly parentTopicId?: string;
   readonly createdAt: number;
+  readonly tools?: readonly string[];
 }
 
 export interface ConversationRecord {
@@ -471,6 +472,25 @@ export class ConversationStore {
   }
 
   /** Locate a persisted managed conversation by `(pluginId, key)`. */
+  /** Replace bound plugin tool names on a managed conversation owned by `pluginId`. */
+  setManagedTools(key: string, pluginId: string, tools: readonly string[]): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed || existing.managed.pluginId !== pluginId) {
+      return false;
+    }
+    const normalized: string[] = [];
+    const seen = new Set<string>();
+    for (const name of tools) {
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      normalized.push(name);
+    }
+    const { tools: _prev, ...rest } = existing.managed;
+    existing.managed = normalized.length > 0 ? { ...rest, tools: normalized } : rest;
+    this.write();
+    return true;
+  }
+
   findManaged(
     pluginId: string,
     managedKey: string
@@ -606,11 +626,22 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     role?: unknown;
     parentTopicId?: unknown;
     createdAt?: unknown;
+    tools?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
   if (typeof o.key !== 'string' || !o.key) return {};
   if (o.role !== 'primary' && o.role !== 'work') return {};
   if (typeof o.createdAt !== 'number' || !Number.isFinite(o.createdAt)) return {};
+  const tools: string[] = [];
+  if (Array.isArray(o.tools)) {
+    const seen = new Set<string>();
+    for (const item of o.tools) {
+      if (typeof item === 'string' && item && !seen.has(item)) {
+        seen.add(item);
+        tools.push(item);
+      }
+    }
+  }
   return {
     managed: {
       pluginId: o.pluginId,
@@ -618,6 +649,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       role: o.role,
       ...(typeof o.parentTopicId === 'string' && o.parentTopicId ? { parentTopicId: o.parentTopicId } : {}),
       createdAt: o.createdAt,
+      ...(tools.length > 0 ? { tools } : {}),
     },
   };
 }

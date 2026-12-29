@@ -14,6 +14,7 @@ import {
   listTopics,
   openWorkSession,
   sendTopicMessage,
+  setTopicTools,
   type TopicRpcCaller,
 } from '../src/index.js';
 
@@ -92,5 +93,35 @@ test('topics-manage fixture matches TypeScript SDK RPC wrappers', async () => {
       TOPICS_METHODS.getTurn,
       TOPICS_METHODS.close,
     ]
+  );
+});
+
+test('topics-manage bound tools fixtures and setTopicTools wrapper', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      if (method === TOPICS_METHODS.open) return fixture.openWithToolsResult as TResult;
+      if (method === TOPICS_METHODS.setTools) return fixture.setToolsResult as TResult;
+      throw new Error(`unexpected method: ${method}`);
+    },
+  };
+
+  const opened = await openWorkSession(
+    caller,
+    fixture.openWithToolsRequest as Parameters<typeof openWorkSession>[1]
+  );
+  assert.deepEqual(opened.topic.tools, ['submit_result', 'report_progress']);
+
+  const updated = await setTopicTools(
+    caller,
+    fixture.setToolsRequest as Parameters<typeof setTopicTools>[1]
+  );
+  assert.equal(updated.topicId, 'web:t:main:th-102');
+  assert.deepEqual(updated.tools, ['submit_result']);
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    [TOPICS_METHODS.open, TOPICS_METHODS.setTools]
   );
 });

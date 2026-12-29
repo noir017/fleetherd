@@ -260,11 +260,16 @@ export class Daemon {
       configDir: configDir(),
       ...(store
         ? {
-            createTopics: ({ eventBus, isPluginReady }) =>
+            getTopicBinding: (conversationId) => {
+              const managed = store.managedOf(conversationId);
+              return managed ? { pluginId: managed.pluginId, tools: managed.tools ?? [] } : undefined;
+            },
+            createTopics: ({ eventBus, isPluginReady, validateTools }) =>
               new PluginTopicManager({
                 store,
                 eventBus,
                 isPluginReady,
+                validateTools,
                 platforms: this.platforms,
                 clock,
                 isUserAllowed: (platform, userId) => {

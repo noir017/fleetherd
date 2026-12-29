@@ -26,6 +26,7 @@ export const TOPICS_METHODS = {
   list: 'topics.list',
   getTurn: 'topics.turn',
   close: 'topics.close',
+  setTools: 'topics.set-tools',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -61,6 +62,7 @@ export interface PluginTopicSummary {
   readonly effort?: string;
   readonly busy: boolean;
   readonly createdAt: number;
+  readonly tools?: readonly string[];
 }
 
 export interface PendingInboundItem {
@@ -102,6 +104,7 @@ export interface WorkSessionLaunchRequest {
   readonly title?: string;
   readonly parentTopicId?: string;
   readonly prompt?: string;
+  readonly tools?: readonly string[];
 }
 
 export type WorkSessionAuthorization =
@@ -169,6 +172,10 @@ export interface PluginTopicManagerDeps {
   readonly clock?: PluginTopicClock;
   readonly confirmTimeoutMs?: number;
   readonly onLog?: (message: string) => void;
+  readonly validateTools?: (
+    pluginId: string,
+    tools: readonly string[]
+  ) => { ok: true; tools: string[] } | { ok: false; error: string };
 }
 
 interface PendingConfirmation {
@@ -194,6 +201,7 @@ const EnsureParamsSchema = z
     cwd: z.string().min(1).max(1024).optional(),
     model: OptionalShortString,
     effort: OptionalShortString,
+    tools: z.array(z.string().min(1).max(64)).max(64).optional(),
   })
   .strict();
 
@@ -209,6 +217,7 @@ const OpenParamsSchema = z
     model: OptionalShortString,
     effort: OptionalShortString,
     prompt: z.string().min(1).max(65_536).optional(),
+    tools: z.array(z.string().min(1).max(64)).max(64).optional(),
   })
   .strict();
 
@@ -254,6 +263,13 @@ const CloseParamsSchema = z
   })
   .strict();
 
+const SetToolsParamsSchema = z
+  .object({
+    topicId: z.string().min(1).max(256),
+    tools: z.array(z.string().min(1).max(64)).max(64),
+  })
+  .strict();
+
 function deny(message: string, data?: Record<string, unknown>): never {
   throw new PluginRpcError(PROTOCOL_ERROR_CODES.PERMISSION_DENIED, message, data);
 }
@@ -276,6 +292,7 @@ function buildWorkSessionAuthRequest(
     ...(params.title ? { title: params.title } : {}),
     ...(params.parentTopicId ? { parentTopicId: params.parentTopicId } : {}),
     ...(params.prompt ? { prompt: params.prompt } : {}),
+    ...(params.tools && params.tools.length > 0 ? { tools: params.tools } : {}),
   };
 }
 
@@ -417,6 +434,7 @@ export class PluginTopicManager {
       ...(record.effort ? { effort: record.effort } : {}),
       busy: this.deps.isBusy?.(topicId) ?? this.activeTurnByTopic.has(topicId),
       createdAt: managed.createdAt,
+      ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
     };
   }
 
@@ -466,6 +484,8 @@ export class PluginTopicManager {
     pluginId: string,
     params: z.infer<typeof EnsureParamsSchema>
   ): Promise<Record<string, unknown>> {
+    const validatedTools =
+      params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
     if (existing) {
       if (existing.record.managed?.role !== 'primary') {
@@ -473,6 +493,9 @@ export class PluginTopicManager {
       }
       if (existing.record.agent !== params.agentId) {
         this.deps.store.bind(existing.conversationId, params.agentId);
+      }
+      if (validatedTools !== undefined) {
+        this.deps.store.setManagedTools(existing.conversationId, pluginId, validatedTools);
       }
       const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
       return { topic: this.describeTopic(existing.conversationId, updated), created: false };
@@ -487,6 +510,7 @@ export class PluginTopicManager {
       key: params.key,
       role: 'primary',
       createdAt: this.clock.now(),
+      ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
     };
     const opened = await this.openTopicOnRegistry({
       platform: target.platform,
@@ -508,6 +532,8 @@ export class PluginTopicManager {
     pluginId: string,
     params: z.infer<typeof OpenParamsSchema>
   ): Promise<Record<string, unknown>> {
+    const validatedTools =
+      params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
     if (existing) {
       if (existing.record.managed?.role !== 'work') {
@@ -544,6 +570,7 @@ export class PluginTopicManager {
       role: 'work',
       ...(params.parentTopicId ? { parentTopicId: params.parentTopicId } : {}),
       createdAt: this.clock.now(),
+      ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
     };
     const opened = await this.openTopicOnRegistry(
       buildOpenTopicRequest(target, params, managed)
@@ -810,9 +837,39 @@ export class PluginTopicManager {
 
   closeTopic(pluginId: string, topicId: ConversationId): Record<string, unknown> {
     this.requireOwned(pluginId, topicId);
+    this.deps.store.setManagedTools(topicId, pluginId, []);
     this.deps.closeManagedSession(topicId);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.closed, { topicId });
     return { topicId, closed: true };
+  }
+
+  setTopicTools(
+    pluginId: string,
+    params: z.infer<typeof SetToolsParamsSchema>
+  ): Record<string, unknown> {
+    this.requireOwned(pluginId, params.topicId);
+    const tools = this.validateRequestedTools(pluginId, params.tools);
+    this.deps.store.setManagedTools(params.topicId, pluginId, tools);
+    return { topicId: params.topicId, tools };
+  }
+
+  private validateRequestedTools(pluginId: string, tools: readonly string[]): string[] {
+    if (this.deps.validateTools) {
+      const checked = this.deps.validateTools(pluginId, tools);
+      if (!checked.ok) invalidParams(checked.error);
+      return checked.tools;
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of tools) {
+      const name = raw.trim();
+      if (!name) invalidParams('tool name must not be empty');
+      if (!seen.has(name)) {
+        seen.add(name);
+        out.push(name);
+      }
+    }
+    return out;
   }
 
   /**
@@ -1013,6 +1070,11 @@ export function createTopicsManageCapability(manager: PluginTopicManager): Plugi
         paramsSchema: CloseParamsSchema,
         sideEffect: true,
         handler: (params, ctx) => manager.closeTopic(ctx.pluginId, params.topicId),
+      }),
+      [TOPICS_METHODS.setTools]: defineCapabilityMethod({
+        paramsSchema: SetToolsParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.setTopicTools(ctx.pluginId, params),
       }),
     },
   };

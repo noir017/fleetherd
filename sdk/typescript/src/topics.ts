@@ -11,6 +11,7 @@ export const TOPICS_METHODS = {
   list: 'topics.list',
   getTurn: 'topics.turn',
   close: 'topics.close',
+  setTools: 'topics.set-tools',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -39,6 +40,7 @@ export interface TopicSummary {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly tools?: readonly string[];
   readonly busy: boolean;
   readonly createdAt: number;
 }
@@ -83,6 +85,7 @@ export interface EnsureTopicParams {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly tools?: readonly string[];
 }
 
 export interface EnsureTopicResult {
@@ -102,6 +105,7 @@ export interface OpenWorkSessionParams {
   readonly model?: string;
   readonly effort?: string;
   readonly prompt?: string;
+  readonly tools?: readonly string[];
 }
 
 export interface SendTopicMessageResult {
@@ -167,6 +171,17 @@ export interface CloseTopicParams {
 export interface CloseTopicResult {
   readonly topicId: string;
   readonly closed: boolean;
+}
+
+export interface SetTopicToolsParams {
+  readonly operationId: string;
+  readonly topicId: string;
+  readonly tools: readonly string[];
+}
+
+export interface SetTopicToolsResult {
+  readonly topicId: string;
+  readonly tools: readonly string[];
 }
 
 export interface TopicRpcCaller {
@@ -239,4 +254,12 @@ export function closeTopic(
   options?: RequestOptions
 ): Promise<CloseTopicResult> {
   return caller.request<CloseTopicResult>(TOPICS_METHODS.close, toRecord(params), options);
+}
+
+export function setTopicTools(
+  caller: TopicRpcCaller,
+  params: SetTopicToolsParams,
+  options?: RequestOptions
+): Promise<SetTopicToolsResult> {
+  return caller.request<SetTopicToolsResult>(TOPICS_METHODS.setTools, toRecord(params), options);
 }

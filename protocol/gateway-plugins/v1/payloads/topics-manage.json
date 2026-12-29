@@ -130,5 +130,40 @@
   "closeResult": {
     "topicId": "web:t:main:th-101",
     "closed": true
+  },
+  "openWithToolsRequest": {
+    "operationId": "op-open-job-43",
+    "key": "job-43-attempt-1",
+    "agentId": "worker-a",
+    "parentTopicId": "web:t:main:th-100",
+    "title": "Job 43",
+    "tools": ["submit_result", "report_progress"]
+  },
+  "openWithToolsResult": {
+    "topic": {
+      "topicId": "web:t:main:th-102",
+      "key": "job-43-attempt-1",
+      "role": "work",
+      "pluginId": "sample-plugin",
+      "agentId": "worker-a",
+      "platform": "web",
+      "channel": "main",
+      "thread": "th-102",
+      "parentTopicId": "web:t:main:th-100",
+      "title": "[worker-a] Job 43",
+      "tools": ["submit_result", "report_progress"],
+      "busy": false,
+      "createdAt": 1700000002000
+    },
+    "created": true
+  },
+  "setToolsRequest": {
+    "operationId": "op-set-tools-43",
+    "topicId": "web:t:main:th-102",
+    "tools": ["submit_result"]
+  },
+  "setToolsResult": {
+    "topicId": "web:t:main:th-102",
+    "tools": ["submit_result"]
   }
 }

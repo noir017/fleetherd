@@ -54,7 +54,7 @@ import {
 import type { PluginSession } from './session.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
 import type { PluginCallResult } from '../../ipc/protocol.js';
-import type { PluginToolsView } from './plugin-tools.js';
+import type { PluginToolsView, TopicToolBinding } from './plugin-tools.js';
 import {
   PluginSessionActions,
   registerSessionsActionsCapability,
@@ -150,9 +150,14 @@ export interface GatewayPluginSupervisorOptions {
   readonly serviceEvents?: PluginServiceEvents;
   readonly sessionActions?: PluginSessionActions;
   readonly topics?: PluginTopicManager;
+  readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
   readonly createTopics?: (ctx: {
     readonly eventBus: PluginEventBus;
     readonly isPluginReady: (pluginId: string) => boolean;
+    readonly validateTools: (
+      pluginId: string,
+      tools: readonly string[]
+    ) => { ok: true; tools: string[] } | { ok: false; error: string };
   }) => PluginTopicManager;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
@@ -565,12 +570,14 @@ export class GatewayPluginSupervisor {
       new PluginSessionActions({
         eventBus: this.eventBus,
         redact: this.redact,
+        ...(options.getTopicBinding ? { getTopicBinding: options.getTopicBinding } : {}),
       });
     const topics =
       options.topics ??
       options.createTopics?.({
         eventBus: this.eventBus,
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+        validateTools: (pluginId, tools) => sessionActions.validateDeclaredTools(pluginId, tools),
       });
     return { catalog, caller, events, sessionActions, topics };
   }
@@ -639,8 +646,8 @@ export class GatewayPluginSupervisor {
     return this.sessionActionsManager.call(input);
   }
 
-  listMcpTools(): PluginMcpToolDescriptor[] {
-    return this.sessionActionsManager.listMcpTools();
+  listMcpTools(conversationId?: string): PluginMcpToolDescriptor[] {
+    return this.sessionActionsManager.listMcpTools(conversationId);
   }
 
   viewTools(pluginId: string): PluginToolsView | undefined {

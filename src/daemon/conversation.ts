@@ -1121,6 +1121,10 @@ export class ConversationRegistry {
     return this.turns.runner.runsScheduled(id);
   }
 
+  currentTurnNumber(id: ConversationId): number | undefined {
+    return this.turns.runner.currentTurnNumber(id);
+  }
+
   turnsInProgress(): number {
     return this.turns.turnsInProgress();
   }

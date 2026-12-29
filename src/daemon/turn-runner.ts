@@ -648,6 +648,8 @@ interface RunningTurn {
   turnId?: number;
   /** The library's number for this turn, as a person's words merged into it are reported (PersonWords.turn). */
   seq?: number;
+  /** 1-based turn number in this conversation (falls back to an in-memory counter when history is off). */
+  turnNumber: number;
   /**
    * Where messages that belong to this turn come from: the lane the batch was sent in, and the lane
    * the reply is going to. The two differ under autoThread, which opens a thread for the reply and
@@ -696,6 +698,7 @@ export class TurnRunner {
    * agent than the one doing the work — and the lane it answers in.
    */
   private readonly running = new Map<ConversationId, RunningTurn>();
+  private readonly turnCounts = new Map<ConversationId, number>();
   private readonly compactions = new CompactionNotices(() => this.locale);
   /** Each running turn's input, and its agent once it was asked: what unsentInput answers from. */
   private readonly asking = new Map<ConversationId, { batch: InboundMessage[]; agent?: AgentSession }>();
@@ -886,12 +889,15 @@ export class TurnRunner {
     console.log(`[turn] ${conversationId} starting turn (${batch.length} message(s))`);
     // Open to messages sent while it runs (see steer) from here until it ends. Keyed by conversation,
     // and removed only if it is still THIS turn, so a turn can never unregister its successor.
+    const turnNumber = turnSeq ?? (this.turnCounts.get(conversationId) ?? 0) + 1;
+    this.turnCounts.set(conversationId, turnNumber);
     const turn: RunningTurn = {
       agent,
       platformId,
       kind: historyKind,
       turnId,
       seq: turnSeq,
+      turnNumber,
       lanes: [addressOf(last.conversation), address],
       input: [...batch],
     };
@@ -1308,6 +1314,11 @@ export class TurnRunner {
   /** Whether a plugin wrote any of it. */
   askedByPlugin(conversationId: ConversationId): boolean {
     return this.running.get(conversationId)?.input.some(isPlugins) ?? false;
+  }
+
+  /** 1-based turn number of the running (or most recently started) turn in this conversation. */
+  currentTurnNumber(conversationId: ConversationId): number | undefined {
+    return this.running.get(conversationId)?.turnNumber ?? this.turnCounts.get(conversationId);
   }
 
   canSteer(conversationId: ConversationId): boolean {

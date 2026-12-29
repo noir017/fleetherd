@@ -161,3 +161,131 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 		t.Fatalf("expected closed=true")
 	}
 }
+
+func TestTopicsSetToolsFixtureAndRPC(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		OpenWithToolsRequest OpenWorkSessionParams `json:"openWithToolsRequest"`
+		OpenWithToolsResult  OpenWorkSessionResult `json:"openWithToolsResult"`
+		SetToolsRequest      SetTopicToolsParams   `json:"setToolsRequest"`
+		SetToolsResult       SetTopicToolsResult   `json:"setToolsResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	if len(fix.OpenWithToolsResult.Topic.Tools) != 2 || fix.SetToolsResult.Tools[0] != "submit_result" {
+		t.Fatalf("unexpected bound tools fixtures: %+v", fix)
+	}
+
+	inR, inW := io.Pipe()
+	out := newFrameCaptureWriter()
+	doneInit := make(chan struct{})
+	var gotSet SetTopicToolsResult
+	var gotCleared SetTopicToolsResult
+	var gotErr error
+
+	p, err := NewPlugin(Options{
+		Reader:        inR,
+		Writer:        out,
+		PluginID:      "sample-plugin",
+		PluginVersion: "1.0.0",
+		Capabilities:  Capabilities{Required: []string{CapabilityTopicsManage}},
+		OnInitialized: func(ctx context.Context, plug *Plugin) {
+			defer close(doneInit)
+			gotSet, gotErr = plug.SetTopicTools(ctx, fix.SetToolsRequest)
+			if gotErr != nil {
+				return
+			}
+			gotCleared, gotErr = plug.SetTopicTools(ctx, SetTopicToolsParams{
+				OperationID: "op-clear-43",
+				TopicID:     fix.SetToolsRequest.TopicID,
+				Tools:       nil,
+			})
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewPlugin: %v", err)
+	}
+	runDone := make(chan RunResult, 1)
+	go func() { runDone <- p.Run() }()
+
+	writeLine := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = inW.Write(append(b, '\n'))
+	}
+	seen := 0
+	nextFrame := func() []byte {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			frames := out.snapshot()
+			if len(frames) > seen {
+				f := []byte(frames[seen])
+				seen++
+				return f
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for frame %d", seen)
+		return nil
+	}
+	writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "init-1",
+		"method":  MethodInitialize,
+		"params": map[string]any{
+			"apiVersion":     APIVersion,
+			"gatewayVersion": "4.2.0",
+			"pluginId":       "sample-plugin",
+			"capabilities":   map[string]any{"available": []string{CapabilityTopicsManage}},
+		},
+	})
+	_ = nextFrame()
+	writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  MethodInitialized,
+		"params":  map[string]any{"grantedCapabilities": []string{CapabilityTopicsManage}},
+	})
+
+	// First call: topics.set-tools with ["submit_result"]
+	req1Frame := nextFrame()
+	var req1 map[string]any
+	_ = json.Unmarshal(req1Frame, &req1)
+	if req1["method"] != MethodTopicsSetTools {
+		t.Fatalf("expected %s, got %v", MethodTopicsSetTools, req1["method"])
+	}
+	writeLine(map[string]any{"jsonrpc": "2.0", "id": req1["id"], "result": fix.SetToolsResult})
+
+	// Second call: nil slice normalized to []
+	req2Frame := nextFrame()
+	var req2 struct {
+		ID     any             `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	_ = json.Unmarshal(req2Frame, &req2)
+	var params2 map[string]json.RawMessage
+	_ = json.Unmarshal(req2.Params, &params2)
+	if string(params2["tools"]) != "[]" {
+		t.Fatalf("expected nil tools slice to marshal as [], got %s", string(params2["tools"]))
+	}
+	writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      req2.ID,
+		"result":  SetTopicToolsResult{TopicID: fix.SetToolsRequest.TopicID, Tools: []string{}},
+	})
+
+	select {
+	case <-doneInit:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OnInitialized")
+	}
+	_ = inW.Close()
+	<-runDone
+	if gotErr != nil || len(gotSet.Tools) != 1 || len(gotCleared.Tools) != 0 {
+		t.Fatalf("unexpected results: err=%v set=%+v cleared=%+v", gotErr, gotSet, gotCleared)
+	}
+}
