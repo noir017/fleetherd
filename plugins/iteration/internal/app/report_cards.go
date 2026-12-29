@@ -15,7 +15,13 @@ import (
 )
 
 func init() {
-	registerHousekeeping(reportCardsStep, func(ctx context.Context, a *App) error { return a.postOwedReportCards(ctx) })
+	registerHousekeeping(reportCardsStep, func(ctx context.Context, a *App) error {
+		mgr, err := a.RunProfileManager()
+		if err == nil {
+			err = mgr.CountLateUsage(ctx)
+		}
+		return errors.Join(err, a.postOwedReportCards(ctx))
+	})
 }
 
 const reportCardsStep = "report-cards"

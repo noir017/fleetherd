@@ -139,3 +139,16 @@ test('natural-language prose from humans or agents is preserved as-is', () => {
   assert.equal(waitReasonText('请补上配置文件，或告诉我在哪', tZh), '请补上配置文件，或告诉我在哪');
   assert.equal(waitReasonText('Needs API key decision', tZh), 'Needs API key decision');
 });
+
+test('what the plugin writes into a block report beside its code is not shown', () => {
+  const go = fs.readFileSync(path.resolve(process.cwd(), '..', 'internal/rework/manager.go'), 'utf8');
+  const said = [...go.matchAll(/"waiting_human_[a-z_]+", (?:fmt\.Sprintf\()?"([^"]+)"|decisionNeeded = "([^"]+)"/g)].map((m) => m[1] ?? m[2]!);
+  assert.ok(said.length >= 6, `only found ${said.length}`);
+  const t = (key: string, vars?: Record<string, string | number>) => translate('zh-CN', key, vars);
+  for (const sentence of said) {
+    assert.deepEqual(dedupeWaitReasons(['waiting_human_no_manager', `要 10 个字还是 20 个字 · ${sentence}`], t), [
+      waitReasonText('waiting_human_no_manager', t),
+      '要 10 个字还是 20 个字',
+    ]);
+  }
+});

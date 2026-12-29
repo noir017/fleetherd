@@ -40,13 +40,36 @@ func reportCardDueTx(ctx context.Context, tx *sql.Tx, iterationID, stopReason st
 	return reportCardNone, nil
 }
 
+// ListStopsSince returns the latest stop of every iteration that came after sinceMs and that no work has followed.
+func (s *Store) ListStopsSince(ctx context.Context, sinceMs int64) ([]CompletionSummaryRecord, error) {
+	return s.listStops(ctx, `
+		SELECT iteration_id FROM iteration_completion_summaries s
+		WHERE active = 1 AND completed_at > ? AND NOT EXISTS (
+			SELECT 1 FROM task_attempts a WHERE a.iteration_id = s.iteration_id AND a.started_at > s.completed_at)
+	`, sinceMs)
+}
+
+// SetStopUsage puts the usage of a stop right. A card that has told the old figures is owed again.
+func (s *Store) SetStopUsage(ctx context.Context, rec CompletionSummaryRecord) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE iteration_completion_summaries
+		SET total_tokens = ?, manager_tokens = ?, worker_tokens = ?, reviewer_tokens = ?, unknown_turn_count = ?,
+		    summary_text = ?, payload_json = ?, card_state = CASE card_state WHEN ? THEN ? ELSE card_state END
+		WHERE id = ?
+	`, rec.TotalTokens, rec.ManagerTokens, rec.WorkerTokens, rec.ReviewerTokens, rec.UnknownTurnCount,
+		rec.SummaryText, rec.PayloadJSON, reportCardSent, reportCardOwed, rec.ID)
+	return err
+}
+
 // ListOwedReportCards returns the stops the person has not been told of. One that is no longer the latest is not listed.
 func (s *Store) ListOwedReportCards(ctx context.Context) ([]CompletionSummaryRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT iteration_id FROM iteration_completion_summaries WHERE active = 1 AND card_state = ? ORDER BY id
-	`, reportCardOwed)
+	return s.listStops(ctx, `SELECT iteration_id FROM iteration_completion_summaries WHERE active = 1 AND card_state = ? ORDER BY id`, reportCardOwed)
+}
+
+func (s *Store) listStops(ctx context.Context, iterationIDs string, arg any) ([]CompletionSummaryRecord, error) {
+	rows, err := s.db.QueryContext(ctx, iterationIDs, arg)
 	if err != nil {
-		return nil, fmt.Errorf("list owed report cards: %w", err)
+		return nil, fmt.Errorf("list stops: %w", err)
 	}
 	var ids []string
 	for rows.Next() {

@@ -1084,6 +1084,54 @@ func (m *Manager) attachWrapUpReportLocked(
 	res.ReportAlreadySent = alreadyRecorded
 }
 
+// lateUsage is how long after a stop the turns that led to it may still end: the reviewer hands in its verdict, which is
+// what stops the iteration, and only afterwards does its turn end and say what it used.
+const lateUsage = 10 * time.Minute
+
+// CountLateUsage adds to the latest stops what turns that ended after them have used.
+func (m *Manager) CountLateUsage(ctx context.Context) error {
+	recs, err := m.store.ListStopsSince(ctx, m.now().Add(-lateUsage).UnixMilli())
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		usage, err := m.store.SummarizeTotalUsage(ctx, rec.IterationID)
+		if err != nil {
+			return err
+		}
+		if usage.TotalTokens == rec.TotalTokens && usage.UnknownTurnCount == rec.UnknownTurnCount {
+			continue
+		}
+		sum := DecodeSummary(rec)
+		sum.setUsage(usage)
+		sum.SummaryText = formatSummaryText(*sum)
+		payload, err := json.Marshal(sum)
+		if err != nil {
+			return err
+		}
+		rec.TotalTokens, rec.ManagerTokens, rec.WorkerTokens = usage.TotalTokens, usage.ManagerTokens, usage.WorkerTokens
+		rec.ReviewerTokens, rec.UnknownTurnCount = usage.ReviewerTokens, usage.UnknownTurnCount
+		rec.SummaryText, rec.PayloadJSON = sum.SummaryText, string(payload)
+		if err := m.store.SetStopUsage(ctx, rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *CompletionSummary) setUsage(usage store.TotalUsageSummary) {
+	s.Usage = CompletionUsageSummary{
+		TotalTokens:      usage.TotalTokens,
+		ManagerTokens:    usage.ManagerTokens,
+		WorkerTokens:     usage.WorkerTokens,
+		ReviewerTokens:   usage.ReviewerTokens,
+		UnknownTurnCount: usage.UnknownTurnCount,
+	}
+	if usage.UnknownTurnCount > 0 {
+		s.Usage.Warning = fmt.Sprintf("有 %d 个回合未上报用量（已记为 unknown，未按 0 折算）", usage.UnknownTurnCount)
+	}
+}
+
 func begun(tasks []domain.Task) bool {
 	return slices.ContainsFunc(tasks, func(t domain.Task) bool {
 		return t.CurrentAttempt > 0 || t.Status != domain.TaskQueued && t.Status != domain.TaskPendingApproval
@@ -1273,17 +1321,8 @@ func buildCompletionSummary(
 		TotalTasks:         len(tasks),
 		NextWakeAt:         nextWakeAt,
 		OnNewTaskAfterStop: profile.Stop.OnNewTaskAfterStop,
-		Usage: CompletionUsageSummary{
-			TotalTokens:      usage.TotalTokens,
-			ManagerTokens:    usage.ManagerTokens,
-			WorkerTokens:     usage.WorkerTokens,
-			ReviewerTokens:   usage.ReviewerTokens,
-			UnknownTurnCount: usage.UnknownTurnCount,
-		},
 	}
-	if usage.UnknownTurnCount > 0 {
-		sum.Usage.Warning = fmt.Sprintf("有 %d 个回合未上报用量（已记为 unknown，未按 0 折算）", usage.UnknownTurnCount)
-	}
+	sum.setUsage(usage)
 
 	for _, t := range tasks {
 		switch t.Status {

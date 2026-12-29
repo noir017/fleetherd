@@ -7,7 +7,7 @@ registerMessages('outcomes', {
     'empty': 'No tasks in this iteration yet.',
     'emptyFilter': 'No tasks match this filter.',
     'filterAll': 'All',
-    'filterPending': 'Waiting for you',
+    'filterPending': 'To accept',
     'filterAccepted': 'Accepted',
     'filterWaived': 'Waived',
     'filterUndelivered': 'Not delivered',

@@ -15,6 +15,18 @@ const BOILERPLATE_DETAILS: Readonly<Record<string, readonly string[]>> = {
   path_outside_auto_accept: ['autoacceptpaths is configured but no file paths are available to verify'],
 };
 
+/** What the plugin itself writes into a block report beside the reason code, which already says it. */
+const PLUGIN_SENTENCES = [
+  'No manager agent is configured for this iteration',
+  'Automatic rework and manager intervention limits are both exhausted',
+  'No available approved worker candidate for rework',
+  'Configured manager agent is unavailable or unapproved',
+  'No approved worker can carry out what the main agent decided',
+  'Manager daily token limit reached',
+  'Manager intervention failed',
+  'Review the rejection findings and rework history',
+];
+
 /** True when a string looks like an internal snake_case reason code from Go. */
 export function isInternalReasonCode(raw: string): boolean {
   const s = raw.trim();
@@ -182,8 +194,9 @@ export function dedupeWaitReasons(
   t: TabContext['t'],
 ): string[] {
   const out: string[] = [];
-  for (const raw of raws) {
-    const text = waitReasonText(raw, t);
+  for (const part of raws.flatMap((raw) => (raw ?? '').split(' · '))) {
+    if (PLUGIN_SENTENCES.some((known) => part.trim().startsWith(known))) continue;
+    const text = waitReasonText(part, t);
     if (text && !out.includes(text)) {
       out.push(text);
     }
