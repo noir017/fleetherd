@@ -245,7 +245,7 @@ registerPage({
           title: t('list.emptyTitle'),
           description: t('list.emptyDescription'),
         });
-        bodySlot.replaceChildren(empty.el);
+        ui.render(ui.html`${empty.el}`, bodySlot);
         return;
       }
 
@@ -265,7 +265,7 @@ registerPage({
             },
           },
         });
-        bodySlot.replaceChildren(emptyFiltered.el);
+        ui.render(ui.html`${emptyFiltered.el}`, bodySlot);
         return;
       }
 

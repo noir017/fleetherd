@@ -258,7 +258,10 @@ registerPage({
       if (loading && !header) {
         tabsCard.hidden = false;
         tabsBarSlot.replaceChildren();
-        ui.render(ui.html`<div class="iter-loading">${t('shell.loading')}</div>`, tabBodySlot);
+        const loadingEl = document.createElement('div');
+        loadingEl.className = 'iter-loading';
+        loadingEl.textContent = t('shell.loading');
+        tabBodySlot.replaceChildren(loadingEl);
         return;
       }
       tabsCard.hidden = false;
