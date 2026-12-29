@@ -200,6 +200,7 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		WorkDir:            cwd,
 		PrereqBlock:        prereqBlock,
 		MemoryBlock:        memoryBlock,
+		ExtraBrief:         req.ExtraBrief,
 		ResultToolName:     ExposedSubmitResultToolName,
 		MaxRunes:           req.MaxPromptRunes,
 	})
@@ -241,6 +242,19 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 			PromptRunes:     sess.PromptRunes,
 			WorktreePath:    sess.WorktreeRelPath,
 		}, nil
+	}
+
+	if reuseID := strings.TrimSpace(req.ReuseTopicID); reuseID != "" {
+		if reused, ok := m.tryReuseWorkerTopic(ctx, reuseID, req, attempt, brief, purpose, actor); ok {
+			return &StartAttemptResult{
+				Session:         reused,
+				Replayed:        false,
+				ReusedSession:   true,
+				PromptTruncated: brief.Truncated,
+				PromptRunes:     brief.Runes,
+				WorktreePath:    worktreeRel,
+			}, nil
+		}
 	}
 
 	title := fmt.Sprintf("[%s] %s (#%d)", task.ID, task.Title, attempt.AttemptNo)
@@ -949,6 +963,65 @@ func receiptStatusOf(state store.AttemptSessionState) string {
 		return "failed"
 	}
 	return "succeeded"
+}
+
+func (m *Manager) tryReuseWorkerTopic(
+	ctx context.Context,
+	topicID string,
+	req StartAttemptRequest,
+	attempt domain.TaskAttempt,
+	brief BuiltPrompt,
+	purpose, actor string,
+) (store.AttemptSession, bool) {
+	got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: topicID})
+	if err != nil || strings.TrimSpace(got.Topic.TopicID) == "" {
+		return store.AttemptSession{}, false
+	}
+	if strings.TrimSpace(got.Topic.AgentID) != attempt.AgentID {
+		return store.AttemptSession{}, false
+	}
+	if got.Topic.PausedAll {
+		return store.AttemptSession{}, false
+	}
+	if got.Topic.ControlStatus != "" && got.Topic.ControlStatus != gatewayplugin.TopicControlStatusActive {
+		return store.AttemptSession{}, false
+	}
+	if _, err := m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
+		OperationID: fmt.Sprintf("iter-rework-tools:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
+		TopicID:     topicID,
+		Tools:       []string{SubmitResultToolName},
+	}); err != nil {
+		return store.AttemptSession{}, false
+	}
+	text := strings.TrimSpace(req.ExtraBrief)
+	if text == "" {
+		text = brief.Text
+	}
+	sent, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
+		OperationID: fmt.Sprintf("iter-rework-send:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
+		TopicID:     topicID,
+		Text:        text,
+		AgentID:     attempt.AgentID,
+		Model:       attempt.Model,
+		Effort:      attempt.Thinking,
+		GrantID:     strings.TrimSpace(req.GrantID),
+		ScopeID:     strings.TrimSpace(req.ScopeID),
+		Purpose:     purpose,
+	})
+	if err != nil {
+		return store.AttemptSession{}, false
+	}
+	bound, err := m.store.BindAttemptSessionTopic(
+		ctx,
+		req.IterationID, req.TaskID, attempt.AttemptNo,
+		topicID, strings.TrimSpace(sent.TurnID),
+		fmt.Sprintf("evt-rework-reuse:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
+		actor,
+	)
+	if err != nil {
+		return store.AttemptSession{}, false
+	}
+	return bound, true
 }
 
 func decodeStringSlice(raw string) []string {
