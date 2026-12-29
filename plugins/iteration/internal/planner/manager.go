@@ -489,6 +489,17 @@ func (m *Manager) invokeManagerLocked(
 		return res, err
 	}
 
+	_, _ = m.st.RecordManagerInvocation(ctx, store.ManagerInvocationRecord{
+		IterationID:  req.IterationID,
+		DayKey:       dayKey,
+		RunKind:      runKind,
+		ReasonCode:   runKind,
+		ReasonDetail: strings.TrimSpace(req.Reason),
+		TurnID:       sent.TurnID,
+		TopicID:      sess.TopicID,
+		InvokedAt:    m.st.NowMs(),
+	})
+
 	for _, inMsg := range inboundsForPrompt {
 		_ = m.st.UpdateInboundMessageStatus(ctx, inMsg.InboundID, "dispatched", sent.TurnID)
 	}
