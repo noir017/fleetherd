@@ -335,7 +335,7 @@ async function main(): Promise<void> {
     if (!ok) return;
     quickFilter = 'all';
     filterBar.clear();
-    segmented.setValue('all');
+    renderQuickFilter();
     renderListAndTree();
     ui.showToast(c.toastReset, { tone: 'info' });
   };
@@ -422,19 +422,26 @@ async function main(): Promise<void> {
   });
   filterBarSlot.appendChild(filterBar.el);
 
-  const segmented = ui.createSegmented({
-    value: quickFilter,
-    options: [
-      { value: 'all', label: pickCopy(locale).segAll },
-      { value: 'open', label: pickCopy(locale).segOpen },
-      { value: 'done', label: pickCopy(locale).segDone },
-    ],
-    onChange: (val) => {
-      quickFilter = val as 'all' | 'open' | 'done';
-      renderListAndTree();
-    },
-  });
-  segmentedSlot.appendChild(segmented.el);
+  const renderQuickFilter = (): void => {
+    const c = pickCopy(locale);
+    ui.render(
+      ui.renderSegmented({
+        value: quickFilter,
+        options: [
+          { value: 'all', label: c.segAll },
+          { value: 'open', label: c.segOpen },
+          { value: 'done', label: c.segDone },
+        ],
+        onChange: (val) => {
+          quickFilter = val as 'all' | 'open' | 'done';
+          renderQuickFilter();
+          renderListAndTree();
+        },
+      }),
+      segmentedSlot,
+    );
+  };
+  renderQuickFilter();
 
   const list = ui.createList<BoardItem>({
     groups: [],
@@ -660,7 +667,7 @@ async function main(): Promise<void> {
           onClick: () => {
             quickFilter = 'all';
             filterBar.clear();
-            segmented.setValue('all');
+            renderQuickFilter();
             renderListAndTree();
           },
         },
@@ -714,6 +721,7 @@ async function main(): Promise<void> {
       },
     ]);
     filterBar.refreshI18n(c.searchPlaceholder, { id: c.sortId, title: c.sortTitle });
+    renderQuickFilter();
   };
 
   const renderAll = (): void => {
