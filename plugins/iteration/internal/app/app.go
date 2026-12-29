@@ -10,8 +10,11 @@ import (
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/sdk/go/memory"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
@@ -32,10 +35,15 @@ type App struct {
 	opts   Options
 	logger io.Writer
 
-	mu    sync.RWMutex
-	store *store.Store
-	ws    workspaceclient.Client
-	initE error
+	mu       sync.RWMutex
+	store    *store.Store
+	mem      *memory.Store
+	ws       workspaceclient.Client
+	topics   topicsclient.Client
+	plug     *gatewayplugin.Plugin
+	exec     *execution.Manager
+	bgCancel context.CancelFunc
+	initE    error
 }
 
 func New(opts Options) *App {
@@ -62,6 +70,19 @@ func (a *App) Store() (*store.Store, error) {
 	return a.store, nil
 }
 
+// MemoryStore returns the initialized shared memory store or ErrStoreNotReady.
+func (a *App) MemoryStore() (*memory.Store, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.mem == nil {
+		if a.initE != nil {
+			return nil, a.initE
+		}
+		return nil, ErrStoreNotReady
+	}
+	return a.mem, nil
+}
+
 // WorkspaceClient returns the gateway workspace client once initialized.
 func (a *App) WorkspaceClient() (workspaceclient.Client, error) {
 	a.mu.RLock()
@@ -70,6 +91,23 @@ func (a *App) WorkspaceClient() (workspaceclient.Client, error) {
 		return nil, ErrStoreNotReady
 	}
 	return a.ws, nil
+}
+
+// TopicsClient returns the gateway managed-topics client once initialized.
+func (a *App) TopicsClient() (topicsclient.Client, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.topics == nil {
+		return nil, ErrStoreNotReady
+	}
+	return a.topics, nil
+}
+
+// Plugin returns the underlying gateway plugin handle once initialized.
+func (a *App) Plugin() *gatewayplugin.Plugin {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.plug
 }
 
 func (a *App) initStorage(ctx context.Context, dataDir string) error {
@@ -87,7 +125,18 @@ func (a *App) initStorage(ctx context.Context, dataDir string) error {
 		a.initE = err
 		return err
 	}
+	var memOpts []memory.Options
+	if a.opts.Now != nil {
+		memOpts = append(memOpts, memory.Options{Now: a.opts.Now})
+	}
+	mem, err := memory.Open(ctx, dataDir, memOpts...)
+	if err != nil {
+		_ = st.Close()
+		a.initE = err
+		return err
+	}
 	a.store = st
+	a.mem = mem
 	a.initE = nil
 	return nil
 }
@@ -95,12 +144,28 @@ func (a *App) initStorage(ctx context.Context, dataDir string) error {
 func (a *App) closeStorage() error {
 	a.mu.Lock()
 	st := a.store
+	mem := a.mem
+	cancel := a.bgCancel
 	a.store = nil
+	a.mem = nil
+	a.exec = nil
+	a.bgCancel = nil
 	a.mu.Unlock()
-	if st == nil {
-		return nil
+	if cancel != nil {
+		cancel()
 	}
-	return st.Close()
+	var firstErr error
+	if mem != nil {
+		if err := mem.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if st != nil {
+		if err := st.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // SDKOptions builds gatewayplugin.Options wired to this App.
@@ -111,13 +176,27 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 	return gatewayplugin.Options{
 		PluginID:      version.PluginID,
 		PluginVersion: version.PluginVersion,
-		Reader:        a.opts.Stdin,
-		Writer:        a.opts.Stdout,
-		Logger:        a.logger,
-		Handlers:      reg.Handlers(),
+		Capabilities: gatewayplugin.Capabilities{
+			Optional: []string{
+				gatewayplugin.CapabilityWorkspaceFiles,
+				gatewayplugin.CapabilityWorkspaceExec,
+				gatewayplugin.CapabilityTopicsManage,
+				gatewayplugin.CapabilityGrantsScope,
+				gatewayplugin.CapabilityTriggersManage,
+				gatewayplugin.CapabilityServicesProvide,
+				gatewayplugin.CapabilitySessionsActions,
+				gatewayplugin.CapabilityEventsSubscribe,
+			},
+		},
+		Reader:   a.opts.Stdin,
+		Writer:   a.opts.Stdout,
+		Logger:   a.logger,
+		Handlers: reg.Handlers(),
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
 			a.mu.Lock()
 			a.ws = workspaceclient.NewPluginClient(p)
+			a.topics = topicsclient.NewPluginClient(p)
+			a.plug = p
 			a.mu.Unlock()
 			dataDir := a.opts.DataDirOverride
 			if dataDir == "" {
@@ -130,11 +209,43 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 			}
 			if err := a.initStorage(ctx, dataDir); err != nil {
 				_, _ = fmt.Fprintf(a.logger, "[%s] failed to open isolated store: %v\n", version.PluginID, err)
+				return
+			}
+			if p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) && p.HasCapability(gatewayplugin.CapabilityTopicsManage) {
+				bgCtx, cancel := context.WithCancel(context.Background())
+				a.mu.Lock()
+				a.bgCancel = cancel
+				a.mu.Unlock()
+				go a.startTopicLifecycleLoop(bgCtx, p)
+			}
+			if p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) && p.HasCapability(gatewayplugin.CapabilityTriggersManage) {
+				if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
+					"source": gatewayplugin.TriggersEventSource,
+				}); err != nil {
+					_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.TriggersEventSource, err)
+				}
 			}
 		},
 		OnShutdown: func(_ context.Context) error {
 			return a.closeStorage()
 		},
+	}
+}
+
+func (a *App) startTopicLifecycleLoop(ctx context.Context, p *gatewayplugin.Plugin) {
+	if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
+		"source": gatewayplugin.EventSourceGatewayTopics,
+	}); err != nil {
+		if ctx.Err() == nil {
+			_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.EventSourceGatewayTopics, err)
+		}
+	}
+	mgr, err := a.ExecutionManager()
+	if err != nil {
+		return
+	}
+	if _, err := mgr.Reconcile(ctx); err != nil && ctx.Err() == nil {
+		_, _ = fmt.Fprintf(a.logger, "[%s] startup reconcile failed: %v\n", version.PluginID, err)
 	}
 }
 

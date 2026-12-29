@@ -9,6 +9,7 @@ import {
   resolveActivePluginMcpTools,
   type PluginToolSource,
   type PluginToolsView,
+  type TopicToolBinding,
 } from './plugin-tools.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
@@ -37,6 +38,8 @@ export interface SessionActionContext {
   readonly agent: string;
   readonly host?: string;
   readonly cwd?: string;
+  readonly session?: string;
+  readonly turn?: number;
 }
 
 export interface SessionActionCallInput {
@@ -56,6 +59,7 @@ export interface SessionActionPluginDecl {
 export interface PluginSessionActionsOptions {
   readonly eventBus?: PluginEventBus;
   readonly redact?: (text: string) => string;
+  readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
 }
 
 export function createSessionsActionsCapability(): PluginCapabilitySpec {
@@ -69,8 +73,8 @@ export function registerSessionsActionsCapability(registry: PluginCapabilityRegi
   registry.register(createSessionsActionsCapability());
 }
 
-function buildWireContext(ctx: SessionActionContext): Record<string, string> {
-  const wire: Record<string, string> = {
+function buildWireContext(ctx: SessionActionContext): Record<string, string | number> {
+  const wire: Record<string, string | number> = {
     conversation: ctx.conversation,
     platform: ctx.platform,
     agent: ctx.agent,
@@ -78,6 +82,8 @@ function buildWireContext(ctx: SessionActionContext): Record<string, string> {
   if (ctx.topic !== undefined) wire.topic = ctx.topic;
   if (ctx.host !== undefined) wire.host = ctx.host;
   if (ctx.cwd !== undefined) wire.cwd = ctx.cwd;
+  if (ctx.session !== undefined) wire.session = ctx.session;
+  if (ctx.turn !== undefined) wire.turn = ctx.turn;
   return wire;
 }
 
@@ -114,6 +120,7 @@ function clampTimeoutMs(timeoutMs: number | undefined): number {
 export class PluginSessionActions {
   private readonly eventBus: PluginEventBus | undefined;
   private readonly redact: (text: string) => string;
+  private readonly getTopicBinding: ((conversationId: string) => TopicToolBinding | undefined) | undefined;
   private configuredPlugins: SessionActionPluginDecl[] = [];
   private readonly declaredActions = new Map<string, ReadonlySet<string>>();
   private readonly sessions = new Map<string, PluginSession>();
@@ -124,6 +131,7 @@ export class PluginSessionActions {
   constructor(options: PluginSessionActionsOptions = {}) {
     this.eventBus = options.eventBus;
     this.redact = options.redact ?? secrets.redact;
+    this.getTopicBinding = options.getTopicBinding;
     if (this.eventBus) {
       this.eventBus.registerSource({
         name: CONVERSATIONS_EVENT_SOURCE,
@@ -193,8 +201,33 @@ export class PluginSessionActions {
     return session !== undefined && !session.closed;
   }
 
-  listMcpTools(): PluginMcpToolDescriptor[] {
-    return resolveActivePluginMcpTools(this.buildToolSources());
+  listMcpTools(conversationId?: string): PluginMcpToolDescriptor[] {
+    const binding = conversationId ? this.getTopicBinding?.(conversationId) : undefined;
+    return resolveActivePluginMcpTools(this.buildToolSources(), binding);
+  }
+
+  validateDeclaredTools(
+    pluginId: string,
+    toolNames: readonly string[]
+  ): { ok: true; tools: string[] } | { ok: false; error: string } {
+    const plugin = this.configuredPlugins.find((p) => p.id === pluginId);
+    const declared = new Set((plugin?.manifest.contributes?.tools ?? []).map((t) => t.name));
+    const normalized: string[] = [];
+    const seen = new Set<string>();
+    for (const rawName of toolNames) {
+      const name = rawName.trim();
+      if (!name || !declared.has(name)) {
+        return {
+          ok: false,
+          error: `plugin "${pluginId}" does not declare tool "${rawName}"`,
+        };
+      }
+      if (!seen.has(name)) {
+        seen.add(name);
+        normalized.push(name);
+      }
+    }
+    return { ok: true, tools: normalized };
   }
 
   viewTools(pluginId: string): PluginToolsView | undefined {
@@ -233,6 +266,14 @@ export class PluginSessionActions {
         ok: false,
         code: 'action_not_found',
         error: `plugin "${input.pluginId}" does not declare session action "${input.action}"`,
+      };
+    }
+
+    if (!this.isActionAllowedForConversation(input.pluginId, input.action, input.context.conversation)) {
+      return {
+        ok: false,
+        code: 'action_not_found',
+        error: `plugin "${input.pluginId}" action "${input.action}" is not bound to this conversation`,
       };
     }
 
@@ -325,6 +366,21 @@ export class PluginSessionActions {
     if (!this.hasSessionActions(pluginId)) return false;
     if (this.interactedByPlugin.get(pluginId)?.has(event.object)) return true;
     return this.endedAudiences.get(event.object)?.has(pluginId) ?? false;
+  }
+
+  private isActionAllowedForConversation(
+    pluginId: string,
+    action: string,
+    conversationId: string
+  ): boolean {
+    const plugin = this.configuredPlugins.find((p) => p.id === pluginId);
+    const matchingTools = (plugin?.manifest.contributes?.tools ?? []).filter((t) => t.action === action);
+    if (matchingTools.length === 0) return true;
+    if (matchingTools.some((t) => t.scope !== 'bound')) return true;
+    const binding = this.getTopicBinding?.(conversationId);
+    if (!binding || binding.pluginId !== pluginId || !binding.tools?.length) return false;
+    const boundSet = new Set(binding.tools);
+    return matchingTools.some((t) => boundSet.has(t.name));
   }
 
   private buildSnapshot(object: string, pluginId: string | undefined): Record<string, unknown> {

@@ -92,8 +92,13 @@ export interface ManagedTopicRecord {
   readonly key: string;
   readonly role: ManagedTopicRole;
   readonly parentTopicId?: string;
+  readonly grantId?: string;
+  readonly scopeId?: string;
+  readonly purpose?: string;
+  readonly host?: string;
   readonly pinned?: boolean;
   readonly createdAt: number;
+  readonly tools?: readonly string[];
   readonly control?: ManagedTopicControlState;
 }
 
@@ -478,6 +483,25 @@ export class ConversationStore {
   }
 
   /** Locate a persisted managed conversation by `(pluginId, key)`. */
+  /** Replace bound plugin tool names on a managed conversation owned by `pluginId`. */
+  setManagedTools(key: string, pluginId: string, tools: readonly string[]): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed || existing.managed.pluginId !== pluginId) {
+      return false;
+    }
+    const normalized: string[] = [];
+    const seen = new Set<string>();
+    for (const name of tools) {
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      normalized.push(name);
+    }
+    const { tools: _prev, ...rest } = existing.managed;
+    existing.managed = normalized.length > 0 ? { ...rest, tools: normalized } : rest;
+    this.write();
+    return true;
+  }
+
   findManaged(
     pluginId: string,
     managedKey: string
@@ -641,6 +665,10 @@ function toRecord(v: unknown): ConversationRecord | null {
   };
 }
 
+function optStr(v: unknown): string | undefined {
+  return typeof v === 'string' && v ? v : undefined;
+}
+
 function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (!v || typeof v !== 'object') return {};
   const o = v as {
@@ -648,26 +676,67 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     key?: unknown;
     role?: unknown;
     parentTopicId?: unknown;
+    grantId?: unknown;
+    scopeId?: unknown;
+    purpose?: unknown;
+    host?: unknown;
     pinned?: unknown;
     createdAt?: unknown;
+    tools?: unknown;
     control?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
   if (typeof o.key !== 'string' || !o.key) return {};
   if (o.role !== 'primary' && o.role !== 'work') return {};
   if (typeof o.createdAt !== 'number' || !Number.isFinite(o.createdAt)) return {};
+  const tools = managedToolsField(o.tools);
   const control = managedControlField(o.control);
   return {
     managed: {
       pluginId: o.pluginId,
       key: o.key,
       role: o.role,
-      ...(typeof o.parentTopicId === 'string' && o.parentTopicId ? { parentTopicId: o.parentTopicId } : {}),
+      ...managedMetaFields(o),
       ...(o.pinned === true ? { pinned: true } : {}),
       createdAt: o.createdAt,
+      ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),
     },
   };
+}
+
+function managedMetaFields(o: {
+  parentTopicId?: unknown;
+  grantId?: unknown;
+  scopeId?: unknown;
+  purpose?: unknown;
+  host?: unknown;
+}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host'> {
+  const parentTopicId = optStr(o.parentTopicId);
+  const grantId = optStr(o.grantId);
+  const scopeId = optStr(o.scopeId);
+  const purpose = optStr(o.purpose);
+  const host = optStr(o.host);
+  return {
+    ...(parentTopicId ? { parentTopicId } : {}),
+    ...(grantId ? { grantId } : {}),
+    ...(scopeId ? { scopeId } : {}),
+    ...(purpose ? { purpose } : {}),
+    ...(host ? { host } : {}),
+  };
+}
+
+function managedToolsField(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const tools: string[] = [];
+  for (const item of v) {
+    if (typeof item === 'string' && item && !seen.has(item)) {
+      seen.add(item);
+      tools.push(item);
+    }
+  }
+  return tools;
 }
 
 function managedControlField(v: unknown): ManagedTopicControlState | undefined {

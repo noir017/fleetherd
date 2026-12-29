@@ -59,6 +59,10 @@ function runGo() {
 
   runStep('test:sdk-go', 'examples/gateway-collab-go', 'go', ['vet', './...'], cgoOff);
   runStep('test:sdk-go', 'examples/gateway-collab-go', 'go', ['build', '-o', 'bin/collab-go', '.'], cgoOff);
+
+  runStep('test:sdk-go', 'examples/gateway-webview', 'go', ['vet', './...'], cgoOff);
+  runStep('test:sdk-go', 'examples/gateway-webview', 'go', ['test', '-count=1', './...'], cgoOff);
+  runStep('test:sdk-go', 'examples/gateway-webview', 'go', ['build', '-o', 'bin/webview-demo-go', '.'], cgoOff);
 }
 
 function runTs() {
@@ -76,6 +80,15 @@ function runTs() {
   runStep('test:sdk-ts', 'examples/gateway-collab-typescript', npmBin, ['ci']);
   runStep('test:sdk-ts', 'examples/gateway-collab-typescript', npmBin, ['run', 'build']);
   runStep('test:sdk-ts', 'examples/gateway-collab-typescript', npmBin, ['run', 'typecheck']);
+
+  runStep('test:sdk-ts', 'sdk/webview', npmBin, ['ci']);
+  runStep('test:sdk-ts', 'sdk/webview', npmBin, ['run', 'build']);
+  runStep('test:sdk-ts', 'sdk/webview', npmBin, ['run', 'typecheck']);
+  runStep('test:sdk-ts', 'sdk/webview', npmBin, ['test']);
+
+  runStep('test:sdk-ts', 'examples/gateway-webview/web', npmBin, ['ci']);
+  runStep('test:sdk-ts', 'examples/gateway-webview/web', npmBin, ['run', 'typecheck']);
+  runStep('test:sdk-ts', 'examples/gateway-webview/web', npmBin, ['run', 'build']);
 }
 
 function buildExamples() {
@@ -89,6 +102,12 @@ function buildExamples() {
   runStep('build-examples', 'examples/gateway-typescript', npmBin, ['run', 'build']);
   runStep('build-examples', 'examples/gateway-collab-typescript', npmBin, ['ci']);
   runStep('build-examples', 'examples/gateway-collab-typescript', npmBin, ['run', 'build']);
+
+  runStep('build-examples', 'sdk/webview', npmBin, ['ci']);
+  runStep('build-examples', 'sdk/webview', npmBin, ['run', 'build']);
+  runStep('build-examples', 'examples/gateway-webview/web', npmBin, ['ci']);
+  runStep('build-examples', 'examples/gateway-webview/web', npmBin, ['run', 'build']);
+  runStep('build-examples', 'examples/gateway-webview', 'go', ['build', '-o', 'bin/webview-demo-go', '.'], { CGO_ENABLED: '0' });
 }
 
 function printPluginFailureHint() {

@@ -207,3 +207,40 @@ test('Plugin.handleSessionAction dispatches sessions.call, forwards cancellation
   h.close();
   await runPromise;
 });
+
+test('parseSessionCallRequest parses session and turn fields from bound-tool fixture', () => {
+  const fixture = JSON.parse(fs.readFileSync(PAYLOAD_FIXTURE, 'utf8')) as {
+    sessionsCallBoundRequest: { params: unknown };
+  };
+  const parsed = parseSessionCallRequest(fixture.sessionsCallBoundRequest.params);
+  assert.equal(parsed.action, 'submit_result');
+  assert.deepEqual(parsed.params, { status: 'passed' });
+  assert.deepEqual(parsed.context, {
+    conversation: 'web:t:main:th-101',
+    platform: 'web',
+    topic: 'th-101',
+    agent: 'worker-a',
+    cwd: '/tmp/demo-repo',
+    session: 'acp-sess-101',
+    turn: 2,
+  });
+
+  assert.throws(
+    () =>
+      parseSessionCallRequest({
+        action: 'submit_result',
+        params: {},
+        context: { conversation: 'web:t:main:th-101', platform: 'web', agent: 'worker-a', turn: 0 },
+      }),
+    (err: unknown) => err instanceof ProtocolError && err.code === ERROR_CODES.INVALID_PARAMS
+  );
+  assert.throws(
+    () =>
+      parseSessionCallRequest({
+        action: 'submit_result',
+        params: {},
+        context: { conversation: 'web:t:main:th-101', platform: 'web', agent: 'worker-a', session: '' },
+      }),
+    (err: unknown) => err instanceof ProtocolError && err.code === ERROR_CODES.INVALID_PARAMS
+  );
+});

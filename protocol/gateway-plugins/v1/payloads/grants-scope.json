@@ -1,0 +1,97 @@
+{
+  "capability": "grants.scope",
+  "eventSource": "gateway.grants",
+  "methods": {
+    "grants.request": {
+      "request": {
+        "operationId": "op-grant-start-1",
+        "scopeId": "workflow-42",
+        "title": "Nightly backlog run",
+        "summary": "Execute and review approved tasks in repo",
+        "host": "local",
+        "roots": ["/tmp/sample-repo"],
+        "agents": ["coder-a", "reviewer-a"],
+        "purposes": ["execute", "review"],
+        "commands": {
+          "prepare": ["npm ci"],
+          "check": ["npm test"],
+          "post": ["git status --short"]
+        }
+      },
+      "response": {
+        "grant": {
+          "grantId": "grant_01",
+          "pluginId": "sample-plugin",
+          "scopeId": "workflow-42",
+          "host": "local",
+          "roots": ["/tmp/sample-repo"],
+          "agents": ["coder-a", "reviewer-a"],
+          "purposes": ["execute", "review"],
+          "commandHashes": {
+            "prepare": ["a1b2c3"],
+            "check": ["d4e5f6"],
+            "post": ["098765"]
+          },
+          "approvedBy": "human",
+          "createdAt": 1767000000000,
+          "updatedAt": 1767000000000
+        }
+      }
+    },
+    "grants.get": {
+      "request": {
+        "grantId": "grant_01"
+      },
+      "response": {
+        "grant": {
+          "grantId": "grant_01",
+          "pluginId": "sample-plugin",
+          "scopeId": "workflow-42",
+          "host": "local",
+          "roots": ["/tmp/sample-repo"],
+          "agents": ["coder-a", "reviewer-a"],
+          "purposes": ["execute", "review"],
+          "commandHashes": {
+            "prepare": ["a1b2c3"],
+            "check": ["d4e5f6"],
+            "post": ["098765"]
+          },
+          "approvedBy": "human",
+          "createdAt": 1767000000000,
+          "updatedAt": 1767000000000
+        }
+      }
+    },
+    "grants.list": {
+      "request": {
+        "scopeId": "workflow-42",
+        "includeRevoked": false
+      },
+      "response": {
+        "grants": []
+      }
+    },
+    "grants.revoke": {
+      "request": {
+        "operationId": "op-grant-revoke-1",
+        "grantId": "grant_01"
+      },
+      "response": {
+        "grantId": "grant_01",
+        "revoked": true
+      }
+    }
+  },
+  "events": {
+    "grant.approved": {
+      "source": "gateway.grants",
+      "object": "grant_01",
+      "type": "grant.approved"
+    },
+    "grant.revoked": {
+      "source": "gateway.grants",
+      "object": "grant_01",
+      "type": "grant.revoked"
+    }
+  }
+}

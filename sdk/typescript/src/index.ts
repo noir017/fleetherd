@@ -227,6 +227,7 @@ export {
   listTopics,
   openWorkSession,
   sendTopicMessage,
+  setTopicTools,
   controlTopic,
   pauseAllTopics,
   resumeAllTopics,
@@ -246,6 +247,8 @@ export {
   type OpenWorkSessionResult,
   type SendTopicMessageParams,
   type SendTopicMessageResult,
+  type SetTopicToolsParams,
+  type SetTopicToolsResult,
   type TopicInboundMessage,
   type TopicRpcCaller,
   type TopicSummary,
@@ -262,6 +265,28 @@ export {
   type ResetTopicSessionParams,
   type ResetTopicSessionResult,
 } from './topics.js';
+
+export {
+  GRANTS_EVENT_SOURCE,
+  GRANTS_METHODS,
+  GRANTS_SCOPE_CAPABILITY,
+  GRANT_EVENT_TYPES,
+  getScopeGrant,
+  listScopeGrants,
+  requestScopeGrant,
+  revokeScopeGrant,
+  type GetScopeGrantParams,
+  type GetScopeGrantResult,
+  type GrantRpcCaller,
+  type ListScopeGrantsParams,
+  type ListScopeGrantsResult,
+  type RequestScopeGrantParams,
+  type RequestScopeGrantResult,
+  type RevokeScopeGrantParams,
+  type RevokeScopeGrantResult,
+  type ScopeGrant,
+  type ScopeGrantCommands,
+} from './grants.js';
 
 export {
   TRIGGERS_EVENT_SOURCE,
@@ -306,3 +331,15 @@ export {
   type UIActionRequest,
   type UIActionResponse,
 } from './entries.js';
+
+export {
+  DataChannelError,
+  HOSTS_FORWARD_CAPABILITY,
+  HOSTS_OPEN_METHOD,
+  dialDataChannel,
+  openHostForward,
+  type DataChannelDialOptions,
+  type HostForwardClient,
+  type HostsOpenParams,
+  type HostsOpenResult,
+} from './hosts.js';

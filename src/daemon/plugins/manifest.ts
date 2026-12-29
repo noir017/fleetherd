@@ -678,6 +678,7 @@ export const GatewayPluginToolSchema = z
       .refine((s) => s.trim().length > 0, 'tool description must not be blank'),
     action: SessionActionIdSchema,
     inputSchema: GatewayPluginToolInputSchema,
+    scope: z.enum(['all', 'bound']).optional(),
   })
   .strict();
 

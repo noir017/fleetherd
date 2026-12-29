@@ -150,6 +150,8 @@ type Plugin struct {
 	config             json.RawMessage
 	dataDir            string
 	hasDataDir         bool
+	dataSocket         string
+	hasDataSocket      bool
 	grantedCaps        []string
 	grantedSet         map[string]bool
 	handlers           map[string]Handler
@@ -357,6 +359,18 @@ func (p *Plugin) DataDir() (string, bool) {
 	return p.dataDir, true
 }
 
+// DataSocket returns the per-plugin Unix domain socket path supplied in protocol.initialize
+// for out-of-band binary data channels (e.g. hosts.forward, views.stream).
+// It returns ("", false) when an older gateway did not provide dataSocket or before handshake completes.
+func (p *Plugin) DataSocket() (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.hasDataSocket {
+		return "", false
+	}
+	return p.dataSocket, true
+}
+
 type readEvent struct {
 	msg Message
 	err error
@@ -481,7 +495,6 @@ func (p *Plugin) closeConnection(reason StopReason, err error) RunResult {
 	}
 	p.closed = true
 	p.stopReason = reason
-	shutdownAck := p.shutdownAck
 
 	pendingOut := make([]*outgoingCall, 0, len(p.outgoing))
 	for _, call := range p.outgoing {
@@ -510,6 +523,10 @@ func (p *Plugin) closeConnection(reason StopReason, err error) RunResult {
 	p.startShutdownHook()
 	p.waitShutdownBounded()
 	p.shutdownCancel()
+
+	p.mu.Lock()
+	shutdownAck := p.shutdownAck
+	p.mu.Unlock()
 
 	return RunResult{
 		Reason:               reason,
@@ -651,15 +668,21 @@ func (p *Plugin) runShutdownHook(hook func(context.Context) error) {
 }
 
 func (p *Plugin) waitShutdownBounded() {
+	done := make(chan struct{})
+	go func() {
+		<-p.shutdownDone
+		p.shutdownRespWG.Wait()
+		close(done)
+	}()
 	select {
-	case <-p.shutdownDone:
+	case <-done:
 		return
 	default:
 	}
 	graceTimer := p.clk.NewTimer(p.shutdownGraceTimeout)
 	defer graceTimer.Stop()
 	select {
-	case <-p.shutdownDone:
+	case <-done:
 	case <-graceTimer.C():
 		p.shutdownCancel()
 		p.logfOnExit("shutdown hook grace timeout (%s) exceeded; exiting", p.shutdownGraceTimeout)
@@ -853,6 +876,8 @@ func (p *Plugin) handleInitialize(msg Message, initialized, initAnswered bool) (
 	p.config = parsed.config
 	p.dataDir = parsed.dataDir
 	p.hasDataDir = parsed.hasDataDir
+	p.dataSocket = parsed.dataSocket
+	p.hasDataSocket = parsed.hasDataSocket
 	p.mu.Unlock()
 
 	resultBytes, err := json.Marshal(struct {

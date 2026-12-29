@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { configDir } from '../../config/load.js';
 import { secrets } from '../../config/redact.js';
 import type { Config } from '../../config/schema.js';
 import { defaultConfigDir } from '../../legacy-name.js';
 import { packageVersion } from '../../remote/binaries.js';
+import type { RemoteHost } from '../../remote/host.js';
 import {
   createPluginCapabilityRegistry,
   type PluginCapabilityRegistry,
@@ -60,6 +62,7 @@ import {
 } from './service-calls.js';
 import {
   PluginTriggerManager,
+  TRIGGERS_EVENT_SOURCE,
   registerTriggersManageCapability,
 } from './triggers.js';
 import {
@@ -73,8 +76,12 @@ import {
 import type { PluginSession } from './session.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
 import type { PluginCallResult } from '../../ipc/protocol.js';
-import type { PluginToolsView } from './plugin-tools.js';
+import { PluginDataChannelServer } from './data-channel.js';
+import { PluginHostForwardManager } from './host-forward.js';
+import { PLUGIN_DATA_DIR_NAME } from './storage.js';
+import type { PluginToolsView, TopicToolBinding } from './plugin-tools.js';
 import {
+  CONVERSATIONS_EVENT_SOURCE,
   PluginSessionActions,
   registerSessionsActionsCapability,
   type ConversationEndReason,
@@ -90,6 +97,7 @@ import {
 } from './settings.js';
 import {
   PluginServiceCatalog,
+  SERVICES_EVENT_SOURCE,
   registerServicesDiscoverCapability,
   type PluginServiceRuntimeStatus,
   type PluginServicesView,
@@ -108,6 +116,20 @@ import {
   registerWorkspaceExecCapability,
   registerWorkspaceFilesCapability,
 } from './workspace.js';
+import {
+  GRANTS_EVENT_SOURCE,
+  PluginScopeGrantManager,
+  registerGrantsScopeCapability,
+} from './scope-grants.js';
+
+export const BUILTIN_EVENT_SOURCES: readonly string[] = Object.freeze(
+  [
+    CONVERSATIONS_EVENT_SOURCE,
+    GRANTS_EVENT_SOURCE,
+    SERVICES_EVENT_SOURCE,
+    TRIGGERS_EVENT_SOURCE,
+  ].sort(),
+);
 
 export type GatewayPluginState =
   | 'starting'
@@ -174,14 +196,28 @@ export interface GatewayPluginSupervisorOptions {
   readonly serviceCatalog?: PluginServiceCatalog;
   readonly serviceCaller?: PluginServiceCaller;
   readonly serviceEvents?: PluginServiceEvents;
-  readonly workspaceService?: PluginWorkspaceService;
   readonly sessionActions?: PluginSessionActions;
+  readonly workspaceService?: PluginWorkspaceService;
+  readonly scopeGrants?: PluginScopeGrantManager;
+  readonly createScopeGrants?: (ctx: {
+    readonly workspace: PluginWorkspaceService;
+    readonly eventBus: PluginEventBus;
+  }) => PluginScopeGrantManager;
   readonly topics?: PluginTopicManager;
+  readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
   readonly createTopics?: (ctx: {
     readonly eventBus: PluginEventBus;
     readonly isPluginReady: (pluginId: string) => boolean;
+    readonly scopeGrants: PluginScopeGrantManager;
+    readonly validateTools: (
+      pluginId: string,
+      tools: readonly string[]
+    ) => { ok: true; tools: string[] } | { ok: false; error: string };
   }) => PluginTopicManager;
   readonly triggers?: PluginTriggerManager;
+  readonly dataChannels?: PluginDataChannelServer;
+  readonly hostForwards?: PluginHostForwardManager;
+  readonly getRemoteHost?: (hostId: string) => RemoteHost | undefined;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
   readonly clock?: PluginLauncherClock;
@@ -481,10 +517,13 @@ export class GatewayPluginSupervisor {
   private readonly viewManager: PluginViewManager;
   private readonly entryManager: PluginEntryManager;
   private readonly entriesListeners = new Set<() => void>();
-  private readonly workspaceService: PluginWorkspaceService;
   private readonly sessionActionsManager: PluginSessionActions;
+  private readonly workspaceService: PluginWorkspaceService;
+  private readonly scopeGrantManager: PluginScopeGrantManager;
   private readonly topicManager: PluginTopicManager | undefined;
   private readonly triggerManager: PluginTriggerManager;
+  private readonly dataChannelServer: PluginDataChannelServer;
+  private readonly hostForwardManager: PluginHostForwardManager;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -557,7 +596,10 @@ export class GatewayPluginSupervisor {
           : {}),
         deliverChanged: (pluginId, params, timeoutMs) =>
           this.deliverSettingsChanged(pluginId, params, timeoutMs),
+        onValuesChanged: (pluginId) => this.hostForwardManager.handleSettingsChanged(pluginId),
       });
+    this.workspaceService = this.initWorkspaceService(options);
+    this.scopeGrantManager = this.initScopeGrants(options);
     const services = this.initServiceSubsystems(options);
     this.serviceCatalog = services.catalog;
     this.serviceCaller = services.caller;
@@ -576,10 +618,25 @@ export class GatewayPluginSupervisor {
         this.topicManager?.isOwnedBy(pluginId, conversation) === true,
       onChange: () => this.emitEntriesChanged(),
     });
-    this.workspaceService = this.initWorkspaceService(options);
     this.sessionActionsManager = services.sessionActions;
     this.topicManager = services.topics;
     this.triggerManager = this.initTriggerManager(options.triggers);
+    this.dataChannelServer =
+      options.dataChannels ??
+      new PluginDataChannelServer({
+        dataBaseDir: path.join(this.dataBaseDir, PLUGIN_DATA_DIR_NAME),
+        clock: this.clock,
+        onLog: (msg) => this.safeLog(msg),
+      });
+    this.hostForwardManager =
+      options.hostForwards ??
+      new PluginHostForwardManager({
+        settings: this.settingsStore,
+        dataChannels: this.dataChannelServer,
+        getRemoteHost: (hostId) => this.options.getRemoteHost?.(hostId),
+        clock: this.clock,
+        onLog: (msg) => this.safeLog(msg),
+      });
     this.registry = this.initRegistry(options.registry);
   }
 
@@ -633,14 +690,38 @@ export class GatewayPluginSupervisor {
       new PluginSessionActions({
         eventBus: this.eventBus,
         redact: this.redact,
+        ...(options.getTopicBinding ? { getTopicBinding: options.getTopicBinding } : {}),
       });
     const topics =
       options.topics ??
       options.createTopics?.({
         eventBus: this.eventBus,
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+        scopeGrants: this.scopeGrantManager,
+        validateTools: (pluginId, tools) => sessionActions.validateDeclaredTools(pluginId, tools),
       });
     return { catalog, caller, events, sessionActions, topics };
+  }
+
+  private initScopeGrants(options: GatewayPluginSupervisorOptions): PluginScopeGrantManager {
+    return (
+      options.scopeGrants ??
+      options.createScopeGrants?.({
+        workspace: this.workspaceService,
+        eventBus: this.eventBus,
+      }) ??
+      new PluginScopeGrantManager({
+        workspace: this.workspaceService,
+        eventBus: this.eventBus,
+        clock: {
+          now: () => this.clock.now(),
+          schedule: (fn, ms) => {
+            const timer = this.clock.setTimeout(fn, ms);
+            return () => this.clock.clearTimeout(timer);
+          },
+        },
+      })
+    );
   }
 
   private initWorkspaceService(options: GatewayPluginSupervisorOptions): PluginWorkspaceService {
@@ -670,10 +751,12 @@ export class GatewayPluginSupervisor {
     registerWorkspaceFilesCapability(registry, this.workspaceService);
     registerWorkspaceExecCapability(registry, this.workspaceService);
     registerSessionsActionsCapability(registry);
+    registerGrantsScopeCapability(registry, this.scopeGrantManager);
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
     }
     registerTriggersManageCapability(registry, this.triggerManager);
+    this.hostForwardManager.registerOn(registry);
     return registry;
   }
 
@@ -814,6 +897,14 @@ export class GatewayPluginSupervisor {
     return this.workspaceService;
   }
 
+  dataChannels(): PluginDataChannelServer {
+    return this.dataChannelServer;
+  }
+
+  hostForwards(): PluginHostForwardManager {
+    return this.hostForwardManager;
+  }
+
   sessionActions(): PluginSessionActions {
     return this.sessionActionsManager;
   }
@@ -822,8 +913,8 @@ export class GatewayPluginSupervisor {
     return this.sessionActionsManager.call(input);
   }
 
-  listMcpTools(): PluginMcpToolDescriptor[] {
-    return this.sessionActionsManager.listMcpTools();
+  listMcpTools(conversationId?: string): PluginMcpToolDescriptor[] {
+    return this.sessionActionsManager.listMcpTools(conversationId);
   }
 
   viewTools(pluginId: string): PluginToolsView | undefined {
@@ -833,6 +924,10 @@ export class GatewayPluginSupervisor {
   notifyConversationEnded(conversation: string, reason: ConversationEndReason = 'ended'): void {
     this.sessionActionsManager.notifyConversationEnded(conversation, reason);
     this.entryManager.clearConversation(conversation);
+  }
+
+  scopeGrants(): PluginScopeGrantManager {
+    return this.scopeGrantManager;
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -959,11 +1054,13 @@ export class GatewayPluginSupervisor {
     this.pendingDesired = undefined;
     this.cancelAllRetryTimers();
     this.topicManager?.dispose();
+    this.scopeGrantManager.dispose();
     this.triggerManager.stop();
+    this.hostForwardManager.closeAll('gateway_shutdown');
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {
       this.logStore.flush();
-      this.stopPromise = Promise.resolve();
+      this.stopPromise = this.dataChannelServer.closeAll();
       return this.stopPromise;
     }
 
@@ -980,6 +1077,8 @@ export class GatewayPluginSupervisor {
     if (this.active.size > 0) {
       await this.stopAllActive('gateway shutdown');
     }
+    this.hostForwardManager.closeAll('gateway_shutdown');
+    await this.dataChannelServer.closeAll();
     this.viewManager.dispose();
     this.logStore.flush();
   }
@@ -1248,10 +1347,12 @@ export class GatewayPluginSupervisor {
     this.terminal.delete(plugin.id);
 
     let dataDir: string;
+    let dataSocket: string;
     try {
       dataDir = ensurePluginFilesDir(this.dataBaseDir, plugin.id);
       this.kvStore.cleanupTempFiles(plugin.id);
       this.operationLedger.cleanupTempFiles(plugin.id);
+      dataSocket = this.dataChannelServer.startPluginSocket(plugin.id);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       const reason = sanitizePluginReason(
@@ -1272,6 +1373,7 @@ export class GatewayPluginSupervisor {
       registry: this.registry,
       config: initialConfig,
       dataDir,
+      dataSocket,
       clock: this.clock,
       ...(this.options.timeouts ? { timeouts: this.options.timeouts } : {}),
       redact: this.redact,
@@ -1303,6 +1405,8 @@ export class GatewayPluginSupervisor {
     proc.onClosed(() => {
       this.cleanupActiveTimers(active);
       this.settingsStore.clearDeliveredState(plugin.id);
+      this.hostForwardManager.closePlugin(plugin.id);
+      void this.dataChannelServer.closePlugin(plugin.id);
       if (proc.session) {
         this.eventBus.detachSession(proc.session);
         this.sessionActionsManager.detachSession(plugin.id, proc.session);
