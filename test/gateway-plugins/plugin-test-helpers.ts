@@ -9,6 +9,7 @@ import {
   type DaemonPluginOption,
   type GatewayHandle,
 } from '../e2e/webui/harness.js';
+import { ensureExamplePlugins } from './ensure-artifacts.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(THIS_DIR, '../..');
@@ -81,23 +82,9 @@ export interface WebuiPluginClient {
   }): Promise<{ status: number; body: Record<string, unknown> }>;
 }
 
-/** Fail loudly when example artifacts have not been compiled yet (never skip or pass silently). */
+/** Ensure all gateway plugin example artifacts are built for the current host arch and up to date. */
 export function assertBuiltExamples(): void {
-  const missing: string[] = [];
-  if (!fs.existsSync(GO_EXAMPLE_BIN)) missing.push('examples/gateway-go/bin/echo-go');
-  if (!fs.existsSync(TS_SDK_ENTRY)) missing.push('sdk/typescript/dist/index.js');
-  if (!fs.existsSync(TS_EXAMPLE_ENTRY)) missing.push('examples/gateway-typescript/dist/index.js');
-  if (!fs.existsSync(GO_COLLAB_BIN)) missing.push('examples/gateway-collab-go/bin/collab-go');
-  if (!fs.existsSync(TS_COLLAB_ENTRY)) missing.push('examples/gateway-collab-typescript/dist/index.js');
-  if (missing.length > 0) {
-    throw new Error(
-      [
-        `Gateway plugin example artifacts are missing: ${missing.join(', ')}.`,
-        'Build them first with: node scripts/test-sdk.mjs build-examples',
-        'Or run the full regression entrypoint: npm run test:plugins',
-      ].join('\n')
-    );
-  }
+  ensureExamplePlugins();
 }
 
 export function createSettingsProbePlugin(tmpRoot: string, id: string): { dir: string; entryPath: string } {
@@ -183,8 +170,48 @@ export function createDisabledProbePlugin(tmpRoot: string, id: string): { dir: s
   return { dir, entryPath };
 }
 
+function readLinuxProcTable(): ProcessEntry[] {
+  const out: ProcessEntry[] = [];
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    let statRaw: string;
+    try {
+      statRaw = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
+    } catch {
+      continue;
+    }
+    const closeParen = statRaw.lastIndexOf(')');
+    if (closeParen < 0) continue;
+    const comm = statRaw.slice(statRaw.indexOf('(') + 1, closeParen);
+    const rest = statRaw.slice(closeParen + 2).trim().split(/\s+/);
+    const state = rest[0] ?? '';
+    if (!state || state.startsWith('Z')) continue;
+    const ppid = Number(rest[1]);
+    if (!Number.isInteger(ppid)) continue;
+    let args = comm;
+    try {
+      const cmdRaw = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8');
+      const joined = cmdRaw.split('\0').filter(Boolean).join(' ');
+      if (joined) args = joined;
+    } catch {
+      // kernel thread or exited
+    }
+    out.push({ pid, ppid, stat: state, args });
+  }
+  return out;
+}
+
 export function readProcessTable(): ProcessEntry[] {
-  const raw = execFileSync('ps', ['-eo', 'pid=,ppid=,stat=,args='], { encoding: 'utf8' });
+  let raw: string;
+  try {
+    raw = execFileSync('ps', ['-eo', 'pid=,ppid=,stat=,args='], { encoding: 'utf8' });
+  } catch (err) {
+    if (process.platform === 'linux' && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return readLinuxProcTable();
+    }
+    throw err;
+  }
   const out: ProcessEntry[] = [];
   for (const line of raw.split('\n')) {
     const trimmed = line.trim();

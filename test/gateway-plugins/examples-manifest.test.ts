@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { validateGatewayPluginDir, validateGatewayPluginDirs } from '../../src/daemon/plugins/manifest.js';
+import { ensureExamplePlugins } from './ensure-artifacts.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const goExampleDir = path.join(root, 'examples', 'gateway-go');
@@ -15,23 +15,7 @@ const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf
 
 describe('gateway plugin example manifests', () => {
   beforeAll(() => {
-    const goBin = path.join(goExampleDir, 'bin', 'echo-go');
-    const tsEntry = path.join(tsExampleDir, 'dist', 'index.js');
-    const goCollabBin = path.join(goCollabDir, 'bin', 'collab-go');
-    const tsCollabEntry = path.join(tsCollabDir, 'dist', 'index.js');
-    const goWebviewBin = path.join(goWebviewDir, 'bin', 'webview-demo-go');
-    if (
-      !fs.existsSync(goBin) ||
-      !fs.existsSync(tsEntry) ||
-      !fs.existsSync(goCollabBin) ||
-      !fs.existsSync(tsCollabEntry) ||
-      !fs.existsSync(goWebviewBin)
-    ) {
-      execFileSync(process.execPath, [path.join(root, 'scripts', 'test-sdk.mjs'), 'build-examples'], {
-        cwd: root,
-        stdio: 'inherit',
-      });
-    }
+    ensureExamplePlugins();
   }, 120_000);
 
   it('validates the built echo-go example directory', () => {
@@ -88,6 +72,7 @@ describe('gateway plugin example manifests', () => {
       id: 'board',
       title: 'Live Task Board',
       place: 'page',
+      ui: 1,
     });
   });
 
