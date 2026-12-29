@@ -76,6 +76,11 @@ describe.each([['here', 'local'], ['on a host', 'h1']])('a tree a plugin deletes
     expect(await reasonOf(service.removeTree('p', { workspaceRef: ref, path: 'way/deep' }))).toBe('path_outside_workspace');
     expect(await reasonOf(service.removeTree('p', { workspaceRef: ref, path: '.' }))).toBe('root_target_forbidden');
     expect(await service.removeTree('p', { workspaceRef: ref, path: 'not/there' })).toEqual({ removed: false, files: 0, dirs: 0 });
+    // What a run that was cut off had left of it, under the name it deletes it by.
+    put(path.join(ws, '.fleetherd-gone-job/sub/x'), 'x');
+    fs.symlinkSync(inside, path.join(ws, '.fleetherd-gone-job/in'));
+    await service.removeTree('p', { workspaceRef: ref, path: 'job' });
+    expect(fs.readdirSync(ws).filter((name) => /job/.test(name))).toEqual([]);
     expect(theirs()).toEqual(before);
   });
 

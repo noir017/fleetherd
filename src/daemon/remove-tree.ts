@@ -30,9 +30,11 @@ enter() { cd -P -- "$1" 2>/dev/null && at=$(pwd -P && echo x) && [ "\${at%?x}" =
 /** `DIR NAME OWN`: OWN is `any`, or the inode a directory with a git directory in it must have to be deleted. */
 const REMOVE = `${OPEN_UP}${ENTER}
 [ -e "$1" ] || [ -L "$1" ] || { echo 0 0; exit 0; }
-enter "$1"; n=./$2; own=$3
-there() { [ -e "$n" ] || [ -L "$n" ]; }
-there || { echo 0 0; exit 0; }
+enter "$1"; n=./$2; gone=./.fleetherd-gone-$2; own=$3
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+clear() { for again in 1 2 3; do rm -rf -- "$1" 2>/dev/null; there "$1" || return 0; open_up "$1"; done; return 1; }
+clear "$gone" # Of a run that was cut off.
+there "$n" || { echo 0 0; exit 0; }
 if [ -L "$n" ] || [ ! -d "$n" ]; then rm -f -- "$n" && echo 1 0; exit; fi
 set -f; set -- $(ls -di -- "$n"); set +f
 if [ "$own" != any ] && [ "$own" != "$1" ]; then
@@ -41,9 +43,8 @@ if [ "$own" != any ] && [ "$own" != "$1" ]; then
   [ -z "$g" ] || { printf '%s\\n' "$g"; exit 96; }
 fi
 files=$(find "$n" ! -type d 2>/dev/null | wc -l); dirs=$(find "$n" -type d 2>/dev/null | wc -l)
-rm -rf -- "$n" 2>/dev/null
-there && { open_up "$n"; rm -rf -- "$n" 2>/dev/null; }
-there && { find "$n" ! -type d 2>/dev/null | head -n 3; exit 95; }
+# Under another name, whoever still swaps things in there by their path no longer finds them.
+mv -- "$n" "$gone" && clear "$gone" || { there "$n" || mv -- "$gone" "$n"; find "$n" ! -type d 2>/dev/null | head -n 3; exit 95; }
 echo $files $dirs
 `;
 
