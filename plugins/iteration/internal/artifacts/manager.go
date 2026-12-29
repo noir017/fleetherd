@@ -161,6 +161,16 @@ func (m *Manager) Verify(ctx context.Context, in VerifyInput) (VerifyResult, err
 	if err != nil {
 		return VerifyResult{}, err
 	}
+	if status == store.ArtifactStatusMissing && art.LandedCommit == "" &&
+		(art.Kind == store.ArtifactKindFile || art.Kind == store.ArtifactKindDirectory || art.Kind == store.ArtifactKindGitCommit) {
+		if backfilled, ok, berr := m.BackfillArtifact(ctx, art); berr == nil && ok {
+			art = backfilled
+			status, note, err = m.inspectArtifact(ctx, art)
+			if err != nil {
+				return VerifyResult{}, err
+			}
+		}
+	}
 	updated, err := m.store.UpdateArtifactVerification(ctx, art.RefID, status, note)
 	if err != nil {
 		return VerifyResult{}, err
@@ -374,7 +384,12 @@ func (m *Manager) inspectArtifact(ctx context.Context, art store.TaskArtifact) (
 			return store.ArtifactStatusMissing, "invalid or empty link url", nil
 		}
 		return store.ArtifactStatusVerified, "", nil
+	}
+	if art.LandedCommit != "" {
+		return m.inspectGitBackedArtifact(ctx, art)
+	}
 
+	switch art.Kind {
 	case store.ArtifactKindFile:
 		opened, cleanup, err := m.openWorkspace(ctx, art.Host, art.WorkspaceRoot)
 		if err != nil {

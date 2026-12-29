@@ -17,6 +17,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -829,6 +830,11 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
+	if art.LandedCommit == "" && art.Status == store.ArtifactStatusMissing {
+		if backfilled, ok := a.tryBackfillArtifact(ctx, st, ws, art); ok {
+			art = backfilled
+		}
+	}
 	host := strings.TrimSpace(art.Host)
 	if host == "" {
 		host = "local"
@@ -839,6 +845,19 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 		Root:    art.WorkspaceRoot,
 		GrantID: grantID,
 	})
+	if err != nil && art.LandedCommit == "" {
+		if backfilled, ok := a.tryBackfillArtifact(ctx, st, ws, art); ok {
+			art = backfilled
+			if h := strings.TrimSpace(art.Host); h != "" {
+				host = h
+			}
+			opened, err = ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
+				Host:    host,
+				Root:    art.WorkspaceRoot,
+				GrantID: grantID,
+			})
+		}
+	}
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("open artifact workspace: %v", err), nil)
 	}
@@ -853,6 +872,28 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 	targetRel := art.RelPath
 	if art.Kind == store.ArtifactKindDirectory && subPath != "" {
 		targetRel = path.Join(art.RelPath, subPath)
+	}
+
+	if art.LandedCommit != "" {
+		if entries, isDir, listErr := artifacts.ListGitDir(ctx, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit, targetRel); listErr != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("list git directory: %v", listErr), nil)
+		} else if isDir {
+			return buildDirectoryPreviewResponse(art, host, targetRel, subPath, entries), nil
+		}
+		snap, snapErr := artifacts.OpenGitSnapshot(ctx, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
+		if snapErr != nil {
+			return map[string]any{
+				"refId":    art.RefID,
+				"kind":     art.Kind,
+				"relPath":  targetRel,
+				"host":     host,
+				"missing":  true,
+				"stale":    true,
+				"filename": path.Base(targetRel),
+			}, nil
+		}
+		defer snap.Close(ctx)
+		return a.previewFileFromPath(ctx, ws, opened.WorkspaceRef, host, art, targetRel, subPath, snap.Path(targetRel))
 	}
 
 	stat, err := ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{
@@ -885,48 +926,96 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 		if listErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("list directory: %v", listErr), nil)
 		}
-		type dirEntryView struct {
-			Name        string `json:"name"`
-			SubPath     string `json:"subPath"`
-			Dir         bool   `json:"dir"`
-			PreviewKind string `json:"previewKind"`
+		return buildDirectoryPreviewResponse(art, host, targetRel, subPath, listRes.Entries), nil
+	}
+	return a.previewFileFromStat(ctx, ws, opened.WorkspaceRef, host, art, targetRel, subPath, targetRel, stat)
+}
+
+func buildDirectoryPreviewResponse(
+	art store.TaskArtifact,
+	host, targetRel, subPath string,
+	rawEntries []gatewayplugin.WorkspaceDirEntry,
+) map[string]any {
+	type dirEntryView struct {
+		Name        string `json:"name"`
+		SubPath     string `json:"subPath"`
+		Dir         bool   `json:"dir"`
+		PreviewKind string `json:"previewKind"`
+	}
+	entries := make([]dirEntryView, 0, len(rawEntries))
+	for _, e := range rawEntries {
+		childSub := e.Name
+		if subPath != "" {
+			childSub = path.Join(subPath, e.Name)
 		}
-		entries := make([]dirEntryView, 0, len(listRes.Entries))
-		for _, e := range listRes.Entries {
-			childSub := e.Name
-			if subPath != "" {
-				childSub = path.Join(subPath, e.Name)
-			}
-			pk := "directory"
-			if !e.Dir {
-				pk, _ = classifyArtifactPreview(store.ArtifactKindFile, e.Name)
-			}
-			entries = append(entries, dirEntryView{
-				Name:        e.Name,
-				SubPath:     childSub,
-				Dir:         e.Dir,
-				PreviewKind: pk,
-			})
+		pk := "directory"
+		if !e.Dir {
+			pk, _ = classifyArtifactPreview(store.ArtifactKindFile, e.Name)
 		}
-		sort.Slice(entries, func(i, j int) bool {
-			if entries[i].Dir != entries[j].Dir {
-				return entries[i].Dir
-			}
-			return entries[i].Name < entries[j].Name
+		entries = append(entries, dirEntryView{
+			Name:        e.Name,
+			SubPath:     childSub,
+			Dir:         e.Dir,
+			PreviewKind: pk,
 		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Dir != entries[j].Dir {
+			return entries[i].Dir
+		}
+		return entries[i].Name < entries[j].Name
+	})
+	return map[string]any{
+		"refId":       art.RefID,
+		"kind":        store.ArtifactKindDirectory,
+		"previewKind": "directory",
+		"host":        host,
+		"relPath":     targetRel,
+		"subPath":     subPath,
+		"filename":    path.Base(targetRel),
+		"entries":     entries,
+		"stale":       art.Status != store.ArtifactStatusVerified,
+	}
+}
+
+func (a *App) previewFileFromPath(
+	ctx context.Context,
+	ws workspaceclient.Client,
+	wsRef, host string,
+	art store.TaskArtifact,
+	targetRel, subPath, readPath string,
+) (any, error) {
+	stat, err := ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{
+		WorkspaceRef:  wsRef,
+		Host:          host,
+		Path:          readPath,
+		IncludeSHA256: true,
+	})
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("stat artifact: %v", err), nil)
+	}
+	if !stat.Exists || (stat.Dir != nil && *stat.Dir) {
 		return map[string]any{
-			"refId":       art.RefID,
-			"kind":        store.ArtifactKindDirectory,
-			"previewKind": "directory",
-			"host":        host,
-			"relPath":     targetRel,
-			"subPath":     subPath,
-			"filename":    path.Base(targetRel),
-			"entries":     entries,
-			"stale":       art.Status != store.ArtifactStatusVerified,
+			"refId":    art.RefID,
+			"kind":     art.Kind,
+			"relPath":  targetRel,
+			"host":     host,
+			"missing":  true,
+			"stale":    true,
+			"filename": path.Base(targetRel),
 		}, nil
 	}
+	return a.previewFileFromStat(ctx, ws, wsRef, host, art, targetRel, subPath, readPath, stat)
+}
 
+func (a *App) previewFileFromStat(
+	ctx context.Context,
+	ws workspaceclient.Client,
+	wsRef, host string,
+	art store.TaskArtifact,
+	targetRel, subPath, readPath string,
+	stat gatewayplugin.WorkspaceStatResult,
+) (any, error) {
 	var sizeBytes int64
 	if stat.Size != nil {
 		sizeBytes = *stat.Size
@@ -970,9 +1059,9 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 		encoding = "base64"
 	}
 	readRes, err := ws.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
-		WorkspaceRef: opened.WorkspaceRef,
+		WorkspaceRef: wsRef,
 		Host:         host,
-		Path:         targetRel,
+		Path:         readPath,
 		MaxBytes:     int(maxPreview),
 		Encoding:     encoding,
 	})
@@ -1329,6 +1418,15 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 	if art.Kind == store.ArtifactKindDirectory && subPath == "" {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "subPath is required to download a file inside a directory artifact", nil)
 	}
+	ws, err := a.WorkspaceClient()
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+	}
+	if art.LandedCommit == "" && art.Status == store.ArtifactStatusMissing {
+		if backfilled, ok := a.tryBackfillArtifact(ctx, st, ws, art); ok {
+			art = backfilled
+		}
+	}
 	if art.Status == store.ArtifactStatusMissing || art.Status == store.ArtifactStatusReplaced || art.Status == store.ArtifactStatusNeedsRepair {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "artifact_stale: artifact version is expired or changed", nil)
 	}
@@ -1336,10 +1434,6 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "artifact_stale: requested artifact version is outdated", nil)
 	}
 
-	ws, err := a.WorkspaceClient()
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
-	}
 	host := strings.TrimSpace(art.Host)
 	if host == "" {
 		host = "local"
@@ -1350,12 +1444,29 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 		Root:    art.WorkspaceRoot,
 		GrantID: grantID,
 	})
+	if err != nil && art.LandedCommit == "" {
+		if backfilled, ok := a.tryBackfillArtifact(ctx, st, ws, art); ok {
+			art = backfilled
+			if h := strings.TrimSpace(art.Host); h != "" {
+				host = h
+			}
+			opened, err = ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
+				Host:    host,
+				Root:    art.WorkspaceRoot,
+				GrantID: grantID,
+			})
+		}
+	}
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("open artifact workspace: %v", err), nil)
 	}
 	keepOpen := false
+	var snap *artifacts.GitSnapshot
 	defer func() {
 		if !keepOpen {
+			if snap != nil {
+				snap.Close(ctx)
+			}
 			_, _ = ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: opened.WorkspaceRef, Host: host})
 		}
 	}()
@@ -1364,10 +1475,19 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 	if art.Kind == store.ArtifactKindDirectory {
 		targetRel = path.Join(art.RelPath, subPath)
 	}
+	readPath := targetRel
+	if art.LandedCommit != "" {
+		var snapErr error
+		snap, snapErr = artifacts.OpenGitSnapshot(ctx, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
+		if snapErr != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("artifact_missing: %v", snapErr), nil)
+		}
+		readPath = snap.Path(targetRel)
+	}
 	stat, err := ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{
 		WorkspaceRef:  opened.WorkspaceRef,
 		Host:          host,
-		Path:          targetRel,
+		Path:          readPath,
 		IncludeSHA256: true,
 	})
 	if err != nil {
@@ -1419,10 +1539,15 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 		keepOpen = true
 		channel := req.Channel
 		wsRef := opened.WorkspaceRef
+		streamSnap := snap
+		streamPath := readPath
 		go func() {
 			defer func() {
-				closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer closeCancel()
+				if streamSnap != nil {
+					streamSnap.Close(closeCtx)
+				}
 				_, _ = ws.Close(closeCtx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: wsRef, Host: host})
 			}()
 			streamCtx, cancel := context.WithTimeout(context.Background(), d2bStreamWriteTimeout)
@@ -1434,7 +1559,7 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 			defer conn.Close()
 
 			streamErr := streamArtifactChunks(
-				streamCtx, ws, wsRef, host, targetRel,
+				streamCtx, ws, wsRef, host, streamPath,
 				expectedSize, expectedSHA256, hasExpectedMtime, expectedMtimeMs, conn,
 			)
 			if streamErr != nil {

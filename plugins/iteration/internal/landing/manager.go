@@ -29,6 +29,7 @@ type Manager struct {
 	worktrees     *worktree.Manager
 	grants        ScopeGrantReader
 	beforeAdvance func(ctx context.Context, run store.LandingRun) error
+	onLanded      func(ctx context.Context, run store.LandingRun)
 
 	locksMu   sync.Mutex
 	repoLocks map[string]*sync.Mutex
@@ -44,6 +45,12 @@ func NewManager(deps Dependencies) *Manager {
 		beforeAdvance: deps.BeforeAdvance,
 		repoLocks:     make(map[string]*sync.Mutex),
 	}
+}
+
+// SetOnLanded registers a callback invoked after a landing run succeeds
+// and before the task worktree is reclaimed.
+func (m *Manager) SetOnLanded(fn func(ctx context.Context, run store.LandingRun)) {
+	m.onLanded = fn
 }
 
 func (m *Manager) lockRepo(repoKey string) func() {
@@ -763,6 +770,10 @@ func (m *Manager) finishAfterLanded(
 		"pushAttempted": run.PushAttempted,
 		"pushSucceeded": run.PushSucceeded,
 	})
+
+	if m.onLanded != nil {
+		m.onLanded(ctx, run)
+	}
 
 	// Best-effort reclaim of task worktree after landing succeeds.
 	reclaim := true
