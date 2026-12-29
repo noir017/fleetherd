@@ -437,8 +437,22 @@ const BOARD_CSS = `
   .iter-chip,
   .iter-task-inline-actions .fh-btn,
   .iter-detail-action-row .fh-btn,
-  .iter-col-more .fh-btn {
+  .iter-col-more .fh-btn,
+  .iter-board-wrap button,
+  .iter-board-wrap .fh-btn,
+  .iter-detail-body button,
+  .iter-detail-body .fh-btn,
+  .iter-detail-body label,
+  .iter-life-body button,
+  .iter-life-body .fh-btn,
+  .iter-header-actions .fh-btn,
+  .iter-tabs-shell .fh-tab,
+  .fh-dialog__footer .fh-btn,
+  .fh-dialog__close {
     min-height: 40px;
+  }
+  .fh-dialog__close {
+    min-width: 40px;
   }
 }
 `;
