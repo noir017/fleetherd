@@ -815,7 +815,7 @@ func (m *Manager) CleanupIterationMergeWorktrees(ctx context.Context, iterationI
 	if iterID == "" || m.ws == nil {
 		return 0
 	}
-	runs, err := m.store.ListLandingRuns(ctx, iterID, "")
+	runs, err := m.store.ListLandingRuns(ctx, iterID, "", 200)
 	if err != nil || len(runs) == 0 {
 		return 0
 	}
@@ -835,7 +835,7 @@ func (m *Manager) CleanupIterationMergeWorktrees(ctx context.Context, iterationI
 }
 
 func (m *Manager) cleanupIterationRunsLocked(ctx context.Context, iterID, repoKey string) int {
-	runs, err := m.store.ListLandingRuns(ctx, iterID, "")
+	runs, err := m.store.ListLandingRuns(ctx, iterID, "", 200)
 	if err != nil {
 		return 0
 	}
