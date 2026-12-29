@@ -353,6 +353,10 @@ export class Daemon {
                 openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
                 sendManagedMessage: (opts) => this.registry.sendManagedMessage(opts),
                 closeManagedSession: (key) => this.registry.closeManagedSession(key),
+                stopManagedTopic: (key, opts) => this.registry.stopManagedTopic(key, opts),
+                hasActiveWork: (key) => this.registry.hasManagedActiveWork(key),
+                replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
+                controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
                 isBusy: (key) => this.registry.isBusy(key),
                 lastReplyFromHistory: (key) => {
                   const kept = this.registry.replyOf(key);
@@ -475,7 +479,9 @@ export class Daemon {
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
       onTurnOutput: (id: ConversationId) => this.iterates?.output(id),
       keepsName: (id: ConversationId) => this.iterates?.roleOf(id) !== undefined,
-      overIn: (id: ConversationId) => this.iterates?.overIn(id),
+      overIn: (id: ConversationId) => this.iterates?.overIn(id) ?? this.plugins.topics()?.overIn(id),
+      refusesAutomatedTurn: (id: ConversationId) => this.plugins.topics()?.refusesAutomatedTurn(id),
+      keepsFromReclaim: (id: ConversationId) => this.plugins.topics()?.keepsFromReclaim(id) ?? false,
       onWroteInOver: (id: ConversationId, words: Parameters<Delegation['personWrote']>[1]) => this.iterates?.wroteInOver(id, words),
     };
   }

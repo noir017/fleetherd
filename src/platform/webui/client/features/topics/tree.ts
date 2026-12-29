@@ -251,6 +251,11 @@ export function isDraftTopic(t: unknown): t is DraftTopic {
   return Boolean(t && typeof t === 'object' && typeof (t as DraftTopic).draft === 'string');
 }
 
+/** A plugin-owned primary topic pinned to the top of the topic list (B04). */
+export function isPluginPinned(t: Topic): boolean {
+  return Boolean(t.managed?.pinned && t.managed.role === 'primary' && !t.parent);
+}
+
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
@@ -324,6 +329,7 @@ export function stateRank(t: Topic, view: ListView): number {
 
 /** The section a topic stands in: `idle` has an agent process with nothing to do, `stopped` has none. */
 export function listSection(t: Topic, view: ListView): ListSection {
+  if (isPluginPinned(t)) return 'pinned';
   const needs = needsGroup(t, view);
   if (needs) return needs;
   if (!t.title) return 'new';
@@ -334,6 +340,7 @@ export function listSection(t: Topic, view: ListView): ListSection {
 
 /** The order of the sections from top to bottom; the three that need the person are put in theirs by `byNeed`. */
 const SECTION_RANK: Readonly<Record<ListSection, number>> = {
+  pinned: -1,
   decide: 0,
   failed: 0,
   review: 0,
@@ -536,6 +543,7 @@ export function topicHay(t: Topic): string {
   const agent = agentOf(t);
   let hay = `${t.title || ''} ${agent ? agent.id : ''}`;
   if (t.dir) hay += ` ${t.dir.name || ''} ${t.dir.path || ''} ${t.dir.host || ''}`;
+  if (t.managed) hay += ` ${t.managed.pluginId} ${t.managed.key}`;
   return hay.toLowerCase();
 }
 
@@ -655,13 +663,17 @@ export function buildTopicRows(
   const kept = (t: Topic): boolean => !keep || Boolean(keep[t.id]);
   const dividers: Record<number, boolean> = {};
 
-  const pinned = forest.visible.filter((t) => kept(t) && needsYou(t, view)).sort(byNeed(view.now));
+  const pluginPinned = forest.visible
+    .filter((t) => kept(t) && isPluginPinned(t))
+    .sort((a, b) => (a.managed!.pluginId < b.managed!.pluginId ? -1 : a.managed!.pluginId > b.managed!.pluginId ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const pinned = forest.visible.filter((t) => kept(t) && !isPluginPinned(t) && needsYou(t, view)).sort(byNeed(view.now));
   const olderIds = pinned.filter((t) => isOlderProposal(t, view.now)).map((t) => t.id);
   // A search shows what it found, and the topic the person is in is never hidden from them.
   const open = olderOpen || filtering;
   const hidden = open ? [] : olderIds.filter((id) => id !== view.activeTopicId);
-  const { forks, loose } = releaseForks(forest, pinned, view);
+  const { forks, loose } = releaseForks(forest, [...pluginPinned, ...pinned], view);
   const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden, filtering);
+  for (const p of pluginPinned) walker.walk(p, 0);
   let older: OlderProposals | null = null;
   for (const p of pinned) {
     if (olderIds.length && !filtering && !older && p.id === olderIds[0]) {

@@ -142,17 +142,6 @@ export {
 } from './service-events.js';
 
 export {
-  CONVERSATIONS_EVENT_SOURCE,
-  SESSIONS_ACTIONS_CAPABILITY,
-  SESSIONS_CALL_METHOD,
-  parseSessionCallRequest,
-  type SessionActionContext,
-  type SessionActionHandler,
-  type SessionActionHandlerContext,
-  type SessionCallRequest,
-} from './session-actions.js';
-
-export {
   WORKSPACE_EXEC_CAPABILITY,
   WORKSPACE_FILES_CAPABILITY,
   WORKSPACE_METHODS,
@@ -189,6 +178,17 @@ export {
 } from './workspace.js';
 
 export {
+  CONVERSATIONS_EVENT_SOURCE,
+  SESSIONS_ACTIONS_CAPABILITY,
+  SESSIONS_CALL_METHOD,
+  parseSessionCallRequest,
+  type SessionActionContext,
+  type SessionActionHandler,
+  type SessionActionHandlerContext,
+  type SessionCallRequest,
+} from './session-actions.js';
+
+export {
   TOPICS_EVENT_SOURCE,
   TOPICS_MANAGE_CAPABILITY,
   TOPICS_METHODS,
@@ -200,6 +200,10 @@ export {
   listTopics,
   openWorkSession,
   sendTopicMessage,
+  controlTopic,
+  pauseAllTopics,
+  resumeAllTopics,
+  resetTopicSession,
   type CloseTopicParams,
   type CloseTopicResult,
   type EnsureTopicParams,
@@ -221,8 +225,15 @@ export {
   type TopicTurnRecord,
   type TopicTurnSource,
   type TopicTurnStatus,
-} from './topics.js';
-
+  type TopicControlStatus,
+  type TopicControlAction,
+  type TopicControlActor,
+  type ControlTopicParams,
+  type ControlTopicResult,
+  type PauseAllTopicsParams,
+  type PauseAllTopicsResult,
+  type ResetTopicSessionParams,
+  type ResetTopicSessionResult,
 export {
   GRANTS_EVENT_SOURCE,
   GRANTS_METHODS,
@@ -244,3 +255,29 @@ export {
   type ScopeGrant,
   type ScopeGrantCommands,
 } from './grants.js';
+
+export {
+  TRIGGERS_EVENT_SOURCE,
+  TRIGGERS_MANAGE_CAPABILITY,
+  TRIGGERS_METHODS,
+  TRIGGER_EVENT_TYPES,
+  deleteTrigger,
+  getTrigger,
+  listTriggers,
+  pauseTrigger,
+  resumeTrigger,
+  upsertTrigger,
+  type DeleteTriggerResult,
+  type GetTriggerResult,
+  type ListTriggersParams,
+  type ListTriggersResult,
+  type MutateTriggerParams,
+  type TriggerFiredEventData,
+  type TriggerLastStatus,
+  type TriggerRpcCaller,
+  type TriggerSelectorParams,
+  type TriggerState,
+  type TriggerSummary,
+  type UpsertTriggerParams,
+  type UpsertTriggerResult,
+} from './triggers.js';

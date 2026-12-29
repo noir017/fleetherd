@@ -6,7 +6,8 @@
     "agentId": "assistant-a",
     "platform": "web",
     "channel": "main",
-    "title": "Workspace Assistant"
+    "title": "Workspace Assistant",
+    "pinned": true
   },
   "ensureResult": {
     "topic": {
@@ -19,6 +20,7 @@
       "channel": "main",
       "thread": "th-100",
       "title": "[assistant-a] Workspace Assistant",
+      "pinned": true,
       "busy": false,
       "createdAt": 1700000000000
     },
@@ -130,5 +132,86 @@
   "closeResult": {
     "topicId": "web:t:main:th-101",
     "closed": true
+  },
+  "controlRequest": {
+    "operationId": "op-ctrl-1",
+    "topicId": "web:t:main:th-101",
+    "action": "pause",
+    "reason": "operator review"
+  },
+  "controlResult": {
+    "topic": {
+      "topicId": "web:t:main:th-101",
+      "key": "task-42",
+      "role": "work",
+      "pluginId": "example-plugin",
+      "agentId": "worker-a",
+      "platform": "web",
+      "channel": "main",
+      "thread": "th-101",
+      "parentTopicId": "web:t:main:th-100",
+      "title": "Run build check",
+      "busy": false,
+      "controlStatus": "paused",
+      "pausedBy": "plugin",
+      "pausedAll": false,
+      "generation": 0,
+      "createdAt": 1700000001000
+    },
+    "changed": true,
+    "stopped": false,
+    "discarded": 0,
+    "backgroundStopped": false
+  },
+  "pauseAllRequest": {
+    "operationId": "op-pause-all-1",
+    "reason": "maintenance window"
+  },
+  "pauseAllResult": {
+    "pluginId": "example-plugin",
+    "pausedAll": true,
+    "pausedBy": "plugin",
+    "changed": true,
+    "affectedTopics": 2,
+    "stoppedTopics": 1,
+    "discardedQueued": 1,
+    "backgroundStopped": 0
+  },
+  "resumeAllRequest": {
+    "operationId": "op-resume-all-1"
+  },
+  "resumeAllResult": {
+    "pluginId": "example-plugin",
+    "pausedAll": false,
+    "changed": true,
+    "affectedTopics": 2,
+    "stoppedTopics": 0,
+    "discardedQueued": 0,
+    "backgroundStopped": 0
+  },
+  "resetRequest": {
+    "operationId": "op-reset-1",
+    "topicId": "web:t:main:th-100",
+    "reason": "fresh context at turn boundary"
+  },
+  "resetResult": {
+    "topic": {
+      "topicId": "web:t:main:th-100",
+      "key": "primary",
+      "role": "primary",
+      "pluginId": "example-plugin",
+      "agentId": "assistant-a",
+      "platform": "web",
+      "channel": "main",
+      "thread": "th-100",
+      "title": "Primary assistant",
+      "busy": false,
+      "controlStatus": "active",
+      "pausedAll": false,
+      "generation": 1,
+      "createdAt": 1700000000000
+    },
+    "generation": 1,
+    "sessionId": "sess-new-001"
   }
 }
