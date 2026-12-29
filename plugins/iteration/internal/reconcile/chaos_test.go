@@ -156,6 +156,15 @@ func (g *chaosGateway) SendTopicMessage(_ context.Context, p gatewayplugin.SendT
 	return gatewayplugin.SendTopicMessageResult{TopicID: p.TopicID, TurnID: turnID}, nil
 }
 
+// ended has the gateway know a topic's last turn, as it does before it tells anybody.
+func (g *chaosGateway) ended(turn gatewayplugin.TopicTurnRecord) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if ct := g.byID[turn.TopicID]; ct != nil {
+		ct.summary.Busy, ct.latestTurn = false, &turn
+	}
+}
+
 func (g *chaosGateway) GetTopic(_ context.Context, p gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

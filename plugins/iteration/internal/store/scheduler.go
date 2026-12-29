@@ -642,10 +642,38 @@ func (s *Store) CreateDispatchClaimTx(ctx context.Context, tx *sql.Tx, in Create
 	}, nil
 }
 
-// MarkDispatchClaimDispatched records that execution.StartAttempt succeeded for claimID.
+// taskRunsTx puts a task whose attempt has a session on record as running, wherever it waited for that attempt. What a
+// person or the end of the job has settled stays.
+func (s *Store) taskRunsTx(ctx context.Context, tx *sql.Tx, iterationID, taskID string) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE tasks
+		SET status = ?, wait_reason = '', version = version + 1, updated_at = ?
+		WHERE iteration_id = ? AND id = ? AND status NOT IN (?, ?, ?, ?)
+	`,
+		string(domain.TaskRunning), s.NowMs(), iterationID, taskID,
+		string(domain.TaskRunning), string(domain.TaskAccepted), string(domain.TaskCancelled), string(domain.TaskSkipped),
+	)
+	if err != nil {
+		return fmt.Errorf("put task on record as running: %w", err)
+	}
+	return nil
+}
+
+// MarkDispatchClaimDispatched records that the attempt of a claim has its session. The task runs from then on, also when
+// it was waiting for a retry and the plugin went away while that session was being opened: left waiting, it would be
+// handed out again once the session has handed in its result.
 func (s *Store) MarkDispatchClaimDispatched(ctx context.Context, claimID int64, attemptNo int, topicID string) (DispatchClaim, error) {
 	var updated DispatchClaim
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		cur, err := scanDispatchClaim(tx.QueryRowContext(ctx, `SELECT `+dispatchClaimColumns+` FROM dispatch_claims WHERE id = ?`, claimID))
+		if err != nil {
+			return fmt.Errorf("select dispatch claim: %w", err)
+		}
+		if cur.State == ClaimStateClaimed {
+			if err := s.taskRunsTx(ctx, tx, cur.IterationID, cur.TaskID); err != nil {
+				return err
+			}
+		}
 		now := s.NowMs()
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE dispatch_claims
@@ -865,16 +893,7 @@ func (s *Store) SyncDispatchClaimForRecovery(ctx context.Context, in RecoveryCla
 			return fmt.Errorf("select active claim for recovery: %w", err)
 		}
 
-		_, err = tx.ExecContext(ctx, `
-			UPDATE tasks
-			SET status = ?, wait_reason = '', version = version + 1, updated_at = ?
-			WHERE iteration_id = ? AND id = ? AND status NOT IN (?, ?, ?)
-		`,
-			string(domain.TaskRunning), now,
-			in.IterationID, in.TaskID,
-			string(domain.TaskRunning), string(domain.TaskAccepted), string(domain.TaskCancelled),
-		)
-		return err
+		return s.taskRunsTx(ctx, tx, in.IterationID, in.TaskID)
 	})
 	return updated, err
 }

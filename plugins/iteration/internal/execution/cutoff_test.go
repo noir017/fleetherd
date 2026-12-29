@@ -34,6 +34,8 @@ func startOne(t *testing.T, mgr *execution.Manager, iter string, change ...func(
 func turnEnded(t *testing.T, mgr *execution.Manager, topicID, turnID string, status gatewayplugin.TopicTurnStatus, reason, errText string) {
 	t.Helper()
 	data, _ := json.Marshal(gatewayplugin.TopicTurnRecord{TopicID: topicID, TurnID: turnID, Status: status, FailureReason: reason, Error: errText})
+	topics, _ := fakeOf.Load(mgr)
+	topics.(*fakeTopicsClient).ended(data)
 	if err := mgr.HandleTopicEvent(context.Background(), gatewayplugin.PluginEvent{
 		Source: gatewayplugin.EventSourceGatewayTopics, Type: gatewayplugin.EventTopicTurnEnded, Object: topicID, Data: data,
 	}); err != nil {

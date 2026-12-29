@@ -871,15 +871,10 @@ func (m *Manager) HandleAgentHealthEvent(ctx context.Context, ev gatewayplugin.P
 		return true, nil
 	}
 
-	// Agent is available (or unknown, which is treated as available): clear local cooldown and
-	// immediately resume waiting recovery tasks and queued scheduler tasks without waiting for low-frequency ticks.
+	// Nothing is known against the agent. Whether that means that it is back, recovery decides; then what waits for it
+	// goes on at once.
 	if m.recovery != nil {
-		_, _ = m.recovery.RecordAgentHealth(ctx, recovery.HealthObservation{
-			AgentID:   rec.AgentID,
-			Available: true,
-			Status:    string(roles.AgentAvailable),
-			Reason:    "gateway_event_recovered",
-		})
+		_, _ = m.recovery.RecordAgentHealth(ctx, baseObs)
 	}
 
 	ids, err := m.store.ListRunningIterationIDs(ctx)

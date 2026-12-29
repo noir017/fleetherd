@@ -239,7 +239,9 @@ func classifyCategory(category string) (FailureClass, string) {
 		return ClassAgentSignedOut, "signed_out"
 	case "startup", "prelaunch":
 		return ClassAgentUnavailable, category
-	case "connection", "service", "hung", "provider", "restart":
+	case "hung":
+		return ClassSilent, category
+	case "connection", "service", "provider", "restart":
 		return ClassTransient, category
 	case "request":
 		return ClassSessionBroken, "request_refused"

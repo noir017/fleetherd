@@ -209,6 +209,20 @@ func (s *Store) ClaimAgentProbeLock(ctx context.Context, agentID, taskID string,
 	return n == 1, nil
 }
 
+// AgentAtWork reports whether an agent has a slot, a work session or a review of a task, or is just getting one.
+func (s *Store) AgentAtWork(ctx context.Context, agentID, iterationID, taskID string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT (SELECT COUNT(1) FROM dispatch_claims WHERE iteration_id = ?1 AND task_id = ?2 AND agent_id = ?3 AND state IN ('claimed', 'dispatched'))
+		     + (SELECT COUNT(1) FROM attempt_sessions WHERE iteration_id = ?1 AND task_id = ?2 AND agent_id = ?3 AND state IN ('opening', 'running', 'reminding', 'paused', 'taken_over'))
+		     + (SELECT COUNT(1) FROM verification_runs WHERE iteration_id = ?1 AND task_id = ?2 AND agent_id = ?3 AND outcome IN ('opening', 'running', 'paused', 'taken_over'))
+	`, iterationID, taskID, agentID).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("look whether an agent is at work: %w", err)
+	}
+	return n > 0, nil
+}
+
 // UpsertTaskRecovery persists a task's recovery/failover state.
 func (s *Store) UpsertTaskRecovery(ctx context.Context, rec TaskRecoveryRecord) (TaskRecoveryRecord, error) {
 	if strings.TrimSpace(rec.IterationID) == "" || strings.TrimSpace(rec.TaskID) == "" {

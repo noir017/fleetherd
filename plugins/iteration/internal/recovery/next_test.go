@@ -179,6 +179,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"503", said("API Error: 503 no available channel for model"), retries + ", again b, " + retriesB + ", wait 1m30s"},
 		{"socket hang up", said("socket hang up"), retries + ", again b, " + retriesB + ", wait 1m30s"},
 		{"the gateway says service", FailureSignal{TurnFailureReason: "service", ErrorMessage: "whatever"}, retries + ", again b, " + retriesB + ", wait 1m30s"},
+		{"hung", FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output for 10 minutes"}, "rest 30s, again a, again b, rest 30s, again b, wait 4m30s"},
 		{"Internal error", said("Internal error"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
 		{"never heard of", said("flux capacitor misaligned"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
 		{"crash", said("Claude Code process exited with code 1"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
@@ -209,7 +210,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 
 	// Every class there is, in every stage, with one agent and with two.
 	signals := map[FailureClass]FailureSignal{
-		ClassTransient: said("socket hang up"), ClassAgentError: said("Internal error"), ClassSessionBroken: said("prompt is too long"),
+		ClassTransient: said("socket hang up"), ClassSilent: {TurnFailureReason: "hung"}, ClassAgentError: said("Internal error"), ClassSessionBroken: said("prompt is too long"),
 		ClassNoResult: {NoResult: true}, ClassTaskFailed: {ReportedByAgent: true}, ClassAgentQuota: said("quota exceeded"),
 		ClassAgentUnavailable: said("host offline"), ClassAgentSignedOut: said("not logged in"), ClassNotAuthorized: {NotAuthorized: true},
 		ClassEnvironment: said("no space left on device"), ClassPermission: {TurnFailureReason: "permission_timeout"},
@@ -356,6 +357,9 @@ func TestCountsDoNotOutliveTheirOccasion(t *testing.T) {
 	w := newWorld(t, store.RecoveryStageWork, "a", "")
 	sig := FailureSignal{ErrorMessage: "Internal error"}
 	w.play(sig)
+	if _, err := w.mgr.PersonGoesOn(context.Background(), "it", "T1"); err != nil {
+		t.Fatal(err)
+	}
 	w.no += 1
 	w.setTask(domain.TaskRunning, "")
 	if res := w.fail(sig); res.Action != "scheduled_backoff_retry" || res.Recovery.RetryCount != 1 {

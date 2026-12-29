@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/progress"
 )
 
 // MaxTitleRunes caps topic and grant titles safely below the gateway's 256-char limit.
@@ -78,39 +80,48 @@ func NewPluginClient(p *gatewayplugin.Plugin) Client {
 }
 
 func (c *pluginClient) OpenWorkSession(ctx context.Context, params gatewayplugin.OpenWorkSessionParams) (gatewayplugin.OpenWorkSessionResult, error) {
+	defer progress.At(ctx, 0, "topics.open")()
 	params.Title = TruncateTitle(params.Title)
 	return c.plugin.OpenWorkSession(ctx, params)
 }
 
 func (c *pluginClient) SendTopicMessage(ctx context.Context, params gatewayplugin.SendTopicMessageParams) (gatewayplugin.SendTopicMessageResult, error) {
+	defer progress.At(ctx, 0, "topics.send")()
 	return c.plugin.SendTopicMessage(ctx, params)
 }
 
 func (c *pluginClient) GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+	defer progress.At(ctx, 0, "topics.get")()
 	return c.plugin.GetTopic(ctx, params)
 }
 
 func (c *pluginClient) GetTopicTurn(ctx context.Context, params gatewayplugin.GetTopicTurnParams) (gatewayplugin.GetTopicTurnResult, error) {
+	defer progress.At(ctx, 0, "topics.turn")()
 	return c.plugin.GetTopicTurn(ctx, params)
 }
 
 func (c *pluginClient) ListTopics(ctx context.Context, params gatewayplugin.ListTopicsParams) (gatewayplugin.ListTopicsResult, error) {
+	defer progress.At(ctx, 0, "topics.list")()
 	return c.plugin.ListTopics(ctx, params)
 }
 
 func (c *pluginClient) SetTopicTools(ctx context.Context, params gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
+	defer progress.At(ctx, 0, "topics.tools")()
 	return c.plugin.SetTopicTools(ctx, params)
 }
 
 func (c *pluginClient) CloseTopic(ctx context.Context, params gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error) {
+	defer progress.At(ctx, 0, "topics.close")()
 	return c.plugin.CloseTopic(ctx, params)
 }
 
 func (c *pluginClient) ControlTopic(ctx context.Context, params gatewayplugin.ControlTopicParams) (gatewayplugin.ControlTopicResult, error) {
+	defer progress.At(ctx, 0, "topics.control")()
 	return c.plugin.ControlTopic(ctx, params)
 }
 
 func (c *pluginClient) ResetTopicSession(ctx context.Context, params gatewayplugin.ResetTopicSessionParams) (gatewayplugin.ResetTopicSessionResult, error) {
+	defer progress.At(ctx, 0, "topics.reset")()
 	return c.plugin.ResetTopicSession(ctx, params)
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
@@ -64,6 +65,82 @@ func (m *Manager) NoteAgentFailed(ctx context.Context, agentID string, sig Failu
 	return m.benchLocked(ctx, agentID, cls, sig.ErrorMessage)
 }
 
+// hadItsTriesLocked counts a failure that is the agent's own, whichever job it was with, and reports whether the agent
+// is to rest now: after as many in a row as one job gives it, or after the one try it has once a rest is over.
+func (m *Manager) hadItsTriesLocked(ctx context.Context, agentID string, plan Plan) (bool, error) {
+	if agentID == "" {
+		return false, nil
+	}
+	h, err := m.store.GetAgentHealth(ctx, agentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		h, err = store.AgentHealthRecord{AgentID: agentID, Status: string(roles.AgentAvailable)}, nil
+	}
+	if err != nil || h.Status != string(roles.AgentAvailable) {
+		return err == nil, err
+	}
+	if h.CheckCount++; h.CheckCount > plan.Retries {
+		return true, nil
+	}
+	_, err = m.store.UpsertAgentHealth(ctx, h)
+	return false, err
+}
+
+// backLocked: the agent has shown that it works. All that was counted against it is forgotten.
+func (m *Manager) backLocked(ctx context.Context, agentID, reason string) error {
+	if strings.TrimSpace(agentID) == "" {
+		return nil
+	}
+	_, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{AgentID: agentID, Status: string(roles.AgentAvailable), Reason: reason})
+	return err
+}
+
+// reasonHostOffline is limits.CodeHostOffline: the one trouble whose end the gateway sees for itself.
+const reasonHostOffline = "host_offline"
+
+// provenBack reports whether the gateway knows that an agent is well again. "Available" by itself only says that it
+// knows nothing against it, which is all it can ever say of an agent whose quota it cannot read. Taken for a recovery,
+// the rests would begin anew each time, all night long.
+func provenBack(h store.AgentHealthRecord, obs HealthObservation) bool {
+	if !obs.Available {
+		return false
+	}
+	return h.Reason == reasonHostOffline || h.Status == string(roles.AgentQuotaExhausted) && obs.QuotaSeenAt > h.UpdatedAt
+}
+
+// HearFromGateway takes in what the gateway says about an agent by itself.
+func (m *Manager) HearFromGateway(ctx context.Context, obs HealthObservation) (store.AgentHealthRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, err := m.store.GetAgentHealth(ctx, obs.AgentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		h, err = store.AgentHealthRecord{AgentID: obs.AgentID, Status: string(roles.AgentAvailable)}, nil
+	}
+	if err != nil {
+		return h, err
+	}
+	if obs.Available {
+		if h.Status == string(roles.AgentAvailable) || !provenBack(h, obs) {
+			return h, nil
+		}
+		return h, m.backLocked(ctx, obs.AgentID, "gateway_event_recovered")
+	}
+	now := m.now()
+	if h.Status == string(roles.AgentAvailable) {
+		h.CheckCount = 0
+	}
+	h.Status, h.Reason = obs.Status, obs.Reason
+	if h.Status == "" {
+		h.Status = string(roles.AgentUnavailable)
+	}
+	until := obs.CooldownUntil
+	if until <= now.UnixMilli() {
+		until = now.Add(m.policy.UnavailableCooldownDefault).UnixMilli()
+	}
+	h.CooldownUntil = max(h.CooldownUntil, until)
+	h.NextCheckAt = h.CooldownUntil
+	return m.store.UpsertAgentHealth(ctx, h)
+}
+
 // RecordAgentHealth updates an agent's persisted availability state (from external/gateway signals).
 func (m *Manager) RecordAgentHealth(ctx context.Context, obs HealthObservation) (store.AgentHealthRecord, error) {
 	m.mu.Lock()
@@ -99,15 +176,7 @@ func (m *Manager) RecordAgentSuccess(ctx context.Context, agentID string) error 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if strings.TrimSpace(agentID) == "" {
-		return nil
-	}
-	_, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{
-		AgentID: agentID,
-		Status:  string(roles.AgentAvailable),
-		Reason:  "turn_succeeded",
-	})
-	return err
+	return m.backLocked(ctx, agentID, "turn_succeeded")
 }
 
 // pick chooses who does rec's stage again: the agent it was with when it can, else the next one who has not had it.
@@ -121,36 +190,99 @@ func (m *Manager) pick(ctx context.Context, rec store.TaskRecoveryRecord, approv
 	if err != nil {
 		return domain.RoleCandidate{}, false, err
 	}
-	return m.pickLocked(ctx, rec.IterationID, candidates, rec.LastAgentID, triedAgents(rec), approved)
+	return m.pickLocked(ctx, rec, candidates, rec.LastAgentID, triedAgents(rec), approved)
 }
 
 // pickLocked returns prefer if it may and can work, else the first candidate by priority that is not in tried.
 func (m *Manager) pickLocked(
-	ctx context.Context, iterationID string, candidates []domain.RoleCandidate, prefer string, tried []string, approved map[string]struct{},
+	ctx context.Context, rec store.TaskRecoveryRecord, candidates []domain.RoleCandidate, prefer string, tried []string, approved map[string]struct{},
+) (domain.RoleCandidate, bool, error) {
+	inOrder := make([]domain.RoleCandidate, 0, len(candidates))
+	for _, c := range candidates {
+		if c.AgentID == prefer && !slices.Contains(tried, prefer) {
+			inOrder = append([]domain.RoleCandidate{c}, inOrder...)
+		} else if !slices.Contains(tried, c.AgentID) {
+			inOrder = append(inOrder, c)
+		}
+	}
+	return m.firstLocked(ctx, rec, inOrder, nil, approved)
+}
+
+// firstLocked returns the first candidate that can work now, leaving out those that are down.
+func (m *Manager) firstLocked(
+	ctx context.Context, rec store.TaskRecoveryRecord, candidates []domain.RoleCandidate, down map[string]bool, approved map[string]struct{},
 ) (domain.RoleCandidate, bool, error) {
 	if approved == nil {
-		approved = m.approvedAgents(ctx, iterationID)
+		approved = m.approvedAgents(ctx, rec.IterationID)
 	}
 	health, err := m.availability(ctx, candidates)
 	if err != nil {
 		return domain.RoleCandidate{}, false, err
 	}
-	fresh := make([]domain.RoleCandidate, 0, len(candidates))
 	for _, c := range candidates {
-		if c.AgentID == prefer && !slices.Contains(tried, prefer) {
-			if sel, err := roles.SelectCandidate([]domain.RoleCandidate{c}, health, approved); err == nil {
-				return sel.Candidate, true, nil
+		if _, err := roles.SelectCandidate([]domain.RoleCandidate{c}, health, approved); err != nil || down[c.AgentID] {
+			continue
+		}
+		if health[c.AgentID].Trial {
+			if ok, err := m.trialLocked(ctx, c.AgentID, rec.IterationID+"/"+rec.TaskID); err != nil {
+				return domain.RoleCandidate{}, false, err
+			} else if !ok {
+				continue
 			}
 		}
-		if !slices.Contains(tried, c.AgentID) {
-			fresh = append(fresh, c)
+		return c, true, nil
+	}
+	return domain.RoleCandidate{}, false, nil
+}
+
+// Trial gives the job iteration/task the one try an agent has once its rest is over, whoever is to hand the job out.
+// While that job is at it nobody else gets it, and it is the agent's until something is handed in.
+func (m *Manager) Trial(ctx context.Context, agentID, iterationID, taskID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.trialLocked(ctx, agentID, iterationID+"/"+taskID)
+}
+
+func (m *Manager) trialLocked(ctx context.Context, agentID, self string) (bool, error) {
+	h, err := m.store.GetAgentHealth(ctx, agentID)
+	if errors.Is(err, domain.ErrNotFound) || err == nil && h.Status == string(roles.AgentAvailable) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	nowMs := m.now().UnixMilli()
+	if h.ProbeInFlightTaskID == self {
+		return h.CooldownUntil <= nowMs, nil
+	}
+	if h.ProbeInFlightTaskID != "" {
+		if busy, err := m.onTrial(ctx, h, nowMs); err != nil || busy {
+			return false, err
+		}
+		h.ProbeInFlightTaskID = ""
+		if _, err := m.store.UpsertAgentHealth(ctx, h); err != nil {
+			return false, err
 		}
 	}
-	sel, err := roles.SelectCandidate(fresh, health, approved)
-	if err != nil {
-		return domain.RoleCandidate{}, false, nil
+	return m.store.ClaimAgentProbeLock(ctx, agentID, self, nowMs)
+}
+
+// trialBegins is how long whoever got the trial has to begin with it.
+const trialBegins = 10 * time.Second
+
+// onTrial reports whether the job that has the agent's trial is still at it, or only just got it.
+func (m *Manager) onTrial(ctx context.Context, h store.AgentHealthRecord, nowMs int64) (bool, error) {
+	if h.ProbeInFlightTaskID == "" {
+		return false, nil
 	}
-	return sel.Candidate, true, nil
+	if _, ok := m.starting[h.ProbeInFlightTaskID]; ok || nowMs-h.UpdatedAt < trialBegins.Milliseconds() {
+		return true, nil
+	}
+	iterID, taskID, ok := strings.Cut(h.ProbeInFlightTaskID, "/")
+	if !ok {
+		return false, nil
+	}
+	return m.store.AgentAtWork(ctx, h.AgentID, iterID, taskID)
 }
 
 func (m *Manager) approvedAgents(ctx context.Context, iterationID string) map[string]struct{} {
@@ -177,8 +309,15 @@ func (m *Manager) candidatesForStage(ctx context.Context, iterationID string, st
 	return slices.DeleteFunc(all, func(c domain.RoleCandidate) bool { return c.Role != role }), nil
 }
 
-// availability says which candidates can work now: a rest that is over is over, and what the gateway knows counts too.
-func (m *Manager) availability(ctx context.Context, candidates []domain.RoleCandidate) (map[string]roles.AgentAvailability, error) {
+// AgentStates says of every agent that is not simply well how it is: resting, or on trial. One that nobody lists is
+// available. It asks nobody but the store.
+func (m *Manager) AgentStates(ctx context.Context) (map[string]roles.AgentAvailability, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.statesLocked(ctx)
+}
+
+func (m *Manager) statesLocked(ctx context.Context) (map[string]roles.AgentAvailability, error) {
 	list, err := m.store.ListAgentHealth(ctx)
 	if err != nil {
 		return nil, err
@@ -186,13 +325,31 @@ func (m *Manager) availability(ctx context.Context, candidates []domain.RoleCand
 	nowMs := m.now().UnixMilli()
 	out := make(map[string]roles.AgentAvailability, len(list))
 	for _, h := range list {
-		if h.CooldownUntil > 0 && h.CooldownUntil <= nowMs {
+		if h.Status == string(roles.AgentAvailable) || h.Status == "" {
 			continue
 		}
-		out[h.AgentID] = roles.AgentAvailability{Status: roles.AgentStatus(h.Status), Reason: h.Reason}
+		if h.CooldownUntil > nowMs || h.CooldownUntil == 0 {
+			out[h.AgentID] = roles.AgentAvailability{Status: roles.AgentStatus(h.Status), Reason: h.Reason}
+			continue
+		}
+		busy, err := m.onTrial(ctx, h, nowMs)
+		if err != nil {
+			return nil, err
+		}
+		st := roles.AgentAvailability{Status: roles.AgentAvailable, Reason: h.Reason, Trial: true}
+		if busy {
+			st.Holder = h.ProbeInFlightTaskID
+		}
+		out[h.AgentID] = st
 	}
-	if m.health == nil {
-		return out, nil
+	return out, nil
+}
+
+// availability adds what the gateway knows right now about the candidates that could work.
+func (m *Manager) availability(ctx context.Context, candidates []domain.RoleCandidate) (map[string]roles.AgentAvailability, error) {
+	out, err := m.statesLocked(ctx)
+	if err != nil || m.health == nil {
+		return out, err
 	}
 	for _, c := range candidates {
 		if cur, ok := out[c.AgentID]; ok && cur.Status != roles.AgentAvailable && cur.Status != "" {

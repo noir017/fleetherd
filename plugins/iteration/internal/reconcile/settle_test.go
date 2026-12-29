@@ -327,7 +327,9 @@ func TestSettleAsksRecoveryBeforeTheSlotIsGivenBack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		turn, _ := json.Marshal(gatewayplugin.TopicTurnRecord{TopicID: sess.TopicID, TurnID: "turn-1", Status: gatewayplugin.TopicTurnStatusFailed, FailureReason: "limit", Error: "out of quota"})
+		over := gatewayplugin.TopicTurnRecord{TopicID: sess.TopicID, TurnID: "turn-1", Status: gatewayplugin.TopicTurnStatusFailed, FailureReason: "limit", Error: "out of quota"}
+		n.gw.ended(over)
+		turn, _ := json.Marshal(over)
 		if err := n.exec.HandleTopicEvent(context.Background(), gatewayplugin.PluginEvent{Source: gatewayplugin.EventSourceGatewayTopics, Type: gatewayplugin.EventTopicTurnEnded, Object: sess.TopicID, Data: turn}); err != nil {
 			t.Fatal(err)
 		}

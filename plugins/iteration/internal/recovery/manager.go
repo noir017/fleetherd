@@ -201,8 +201,21 @@ func (m *Manager) decideLocked(
 		plan.Last, code = LastPerson, "waiting_human_out_of_scope"
 	}
 
-	if rec.RetryCount < plan.Retries {
+	had := false
+	switch {
+	case cls.Class == ClassTaskFailed:
+		err = m.backLocked(ctx, req.AgentID, "answered") // it could not do the job, but it is there
+	case plan.Benched:
+		had, err = m.hadItsTriesLocked(ctx, req.AgentID, plan)
+	}
+	if err != nil {
+		return decision{}, err
+	}
+	if rec.RetryCount < plan.Retries && !had {
 		return m.retryLocked(ctx, task, rec, req, plan, cls, res)
+	}
+	if had && rec.RetryCount < plan.Retries && plan.Last == LastManager {
+		plan.Last = LastWait // it is the agent that fails, with whatever job it gets: this one waits for it
 	}
 	return m.nextLocked(ctx, task, rec, req, plan, cls, code, res)
 }
@@ -295,7 +308,7 @@ func (m *Manager) nextLocked(
 	if plan.Handover {
 		tried := append(triedAgents(rec), req.AgentID)
 		rec.RetryCount, rec.TriedAgentsJSON = 0, mustJSON(tried)
-		cand, ok, err := m.pickLocked(ctx, req.IterationID, candidates, "", tried, req.ApprovedAgents)
+		cand, ok, err := m.pickLocked(ctx, rec, candidates, "", tried, req.ApprovedAgents)
 		if err != nil {
 			return decision{}, err
 		}
@@ -407,6 +420,12 @@ func (m *Manager) carryOut(ctx context.Context, req HandleFailureRequest, d deci
 	return d.res, nil
 }
 
+// operationID names the step rec waits for. It is the same after a restart, so that a step cut off is taken up, not
+// taken twice.
+func operationID(rec store.TaskRecoveryRecord) string {
+	return fmt.Sprintf("iter-next:%s:%s:%s:%d.%d.%d", rec.IterationID, rec.TaskID, rec.Stage, rec.LastAttemptNo, rec.HandoffCount, rec.RetryCount)
+}
+
 // start does rec's stage again with cand. after is set when that failed at once and was settled as a failure of its own.
 func (m *Manager) start(ctx context.Context, rec store.TaskRecoveryRecord, cand domain.RoleCandidate) (started *DispatchResult, after *HandleFailureResult, err error) {
 	if m.dispatcher == nil {
@@ -435,10 +454,9 @@ func (m *Manager) start(ctx context.Context, rec store.TaskRecoveryRecord, cand 
 		Candidate:       cand,
 		PreservedCwd:    rec.PreservedCwd,
 		WorktreeRelPath: rec.PreservedWorktreeRel,
-		OperationID: fmt.Sprintf("iter-next:%s:%s:%s:%d.%d.%d",
-			rec.IterationID, rec.TaskID, rec.Stage, rec.LastAttemptNo, rec.HandoffCount, rec.RetryCount),
-		HandoffBrief: m.handoffBrief(rec, cand.AgentID),
-		ResumeReason: resumeReason(rec, cand.AgentID),
+		OperationID:     operationID(rec),
+		HandoffBrief:    m.handoffBrief(rec, cand.AgentID),
+		ResumeReason:    resumeReason(rec, cand.AgentID),
 	})
 	if dErr != nil {
 		if errors.Is(dErr, ErrNotNow) || ctx.Err() != nil {
@@ -517,6 +535,7 @@ func reasonInWords(e Escalation) string {
 	}[e.Stage]
 	why := map[FailureClass]string{
 		ClassTransient:      "keeps failing on the network or a service",
+		ClassSilent:         "keeps falling silent",
 		ClassAgentError:     "keeps ending in an error, with every agent that may do it",
 		ClassSessionBroken:  "cannot go on in a session, not in a new one either",
 		ClassNoResult:       "ended without anything being handed in, reminders included",

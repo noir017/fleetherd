@@ -722,6 +722,7 @@ func TestI24_RejectVerdictRemindersControlAndReconcile(t *testing.T) {
 		TopicID: start2.Run.TopicID,
 		Status:  gatewayplugin.TopicTurnStatusDone,
 	})
+	topics.latestTurns[start2.Run.TopicID] = &gatewayplugin.TopicTurnRecord{TurnID: "turn-done-1", Status: gatewayplugin.TopicTurnStatusDone}
 	ev1 := gatewayplugin.PluginEvent{
 		Source: gatewayplugin.EventSourceGatewayTopics,
 		Type:   gatewayplugin.EventTopicTurnEnded,
@@ -745,6 +746,7 @@ func TestI24_RejectVerdictRemindersControlAndReconcile(t *testing.T) {
 		TopicID: start2.Run.TopicID,
 		Status:  gatewayplugin.TopicTurnStatusDone,
 	})
+	topics.latestTurns[start2.Run.TopicID] = &gatewayplugin.TopicTurnRecord{TurnID: "turn-done-2", Status: gatewayplugin.TopicTurnStatusDone}
 	if err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
 		Source: gatewayplugin.EventSourceGatewayTopics,
 		Type:   gatewayplugin.EventTopicTurnEnded,

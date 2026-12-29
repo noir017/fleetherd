@@ -21,6 +21,7 @@ type FailureClass string
 
 const (
 	ClassTransient        FailureClass = "transient"
+	ClassSilent           FailureClass = "silent"
 	ClassAgentError       FailureClass = "agent_error"
 	ClassSessionBroken    FailureClass = "session_broken"
 	ClassNoResult         FailureClass = "no_result"
@@ -149,6 +150,8 @@ type HealthObservation struct {
 	Status        string `json:"status,omitempty"` // available | quota_exhausted | unavailable
 	Reason        string `json:"reason,omitempty"`
 	CooldownUntil int64  `json:"cooldownUntil,omitempty"`
+	// QuotaSeenAt is of when the gateway knows that there is quota left; 0 when it cannot read this agent's quota.
+	QuotaSeenAt int64 `json:"quotaSeenAt,omitempty"`
 }
 
 // HealthProbe is the read-only seam for a future gateway agents.health capability.

@@ -121,6 +121,10 @@ type AgentAvailability struct {
 	Status         AgentStatus
 	ActiveSessions int
 	Reason         string
+	// Trial: its last failure is not followed by anything handed in yet. One job at a time finds out whether it is back.
+	Trial bool
+	// Holder is that job, "iteration/task", while it is at it. For any other the agent is out.
+	Holder string
 }
 
 // SkippedCandidate records why a higher-priority candidate was passed over.
@@ -133,6 +137,18 @@ type SkippedCandidate struct {
 type SelectionResult struct {
 	Candidate domain.RoleCandidate `json:"candidate"`
 	Skipped   []SkippedCandidate   `json:"skipped,omitempty"`
+}
+
+// For returns states as the job self, "iteration/task", finds them: an agent whose trial another job has is out for it.
+func For(self string, states map[string]AgentAvailability) map[string]AgentAvailability {
+	out := make(map[string]AgentAvailability, len(states))
+	for id, st := range states {
+		if st.Trial && st.Holder != "" && st.Holder != self {
+			st = AgentAvailability{Status: AgentUnavailable, Reason: "on_trial"}
+		}
+		out[id] = st
+	}
+	return out
 }
 
 // SelectCandidate chooses the highest-priority selectable candidate.

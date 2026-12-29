@@ -286,12 +286,12 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 		}
 	}
 
-	// Independent task-b is completely unaffected and can still schedule and dispatch its retry
+	// task-b loses nothing by it, and does not begin counting anew with an agent that has just had its tries: it waits for it too.
 	rb, err := mgr.HandleFailure(ctx, HandleFailureRequest{
 		IterationID: "iter-1", TaskID: "task-b", AttemptNo: 1, AgentID: "agent-1",
 		Signal: FailureSignal{TurnFailureReason: "service", ErrorMessage: "timeout"},
 	})
-	if err != nil || rb.Action != "scheduled_backoff_retry" {
+	if err != nil || rb.Action != "waiting_all_candidates_unavailable" || rb.TaskStatus != domain.TaskQueued {
 		t.Fatalf("task-b should be isolated from task-a exhaustion: err=%v res=%+v", err, rb)
 	}
 	// agent-1 rests for 5 minutes after task-a; task-b's retry, due long before, is made as soon as that is over.
@@ -304,8 +304,14 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tick recovery: %v", err)
 	}
-	if len(tick.RetriedTasks) != 1 || tick.RetriedTasks[0] != "task-b" || len(tick.ResumedTasks) != 1 {
-		t.Fatalf("expected task-b retried and task-a resumed, got %+v", tick)
+	if len(tick.ResumedTasks) != 1 || len(tick.StillWaiting) != 1 {
+		t.Fatalf("one of them finds out whether the agent is back, the other waits for that; got %+v", tick)
+	}
+	if err := mgr.RecordAgentSuccess(ctx, "agent-1"); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := mgr.TickRecovery(ctx, "iter-1", nil); err != nil || len(after.ResumedTasks) != 1 || after.ResumedTasks[0] != tick.StillWaiting[0] {
+		t.Fatalf("it is back, and %s goes on at once; got %+v, %v", tick.StillWaiting[0], after, err)
 	}
 }
 

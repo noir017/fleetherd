@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -102,7 +101,11 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 		if ok, err := m.stillWanted(ctx, rec); err != nil {
 			return nil, err
 		} else if !ok {
-			rec.State, rec.NextRetryAt = store.RecoveryStateNormal, 0
+			// Moved on by this very step, cut off before that was on record: should it fail as well, the counts go on.
+			if rec.State, err = m.movedOnBy(ctx, rec); err != nil {
+				return nil, err
+			}
+			rec.NextRetryAt = 0
 			if _, err := m.store.UpsertTaskRecovery(ctx, rec); err != nil {
 				return nil, err
 			}
@@ -129,12 +132,12 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 		var cand domain.RoleCandidate
 		var ok bool
 		if rec.State == store.RecoveryStateWaitingCandidates {
-			cand, ok, err = m.whoIsBackLocked(ctx, rec, candidates, down, approved, nowMs)
+			cand, ok, err = m.firstLocked(ctx, rec, candidates, down, approved)
 			if ok {
 				res.RecoveredAgents = append(res.RecoveredAgents, cand.AgentID)
 			}
 		} else {
-			cand, ok, err = m.pickLocked(ctx, iterationID, candidates, rec.LastAgentID, triedAgents(rec), approved)
+			cand, ok, err = m.pickLocked(ctx, rec, candidates, rec.LastAgentID, triedAgents(rec), approved)
 		}
 		if err != nil {
 			return nil, err
@@ -190,15 +193,19 @@ func (m *Manager) askAfterAgentsLocked(
 			res.ProbeChecksRun++
 			obs, known, err := m.health.CheckAgent(ctx, c.AgentID)
 			if err != nil || !known {
-				continue // nobody knows: one task finds out (whoIsBackLocked)
+				continue // nobody knows: one task finds out (trialLocked)
 			}
 			if obs.Available {
+				if !provenBack(h, obs) {
+					continue // nor does the gateway
+				}
 				res.RecoveredAgents = append(res.RecoveredAgents, c.AgentID)
 				h = store.AgentHealthRecord{AgentID: c.AgentID, Status: string(roles.AgentAvailable), Reason: "probe_recovered"}
 			} else {
 				down[c.AgentID] = true
 				h.CheckCount++
 				h.NextCheckAt = max(m.now().Add(NextCheckInterval(m.policy, h.CheckCount)).UnixMilli(), obs.CooldownUntil)
+				h.CooldownUntil = h.NextCheckAt
 				if obs.Reason != "" {
 					h.Reason = obs.Reason
 				}
@@ -212,59 +219,6 @@ func (m *Manager) askAfterAgentsLocked(
 	return down, nil
 }
 
-// whoIsBackLocked returns the first candidate that can work again. Of an agent nobody has heard from since its rest
-// ended, one task at a time finds out.
-func (m *Manager) whoIsBackLocked(
-	ctx context.Context, rec store.TaskRecoveryRecord, candidates []domain.RoleCandidate, down map[string]bool, approved map[string]struct{}, nowMs int64,
-) (domain.RoleCandidate, bool, error) {
-	health, err := m.availability(ctx, candidates)
-	if err != nil {
-		return domain.RoleCandidate{}, false, err
-	}
-	self := rec.IterationID + "/" + rec.TaskID
-	for _, c := range candidates {
-		if _, err := roles.SelectCandidate([]domain.RoleCandidate{c}, health, approved); err != nil || down[c.AgentID] {
-			continue
-		}
-		h, err := m.store.GetAgentHealth(ctx, c.AgentID)
-		if errors.Is(err, domain.ErrNotFound) || err == nil && h.Status == string(roles.AgentAvailable) {
-			return c, true, nil
-		}
-		if err != nil {
-			return domain.RoleCandidate{}, false, err
-		}
-		if h.ProbeInFlightTaskID != "" && (h.ProbeInFlightTaskID == self || !m.atWork(ctx, h.ProbeInFlightTaskID)) {
-			h.ProbeInFlightTaskID = ""
-			if _, err := m.store.UpsertAgentHealth(ctx, h); err != nil {
-				return domain.RoleCandidate{}, false, err
-			}
-		}
-		if claimed, err := m.store.ClaimAgentProbeLock(ctx, c.AgentID, self, nowMs); err != nil {
-			return domain.RoleCandidate{}, false, err
-		} else if claimed {
-			down[c.AgentID] = true // for the tasks after this one
-			return c, true, nil
-		}
-	}
-	return domain.RoleCandidate{}, false, nil
-}
-
-// atWork reports whether the task that was to find out about an agent still has a session going.
-func (m *Manager) atWork(ctx context.Context, key string) bool {
-	if _, ok := m.starting[key]; ok {
-		return true
-	}
-	iterID, taskID, ok := strings.Cut(key, "/")
-	if !ok {
-		return false
-	}
-	if rec, err := m.store.GetTaskRecovery(ctx, iterID, taskID); err != nil || rec.State != store.RecoveryStateResumed {
-		return false
-	}
-	task, err := m.store.GetTask(ctx, iterID, taskID)
-	return err == nil && slices.Contains([]domain.TaskStatus{domain.TaskRunning, domain.TaskVerifying, domain.TaskBlocked}, task.Status)
-}
-
 // stillEnding reports whether the try that failed still holds its slot: what follows is on record before the slot is
 // given back. One started now would work in that slot, lose it to the end of the try before, and be started once more.
 func (m *Manager) stillEnding(ctx context.Context, rec store.TaskRecoveryRecord) (bool, error) {
@@ -276,6 +230,51 @@ func (m *Manager) stillEnding(ctx context.Context, rec store.TaskRecoveryRecord)
 		return false, nil
 	}
 	return err == nil && claim.AttemptNo > 0 && claim.AttemptNo <= rec.LastAttemptNo, err
+}
+
+// movedOnBy says what becomes of a step whose task is no longer where it waited: `resumed` when it was the step itself
+// that moved it on, else `normal`.
+func (m *Manager) movedOnBy(ctx context.Context, rec store.TaskRecoveryRecord) (store.RecoveryState, error) {
+	switch rec.Stage {
+	case store.RecoveryStageWork:
+		if att, err := m.store.FindAttemptByOperationID(ctx, operationID(rec)); err == nil {
+			_, err = m.store.GetAttemptSession(ctx, rec.IterationID, rec.TaskID, att.AttemptNo)
+			if err == nil {
+				return store.RecoveryStateResumed, nil
+			}
+			if !errors.Is(err, domain.ErrNotFound) {
+				return "", err
+			}
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return "", err
+		}
+	case store.RecoveryStageReview:
+		run, err := m.store.GetLatestVerificationRun(ctx, rec.IterationID, rec.TaskID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return "", err
+		}
+		if err == nil && run.OpenOperationID == operationID(rec) {
+			return store.RecoveryStateResumed, nil
+		}
+	}
+	return store.RecoveryStateNormal, nil
+}
+
+// begunOnly reports whether the task's latest attempt is the one this step made, without a session: it was cut off
+// between the two, and is to be taken again under the same operation.
+func (m *Manager) begunOnly(ctx context.Context, rec store.TaskRecoveryRecord, current int) (bool, error) {
+	att, err := m.store.FindAttemptByOperationID(ctx, operationID(rec))
+	if errors.Is(err, domain.ErrNotFound) || err == nil && att.AttemptNo != current {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = m.store.GetAttemptSession(ctx, rec.IterationID, rec.TaskID, att.AttemptNo)
+	if errors.Is(err, domain.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 // stillWanted reports whether the task is still where the failed stage left it. A person, a rework or a new attempt may
@@ -305,7 +304,10 @@ func (m *Manager) stillWanted(ctx context.Context, rec store.TaskRecoveryRecord)
 	}
 	switch task.Status {
 	case domain.TaskQueued, domain.TaskFailed, domain.TaskBlocked, domain.TaskReopened:
-		return task.CurrentAttempt == 0 || rec.LastAttemptNo == 0 || task.CurrentAttempt <= rec.LastAttemptNo, nil
+		if task.CurrentAttempt == 0 || rec.LastAttemptNo == 0 || task.CurrentAttempt <= rec.LastAttemptNo {
+			return true, nil
+		}
+		return m.begunOnly(ctx, rec, task.CurrentAttempt)
 	}
 	return false, nil
 }

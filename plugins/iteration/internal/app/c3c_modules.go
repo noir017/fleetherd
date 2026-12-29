@@ -363,6 +363,7 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		PlanReview:             planreview.NewManager(st),
 		Starter:                execMgr,
 		Availability:           scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
+		Trial:                  a.agentTrial,
 		OnTaskAttemptSucceeded: a.onTaskAttemptSucceeded,
 		KeepFailedClaims:       true,
 		OnEnded:                a.nudgeTask,

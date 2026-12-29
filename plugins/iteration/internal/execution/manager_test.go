@@ -41,6 +41,20 @@ type fakeTopicsClient struct {
 	sendErr      error
 }
 
+// ended has the gateway know that this turn was the last one in its topic, as it does before it tells anybody.
+func (f *fakeTopicsClient) ended(data []byte) {
+	var turn gatewayplugin.TopicTurnRecord
+	_ = json.Unmarshal(data, &turn)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if cur, ok := f.byID[turn.TopicID]; ok {
+		cur.Topic.Busy, cur.LatestTurn = false, &turn
+		f.byID[turn.TopicID] = cur
+	}
+}
+
+var fakeOf sync.Map // *execution.Manager -> *fakeTopicsClient
+
 func newFakeTopicsClient() *fakeTopicsClient {
 	return &fakeTopicsClient{
 		byID:  make(map[string]gatewayplugin.GetTopicResult),
@@ -230,6 +244,7 @@ func openTestEnv(t *testing.T) (*store.Store, *memory.Store, *fakeTopicsClient, 
 			finished = append(finished, ev)
 		},
 	})
+	fakeOf.Store(mgr, topics)
 	return st, mem, topics, mgr, &finished
 }
 
@@ -469,6 +484,7 @@ func TestMissingReceiptReminderCapAndExhaustion(t *testing.T) {
 		data, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
 			TurnID: turnID, TopicID: started.Session.TopicID, AgentID: "worker-a", Status: gatewayplugin.TopicTurnStatusDone, Reply: "done in text",
 		})
+		topics.ended(data)
 		if err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
 			Source: gatewayplugin.EventSourceGatewayTopics, Object: started.Session.TopicID,
 			Type: gatewayplugin.EventTopicTurnEnded, Data: data,
@@ -580,6 +596,7 @@ func TestHumanTakeoverStopAndHandbackCorrelation(t *testing.T) {
 	stopData, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
 		TurnID: "turn-stop", TopicID: s2.Session.TopicID, AgentID: "worker-a", Status: gatewayplugin.TopicTurnStatusStopped,
 	})
+	topics.ended(stopData)
 	if err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
 		Source: gatewayplugin.EventSourceGatewayTopics, Object: s2.Session.TopicID,
 		Type: gatewayplugin.EventTopicTurnEnded, Data: stopData,
