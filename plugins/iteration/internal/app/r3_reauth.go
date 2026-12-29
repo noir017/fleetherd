@@ -13,6 +13,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 type uiGrantsReauthorizeParams struct {
@@ -302,11 +303,5 @@ func (a *App) handleUIIterationGrantsReauthorize(ctx context.Context, req *gatew
 // truncateTopicTitle keeps topic/grant titles within the gateway's 256-char limit
 // while preserving UTF-8 rune boundaries.
 func truncateTopicTitle(raw string) string {
-	s := strings.TrimSpace(raw)
-	const maxRunes = 200
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
+	return topicsclient.TruncateTitle(raw)
 }

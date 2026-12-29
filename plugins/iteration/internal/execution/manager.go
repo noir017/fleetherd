@@ -303,7 +303,7 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		}
 	}
 
-	title := fmt.Sprintf("[%s] %s (#%d)", task.ID, task.Title, attempt.AttemptNo)
+	title := topicsclient.TruncateTitle(fmt.Sprintf("[%s] %s (#%d)", task.ID, task.Title, attempt.AttemptNo))
 	opened, openErr := m.topics.OpenWorkSession(ctx, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   openOpID,
 		Key:           topicKey,

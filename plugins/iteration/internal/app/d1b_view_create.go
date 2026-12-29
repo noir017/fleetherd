@@ -23,6 +23,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/ingest"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -382,6 +383,7 @@ func mapAgentHealthOptions(recs []gatewayplugin.AgentHealthRecord) []d1bAgentOpt
 }
 
 func (a *App) requestStartupScopeGrant(ctx context.Context, params gatewayplugin.RequestScopeGrantParams) (gatewayplugin.RequestScopeGrantResult, error) {
+	params.Title = topicsclient.TruncateTitle(params.Title)
 	if fnAny, ok := a.service(d1bScopeGrantOverrideKey); ok {
 		if fn, ok := fnAny.(d1bScopeGrantFn); ok && fn != nil {
 			return fn(ctx, params)

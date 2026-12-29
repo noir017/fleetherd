@@ -14,6 +14,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 func init() {
@@ -57,6 +58,7 @@ type pluginPlannerTopicsAdapter struct {
 }
 
 func (c *pluginPlannerTopicsAdapter) EnsureTopic(ctx context.Context, params gatewayplugin.EnsureTopicParams) (gatewayplugin.EnsureTopicResult, error) {
+	params.Title = topicsclient.TruncateTitle(params.Title)
 	return c.p.EnsureTopic(ctx, params)
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 type Manager struct {
@@ -167,7 +168,7 @@ func (m *Manager) ensurePrimaryTopicLocked(ctx context.Context, req EnsureTopicR
 		AgentID:     sel.Candidate.AgentID,
 		Platform:    platform,
 		Channel:     channel,
-		Title:       fmt.Sprintf("Iteration: %s", it.Title),
+		Title:       topicsclient.TruncateTitle(fmt.Sprintf("Iteration: %s", it.Title)),
 		Cwd:         cwd,
 		Model:       sel.Candidate.Model,
 		Effort:      sel.Candidate.Thinking,
