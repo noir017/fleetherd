@@ -241,6 +241,7 @@ func (a *App) handleLimitsSet(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, mapC7aError(err)
 	}
+	a.triggerAutoWake(cfg.IterationID, "limits_updated")
 	return map[string]any{"config": cfg}, nil
 }
 

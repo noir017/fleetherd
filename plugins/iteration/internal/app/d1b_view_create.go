@@ -672,6 +672,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("mark iteration running: %v", err), nil)
 	}
+	a.replayPendingGrantEvent(ctx, iterID, false)
 
 	dispatchedCount := 0
 	wakeRes, wakeErr := schedMgr.Wake(ctx, scheduler.WakeRequest{

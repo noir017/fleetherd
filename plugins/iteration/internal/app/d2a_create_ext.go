@@ -923,6 +923,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("mark iteration running: %v", err), nil)
 	}
+	a.replayPendingGrantEvent(ctx, iterID, false)
 
 	dispatchedCount := 0
 	if len(preview.Parsed.Tasks) > 0 {

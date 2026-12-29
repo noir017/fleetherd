@@ -191,6 +191,8 @@ func (a *App) handleUIIterationGrantsRevokeScope(ctx context.Context, req *gatew
 	if err != nil {
 		return nil, err
 	}
+	a.pendingGrantBuf().record(iterID, grantID, true)
+	_, _ = st.ClearIterationGrantID(ctx, iterID, grantID)
 
 	payload, _ := json.Marshal(map[string]any{
 		"grantId": grantID,

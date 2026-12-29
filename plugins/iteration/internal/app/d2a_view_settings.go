@@ -486,6 +486,9 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		dc.HasApprovedAgents = true
 		_, _ = schedMgr.SaveDispatchConfig(ctx, dc)
 	}
+	if grantID != "" {
+		_ = st.SyncIterationGrantID(ctx, iterID, grantID, iterID)
+	}
 
 	// Sync schedule rules: upsert current list, delete removed rules.
 	if schedSrcMgr, sErr := a.scheduleManager(); sErr == nil {
@@ -540,6 +543,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		"revision":    a.viewHub().Revision(),
 		"latestSeq":   latestSeq,
 	})
+	a.triggerAutoWake(iterID, "settings_saved")
 
 	changedFields := []string{}
 	if preview.BaselineImpact != nil {

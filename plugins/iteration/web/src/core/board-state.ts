@@ -26,6 +26,7 @@ export interface ConfirmationTrigger {
 
 export interface BoardLimitNotice {
   readonly kind:
+    | 'waiting_for_grant'
     | 'paused_scheduling'
     | 'paused_immediate'
     | 'schedule_window'

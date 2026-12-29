@@ -315,7 +315,7 @@ func firstNonEmptyString(m map[string]any, keys ...string) string {
 	return ""
 }
 
-func computeBoardLimits(
+func (a *App) computeBoardLimits(
 	ctx context.Context,
 	st *store.Store,
 	summary store.IterationSummary,
@@ -323,6 +323,19 @@ func computeBoardLimits(
 	nowMs int64,
 ) []boardLimitNotice {
 	notices := make([]boardLimitNotice, 0)
+
+	if summary.Status == domain.IterationRunning || summary.Status == domain.IterationDraft {
+		if _, denyCode, ok := a.checkIterationScopeGrant(ctx, st, summary.ID); !ok {
+			reason := "missing"
+			if denyCode == "scope_grant_revoked" {
+				reason = "revoked"
+			}
+			notices = append(notices, boardLimitNotice{
+				Kind:   "waiting_for_grant",
+				Reason: reason,
+			})
+		}
+	}
 
 	if summary.Status == domain.IterationPausedScheduling {
 		reason := ""
@@ -612,7 +625,7 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 		lifeView.PendingConfirmations = lifeStatus.PendingConfirmations
 	}
 
-	limits := computeBoardLimits(ctx, st, summary, lifeStatus, st.NowMs())
+	limits := a.computeBoardLimits(ctx, st, summary, lifeStatus, st.NowMs())
 	mainTopicID := st.GetIterationMainTopicID(ctx, in.IterationID)
 	latestSeq, err := st.LatestEventSeq(ctx)
 	if err != nil {
