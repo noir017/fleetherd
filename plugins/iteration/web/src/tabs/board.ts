@@ -21,6 +21,7 @@ import { columnLabel, triggerLabel, waitingKindLabel } from './board/labels.js';
 import { registerLifecycleDetailActions, rememberIterationMainTopic } from './board/lifecycle.js';
 import { ensureBoardStyles } from './board/styles.js';
 import { openTaskDetailDialog } from './board/task-detail.js';
+import { openAddTasksDialog } from './board/add-tasks-dialog.js';
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
@@ -488,6 +489,21 @@ registerTab({
 
           <div class="iter-board-controls">
             <div class="iter-board-search-row">
+              ${board.iteration.status !== 'terminated'
+                ? ui.html`
+                    <button
+                      type="button"
+                      class="fh-btn fh-btn--primary"
+                      data-testid="board-add-tasks-btn"
+                      @click=${() =>
+                        openAddTasksDialog(currentCtx, currentCtx.iterationId, async () => {
+                          await fetchBoard();
+                        })}
+                    >
+                      ${t('board.addTasksBtn')}
+                    </button>
+                  `
+                : ui.nothing}
               <input
                 type="search"
                 class="fh-input iter-board-search-input"
