@@ -109,6 +109,7 @@ type LandResult struct {
 	Run            RunView `json:"run"`
 	Landed         bool    `json:"landed"`
 	AlreadyLanded  bool    `json:"alreadyLanded,omitempty"`
+	FallbackBranch string  `json:"fallbackBranch,omitempty"`
 	NeedsRework    bool    `json:"needsRework,omitempty"`
 	Retryable      bool    `json:"retryable,omitempty"`
 	Reason         string  `json:"reason,omitempty"`

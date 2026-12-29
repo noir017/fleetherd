@@ -80,8 +80,16 @@ func (c *realWorkspaceClient) ListDir(_ context.Context, _ gatewayplugin.Workspa
 	return gatewayplugin.WorkspaceListDirResult{}, nil
 }
 
-func (c *realWorkspaceClient) ReadFile(_ context.Context, _ gatewayplugin.WorkspaceReadFileParams) (gatewayplugin.WorkspaceReadFileResult, error) {
-	return gatewayplugin.WorkspaceReadFileResult{}, nil
+func (c *realWorkspaceClient) ReadFile(_ context.Context, params gatewayplugin.WorkspaceReadFileParams) (gatewayplugin.WorkspaceReadFileResult, error) {
+	root, err := c.rootOf(params.WorkspaceRef)
+	if err != nil {
+		return gatewayplugin.WorkspaceReadFileResult{}, err
+	}
+	b, err := os.ReadFile(filepath.Join(root, params.Path))
+	if err != nil {
+		return gatewayplugin.WorkspaceReadFileResult{}, err
+	}
+	return gatewayplugin.WorkspaceReadFileResult{Content: string(b)}, nil
 }
 
 func (c *realWorkspaceClient) Git(ctx context.Context, params gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error) {
