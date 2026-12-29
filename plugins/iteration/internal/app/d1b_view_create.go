@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -408,16 +409,7 @@ func (a *App) handleViewCreateMeta(ctx context.Context, req *gatewayplugin.ViewC
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to read event cursor", nil)
 	}
-	presets := runprofile.ListPresets()
-	templates := make([]d1bTemplateOption, 0, len(presets))
-	for _, p := range presets {
-		templates = append(templates, d1bTemplateOption{
-			ID:              string(p.ID),
-			Enabled:         p.ID == runprofile.PresetChecklist,
-			ComingSoon:      p.ID != runprofile.PresetChecklist,
-			RequiresManager: p.NeedsManagerByDefault,
-		})
-	}
+	templates := d2aBuildMetaTemplates()
 	checklistPreset, _ := runprofile.GetPreset(runprofile.PresetChecklist)
 	return map[string]any{
 		"agents":          agents,
@@ -458,16 +450,20 @@ func (a *App) handleViewCreateParseChecklist(_ context.Context, req *gatewayplug
 }
 
 func (a *App) handleViewCreatePreview(_ context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
-	var in d1bCreateDraftInput
+	var in d2aCreateDraftInput
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &in); err != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid preview params", nil)
 		}
 	}
-	return evaluateCreateDraft(in), nil
+	return d2aEvaluateCreateDraft(in, time.Now()), nil
 }
 
 func (a *App) handleViewCreateStart(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
+	return a.d2aHandleViewCreateStart(ctx, req)
+}
+
+func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
 	actor, err := RequireHumanViewActor(req)
 	if err != nil {
 		return nil, err
