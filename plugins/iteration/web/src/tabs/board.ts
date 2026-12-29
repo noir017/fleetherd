@@ -18,6 +18,7 @@ import { formatTokens } from '../core/format.js';
 import { landingHoldText } from '../core/landing-hold.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext, TabHandle } from '../core/types.js';
+import { waitReasonText } from '../core/wait-reason.js';
 import { columnLabel, triggerLabel, waitingKindLabel } from './board/labels.js';
 import { registerLifecycleDetailActions, rememberIterationMainTopic } from './board/lifecycle.js';
 import { ensureBoardStyles } from './board/styles.js';
@@ -304,11 +305,11 @@ registerTab({
               <span class="iter-task-title">${card.title}</span>
               <span class="iter-task-id">${card.id}</span>
             </div>
-            ${isWaitingCol
+            ${isWaitingCol || card.waitingKind === 'landing'
               ? ui.html`
                   <div class="iter-task-waiting-box">
                     <div><strong>${waitingKindLabel(card.waitingKind, t)}</strong></div>
-                    ${card.waitingSummary ? ui.html`<div>${card.waitingSummary}</div>` : ui.nothing}
+                    ${card.waitingSummary ? ui.html`<div>${waitReasonText(card.waitingSummary, t)}</div>` : ui.nothing}
                   </div>
                 `
               : ui.nothing}

@@ -139,7 +139,11 @@ describe('Iteration R3 startup commands & one-click re-authorization', () => {
       });
       const t1 = findBoardTask(board, 'T1');
       return Boolean(t1 && t1.status !== 'queued' && t1.status !== 'running' && (t1.waitReason?.includes('landing_failed') || t1.status === 'blocked' || t1.status === 'failed'));
-    }, { timeoutMs: 30_000, label: 'T1 landing check failure' });
+    }, {
+      timeoutMs: 30_000,
+      label: 'T1 landing check failure',
+      diagnose: () => JSON.stringify(h.dumpIteration(started.iterationId)),
+    });
 
     // Target branch main MUST NOT advance when check command fails.
     expect(gitIn(h.workDir, 'rev-parse', 'main')).toBe(initialMainSha);
@@ -275,7 +279,11 @@ describe('Iteration R3 startup commands & one-click re-authorization', () => {
         findBoardTask(board, 'T1')?.status === 'accepted' &&
         findBoardTask(board, 'T2')?.status === 'accepted'
       );
-    }, { timeoutMs: 30_000, label: 'T1 and T2 accepted after reauth' });
+    }, {
+      timeoutMs: 30_000,
+      label: 'T1 and T2 accepted after reauth',
+      diagnose: () => JSON.stringify(h.dumpIteration(started.iterationId)),
+    });
 
     expect(fs.existsSync(path.join(h.workDir, 't1.txt'))).toBe(true);
     expect(fs.existsSync(path.join(h.workDir, 't2.txt'))).toBe(true);

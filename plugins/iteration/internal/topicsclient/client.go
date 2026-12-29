@@ -112,3 +112,12 @@ func (c *pluginClient) ControlTopic(ctx context.Context, params gatewayplugin.Co
 func (c *pluginClient) ResetTopicSession(ctx context.Context, params gatewayplugin.ResetTopicSessionParams) (gatewayplugin.ResetTopicSessionResult, error) {
 	return c.plugin.ResetTopicSession(ctx, params)
 }
+
+// GoesOn says whether something is still to come in a topic after the turn that ended: another turn has begun, or a
+// message waits for its turn.
+func GoesOn(got gatewayplugin.GetTopicResult, endedTurnID string) bool {
+	if len(got.PendingInbound) > 0 {
+		return true
+	}
+	return got.LatestTurn != nil && got.LatestTurn.TurnID != endedTurnID && got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning
+}

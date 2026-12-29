@@ -161,6 +161,7 @@ export interface PendingDecisionItem {
   readonly blockingDir?: string;
   readonly blockingReason?: string;
   readonly summary: string;
+  readonly waitCode?: string;
   readonly detail?: string;
   readonly reasons?: readonly string[];
   readonly canInline: boolean;

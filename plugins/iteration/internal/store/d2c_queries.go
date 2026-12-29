@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
@@ -82,29 +83,31 @@ type HistoryTaskOption struct {
 
 // PendingDecisionRow represents one unified item waiting for human decision across all iterations.
 type PendingDecisionRow struct {
-	ID              string   `json:"id"`
-	Kind            string   `json:"kind"`
-	IterationID     string   `json:"iterationId"`
-	IterationTitle  string   `json:"iterationTitle"`
-	TaskID          string   `json:"taskId,omitempty"`
-	TaskTitle       string   `json:"taskTitle,omitempty"`
-	VersionNo       int      `json:"versionNo,omitempty"`
-	PlanFingerprint string   `json:"planFingerprint,omitempty"`
-	RequestID       string   `json:"requestId,omitempty"`
-	SuggestionID    string   `json:"suggestionId,omitempty"`
-	CallerPluginID  string   `json:"callerPluginId,omitempty"`
-	TopicID         string   `json:"topicId,omitempty"`
-	AgentID         string   `json:"agentId,omitempty"`
-	FallbackBranch  string   `json:"fallbackBranch,omitempty"`
-	TargetRef       string   `json:"targetRef,omitempty"`
-	BlockingDir     string   `json:"blockingDir,omitempty"`
-	BlockingReason  string   `json:"blockingReason,omitempty"`
-	Summary         string   `json:"summary"`
-	Detail          string   `json:"detail,omitempty"`
-	Reasons         []string `json:"reasons,omitempty"`
-	CanInline       bool     `json:"canInline"`
-	TargetTab       string   `json:"targetTab,omitempty"`
-	CreatedAt       int64    `json:"createdAt"`
+	ID              string `json:"id"`
+	Kind            string `json:"kind"`
+	IterationID     string `json:"iterationId"`
+	IterationTitle  string `json:"iterationTitle"`
+	TaskID          string `json:"taskId,omitempty"`
+	TaskTitle       string `json:"taskTitle,omitempty"`
+	VersionNo       int    `json:"versionNo,omitempty"`
+	PlanFingerprint string `json:"planFingerprint,omitempty"`
+	RequestID       string `json:"requestId,omitempty"`
+	SuggestionID    string `json:"suggestionId,omitempty"`
+	CallerPluginID  string `json:"callerPluginId,omitempty"`
+	TopicID         string `json:"topicId,omitempty"`
+	AgentID         string `json:"agentId,omitempty"`
+	FallbackBranch  string `json:"fallbackBranch,omitempty"`
+	TargetRef       string `json:"targetRef,omitempty"`
+	BlockingDir     string `json:"blockingDir,omitempty"`
+	BlockingReason  string `json:"blockingReason,omitempty"`
+	Summary         string `json:"summary"`
+	// WaitCode is the task\'s wait reason as recorded: a code the page has its own words for, or empty.
+	WaitCode  string   `json:"waitCode,omitempty"`
+	Detail    string   `json:"detail,omitempty"`
+	Reasons   []string `json:"reasons,omitempty"`
+	CanInline bool     `json:"canInline"`
+	TargetTab string   `json:"targetTab,omitempty"`
+	CreatedAt int64    `json:"createdAt"`
 }
 
 // ScopeCommandMetadata holds human-readable command strings recorded on an iteration's scope.
@@ -549,6 +552,12 @@ func (s *Store) ListRetrospectiveReports(ctx context.Context, iterationID string
 	return out, nil
 }
 
+var waitCodePattern = regexp.MustCompile(`^(waiting_human_|unknown_external_)[a-z_]+$`)
+
+func waitCode(reason string) string {
+	return waitCodePattern.FindString(strings.TrimSpace(reason))
+}
+
 // ListPendingDecisions aggregates all items waiting for human decisions across all non-terminated iterations.
 func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID string) ([]PendingDecisionRow, error) {
 	items := make([]PendingDecisionRow, 0)
@@ -750,6 +759,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 			TaskID:         taskID,
 			TaskTitle:      taskTitle,
 			Summary:        summary,
+			WaitCode:       waitCode(waitReason),
 			Detail:         detail,
 			CanInline:      true,
 			TargetTab:      "board",
@@ -883,6 +893,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 			TaskID:         taskID,
 			TaskTitle:      taskTitle,
 			Summary:        summary,
+			WaitCode:       waitCode(waitReason),
 			Detail:         detail,
 			CanInline:      true,
 			TargetTab:      "board",

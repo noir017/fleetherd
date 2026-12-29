@@ -2,6 +2,7 @@ import {
   normalizePriority,
   type TaskDetailResponse,
 } from '../../core/board-state.js';
+import { waitReasonText } from '../../core/wait-reason.js';
 import type { PageContext } from '../../core/types.js';
 import {
   roleLabel,
@@ -143,7 +144,7 @@ export function openTaskDetailDialog(
                 <h4 class="iter-detail-sec-title">${t('board.detailWaitingDecision')}</h4>
                 <div class="iter-task-waiting-box">
                   <div><strong>${waitingKindLabel(d.waitingKind, t)}</strong></div>
-                  ${d.waitingSummary ? ui.html`<div>${d.waitingSummary}</div>` : ui.nothing}
+                  ${d.waitingSummary ? ui.html`<div>${waitReasonText(d.waitingSummary, t)}</div>` : ui.nothing}
                   ${d.waitingTriggers && d.waitingTriggers.length > 0
                     ? ui.html`
                         <div class="iter-chip-row" style="margin-top:6px">

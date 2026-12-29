@@ -333,6 +333,8 @@ export interface SeedTaskInput {
   readonly source?: 'manual' | 'decomposed' | 'explore' | 'scheduled' | 'external';
   readonly priority?: number;
   readonly status?: string;
+  /** With `pending_accept`: its result was put to the person. Without it the plugin goes on to accept it by itself. */
+  readonly awaitsPerson?: boolean;
 }
 
 export interface SeedEdgeInput {
@@ -396,6 +398,8 @@ export interface IterationTestHarness {
     readonly roleCandidates?: readonly { readonly role: string; readonly agentId: string }[];
   }): void;
   setTaskStatus(iterationId: string, taskId: string, status: string): void;
+  /** What the plugin has on record about an iteration, for a failure message. */
+  dumpIteration(iterationId: string): Record<string, unknown>;
   pluginPid(): number | undefined;
   restartPlugin(): Promise<{ readonly oldPid: number; readonly newPid: number }>;
   restartGateway(): Promise<void>;
@@ -789,6 +793,12 @@ export async function startIterationHarness(
             now,
             now
           );
+          if (t.awaitsPerson) {
+            db.prepare(
+              `INSERT INTO acceptance_records (iteration_id, task_id, acceptance_no, policy_mode, status, decision_source, created_at, updated_at)
+               VALUES (?, ?, 1, 'all_confirm', 'waiting_human', 'policy', ?, ?)`
+            ).run(input.iterationId, t.id, now, now);
+          }
         });
 
         if (input.edges && input.edges.length > 0) {
@@ -820,6 +830,27 @@ export async function startIterationHarness(
         db.prepare(
           `UPDATE tasks SET status = ?, updated_at = ? WHERE iteration_id = ? AND id = ?`
         ).run(status, Date.now(), iterationId, taskId);
+      } finally {
+        db.close();
+      }
+    },
+
+    dumpIteration(iterationId: string): Record<string, unknown> {
+      const db = openSqlite(iterationDbPath);
+      const rows = (sql: string): unknown => db.prepare(sql).all(iterationId);
+      try {
+        const logFile = path.join(path.dirname(iterationDbPath), '../../log/plugin.log');
+        return {
+          log: fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').slice(-12) : [],
+          tasks: rows('SELECT id, status, wait_reason, current_attempt FROM tasks WHERE iteration_id = ?'),
+          sessions: rows(
+            'SELECT task_id, attempt_no, state, topic_id, outcome_reason FROM attempt_sessions WHERE iteration_id = ?'
+          ),
+          recovery: rows('SELECT * FROM task_recovery_states WHERE iteration_id = ?'),
+          claims: rows('SELECT * FROM dispatch_claims WHERE iteration_id = ?'),
+          landings: rows('SELECT task_id, state, failed_command, failure_output FROM landing_runs WHERE iteration_id = ?'),
+          events: rows('SELECT kind, task_id, payload_json, created_at FROM events WHERE iteration_id = ? ORDER BY seq DESC LIMIT 25'),
+        };
       } finally {
         db.close();
       }

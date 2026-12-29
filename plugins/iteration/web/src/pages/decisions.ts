@@ -8,6 +8,7 @@ import {
 import { ensureD2cStyles } from '../core/d2c-styles.js';
 import { withLocale } from '../core/i18n.js';
 import { landingHoldText } from '../core/landing-hold.js';
+import { waitReasonText } from '../core/wait-reason.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 
@@ -32,32 +33,29 @@ registerListAction({
   }),
 });
 
-function localizeDecisionReason(raw: string | undefined, t: PageContext['t']): string {
-  const text = (raw ?? '').trim();
-  if (!text) return '';
-  const low = text.toLowerCase();
-  if (low.includes('all_confirm') || low.includes('every task') || low.includes('human confirmation for all')) {
-    return t('dec.reason.allConfirm');
+/** What is known about it under the headline, each thing once. */
+function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
+  const lines: string[] = [];
+  const say = (raw: string | undefined): void => {
+    const text = waitReasonText(raw, t);
+    if (text && !lines.includes(text)) lines.push(text);
+  };
+  switch (item.kind) {
+    case 'grant_reauth':
+      break;
+    case 'landing_hold':
+      if (item.blockingReason === 'check_failed') say(item.detail);
+      break;
+    case 'suggestion':
+      say(item.detail);
+      break;
+    default:
+      say(item.waitCode);
+      say(item.summary);
+      if (!item.waitCode) say(item.detail);
   }
-  if (low === 'waiting_human_acceptance' || low === 'pending_accept') {
-    return t('dec.reason.waitingHumanAccept');
-  }
-  if (low.includes('human_confirm_marked') || low.includes('marked for human')) {
-    return t('dec.reason.humanMarked');
-  }
-  if (low.includes('rework_exhausted') || low.includes('rework attempts exhausted')) {
-    return t('dec.reason.reworkExhausted');
-  }
-  if (low.includes('manager_escalat') || low.includes('escalated')) {
-    return t('dec.reason.managerEscalated');
-  }
-  if (low.includes('no_available_worker') || low.includes('no_available_reviewer') || low.includes('no available')) {
-    return t('dec.reason.noAvailableAgent');
-  }
-  return text;
+  return lines;
 }
-
-const SAID_IN_ONE_LINE: readonly DecisionKind[] = ['suggestion', 'landing_hold', 'grant_reauth'];
 
 function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
   switch (item.kind) {
@@ -529,12 +527,7 @@ registerPage({
                               <span class="d2c-kv-label">${formatShortTime(item.createdAt, locale)}</span>
                             </div>
                             <p class="d2c-card-body"><strong>${oneLinePrompt(item, t)}</strong></p>
-                            ${item.summary && !SAID_IN_ONE_LINE.includes(item.kind)
-                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.summary, t)}</p>`
-                              : ui.nothing}
-                            ${item.detail && (item.kind !== 'landing_hold' || item.blockingReason === 'check_failed')
-                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.detail, t)}</p>`
-                              : ui.nothing}
+                            ${whyLines(item, t).map((line) => ui.html`<p class="d2c-section-sub">${line}</p>`)}
                             ${item.kind === 'landing_hold' && item.reasons && item.reasons.length > 0
                               ? ui.html`<p class="d2c-section-sub">${t('hold.files', { files: item.reasons.join(', ') })}</p>`
                               : ui.nothing}

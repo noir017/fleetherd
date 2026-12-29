@@ -690,7 +690,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return err
 	}
 	if sess.State.IsTerminal() || sess.ReceiptID != "" {
-		m.closeTopicBestEffort(ctx, sess)
+		m.closeTopicBestEffort(ctx, sess, turn.TurnID)
 		return nil
 	}
 	if sess.State == store.SessionStateTakenOver || sess.State == store.SessionStatePaused {
@@ -730,7 +730,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
-		m.closeTopicBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated, turn.TurnID)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -776,7 +776,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
-		m.closeTopicBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated, turn.TurnID)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:       updated.IterationID,
@@ -808,7 +808,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
-		m.closeTopicBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated, turn.TurnID)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -844,7 +844,7 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 			return err
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
-		m.closeTopicBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated, endedTurnID)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -972,6 +972,11 @@ func (m *Manager) handleTopicClosedLocked(ctx context.Context, topicID string) e
 		return err
 	}
 	if sess.State.IsTerminal() || sess.ReceiptID != "" {
+		return nil
+	}
+	// The news may be of our own closing it after the attempt before, which this one goes on in.
+	if got, gErr := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: topicID}); gErr == nil &&
+		(got.Topic.Busy || got.LatestTurn != nil && got.LatestTurn.TurnID == sess.LastTurnID) {
 		return nil
 	}
 	updated, changed, err := m.store.FinishAttemptSession(
@@ -1230,15 +1235,20 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, sess store.Att
 	})
 }
 
-func (m *Manager) closeTopicBestEffort(ctx context.Context, sess store.AttemptSession) {
+// closeTopicBestEffort ends the agent's process of a session that is done. What was said there stays, and a message, a
+// rework or the person's, starts it again where it was. One in which another turn has begun is left alone.
+func (m *Manager) closeTopicBestEffort(ctx context.Context, sess store.AttemptSession, endedTurnID string) {
 	if m.topics == nil || strings.TrimSpace(sess.TopicID) == "" {
 		return
 	}
 	if sess.State == store.SessionStateTakenOver || sess.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
 		return
 	}
+	if got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID}); err != nil || topicsclient.GoesOn(got, endedTurnID) {
+		return
+	}
 	_, _ = m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
-		OperationID: fmt.Sprintf("iter-close:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
+		OperationID: fmt.Sprintf("iter-close:%s:%s:a%d:%s", sess.IterationID, sess.TaskID, sess.AttemptNo, endedTurnID),
 		TopicID:     sess.TopicID,
 	})
 }

@@ -1134,6 +1134,10 @@ func (m *Manager) ensureFreshVerification(ctx context.Context, iterationID, task
 	if m.verify == nil {
 		return verification.FreshnessResult{}, fmt.Errorf("%w: verification manager is unavailable", ErrVerificationRequired)
 	}
+	task, err := m.store.GetTask(ctx, iterationID, taskID)
+	if err != nil {
+		return verification.FreshnessResult{}, err
+	}
 	fresh, err := m.verify.CheckVerdictFreshness(ctx, iterationID, taskID)
 	if err != nil {
 		return verification.FreshnessResult{}, err
@@ -1141,10 +1145,12 @@ func (m *Manager) ensureFreshVerification(ctx context.Context, iterationID, task
 	if fresh.Valid && (fresh.Passed || fresh.Waived) {
 		return fresh, nil
 	}
-	if fresh.Stale {
+	// A verdict about an earlier attempt, taken back when that one was sent to be reworked, says nothing of this one.
+	nothingYet := fresh.Reason == "no_verification_record" || fresh.Run != nil && fresh.Run.AttemptNo < task.CurrentAttempt
+	if fresh.Stale && !nothingYet {
 		return verification.FreshnessResult{}, fmt.Errorf("%w: %s", ErrStaleAcceptance, fresh.Reason)
 	}
-	if fresh.Reason == "no_verification_record" {
+	if nothingYet {
 		eval, err := m.verify.EvaluateTaskPolicy(ctx, iterationID, taskID)
 		if err != nil {
 			return verification.FreshnessResult{}, err

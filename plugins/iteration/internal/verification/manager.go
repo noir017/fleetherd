@@ -1047,7 +1047,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return err
 	}
 	if run.Outcome.IsTerminal() || run.VerdictID != "" {
-		m.closeTopicBestEffort(ctx, run)
+		m.closeTopicBestEffort(ctx, run, turn.TurnID)
 		return nil
 	}
 	if run.Outcome == store.VerificationTakenOver || run.Outcome == store.VerificationPaused {
@@ -1073,7 +1073,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		}
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, reason, "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
-		m.closeTopicBestEffort(ctx, run)
+		m.closeTopicBestEffort(ctx, run, turn.TurnID)
 		if err == nil && transitioned {
 			ev := buildCompletedEvent(failed)
 			ev.TurnFailureReason = strings.TrimSpace(turn.FailureReason)
@@ -1090,7 +1090,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		}
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, "turn_stopped", "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
-		m.closeTopicBestEffort(ctx, run)
+		m.closeTopicBestEffort(ctx, run, turn.TurnID)
 		if err == nil && transitioned {
 			ev := buildCompletedEvent(failed)
 			ev.TurnFailureReason = "stopped"
@@ -1115,7 +1115,7 @@ func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.Veri
 			"system:verification",
 		)
 		m.revokeBoundToolsBestEffort(ctx, run)
-		m.closeTopicBestEffort(ctx, run)
+		m.closeTopicBestEffort(ctx, run, endedTurnID)
 		if err == nil && transitioned {
 			m.notifyCompleted(ctx, buildCompletedEvent(failed))
 		}
@@ -1350,15 +1350,18 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, run store.Veri
 	})
 }
 
-func (m *Manager) closeTopicBestEffort(ctx context.Context, run store.VerificationRun) {
+func (m *Manager) closeTopicBestEffort(ctx context.Context, run store.VerificationRun, endedTurnID string) {
 	if m.topics == nil || strings.TrimSpace(run.TopicID) == "" {
 		return
 	}
 	if run.Outcome == store.VerificationTakenOver || run.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
 		return
 	}
+	if got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: run.TopicID}); err != nil || topicsclient.GoesOn(got, endedTurnID) {
+		return
+	}
 	_, _ = m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
-		OperationID: fmt.Sprintf("iter-verify-close:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
+		OperationID: fmt.Sprintf("iter-verify-close:%s:%s:v%d:%s", run.IterationID, run.TaskID, run.VerificationNo, endedTurnID),
 		TopicID:     run.TopicID,
 	})
 }

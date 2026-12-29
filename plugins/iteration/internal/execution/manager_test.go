@@ -27,6 +27,7 @@ import (
 var errNotOwner = gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "topic is not owned by this plugin", json.RawMessage(`{"reason":"not_topic_owner"}`))
 
 type fakeTopicsClient struct {
+	closed       []string
 	mu           sync.Mutex
 	nextTopicNum int
 	nextTurnNum  int
@@ -169,6 +170,9 @@ func (f *fakeTopicsClient) SetTopicTools(_ context.Context, params gatewayplugin
 }
 
 func (f *fakeTopicsClient) CloseTopic(_ context.Context, params gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, params.TopicID)
 	return gatewayplugin.CloseTopicResult{TopicID: params.TopicID, Closed: true}, nil
 }
 

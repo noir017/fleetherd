@@ -266,6 +266,8 @@ function writeWorkspaceFiles(cwd, writeFiles) {
 function commitWorkspaceChanges(cwd, message) {
   if (!message || typeof message !== 'string') return;
   execFileSync('git', ['add', '-A'], { cwd, stdio: 'pipe' });
+  // A rework may leave everything as it was.
+  if (!execFileSync('git', ['status', '--porcelain'], { cwd, encoding: 'utf8' }).trim()) return;
   execFileSync(
     'git',
     ['-c', 'user.email=test@example.com', '-c', 'user.name=Test Worker', 'commit', '-m', message],
