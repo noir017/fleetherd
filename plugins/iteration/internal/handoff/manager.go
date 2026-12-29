@@ -1,7 +1,9 @@
 package handoff
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"path"
@@ -606,11 +608,22 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 		}
 		defer cleanup()
 
+		readPath := art.RelPath
+		if art.LandedCommit != "" {
+			snap, err := artifacts.OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
+			if err != nil {
+				return ReadArtifactResult{}, fmt.Errorf("%w: %w: %v", ErrStaleHandoff, ErrArtifactMissing, err)
+			}
+			defer snap.Close(ctx)
+			readPath = snap.Path(art.RelPath)
+		}
+
 		rf, err := m.ws.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
 			WorkspaceRef: opened.WorkspaceRef,
 			Host:         opened.Host,
-			Path:         art.RelPath,
+			Path:         readPath,
 			MaxBytes:     maxBytes,
+			Encoding:     "base64",
 		})
 		if err != nil {
 			return ReadArtifactResult{}, err
@@ -620,8 +633,7 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 				fmt.Sprintf("digest changed during read: expected %s, got %s", art.Digest, rf.SHA256))
 			return ReadArtifactResult{}, fmt.Errorf("%w: %w: digest mismatch during read", ErrStaleHandoff, ErrArtifactReplaced)
 		}
-		out.Content = rf.Content
-		out.Encoding = rf.Encoding
+		out.Content, out.Encoding = normalizeReadContent(rf)
 		return out, nil
 
 	case store.ArtifactKindDirectory:
@@ -632,6 +644,17 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 		defer cleanup()
 
 		if strings.TrimSpace(req.SubPath) == "" {
+			if art.LandedCommit != "" {
+				entries, ok, err := artifacts.ListGitDir(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit, art.RelPath)
+				if err != nil {
+					return ReadArtifactResult{}, err
+				}
+				if !ok {
+					return ReadArtifactResult{}, fmt.Errorf("%w: %w: directory missing in git commit", ErrStaleHandoff, ErrArtifactMissing)
+				}
+				out.Entries = entries
+				return out, nil
+			}
 			listed, err := m.ws.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{
 				WorkspaceRef: opened.WorkspaceRef,
 				Host:         opened.Host,
@@ -651,18 +674,27 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 			return ReadArtifactResult{}, err
 		}
 		targetRel := path.Join(art.RelPath, sub)
+		readPath := targetRel
+		if art.LandedCommit != "" {
+			snap, err := artifacts.OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
+			if err != nil {
+				return ReadArtifactResult{}, fmt.Errorf("%w: %w: %v", ErrStaleHandoff, ErrArtifactMissing, err)
+			}
+			defer snap.Close(ctx)
+			readPath = snap.Path(targetRel)
+		}
 		rf, err := m.ws.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
 			WorkspaceRef: opened.WorkspaceRef,
 			Host:         opened.Host,
-			Path:         targetRel,
+			Path:         readPath,
 			MaxBytes:     maxBytes,
+			Encoding:     "base64",
 		})
 		if err != nil {
 			return ReadArtifactResult{}, err
 		}
 		out.RelPath = targetRel
-		out.Content = rf.Content
-		out.Encoding = rf.Encoding
+		out.Content, out.Encoding = normalizeReadContent(rf)
 		return out, nil
 
 	case store.ArtifactKindGitCommit:
@@ -695,6 +727,16 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 	default:
 		return ReadArtifactResult{}, fmt.Errorf("%w: unsupported artifact kind %q", ErrInvalidInput, art.Kind)
 	}
+}
+
+func normalizeReadContent(rf gatewayplugin.WorkspaceReadFileResult) (content, encoding string) {
+	if rf.Encoding == "base64" {
+		if raw, err := base64.StdEncoding.DecodeString(rf.Content); err == nil && utf8.Valid(raw) && !bytes.ContainsRune(raw, 0) {
+			return string(raw), "utf8"
+		}
+		return rf.Content, "base64"
+	}
+	return rf.Content, rf.Encoding
 }
 
 func (m *Manager) checkBindingCurrency(
