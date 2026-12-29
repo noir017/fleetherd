@@ -623,15 +623,23 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
       case 'call':
         void this._handleCallMessage(port, instance, msg);
         return;
-      case 'streamOpen':
-        void this._streams.handleOpen(port, instance, msg);
-        return;
-      case 'streamSend':
-        this._streams.handleSend(port, instance, msg);
-        return;
-      case 'streamClose':
-        this._streams.handleClose(msg);
-        return;
+      default:
+        this._dispatchStreamMessage(type, port, instance, msg);
+    }
+  }
+
+  private _dispatchStreamMessage(
+    type: string,
+    port: MessagePort,
+    instance: string,
+    msg: Record<string, unknown>,
+  ): void {
+    if (type === 'streamOpen') {
+      void this._streams.handleOpen(port, instance, msg);
+    } else if (type === 'streamSend') {
+      this._streams.handleSend(port, instance, msg);
+    } else if (type === 'streamClose') {
+      this._streams.handleClose(msg);
     }
   }
 
