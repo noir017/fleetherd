@@ -8,7 +8,7 @@ export default tseslint.config(
     // Worktrees other sessions park inside the repo, kept out of git by `.git/info/exclude`: they
     // are whole checkouts of this tree, often mid-edit, and linting them is never meant — `eslint .`
     // walking into one turns another session's work in progress into this one's errors.
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'test-results/**', 'playwright-report/**', 'blob-report/**', '*.config.js', '*.config.ts', '.claude/worktrees/**', '.codebuddy/worktrees/**', '.worktrees/**', 'sdk/typescript/dist/**', 'sdk/webview/dist/**', 'examples/gateway-typescript/dist/**', 'examples/gateway-webview/web/dist/**'],
+    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'test-results/**', 'playwright-report/**', 'blob-report/**', '*.config.js', '*.config.ts', '.claude/worktrees/**', '.codebuddy/worktrees/**', '.worktrees/**', 'sdk/typescript/dist/**', 'sdk/webview/dist/**', 'examples/gateway-typescript/dist/**', 'examples/gateway-webview/web/dist/**', 'plugins/*/web/dist/**', 'plugins/*/web/.test-out/**'],
   },
   ...tseslint.configs.recommended,
   {

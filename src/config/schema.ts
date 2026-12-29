@@ -1343,10 +1343,23 @@ export const ConfigSchema = z
       .array(
         z
           .object({
-            path: z.string().min(1),
+            path: z.string().min(1).optional(),
+            id: z.string().min(1).optional(),
             enabled: z.boolean().default(false),
           })
           .strict()
+          .superRefine((entry, ctx) => {
+            const hasPath = entry.path !== undefined;
+            const hasId = entry.id !== undefined;
+            if (hasPath === hasId) {
+              ctx.addIssue({
+                code: 'custom',
+                message: hasPath
+                  ? 'specify either "path" or "id", not both'
+                  : 'must specify either "path" or "id"',
+              });
+            }
+          })
       )
       .default([]),
   })
