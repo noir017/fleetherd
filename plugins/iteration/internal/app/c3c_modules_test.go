@@ -255,11 +255,14 @@ func TestC3cAttemptSucceededAdvancesToVerificationAndAcceptance(t *testing.T) {
 			t.Fatalf("config.set: %v", err)
 		}
 		wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: "iter-v", Reason: "start"})
-		wakeAny, err := a.handleSchedulerWake(ctx, wakeRaw)
-		if err != nil {
+		if _, err := a.handleSchedulerWake(ctx, wakeRaw); err != nil {
 			t.Fatalf("wake: %v", err)
 		}
-		t1TopicID := wakeAny.(scheduler.WakeResult).Dispatched[0].TopicID
+		sess, err := st.GetAttemptSession(ctx, "iter-v", "T1", 1)
+		if err != nil || sess.TopicID == "" {
+			t.Fatalf("expected T1 attempt 1 session dispatched, got %+v err=%v", sess, err)
+		}
+		t1TopicID := sess.TopicID
 
 		submitParams, _ := json.Marshal(map[string]any{"status": "succeeded", "summary": "done", "receiptId": "rcpt-v1"})
 		callRaw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
@@ -317,11 +320,14 @@ func TestC3cAttemptSucceededAdvancesToVerificationAndAcceptance(t *testing.T) {
 			t.Fatalf("config.set: %v", err)
 		}
 		wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: "iter-a", Reason: "start"})
-		wakeAny, err := a.handleSchedulerWake(ctx, wakeRaw)
-		if err != nil {
+		if _, err := a.handleSchedulerWake(ctx, wakeRaw); err != nil {
 			t.Fatalf("wake: %v", err)
 		}
-		t1TopicID := wakeAny.(scheduler.WakeResult).Dispatched[0].TopicID
+		sess, err := st.GetAttemptSession(ctx, "iter-a", "T1", 1)
+		if err != nil || sess.TopicID == "" {
+			t.Fatalf("expected T1 attempt 1 session dispatched, got %+v err=%v", sess, err)
+		}
+		t1TopicID := sess.TopicID
 
 		submitParams, _ := json.Marshal(map[string]any{"status": "succeeded", "summary": "done", "receiptId": "rcpt-a1"})
 		callRaw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
