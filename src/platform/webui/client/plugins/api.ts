@@ -95,6 +95,9 @@ export interface TopicToolContribution {
   readonly defaultPart: PartId;
   available(topic: TopicInfo): boolean;
   component(): PanelComponent;
+  titleForTopic?(topic: TopicInfo): string;
+  badge?(topic: TopicInfo): number | 'dot' | null;
+  onClick?(topic: TopicInfo): void;
 }
 
 export interface ActivityContribution {
@@ -106,6 +109,7 @@ export interface ActivityContribution {
   /** The badge shows on this button only, never on the toggle of a hidden bar or on More. */
   readonly quietBadge?: boolean;
   readonly order?: number;
+  onClick?(): void;
 }
 
 export interface StatusBarContribution {

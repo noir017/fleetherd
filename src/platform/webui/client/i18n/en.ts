@@ -704,6 +704,10 @@ export const en = {
   'topics.groupPinned': 'Pinned',
   'topic.pinnedTitle': 'Pinned by plugin {plugin}',
   'topic.pluginInactive': 'Plugin inactive ({plugin})',
+  'gwPlugins.entryPluginStopped': 'This plugin is no longer running.',
+  'gwPlugins.entryUnavailable': 'This plugin entry is no longer available.',
+  'gwPlugins.entryActionFailed': 'Plugin action failed: {error}',
+  'gwPlugins.entryActionFailedGeneric': 'Plugin action could not be completed.',
 } as const;
 
 export type MessageKey = keyof typeof en;

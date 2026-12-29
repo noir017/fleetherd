@@ -705,4 +705,8 @@ export const zhCN = {
   'topics.groupPinned': '置顶',
   'topic.pinnedTitle': '由插件 {plugin} 置顶',
   'topic.pluginInactive': '插件已停用（{plugin}）',
+  'gwPlugins.entryPluginStopped': '该插件当前未运行。',
+  'gwPlugins.entryUnavailable': '该插件入口已不可用。',
+  'gwPlugins.entryActionFailed': '插件动作执行失败：{error}',
+  'gwPlugins.entryActionFailedGeneric': '未能完成该插件动作。',
 } as const satisfies Record<MessageKey, string>;

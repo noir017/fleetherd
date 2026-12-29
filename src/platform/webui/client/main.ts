@@ -2434,13 +2434,20 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       getTopicTools: (topic) =>
         registry.listAvailableTopicTools(topic).map((tool) => ({
           id: tool.id,
-          title: titleText(tool.title),
+          title: tool.titleForTopic ? tool.titleForTopic(topic) : titleText(tool.title),
           icon: tool.icon,
           active:
             shell.isPartVisible(tool.defaultPart) &&
             shell.dock.getActivePartPanel(tool.defaultPart) === `tool:${tool.id}`,
+          badge: tool.badge?.(topic) ?? null,
         })),
       onToggleTopicTool: (toolId, topicId) => {
+        const tool = registry.getTopicTool(toolId);
+        if (tool?.onClick) {
+          const topic = state.topics.find((t) => t.id === topicId);
+          if (topic) tool.onClick(topic);
+          return;
+        }
         shell.tools.toggle(toolId, { topicId });
         for (const s of state.sessions.values()) s.editor?.refreshHeader();
       },
@@ -2567,6 +2574,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       overlays,
       onBadgeChange: () => registry.refreshActivityBadges(),
       isDesktop: () => shell.getMode() === 'desktop',
+      notify: (msg) => shell.notify(msg),
     },
     notifications: {
       sources: [createSkillSearchesSource()],
@@ -3626,7 +3634,15 @@ function syncMobileMoreState(rt: AppRuntime): void {
         title: titleText(a.title),
         icon: a.icon,
         view: a.view,
-        badge: typeof b === 'number' && b > 0 ? String(b) : undefined,
+        badge:
+          typeof b === 'number' && b > 0
+            ? b > 99
+              ? '99+'
+              : String(b)
+            : b === 'dot'
+              ? '•'
+              : undefined,
+        onClick: a.onClick,
       };
     });
   let runningCount = 0;

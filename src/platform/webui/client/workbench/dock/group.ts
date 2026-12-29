@@ -943,8 +943,13 @@ export class EditorGroup implements Disposable {
 
   private _createBadge(count: number | string): HTMLSpanElement {
     const badge = this._doc.createElement('span');
+    if (count === 'dot') {
+      badge.className = 'wb-badge wb-badge-dot';
+      badge.textContent = '';
+      return badge;
+    }
     badge.className = 'wb-badge';
-    badge.textContent = String(count);
+    badge.textContent = typeof count === 'number' && count > 99 ? '99+' : String(count);
     return badge;
   }
 

@@ -521,10 +521,10 @@ function registerTopicEditor(
     if (!deps.registry) return [];
     return deps.registry.listAvailableTopicTools(topic).map((tool) => ({
       id: tool.id,
-      title: titleText(tool.title),
+      title: tool.titleForTopic ? tool.titleForTopic(topic) : titleText(tool.title),
       icon: tool.icon,
       active: deps.isToolActive?.(tool.id, topic.id) ?? false,
-      badge: deps.getToolBadge?.(tool.id, topic.id) ?? null,
+      badge: tool.badge ? tool.badge(topic) : (deps.getToolBadge?.(tool.id, topic.id) ?? null),
     }));
   };
   const resolveTitleMenus = (topic: TopicInfo): readonly (readonly TopicEditorMenuEntry[])[] =>

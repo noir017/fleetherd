@@ -158,6 +158,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
       onToggleSideView: this._deps.onToggleSideView,
       getSecondaryToggle: this._deps.getSecondaryToggle,
       onToggleSecondary: this._deps.onToggleSecondary,
+      isNarrow: this._deps.isNarrow,
     });
 
     this._initSubControllers();

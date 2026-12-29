@@ -140,7 +140,7 @@ export interface MobileNavActivities {
 const MOBILE_PRIMARY_TABS = 4;
 
 function toNavTab(a: ActivityBarItem): MobileNavTab {
-  return { id: a.id, title: titleText(a.title), icon: a.icon, view: a.view, badge: a.badge };
+  return { id: a.id, title: titleText(a.title), icon: a.icon, view: a.view, badge: a.badge, onClick: a.onClick };
 }
 
 export class WorkbenchShell implements Disposable {
@@ -457,6 +457,7 @@ export class WorkbenchShell implements Disposable {
             quietBadge: item.quietBadge,
             order: item.order,
             section: (item.order ?? 0) >= 100 ? 'bottom' : 'top',
+            onClick: item.onClick,
           }),
         );
       }
@@ -1026,6 +1027,10 @@ export class WorkbenchShell implements Disposable {
 
   private _wirePartEvents(): void {
     const onSelect = (item: ActivityBarItem): void => {
+      if (item.onClick) {
+        item.onClick();
+        return;
+      }
       if (this.viewPart(item.view) !== 'sidebar') {
         this.toggleView(item.view);
         return;
@@ -1056,6 +1061,10 @@ export class WorkbenchShell implements Disposable {
           this._morePanel.resetSubview();
           this._revealView('more');
           this.setPartVisible('sidebar', true);
+          return;
+        }
+        if (tab.onClick) {
+          tab.onClick();
           return;
         }
         this.activityBar.setActive(tab.id);
