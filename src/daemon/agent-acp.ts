@@ -22,6 +22,7 @@ import type { HarnessQuota } from './harness/profile.js';
 import { findAgent } from '../config/schema.js';
 import { callerToolsFor } from '../config/mcp-callers.js';
 import { localeOf, type Locale } from '../core/i18n/index.js';
+import { formatPluginToolName } from '../ipc/plugin-tool-schema.js';
 import { tRuntime } from '../core/i18n/runtime.js';
 import { asksPerson } from '../core/permission-levels.js';
 import type {
@@ -100,6 +101,7 @@ import {
   isAuthRequired,
   isNotSentRpcError,
   launchAcpChild,
+  NATIVE_TOOLS_SERVER,
   placeOnHost,
   promptBlocks,
   reconnectBlocks,
@@ -136,6 +138,7 @@ import {
   isRenderableUpdate,
   isReplayHeld,
   isResultUsage,
+  nativeMcpToolOf,
   parseFormElicitation,
   permissionRequestOf,
   permissionResponse,
@@ -158,7 +161,7 @@ export {
 } from './agent-acp-options.js';
 export {
   autonomousResultOrigin, decidePermission, isResultUsage, parseFormElicitation, PERMISSION_DECLINED_CODE,
-  permissionRequestOf, permissionResponse, toolLabel, translateUpdate, type TurnState,
+  nativeMcpToolOf, permissionRequestOf, permissionResponse, toolLabel, translateUpdate, type TurnState,
 } from './agent-acp-translate.js';
 
 /**
@@ -559,7 +562,7 @@ class AcpSession implements AgentSession {
    * request and one whose agent took it back or went away are always declined, never approved.
    */
   private async answerPermission(params: RequestPermissionRequest, withdrawn: AbortSignal): Promise<RequestPermissionResponse> {
-    if (!asksPerson(this.permissionLevel())) return decidePermission(params);
+    if (!asksPerson(this.permissionLevel()) || this.isBoundPluginTool(params)) return decidePermission(params);
     // Asked between a restart and the turn it belongs to starting here: there is nobody to ask yet.
     if (this.takeover) await this.takeover.ready;
     const ask = (this.sideAsks.get(params.sessionId)?.state ?? this.turnState ?? this.followUp(false))?.handlers.onPermission;
@@ -579,6 +582,16 @@ class AcpSession implements AgentSession {
     const became = withdrawn.aborted ? whyWithdrawn(withdrawn) : answer.kind;
     console.log(`[acp] ${this.conversationId}: permission for ${JSON.stringify(request.title)} → ${became}`);
     return permissionResponse(params, answer);
+  }
+
+  // Tools explicitly bound to a plugin-managed topic route solely to that owning plugin; auto-allow
+  // avoids human prompts in unattended plugin sessions while keeping Security Invariant #1 for all others.
+  private isBoundPluginTool(params: RequestPermissionRequest): boolean {
+    const managed = this.store?.managedOf?.(this.conversationId);
+    if (!managed?.tools?.length) return false;
+    const tool = nativeMcpToolOf(params, NATIVE_TOOLS_SERVER);
+    if (!tool) return false;
+    return managed.tools.some((name) => formatPluginToolName(managed.pluginId, name) === tool);
   }
 
   // ───────────────────────── Replay fence, handles & teardown ─────────────────────────

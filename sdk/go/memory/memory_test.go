@@ -837,3 +837,74 @@ func runCrashHelper() {
 		return nil
 	})
 }
+
+func TestPurgeSpaceIsolatesSpacesAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	if _, err := st.Put(ctx, memory.PutInput{
+		Space:          "iter:a",
+		Key:            "k1",
+		Content:        "alpha note",
+		Author:         memory.AuthorHuman,
+		Source:         memory.Source{Kind: "human"},
+		IdempotencyKey: "idem-a-1",
+	}); err != nil {
+		t.Fatalf("put iter:a k1: %v", err)
+	}
+	if _, err := st.Put(ctx, memory.PutInput{
+		Space:   "iter:a",
+		Key:     "k2",
+		Content: "alpha note 2",
+		Author:  memory.AuthorAgent,
+		Source:  memory.Source{Kind: "task", Ref: "t1"},
+	}); err != nil {
+		t.Fatalf("put iter:a k2: %v", err)
+	}
+	if _, err := st.Put(ctx, memory.PutInput{
+		Space:          "iter:b",
+		Key:            "k1",
+		Content:        "beta note",
+		Author:         memory.AuthorHuman,
+		Source:         memory.Source{Kind: "human"},
+		IdempotencyKey: "idem-b-1",
+	}); err != nil {
+		t.Fatalf("put iter:b k1: %v", err)
+	}
+
+	if _, err := st.PurgeSpace(ctx, ""); !errors.Is(err, memory.ErrInvalidInput) {
+		t.Fatalf("empty space err = %v, want ErrInvalidInput", err)
+	}
+
+	res, err := st.PurgeSpace(ctx, "iter:a")
+	if err != nil {
+		t.Fatalf("PurgeSpace iter:a: %v", err)
+	}
+	if res.NotesDeleted != 2 || res.RevisionsDeleted != 2 || res.IdempotencyDeleted != 1 {
+		t.Fatalf("unexpected purge counts: %+v", res)
+	}
+
+	// Purged space is empty (notes & revisions).
+	if _, err := st.Get(ctx, "iter:a", "k1"); !errors.Is(err, memory.ErrNotFound) {
+		t.Fatalf("get purged note err = %v, want ErrNotFound", err)
+	}
+	revs, err := st.ListRevisions(ctx, "iter:a", "k1", 10)
+	if err != nil || len(revs) != 0 {
+		t.Fatalf("revs after purge = %d, err = %v; want 0", len(revs), err)
+	}
+
+	// Other space is completely untouched.
+	bNote, err := st.Get(ctx, "iter:b", "k1")
+	if err != nil || bNote.Content != "beta note" {
+		t.Fatalf("iter:b affected by purge: note=%+v err=%v", bNote, err)
+	}
+
+	// Re-purging is idempotent.
+	res2, err := st.PurgeSpace(ctx, "iter:a")
+	if err != nil {
+		t.Fatalf("second PurgeSpace: %v", err)
+	}
+	if res2.NotesDeleted != 0 || res2.RevisionsDeleted != 0 || res2.IdempotencyDeleted != 0 {
+		t.Fatalf("second purge expected zero counts, got %+v", res2)
+	}
+}

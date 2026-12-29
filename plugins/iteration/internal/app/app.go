@@ -10,6 +10,7 @@ import (
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
@@ -34,6 +35,7 @@ type App struct {
 
 	mu    sync.RWMutex
 	store *store.Store
+	mem   *memory.Store
 	ws    workspaceclient.Client
 	initE error
 }
@@ -62,6 +64,19 @@ func (a *App) Store() (*store.Store, error) {
 	return a.store, nil
 }
 
+// MemoryStore returns the initialized shared memory store or ErrStoreNotReady.
+func (a *App) MemoryStore() (*memory.Store, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.mem == nil {
+		if a.initE != nil {
+			return nil, a.initE
+		}
+		return nil, ErrStoreNotReady
+	}
+	return a.mem, nil
+}
+
 // WorkspaceClient returns the gateway workspace client once initialized.
 func (a *App) WorkspaceClient() (workspaceclient.Client, error) {
 	a.mu.RLock()
@@ -87,7 +102,18 @@ func (a *App) initStorage(ctx context.Context, dataDir string) error {
 		a.initE = err
 		return err
 	}
+	var memOpts []memory.Options
+	if a.opts.Now != nil {
+		memOpts = append(memOpts, memory.Options{Now: a.opts.Now})
+	}
+	mem, err := memory.Open(ctx, dataDir, memOpts...)
+	if err != nil {
+		_ = st.Close()
+		a.initE = err
+		return err
+	}
 	a.store = st
+	a.mem = mem
 	a.initE = nil
 	return nil
 }
@@ -95,12 +121,22 @@ func (a *App) initStorage(ctx context.Context, dataDir string) error {
 func (a *App) closeStorage() error {
 	a.mu.Lock()
 	st := a.store
+	mem := a.mem
 	a.store = nil
+	a.mem = nil
 	a.mu.Unlock()
-	if st == nil {
-		return nil
+	var firstErr error
+	if mem != nil {
+		if err := mem.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	return st.Close()
+	if st != nil {
+		if err := st.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // SDKOptions builds gatewayplugin.Options wired to this App.

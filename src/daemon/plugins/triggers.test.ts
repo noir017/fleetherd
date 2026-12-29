@@ -37,6 +37,10 @@ class FakeClock implements PluginTriggerClock {
     return this.current;
   }
 
+  get activeTimerCount(): number {
+    return this.timers.filter((t) => !t.cancelled).length;
+  }
+
   schedule(fn: () => void, ms: number): () => void {
     const timer: FakeTimer = {
       id: this.nextId++,
@@ -395,5 +399,45 @@ describe('PluginTriggerManager (C07)', () => {
     expect(d1).toHaveLength(1);
     expect(d2).toHaveLength(0);
     manager.stop();
+  });
+
+  it('leaves zero timers when idle, after pause/delete/one-shot completion, and after stop', async () => {
+    const baseDir = makeTempDir();
+    const clock = new FakeClock('2026-06-01T00:00:00.000Z');
+    const eventBus = new PluginEventBus();
+    const manager = new PluginTriggerManager({
+      baseDir,
+      eventBus,
+      isPluginEnabled: () => true,
+      isPluginReady: () => true,
+      clock,
+      defaultTz: 'UTC',
+    });
+
+    manager.start();
+    expect(clock.activeTimerCount).toBe(0);
+
+    manager.upsertTrigger('p1', { key: 'once', at: '2026-06-01T00:05:00.000Z' });
+    expect(clock.activeTimerCount).toBe(1);
+
+    manager.pauseTrigger('p1', { key: 'once' });
+    expect(clock.activeTimerCount).toBe(0);
+
+    manager.resumeTrigger('p1', { key: 'once' });
+    expect(clock.activeTimerCount).toBe(1);
+
+    clock.advance(5 * 60_000);
+    await flushMicrotasks();
+    expect(clock.activeTimerCount).toBe(0);
+
+    manager.upsertTrigger('p1', { key: 'cron', cron: '0 * * * *', tz: 'UTC' });
+    expect(clock.activeTimerCount).toBe(1);
+    manager.deleteTrigger('p1', { key: 'cron' });
+    expect(clock.activeTimerCount).toBe(0);
+
+    manager.upsertTrigger('p1', { key: 'cron2', cron: '0 * * * *', tz: 'UTC' });
+    expect(clock.activeTimerCount).toBe(1);
+    manager.stop();
+    expect(clock.activeTimerCount).toBe(0);
   });
 });
