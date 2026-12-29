@@ -14,6 +14,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
@@ -42,8 +43,26 @@ type Manager struct {
 	workspace   WorkspaceContextProvider
 	onCompleted func(ctx context.Context, ev VerificationCompletedEvent)
 
-	mu      sync.Mutex
-	pending []VerificationCompletedEvent
+	// locks serializes what happens to one task's verification.
+	locks keylock.Locks
+	// slotMu makes "is a reviewer's slot free" and "take it" one step.
+	slotMu sync.Mutex
+
+	pendingMu sync.Mutex
+	pending   []VerificationCompletedEvent
+}
+
+func (m *Manager) lockTask(iterationID, taskID string) func() {
+	return m.locks.Lock(strings.TrimSpace(iterationID) + "/" + strings.TrimSpace(taskID))
+}
+
+// lockTopic locks the task the topic verifies. A topic that belongs to no run needs no lock.
+func (m *Manager) lockTopic(ctx context.Context, topicID string) func() {
+	run, err := m.store.GetVerificationRunByTopicID(ctx, strings.TrimSpace(topicID))
+	if err != nil {
+		return func() {}
+	}
+	return m.lockTask(run.IterationID, run.TaskID)
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -149,8 +168,7 @@ func (m *Manager) EvaluateTaskPolicy(ctx context.Context, iterationID, taskID st
 // or opens a clean isolated I24 reviewer session covered by the startup scope grant.
 func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRequest) (*StartVerificationResult, error) {
 	defer m.flushCompleted(ctx)
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.lockTask(req.IterationID, req.TaskID)()
 
 	if strings.TrimSpace(req.IterationID) == "" || strings.TrimSpace(req.TaskID) == "" {
 		return nil, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
@@ -327,7 +345,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		MaxRunes:             req.MaxPromptRunes,
 	})
 
-	run, existed, err := m.store.CreateVerificationRun(ctx, store.VerificationRun{
+	run, existed, err := m.createRunInSlot(ctx, it, store.VerificationRun{
 		IterationID:          req.IterationID,
 		TaskID:               req.TaskID,
 		AttemptNo:            attemptNo,
@@ -350,7 +368,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		PromptRunes:          brief.Runes,
 		ArtifactSnapshotJSON: snapshotJSON,
 		ArtifactManifestHash: manifestHash,
-	}, "", actor)
+	}, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -418,6 +436,28 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 	}, nil
 }
 
+// createRunInSlot writes the run down unless as many reviewers are at work as the person allows at once. One that a
+// person has taken over or paused does not count, and neither does this task's own.
+func (m *Manager) createRunInSlot(ctx context.Context, it domain.Iteration, run store.VerificationRun, actor string) (store.VerificationRun, bool, error) {
+	m.slotMu.Lock()
+	defer m.slotMu.Unlock()
+	active, err := m.store.ListActiveVerificationRuns(ctx)
+	if err != nil {
+		return store.VerificationRun{}, false, err
+	}
+	busy := 0
+	for _, r := range active {
+		if r.IterationID == run.IterationID && r.TaskID != run.TaskID &&
+			(r.Outcome == store.VerificationOpening || r.Outcome == store.VerificationRunning) {
+			busy++
+		}
+	}
+	if busy >= it.MaxConcurrency {
+		return store.VerificationRun{}, false, ErrNoSlot
+	}
+	return m.store.CreateVerificationRun(ctx, run, "", actor)
+}
+
 // HandleSubmitVerdict processes the bound `submit_verification` tool call using gateway-verified identity.
 func (m *Manager) HandleSubmitVerdict(
 	ctx context.Context,
@@ -425,10 +465,8 @@ func (m *Manager) HandleSubmitVerdict(
 	sessionCtx gatewayplugin.SessionActionContext,
 ) (*SubmitVerdictResponse, error) {
 	defer m.flushCompleted(ctx)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	topicID := strings.TrimSpace(sessionCtx.Conversation)
+	defer m.lockTopic(ctx, topicID)()
 	if topicID == "" {
 		return nil, ErrSessionNotBound
 	}
@@ -535,8 +573,9 @@ func (m *Manager) HandleSubmitVerdict(
 
 	// Before accepting a passing verdict, re-verify that artifacts and attempt version have not drifted.
 	if parsed.Verdict == "pass" {
-		stale, staleReason, _ := m.checkRunFreshnessLocked(ctx, run, true)
-		if stale {
+		// When nobody can look right now, the verdict stands and acceptance looks again before it lands anything.
+		stale, staleReason, _, freshErr := m.checkRunFreshnessLocked(ctx, run, true)
+		if freshErr == nil && stale {
 			_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
 				IterationID: run.IterationID,
 				TaskID:      run.TaskID,
@@ -611,8 +650,7 @@ func (m *Manager) HandleSubmitVerdict(
 // current attempt and artifact versions, automatically invalidating stale verdicts in storage.
 // Downstream I25 acceptance should call this before accepting a task.
 func (m *Manager) CheckVerdictFreshness(ctx context.Context, iterationID, taskID string) (FreshnessResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.lockTask(iterationID, taskID)()
 
 	run, err := m.store.GetLatestVerificationRun(ctx, iterationID, taskID)
 	if err != nil {
@@ -648,7 +686,10 @@ func (m *Manager) CheckVerdictFreshness(ctx context.Context, iterationID, taskID
 		}, nil
 	}
 
-	stale, staleReason, curHash := m.checkRunFreshnessLocked(ctx, run, true)
+	stale, staleReason, curHash, err := m.checkRunFreshnessLocked(ctx, run, true)
+	if err != nil {
+		return FreshnessResult{}, err
+	}
 	if stale {
 		invalidated, changed, err := m.store.InvalidateVerificationRun(
 			ctx,
@@ -704,8 +745,7 @@ func (m *Manager) attemptAlreadyLanded(ctx context.Context, iterationID, taskID 
 // InvalidateForRework invalidates prior passed/waived verdicts when a task enters rework (I30 hook)
 // or when its artifacts are modified (C2 hook).
 func (m *Manager) InvalidateForRework(ctx context.Context, iterationID, taskID, reason, actor string) (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.lockTask(iterationID, taskID)()
 
 	if strings.TrimSpace(reason) == "" {
 		reason = "artifacts_or_attempt_changed"
@@ -731,8 +771,6 @@ func (m *Manager) ListRuns(ctx context.Context, iterationID, taskID string) ([]s
 // HandleTopicEvent correlates gateway.topics lifecycle events with active verification sessions.
 func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) error {
 	defer m.flushCompleted(ctx)
-	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	if ev.Source != "" && ev.Source != gatewayplugin.EventSourceGatewayTopics {
 		return nil
@@ -748,6 +786,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleTurnEndedLocked(ctx, topicID, turn)
 
 	case gatewayplugin.EventTopicControlChanged:
@@ -764,6 +803,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleControlChangedLocked(ctx, topicID, payload.ControlStatus, payload.Actor, payload.Reason)
 
 	case gatewayplugin.EventTopicClosed:
@@ -775,6 +815,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleTopicClosedLocked(ctx, topicID)
 
 	default:
@@ -785,8 +826,6 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 // Reconcile inspects active verification runs after restart or event gap without re-opening topics.
 func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	defer m.flushCompleted(ctx)
-	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	var report ReconcileReport
 	if m.topics == nil {
@@ -797,97 +836,109 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		return report, err
 	}
 	for _, run := range active {
-		report.Checked++
-		if run.TopicID == "" {
-			// Opening interrupted before topic binding; try looking up by topicKey.
-			if run.TopicKey != "" {
-				if got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{Key: run.TopicKey}); err == nil && got.Topic.TopicID != "" {
-					turnID := ""
-					if got.LatestTurn != nil {
-						turnID = got.LatestTurn.TurnID
-					}
-					if bound, bErr := m.store.BindVerificationTopic(ctx, run.IterationID, run.TaskID, run.VerificationNo, got.Topic.TopicID, turnID, "", "system:reconcile"); bErr == nil {
-						run = bound
-						report.Reattached++
-					}
-				}
-			}
-			if run.TopicID == "" {
-				if _, transitioned, fErr := m.store.FinishVerificationFailed(
-					ctx,
-					run.IterationID, run.TaskID, run.VerificationNo,
-					"open_interrupted",
-					fmt.Sprintf("evt-verify-open-lost:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
-					"system:reconcile",
-				); fErr == nil && transitioned {
-					report.Finished++
-				}
-				continue
-			}
-		}
-
-		got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: run.TopicID})
-		if err != nil {
-			report.Errors++
-			continue
-		}
-		if got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTerminated {
-			if err := m.handleControlChangedLocked(ctx, run.TopicID, string(gatewayplugin.TopicControlStatusTerminated), "system:reconcile", "terminated"); err == nil {
-				report.Finished++
-			}
-			continue
-		}
-		if got.Topic.ControlStatus == gatewayplugin.TopicControlStatusPaused || got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTakenOver {
-			report.PausedOrTakenOver++
-			continue
-		}
-		if got.Topic.Busy || (got.LatestTurn != nil && got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning) {
-			report.StillRunning++
-			continue
-		}
-		turn := got.LatestTurn
-		if turn == nil && run.LastTurnID != "" {
-			if turnRes, err := m.topics.GetTopicTurn(ctx, gatewayplugin.GetTopicTurnParams{TopicID: run.TopicID, TurnID: run.LastTurnID}); err == nil {
-				turn = turnRes.Turn
-			}
-		}
-		if turn == nil && run.LastTurnID != "" {
-			if it, iErr := m.store.GetIteration(ctx, run.IterationID); iErr == nil && it.Status == domain.IterationRunning {
-				prevRem := run.ReminderCount
-				if err := m.handleMissingVerdictLocked(ctx, run, run.LastTurnID+":restarted"); err == nil {
-					updated, _ := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
-					if updated.Outcome.IsTerminal() {
-						report.Finished++
-					} else if updated.ReminderCount > prevRem {
-						report.Reminded++
-					}
-				}
-				continue
-			}
-		}
-		if turn != nil {
-			switch turn.Status {
-			case gatewayplugin.TopicTurnStatusDone:
-				prevRem := run.ReminderCount
-				if err := m.handleMissingVerdictLocked(ctx, run, turn.TurnID); err == nil {
-					updated, _ := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
-					if updated.Outcome.IsTerminal() {
-						report.Finished++
-					} else if updated.ReminderCount > prevRem {
-						report.Reminded++
-					}
-				}
-				continue
-			case gatewayplugin.TopicTurnStatusFailed, gatewayplugin.TopicTurnStatusStopped:
-				if err := m.handleTurnEndedLocked(ctx, run.TopicID, *turn); err == nil {
-					report.Finished++
-				}
-				continue
-			}
-		}
-		report.StillRunning++
+		m.reconcileOne(ctx, run, &report)
 	}
 	return report, nil
+}
+
+func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, report *ReconcileReport) {
+	defer m.lockTask(run.IterationID, run.TaskID)()
+	report.Checked++
+	// It may have been opened, or have ended, while this waited for the lock.
+	if cur, err := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo); err != nil {
+		report.Errors++
+		return
+	} else if run = cur; run.Outcome.IsTerminal() {
+		return
+	}
+	if run.TopicID == "" {
+		// Opening interrupted before topic binding; try looking up by topicKey.
+		if run.TopicKey != "" {
+			if got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{Key: run.TopicKey}); err == nil && got.Topic.TopicID != "" {
+				turnID := ""
+				if got.LatestTurn != nil {
+					turnID = got.LatestTurn.TurnID
+				}
+				if bound, bErr := m.store.BindVerificationTopic(ctx, run.IterationID, run.TaskID, run.VerificationNo, got.Topic.TopicID, turnID, "", "system:reconcile"); bErr == nil {
+					run = bound
+					report.Reattached++
+				}
+			}
+		}
+		if run.TopicID == "" {
+			if _, transitioned, fErr := m.store.FinishVerificationFailed(
+				ctx,
+				run.IterationID, run.TaskID, run.VerificationNo,
+				"open_interrupted",
+				fmt.Sprintf("evt-verify-open-lost:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
+				"system:reconcile",
+			); fErr == nil && transitioned {
+				report.Finished++
+			}
+			return
+		}
+	}
+
+	got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: run.TopicID})
+	if err != nil {
+		report.Errors++
+		return
+	}
+	if got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTerminated {
+		if err := m.handleControlChangedLocked(ctx, run.TopicID, string(gatewayplugin.TopicControlStatusTerminated), "system:reconcile", "terminated"); err == nil {
+			report.Finished++
+		}
+		return
+	}
+	if got.Topic.ControlStatus == gatewayplugin.TopicControlStatusPaused || got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTakenOver {
+		report.PausedOrTakenOver++
+		return
+	}
+	if got.Topic.Busy || (got.LatestTurn != nil && got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning) {
+		report.StillRunning++
+		return
+	}
+	turn := got.LatestTurn
+	if turn == nil && run.LastTurnID != "" {
+		if turnRes, err := m.topics.GetTopicTurn(ctx, gatewayplugin.GetTopicTurnParams{TopicID: run.TopicID, TurnID: run.LastTurnID}); err == nil {
+			turn = turnRes.Turn
+		}
+	}
+	if turn == nil && run.LastTurnID != "" {
+		if it, iErr := m.store.GetIteration(ctx, run.IterationID); iErr == nil && it.Status == domain.IterationRunning {
+			prevRem := run.ReminderCount
+			if err := m.handleMissingVerdictLocked(ctx, run, run.LastTurnID+":restarted"); err == nil {
+				updated, _ := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
+				if updated.Outcome.IsTerminal() {
+					report.Finished++
+				} else if updated.ReminderCount > prevRem {
+					report.Reminded++
+				}
+			}
+			return
+		}
+	}
+	if turn != nil {
+		switch turn.Status {
+		case gatewayplugin.TopicTurnStatusDone:
+			prevRem := run.ReminderCount
+			if err := m.handleMissingVerdictLocked(ctx, run, turn.TurnID); err == nil {
+				updated, _ := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
+				if updated.Outcome.IsTerminal() {
+					report.Finished++
+				} else if updated.ReminderCount > prevRem {
+					report.Reminded++
+				}
+			}
+			return
+		case gatewayplugin.TopicTurnStatusFailed, gatewayplugin.TopicTurnStatusStopped:
+			if err := m.handleTurnEndedLocked(ctx, run.TopicID, *turn); err == nil {
+				report.Finished++
+			}
+			return
+		}
+	}
+	report.StillRunning++
 }
 
 func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, turn gatewayplugin.TopicTurnRecord) error {
@@ -916,6 +967,9 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		if reason == "" {
 			reason = "turn_failed"
 		}
+		if err := m.store.SetVerificationTurnFailure(ctx, run.IterationID, run.TaskID, run.VerificationNo, strings.TrimSpace(turn.FailureReason)); err != nil {
+			return err
+		}
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, reason, "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
 		if err == nil && transitioned {
@@ -925,6 +979,9 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		}
 		return err
 	case gatewayplugin.TopicTurnStatusStopped:
+		if err := m.store.SetVerificationTurnFailure(ctx, run.IterationID, run.TaskID, run.VerificationNo, "stopped"); err != nil {
+			return err
+		}
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, "turn_stopped", "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
 		if err == nil && transitioned {
@@ -1037,22 +1094,25 @@ func (m *Manager) handleTopicClosedLocked(ctx context.Context, topicID string) e
 	return err
 }
 
-func (m *Manager) checkRunFreshnessLocked(ctx context.Context, run store.VerificationRun, liveCheck bool) (stale bool, reason string, curHash string) {
+func (m *Manager) checkRunFreshnessLocked(ctx context.Context, run store.VerificationRun, liveCheck bool) (stale bool, reason string, curHash string, err error) {
 	task, err := m.store.GetTask(ctx, run.IterationID, run.TaskID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return true, "task_not_found", "", nil
+	}
 	if err != nil {
-		return true, "task_not_found", ""
+		return false, "", "", err
 	}
 	if run.AttemptNo > 0 && task.CurrentAttempt > run.AttemptNo {
-		return true, fmt.Sprintf("task moved to newer attempt #%d (verified attempt #%d)", task.CurrentAttempt, run.AttemptNo), ""
+		return true, fmt.Sprintf("task moved to newer attempt #%d (verified attempt #%d)", task.CurrentAttempt, run.AttemptNo), "", nil
 	}
 
 	curArtifacts, err := m.listAttemptArtifacts(ctx, run.IterationID, run.TaskID, run.AttemptNo)
 	if err != nil {
-		return true, "failed_to_list_artifacts", ""
+		return false, "", "", err
 	}
 	_, _, curHash = BuildArtifactSnapshot(curArtifacts)
 	if curHash != run.ArtifactManifestHash {
-		return true, fmt.Sprintf("artifact manifest changed (verified=%s current=%s)", shortHash(run.ArtifactManifestHash), shortHash(curHash)), curHash
+		return true, fmt.Sprintf("artifact manifest changed (verified=%s current=%s)", shortHash(run.ArtifactManifestHash), shortHash(curHash)), curHash, nil
 	}
 
 	if liveCheck && m.artifacts != nil {
@@ -1063,14 +1123,15 @@ func (m *Manager) checkRunFreshnessLocked(ctx context.Context, run store.Verific
 				RefID:       entry.RefID,
 			})
 			if err != nil {
-				return true, fmt.Sprintf("artifact %s verification error: %v", entry.RefID, err), curHash
+				// Nobody could look: that says nothing about the artifact.
+				return false, "", curHash, fmt.Errorf("check artifact %s: %w", entry.RefID, err)
 			}
 			if vr.NeedsRepair || vr.Artifact.Digest != entry.Digest {
-				return true, fmt.Sprintf("artifact %s changed (%s: %s)", entry.RefID, vr.Status, vr.Reason), curHash
+				return true, fmt.Sprintf("artifact %s changed (%s: %s)", entry.RefID, vr.Status, vr.Reason), curHash, nil
 			}
 		}
 	}
-	return false, "", curHash
+	return false, "", curHash, nil
 }
 
 func (m *Manager) listAttemptArtifacts(ctx context.Context, iterationID, taskID string, attemptNo int) ([]store.TaskArtifact, error) {
@@ -1160,23 +1221,20 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, run store.Veri
 }
 
 func (m *Manager) notifyCompleted(_ context.Context, ev VerificationCompletedEvent) {
-	if m.onCompleted != nil {
-		m.pending = append(m.pending, ev)
-	}
-}
-
-func (m *Manager) flushCompleted(ctx context.Context) {
 	if m.onCompleted == nil {
 		return
 	}
-	m.mu.Lock()
-	if len(m.pending) == 0 {
-		m.mu.Unlock()
-		return
-	}
+	m.pendingMu.Lock()
+	m.pending = append(m.pending, ev)
+	m.pendingMu.Unlock()
+}
+
+// flushCompleted tells what completed once the task's lock is gone.
+func (m *Manager) flushCompleted(ctx context.Context) {
+	m.pendingMu.Lock()
 	events := m.pending
 	m.pending = nil
-	m.mu.Unlock()
+	m.pendingMu.Unlock()
 	for _, ev := range events {
 		m.onCompleted(ctx, ev)
 	}
