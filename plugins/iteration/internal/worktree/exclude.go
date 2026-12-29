@@ -163,28 +163,16 @@ func MakeLocalTreeWritable(absDir string) {
 	})
 }
 
-// MakeLocalTreeReadOnly sets a local directory tree read-only (files 0444, dirs 0555)
-// bottom-up so child files are chmodded before their parent directories lose write bits.
+// MakeLocalTreeReadOnly keeps what is in a local directory tree from being changed. The directories stay writable: one
+// that is not could not even be deleted by the person it belongs to.
 func MakeLocalTreeReadOnly(absDir string) {
 	if strings.TrimSpace(absDir) == "" {
 		return
 	}
-	if _, err := os.Stat(absDir); err != nil {
-		return
-	}
-	var dirs []string
 	_ = filepath.WalkDir(absDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			dirs = append(dirs, p)
-		} else {
+		if err == nil && !d.IsDir() {
 			_ = os.Chmod(p, 0o444)
 		}
 		return nil
 	})
-	for i := len(dirs) - 1; i >= 0; i-- {
-		_ = os.Chmod(dirs[i], 0o555)
-	}
 }

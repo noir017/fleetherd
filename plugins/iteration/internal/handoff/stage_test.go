@@ -129,6 +129,9 @@ func TestStageTaskInputsIsolatedReadOnlyAndOversized(t *testing.T) {
 	if fi, err := os.Stat(stagedCode); err != nil || fi.Mode().Perm()&0o222 != 0 {
 		t.Fatalf("expected read-only staged file, mode=%v err=%v", fi.Mode().Perm(), err)
 	}
+	if fi, err := os.Stat(filepath.Dir(stagedCode)); err != nil || fi.Mode().Perm()&0o200 == 0 {
+		t.Fatalf("the person could not delete %s: mode=%v err=%v", filepath.Dir(stagedCode), fi.Mode().Perm(), err)
+	}
 	if _, err := os.Stat(filepath.Join(t2Dir, ".fleetherd-iter", "inputs", "T1", "big.bin")); !os.IsNotExist(err) {
 		t.Fatalf("oversized big.bin should not be copied into inputs/")
 	}
