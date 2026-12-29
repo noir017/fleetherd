@@ -265,6 +265,7 @@ export const InitializeParamsSchema = z
       .passthrough(),
     config: z.record(z.string(), z.unknown()).optional(),
     dataDir: z.string().min(1).optional(),
+    dataSocket: z.string().min(1).optional(),
   })
   .passthrough();
 

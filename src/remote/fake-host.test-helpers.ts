@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
+import { PassThrough, type Duplex } from 'node:stream';
 import type { Transport } from './connection.js';
 import { encodeFrame, FrameDecoder, type FrameHeader } from './frame.js';
 import { ReliableLink } from './link.js';
@@ -20,9 +20,14 @@ export class FakeHost {
   result: { code: number; output: string } = { code: 0, output: 'done\n' };
   /** What its files hold, by path; any other reads as empty. */
   readonly files = new Map<string, string>();
+  /** Optional handler for `spawn` with `connect: address` (e.g. hosts.forward tests). */
+  onConnect?: (address: string) => Duplex;
+  /** Every `connect` address requested via `RemoteHost.connect`. */
+  readonly connectedAddresses: string[] = [];
 
   private readonly link = new ReliableLink();
   private readonly running = new Map<string, { bash: string; timer: ReturnType<typeof setTimeout> }>();
+  private readonly connected = new Map<string, Duplex>();
   private epoch: string | undefined;
   private online = true;
   private ssh: FakeSsh | undefined;
@@ -38,7 +43,7 @@ export class FakeHost {
     ssh.stdout.write('TCR-READY\n');
     const decoder = new FrameDecoder();
     ssh.stdin.on('data', (chunk: Buffer) => {
-      for (const { h, body } of decoder.push(chunk)) this.take(ssh, h, body.length);
+      for (const { h, body } of decoder.push(chunk)) this.take(ssh, h, body);
     });
     return ssh as unknown as ChildProcess;
   };
@@ -55,18 +60,14 @@ export class FakeHost {
     this.online = true;
   }
 
-  private take(ssh: FakeSsh, h: FrameHeader, bodyBytes: number): void {
+  private take(ssh: FakeSsh, h: FrameHeader, body: Buffer): void {
     if (h.t === 'hello') {
-      const resumed = this.epoch === h.epoch;
-      if (!resumed) this.link.reset();
-      this.epoch = h.epoch;
-      const write = (buf: Buffer): void => void ssh.stdout.write(buf);
-      write(encodeFrame({ t: 'welcome', version: 'fake', instance: 'i', home: '/home/u', pid: 1, os: 'linux', arch: 'amd64', resumed, recv: this.link.recvSeq }));
-      this.link.attach({ write }, h.recv ?? 0);
+      this.handleHello(ssh, h);
       return;
     }
     if (h.t === 'ping') return this.link.control({ t: 'pong', n: h.n });
-    if (!this.link.receive(h, bodyBytes)) return;
+    if (!this.link.receive(h, body.length)) return;
+    if (this.takeConnectFrame(h, body)) return;
     const rid = h.rid ?? '';
     if (h.t === 'rpc' && h.op === 'run') {
       const bash = h.bash ?? '';
@@ -88,6 +89,73 @@ export class FakeHost {
       this.running.delete(rid);
       this.cancelled.push(run.bash);
     }
+  }
+
+  private handleHello(ssh: FakeSsh, h: FrameHeader): void {
+    const resumed = this.epoch === h.epoch;
+    if (!resumed) this.link.reset();
+    this.epoch = h.epoch;
+    const write = (buf: Buffer): void => void ssh.stdout.write(buf);
+    write(encodeFrame({ t: 'welcome', version: 'fake', instance: 'i', home: '/home/u', pid: 1, os: 'linux', arch: 'amd64', resumed, recv: this.link.recvSeq }));
+    this.link.attach({ write }, h.recv ?? 0);
+  }
+
+  private handleConnectSpawn(id: string, address: string): void {
+    this.connectedAddresses.push(address);
+    if (!this.onConnect) {
+      this.link.send({ t: 'exit', id, error: 'connect not configured on FakeHost' });
+      return;
+    }
+    let stream: Duplex;
+    try {
+      stream = this.onConnect(address);
+    } catch (err) {
+      this.link.send({ t: 'exit', id, error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    this.connected.set(id, stream);
+    this.link.send({ t: 'spawned', id, pid: 0 });
+    let ended = false;
+    const finish = (code: number, error?: string): void => {
+      if (ended) return;
+      ended = true;
+      this.connected.delete(id);
+      this.link.send({ t: 'exit', id, code, ...(error ? { error } : {}) });
+    };
+    stream.on('data', (chunk: Buffer) => {
+      if (!ended) this.link.send({ t: 'out', id, fd: 1 }, chunk);
+    });
+    stream.on('end', () => finish(0));
+    stream.on('close', () => finish(0));
+    stream.on('error', (err: Error) => finish(1, err.message));
+  }
+
+  private takeConnectFrame(h: FrameHeader, body: Buffer): boolean {
+    if (h.t === 'spawn' && typeof h.connect === 'string' && h.id) {
+      this.handleConnectSpawn(h.id, h.connect);
+      return true;
+    }
+    if (h.t === 'stdin' && h.id) {
+      const stream = this.connected.get(h.id);
+      if (stream && !stream.destroyed) stream.write(body);
+      return true;
+    }
+    if (h.t === 'stdin-end' && h.id) {
+      const stream = this.connected.get(h.id);
+      if (stream && !stream.destroyed) stream.end();
+      return true;
+    }
+    if (h.t === 'signal' && h.id) {
+      const stream = this.connected.get(h.id);
+      if (stream) {
+        this.connected.delete(h.id);
+        if (h.sig === 'SIGKILL') stream.destroy();
+        else stream.end();
+        this.link.send({ t: 'exit', id: h.id, code: 0, signal: h.sig ?? 'SIGTERM' });
+      }
+      return true;
+    }
+    return false;
   }
 }
 
