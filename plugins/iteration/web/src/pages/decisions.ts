@@ -45,6 +45,11 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
         plugin: item.callerPluginId || '',
         title: item.summary || '',
       });
+    case 'landing_hold':
+      return t('dec.oneLine.landing_hold', {
+        branch: item.fallbackBranch || '',
+        dir: item.blockingDir || '',
+      });
   }
 }
 
@@ -312,6 +317,55 @@ registerPage({
               ${t('dec.action.openIteration')}
             </button>
           `;
+
+        case 'landing_hold':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              data-testid="merge-fallback-btn"
+              @click=${() =>
+                void (async () => {
+                  try {
+                    const res = (await sdk.call('ui.decisions.landing.merge', {
+                      iterationId: item.iterationId,
+                    })) as {
+                      result?: {
+                        merged?: boolean;
+                        stillBlocked?: boolean;
+                        needsRework?: boolean;
+                        detail?: string;
+                      };
+                    };
+                    const r = res?.result;
+                    if (r?.merged) {
+                      currentCtx.ui.showToast(t('dec.landingMergedToast'), { tone: 'ok' });
+                    } else if (r?.needsRework) {
+                      currentCtx.ui.showToast(
+                        t('dec.landingConflictToast', { detail: r.detail || '' }),
+                        { tone: 'err' },
+                      );
+                    } else {
+                      currentCtx.ui.showToast(
+                        t('dec.landingStillBlockedToast', { detail: r?.detail || '' }),
+                        { tone: 'warn' },
+                      );
+                    }
+                    void load();
+                  } catch (err) {
+                    currentCtx.ui.showToast(
+                      err instanceof Error ? err.message : String(err),
+                      { tone: 'err' },
+                    );
+                  }
+                })()}
+            >
+              ${t('dec.action.mergeFallback')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
       }
     };
 
@@ -402,7 +456,12 @@ registerPage({
                               <div class="d2c-card-title-row">
                                 ${ui.renderTag({
                                   label: t(`dec.kind.${item.kind}`),
-                                  tone: item.kind === 'permission' || item.kind === 'blocked' ? 'warn' : 'accent',
+                                  tone:
+                                    item.kind === 'permission' ||
+                                    item.kind === 'blocked' ||
+                                    item.kind === 'landing_hold'
+                                      ? 'warn'
+                                      : 'accent',
                                 })}
                                 <strong>${item.iterationTitle}</strong>
                               </div>
@@ -413,6 +472,9 @@ registerPage({
                               ? ui.html`<p class="d2c-section-sub">${item.summary}</p>`
                               : ui.nothing}
                             ${item.detail ? ui.html`<p class="d2c-section-sub">${item.detail}</p>` : ui.nothing}
+                            ${item.kind === 'landing_hold' && item.reasons && item.reasons.length > 0
+                              ? ui.html`<p class="d2c-section-sub">${item.reasons.join(', ')}</p>`
+                              : ui.nothing}
                             <div class="d2c-actions">${renderItemActions(item)}</div>
                           </article>
                         `,
