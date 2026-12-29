@@ -144,6 +144,96 @@ func (m *Manager) ScheduleOrCollapseSession(
 	return m.store.UpsertSessionCollapseState(ctx, state)
 }
 
+// ScheduleOrCollapseReviewSession schedules or immediately collapses a finished review (verification) session
+// using the same SessionCollapsePolicy as worker sessions. Negative AttemptNo (-verificationNo) distinguishes
+// review sessions from worker attempts in session_collapse_states without a schema migration.
+func (m *Manager) ScheduleOrCollapseReviewSession(
+	ctx context.Context,
+	iterationID, taskID string,
+	verificationNo int,
+	actor string,
+) (store.SessionCollapseState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.scheduleReviewLocked(ctx, iterationID, taskID, verificationNo, actor)
+}
+
+func (m *Manager) scheduleReviewLocked(
+	ctx context.Context,
+	iterationID, taskID string,
+	verificationNo int,
+	actor string,
+) (store.SessionCollapseState, error) {
+	run, err := m.store.GetVerificationRun(ctx, iterationID, taskID, verificationNo)
+	if err != nil {
+		return store.SessionCollapseState{}, err
+	}
+	if strings.TrimSpace(run.TopicID) == "" {
+		return store.SessionCollapseState{}, domain.ErrNotFound
+	}
+	policy, err := m.store.GetSessionCollapsePolicy(ctx, iterationID)
+	if err != nil {
+		return store.SessionCollapseState{}, err
+	}
+	now := m.now().UnixMilli()
+	completedAt := run.FinishedAt
+	if completedAt == 0 {
+		completedAt = now
+	}
+	keyNo := -verificationNo
+	if !policy.Enabled {
+		return m.store.UpsertSessionCollapseState(ctx, store.SessionCollapseState{
+			IterationID:  iterationID,
+			TaskID:       taskID,
+			AttemptNo:    keyNo,
+			TopicID:      run.TopicID,
+			Status:       store.SessionCollapseStatusExempt,
+			ExemptReason: store.SessionCollapseExemptDisabled,
+			CompletedAt:  completedAt,
+			UpdatedAt:    now,
+		})
+	}
+	if run.Outcome == store.VerificationTakenOver || run.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
+		return m.store.UpsertSessionCollapseState(ctx, store.SessionCollapseState{
+			IterationID:  iterationID,
+			TaskID:       taskID,
+			AttemptNo:    keyNo,
+			TopicID:      run.TopicID,
+			Status:       store.SessionCollapseStatusExempt,
+			ExemptReason: store.SessionCollapseExemptHumanTakenOver,
+			CompletedAt:  completedAt,
+			UpdatedAt:    now,
+		})
+	}
+	if !run.Outcome.IsTerminal() || run.Outcome == store.VerificationFailed {
+		return m.store.UpsertSessionCollapseState(ctx, store.SessionCollapseState{
+			IterationID:  iterationID,
+			TaskID:       taskID,
+			AttemptNo:    keyNo,
+			TopicID:      run.TopicID,
+			Status:       store.SessionCollapseStatusExempt,
+			ExemptReason: store.SessionCollapseExemptAbnormal,
+			CompletedAt:  completedAt,
+			UpdatedAt:    now,
+		})
+	}
+	collapseAfter := completedAt + int64(policy.DelaySeconds)*1000
+	state := store.SessionCollapseState{
+		IterationID:     iterationID,
+		TaskID:          taskID,
+		AttemptNo:       keyNo,
+		TopicID:         run.TopicID,
+		Status:          store.SessionCollapseStatusPending,
+		CompletedAt:     completedAt,
+		CollapseAfterAt: collapseAfter,
+		UpdatedAt:       now,
+	}
+	if policy.DelaySeconds == 0 || collapseAfter <= now {
+		return m.executeCollapseLocked(ctx, state, actor)
+	}
+	return m.store.UpsertSessionCollapseState(ctx, state)
+}
+
 // SweepDueCollapses collapses all pending completed work sessions whose delay has elapsed,
 // re-checking exemption rules (including live human takeover) right before closing.
 func (m *Manager) SweepDueCollapses(ctx context.Context, iterationID string) (CollapseSweepResult, error) {
@@ -154,6 +244,21 @@ func (m *Manager) SweepDueCollapses(ctx context.Context, iterationID string) (Co
 	res.GatewaySidebar.Supported = true
 	res.GatewaySidebar.CurrentFallbackRPC = gatewayplugin.MethodTopicsSetVisibility
 
+	// Schedule any newly finished review sessions so they collapse alongside worker sessions.
+	if unsched, uErr := m.store.ListUnscheduledTerminalVerificationRuns(ctx, strings.TrimSpace(iterationID)); uErr == nil {
+		for _, vr := range unsched {
+			saved, sErr := m.scheduleReviewLocked(ctx, vr.IterationID, vr.TaskID, vr.VerificationNo, "system:session_collapse")
+			if sErr != nil {
+				continue
+			}
+			if saved.Status == store.SessionCollapseStatusCollapsed {
+				res.Collapsed = append(res.Collapsed, saved)
+			} else if saved.Status == store.SessionCollapseStatusExempt {
+				res.Exempted = append(res.Exempted, saved)
+			}
+		}
+	}
+
 	now := m.now().UnixMilli()
 	due, err := m.store.ListDueSessionCollapses(ctx, now, strings.TrimSpace(iterationID))
 	if err != nil {
@@ -162,6 +267,44 @@ func (m *Manager) SweepDueCollapses(ctx context.Context, iterationID string) (Co
 	res.Checked = len(due)
 
 	for _, st := range due {
+		if st.AttemptNo < 0 {
+			policy, perr := m.store.GetSessionCollapsePolicy(ctx, st.IterationID)
+			if perr != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s/%s#v%d: %v", st.IterationID, st.TaskID, -st.AttemptNo, perr))
+				continue
+			}
+			run, rerr := m.store.GetVerificationRun(ctx, st.IterationID, st.TaskID, -st.AttemptNo)
+			if rerr != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s/%s#v%d: %v", st.IterationID, st.TaskID, -st.AttemptNo, rerr))
+				continue
+			}
+			exemptReason := ""
+			if !policy.Enabled {
+				exemptReason = store.SessionCollapseExemptDisabled
+			} else if run.Outcome == store.VerificationTakenOver || run.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
+				exemptReason = store.SessionCollapseExemptHumanTakenOver
+			}
+			if exemptReason != "" {
+				st.Status = store.SessionCollapseStatusExempt
+				st.ExemptReason = exemptReason
+				st.UpdatedAt = now
+				if saved, uerr := m.store.UpsertSessionCollapseState(ctx, st); uerr == nil {
+					res.Exempted = append(res.Exempted, saved)
+				}
+				continue
+			}
+			saved, cerr := m.executeCollapseLocked(ctx, st, "system:session_collapse")
+			if cerr != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s/%s#v%d: %v", st.IterationID, st.TaskID, -st.AttemptNo, cerr))
+				continue
+			}
+			if saved.Status == store.SessionCollapseStatusExempt {
+				res.Exempted = append(res.Exempted, saved)
+			} else {
+				res.Collapsed = append(res.Collapsed, saved)
+			}
+			continue
+		}
 		task, terr := m.store.GetTask(ctx, st.IterationID, st.TaskID)
 		if terr != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s/%s#a%d: %v", st.IterationID, st.TaskID, st.AttemptNo, terr))
@@ -276,7 +419,7 @@ func (m *Manager) executeCollapseLocked(
 			OperationID: fmt.Sprintf("c8c-visibility-%s-%s-a%d", st.IterationID, st.TaskID, st.AttemptNo),
 			TopicID:     st.TopicID,
 			Visibility:  gatewayplugin.TopicVisibilityCollapsed,
-			Reason:      "completed work session",
+			Reason:      collapseReason(st.AttemptNo),
 		}); verr != nil {
 			if reason := collapseExemptReasonFromError(verr); reason != "" {
 				st.Status = store.SessionCollapseStatusExempt
@@ -341,4 +484,11 @@ func collapseExemptReasonFromError(err error) string {
 	default:
 		return ""
 	}
+}
+
+func collapseReason(attemptNo int) string {
+	if attemptNo < 0 {
+		return "completed review session"
+	}
+	return "completed work session"
 }

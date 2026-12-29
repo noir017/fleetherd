@@ -22,6 +22,8 @@ import (
 type d2aSettingsUpdateInput struct {
 	IterationID string `json:"iterationId"`
 	d2aCreateDraftInput
+	SessionCollapseEnabled      *bool `json:"sessionCollapseEnabled,omitempty"`
+	SessionCollapseDelaySeconds *int  `json:"sessionCollapseDelaySeconds,omitempty"`
 }
 
 type d2aUsageScopeView struct {
@@ -192,6 +194,12 @@ func (a *App) handleViewD2aSettingsGet(ctx context.Context, req *gatewayplugin.V
 			planReviewMode = string(pol.ReviewPolicy)
 		}
 	}
+	collapseEnabled := true
+	collapseDelaySeconds := store.DefaultSessionCollapseDelaySeconds
+	if cPol, cErr := st.GetSessionCollapsePolicy(ctx, iterID); cErr == nil {
+		collapseEnabled = cPol.Enabled
+		collapseDelaySeconds = cPol.DelaySeconds
+	}
 
 	schedRules := make([]d2aScheduleRuleInput, 0)
 	if recs, sErr := st.ListScheduleRules(ctx, iterID); sErr == nil {
@@ -233,6 +241,8 @@ func (a *App) handleViewD2aSettingsGet(ctx context.Context, req *gatewayplugin.V
 		"verificationMode":         string(it.VerificationMode),
 		"acceptanceMode":           acceptMode,
 		"planReviewMode":           planReviewMode,
+		"sessionCollapseEnabled":      collapseEnabled,
+		"sessionCollapseDelaySeconds": collapseDelaySeconds,
 		"roles":                    rolesOut,
 		"sources":                  profile.Sources,
 		"stop":                     profile.Stop,
@@ -461,6 +471,19 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 	}
 	if prMgr, prErr := a.planReviewManager(); prErr == nil {
 		_, _ = prMgr.SetPolicy(ctx, iterID, store.PlanReviewPolicy(preview.Summary.PlanReviewMode), actor, fmt.Sprintf("d2a:prpolicy:%s:%d", iterID, time.Now().UnixMilli()))
+	}
+	if in.SessionCollapseEnabled != nil || in.SessionCollapseDelaySeconds != nil {
+		cPol, _ := st.GetSessionCollapsePolicy(ctx, iterID)
+		cPol.IterationID = iterID
+		if in.SessionCollapseEnabled != nil {
+			cPol.Enabled = *in.SessionCollapseEnabled
+		}
+		if in.SessionCollapseDelaySeconds != nil && *in.SessionCollapseDelaySeconds >= 0 {
+			cPol.DelaySeconds = *in.SessionCollapseDelaySeconds
+		}
+		cPol.UpdatedBy = actor
+		cPol.UpdatedAt = time.Now().UnixMilli()
+		_, _ = st.UpsertSessionCollapsePolicy(ctx, cPol)
 	}
 
 	if schedMgr, sErr := a.SchedulerManager(); sErr == nil {

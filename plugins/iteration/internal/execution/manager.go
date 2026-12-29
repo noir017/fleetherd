@@ -690,6 +690,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return err
 	}
 	if sess.State.IsTerminal() || sess.ReceiptID != "" {
+		m.closeTopicBestEffort(ctx, sess)
 		return nil
 	}
 	if sess.State == store.SessionStateTakenOver || sess.State == store.SessionStatePaused {
@@ -729,6 +730,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -774,6 +776,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:       updated.IterationID,
@@ -805,6 +808,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			return fErr
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -840,6 +844,7 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 			return err
 		}
 		m.revokeBoundToolsBestEffort(ctx, updated)
+		m.closeTopicBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
 				IterationID:   updated.IterationID,
@@ -1222,6 +1227,19 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, sess store.Att
 		OperationID: fmt.Sprintf("iter-revoke:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
 		TopicID:     sess.TopicID,
 		Tools:       []string{},
+	})
+}
+
+func (m *Manager) closeTopicBestEffort(ctx context.Context, sess store.AttemptSession) {
+	if m.topics == nil || strings.TrimSpace(sess.TopicID) == "" {
+		return
+	}
+	if sess.State == store.SessionStateTakenOver || sess.ControlStatus == string(gatewayplugin.TopicControlStatusTakenOver) {
+		return
+	}
+	_, _ = m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
+		OperationID: fmt.Sprintf("iter-close:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
+		TopicID:     sess.TopicID,
 	})
 }
 

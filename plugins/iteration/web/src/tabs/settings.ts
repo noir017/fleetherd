@@ -32,6 +32,8 @@ interface SettingsGetResponse {
   readonly verificationMode: string;
   readonly acceptanceMode: string;
   readonly planReviewMode: string;
+  readonly sessionCollapseEnabled?: boolean;
+  readonly sessionCollapseDelaySeconds?: number;
   readonly roles: {
     readonly worker: readonly RoleCandidate[];
     readonly reviewer: readonly RoleCandidate[];
@@ -108,6 +110,8 @@ registerTab({
     let verificationMode = 'all';
     let acceptanceMode = 'on_demand';
     let planReviewMode = 'first_review';
+    let sessionCollapseEnabled = true;
+    let sessionCollapseDelaySeconds = 300;
     let workerDailyTokenLimit = 0;
     let managerDailyTokenLimit = 0;
     let roles: { worker: RoleCandidate[]; reviewer: RoleCandidate[]; manager: RoleCandidate[] } = {
@@ -138,6 +142,8 @@ registerTab({
       verificationMode,
       acceptanceMode,
       planReviewMode,
+      sessionCollapseEnabled,
+      sessionCollapseDelaySeconds,
       roles,
       workerDailyTokenLimit,
       managerDailyTokenLimit,
@@ -350,6 +356,31 @@ registerTab({
                   <option value="auto">${t('create.planAuto')}</option>
                 </select>
               </label>
+              <label class="iter-field">
+                <span class="iter-field-label">${t('create.fieldSessionCollapseDelay')}</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <input
+                    type="checkbox"
+                    .checked=${sessionCollapseEnabled}
+                    @change=${(e: Event) => {
+                      sessionCollapseEnabled = (e.target as HTMLInputElement).checked;
+                      renderView();
+                    }}
+                  />
+                  <input
+                    class="iter-input"
+                    type="number"
+                    min="0"
+                    max="86400"
+                    ?disabled=${!sessionCollapseEnabled}
+                    .value=${String(sessionCollapseDelaySeconds)}
+                    @input=${(e: Event) => {
+                      const n = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      sessionCollapseDelaySeconds = Number.isFinite(n) && n >= 0 ? n : 0;
+                    }}
+                  />
+                </div>
+              </label>
             </div>
           </section>
 
@@ -481,6 +512,8 @@ registerTab({
         verificationMode = res.verificationMode || 'all';
         acceptanceMode = res.acceptanceMode || 'on_demand';
         planReviewMode = res.planReviewMode || 'first_review';
+        sessionCollapseEnabled = res.sessionCollapseEnabled ?? true;
+        sessionCollapseDelaySeconds = typeof res.sessionCollapseDelaySeconds === 'number' ? res.sessionCollapseDelaySeconds : 300;
         workerDailyTokenLimit = res.workerDailyTokenLimit || 0;
         managerDailyTokenLimit = res.managerDailyTokenLimit || 0;
         roles = {
