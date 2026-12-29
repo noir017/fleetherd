@@ -794,4 +794,76 @@ describe('I07 unified startup scope grants', () => {
     h.topics.dispose();
     h.scopeGrants.dispose();
   });
+
+  it('persists git targetBranches and allowPush in startup scope grants and displays them on the approval card (I26)', async () => {
+    const { baseDir, repoRoot } = mkDirs();
+    const h = makeHarness(baseDir, repoRoot);
+
+    // Invalid git params are rejected before posting any card.
+    await expect(
+      h.call(
+        'alpha',
+        GRANTS_METHODS.request,
+        {
+          scopeId: 'scope-git-bad',
+          roots: [repoRoot],
+          git: { targetBranches: ['../bad'] },
+        },
+        'op-git-bad-1'
+      )
+    ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.INVALID_PARAMS });
+    await expect(
+      h.call(
+        'alpha',
+        GRANTS_METHODS.request,
+        {
+          scopeId: 'scope-git-bad-2',
+          roots: [repoRoot],
+          git: { allowPush: true },
+        },
+        'op-git-bad-2'
+      )
+    ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.INVALID_PARAMS });
+    expect(h.fake.cards).toHaveLength(0);
+
+    // Valid request shows target branches and push flag on the card and persists across reload.
+    const pending = h.call(
+      'alpha',
+      GRANTS_METHODS.request,
+      {
+        scopeId: 'scope-git-ok',
+        roots: [repoRoot],
+        git: { targetBranches: ['refs/heads/main'], allowPush: true, pushRemotes: ['origin'] },
+      },
+      'op-git-ok'
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    expect(h.fake.cards).toHaveLength(1);
+    expect(h.fake.cards[0]!.text).toContain('Git target branches: refs/heads/main');
+    expect(h.fake.cards[0]!.text).toContain('Git push: enabled (origin)');
+    const approveBtn = h.fake.cards[0]!.buttons.find((b) => b.id.endsWith(':approve'))!;
+    h.scopeGrants.onButton(makeButtonClick(approveBtn.id, 'owner-1'));
+    const res = (await pending) as { grant: { grantId: string; git?: { targetBranches: string[]; allowPush?: boolean; pushRemotes?: string[] } } };
+    expect(res.grant.git).toEqual({
+      targetBranches: ['main'],
+      allowPush: true,
+      pushRemotes: ['origin'],
+    });
+
+    h.topics.dispose();
+    h.scopeGrants.dispose();
+
+    // Reload persisted grants from disk and verify git block survived restart.
+    const h2 = makeHarness(baseDir, repoRoot);
+    const reloaded = (await h2.call('alpha', GRANTS_METHODS.get, { grantId: res.grant.grantId })) as {
+      grant: { git?: { targetBranches: string[]; allowPush?: boolean; pushRemotes?: string[] } };
+    };
+    expect(reloaded.grant.git).toEqual({
+      targetBranches: ['main'],
+      allowPush: true,
+      pushRemotes: ['origin'],
+    });
+    h2.topics.dispose();
+    h2.scopeGrants.dispose();
+  });
 });

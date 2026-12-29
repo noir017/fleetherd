@@ -200,6 +200,7 @@ export interface WorkspaceGitParams {
   readonly cwd?: string;
   readonly args: readonly string[];
   readonly timeoutMs?: number;
+  readonly grantId?: string;
 }
 
 export interface WorkspaceGitResult {
