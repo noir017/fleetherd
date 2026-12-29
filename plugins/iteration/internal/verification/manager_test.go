@@ -844,4 +844,46 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 	}
 }
 
+func TestCheckVerdictFreshnessSkipsInvalidationWhenAlreadyLanded(t *testing.T) {
+	ctx := context.Background()
+	st, _, _, _, mgr, _ := setupTestEnv(t)
+	defer st.Close()
+
+	if _, _, err := st.CreateVerificationRun(ctx, store.VerificationRun{
+		IterationID:          "iter-1",
+		TaskID:               "T1",
+		AttemptNo:            1,
+		VerificationNo:       1,
+		PolicyMode:           domain.VerifyAll,
+		DecisionSource:       "policy",
+		TopicKey:             "iter:verify:landed",
+		OpenOperationID:      "op-landed-v1",
+		Outcome:              store.VerificationPassed,
+		ArtifactManifestHash: "hash-v1",
+		ArtifactSnapshotJSON: `[{"id":"art-1","kind":"file","relPath":"a.txt","digest":"sha256:abc","sizeBytes":10}]`,
+	}, "evt-vl1", "system"); err != nil {
+		t.Fatalf("CreateVerificationRun: %v", err)
+	}
+	if _, err := st.CreateLandingRun(ctx, store.LandingRun{
+		ID:           "land-1",
+		IterationID:  "iter-1",
+		TaskID:       "T1",
+		AttemptNo:    1,
+		State:        store.LandingStateLanded,
+		TargetRef:    "main",
+		LandedCommit: "deadbeef",
+	}); err != nil {
+		t.Fatalf("CreateLandingRun: %v", err)
+	}
+	// Without a landing_runs row, CheckVerdictFreshness runs freshness checks;
+	// with a landed row it skips invalidation even though the worktree is gone.
+	res, err := mgr.CheckVerdictFreshness(ctx, "iter-1", "T1")
+	if err != nil {
+		t.Fatalf("CheckVerdictFreshness: %v", err)
+	}
+	if !res.Valid || !res.Passed || res.Stale {
+		t.Fatalf("expected valid passed verdict for already-landed attempt, got %+v", res)
+	}
+}
+
 func intPtr(v int) *int { return &v }
