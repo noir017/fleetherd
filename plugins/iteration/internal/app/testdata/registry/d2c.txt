@@ -1,0 +1,14 @@
+cap ui.entries
+shutdown 210 d2c.badge.stop
+startup 260 d2c.badge.sync
+viewmethod ui.decisions.list
+viewmethod ui.decisions.suggestion.decide
+viewmethod ui.iteration.grants.get
+viewmethod ui.iteration.grants.revoke-scope
+viewmethod ui.iteration.history.list
+viewmethod ui.iteration.memory.archive
+viewmethod ui.iteration.memory.delete
+viewmethod ui.iteration.memory.get
+viewmethod ui.iteration.memory.list
+viewmethod ui.iteration.memory.put
+viewmethod ui.iteration.memory.restore
