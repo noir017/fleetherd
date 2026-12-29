@@ -183,12 +183,12 @@ func (c *Coordinator) lookAtLatest(ctx context.Context, s *taskState) error {
 	if n := len(runs); n > 0 && runs[n-1].AttemptNo == s.session.AttemptNo {
 		s.run = runs[n-1]
 	}
-	recs, err := c.store.ListAcceptanceRecords(ctx, s.task.IterationID, s.task.ID, "")
-	if err != nil {
+	rec, err := c.store.GetLatestAcceptanceRecord(ctx, s.task.IterationID, s.task.ID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
-	if n := len(recs); n > 0 && recs[n-1].AttemptNo == s.session.AttemptNo {
-		s.record = recs[n-1]
+	if err == nil && rec.AttemptNo == s.session.AttemptNo {
+		s.record = rec
 	}
 	accept, ok, err := c.store.GetHumanAccept(ctx, s.task.IterationID, s.task.ID)
 	if ok && accept.AttemptNo == s.session.AttemptNo {

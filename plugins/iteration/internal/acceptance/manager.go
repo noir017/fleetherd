@@ -614,6 +614,13 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		if err != nil {
 			return err
 		}
+		if task.Status == domain.TaskAccepted {
+			// By policy, or by another click, while this one was on its way.
+			if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil && latest.Status == store.AcceptanceStatusAccepted {
+				result = &ProcessResult{Record: latest, Task: task, Accepted: true}
+				return nil
+			}
+		}
 		if task.Status != domain.TaskPendingAccept {
 			return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
 		}

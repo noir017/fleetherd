@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -80,6 +82,45 @@ func (a *App) AcceptanceManager() (*acceptance.Manager, error) {
 		OnDecision:     a.onAcceptanceDecision,
 	})
 	return a.setService("c4c.accept", mgr).(*acceptance.Manager), nil
+}
+
+// A click waits this long for the landing it sets off. A longer one goes on in the background.
+const landingPatience = 15 * time.Second
+
+type humanAcceptDone struct {
+	res *acceptance.ProcessResult
+	err error
+}
+
+// acceptByHuman accepts the tasks one after the other. What has not landed when the patience is over is answered with
+// Landing set; the board shows how it ended.
+func (a *App) acceptByHuman(ctx context.Context, reqs []acceptance.HumanAcceptRequest) ([]humanAcceptDone, error) {
+	mgr, err := a.AcceptanceManager()
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	done := make([]humanAcceptDone, len(reqs))
+	wait, cancel := context.WithTimeout(ctx, landingPatience)
+	defer cancel()
+	_, _ = detached(wait, a, func(ctx context.Context) (struct{}, error) {
+		for i, req := range reqs {
+			res, err := mgr.HumanAccept(ctx, req)
+			mu.Lock()
+			done[i] = humanAcceptDone{res, err}
+			mu.Unlock()
+		}
+		return struct{}{}, nil
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	out := append([]humanAcceptDone(nil), done...)
+	for i := range out {
+		if out[i].res == nil && out[i].err == nil {
+			out[i].res = &acceptance.ProcessResult{Landing: true}
+		}
+	}
+	return out, nil
 }
 
 // onAcceptanceDecision only has the task looked at; a rework that follows is read from the record. See SettleTask.
