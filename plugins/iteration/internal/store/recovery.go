@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
@@ -22,6 +23,26 @@ const (
 	RecoveryStateWaitingCandidates     RecoveryState = "waiting_candidates"
 	RecoveryStateResumed               RecoveryState = "resumed"
 	RecoveryStateExhausted             RecoveryState = "exhausted"
+	// Waiting for the person's permission for the iteration, taken back while the job was under way.
+	RecoveryStateWaitingAuthorization RecoveryState = "waiting_authorization"
+)
+
+// RecoveryWaitingStates are the states in which recovery itself takes the next step: nobody else starts anything for the
+// task's stage meanwhile.
+var RecoveryWaitingStates = []RecoveryState{
+	RecoveryStateBackoffWaiting, RecoveryStateHandoffPending, RecoveryStateWaitingCandidates, RecoveryStateWaitingAuthorization,
+}
+
+// Waits reports whether s is one of RecoveryWaitingStates.
+func (s RecoveryState) Waits() bool { return slices.Contains(RecoveryWaitingStates, s) }
+
+// RecoveryStage is the part of a job that failed, and the only part that is done again.
+type RecoveryStage string
+
+const (
+	RecoveryStageWork   RecoveryStage = "work"
+	RecoveryStageReview RecoveryStage = "review"
+	RecoveryStageLand   RecoveryStage = "land"
 )
 
 // AgentHealthRecord persists an agent's observed availability and cooldown window.
@@ -40,29 +61,33 @@ type AgentHealthRecord struct {
 
 // TaskRecoveryRecord persists per-task backoff, unknown-outcome reconciliation, and handoff state.
 type TaskRecoveryRecord struct {
-	IterationID            string        `json:"iterationId"`
-	TaskID                 string        `json:"taskId"`
-	State                  RecoveryState `json:"state"`
-	LastAttemptNo          int           `json:"lastAttemptNo"`
-	LastAgentID            string        `json:"lastAgentId,omitempty"`
-	FailureClass           string        `json:"failureClass,omitempty"`
-	FailureReason          string        `json:"failureReason,omitempty"`
-	LastError              string        `json:"lastError,omitempty"`
-	ExternalEffectRisk     int           `json:"externalEffectRisk,omitempty"`
-	OperationID            string        `json:"operationId,omitempty"`
-	RetryCount             int           `json:"retryCount"`
-	MaxRetries             int           `json:"maxRetries"`
-	NextRetryAt            int64         `json:"nextRetryAt,omitempty"`
-	HandoffCount           int           `json:"handoffCount"`
-	PreservedCwd           string        `json:"preservedCwd,omitempty"`
-	PreservedWorktreeRel   string        `json:"preservedWorktreeRel,omitempty"`
-	PreservedTopicID       string        `json:"preservedTopicId,omitempty"`
-	PreservedSummary       string        `json:"preservedSummary,omitempty"`
-	PreservedArtifactsJSON string        `json:"preservedArtifactsJson,omitempty"`
-	SiteSnapshotJSON       string        `json:"siteSnapshotJson,omitempty"`
-	ResumeToken            string        `json:"resumeToken,omitempty"`
-	Version                int           `json:"version"`
-	UpdatedAt              int64         `json:"updatedAt"`
+	IterationID string        `json:"iterationId"`
+	TaskID      string        `json:"taskId"`
+	Stage       RecoveryStage `json:"stage"`
+	State       RecoveryState `json:"state"`
+	// LastAttemptNo numbers the try that failed: the attempt, the verification or the acceptance, by Stage.
+	LastAttemptNo int `json:"lastAttemptNo"`
+	// TriedAgentsJSON lists who has had this stage since it last went well.
+	TriedAgentsJSON        string `json:"triedAgentsJson,omitempty"`
+	LastAgentID            string `json:"lastAgentId,omitempty"`
+	FailureClass           string `json:"failureClass,omitempty"`
+	FailureReason          string `json:"failureReason,omitempty"`
+	LastError              string `json:"lastError,omitempty"`
+	ExternalEffectRisk     int    `json:"externalEffectRisk,omitempty"`
+	OperationID            string `json:"operationId,omitempty"`
+	RetryCount             int    `json:"retryCount"`
+	MaxRetries             int    `json:"maxRetries"`
+	NextRetryAt            int64  `json:"nextRetryAt,omitempty"`
+	HandoffCount           int    `json:"handoffCount"`
+	PreservedCwd           string `json:"preservedCwd,omitempty"`
+	PreservedWorktreeRel   string `json:"preservedWorktreeRel,omitempty"`
+	PreservedTopicID       string `json:"preservedTopicId,omitempty"`
+	PreservedSummary       string `json:"preservedSummary,omitempty"`
+	PreservedArtifactsJSON string `json:"preservedArtifactsJson,omitempty"`
+	SiteSnapshotJSON       string `json:"siteSnapshotJson,omitempty"`
+	ResumeToken            string `json:"resumeToken,omitempty"`
+	Version                int    `json:"version"`
+	UpdatedAt              int64  `json:"updatedAt"`
 }
 
 // RecoveryAuditEntry records one idempotent classification, reconciliation, handoff, or resume action.
@@ -192,6 +217,12 @@ func (s *Store) UpsertTaskRecovery(ctx context.Context, rec TaskRecoveryRecord) 
 	if rec.State == "" {
 		rec.State = RecoveryStateNormal
 	}
+	if rec.Stage == "" {
+		rec.Stage = RecoveryStageWork
+	}
+	if rec.TriedAgentsJSON == "" {
+		rec.TriedAgentsJSON = "[]"
+	}
 	if rec.PreservedArtifactsJSON == "" {
 		rec.PreservedArtifactsJSON = "[]"
 	}
@@ -218,15 +249,15 @@ func (s *Store) UpsertTaskRecovery(ctx context.Context, rec TaskRecoveryRecord) 
 					retry_count, max_retries, next_retry_at, handoff_count,
 					preserved_cwd, preserved_worktree_rel, preserved_topic_id,
 					preserved_summary, preserved_artifacts_json, site_snapshot_json,
-					resume_token, version, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					resume_token, version, updated_at, stage, tried_agents_json
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			`,
 				rec.IterationID, rec.TaskID, string(rec.State), rec.LastAttemptNo, rec.LastAgentID,
 				rec.FailureClass, rec.FailureReason, rec.LastError, rec.ExternalEffectRisk, rec.OperationID,
 				rec.RetryCount, rec.MaxRetries, rec.NextRetryAt, rec.HandoffCount,
 				rec.PreservedCwd, rec.PreservedWorktreeRel, rec.PreservedTopicID,
 				rec.PreservedSummary, rec.PreservedArtifactsJSON, rec.SiteSnapshotJSON,
-				rec.ResumeToken, rec.Version, rec.UpdatedAt,
+				rec.ResumeToken, rec.Version, rec.UpdatedAt, string(rec.Stage), rec.TriedAgentsJSON,
 			)
 			if err != nil {
 				return fmt.Errorf("insert task_recovery_states: %w", err)
@@ -245,7 +276,7 @@ func (s *Store) UpsertTaskRecovery(ctx context.Context, rec TaskRecoveryRecord) 
 			    retry_count = ?, max_retries = ?, next_retry_at = ?, handoff_count = ?,
 			    preserved_cwd = ?, preserved_worktree_rel = ?, preserved_topic_id = ?,
 			    preserved_summary = ?, preserved_artifacts_json = ?, site_snapshot_json = ?,
-			    resume_token = ?, version = ?, updated_at = ?
+			    resume_token = ?, version = ?, updated_at = ?, stage = ?, tried_agents_json = ?
 			WHERE iteration_id = ? AND task_id = ?
 		`,
 			string(rec.State), rec.LastAttemptNo, rec.LastAgentID,
@@ -254,7 +285,7 @@ func (s *Store) UpsertTaskRecovery(ctx context.Context, rec TaskRecoveryRecord) 
 			rec.RetryCount, rec.MaxRetries, rec.NextRetryAt, rec.HandoffCount,
 			rec.PreservedCwd, rec.PreservedWorktreeRel, rec.PreservedTopicID,
 			rec.PreservedSummary, rec.PreservedArtifactsJSON, rec.SiteSnapshotJSON,
-			rec.ResumeToken, rec.Version, rec.UpdatedAt,
+			rec.ResumeToken, rec.Version, rec.UpdatedAt, string(rec.Stage), rec.TriedAgentsJSON,
 			rec.IterationID, rec.TaskID,
 		)
 		if err != nil {
@@ -276,26 +307,33 @@ func (s *Store) GetTaskRecovery(ctx context.Context, iterationID, taskID string)
 		       retry_count, max_retries, next_retry_at, handoff_count,
 		       preserved_cwd, preserved_worktree_rel, preserved_topic_id,
 		       preserved_summary, preserved_artifacts_json, site_snapshot_json,
-		       resume_token, version, updated_at
+		       resume_token, version, updated_at, stage, tried_agents_json
 		FROM task_recovery_states
 		WHERE iteration_id = ? AND task_id = ?
 	`, iterationID, taskID)
 	return scanTaskRecovery(row)
 }
 
-// ListTaskRecoveriesByState lists tasks in a given recovery state for an iteration.
-func (s *Store) ListTaskRecoveriesByState(ctx context.Context, iterationID string, state RecoveryState) ([]TaskRecoveryRecord, error) {
+// ListTaskRecoveriesByState lists the tasks of an iteration in any of the given states, the earliest due first.
+func (s *Store) ListTaskRecoveriesByState(ctx context.Context, iterationID string, states ...RecoveryState) ([]TaskRecoveryRecord, error) {
+	if len(states) == 0 {
+		return nil, nil
+	}
+	args := []any{iterationID}
+	for _, st := range states {
+		args = append(args, string(st))
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT iteration_id, task_id, state, last_attempt_no, last_agent_id,
 		       failure_class, failure_reason, last_error, external_effect_risk, operation_id,
 		       retry_count, max_retries, next_retry_at, handoff_count,
 		       preserved_cwd, preserved_worktree_rel, preserved_topic_id,
 		       preserved_summary, preserved_artifacts_json, site_snapshot_json,
-		       resume_token, version, updated_at
+		       resume_token, version, updated_at, stage, tried_agents_json
 		FROM task_recovery_states
-		WHERE iteration_id = ? AND state = ?
+		WHERE iteration_id = ? AND state IN (?`+strings.Repeat(", ?", len(states)-1)+`)
 		ORDER BY next_retry_at ASC, task_id ASC
-	`, iterationID, string(state))
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list task_recovery_states: %w", err)
 	}
@@ -310,43 +348,6 @@ func (s *Store) ListTaskRecoveriesByState(ctx context.Context, iterationID strin
 		out = append(out, rec)
 	}
 	return out, rows.Err()
-}
-
-// ClaimTaskRecoveryDispatch atomically transitions a task from expectedState (with matching
-// resumeToken when non-empty) to nextState so duplicate ticks or restarts never double-dispatch.
-func (s *Store) ClaimTaskRecoveryDispatch(
-	ctx context.Context,
-	iterationID, taskID string,
-	expectedState RecoveryState,
-	resumeToken string,
-	nextState RecoveryState,
-) (bool, error) {
-	now := s.now().UnixMilli()
-	var (
-		res sql.Result
-		err error
-	)
-	if resumeToken != "" {
-		res, err = s.db.ExecContext(ctx, `
-			UPDATE task_recovery_states
-			SET state = ?, resume_token = '', version = version + 1, updated_at = ?
-			WHERE iteration_id = ? AND task_id = ? AND state = ? AND resume_token = ?
-		`, string(nextState), now, iterationID, taskID, string(expectedState), resumeToken)
-	} else {
-		res, err = s.db.ExecContext(ctx, `
-			UPDATE task_recovery_states
-			SET state = ?, version = version + 1, updated_at = ?
-			WHERE iteration_id = ? AND task_id = ? AND state = ?
-		`, string(nextState), now, iterationID, taskID, string(expectedState))
-	}
-	if err != nil {
-		return false, fmt.Errorf("claim task recovery dispatch: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n == 1, nil
 }
 
 // RecordRecoveryAudit inserts an idempotent audit entry. Returns replayed=true if ID already exists.
@@ -434,7 +435,7 @@ func scanTaskRecovery(sc recoveryScanner) (TaskRecoveryRecord, error) {
 		&rec.RetryCount, &rec.MaxRetries, &rec.NextRetryAt, &rec.HandoffCount,
 		&rec.PreservedCwd, &rec.PreservedWorktreeRel, &rec.PreservedTopicID,
 		&rec.PreservedSummary, &rec.PreservedArtifactsJSON, &rec.SiteSnapshotJSON,
-		&rec.ResumeToken, &rec.Version, &rec.UpdatedAt,
+		&rec.ResumeToken, &rec.Version, &rec.UpdatedAt, &rec.Stage, &rec.TriedAgentsJSON,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TaskRecoveryRecord{}, domain.ErrNotFound

@@ -303,7 +303,7 @@ func (s *Store) GetLatestAttemptNo(ctx context.Context, iterationID, taskID stri
 	return maxNo, nil
 }
 
-// IsTurnFromPriorAttempt returns true when turnID matches an earlier attempt's initial or reminder turn
+// IsTurnFromPriorAttempt returns true when turnID matches a turn an earlier attempt was given
 // on the same reused topicId (preventing late turn-ended events from an old attempt from disturbing a newer attempt).
 func (s *Store) IsTurnFromPriorAttempt(ctx context.Context, topicID string, currentAttemptNo int, turnID string) (bool, error) {
 	turnID = strings.TrimSpace(turnID)
@@ -316,7 +316,7 @@ func (s *Store) IsTurnFromPriorAttempt(ctx context.Context, topicID string, curr
 		FROM attempt_sessions
 		WHERE topic_id = ?
 		  AND attempt_no < ?
-		  AND (initial_turn_id = ? OR last_reminder_turn_id = ?)
+		  AND (last_turn_id = ? OR last_reminded_turn_id = ?)
 	`, topicID, currentAttemptNo, turnID, turnID).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("check prior attempt turn: %w", err)

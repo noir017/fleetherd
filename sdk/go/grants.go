@@ -35,6 +35,7 @@ type ScopeGrantCommandHashes struct {
 
 type ScopeGrantGit struct {
 	TargetBranches           []string `json:"targetBranches,omitempty"`
+	BranchPrefixes           []string `json:"branchPrefixes,omitempty"`
 	AllowCheckoutFastForward bool     `json:"allowCheckoutFastForward,omitempty"`
 	AllowPush                bool     `json:"allowPush,omitempty"`
 	PushRemotes              []string `json:"pushRemotes,omitempty"`

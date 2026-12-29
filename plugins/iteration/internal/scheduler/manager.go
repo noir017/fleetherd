@@ -2,9 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,15 +27,19 @@ type Manager struct {
 	planReview       *planreview.Manager
 	starter          AttemptStarter
 	availability     AgentAvailabilityProvider
-	plannerSessionID string
 	leaseTTL         time.Duration
 	onTaskSucceeded  func(ctx context.Context, it domain.Iteration, ev execution.AttemptFinishedEvent) (domain.TaskStatus, string)
+	keepFailedClaims bool
+	onEnded          func(iterationID, taskID string)
 
 	gatesMu sync.RWMutex
 	gates   []DispatchGate
 
 	iterLocksMu sync.Mutex
 	iterLocks   map[string]*sync.Mutex
+
+	// slotMu makes "is the slot free" and "take it" one step across iterations, which may share a directory.
+	slotMu sync.Mutex
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -45,18 +47,15 @@ func NewManager(deps Dependencies) *Manager {
 	if ttl <= 0 {
 		ttl = DefaultPlannerLeaseTTL
 	}
-	sessID := strings.TrimSpace(deps.PlannerSessionID)
-	if sessID == "" {
-		sessID = newSchedulerSessionID()
-	}
 	m := &Manager{
 		store:            deps.Store,
 		planReview:       deps.PlanReview,
 		starter:          deps.Starter,
 		availability:     deps.Availability,
-		plannerSessionID: sessID,
 		leaseTTL:         ttl,
 		onTaskSucceeded:  deps.OnTaskAttemptSucceeded,
+		keepFailedClaims: deps.KeepFailedClaims,
+		onEnded:          deps.OnEnded,
 		iterLocks:        make(map[string]*sync.Mutex),
 	}
 	// Built-in gates run first: iteration status (I34/lifecycle) and plan approval (I09).
@@ -64,15 +63,10 @@ func NewManager(deps Dependencies) *Manager {
 		iterationStatusGate(),
 		planApprovalGate(deps.PlanReview),
 	}
-	return m
-}
-
-func newSchedulerSessionID() string {
-	var buf [8]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return fmt.Sprintf("scheduler:%d", time.Now().UnixNano())
+	if m.onEnded == nil {
+		m.onEnded = func(string, string) {}
 	}
-	return "scheduler:" + hex.EncodeToString(buf[:])
+	return m
 }
 
 func (m *Manager) lockIteration(iterationID string) func() {
@@ -221,9 +215,8 @@ func (m *Manager) Status(ctx context.Context, iterationID string) (QueueStatus, 
 	return out, nil
 }
 
-// Wake evaluates ready tasks in priority order, enforces the single-active-planner lease
-// and all registered DispatchGates, atomically claims up to MaxConcurrency, and opens
-// isolated execution sessions without calling the manager agent.
+// Wake evaluates ready tasks in priority order, enforces all registered DispatchGates, atomically
+// claims up to MaxConcurrency, and opens isolated execution sessions without calling the manager agent.
 func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error) {
 	iterID := strings.TrimSpace(req.IterationID)
 	if iterID == "" {
@@ -233,6 +226,12 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 		return WakeResult{}, ErrExecutionUnavailable
 	}
 
+	var ended []string
+	defer func() { // once the lock is released: whoever hears of it may want a slot
+		for _, taskID := range ended {
+			m.onEnded(iterID, taskID)
+		}
+	}()
 	unlock := m.lockIteration(iterID)
 	defer unlock()
 
@@ -241,30 +240,11 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 		Reason:      strings.TrimSpace(req.Reason),
 	}
 
-	// Single-active-planner enforcement: only one session schedules an iteration at a time.
+	// Handing out ready tasks is not planning: it does not wait for the planner lease, which a main agent holds for
+	// its whole turn and a killed process until it expires. Only a caller that names its lease has it checked.
 	leaseSession := strings.TrimSpace(req.PlannerSessionID)
 	leaseToken := strings.TrimSpace(req.LeaseToken)
-	releaseOwnedLease := false
-	if leaseSession == "" {
-		leaseSession = m.plannerSessionID
-		lease, err := m.store.AcquirePlannerLease(ctx, iterID, leaseSession, m.leaseTTL)
-		if err != nil {
-			if errors.Is(err, store.ErrPlannerLeaseHeld) {
-				if st, stErr := m.store.GetPlannerLease(ctx, iterID); stErr == nil {
-					result.LeaseHeldBy = st.SessionID
-				}
-				return result, nil
-			}
-			return result, err
-		}
-		leaseToken = lease.Token
-		releaseOwnedLease = true
-		defer func() {
-			if releaseOwnedLease {
-				_, _ = m.store.ReleasePlannerLease(context.Background(), iterID, leaseSession, leaseToken)
-			}
-		}()
-	} else {
+	if leaseSession != "" {
 		if leaseToken == "" {
 			return result, fmt.Errorf("%w: leaseToken is required when plannerSessionId is provided", ErrInvalidInput)
 		}
@@ -388,9 +368,11 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 			}
 			started, startErr := m.starter.StartAttempt(ctx, startReq)
 			if startErr != nil {
+				// No attempt was used up (no permission, no gateway): non-auth failures return to queued;
+				// authorization/confirmation-card errors route the task to human decisions.
 				claimReason := "start_failed"
-				nextStatus := domain.TaskFailed
-				waitReason := "start_failed"
+				nextStatus := domain.TaskQueued
+				waitReason := ""
 				if topicsclient.IsAuthorizationOrCardError(startErr) {
 					claimReason = "authorization_required"
 					nextStatus = domain.TaskBlocked
@@ -425,6 +407,13 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 			)
 			if markErr != nil {
 				return result, markErr
+			}
+			if started.Session.State.IsTerminal() {
+				result.FailedStarts = append(result.FailedStarts, FailedStartItem{
+					TaskID: item.claim.TaskID, ClaimID: item.claim.ID, AgentID: item.claim.AgentID, Error: started.Session.OutcomeReason,
+				})
+				ended = append(ended, item.claim.TaskID)
+				continue
 			}
 			result.Dispatched = append(result.Dispatched, DispatchedItem{
 				Claim:             updatedClaim,
@@ -549,11 +538,23 @@ func (m *Manager) claimReadyBatch(
 		return nil, readyCount, blocked, nil
 	}
 
-	// Atomically re-verify lease, iteration status, concurrency slots, and task states in SQLite tx.
+	// Another iteration may have taken the shared directory since the gates were asked.
+	m.slotMu.Lock()
+	defer m.slotMu.Unlock()
+	if b, err := m.slotGatesBlock(ctx, it, activeNow); err != nil || b != nil {
+		if b != nil {
+			blocked = append(blocked, *b)
+		}
+		return nil, readyCount, blocked, err
+	}
+
+	// Atomically re-verify iteration status, concurrency slots, and task states in SQLite tx.
 	var claimed []claimedTask
 	err = m.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if err := m.store.VerifyPlannerLeaseTx(ctx, tx, it.ID, leaseSession, leaseToken); err != nil {
-			return err
+		if leaseSession != "" {
+			if err := m.store.VerifyPlannerLeaseTx(ctx, tx, it.ID, leaseSession, leaseToken); err != nil {
+				return err
+			}
 		}
 		curIt, err := m.store.GetIterationTx(ctx, tx, it.ID)
 		if err != nil {
@@ -760,12 +761,21 @@ func loadApprovedTaskSetTx(
 	return approved, true, nil
 }
 
-// HandleAttemptFinished releases the finished task's concurrency slot, updates its task status
-// out of running, and immediately wakes the scheduler to backfill the freed slot.
+// HandleAttemptFinished is FinishAttempt followed by a Wake that fills the freed slot.
 func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.AttemptFinishedEvent) (WakeResult, error) {
+	reason, err := m.FinishAttempt(ctx, ev)
+	if err != nil || reason != "attempt_finished" || m.starter == nil {
+		return WakeResult{IterationID: ev.IterationID, Reason: reason}, err
+	}
+	return m.Wake(ctx, WakeRequest{IterationID: ev.IterationID, Reason: reason})
+}
+
+// FinishAttempt gives back the slot of a finished attempt and moves its task out of running. A failed attempt comes
+// here only after recovery has been asked: a successor works in the same slot. Safe to repeat.
+func (m *Manager) FinishAttempt(ctx context.Context, ev execution.AttemptFinishedEvent) (string, error) {
 	it, err := m.store.GetIteration(ctx, ev.IterationID)
 	if err != nil {
-		return WakeResult{}, err
+		return "", err
 	}
 	if it.Status == domain.IterationTerminated {
 		if claim, cErr := m.store.GetActiveDispatchClaimByTask(ctx, ev.IterationID, ev.TaskID); cErr == nil {
@@ -776,7 +786,7 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 				"plugin:iteration",
 			)
 		}
-		return WakeResult{IterationID: ev.IterationID, Reason: "iteration_terminated_ignored"}, nil
+		return "iteration_terminated_ignored", nil
 	}
 
 	nextStatus, waitReason, claimState := m.resolveFinishedTransition(ctx, it, ev)
@@ -784,7 +794,7 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 	claim, err := m.store.GetActiveDispatchClaimByTask(ctx, ev.IterationID, ev.TaskID)
 	if err == nil {
 		if claim.AttemptNo > 0 && ev.AttemptNo > 0 && claim.AttemptNo != ev.AttemptNo {
-			return WakeResult{IterationID: ev.IterationID, Reason: "stale_attempt_ignored"}, nil
+			return "stale_attempt_ignored", nil
 		}
 		_, _, relErr := m.store.ReleaseDispatchClaim(
 			ctx,
@@ -798,7 +808,7 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 			"plugin:iteration",
 		)
 		if relErr != nil {
-			return WakeResult{}, relErr
+			return "", relErr
 		}
 	} else if errors.Is(err, domain.ErrNotFound) {
 		// Rework, direct attempts, or attempts whose claim was yielded while waiting on a
@@ -806,7 +816,7 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 		// the task for the latest attempt so verification/acceptance or blocked state proceeds cleanly.
 		if ev.AttemptNo > 0 {
 			if latestNo, lErr := m.store.GetLatestAttemptNo(ctx, ev.IterationID, ev.TaskID); lErr == nil && latestNo > ev.AttemptNo {
-				return WakeResult{IterationID: ev.IterationID, Reason: "stale_attempt_ignored"}, nil
+				return "stale_attempt_ignored", nil
 			}
 		}
 		if task, tErr := m.store.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil &&
@@ -822,20 +832,14 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 				fmt.Sprintf("evt-attempt-done:%s:%s:a%d", ev.IterationID, ev.TaskID, ev.AttemptNo),
 				"plugin:iteration",
 			); uErr != nil && !errors.Is(uErr, domain.ErrVersionConflict) {
-				return WakeResult{}, uErr
+				return "", uErr
 			}
 		}
 	} else {
-		return WakeResult{}, err
+		return "", err
 	}
 
-	if m.starter == nil {
-		return WakeResult{IterationID: ev.IterationID, Reason: "attempt_finished"}, nil
-	}
-	return m.Wake(ctx, WakeRequest{
-		IterationID: ev.IterationID,
-		Reason:      "attempt_finished",
-	})
+	return "attempt_finished", nil
 }
 
 func (m *Manager) resolveFinishedTransition(
@@ -869,22 +873,12 @@ func (m *Manager) resolveFinishedTransition(
 	}
 }
 
-// Recover reconciles active claims after a plugin or gateway restart without re-dispatching
-// in-flight work, then wakes all running iterations to fill any remaining concurrency slots.
+// Recover is RecoverClaims followed by a Wake of every running iteration.
 func (m *Manager) Recover(ctx context.Context) (RecoverReport, error) {
-	var report RecoverReport
-	claims, err := m.store.ListActiveDispatchClaims(ctx, "")
+	report, err := m.RecoverClaims(ctx)
 	if err != nil {
 		return report, err
 	}
-
-	for _, claim := range claims {
-		report.ClaimsChecked++
-		if err := m.reconcileClaim(ctx, claim, &report); err != nil {
-			report.Errors++
-		}
-	}
-
 	runningIDs, err := m.store.ListIterationIDsByStatus(ctx, domain.IterationRunning)
 	if err != nil {
 		return report, err
@@ -901,6 +895,24 @@ func (m *Manager) Recover(ctx context.Context) (RecoverReport, error) {
 		}
 		report.TasksDispatched += len(res.Dispatched)
 	}
+	return report, nil
+}
+
+// RecoverClaims reconciles active claims after a plugin or gateway restart without re-dispatching in-flight work.
+func (m *Manager) RecoverClaims(ctx context.Context) (RecoverReport, error) {
+	var report RecoverReport
+	claims, err := m.store.ListActiveDispatchClaims(ctx, "")
+	if err != nil {
+		return report, err
+	}
+
+	for _, claim := range claims {
+		report.ClaimsChecked++
+		if err := m.reconcileClaim(ctx, claim, &report); err != nil {
+			report.Errors++
+		}
+	}
+
 	return report, nil
 }
 
@@ -927,13 +939,18 @@ func (m *Manager) reconcileClaim(ctx context.Context, claim store.DispatchClaim,
 	}
 
 	if claim.State == store.ClaimStateClaimed {
+		// What was not taken from the queue (StartInSlot) does not go back there; whoever asked for the slot asks again.
+		next := domain.TaskQueued
+		if !strings.HasPrefix(claim.OperationID, store.DispatchOperationPrefix) {
+			next = ""
+		}
 		att, err := m.store.FindAttemptByOperationID(ctx, claim.OperationID)
 		if errors.Is(err, domain.ErrNotFound) {
 			// Crashed between DB claim and StartAttempt: revert task to queued and abandon claim.
 			_, _, relErr := m.store.ReleaseDispatchClaim(
 				ctx, claim.ID, store.ClaimStateAbandoned,
 				"restart_before_start", "",
-				domain.TaskQueued, "",
+				next, "",
 				fmt.Sprintf("evt-claim-abandon:%s:%s:c%d", claim.IterationID, claim.TaskID, claim.ClaimNo),
 				"plugin:iteration",
 			)
@@ -951,7 +968,7 @@ func (m *Manager) reconcileClaim(ctx context.Context, claim store.DispatchClaim,
 			_, _, relErr := m.store.ReleaseDispatchClaim(
 				ctx, claim.ID, store.ClaimStateAbandoned,
 				"restart_before_session", "",
-				domain.TaskQueued, "",
+				next, "",
 				fmt.Sprintf("evt-claim-abandon:%s:%s:c%d", claim.IterationID, claim.TaskID, claim.ClaimNo),
 				"plugin:iteration",
 			)
@@ -1006,6 +1023,13 @@ func (m *Manager) releaseClaimForTerminalSession(
 	sess store.AttemptSession,
 	report *RecoverReport,
 ) error {
+	if m.keepFailedClaims && sess.State == store.SessionStateFailed {
+		if _, err := m.store.MarkDispatchClaimDispatched(ctx, claim.ID, sess.AttemptNo, sess.TopicID); err != nil {
+			return err
+		}
+		report.ClaimsReattached++
+		return nil
+	}
 	it, err := m.store.GetIteration(ctx, claim.IterationID)
 	if err != nil {
 		return err

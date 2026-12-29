@@ -13,36 +13,12 @@
  */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { startCrashHarness, type CrashTestHarness } from './iteration-crash-helpers.js';
+import { openSqlite, startCrashHarness, type CrashTestHarness } from './iteration-crash-helpers.js';
+import { getRecoveryRow, getTaskRow, setupIteration } from './iteration-failover-helpers.js';
 import { assertBuiltIterationPlugin } from './iteration-test-helpers.js';
 import { waitFor } from './plugin-test-helpers.js';
-
-interface SqliteStatement {
-  run(...params: unknown[]): unknown;
-  get(...params: unknown[]): Record<string, unknown> | undefined;
-  all(...params: unknown[]): Record<string, unknown>[];
-}
-
-interface SqliteDatabase {
-  exec(sql: string): void;
-  prepare(sql: string): SqliteStatement;
-  close(): void;
-}
-
-function openSqlite(dbPath: string): SqliteDatabase {
-  const mod = createRequire(import.meta.url)('node:sqlite') as {
-    DatabaseSync?: new (file: string) => SqliteDatabase;
-  };
-  if (!mod.DatabaseSync) {
-    throw new Error('node:sqlite DatabaseSync is unavailable');
-  }
-  const db = new mod.DatabaseSync(dbPath);
-  db.exec('PRAGMA busy_timeout = 5000;');
-  return db;
-}
 
 const activeHarnesses = new Set<CrashTestHarness>();
 
@@ -63,165 +39,6 @@ async function bootHarness(
   const h = await startCrashHarness(opts);
   activeHarnesses.add(h);
   return h;
-}
-
-interface MultiCandidateSetup {
-  readonly iterationId: string;
-  readonly tasks: readonly { readonly id: string; readonly title: string; readonly description: string }[];
-  readonly deps?: readonly { readonly taskId: string; readonly dependsOn: string }[];
-  readonly workers: readonly string[];
-  readonly reviewers: readonly string[];
-  readonly maxConcurrency?: number;
-  readonly gitGrant?: {
-    readonly targetBranches: readonly string[];
-    readonly allowPush: boolean;
-    readonly allowCheckoutFastForward?: boolean;
-  };
-}
-
-async function setupIteration(
-  h: CrashTestHarness,
-  opts: MultiCandidateSetup
-): Promise<{ readonly cardsIndexAfterStartup: number; readonly grantId: string }> {
-  const now = Date.now();
-  const db = openSqlite(h.iterationDbPath);
-  try {
-    db.prepare(
-      `INSERT INTO iterations (
-        id, title, direction, status, version, max_concurrency, verification_mode,
-        active_planner_session_id, planner_lease_token, planner_lease_expires_at,
-        plan_fingerprint, last_planned_fingerprint, last_planned_at,
-        manager_daily_token_limit, worker_daily_token_limit, created_at, updated_at
-      ) VALUES (?, ?, ?, 'draft', 1, ?, 'all', '', '', 0, '', '', 0, 0, 0, ?, ?)`
-    ).run(
-      opts.iterationId,
-      `F3 ${opts.iterationId}`,
-      'Verify failover, recovery, and startup grant propagation with 0 extra confirmation cards',
-      opts.maxConcurrency ?? 2,
-      now,
-      now
-    );
-
-    const insertRole = db.prepare(
-      `INSERT INTO iteration_roles (iteration_id, role, ordinal, agent_id, model, thinking) VALUES (?, ?, ?, ?, '', '')`
-    );
-    opts.workers.forEach((agentId, idx) => insertRole.run(opts.iterationId, 'worker', idx + 1, agentId));
-    opts.reviewers.forEach((agentId, idx) => insertRole.run(opts.iterationId, 'reviewer', idx + 1, agentId));
-
-    const insertTask = db.prepare(
-      `INSERT INTO tasks (
-        iteration_id, id, title, description, acceptance_criteria, kind,
-        source, raw_request, originator, dedup_key, priority, seq, status,
-        wait_reason, version, current_attempt, needs_recheck, recheck_reason,
-        recheck_source_task_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'File exists and committed on branch', 'complete', 'manual', '', 'owner-1', NULL, ?, ?, 'queued', '', 1, 0, 0, '', '', ?, ?)`
-    );
-    opts.tasks.forEach((t, idx) =>
-      insertTask.run(opts.iterationId, t.id, t.title, t.description, 100 - idx * 10, idx + 1, now, now)
-    );
-    if (opts.deps && opts.deps.length > 0) {
-      const insertDep = db.prepare(
-        `INSERT INTO task_dependencies (iteration_id, task_id, depends_on_task_id, created_at) VALUES (?, ?, ?, ?)`
-      );
-      opts.deps.forEach((d) => insertDep.run(opts.iterationId, d.taskId, d.dependsOn, now));
-    }
-  } finally {
-    db.close();
-  }
-
-  const proposed = await h.callIteration<{ version: { versionNo: number }; requiresHuman: boolean }>(
-    'iteration.plan.propose',
-    {
-      iterationId: opts.iterationId,
-      createdBy: 'owner-1',
-      eventId: `evt-propose-${opts.iterationId}`,
-    }
-  );
-  if (proposed.requiresHuman) {
-    await h.callIteration('iteration.plan.approve', {
-      iterationId: opts.iterationId,
-      versionNo: proposed.version.versionNo,
-      humanActor: 'owner-1',
-      eventId: `evt-approve-${opts.iterationId}`,
-    });
-  }
-
-  const allAgents = [...new Set([...opts.workers, ...opts.reviewers])];
-  const grant = await h.approveScopeGrantByClick({
-    scopeId: opts.iterationId,
-    host: 'local',
-    roots: [h.workDir],
-    agents: allAgents,
-    purposes: ['work', 'review'],
-    // Match D1b real startup grant (F5): clean checked-out main fast-forwards directly instead of falling back.
-    git: opts.gitGrant ?? { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
-  });
-
-  const cardsIndexAfterStartup = h.cards().length;
-
-  await h.callIteration('iteration.acceptance.policy.set', {
-    iterationId: opts.iterationId,
-    mode: 'auto',
-    actor: 'human:owner-1',
-  });
-  await h.callIteration('iteration.scheduler.config.set', {
-    iterationId: opts.iterationId,
-    platform: 'web',
-    channel: 'main',
-    host: 'local',
-    cwd: h.workDir,
-    repoRoot: h.workDir,
-    baseRef: 'main',
-    useWorktree: true,
-    grantId: grant.grantId,
-    scopeId: opts.iterationId,
-    purpose: 'work',
-    approvedAgents: allAgents,
-  });
-  await h.callIteration('iteration.landing.config.set', {
-    iterationId: opts.iterationId,
-    host: 'local',
-    repoRoot: h.workDir,
-    targetRef: 'main',
-    grantId: grant.grantId,
-  });
-  await h.callIteration('iteration.profile.apply-preset', {
-    iterationId: opts.iterationId,
-    presetId: 'checklist',
-  });
-  await h.callIteration('iteration.profile.start', {
-    iterationId: opts.iterationId,
-    actor: 'human:owner-1',
-  });
-
-  return { cardsIndexAfterStartup, grantId: grant.grantId };
-}
-
-function getTaskRow(dbPath: string, iterationId: string, taskId: string): Record<string, unknown> | undefined {
-  const db = openSqlite(dbPath);
-  try {
-    const task = db
-      .prepare(`SELECT status, wait_reason, current_attempt FROM tasks WHERE iteration_id = ? AND id = ?`)
-      .get(iterationId, taskId);
-    if (!task) return undefined;
-    const rework = db
-      .prepare(`SELECT rework_count FROM task_rework_states WHERE iteration_id = ? AND task_id = ?`)
-      .get(iterationId, taskId);
-    return { ...task, rework_count: rework?.['rework_count'] ?? 0 };
-  } finally {
-    db.close();
-  }
-}
-
-function getRecoveryRow(dbPath: string, iterationId: string, taskId: string): Record<string, unknown> | undefined {
-  const db = openSqlite(dbPath);
-  try {
-    return db
-      .prepare(`SELECT state, retry_count, handoff_count, next_retry_at, failure_class FROM task_recovery_states WHERE iteration_id = ? AND task_id = ?`)
-      .get(iterationId, taskId);
-  } finally {
-    db.close();
-  }
 }
 
 describe('F3 failover, recovery, and startup grant propagation (real gateway)', () => {
@@ -876,7 +693,12 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
       reviewers: ['reviewer-a'],
       maxConcurrency: 1,
       // Pre-F5 style grant: only authorizes target branch 'main' (no iteration/* fallback branch).
-      gitGrant: { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
+      gitGrant: {
+        targetBranches: ['main'],
+        branchPrefixes: ['iter/'],
+        allowPush: false,
+        allowCheckoutFastForward: true,
+      },
     });
 
     // T1 hits overlap & unauthorized fallback -> enters waiting_human (NOT failed_error);

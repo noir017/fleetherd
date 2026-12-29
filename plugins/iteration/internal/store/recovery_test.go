@@ -67,7 +67,7 @@ func TestRecoveryStore_AgentHealthAndTaskRecoveryLifecycle(t *testing.T) {
 		t.Fatalf("expected second probe lock denied while first in flight, ok=%v err=%v", ok2, err)
 	}
 
-	// Task recovery upsert & atomic resume claim.
+	// Task recovery: what is written is what is read, by state.
 	rec, err := st.UpsertTaskRecovery(ctx, TaskRecoveryRecord{
 		IterationID: "iter-r1",
 		TaskID:      "t-1",
@@ -81,13 +81,19 @@ func TestRecoveryStore_AgentHealthAndTaskRecoveryLifecycle(t *testing.T) {
 		t.Fatalf("expected version 1, got %d", rec.Version)
 	}
 
-	claimed1, err := st.ClaimTaskRecoveryDispatch(ctx, "iter-r1", "t-1", RecoveryStateWaitingCandidates, "tok-1", RecoveryStateResumed)
-	if err != nil || !claimed1 {
-		t.Fatalf("expected first claim true, got claimed=%v err=%v", claimed1, err)
+	waiting, err := st.ListTaskRecoveriesByState(ctx, "iter-r1", RecoveryWaitingStates...)
+	if err != nil || len(waiting) != 1 || waiting[0].Stage != RecoveryStageWork {
+		t.Fatalf("waiting: %+v %v", waiting, err)
 	}
-	claimed2, err := st.ClaimTaskRecoveryDispatch(ctx, "iter-r1", "t-1", RecoveryStateWaitingCandidates, "tok-1", RecoveryStateResumed)
-	if err != nil || claimed2 {
-		t.Fatalf("expected second claim false, got claimed=%v err=%v", claimed2, err)
+	rec.State, rec.Stage, rec.TriedAgentsJSON = RecoveryStateResumed, RecoveryStageReview, `["a"]`
+	if _, err := st.UpsertTaskRecovery(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.GetTaskRecovery(ctx, "iter-r1", "t-1"); err != nil || got.Stage != RecoveryStageReview || got.TriedAgentsJSON != `["a"]` || got.Version != 2 {
+		t.Fatalf("read back: %+v %v", got, err)
+	}
+	if waiting, err := st.ListTaskRecoveriesByState(ctx, "iter-r1", RecoveryWaitingStates...); err != nil || len(waiting) != 0 {
+		t.Fatalf("resumed, still listed as waiting: %+v %v", waiting, err)
 	}
 
 	// Audit log idempotency.

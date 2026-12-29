@@ -43,7 +43,7 @@ func registerC6aModules(r *Registry, a *App) {
 	r.Register("iteration.external.submit", a.handleExternalSubmit)
 	r.Register("iteration.external.deliveries", a.handleExternalDeliveries)
 	r.Register(gatewayplugin.MethodServicesInvoke, a.handleServiceInvoke)
-	r.RegisterSessionAction(sources.SessionActionTasksSubmit, a.handleC6aSessionCall)
+	r.RegisterSessionAction(sources.SessionActionTasksSubmit, a.detachedAction(a.handleC6aSessionCall))
 	r.RegisterEventSource(
 		gatewayplugin.TriggersEventSource,
 		gatewayplugin.CapabilityEventsSubscribe,
@@ -70,6 +70,7 @@ func (a *App) handleC6aTriggerEvent(ctx context.Context, ev gatewayplugin.Plugin
 	if _, err := schedMgr.HandleTriggerFired(ctx, data); err != nil {
 		return false, nil
 	}
+	a.nudgeAll() // whatever it brought, a sleeping iteration included
 	return true, nil
 }
 
@@ -331,6 +332,7 @@ func (a *App) handleExternalSubmit(ctx context.Context, raw json.RawMessage) (an
 	if err != nil {
 		return nil, mapC6aError(err)
 	}
+	a.nudge(in.Task.IterationID)
 	return res, nil
 }
 
@@ -386,6 +388,7 @@ func (a *App) handleServiceInvoke(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, mapC6aError(err)
 	}
+	a.nudge(in.IterationID)
 	return res, nil
 }
 
@@ -413,5 +416,6 @@ func (a *App) handleC6aSessionCall(ctx context.Context, req *gatewayplugin.Sessi
 	if err != nil {
 		return nil, mapC6aError(err)
 	}
+	a.nudge(in.IterationID)
 	return res, nil
 }

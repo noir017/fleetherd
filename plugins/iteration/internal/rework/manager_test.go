@@ -28,6 +28,7 @@ type fakeTopics struct {
 	sendCalls   []gatewayplugin.SendTopicMessageParams
 	toolCalls   []gatewayplugin.SetTopicToolsParams
 	openErr     error
+	getErr      error
 	sendErr     error
 }
 
@@ -75,14 +76,20 @@ func (f *fakeTopics) SendTopicMessage(_ context.Context, p gatewayplugin.SendTop
 }
 
 func (f *fakeTopics) GetTopic(_ context.Context, p gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
-	sum, ok := f.topics[p.TopicID]
-	if !ok {
-		return gatewayplugin.GetTopicResult{}, errors.New("topic not found")
+	if f.getErr != nil {
+		return gatewayplugin.GetTopicResult{}, f.getErr
 	}
-	return gatewayplugin.GetTopicResult{
-		Topic:      sum,
-		LatestTurn: f.latestTurns[p.TopicID],
-	}, nil
+	id := p.TopicID
+	for _, t := range f.topics {
+		if id == "" && t.Key == p.Key {
+			id = t.TopicID
+		}
+	}
+	sum, ok := f.topics[id]
+	if !ok {
+		return gatewayplugin.GetTopicResult{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "topic is not owned by this plugin", json.RawMessage(`{"reason":"not_topic_owner"}`))
+	}
+	return gatewayplugin.GetTopicResult{Topic: sum, LatestTurn: f.latestTurns[id]}, nil
 }
 
 func (f *fakeTopics) GetTopicTurn(_ context.Context, p gatewayplugin.GetTopicTurnParams) (gatewayplugin.GetTopicTurnResult, error) {
@@ -626,6 +633,7 @@ func TestPlannerLeaseContentionAndDuplicateRestartIdempotency(t *testing.T) {
 	if err != nil || !dupAfterRestart.Deduplicated || dupAfterRestart.ManagerInterventions != 1 {
 		t.Fatalf("expected deduplicated after restart, got %+v err=%v", dupAfterRestart, err)
 	}
+	env.topics.latestTurns[ivRes.TopicID] = &gatewayplugin.TopicTurnRecord{TurnID: "turn-mgr", Status: gatewayplugin.TopicTurnStatusRunning}
 	recRep, err := restarted.Reconcile(ctx)
 	if err != nil || recRep.Checked != 1 || recRep.StillRunning != 1 {
 		t.Fatalf("expected active intervention kept running on reconcile, got %+v err=%v", recRep, err)

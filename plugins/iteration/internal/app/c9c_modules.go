@@ -40,7 +40,7 @@ func registerC9cModules(r *Registry, a *App) {
 	r.Register("iteration.retrospective.status", a.handleRetrospectiveStatus)
 	r.Register("iteration.retrospective.trigger", a.handleRetrospectiveTrigger)
 
-	r.RegisterSessionAction(retrospective.ActionSubmitRetrospective, a.handleC9cSubmitRetrospective)
+	r.RegisterSessionAction(retrospective.ActionSubmitRetrospective, a.detachedAction(a.handleC9cSubmitRetrospective))
 
 	r.RegisterEventSource(
 		gatewayplugin.EventSourceGatewayTopics,
@@ -129,17 +129,13 @@ func (a *App) RetrospectiveManager() (*retrospective.Manager, error) {
 	if p := a.Plugin(); p != nil {
 		topicsClient = &pluginRetroTopicsAdapter{p: p}
 	}
-	var schedWaker retrospective.SchedulerWaker
-	if sm, smErr := a.SchedulerManager(); smErr == nil && sm != nil {
-		schedWaker = sm
-	}
 	mgr := retrospective.NewManager(retrospective.Dependencies{
 		Store:        st,
 		PlanReview:   planreview.NewManager(st),
 		Memory:       memMgr,
 		Topics:       topicsClient,
 		Triggers:     &pluginRetroTriggersAdapter{app: a},
-		Scheduler:    schedWaker,
+		Scheduler:    nudgeWaker{a},
 		Availability: retrospective.AvailabilityFunc(a.agentAvailabilityStates),
 	})
 	return a.setService("c9c.retrospective", mgr).(*retrospective.Manager), nil

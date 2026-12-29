@@ -40,6 +40,9 @@ type Dependencies struct {
 	Grants    ScopeGrantReader
 	// BeforeAdvance is an optional test hook invoked right before atomic update-ref.
 	BeforeAdvance func(ctx context.Context, run store.LandingRun) error
+	// ReclaimLater leaves the task's worktree to ReclaimLanded: removing a big one takes seconds, and the tasks that
+	// wait for this one need not wait for that.
+	ReclaimLater bool
 }
 
 // Config holds per-iteration landing settings (I26).

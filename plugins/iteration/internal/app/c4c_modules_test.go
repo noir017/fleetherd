@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -477,57 +478,15 @@ func TestC5aHandoffVerificationAcceptanceAndC3cDownstreamDispatch(t *testing.T) 
 	}
 }
 
-func TestC4cVerificationPassedInitializesLandingManagerBeforeAcceptance(t *testing.T) {
-	ctx := context.Background()
-	dataDir := t.TempDir()
-	a := New(Options{DataDirOverride: dataDir})
-	if err := a.initStorage(ctx, dataDir); err != nil {
-		t.Fatalf("initStorage: %v", err)
-	}
-	defer func() { _ = a.closeStorage() }()
-	a.mu.Lock()
-	a.topics = &fakeC3cTopics{}
-	a.mu.Unlock()
-
-	st, _ := a.Store()
-	iterID := "iter-c4c-land-init"
-	if _, err := st.CreateIteration(ctx, domain.Iteration{
-		ID:               iterID,
-		Title:            "Landing Init On Verify Pass",
-		Status:           domain.IterationRunning,
-		MaxConcurrency:   1,
-		VerificationMode: domain.VerifyAll,
-	}, "evt-iter", "human:owner"); err != nil {
-		t.Fatalf("create iteration: %v", err)
-	}
-	if _, _, err := st.CreateTask(ctx, domain.Task{
-		IterationID:    iterID,
-		ID:             "T1",
-		Title:          "Verified Task",
-		Kind:           domain.TaskKindComplete,
-		Source:         domain.SourceManual,
-		Status:         domain.TaskPendingAccept,
-		CurrentAttempt: 1,
-	}, "evt-t1", "human:owner"); err != nil {
-		t.Fatalf("create T1: %v", err)
-	}
-
+// Nothing may be accepted before the landing hook is in place, whichever part of the plugin is used first.
+func TestC4cLandingHookIsThereBeforeTheFirstAcceptance(t *testing.T) {
+	a := newSweepApp(t, io.Discard, map[string]domain.IterationStatus{"iter": domain.IterationRunning})
 	if _, ok := a.service("c4d.landing"); ok {
-		t.Fatalf("precondition failed: landing manager should not be initialized before verification passes")
+		t.Fatal("precondition: the landing manager is not there yet")
 	}
-	a.onVerificationPassedForAcceptance(ctx, verification.VerificationCompletedEvent{
-		IterationID:    iterID,
-		TaskID:         "T1",
-		AttemptNo:      1,
-		VerificationNo: 1,
-		Outcome:        store.VerificationPassed,
-	})
-
+	a.nudge("iter")
+	a.nudgeTask("iter", "T1")
 	if _, ok := a.service("c4d.landing"); !ok {
-		t.Fatalf("expected LandingManager initialized before AcceptanceManager runs")
-	}
-	t1, err := st.GetTask(ctx, iterID, "T1")
-	if err != nil || t1.Status != domain.TaskAccepted {
-		t.Fatalf("expected T1 accepted after verification pass, got status=%s err=%v", t1.Status, err)
+		t.Fatal("a task was looked at without a landing manager")
 	}
 }

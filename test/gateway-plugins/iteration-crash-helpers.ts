@@ -17,19 +17,19 @@ import { REPO_ROOT, findPluginPids, killPidsBestEffort, waitFor } from './plugin
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const GATEWAY_CHILD_SCRIPT = path.join(THIS_DIR, 'iteration-gateway-child.ts');
 
-interface SqliteStatement {
+export interface SqliteStatement {
   run(...params: unknown[]): unknown;
   get(...params: unknown[]): Record<string, unknown> | undefined;
   all(...params: unknown[]): Record<string, unknown>[];
 }
 
-interface SqliteDatabase {
+export interface SqliteDatabase {
   prepare(sql: string): SqliteStatement;
   exec(sql: string): void;
   close(): void;
 }
 
-function openSqlite(dbPath: string): SqliteDatabase {
+export function openSqlite(dbPath: string): SqliteDatabase {
   const mod = createRequire(import.meta.url)('node:sqlite') as {
     DatabaseSync?: new (file: string) => SqliteDatabase;
   };
@@ -155,6 +155,7 @@ interface PendingRpc {
 export interface StartCrashHarnessOptions {
   readonly agents?: readonly string[];
   readonly initialScenario?: ScriptedScenario;
+  readonly agentPermissions?: 'full' | 'edits' | 'ask' | 'plan';
 }
 
 export function buildStandardThreeTaskScenario(overrides?: {
@@ -367,6 +368,7 @@ export async function startCrashHarness(
         traceFile,
         stateFile,
         agents,
+        agentPermissions: opts.agentPermissions,
         allowFrom,
       },
       25_000
@@ -514,7 +516,12 @@ export async function startCrashHarness(
               },
             }
           : {}),
-        git: { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
+        git: {
+          targetBranches: ['main'],
+          branchPrefixes: ['iter/'],
+          allowPush: false,
+          allowCheckoutFastForward: true,
+        },
       });
 
       const cardsIndexAfterStartup = allCards.length;

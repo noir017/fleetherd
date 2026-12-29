@@ -313,6 +313,14 @@ func (m *Manager) invokeManagerLocked(
 			res.NextAllowedAt = sess.ExploreNextAllowedAt
 			return res, nil
 		}
+		// It has looked at exactly this plan already, and what it found waits for a person.
+		if next := sess.ExploreLastRunAt + cfg.ExploreBaseIntervalMs; !req.Force && inbound == nil && next > now &&
+			it.LastPlannedFingerprint != "" && it.LastPlannedFingerprint == it.PlanFingerprint {
+			res.Skipped = true
+			res.SkipReason = "explore_backoff_active"
+			res.NextAllowedAt = next
+			return res, nil
+		}
 	}
 
 	// Invariant 2: Skip calling manager when direction, tasks, and dependencies are unchanged
@@ -326,6 +334,24 @@ func (m *Manager) invokeManagerLocked(
 			res.Skipped = true
 			res.SkipReason = "plan_unchanged"
 			return res, nil
+		}
+	}
+
+	// Turns that came to nothing are tried again ever more rarely: nobody else keeps a failing agent from being
+	// called all night.
+	if !req.Force && inbound == nil && len(pendingInbounds) == 0 && sess.ActiveTurnID == "" {
+		n, last, err := m.st.CountManagerInvocationsSince(ctx, req.IterationID, runKind, it.LastPlannedAt)
+		if err != nil {
+			return res, err
+		}
+		if n > 0 {
+			wait := min(time.Minute<<min(n-1, 6), time.Hour)
+			if next := last + wait.Milliseconds(); next > m.st.NowMs() {
+				res.Skipped = true
+				res.SkipReason = "retry_backoff"
+				res.NextAllowedAt = next
+				return res, nil
+			}
 		}
 	}
 
@@ -2068,30 +2094,71 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		return report, err
 	}
 	for _, sess := range sessions {
-		report.Checked++
-		if sess.TopicID == "" {
-			report.StillRunning++
-			continue
-		}
-		got, gErr := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID})
-		if gErr != nil {
-			report.Errors++
-			continue
-		}
-		if got.Topic.Busy || got.LatestTurn == nil || got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning {
-			report.StillRunning++
-			continue
-		}
-		turn := *got.LatestTurn
-		if turn.TopicID == "" {
-			turn.TopicID = sess.TopicID
-		}
-		raw, _ := json.Marshal(turn)
-		if _, hErr := m.handleTopicTurnEnded(ctx, raw); hErr != nil {
-			report.Errors++
-			continue
-		}
-		report.Finalized++
+		m.reconcileSession(ctx, sess, &report)
 	}
 	return report, nil
+}
+
+// ReconcileIteration does the same for one iteration while the plugin runs.
+func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) error {
+	if m.topics == nil {
+		return nil
+	}
+	sess, err := m.st.GetManagerSession(ctx, iterationID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil || sess.ActiveTurnID == "" {
+		return err
+	}
+	var report ReconcileReport
+	m.reconcileSession(ctx, sess, &report)
+	if report.Errors > 0 {
+		return fmt.Errorf("planner: the main agent's session of %s could not be read", iterationID)
+	}
+	return nil
+}
+
+func (m *Manager) reconcileSession(ctx context.Context, sess store.ManagerSession, report *ReconcileReport) {
+	report.Checked++
+	if sess.TopicID == "" {
+		report.StillRunning++
+		return
+	}
+	got, gErr := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID})
+	if gErr != nil {
+		report.Errors++
+		return
+	}
+	if got.Topic.Busy || got.LatestTurn == nil || got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning {
+		report.StillRunning++
+		// Its lease lasts as long as its turn: with the lease gone a second turn would be started beside it.
+		m.keepLease(ctx, sess)
+		return
+	}
+	turn := *got.LatestTurn
+	if turn.TopicID == "" {
+		turn.TopicID = sess.TopicID
+	}
+	raw, _ := json.Marshal(turn)
+	if _, hErr := m.handleTopicTurnEnded(ctx, raw); hErr != nil {
+		report.Errors++
+		return
+	}
+	report.Finalized++
+}
+
+func (m *Manager) keepLease(ctx context.Context, sess store.ManagerSession) {
+	if sess.ActiveTurnID == "" || sess.ActiveLeaseToken == "" {
+		return
+	}
+	lease, err := m.st.GetPlannerLease(ctx, sess.IterationID)
+	if err != nil || !lease.Active || lease.Token != sess.ActiveLeaseToken {
+		return
+	}
+	cfg, _, err := m.st.GetManagerConfig(ctx, sess.IterationID)
+	if err != nil {
+		return
+	}
+	_, _ = m.st.RenewPlannerLease(ctx, sess.IterationID, lease.SessionID, lease.Token, time.Duration(cfg.LeaseTTLMs)*time.Millisecond)
 }

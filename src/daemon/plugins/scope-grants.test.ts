@@ -939,6 +939,20 @@ describe('I07 unified startup scope grants', () => {
         'op-git-bad-3'
       )
     ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.INVALID_PARAMS });
+    for (const [idx, badPrefix] of ['main', '/', '../', 'refs/tags/', 'iter/*'].entries()) {
+      await expect(
+        h.call(
+          'alpha',
+          GRANTS_METHODS.request,
+          {
+            scopeId: `scope-git-bad-prefix-${idx}`,
+            roots: [repoRoot],
+            git: { branchPrefixes: [badPrefix] },
+          },
+          `op-git-bad-prefix-${idx}`
+        )
+      ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.INVALID_PARAMS });
+    }
     expect(h.fake.cards).toHaveLength(0);
 
     // Valid request shows target branches and push flag on the card and persists across reload.
@@ -948,20 +962,39 @@ describe('I07 unified startup scope grants', () => {
       {
         scopeId: 'scope-git-ok',
         roots: [repoRoot],
-        git: { targetBranches: ['refs/heads/main'], allowCheckoutFastForward: true, allowPush: true, pushRemotes: ['origin'] },
+        git: {
+          targetBranches: ['refs/heads/main'],
+          branchPrefixes: ['refs/heads/iter/'],
+          allowCheckoutFastForward: true,
+          allowPush: true,
+          pushRemotes: ['origin'],
+        },
       },
       'op-git-ok'
     );
     await new Promise((r) => setTimeout(r, 15));
     expect(h.fake.cards).toHaveLength(1);
     expect(h.fake.cards[0]!.text).toContain('Git target branches: refs/heads/main');
+    expect(h.fake.cards[0]!.text).toContain('Git branch prefixes: refs/heads/iter/');
     expect(h.fake.cards[0]!.text).toContain('Git checkout update: fast-forward');
     expect(h.fake.cards[0]!.text).toContain('Git push: enabled (origin)');
     const approveBtn = h.fake.cards[0]!.buttons.find((b) => b.id.endsWith(':approve'))!;
     h.scopeGrants.onButton(makeButtonClick(approveBtn.id, 'owner-1'));
-    const res = (await pending) as { grant: { grantId: string; git?: { targetBranches: string[]; allowCheckoutFastForward?: boolean; allowPush?: boolean; pushRemotes?: string[] } } };
+    const res = (await pending) as {
+      grant: {
+        grantId: string;
+        git?: {
+          targetBranches: string[];
+          branchPrefixes?: string[];
+          allowCheckoutFastForward?: boolean;
+          allowPush?: boolean;
+          pushRemotes?: string[];
+        };
+      };
+    };
     expect(res.grant.git).toEqual({
       targetBranches: ['main'],
+      branchPrefixes: ['iter/'],
       allowCheckoutFastForward: true,
       allowPush: true,
       pushRemotes: ['origin'],
@@ -973,10 +1006,19 @@ describe('I07 unified startup scope grants', () => {
     // Reload persisted grants from disk and verify git block survived restart.
     const h2 = makeHarness(baseDir, repoRoot);
     const reloaded = (await h2.call('alpha', GRANTS_METHODS.get, { grantId: res.grant.grantId })) as {
-      grant: { git?: { targetBranches: string[]; allowCheckoutFastForward?: boolean; allowPush?: boolean; pushRemotes?: string[] } };
+      grant: {
+        git?: {
+          targetBranches: string[];
+          branchPrefixes?: string[];
+          allowCheckoutFastForward?: boolean;
+          allowPush?: boolean;
+          pushRemotes?: string[];
+        };
+      };
     };
     expect(reloaded.grant.git).toEqual({
       targetBranches: ['main'],
+      branchPrefixes: ['iter/'],
       allowCheckoutFastForward: true,
       allowPush: true,
       pushRemotes: ['origin'],

@@ -19,7 +19,7 @@ func registerF4cModules(r *Registry, a *App) {
 	r.RegisterStartup("f4c.artifacts.init", OrderStartupRecover+20, a.initF4cArtifacts)
 }
 
-func (a *App) initF4cArtifacts(ctx context.Context, _ *gatewayplugin.Plugin) error {
+func (a *App) initF4cArtifacts(_ context.Context, _ *gatewayplugin.Plugin) error {
 	if a.Plugin() == nil {
 		return nil
 	}
@@ -41,11 +41,14 @@ func (a *App) initF4cArtifacts(ctx context.Context, _ *gatewayplugin.Plugin) err
 		})
 	}
 
-	if n, berr := artMgr.BackfillLandedArtifacts(ctx, ""); berr != nil {
-		log.Printf("[iteration] startup artifact git backfill error: %v", berr)
-	} else if n > 0 {
-		log.Printf("[iteration] startup artifact git backfill repointed %d artifact(s)", n)
-	}
+	// Nobody has to wait for it: an artifact that is asked about before its turn comes is looked up in git right then.
+	a.background().do("artifacts", func(ctx context.Context) {
+		if n, berr := artMgr.BackfillLandedArtifacts(ctx, ""); berr != nil {
+			a.logSweepError("artifacts", berr)
+		} else if n > 0 {
+			log.Printf("[iteration] startup artifact git backfill repointed %d artifact(s)", n)
+		}
+	})
 	return nil
 }
 

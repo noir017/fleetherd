@@ -120,18 +120,18 @@ type SubmitResultResponse struct {
 
 // AttemptFinishedEvent notifies downstream consumers (I10 queue, I23 verification, I28 failure classification).
 type AttemptFinishedEvent struct {
-	IterationID   string                    `json:"iterationId"`
-	TaskID        string                    `json:"taskId"`
-	AttemptNo     int                       `json:"attemptNo"`
-	TopicID       string                    `json:"topicId,omitempty"`
-	AgentID       string                    `json:"agentId"`
-	State         store.AttemptSessionState `json:"state"`
-	OutcomeReason string                    `json:"outcomeReason"`
-	TurnFailureReason string                `json:"turnFailureReason,omitempty"`
-	Summary       string                    `json:"summary,omitempty"`
-	ErrorMessage  string                    `json:"errorMessage,omitempty"`
-	ReceiptID     string                    `json:"receiptId,omitempty"`
-	ArtifactRefs  []string                  `json:"artifactRefs,omitempty"`
+	IterationID       string                    `json:"iterationId"`
+	TaskID            string                    `json:"taskId"`
+	AttemptNo         int                       `json:"attemptNo"`
+	TopicID           string                    `json:"topicId,omitempty"`
+	AgentID           string                    `json:"agentId"`
+	State             store.AttemptSessionState `json:"state"`
+	OutcomeReason     string                    `json:"outcomeReason"`
+	TurnFailureReason string                    `json:"turnFailureReason,omitempty"`
+	Summary           string                    `json:"summary,omitempty"`
+	ErrorMessage      string                    `json:"errorMessage,omitempty"`
+	ReceiptID         string                    `json:"receiptId,omitempty"`
+	ArtifactRefs      []string                  `json:"artifactRefs,omitempty"`
 }
 
 // ReconcileReport summarizes recovery actions performed across plugin or gateway restarts.

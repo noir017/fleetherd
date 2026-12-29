@@ -8,6 +8,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/landing"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
 func init() {
@@ -36,6 +37,7 @@ func buildStartupGitGrant(summary d1bPreviewSummary, iterID string) *gatewayplug
 		}
 		return &gatewayplugin.ScopeGrantGit{
 			TargetBranches:           branches,
+			BranchPrefixes:           []string{worktree.BranchPrefix(iterID)},
 			AllowCheckoutFastForward: true,
 		}
 	}
@@ -98,13 +100,28 @@ func (a *App) handleLandingFallbackMerge(ctx context.Context, params json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	res, err := mgr.MergeFallback(ctx, in)
+	res, err := a.mergeFallback(ctx, mgr, in)
 	if err != nil {
 		return nil, mapC4dError(err)
 	}
 	a.viewHub().NotifyStoreChange()
 	_, _ = a.badgeHub().SyncNow(ctx)
 	return res, nil
+}
+
+// mergeFallback waits for the merge as long as a click does; a longer one goes on in the background.
+func (a *App) mergeFallback(ctx context.Context, mgr *landing.Manager, in landing.MergeFallbackInput) (landing.MergeFallbackResult, error) {
+	wait, cancel := context.WithTimeout(ctx, landingPatience)
+	defer cancel()
+	res, err := detached(wait, a, func(ctx context.Context) (landing.MergeFallbackResult, error) {
+		res, err := mgr.MergeFallback(ctx, in)
+		a.viewHub().NotifyStoreChange()
+		return res, err
+	})
+	if wait.Err() != nil && ctx.Err() == nil {
+		return landing.MergeFallbackResult{Reason: "in_progress", Detail: "still being merged; this goes on in the background"}, nil
+	}
+	return res, err
 }
 
 func (a *App) handleUIDecisionsLandingMerge(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
@@ -127,7 +144,7 @@ func (a *App) handleUIDecisionsLandingMerge(ctx context.Context, req *gatewayplu
 	if err != nil {
 		return nil, err
 	}
-	res, err := mgr.MergeFallback(ctx, landing.MergeFallbackInput{
+	res, err := a.mergeFallback(ctx, mgr, landing.MergeFallbackInput{
 		IterationID: strings.TrimSpace(in.IterationID),
 		Actor:       actor,
 	})

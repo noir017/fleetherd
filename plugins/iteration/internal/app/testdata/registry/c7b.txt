@@ -8,4 +8,3 @@ method iteration.profile.start
 method iteration.profile.status
 method iteration.profile.summary
 method iteration.profile.validate-start
-startup 320 c7b.runprofile.reconcile

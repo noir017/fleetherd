@@ -4,17 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
-	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
 func init() {
@@ -36,7 +33,7 @@ func registerC5cModules(r *Registry, a *App) {
 	r.Register("iteration.rework.triggers.list", a.handleReworkTriggersList)
 	r.Register("iteration.rework.interventions.list", a.handleReworkInterventionsList)
 	r.Register("iteration.rework.reconcile", a.handleReworkReconcile)
-	r.RegisterSessionAction(rework.SubmitInterventionActionID, a.handleC5cSessionCall)
+	r.RegisterSessionAction(rework.SubmitInterventionActionID, a.detachedAction(a.handleC5cSessionCall))
 	r.RegisterEventSource(
 		gatewayplugin.EventSourceGatewayTopics,
 		gatewayplugin.CapabilityEventsSubscribe,
@@ -78,13 +75,12 @@ func (a *App) ReworkManager() (*rework.Manager, error) {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 	topics, _ := a.TopicsClient()
-	execMgr, _ := a.ExecutionManager()
 	verifyMgr, _ := a.VerificationManager()
 	schedMgr, _ := a.SchedulerManager()
 
 	var starter rework.WorkerStarter
-	if execMgr != nil {
-		starter = execMgr
+	if schedMgr != nil {
+		starter = scheduler.SlotStarter{M: schedMgr}
 	}
 	var verifier rework.VerifierInvalidator
 	if verifyMgr != nil {
@@ -95,94 +91,27 @@ func (a *App) ReworkManager() (*rework.Manager, error) {
 		lease = schedMgr
 	}
 
+	opener, _ := a.SessionOpener()
 	mgr := rework.NewManager(rework.Dependencies{
-		Store:        st,
-		Topics:       topics,
-		Starter:      starter,
-		Verifier:     verifier,
-		Lease:        lease,
-		PlanReview:   planreview.NewManager(st),
-		Availability: rework.AvailabilityFunc(a.agentAvailabilityStates),
-		WakeScheduler: func(ctx context.Context, iterationID, reason string) {
-			if schedMgr != nil {
-				_, _ = schedMgr.Wake(ctx, scheduler.WakeRequest{
-					IterationID: iterationID,
-					Reason:      reason,
-				})
+		Store:         st,
+		Topics:        topics,
+		Starter:       starter,
+		Verifier:      verifier,
+		Lease:         lease,
+		PlanReview:    planreview.NewManager(st),
+		Availability:  rework.AvailabilityFunc(a.agentAvailabilityStates),
+		WakeScheduler: func(_ context.Context, iterationID, _ string) { a.nudge(iterationID) },
+		Later:         func(iterationID, _ string) { a.nudge(iterationID) },
+		Sessions:      opener,
+		OnOpened:      a.onSessionOpened,
+		OnAgentFailed: func(ctx context.Context, agentID string, sig recovery.FailureSignal) {
+			if rMgr, err := a.RecoveryManager(); err == nil {
+				a.logSweepError("agent "+agentID, rMgr.NoteAgentFailed(ctx, agentID, sig))
 			}
 		},
 		Now: a.opts.Now,
 	})
 	return a.setService("c5c.rework", mgr).(*rework.Manager), nil
-}
-
-func (a *App) onVerificationRejectedForRework(ctx context.Context, ev verification.VerificationCompletedEvent) {
-	if ev.Outcome != store.VerificationRejected {
-		return
-	}
-	mgr, err := a.ReworkManager()
-	if err != nil {
-		return
-	}
-	reason := ev.Summary
-	if reason == "" {
-		reason = ev.OutcomeReason
-	}
-	if _, err := mgr.HandleTrigger(ctx, rework.TriggerInput{
-		IterationID:          ev.IterationID,
-		TaskID:               ev.TaskID,
-		TriggerKey:           fmt.Sprintf("verify:%s:%s:v%d", ev.IterationID, ev.TaskID, ev.VerificationNo),
-		Source:               rework.SourceVerificationRejected,
-		AttemptNo:            ev.AttemptNo,
-		VerificationNo:       ev.VerificationNo,
-		Summary:              ev.Summary,
-		Reason:               reason,
-		Findings:             ev.Findings,
-		Evidence:             ev.Evidence,
-		ArtifactManifestHash: ev.ArtifactManifestHash,
-		Actor:                "verification",
-	}); err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] rework after verification rejection (%s/%s#v%d) failed: %v\n",
-			ev.IterationID, ev.TaskID, ev.VerificationNo, err)
-	}
-}
-
-func (a *App) onAcceptanceDecisionForRework(ctx context.Context, ev acceptance.AcceptanceEvent) {
-	var source rework.TriggerSource
-	switch ev.Status {
-	case store.AcceptanceStatusRejected:
-		source = rework.SourceHumanRejected
-	case store.AcceptanceStatusLandingFailed:
-		if !ev.NeedsRework {
-			return
-		}
-		source = rework.SourceLandingFailed
-	default:
-		return
-	}
-	mgr, err := a.ReworkManager()
-	if err != nil {
-		return
-	}
-	actor := ev.Actor
-	if actor == "" {
-		actor = "acceptance"
-	}
-	if _, err := mgr.HandleTrigger(ctx, rework.TriggerInput{
-		IterationID:          ev.IterationID,
-		TaskID:               ev.TaskID,
-		TriggerKey:           fmt.Sprintf("acceptance:%s:%s:a%d:%s", ev.IterationID, ev.TaskID, ev.AcceptanceNo, ev.Status),
-		Source:               source,
-		AttemptNo:            ev.AttemptNo,
-		VerificationNo:       ev.VerificationNo,
-		Summary:              ev.Reason,
-		Reason:               ev.Reason,
-		ArtifactManifestHash: ev.ArtifactManifestHash,
-		Actor:                actor,
-	}); err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] rework after acceptance %s (%s/%s#a%d) failed: %v\n",
-			ev.Status, ev.IterationID, ev.TaskID, ev.AcceptanceNo, err)
-	}
 }
 
 func (a *App) handleC5cTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {

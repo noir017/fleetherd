@@ -16,6 +16,7 @@ export interface WorkspaceScopeCommands {
 
 export interface WorkspaceScopeGitGrant {
   readonly targetBranches: readonly string[];
+  readonly branchPrefixes?: readonly string[];
   readonly allowCheckoutFastForward?: boolean;
   readonly allowPush?: boolean;
   readonly pushRemotes?: readonly string[];
@@ -23,6 +24,7 @@ export interface WorkspaceScopeGitGrant {
 
 export interface WorkspaceScopeGitGrantInput {
   readonly targetBranches?: readonly string[];
+  readonly branchPrefixes?: readonly string[];
   readonly allowCheckoutFastForward?: boolean;
   readonly allowPush?: boolean;
   readonly pushRemotes?: readonly string[];
@@ -125,20 +127,35 @@ function uniqueStrings(items: readonly string[]): readonly string[] {
 const SAFE_GIT_REMOTE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FORBIDDEN_GIT_REF_CHARS_RE = /[\x00-\x1f\x7f\s~^:?*[\]\\]/;
 
+function isValidGitBranchSegment(seg: string): boolean {
+  return seg.length > 0 && !seg.startsWith('.') && !seg.endsWith('.lock');
+}
+
 export function normalizeGitBranchName(raw: string): string | null {
   const trimmed = raw.trim();
   const stripped = trimmed.startsWith('refs/heads/') ? trimmed.slice('refs/heads/'.length) : trimmed;
   if (!stripped || stripped.length > 256) return null;
-  if (stripped === 'HEAD' || stripped.startsWith('refs/')) return null;
-  if (stripped.startsWith('/') || stripped.endsWith('/') || stripped.startsWith('-') || stripped.startsWith('.')) {
+  if (/^head$/i.test(stripped) || /^refs\//i.test(stripped)) return null;
+  if (stripped.startsWith('-') || stripped.endsWith('.') || stripped.includes('..') || stripped.includes('@{')) {
     return null;
   }
-  if (stripped.endsWith('.') || stripped.endsWith('.lock') || stripped.includes('..') || stripped.includes('@{')) {
-    return null;
-  }
-  if (stripped.includes('//') || stripped.includes('/.') || FORBIDDEN_GIT_REF_CHARS_RE.test(stripped)) {
-    return null;
-  }
+  if (FORBIDDEN_GIT_REF_CHARS_RE.test(stripped)) return null;
+  if (!stripped.split('/').every(isValidGitBranchSegment)) return null;
+  return stripped;
+}
+
+export function normalizeShortGitBranchName(raw: string): string | null {
+  if (raw !== raw.trim()) return null;
+  if (/^refs\//i.test(raw)) return null;
+  return normalizeGitBranchName(raw);
+}
+
+export function normalizeGitBranchPrefix(raw: string): string | null {
+  const trimmed = raw.trim();
+  const stripped = trimmed.startsWith('refs/heads/') ? trimmed.slice('refs/heads/'.length) : trimmed;
+  if (!stripped || stripped.length > 200) return null;
+  if (!stripped.endsWith('/') && !stripped.endsWith('-')) return null;
+  if (!normalizeShortGitBranchName(`${stripped}x`)) return null;
   return stripped;
 }
 
@@ -167,6 +184,7 @@ function normalizeGitNameList(
 function normalizeScopeGitGrant(input: WorkspaceScopeGitGrantInput | undefined): WorkspaceScopeGitGrant | undefined {
   if (!input) return undefined;
   const branches = normalizeGitNameList(input.targetBranches, normalizeGitBranchName, 'target branch');
+  const branchPrefixes = normalizeGitNameList(input.branchPrefixes, normalizeGitBranchPrefix, 'branch prefix');
   const allowPush = input.allowPush === true;
   if (allowPush && branches.length === 0) {
     throw new Error('git allowPush requires at least one targetBranch');
@@ -176,9 +194,18 @@ function normalizeScopeGitGrant(input: WorkspaceScopeGitGrantInput | undefined):
     throw new Error('git allowCheckoutFastForward requires at least one targetBranch');
   }
   const remotes = normalizeGitNameList(input.pushRemotes, normalizeGitRemoteName, 'remote');
-  if (branches.length === 0 && !allowPush && !allowCheckoutFastForward && remotes.length === 0) return undefined;
+  if (
+    branches.length === 0 &&
+    branchPrefixes.length === 0 &&
+    !allowPush &&
+    !allowCheckoutFastForward &&
+    remotes.length === 0
+  ) {
+    return undefined;
+  }
   return {
     targetBranches: branches,
+    ...(branchPrefixes.length > 0 ? { branchPrefixes } : {}),
     ...(allowCheckoutFastForward ? { allowCheckoutFastForward: true } : {}),
     ...(allowPush ? { allowPush: true } : {}),
     ...(remotes.length > 0 ? { pushRemotes: remotes } : {}),
@@ -577,6 +604,8 @@ export class PluginWorkspaceGrantStore {
     readonly root: string;
     readonly grantId?: string;
     readonly targetBranch?: string;
+    readonly allowBranchPrefix?: boolean;
+    readonly requireBranchPrefixOnly?: boolean;
     readonly requireCheckoutFastForward?: boolean;
     readonly requirePush?: boolean;
     readonly remote?: string;
@@ -591,32 +620,71 @@ export class PluginWorkspaceGrantStore {
     return this.assertAnyGrantCoversGitWrite(input);
   }
 
+  private isBranchAuthorizedByGitGrant(
+    git: WorkspaceScopeGitGrant,
+    rawBranch: string,
+    opts: { readonly allowBranchPrefix?: boolean; readonly requireBranchPrefixOnly?: boolean }
+  ): boolean {
+    const branch = normalizeGitBranchName(rawBranch);
+    if (!branch) return false;
+    const allowPrefix = Boolean(opts.allowBranchPrefix || opts.requireBranchPrefixOnly);
+    const matchesPrefix =
+      allowPrefix &&
+      Boolean(git.branchPrefixes?.some((prefix) => branch.startsWith(prefix) && branch.length > prefix.length));
+    if (opts.requireBranchPrefixOnly) return matchesPrefix;
+    return git.targetBranches.includes(branch) || matchesPrefix;
+  }
+
+  private assertPushAllowedByGitGrant(
+    grantId: string,
+    git: WorkspaceScopeGitGrant,
+    rawRemote: string | undefined
+  ): void {
+    if (!git.allowPush) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git push is not authorized in grant "${grantId}"`,
+        { reason: 'git_push_not_granted', grantId, holdScope: 'task' }
+      );
+    }
+    const allowedRemotes = git.pushRemotes?.length ? git.pushRemotes : ['origin'];
+    const remote = rawRemote ? normalizeGitRemoteName(rawRemote) : null;
+    if (!remote || !allowedRemotes.includes(remote)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git push remote "${rawRemote ?? ''}" is not authorized in grant "${grantId}"`,
+        { reason: 'git_remote_not_granted', remote: rawRemote ?? '', grantId, holdScope: 'task' }
+      );
+    }
+  }
+
   private assertGrantCoversGitWrite(
     grant: WorkspaceScopeGrant,
     input: {
       readonly targetBranch?: string;
+      readonly allowBranchPrefix?: boolean;
+      readonly requireBranchPrefixOnly?: boolean;
       readonly requireCheckoutFastForward?: boolean;
       readonly requirePush?: boolean;
       readonly remote?: string;
     }
   ): void {
     const git = grant.git;
-    if (!git || git.targetBranches.length === 0) {
+    const allowPrefix = Boolean(input.allowBranchPrefix || input.requireBranchPrefixOnly);
+    const hasBranchScope = Boolean(git && (git.targetBranches.length > 0 || (allowPrefix && git.branchPrefixes?.length)));
+    if (!git || !hasBranchScope) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
         `git write is not authorized in grant "${grant.grantId}"`,
         { reason: 'git_write_not_granted', grantId: grant.grantId, holdScope: 'task' }
       );
     }
-    if (input.targetBranch !== undefined) {
-      const branch = normalizeGitBranchName(input.targetBranch);
-      if (!branch || !git.targetBranches.includes(branch)) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git target branch "${input.targetBranch}" is not authorized in grant "${grant.grantId}"`,
-          { reason: 'git_ref_not_granted', branch: input.targetBranch, grantId: grant.grantId, holdScope: 'task' }
-        );
-      }
+    if (input.targetBranch !== undefined && !this.isBranchAuthorizedByGitGrant(git, input.targetBranch, input)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git target branch "${input.targetBranch}" is not authorized in grant "${grant.grantId}"`,
+        { reason: 'git_ref_not_granted', branch: input.targetBranch, grantId: grant.grantId, holdScope: 'task' }
+      );
     }
     if (input.requireCheckoutFastForward && !git.allowCheckoutFastForward) {
       throw new PluginRpcError(
@@ -626,22 +694,7 @@ export class PluginWorkspaceGrantStore {
       );
     }
     if (input.requirePush) {
-      if (!git.allowPush) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git push is not authorized in grant "${grant.grantId}"`,
-          { reason: 'git_push_not_granted', grantId: grant.grantId, holdScope: 'task' }
-        );
-      }
-      const allowedRemotes = git.pushRemotes?.length ? git.pushRemotes : ['origin'];
-      const remote = input.remote ? normalizeGitRemoteName(input.remote) : null;
-      if (!remote || !allowedRemotes.includes(remote)) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git push remote "${input.remote ?? ''}" is not authorized in grant "${grant.grantId}"`,
-          { reason: 'git_remote_not_granted', remote: input.remote ?? '', grantId: grant.grantId, holdScope: 'task' }
-        );
-      }
+      this.assertPushAllowedByGitGrant(grant.grantId, git, input.remote);
     }
   }
 
@@ -650,6 +703,8 @@ export class PluginWorkspaceGrantStore {
     readonly host: string;
     readonly root: string;
     readonly targetBranch?: string;
+    readonly allowBranchPrefix?: boolean;
+    readonly requireBranchPrefixOnly?: boolean;
     readonly requireCheckoutFastForward?: boolean;
     readonly requirePush?: boolean;
     readonly remote?: string;

@@ -133,6 +133,7 @@ type ProcessResult struct {
 	Record       store.AcceptanceRecord `json:"record"`
 	Task         domain.Task            `json:"task"`
 	Accepted     bool                   `json:"accepted"`
+	Landing      bool                   `json:"landing,omitempty"` // said yes, and it is still being landed
 	WaitingHuman bool                   `json:"waitingHuman"`
 	LandingError string                 `json:"landingError,omitempty"`
 	NeedsRework  bool                   `json:"needsRework,omitempty"`

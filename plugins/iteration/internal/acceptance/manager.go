@@ -11,6 +11,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
@@ -34,7 +35,10 @@ type Manager struct {
 	wakeDownstream func(ctx context.Context, iterationID, taskID, reason string)
 	onDecision     func(ctx context.Context, ev AcceptanceEvent)
 
-	mu          sync.Mutex
+	// locks serializes decisions about one task. Landing may take minutes, and only that task waits for it.
+	locks keylock.Locks
+
+	mu          sync.Mutex // the three below
 	nlEvaluator NaturalLanguageRuleEvaluator
 	hooks       []PreAcceptHook
 	listeners   []decisionListener
@@ -43,6 +47,10 @@ type Manager struct {
 type decisionListener struct {
 	name string
 	fn   func(ctx context.Context, ev AcceptanceEvent)
+}
+
+func (m *Manager) lockTask(iterationID, taskID string) func() {
+	return m.locks.Lock(iterationID + "/" + taskID)
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -265,7 +273,7 @@ func (m *Manager) ProcessTask(ctx context.Context, req ProcessRequest) (*Process
 		return nil, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
 	}
 
-	// Step 1 (outside m.mu to avoid re-entrancy deadlock if StartVerification fires OnCompleted):
+	// Step 1 (outside the task's lock: StartVerification may call OnCompleted):
 	// ensure we have a fresh passing or waived verification record.
 	fresh, err := m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
 	if err != nil {
@@ -281,8 +289,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 	var result *ProcessResult
 
 	err := func() error {
-		m.mu.Lock()
-		defer m.mu.Unlock()
+		defer m.lockTask(req.IterationID, req.TaskID)()
 
 		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 		if err != nil {
@@ -322,7 +329,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 			}
 			attemptNo = fresh.Run.AttemptNo
 		}
-		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
+		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck || fresh.ArtifactsChecked)
 		if err != nil {
 			if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
 				_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), "system:acceptance")
@@ -345,7 +352,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 			verSnap.AgentID = fresh.Run.AgentID
 		}
 
-		nlEval := m.evalNaturalLanguageLocked(ctx, policy, task, snapshot, req.ChangedFiles, manifestHash)
+		nlEval := m.evalNaturalLanguage(ctx, policy, task, snapshot, req.ChangedFiles, manifestHash)
 		eval := EvaluatePolicy(policy, override, verSnap, snapshot, req.ChangedFiles, manifestHash, nlEval)
 
 		triggersJSON, _ := json.Marshal(eval.Triggers)
@@ -402,7 +409,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 		}
 
 		// Branch B: auto-accept allowed -> run PreAcceptHooks (I26/I27 seam) before finalizing.
-		hookRes, hookErr := m.runPreAcceptHooksLocked(ctx, PreAcceptRequest{
+		hookRes, hookErr := m.runPreAcceptHooks(ctx, PreAcceptRequest{
 			IterationID:          req.IterationID,
 			Task:                 task,
 			AttemptNo:            attemptNo,
@@ -415,6 +422,10 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 			Artifacts:            snapshot,
 			ChangedFiles:         eval.ChangedFiles,
 		})
+		// Cut off with the connection: nothing is known to have failed, so nothing is written down as failed.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if hookErr != nil || !hookRes.Allowed {
 			detail := hookRes.Detail
 			if detail == "" {
@@ -498,6 +509,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 				ChangedFilesJSON:     string(changedJSON),
 				LandingStatus:        "failed",
 				LandingDetail:        detail,
+				LandingNext:          landingNext(hookRes),
 			}, store.TaskAcceptanceUpdate{
 				Apply:      true,
 				Status:     domain.TaskPendingAccept,
@@ -519,7 +531,7 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 		}
 
 		landingStatus := "skipped"
-		if len(m.hooks) > 0 {
+		if m.hookCount() > 0 {
 			landingStatus = "succeeded"
 		}
 		rec, updatedTask, err := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
@@ -596,12 +608,18 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 	var result *ProcessResult
 
 	err = func() error {
-		m.mu.Lock()
-		defer m.mu.Unlock()
+		defer m.lockTask(req.IterationID, req.TaskID)()
 
 		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 		if err != nil {
 			return err
+		}
+		if task.Status == domain.TaskAccepted {
+			// By policy, or by another click, while this one was on its way.
+			if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil && latest.Status == store.AcceptanceStatusAccepted {
+				result = &ProcessResult{Record: latest, Task: task, Accepted: true}
+				return nil
+			}
 		}
 		if task.Status != domain.TaskPendingAccept {
 			return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
@@ -615,7 +633,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
 			attemptNo = fresh.Run.AttemptNo
 		}
-		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
+		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck || fresh.ArtifactsChecked)
 		if err != nil {
 			if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
 				_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), req.Actor)
@@ -647,7 +665,14 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		changedFiles := collectChangedFiles(snapshot, req.ChangedFiles)
 		changedJSON, _ := json.Marshal(changedFiles)
 
-		hookRes, hookErr := m.runPreAcceptHooksLocked(ctx, PreAcceptRequest{
+		// From here on it may take minutes. Kept until a record answers it, so that a restart does not ask again.
+		if err := m.store.PutHumanAccept(ctx, store.HumanAccept{
+			IterationID: req.IterationID, TaskID: req.TaskID, AttemptNo: attemptNo,
+			ManifestHash: manifestHash, Actor: req.Actor, Reason: strings.TrimSpace(req.Reason),
+		}); err != nil {
+			return err
+		}
+		hookRes, hookErr := m.runPreAcceptHooks(ctx, PreAcceptRequest{
 			IterationID:          req.IterationID,
 			Task:                 task,
 			AttemptNo:            attemptNo,
@@ -660,6 +685,10 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 			Artifacts:            snapshot,
 			ChangedFiles:         changedFiles,
 		})
+		// Cut off with the connection: nothing is known to have failed, so nothing is written down as failed.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if hookErr != nil || !hookRes.Allowed {
 			detail := hookRes.Detail
 			if detail == "" {
@@ -729,6 +758,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 				ChangedFilesJSON:     string(changedJSON),
 				LandingStatus:        "failed",
 				LandingDetail:        detail,
+				LandingNext:          landingNext(hookRes),
 			}, store.TaskAcceptanceUpdate{
 				Apply:      true,
 				Status:     domain.TaskPendingAccept,
@@ -749,7 +779,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		}
 
 		landingStatus := "skipped"
-		if len(m.hooks) > 0 {
+		if m.hookCount() > 0 {
 			landingStatus = "succeeded"
 		}
 		rec, updatedTask, err := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
@@ -823,8 +853,7 @@ func (m *Manager) HumanReject(ctx context.Context, req HumanRejectRequest) (*Pro
 	var result *ProcessResult
 
 	err := func() error {
-		m.mu.Lock()
-		defer m.mu.Unlock()
+		defer m.lockTask(req.IterationID, req.TaskID)()
 
 		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 		if err != nil {
@@ -905,7 +934,7 @@ func (m *Manager) HumanReject(ctx context.Context, req HumanRejectRequest) (*Pro
 		return nil, err
 	}
 
-	// Invalidate prior passing/waived verification so rework must re-verify (outside m.mu).
+	// Invalidate prior passing/waived verification so rework must re-verify.
 	if m.verify != nil {
 		_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, "human_rejected: "+req.Reason, req.Actor)
 	}
@@ -923,8 +952,7 @@ func (m *Manager) CheckAcceptanceFreshness(ctx context.Context, iterationID, tas
 	var out FreshnessResult
 
 	err := func() error {
-		m.mu.Lock()
-		defer m.mu.Unlock()
+		defer m.lockTask(iterationID, taskID)()
 
 		rec, err := m.store.GetLatestAcceptanceRecord(ctx, iterationID, taskID)
 		if err != nil {
@@ -947,7 +975,10 @@ func (m *Manager) CheckAcceptanceFreshness(ctx context.Context, iterationID, tas
 			return nil
 		}
 
-		stale, staleReason, curHash := m.checkRecordFreshnessLocked(ctx, rec)
+		stale, staleReason, curHash, err := m.checkRecordFreshnessLocked(ctx, rec)
+		if err != nil {
+			return err
+		}
 		if !stale {
 			out = FreshnessResult{
 				Valid:                rec.Status == store.AcceptanceStatusAccepted,
@@ -1087,7 +1118,8 @@ func (m *Manager) buildVerifiedArtifactsLocked(
 				RefID:       a.RefID,
 			})
 			if verr != nil {
-				return nil, "", "", fmt.Errorf("%w: artifact %s check failed: %v", ErrArtifactNotVerified, a.RefID, verr)
+				// Nobody could look: that says nothing about the artifact.
+				return nil, "", "", fmt.Errorf("check artifact %s: %w", a.RefID, verr)
 			}
 			if vr.NeedsRepair || vr.Status != store.ArtifactStatusVerified {
 				return nil, "", "", fmt.Errorf("%w: artifact %s status=%s (%s)", ErrArtifactNotVerified, a.RefID, vr.Status, vr.Reason)
@@ -1116,22 +1148,25 @@ func (m *Manager) attemptAlreadyLanded(ctx context.Context, iterationID, taskID 
 	return false
 }
 
-func (m *Manager) checkRecordFreshnessLocked(ctx context.Context, rec store.AcceptanceRecord) (stale bool, reason string, curHash string) {
+func (m *Manager) checkRecordFreshnessLocked(ctx context.Context, rec store.AcceptanceRecord) (stale bool, reason string, curHash string, err error) {
 	task, err := m.store.GetTask(ctx, rec.IterationID, rec.TaskID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return true, "task_not_found", "", nil
+	}
 	if err != nil {
-		return true, "task_not_found", ""
+		return false, "", "", err
 	}
 	if rec.AttemptNo > 0 && task.CurrentAttempt > rec.AttemptNo {
-		return true, fmt.Sprintf("task moved to newer attempt #%d (accepted attempt #%d)", task.CurrentAttempt, rec.AttemptNo), ""
+		return true, fmt.Sprintf("task moved to newer attempt #%d (accepted attempt #%d)", task.CurrentAttempt, rec.AttemptNo), "", nil
 	}
 	curArtifacts, err := m.listAttemptArtifacts(ctx, rec.IterationID, rec.TaskID, rec.AttemptNo)
 	if err != nil {
-		return true, "failed_to_list_artifacts", ""
+		return false, "", "", err
 	}
 	_, _, curHash = verification.BuildArtifactSnapshot(curArtifacts)
 	if curHash != rec.ArtifactManifestHash {
 		return true, fmt.Sprintf("artifact manifest changed after acceptance (accepted=%s current=%s)",
-			shortHash(rec.ArtifactManifestHash), shortHash(curHash)), curHash
+			shortHash(rec.ArtifactManifestHash), shortHash(curHash)), curHash, nil
 	}
 	if m.artifacts != nil {
 		var snapshot []verification.ArtifactSnapshotEntry
@@ -1142,14 +1177,14 @@ func (m *Manager) checkRecordFreshnessLocked(ctx context.Context, rec store.Acce
 				RefID:       entry.RefID,
 			})
 			if err != nil {
-				return true, fmt.Sprintf("artifact %s verification error: %v", entry.RefID, err), curHash
+				return false, "", curHash, fmt.Errorf("check artifact %s: %w", entry.RefID, err)
 			}
 			if vr.NeedsRepair || vr.Artifact.Digest != entry.Digest {
-				return true, fmt.Sprintf("artifact %s changed after acceptance (%s: %s)", entry.RefID, vr.Status, vr.Reason), curHash
+				return true, fmt.Sprintf("artifact %s changed after acceptance (%s: %s)", entry.RefID, vr.Status, vr.Reason), curHash, nil
 			}
 		}
 	}
-	return false, "", curHash
+	return false, "", curHash, nil
 }
 
 func (m *Manager) listAttemptArtifacts(ctx context.Context, iterationID, taskID string, attemptNo int) ([]store.TaskArtifact, error) {
@@ -1184,17 +1219,6 @@ func (m *Manager) evalNaturalLanguage(
 	eval := m.nlEvaluator
 	m.mu.Unlock()
 	return invokeNLEvaluator(ctx, eval, policy, task, snapshot, changedFiles, manifestHash)
-}
-
-func (m *Manager) evalNaturalLanguageLocked(
-	ctx context.Context,
-	policy store.AcceptancePolicy,
-	task domain.Task,
-	snapshot []verification.ArtifactSnapshotEntry,
-	changedFiles []string,
-	manifestHash string,
-) *NaturalLanguageEvalResult {
-	return invokeNLEvaluator(ctx, m.nlEvaluator, policy, task, snapshot, changedFiles, manifestHash)
 }
 
 func invokeNLEvaluator(
@@ -1232,12 +1256,29 @@ func invokeNLEvaluator(
 	return &res
 }
 
-func (m *Manager) runPreAcceptHooksLocked(ctx context.Context, req PreAcceptRequest) (PreAcceptResult, error) {
-	if len(m.hooks) == 0 {
-		return PreAcceptResult{Allowed: true}, nil
+func landingNext(res PreAcceptResult) store.LandingNext {
+	switch {
+	case res.NeedsRework:
+		return store.LandingNextRework
+	case res.Retryable:
+		return store.LandingNextRetry
+	default:
+		return ""
 	}
+}
+
+func (m *Manager) hookCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.hooks)
+}
+
+func (m *Manager) runPreAcceptHooks(ctx context.Context, req PreAcceptRequest) (PreAcceptResult, error) {
+	m.mu.Lock()
+	hooks := append([]PreAcceptHook(nil), m.hooks...)
+	m.mu.Unlock()
 	var details []string
-	for _, hook := range m.hooks {
+	for _, hook := range hooks {
 		res, err := hook.BeforeAccept(ctx, req)
 		if err != nil {
 			return PreAcceptResult{

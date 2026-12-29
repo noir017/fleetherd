@@ -155,3 +155,15 @@ func (s *Store) UpdateIterationSettings(
 	})
 	return updated, err
 }
+
+// CountManagerInvocationsSince counts how often the main agent was called for runKind after sinceMs, and when last.
+func (s *Store) CountManagerInvocationsSince(ctx context.Context, iterationID, runKind string, sinceMs int64) (n int, last int64, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(MAX(invoked_at), 0) FROM manager_invocation_logs
+		WHERE iteration_id = ? AND run_kind = ? AND invoked_at > ?
+	`, iterationID, runKind, sinceMs).Scan(&n, &last)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count manager invocations: %w", err)
+	}
+	return n, last, nil
+}
