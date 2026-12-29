@@ -64,6 +64,10 @@
       {
         "id": "manager.submit_intervention",
         "title": "Submit iteration manager rework intervention decision"
+      },
+      {
+        "id": "manager.submit_retrospective",
+        "title": "Submit iteration manager periodic retrospective report, memory updates, and plan adjustments"
       }
     ],
     "tools": [
@@ -324,11 +328,157 @@
           ],
           "additionalProperties": false
         }
+      },
+      {
+        "name": "submit_retrospective",
+        "description": "Submit the periodic retrospective concise report, provenance-backed memory updates, repeated rework analyses, and plan adjustments.",
+        "action": "manager.submit_retrospective",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "string",
+              "description": "1-2 sentence headline summary of the retrospective."
+            },
+            "accomplishedJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing what was accomplished."
+            },
+            "blockersJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing current blockers."
+            },
+            "decisionsJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing decisions needed from the human."
+            },
+            "nextStepsJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing immediate next steps."
+            },
+            "memoryUpdatesJson": {
+              "type": "string",
+              "description": "Optional JSON array of memory updates: [{\"key\":\"...\",\"category\":\"experience|rejection|constraint|decision|open_issue\",\"title\":\"...\",\"content\":\"...\",\"sourceRef\":\"...\",\"sourceNote\":\"...\",\"action\":\"put|archive\"}]."
+            },
+            "reworkAnalysesJson": {
+              "type": "string",
+              "description": "Optional JSON array explaining repeated rework causes: [{\"taskId\":\"...\",\"reworkCount\":2,\"rootCause\":\"...\",\"recommendation\":\"...\"}]."
+            },
+            "planChangesJson": {
+              "type": "string",
+              "description": "Optional JSON object of plan adjustments routed through plan review: {\"summary\":\"...\",\"direction\":\"...\",\"mergeDuplicates\":[...],\"dropObsolete\":[...],\"reprioritize\":[...],\"addTasks\":[...],\"updateEdges\":[...]}."
+            },
+            "inputTokens": {
+              "type": "integer",
+              "description": "Optional input token count attributed to manager usage."
+            },
+            "outputTokens": {
+              "type": "integer",
+              "description": "Optional output token count attributed to manager usage."
+            },
+            "totalTokens": {
+              "type": "integer",
+              "description": "Optional total token count attributed to manager usage."
+            }
+          },
+          "additionalProperties": false
+        }
       }
     ]
   },
   "services": {
     "provides": [
+      {
+        "id": "iteration.supervision",
+        "version": "1.0.0",
+        "title": "Iteration Supervision & Collaboration",
+        "actions": [
+          {
+            "id": "anomalies.get",
+            "title": "Query iteration anomalies and pending decisions",
+            "effect": false
+          },
+          {
+            "id": "dependencies.update",
+            "title": "Update task dependencies",
+            "effect": true
+          },
+          {
+            "id": "draft.create",
+            "title": "Create draft iteration",
+            "effect": true
+          },
+          {
+            "id": "iteration.pause",
+            "title": "Pause authorized iteration",
+            "effect": true
+          },
+          {
+            "id": "iteration.resume",
+            "title": "Resume plugin-paused iteration",
+            "effect": true
+          },
+          {
+            "id": "iterations.list",
+            "title": "List visible iterations",
+            "effect": false
+          },
+          {
+            "id": "progress.get",
+            "title": "Query iteration progress",
+            "effect": false
+          },
+          {
+            "id": "results.get",
+            "title": "Query iteration results and artifacts",
+            "effect": false
+          },
+          {
+            "id": "suggestion.submit",
+            "title": "Submit advisory suggestion",
+            "effect": true
+          },
+          {
+            "id": "task.add",
+            "title": "Add task to iteration",
+            "effect": true
+          },
+          {
+            "id": "task.reassign",
+            "title": "Reassign task to approved worker",
+            "effect": true
+          },
+          {
+            "id": "task.retry",
+            "title": "Retry failed or blocked task",
+            "effect": true
+          },
+          {
+            "id": "tasks.reorder",
+            "title": "Reorder iteration task priorities",
+            "effect": true
+          }
+        ],
+        "events": [
+          {
+            "id": "completed",
+            "title": "Iteration completed or terminated"
+          },
+          {
+            "id": "decision.needed",
+            "title": "Human decision needed"
+          },
+          {
+            "id": "stalled",
+            "title": "Iteration stalled with no progress"
+          },
+          {
+            "id": "status.changed",
+            "title": "Iteration status changed"
+          }
+        ]
+      },
       {
         "id": "iteration.tasks",
         "version": "1.0.0",

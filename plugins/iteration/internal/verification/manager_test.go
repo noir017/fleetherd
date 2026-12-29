@@ -784,4 +784,64 @@ func TestI24_RejectVerdictRemindersControlAndReconcile(t *testing.T) {
 	}
 }
 
+func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
+	ctx := context.Background()
+	st, topics, _, _, mgr, _ := setupTestEnv(t)
+
+	// Case 1: open interrupted before topic binding and topic not found by key -> fails cleanly instead of hanging.
+	if _, _, err := st.CreateVerificationRun(ctx, store.VerificationRun{
+		IterationID:     "iter-1",
+		TaskID:          "T1",
+		AttemptNo:       1,
+		VerificationNo:  1,
+		PolicyMode:      domain.VerifyAll,
+		DecisionSource:  "policy",
+		TopicKey:        "iter:verify:missing-open",
+		OpenOperationID: "op-missing-open",
+		Outcome:         store.VerificationOpening,
+		MaxReminders:    2,
+	}, "evt-v1", "system"); err != nil {
+		t.Fatalf("CreateVerificationRun: %v", err)
+	}
+
+	rep1, err := mgr.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("Reconcile open_interrupted: %v", err)
+	}
+	if rep1.Finished != 1 {
+		t.Fatalf("expected interrupted open finished, got %+v", rep1)
+	}
+	r1, err := mgr.GetRun(ctx, "iter-1", "T1", 1)
+	if err != nil || r1.Outcome != store.VerificationFailed || r1.OutcomeReason != "open_interrupted" {
+		t.Fatalf("expected failed/open_interrupted, got (%s, %s) err=%v", r1.Outcome, r1.OutcomeReason, err)
+	}
+
+	// Case 2: gateway SIGKILL cleared in-memory turn while topic is idle -> reminds reviewer instead of hanging.
+	start2, err := mgr.StartVerification(ctx, StartVerificationRequest{
+		IterationID: "iter-1",
+		TaskID:      "T1",
+		AttemptNo:   1,
+		GrantID:     "grant-1",
+		OperationID: "op-vr-gwkill",
+	})
+	if err != nil {
+		t.Fatalf("StartVerification: %v", err)
+	}
+	topics.mu.Lock()
+	sum := topics.topicsByID[start2.Run.TopicID]
+	sum.Busy = false
+	sum.ControlStatus = gatewayplugin.TopicControlStatusActive
+	topics.topicsByID[start2.Run.TopicID] = sum
+	delete(topics.latestTurns, start2.Run.TopicID)
+	topics.mu.Unlock()
+
+	rep2, err := mgr.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("Reconcile lost turn: %v", err)
+	}
+	if rep2.Reminded != 1 || rep2.StillRunning != 0 {
+		t.Fatalf("expected 1 reminder when gateway restart lost turn, got %+v", rep2)
+	}
+}
+
 func intPtr(v int) *int { return &v }

@@ -89,6 +89,7 @@ func (a *App) onVerificationPassedForAcceptance(ctx context.Context, ev verifica
 	if ev.Outcome != store.VerificationPassed && ev.Outcome != store.VerificationWaived {
 		return
 	}
+	_, _ = a.LandingManager()
 	mgr, err := a.AcceptanceManager()
 	if err != nil {
 		return

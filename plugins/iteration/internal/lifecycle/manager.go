@@ -94,6 +94,17 @@ func requireHumanActor(actor, action string) error {
 	return nil
 }
 
+func requirePauseResumeActor(actor string, allowDelegatedPlugin bool, action string) error {
+	if !allowDelegatedPlugin {
+		return requireHumanActor(actor, action)
+	}
+	trimmed := strings.TrimSpace(actor)
+	if !strings.HasPrefix(trimmed, "plugin:") || len(trimmed) <= len("plugin:") {
+		return fmt.Errorf("%w: delegated %s requires verified plugin:<id> actor (got %q)", ErrHumanActorRequired, action, actor)
+	}
+	return nil
+}
+
 func newID(prefix string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
@@ -127,7 +138,7 @@ func (m *Manager) DispatchGate() scheduler.DispatchGate {
 // PauseScheduling stops new task dispatches while letting in-flight execution, verification,
 // and acceptance finish naturally.
 func (m *Manager) PauseScheduling(ctx context.Context, req PauseRequest) (*LifecycleResult, error) {
-	if err := requireHumanActor(req.Actor, "pause_scheduling"); err != nil {
+	if err := requirePauseResumeActor(req.Actor, req.AllowDelegatedPlugin, "pause_scheduling"); err != nil {
 		return nil, err
 	}
 	iterID := strings.TrimSpace(req.IterationID)
@@ -277,7 +288,7 @@ func (m *Manager) listManagedSessions(ctx context.Context, iterationID string) (
 // workspace, claims, and task state so Resume can continue from where they stopped.
 // Sessions already paused by a human or taken over by a human are untouched and recorded as skipped.
 func (m *Manager) PauseImmediate(ctx context.Context, req PauseRequest) (*LifecycleResult, error) {
-	if err := requireHumanActor(req.Actor, "pause_immediate"); err != nil {
+	if err := requirePauseResumeActor(req.Actor, req.AllowDelegatedPlugin, "pause_immediate"); err != nil {
 		return nil, err
 	}
 	iterID := strings.TrimSpace(req.IterationID)
@@ -497,7 +508,7 @@ func (m *Manager) updateLocalSessionControl(
 // gateway state first and resumes ONLY sessions paused by this iteration pause, leaving
 // individually human-paused or human-taken-over sessions untouched.
 func (m *Manager) Resume(ctx context.Context, req ResumeRequest) (*LifecycleResult, error) {
-	if err := requireHumanActor(req.Actor, "resume"); err != nil {
+	if err := requirePauseResumeActor(req.Actor, req.AllowDelegatedPlugin, "resume"); err != nil {
 		return nil, err
 	}
 	iterID := strings.TrimSpace(req.IterationID)

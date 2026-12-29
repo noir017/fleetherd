@@ -9,6 +9,7 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/collab"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
@@ -356,6 +357,9 @@ func (a *App) handleServiceInvoke(ctx context.Context, raw json.RawMessage) (any
 	req, err := gatewayplugin.ParseServiceInvokeRequest(raw)
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
+	}
+	if req.Service == collab.ServiceID {
+		return a.handleCollabServiceInvoke(ctx, req)
 	}
 	if req.Service != sources.IterationTasksServiceID || req.Action != sources.IterationTasksActionSub {
 		return nil, gatewayplugin.NewRPCError(
