@@ -761,6 +761,9 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 
 	claim, err := m.store.GetActiveDispatchClaimByTask(ctx, ev.IterationID, ev.TaskID)
 	if err == nil {
+		if claim.AttemptNo > 0 && ev.AttemptNo > 0 && claim.AttemptNo != ev.AttemptNo {
+			return WakeResult{IterationID: ev.IterationID, Reason: "stale_attempt_ignored"}, nil
+		}
 		_, _, relErr := m.store.ReleaseDispatchClaim(
 			ctx,
 			claim.ID,

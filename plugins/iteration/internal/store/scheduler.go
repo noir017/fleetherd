@@ -771,3 +771,107 @@ func (s *Store) CountDispatchClaims(ctx context.Context, iterationID, taskID str
 	`, iterationID, taskID).Scan(&n)
 	return n, err
 }
+
+// RecoveryClaimSyncInput binds a recovery-dispatched worker attempt to the task's single active concurrency slot.
+type RecoveryClaimSyncInput struct {
+	IterationID string
+	TaskID      string
+	AgentID     string
+	Model       string
+	Thinking    string
+	AttemptNo   int
+	TopicID     string
+	OperationID string
+	Actor       string
+}
+
+// SyncDispatchClaimForRecovery ensures a recovery handoff/retry occupies at most one active
+// dispatch_claims slot for (iterationID, taskID): if an active claim already exists it is updated
+// in place to the successor agent/attempt/topic; otherwise one dispatched claim is created.
+func (s *Store) SyncDispatchClaimForRecovery(ctx context.Context, in RecoveryClaimSyncInput) (DispatchClaim, error) {
+	if strings.TrimSpace(in.IterationID) == "" || strings.TrimSpace(in.TaskID) == "" {
+		return DispatchClaim{}, fmt.Errorf("%w: iterationId and taskId are required", domain.ErrInvalidInput)
+	}
+	var updated DispatchClaim
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		now := s.NowMs()
+		cur, err := scanDispatchClaim(tx.QueryRowContext(ctx, `
+			SELECT `+dispatchClaimColumns+`
+			FROM dispatch_claims
+			WHERE iteration_id = ? AND task_id = ? AND state IN ('claimed', 'dispatched')
+		`, in.IterationID, in.TaskID))
+		if err == nil {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE dispatch_claims
+				SET state = 'dispatched',
+				    agent_id = ?,
+				    model = ?,
+				    thinking = ?,
+				    attempt_no = ?,
+				    topic_id = ?,
+				    dispatched_at = CASE WHEN dispatched_at = 0 THEN ? ELSE dispatched_at END,
+				    updated_at = ?
+				WHERE id = ?
+			`, in.AgentID, in.Model, in.Thinking, in.AttemptNo, in.TopicID, now, now, cur.ID); err != nil {
+				return fmt.Errorf("update recovery dispatch claim: %w", err)
+			}
+			updated, err = scanDispatchClaim(tx.QueryRowContext(ctx, `
+				SELECT `+dispatchClaimColumns+` FROM dispatch_claims WHERE id = ?
+			`, cur.ID))
+			if err != nil {
+				return err
+			}
+		} else if errors.Is(err, sql.ErrNoRows) {
+			var nextClaimNo int
+			if err := tx.QueryRowContext(ctx, `
+				SELECT COALESCE(MAX(claim_no), 0) + 1
+				FROM dispatch_claims
+				WHERE iteration_id = ? AND task_id = ?
+			`, in.IterationID, in.TaskID).Scan(&nextClaimNo); err != nil {
+				return fmt.Errorf("next recovery claim no: %w", err)
+			}
+			opID := strings.TrimSpace(in.OperationID)
+			if opID == "" {
+				opID = fmt.Sprintf("iter-recovery-claim:%s:%s:c%d", in.IterationID, in.TaskID, nextClaimNo)
+			}
+			ins, err := tx.ExecContext(ctx, `
+				INSERT INTO dispatch_claims (
+					iteration_id, task_id, claim_no, operation_id,
+					agent_id, model, thinking, planner_session_id, planner_lease_token,
+					state, attempt_no, topic_id, claimed_at, dispatched_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, '', '', 'dispatched', ?, ?, ?, ?, ?)
+			`,
+				in.IterationID, in.TaskID, nextClaimNo, opID,
+				in.AgentID, in.Model, in.Thinking,
+				in.AttemptNo, in.TopicID, now, now, now,
+			)
+			if err != nil {
+				return fmt.Errorf("insert recovery dispatch claim: %w", err)
+			}
+			claimID, err := ins.LastInsertId()
+			if err != nil {
+				return err
+			}
+			updated, err = scanDispatchClaim(tx.QueryRowContext(ctx, `
+				SELECT `+dispatchClaimColumns+` FROM dispatch_claims WHERE id = ?
+			`, claimID))
+			if err != nil {
+				return err
+			}
+		} else {
+			return fmt.Errorf("select active claim for recovery: %w", err)
+		}
+
+		_, err = tx.ExecContext(ctx, `
+			UPDATE tasks
+			SET status = ?, wait_reason = '', version = version + 1, updated_at = ?
+			WHERE iteration_id = ? AND id = ? AND status NOT IN (?, ?, ?)
+		`,
+			string(domain.TaskRunning), now,
+			in.IterationID, in.TaskID,
+			string(domain.TaskRunning), string(domain.TaskAccepted), string(domain.TaskCancelled),
+		)
+		return err
+	})
+	return updated, err
+}
