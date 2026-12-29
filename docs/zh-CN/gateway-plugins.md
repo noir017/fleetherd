@@ -260,3 +260,31 @@ plugins:
 ```
 
 用户打开视图时，网关通过 `views.asset` 分块拉取插件提供的 `html`/`js`/`css`（单片上限 256 KiB，总计上限 5 MiB），拼装为不发起任何子请求的单 HTML 文档，并下发严格的 `Content-Security-Policy`（`default-src 'none'`、按脚本内容计算的 `sha256` `script-src`、`connect-src 'none'`、`sandbox allow-scripts allow-forms`），通过 `/plugin-view/<instance>` 仅向发起打开的同一登录会话返回。Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`）与 TypeScript SDK（`serveViewsDir`）均提供目录/内嵌资源自动分块托管辅助方法。
+
+### 前端 SDK（`sdk/webview/`）与主题跟随
+
+`sdk/webview/` 是零运行时依赖的 TypeScript 浏览器 SDK，供运行在隔离视图里的插件界面使用：
+
+- `connect<Methods, Events>(options?)`：完成 `MessageChannel` 端口握手（默认 10 秒超时返回 `WebviewBridgeError('connect_timeout')`），自动把宿主下发的 `--fh-*` CSS 变量、`data-theme`、`color-scheme` 与 `lang` 应用到根元素，并通知宿主 `ready`。
+- `sdk.call(method, params?, { signal?, timeoutMs? })`：带类型检查的 `views.call` 双向调用；窗口关闭或旧端口失效后，在途和后续调用都会立刻以 `WebviewBridgeError('closed')` 失败，不会挂起。
+- `sdk.on(event, handler)`：带类型检查的 `ui.emit` 推送订阅，返回取消订阅函数。
+- `sdk.context`（`plugin`、`view`、`instance`、`topic?`、`params?`、`locale`）、`sdk.onThemeChange`、`sdk.onLocaleChange`、`sdk.onVisibilityChange`、`sdk.onMissedEvents`、`sdk.close()` 与 `sdk.openSettings()`。
+- **沙箱存储提示**：隔离视图的来源为 `null`，不能访问 `localStorage`、`sessionStorage` 或 cookie（直接访问会抛 `SecurityError`）。需要持久化的状态请通过 `sdk.call(...)` 交给插件后端存储。
+- **打包工具**：`fleetherd-webview-sdk/build`（`sdk/webview/build.mjs`）提供基于 `esbuild` 的最小打包配置，直接产出 `index.html`、`index.js`、`index.css` 三个文件，不发外部请求并拦截原始 `</script` 或 `</style`。
+
+### 嵌入式 Go + TypeScript 示例插件（`examples/gateway-webview/`）
+
+`examples/gateway-webview/` 演示如何用 TypeScript 编写界面并通过 `//go:embed web/dist` 打包进单个 Go 可执行文件：
+
+```bash
+# 1. 先构建 sdk/webview（仓库内开发时）
+(cd sdk/webview && npm ci && npm run build)
+
+# 2. 打包前端产物到 web/dist/board/
+(cd examples/gateway-webview/web && npm ci && npm run build)
+
+# 3. 编译单文件 Go 插件
+(cd examples/gateway-webview && CGO_ENABLED=0 go build -o bin/webview-demo-go .)
+```
+
+如需将 `examples/gateway-webview/` 整个目录复制到仓库外独立编译，只需把 `go.mod` 里的 `replace github.com/noir017/fleetherd/sdk/go` 和 `web/package.json` 里的 `"fleetherd-webview-sdk"` 指向本地 `fleetherd/sdk/go` 与 `fleetherd/sdk/webview` 路径，按第 2、3 步编译后在 `config.yaml` 的 `gatewayPlugins.plugins` 中启用，即可在插件管理页打开 **Live Task Board**。

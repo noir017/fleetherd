@@ -199,9 +199,12 @@ func main() {
 	p, err := gatewayplugin.NewPlugin(gatewayplugin.Options{
 		PluginID:      pluginID,
 		PluginVersion: pluginVersion,
-		Reader:        os.Stdin,
-		Writer:        os.Stdout,
-		Logger:        os.Stderr,
+		Capabilities: gatewayplugin.Capabilities{
+			Required: []string{gatewayplugin.CapabilityUIViews},
+		},
+		Reader: os.Stdin,
+		Writer: os.Stdout,
+		Logger: os.Stderr,
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
 			go func() {
 				ticker := time.NewTicker(2 * time.Second)

@@ -10,6 +10,7 @@ const goExampleDir = path.join(root, 'examples', 'gateway-go');
 const tsExampleDir = path.join(root, 'examples', 'gateway-typescript');
 const goCollabDir = path.join(root, 'examples', 'gateway-collab-go');
 const tsCollabDir = path.join(root, 'examples', 'gateway-collab-typescript');
+const goWebviewDir = path.join(root, 'examples', 'gateway-webview');
 const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string };
 
 describe('gateway plugin example manifests', () => {
@@ -18,11 +19,13 @@ describe('gateway plugin example manifests', () => {
     const tsEntry = path.join(tsExampleDir, 'dist', 'index.js');
     const goCollabBin = path.join(goCollabDir, 'bin', 'collab-go');
     const tsCollabEntry = path.join(tsCollabDir, 'dist', 'index.js');
+    const goWebviewBin = path.join(goWebviewDir, 'bin', 'webview-demo-go');
     if (
       !fs.existsSync(goBin) ||
       !fs.existsSync(tsEntry) ||
       !fs.existsSync(goCollabBin) ||
-      !fs.existsSync(tsCollabEntry)
+      !fs.existsSync(tsCollabEntry) ||
+      !fs.existsSync(goWebviewBin)
     ) {
       execFileSync(process.execPath, [path.join(root, 'scripts', 'test-sdk.mjs'), 'build-examples'], {
         cwd: root,
@@ -73,12 +76,27 @@ describe('gateway plugin example manifests', () => {
     expect(res.plugin.manifest.services?.uses[0]?.id).toBe('collab.go');
   });
 
-  it('validates all four example directories together without id collisions', () => {
+  it('validates the built webview-demo-go example directory (R03)', () => {
+    const res = validateGatewayPluginDir(goWebviewDir, rootPkg.version);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.plugin.id).toBe('webview-demo-go');
+    expect(res.plugin.manifest.entry.runtime).toBe('exec');
+    expect(res.plugin.manifest.entry.path).toBe('bin/webview-demo-go');
+    expect(res.plugin.manifest.capabilities?.required).toContain('ui.views');
+    expect(res.plugin.manifest.contributes?.views?.[0]).toEqual({
+      id: 'board',
+      title: 'Live Task Board',
+      place: 'page',
+    });
+  });
+
+  it('validates all five example directories together without id collisions', () => {
     const results = validateGatewayPluginDirs(
-      [goExampleDir, tsExampleDir, goCollabDir, tsCollabDir],
+      [goExampleDir, tsExampleDir, goCollabDir, tsCollabDir, goWebviewDir],
       rootPkg.version
     );
-    expect(results).toHaveLength(4);
+    expect(results).toHaveLength(5);
     expect(results.every((r) => r.ok)).toBe(true);
   });
 });
