@@ -178,6 +178,31 @@ function quotaSignature(record: AgentHealthRecord): string {
   ]);
 }
 
+function resolveAvailability(
+  hostStatus: AgentHostStatus,
+  coolingDown: boolean,
+  pools: readonly AgentQuotaPool[] | undefined,
+  model: string | undefined
+): {
+  readonly availability: AgentAvailabilityStatus;
+  readonly available?: boolean;
+  readonly reasons: readonly AgentUnavailableReason[];
+} {
+  const reasons: AgentUnavailableReason[] = [];
+  if (hostStatus === 'offline') reasons.push('host_offline');
+  if (coolingDown) reasons.push('cooldown');
+  if (pools && pools.length > 0 && isQuotaExhausted(pools, model)) {
+    reasons.push('quota_exhausted');
+  }
+  if (reasons.length > 0) {
+    return { availability: 'unavailable', available: false, reasons };
+  }
+  if (hostStatus === 'unknown') {
+    return { availability: 'unknown', reasons };
+  }
+  return { availability: 'available', available: true, reasons };
+}
+
 export class PluginAgentHealthService {
   private readonly eventBus: PluginEventBus | undefined;
   private readonly now: () => number;
@@ -360,50 +385,44 @@ export class PluginAgentHealthService {
     if (!def) return undefined;
 
     const host = this.resolveHostStatus(def);
-    const coolingDown = this.isCoolingDown(agentId);
-    const rawCooldownUntil = coolingDown ? this.getCooldownUntil(agentId) : undefined;
-    const cooldownUntil =
-      typeof rawCooldownUntil === 'number' && Number.isFinite(rawCooldownUntil)
-        ? rawCooldownUntil
-        : undefined;
-
-    const quotaReadout = this.getQuota();
-    const rawPools = quotaReadout?.cachedPools?.(def, this.now());
-    const sanitizedPools = rawPools && rawPools.length > 0 ? sanitizeQuotaPools(rawPools) : undefined;
-    const hasQuota = sanitizedPools !== undefined && sanitizedPools.length > 0;
-    const quotaStatus: AgentQuotaStatus = hasQuota ? 'known' : 'unknown';
-
-    const reasons: AgentUnavailableReason[] = [];
-    if (host.hostStatus === 'offline') reasons.push('host_offline');
-    if (coolingDown) reasons.push('cooldown');
-    if (hasQuota && isQuotaExhausted(sanitizedPools, def.model)) {
-      reasons.push('quota_exhausted');
-    }
-
-    let availability: AgentAvailabilityStatus;
-    let available: boolean | undefined;
-    if (reasons.length > 0) {
-      availability = 'unavailable';
-      available = false;
-    } else if (host.hostStatus === 'unknown') {
-      availability = 'unknown';
-    } else {
-      availability = 'available';
-      available = true;
-    }
+    const cooldown = this.resolveCooldown(agentId);
+    const quota = this.resolveQuota(def);
+    const avail = resolveAvailability(host.hostStatus, cooldown.coolingDown, quota.pools, def.model);
 
     return {
       agentId,
       hostStatus: host.hostStatus,
       ...(host.hostOnline !== undefined ? { hostOnline: host.hostOnline } : {}),
-      availability,
-      ...(available !== undefined ? { available } : {}),
-      ...(reasons.length > 0 ? { unavailableReasons: reasons } : {}),
-      coolingDown,
-      ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
-      quotaStatus,
-      ...(hasQuota ? { quota: sanitizedPools } : {}),
+      availability: avail.availability,
+      ...(avail.available !== undefined ? { available: avail.available } : {}),
+      ...(avail.reasons.length > 0 ? { unavailableReasons: avail.reasons } : {}),
+      coolingDown: cooldown.coolingDown,
+      ...(cooldown.cooldownUntil !== undefined ? { cooldownUntil: cooldown.cooldownUntil } : {}),
+      quotaStatus: quota.status,
+      ...(quota.pools ? { quota: quota.pools } : {}),
     };
+  }
+
+  private resolveCooldown(agentId: string): {
+    readonly coolingDown: boolean;
+    readonly cooldownUntil?: number;
+  } {
+    const coolingDown = this.isCoolingDown(agentId);
+    if (!coolingDown) return { coolingDown: false };
+    const raw = this.getCooldownUntil(agentId);
+    return typeof raw === 'number' && Number.isFinite(raw)
+      ? { coolingDown: true, cooldownUntil: raw }
+      : { coolingDown: true };
+  }
+
+  private resolveQuota(def: AgentDef): {
+    readonly status: AgentQuotaStatus;
+    readonly pools?: readonly AgentQuotaPool[];
+  } {
+    const rawPools = this.getQuota()?.cachedPools?.(def, this.now());
+    if (!rawPools || rawPools.length === 0) return { status: 'unknown' };
+    const sanitized = sanitizeQuotaPools(rawPools);
+    return sanitized.length > 0 ? { status: 'known', pools: sanitized } : { status: 'unknown' };
   }
 
   private refresh(agentIds: readonly string[]): void {

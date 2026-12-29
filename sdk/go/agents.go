@@ -108,7 +108,7 @@ func (p *Plugin) GetAgentsHealth(ctx context.Context, params GetAgentsHealthPara
 	if len(params.AgentIDs) > 0 {
 		wireParams["agentIds"] = params.AgentIDs
 	}
-	raw, err := p.Request(ctx, MethodAgentsHealth, wireParams)
+	raw, err := p.Call(ctx, MethodAgentsHealth, wireParams)
 	if err != nil {
 		return GetAgentsHealthResult{}, err
 	}

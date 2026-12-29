@@ -369,11 +369,6 @@ describe('PluginAgentHealthService & agents.health capability (G1)', () => {
 
     // Without declaring agents.health, the method is not exposed.
     const denied = registry.resolveForManifest({
-      apiVersion: 1,
-      id: 'no-health',
-      name: 'No Health',
-      version: '1.0.0',
-      entry: { command: 'node', args: ['index.js'] },
       capabilities: { required: [], optional: [] },
     });
     expect(denied.availableCapabilities).not.toContain(AGENTS_HEALTH_CAPABILITY);
@@ -381,23 +376,24 @@ describe('PluginAgentHealthService & agents.health capability (G1)', () => {
 
     // With agents.health declared, valid calls succeed and invalid params are rejected.
     const allowed = registry.resolveForManifest({
-      apiVersion: 1,
-      id: 'with-health',
-      name: 'With Health',
-      version: '1.0.0',
-      entry: { command: 'node', args: ['index.js'] },
       capabilities: { required: [AGENTS_HEALTH_CAPABILITY], optional: [] },
     });
-    const handler = allowed.methods[AGENTS_HEALTH_METHODS.get]!;
-    const ctx = { pluginId: 'with-health', requestId: 1, signal: new AbortController().signal };
+    const methodSpec = allowed.methods[AGENTS_HEALTH_METHODS.get]!;
+    const handler = typeof methodSpec === 'function' ? methodSpec : methodSpec.handler;
+    const ctx = {
+      pluginId: 'with-health',
+      requestId: 1,
+      signal: new AbortController().signal,
+      grantedCapabilities: new Set(allowed.availableCapabilities),
+    };
 
     const ok = (await handler({}, ctx)) as AgentsHealthResult;
     expect(ok.agents.map((a) => a.agentId)).toEqual(['cc']);
 
-    await expect(handler({ unknownField: true }, ctx)).rejects.toMatchObject({
+    await expect(Promise.resolve().then(() => handler({ unknownField: true }, ctx))).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.INVALID_PARAMS,
     });
-    await expect(handler({ agentIds: [''] }, ctx)).rejects.toBeInstanceOf(PluginRpcError);
+    await expect(Promise.resolve().then(() => handler({ agentIds: [''] }, ctx))).rejects.toBeInstanceOf(PluginRpcError);
     service.dispose();
   });
 });

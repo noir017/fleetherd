@@ -11,7 +11,7 @@ import (
 func TestAgentsHealthRPCAndJSONShape(t *testing.T) {
 	inR, inW := io.Pipe()
 	defer inW.Close()
-	out := &syncFrameBuffer{}
+	out := newFrameCaptureWriter()
 	doneInit := make(chan struct{})
 
 	var gotAll GetAgentsHealthResult
@@ -45,25 +45,19 @@ func TestAgentsHealthRPCAndJSONShape(t *testing.T) {
 		b, _ := json.Marshal(v)
 		_, _ = inW.Write(append(b, '\n'))
 	}
-	seen := 0
 	nextFrame := func() []byte {
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			frames := out.snapshot()
-			if len(frames) > seen {
-				f := []byte(frames[seen])
-				seen++
-				return f
-			}
-			time.Sleep(10 * time.Millisecond)
+		select {
+		case line := <-out.lineCh:
+			return []byte(line)
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for frame")
+			return nil
 		}
-		t.Fatalf("timed out waiting for frame %d", seen)
-		return nil
 	}
 
 	writeLine(map[string]any{
 		"jsonrpc": "2.0",
-		"id":      "init-1",
+		"id":      1,
 		"method":  MethodInitialize,
 		"params": map[string]any{
 			"apiVersion":     APIVersion,
@@ -76,7 +70,7 @@ func TestAgentsHealthRPCAndJSONShape(t *testing.T) {
 	writeLine(map[string]any{
 		"jsonrpc": "2.0",
 		"method":  MethodInitialized,
-		"params":  map[string]any{},
+		"params":  map[string]any{"grantedCapabilities": []string{CapabilityAgentsHealth}},
 	})
 
 	// 1. First request: agents.health {}

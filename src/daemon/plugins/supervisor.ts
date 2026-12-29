@@ -622,13 +622,7 @@ export class GatewayPluginSupervisor {
     this.topicManager = services.topics;
     this.cardManager = services.cards;
     this.triggerManager = this.initTriggerManager(options.triggers);
-    this.agentHealthService =
-      options.agentHealth ??
-      new PluginAgentHealthService({
-        eventBus: this.eventBus,
-        clock: this.clock,
-        ...options.agentHealthDeps,
-      });
+    this.agentHealthService = this.initAgentHealthService(options);
     this.dataChannelServer =
       options.dataChannels ??
       new PluginDataChannelServer({
@@ -646,6 +640,17 @@ export class GatewayPluginSupervisor {
         onLog: (msg) => this.safeLog(msg),
       });
     this.registry = this.initRegistry(options.registry);
+  }
+
+  private initAgentHealthService(options: GatewayPluginSupervisorOptions): PluginAgentHealthService {
+    return (
+      options.agentHealth ??
+      new PluginAgentHealthService({
+        eventBus: this.eventBus,
+        clock: this.clock,
+        ...options.agentHealthDeps,
+      })
+    );
   }
 
   private initTriggerManager(custom?: PluginTriggerManager): PluginTriggerManager {
