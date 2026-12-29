@@ -406,8 +406,9 @@ func (m *Manager) invokeManagerLocked(
 
 	// Ensure bound manager tools are attached on the primary topic.
 	if _, toolErr := m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
-		TopicID: sess.TopicID,
-		Tools:   append([]string(nil), BoundManagerTools...),
+		OperationID: fmt.Sprintf("manager-tools:%s:g%d:%d", req.IterationID, sess.Generation, m.st.NowMs()),
+		TopicID:     sess.TopicID,
+		Tools:       append([]string(nil), BoundManagerTools...),
 	}); toolErr != nil {
 		_, _ = m.st.ReleasePlannerLease(ctx, req.IterationID, leaseSessionID, lease.Token)
 		return res, fmt.Errorf("set manager topic tools: %w", toolErr)

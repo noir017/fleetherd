@@ -1366,8 +1366,9 @@ func (m *Manager) revokeInterventionToolsBestEffort(ctx context.Context, topicID
 		return
 	}
 	_, _ = m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
-		TopicID: topicID,
-		Tools:   []string{},
+		OperationID: fmt.Sprintf("rework-revoke:%s:%d", topicID, m.now().UnixMilli()),
+		TopicID:     topicID,
+		Tools:       []string{},
 	})
 }
 

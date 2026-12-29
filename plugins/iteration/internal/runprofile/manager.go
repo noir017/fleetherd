@@ -19,21 +19,23 @@ import (
 )
 
 type Dependencies struct {
-	Store    *store.Store
-	Limits   LimitsService
-	Waker    SchedulerWaker
-	Planner  PlannerCaller
-	Triggers TriggerCanceler
-	Now      func() time.Time
+	Store       *store.Store
+	Limits      LimitsService
+	Waker       SchedulerWaker
+	Planner     PlannerCaller
+	Triggers    TriggerCanceler
+	OnCompleted func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
+	Now         func() time.Time
 }
 
 type Manager struct {
-	store    *store.Store
-	limits   LimitsService
-	waker    SchedulerWaker
-	planner  PlannerCaller
-	triggers TriggerCanceler
-	nowFn    func() time.Time
+	store       *store.Store
+	limits      LimitsService
+	waker       SchedulerWaker
+	planner     PlannerCaller
+	triggers    TriggerCanceler
+	onCompleted func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
+	nowFn       func() time.Time
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -45,13 +47,14 @@ func NewManager(deps Dependencies) *Manager {
 		nowFn = time.Now
 	}
 	return &Manager{
-		store:    deps.Store,
-		limits:   deps.Limits,
-		waker:    deps.Waker,
-		planner:  deps.Planner,
-		triggers: deps.Triggers,
-		nowFn:    nowFn,
-		locks:    make(map[string]*sync.Mutex),
+		store:       deps.Store,
+		limits:      deps.Limits,
+		waker:       deps.Waker,
+		planner:     deps.Planner,
+		triggers:    deps.Triggers,
+		onCompleted: deps.OnCompleted,
+		nowFn:       nowFn,
+		locks:       make(map[string]*sync.Mutex),
 	}
 }
 
@@ -321,7 +324,13 @@ func (m *Manager) StartIteration(ctx context.Context, req StartRequest) (StartRe
 	}
 
 	unlock := m.lockIteration(iterID)
-	defer unlock()
+	var notifyRes *EvaluateResult
+	defer func() {
+		unlock()
+		if notifyRes != nil {
+			m.notifyIfCompleted(ctx, *notifyRes)
+		}
+	}()
 
 	it, err := m.store.GetIteration(ctx, iterID)
 	if err != nil {
@@ -371,6 +380,7 @@ func (m *Manager) StartIteration(ctx context.Context, req StartRequest) (StartRe
 			Validation:  val,
 		}, err
 	}
+	notifyRes = &evalRes
 	return StartResult{
 		IterationID: iterID,
 		Status:      evalRes.IterationStatus,
@@ -390,8 +400,23 @@ func (m *Manager) Evaluate(ctx context.Context, iterationID string, reason strin
 		reason = "evaluate"
 	}
 	unlock := m.lockIteration(iterID)
-	defer unlock()
-	return m.evaluateLocked(ctx, iterID, reason)
+	res, err := m.evaluateLocked(ctx, iterID, reason)
+	unlock()
+	if err == nil {
+		m.notifyIfCompleted(ctx, res)
+	}
+	return res, err
+}
+
+func (m *Manager) notifyIfCompleted(ctx context.Context, res EvaluateResult) {
+	if m.onCompleted == nil || !res.Completed || res.AlreadyCompleted || res.Summary == nil {
+		return
+	}
+	it, err := m.store.GetIteration(ctx, res.IterationID)
+	if err != nil {
+		return
+	}
+	m.onCompleted(ctx, it, *res.Summary)
 }
 
 func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason string) (EvaluateResult, error) {

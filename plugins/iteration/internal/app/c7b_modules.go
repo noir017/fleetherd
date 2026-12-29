@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -107,14 +109,66 @@ func (a *App) RunProfileManager() (*runprofile.Manager, error) {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 	mgr := runprofile.NewManager(runprofile.Dependencies{
-		Store:    st,
-		Limits:   &appLimitsService{app: a},
-		Waker:    &appSchedulerWaker{app: a},
-		Planner:  &appPlannerCaller{app: a},
-		Triggers: &pluginLimitsTriggerScheduler{app: a},
-		Now:      a.opts.Now,
+		Store:       st,
+		Limits:      &appLimitsService{app: a},
+		Waker:       &appSchedulerWaker{app: a},
+		Planner:     &appPlannerCaller{app: a},
+		Triggers:    &pluginLimitsTriggerScheduler{app: a},
+		OnCompleted: a.onIterationCompleted,
+		Now:         a.opts.Now,
 	})
 	return a.setService("c7b.runprofile", mgr).(*runprofile.Manager), nil
+}
+
+func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
+	st, err := a.Store()
+	if err != nil {
+		return
+	}
+	if p := a.Plugin(); p != nil && p.HasCapability(gatewayplugin.CapabilityUiCards) {
+		candidates := make([]string, 0, 2)
+		if mainTopic := st.GetIterationMainTopicID(ctx, it.ID); mainTopic != "" {
+			candidates = append(candidates, mainTopic)
+		}
+		if attemptTopic := st.GetIterationLatestAttemptTopicID(ctx, it.ID); attemptTopic != "" {
+			if len(candidates) == 0 || candidates[0] != attemptTopic {
+				candidates = append(candidates, attemptTopic)
+			}
+		}
+		title := strings.TrimSpace(it.Title)
+		if title == "" {
+			title = it.ID
+		}
+		for _, topicID := range candidates {
+			_, postErr := p.PostCard(ctx, gatewayplugin.PostCardParams{
+				OperationID: "op-iter-completed:" + it.ID,
+				TopicID:     topicID,
+				CardKey:     "iter-completed:" + it.ID,
+				Title:       fmt.Sprintf("Iteration completed: %s", title),
+				Body:        summary.SummaryText,
+				Tone:        gatewayplugin.CardToneSuccess,
+				Rows: []gatewayplugin.CardRow{
+					{Label: "Iteration", Value: it.ID},
+					{Label: "Stop Reason", Value: summary.StopReason},
+					{Label: "Succeeded", Value: fmt.Sprintf("%d / %d", summary.SucceededCount, summary.TotalTasks)},
+				},
+			})
+			if postErr == nil {
+				break
+			}
+		}
+	}
+	latestSeq, _ := st.LatestEventSeq(ctx)
+	_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
+		"reason":      "iteration.completed",
+		"iterationId": it.ID,
+		"stopReason":  summary.StopReason,
+		"revision":    a.viewHub().Revision(),
+		"latestSeq":   latestSeq,
+	})
+	if cm, cmErr := a.CollabManager(); cmErr == nil && cm != nil {
+		_, _ = cm.EvaluateEvents(ctx, it.ID)
+	}
 }
 
 func mapC7bError(err error) error {
