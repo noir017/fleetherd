@@ -301,4 +301,49 @@ describe('PluginViewHost (D01)', () => {
     setTheme('dark');
     setLocale('en');
   });
+
+  it('shows topic-missing state on unknown_topic 404 and forwards exitFullscreen from iframe (R02)', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({ ok: false, code: 'unknown_topic', error: 'Topic not found.' }, 404),
+    );
+    const host = new PluginViewHost({
+      plugin: 'demo',
+      view: 'board',
+      topic: 'deleted-topic',
+      deps: { doc: document, fetchFn, heartbeatMs: 0 },
+    });
+    await host.open();
+    expect(host.state()).toBe('topic-missing');
+    host.dispose();
+
+    let receivedPort: MessagePort | null = null;
+    const onExitFullscreen = vi.fn();
+    const okFetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/gateway-plugins/views/open') {
+        return jsonResponse({ ok: true, instance: 'd'.repeat(64), url: `plugin-view/${'d'.repeat(64)}`, title: 'Board' });
+      }
+      return jsonResponse({ ok: true });
+    });
+    const host2 = new PluginViewHost({
+      plugin: 'demo',
+      view: 'board',
+      onExitFullscreen,
+      deps: { doc: document, fetchFn: okFetch, heartbeatMs: 0 },
+    });
+    document.body.appendChild(host2.element);
+    await host2.open();
+    const iframe = host2.iframeElement()!;
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      value: {
+        postMessage: (_msg: unknown, _origin: string, transfer?: Transferable[]) => {
+          receivedPort = (transfer?.[0] as MessagePort | undefined) ?? null;
+        },
+      },
+    });
+    iframe.dispatchEvent(new Event('load'));
+    receivedPort!.postMessage({ type: 'exitFullscreen' });
+    await vi.waitFor(() => expect(onExitFullscreen).toHaveBeenCalledTimes(1));
+    host2.dispose();
+  });
 });

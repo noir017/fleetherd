@@ -734,7 +734,10 @@ export function createLazyGatewayPluginsPlugin(loader: ExtrasLoader, deps?: Gate
         title: (input) => stringField(input, 'title') ?? stringField(input, 'view') ?? tr('gwPlugins.title'),
       },
     ],
-    commands: [{ id: 'gateway-plugins.refresh', title: tr('gwPlugins.refresh') }],
+    commands: [
+      { id: 'gateway-plugins.refresh', title: tr('gwPlugins.refresh') },
+      { id: 'gateway-plugins.openView', title: tr('gwPlugins.viewOpen') },
+    ],
     onActivateShell(ctx) {
       let activityHandle: Disposable | null = null;
       const syncActivity = (): void => {
