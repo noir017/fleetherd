@@ -647,28 +647,7 @@ func (m *Manager) executeLandingLocked(
 		// never touch user's files; fall back to separate iteration branch.
 		reInsp, _ := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, run.GrantID)
 		if reInsp.CanFastForward {
-			if files := parseOverwriteFilesFromStderr(ffRes.Stderr); len(files) > 0 {
-				reInsp = checkoutInspection{
-					CanFastForward: false,
-					CheckoutDir:    wt.AbsPath,
-					CheckoutRel:    wt.RelPath,
-					Reason:         BlockingReasonOverlapFiles,
-					BlockingFiles:  files,
-					Detail:         formatOverlapDetail(wt.AbsPath, files),
-				}
-			} else {
-				errDetail := trimOutput(ffRes.Stderr + "\n" + ffRes.Stdout)
-				if ffErr != nil {
-					errDetail = ffErr.Error()
-				}
-				reInsp = checkoutInspection{
-					CanFastForward: false,
-					CheckoutDir:    wt.AbsPath,
-					CheckoutRel:    wt.RelPath,
-					Reason:         BlockingReasonCheckoutFFDenied,
-					Detail:         errDetail,
-				}
-			}
+			reInsp = classifyCheckoutFFFailure(wt, baseTarget, latestTarget, ffErr, ffRes.Stderr, ffRes.Stdout)
 		}
 		return m.landOnFallbackBranchLocked(ctx, opened, run, cfg, reInsp, mergedSHA, activeHold)
 	}

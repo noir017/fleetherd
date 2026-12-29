@@ -22,6 +22,7 @@ const (
 	BlockingReasonOperationInProgress = "operation_in_progress"
 	BlockingReasonCheckoutOutsideRoot = "checkout_outside_root"
 	BlockingReasonCheckoutFFDenied    = "checkout_ff_not_granted"
+	BlockingReasonTargetBranchBusy    = "target_branch_busy"
 	BlockingReasonFallbackNotGranted  = "fallback_branch_not_granted"
 )
 
@@ -922,23 +923,9 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 					reInsp, _ := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, cfg.GrantID)
 					if !reInsp.CanFastForward {
 						blockedInsp = &reInsp
-					} else if files := parseOverwriteFilesFromStderr(advStderr); len(files) > 0 {
-						blockedInsp = &checkoutInspection{
-							CanFastForward: false,
-							CheckoutDir:    wt.AbsPath,
-							CheckoutRel:    wt.RelPath,
-							Reason:         BlockingReasonOverlapFiles,
-							BlockingFiles:  files,
-							Detail:         formatOverlapDetail(wt.AbsPath, files),
-						}
-					} else if advErr != nil {
-						blockedInsp = &checkoutInspection{
-							CanFastForward: false,
-							CheckoutDir:    wt.AbsPath,
-							CheckoutRel:    wt.RelPath,
-							Reason:         BlockingReasonCheckoutFFDenied,
-							Detail:         advErr.Error(),
-						}
+					} else {
+						insp := classifyCheckoutFFFailure(wt, baseTarget, latestTarget, advErr, advStderr, "")
+						blockedInsp = &insp
 					}
 				}
 			}
@@ -1118,5 +1105,54 @@ func (m *Manager) waitForHumanLandingLocked(
 		Retryable:    false,
 		Reason:       BlockingReasonFallbackNotGranted,
 		Detail:       detail,
+	}
+}
+
+// classifyCheckoutFFFailure distinguishes the three reasons a checkout fast-forward
+// can fail so fallback holds never blame missing grants when the target branch was busy
+// or local uncommitted changes overlapped.
+func classifyCheckoutFFFailure(
+	wt targetCheckout,
+	baseTarget, latestTarget string,
+	ffErr error,
+	stderr, stdout string,
+) checkoutInspection {
+	if files := parseOverwriteFilesFromStderr(stderr); len(files) > 0 {
+		return checkoutInspection{
+			CanFastForward: false,
+			CheckoutDir:    wt.AbsPath,
+			CheckoutRel:    wt.RelPath,
+			Reason:         BlockingReasonOverlapFiles,
+			BlockingFiles:  files,
+			Detail:         formatOverlapDetail(wt.AbsPath, files),
+		}
+	}
+	combined := strings.ToLower(stderr + "\n" + stdout)
+	if (latestTarget != "" && latestTarget != baseTarget) ||
+		strings.Contains(combined, "not possible to fast-forward") ||
+		strings.Contains(combined, "index.lock") ||
+		strings.Contains(combined, "cannot lock ref") {
+		detail := fmt.Sprintf("目标分支持续有新提交，多次重试仍无法快进合并（基线 %s，当前 %s）", shortSHA(baseTarget), shortSHA(latestTarget))
+		if latestTarget == "" || latestTarget == baseTarget {
+			detail = "目标分支持续有新提交或正在写入，暂时无法快进合并"
+		}
+		return checkoutInspection{
+			CanFastForward: false,
+			CheckoutDir:    wt.AbsPath,
+			CheckoutRel:    wt.RelPath,
+			Reason:         BlockingReasonTargetBranchBusy,
+			Detail:         detail,
+		}
+	}
+	errDetail := trimOutput(stderr + "\n" + stdout)
+	if ffErr != nil {
+		errDetail = ffErr.Error()
+	}
+	return checkoutInspection{
+		CanFastForward: false,
+		CheckoutDir:    wt.AbsPath,
+		CheckoutRel:    wt.RelPath,
+		Reason:         BlockingReasonCheckoutFFDenied,
+		Detail:         errDetail,
 	}
 }
