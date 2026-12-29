@@ -342,7 +342,10 @@ export class ConversationTurns {
         steer: (batch) => {
           const effective = this.filterAutomatedBatch(conversationId, batch);
           if (effective.length === 0 || this.closedInputs.has(merger)) return Promise.resolve('refused' as const);
-          return this.runner.steer(conversationId, effective);
+          return this.runner.steer(conversationId, effective).then((outcome) => {
+            if (outcome === 'detached') ctx.hooks?.onAnsweredApart?.(conversationId, effective.map((m) => m.messageId));
+            return outcome;
+          });
         },
         canSteer: () => this.runner.canSteer(conversationId),
         onPendingChange: (items) => this.pushPendingQueue(conversationId, items),

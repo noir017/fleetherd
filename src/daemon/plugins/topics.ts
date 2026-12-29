@@ -295,7 +295,10 @@ export interface PluginTopicManagerDeps {
     effort?: string;
     queue?: boolean;
     assertOpen?: () => void;
+    goesIn?: (messageId: string) => void;
   }) => Promise<'started' | 'joined' | 'queued'>;
+  /** The messages of a topic that no turn has been given yet (ConversationRegistry.awaitingMessages). */
+  readonly awaitingMessages?: (key: ConversationId) => ReadonlySet<string>;
   /** Why a topic cannot be worked in (ConversationRegistry.managedDefect). */
   readonly defectOf?: (key: ConversationId) => ManagedTopicDefect | undefined;
   readonly mendManagedTopic?: (opts: {
@@ -695,7 +698,9 @@ export class PluginTopicManager {
   private readonly humanVisibilityHoldMs: number;
   private readonly pendingInbounds = new Map<ConversationId, PendingInboundItem[]>();
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
-  private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
+  /** The messages of records on their way into the topic, and what the others went in as. */
+  private readonly sending = new Set<PluginTurnRecord>();
+  private readonly messageOf = new WeakMap<PluginTurnRecord, string>();
   /** How often each topic was closed: a send that sees it change is refused, not delivered into a closed topic. */
   private readonly closings = new Map<ConversationId, number>();
   private readonly pendingPermissionByTopic = new Map<ConversationId, TopicPermissionPending>();
@@ -772,7 +777,7 @@ export class PluginTopicManager {
       ...optionalRecordTopicFields(record),
       ...optionalManagedTopicFields(managed, pausedBy, pendingPermission),
       visibility: managed.visibility ?? 'visible',
-      busy: this.deps.isBusy?.(topicId) ?? this.activeTurnByTopic.has(topicId),
+      busy: this.deps.isBusy?.(topicId) ?? this.unended(topicId).length > 0,
       controlStatus,
       pausedAll: this.pauseStore.isPaused(managed.pluginId),
       generation: record.generation ?? 0,
@@ -1003,7 +1008,6 @@ export class PluginTopicManager {
   ): Promise<{ key: ConversationId }> {
     if (!record.lane || !this.deps.mendManagedTopic) invalidParams('managed topic has no persisted platform lane');
     this.turnsByTopic.delete(key);
-    this.activeTurnByTopic.delete(key);
     try {
       await this.deps.mendManagedTopic({
         key,
@@ -1057,7 +1061,6 @@ export class PluginTopicManager {
     } catch (err) {
       this.deps.store.clear(topicId);
       this.turnsByTopic.delete(topicId);
-      this.activeTurnByTopic.delete(topicId);
       this.closeSession(topicId);
       throw err;
     }
@@ -1228,6 +1231,7 @@ export class PluginTopicManager {
       inboundItem.dispatchedTurnId = turnId;
     }
     this.recordTurn(topicId, turnRecord);
+    this.sending.add(turnRecord);
 
     let delivery: 'started' | 'joined' | 'queued';
     try {
@@ -1245,13 +1249,19 @@ export class PluginTopicManager {
         ...(params.effort ? { effort: params.effort } : {}),
         ...(params.queue ? { queue: true } : {}),
         assertOpen,
+        goesIn: (id) => {
+          assertOpen();
+          if (id) this.messageOf.set(turnRecord, id);
+          this.sending.delete(turnRecord);
+        },
       });
+      this.sending.delete(turnRecord);
     } catch (err) {
+      this.sending.delete(turnRecord);
       if (inboundItem) {
         inboundItem.consumed = false;
         inboundItem.dispatchedTurnId = undefined;
       }
-      this.activeTurnByTopic.delete(topicId);
       turnRecord.status = 'failed';
       turnRecord.error = err instanceof Error ? err.message : String(err);
       turnRecord.endedAt = this.clock.now();
@@ -1369,7 +1379,7 @@ export class PluginTopicManager {
       });
     }
     this.deps.store.setManagedTools(topicId, pluginId, []);
-    if (this.closeSession(topicId) && this.activeTurnByTopic.has(topicId)) {
+    if (this.closeSession(topicId) && this.begun(topicId).length > 0) {
       this.onTurnEnded(topicId, { kind: 'failed', error: new TurnFailure(CLOSED_BEFORE_DONE, 'other') });
     }
     this.pendingPermissionByTopic.delete(topicId);
@@ -1460,7 +1470,7 @@ export class PluginTopicManager {
     if (controlStatus === 'paused') {
       deny('topic is paused and waiting for a human', { reason: 'waiting_human', controlStatus });
     }
-    if (this.deps.hasActiveWork?.(topicId) || this.deps.isBusy?.(topicId) || this.activeTurnByTopic.has(topicId)) {
+    if (this.deps.hasActiveWork?.(topicId) || this.deps.isBusy?.(topicId) || this.unended(topicId).length > 0) {
       deny('topic has active work and cannot be collapsed', { reason: 'topic_running' });
     }
     if (this.pendingPermissionByTopic.has(topicId) || this.deps.isWaitingForHuman?.(topicId)) {
@@ -1586,6 +1596,7 @@ export class PluginTopicManager {
       });
       for (const listener of this.controlListeners) listener();
     }
+    this.settleDropped(topicId);
     return {
       topic: summary,
       changed: next.changed,
@@ -1606,7 +1617,8 @@ export class PluginTopicManager {
     }
     if (action === 'terminate') {
       this.pendingInbounds.delete(topicId);
-      this.activeTurnByTopic.delete(topicId);
+      // Nothing is told of a topic that is over; its records say so all the same.
+      for (const turn of this.unended(topicId)) this.settle(turn, { kind: 'stopped' });
       const info =
         this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? empty;
       this.closeSession(topicId);
@@ -1659,6 +1671,7 @@ export class PluginTopicManager {
       this.publishPauseAllChanged(owned, action, actor, next.state.paused, reason);
       for (const listener of this.controlListeners) listener();
     }
+    if (action === 'pause') for (const { conversationId } of owned) this.settleDropped(conversationId);
 
     return {
       pluginId,
@@ -1738,7 +1751,6 @@ export class PluginTopicManager {
       });
     }
 
-    this.activeTurnByTopic.delete(params.topicId);
     const updated = this.deps.store.recordOf(params.topicId) ?? record;
     const summary = this.describeTopic(params.topicId, updated);
     this.publishEvent(params.topicId, TOPIC_EVENT_TYPES.sessionReset, {
@@ -1932,18 +1944,7 @@ export class PluginTopicManager {
     const record = this.deps.store.recordOf(topicId);
     if (!record?.managed) return;
     if (ignoresLateEvents(record.managed.control)) return;
-    let active = this.activeTurnByTopic.get(topicId);
-    if (!active) {
-      active = {
-        turnId: `turn-${randomUUID().slice(0, 12)}`,
-        topicId,
-        agentId: record.agent,
-        source: 'user',
-        status: 'running',
-        startedAt: this.clock.now(),
-      };
-      this.recordTurn(topicId, active);
-    }
+    const active = this.begun(topicId).at(-1) ?? this.recordOwnTurn(topicId, record.agent);
     if (active.source === 'user' && record.managed.role === 'work') {
       this.humanRevealTopic(topicId, 'human_message');
     }
@@ -1961,54 +1962,61 @@ export class PluginTopicManager {
     const record = this.deps.store.recordOf(topicId);
     if (!record?.managed) return;
     if (ignoresLateEvents(record.managed.control)) return;
-    const target = this.activeTurnByTopic.get(topicId) ?? this.latestTurnFor(topicId);
+    const target = this.begun(topicId).at(-1) ?? this.latestTurnFor(topicId);
     if (!target) return;
     target.usage = toPublicTurnUsage(used);
   }
 
-  /** Hook called by ConversationTurns when any turn ends (done, failed, or stopped). */
+  /**
+   * Hook called by ConversationTurns when any turn ends (done, failed, or stopped). It ends for every message that was
+   * in it, one that joined it on the way included, and is told of once, under the last of them.
+   */
   onTurnEnded(topicId: ConversationId, end: TurnEnd): void {
     const record = this.deps.store.recordOf(topicId);
     if (!record?.managed) return;
     if (ignoresLateEvents(record.managed.control)) return;
-    let active = this.activeTurnByTopic.get(topicId);
-    if (!active) {
-      active = {
-        turnId: `turn-${randomUUID().slice(0, 12)}`,
-        topicId,
-        agentId: record.agent,
-        source: 'user',
-        status: 'running',
-        startedAt: this.clock.now(),
-      };
-      this.recordTurn(topicId, active);
-    }
-    this.activeTurnByTopic.delete(topicId);
+    const begun = this.begun(topicId);
+    if (begun.length === 0) begun.push(this.recordOwnTurn(topicId, record.agent));
     this.pendingPermissionByTopic.delete(topicId);
-    active.endedAt = this.clock.now();
-    if (end.turn !== undefined) active.turnSeq = end.turn;
+    for (const turn of begun) this.settle(turn, end);
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.turnEnded, toPublicTurn(begun.at(-1)!));
+  }
 
+  /** Hook called when the agent took messages into a turn of its own making: they are answered, and no end is told of. */
+  onAnsweredApart(topicId: ConversationId, messageIds: readonly string[]): void {
+    const taken = this.unended(topicId).filter((t) => messageIds.includes(this.messageOf.get(t) ?? ''));
+    for (const turn of taken) this.settle(turn, { kind: 'done', text: '' });
+    const last = taken.at(-1);
+    if (last) this.publishEvent(topicId, TOPIC_EVENT_TYPES.turnEnded, toPublicTurn(last));
+  }
+
+  /** What a pause or a takeover dropped before a turn had begun for it has no other end than this. */
+  private settleDropped(topicId: ConversationId): void {
+    if (this.deps.isBusy?.(topicId) === false && this.begun(topicId).length > 0) this.onTurnEnded(topicId, { kind: 'stopped' });
+  }
+
+  private settle(turn: PluginTurnRecord, end: TurnEnd): void {
+    turn.endedAt = this.clock.now();
+    if (end.turn !== undefined) turn.turnSeq = end.turn;
     switch (end.kind) {
       case 'done':
-        active.status = 'done';
-        active.reply = end.text;
-        if (end.refused !== undefined) active.refused = end.refused;
+        turn.status = 'done';
+        turn.reply = end.text;
+        if (end.refused !== undefined) turn.refused = end.refused;
         break;
       case 'failed':
-        active.status = 'failed';
-        active.error = end.error instanceof Error ? end.error.message : String(end.error);
-        active.failureReason = turnFailureReason(end.error);
+        turn.status = 'failed';
+        turn.error = end.error instanceof Error ? end.error.message : String(end.error);
+        turn.failureReason = turnFailureReason(end.error);
         break;
       case 'stopped':
-        active.status = 'stopped';
+        turn.status = 'stopped';
         break;
       default: {
         const _exhaustive: never = end;
         throw new Error(`unknown TurnEnd: ${JSON.stringify(_exhaustive)}`);
       }
     }
-
-    this.publishEvent(topicId, TOPIC_EVENT_TYPES.turnEnded, toPublicTurn(active));
   }
 
   /**
@@ -2024,7 +2032,7 @@ export class PluginTopicManager {
     if (!record?.managed) return undefined;
     if (ignoresLateEvents(record.managed.control)) return undefined;
     const askedAt = this.clock.now();
-    const turnId = this.activeTurnByTopic.get(topicId)?.turnId;
+    const turnId = this.begun(topicId).at(-1)?.turnId;
     const pending: TopicPermissionPending = {
       requestId: `perm-${randomUUID().slice(0, 12)}`,
       topicId,
@@ -2060,7 +2068,7 @@ export class PluginTopicManager {
       requestId,
       record,
       current,
-      activeTurnId: this.activeTurnByTopic.get(topicId)?.turnId,
+      activeTurnId: this.begun(topicId).at(-1)?.turnId,
       request,
       answer,
       resolvedAt,
@@ -2073,7 +2081,30 @@ export class PluginTopicManager {
     list.push(turn);
     while (list.length > MAX_TURNS_PER_TOPIC) list.shift();
     this.turnsByTopic.set(topicId, list);
-    this.activeTurnByTopic.set(topicId, turn);
+  }
+
+  /** A turn no plugin asked for: a person's words, or the agent's own doing. */
+  private recordOwnTurn(topicId: ConversationId, agentId: string): PluginTurnRecord {
+    const turn: PluginTurnRecord = {
+      turnId: `turn-${randomUUID().slice(0, 12)}`,
+      topicId,
+      agentId,
+      source: 'user',
+      status: 'running',
+      startedAt: this.clock.now(),
+    };
+    this.recordTurn(topicId, turn);
+    return turn;
+  }
+
+  private unended(topicId: ConversationId): PluginTurnRecord[] {
+    return (this.turnsByTopic.get(topicId) ?? []).filter((t) => t.status === 'running');
+  }
+
+  /** Those of them whose message is in the turn that runs, or was in the one that ended: not on its way, nor waiting for a turn. */
+  private begun(topicId: ConversationId): PluginTurnRecord[] {
+    const waiting = this.deps.awaitingMessages?.(topicId);
+    return this.unended(topicId).filter((t) => !this.sending.has(t) && !waiting?.has(this.messageOf.get(t) ?? ''));
   }
 
   private latestTurnFor(topicId: ConversationId): PluginTurnRecord | undefined {

@@ -49,7 +49,7 @@ export const CARD_EVENT_TYPES = {
 export const CARD_BUTTON_PREFIX = 'pcd:';
 
 const STORE_VERSION = 1;
-const MAX_CARDS_PER_PLUGIN = 200;
+export const MAX_CARDS_PER_PLUGIN = 200;
 const MAX_TITLE_CHARS = 200;
 const MAX_SUBTITLE_CHARS = 200;
 const MAX_BODY_CHARS = 8_000;
@@ -639,12 +639,19 @@ export class PluginCardManager {
     return rec.thread ? { channel: rec.channel, thread: rec.thread } : { channel: rec.channel };
   }
 
-  private countPluginCards(pluginId: string): number {
-    let count = 0;
-    for (const rec of this.records.values()) {
-      if (rec.pluginId === pluginId) count += 1;
-    }
-    return count;
+  /** Whether the person can still answer it: open, with something on it to press, in a topic that is still there. */
+  private waits(rec: StoredPluginCard): boolean {
+    return buildButtonsForCard(rec.card).length > 0 && this.deps.store.recordOf(rec.topicId) !== undefined;
+  }
+
+  /**
+   * How many of this plugin's cards have to be forgotten for one more to fit, and which may be: none that waits for the
+   * person, and those untouched the longest first. What is forgotten stays in its topic as it is; it can only no longer be changed.
+   */
+  private roomFor(pluginId: string): { over: number; spare: StoredPluginCard[] } {
+    const mine = [...this.records.values()].filter((rec) => rec.pluginId === pluginId);
+    const spare = mine.filter((rec) => !this.waits(rec)).sort((a, b) => a.updatedAt - b.updatedAt);
+    return { over: Math.max(0, mine.length + 1 - MAX_CARDS_PER_PLUGIN), spare };
   }
 
   private findOpenByKey(pluginId: string, topicId: string, cardKey: string): StoredPluginCard | undefined {
@@ -684,11 +691,13 @@ export class PluginCardManager {
       }
     }
 
-    if (this.countPluginCards(pluginId) >= MAX_CARDS_PER_PLUGIN) {
-      throw new PluginRpcError(PROTOCOL_ERROR_CODES.RATE_LIMITED, 'plugin card limit reached', {
-        reason: 'card_limit_reached',
-        limit: MAX_CARDS_PER_PLUGIN,
-      });
+    const room = this.roomFor(pluginId);
+    if (room.over > 0 && room.spare.length === 0) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.RATE_LIMITED,
+        `plugin card limit reached: all ${MAX_CARDS_PER_PLUGIN} cards still wait for the person; close those that no longer matter`,
+        { reason: 'card_limit_reached', limit: MAX_CARDS_PER_PLUGIN }
+      );
     }
 
     const cardId = `crd_${randomBytes(8).toString('hex')}`;
@@ -717,6 +726,12 @@ export class PluginCardManager {
       createdAt: now,
       updatedAt: now,
     };
+    // Only now that it is up: a card that could not be posted costs none.
+    const { over, spare } = this.roomFor(pluginId);
+    for (const old of spare.slice(0, over)) {
+      this.records.delete(old.cardId);
+      this.deps.onLog?.(`[plugin-cards] ${pluginId}: forgot card ${old.cardId} (${old.card.state}) to make room; it stays in its topic and can no longer be changed`);
+    }
     this.records.set(cardId, record);
     this.save();
     return { card: toSummary(record) };

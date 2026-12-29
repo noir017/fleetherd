@@ -197,6 +197,30 @@ describe('InboundMerger: a message sent mid-turn', () => {
     expect(vi.mocked(h.deps.steer!).mock.calls.map((c) => c[0][0]!.messageId)).toEqual(['m2', 'm3']);
   });
 
+  it('knows which messages no turn has yet: gathered, being offered, or behind the running one', async () => {
+    const answers = [deferred<SteerOutcome>(), deferred<SteerOutcome>()];
+    const offers = [...answers];
+    const h = harness(() => offers.shift()!.promise);
+    const waiting = (): string[] => h.merger.awaiting().map((m) => m.messageId).sort();
+    await h.merger.ingest(msg('m1'));
+    expect(waiting()).toEqual(['m1']);
+    h.clock.advance(1500);
+    expect(waiting()).toEqual([]);
+    await h.merger.ingest(msg('m2'));
+    await h.merger.ingest(msg('m3'));
+    await tick();
+    expect(waiting()).toEqual(['m2', 'm3']);
+    answers[0]!.resolve('joined');
+    await tick();
+    expect(waiting()).toEqual(['m3']);
+    answers[1]!.resolve('refused');
+    h.merger.queueBehind(msg('m4'));
+    await tick();
+    expect(waiting()).toEqual(['m3', 'm4']);
+    h.merger.interrupt();
+    expect(waiting()).toEqual([]);
+  });
+
   it('starts the next turn itself when the turn ended while it was being offered', async () => {
     const answer = deferred<SteerOutcome>();
     const h = harness(() => answer.promise);
@@ -860,6 +884,18 @@ describe('InboundMerger: gateway pending-steer queue, recall, and immediate send
     );
     return { clock, merger, batches, steered, delivered, snapshots, resolveFirst: () => resolveFirst() };
   }
+
+  it('counts a message held for the running turn as one no turn has yet, until it is delivered', async () => {
+    const h = pendingHarness();
+    await h.merger.ingest(msg('m1'));
+    h.clock.advance(1500);
+    await h.merger.ingest(msg('m2'));
+    expect(h.merger.awaiting().map((m) => m.messageId)).toEqual(['m2']);
+    h.clock.advance(3000);
+    await tick();
+    expect(h.steered).toEqual([['m2']]);
+    expect(h.merger.awaiting()).toEqual([]);
+  });
 
   it('holds mid-turn messages during active tools and flushes them as one batch at tool finish', async () => {
     const h = pendingHarness();
