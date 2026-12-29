@@ -10,6 +10,7 @@
  * - Moment 7: Kill gateway (SIGKILL) during rework after verification rejection
  * - Moment 8: Kill both (SIGKILL) after immediate pause; stays paused across restart until human resumes
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -241,8 +242,12 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
     expect(m.dispatchesPerTask).toEqual({ A: 2, B: 1, C: 1 });
     expect(m.landingsPerTask).toEqual({ A: 1, B: 1, C: 1 });
     expect(m.firstParentCommitCount).toBe(4);
-    // Final tree has exact final a.txt/b.txt/c.txt (rework overwrote a.txt).
-    expect(fs.readFileSync(path.join(h.workDir, 'a.txt'), 'utf8')).toBe('task A output\n');
+    // Final target branch tree has exact final a.txt (rework overwrote draft a.txt).
+    const landedA = execFileSync('git', ['show', 'main:a.txt'], {
+      cwd: h.workDir,
+      encoding: 'utf8',
+    });
+    expect(landedA).toBe('task A output\n');
     expect(m.taskCommitSubjects).toContain('feat(A): add a.txt');
     expect(m.taskCommitSubjects).toContain('feat(B): add b.txt');
     expect(m.taskCommitSubjects).toContain('feat(C): add c.txt');
