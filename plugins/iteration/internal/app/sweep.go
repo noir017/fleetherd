@@ -350,6 +350,17 @@ type backgroundJob struct {
 	fn      func(context.Context)
 	running bool
 	again   bool
+	since   time.Duration // progress.Clock when the run that is going began
+}
+
+// runningFor is how long the job of this key has been running, 0 when it is not.
+func (b *background) runningFor(key string) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if job := b.jobs[key]; job != nil && job.running {
+		return progress.Clock() - job.since
+	}
+	return 0
 }
 
 func (a *App) background() *background {
@@ -441,7 +452,7 @@ func (b *background) run(key string) {
 			b.mu.Unlock()
 			return
 		}
-		job.running, job.again = true, false
+		job.running, job.again, job.since = true, false, progress.Clock()
 		fn, ctx := job.fn, b.ctx
 		b.mu.Unlock()
 

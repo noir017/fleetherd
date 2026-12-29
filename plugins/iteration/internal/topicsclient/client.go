@@ -190,14 +190,21 @@ type closer interface {
 
 // CloseEnded ends the agent's process of a session that is done. What was said there stays, and a message, a rework or
 // the person's, starts it again where it was. One in which another turn has begun, or a person has taken over, is left
-// alone.
-func CloseEnded(ctx context.Context, topics closer, topicID, endedTurnID, operation string) {
+// alone; over is false then, and when the gateway did not answer.
+func CloseEnded(ctx context.Context, topics closer, topicID, endedTurnID, operation string) (over bool) {
 	if strings.TrimSpace(topicID) == "" {
-		return
+		return true
 	}
 	got, err := topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: topicID})
-	if err != nil || GoesOn(got, endedTurnID) || got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTakenOver {
-		return
+	if IsNoSuchTopic(err) {
+		return true
 	}
-	_, _ = topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{OperationID: operation + ":" + endedTurnID, TopicID: topicID})
+	if err != nil || GoesOn(got, endedTurnID) || got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTakenOver {
+		return false
+	}
+	if endedTurnID == "" && got.LatestTurn != nil {
+		endedTurnID = got.LatestTurn.TurnID
+	}
+	_, err = topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{OperationID: operation + ":" + endedTurnID, TopicID: topicID})
+	return err == nil
 }

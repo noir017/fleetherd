@@ -1055,6 +1055,21 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 	report.StillRunning++
 }
 
+// GiveUp ends a run whose session is on record as at work while nothing has gone on in it for long.
+func (m *Manager) GiveUp(ctx context.Context, run store.VerificationRun, why string) error {
+	defer m.flushCompleted(ctx)
+	unlock, err := m.lockTask(ctx, run.IterationID, run.TaskID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, "open_failed: "+why, "", "system:verification")
+	if err == nil && transitioned {
+		m.notifyCompleted(ctx, buildCompletedEvent(failed))
+	}
+	return err
+}
+
 const cutOffNote = "The gateway was restarted and cut this session off, or this never reached you. " +
 	"Below is the whole verification again. What you have already checked still counts; go on from there."
 

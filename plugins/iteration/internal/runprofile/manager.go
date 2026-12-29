@@ -646,6 +646,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		res.ManagerInvoked = tr.Invoked
 		res.ManagerRunKind = tr.RunKind
 		res.ManagerSkipReason = tr.SkipReason
+		res.NextWakeAt = tr.NextAllowedAt
 		if tr.SkipReason == "manager_daily_token_limit_reached" {
 			res.RuntimeState = StateWaitingLimit
 			res.WaitReason = tr.SkipReason
@@ -668,6 +669,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		res.ManagerInvoked = tr.Invoked
 		res.ManagerRunKind = tr.RunKind
 		res.ManagerSkipReason = tr.SkipReason
+		res.NextWakeAt = tr.NextAllowedAt
 		if tr.SkipReason == "manager_daily_token_limit_reached" {
 			res.RuntimeState = StateWaitingLimit
 			res.WaitReason = tr.SkipReason

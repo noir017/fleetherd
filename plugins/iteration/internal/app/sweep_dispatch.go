@@ -24,7 +24,10 @@ func sweepDispatch(ctx context.Context, a *App, it domain.Iteration) error {
 		if err != nil {
 			return err
 		}
-		_, err = mgr.Evaluate(ctx, it.ID, "sweep")
+		res, err := mgr.Evaluate(ctx, it.ID, "sweep")
+		if err == nil {
+			a.standing().remember(it.ID, res)
+		}
 		return err
 	}
 	mgr, err := a.SchedulerManager()

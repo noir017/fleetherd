@@ -1247,6 +1247,18 @@ func (m *Manager) failLocked(ctx context.Context, sess store.AttemptSession, out
 	return nil
 }
 
+// GiveUp ends an attempt whose session is on record as at work while nothing has gone on in it for long, whatever keeps
+// Reconcile from getting it to go on. What follows is what follows any failure.
+func (m *Manager) GiveUp(ctx context.Context, sess store.AttemptSession, why string) error {
+	defer m.flushFinished(ctx)
+	unlock, err := m.lockTask(ctx, sess.IterationID, sess.TaskID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return m.failLocked(ctx, sess, "session_lost", why, &ReconcileReport{})
+}
+
 // GetAttemptSession retrieves an attempt session by (iterationID, taskID, attemptNo).
 func (m *Manager) GetAttemptSession(ctx context.Context, iterationID, taskID string, attemptNo int) (store.AttemptSession, error) {
 	return m.store.GetAttemptSession(ctx, iterationID, taskID, attemptNo)
