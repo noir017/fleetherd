@@ -35,6 +35,7 @@ type gate struct {
 	n       int
 	revoked bool
 	paused  bool // everything, by the person
+	closed  map[string]int
 	// fault is asked before (after=false) and after each call that changes something.
 	fault func(call string, after bool) error
 }
@@ -43,10 +44,11 @@ type gateTopic struct {
 	sum  gatewayplugin.TopicSummary
 	turn *gatewayplugin.TopicTurnRecord
 	text string // what the turn was asked
+	said int    // messages it got, the first one too
 }
 
 func newGate(now func() time.Time) *gate {
-	return &gate{now: now, topics: map[string]*gateTopic{}, byKey: map[string]string{}, ops: map[string]gatewayplugin.SendTopicMessageResult{}, fault: func(string, bool) error { return nil }}
+	return &gate{now: now, topics: map[string]*gateTopic{}, byKey: map[string]string{}, ops: map[string]gatewayplugin.SendTopicMessageResult{}, closed: map[string]int{}, fault: func(string, bool) error { return nil }}
 }
 
 func (g *gate) ms() int64 { return g.now().UnixMilli() }
@@ -94,6 +96,7 @@ func (g *gate) OpenWorkSession(_ context.Context, p gatewayplugin.OpenWorkSessio
 		t = &gateTopic{sum: gatewayplugin.TopicSummary{TopicID: fmt.Sprintf("web:main/t%d", g.n), Key: p.Key, AgentID: p.AgentID, Cwd: p.Cwd, Role: gatewayplugin.ManagedTopicRoleWork, ControlStatus: gatewayplugin.TopicControlStatusActive, Tools: p.Tools}}
 		g.topics[t.sum.TopicID], g.byKey[p.Key], created = t, t.sum.TopicID, true
 		g.begin(t, p.Prompt)
+		t.said++
 	}
 	turn, _ := json.Marshal(map[string]string{"turnId": t.turn.TurnID})
 	if err := g.fault("open", true); err != nil {
@@ -119,6 +122,7 @@ func (g *gate) SendTopicMessage(_ context.Context, p gatewayplugin.SendTopicMess
 		return gatewayplugin.SendTopicMessageResult{}, denied("control_blocked")
 	}
 	var id string
+	t.said++
 	if t.sum.Busy {
 		id = t.turn.TurnID // it hears it in the turn it is in
 	} else {
@@ -161,6 +165,7 @@ func (g *gate) SetTopicTools(_ context.Context, p gatewayplugin.SetTopicToolsPar
 }
 
 func (g *gate) CloseTopic(_ context.Context, p gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error) {
+	g.closed[p.TopicID]++
 	g.tell(gatewayplugin.EventTopicClosed, p.TopicID, map[string]string{"topicId": p.TopicID})
 	return gatewayplugin.CloseTopicResult{TopicID: p.TopicID, Closed: true}, nil
 }
@@ -220,19 +225,26 @@ type life struct {
 
 func newLife(t *testing.T, seed int64) *life {
 	t.Helper()
+	rnd := rand.New(rand.NewSource(seed))
+	mode := []domain.VerificationMode{domain.VerifyNone, domain.VerifyAll}[rnd.Intn(2)]
+	return startLife(t, seed, mode, 1+rnd.Intn(3), rnd.Intn(2) == 0, "T1: a\nT2: b -> T1\nT3: c\nT4: d -> T2")
+}
+
+// startLife begins an iteration with the tasks of list, two agents to do them and, by mode, two who look at them.
+func startLife(t *testing.T, seed int64, mode domain.VerificationMode, lanes int, boss bool, list string) *life {
+	t.Helper()
 	l := &life{t: t, seed: seed, rnd: rand.New(rand.NewSource(seed)), dir: t.TempDir(), now: time.Date(2026, 12, 30, 22, 0, 0, 0, time.UTC), log: &bytes.Buffer{}, out: map[string]time.Time{}}
 	l.g = newGate(func() time.Time { return l.now })
 	l.boot()
 	st, _ := l.a.Store()
-	mode := []domain.VerificationMode{domain.VerifyNone, domain.VerifyAll}[l.rnd.Intn(2)]
 	roles := []domain.RoleCandidate{{Role: domain.RoleWorker, AgentID: "w1"}, {Role: domain.RoleWorker, AgentID: "w2", Ordinal: 1}}
 	if mode == domain.VerifyAll {
 		roles = append(roles, domain.RoleCandidate{Role: domain.RoleReviewer, AgentID: "r1"}, domain.RoleCandidate{Role: domain.RoleReviewer, AgentID: "r2", Ordinal: 1})
 	}
-	if l.rnd.Intn(2) == 0 {
+	if boss {
 		roles = append(roles, domain.RoleCandidate{Role: domain.RoleManager, AgentID: "boss"})
 	}
-	_, err := st.CreateIteration(l.ctx, domain.Iteration{ID: "it", Title: "it", Status: domain.IterationRunning, MaxConcurrency: 1 + l.rnd.Intn(3), VerificationMode: mode}, "ev", "human")
+	_, err := st.CreateIteration(l.ctx, domain.Iteration{ID: "it", Title: "it", Status: domain.IterationRunning, MaxConcurrency: lanes, VerificationMode: mode}, "ev", "human")
 	if err == nil {
 		err = st.SaveRoleCandidates(l.ctx, "it", roles)
 	}
@@ -245,9 +257,16 @@ func newLife(t *testing.T, seed int64) *life {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.view("ui.iteration.tasks.add", map[string]any{"iterationId": "it", "text": "T1: a\nT2: b -> T1\nT3: c\nT4: d -> T2"})
-	l.added = 4
+	if err := l.view("ui.iteration.tasks.add", map[string]any{"iterationId": "it", "text": list}); err != nil {
+		t.Fatal(err)
+	}
+	l.added = strings.Count(list, "\n") + 1
 	return l
+}
+
+func (l *life) end() {
+	l.kill()
+	_ = l.a.closeStorage()
 }
 
 // boot starts the plugin on what is on disk, the way a gateway does after it was killed.
@@ -567,12 +586,13 @@ func (l *life) fail(format string, args ...any) {
 	}
 	evs, _ := l.store().ListEventsSince(context.Background(), 0, 100000)
 	var told []string
+	about := os.Getenv("STANDING_ABOUT") // a task: everything on record about it
 	for _, e := range evs {
-		if strings.HasPrefix(e.Kind, "iteration.") || strings.HasPrefix(e.Kind, "plan") {
+		if strings.HasPrefix(e.Kind, "iteration.") || strings.HasPrefix(e.Kind, "plan") || about != "" && e.TaskID == about {
 			told = append(told, fmt.Sprintf("%s %s %s %.160s", time.UnixMilli(e.CreatedAt).UTC().Format("15:04:05"), e.Kind, e.Actor, e.PayloadJSON))
 		}
 	}
-	if len(told) > 25 {
+	if len(told) > 25 && about == "" {
 		told = told[len(told)-25:]
 	}
 	l.t.Fatalf("seed %d: %s\n--- what was done\n%s\n--- on record\n%s\n--- log\n%s", l.seed, fmt.Sprintf(format, args...), strings.Join(tail, "\n"), strings.Join(told, "\n"), l.log.String())
@@ -626,7 +646,7 @@ func TestNoJobIsEverLeftLying(t *testing.T) {
 		t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
 			t.Parallel()
 			l := newLife(t, seed)
-			defer func() { l.kill(); _ = l.a.closeStorage() }()
+			defer l.end()
 			for range 50 {
 				l.something()
 				l.deliver()

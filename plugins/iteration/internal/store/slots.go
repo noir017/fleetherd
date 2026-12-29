@@ -37,7 +37,7 @@ func (s *Store) TakeDispatchSlot(ctx context.Context, in SlotRequest) (claim Dis
 		if err != nil {
 			return err
 		}
-		now := s.NowMs()
+		now, taken := s.NowMs(), len(active)
 		var claimID int64
 		for _, c := range active {
 			if c.TaskID != in.TaskID {
@@ -47,6 +47,21 @@ func (s *Store) TakeDispatchSlot(ctx context.Context, in SlotRequest) (claim Dis
 			if c.OperationID == in.OperationID {
 				claim, ok = c, true
 				return nil
+			}
+			var before int
+			if err := tx.QueryRowContext(ctx, `
+				SELECT COUNT(*) FROM dispatch_claims WHERE operation_id = ? AND iteration_id = ? AND task_id = ?
+			`, in.OperationID, in.IterationID, in.TaskID).Scan(&before); err != nil {
+				return fmt.Errorf("look for the slot of an operation: %w", err)
+			}
+			if before > 0 { // begun before under this operation: the slot goes back to that claim, below
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE dispatch_claims SET state = 'released', release_reason = 'handed_on', finished_at = ?, updated_at = ? WHERE id = ?
+				`, now, now, claimID); err != nil {
+					return fmt.Errorf("hand back dispatch slot: %w", err)
+				}
+				taken, claimID = taken-1, 0
+				break
 			}
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE dispatch_claims
@@ -58,7 +73,7 @@ func (s *Store) TakeDispatchSlot(ctx context.Context, in SlotRequest) (claim Dis
 			}
 		}
 		if claimID == 0 {
-			if len(active) >= in.Limit {
+			if taken >= in.Limit {
 				return nil
 			}
 			var no int

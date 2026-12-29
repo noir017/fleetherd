@@ -1,0 +1,296 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
+
+// until lets time pass, everybody who is asked doing the job, until somebody whose name begins with who is at work.
+func (l *life) until(who string) *gateTopic {
+	l.t.Helper()
+	for range 40 {
+		l.deliver()
+		l.sweep()
+		for _, r := range l.running() {
+			if strings.HasPrefix(r.sum.AgentID, who) {
+				return r
+			}
+			l.finish(r, true)
+		}
+		l.now = l.now.Add(15 * time.Second)
+	}
+	l.fail("%s never got to work: %v", who, l.states())
+	return nil
+}
+
+func (l *life) wantDone() {
+	l.t.Helper()
+	for range 80 {
+		l.deliver()
+		l.sweep()
+		for _, r := range l.running() {
+			l.finish(r, true)
+		}
+		l.now = l.now.Add(15 * time.Second)
+	}
+	for _, t := range l.tasks() {
+		if t.Status != domain.TaskAccepted {
+			l.fail("%s is %s(%s), want it done", t.ID, t.Status, t.WaitReason)
+		}
+	}
+	if l.caught() != "" {
+		l.fail("the net had to catch: %s", l.caught())
+	}
+}
+
+func (l *life) wantNobodyAsked() {
+	l.t.Helper()
+	if rows, err := l.a.listPendingDecisions(l.ctx, l.store(), "it"); err != nil || len(rows) > 0 {
+		l.fail("the person is asked: %+v %v", rows, err)
+	}
+}
+
+// News of a turn that ended, or of a topic that was closed, comes late and more than once. The session has been given
+// something else to do since, and that goes on.
+func TestLateNewsIsNotTakenForWhatGoesOnNow(t *testing.T) {
+	for _, who := range []string{"w", "r"} {
+		t.Run(who, func(t *testing.T) {
+			l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+			defer l.end()
+			top := l.until(who)
+			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "") // it forgot to hand anything in
+			ended := l.g.events[len(l.g.events)-1]
+			l.deliver()
+			l.sweep()
+			if top.said != 2 || !top.sum.Busy {
+				l.fail("it was told %d things and busy is %v, want one reminder", top.said, top.sum.Busy)
+			}
+			turn := top.turn.TurnID
+			for range 3 {
+				l.g.tell(gatewayplugin.EventTopicClosed, top.sum.TopicID, map[string]string{"topicId": top.sum.TopicID})
+				l.g.events = append(l.g.events, ended)
+				l.deliver()
+				l.now = l.now.Add(15 * time.Second)
+				l.sweep()
+			}
+			if top.said != 2 || top.turn.TurnID != turn || len(l.running()) != 1 {
+				l.fail("late news: told %d things, in turn %s, %d at work; want 2, %s, 1", top.said, top.turn.TurnID, len(l.running()), turn)
+			}
+			l.wantNobodyAsked()
+			l.wantDone()
+		})
+	}
+}
+
+// Pausing at once stops the turn. Whenever the plugin comes to hear of that, or if it never does, after the person has
+// let the iteration go on it is the pause that stopped it, not the person, and the work is taken up again.
+func TestATurnStoppedByAPauseIsTakenUpAgain(t *testing.T) {
+	for _, who := range []string{"w", "r"} {
+		for _, how := range []string{"in order", "late", "killed"} {
+			t.Run(who+" "+how, func(t *testing.T) {
+				l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+				defer l.end()
+				top := l.until(who)
+				l.now = l.now.Add(5 * time.Second)
+				if err := l.view("ui.iteration.lifecycle.pause-immediate", map[string]any{"iterationId": "it"}); err != nil {
+					t.Fatal(err)
+				}
+				if top.sum.Busy {
+					l.fail("the pause did not stop the turn")
+				}
+				l.now = l.now.Add(3 * time.Second)
+				told := l.g.events
+				if how == "in order" {
+					l.deliver()
+				}
+				l.g.events = nil
+				if how == "killed" { // while it lets the sessions go on
+					l.g.fault = func(call string, _ bool) error {
+						if call == "send" {
+							l.kill()
+							return context.Canceled
+						}
+						return nil
+					}
+				}
+				_ = l.view("ui.iteration.lifecycle.resume", map[string]any{"iterationId": "it"})
+				if how == "killed" {
+					l.g.fault = func(string, bool) error { return nil }
+					l.now = l.now.Add(3 * time.Second)
+					l.reboot()
+				}
+				if how == "late" {
+					l.g.events = append(l.g.events, told...)
+				}
+				for range 4 {
+					l.deliver()
+					l.sweep()
+					l.now = l.now.Add(15 * time.Second)
+				}
+				l.wantNobodyAsked()
+				if n := len(l.running()); n != 1 || l.tasks()[0].CurrentAttempt != 1 {
+					l.fail("%d are at work in attempt #%d, want the same one again: %v", n, l.tasks()[0].CurrentAttempt, l.states())
+				}
+				l.wantDone()
+			})
+		}
+	}
+}
+
+// Whoever is done does not stay on as a process, also when nobody heard of its end.
+func TestThoseWhoAreDoneAreSentHome(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a\nT2: b")
+	defer l.end()
+	top := l.until("w")
+	l.finish(top, true)
+	l.g.events = nil // the plugin was away
+	l.reboot()
+	if n := l.g.closed[top.sum.TopicID]; n > 1 {
+		l.fail("closed %d times", n)
+	}
+	for range 4 {
+		l.now = l.now.Add(15 * time.Second)
+		l.sweep()
+	}
+	if l.g.closed[top.sum.TopicID] == 0 {
+		l.fail("the session of T1 was left open")
+	}
+	if other := l.until("w"); other == top || l.g.closed[other.sum.TopicID] > 0 {
+		l.fail("one that is at work was closed")
+	}
+	l.wantDone()
+	closed := fmt.Sprint(l.g.closed)
+	for _, top := range l.g.topics {
+		if l.g.closed[top.sum.TopicID] == 0 {
+			l.fail("%s was left open", top.sum.Key)
+		}
+	}
+	for range 8 {
+		l.now = l.now.Add(15 * time.Second)
+		l.sweep()
+	}
+	if now := fmt.Sprint(l.g.closed); now != closed {
+		l.fail("closed over and over: %s, then %s", closed, now)
+	}
+}
+
+// noEntry is a gate that says no to a task, or with "" to all of the iteration, and is nobody's: neither a time, nor an
+// agent, nor the person makes it say yes.
+func noEntry(to string) scheduler.DispatchGate {
+	return scheduler.NewGateFunc("no_entry", func(_ context.Context, in scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+		switch {
+		case to == "" && in.Task == nil:
+			return scheduler.DenyIteration("no_entry", "for no reason"), nil
+		case to != "" && in.Task != nil && in.Task.ID == to:
+			return scheduler.DenyTask("no_entry", "for no reason"), nil
+		}
+		return scheduler.AllowDecision(), nil
+	})
+}
+
+func (l *life) gateKeeper() *scheduler.Manager {
+	l.t.Helper()
+	m, err := l.a.SchedulerManager()
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return m
+}
+
+// stuck lets time pass, everybody who is asked doing the job, until the net has put something before the person.
+func (l *life) stuck() (store.PendingDecisionRow, time.Duration) {
+	l.t.Helper()
+	start := l.now
+	for range 40 {
+		l.deliver()
+		l.sweep()
+		for _, r := range l.running() {
+			l.finish(r, true)
+		}
+		rows, err := l.a.listPendingDecisions(l.ctx, l.store(), "it")
+		if err != nil {
+			l.t.Fatal(err)
+		}
+		if i := slices.IndexFunc(rows, func(r store.PendingDecisionRow) bool { return r.WaitCode == waitStuck }); i >= 0 {
+			return rows[i], l.now.Sub(start)
+		}
+		l.now = l.now.Add(15 * time.Second)
+	}
+	l.fail("never put before the person: %v", l.states())
+	return store.PendingDecisionRow{}, 0
+}
+
+// The net itself: what cannot say what it waits for is looked over again after two minutes, and put before the person
+// after two more. The other tasks go on meanwhile.
+func TestWhatNobodySeesToIsPutBeforeThePerson(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a\nT2: b\nT3: c")
+	defer l.end()
+	l.gateKeeper().RegisterGate(noEntry("T2"))
+	row, after := l.stuck()
+	if row.TaskID != "T2" || after < 4*time.Minute || after > 5*time.Minute {
+		l.fail("after %s: %+v", after, row)
+	}
+	if got := l.states(); got[0] != "T1 accepted()" || got[2] != "T3 accepted()" {
+		l.fail("the others did not go on: %v", got)
+	}
+	if said := l.caught(); !strings.Contains(said, "no_entry: for no reason") || !strings.Contains(said, "T2") {
+		l.fail("the log does not say where it was: %s", said)
+	}
+	l.gateKeeper().UnregisterGate("no_entry")
+	if err := l.view("ui.iteration.task.reopen", map[string]any{"iterationId": "it", "taskId": "T2"}); err != nil {
+		t.Fatal(err)
+	}
+	l.log.Reset()
+	l.wantDone()
+}
+
+func TestAnIterationNobodySeesToIsPutBeforeThePerson(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a\nT2: b")
+	defer l.end()
+	l.gateKeeper().RegisterGate(noEntry(""))
+	row, after := l.stuck()
+	if row.TaskID != "" || row.IterationID != "it" || !strings.Contains(row.Detail, "no_entry") || after < 4*time.Minute || after > 5*time.Minute {
+		l.fail("after %s: %+v", after, row)
+	}
+	l.gateKeeper().UnregisterGate("no_entry")
+	l.log.Reset()
+	l.wantDone()
+	l.wantNobodyAsked()
+}
+
+// A task that reads as running, with nobody at it and nothing on record of who was: looking it over gets it done.
+func TestWhatWasLostIsWorkedOutAnew(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a\nT2: b")
+	defer l.end()
+	if err := l.store().WithTx(l.ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(l.ctx, `UPDATE tasks SET status='running' WHERE id='T2'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 16 {
+		l.deliver()
+		l.sweep()
+		for _, r := range l.running() {
+			l.finish(r, true)
+		}
+		l.now = l.now.Add(15 * time.Second)
+	}
+	if n := strings.Count(l.caught(), "\n") + 1; n != 1 || !strings.Contains(l.caught(), "put it from running() to queued") {
+		l.fail("the net: %s", l.caught())
+	}
+	l.wantNobodyAsked()
+	l.log.Reset()
+	l.wantDone()
+}

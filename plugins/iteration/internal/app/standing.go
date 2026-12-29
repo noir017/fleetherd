@@ -415,6 +415,7 @@ type standingWatch struct {
 
 type unseen struct {
 	since     time.Duration
+	last      time.Duration // when it was found so last: a task that was done meanwhile, or a pause, begins it anew
 	rethought time.Duration // 0: not yet
 }
 
@@ -453,9 +454,15 @@ func (w *standingWatch) judge(key string, now time.Duration) (verdict, time.Dura
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.seen[key]
+	if s != nil && now-s.last >= standingPatience {
+		s = nil
+	}
+	if s != nil {
+		s.last = now
+	}
 	switch {
 	case s == nil:
-		w.seen[key] = &unseen{since: now}
+		w.seen[key] = &unseen{since: now, last: now}
 	case s.rethought == 0 && now-s.since >= standingPatience:
 		s.rethought = now
 		return verdictRethink, now - s.since
