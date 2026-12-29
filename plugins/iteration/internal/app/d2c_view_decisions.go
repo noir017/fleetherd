@@ -8,6 +8,7 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -37,19 +38,20 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 
-	allItems, err := st.ListPendingDecisions(ctx, strings.TrimSpace(p.IterationID))
+	allItems, err := a.listPendingDecisions(ctx, st, strings.TrimSpace(p.IterationID))
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 
 	countsByKind := map[string]int{
-		"all":          len(allItems),
-		"plan_review":  0,
-		"acceptance":   0,
-		"permission":   0,
-		"blocked":      0,
-		"suggestion":   0,
-		"landing_hold": 0,
+		"all":            len(allItems),
+		"plan_review":    0,
+		"acceptance":     0,
+		"permission":     0,
+		"blocked":        0,
+		"grant_required": 0,
+		"suggestion":     0,
+		"landing_hold":   0,
 	}
 	iterSeen := make(map[string]string)
 	for _, it := range allItems {
@@ -90,6 +92,50 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 		"revision":     a.viewHub().Revision(),
 		"latestSeq":    a.d2cLatestEventSeq(ctx),
 	}, nil
+}
+
+// listPendingDecisions merges store-level pending decisions with runtime grant checks
+// so running iterations stopped for missing or revoked authorization also appear in "waiting for me".
+func (a *App) listPendingDecisions(ctx context.Context, st *store.Store, filterIterationID string) ([]store.PendingDecisionRow, error) {
+	items, err := st.ListPendingDecisions(ctx, filterIterationID)
+	if err != nil {
+		return nil, err
+	}
+	if a.scopeGrantsLister() == nil && a.scopeGrantGetter() == nil {
+		return items, nil
+	}
+	iterIDs, err := st.ListIterationIDsByStatus(ctx, domain.IterationRunning)
+	if err != nil {
+		return items, nil
+	}
+	filterID := strings.TrimSpace(filterIterationID)
+	for _, iterID := range iterIDs {
+		if filterID != "" && iterID != filterID {
+			continue
+		}
+		it, gErr := st.GetIteration(ctx, iterID)
+		if gErr != nil || it.Status != domain.IterationRunning {
+			continue
+		}
+		if _, denyCode, ok := a.checkIterationScopeGrant(ctx, st, it.ID); !ok {
+			items = append(items, store.PendingDecisionRow{
+				ID:             fmt.Sprintf("grant:%s", it.ID),
+				Kind:           "grant_required",
+				IterationID:    it.ID,
+				IterationTitle: it.Title,
+				Summary:        denyCode,
+				CanInline:      false,
+				TargetTab:      "grants",
+				CreatedAt:      it.UpdatedAt,
+			})
+		}
+	}
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j].CreatedAt > items[j-1].CreatedAt; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+	return items, nil
 }
 
 func (a *App) handleUIDecisionsSuggestionDecide(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {

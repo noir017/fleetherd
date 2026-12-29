@@ -138,6 +138,7 @@ export type DecisionKind =
   | 'acceptance'
   | 'permission'
   | 'blocked'
+  | 'grant_required'
   | 'suggestion'
   | 'landing_hold';
 
@@ -182,6 +183,7 @@ export const DECISION_KINDS: readonly ('all' | DecisionKind)[] = [
   'acceptance',
   'permission',
   'blocked',
+  'grant_required',
   'suggestion',
   'landing_hold',
 ];

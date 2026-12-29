@@ -72,6 +72,32 @@ function describeLimit(
         resume: t('board.limitResumeManual'),
         tone: 'err',
       };
+    case 'outside_time_window':
+      return {
+        title: t('board.limitOutsideWindowTitle'),
+        body: notice.reason
+          ? t('board.limitOutsideWindowBodyTz', { tz: notice.reason })
+          : t('board.limitOutsideWindowBody'),
+        resume: resumeText,
+        tone: 'info',
+      };
+    case 'deadline_reached':
+      return {
+        title: t('board.limitDeadlineTitle'),
+        body: t('board.limitDeadlineBody'),
+        resume: '',
+        tone: 'warn',
+      };
+    case 'max_tasks_reached':
+      return {
+        title: t('board.limitMaxTasksTitle'),
+        body: t('board.limitMaxTasksBody', {
+          used: String(notice.used ?? 0),
+          limit: String(notice.limit ?? 0),
+        }),
+        resume: '',
+        tone: 'warn',
+      };
     case 'schedule_window':
       return {
         title: t('board.limitScheduleWindowTitle'),

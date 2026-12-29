@@ -41,12 +41,27 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
       return t('dec.oneLine.permission');
     case 'blocked':
       return t('dec.oneLine.blocked', { task: item.taskTitle || item.taskId || '' });
+    case 'grant_required':
+      return item.summary === 'scope_grant_revoked'
+        ? t('dec.oneLine.grant_revoked')
+        : t('dec.oneLine.grant_missing');
     case 'suggestion':
       return t('dec.oneLine.suggestion', {
         plugin: item.callerPluginId || '',
         title: item.summary || '',
       });
     case 'landing_hold':
+      if (item.blockingReason === 'target_branch_busy') {
+        return t('dec.oneLine.landing_hold_busy', {
+          branch: item.fallbackBranch || '',
+        });
+      }
+      if (item.blockingReason === 'checkout_ff_not_granted') {
+        return t('dec.oneLine.landing_hold_not_granted', {
+          branch: item.fallbackBranch || '',
+          dir: item.blockingDir || '',
+        });
+      }
       return t('dec.oneLine.landing_hold', {
         branch: item.fallbackBranch || '',
         dir: item.blockingDir || '',
@@ -280,6 +295,21 @@ registerPage({
                 })}
             >
               ${t('dec.action.skipTask')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
+
+        case 'grant_required':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              @click=${() =>
+                navigate({ page: 'detail', iterationId: item.iterationId, tab: 'grants' })}
+            >
+              ${t('dec.action.openGrants')}
             </button>
             <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
               ${t('dec.action.openIteration')}

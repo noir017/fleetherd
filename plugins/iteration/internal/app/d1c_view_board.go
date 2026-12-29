@@ -15,6 +15,8 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/lifecycle"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -365,13 +367,54 @@ func (a *App) computeBoardLimits(
 		return t.UTC().Add(24 * time.Hour).UnixMilli()
 	}
 
+	nowTime := time.UnixMilli(nowMs)
+	limitLoc := time.UTC
+	if rl, rlFound, rlErr := st.GetRunLimits(ctx, summary.ID); rlErr == nil && rlFound {
+		if loc, tzName, tErr := limits.ValidateTimezone(rl.Timezone); tErr == nil {
+			limitLoc = loc
+			var windows []limits.TimeWindow
+			if strings.TrimSpace(rl.WindowsJSON) != "" && rl.WindowsJSON != "[]" {
+				_ = json.Unmarshal([]byte(rl.WindowsJSON), &windows)
+			}
+			if len(windows) > 0 && !limits.InWindows(nowTime, windows, loc) {
+				var resumeAt int64
+				if nextOpen, ok := limits.NextWindowOpen(nowTime, windows, loc); ok {
+					resumeAt = nextOpen.UnixMilli()
+				}
+				notices = append(notices, boardLimitNotice{
+					Kind:     "outside_time_window",
+					Reason:   tzName,
+					ResumeAt: resumeAt,
+				})
+			}
+		}
+		if rl.DeadlineAt > 0 && nowMs >= rl.DeadlineAt {
+			notices = append(notices, boardLimitNotice{
+				Kind:     "deadline_reached",
+				ResumeAt: rl.DeadlineAt,
+			})
+		}
+		if rl.MaxTasks > 0 && (summary.DoneCount >= rl.MaxTasks || rl.LastBlockCode == limits.CodeTaskLimitReached) {
+			notices = append(notices, boardLimitNotice{
+				Kind:  "max_tasks_reached",
+				Used:  int64(summary.DoneCount),
+				Limit: int64(rl.MaxTasks),
+			})
+		}
+	}
+
+	nextMidnightMs := limits.NextLocalMidnight(nowTime, limitLoc).UnixMilli()
+	if nextMidnightMs <= 0 {
+		nextMidnightMs = nextDayUTC(summary.TodayUsage.DayKey)
+	}
+
 	if summary.TodayUsage.WorkerDailyLimit > 0 && summary.TodayUsage.WorkerTokens >= summary.TodayUsage.WorkerDailyLimit {
 		notices = append(notices, boardLimitNotice{
 			Kind:     "daily_token_limit",
 			Scope:    "worker",
 			Used:     summary.TodayUsage.WorkerTokens,
 			Limit:    summary.TodayUsage.WorkerDailyLimit,
-			ResumeAt: nextDayUTC(summary.TodayUsage.DayKey),
+			ResumeAt: nextMidnightMs,
 		})
 	}
 	if summary.TodayUsage.ManagerDailyLimit > 0 && summary.TodayUsage.ManagerTokens >= summary.TodayUsage.ManagerDailyLimit {
@@ -380,7 +423,7 @@ func (a *App) computeBoardLimits(
 			Scope:    "manager",
 			Used:     summary.TodayUsage.ManagerTokens,
 			Limit:    summary.TodayUsage.ManagerDailyLimit,
-			ResumeAt: nextDayUTC(summary.TodayUsage.DayKey),
+			ResumeAt: nextMidnightMs,
 		})
 	}
 
@@ -409,7 +452,7 @@ func (a *App) computeBoardLimits(
 				availableCount := 0
 				for _, agentID := range workerIDs {
 					h, ok := healthByID[agentID]
-					if !ok || h.Status == "" || h.Status == "healthy" {
+					if !ok || h.Status == "" || h.Status == string(roles.AgentAvailable) || h.Status == "healthy" {
 						availableCount++
 						continue
 					}
@@ -417,11 +460,11 @@ func (a *App) computeBoardLimits(
 					if resumeAt == 0 || (h.NextCheckAt > 0 && h.NextCheckAt < resumeAt) {
 						resumeAt = h.NextCheckAt
 					}
-					if resumeAt > 0 && resumeAt <= nowMs && h.Status != "unavailable" {
+					if resumeAt > 0 && resumeAt <= nowMs && h.Status != string(roles.AgentUnavailable) {
 						availableCount++
 						continue
 					}
-					if h.FailureCategory == "agent_quota" || strings.Contains(strings.ToLower(h.Reason), "quota") {
+					if h.Status == string(roles.AgentQuotaExhausted) || h.FailureCategory == "agent_quota" || strings.Contains(strings.ToLower(h.Reason), "quota") {
 						quotaAgents = append(quotaAgents, agentID)
 						if resumeAt > 0 && (earliestQuotaResume == 0 || resumeAt < earliestQuotaResume) {
 							earliestQuotaResume = resumeAt

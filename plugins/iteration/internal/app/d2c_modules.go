@@ -101,7 +101,7 @@ func (h *BadgeSyncHub) SyncNow(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	items, err := st.ListPendingDecisions(ctx, "")
+	items, err := h.app.listPendingDecisions(ctx, st, "")
 	if err != nil {
 		return 0, err
 	}
