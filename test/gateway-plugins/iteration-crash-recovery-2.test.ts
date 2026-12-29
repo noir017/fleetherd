@@ -64,8 +64,7 @@ function assertCleanThreeTaskOutcome(
 }
 
 describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 5 (merging & running check): SIGKILL both during landing check recovers without duplicate landing', async () => {
+  it('moment 5 (merging & running check): SIGKILL both during landing check recovers without duplicate landing', async () => {
     const h = await bootCrashHarness();
     const checkStarted = path.join(h.rootDir, 'm5-check-started.flag');
     const checkBypass = path.join(h.rootDir, 'm5-check-bypass.flag');
@@ -92,12 +91,38 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
     assertCleanThreeTaskOutcome(m);
   }, 75_000);
 
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 6 (landed on target, not yet accepted): SIGKILL plugin in post-hook confirms landing without re-landing', async () => {
+  it('moment 6 (landed on target, not yet accepted): SIGKILL plugin in post-hook confirms landing without re-landing', async () => {
     const h = await bootCrashHarness();
     const postStarted = path.join(h.rootDir, 'm6-post-started.flag');
     const postBypass = path.join(h.rootDir, 'm6-post-bypass.flag');
+    const gateC = path.join(h.rootDir, 'm6-c.go');
     const postCmd = `if [ ! -f "${postBypass}" ]; then touch "${postStarted}"; sleep 30; fi`;
+
+    h.setScenario(
+      buildStandardThreeTaskScenario({
+        extraRules: [
+          {
+            id: 'm6-worker-C-slow',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: C',
+            once: true,
+            action: {
+              type: 'slow',
+              waitForFile: gateC,
+              partialText: 'Waiting for plugin restart before C submits...',
+              then: {
+                type: 'submit_result',
+                status: 'succeeded',
+                summary: 'Implemented task C',
+                writeFiles: { 'c.txt': 'task C output\n' },
+                gitCommitMessage: 'feat(C): add c.txt',
+                artifacts: [{ kind: 'file', title: 'c.txt', relPath: 'c.txt' }],
+              },
+            },
+          },
+        ],
+      })
+    );
 
     const { cardsIndexAfterStartup } = await h.setupThreeTaskIteration({
       iterationId: 't3-m6-post-landed',
@@ -116,14 +141,14 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
 
     fs.writeFileSync(postBypass, 'ok\n', 'utf8');
     await h.killPluginAndWaitRestart();
+    fs.writeFileSync(gateC, 'go\n', 'utf8');
 
     await h.waitForAllAccepted('t3-m6-post-landed');
     const m = h.collectMetrics('t3-m6-post-landed', cardsIndexAfterStartup);
     assertCleanThreeTaskOutcome(m);
   }, 75_000);
 
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 7 (during rework): SIGKILL gateway mid-rework recovers and lands final commit once', async () => {
+  it('moment 7 (during rework): SIGKILL gateway mid-rework recovers and lands final commit once', async () => {
     const h = await bootCrashHarness();
     const gateRework = path.join(h.rootDir, 'm7-rework.go');
     const reworkStarted = path.join(h.rootDir, 'm7-rework-started.flag');
@@ -206,8 +231,8 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
       label: 'worker-a started rework attempt for A',
     });
 
-    fs.writeFileSync(gateRework, 'go\n', 'utf8');
     await h.killGatewayAndRestart();
+    fs.writeFileSync(gateRework, 'go\n', 'utf8');
 
     await h.waitForAllAccepted('t3-m7-rework');
     const m = h.collectMetrics('t3-m7-rework', cardsIndexAfterStartup);
@@ -223,8 +248,7 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
     expect(m.taskCommitSubjects).toContain('feat(C): add c.txt');
   }, 75_000);
 
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 8 (after immediate pause): SIGKILL both stays paused across restart until human resumes', async () => {
+  it('moment 8 (after immediate pause): SIGKILL both stays paused across restart until human resumes', async () => {
     const h = await bootCrashHarness();
     const gateA = path.join(h.rootDir, 'm8-a.go');
     const startedA = path.join(h.rootDir, 'm8-a-started.flag');
@@ -287,7 +311,7 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
       actor: 'human:owner-1',
       reason: 't3 pause test',
     });
-    expect(paused.status).toBe('paused');
+    expect(paused.status).toBe('paused_immediate');
 
     // SIGKILL both plugin and gateway while paused.
     fs.writeFileSync(gateA, 'go\n', 'utf8');
@@ -295,7 +319,7 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
 
     // Must remain paused after restart with no new dispatches or landings!
     await new Promise((r) => setTimeout(r, 1_200));
-    expect(h.getIterationStatus('t3-m8-paused')).toBe('paused');
+    expect(h.getIterationStatus('t3-m8-paused')).toBe('paused_immediate');
     const pausedMetrics = h.collectMetrics('t3-m8-paused', cardsIndexAfterStartup);
     expect(pausedMetrics.landingsPerTask).toEqual({ A: 0, B: 0, C: 0 });
     expect(pausedMetrics.dispatchesPerTask).toEqual({ A: 1, B: 0, C: 0 });
