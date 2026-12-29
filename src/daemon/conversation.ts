@@ -1468,6 +1468,7 @@ export class ConversationRegistry {
       this.store?.setGeneration?.(id, agentId, generation);
     }
     if (!opts?.keepRewindMarkers) this.clearRewindMarkers(id);
+    this.hooks?.onConversationEnded?.(id);
   }
 
   private clearRewindMarkers(id: ConversationId): void {
