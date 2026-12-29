@@ -129,7 +129,7 @@ type TriggerInput struct {
 	FailureSignal        *recovery.FailureSignal     `json:"failureSignal,omitempty"`
 	// To skips what comes before it: recovery.LastManager the rework, recovery.LastPerson the main agent too.
 	To recovery.Last `json:"to,omitempty"`
-	// WaitReason is the task's wait_reason when To is LastPerson, and Decision what the person has to decide or do.
+	// WaitReason is the task's wait_reason when it ends with the person, and Decision what they have to decide or do.
 	WaitReason     string   `json:"waitReason,omitempty"`
 	Decision       string   `json:"decision,omitempty"`
 	ApprovedAgents []string `json:"approvedAgents,omitempty"`

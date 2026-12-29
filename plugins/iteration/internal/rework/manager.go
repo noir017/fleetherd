@@ -385,6 +385,9 @@ func (m *Manager) HandleTrigger(ctx context.Context, in TriggerInput) (*HandleRe
 		return nil, err
 	}
 	managers := filterRole(allRoles, domain.RoleManager)
+	if in.WaitReason != "" && (len(managers) == 0 || st.ManagerInterventions >= maxMgr) {
+		return m.blockForHumanLocked(ctx, iterID, taskID, triggerKey, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, in.WaitReason, in.Decision, actor)
+	}
 	if len(managers) == 0 {
 		return m.blockForHumanLocked(ctx, iterID, taskID, triggerKey, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, "waiting_human_no_manager", "No manager agent is configured for this iteration; automatic rework limit reached.", actor)
 	}
