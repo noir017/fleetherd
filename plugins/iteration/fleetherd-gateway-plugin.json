@@ -11,16 +11,17 @@
   "capabilities": {
     "required": [],
     "optional": [
-      "workspace.files",
-      "workspace.exec",
-      "topics.manage",
+      "agents.health",
+      "events.subscribe",
       "grants.scope",
-      "triggers.manage",
+      "operations.query",
       "services.provide",
       "sessions.actions",
-      "events.subscribe",
-      "operations.query",
-      "ui.cards"
+      "topics.manage",
+      "triggers.manage",
+      "ui.cards",
+      "workspace.exec",
+      "workspace.files"
     ]
   },
   "contributes": {
