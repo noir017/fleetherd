@@ -52,6 +52,7 @@ import { ASSET_FILE, loadAssets, type WebAssets } from './assets.js';
 import { SESSION_COOKIE, readCookie, sessionCookie, type WebAuth } from './auth.js';
 import { gatewayPluginRoutes } from './gateway-plugin-routes.js';
 import { gatewayPluginViewRoutes, servePluginViewDocument } from './gateway-plugin-view-routes.js';
+import { gatewayPluginEntryRoutes } from './gateway-plugin-entry-routes.js';
 import { ICON_PNG, ICON_SVG, renderManifest } from './manifest.js';
 import { servePage, type BootPluginEntry, type PageAssets } from './page.js';
 import { isPathWithin, pluginMimeType, type LoadedPluginEntry } from './plugins/loader.js';
@@ -637,6 +638,7 @@ const GUARDED: Route[] = [
   // `/api/plugins/` so external web UI plugin routes remain last in `GUARDED`.
   ...gatewayPluginRoutes({ send, readBody }),
   ...gatewayPluginViewRoutes({ send, readBody }),
+  ...gatewayPluginEntryRoutes({ send, readBody }),
   // Server-side plugin API routes: strictly namespaced under `/api/plugins/<id>/` behind
   // GUARDED auth + same-origin checks, listed last so plugins can never shadow built-in routes
   // (security invariant 12).

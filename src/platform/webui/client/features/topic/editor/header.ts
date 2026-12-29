@@ -38,6 +38,7 @@ export interface TopicHeaderDeps {
   readonly onToggleSideView?: (viewId: string) => void;
   readonly getSecondaryToggle?: () => TopicSecondaryToggle | undefined;
   readonly onToggleSecondary?: () => void;
+  readonly isNarrow?: () => boolean;
 }
 
 export interface TopicHeaderController extends Disposable {
@@ -127,6 +128,90 @@ function renderWaiting(menuBtn: HTMLElement, n: number): void {
   menuBtn.setAttribute('aria-label', n > 0 ? tr('sidebar.showTopicsWaiting', { count: n }) : tr('sidebar.showTopics'));
 }
 
+function renderToolBadge(badge: number | string | null | undefined) {
+  if (badge === 'dot') return renderBadge({ dot: true });
+  if (typeof badge === 'number') return badge > 0 ? renderBadge({ count: badge, max: 99 }) : nothing;
+  if (typeof badge === 'string' && badge !== '') return renderBadge({ count: badge });
+  return nothing;
+}
+
+function formatOverflowToolLabel(tool: TopicEditorToolDescriptor): string {
+  if (typeof tool.badge === 'number' && tool.badge > 0) {
+    return `${tool.title} (${tool.badge > 99 ? '99+' : tool.badge})`;
+  }
+  if (tool.badge === 'dot') return `${tool.title} •`;
+  return tool.title;
+}
+
+function renderToolsList(
+  deps: TopicHeaderDeps,
+  toolsOverflowMenu: MenuController,
+  topic: TopicInfo | undefined,
+): void {
+  const tools = topic && deps.getTopicTools ? deps.getTopicTools(topic) : [];
+  if (!topic || tools.length === 0) {
+    deps.els.toolsHost.hidden = true;
+    render(nothing, deps.els.toolsHost);
+    return;
+  }
+  deps.els.toolsHost.hidden = false;
+  const topicId = topic.id;
+  const narrow = Boolean(deps.isNarrow?.());
+  const visibleTools = narrow && tools.length > 2 ? tools.slice(0, 1) : tools;
+  const overflowTools = narrow && tools.length > 2 ? tools.slice(1) : [];
+  const overflowHasBadge = overflowTools.some(
+    (t) => t.badge === 'dot' || (typeof t.badge === 'number' && t.badge > 0) || (typeof t.badge === 'string' && t.badge !== ''),
+  );
+  render(
+    html`${visibleTools.map((tool) => {
+      const iconMarkup = deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon;
+      return html`<button
+        type="button"
+        class=${`wb-topic-tool-btn${tool.active ? ' on is-active' : ''}${tool.danger ? ' is-danger' : ''}`}
+        data-tool-id=${tool.id}
+        title=${tool.title}
+        aria-pressed=${tool.active ? 'true' : 'false'}
+        @click=${() => deps.onToggleTopicTool?.(tool.id, topicId)}
+      >
+        ${renderIcon(iconMarkup, 'wb-topic-tool-icon')}
+        <span class="wb-topic-tool-label">${tool.title}</span>
+        ${renderToolBadge(tool.badge)}
+      </button>`;
+    })}${overflowTools.length > 0
+      ? html`<button
+          type="button"
+          class="wb-topic-tool-btn wb-topic-tool-overflow"
+          data-tool-overflow
+          title=${tr('mobile.more')}
+          aria-label=${tr('mobile.more')}
+          aria-haspopup="menu"
+          @click=${(ev: Event) => {
+            const anchor = ev.currentTarget as HTMLElement;
+            if (toolsOverflowMenu.isOpen()) {
+              toolsOverflowMenu.close(true);
+              return;
+            }
+            toolsOverflowMenu.open(
+              anchor,
+              overflowTools.map((tool) => ({
+                id: tool.id,
+                label: formatOverflowToolLabel(tool),
+                icon: deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon,
+                title: tool.title,
+                danger: tool.danger,
+                onSelect: () => deps.onToggleTopicTool?.(tool.id, topicId),
+              })),
+            );
+          }}
+        >
+          ${renderIcon(deps.resolveIcon ? deps.resolveIcon('more') : '', 'wb-topic-tool-icon')}
+          ${overflowHasBadge ? renderBadge({ dot: true }) : nothing}
+        </button>`
+      : nothing}`,
+    deps.els.toolsHost,
+  );
+}
+
 export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderController {
   const listeners = new DisposableStore();
   const menu: MenuController = createMenu({
@@ -135,6 +220,13 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
     overlays: deps.overlays,
     align: 'end',
     className: 'wb-topic-title-menu',
+  });
+  const toolsOverflowMenu: MenuController = createMenu({
+    doc: deps.doc,
+    win: deps.win,
+    overlays: deps.overlays,
+    align: 'end',
+    className: 'wb-topic-tools-overflow-menu',
   });
 
   let currentTopic: TopicInfo | undefined;
@@ -161,35 +253,6 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
   }
 
   listeners.add(addDisposableListener(deps.els.moreBtn, 'click', () => openMenu()));
-
-  const renderTools = (topic: TopicInfo | undefined): void => {
-    const tools = topic && deps.getTopicTools ? deps.getTopicTools(topic) : [];
-    if (!topic || tools.length === 0) {
-      deps.els.toolsHost.hidden = true;
-      render(nothing, deps.els.toolsHost);
-      return;
-    }
-    deps.els.toolsHost.hidden = false;
-    const topicId = topic.id;
-    render(
-      html`${tools.map((tool) => {
-        const iconMarkup = deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon;
-        return html`<button
-          type="button"
-          class=${`wb-topic-tool-btn${tool.active ? ' on is-active' : ''}`}
-          data-tool-id=${tool.id}
-          title=${tool.title}
-          aria-pressed=${tool.active ? 'true' : 'false'}
-          @click=${() => deps.onToggleTopicTool?.(tool.id, topicId)}
-        >
-          ${renderIcon(iconMarkup, 'wb-topic-tool-icon')}
-          <span class="wb-topic-tool-label">${tool.title}</span>
-          ${tool.badge != null && tool.badge !== '' ? renderBadge({ count: tool.badge }) : nothing}
-        </button>`;
-      })}`,
-      deps.els.toolsHost,
-    );
-  };
 
   const renderSideViews = (): void => {
     const views = deps.getSideViews?.() ?? [];
@@ -251,7 +314,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
       delete deps.els.connPillEl.dataset.streamState;
     }
 
-    renderTools(topic);
+    renderToolsList(deps, toolsOverflowMenu, topic);
     renderSideViews();
 
     const hasMenu = Boolean(topic && deps.getTitleMenuGroups);
@@ -267,6 +330,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
     isMenuOpen: () => menu.isOpen(),
     dispose(): void {
       menu.dispose();
+      toolsOverflowMenu.dispose();
       listeners.dispose();
       render(nothing, deps.els.toolsHost);
       render(nothing, deps.els.sideHost);

@@ -7,6 +7,7 @@ import type { OverlayManager } from '../../services/overlays.js';
 import { openDiffEditor } from '../changes/diff-helpers.js';
 import { turnsBelow } from '../topics/tree.js';
 import { copyText as copyTextToClipboard } from './composer/clipboard.js';
+import { registerManagedTopicControls } from './managed-control.js';
 import {
   createTopicEditorPanel,
   parseTopicEditorInput,
@@ -521,10 +522,11 @@ function registerTopicEditor(
     if (!deps.registry) return [];
     return deps.registry.listAvailableTopicTools(topic).map((tool) => ({
       id: tool.id,
-      title: titleText(tool.title),
+      title: tool.titleForTopic ? tool.titleForTopic(topic) : titleText(tool.title),
       icon: tool.icon,
       active: deps.isToolActive?.(tool.id, topic.id) ?? false,
-      badge: deps.getToolBadge?.(tool.id, topic.id) ?? null,
+      badge: tool.badge ? tool.badge(topic) : (deps.getToolBadge?.(tool.id, topic.id) ?? null),
+      ...(tool.danger ? { danger: true } : {}),
     }));
   };
   const resolveTitleMenus = (topic: TopicInfo): readonly (readonly TopicEditorMenuEntry[])[] =>
@@ -649,6 +651,7 @@ export function createTopicPlugin(deps: TopicPluginDeps = {}): WebuiPlugin {
 
       registerTopicMenus(ctx, deps, instanceId);
       registerTopicCommands(ctx, deps, instanceId, findEditor, openTurnDiff);
+      registerManagedTopicControls(ctx, { overlays: deps.overlays, notify: deps.notify });
 
       if (deps.onRegisterInsertHandler) {
         deps.onRegisterInsertHandler((topicId: string, text: string) => {
