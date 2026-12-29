@@ -543,7 +543,7 @@ registerPage({
                             <div class="d2c-card-head">
                               <div class="d2c-card-title-row">
                                 ${ui.renderTag({
-                                  label: t(`dec.kind.${item.kind}`),
+                                  label: t(isArrival(item) ? 'dec.kind.arrival' : `dec.kind.${item.kind}`),
                                   tone:
                                     item.kind === 'permission' ||
                                     item.kind === 'blocked' ||

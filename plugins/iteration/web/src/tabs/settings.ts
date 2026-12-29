@@ -588,7 +588,7 @@ registerTab({
                   tone: 'warn',
                   message:
                     t('d2a.settingsReauthNotice', { fields: changedLabels.join(', ') }) +
-                    (preview?.baselineImpact?.changedFields.includes('directory') ? ` ${t('d2a.settingsMoveNotice')}` : ''),
+                    (preview?.baselineImpact?.changedFields.includes('directory') ? t('d2a.settingsMoveNotice') : ''),
                 })
               : renderNotice({
                   tone: 'info',
