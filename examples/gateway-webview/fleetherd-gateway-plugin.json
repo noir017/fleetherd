@@ -1,0 +1,23 @@
+{
+  "id": "webview-demo-go",
+  "name": "Webview Demo (Go + TS)",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "entry": {
+    "runtime": "exec",
+    "path": "bin/webview-demo-go"
+  },
+  "capabilities": {
+    "required": ["ui.views"],
+    "optional": []
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "board",
+        "title": "Live Task Board",
+        "place": "page"
+      }
+    ]
+  }
+}

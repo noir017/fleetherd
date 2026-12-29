@@ -1,0 +1,21 @@
+{
+  "name": "fleetherd-gateway-webview-example",
+  "version": "0.1.0",
+  "description": "TypeScript frontend for the Fleetherd isolated webview example plugin",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "fleetherd-webview-sdk": "file:../../../sdk/webview"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^5.6.0"
+  }
+}

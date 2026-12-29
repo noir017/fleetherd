@@ -260,3 +260,31 @@ Plugins can declare sandboxed web views in `manifest.json` under `contributes.vi
 ```
 
 When a user opens a view, the gateway fetches `<view>/index.html`, `index.js`, and `index.css` from the plugin via `views.asset` (chunked at up to 256 KiB per reply, 5 MiB total), compiles a single self-contained HTML document with a strict `Content-Security-Policy` (`default-src 'none'`, SHA-256 `script-src`, `connect-src 'none'`, `sandbox allow-scripts allow-forms`), and serves it at `/plugin-view/<instance>` bound exclusively to the opening login session. Both the Go SDK (`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`) and TypeScript SDK (`serveViewsDir`) serve view directories with automatic UTF-8-safe chunking.
+
+### Frontend SDK (`sdk/webview/`) & Theme Sync
+
+`sdk/webview/` is a zero-runtime-dependency TypeScript SDK for code running inside an isolated plugin view:
+
+- `connect<Methods, Events>(options?)`: completes the `MessageChannel` handshake (default 10s timeout -> `WebviewBridgeError('connect_timeout')`), applies the host's `--fh-*` CSS tokens, `data-theme`, `color-scheme`, and `lang` to `document.documentElement`, and notifies the host `ready`.
+- `sdk.call(method, params?, { signal?, timeoutMs? })`: typed RPC over `views.call`. Immediately rejects with `WebviewBridgeError('closed')` once the host closes or disposes the view port.
+- `sdk.on(event, handler)`: typed subscription to `ui.emit` pushes; returns an unsubscribe function.
+- `sdk.context` (`plugin`, `view`, `instance`, `topic?`, `params?`, `locale`), `sdk.onThemeChange`, `sdk.onLocaleChange`, `sdk.onVisibilityChange`, `sdk.onMissedEvents`, `sdk.close()`, and `sdk.openSettings()`.
+- **Sandbox storage note**: Isolated views have an opaque `null` origin and cannot access `localStorage`, `sessionStorage`, or cookies (touching them throws `SecurityError`). Persist any state through your plugin backend via `sdk.call(...)` and `storage.*`.
+- **Bundling**: `fleetherd-webview-sdk/build` (`sdk/webview/build.mjs`) provides a minimal `esbuild` helper that outputs `<outDir>/index.html`, `index.js`, and `index.css` with no external requests and rejects raw `</script` or `</style` sequences.
+
+### Embedded Go + TypeScript Example (`examples/gateway-webview/`)
+
+`examples/gateway-webview/` packages a TypeScript view (`web/`) into a single Go binary via `//go:embed web/dist`:
+
+```bash
+# 1. Build sdk/webview (if building inside this repository)
+(cd sdk/webview && npm ci && npm run build)
+
+# 2. Build the frontend bundle into web/dist/board/
+(cd examples/gateway-webview/web && npm ci && npm run build)
+
+# 3. Compile the single-binary Go plugin
+(cd examples/gateway-webview && CGO_ENABLED=0 go build -o bin/webview-demo-go .)
+```
+
+To copy `examples/gateway-webview/` outside this repository, point `replace github.com/noir017/fleetherd/sdk/go` in `go.mod` and `"fleetherd-webview-sdk"` in `web/package.json` to your local `fleetherd/sdk/go` and `fleetherd/sdk/webview` directories, run steps 2 and 3, then add the directory under `gatewayPlugins.plugins` in `config.yaml` and open **Live Task Board** from the Gateway Plugins page.

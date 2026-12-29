@@ -14,9 +14,10 @@ import {
   GatewayPluginSupervisor,
   type GatewayPluginSupervisorConfig,
 } from '../../daemon/plugins/supervisor.js';
-import { UI_VIEWS_CAPABILITY } from '../../daemon/plugins/views.js';
+import { buildViewDocument, UI_VIEWS_CAPABILITY } from '../../daemon/plugins/views.js';
 import { loadAssets } from './assets.js';
 import { WebAuth } from './auth.js';
+import { applyInitialViewTheme } from './gateway-plugin-view-routes.js';
 import { WebRoom, type WebuiInstance } from './room.js';
 import { createWebServer, type WebServer } from './server.js';
 import { TerminalSessions } from './terminal-sessions.js';
@@ -401,5 +402,20 @@ describe('gateway plugin view routes (D01)', () => {
       if (cancelled < 1) await new Promise((r) => setTimeout(r, 25));
     }
     expect(cancelled).toBeGreaterThanOrEqual(1);
+  });
+
+  it('applies initial theme style without altering script or CSP, and ignores invalid theme values (R03)', () => {
+    const doc = buildViewDocument({ title: 'Demo', html: '<div id="app"></div>', css: '', js: 'console.log(1);' });
+    const darkHtml = applyInitialViewTheme(doc.html, 'dark');
+    expect(darkHtml).toContain('<html data-theme="dark">');
+    expect(darkHtml).toContain('color-scheme:dark;background:#1f1f1f;color:#cccccc');
+    expect(darkHtml).toContain('<script>console.log(1);</script>');
+
+    const lightHtml = applyInitialViewTheme(doc.html, 'light');
+    expect(lightHtml).toContain('<html data-theme="light">');
+    expect(lightHtml).toContain('color-scheme:light;background:#ffffff;color:#3b3b3b');
+
+    expect(applyInitialViewTheme(doc.html, 'evil"><script>')).toBe(doc.html);
+    expect(applyInitialViewTheme(doc.html, undefined)).toBe(doc.html);
   });
 });
