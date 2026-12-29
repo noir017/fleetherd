@@ -13,6 +13,7 @@ import (
 	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/gitrecord"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
@@ -44,6 +45,7 @@ type App struct {
 	plug     *gatewayplugin.Plugin
 	exec     *execution.Manager
 	sched    *scheduler.Manager
+	gitRec   *gitrecord.Manager
 	bgCancel context.CancelFunc
 	initE    error
 }
@@ -152,6 +154,7 @@ func (a *App) closeStorage() error {
 	a.mem = nil
 	a.exec = nil
 	a.sched = nil
+	a.gitRec = nil
 	a.bgCancel = nil
 	a.mu.Unlock()
 	if cancel != nil {
