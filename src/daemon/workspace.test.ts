@@ -93,7 +93,8 @@ describe('localWorkspace', () => {
     const ws = localWorkspace(dir);
     const real = path.join(dir, 'real.txt');
     const link = path.join(dir, 'link.txt');
-    fs.writeFileSync(real, 'first\n', { mode: 0o640 });
+    fs.writeFileSync(real, 'first\n');
+    fs.chmodSync(real, 0o640); // Not as it is made: the umask of whoever runs this would have a say.
     fs.symlinkSync(real, link);
     const before = fs.statSync(real);
 

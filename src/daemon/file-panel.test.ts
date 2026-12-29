@@ -137,7 +137,8 @@ describe('buildFilesPanel on this machine', () => {
 
   it('writes through a symlink, logs who and where, and turns a stale save into a conflict', async () => {
     const real = path.join(dir, 'real.txt');
-    fs.writeFileSync(real, 'one\n', { mode: 0o640 });
+    fs.writeFileSync(real, 'one\n');
+    fs.chmodSync(real, 0o640);
     fs.symlinkSync(real, path.join(dir, 'link.txt'));
     const st = fs.statSync(real);
 
