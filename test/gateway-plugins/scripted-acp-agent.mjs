@@ -112,7 +112,7 @@ function extractPromptText(params) {
     .join('');
 }
 
-function matchRule(scenario, { phase, prompt, turn }) {
+function matchRule(scenario, { phase, prompt, turn, cwd }) {
   const rules = Array.isArray(scenario?.rules) ? scenario.rules : [];
   const consumed = readConsumedOnceIds();
   for (let i = 0; i < rules.length; i += 1) {
@@ -125,6 +125,7 @@ function matchRule(scenario, { phase, prompt, turn }) {
     if (rule.agentId && rule.agentId !== agentId) continue;
     if (rule.turn !== undefined && rule.turn !== turn) continue;
     if (rule.promptIncludes && !prompt.includes(rule.promptIncludes)) continue;
+    if (rule.cwdIncludes && !String(cwd || '').includes(rule.cwdIncludes)) continue;
     if (rule.promptRegex) {
       const re = new RegExp(rule.promptRegex);
       if (!re.test(prompt)) continue;
@@ -366,6 +367,10 @@ async function executeAction(msgId, sessionId, session, turn, action, cancelStat
     if (action.partialText) {
       emitChunk(sessionId, String(action.partialText));
     }
+    if (typeof action.touchFile === 'string' && action.touchFile) {
+      fs.mkdirSync(path.dirname(action.touchFile), { recursive: true });
+      fs.writeFileSync(action.touchFile, `${process.pid}\n`, 'utf8');
+    }
     trace('slow_waiting', {
       sessionId,
       turn,
@@ -473,6 +478,10 @@ async function executeAction(msgId, sessionId, session, turn, action, cancelStat
         sessionId,
         String(action.text || `Submitted result via ${toolName}: ${toolArgs.summary}`)
       );
+      if (typeof action.touchFile === 'string' && action.touchFile) {
+        fs.mkdirSync(path.dirname(action.touchFile), { recursive: true });
+        fs.writeFileSync(action.touchFile, `${process.pid}\n`, 'utf8');
+      }
       trace('submit_result_done', {
         sessionId,
         turn,
@@ -484,6 +493,68 @@ async function executeAction(msgId, sessionId, session, turn, action, cancelStat
       const message = err instanceof Error ? err.message : String(err);
       trace('submit_result_failed', { sessionId, turn, message });
       fail(msgId, `scripted submit_result failed: ${message}`);
+    }
+    return;
+  }
+
+  if (type === 'submit_verification') {
+    const toolName = String(action.toolName || 'iteration_submit_verification');
+    const toolArgs = {
+      verdict: String(action.verdict || 'pass'),
+      summary: String(action.summary || 'Verified by scripted reviewer.'),
+      ...(action.evidence !== undefined
+        ? { evidenceJson: JSON.stringify(action.evidence) }
+        : action.evidenceJson !== undefined
+          ? { evidenceJson: String(action.evidenceJson) }
+          : {}),
+      ...(action.findings !== undefined
+        ? { findingsJson: JSON.stringify(action.findings) }
+        : action.findingsJson !== undefined
+          ? { findingsJson: String(action.findingsJson) }
+          : {}),
+      ...(action.requestHumanAccept !== undefined
+        ? { requestHumanAccept: Boolean(action.requestHumanAccept) }
+        : {}),
+      ...(action.humanAcceptReason !== undefined
+        ? { humanAcceptReason: String(action.humanAcceptReason) }
+        : {}),
+      ...(action.verdictId !== undefined ? { verdictId: String(action.verdictId) } : {}),
+    };
+
+    try {
+      const mcpOutcome = await runMcpSession(session, async ({ request, source }) => {
+        const listed = await request('tools/list', {});
+        const toolNames = Array.isArray(listed?.tools) ? listed.tools.map((t) => t.name) : [];
+        trace('mcp_tools_listed', { sessionId, turn, source, toolNames });
+
+        const callResult = await request('tools/call', {
+          name: toolName,
+          arguments: toolArgs,
+        });
+        trace('mcp_tool_called', { sessionId, turn, toolName, toolArgs, callResult });
+        return { toolNames, callResult };
+      });
+
+      emitChunk(
+        sessionId,
+        String(action.text || `Submitted verification (${toolArgs.verdict}) via ${toolName}: ${toolArgs.summary}`)
+      );
+      if (typeof action.touchFile === 'string' && action.touchFile) {
+        fs.mkdirSync(path.dirname(action.touchFile), { recursive: true });
+        fs.writeFileSync(action.touchFile, `${process.pid}\n`, 'utf8');
+      }
+      trace('submit_verification_done', {
+        sessionId,
+        turn,
+        toolName,
+        verdict: toolArgs.verdict,
+        isError: Boolean(mcpOutcome.callResult?.isError),
+      });
+      reply(msgId, { stopReason: 'end_turn' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      trace('submit_verification_failed', { sessionId, turn, message });
+      fail(msgId, `scripted submit_verification failed: ${message}`);
     }
     return;
   }
@@ -513,7 +584,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
   if (msg.method === 'session/new') {
     const scenario = readScenario();
-    const matched = matchRule(scenario, { phase: 'session_new', prompt: '', turn: 0 });
+    const matched = matchRule(scenario, {
+      phase: 'session_new',
+      prompt: '',
+      turn: 0,
+      cwd: msg.params?.cwd || '',
+    });
     if (matched?.action?.type === 'error' || matched?.action?.type === 'quota_exhausted') {
       const message = String(matched.action.message || 'synthetic session/new error');
       trace('session_new_error', { ruleId: matched.ruleId, message });
@@ -524,12 +600,28 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       trace('session_new_crash', { ruleId: matched.ruleId });
       process.exit(Number.isInteger(matched.action.exitCode) ? matched.action.exitCode : 137);
     }
-    const sessionId = `${agentId}-${process.pid}-${++sessionSeq}`;
-    const cwd = String(msg.params?.cwd || process.cwd());
-    const mcpServers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
-    sessions.set(sessionId, { cwd, mcpServers, turnCount: 0 });
-    trace('session_new', { sessionId, cwd, mcpServerCount: mcpServers.length });
-    reply(msg.id, { sessionId });
+    const finishSessionNew = () => {
+      const sessionId = `${agentId}-${process.pid}-${++sessionSeq}`;
+      const cwd = String(msg.params?.cwd || process.cwd());
+      const mcpServers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
+      sessions.set(sessionId, { cwd, mcpServers, turnCount: 0 });
+      trace('session_new', { sessionId, cwd, mcpServerCount: mcpServers.length });
+      reply(msg.id, { sessionId });
+    };
+    if (matched?.action?.type === 'slow') {
+      if (typeof matched.action.touchFile === 'string' && matched.action.touchFile) {
+        fs.mkdirSync(path.dirname(matched.action.touchFile), { recursive: true });
+        fs.writeFileSync(matched.action.touchFile, `${process.pid}\n`, 'utf8');
+      }
+      trace('session_new_slow_waiting', {
+        ruleId: matched.ruleId,
+        delayMs: matched.action.delayMs || 0,
+        waitForFile: matched.action.waitForFile || '',
+      });
+      void waitDelayOrGate(matched.action, { cancelled: false }).then(() => finishSessionNew());
+      return;
+    }
+    finishSessionNew();
     return;
   }
 
@@ -540,7 +632,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const turn = session.turnCount;
     const prompt = extractPromptText(msg.params);
     const scenario = readScenario();
-    const matched = matchRule(scenario, { phase: 'prompt', prompt, turn });
+    const matched = matchRule(scenario, {
+      phase: 'prompt',
+      prompt,
+      turn,
+      cwd: session.cwd || '',
+    });
     const ruleId = matched?.ruleId || 'none';
     const action = matched?.action || { type: 'no_submit' };
     trace('prompt_received', { sessionId, turn, ruleId, actionType: action.type, prompt });

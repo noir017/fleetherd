@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +81,22 @@ export type ScriptedAction =
       readonly toolName?: string;
       readonly verifyToolsAfterSubmit?: boolean;
       readonly text?: string;
+      readonly touchFile?: string;
+    }
+  | {
+      readonly type: 'submit_verification';
+      readonly verdict: 'pass' | 'reject';
+      readonly summary: string;
+      readonly evidence?: readonly Record<string, unknown>[];
+      readonly evidenceJson?: string;
+      readonly findings?: readonly string[];
+      readonly findingsJson?: string;
+      readonly requestHumanAccept?: boolean;
+      readonly humanAcceptReason?: string;
+      readonly verdictId?: string;
+      readonly toolName?: string;
+      readonly text?: string;
+      readonly touchFile?: string;
     }
   | {
       readonly type: 'no_submit';
@@ -102,6 +119,7 @@ export type ScriptedAction =
       readonly type: 'slow';
       readonly delayMs?: number;
       readonly waitForFile?: string;
+      readonly touchFile?: string;
       readonly partialText?: string;
       readonly then?: ScriptedAction;
     }
@@ -128,6 +146,7 @@ export interface ScriptedRule {
   readonly agentId?: string;
   readonly promptIncludes?: string;
   readonly promptRegex?: string;
+  readonly cwdIncludes?: string;
   readonly turn?: number;
   readonly once?: boolean;
   readonly action: ScriptedAction;
@@ -391,6 +410,23 @@ function initGitRepo(workDir: string): void {
   git(['-c', 'user.name=iter-it', '-c', 'user.email=iter-it@example.test', 'commit', '-qm', 'init']);
 }
 
+export async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      server.close((closeErr) => {
+        if (closeErr) reject(closeErr);
+        else if (port > 0) resolve(port);
+        else reject(new Error('Failed to allocate ephemeral TCP port'));
+      });
+    });
+  });
+}
+
 function stripAndPinEnv(
   homeDir: string,
   configPath: string
@@ -436,6 +472,7 @@ function buildDaemonConfig(opts: {
   readonly scenarioFile: string;
   readonly traceFile: string;
   readonly stateFile: string;
+  readonly port: number;
   readonly agentPermissions?: 'full' | 'edits' | 'ask' | 'plan';
 }): Config {
   const agentDefs = opts.agents.map((id) => ({
@@ -463,7 +500,7 @@ function buildDaemonConfig(opts: {
         type: 'webui',
         token: 'iter-integration-test-token',
         host: '127.0.0.1',
-        port: 18799,
+        port: opts.port,
       },
     },
     agents: agentDefs,
@@ -542,6 +579,7 @@ export async function startIterationHarness(
   let stopped = false;
 
   const bootDaemon = async (): Promise<void> => {
+    const port = await getFreePort();
     const cfg = buildDaemonConfig({
       workDir,
       attachmentsDir,
@@ -550,6 +588,7 @@ export async function startIterationHarness(
       scenarioFile,
       traceFile,
       stateFile,
+      port,
       ...(opts.agentPermissions ? { agentPermissions: opts.agentPermissions } : {}),
     });
     const store = new ConversationStore(conversationsPath);
