@@ -16,6 +16,10 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
+func init() {
+	registerModule("c4c", registerC4cModules)
+}
+
 func registerC4cModules(r *Registry, a *App) {
 	r.Register("iteration.acceptance.policy.set", a.handleAcceptancePolicySet)
 	r.Register("iteration.acceptance.policy.get", a.handleAcceptancePolicyGet)
@@ -55,44 +59,32 @@ func mapC4cError(err error) error {
 // AcceptanceManager returns the singleton acceptance.Manager wired to this App's store,
 // verification manager, artifacts manager, and scheduler wake callback.
 func (a *App) AcceptanceManager() (*acceptance.Manager, error) {
-	a.mu.RLock()
-	if a.accept != nil {
-		mgr := a.accept
-		a.mu.RUnlock()
-		return mgr, nil
+	if v, ok := a.service("c4c.accept"); ok {
+		return v.(*acceptance.Manager), nil
 	}
-	a.mu.RUnlock()
-
+	st, err := a.Store()
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+	}
 	verifyMgr, err := a.VerificationManager()
 	if err != nil {
 		return nil, err
 	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.accept != nil {
-		return a.accept, nil
-	}
-	if a.store == nil {
-		if a.initE != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, a.initE.Error(), nil)
-		}
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
-	}
+	ws, _ := a.WorkspaceClient()
 	var artMgr *artifacts.Manager
-	if a.ws != nil {
-		artMgr = artifacts.NewManager(a.store, a.ws)
+	if ws != nil {
+		artMgr = artifacts.NewManager(st, ws)
 	}
-	a.accept = acceptance.NewManager(acceptance.Dependencies{
-		Store:          a.store,
+	mgr := acceptance.NewManager(acceptance.Dependencies{
+		Store:          st,
 		Verification:   verifyMgr,
 		Artifacts:      artMgr,
 		WakeDownstream: a.wakeSchedulerAfterAccept,
 	})
-	return a.accept, nil
+	return a.setService("c4c.accept", mgr).(*acceptance.Manager), nil
 }
 
-func (a *App) onVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) {
+func (a *App) onVerificationPassedForAcceptance(ctx context.Context, ev verification.VerificationCompletedEvent) {
 	if ev.Outcome != store.VerificationPassed && ev.Outcome != store.VerificationWaived {
 		return
 	}

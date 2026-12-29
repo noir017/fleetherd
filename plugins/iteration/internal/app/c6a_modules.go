@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -13,7 +14,17 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
 )
 
+func init() {
+	registerModule("c6a", registerC6aModules)
+}
+
 func registerC6aModules(r *Registry, a *App) {
+	r.UseCapabilities(
+		gatewayplugin.CapabilityTriggersManage,
+		gatewayplugin.CapabilityServicesProvide,
+		gatewayplugin.CapabilitySessionsActions,
+		gatewayplugin.CapabilityEventsSubscribe,
+	)
 	// I13: Schedule source management & gateway trigger event delivery.
 	r.Register("iteration.schedule.upsert", a.handleScheduleUpsert)
 	r.Register("iteration.schedule.get", a.handleScheduleGet)
@@ -31,6 +42,34 @@ func registerC6aModules(r *Registry, a *App) {
 	r.Register("iteration.external.submit", a.handleExternalSubmit)
 	r.Register("iteration.external.deliveries", a.handleExternalDeliveries)
 	r.Register(gatewayplugin.MethodServicesInvoke, a.handleServiceInvoke)
+	r.RegisterSessionAction(sources.SessionActionTasksSubmit, a.handleC6aSessionCall)
+	r.RegisterEventSource(
+		gatewayplugin.TriggersEventSource,
+		gatewayplugin.CapabilityEventsSubscribe,
+		gatewayplugin.CapabilityTriggersManage,
+	)
+	r.RegisterEventHandler("c6a.schedule.triggers", gatewayplugin.TriggersEventSource, OrderEventFallback, a.handleC6aTriggerEvent)
+}
+
+func (a *App) handleC6aTriggerEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
+	if ev.Type != gatewayplugin.TriggerEventFired {
+		return false, nil
+	}
+	var data gatewayplugin.TriggerFiredEventData
+	if err := json.Unmarshal(ev.Data, &data); err != nil {
+		return false, nil
+	}
+	if strings.HasPrefix(data.Key, "recovery:") {
+		return false, nil
+	}
+	schedMgr, err := a.scheduleManager()
+	if err != nil {
+		return false, err
+	}
+	if _, err := schedMgr.HandleTriggerFired(ctx, data); err != nil {
+		return false, nil
+	}
+	return true, nil
 }
 
 func mapC6aError(err error) error {

@@ -293,6 +293,10 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 
 		attemptNo := task.CurrentAttempt
 		if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
+			if task.CurrentAttempt > fresh.Run.AttemptNo {
+				return fmt.Errorf("%w: task moved to newer attempt #%d (verified attempt #%d)",
+					ErrStaleAcceptance, task.CurrentAttempt, fresh.Run.AttemptNo)
+			}
 			attemptNo = fresh.Run.AttemptNo
 		}
 		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)

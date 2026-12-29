@@ -1,0 +1,10 @@
+method iteration.memory.archive
+method iteration.memory.context
+method iteration.memory.delete
+method iteration.memory.get
+method iteration.memory.list
+method iteration.memory.purge
+method iteration.memory.put
+method iteration.memory.restore
+method iteration.memory.revisions
+method iteration.memory.search

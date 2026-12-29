@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -10,7 +11,9 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -220,5 +223,261 @@ func TestC4cEndToEndSelectiveBlockingAndAutoWake(t *testing.T) {
 	}
 	if schedStatusAny.(scheduler.QueueStatus).ActiveCount != 2 {
 		t.Fatalf("expected T3 and T4 active claims persisted, got %+v", schedStatusAny)
+	}
+}
+
+// TestC5aHandoffVerificationAcceptanceAndC3cDownstreamDispatch verifies the full cross-package chain:
+//   - C3c dispatches T1 (attempt #1 on worker-a), which fails with quota limit
+//   - C5a hands off T1 to worker-b (attempt #2), updating task.CurrentAttempt and dispatch claim
+//   - worker-b completes attempt #2 with its own artifact -> C4a starts verification bound to attempt #2
+//   - reviewer-a fails with quota limit -> C5a hands off verification to reviewer-b (verification #2, attempt #2)
+//   - reviewer-b passes verification -> C4a OnCompleted routes into C4c acceptance
+//   - C4c binds acceptance to the final attempt (#2) and its artifact, auto-accepts T1, and wakes C3c to dispatch T2
+func TestC5aHandoffVerificationAcceptanceAndC3cDownstreamDispatch(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	a := New(Options{DataDirOverride: dataDir})
+	if err := a.initStorage(ctx, dataDir); err != nil {
+		t.Fatalf("initStorage: %v", err)
+	}
+	defer func() { _ = a.closeStorage() }()
+
+	topics := &fakeC3cTopics{}
+	a.mu.Lock()
+	a.topics = topics
+	a.mu.Unlock()
+
+	reg := NewRegistry()
+	registerModules(reg, a)
+	handlers := reg.Handlers()
+
+	st, err := a.Store()
+	if err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+	iterID := "iter-c5a-c4a-c4c-c3c"
+	if _, err := st.CreateIteration(ctx, domain.Iteration{
+		ID:               iterID,
+		Title:            "C5a->C4a->C4c->C3c chain",
+		Status:           domain.IterationRunning,
+		MaxConcurrency:   2,
+		VerificationMode: domain.VerifyAll,
+	}, "evt-iter", "human:owner"); err != nil {
+		t.Fatalf("create iteration: %v", err)
+	}
+	if err := st.SaveRoleCandidates(ctx, iterID, roles.Flatten(roles.Config{
+		Worker: []domain.RoleCandidate{
+			{AgentID: "worker-a"},
+			{AgentID: "worker-b"},
+		},
+		Reviewer: []domain.RoleCandidate{
+			{AgentID: "reviewer-a"},
+			{AgentID: "reviewer-b"},
+		},
+	})); err != nil {
+		t.Fatalf("save roles: %v", err)
+	}
+
+	for _, tk := range []domain.Task{
+		{IterationID: iterID, ID: "T1", Title: "Upstream handed-off task", Kind: domain.TaskKindComplete, Source: domain.SourceManual, Status: domain.TaskQueued, Priority: 10},
+		{IterationID: iterID, ID: "T2", Title: "Downstream task", Kind: domain.TaskKindComplete, Source: domain.SourceManual, Status: domain.TaskQueued, Priority: 5},
+	} {
+		if _, _, err := st.CreateTask(ctx, tk, "evt-"+tk.ID, "human:owner"); err != nil {
+			t.Fatalf("create %s: %v", tk.ID, err)
+		}
+	}
+	if _, err := dag.ApplyUpdate(ctx, st, iterID, dag.GraphUpdate{
+		Add: []dag.EdgeInput{{TaskID: "T2", DependsOnTaskID: "T1"}},
+	}, "evt-deps", "human:owner"); err != nil {
+		t.Fatalf("apply deps: %v", err)
+	}
+	pr := planreview.NewManager(st)
+	prop, err := pr.ProposeVersion(ctx, planreview.ProposeInput{IterationID: iterID, CreatedBy: "human:owner"})
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if _, err := pr.ApproveVersion(ctx, planreview.DecideInput{IterationID: iterID, VersionNo: prop.Version.VersionNo, HumanActor: "human:owner"}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	cfgRaw, _ := json.Marshal(store.DispatchConfig{
+		IterationID: iterID,
+		Cwd:         "/tmp/repo",
+		GrantID:     "grant-1",
+		ScopeID:     "scope-1",
+	})
+	if _, err := handlers["iteration.scheduler.config.set"](ctx, cfgRaw); err != nil {
+		t.Fatalf("scheduler config.set: %v", err)
+	}
+
+	// 1. C3c dispatches T1 -> attempt #1 on worker-a.
+	wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: iterID, Reason: "initial"})
+	wakeOut, err := handlers["iteration.scheduler.wake"](ctx, wakeRaw)
+	if err != nil {
+		t.Fatalf("initial wake: %v", err)
+	}
+	if len(wakeOut.(scheduler.WakeResult).Dispatched) != 1 {
+		t.Fatalf("expected T1 dispatched, got %+v", wakeOut)
+	}
+	if _, err := st.InsertArtifact(ctx, store.TaskArtifact{
+		RefID:       "art-attempt-1",
+		IterationID: iterID,
+		TaskID:      "T1",
+		AttemptNo:   1,
+		Kind:        "file",
+		RelPath:     "old.txt",
+		Digest:      "sha256:old-attempt-1",
+		Status:      store.ArtifactStatusVerified,
+	}); err != nil {
+		t.Fatalf("insert attempt #1 artifact: %v", err)
+	}
+
+	// 2. worker-a hits quota limit -> C5a hands off T1 to worker-b (attempt #2).
+	failRaw, _ := json.Marshal(map[string]any{
+		"iterationId": iterID,
+		"taskId":      "T1",
+		"attemptNo":   1,
+		"agentId":     "worker-a",
+		"cwd":         "/tmp/repo",
+		"signal": map[string]any{
+			"turnFailureReason": "limit",
+			"errorMessage":      "quota exceeded",
+		},
+	})
+	failOut, err := handlers["iteration.recovery.handle-failure"](ctx, failRaw)
+	if err != nil {
+		t.Fatalf("recovery.handle-failure: %v", err)
+	}
+	failRes := failOut.(*recovery.HandleFailureResult)
+	if failRes.Action != "handoff" || failRes.Dispatched == nil || failRes.Dispatched.AttemptNo != 2 {
+		t.Fatalf("expected handoff to attempt #2, got %+v", failRes)
+	}
+	attempt2Topic := failRes.Dispatched.TopicID
+
+	// worker-b registers attempt #2's artifact and submits result -> T1 moves to verifying.
+	if _, err := st.InsertArtifact(ctx, store.TaskArtifact{
+		RefID:       "art-attempt-2",
+		IterationID: iterID,
+		TaskID:      "T1",
+		AttemptNo:   2,
+		Kind:        "file",
+		RelPath:     "final.txt",
+		Digest:      "sha256:final-attempt-2",
+		Status:      store.ArtifactStatusVerified,
+	}); err != nil {
+		t.Fatalf("insert attempt #2 artifact: %v", err)
+	}
+	submitWorker2, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+		Action: execution.SubmitResultActionID,
+		Params: json.RawMessage(`{"status":"succeeded","summary":"completed by worker-b"}`),
+		Context: gatewayplugin.SessionActionContext{
+			Platform:     "web",
+			Conversation: attempt2Topic,
+			Agent:        "worker-b",
+			Session:      "s-w2",
+			Turn:         1,
+		},
+	})
+	if _, err := handlers[gatewayplugin.MethodSessionsCall](ctx, submitWorker2); err != nil {
+		t.Fatalf("worker-b submit_result: %v", err)
+	}
+	t1, _ := st.GetTask(ctx, iterID, "T1")
+	if t1.Status != domain.TaskVerifying || t1.CurrentAttempt != 2 {
+		t.Fatalf("expected T1 verifying at attempt #2, got status=%s attempt=%d", t1.Status, t1.CurrentAttempt)
+	}
+	t2, _ := st.GetTask(ctx, iterID, "T2")
+	if t2.Status != domain.TaskQueued {
+		t.Fatalf("expected T2 still queued before acceptance, got %s", t2.Status)
+	}
+
+	// 3. C4a starts verification (defaults to latest attempt #2) on reviewer-a.
+	startVRaw, _ := json.Marshal(verification.StartVerificationRequest{
+		IterationID:         iterID,
+		TaskID:              "T1",
+		Cwd:                 "/tmp/repo",
+		GrantID:             "grant-1",
+		ScopeID:             "scope-1",
+		SkipArtifactRecheck: true,
+	})
+	v1Out, err := handlers["iteration.verification.start"](ctx, startVRaw)
+	if err != nil {
+		t.Fatalf("verification.start: %v", err)
+	}
+	v1Run := v1Out.(*verification.StartVerificationResult).Run
+	if v1Run.AttemptNo != 2 || v1Run.AgentID != "reviewer-a" {
+		t.Fatalf("expected verification #1 on reviewer-a for attempt #2, got %+v", v1Run)
+	}
+
+	// reviewer-a fails with quota limit -> C5a hands off verification to reviewer-b (verification #2, attempt #2).
+	turnFailData, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
+		TopicID:       v1Run.TopicID,
+		TurnID:        "turn-rv1",
+		Status:        gatewayplugin.TopicTurnStatusFailed,
+		FailureReason: "limit",
+		Error:         "quota exceeded",
+	})
+	vMgr, err := a.VerificationManager()
+	if err != nil {
+		t.Fatalf("VerificationManager: %v", err)
+	}
+	if err := vMgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
+		ID:     "ev-rv1-fail",
+		Source: gatewayplugin.EventSourceGatewayTopics,
+		Type:   gatewayplugin.EventTopicTurnEnded,
+		Object: v1Run.TopicID,
+		Data:   turnFailData,
+	}); err != nil {
+		t.Fatalf("HandleTopicEvent reviewer-a fail: %v", err)
+	}
+	runs, err := vMgr.ListRuns(ctx, iterID, "T1")
+	if err != nil || len(runs) != 2 || runs[1].AgentID != "reviewer-b" || runs[1].AttemptNo != 2 {
+		t.Fatalf("expected reviewer-b failover verification #2 for attempt #2, got %+v err=%v", runs, err)
+	}
+
+	// 4. reviewer-b passes verification -> C4a OnCompleted -> C4c acceptance -> C3c wakes downstream T2.
+	verdictRaw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+		Action: verification.SubmitVerificationActionID,
+		Params: json.RawMessage(`{
+			"verdict":"pass",
+			"summary":"Verified attempt #2 output",
+			"evidence":[{"kind":"test_result","command":"go test","exitCode":0,"summary":"ok"}]
+		}`),
+		Context: gatewayplugin.SessionActionContext{
+			Platform:     "web",
+			Conversation: runs[1].TopicID,
+			Agent:        "reviewer-b",
+			Session:      "s-r2",
+			Turn:         1,
+		},
+	})
+	if _, err := handlers[gatewayplugin.MethodSessionsCall](ctx, verdictRaw); err != nil {
+		t.Fatalf("reviewer-b submit_verdict: %v", err)
+	}
+
+	// Assert T1 is accepted on attempt #2 / verification #2 with attempt #2's artifact only.
+	t1, _ = st.GetTask(ctx, iterID, "T1")
+	if t1.Status != domain.TaskAccepted {
+		t.Fatalf("expected T1 accepted after verification pass, got %s", t1.Status)
+	}
+	recAny, err := handlers["iteration.acceptance.get"](ctx, json.RawMessage(`{"iterationId":"`+iterID+`","taskId":"T1"}`))
+	if err != nil {
+		t.Fatalf("acceptance.get: %v", err)
+	}
+	rec := recAny.(store.AcceptanceRecord)
+	if rec.Status != store.AcceptanceStatusAccepted || rec.AttemptNo != 2 || rec.VerificationNo != 2 {
+		t.Fatalf("expected accepted record bound to attempt #2 / verification #2, got %+v", rec)
+	}
+	if !strings.Contains(rec.ArtifactSnapshotJSON, "art-attempt-2") || strings.Contains(rec.ArtifactSnapshotJSON, "art-attempt-1") {
+		t.Fatalf("expected acceptance snapshot to bind only final attempt #2 artifact, got %s", rec.ArtifactSnapshotJSON)
+	}
+
+	// Assert C3c immediately dispatched downstream T2.
+	t2, _ = st.GetTask(ctx, iterID, "T2")
+	if t2.Status != domain.TaskRunning {
+		t.Fatalf("expected downstream T2 immediately dispatched and running, got %s", t2.Status)
+	}
+	claims, err := st.ListActiveDispatchClaims(ctx, iterID)
+	if err != nil || len(claims) != 1 || claims[0].TaskID != "T2" {
+		t.Fatalf("expected 1 active C3c dispatch claim for T2, got %+v err=%v", claims, err)
 	}
 }
