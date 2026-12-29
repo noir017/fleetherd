@@ -412,6 +412,7 @@ export class Daemon {
                 pluginDisplayName,
                 clock,
                 isUserAllowed,
+                onLog: (line) => console.log(line),
               }),
           }
         : {}),
