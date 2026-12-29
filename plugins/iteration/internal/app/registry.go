@@ -42,6 +42,7 @@ func (r *Registry) Handlers() map[string]gatewayplugin.Handler {
 func registerModules(r *Registry, a *App) {
 	r.Register("iteration.info", a.handleInfo)
 	registerC2Modules(r, a)
+	registerC8bModules(r, a)
 }
 
 func (a *App) handleInfo(ctx context.Context, _ json.RawMessage) (any, error) {
