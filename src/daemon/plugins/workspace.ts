@@ -910,11 +910,38 @@ export class PluginWorkspaceService {
     }
     await this.validateGitArgs(handle, ws, cwd, raw.args, effectiveGrantId);
 
-    const argv = ['git', '-c', 'core.hooksPath=/dev/null', ...raw.args];
     const runEnv =
       handle.host === 'local'
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
+    const extraGitArgs: string[] = [];
+    const subcommand = raw.args[0];
+    if (
+      subcommand === 'merge' ||
+      subcommand === 'commit' ||
+      subcommand === 'cherry-pick' ||
+      subcommand === 'revert'
+    ) {
+      const [nameRes, emailRes] = await Promise.all([
+        ws.run(['git', 'config', '--get', 'user.name'], {
+          cwd,
+          timeoutMs: 5000,
+          ...(runEnv ? { env: runEnv } : {}),
+        }),
+        ws.run(['git', 'config', '--get', 'user.email'], {
+          cwd,
+          timeoutMs: 5000,
+          ...(runEnv ? { env: runEnv } : {}),
+        }),
+      ]);
+      if (nameRes.code !== 0 || !nameRes.output.toString('utf8').trim()) {
+        extraGitArgs.push('-c', 'user.name=fleetherd');
+      }
+      if (emailRes.code !== 0 || !emailRes.output.toString('utf8').trim()) {
+        extraGitArgs.push('-c', 'user.email=fleetherd@local');
+      }
+    }
+    const argv = ['git', '-c', 'core.hooksPath=/dev/null', ...extraGitArgs, ...raw.args];
     const res = await ws.run(argv, {
       cwd,
       timeoutMs: raw.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
