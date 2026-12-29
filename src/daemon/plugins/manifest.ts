@@ -17,6 +17,7 @@ export const CAPABILITY_NAME_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SETTING_KEY_RE = /^[a-z][a-z0-9._-]{0,63}$/;
 export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SERVICE_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const SESSION_ACTION_ID_RE = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
 
@@ -506,6 +507,17 @@ export const GatewayPluginServiceActionSchema = z
   })
   .strict();
 
+const SessionActionIdSchema = z
+  .string()
+  .regex(SESSION_ACTION_ID_RE, 'session action id must be lowercase dot-separated segments');
+
+export const GatewayPluginSessionActionSchema = z
+  .object({
+    id: SessionActionIdSchema,
+    title: z.string().min(1),
+  })
+  .strict();
+
 export const GatewayPluginServiceEventSchema = z
   .object({
     id: ServiceIdSchema,
@@ -588,6 +600,10 @@ const ContributesSchema = z
         }
       })
       .optional(),
+    sessionActions: z
+      .array(GatewayPluginSessionActionSchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'session action id', ctx))
+      .optional(),
   })
   .strict();
 
@@ -629,6 +645,7 @@ export type GatewayPluginSetting = z.infer<typeof GatewayPluginSettingSchema>;
 export type GatewayPluginListField = z.infer<typeof GatewayPluginListFieldSchema>;
 export type GatewayPluginListSetting = z.infer<typeof ListSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
+export type GatewayPluginSessionAction = z.infer<typeof GatewayPluginSessionActionSchema>;
 export type GatewayPluginServiceAction = z.infer<typeof GatewayPluginServiceActionSchema>;
 export type GatewayPluginServiceEvent = z.infer<typeof GatewayPluginServiceEventSchema>;
 export type GatewayPluginServiceProvide = z.infer<typeof GatewayPluginServiceProvideSchema>;

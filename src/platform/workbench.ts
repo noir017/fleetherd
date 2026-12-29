@@ -1504,6 +1504,7 @@ export interface WorkbenchHost {
   useScheduleLookup: (lookup: (ref: ConversationRef) => boolean) => void;
   /** Told of each quiet topic the page cleared away to make room: nobody ever spoke there, so its conversation can go too. */
   useQuietGone?: (gone: (ref: ConversationRef) => void) => void;
+  useTopicDeleted?: (deleted: (ref: ConversationRef) => void) => void;
   useSchedulePanel: (panel: SchedulePanel) => void;
   useIteratePanel?: (panel: IteratePanel) => void;
   /** Gateway plugin status, logs, and settings panel (security invariant 12). */

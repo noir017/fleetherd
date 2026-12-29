@@ -1324,6 +1324,7 @@ export class ConversationRegistry {
       putSetupBack();
     }
     if (!opts?.keepRewindMarkers) this.clearRewindMarkers(id);
+    this.hooks?.onConversationEnded?.(id);
   }
 
   private clearRewindMarkers(id: ConversationId): void {
