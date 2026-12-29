@@ -833,6 +833,12 @@ func (s *Store) DeleteIterationTx(
 		}
 		return nil
 	})
+	if err == nil && deleted {
+		// Scrub deleted rows (e.g. session_openings containing injected memory) from SQLite pages and WAL.
+		_, _ = s.db.ExecContext(ctx, `PRAGMA secure_delete = ON`)
+		_, _ = s.db.ExecContext(ctx, `VACUUM`)
+		_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
 	return deleted, err
 }
 
