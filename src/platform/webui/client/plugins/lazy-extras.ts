@@ -728,6 +728,10 @@ export function createLazyGatewayPluginsPlugin(loader: ExtrasLoader, deps?: Gate
         kind: 'gateway-plugin',
         title: (input) => stringField(input, 'name') ?? stringField(input, 'id') ?? tr('gwPlugins.title'),
       },
+      {
+        kind: 'gateway-plugin-view',
+        title: (input) => stringField(input, 'title') ?? stringField(input, 'view') ?? tr('gwPlugins.title'),
+      },
     ],
     commands: [{ id: 'gateway-plugins.refresh', title: tr('gwPlugins.refresh') }],
     onActivateShell(ctx) {

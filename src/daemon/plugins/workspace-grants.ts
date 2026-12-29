@@ -20,6 +20,8 @@ export interface WorkspaceScopeGrant {
   readonly scopeId?: string;
   readonly host: string;
   readonly roots: readonly string[];
+  readonly agents?: readonly string[];
+  readonly purposes?: readonly string[];
   readonly commandHashes: {
     readonly prepare: readonly string[];
     readonly check: readonly string[];
@@ -47,9 +49,35 @@ export interface WorkspaceScopeGrantInput {
   readonly pluginId: string;
   readonly scopeId?: string;
   readonly host: string;
-  readonly roots: readonly string[];
+  readonly roots?: readonly string[];
+  readonly agents?: readonly string[];
+  readonly purposes?: readonly string[];
   readonly commands?: WorkspaceScopeCommands;
 }
+
+export type WorkSessionGrantRejectReason =
+  | 'grant_not_found'
+  | 'grant_plugin_mismatch'
+  | 'grant_revoked'
+  | 'grant_scope_mismatch'
+  | 'agent_not_granted'
+  | 'purpose_not_granted'
+  | 'cwd_out_of_scope';
+
+export interface WorkSessionGrantCheckInput {
+  readonly pluginId: string;
+  readonly grantId: string;
+  readonly scopeId?: string;
+  readonly agentId: string;
+  readonly purpose?: string;
+  readonly host?: string;
+  readonly cwd?: string;
+  readonly P: typeof path.posix;
+}
+
+export type WorkSessionGrantCheckResult =
+  | { readonly ok: true; readonly grant: WorkspaceScopeGrant }
+  | { readonly ok: false; readonly reason: WorkSessionGrantRejectReason; readonly message: string };
 
 export interface WorkspaceDeployGrantInput {
   readonly grantId?: string;
@@ -87,6 +115,7 @@ export class PluginWorkspaceGrantStore {
   private readonly clock: () => number;
   private readonly scopes = new Map<string, WorkspaceScopeGrant>();
   private readonly deploys = new Map<string, WorkspaceDeployGrant>();
+  private readonly revokeListeners = new Set<(grant: WorkspaceScopeGrant) => void>();
 
   constructor(opts: { readonly baseDir: string; readonly clock: () => number }) {
     this.filePath = path.join(opts.baseDir, 'plugin-data', '_workspace', 'grants.json');
@@ -101,9 +130,15 @@ export class PluginWorkspaceGrantStore {
     const now = this.clock();
     const grantId = input.grantId ?? `grant_${randomUUID()}`;
     const existing = this.scopes.get(grantId);
-    const roots = uniqueStrings(input.roots.map((r) => normalizeRoot(input.host, r)));
-    if (roots.length === 0) {
+    const rawRoots = input.roots ?? [];
+    const roots = uniqueStrings(rawRoots.map((r) => normalizeRoot(input.host, r)));
+    const agents = uniqueStrings(input.agents ?? []);
+    const purposes = uniqueStrings(input.purposes ?? []);
+    if (roots.length === 0 && agents.length === 0) {
       throw new Error('approveScopeGrant requires at least one root');
+    }
+    if (agents.length > 0 && purposes.length === 0) {
+      throw new Error('approveScopeGrant requires at least one purpose when agents are granted');
     }
     const grant: WorkspaceScopeGrant = {
       grantId,
@@ -111,6 +146,8 @@ export class PluginWorkspaceGrantStore {
       ...(input.scopeId ? { scopeId: input.scopeId } : {}),
       host: input.host,
       roots,
+      ...(agents.length > 0 ? { agents } : {}),
+      ...(purposes.length > 0 ? { purposes } : {}),
       commandHashes: {
         prepare: hashList(input.commands?.prepare),
         check: hashList(input.commands?.check),
@@ -183,8 +220,17 @@ export class PluginWorkspaceGrantStore {
     const scope = this.scopes.get(grantId);
     if (scope) {
       if (scope.revokedAt === undefined) {
-        this.scopes.set(grantId, { ...scope, revokedAt: this.clock(), updatedAt: this.clock() });
+        const now = this.clock();
+        const revoked: WorkspaceScopeGrant = { ...scope, revokedAt: now, updatedAt: now };
+        this.scopes.set(grantId, revoked);
         this.saveToDisk();
+        for (const listener of this.revokeListeners) {
+          try {
+            listener(revoked);
+          } catch {
+            // Listener errors must never undo a revocation.
+          }
+        }
       }
       return true;
     }
@@ -206,6 +252,69 @@ export class PluginWorkspaceGrantStore {
   listScopeGrants(pluginId?: string): readonly WorkspaceScopeGrant[] {
     const all = [...this.scopes.values()];
     return pluginId ? all.filter((g) => g.pluginId === pluginId) : all;
+  }
+
+  onRevoke(listener: (grant: WorkspaceScopeGrant) => void): () => void {
+    this.revokeListeners.add(listener);
+    return () => {
+      this.revokeListeners.delete(listener);
+    };
+  }
+
+  checkWorkSessionGrant(input: WorkSessionGrantCheckInput): WorkSessionGrantCheckResult {
+    const grant = this.scopes.get(input.grantId);
+    if (!grant) {
+      return { ok: false, reason: 'grant_not_found', message: `scope grant "${input.grantId}" not found` };
+    }
+    if (grant.pluginId !== input.pluginId) {
+      return {
+        ok: false,
+        reason: 'grant_plugin_mismatch',
+        message: `scope grant "${input.grantId}" does not belong to plugin "${input.pluginId}"`,
+      };
+    }
+    if (grant.revokedAt !== undefined) {
+      return { ok: false, reason: 'grant_revoked', message: `scope grant "${input.grantId}" has been revoked` };
+    }
+    if ((grant.scopeId ?? undefined) !== (input.scopeId ?? undefined)) {
+      return {
+        ok: false,
+        reason: 'grant_scope_mismatch',
+        message: `scope grant "${input.grantId}" is bound to a different work scope`,
+      };
+    }
+    if (!grant.agents?.includes(input.agentId)) {
+      return {
+        ok: false,
+        reason: 'agent_not_granted',
+        message: `agent "${input.agentId}" is not covered by scope grant "${input.grantId}"`,
+      };
+    }
+    if (!input.purpose || !grant.purposes?.includes(input.purpose)) {
+      return {
+        ok: false,
+        reason: 'purpose_not_granted',
+        message: `purpose "${input.purpose ?? ''}" is not covered by scope grant "${input.grantId}"`,
+      };
+    }
+    if (input.cwd) {
+      const reqHost = input.host ?? 'local';
+      if (reqHost !== grant.host) {
+        return {
+          ok: false,
+          reason: 'grant_scope_mismatch',
+          message: `host "${reqHost}" does not match scope grant "${input.grantId}"`,
+        };
+      }
+      if (grant.roots.length === 0 || !coversRoot(input.cwd, grant.roots, input.P)) {
+        return {
+          ok: false,
+          reason: 'cwd_out_of_scope',
+          message: `directory "${input.cwd}" is outside approved scope grant "${input.grantId}"`,
+        };
+      }
+    }
+    return { ok: true, grant };
   }
 
   addSingleCommandGrant(input: {
@@ -477,14 +586,25 @@ export class PluginWorkspaceGrantStore {
     try {
       const parsed = JSON.parse(raw) as Partial<PersistedGrantsFile>;
       if (parsed.version !== 1) return;
-      for (const s of parsed.scopes ?? []) {
-        if (s?.grantId && s.pluginId && s.host) this.scopes.set(s.grantId, s);
-      }
+      this.restoreScopes(parsed.scopes ?? []);
       for (const d of parsed.deploys ?? []) {
         if (d?.grantId && d.pluginId && d.host) this.deploys.set(d.grantId, d);
       }
     } catch {
       // Corrupt grant file fails closed (empty grants) rather than crashing daemon startup.
+    }
+  }
+
+  private restoreScopes(scopes: readonly WorkspaceScopeGrant[]): void {
+    for (const s of scopes) {
+      if (!s?.grantId || !s.pluginId || !s.host || s.approvedBy !== 'human') continue;
+      const agents = Array.isArray(s.agents) ? uniqueStrings(s.agents.filter((a): a is string => typeof a === 'string')) : [];
+      const purposes = Array.isArray(s.purposes) ? uniqueStrings(s.purposes.filter((p): p is string => typeof p === 'string')) : [];
+      this.scopes.set(s.grantId, {
+        ...s,
+        ...(agents.length > 0 ? { agents } : {}),
+        ...(purposes.length > 0 ? { purposes } : {}),
+      });
     }
   }
 

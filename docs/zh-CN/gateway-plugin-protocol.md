@@ -391,3 +391,24 @@
 - **会话结束事件（`gateway.conversations`）**：声明了 `sessionActions` 的插件可订阅 `source: "gateway.conversations"`（`conversation.ended` / `conversation.deleted`），且仅会收到曾调用过自己的会话事件。
 - **可选 MCP 工具（`contributes.tools`）**：每条 `{ name, description, action, inputSchema }` 必须绑定已声明的 `sessionActions`（`name` 匹配 `/^[a-z][a-z0-9_]{0,63}$/`，`description` ≤ 500 字符，`inputSchema` 仅允许顶层 `object` 与基础类型属性）。`fleetherd mcp` 在 `tools/list` 时以 `3_000` ms 超时查询运行中插件工具、以 `<plugin>_<tool>` 暴露且不加 `_meta["anthropic/alwaysLoad"]`，调用时校验参数并走 `sessions.call`，文本结果上限 `64 KiB` UTF-8。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../../protocol/gateway-plugins/v1/payloads/sessions-call.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
+
+## 19. 隔离视图：`views.asset`、`views.open`、`views.close`、`views.call` 与 `ui.emit`
+
+获得 `ui.views` 能力的插件可在 `manifest.json` 的 `contributes.views` 中声明沙箱视图数组 `[{ id, title, place: "page" | "topic" }]`。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `views.asset` | 网关 → 插件 | `{ view, part: "html" \| "js" \| "css", offset }` | `{ text, next? }` |
+| `views.open` | 网关 → 插件 | `{ instance, view, params?, context: { operator, topic?, view } }` | `{ ok?: boolean }` |
+| `views.close` | 网关 → 插件（通知） | `{ instance, view, reason }` | — |
+| `views.call` | 网关 → 插件 | `{ instance, view, method, params?, context: { operator, actor, pluginId, topic?, view } }` | 任意 JSON 值（不超过 1 MiB 减信封） |
+| `ui.emit` | 插件 → 网关 | `{ instance?, view?, event, data? }` | `{ delivered: number }` |
+
+- **资源拉取与校验**：`views.asset` 单片 UTF-8 字节上限为 `256 KiB`，单个视图的 `html + js + css` 总计上限为 `5 MiB`；末片省略 `next`，非末片 `next` 必须严格大于 `offset`。脚本中包含 `</script` 或样式中包含 `</style`（忽略大小写）会被拒绝。拼装后的文档会缓存，直到插件重启、停止、停用或版本变化时失效。
+- **会话绑定与隔离**：`POST /api/gateway-plugins/views/open` 生成 32 字节随机十六进制 `instance` 并绑定发起打开的登录会话。`GET /plugin-view/<instance>` 对未登录、其他会话、已登出或超过 10 分钟无心跳（`POST /api/gateway-plugins/views/heartbeat`）的实例一律返回与不存在完全相同的 `404`。响应头固定携带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与严格 CSP（`script-src 'sha256-...'` 或 `'none'`、`sandbox allow-scripts allow-forms`）。
+- **有界 `MessageChannel` 桥接与双向通信**：iframe 加载完成后，WebUI 宿主创建 `MessageChannel` 并通过 `postMessage`（`type: "init"`，校验 `event.source === iframe.contentWindow`）移交 `port2`，后续所有消息仅走该端口。
+  - iframe → 宿主消息类型：`call`、`cancel`、`ready`、`close`、`openSettings`；未知类型直接丢弃并仅记一次警告日志。
+  - 宿主 → iframe 消息类型：`init`、`callResult`、`event`、`missedEvents`。
+  - `POST /api/gateway-plugins/views/call` 校验实例归属当前登录会话，单窗口在途上限 `32`（超出返回 `429`），默认/最长超时 `30s`，消息体上限 `1 MiB` 减信封（`1044480` 字节，超出返回 `413`），随后向插件转发 `views.call` 并附带网关签发的 `context`。取消或关闭实例会中止在途调用并向插件发送 `protocol.cancel`。审计日志仅记录插件、视图、方法、结果与耗时，绝不记录 `params` 或 `result`。
+  - `ui.emit` 可按单个 `instance` 或 `view` 全部打开实例定向推送，复用现有 WebUI SSE 连接但仅投递给实例所属登录会话。SSE 重连后会向视图发送 `missedEvents`；插件重启会作废旧实例，恢复为 `running` 时宿主自动重开一次。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/views.json`](../../protocol/gateway-plugins/v1/payloads/views.json)。

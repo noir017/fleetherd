@@ -656,7 +656,11 @@ describe('PluginEventBus & events.subscribe capability (A12)', () => {
 
   it('registers only built-in event sources in the formal gateway supervisor and returns a clear unknown_source error', async () => {
     const supervisor = new GatewayPluginSupervisor();
-    expect(supervisor.events().listSources()).toEqual(['gateway.conversations', 'gateway.services']);
+    expect(supervisor.events().listSources()).toEqual([
+      'gateway.conversations',
+      'gateway.services',
+      'gateway.triggers',
+    ]);
 
     const plugin = await createFakePlugin(supervisor.events(), 'plugin-formal');
     const subRes = await plugin.callRaw(EVENTS_METHODS.subscribe, { source: 'topics' });

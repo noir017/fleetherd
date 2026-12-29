@@ -5,6 +5,7 @@ import type {
   GatewayPluginListItem,
   GatewayPluginLogEntry,
   GatewayPluginServicesView,
+  GatewayPluginViewSummary,
 } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
@@ -15,12 +16,14 @@ import { GATEWAY_PLUGIN_LOG_LIMIT, renderLogsSection } from './logs-section.js';
 import { renderSettingsSection, SettingsDraftModel, type SettingDraftValue } from './settings-form.js';
 import type { GatewayPluginSaveOutcome, GatewayPluginsStore } from './store.js';
 import {
+  GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
   parseGatewayPluginEditorInput,
   type GatewayPluginPageSection,
   type GatewayPluginPanelComponent,
   type GatewayPluginPanelInitContext,
   type GatewayPluginsPluginDeps,
 } from './types.js';
+import type { PluginContext } from '../../plugins/api.js';
 import { stateLabel, stateTone } from './view.js';
 
 function formatRetryText(nextRetryAt: number | undefined, nowMs: number): string | null {
@@ -101,6 +104,41 @@ function renderServicesSection(services: GatewayPluginServicesView | undefined):
   </section>`;
 }
 
+function renderViewsSection(
+  plugin: GatewayPluginListItem,
+  onOpenView: (view: GatewayPluginViewSummary) => void,
+): TemplateResult | typeof nothing {
+  const views = plugin.views;
+  if (!views || views.length === 0) return nothing;
+  const canOpen = plugin.state === 'running' && plugin.capabilities.granted.includes('ui.views');
+  const missingCap = !plugin.capabilities.granted.includes('ui.views');
+
+  return html`<section class="fh-gwp-block" data-gwp-section="views">
+    <h3 class="fh-gwp-block-title">${tr('gwPlugins.viewsTitle')}</h3>
+    ${missingCap ? html`<p class="fh-gwp-muted">${tr('gwPlugins.viewMissingCapability')}</p>` : nothing}
+    <div class="fh-gwp-views-list">
+      ${views.map(
+        (v) => html`<div class="fh-gwp-view-row" data-gwp-view-item=${v.id}>
+          <div class="fh-gwp-view-row-info">
+            <span class="fh-gwp-view-row-title">${v.title}</span>
+            <span class="fh-gwp-meta-id">${v.id}</span>
+            ${renderTag({ label: tr(`gwPlugins.viewPlace.${v.place}`), tone: 'neutral' })}
+          </div>
+          ${v.place === 'page'
+            ? html`<button
+                type="button"
+                class="fh-btn fh-btn--secondary"
+                data-gwp-view-open=${v.id}
+                ?disabled=${!canOpen}
+                @click=${() => onOpenView(v)}
+              >${tr('gwPlugins.viewOpen')}</button>`
+            : nothing}
+        </div>`,
+      )}
+    </div>
+  </section>`;
+}
+
 function renderPluginHeader(plugin: GatewayPluginListItem, nowMs: number, onRefresh: () => void): TemplateResult {
   const tone = stateTone(plugin.state, plugin.needsAttention);
   const retryText = formatRetryText(plugin.nextRetryAt, nowMs);
@@ -166,6 +204,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private readonly _win: Window;
   private readonly _store: GatewayPluginsStore;
   private readonly _deps: GatewayPluginsPluginDeps;
+  private readonly _ctx: PluginContext | null;
   private readonly _extraSections: readonly GatewayPluginPageSection[];
   private readonly _disposables = new DisposableStore();
   private _panelCtx: GatewayPluginPanelInitContext | null = null;
@@ -184,9 +223,10 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private _retryTimer: ReturnType<typeof setInterval> | null = null;
   private _disposed = false;
 
-  constructor(store: GatewayPluginsStore, deps: GatewayPluginsPluginDeps = {}) {
+  constructor(store: GatewayPluginsStore, deps: GatewayPluginsPluginDeps = {}, ctx?: PluginContext) {
     this._store = store;
     this._deps = deps;
+    this._ctx = ctx ?? null;
     this._doc = deps.doc ?? document;
     this._win = deps.win ?? (this._doc.defaultView ?? window);
     this._extraSections = deps.sections ?? [];
@@ -494,6 +534,15 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     void this._handleSave();
   }
 
+  private _handleOpenView(view: GatewayPluginViewSummary): void {
+    if (!this._ctx || !this._pluginId) return;
+    this._ctx.editors.open(
+      GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
+      { plugin: this._pluginId, view: view.id, title: view.title },
+      { id: `${GATEWAY_PLUGIN_VIEW_EDITOR_KIND}:${this._pluginId}:${view.id}` },
+    );
+  }
+
   private _renderExtraSections(detail: GatewayPluginDetail): TemplateResult[] {
     return this._extraSections
       .filter((s) => !s.matches || s.matches(detail.plugin))
@@ -521,6 +570,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     render(
       html`<div class="fh-gwp-editor-inner">
         ${renderPluginHeader(detail.plugin, this._now(), () => void this._refreshLive())}
+        ${renderViewsSection(detail.plugin, (v) => this._handleOpenView(v))}
         ${renderServicesSection(detail.services)}
         ${renderSettingsSection(this._pluginId, this._model, this._saving, {
           onInput: (item, val) => this._handleInput(item, val),
@@ -550,6 +600,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
 export function createGatewayPluginEditor(
   store: GatewayPluginsStore,
   deps: GatewayPluginsPluginDeps = {},
+  ctx?: PluginContext,
 ): GatewayPluginPanelComponent {
-  return new GatewayPluginEditor(store, deps);
+  return new GatewayPluginEditor(store, deps, ctx);
 }

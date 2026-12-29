@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/noir017/fleetherd/sdk/go v0.0.0
+	github.com/noir017/fleetherd/sdk/go/memory v0.0.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -20,3 +21,5 @@ require (
 )
 
 replace github.com/noir017/fleetherd/sdk/go => ../../sdk/go
+
+replace github.com/noir017/fleetherd/sdk/go/memory => ../../sdk/go/memory

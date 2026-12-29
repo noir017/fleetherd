@@ -495,7 +495,6 @@ func (p *Plugin) closeConnection(reason StopReason, err error) RunResult {
 	}
 	p.closed = true
 	p.stopReason = reason
-	shutdownAck := p.shutdownAck
 
 	pendingOut := make([]*outgoingCall, 0, len(p.outgoing))
 	for _, call := range p.outgoing {
@@ -524,6 +523,10 @@ func (p *Plugin) closeConnection(reason StopReason, err error) RunResult {
 	p.startShutdownHook()
 	p.waitShutdownBounded()
 	p.shutdownCancel()
+
+	p.mu.Lock()
+	shutdownAck := p.shutdownAck
+	p.mu.Unlock()
 
 	return RunResult{
 		Reason:               reason,
@@ -665,15 +668,21 @@ func (p *Plugin) runShutdownHook(hook func(context.Context) error) {
 }
 
 func (p *Plugin) waitShutdownBounded() {
+	done := make(chan struct{})
+	go func() {
+		<-p.shutdownDone
+		p.shutdownRespWG.Wait()
+		close(done)
+	}()
 	select {
-	case <-p.shutdownDone:
+	case <-done:
 		return
 	default:
 	}
 	graceTimer := p.clk.NewTimer(p.shutdownGraceTimeout)
 	defer graceTimer.Stop()
 	select {
-	case <-p.shutdownDone:
+	case <-done:
 	case <-graceTimer.C():
 		p.shutdownCancel()
 		p.logfOnExit("shutdown hook grace timeout (%s) exceeded; exiting", p.shutdownGraceTimeout)

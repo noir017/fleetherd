@@ -1008,6 +1008,7 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
     useSchedulePanel: (panel) => room.useSchedulePanel(panel),
     useIteratePanel: (panel) => room.useIteratePanel(panel),
     useGatewayPlugins: (panel) => room.useGatewayPlugins(panel),
+    useGatewayPluginViews: (panel) => room.useGatewayPluginViews(panel),
     gatewayPluginsChanged: () => room.gatewayPluginsChanged(),
     useManagedTopicLookup: (lookup) => room.useManagedTopicLookup(lookup),
     useSkillsPanel: (panel) => room.useSkillsPanel(panel),

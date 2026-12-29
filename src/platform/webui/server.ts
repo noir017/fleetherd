@@ -51,6 +51,7 @@ import type { InstructionsPanel, InstructionsTarget } from '../workbench.js';
 import { ASSET_FILE, loadAssets, type WebAssets } from './assets.js';
 import { SESSION_COOKIE, readCookie, sessionCookie, type WebAuth } from './auth.js';
 import { gatewayPluginRoutes } from './gateway-plugin-routes.js';
+import { gatewayPluginViewRoutes, servePluginViewDocument } from './gateway-plugin-view-routes.js';
 import { ICON_PNG, ICON_SVG, renderManifest } from './manifest.js';
 import { servePage, type BootPluginEntry, type PageAssets } from './page.js';
 import { isPathWithin, pluginMimeType, type LoadedPluginEntry } from './plugins/loader.js';
@@ -439,6 +440,8 @@ interface Req {
   url: URL;
   /** The part of the path a prefix route did not match. */
   rest: string;
+  /** Opaque login session identity for authenticated requests. */
+  sessionKey?: string;
 }
 
 interface Route {
@@ -482,6 +485,17 @@ const OPEN: Route[] = [
     prefix: true,
     only: (rest, ctx) => rest === ctx.assets.app || rest === ctx.assets.boot || rest === ctx.assets.style,
     run: ({ req, res, rest }, ctx) => asset(req, res, ctx, rest),
+  },
+  // Isolated plugin view document: requires login AND the exact session that opened the instance,
+  // answering 404 identically when unauthenticated, wrong session, expired, closed, or unknown.
+  {
+    method: 'GET',
+    path: '/plugin-view/',
+    prefix: true,
+    run: async ({ req, res, rest }, ctx) => {
+      const key = await sessionIdentity(req, ctx);
+      servePluginViewDocument(res, ctx.room.gatewayPluginViews(), rest, key);
+    },
   },
 ];
 
@@ -622,6 +636,7 @@ const GUARDED: Route[] = [
   // Gateway plugin status, logs, and settings (security invariant 12): mounted before
   // `/api/plugins/` so external web UI plugin routes remain last in `GUARDED`.
   ...gatewayPluginRoutes({ send, readBody }),
+  ...gatewayPluginViewRoutes({ send, readBody }),
   // Server-side plugin API routes: strictly namespaced under `/api/plugins/<id>/` behind
   // GUARDED auth + same-origin checks, listed last so plugins can never shadow built-in routes
   // (security invariant 12).
@@ -658,11 +673,12 @@ async function route(req: IncomingMessage, res: ServerResponse, ctx: Ctx): Promi
 
   // One gate for everything else, rather than a check inside each handler, so a route added
   // later is protected by default instead of by remembering.
-  if (!(await admitted(req, ctx))) return send(req, res, 401, { error: 'not signed in' });
+  const sessionKey = await sessionIdentity(req, ctx);
+  if (!sessionKey) return send(req, res, 401, { error: 'not signed in' });
   if ((method === 'POST' || method === 'DELETE') && !sameOrigin(req)) return send(req, res, 403, { error: 'cross-origin request refused' });
 
   const guarded = match(GUARDED, method, url.pathname, ctx);
-  if (guarded) return guarded.route.run({ req, res, url, rest: guarded.rest }, ctx);
+  if (guarded) return guarded.route.run({ req, res, url, rest: guarded.rest, sessionKey }, ctx);
   send(req, res, 404, { error: 'no such route' });
 }
 
@@ -673,12 +689,20 @@ async function route(req: IncomingMessage, res: ServerResponse, ctx: Ctx): Promi
  * fetch — not because it is the stronger of the two. Under SSO there is usually no cookie at
  * all: nobody signed in here, the proxy did it, and every request carries the proof.
  */
-async function admitted(req: IncomingMessage, ctx: Ctx): Promise<boolean> {
-  if (ctx.auth.check(req.headers.cookie)) return true;
-  if (!ctx.sso) return false;
+async function sessionIdentity(req: IncomingMessage, ctx: Ctx): Promise<string | undefined> {
+  const cookieKey = ctx.auth.sessionKey(req.headers.cookie);
+  if (cookieKey) return `cookie:${cookieKey}`;
+  if (!ctx.sso) return undefined;
   const result = await ctx.sso.identify(req);
-  if (!result.ok) noteRefusal(req, ctx, result.reason);
-  return result.ok;
+  if (!result.ok) {
+    noteRefusal(req, ctx, result.reason);
+    return undefined;
+  }
+  return `sso:${result.who}`;
+}
+
+async function admitted(req: IncomingMessage, ctx: Ctx): Promise<boolean> {
+  return (await sessionIdentity(req, ctx)) !== undefined;
 }
 
 /**
@@ -702,7 +726,8 @@ function noteRefusal(req: IncomingMessage, ctx: Ctx, reason: SsoRefusal): void {
 }
 
 function logout({ req, res }: Req, ctx: Ctx): void {
-  ctx.auth.revoke(req.headers.cookie);
+  const revoked = ctx.auth.revoke(req.headers.cookie);
+  if (revoked) ctx.room.gatewayPluginViews()?.closeForSession(`cookie:${revoked}`, 'logout');
   send(req, res, 200, { ok: true });
 }
 
@@ -927,7 +952,7 @@ async function login({ req, res }: Req, ctx: Ctx): Promise<void> {
  */
 const MAX_STREAM_TOPICS = 16;
 
-function stream({ req, res, url }: Req, ctx: Ctx): void {
+function stream({ req, res, url, sessionKey }: Req, ctx: Ctx): void {
   const topics: string[] = [];
   for (const wanted of url.searchParams.getAll('t')) {
     if (topics.length >= MAX_STREAM_TOPICS) break;
@@ -959,8 +984,8 @@ function stream({ req, res, url }: Req, ctx: Ctx): void {
   const parsedTv = Number.isInteger(tv) ? tv : undefined;
   const unsubscribe =
     topics.length > 1
-      ? ctx.room.subscribeMany(topics, sink, lastIds, parsedTv)
-      : ctx.room.subscribe(topics[0]!, sink, lastIds[0], parsedTv);
+      ? ctx.room.subscribeMany(topics, sink, lastIds, parsedTv, sessionKey)
+      : ctx.room.subscribe(topics[0]!, sink, lastIds[0], parsedTv, sessionKey);
   // The response's close, not only the request's: a stream cut for falling behind is ended from
   // this side, and either way it has to leave the room's fan-out at once.
   let left = false;

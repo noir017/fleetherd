@@ -100,6 +100,8 @@ import type {
   FilesPanelWriteResult,
   FilesTarget,
   GatewayPluginsPanel,
+  GatewayPluginViewEvent,
+  GatewayPluginViewsPanel,
   HistoryPanel,
   InstructionsPanel,
   IterateMark,
@@ -570,6 +572,7 @@ interface Client {
   topics: Set<string>;
   multiplexed: boolean;
   send: Sink;
+  sessionKey?: string;
 }
 
 /**
@@ -704,6 +707,9 @@ export class WebRoom {
   private iteratePanel: IteratePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
+  /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
+  private gatewayPluginViewsPanel: GatewayPluginViewsPanel | null = null;
+  private unsubscribeGatewayPluginViewEvents: (() => void) | null = null;
   /** Gateway-plugin ownership & pin metadata — see `useManagedTopicLookup`. */
   private managedLookup: ((ref: ConversationRef) => ManagedTopicMeta | undefined) | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
@@ -1332,6 +1338,18 @@ export class WebRoom {
     return this.gatewayPluginsPanel;
   }
 
+  useGatewayPluginViews(panel: GatewayPluginViewsPanel): void {
+    this.unsubscribeGatewayPluginViewEvents?.();
+    this.gatewayPluginViewsPanel = panel;
+    this.unsubscribeGatewayPluginViewEvents = panel.subscribeEvents((ev) => {
+      this.emitGatewayPluginViewEvent(ev);
+    });
+  }
+
+  gatewayPluginViews(): GatewayPluginViewsPanel | null {
+    return this.gatewayPluginViewsPanel;
+  }
+
   currentLocale(): Locale {
     return this.locale;
   }
@@ -1364,6 +1382,25 @@ export class WebRoom {
   private isManagedPinnedOrPrimary(topicId: string): boolean {
     const managed = this.managedOf(topicId);
     return Boolean(managed && (managed.pinned || managed.role === 'primary'));
+  }
+
+  /** Push a targeted gateway plugin view event (`ui.emit`) only to the owning login session. */
+  private emitGatewayPluginViewEvent(ev: GatewayPluginViewEvent): void {
+    if (this.clients.size === 0) return;
+    const webEv: WebEvent = {
+      t: 'gateway-plugin-view-event',
+      instance: ev.instance,
+      plugin: ev.plugin,
+      view: ev.view,
+      event: ev.event,
+      ...(ev.data !== undefined ? { data: ev.data } : {}),
+    };
+    const data = JSON.stringify(webEv);
+    for (const client of this.clients) {
+      if (client.sessionKey && client.sessionKey === ev.sessionKey) {
+        this.deliver(client, webEv, undefined, data);
+      }
+    }
   }
 
   private iterateMark(topicId: string): IterateMark | undefined {
@@ -2439,22 +2476,36 @@ export class WebRoom {
    * `topicsVersion` is the version of the topic list the client holds (`tv`); a resumed stream is
    * handed the list only when it has moved since.
    */
-  subscribe(topicId: string, send: Sink, lastEventId?: string, topicsVersion?: number): () => void {
-    return this.subscribeTopics([topicId], send, lastEventId ? [lastEventId] : [], topicsVersion, false);
+  subscribe(
+    topicId: string,
+    send: Sink,
+    lastEventId?: string,
+    topicsVersion?: number,
+    sessionKey?: string
+  ): () => void {
+    return this.subscribeTopics(
+      [topicId],
+      send,
+      lastEventId ? [lastEventId] : [],
+      topicsVersion,
+      false,
+      sessionKey
+    );
   }
 
   subscribeMany(
     topicIds: readonly string[],
     send: Sink,
     lastEventIds: readonly string[] = [],
-    topicsVersion?: number
+    topicsVersion?: number,
+    sessionKey?: string
   ): () => void {
     const unique = [...new Set(topicIds.filter(Boolean))];
     if (unique.length <= 1) {
       const only = unique[0] ?? this.topics.current().id;
-      return this.subscribe(only, send, this.bestLastEventId(only, lastEventIds), topicsVersion);
+      return this.subscribe(only, send, this.bestLastEventId(only, lastEventIds), topicsVersion, sessionKey);
     }
-    return this.subscribeTopics(unique, send, lastEventIds, topicsVersion, true);
+    return this.subscribeTopics(unique, send, lastEventIds, topicsVersion, true, sessionKey);
   }
 
   private bestLastEventId(topicId: string, ids: readonly string[]): string | undefined {
@@ -2479,12 +2530,18 @@ export class WebRoom {
     send: Sink,
     lastEventIds: readonly string[],
     topicsVersion: number | undefined,
-    multiplexed: boolean
+    multiplexed: boolean,
+    sessionKey?: string
   ): () => void {
     // Everyone already attached is brought up to the list as it is now, BEFORE this client is
     // handed it: they then all hold the same list, which is what the next change is sent against.
     const topics = this.announceTopics();
-    const client: Client = { topics: new Set(topicIds), multiplexed, send };
+    const client: Client = {
+      topics: new Set(topicIds),
+      multiplexed,
+      send,
+      ...(sessionKey !== undefined ? { sessionKey } : {}),
+    };
     this.clients.add(client);
     let ok = true;
     let sentGlobals = false;

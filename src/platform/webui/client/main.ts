@@ -3258,6 +3258,16 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
       else state.launchCache.clearAgents();
     },
     'gateway-plugins-changed': () => rt.events.emit('gatewayPlugins.changed', undefined),
+    'gateway-plugin-view-event': () => {
+      const viewEv = ev as Extract<WebEvent, { t: 'gateway-plugin-view-event' }>;
+      rt.events.emit('gatewayPlugins.viewEvent', {
+        instance: viewEv.instance,
+        plugin: viewEv.plugin,
+        view: viewEv.view,
+        event: viewEv.event,
+        ...(viewEv.data !== undefined ? { data: viewEv.data } : {}),
+      });
+    },
     topics: () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topics' }>),
     'topic-rows': () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topic-rows' }>),
     resumed: () => handleResumedEvent(rt, ev as Extract<WebEvent, { t: 'resumed' }>),

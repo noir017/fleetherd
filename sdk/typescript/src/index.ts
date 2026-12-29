@@ -189,6 +189,33 @@ export {
 } from './session-actions.js';
 
 export {
+  UI_VIEWS_CAPABILITY,
+  UI_EMIT_METHOD,
+  VIEW_ASSET_CHUNK_BYTES,
+  VIEWS_ASSET_METHOD,
+  VIEWS_CALL_METHOD,
+  VIEWS_CLOSE_METHOD,
+  VIEWS_OPEN_METHOD,
+  emitViewEvent,
+  handleViewCall,
+  parseViewAssetRequest,
+  parseViewCallRequest,
+  serveViewsDir,
+  sliceUtf8AssetChunk,
+  type ServeViewsOptions,
+  type UiEmitParams,
+  type UiEmitResult,
+  type ViewAssetPart,
+  type ViewAssetRequest,
+  type ViewAssetResponse,
+  type ViewCallHandler,
+  type ViewCallRequest,
+  type ViewCloseNotification,
+  type ViewContext,
+  type ViewOpenRequest,
+} from './views.js';
+
+export {
   TOPICS_EVENT_SOURCE,
   TOPICS_MANAGE_CAPABILITY,
   TOPICS_METHODS,
@@ -200,6 +227,7 @@ export {
   listTopics,
   openWorkSession,
   sendTopicMessage,
+  setTopicTools,
   controlTopic,
   pauseAllTopics,
   resumeAllTopics,
@@ -219,6 +247,8 @@ export {
   type OpenWorkSessionResult,
   type SendTopicMessageParams,
   type SendTopicMessageResult,
+  type SetTopicToolsParams,
+  type SetTopicToolsResult,
   type TopicInboundMessage,
   type TopicRpcCaller,
   type TopicSummary,
@@ -235,6 +265,28 @@ export {
   type ResetTopicSessionParams,
   type ResetTopicSessionResult,
 } from './topics.js';
+
+export {
+  GRANTS_EVENT_SOURCE,
+  GRANTS_METHODS,
+  GRANTS_SCOPE_CAPABILITY,
+  GRANT_EVENT_TYPES,
+  getScopeGrant,
+  listScopeGrants,
+  requestScopeGrant,
+  revokeScopeGrant,
+  type GetScopeGrantParams,
+  type GetScopeGrantResult,
+  type GrantRpcCaller,
+  type ListScopeGrantsParams,
+  type ListScopeGrantsResult,
+  type RequestScopeGrantParams,
+  type RequestScopeGrantResult,
+  type RevokeScopeGrantParams,
+  type RevokeScopeGrantResult,
+  type ScopeGrant,
+  type ScopeGrantCommands,
+} from './grants.js';
 
 export {
   TRIGGERS_EVENT_SOURCE,
