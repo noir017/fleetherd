@@ -15,11 +15,57 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
+func init() {
+	registerModule("c3b", registerC3bModules)
+}
+
 func registerC3bModules(r *Registry, a *App) {
+	r.UseCapabilities(
+		gatewayplugin.CapabilityWorkspaceFiles,
+		gatewayplugin.CapabilityWorkspaceExec,
+		gatewayplugin.CapabilityTopicsManage,
+		gatewayplugin.CapabilityGrantsScope,
+		gatewayplugin.CapabilitySessionsActions,
+		gatewayplugin.CapabilityEventsSubscribe,
+	)
 	r.Register("iteration.execution.start", a.handleExecutionStart)
 	r.Register("iteration.execution.get", a.handleExecutionGet)
 	r.Register("iteration.execution.list", a.handleExecutionList)
 	r.Register("iteration.execution.reconcile", a.handleExecutionReconcile)
+	r.RegisterSessionAction(execution.SubmitResultActionID, a.handleC3bSessionCall)
+	r.RegisterEventSource(
+		gatewayplugin.EventSourceGatewayTopics,
+		gatewayplugin.CapabilityEventsSubscribe,
+		gatewayplugin.CapabilityTopicsManage,
+	)
+	r.RegisterEventHandler("c3b.execution.topics", gatewayplugin.EventSourceGatewayTopics, OrderEventPrimary, a.handleC3bTopicEvent)
+	r.RegisterGapHandler("c3b.execution.reconcile", OrderStartupReconcile, a.reconcileC3b)
+	r.RegisterStartup("c3b.execution.reconcile", OrderStartupReconcile, func(ctx context.Context, p *gatewayplugin.Plugin) error {
+		if !p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) || !p.HasCapability(gatewayplugin.CapabilityTopicsManage) {
+			return nil
+		}
+		return a.reconcileC3b(ctx)
+	})
+}
+
+func (a *App) handleC3bTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
+	mgr, err := a.ExecutionManager()
+	if err != nil {
+		return false, err
+	}
+	if err := mgr.HandleTopicEvent(ctx, ev); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (a *App) reconcileC3b(ctx context.Context) error {
+	mgr, err := a.ExecutionManager()
+	if err != nil {
+		return err
+	}
+	_, err = mgr.Reconcile(ctx)
+	return err
 }
 
 func mapC3bError(err error) error {
@@ -45,45 +91,36 @@ func mapC3bError(err error) error {
 
 // ExecutionManager returns the singleton execution.Manager bound to this App's initialized stores and clients.
 func (a *App) ExecutionManager() (*execution.Manager, error) {
-	a.mu.RLock()
-	if a.exec != nil {
-		mgr := a.exec
-		a.mu.RUnlock()
-		return mgr, nil
+	if v, ok := a.service("c3b.exec"); ok {
+		return v.(*execution.Manager), nil
 	}
-	a.mu.RUnlock()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.exec != nil {
-		return a.exec, nil
+	st, err := a.Store()
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
-	if a.store == nil {
-		if a.initE != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, a.initE.Error(), nil)
-		}
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
-	}
+	mem, _ := a.MemoryStore()
+	ws, _ := a.WorkspaceClient()
+	topics, _ := a.TopicsClient()
 	var memMgr *itermemory.Manager
-	if a.mem != nil {
-		memMgr = itermemory.NewManager(a.store, a.mem)
+	if mem != nil {
+		memMgr = itermemory.NewManager(st, mem)
 	}
 	var artMgr *artifacts.Manager
 	var wtMgr *worktree.Manager
-	if a.ws != nil {
-		artMgr = artifacts.NewManager(a.store, a.ws)
-		wtMgr = worktree.NewManager(a.store, a.ws)
+	if ws != nil {
+		artMgr = artifacts.NewManager(st, ws)
+		wtMgr = worktree.NewManager(st, ws)
 	}
-	a.exec = execution.NewManager(execution.Dependencies{
-		Store:     a.store,
-		Topics:    a.topics,
-		Handoff:   handoff.NewManager(a.store, a.ws),
-		Memory:    memMgr,
-		Artifacts: artMgr,
-		Worktree:  wtMgr,
+	mgr := execution.NewManager(execution.Dependencies{
+		Store:      st,
+		Topics:     topics,
+		Handoff:    handoff.NewManager(st, ws),
+		Memory:     memMgr,
+		Artifacts:  artMgr,
+		Worktree:   wtMgr,
 		OnFinished: a.onExecutionAttemptFinished,
 	})
-	return a.exec, nil
+	return a.setService("c3b.exec", mgr).(*execution.Manager), nil
 }
 
 func (a *App) handleC3bSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {

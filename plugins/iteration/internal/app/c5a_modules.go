@@ -18,7 +18,19 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
+func init() {
+	registerModule("c5a", registerC5aModules)
+}
+
 func registerC5aModules(r *Registry, a *App) {
+	r.UseCapabilities(
+		gatewayplugin.CapabilityWorkspaceFiles,
+		gatewayplugin.CapabilityWorkspaceExec,
+		gatewayplugin.CapabilityTopicsManage,
+		gatewayplugin.CapabilityTriggersManage,
+		gatewayplugin.CapabilityEventsSubscribe,
+		"operations.query",
+	)
 	r.Register("iteration.recovery.handle-failure", a.handleRecoveryHandleFailure)
 	r.Register("iteration.recovery.reconcile", a.handleRecoveryReconcile)
 	r.Register("iteration.recovery.tick", a.handleRecoveryTick)
@@ -26,6 +38,33 @@ func registerC5aModules(r *Registry, a *App) {
 	r.Register("iteration.recovery.health.list", a.handleRecoveryHealthList)
 	r.Register("iteration.recovery.health.record", a.handleRecoveryHealthRecord)
 	r.Register("iteration.recovery.audit.list", a.handleRecoveryAuditList)
+	r.RegisterEventSource(
+		gatewayplugin.TriggersEventSource,
+		gatewayplugin.CapabilityEventsSubscribe,
+		gatewayplugin.CapabilityTriggersManage,
+	)
+	r.RegisterEventHandler("c5a.recovery.triggers", gatewayplugin.TriggersEventSource, OrderEventPrimary, a.handleC5aTriggerEvent)
+}
+
+func (a *App) handleC5aTriggerEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
+	if ev.Type != gatewayplugin.TriggerEventFired {
+		return false, nil
+	}
+	var data gatewayplugin.TriggerFiredEventData
+	if err := json.Unmarshal(ev.Data, &data); err != nil {
+		return false, nil
+	}
+	if !strings.HasPrefix(data.Key, "recovery:") {
+		return false, nil
+	}
+	recMgr, err := a.RecoveryManager()
+	if err != nil {
+		return false, nil
+	}
+	if _, err := recMgr.HandleTriggerFired(ctx, data); err != nil {
+		return false, nil
+	}
+	return true, nil
 }
 
 func mapC5aError(err error) error {
@@ -206,47 +245,37 @@ func (a *App) onVerificationCompleted(ctx context.Context, ev verification.Verif
 
 // RecoveryManager returns the singleton recovery.Manager wired to App stores and gateway clients.
 func (a *App) RecoveryManager() (*recovery.Manager, error) {
-	a.mu.RLock()
-	if a.recovery != nil {
-		mgr := a.recovery
-		a.mu.RUnlock()
-		return mgr, nil
+	if v, ok := a.service("c5a.recovery"); ok {
+		return v.(*recovery.Manager), nil
 	}
-	a.mu.RUnlock()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.recovery != nil {
-		return a.recovery, nil
+	st, err := a.Store()
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
-	if a.store == nil {
-		if a.initE != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, a.initE.Error(), nil)
-		}
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
-	}
-
+	plug := a.Plugin()
+	ws, _ := a.WorkspaceClient()
+	topics, _ := a.TopicsClient()
 	var ops recovery.OperationsClient
 	var tr recovery.TriggerScheduler
-	if a.plug != nil {
-		ops = &recovery.PluginOperationsClient{Plugin: a.plug}
-		tr = &pluginTriggerScheduler{plugin: a.plug}
+	if plug != nil {
+		ops = &recovery.PluginOperationsClient{Plugin: plug}
+		tr = &pluginTriggerScheduler{plugin: plug}
 	}
 	var disp recovery.Dispatcher
-	if a.topics != nil {
+	if topics != nil {
 		disp = &executionDispatcher{app: a}
 	}
 
-	a.recovery = recovery.NewManager(recovery.Dependencies{
-		Store:      a.store,
-		Topics:     a.topics,
-		Workspace:  a.ws,
+	mgr := recovery.NewManager(recovery.Dependencies{
+		Store:      st,
+		Topics:     topics,
+		Workspace:  ws,
 		Operations: ops,
 		Triggers:   tr,
 		Dispatcher: disp,
 		Now:        a.opts.Now,
 	})
-	return a.recovery, nil
+	return a.setService("c5a.recovery", mgr).(*recovery.Manager), nil
 }
 
 func (a *App) handleRecoveryHandleFailure(ctx context.Context, raw json.RawMessage) (any, error) {

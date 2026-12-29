@@ -12,12 +12,8 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 	"github.com/noir017/fleetherd/sdk/go/memory"
 
-	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
@@ -44,10 +40,8 @@ type App struct {
 	ws       workspaceclient.Client
 	topics   topicsclient.Client
 	plug     *gatewayplugin.Plugin
-	exec     *execution.Manager
-	recovery *recovery.Manager
-	sched    *scheduler.Manager
-	verify   *verification.Manager
+	reg      *Registry
+	services map[string]any
 	bgCancel context.CancelFunc
 	initE    error
 }
@@ -116,6 +110,52 @@ func (a *App) Plugin() *gatewayplugin.Plugin {
 	return a.plug
 }
 
+func (a *App) activeRegistry() *Registry {
+	a.mu.RLock()
+	reg := a.reg
+	a.mu.RUnlock()
+	if reg != nil {
+		return reg
+	}
+	reg = NewRegistry()
+	registerModules(reg, a)
+	return reg
+}
+
+func (a *App) service(key string) (any, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.services == nil {
+		return nil, false
+	}
+	v, ok := a.services[key]
+	return v, ok
+}
+
+func (a *App) setService(key string, val any) any {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.services == nil {
+		a.services = make(map[string]any)
+	}
+	if existing, ok := a.services[key]; ok {
+		return existing
+	}
+	a.services[key] = val
+	return val
+}
+
+func (a *App) stopBackground(_ context.Context) error {
+	a.mu.Lock()
+	cancel := a.bgCancel
+	a.bgCancel = nil
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
 func (a *App) initStorage(ctx context.Context, dataDir string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -154,10 +194,7 @@ func (a *App) closeStorage() error {
 	cancel := a.bgCancel
 	a.store = nil
 	a.mem = nil
-	a.exec = nil
-	a.recovery = nil
-	a.sched = nil
-	a.verify = nil
+	a.services = nil
 	a.bgCancel = nil
 	a.mu.Unlock()
 	if cancel != nil {
@@ -186,17 +223,7 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 		PluginID:      version.PluginID,
 		PluginVersion: version.PluginVersion,
 		Capabilities: gatewayplugin.Capabilities{
-			Optional: []string{
-				gatewayplugin.CapabilityWorkspaceFiles,
-				gatewayplugin.CapabilityWorkspaceExec,
-				gatewayplugin.CapabilityTopicsManage,
-				gatewayplugin.CapabilityGrantsScope,
-				gatewayplugin.CapabilityTriggersManage,
-				gatewayplugin.CapabilityServicesProvide,
-				gatewayplugin.CapabilitySessionsActions,
-				gatewayplugin.CapabilityEventsSubscribe,
-				"operations.query",
-			},
+			Optional: reg.OptionalCapabilities(),
 		},
 		Reader:   a.opts.Stdin,
 		Writer:   a.opts.Stdout,
@@ -221,52 +248,39 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 				_, _ = fmt.Fprintf(a.logger, "[%s] failed to open isolated store: %v\n", version.PluginID, err)
 				return
 			}
-			if p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) && p.HasCapability(gatewayplugin.CapabilityTopicsManage) {
+			if len(reg.StartupHooks()) > 0 {
 				bgCtx, cancel := context.WithCancel(context.Background())
 				a.mu.Lock()
 				a.bgCancel = cancel
 				a.mu.Unlock()
-				go a.startTopicLifecycleLoop(bgCtx, p)
-			}
-			if p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) && p.HasCapability(gatewayplugin.CapabilityTriggersManage) {
-				if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
-					"source": gatewayplugin.TriggersEventSource,
-				}); err != nil {
-					_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.TriggersEventSource, err)
-				}
+				go a.runStartupHooks(bgCtx, p, reg)
 			}
 		},
-		OnShutdown: func(_ context.Context) error {
-			return a.closeStorage()
+		OnShutdown: func(ctx context.Context) error {
+			return a.runShutdownHooks(ctx, reg)
 		},
 	}
 }
 
-func (a *App) startTopicLifecycleLoop(ctx context.Context, p *gatewayplugin.Plugin) {
-	if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
-		"source": gatewayplugin.EventSourceGatewayTopics,
-	}); err != nil {
-		if ctx.Err() == nil {
-			_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.EventSourceGatewayTopics, err)
+func (a *App) runStartupHooks(ctx context.Context, p *gatewayplugin.Plugin, reg *Registry) {
+	for _, hook := range reg.StartupHooks() {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := hook.Fn(ctx, p); err != nil && ctx.Err() == nil {
+			_, _ = fmt.Fprintf(a.logger, "[%s] startup hook %s failed: %v\n", version.PluginID, hook.Name, err)
 		}
 	}
-	mgr, err := a.ExecutionManager()
-	if err != nil {
-		return
-	}
-	if _, err := mgr.Reconcile(ctx); err != nil && ctx.Err() == nil {
-		_, _ = fmt.Fprintf(a.logger, "[%s] startup reconcile failed: %v\n", version.PluginID, err)
-	}
-	if vMgr, err := a.VerificationManager(); err == nil {
-		if _, err := vMgr.Reconcile(ctx); err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(a.logger, "[%s] startup verification reconcile failed: %v\n", version.PluginID, err)
+}
+
+func (a *App) runShutdownHooks(ctx context.Context, reg *Registry) error {
+	var firstErr error
+	for _, hook := range reg.ShutdownHooks() {
+		if err := hook.Fn(ctx); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
-	if schedMgr, err := a.SchedulerManager(); err == nil {
-		if _, err := schedMgr.Recover(ctx); err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(a.logger, "[%s] startup scheduler recover failed: %v\n", version.PluginID, err)
-		}
-	}
+	return firstErr
 }
 
 // RunStdio runs the iteration plugin over stdin/stdout and returns the process exit code.

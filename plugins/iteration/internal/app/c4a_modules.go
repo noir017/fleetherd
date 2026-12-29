@@ -14,7 +14,17 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
+func init() {
+	registerModule("c4a", registerC4aModules)
+}
+
 func registerC4aModules(r *Registry, a *App) {
+	r.UseCapabilities(
+		gatewayplugin.CapabilityTopicsManage,
+		gatewayplugin.CapabilityGrantsScope,
+		gatewayplugin.CapabilitySessionsActions,
+		gatewayplugin.CapabilityEventsSubscribe,
+	)
 	r.Register("iteration.verification.policy.set", a.handleVerificationPolicySet)
 	r.Register("iteration.verification.policy.get", a.handleVerificationPolicyGet)
 	r.Register("iteration.verification.override.human", a.handleVerificationOverrideHuman)
@@ -26,6 +36,40 @@ func registerC4aModules(r *Registry, a *App) {
 	r.Register("iteration.verification.freshness", a.handleVerificationFreshness)
 	r.Register("iteration.verification.invalidate", a.handleVerificationInvalidate)
 	r.Register("iteration.verification.reconcile", a.handleVerificationReconcile)
+	r.RegisterSessionAction(verification.SubmitVerificationActionID, a.handleC4aSessionCall)
+	r.RegisterEventSource(
+		gatewayplugin.EventSourceGatewayTopics,
+		gatewayplugin.CapabilityEventsSubscribe,
+		gatewayplugin.CapabilityTopicsManage,
+	)
+	r.RegisterEventHandler("c4a.verification.topics", gatewayplugin.EventSourceGatewayTopics, OrderEventPrimary+10, a.handleC4aTopicEvent)
+	r.RegisterGapHandler("c4a.verification.reconcile", OrderStartupReconcile+10, a.reconcileC4a)
+	r.RegisterStartup("c4a.verification.reconcile", OrderStartupReconcile+10, func(ctx context.Context, p *gatewayplugin.Plugin) error {
+		if !p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) || !p.HasCapability(gatewayplugin.CapabilityTopicsManage) {
+			return nil
+		}
+		return a.reconcileC4a(ctx)
+	})
+}
+
+func (a *App) handleC4aTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return false, err
+	}
+	if err := mgr.HandleTopicEvent(ctx, ev); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+func (a *App) reconcileC4a(ctx context.Context) error {
+	mgr, err := a.VerificationManager()
+	if err != nil {
+		return err
+	}
+	_, err = mgr.Reconcile(ctx)
+	return err
 }
 
 func mapC4aError(err error) error {
@@ -54,36 +98,26 @@ func mapC4aError(err error) error {
 
 // VerificationManager returns the singleton verification.Manager bound to this App's initialized stores and clients.
 func (a *App) VerificationManager() (*verification.Manager, error) {
-	a.mu.RLock()
-	if a.verify != nil {
-		mgr := a.verify
-		a.mu.RUnlock()
-		return mgr, nil
+	if v, ok := a.service("c4a.verify"); ok {
+		return v.(*verification.Manager), nil
 	}
-	a.mu.RUnlock()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.verify != nil {
-		return a.verify, nil
+	st, err := a.Store()
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
-	if a.store == nil {
-		if a.initE != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, a.initE.Error(), nil)
-		}
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
-	}
+	ws, _ := a.WorkspaceClient()
+	topics, _ := a.TopicsClient()
 	var artMgr *artifacts.Manager
-	if a.ws != nil {
-		artMgr = artifacts.NewManager(a.store, a.ws)
+	if ws != nil {
+		artMgr = artifacts.NewManager(st, ws)
 	}
-	a.verify = verification.NewManager(verification.Dependencies{
-		Store:       a.store,
-		Topics:      a.topics,
+	mgr := verification.NewManager(verification.Dependencies{
+		Store:       st,
+		Topics:      topics,
 		Artifacts:   artMgr,
 		OnCompleted: a.onVerificationCompleted,
 	})
-	return a.verify, nil
+	return a.setService("c4a.verify", mgr).(*verification.Manager), nil
 }
 
 func (a *App) handleC4aSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {
