@@ -37,6 +37,12 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 		"iteration.handoff.inputs",
 		"iteration.handoff.read",
 		"iteration.info",
+		"iteration.limits.check-manager",
+		"iteration.limits.get",
+		"iteration.limits.set",
+		"iteration.limits.status",
+		"iteration.limits.usage.bind-topic",
+		"iteration.limits.usage.record",
 		"iteration.memory.archive",
 		"iteration.memory.context",
 		"iteration.memory.delete",
@@ -110,6 +116,7 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 	}
 
 	wantSources := []string{
+		gatewayplugin.EventSourceGatewayAgents,
 		gatewayplugin.EventSourceGatewayTopics,
 		gatewayplugin.TriggersEventSource,
 	}
@@ -118,6 +125,7 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 	}
 
 	wantCaps := []string{
+		gatewayplugin.CapabilityAgentsHealth,
 		gatewayplugin.CapabilityEventsSubscribe,
 		gatewayplugin.CapabilityGrantsScope,
 		"operations.query",
@@ -143,6 +151,7 @@ func TestRegistryLifecycleExplicitOrdering(t *testing.T) {
 		"core.subscribe-events",
 		"c3b.execution.reconcile",
 		"c4a.verification.reconcile",
+		"c7a.limits.register-gates",
 		"c3c.scheduler.recover",
 	}
 	gotStartups := make([]string, len(startups))
