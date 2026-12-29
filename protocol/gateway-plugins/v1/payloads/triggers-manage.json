@@ -1,0 +1,61 @@
+{
+  "upsertRequest": {
+    "operationId": "op-trigger-upsert-01",
+    "key": "nightly-sweep",
+    "cron": "0 3 * * *",
+    "tz": "UTC",
+    "graceMs": 1800000,
+    "payload": {
+      "scope": "all-repos",
+      "mode": "light"
+    }
+  },
+  "upsertResult": {
+    "trigger": {
+      "triggerId": "trg_0123456789abcdef",
+      "pluginId": "sample-plugin",
+      "key": "nightly-sweep",
+      "cron": "0 3 * * *",
+      "tz": "UTC",
+      "state": "active",
+      "graceMs": 1800000,
+      "payload": {
+        "scope": "all-repos",
+        "mode": "light"
+      },
+      "createdAt": "2026-12-28T00:00:00.000Z",
+      "updatedAt": "2026-12-28T00:00:00.000Z",
+      "nextPlannedAt": "2026-12-28T03:00:00.000Z",
+      "fireCount": 0
+    },
+    "created": true
+  },
+  "firedEvent": {
+    "triggerId": "trg_0123456789abcdef",
+    "key": "nightly-sweep",
+    "pluginId": "sample-plugin",
+    "plannedAt": "2026-12-28T03:00:00.000Z",
+    "firedAt": "2026-12-28T03:00:00.050Z",
+    "lateMs": 50,
+    "oneShot": false,
+    "payload": {
+      "scope": "all-repos",
+      "mode": "light"
+    }
+  },
+  "pauseRequest": {
+    "operationId": "op-trigger-pause-01",
+    "key": "nightly-sweep"
+  },
+  "resumeRequest": {
+    "operationId": "op-trigger-resume-01",
+    "triggerId": "trg_0123456789abcdef"
+  },
+  "deleteRequest": {
+    "operationId": "op-trigger-delete-01",
+    "triggerId": "trg_0123456789abcdef"
+  },
+  "deleteResult": {
+    "deleted": true
+  }
+}
