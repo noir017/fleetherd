@@ -363,12 +363,13 @@ function ensureArtifact(opts: {
 }
 
 export function ensureIterationPlugin(): void {
+  ensureWebviewSdk();
   const pluginDir = path.join(REPO_ROOT, 'plugins', 'iteration');
   const outputPath = path.join(pluginDir, 'bin', 'iteration');
   ensureArtifact({
     lockKey: 'iteration-plugin',
     outputPath,
-    sourcePaths: [pluginDir, path.join(REPO_ROOT, 'sdk', 'go')],
+    sourcePaths: [pluginDir, path.join(REPO_ROOT, 'sdk', 'go'), path.join(REPO_ROOT, 'sdk', 'webview')],
     kind: 'binary',
     build: () => {
       requireGoToolchain('plugins/iteration/bin/iteration');

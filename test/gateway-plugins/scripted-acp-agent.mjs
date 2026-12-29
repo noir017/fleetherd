@@ -1,7 +1,7 @@
 // Scripted fake ACP agent over stdio for gateway-plugin integration tests.
 // Reads behavior rules from $SCRIPTED_SCENARIO_FILE and appends JSONL trace events to $SCRIPTED_TRACE_FILE.
 // Supported actions: submit_result | no_submit | error | quota_exhausted | slow | crash.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -237,6 +237,16 @@ function writeWorkspaceFiles(cwd, writeFiles) {
   }
 }
 
+function commitWorkspaceChanges(cwd, message) {
+  if (!message || typeof message !== 'string') return;
+  execFileSync('git', ['add', '-A'], { cwd, stdio: 'pipe' });
+  execFileSync(
+    'git',
+    ['-c', 'user.email=test@example.com', '-c', 'user.name=Test Worker', 'commit', '-m', message],
+    { cwd, stdio: 'pipe' }
+  );
+}
+
 async function waitDelayOrGate(action, cancelState) {
   const delayMs = Number(action.delayMs || 0);
   const waitForFile = typeof action.waitForFile === 'string' ? action.waitForFile : '';
@@ -338,6 +348,9 @@ async function executeAction(msgId, sessionId, session, turn, action, cancelStat
 
   if (type === 'submit_result') {
     writeWorkspaceFiles(session.cwd, action.writeFiles);
+    if (action.gitCommitMessage) {
+      commitWorkspaceChanges(session.cwd, String(action.gitCommitMessage));
+    }
     const toolName = String(action.toolName || 'iteration_submit_result');
     const toolArgs = {
       status: String(action.status || 'succeeded'),
