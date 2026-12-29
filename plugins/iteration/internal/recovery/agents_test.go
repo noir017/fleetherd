@@ -134,3 +134,54 @@ func TestOnlyAJobDoneClearsWhatWasCounted(t *testing.T) {
 		t.Fatalf("it rests for %s, want an hour", n.rest())
 	}
 }
+
+// Out of quota with one job, and done with another since: the job that both had to turn down goes to it at once. One that
+// every agent dies of, while they do well with others, waits by itself, and holds up nobody.
+func TestAJobNobodyGotDoneWaitsByItself(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sig  FailureSignal
+		want string
+	}{
+		"out of quota": {FailureSignal{ErrorMessage: "You have hit your usage limit"}, "x"},
+		"silent":       {FailureSignal{TurnFailureReason: "hung"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			n := newNight(t, tc.sig, time.Second, "T1", "T2")
+			n.begin("T1", "x")
+			for range 12 { // T1 goes from x to y, and T2 is done by x meanwhile
+				n.now = n.now.Add(time.Minute)
+				if n.going["T1"].agent == "y" {
+					if err := n.mgr.RecordAgentSuccess(ctx, "x"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				n.end(ctx, "T1")
+				if n.running() == 0 && n.going["T1"].agent == "y" && n.opened["y"] == 1+PlanFor("", classifyAt(tc.sig, n.now).Class).Retries {
+					break
+				}
+				if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			had := len(n.asked)
+			if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if len(n.asked) > had {
+				got = n.going["T1"].agent
+			}
+			if got != tc.want {
+				t.Fatalf("after %v it is given to %q, want %q", n.asked, got, tc.want)
+			}
+			if tc.want != "" {
+				return
+			}
+			n.now = n.now.Add(61 * time.Minute)
+			if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil || n.going["T1"].agent != "x" {
+				t.Fatalf("an hour later: %v %v", n.asked, err)
+			}
+		})
+	}
+}

@@ -350,7 +350,9 @@ func (m *Manager) nextLocked(
 		}
 		rec.TriedAgentsJSON, rec.HandoffCount = "[]", max(rec.HandoffCount, len(candidates))
 		rec.State, rec.NextRetryAt = store.RecoveryStateWaitingCandidates, at
-		if !all { // some do work, only not on this job: it waits by itself, and is not given to them again at once
+		if !all && plan.Retries > 0 {
+			// Some do work, only not on this job: it waits by itself, and is not given to them again at once. One that was
+			// out by its own account, and has done something else since, may have it at once.
 			rec.State, rec.RetryCount = store.RecoveryStateBackoffWaiting, 0
 		}
 		saved, err := m.store.UpsertTaskRecovery(ctx, rec)
