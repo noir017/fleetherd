@@ -69,7 +69,7 @@ import { ReviewStateStore } from './review-state.js';
 import { standingInstructions } from './instructions.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import type { SkillRecord } from './skills-store.js';
-import type { IpcAction } from '../ipc/protocol.js';
+import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction } from '../ipc/protocol.js';
 import { VoiceIntake } from './voice.js';
 import { IterateService, type IterateMachine } from './iterate-service.js';
 import type { IterateStore } from './iterate-store.js';
@@ -413,13 +413,29 @@ export class Daemon {
         request: Parameters<DaemonMenus['onElicitRequest']>[3],
         withdrawn?: AbortSignal
       ) => this.menus.onElicitRequest(id, platform, address, request, withdrawn),
-      onPermissionRequest: (
+      onPermissionRequest: async (
         id: ConversationId,
         platform: PlatformAdapter,
         address: ConversationAddress,
         request: Parameters<DaemonMenus['onPermissionRequest']>[3],
         withdrawn?: AbortSignal
-      ) => this.menus.onPermissionRequest(id, platform, address, request, withdrawn),
+      ) => {
+        const topics = this.plugins.topics();
+        const requestId = topics?.onPermissionWaiting(id, request, DEFAULT_ASK_TIMEOUT_MS);
+        try {
+          const answer = await this.menus.onPermissionRequest(id, platform, address, request, withdrawn);
+          if (requestId) topics?.onPermissionResolved(id, requestId, request, answer);
+          return answer;
+        } catch (err) {
+          if (requestId) {
+            topics?.onPermissionResolved(id, requestId, request, {
+              kind: 'unavailable',
+              why: err instanceof Error ? err.message : String(err),
+            });
+          }
+          throw err;
+        }
+      },
       // Idle reclaim guard: a pending `ask` holds work outside any turn while a CLI process sits blocked on a button.
       hasPendingWork: (id: ConversationId) => this.menus.hasPendingWork(id),
       answerPendingAsk: (id: ConversationId, text: string, asMessage?: () => void) =>
