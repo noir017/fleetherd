@@ -1,0 +1,7 @@
+cap events.subscribe
+method iteration.reconcile.cursors.list
+method iteration.reconcile.run
+method iteration.reconcile.runs.list
+method iteration.reconcile.stale-writes.list
+startup 90 c5d.events.subscribe-resume
+startup 230 c5d.reconcile.pipeline

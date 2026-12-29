@@ -16,6 +16,7 @@ type PauseSessionKind string
 const (
 	PauseSessionExecution    PauseSessionKind = "execution"
 	PauseSessionVerification PauseSessionKind = "verification"
+	PauseSessionReworkManager PauseSessionKind = "rework_manager"
 )
 
 type PauseSessionAction string

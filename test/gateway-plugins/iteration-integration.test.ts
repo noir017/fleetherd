@@ -10,6 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -531,6 +532,265 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
     expect(trace.some((e) => e.event === 'prompt_error' && e.message === 'synthetic tool runtime error')).toBe(true);
     expect(trace.some((e) => e.event === 'quota_exhausted' && String(e.message).includes('429'))).toBe(true);
     expect(trace.some((e) => e.event === 'crashing')).toBe(true);
+  });
+
+  it('reworks a rejected task in its existing worker session, deduplicates duplicate triggers, and blocks only the stuck task on exhaustion while independent tasks continue (C5c / I30)', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a'],
+      initialScenario: {
+        rules: [
+          {
+            id: 't1-rework',
+            promptIncludes: 'empty input panics',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T1 fixed edge case after rework',
+              writeFiles: {
+                'outputs/t1-v2.txt': 'fixed-v2\n',
+              },
+              artifacts: [
+                {
+                  kind: 'file',
+                  title: 'T1 Fixed Artifact',
+                  relPath: 'outputs/t1-v2.txt',
+                },
+              ],
+              verifyToolsAfterSubmit: true,
+            },
+          },
+          {
+            id: 't1-initial',
+            promptIncludes: 'Task: T1',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T1 initial delivery',
+              writeFiles: {
+                'outputs/t1-v1.txt': 'initial-v1\n',
+              },
+              artifacts: [
+                {
+                  kind: 'file',
+                  title: 'T1 Initial Artifact',
+                  relPath: 'outputs/t1-v1.txt',
+                },
+              ],
+              verifyToolsAfterSubmit: true,
+            },
+          },
+          {
+            id: 't2-independent',
+            promptIncludes: 'Task: T2',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T2 completed independently',
+              writeFiles: {
+                'outputs/t2-ok.txt': 'independent-ok\n',
+              },
+              artifacts: [
+                {
+                  kind: 'file',
+                  title: 'T2 Output',
+                  relPath: 'outputs/t2-ok.txt',
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    const iterationId = 'iter-c5c-rework';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'Bounded rework integration',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Build parser',
+          description: 'Produce outputs/t1-v1.txt and fix findings on rework.',
+        },
+        {
+          id: 'T2',
+          title: 'Independent branch',
+          description: 'Produce outputs/t2-ok.txt regardless of T1.',
+        },
+      ],
+    });
+
+    // Bound rework to 1 and disable manager so 2nd rejection blocks T1 directly.
+    await h.callIteration('iteration.rework.policy.set', {
+      iterationId,
+      maxReworks: 1,
+      maxManagerInterventions: 0,
+      actor: 'owner-1',
+    });
+
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [h.workDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+    });
+    const cardsAfterStartup = h.platform().cards.length;
+
+    // Seed worker role candidate and dispatch config so rework can dispatch without human prompts.
+    {
+      const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
+        DatabaseSync: new (file: string) => {
+          prepare(sql: string): { run(...params: unknown[]): unknown };
+          close(): void;
+        };
+      };
+      const db = new DatabaseSync(h.iterationDbPath);
+      try {
+        db.prepare(
+          `INSERT INTO iteration_roles (iteration_id, role, ordinal, agent_id, model, thinking) VALUES (?, 'worker', 1, 'worker-a', '', '')`
+        ).run(iterationId);
+      } finally {
+        db.close();
+      }
+    }
+    await h.callIteration('iteration.scheduler.config.set', {
+      iterationId,
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+      approvedAgents: ['worker-a'],
+    });
+
+    // 1. Initial T1 attempt succeeds.
+    const startT1 = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+      iterationId,
+      taskId: 'T1',
+      agentId: 'worker-a',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+    });
+    await waitFor(
+      async () => {
+        const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T1',
+          attemptNo: startT1.session.attemptNo,
+        });
+        return s.state === 'succeeded' ? s : false;
+      },
+      { timeoutMs: 20_000, intervalMs: 100, label: 'T1 initial attempt succeeded' }
+    );
+
+    // 2. First verification rejection triggers rework reusing the existing worker topic.
+    interface ReworkHandleView {
+      readonly action: string;
+      readonly deduplicated?: boolean;
+      readonly reusedSession?: boolean;
+      readonly reworkCount: number;
+      readonly attemptNo?: number;
+      readonly topicId?: string;
+      readonly blockReport?: {
+        readonly stuckOn: string;
+        readonly tried: readonly { readonly kind: string; readonly number: number }[];
+        readonly decisionNeeded: string;
+      };
+    }
+    const rw1 = await h.callIteration<ReworkHandleView>('iteration.rework.handle', {
+      iterationId,
+      taskId: 'T1',
+      triggerKey: 'verify:T1:v1',
+      source: 'verification_rejected',
+      attemptNo: startT1.session.attemptNo,
+      verificationNo: 1,
+      summary: 'Edge-case verification failed',
+      reason: 'Parser crashed on empty input',
+      findings: ['empty input panics in parseHeader'],
+      evidence: [{ kind: 'command', ref: 'go test ./parser', summary: 'FAIL TestEmptyInput' }],
+      actor: 'reviewer-1',
+    });
+    expect(rw1.action).toBe('rework');
+    expect(rw1.deduplicated ?? false).toBe(false);
+    expect(rw1.reusedSession).toBe(true);
+    expect(rw1.topicId).toBe(startT1.session.topicId);
+    expect(rw1.attemptNo).toBe(2);
+    expect(rw1.reworkCount).toBe(1);
+
+    // Wait for rework attempt #2 to submit via real MCP on the reused topic.
+    const t1ReworkDone = await waitFor(
+      async () => {
+        const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T1',
+          attemptNo: 2,
+        });
+        return s.state === 'succeeded' ? s : false;
+      },
+      {
+        timeoutMs: 20_000,
+        intervalMs: 100,
+        label: 'T1 rework attempt #2 succeeded on reused topic',
+        diagnose: () => JSON.stringify({ trace: h.readTrace() }),
+      }
+    );
+    expect(t1ReworkDone.topicId).toBe(startT1.session.topicId);
+    expect(t1ReworkDone.receiptSummary).toBe('T1 fixed edge case after rework');
+    expect(fs.readFileSync(path.join(h.workDir, 'outputs/t1-v2.txt'), 'utf8')).toBe('fixed-v2\n');
+
+    // 3. Duplicate triggerKey is idempotent and does not double-count.
+    const rw1Dup = await h.callIteration<ReworkHandleView>('iteration.rework.handle', {
+      iterationId,
+      taskId: 'T1',
+      triggerKey: 'verify:T1:v1',
+      source: 'verification_rejected',
+      summary: 'Duplicate event',
+      actor: 'reviewer-1',
+    });
+    expect(rw1Dup.deduplicated).toBe(true);
+    expect(rw1Dup.reworkCount).toBe(1);
+
+    // 4. Second rejection exhausts limit (maxReworks=1, maxManagerInterventions=0) -> structured block report on T1.
+    const rw2 = await h.callIteration<ReworkHandleView>('iteration.rework.handle', {
+      iterationId,
+      taskId: 'T1',
+      triggerKey: 'verify:T1:v2',
+      source: 'verification_rejected',
+      attemptNo: 2,
+      verificationNo: 2,
+      summary: 'Still fails spec check',
+      reason: 'Spec ambiguity on trailing whitespace',
+      actor: 'reviewer-1',
+    });
+    expect(rw2.action).toBe('blocked_human');
+    expect(rw2.blockReport?.stuckOn).toContain('Spec ambiguity');
+    expect(rw2.blockReport?.tried.length).toBeGreaterThanOrEqual(1);
+    expect(rw2.blockReport?.decisionNeeded).toBeTruthy();
+
+    // 5. Independent branch T2 is unaffected by T1 being blocked and completes with 0 confirmation cards.
+    const startT2 = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+      iterationId,
+      taskId: 'T2',
+      agentId: 'worker-a',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+    });
+    const t2Done = await waitFor(
+      async () => {
+        const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T2',
+          attemptNo: startT2.session.attemptNo,
+        });
+        return s.state === 'succeeded' ? s : false;
+      },
+      { timeoutMs: 20_000, intervalMs: 100, label: 'T2 succeeded while T1 is blocked' }
+    );
+    expect(t2Done.receiptSummary).toBe('T2 completed independently');
+    expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
   });
 
   it('runs two tasks in a real git repo from dispatch to pre-merge checks and atomic landing with 0 clicks and untouched user checkout (I26)', async () => {
