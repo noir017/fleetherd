@@ -126,6 +126,7 @@ type outcomesCodeDelivery struct {
 	PushAttempted   bool     `json:"pushAttempted,omitempty"`
 	PushSucceeded   bool     `json:"pushSucceeded,omitempty"`
 	PushError       string   `json:"pushError,omitempty"`
+	FallbackBranch  string   `json:"fallbackBranch,omitempty"`
 	CanLoadDiff     bool     `json:"canLoadDiff"`
 }
 
@@ -612,6 +613,12 @@ func buildOutcomesCodeDelivery(ctx context.Context, st *store.Store, iterID, tas
 		out.PushError = lr.PushError
 		if lr.RepoRoot != "" && (lr.TaskHeadCommit != "" || lr.LandedCommit != "") {
 			out.CanLoadDiff = true
+		}
+		if out.LandingState == string(store.LandingStateLanded) {
+			if hold, hasHold, hErr := st.GetActiveLandingFallbackHold(ctx, iterID); hErr == nil && hasHold && strings.TrimSpace(hold.FallbackBranch) != "" {
+				out.FallbackBranch = strings.TrimSpace(hold.FallbackBranch)
+				out.LandingState = "landed_fallback"
+			}
 		}
 	}
 	return out

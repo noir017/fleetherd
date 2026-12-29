@@ -208,6 +208,8 @@ type CompletionSummary struct {
 	TotalTasks              int                    `json:"totalTasks"`
 	Usage                   CompletionUsageSummary `json:"usage"`
 	OnNewTaskAfterStop      NewTaskAfterStopPolicy `json:"onNewTaskAfterStop"`
+	FallbackBranch          string                 `json:"fallbackBranch,omitempty"`
+	FallbackTargetRef       string                 `json:"fallbackTargetRef,omitempty"`
 	SummaryText             string                 `json:"summaryText"`
 }
 

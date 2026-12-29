@@ -87,6 +87,7 @@ export interface OutcomesCodeDelivery {
   readonly pushAttempted?: boolean;
   readonly pushSucceeded?: boolean;
   readonly pushError?: string;
+  readonly fallbackBranch?: string;
   readonly canLoadDiff: boolean;
 }
 

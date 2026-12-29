@@ -1,0 +1,2 @@
+startup 410 r6.sweep.start
+shutdown 105 r6.sweep.stop

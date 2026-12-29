@@ -966,6 +966,12 @@ func (m *Manager) completeIterationLocked(
 		return EvaluateResult{}, err
 	}
 	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, stopReason, stopDetail, nowMs)
+	if hold, hasHold, hErr := m.store.GetActiveLandingFallbackHold(ctx, it.ID); hErr == nil && hasHold && strings.TrimSpace(hold.FallbackBranch) != "" {
+		summary.FallbackBranch = strings.TrimSpace(hold.FallbackBranch)
+		summary.FallbackTargetRef = strings.TrimSpace(hold.TargetRef)
+		summary.WaitingHumanCount++
+		summary.SummaryText = formatSummaryText(summary)
+	}
 	payloadBytes, _ := json.Marshal(summary)
 
 	savedRec, alreadyCompleted, err := m.store.SaveCompletionSummaryAndComplete(ctx, store.CompletionSummaryRecord{
@@ -1248,6 +1254,13 @@ func formatSummaryText(sum CompletionSummary) string {
 	}
 	if sum.Usage.UnknownTurnCount > 0 {
 		parts = append(parts, fmt.Sprintf("另有 %d 轮用量未知", sum.Usage.UnknownTurnCount))
+	}
+	if strings.TrimSpace(sum.FallbackBranch) != "" {
+		target := strings.TrimSpace(sum.FallbackTargetRef)
+		if target == "" {
+			target = "目标分支"
+		}
+		parts = append(parts, fmt.Sprintf("代码暂落在备选分支 %s（尚未合并到 %s，待工作区清理后自动或手动合回）", sum.FallbackBranch, target))
 	}
 	if afterLabel != "" {
 		parts = append(parts, afterLabel)

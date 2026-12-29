@@ -437,6 +437,9 @@ function renderCodeSection(ctx: TabContext, taskId: string, taskTitle: string, c
               </span>`
             : ctx.ui.nothing}
         </div>
+        ${code.fallbackBranch
+          ? ctx.ui.html`<p class="iter-out-muted">${ctx.t('outcomes.fallbackNotice', { branch: code.fallbackBranch, target: code.targetRef || 'target' })}</p>`
+          : ctx.ui.nothing}
         ${code.changedFiles.length > 0
           ? ctx.ui.html`<p class="iter-out-muted">${ctx.t('outcomes.codeFilesCount', { count: code.changedFiles.length })}: ${code.changedFiles.slice(0, 6).join(', ')}${code.changedFiles.length > 6 ? '…' : ''}</p>`
           : ctx.ui.nothing}
