@@ -109,6 +109,8 @@ func (a *App) LifecycleManager() (*lifecycle.Manager, error) {
 	if opener, oErr := a.SessionOpener(); oErr == nil {
 		deps.Brief, deps.Authorized = opener.Brief, opener.Allowed
 	}
+	deps.Locale = a.UILocale
+	deps.Logger = a.logger
 	mgr := lifecycle.NewManager(deps)
 	stored := a.setService("c5b.lifecycle", mgr).(*lifecycle.Manager)
 	if schedMgr, sErr := a.SchedulerManager(); sErr == nil {

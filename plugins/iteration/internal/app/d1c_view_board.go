@@ -460,11 +460,12 @@ func (a *App) computeBoardLimits(
 		nextMidnightMs = nextDayUTC(summary.TodayUsage.DayKey)
 	}
 
-	if summary.TodayUsage.WorkerDailyLimit > 0 && summary.TodayUsage.WorkerTokens >= summary.TodayUsage.WorkerDailyLimit {
+	execTokens := summary.TodayUsage.WorkerTokens + summary.TodayUsage.ReviewerTokens
+	if summary.TodayUsage.WorkerDailyLimit > 0 && execTokens >= summary.TodayUsage.WorkerDailyLimit {
 		notices = append(notices, boardLimitNotice{
 			Kind:     "daily_token_limit",
 			Scope:    "worker",
-			Used:     summary.TodayUsage.WorkerTokens,
+			Used:     execTokens,
 			Limit:    summary.TodayUsage.WorkerDailyLimit,
 			ResumeAt: nextMidnightMs,
 		})

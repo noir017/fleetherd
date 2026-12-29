@@ -2,13 +2,13 @@ import {
   normalizePriority,
   type TaskDetailResponse,
 } from '../../core/board-state.js';
-import { waitReasonText } from '../../core/wait-reason.js';
+import { dedupeWaitReasons } from '../../core/wait-reason.js';
 import type { PageContext } from '../../core/types.js';
 import {
+  extraTriggerLabels,
   roleLabel,
   taskStatusLabel,
   taskStatusTone,
-  triggerLabel,
   verifyOutcomeLabel,
   verifyOutcomeTone,
   waitingKindLabel,
@@ -106,6 +106,8 @@ export function openTaskDetailDialog(
     const d = detail;
     const task = d.task;
     const downstream = d.affectedDownstream ?? [];
+    const waitingLines = dedupeWaitReasons([d.waitingSummary, d.waitingDetail], t);
+    const waitingTags = extraTriggerLabels(d.waitingTriggers, '', t).filter((label) => !waitingLines.includes(label));
 
     ui.render(
       ui.html`
@@ -146,16 +148,13 @@ export function openTaskDetailDialog(
                   ${waitingKindLabel(d.waitingKind, t)
                     ? ui.html`<div><strong>${waitingKindLabel(d.waitingKind, t)}</strong></div>`
                     : ui.nothing}
-                  ${d.waitingSummary ? ui.html`<div>${waitReasonText(d.waitingSummary, t)}</div>` : ui.nothing}
-                  ${d.waitingDetail && d.waitingDetail !== waitReasonText(d.waitingSummary, t)
-                    ? ui.html`<div data-testid="task-waiting-detail">${d.waitingDetail}</div>`
-                    : ui.nothing}
-                  ${d.waitingTriggers && d.waitingTriggers.length > 0
+                  ${waitingLines.map(
+                    (line) => ui.html`<div data-testid="task-waiting-line">${line}</div>`,
+                  )}
+                  ${waitingTags.length > 0
                     ? ui.html`
                         <div class="iter-chip-row" style="margin-top:6px">
-                          ${d.waitingTriggers.map((tr) =>
-                            ui.renderTag({ label: triggerLabel(tr, t), tone: 'warn' }),
-                          )}
+                          ${waitingTags.map((label) => ui.renderTag({ label, tone: 'warn' }))}
                         </div>
                       `
                     : ui.nothing}

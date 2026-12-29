@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -94,6 +96,7 @@ func (a *App) handleUIIterationGrantsGet(ctx context.Context, req *gatewayplugin
 	}
 
 	cmdMeta := st.LoadScopeCommandMetadata(ctx, iterID)
+	landingCmds := loadLandingCommands(ctx, st, iterID)
 	scopeGrants := make([]uiScopeGrantView, 0)
 	scopeAvailable := false
 	if lister := a.scopeGrantsLister(); lister != nil {
@@ -123,7 +126,7 @@ func (a *App) handleUIIterationGrantsGet(ctx context.Context, req *gatewayplugin
 					Roots:         roots,
 					Agents:        agents,
 					Purposes:      purposes,
-					Commands:      cmdMeta,
+					Commands:      resolveGrantCommands(g.CommandHashes, cmdMeta, landingCmds),
 					CommandHashes: g.CommandHashes,
 					Git:           g.Git,
 					ApprovedBy:    g.ApprovedBy,
@@ -153,6 +156,61 @@ func (a *App) handleUIIterationGrantsGet(ctx context.Context, req *gatewayplugin
 		"revision":            a.viewHub().Revision(),
 		"latestSeq":           a.d2cLatestEventSeq(ctx),
 	}, nil
+}
+
+func resolveGrantCommands(
+	hashes gatewayplugin.ScopeGrantCommandHashes,
+	planMeta store.ScopeCommandMetadata,
+	landing d1bCommandsInput,
+) store.ScopeCommandMetadata {
+	byHash := make(map[string]string)
+	register := func(list []string) {
+		for _, raw := range list {
+			if raw == "" {
+				continue
+			}
+			sum := sha256.Sum256([]byte(raw))
+			byHash[hex.EncodeToString(sum[:])] = raw
+			if trimmed := strings.TrimSpace(raw); trimmed != "" && trimmed != raw {
+				tsum := sha256.Sum256([]byte(trimmed))
+				if _, exists := byHash[hex.EncodeToString(tsum[:])]; !exists {
+					byHash[hex.EncodeToString(tsum[:])] = trimmed
+				}
+			}
+		}
+	}
+	register(landing.Prepare)
+	register(landing.Check)
+	register(landing.Post)
+	register(planMeta.Prepare)
+	register(planMeta.Check)
+	register(planMeta.Post)
+
+	resolveList := func(list []string) []string {
+		out := make([]string, 0, len(list))
+		for _, h := range list {
+			norm := strings.ToLower(strings.TrimSpace(h))
+			if norm == "" {
+				continue
+			}
+			if cmd, ok := byHash[norm]; ok {
+				out = append(out, cmd)
+				continue
+			}
+			short := norm
+			if len(short) > 8 {
+				short = short[:8]
+			}
+			out = append(out, "hash:"+short)
+		}
+		return out
+	}
+
+	return store.ScopeCommandMetadata{
+		Prepare: resolveList(hashes.Prepare),
+		Check:   resolveList(hashes.Check),
+		Post:    resolveList(hashes.Post),
+	}
 }
 
 func (a *App) handleUIIterationGrantsRevokeScope(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {

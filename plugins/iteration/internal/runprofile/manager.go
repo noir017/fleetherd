@@ -2,7 +2,9 @@ package runprofile
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -536,7 +538,14 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 	}
 
 	// 3. Goal already verified as achieved with 0 in-flight: natural stop.
+	// Wait for the manager's goal_check turn to finish first so topic.turn.ended
+	// records the final turn's token usage before we snapshot the completion summary.
 	if profile.Stop.WhenGoalAchieved && hasMgrSess && mgrSess.GoalAchieved {
+		if strings.TrimSpace(mgrSess.ActiveTurnID) != "" {
+			res.RuntimeState = StateVerifyingGoal
+			_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), "", 0, nowMs)
+			return res, nil
+		}
 		return m.completeIterationLocked(ctx, it, profile, tasks, StopReasonGoalAchieved, mgrSess.GoalSummary, nowMs)
 	}
 
@@ -1333,10 +1342,40 @@ func buildReportKey(iterID string, sum CompletionSummary) string {
 	if sum.FallbackBranch != "" {
 		parts = append(parts, "held")
 	}
-	return strings.Join(parts, "|")
+	digest := sha256.Sum256([]byte(strings.Join(parts, "|")))
+	return fmt.Sprintf("%s:%s:%s", sanitizeCardKeyPart(iterID, 32), sanitizeCardKeyPart(sum.StopReason, 32), hex.EncodeToString(digest[:16]))
+}
+
+func sanitizeCardKeyPart(raw string, maxLen int) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+		if b.Len() >= maxLen {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return "x"
+	}
+	return b.String()
+}
+
+func isEnLocale(locale string) bool {
+	low := strings.ToLower(strings.TrimSpace(locale))
+	return low != "" && low != "zh" && !strings.HasPrefix(low, "zh-") && !strings.HasPrefix(low, "zh_")
 }
 
 func formatNextStep(sum CompletionSummary, profile RunProfile) string {
+	return FormatNextStepLocale(sum, profile, "zh-CN")
+}
+
+// FormatNextStepLocale formats the human-readable next-step line in "zh-CN" or "en".
+func FormatNextStepLocale(sum CompletionSummary, profile RunProfile, locale string) string {
+	en := isEnLocale(locale)
 	if sum.NextWakeAt > 0 {
 		loc := time.UTC
 		if tz := strings.TrimSpace(profile.Limits.Timezone); tz != "" {
@@ -1347,17 +1386,36 @@ func formatNextStep(sum CompletionSummary, profile RunProfile) string {
 		at := time.UnixMilli(sum.NextWakeAt).In(loc).Format("2006-01-02 15:04")
 		switch sum.StopReason {
 		case StopReasonOutsideTimeWindow:
+			if en {
+				return fmt.Sprintf("Resumes automatically when the next window opens at %s", at)
+			}
 			return fmt.Sprintf("预计 %s 时段开启后自动继续", at)
 		case StopReasonDailyTokenLimit:
+			if en {
+				return fmt.Sprintf("Resumes automatically after daily budget resets at %s", at)
+			}
 			return fmt.Sprintf("预计 %s 次日额度重置后继续", at)
 		default:
+			if en {
+				return fmt.Sprintf("Resumes automatically at %s", at)
+			}
 			return fmt.Sprintf("预计 %s 自动继续", at)
 		}
 	}
 	switch {
 	case sum.StopReason == StopReasonWaitingHuman, sum.StopReason == StopReasonWaitingDependency:
+		if en {
+			return "Continues once you handle the pending items"
+		}
 		return "等你处理待定项后继续"
 	case isNaturalStop(sum.StopReason):
+		if en {
+			return map[NewTaskAfterStopPolicy]string{
+				AfterStopReject:       "Finished naturally (new tasks rejected after stop)",
+				AfterStopReopen:       "Finished naturally (reopens automatically on new tasks)",
+				AfterStopQueuePending: "Finished naturally (new tasks queued for review)",
+			}[sum.OnNewTaskAfterStop]
+		}
 		return map[NewTaskAfterStopPolicy]string{
 			AfterStopReject:       "已自然收尾（停后拒绝新任务）",
 			AfterStopReopen:       "已自然收尾（来新任务自动重开）",
@@ -1370,6 +1428,39 @@ func formatNextStep(sum CompletionSummary, profile RunProfile) string {
 
 // StopReasonLabel is how a stop or limit code reads to the person.
 func StopReasonLabel(code string) string {
+	return StopReasonLabelLocale(code, "zh-CN")
+}
+
+// StopReasonLabelLocale returns the human-readable stop or limit reason in "zh-CN" or "en".
+func StopReasonLabelLocale(code, locale string) string {
+	if isEnLocale(locale) {
+		switch code {
+		case StopReasonQueueDrained:
+			return "All checklist tasks finished"
+		case StopReasonGoalAchieved:
+			return "Goal verified as achieved"
+		case StopReasonExploreExhausted:
+			return "Autonomous exploration found no more work"
+		case StopReasonDeadlineReached:
+			return "Deadline reached"
+		case StopReasonTaskLimitReached:
+			return "Task limit reached"
+		case StopReasonOutsideTimeWindow:
+			return "Run time window ended"
+		case StopReasonDailyTokenLimit:
+			return "Daily token limit reached"
+		case StopReasonWaitingHuman:
+			return "No runnable tasks; waiting for your decision"
+		case StopReasonWaitingDependency:
+			return "Remaining tasks are blocked by upstream dependencies"
+		case limits.CodeQuotaExhausted, limits.CodeQuotaBelowThreshold, limits.CodeAgentCooldown:
+			return "Agent quota exhausted; waiting for recovery"
+		case limits.CodeHostOffline, limits.CodeAgentUnavailable:
+			return "Agent unavailable; waiting for recovery"
+		default:
+			return "No runnable tasks right now"
+		}
+	}
 	switch code {
 	case StopReasonQueueDrained:
 		return "清单任务全部完成"
@@ -1409,6 +1500,50 @@ func isNaturalStop(code string) bool {
 }
 
 func formatSummaryText(sum CompletionSummary) string {
+	return FormatSummaryTextLocale(sum, "zh-CN")
+}
+
+// FormatSummaryTextLocale formats the completion or phase-report summary body in "zh-CN" or "en".
+func FormatSummaryTextLocale(sum CompletionSummary, locale string) string {
+	if isEnLocale(locale) {
+		reasonLabel := StopReasonLabelLocale(sum.StopReason, locale)
+		prefix := "Phase update"
+		if isNaturalStop(sum.StopReason) {
+			prefix = "Finished"
+		}
+		parts := []string{
+			fmt.Sprintf("%s (%s): %d accepted, %d awaiting acceptance, %d blocked, %d waiting for you",
+				prefix, reasonLabel, sum.SucceededCount, sum.PendingAcceptCount, sum.BlockedCount, sum.WaitingHumanCount),
+		}
+		var needsHuman []string
+		for _, item := range sum.WaitingHumanTasks {
+			if len(needsHuman) >= 3 {
+				break
+			}
+			label := strings.TrimSpace(item.Title)
+			if label == "" {
+				label = item.TaskID
+			}
+			needsHuman = append(needsHuman, label)
+		}
+		if len(needsHuman) > 0 {
+			parts = append(parts, "Needs your decision: "+strings.Join(needsHuman, ", "))
+		}
+		if strings.TrimSpace(sum.NextStep) != "" {
+			parts = append(parts, "Next step: "+sum.NextStep)
+		}
+		parts = append(parts,
+			fmt.Sprintf("Total usage: %d tokens (manager %d / worker %d / reviewer %d)",
+				sum.Usage.TotalTokens, sum.Usage.ManagerTokens, sum.Usage.WorkerTokens, sum.Usage.ReviewerTokens),
+		)
+		if sum.Usage.UnknownTurnCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d turn(s) had unknown usage", sum.Usage.UnknownTurnCount))
+		}
+		if sum.FallbackBranch != "" {
+			parts = append(parts, fmt.Sprintf("Changes are held on %s instead of %s and will merge once the worktree is clear", sum.FallbackBranch, sum.FallbackTargetRef))
+		}
+		return strings.Join(parts, "; ") + "."
+	}
 	reasonLabel := StopReasonLabel(sum.StopReason)
 	prefix := "阶段小结"
 	if isNaturalStop(sum.StopReason) {
