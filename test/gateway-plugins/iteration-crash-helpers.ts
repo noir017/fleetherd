@@ -25,6 +25,7 @@ interface SqliteStatement {
 
 interface SqliteDatabase {
   prepare(sql: string): SqliteStatement;
+  exec(sql: string): void;
   close(): void;
 }
 
@@ -35,7 +36,9 @@ function openSqlite(dbPath: string): SqliteDatabase {
   if (!mod.DatabaseSync) {
     throw new Error('node:sqlite DatabaseSync is unavailable');
   }
-  return new mod.DatabaseSync(dbPath);
+  const db = new mod.DatabaseSync(dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
+  return db;
 }
 
 function resolveTsxLoaderUrl(): string {
