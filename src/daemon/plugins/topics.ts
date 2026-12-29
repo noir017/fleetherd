@@ -1,6 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ConversationAddress } from '../../core/conversation.js';
+import {
+  blocksIdleReclaim,
+  canPluginSchedule,
+  canResetManagedSession,
+  controlStatusOf,
+  ignoresLateEvents,
+  interceptsForPlugin,
+  transitionManagedTopicControl,
+  transitionPluginPauseAll,
+  type ManagedTopicControlAction,
+  type ManagedTopicControlActor,
+  type ManagedTopicControlStatus,
+} from '../../core/managed-topic-control.js';
 import type { PlatformAdapter } from '../../platform/adapter.js';
 import type { ButtonInteraction, ConversationId, InboundMessage } from '../../types.js';
 import { turnFailureReason } from '../agent.js';
@@ -14,6 +27,15 @@ import {
 import type { PluginEvent, PluginEventBus } from './events.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
+import {
+  buildControlCard,
+  parseControlButtonId,
+  PLUGIN_TOPIC_CONTROL_PREFIX,
+  PluginPauseStore,
+  type ControlButtonAction,
+} from './topics-control.js';
+
+export { PLUGIN_TOPIC_CONTROL_PREFIX };
 
 export const TOPICS_MANAGE_CAPABILITY = 'topics.manage' as const;
 export const TOPICS_EVENT_SOURCE = 'gateway.topics' as const;
@@ -27,6 +49,10 @@ export const TOPICS_METHODS = {
   getTurn: 'topics.turn',
   close: 'topics.close',
   setTools: 'topics.set-tools',
+  control: 'topics.control',
+  pauseAll: 'topics.pause-all',
+  resumeAll: 'topics.resume-all',
+  reset: 'topics.reset',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -35,6 +61,8 @@ export const TOPIC_EVENT_TYPES = {
   turnStarted: 'topic.turn.started',
   turnEnded: 'topic.turn.ended',
   closed: 'topic.closed',
+  controlChanged: 'topic.control.changed',
+  sessionReset: 'topic.session.reset',
 } as const;
 
 export const PLUGIN_TOPIC_CONFIRM_PREFIX = 'ptp:' as const;
@@ -60,7 +88,12 @@ export interface PluginTopicSummary {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly pinned?: boolean;
   readonly busy: boolean;
+  readonly controlStatus: ManagedTopicControlStatus;
+  readonly pausedBy?: ManagedTopicControlActor;
+  readonly pausedAll: boolean;
+  readonly generation: number;
   readonly createdAt: number;
   readonly tools?: readonly string[];
 }
@@ -164,6 +197,21 @@ export interface PluginTopicManagerDeps {
     queue?: boolean;
   }) => Promise<'started' | 'joined' | 'queued'>;
   readonly closeManagedSession: (key: ConversationId) => void;
+  readonly stopManagedTopic?: (
+    key: ConversationId,
+    opts?: { stopRunning?: boolean; stopBackground?: boolean; dropAll?: boolean }
+  ) => { stopped: boolean; discarded: number; backgroundStopped: boolean };
+  readonly hasActiveWork?: (key: ConversationId) => boolean;
+  readonly replaceManagedSession?: (opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    agentId?: string;
+    cwd?: string;
+    model?: string;
+    effort?: string;
+  }) => Promise<{ agentId: string; generation: number; sessionId?: string }>;
+  readonly controlStateFile?: string;
   readonly isBusy?: (key: ConversationId) => boolean;
   readonly lastReplyFromHistory?: (
     key: ConversationId
@@ -202,6 +250,7 @@ const EnsureParamsSchema = z
     model: OptionalShortString,
     effort: OptionalShortString,
     tools: z.array(z.string().min(1).max(64)).max(64).optional(),
+    pinned: z.boolean().optional(),
   })
   .strict();
 
@@ -267,6 +316,31 @@ const SetToolsParamsSchema = z
   .object({
     topicId: z.string().min(1).max(256),
     tools: z.array(z.string().min(1).max(64)).max(64),
+  })
+  .strict();
+
+const ControlParamsSchema = z
+  .object({
+    topicId: z.string().min(1).max(256),
+    action: z.enum(['pause', 'resume', 'takeover', 'handback', 'terminate']),
+    reason: OptionalShortString,
+  })
+  .strict();
+
+const PauseAllParamsSchema = z
+  .object({
+    reason: OptionalShortString,
+  })
+  .strict();
+
+const ResetParamsSchema = z
+  .object({
+    topicId: z.string().min(1).max(256),
+    agentId: AgentIdSchema.optional(),
+    cwd: z.string().min(1).max(1024).optional(),
+    model: OptionalShortString,
+    effort: OptionalShortString,
+    reason: OptionalShortString,
   })
   .strict();
 
@@ -373,11 +447,13 @@ export class PluginTopicManager {
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
+  private readonly pauseStore: PluginPauseStore;
   private eventSourceRegistered = false;
 
   constructor(private readonly deps: PluginTopicManagerDeps) {
     this.clock = deps.clock ?? DEFAULT_CLOCK;
     this.confirmTimeoutMs = deps.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS;
+    this.pauseStore = new PluginPauseStore(deps.controlStateFile);
     this.registerEventSource();
   }
 
@@ -419,6 +495,8 @@ export class PluginTopicManager {
 
   private describeTopic(topicId: ConversationId, record: ConversationRecord): PluginTopicSummary {
     const managed = record.managed!;
+    const controlStatus = controlStatusOf(managed.control);
+    const pausedBy = controlStatus === 'paused' ? managed.control?.pausedBy : undefined;
     return {
       topicId,
       key: managed.key,
@@ -432,7 +510,12 @@ export class PluginTopicManager {
       ...(record.cwd ? { cwd: record.cwd } : {}),
       ...(record.model ? { model: record.model } : {}),
       ...(record.effort ? { effort: record.effort } : {}),
+      ...(managed.pinned ? { pinned: true } : {}),
       busy: this.deps.isBusy?.(topicId) ?? this.activeTurnByTopic.has(topicId),
+      controlStatus,
+      ...(pausedBy ? { pausedBy } : {}),
+      pausedAll: this.pauseStore.isPaused(managed.pluginId),
+      generation: record.generation ?? 0,
       createdAt: managed.createdAt,
       ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
     };
@@ -488,18 +571,58 @@ export class PluginTopicManager {
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
     if (existing) {
-      if (existing.record.managed?.role !== 'primary') {
-        invalidParams(`key "${params.key}" is already bound to a work session`);
-      }
-      if (existing.record.agent !== params.agentId) {
-        this.deps.store.bind(existing.conversationId, params.agentId);
-      }
-      if (validatedTools !== undefined) {
-        this.deps.store.setManagedTools(existing.conversationId, pluginId, validatedTools);
-      }
-      const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
-      return { topic: this.describeTopic(existing.conversationId, updated), created: false };
+      return this.updateExistingPrimaryTopic(existing, params, validatedTools);
     }
+
+    return this.createPrimaryTopic(pluginId, params, validatedTools);
+  }
+
+  private updateExistingPrimaryTopic(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    params: z.infer<typeof EnsureParamsSchema>,
+    validatedTools?: readonly string[]
+  ): Record<string, unknown> {
+    const cur = existing.record.managed;
+    if (cur?.role !== 'primary') {
+      invalidParams(`key "${params.key}" is already bound to a work session`);
+    }
+    if (ignoresLateEvents(cur.control)) {
+      deny('topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
+    }
+    const desiredPinned = params.pinned ?? cur.pinned;
+    if (Boolean(desiredPinned) !== Boolean(cur.pinned)) {
+      const nextManaged: ManagedTopicRecord = {
+        pluginId: cur.pluginId,
+        key: cur.key,
+        role: cur.role,
+        ...(cur.parentTopicId ? { parentTopicId: cur.parentTopicId } : {}),
+        ...(desiredPinned ? { pinned: true } : {}),
+        createdAt: cur.createdAt,
+        ...(cur.tools?.length ? { tools: cur.tools } : {}),
+        ...(cur.control ? { control: cur.control } : {}),
+      };
+      this.deps.store.setManaged(existing.conversationId, params.agentId, nextManaged, existing.record.lane);
+      const lane = existing.record.lane;
+      if (lane) {
+        this.deps.platforms
+          .get(lane.platform)
+          ?.workbench?.refreshWorkdir({ channel: lane.channel, ...(lane.thread ? { thread: lane.thread } : {}) });
+      }
+    } else if (existing.record.agent !== params.agentId) {
+      this.deps.store.bind(existing.conversationId, params.agentId);
+    }
+    if (validatedTools !== undefined) {
+      this.deps.store.setManagedTools(existing.conversationId, cur.pluginId, validatedTools);
+    }
+    const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
+    return { topic: this.describeTopic(existing.conversationId, updated), created: false };
+  }
+
+  private async createPrimaryTopic(
+    pluginId: string,
+    params: z.infer<typeof EnsureParamsSchema>,
+    validatedTools?: readonly string[]
+  ): Promise<Record<string, unknown>> {
 
     const target = this.resolveTargetLane({
       ...(params.platform ? { platform: params.platform } : {}),
@@ -509,6 +632,7 @@ export class PluginTopicManager {
       pluginId,
       key: params.key,
       role: 'primary',
+      ...(params.pinned ? { pinned: true } : {}),
       createdAt: this.clock.now(),
       ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
     };
@@ -539,6 +663,9 @@ export class PluginTopicManager {
       if (existing.record.managed?.role !== 'work') {
         invalidParams(`key "${params.key}" is already bound to a primary topic`);
       }
+      if (ignoresLateEvents(existing.record.managed.control)) {
+        deny('topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
+      }
       const latest = this.latestTurnFor(existing.conversationId);
       return {
         topic: this.describeTopic(existing.conversationId, existing.record),
@@ -546,10 +673,21 @@ export class PluginTopicManager {
         ...(latest ? { turn: toPublicTurn(latest) } : {}),
       };
     }
+    if (this.pauseStore.isPaused(pluginId)) {
+      deny('plugin automation is paused', { reason: 'control_blocked', pausedAll: true });
+    }
 
     let parentRecord: ConversationRecord | undefined;
     if (params.parentTopicId) {
       parentRecord = this.requireOwned(pluginId, params.parentTopicId).record;
+      // Single-session pause/takeover on the primary topic affects only that topic;
+      // only a terminated parent (or plugin-wide pauseAll above) blocks new work sessions.
+      if (ignoresLateEvents(parentRecord.managed?.control)) {
+        deny('parent topic is terminated', {
+          reason: 'control_blocked',
+          controlStatus: 'terminated',
+        });
+      }
     }
 
     const target = this.resolveTargetLane({
@@ -679,8 +817,11 @@ export class PluginTopicManager {
     }
   }
 
-  /** Handle a button click on a work-session confirmation card (`ptp:<id>:start|cancel`). */
+  /** Handle a button click on confirmation (`ptp:`) or human control (`ptc:`) cards. */
   onButton(ev: ButtonInteraction): boolean {
+    if (ev.buttonId.startsWith(PLUGIN_TOPIC_CONTROL_PREFIX)) {
+      return this.handleControlButton(ev);
+    }
     if (!ev.buttonId.startsWith(PLUGIN_TOPIC_CONFIRM_PREFIX)) return false;
     const rest = ev.buttonId.slice(PLUGIN_TOPIC_CONFIRM_PREFIX.length);
     const sep = rest.indexOf(':');
@@ -712,35 +853,11 @@ export class PluginTopicManager {
   ): Promise<Record<string, unknown>> {
     const { record } = this.requireOwned(pluginId, topicId);
     if (!record.lane) invalidParams('managed topic has no persisted platform lane');
+    this.assertCanSchedule(pluginId, record.managed?.control);
 
-    let source: PluginTurnSource = 'plugin';
-    let sender = 'delegated';
-    let text = params.text;
-    let messageId: string | undefined;
-    let inboundItem: PendingInboundItem | undefined;
-
-    if (params.inboundId !== undefined) {
-      inboundItem = (this.pendingInbounds.get(topicId) ?? []).find(
-        (item) => item.inboundId === params.inboundId
-      );
-      if (!inboundItem) {
-        invalidParams(`unknown inboundId "${params.inboundId}" for topic`);
-      }
-      if (inboundItem.consumed) {
-        return {
-          topicId,
-          turnId: inboundItem.dispatchedTurnId ?? '',
-          status: 'deduplicated',
-          deduplicated: true,
-        };
-      }
-      source = 'user';
-      sender = inboundItem.sender;
-      text = inboundItem.text;
-      messageId = inboundItem.messageId;
-    } else if (!text) {
-      invalidParams('text is required when inboundId is not provided');
-    }
+    const resolved = this.resolveDispatchInput(topicId, params);
+    if (resolved.deduplicated) return resolved.response;
+    const { source, sender, text, messageId, inboundItem } = resolved;
 
     const targetAgentId = params.agentId ?? record.agent;
     const address: ConversationAddress = record.lane.thread
@@ -769,7 +886,7 @@ export class PluginTopicManager {
         platform: record.lane.platform,
         address,
         agentId: targetAgentId,
-        text: text!,
+        text,
         source,
         sender,
         pluginId,
@@ -798,6 +915,62 @@ export class PluginTopicManager {
       agentId: targetAgentId,
       deduplicated: false,
     };
+  }
+
+  private assertCanSchedule(
+    pluginId: string,
+    control: ManagedTopicRecord['control']
+  ): void {
+    const gate = canPluginSchedule(control, this.pauseStore.get(pluginId));
+    if (!gate.allowed) {
+      deny(gate.reason, {
+        reason: 'control_blocked',
+        controlStatus: controlStatusOf(control),
+        pausedAll: this.pauseStore.isPaused(pluginId),
+      });
+    }
+  }
+
+  private resolveDispatchInput(
+    topicId: ConversationId,
+    params: z.infer<typeof SendParamsSchema>
+  ):
+    | { deduplicated: true; response: Record<string, unknown> }
+    | {
+        deduplicated: false;
+        source: PluginTurnSource;
+        sender: string;
+        text: string;
+        messageId?: string;
+        inboundItem?: PendingInboundItem;
+      } {
+    if (params.inboundId !== undefined) {
+      const inboundItem = (this.pendingInbounds.get(topicId) ?? []).find(
+        (item) => item.inboundId === params.inboundId
+      );
+      if (!inboundItem) invalidParams(`unknown inboundId "${params.inboundId}" for topic`);
+      if (inboundItem.consumed) {
+        return {
+          deduplicated: true,
+          response: {
+            topicId,
+            turnId: inboundItem.dispatchedTurnId ?? '',
+            status: 'deduplicated',
+            deduplicated: true,
+          },
+        };
+      }
+      return {
+        deduplicated: false,
+        source: 'user',
+        sender: inboundItem.sender,
+        text: inboundItem.text,
+        messageId: inboundItem.messageId,
+        inboundItem,
+      };
+    }
+    if (!params.text) invalidParams('text is required when inboundId is not provided');
+    return { deduplicated: false, source: 'plugin', sender: 'delegated', text: params.text };
   }
 
   getTopic(pluginId: string, params: z.infer<typeof GetParamsSchema>): Record<string, unknown> {
@@ -836,7 +1009,13 @@ export class PluginTopicManager {
   }
 
   closeTopic(pluginId: string, topicId: ConversationId): Record<string, unknown> {
-    this.requireOwned(pluginId, topicId);
+    const { managed } = this.requireOwned(pluginId, topicId);
+    if (controlStatusOf(managed.control) === 'taken_over') {
+      deny('topic is taken over by a human', {
+        reason: 'control_blocked',
+        controlStatus: 'taken_over',
+      });
+    }
     this.deps.store.setManagedTools(topicId, pluginId, []);
     this.deps.closeManagedSession(topicId);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.closed, { topicId });
@@ -870,6 +1049,348 @@ export class PluginTopicManager {
       }
     }
     return out;
+  })
+  .strict();
+
+  /** Plugin RPC: apply `pause`, `resume`, or `terminate` to an owned topic (B17/B18). */
+  controlTopic(
+    pluginId: string,
+    params: z.infer<typeof ControlParamsSchema>
+  ): Record<string, unknown> {
+    this.requireOwned(pluginId, params.topicId);
+    return this.applyTopicControl(params.topicId, params.action, 'plugin', params.reason);
+  }
+
+  /** Human control entry: works even when the owning plugin is offline (B17/B18). */
+  humanControlTopic(
+    topicId: ConversationId,
+    action: ManagedTopicControlAction,
+    reason?: string
+  ): Record<string, unknown> {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed) {
+      invalidParams('topic is not a managed topic');
+    }
+    return this.applyTopicControl(topicId, action, 'human', reason);
+  }
+
+  private applyTopicControl(
+    topicId: ConversationId,
+    action: ManagedTopicControlAction,
+    actor: ManagedTopicControlActor,
+    reason?: string
+  ): Record<string, unknown> {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed) invalidParams('topic is not a managed topic');
+    const next = transitionManagedTopicControl(
+      record.managed.control,
+      action,
+      actor,
+      this.clock.now(),
+      reason
+    );
+    if (!next.ok) {
+      if (next.code === 'FORBIDDEN' || next.code === 'TERMINATED') {
+        deny(next.message, { reason: next.code.toLowerCase(), controlStatus: controlStatusOf(record.managed.control) });
+      }
+      invalidParams(next.message, { reason: next.code.toLowerCase(), controlStatus: controlStatusOf(record.managed.control) });
+    }
+
+    if (next.changed) {
+      this.deps.store.setManagedControl(topicId, next.state);
+    }
+
+    let stopInfo = { stopped: false, discarded: 0, backgroundStopped: false };
+    if (action === 'pause' || action === 'takeover') {
+      this.pendingInbounds.delete(topicId);
+      stopInfo = this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true }) ?? stopInfo;
+    } else if (action === 'terminate') {
+      this.pendingInbounds.delete(topicId);
+      this.activeTurnByTopic.delete(topicId);
+      stopInfo =
+        this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? stopInfo;
+      this.deps.closeManagedSession(topicId);
+    }
+
+    const updated = this.deps.store.recordOf(topicId) ?? record;
+    const summary = this.describeTopic(topicId, updated);
+    if (next.changed) {
+      this.publishEvent(topicId, TOPIC_EVENT_TYPES.controlChanged, {
+        topicId,
+        action,
+        actor,
+        controlStatus: summary.controlStatus,
+        ...(summary.pausedBy ? { pausedBy: summary.pausedBy } : {}),
+        pausedAll: summary.pausedAll,
+        ...(reason ? { reason } : {}),
+      });
+    }
+    return {
+      topic: summary,
+      changed: next.changed,
+      stopped: stopInfo.stopped,
+      discarded: stopInfo.discarded,
+      backgroundStopped: stopInfo.backgroundStopped,
+    };
+  }
+
+  /** Plugin RPC: pause all automated execution for this plugin (B18). */
+  pauseAll(pluginId: string, params: z.infer<typeof PauseAllParamsSchema>): Record<string, unknown> {
+    return this.applyPauseAll(pluginId, 'pause', 'plugin', params.reason);
+  }
+
+  /** Plugin RPC: resume plugin-wide pause (cannot override human pause-all; preserves per-topic states). */
+  resumeAll(pluginId: string, params: z.infer<typeof PauseAllParamsSchema>): Record<string, unknown> {
+    return this.applyPauseAll(pluginId, 'resume', 'plugin', params.reason);
+  }
+
+  /** Human control entry: pause all automated work for a plugin (works offline). */
+  humanPauseAll(pluginId: string, reason?: string): Record<string, unknown> {
+    return this.applyPauseAll(pluginId, 'pause', 'human', reason);
+  }
+
+  /** Human control entry: resume plugin-wide pause while preserving per-topic paused/taken_over/terminated states. */
+  humanResumeAll(pluginId: string, reason?: string): Record<string, unknown> {
+    return this.applyPauseAll(pluginId, 'resume', 'human', reason);
+  }
+
+  private applyPauseAll(
+    pluginId: string,
+    action: 'pause' | 'resume',
+    actor: ManagedTopicControlActor,
+    reason?: string
+  ): Record<string, unknown> {
+    const current = this.pauseStore.get(pluginId);
+    const next = transitionPluginPauseAll(current, action, actor, this.clock.now(), reason);
+    if (!next.ok) {
+      deny(next.message, { reason: next.code.toLowerCase(), pausedAll: current?.paused === true });
+    }
+    if (next.changed) {
+      this.pauseStore.set(pluginId, next.state);
+    }
+
+    const owned = this.deps.store.listManaged(pluginId);
+    const counts =
+      action === 'pause'
+        ? this.stopOwnedTopicsForPauseAll(owned)
+        : { stoppedTopics: 0, discardedQueued: 0, backgroundStopped: 0 };
+    if (next.changed) {
+      this.publishPauseAllChanged(owned, action, actor, next.state.paused, reason);
+    }
+
+    return {
+      pluginId,
+      pausedAll: next.state.paused,
+      ...(next.state.pausedBy ? { pausedBy: next.state.pausedBy } : {}),
+      changed: next.changed,
+      affectedTopics: owned.length,
+      ...counts,
+    };
+  }
+
+  private stopOwnedTopicsForPauseAll(
+    owned: Array<{ conversationId: string; record: ConversationRecord }>
+  ): { stoppedTopics: number; discardedQueued: number; backgroundStopped: number } {
+    let stoppedTopics = 0;
+    let discardedQueued = 0;
+    let backgroundStopped = 0;
+    for (const { conversationId, record } of owned) {
+      const status = controlStatusOf(record.managed?.control);
+      if (status === 'terminated') continue;
+      this.pendingInbounds.delete(conversationId);
+      // Never interrupt a human's active takeover turn; only purge stray automated backlog there.
+      const stopHumanSurface = status !== 'taken_over';
+      const info = this.deps.stopManagedTopic?.(conversationId, {
+        stopRunning: stopHumanSurface,
+        stopBackground: stopHumanSurface,
+      });
+      if (info?.stopped) stoppedTopics++;
+      if (info?.discarded) discardedQueued += info.discarded;
+      if (info?.backgroundStopped) backgroundStopped++;
+    }
+    return { stoppedTopics, discardedQueued, backgroundStopped };
+  }
+
+  private publishPauseAllChanged(
+    owned: Array<{ conversationId: string; record: ConversationRecord }>,
+    action: 'pause' | 'resume',
+    actor: ManagedTopicControlActor,
+    pausedAll: boolean,
+    reason?: string
+  ): void {
+    for (const { conversationId, record } of owned) {
+      if (ignoresLateEvents(record.managed?.control)) continue;
+      this.publishEvent(conversationId, TOPIC_EVENT_TYPES.controlChanged, {
+        topicId: conversationId,
+        action: action === 'pause' ? 'pause-all' : 'resume-all',
+        actor,
+        controlStatus: controlStatusOf(record.managed?.control),
+        pausedAll,
+        ...(reason ? { reason } : {}),
+      });
+    }
+  }
+
+  /** Plugin RPC: turn-boundary underlying session replacement keeping topic identity & history (B28). */
+  async resetTopic(
+    pluginId: string,
+    params: z.infer<typeof ResetParamsSchema>
+  ): Promise<Record<string, unknown>> {
+    const { record, address, replace } = this.prepareResetTopic(pluginId, params.topicId);
+
+    let replaced: { agentId: string; generation: number; sessionId?: string };
+    try {
+      replaced = await replace({
+        key: params.topicId,
+        platform: record.lane!.platform,
+        address,
+        ...(params.agentId ? { agentId: params.agentId } : {}),
+        ...(params.cwd ? { cwd: params.cwd } : {}),
+        ...(params.model ? { model: params.model } : {}),
+        ...(params.effort ? { effort: params.effort } : {}),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, message, {
+        reason: 'session_reset_failed',
+      });
+    }
+
+    this.activeTurnByTopic.delete(params.topicId);
+    const updated = this.deps.store.recordOf(params.topicId) ?? record;
+    const summary = this.describeTopic(params.topicId, updated);
+    this.publishEvent(params.topicId, TOPIC_EVENT_TYPES.sessionReset, {
+      topicId: params.topicId,
+      agentId: replaced.agentId,
+      generation: replaced.generation,
+      ...(replaced.sessionId ? { sessionId: replaced.sessionId } : {}),
+      ...(params.reason ? { reason: params.reason } : {}),
+    });
+    return {
+      topic: summary,
+      generation: replaced.generation,
+      ...(replaced.sessionId ? { sessionId: replaced.sessionId } : {}),
+    };
+  }
+
+  private prepareResetTopic(pluginId: string, topicId: ConversationId): {
+    record: ConversationRecord;
+    address: ConversationAddress;
+    replace: NonNullable<PluginTopicManagerDeps['replaceManagedSession']>;
+  } {
+    const { record, managed } = this.requireOwned(pluginId, topicId);
+    if (!record.lane) invalidParams('managed topic has no persisted platform lane');
+    const gate = canResetManagedSession(managed.control, this.pauseStore.get(pluginId));
+    if (!gate.allowed) {
+      deny(gate.reason, {
+        reason: 'control_blocked',
+        controlStatus: controlStatusOf(managed.control),
+        pausedAll: this.pauseStore.isPaused(pluginId),
+      });
+    }
+    if (this.deps.hasActiveWork?.(topicId) || this.deps.isBusy?.(topicId)) {
+      deny('topic is busy; wait for turn boundary before replacing session', { reason: 'topic_busy' });
+    }
+    if (!this.deps.replaceManagedSession) {
+      invalidParams('session replacement is not available');
+    }
+    const address: ConversationAddress = record.lane.thread
+      ? { channel: record.lane.channel, thread: record.lane.thread }
+      : { channel: record.lane.channel };
+    return { record, address, replace: this.deps.replaceManagedSession };
+  }
+
+  /** Post a human control button card on a managed topic (works even when the plugin is offline). */
+  async postControlCard(topicId: ConversationId): Promise<boolean> {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed || !record.lane) return false;
+    const adapter = this.deps.platforms.get(record.lane.platform);
+    if (!adapter?.capabilities.buttons) return false;
+    const address: ConversationAddress = record.lane.thread
+      ? { channel: record.lane.channel, thread: record.lane.thread }
+      : { channel: record.lane.channel };
+    const card = buildControlCard({
+      topicId,
+      key: record.managed.key,
+      role: record.managed.role,
+      status: controlStatusOf(record.managed.control),
+      pausedAll: this.pauseStore.isPaused(record.managed.pluginId),
+      ...(record.title ? { title: record.title } : {}),
+    });
+    await adapter.sendButtons(address, card.text, card.buttons);
+    return true;
+  }
+
+  private handleControlButton(ev: ButtonInteraction): boolean {
+    const parsed = parseControlButtonId(ev.buttonId);
+    if (!parsed) return false;
+    if (this.deps.isUserAllowed && !this.deps.isUserAllowed(ev.conversation.platform, ev.conversation.user)) {
+      return true;
+    }
+    const record = this.deps.store.recordOf(parsed.topicId);
+    if (!record?.managed) return true;
+
+    let note: string | undefined;
+    try {
+      this.executeControlButtonAction(parsed.topicId, record.managed.pluginId, parsed.action);
+    } catch (err) {
+      note = err instanceof Error ? err.message : String(err);
+    }
+
+    const updated = this.deps.store.recordOf(parsed.topicId) ?? record;
+    const adapter = this.deps.platforms.get(ev.conversation.platform);
+    if (adapter?.capabilities.editButtons && ev.messageId) {
+      const address: ConversationAddress = ev.conversation.thread
+        ? { channel: ev.conversation.channel, thread: ev.conversation.thread }
+        : { channel: ev.conversation.channel };
+      const card = buildControlCard({
+        topicId: parsed.topicId,
+        key: updated.managed!.key,
+        role: updated.managed!.role,
+        status: controlStatusOf(updated.managed!.control),
+        pausedAll: this.pauseStore.isPaused(updated.managed!.pluginId),
+        ...(updated.title ? { title: updated.title } : {}),
+        ...(note ? { note } : {}),
+      });
+      void adapter.editButtons({ address, messageId: ev.messageId }, card.text, card.buttons).catch(() => {});
+    }
+    return true;
+  }
+
+  private executeControlButtonAction(
+    topicId: ConversationId,
+    pluginId: string,
+    action: ControlButtonAction
+  ): void {
+    if (action === 'pause-all') {
+      this.humanPauseAll(pluginId);
+      return;
+    }
+    if (action === 'resume-all') {
+      this.humanResumeAll(pluginId);
+      return;
+    }
+    this.humanControlTopic(topicId, action);
+  }
+
+  /** Execution-time hook (ConversationHooks.refusesAutomatedTurn): blocks automated turns on paused/taken_over/terminated/paused-all topics. */
+  refusesAutomatedTurn(topicId: ConversationId): string | undefined {
+    const managed = this.deps.store.managedOf(topicId);
+    if (!managed) return undefined;
+    const gate = canPluginSchedule(managed.control, this.pauseStore.get(managed.pluginId));
+    return gate.allowed ? undefined : gate.reason;
+  }
+
+  /** Execution-time hook (ConversationHooks.keepsFromReclaim): blocks idle reclaim while a human has taken over. */
+  keepsFromReclaim(topicId: ConversationId): boolean {
+    const managed = this.deps.store.managedOf(topicId);
+    return managed ? blocksIdleReclaim(managed.control) : false;
+  }
+
+  /** Execution-time hook (ConversationHooks.overIn): prevents any late turn from reviving a terminated managed topic. */
+  overIn(topicId: ConversationId): string | undefined {
+    const managed = this.deps.store.managedOf(topicId);
+    return managed && ignoresLateEvents(managed.control) ? 'This managed topic has been terminated.' : undefined;
   }
 
   /**
@@ -880,6 +1401,8 @@ export class PluginTopicManager {
     const topicId = this.deps.conversationKeyForMessage(msg);
     const managed = this.deps.store.managedOf(topicId);
     if (!managed || managed.role !== 'primary') return false;
+    if (ignoresLateEvents(managed.control)) return false;
+    if (!interceptsForPlugin(managed.control, this.pauseStore.get(managed.pluginId))) return false;
 
     const item: PendingInboundItem = {
       inboundId: `inb-${randomUUID().slice(0, 12)}`,
@@ -922,6 +1445,7 @@ export class PluginTopicManager {
   onTurnStarted(topicId: ConversationId): void {
     const record = this.deps.store.recordOf(topicId);
     if (!record?.managed) return;
+    if (ignoresLateEvents(record.managed.control)) return;
     let active = this.activeTurnByTopic.get(topicId);
     if (!active) {
       active = {
@@ -947,6 +1471,7 @@ export class PluginTopicManager {
   onTurnEnded(topicId: ConversationId, end: TurnEnd): void {
     const record = this.deps.store.recordOf(topicId);
     if (!record?.managed) return;
+    if (ignoresLateEvents(record.managed.control)) return;
     let active = this.activeTurnByTopic.get(topicId);
     if (!active) {
       active = {
@@ -1075,6 +1600,28 @@ export function createTopicsManageCapability(manager: PluginTopicManager): Plugi
         paramsSchema: SetToolsParamsSchema,
         sideEffect: true,
         handler: (params, ctx) => manager.setTopicTools(ctx.pluginId, params),
+  })
+  .strict();
+
+      [TOPICS_METHODS.control]: defineCapabilityMethod({
+        paramsSchema: ControlParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.controlTopic(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.pauseAll]: defineCapabilityMethod({
+        paramsSchema: PauseAllParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.pauseAll(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.resumeAll]: defineCapabilityMethod({
+        paramsSchema: PauseAllParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.resumeAll(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.reset]: defineCapabilityMethod({
+        paramsSchema: ResetParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.resetTopic(ctx.pluginId, params),
       }),
     },
   };

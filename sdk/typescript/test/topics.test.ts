@@ -15,6 +15,10 @@ import {
   openWorkSession,
   sendTopicMessage,
   setTopicTools,
+  controlTopic,
+  pauseAllTopics,
+  resumeAllTopics,
+  resetTopicSession,
   type TopicRpcCaller,
 } from '../src/index.js';
 
@@ -43,6 +47,10 @@ test('topics-manage fixture matches TypeScript SDK RPC wrappers', async () => {
       turn: fixture.turnFailed,
     },
     [TOPICS_METHODS.close]: fixture.closeResult,
+    [TOPICS_METHODS.control]: fixture.controlResult,
+    [TOPICS_METHODS.pauseAll]: fixture.pauseAllResult,
+    [TOPICS_METHODS.resumeAll]: fixture.resumeAllResult,
+    [TOPICS_METHODS.reset]: fixture.resetResult,
   };
 
   const caller: TopicRpcCaller = {
@@ -82,6 +90,20 @@ test('topics-manage fixture matches TypeScript SDK RPC wrappers', async () => {
   const closed = await closeTopic(caller, fixture.closeRequest as Parameters<typeof closeTopic>[1]);
   assert.equal(closed.closed, true);
 
+  const controlled = await controlTopic(caller, fixture.controlRequest as Parameters<typeof controlTopic>[1]);
+  assert.equal(controlled.topic.controlStatus, 'paused');
+  assert.equal(controlled.changed, true);
+
+  const pausedAll = await pauseAllTopics(caller, fixture.pauseAllRequest as Parameters<typeof pauseAllTopics>[1]);
+  assert.equal(pausedAll.pausedAll, true);
+
+  const resumedAll = await resumeAllTopics(caller, fixture.resumeAllRequest as Parameters<typeof resumeAllTopics>[1]);
+  assert.equal(resumedAll.pausedAll, false);
+
+  const reset = await resetTopicSession(caller, fixture.resetRequest as Parameters<typeof resetTopicSession>[1]);
+  assert.equal(reset.generation, 1);
+  assert.equal(reset.sessionId, 'sess-new-001');
+
   assert.deepEqual(
     calls.map((c) => c.method),
     [
@@ -92,6 +114,10 @@ test('topics-manage fixture matches TypeScript SDK RPC wrappers', async () => {
       TOPICS_METHODS.list,
       TOPICS_METHODS.getTurn,
       TOPICS_METHODS.close,
+      TOPICS_METHODS.control,
+      TOPICS_METHODS.pauseAll,
+      TOPICS_METHODS.resumeAll,
+      TOPICS_METHODS.reset,
     ]
   );
 });

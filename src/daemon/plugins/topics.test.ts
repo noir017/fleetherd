@@ -588,4 +588,35 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     expect(firstBatch.events[0]!.type).toBe(TOPIC_EVENT_TYPES.turnEnded);
     expect(firstBatch.events[0]!.data.reply).toBe('secret result');
   });
+
+  it('persists pinned flag on ensureTopic and updates it on subsequent ensure (B04)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-b04-'));
+    try {
+      const h = makeHarness({ dir });
+      const created = (await h.manager.ensureTopic('alpha', {
+        key: 'main',
+        agentId: 'assistant-a',
+        title: 'Assistant',
+        pinned: true,
+      })) as { topic: { topicId: string; pinned?: boolean }; created: boolean };
+      expect(created.created).toBe(true);
+      expect(created.topic.pinned).toBe(true);
+
+      // Reload ConversationStore from disk to confirm pinned survives restart.
+      const reloaded = new ConversationStore(h.storeFile);
+      expect(reloaded.managedOf(created.topic.topicId)?.pinned).toBe(true);
+
+      // Subsequent ensure can toggle pinned off while preserving topic identity.
+      const updated = (await h.manager.ensureTopic('alpha', {
+        key: 'main',
+        agentId: 'assistant-a',
+        pinned: false,
+      })) as { topic: { topicId: string; pinned?: boolean }; created: boolean };
+      expect(updated.created).toBe(false);
+      expect(updated.topic.topicId).toBe(created.topic.topicId);
+      expect(updated.topic.pinned).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

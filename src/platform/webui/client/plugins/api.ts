@@ -53,6 +53,13 @@ export interface WebuiEvents {
   'locale.change': { readonly locale: string };
   'theme.change': { readonly theme: string };
   'gatewayPlugins.changed': undefined;
+  'gatewayPlugins.viewEvent': {
+    readonly instance: string;
+    readonly plugin: string;
+    readonly view: string;
+    readonly event: string;
+    readonly data?: unknown;
+  };
   [key: `plugin:${string}:${string}`]: unknown;
 }
 

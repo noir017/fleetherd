@@ -15,6 +15,7 @@ import type {
   GatewayPluginSettingsUpdateResult,
   GatewayPluginSettingsView,
   GatewayPluginsPanel,
+  GatewayPluginViewsPanel,
   GatewayPluginToolsView,
 } from '../../platform/workbench.js';
 import { PLUGIN_LOG_MAX_LINES, redactPluginLog } from './plugin-logs.js';
@@ -257,6 +258,13 @@ function resolveEntries(supervisor: GatewayPluginSupervisor): ResolvedPluginEntr
   });
 }
 
+function mapViewSummaries(
+  views: GatewayPluginSnapshot['views']
+): { readonly views: readonly { readonly id: string; readonly title: string; readonly place: 'page' | 'topic' }[] } | Record<string, never> {
+  if (!views || views.length === 0) return {};
+  return { views: views.map((v) => ({ id: v.id, title: v.title, place: v.place })) };
+}
+
 function toListItem(
   entry: ResolvedPluginEntry,
   settingsView: PluginSettingsView | undefined,
@@ -287,6 +295,7 @@ function toListItem(
       },
       granted: [...(snapshot.capabilities ?? [])],
     },
+    ...mapViewSummaries(snapshot.views),
     hasSettings: (settingsView?.items.length ?? 0) > 0,
     needsAttention,
     updatedAt: snapshot.updatedAt,
@@ -499,6 +508,54 @@ export function buildGatewayPluginsPanel(
         pluginId: id,
         entries: rawEntries.map((e) => ({ ts: e.ts, line: e.line, truncated: e.truncated })),
       };
+    },
+  };
+}
+
+export function buildGatewayPluginViewsPanel(
+  supervisor: GatewayPluginSupervisor,
+  options: GatewayPluginsPanelOptions = {}
+): GatewayPluginViewsPanel {
+  const redact = options.redact ?? secrets.redact;
+  const manager = supervisor.views();
+
+  return {
+    async open(input) {
+      const res = await manager.open(input);
+      if (res.ok) return res;
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code,
+        error: sanitizePanelText(res.error, undefined, redact),
+      };
+    },
+    render(instance, sessionKey) {
+      return manager.render(instance, sessionKey);
+    },
+    heartbeat(instance, sessionKey) {
+      return manager.heartbeat(instance, sessionKey);
+    },
+    close(instance, sessionKey, reason) {
+      return manager.close(instance, sessionKey, reason);
+    },
+    closeForSession(sessionKey, reason) {
+      return manager.closeForSession(sessionKey, reason);
+    },
+    async call(input) {
+      const res = await manager.call(input);
+      if (res.ok) return res;
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code,
+        error: sanitizePanelText(res.error, undefined, redact),
+        ...(res.rpcCode !== undefined ? { rpcCode: res.rpcCode } : {}),
+        ...(res.data !== undefined ? { data: res.data } : {}),
+      };
+    },
+    subscribeEvents(listener) {
+      return manager.subscribeEvents(listener);
     },
   };
 }

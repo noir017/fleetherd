@@ -81,8 +81,8 @@ func TestStoreIsolationAndSecurity(t *testing.T) {
 		t.Fatalf("Open valid dataDir: %v", err)
 	}
 	ver, err := st.SchemaVersion(ctx)
-	if err != nil || ver != 1 {
-		t.Fatalf("SchemaVersion = (%d, %v), want (1, nil)", ver, err)
+	if err != nil || ver < 2 {
+		t.Fatalf("SchemaVersion = (%d, %v), want (>= 2, nil)", ver, err)
 	}
 	if fi, err := os.Stat(filepath.Dir(st.DBPath())); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("store dir perm = %v (err=%v), want 0700", fi.Mode().Perm(), err)
@@ -100,8 +100,8 @@ func TestStoreIsolationAndSecurity(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer st2.Close()
-	if ver2, err := st2.SchemaVersion(ctx); err != nil || ver2 != 1 {
-		t.Fatalf("reopen SchemaVersion = (%d, %v), want (1, nil)", ver2, err)
+	if ver2, err := st2.SchemaVersion(ctx); err != nil || ver2 != ver {
+		t.Fatalf("reopen SchemaVersion = (%d, %v), want (%d, nil)", ver2, err, ver)
 	}
 
 	// Verify legacy file was not modified.

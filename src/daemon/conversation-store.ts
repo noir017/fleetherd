@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import type { ConversationChoice } from './agent.js';
 import { StateFile } from '../platform/state-file.js';
+import {
+  isManagedTopicControlActor,
+  isManagedTopicControlStatus,
+  type ManagedTopicControlState,
+} from '../core/managed-topic-control.js';
 
 /**
  * Persistent conversation state (`<configDir>/conversations.json`).
@@ -87,8 +92,10 @@ export interface ManagedTopicRecord {
   readonly key: string;
   readonly role: ManagedTopicRole;
   readonly parentTopicId?: string;
+  readonly pinned?: boolean;
   readonly createdAt: number;
   readonly tools?: readonly string[];
+  readonly control?: ManagedTopicControlState;
 }
 
 export interface ConversationRecord {
@@ -514,6 +521,42 @@ export class ConversationStore {
     return out;
   }
 
+  /** Persist a managed topic's control state immediately so restarts preserve pause/takeover/terminate. */
+  setManagedControl(key: string, control: ManagedTopicControlState): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed) return false;
+    existing.managed = { ...existing.managed, control };
+    this.write();
+    return true;
+  }
+
+  /** Restore agent binding, session ids, generation, cwd, and choices after a failed session replacement. */
+  restoreSessionBinding(
+    key: string,
+    snapshot: {
+      agent: string;
+      agentSessions: Record<string, string>;
+      generation?: number;
+      cwd?: string;
+      model?: string;
+      effort?: string;
+    }
+  ): void {
+    const rec = this.map.get(key);
+    if (!rec) return;
+    rec.agent = snapshot.agent;
+    rec.agentSessions = { ...snapshot.agentSessions };
+    if (snapshot.generation === undefined) delete rec.generation;
+    else rec.generation = snapshot.generation;
+    if (snapshot.cwd === undefined) delete rec.cwd;
+    else rec.cwd = snapshot.cwd;
+    if (snapshot.model === undefined) delete rec.model;
+    else rec.model = snapshot.model;
+    if (snapshot.effort === undefined) delete rec.effort;
+    else rec.effort = snapshot.effort;
+    this.write();
+  }
+
   /**
    * Forget a conversation entirely — every agent's session id AND the binding.
    *
@@ -625,8 +668,10 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     key?: unknown;
     role?: unknown;
     parentTopicId?: unknown;
+    pinned?: unknown;
     createdAt?: unknown;
     tools?: unknown;
+    control?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
   if (typeof o.key !== 'string' || !o.key) return {};
@@ -642,15 +687,41 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       }
     }
   }
+  const control = managedControlField(o.control);
   return {
     managed: {
       pluginId: o.pluginId,
       key: o.key,
       role: o.role,
       ...(typeof o.parentTopicId === 'string' && o.parentTopicId ? { parentTopicId: o.parentTopicId } : {}),
+      ...(o.pinned === true ? { pinned: true } : {}),
       createdAt: o.createdAt,
       ...(tools.length > 0 ? { tools } : {}),
+      ...(control ? { control } : {}),
     },
+  };
+}
+
+function managedControlField(v: unknown): ManagedTopicControlState | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as {
+    status?: unknown;
+    pausedBy?: unknown;
+    updatedAt?: unknown;
+    updatedBy?: unknown;
+    reason?: unknown;
+  };
+  if (!isManagedTopicControlStatus(o.status)) return undefined;
+  if (typeof o.updatedAt !== 'number' || !Number.isFinite(o.updatedAt)) return undefined;
+  if (!isManagedTopicControlActor(o.updatedBy)) return undefined;
+  const pausedBy = o.status === 'paused' && isManagedTopicControlActor(o.pausedBy) ? o.pausedBy : undefined;
+  const reason = typeof o.reason === 'string' && o.reason ? o.reason : undefined;
+  return {
+    status: o.status,
+    ...(pausedBy ? { pausedBy } : {}),
+    updatedAt: o.updatedAt,
+    updatedBy: o.updatedBy,
+    ...(reason ? { reason } : {}),
   };
 }
 

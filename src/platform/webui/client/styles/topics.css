@@ -172,6 +172,9 @@
 .topic-more:hover,.topic-more[aria-expanded="true"]{color:var(--fg);background:var(--field)}
 .topic-star-mark{display:inline-flex;align-items:center;justify-content:center;color:var(--warn);flex-shrink:0;padding:0 2px}
 .topic-star-mark .ic{width:13px;height:13px;fill:currentColor}
+.topic-pin-mark{display:inline-flex;align-items:center;justify-content:center;color:var(--fh-accent,var(--accent));flex-shrink:0;padding:0 2px}
+.topic-pin-mark .ic{width:13px;height:13px}
+.topic-plugin-offline{color:var(--fh-fg-dim);font-style:italic}
 /* A topic forked from another (/fork): its mark leads the title, in the title's own colour and a
    step dimmer — it says what the row is, and the source is the row right above it. Inside the one
    ellipsised line, so it never pushes the title out of the column. */

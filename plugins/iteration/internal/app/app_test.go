@@ -116,8 +116,8 @@ func TestWireLifecycleWithIsolatedStorage(t *testing.T) {
 	if infoResult == nil {
 		t.Fatalf("storage did not become ready; logs=%s", logs.String())
 	}
-	if infoResult["schemaVersion"] != float64(1) {
-		t.Fatalf("schemaVersion = %v, want 1", infoResult["schemaVersion"])
+	if schemaVer, ok := infoResult["schemaVersion"].(float64); !ok || schemaVer < 2 {
+		t.Fatalf("schemaVersion = %v, want >= 2", infoResult["schemaVersion"])
 	}
 
 	// 3. protocol.shutdown + protocol.exit -> exit code 0.

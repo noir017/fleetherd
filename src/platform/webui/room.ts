@@ -100,10 +100,13 @@ import type {
   FilesPanelWriteResult,
   FilesTarget,
   GatewayPluginsPanel,
+  GatewayPluginViewEvent,
+  GatewayPluginViewsPanel,
   HistoryPanel,
   InstructionsPanel,
   IterateMark,
   IteratePanel,
+  ManagedTopicMeta,
   HistoryPanelHit,
   HistoryPanelPage,
   HistoryPanelRead,
@@ -569,6 +572,7 @@ interface Client {
   topics: Set<string>;
   multiplexed: boolean;
   send: Sink;
+  sessionKey?: string;
 }
 
 /**
@@ -703,6 +707,11 @@ export class WebRoom {
   private iteratePanel: IteratePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
+  /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
+  private gatewayPluginViewsPanel: GatewayPluginViewsPanel | null = null;
+  private unsubscribeGatewayPluginViewEvents: (() => void) | null = null;
+  /** Gateway-plugin ownership & pin metadata — see `useManagedTopicLookup`. */
+  private managedLookup: ((ref: ConversationRef) => ManagedTopicMeta | undefined) | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
   private modelPicker: ModelPicker | null = null;
   /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
@@ -955,6 +964,7 @@ export class WebRoom {
       this.liveOf(topicId) ||
       Boolean(this.terminal?.has(topicId)) ||
       this.scheduledOf(topicId) ||
+      this.isManagedPinnedOrPrimary(topicId) ||
       // Its agent's background work would go on with nowhere to report.
       liveTasksOf(room) > 0
     );
@@ -1037,7 +1047,8 @@ export class WebRoom {
   clearTopics(): Topic {
     const held = (id: string): boolean => {
       const mark = this.iterateMark(id);
-      return mark !== undefined && mark.state !== 'over';
+      if (mark !== undefined && mark.state !== 'over') return true;
+      return this.isManagedPinnedOrPrimary(id);
     };
     // The rooms as well as the list: a room is made on demand, so one can outlive its topic's row.
     for (const id of new Set([...this.rooms.keys(), ...this.topics.list().map((t) => t.id)])) {
@@ -1327,6 +1338,18 @@ export class WebRoom {
     return this.gatewayPluginsPanel;
   }
 
+  useGatewayPluginViews(panel: GatewayPluginViewsPanel): void {
+    this.unsubscribeGatewayPluginViewEvents?.();
+    this.gatewayPluginViewsPanel = panel;
+    this.unsubscribeGatewayPluginViewEvents = panel.subscribeEvents((ev) => {
+      this.emitGatewayPluginViewEvent(ev);
+    });
+  }
+
+  gatewayPluginViews(): GatewayPluginViewsPanel | null {
+    return this.gatewayPluginViewsPanel;
+  }
+
   currentLocale(): Locale {
     return this.locale;
   }
@@ -1337,6 +1360,47 @@ export class WebRoom {
     const ev: WebEvent = { t: 'gateway-plugins-changed' };
     const data = JSON.stringify(ev);
     for (const client of this.clients) this.deliver(client, ev, undefined, data);
+    if (this.managedLookup) this.announceTopics();
+  }
+
+  /** Accept the daemon's lookup for plugin-managed topic metadata (B04). */
+  useManagedTopicLookup(lookup: (ref: ConversationRef) => ManagedTopicMeta | undefined): void {
+    this.managedLookup = lookup;
+    if (this.clients.size > 0) this.announceTopics();
+  }
+
+  private managedOf(topicId: string): ManagedTopicMeta | undefined {
+    if (!this.managedLookup) return undefined;
+    try {
+      return this.managedLookup(this.conversation(topicId));
+    } catch (e) {
+      console.warn('[webui] could not resolve managed topic metadata:', e instanceof Error ? e.message : e);
+      return undefined;
+    }
+  }
+
+  private isManagedPinnedOrPrimary(topicId: string): boolean {
+    const managed = this.managedOf(topicId);
+    return Boolean(managed && (managed.pinned || managed.role === 'primary'));
+  }
+
+  /** Push a targeted gateway plugin view event (`ui.emit`) only to the owning login session. */
+  private emitGatewayPluginViewEvent(ev: GatewayPluginViewEvent): void {
+    if (this.clients.size === 0) return;
+    const webEv: WebEvent = {
+      t: 'gateway-plugin-view-event',
+      instance: ev.instance,
+      plugin: ev.plugin,
+      view: ev.view,
+      event: ev.event,
+      ...(ev.data !== undefined ? { data: ev.data } : {}),
+    };
+    const data = JSON.stringify(webEv);
+    for (const client of this.clients) {
+      if (client.sessionKey && client.sessionKey === ev.sessionKey) {
+        this.deliver(client, webEv, undefined, data);
+      }
+    }
   }
 
   private iterateMark(topicId: string): IterateMark | undefined {
@@ -2270,6 +2334,7 @@ export class WebRoom {
       const asking = this.awaitingQuestion(room);
       const bg = liveTasksOf(room);
       const mark = this.iterateMark(t.id);
+      const managed = this.managedOf(t.id);
       return {
         ...t,
         // The event id a page compares its cached copy against. Built from the same number and in
@@ -2288,6 +2353,7 @@ export class WebRoom {
         ...this.standing(topic, room, asking, bg, mark),
         ...work,
         ...(mark ? { iterate: mark } : {}),
+        ...(managed ? { managed } : {}),
       };
     });
   }
@@ -2410,22 +2476,36 @@ export class WebRoom {
    * `topicsVersion` is the version of the topic list the client holds (`tv`); a resumed stream is
    * handed the list only when it has moved since.
    */
-  subscribe(topicId: string, send: Sink, lastEventId?: string, topicsVersion?: number): () => void {
-    return this.subscribeTopics([topicId], send, lastEventId ? [lastEventId] : [], topicsVersion, false);
+  subscribe(
+    topicId: string,
+    send: Sink,
+    lastEventId?: string,
+    topicsVersion?: number,
+    sessionKey?: string
+  ): () => void {
+    return this.subscribeTopics(
+      [topicId],
+      send,
+      lastEventId ? [lastEventId] : [],
+      topicsVersion,
+      false,
+      sessionKey
+    );
   }
 
   subscribeMany(
     topicIds: readonly string[],
     send: Sink,
     lastEventIds: readonly string[] = [],
-    topicsVersion?: number
+    topicsVersion?: number,
+    sessionKey?: string
   ): () => void {
     const unique = [...new Set(topicIds.filter(Boolean))];
     if (unique.length <= 1) {
       const only = unique[0] ?? this.topics.current().id;
-      return this.subscribe(only, send, this.bestLastEventId(only, lastEventIds), topicsVersion);
+      return this.subscribe(only, send, this.bestLastEventId(only, lastEventIds), topicsVersion, sessionKey);
     }
-    return this.subscribeTopics(unique, send, lastEventIds, topicsVersion, true);
+    return this.subscribeTopics(unique, send, lastEventIds, topicsVersion, true, sessionKey);
   }
 
   private bestLastEventId(topicId: string, ids: readonly string[]): string | undefined {
@@ -2450,12 +2530,18 @@ export class WebRoom {
     send: Sink,
     lastEventIds: readonly string[],
     topicsVersion: number | undefined,
-    multiplexed: boolean
+    multiplexed: boolean,
+    sessionKey?: string
   ): () => void {
     // Everyone already attached is brought up to the list as it is now, BEFORE this client is
     // handed it: they then all hold the same list, which is what the next change is sent against.
     const topics = this.announceTopics();
-    const client: Client = { topics: new Set(topicIds), multiplexed, send };
+    const client: Client = {
+      topics: new Set(topicIds),
+      multiplexed,
+      send,
+      ...(sessionKey !== undefined ? { sessionKey } : {}),
+    };
     this.clients.add(client);
     let ok = true;
     let sentGlobals = false;
