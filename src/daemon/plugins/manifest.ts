@@ -21,6 +21,8 @@ export const CAPABILITY_NAME_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SETTING_KEY_RE = /^[a-z][a-z0-9._-]{0,63}$/;
 export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SERVICE_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const VIEW_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const VIEW_PLACES = ['page', 'topic'] as const;
 export const SESSION_ACTION_ID_RE = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
@@ -467,6 +469,14 @@ export const GatewayPluginCommandSchema = z
   })
   .strict();
 
+export const GatewayPluginViewSchema = z
+  .object({
+    id: z.string().regex(VIEW_ID_RE, 'view id must be lowercase dot-separated segments'),
+    title: z.string().min(1),
+    place: z.enum(VIEW_PLACES),
+  })
+  .strict();
+
 const ServiceIdSchema = z
   .string()
   .regex(SERVICE_ID_RE, 'must be lowercase dot-separated segments without whitespace');
@@ -724,6 +734,10 @@ const ContributesSchema = z
         }
       })
       .optional(),
+    views: z
+      .array(GatewayPluginViewSchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'view id', ctx))
+      .optional(),
     sessionActions: z
       .array(GatewayPluginSessionActionSchema)
       .superRefine((items, ctx) => checkUniqueIds(items, 'session action id', ctx))
@@ -798,6 +812,7 @@ export type GatewayPluginSetting = z.infer<typeof GatewayPluginSettingSchema>;
 export type GatewayPluginListField = z.infer<typeof GatewayPluginListFieldSchema>;
 export type GatewayPluginListSetting = z.infer<typeof ListSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
+export type GatewayPluginView = z.infer<typeof GatewayPluginViewSchema>;
 export type GatewayPluginSessionAction = z.infer<typeof GatewayPluginSessionActionSchema>;
 export type GatewayPluginTool = z.infer<typeof GatewayPluginToolSchema>;
 export type GatewayPluginServiceAction = z.infer<typeof GatewayPluginServiceActionSchema>;

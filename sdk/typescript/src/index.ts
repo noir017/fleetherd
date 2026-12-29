@@ -189,6 +189,33 @@ export {
 } from './session-actions.js';
 
 export {
+  UI_VIEWS_CAPABILITY,
+  UI_EMIT_METHOD,
+  VIEW_ASSET_CHUNK_BYTES,
+  VIEWS_ASSET_METHOD,
+  VIEWS_CALL_METHOD,
+  VIEWS_CLOSE_METHOD,
+  VIEWS_OPEN_METHOD,
+  emitViewEvent,
+  handleViewCall,
+  parseViewAssetRequest,
+  parseViewCallRequest,
+  serveViewsDir,
+  sliceUtf8AssetChunk,
+  type ServeViewsOptions,
+  type UiEmitParams,
+  type UiEmitResult,
+  type ViewAssetPart,
+  type ViewAssetRequest,
+  type ViewAssetResponse,
+  type ViewCallHandler,
+  type ViewCallRequest,
+  type ViewCloseNotification,
+  type ViewContext,
+  type ViewOpenRequest,
+} from './views.js';
+
+export {
   TOPICS_EVENT_SOURCE,
   TOPICS_MANAGE_CAPABILITY,
   TOPICS_METHODS,

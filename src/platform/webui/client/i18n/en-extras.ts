@@ -1190,6 +1190,21 @@ export const enExtras = {
   'gwPlugins.logsTruncated': 'truncated',
   'gwPlugins.logsRedactedHint': 'Sensitive values are redacted. Showing the most recent {count} line(s).',
   'gwPlugins.logsOmittedHint': 'Older lines beyond the recent window are omitted.',
+  'gwPlugins.viewsTitle': 'Views',
+  'gwPlugins.viewOpen': 'Open',
+  'gwPlugins.viewPlace.page': 'Page',
+  'gwPlugins.viewPlace.topic': 'Topic',
+  'gwPlugins.viewMissingCapability': 'Grant ui.views capability to open views.',
+  'gwPlugins.viewLoading': 'Loading view…',
+  'gwPlugins.viewPluginStoppedTitle': 'Plugin is not running',
+  'gwPlugins.viewPluginStoppedBody': 'Start or fix this plugin in config.yaml, then retry.',
+  'gwPlugins.viewRejectedTitle': 'View could not be opened',
+  'gwPlugins.viewDisconnectedTitle': 'Disconnected from gateway',
+  'gwPlugins.viewDisconnectedBody': 'Waiting for the gateway connection to recover.',
+  'gwPlugins.viewNavigatedTitle': 'View navigated away',
+  'gwPlugins.viewNavigatedBody': 'The view attempted to navigate to another document and was torn down for isolation.',
+  'gwPlugins.viewRetry': 'Retry',
+  'gwPlugins.viewReopen': 'Reopen',
 } as const;
 
 export type ExtrasMessageKey = keyof typeof enExtras;
