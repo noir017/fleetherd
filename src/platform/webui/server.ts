@@ -961,7 +961,7 @@ function stream({ req, res, url, sessionKey }: Req, ctx: Ctx): void {
     if (topics.length >= MAX_STREAM_TOPICS) break;
     if (wanted && ctx.room.topics.has(wanted) && !topics.includes(wanted)) topics.push(wanted);
   }
-  if (topics.length === 0) topics.push(ctx.room.topics.current().id);
+  if (topics.length === 0) topics.push(ctx.room.defaultTopicId());
   const out = openStream(req, res, ctx.instance);
   ctx.streams.add(out);
   // The header is what `EventSource` sends when it reconnects by itself, and it is always the newer

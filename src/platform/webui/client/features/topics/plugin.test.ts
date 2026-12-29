@@ -460,6 +460,7 @@ describe('topics built-in plugin', () => {
     h.events.emit('locale.change', { locale: 'zh-CN' });
     const searchInput = view.element.querySelector<HTMLInputElement>('.fh-fb-q')!;
     expect(searchInput.placeholder).toBe('搜索话题');
+    setLocale('en');
 
     // Commands
     await h.registry.executeCommand('topics.new');

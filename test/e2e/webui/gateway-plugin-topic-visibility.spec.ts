@@ -9,6 +9,7 @@ function createVisibilityPlugin(opts: {
   root: string;
   id: string;
   readyFile: string;
+  doneFile: string;
 }): string {
   const dir = path.join(opts.root, opts.id);
   fs.mkdirSync(dir, { recursive: true });
@@ -29,6 +30,7 @@ import readline from 'node:readline';
 
 const ID = ${JSON.stringify(opts.id)};
 const READY_FILE = ${JSON.stringify(opts.readyFile)};
+const DONE_FILE = ${JSON.stringify(opts.doneFile)};
 const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 let nextId = 1;
 const pending = new Map();
@@ -50,6 +52,7 @@ async function bootstrap() {
     operationId: 'op-ensure-primary',
   });
   const primaryId = ensured.topic.topicId;
+  fs.writeFileSync(READY_FILE, JSON.stringify({ primaryId }));
   const visibleWork = await call('topics.open', {
     key: 'work-visible',
     agentId: 'alpha',
@@ -70,7 +73,7 @@ async function bootstrap() {
     reason: 'work_completed',
     operationId: 'op-collapse-work',
   });
-  fs.writeFileSync(READY_FILE, JSON.stringify({
+  fs.writeFileSync(DONE_FILE, JSON.stringify({
     primaryId,
     visibleId: visibleWork.topic.topicId,
     collapsedId: collapsedWork.topic.topicId,
@@ -125,15 +128,18 @@ rl.on('line', (line) => {
 test.describe('Gateway Plugin work session visibility collapse (G2)', () => {
   let tmpRoot = '';
   let readyFile = '';
+  let doneFile = '';
   let gateway: GatewayHandle;
 
   test.beforeAll(async () => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-e2e-g2-'));
     readyFile = path.join(tmpRoot, 'ready.json');
+    doneFile = path.join(tmpRoot, 'done.json');
     const pluginDir = createVisibilityPlugin({
       root: tmpRoot,
       id: 'g2-demo',
       readyFile,
+      doneFile,
     });
     gateway = await startGateway({
       gatewayPlugins: [{ path: pluginDir, enabled: true }],
@@ -167,6 +173,27 @@ test.describe('Gateway Plugin work session visibility collapse (G2)', () => {
 
     const primaryRow = enPage.locator('.wb-topic-row.is-pinned').first();
     await expect(primaryRow).toBeVisible({ timeout: 15_000 });
+    await primaryRow.click();
+
+    // Approve the two work sessions requested by the plugin (Security Invariant #6).
+    for (let i = 0; i < 2; i++) {
+      const startBtn = enPage.locator('#log button', { hasText: 'Start' }).first();
+      await expect(startBtn).toBeVisible({ timeout: 10_000 });
+      const btnId = await startBtn.getAttribute('data-btn');
+      await startBtn.click();
+      await expect(enPage.locator(`#log button[data-btn="${btnId}"]`)).toBeHidden({ timeout: 10_000 });
+    }
+    const deadline = Date.now() + 15_000;
+    while (!fs.existsSync(doneFile) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!fs.existsSync(doneFile)) {
+      throw new Error(
+        `doneFile not written.\nreadyFile: ${fs.existsSync(readyFile) ? fs.readFileSync(readyFile, 'utf8') : 'missing'}\nLogs:\n${gateway.readLogs()}`
+      );
+    }
+
+    await expect(primaryRow.locator('.topic-fold')).toBeVisible({ timeout: 10_000 });
     await primaryRow.locator('.topic-fold').click();
 
     await expect(enPage.locator('.wb-topic-row', { hasText: 'Active Work Session' })).toHaveCount(1);
@@ -221,9 +248,13 @@ test.describe('Gateway Plugin work session visibility collapse (G2)', () => {
     await expect(zhPage.locator('[data-managed-collapsed-toggle]').first()).toContainText('已收起 (1)');
     if (shotDir) await zhPage.screenshot({ path: path.join(shotDir, 'g2-mobile-zh.png') });
 
-    // Click collapsed row -> opens and reveals it to visible (toggle disappears)
+    // Click collapsed row -> opens and reveals it to visible; re-open mobile drawer to verify toggle disappears
     await zhPage.locator('.wb-topic-row.is-managed-collapsed', { hasText: 'Completed Collapsed Work' }).click();
+    await zhPage.waitForTimeout(300);
+    await zhPage.locator('#expand-sidebar').click();
     await expect(zhPage.locator('[data-managed-collapsed-toggle]')).toHaveCount(0, { timeout: 10_000 });
+    await expect(zhPage.locator('.wb-topic-row', { hasText: 'Completed Collapsed Work' })).toHaveCount(1);
+    await expect(zhPage.locator('.wb-topic-row.is-managed-collapsed')).toHaveCount(0);
     await zhCtx.close();
   });
 });

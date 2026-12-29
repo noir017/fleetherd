@@ -174,10 +174,7 @@ export function createTreeWalker(
     if (seen[t.id]) return;
     seen[t.id] = true;
     const ch = kids[t.id] ?? [];
-    const hasIterFinished = !filtering && t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0;
-    const visibleCh = ch.filter((c) => !veiled.has(c.id));
-    const hasManagedCollapsed = !filtering && ch.some((c) => veiled.has(c.id) && isManagedCollapsed(c));
-    const shut = (visibleCh.length > 0 || hasIterFinished || hasManagedCollapsed) && folded[t.id] !== false && !open[t.id];
+    const shut = hasFoldableChildren(t, ch, veiled, filtering) && folded[t.id] !== false && !open[t.id];
     rows.push({
       t,
       depth,
@@ -659,6 +656,31 @@ function bySection(roots: readonly Topic[], forks: TopicForest['forks'], view: L
   return placed.sort((a, b) => a.rank - b.rank || starredFirst(a.t, b.t) || b.at - a.at).map((p) => p.t);
 }
 
+function hasFoldableChildren(t: Topic, ch: readonly Topic[], veiled: ReadonlySet<string>, filtering: boolean): boolean {
+  if (ch.some((c) => !veiled.has(c.id))) return true;
+  if (filtering) return false;
+  if (t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0) return true;
+  return ch.some((c) => veiled.has(c.id) && isManagedCollapsed(c));
+}
+
+function unfoldMatchedCollapsedParents(
+  visible: readonly Topic[],
+  folded: Readonly<Record<string, boolean>>,
+  filterState: FilterBarState | null,
+  filtering: boolean,
+): Readonly<Record<string, boolean>> {
+  const q = filtering ? filterState?.q.trim() : '';
+  if (!q) return folded;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const parents = visible
+    .filter((t) => isManagedCollapsed(t) && t.parent && words.every((w) => topicHay(t).includes(w)))
+    .map((t) => t.parent!);
+  if (!parents.length) return folded;
+  const nextFolded: Record<string, boolean> = { ...folded };
+  for (const pid of parents) nextFolded[pid] = false;
+  return nextFolded;
+}
+
 export function buildTopicRows(
   forest: TopicForest,
   view: ListView,
@@ -680,20 +702,7 @@ export function buildTopicRows(
   const collapsedManagedIds = filtering
     ? []
     : forest.visible.filter((t) => isManagedCollapsed(t) && t.id !== view.activeTopicId).map((t) => t.id);
-  let effectiveFolded = folded;
-  if (filtering && filterState?.q.trim()) {
-    const words = filterState.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matchedCollapsedParents: string[] = [];
-    for (const t of forest.visible) {
-      if (!isManagedCollapsed(t) || !t.parent) continue;
-      const hay = topicHay(t);
-      if (words.every((w) => hay.includes(w))) matchedCollapsedParents.push(t.parent);
-    }
-    if (matchedCollapsedParents.length) {
-      effectiveFolded = { ...folded };
-      for (const pid of matchedCollapsedParents) effectiveFolded[pid] = false;
-    }
-  }
+  const effectiveFolded = unfoldMatchedCollapsedParents(forest.visible, folded, filterState, filtering);
   const hidden = [
     ...(open ? [] : olderIds.filter((id) => id !== view.activeTopicId)),
     ...collapsedManagedIds,

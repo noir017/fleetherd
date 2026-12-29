@@ -1407,6 +1407,15 @@ export class WebRoom {
     return conversationKey('per_thread', this.conversation(topicId));
   }
 
+  /** Default topic for a fresh client with no `?t=` parameter: avoids landing on a collapsed work session. */
+  defaultTopicId(): string {
+    const current = this.topics.current().id;
+    const list = this.topicList();
+    const cur = list.find((t) => t.id === current);
+    if (!cur || cur.managed?.visibility !== 'collapsed') return current;
+    return list.find((t) => t.managed?.visibility !== 'collapsed')?.id ?? current;
+  }
+
   useManagedTopicControl(
     control: (ref: ConversationRef, action: ManagedTopicControlActionName) => ManagedTopicControlResult
   ): void {

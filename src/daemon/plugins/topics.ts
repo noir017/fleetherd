@@ -1363,6 +1363,10 @@ export class PluginTopicManager {
     if (latest?.status === 'failed' || this.deps.isTopicFailed?.(topicId)) {
       deny('topic ended with an error and cannot be collapsed', { reason: 'topic_failed' });
     }
+    this.assertHumanVisibilityHold(managed);
+  }
+
+  private assertHumanVisibilityHold(managed: ManagedTopicRecord): void {
     if (managed.humanRevealedAt !== undefined && this.humanVisibilityHoldMs > 0) {
       const elapsed = this.clock.now() - managed.humanRevealedAt;
       if (elapsed >= 0 && elapsed < this.humanVisibilityHoldMs) {

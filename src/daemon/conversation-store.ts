@@ -690,6 +690,20 @@ function optStr(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 
+function managedVisibilityFields(
+  visibilityRaw: unknown,
+  humanRevealedAtRaw: unknown
+): Pick<ManagedTopicRecord, 'visibility' | 'humanRevealedAt'> {
+  const visibility: ManagedTopicVisibility | undefined =
+    visibilityRaw === 'visible' || visibilityRaw === 'collapsed' ? visibilityRaw : undefined;
+  const humanRevealedAt =
+    typeof humanRevealedAtRaw === 'number' && Number.isFinite(humanRevealedAtRaw) ? humanRevealedAtRaw : undefined;
+  return {
+    ...(visibility !== undefined ? { visibility } : {}),
+    ...(humanRevealedAt !== undefined ? { humanRevealedAt } : {}),
+  };
+}
+
 function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (!v || typeof v !== 'object') return {};
   const o = v as {
@@ -714,10 +728,6 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (typeof o.createdAt !== 'number' || !Number.isFinite(o.createdAt)) return {};
   const tools = managedToolsField(o.tools);
   const control = managedControlField(o.control);
-  const visibility: ManagedTopicVisibility | undefined =
-    o.visibility === 'visible' || o.visibility === 'collapsed' ? o.visibility : undefined;
-  const humanRevealedAt =
-    typeof o.humanRevealedAt === 'number' && Number.isFinite(o.humanRevealedAt) ? o.humanRevealedAt : undefined;
   return {
     managed: {
       pluginId: o.pluginId,
@@ -728,8 +738,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       createdAt: o.createdAt,
       ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),
-      ...(visibility ? { visibility } : {}),
-      ...(humanRevealedAt !== undefined ? { humanRevealedAt } : {}),
+      ...managedVisibilityFields(o.visibility, o.humanRevealedAt),
     },
   };
 }

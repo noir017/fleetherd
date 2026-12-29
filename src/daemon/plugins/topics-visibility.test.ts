@@ -193,6 +193,8 @@ function makeRig(dir: string) {
 }
 
 describe('topics.set-visibility (G2)', () => {
+  const topicIdOf = (res: Record<string, unknown>): string =>
+    (res.topic as { topicId: string }).topicId;
   const cleanups: Array<() => void> = [];
 
   afterEach(() => {
@@ -213,21 +215,23 @@ describe('topics.set-visibility (G2)', () => {
       title: 'Primary',
       pinned: true,
     });
+    const primaryId = topicIdOf(primary);
     const work = await rig.manager.openWorkSession('plugin-a', {
       key: 'work-1',
       agentId: 'worker',
-      parentTopicId: primary.topic.topicId,
+      parentTopicId: primaryId,
       title: 'Work 1',
     });
+    const workId = topicIdOf(work);
 
     // Rejects primary topic
     expect(() =>
-      rig.manager.setTopicVisibility('plugin-a', { topicId: primary.topic.topicId, visibility: 'collapsed' })
+      rig.manager.setTopicVisibility('plugin-a', { topicId: primaryId, visibility: 'collapsed' })
     ).toThrow(/primary topics cannot be collapsed/);
 
     // Rejects other plugin
     expect(() =>
-      rig.manager.setTopicVisibility('plugin-b', { topicId: work.topic.topicId, visibility: 'collapsed' })
+      rig.manager.setTopicVisibility('plugin-b', { topicId: workId, visibility: 'collapsed' })
     ).toThrow(/not owned by this plugin/);
 
     // Collapses idle work session & emits visibility changed event
@@ -235,19 +239,19 @@ describe('topics.set-visibility (G2)', () => {
 
     const collapsed = await rig.manager.setTopicVisibility('plugin-a', {
     // (sync call)
-      topicId: work.topic.topicId,
+      topicId: workId,
       visibility: 'collapsed',
       reason: 'work_completed',
     });
     expect(collapsed.visibility).toBe('collapsed');
     expect(collapsed.changed).toBe(true);
-    expect(collapsed.topicId).toBe(work.topic.topicId);
-    expect(rig.store.managedOf(work.topic.topicId)?.visibility).toBe('collapsed');
+    expect(collapsed.topicId).toBe(workId);
+    expect(rig.store.managedOf(workId)?.visibility).toBe('collapsed');
     expect(publishSpy.mock.calls.some((c) => c[0]?.type === TOPIC_EVENT_TYPES.visibilityChanged)).toBe(true);
 
     // Idempotent repeat returns changed=false
     const again = await rig.manager.setTopicVisibility('plugin-a', {
-      topicId: work.topic.topicId,
+      topicId: workId,
       visibility: 'collapsed',
     });
     expect(again.changed).toBe(false);
@@ -256,7 +260,7 @@ describe('topics.set-visibility (G2)', () => {
     const handler = rig.cap.methods[TOPICS_METHODS.setVisibility];
     expect(handler).toBeDefined();
     const restored = await handler!.handler(
-      { topicId: work.topic.topicId, visibility: 'visible' },
+      { topicId: workId, visibility: 'visible' },
       { pluginId: 'plugin-a' } as Parameters<NonNullable<typeof handler>['handler']>[1]
     ) as { visibility: string; changed: boolean };
     expect(restored.visibility).toBe('visible');
@@ -279,14 +283,14 @@ describe('topics.set-visibility (G2)', () => {
     const work = await rig.manager.openWorkSession('plugin-a', {
       key: 'work-guards',
       agentId: 'worker',
-      parentTopicId: primary.topic.topicId,
+      parentTopicId: topicIdOf(primary),
       title: 'Work Guards',
     });
-    const topicId = work.topic.topicId;
+    const topicId = topicIdOf(work);
 
     // 1. Running
     rig.setHoldTurns(true);
-    await rig.manager.dispatchMessage('plugin-a', topicId, { text: 'start work' });
+    await rig.manager.dispatchMessage('plugin-a', topicId, { topicId, text: 'start work' });
     await drain(25);
     const expectDeniedReason = (reason: string) => {
       let caught: unknown;
@@ -335,10 +339,10 @@ describe('topics.set-visibility (G2)', () => {
     const work = await rig.manager.openWorkSession('plugin-a', {
       key: 'work-human',
       agentId: 'worker',
-      parentTopicId: primary.topic.topicId,
+      parentTopicId: topicIdOf(primary),
       title: 'Work Human',
     });
-    const topicId = work.topic.topicId;
+    const topicId = topicIdOf(work);
 
     await rig.manager.setTopicVisibility('plugin-a', { topicId, visibility: 'collapsed' });
     expect(rig.store.managedOf(topicId)?.visibility).toBe('collapsed');
@@ -402,16 +406,16 @@ describe('topics.set-visibility (G2)', () => {
     const work = await rig.manager.openWorkSession('plugin-a', {
       key: 'work-perm',
       agentId: 'worker',
-      parentTopicId: primary.topic.topicId,
+      parentTopicId: topicIdOf(primary),
       title: 'Work Perm',
     });
-    const topicId = work.topic.topicId;
+    const topicId = topicIdOf(work);
 
     const req = {
       title: 'Bash: npm run build',
       options: [
-        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' as const },
-        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' as const },
+        { optionId: 'allow-once', label: 'Allow once', allows: true },
+        { optionId: 'reject-once', label: 'Reject', allows: false },
       ],
     };
     const requestId = rig.manager.onPermissionWaiting(topicId, req, 60_000);
