@@ -2,8 +2,10 @@ package handoff
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
 type localTestWorkspace struct {
@@ -82,14 +85,17 @@ func (c *localTestWorkspace) ReadFile(_ context.Context, params gatewayplugin.Wo
 	if err != nil {
 		return gatewayplugin.WorkspaceReadFileResult{}, err
 	}
+	if err := workspaceclient.CheckRead(params, len(data)); err != nil {
+		return gatewayplugin.WorkspaceReadFileResult{}, err
+	}
 	sum := sha256.Sum256(data)
-	content := data
-	if params.MaxBytes > 0 && len(content) > params.MaxBytes {
-		content = content[:params.MaxBytes]
+	content := string(data)
+	if params.Encoding == "base64" {
+		content = base64.StdEncoding.EncodeToString(data)
 	}
 	return gatewayplugin.WorkspaceReadFileResult{
-		Content:  string(content),
-		Encoding: "utf-8",
+		Content:  content,
+		Encoding: cmp.Or(params.Encoding, "utf8"),
 		Size:     int64(len(data)),
 		SHA256:   hex.EncodeToString(sum[:]),
 	}, nil

@@ -1,3 +1,4 @@
+import type { LandingHold } from './landing-hold.js';
 import '../i18n/board.js';
 import { translate } from './i18n.js';
 import type { IterationSummary } from './types.js';
@@ -31,11 +32,16 @@ export interface BoardLimitNotice {
     | 'waiting_for_grant'
     | 'paused_scheduling'
     | 'paused_immediate'
+    | 'outside_time_window'
+    | 'deadline_reached'
+    | 'max_tasks_reached'
     | 'schedule_window'
     | 'daily_token_limit'
     | 'agent_quota'
     | 'all_agents_unavailable'
+    | 'landing_hold'
     | string;
+  readonly hold?: LandingHold;
   readonly reason?: string;
   readonly resumeAt?: number;
   readonly agents?: readonly string[];
@@ -92,7 +98,7 @@ export interface BoardTaskCard {
   readonly needsRecheck?: boolean;
   readonly recheckReason?: string;
   readonly recheckSourceTaskId?: string;
-  readonly waitingKind?: 'accept' | 'plan_approval' | 'reopened' | string;
+  readonly waitingKind?: 'accept' | 'landing' | 'plan_approval' | 'reopened' | string;
   readonly waitingSummary?: string;
   readonly waitingTriggers?: readonly ConfirmationTrigger[];
   readonly humanConfirmMarked?: boolean;
@@ -216,6 +222,7 @@ export interface TaskDetailResponse {
   readonly humanConfirmMarked: boolean;
   readonly humanConfirmReason?: string;
   readonly canAccept: boolean;
+  readonly canAcceptAnyway?: boolean;
   readonly canReject: boolean;
   readonly canMarkHumanConfirm: boolean;
   readonly canReorder: boolean;

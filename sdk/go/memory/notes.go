@@ -686,6 +686,13 @@ func (s *Store) PurgeSpace(ctx context.Context, space string) (*PurgeSpaceResult
 	if err != nil {
 		return nil, err
 	}
+	// Scrub deleted plaintext from SQLite freelist pages and WAL so raw disk scans
+	// (e.g. grep on memory.db / memory.db-wal) cannot recover purged memory content.
+	if res.NotesDeleted > 0 || res.RevisionsDeleted > 0 || res.IdempotencyDeleted > 0 {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA secure_delete = ON`)
+		_, _ = s.db.ExecContext(ctx, `VACUUM`)
+		_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
 	return res, nil
 }
 

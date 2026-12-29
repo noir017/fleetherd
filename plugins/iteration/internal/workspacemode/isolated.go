@@ -2,19 +2,18 @@ package workspacemode
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
-	"sort"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
 func (m *Manager) fileOpsClient() (workspaceclient.FileOpsClient, error) {
@@ -124,49 +123,24 @@ func (m *Manager) PreserveDeliverables(
 		return PreserveResult{}, fmt.Errorf("mkdirp preserved root: %w", err)
 	}
 
-	preserved := make([]PreservedArtifact, 0, len(attemptArtifacts))
-	for _, art := range attemptArtifacts {
-		artSrcRoot := store.NormalizeWorkspaceRoot(art.WorkspaceRoot)
-		if artSrcRoot == "" {
-			artSrcRoot = wsRec.WorkDirAbs
+	preserved, err := m.keepDeliverables(ctx, fc, wsRec, openedBase, preservedDirRel, attemptArtifacts)
+	if err != nil {
+		return PreserveResult{}, err
+	}
+	for _, art := range preserved {
+		if art.PreservedRoot == art.OrigWorkspace {
+			continue
 		}
-		artPreservedRootRel := path.Join(preservedDirRel, art.RefID)
-		artPreservedRootAbs := path.Join(openedBase.Root, artPreservedRootRel)
-
-		switch art.Kind {
-		case store.ArtifactKindFile:
-			if err := copyFileAcrossWorkspace(ctx, fc, wsRec.Host, wsRec.GrantID, artSrcRoot, art.RelPath, openedBase.WorkspaceRef, path.Join(artPreservedRootRel, art.RelPath), art.Digest); err != nil {
-				return PreserveResult{}, fmt.Errorf("preserve file artifact %s: %w", art.RefID, err)
-			}
-		case store.ArtifactKindDirectory:
-			if err := copyDirAcrossWorkspace(ctx, fc, wsRec.Host, wsRec.GrantID, artSrcRoot, art.RelPath, openedBase.WorkspaceRef, path.Join(artPreservedRootRel, art.RelPath)); err != nil {
-				return PreserveResult{}, fmt.Errorf("preserve directory artifact %s: %w", art.RefID, err)
-			}
-		}
-
 		if _, err := m.store.RelocateArtifactLocation(
 			ctx,
 			art.RefID,
 			wsRec.Host,
-			artPreservedRootAbs,
-			art.RelPath,
+			art.PreservedRoot,
+			art.PreservedRelPath,
 			"preserved_before_isolated_cleanup",
 		); err != nil {
 			return PreserveResult{}, fmt.Errorf("relocate preserved artifact %s: %w", art.RefID, err)
 		}
-
-		preserved = append(preserved, PreservedArtifact{
-			RefID:            art.RefID,
-			Kind:             art.Kind,
-			Title:            art.Title,
-			OrigWorkspace:    artSrcRoot,
-			OrigRelPath:      art.RelPath,
-			PreservedRoot:    artPreservedRootAbs,
-			PreservedRelPath: art.RelPath,
-			Digest:           art.Digest,
-			SizeBytes:        art.SizeBytes,
-			FileCount:        art.FileCount,
-		})
 	}
 
 	preservedJSON, err := json.Marshal(preserved)
@@ -285,6 +259,9 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 
 	removedFiles, removedDirs := 0, 0
 	if st.Exists {
+		if wsRec.Host == "local" && strings.TrimSpace(wsRec.WorkDirAbs) != "" {
+			worktree.MakeLocalTreeWritable(filepath.Join(wsRec.WorkDirAbs, worktree.StagedInputsRel))
+		}
 		rf, rd, err := removeDirRecursive(ctx, fc, openedBase.WorkspaceRef, openedBase.Host, wsRec.WorkDirRel)
 		if err != nil {
 			return CleanupResult{}, fmt.Errorf("remove isolated dir %q: %w", wsRec.WorkDirRel, err)
@@ -332,27 +309,33 @@ func (m *Manager) firstInDir(ctx context.Context, ws store.TaskWorkspace) (int, 
 	return first, nil
 }
 
-// restoreDeliverables puts what was kept of an attempt back where it was, in a new directory.
+// restoreDeliverables puts what was kept of an attempt back where it was, in a new directory. What is too large to be
+// copied stays where it is kept, and its path is returned.
 func (m *Manager) restoreDeliverables(
-	ctx context.Context, fc workspaceclient.FileOpsClient, from store.TaskWorkspace, dstRef, dstRel, grantID string,
-) (int, error) {
+	ctx context.Context, fc workspaceclient.FileOpsClient, from store.TaskWorkspace, base gatewayplugin.WorkspaceOpenResult, dstRel string,
+) (restored int, tooLarge []string, err error) {
 	var kept []PreservedArtifact
 	if from.PreservedAt == 0 || json.Unmarshal([]byte(from.PreservedArtifactsJSON), &kept) != nil {
-		return 0, nil
+		return 0, nil, nil
+	}
+	c := carrier{fc: fc, src: base, dst: base}
+	c.large = func(srcRel, _ string) error {
+		if abs := path.Join(base.Root, srcRel); !slices.Contains(tooLarge, abs) {
+			tooLarge = append(tooLarge, abs)
+		}
+		return nil
 	}
 	for _, art := range kept {
-		var err error
-		to := path.Join(dstRel, art.OrigRelPath)
-		if art.Kind == store.ArtifactKindDirectory {
-			err = copyDirAcrossWorkspace(ctx, fc, from.Host, grantID, art.PreservedRoot, art.PreservedRelPath, dstRef, to)
-		} else {
-			err = copyFileAcrossWorkspace(ctx, fc, from.Host, grantID, art.PreservedRoot, art.PreservedRelPath, dstRef, to, art.Digest)
+		srcRel, inside := relWithin(base.Root, path.Join(art.PreservedRoot, art.PreservedRelPath))
+		if !inside || art.PreservedRoot == art.OrigWorkspace {
+			continue
 		}
-		if err != nil {
-			return 0, fmt.Errorf("bring back %s of attempt #%d: %w", art.OrigRelPath, from.AttemptNo, err)
+		if err := c.artifact(ctx, art.Kind, srcRel, path.Join(dstRel, art.OrigRelPath), art.Digest); err != nil {
+			return 0, nil, fmt.Errorf("bring back %s of attempt #%d: %w", art.OrigRelPath, from.AttemptNo, err)
 		}
+		restored++
 	}
-	return len(kept), nil
+	return restored, tooLarge, nil
 }
 
 func (m *Manager) hasUnpreservedFileArtifacts(ctx context.Context, wsRec store.TaskWorkspace) (bool, error) {
@@ -369,161 +352,6 @@ func (m *Manager) hasUnpreservedFileArtifacts(ctx context.Context, wsRec store.T
 		}
 	}
 	return false, nil
-}
-
-func copyFileAcrossWorkspace(
-	ctx context.Context,
-	fc workspaceclient.FileOpsClient,
-	host, grantID, srcRoot, srcRel, dstWorkspaceRef, dstRel, expectedSHA256 string,
-) error {
-	openedSrc, err := fc.Open(ctx, gatewayplugin.WorkspaceOpenParams{
-		Host:    host,
-		Root:    srcRoot,
-		GrantID: grantID,
-	})
-	if err != nil {
-		return fmt.Errorf("open source workspace: %w", err)
-	}
-	defer func() {
-		_, _ = fc.Close(ctx, gatewayplugin.WorkspaceCloseParams{
-			WorkspaceRef: openedSrc.WorkspaceRef,
-			Host:         openedSrc.Host,
-		})
-	}()
-
-	readRes, err := fc.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
-		WorkspaceRef: openedSrc.WorkspaceRef,
-		Host:         openedSrc.Host,
-		Path:         srcRel,
-		Encoding:     "base64",
-	})
-	if err != nil {
-		return fmt.Errorf("read source file %q: %w", srcRel, err)
-	}
-
-	actualSHA := strings.TrimSpace(readRes.SHA256)
-	if actualSHA == "" {
-		rawBytes, decErr := base64.StdEncoding.DecodeString(readRes.Content)
-		if decErr != nil {
-			return fmt.Errorf("decode base64 content for %q: %w", srcRel, decErr)
-		}
-		sum := sha256.Sum256(rawBytes)
-		actualSHA = hex.EncodeToString(sum[:])
-	}
-	if expectedSHA256 != "" && actualSHA != expectedSHA256 {
-		return fmt.Errorf("%w: %s expected=%s actual=%s", ErrDeliverableTampered, srcRel, expectedSHA256, actualSHA)
-	}
-
-	if parent := path.Dir(dstRel); parent != "." && parent != "" {
-		if _, err := fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{
-			WorkspaceRef: dstWorkspaceRef,
-			Host:         openedSrc.Host,
-			Path:         parent,
-		}); err != nil {
-			return fmt.Errorf("mkdirp %q: %w", parent, err)
-		}
-	}
-
-	enc := readRes.Encoding
-	if enc == "" {
-		enc = "base64"
-	}
-	if _, err := fc.WriteFile(ctx, gatewayplugin.WorkspaceWriteFileParams{
-		WorkspaceRef: dstWorkspaceRef,
-		Host:         openedSrc.Host,
-		Path:         dstRel,
-		Content:      readRes.Content,
-		Encoding:     enc,
-		Expect:       gatewayplugin.WorkspaceWriteExpect{Force: true},
-	}); err != nil {
-		return fmt.Errorf("write preserved file %q: %w", dstRel, err)
-	}
-	return nil
-}
-
-func copyDirAcrossWorkspace(
-	ctx context.Context,
-	fc workspaceclient.FileOpsClient,
-	host, grantID, srcRoot, srcRel, dstWorkspaceRef, dstRel string,
-) error {
-	openedSrc, err := fc.Open(ctx, gatewayplugin.WorkspaceOpenParams{
-		Host:    host,
-		Root:    srcRoot,
-		GrantID: grantID,
-	})
-	if err != nil {
-		return fmt.Errorf("open source dir workspace: %w", err)
-	}
-	defer func() {
-		_, _ = fc.Close(ctx, gatewayplugin.WorkspaceCloseParams{
-			WorkspaceRef: openedSrc.WorkspaceRef,
-			Host:         openedSrc.Host,
-		})
-	}()
-
-	if _, err := fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{
-		WorkspaceRef: dstWorkspaceRef,
-		Host:         openedSrc.Host,
-		Path:         dstRel,
-	}); err != nil {
-		return fmt.Errorf("mkdirp dst dir %q: %w", dstRel, err)
-	}
-
-	var walk func(curSrcRel, curDstRel string) error
-	walk = func(curSrcRel, curDstRel string) error {
-		listed, err := fc.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{
-			WorkspaceRef: openedSrc.WorkspaceRef,
-			Host:         openedSrc.Host,
-			Path:         curSrcRel,
-		})
-		if err != nil {
-			return fmt.Errorf("list dir %q: %w", curSrcRel, err)
-		}
-		entries := append([]gatewayplugin.WorkspaceDirEntry(nil), listed.Entries...)
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-		for _, entry := range entries {
-			childSrc := path.Join(curSrcRel, entry.Name)
-			childDst := path.Join(curDstRel, entry.Name)
-			if entry.Dir {
-				if _, err := fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{
-					WorkspaceRef: dstWorkspaceRef,
-					Host:         openedSrc.Host,
-					Path:         childDst,
-				}); err != nil {
-					return fmt.Errorf("mkdirp %q: %w", childDst, err)
-				}
-				if err := walk(childSrc, childDst); err != nil {
-					return err
-				}
-				continue
-			}
-			readRes, err := fc.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
-				WorkspaceRef: openedSrc.WorkspaceRef,
-				Host:         openedSrc.Host,
-				Path:         childSrc,
-				Encoding:     "base64",
-			})
-			if err != nil {
-				return fmt.Errorf("read %q: %w", childSrc, err)
-			}
-			enc := readRes.Encoding
-			if enc == "" {
-				enc = "base64"
-			}
-			if _, err := fc.WriteFile(ctx, gatewayplugin.WorkspaceWriteFileParams{
-				WorkspaceRef: dstWorkspaceRef,
-				Host:         openedSrc.Host,
-				Path:         childDst,
-				Content:      readRes.Content,
-				Encoding:     enc,
-				Expect:       gatewayplugin.WorkspaceWriteExpect{Force: true},
-			}); err != nil {
-				return fmt.Errorf("write %q: %w", childDst, err)
-			}
-		}
-		return nil
-	}
-	return walk(srcRel, dstRel)
 }
 
 func removeDirRecursive(

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -73,14 +74,38 @@ func validateRelativePath(rel string) (string, error) {
 		return "", fmt.Errorf("%w: relPath is required", ErrInvalidArtifact)
 	}
 	normalized := strings.ReplaceAll(trimmed, "\\", "/")
-	if strings.HasPrefix(normalized, "/") {
-		return "", fmt.Errorf("%w: relPath must be relative", ErrInvalidArtifact)
+	if strings.HasPrefix(normalized, "/") || strings.HasPrefix(normalized, "~/") || (len(normalized) >= 2 && normalized[1] == ':') {
+		return "", fmt.Errorf("%w: relPath %q is outside the task working directory (absolute paths are not allowed; write deliverables inside your working directory and submit relative paths)", ErrInvalidArtifact, rel)
 	}
 	clean := path.Clean(normalized)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", fmt.Errorf("%w: relPath %q escapes workspace root", ErrInvalidArtifact, rel)
+		return "", fmt.Errorf("%w: relPath %q escapes the task working directory; write deliverables inside your working directory and submit relative paths", ErrInvalidArtifact, rel)
 	}
 	return clean, nil
+}
+
+// ensureLocalPathContained rejects symlinks or resolved paths that point outside workspaceRoot.
+func ensureLocalPathContained(host, workspaceRoot, rel string) error {
+	if host != "" && host != "local" {
+		return nil
+	}
+	if strings.TrimSpace(workspaceRoot) == "" {
+		return nil
+	}
+	rootEval, err := filepath.EvalSymlinks(workspaceRoot)
+	if err != nil {
+		rootEval = filepath.Clean(workspaceRoot)
+	}
+	targetAbs := filepath.Join(workspaceRoot, filepath.FromSlash(rel))
+	targetEval, err := filepath.EvalSymlinks(targetAbs)
+	if err != nil {
+		return nil
+	}
+	relCheck, err := filepath.Rel(rootEval, targetEval)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%w: artifact %q resolves outside the task working directory (%s)", ErrInvalidArtifact, rel, workspaceRoot)
+	}
+	return nil
 }
 
 func validateLinkURL(raw string) (string, error) {
@@ -238,6 +263,9 @@ func (m *Manager) populateFileArtifact(ctx context.Context, art *store.TaskArtif
 	if !st.Exists || (st.Dir != nil && *st.Dir) {
 		return fmt.Errorf("%w: file %q does not exist", ErrInvalidArtifact, rel)
 	}
+	if err := ensureLocalPathContained(opened.Host, opened.Root, rel); err != nil {
+		return err
+	}
 	art.Host = opened.Host
 	art.WorkspaceRoot = opened.Root
 	art.RelPath = rel
@@ -269,6 +297,9 @@ func (m *Manager) populateDirectoryArtifact(ctx context.Context, art *store.Task
 	}
 	if !exists {
 		return fmt.Errorf("%w: directory %q does not exist", ErrInvalidArtifact, rel)
+	}
+	if err := ensureLocalPathContained(opened.Host, opened.Root, rel); err != nil {
+		return err
 	}
 	art.Host = opened.Host
 	art.WorkspaceRoot = opened.Root

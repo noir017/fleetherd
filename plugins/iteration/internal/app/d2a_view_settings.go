@@ -22,7 +22,9 @@ import (
 type d2aSettingsUpdateInput struct {
 	IterationID string `json:"iterationId"`
 	d2aCreateDraftInput
-	ExplicitCommands *d1bCommandsInput `json:"commands,omitempty"`
+	ExplicitCommands            *d1bCommandsInput `json:"commands,omitempty"`
+	SessionCollapseEnabled      *bool             `json:"sessionCollapseEnabled,omitempty"`
+	SessionCollapseDelaySeconds *int              `json:"sessionCollapseDelaySeconds,omitempty"`
 }
 
 type d2aUsageScopeView struct {
@@ -194,6 +196,12 @@ func (a *App) handleViewD2aSettingsGet(ctx context.Context, req *gatewayplugin.V
 			planReviewMode = string(pol.ReviewPolicy)
 		}
 	}
+	collapseEnabled := true
+	collapseDelaySeconds := store.DefaultSessionCollapseDelaySeconds
+	if cPol, cErr := st.GetSessionCollapsePolicy(ctx, iterID); cErr == nil {
+		collapseEnabled = cPol.Enabled
+		collapseDelaySeconds = cPol.DelaySeconds
+	}
 
 	schedRules := make([]d2aScheduleRuleInput, 0)
 	if recs, sErr := st.ListScheduleRules(ctx, iterID); sErr == nil {
@@ -219,43 +227,45 @@ func (a *App) handleViewD2aSettingsGet(ctx context.Context, req *gatewayplugin.V
 	latestSeq, _ := st.LatestEventSeq(ctx)
 
 	return map[string]any{
-		"iterationId":              it.ID,
-		"status":                   string(it.Status),
-		"template":                 string(profile.PresetID),
-		"title":                    it.Title,
-		"direction":                it.Direction,
-		"host":                     host,
-		"directory":                dir,
-		"workspaceMode":            wsMode,
-		"workspaceAllowParallel":   wsAllowParallel,
-		"workspaceAckConflictRisk": wsAckRisk,
-		"targetBranch":             targetBranch,
-		"grantId":                  grantID,
-		"commands":                 baseline.Commands,
-		"maxConcurrency":           it.MaxConcurrency,
-		"verificationMode":         string(it.VerificationMode),
-		"acceptanceMode":           acceptMode,
-		"planReviewMode":           planReviewMode,
-		"roles":                    rolesOut,
-		"sources":                  profile.Sources,
-		"stop":                     profile.Stop,
-		"timezone":                 profile.Limits.Timezone,
-		"windows":                  profile.Limits.Windows,
-		"deadlineAt":               profile.Limits.DeadlineAt,
-		"maxTasks":                 profile.Limits.MaxTasks,
-		"managerDailyTokenLimit":   profile.Limits.ManagerDailyTokenLimit,
-		"workerDailyTokenLimit":    profile.Limits.WorkerDailyTokenLimit,
-		"reviewerDailyTokenLimit":  profile.Limits.ReviewerDailyTokenLimit,
-		"minQuotaRemaining":        profile.Limits.MinQuotaRemaining,
-		"scheduleRules":            schedRules,
-		"scopeBaseline":            baseline,
-		"managerRequirement":       mgrReq,
-		"requiresReauth":           []string{"agents", "directory", "targetBranch", "commands"},
-		"noReauthNeeded":           []string{"maxConcurrency", "dailyLimits", "policies", "sources", "stop", "schedules", "title"},
-		"agents":                   agents,
-		"agentsAvailable":          agentsAvailable,
-		"revision":                 a.viewHub().Revision(),
-		"latestSeq":                latestSeq,
+		"iterationId":                 it.ID,
+		"status":                      string(it.Status),
+		"template":                    string(profile.PresetID),
+		"title":                       it.Title,
+		"direction":                   it.Direction,
+		"host":                        host,
+		"directory":                   dir,
+		"workspaceMode":               wsMode,
+		"workspaceAllowParallel":      wsAllowParallel,
+		"workspaceAckConflictRisk":    wsAckRisk,
+		"targetBranch":                targetBranch,
+		"grantId":                     grantID,
+		"commands":                    baseline.Commands,
+		"maxConcurrency":              it.MaxConcurrency,
+		"verificationMode":            string(it.VerificationMode),
+		"acceptanceMode":              acceptMode,
+		"planReviewMode":              planReviewMode,
+		"sessionCollapseEnabled":      collapseEnabled,
+		"sessionCollapseDelaySeconds": collapseDelaySeconds,
+		"roles":                       rolesOut,
+		"sources":                     profile.Sources,
+		"stop":                        profile.Stop,
+		"timezone":                    profile.Limits.Timezone,
+		"windows":                     profile.Limits.Windows,
+		"deadlineAt":                  profile.Limits.DeadlineAt,
+		"maxTasks":                    profile.Limits.MaxTasks,
+		"managerDailyTokenLimit":      profile.Limits.ManagerDailyTokenLimit,
+		"workerDailyTokenLimit":       profile.Limits.WorkerDailyTokenLimit,
+		"reviewerDailyTokenLimit":     profile.Limits.ReviewerDailyTokenLimit,
+		"minQuotaRemaining":           profile.Limits.MinQuotaRemaining,
+		"scheduleRules":               schedRules,
+		"scopeBaseline":               baseline,
+		"managerRequirement":          mgrReq,
+		"requiresReauth":              []string{"agents", "directory", "targetBranch", "commands"},
+		"noReauthNeeded":              []string{"maxConcurrency", "dailyLimits", "policies", "sources", "stop", "schedules", "title"},
+		"agents":                      agents,
+		"agentsAvailable":             agentsAvailable,
+		"revision":                    a.viewHub().Revision(),
+		"latestSeq":                   latestSeq,
 	}, nil
 }
 
@@ -339,6 +349,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		agentIDs = append(agentIDs, ag.AgentID)
 	}
 
+	defer a.hold(ctx, iterID)()
 	grantID := ""
 	if dc, ok, dcErr := st.GetDispatchConfig(ctx, iterID); dcErr == nil && ok {
 		grantID = dc.GrantID
@@ -471,6 +482,19 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 	if prMgr, prErr := a.planReviewManager(); prErr == nil {
 		_, _ = prMgr.SetPolicy(ctx, iterID, store.PlanReviewPolicy(preview.Summary.PlanReviewMode), actor, fmt.Sprintf("d2a:prpolicy:%s:%d", iterID, time.Now().UnixMilli()))
 	}
+	if in.SessionCollapseEnabled != nil || in.SessionCollapseDelaySeconds != nil {
+		cPol, _ := st.GetSessionCollapsePolicy(ctx, iterID)
+		cPol.IterationID = iterID
+		if in.SessionCollapseEnabled != nil {
+			cPol.Enabled = *in.SessionCollapseEnabled
+		}
+		if in.SessionCollapseDelaySeconds != nil && *in.SessionCollapseDelaySeconds >= 0 {
+			cPol.DelaySeconds = *in.SessionCollapseDelaySeconds
+		}
+		cPol.UpdatedBy = actor
+		cPol.UpdatedAt = time.Now().UnixMilli()
+		_, _ = st.UpsertSessionCollapsePolicy(ctx, cPol)
+	}
 
 	if schedMgr, sErr := a.SchedulerManager(); sErr == nil {
 		dc, _, _ := st.GetDispatchConfig(ctx, iterID)
@@ -496,9 +520,6 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 	}
 	if grantID != "" {
 		_ = st.SyncIterationGrantID(ctx, iterID, grantID, iterID)
-	}
-	if reauthNeeded && grantID != "" {
-		a.recoverTasksAfterGrantApproved(ctx, iterID, actor)
 	}
 
 	// Sync schedule rules: upsert current list, delete removed rules.

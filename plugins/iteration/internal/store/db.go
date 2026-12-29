@@ -96,10 +96,10 @@ func Open(ctx context.Context, dataDir string, opts ...Options) (*Store, error) 
 
 func configurePragmas(ctx context.Context, db *sql.DB) error {
 	pragmas := []string{
+		"PRAGMA busy_timeout = 5000", // first: the next ones may have to wait for whoever is in the file, too
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA journal_mode = WAL",
 		"PRAGMA synchronous = NORMAL",
-		"PRAGMA busy_timeout = 5000",
 	}
 	for _, p := range pragmas {
 		if _, err := db.ExecContext(ctx, p); err != nil {

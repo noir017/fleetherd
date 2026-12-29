@@ -16,7 +16,7 @@ import (
 func newLiveBackground(t *testing.T) *background {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &background{ctx: ctx, cancel: cancel, jobs: map[string]*backgroundJob{}, lastErr: map[string]string{}}
+	b := &background{ctx: ctx, cancel: cancel, jobs: map[string]*backgroundJob{}, lastErr: map[string]string{}, holds: map[string]int{}}
 	t.Cleanup(b.stop)
 	return b
 }
@@ -184,4 +184,67 @@ func TestRegisterSweepRefusesASecondStepOfThatName(t *testing.T) {
 		}
 	}()
 	registerSweep("once", OrderSweepDue, func(context.Context, *App, domain.Iteration) error { return nil })
+}
+
+// While its settings are being saved nothing begins: a new permission is there before the agents it is for are.
+func TestAHeldIterationBeginsNothingUntilReleased(t *testing.T) {
+	a := newSweepApp(t, io.Discard, map[string]domain.IterationStatus{"held": domain.IterationRunning, "free": domain.IterationRunning})
+	bg := newLiveBackground(t)
+	a.setService(backgroundKey, bg)
+	bg.start(context.Background())
+	ran := make(chan string, 16)
+	inStep, goOn := make(chan struct{}), make(chan struct{})
+	first := true
+	withSweepSteps(t,
+		sweepStep{name: "one", order: 1, fn: func(_ context.Context, _ *App, it domain.Iteration) error {
+			ran <- it.ID + ":one"
+			if it.ID == "held" && first {
+				first = false
+				close(inStep)
+				<-goOn
+			}
+			return nil
+		}},
+		sweepStep{name: "two", order: 2, fn: func(_ context.Context, _ *App, it domain.Iteration) error { ran <- it.ID + ":two"; return nil }},
+	)
+	next := func() string {
+		t.Helper()
+		select {
+		case s := <-ran:
+			return s
+		case <-time.After(5 * time.Second):
+			t.Fatal("nothing ran for 5 s")
+			return ""
+		}
+	}
+
+	a.nudge("held")
+	within(t, "the first step", inStep)
+	next()
+	held := make(chan func(), 1)
+	go func() { held <- a.hold(context.Background(), "held") }()
+	for !bg.held("held") {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case <-held:
+		t.Fatal("the hold did not wait for the step being taken")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(goOn)
+	release := <-held
+	a.nudge("held")
+	a.nudge("free")
+	if a, b := next(), next(); a != "free:one" || b != "free:two" {
+		t.Fatalf("ran %s, %s while the other is held", a, b)
+	}
+	select {
+	case s := <-ran:
+		t.Fatalf("%s ran although it is held", s)
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	if a, b := next(), next(); a != "held:one" || b != "held:two" {
+		t.Fatalf("after the release: %s, %s", a, b)
+	}
 }

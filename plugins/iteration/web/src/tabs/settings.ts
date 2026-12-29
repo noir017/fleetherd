@@ -39,11 +39,6 @@ interface SettingsGetResponse {
   readonly workspaceAckConflictRisk: boolean;
   readonly targetBranch: string;
   readonly maxConcurrency: number;
-  readonly commands?: {
-    readonly prepare?: readonly string[];
-    readonly check?: readonly string[];
-    readonly post?: readonly string[];
-  };
   readonly verificationMode: string;
   readonly acceptanceMode: string;
   readonly planReviewMode: string;
@@ -52,13 +47,8 @@ interface SettingsGetResponse {
     readonly check?: readonly string[];
     readonly post?: readonly string[];
   };
-  readonly scopeBaseline?: {
-    readonly commands?: {
-      readonly prepare?: readonly string[];
-      readonly check?: readonly string[];
-      readonly post?: readonly string[];
-    };
-  };
+  readonly sessionCollapseEnabled?: boolean;
+  readonly sessionCollapseDelaySeconds?: number;
   readonly roles: {
     readonly worker: readonly RoleCandidate[];
     readonly reviewer: readonly RoleCandidate[];
@@ -134,17 +124,14 @@ registerTab({
     let workspaceMode = 'worktree';
     let targetBranch = 'main';
     let maxConcurrency = 2;
-    let commands: { prepare: string[]; check: string[]; post: string[] } = {
-      prepare: [],
-      check: [],
-      post: [],
-    };
     let verificationMode = 'all';
     let acceptanceMode = 'on_demand';
     let planReviewMode = 'first_review';
     let prepareCommandsText = '';
     let checkCommandsText = '';
     let postCommandsText = '';
+    let sessionCollapseEnabled = true;
+    let sessionCollapseDelaySeconds = 300;
     let workerDailyTokenLimit = 0;
     let managerDailyTokenLimit = 0;
     let roles: { worker: RoleCandidate[]; reviewer: RoleCandidate[]; manager: RoleCandidate[] } = {
@@ -178,7 +165,6 @@ registerTab({
       workspaceMode,
       targetBranch,
       maxConcurrency,
-      commands,
       verificationMode,
       acceptanceMode,
       planReviewMode,
@@ -187,6 +173,8 @@ registerTab({
         check: splitCmdLines(checkCommandsText),
         post: splitCmdLines(postCommandsText),
       },
+      sessionCollapseEnabled,
+      sessionCollapseDelaySeconds,
       roles,
       workerDailyTokenLimit,
       managerDailyTokenLimit,
@@ -438,6 +426,31 @@ registerTab({
                   )}
                 </select>
               </label>
+              <label class="iter-field">
+                <span class="iter-field-label">${t('create.fieldSessionCollapseDelay')}</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <input
+                    type="checkbox"
+                    .checked=${sessionCollapseEnabled}
+                    @change=${(e: Event) => {
+                      sessionCollapseEnabled = (e.target as HTMLInputElement).checked;
+                      renderView();
+                    }}
+                  />
+                  <input
+                    class="iter-input"
+                    type="number"
+                    min="0"
+                    max="86400"
+                    ?disabled=${!sessionCollapseEnabled}
+                    .value=${String(sessionCollapseDelaySeconds)}
+                    @input=${(e: Event) => {
+                      const n = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      sessionCollapseDelaySeconds = Number.isFinite(n) && n >= 0 ? n : 0;
+                    }}
+                  />
+                </div>
+              </label>
             </div>
           </section>
 
@@ -615,18 +628,15 @@ registerTab({
         workspaceMode = res.workspaceMode || 'worktree';
         targetBranch = res.targetBranch || 'main';
         maxConcurrency = res.maxConcurrency || 2;
-        commands = {
-          prepare: [...(res.commands?.prepare ?? [])],
-          check: [...(res.commands?.check ?? [])],
-          post: [...(res.commands?.post ?? [])],
-        };
         verificationMode = res.verificationMode || 'all';
         acceptanceMode = normalizeAcceptanceMode(res.acceptanceMode);
         planReviewMode = res.planReviewMode || 'first_review';
-        const cmds = res.commands ?? res.scopeBaseline?.commands;
+        const cmds = res.commands;
         prepareCommandsText = (cmds?.prepare ?? []).join('\n');
         checkCommandsText = (cmds?.check ?? []).join('\n');
         postCommandsText = (cmds?.post ?? []).join('\n');
+        sessionCollapseEnabled = res.sessionCollapseEnabled ?? true;
+        sessionCollapseDelaySeconds = typeof res.sessionCollapseDelaySeconds === 'number' ? res.sessionCollapseDelaySeconds : 300;
         workerDailyTokenLimit = res.workerDailyTokenLimit || 0;
         managerDailyTokenLimit = res.managerDailyTokenLimit || 0;
         roles = {

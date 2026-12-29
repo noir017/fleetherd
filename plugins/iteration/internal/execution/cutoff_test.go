@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -183,5 +184,32 @@ func TestAReworkGoesOnInItsSessionOnlyInTheSameDirectory(t *testing.T) {
 				t.Fatalf("want the rework's whole brief sent into the one session, got %+v", last)
 			}
 		})
+	}
+}
+
+// A gateway that never went away, and did not answer in time: no restart comes to finish the opening, the sweep does. One
+// that is only just being opened is not its business.
+func TestTheSweepFinishesAnOpeningTheGatewayNeverAnswered(t *testing.T) {
+	ctx := context.Background()
+	st, _, topics, mgr, _ := openTestEnv(t)
+	seedIterationAndTasks(t, st, "it", domain.Task{ID: "t", Title: "T", Description: theWork})
+	topics.openErr = context.DeadlineExceeded
+	t.Cleanup(func() { laterMs.Store(0) })
+	startOne(t, mgr, "it")
+	topics.openErr = nil
+	for _, c := range []struct {
+		after time.Duration
+		state store.AttemptSessionState
+	}{{20 * time.Second, store.SessionStateOpening}, {40 * time.Second, store.SessionStateRunning}} {
+		laterMs.Add(c.after.Milliseconds())
+		if err := mgr.ReconcileIteration(ctx, "it"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := mgr.GetAttemptSession(ctx, "it", "t", 1); got.State != c.state {
+			t.Fatalf("%s later it is %s, want %s", c.after, got.State, c.state)
+		}
+	}
+	if len(topics.byID) != 1 {
+		t.Fatalf("%d sessions", len(topics.byID))
 	}
 }

@@ -1,0 +1,43 @@
+import { registerMessages } from '../core/i18n.js';
+
+// By the code the plugin records. A code that is missing here is shown as it is: wait-reason.test.ts looks for that.
+registerMessages('wait', {
+  en: {
+    'waiting_human_failed': 'It was tried several times and did not work out. Open it again or skip it.',
+    'waiting_human_environment': 'Something on the machine or in the repository is in the way. Put it right, then open it again.',
+    'waiting_human_out_of_scope': 'It changed files outside the allowed scope. Widen the scope, then open it again.',
+    'waiting_human_review_failed': 'The review could not be finished. Opening it again only repeats the review, not the work.',
+    'waiting_human_review_stopped': 'The review was stopped. Opening it again only repeats the review, not the work.',
+    'waiting_human_landing_failed': 'It could not be merged. Accepting it merges it again.',
+    'waiting_human_agent_sign_in': 'The agent is not signed in. Once it is, this goes on by itself.',
+    'waiting_human_no_reviewer': 'No reviewer is available. Add one and the review starts by itself.',
+    'waiting_human_no_worker': 'No worker is available. Add one, then open it again.',
+    'waiting_human_no_manager': 'Rework is used up and there is no main agent to ask. Open it again with a hint, or skip it.',
+    'waiting_human_rework_exhausted': 'Rework and the main agent did not get it through. Open it again with a hint, accept it anyway, or skip it.',
+    'waiting_human_manager_failed': 'The main agent could not work out how to go on. Open it again with a hint, or skip it.',
+    'waiting_human_manager_escalated': 'The main agent asks you to decide.',
+    'waiting_human_manager_unavailable': 'The main agent is not available. Open it again with a hint, or skip it.',
+    'waiting_human_manager_limit_reached': 'The main agent has used up its limit for today. Open it again with a hint, or raise the limit.',
+    'waiting_human_authorization': 'It is not covered by the startup authorization. Re-authorize to go on.',
+    'unknown_external_outcome_needs_human': 'It may or may not have had an effect outside. Look into it before it is done again.',
+  },
+  'zh-CN': {
+    'waiting_human_failed': '试了几次都没做成，重开或者跳过。',
+    'waiting_human_environment': '机器或仓库的环境有问题，修好后重开。',
+    'waiting_human_out_of_scope': '改动超出了允许的范围，放宽范围后重开。',
+    'waiting_human_review_failed': '验收没能做完。重开只会重新验收，不会重做。',
+    'waiting_human_review_stopped': '验收被停下了。重开只会重新验收，不会重做。',
+    'waiting_human_landing_failed': '没能合进目标分支，点「收下」会再合一次。',
+    'waiting_human_agent_sign_in': '智能体没登录，登录后会自动继续。',
+    'waiting_human_no_reviewer': '没有可用的验收者，加一个就会自动接着验。',
+    'waiting_human_no_worker': '没有可用的执行者，加一个后重开。',
+    'waiting_human_no_manager': '返工次数用完了，也没有主智能体可问。写句提示后重开，或者跳过。',
+    'waiting_human_rework_exhausted': '返工和主智能体都没能解决。写句提示后重开、照样收下，或者跳过。',
+    'waiting_human_manager_failed': '主智能体没想出办法。写句提示后重开，或者跳过。',
+    'waiting_human_manager_escalated': '主智能体请你来定。',
+    'waiting_human_manager_unavailable': '主智能体暂时用不了。写句提示后重开，或者跳过。',
+    'waiting_human_manager_limit_reached': '主智能体今天的用量到上限了。写句提示后重开，或者调高上限。',
+    'waiting_human_authorization': '不在启动授权的范围里，重新授权后继续。',
+    'unknown_external_outcome_needs_human': '不确定它对外面有没有产生影响，先查清楚再决定要不要重做。',
+  },
+});

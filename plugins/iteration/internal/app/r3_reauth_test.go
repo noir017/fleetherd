@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -133,6 +134,9 @@ func TestR3ReauthorizeFromGrantsAndDecisions(t *testing.T) {
 	if newGrantID == "" || newGrantID == firstGrantID {
 		t.Fatalf("expected fresh grantId, got %q (first=%q)", newGrantID, firstGrantID)
 	}
+	if want := domain.StartupGrantPurposes(false, false); !reflect.DeepEqual(lastGrantReq.Purposes, want) {
+		t.Fatalf("reauthorize purposes = %v, want %v", lastGrantReq.Purposes, want)
+	}
 	if lastGrantReq.Commands == nil || !reflect.DeepEqual(lastGrantReq.Commands.Check, []string{"echo ok"}) {
 		t.Fatalf("expected reauthorize to preserve commands, got %+v", lastGrantReq.Commands)
 	}
@@ -151,5 +155,18 @@ func TestR3ReauthorizeFromGrantsAndDecisions(t *testing.T) {
 		if it.Kind == "grant_reauth" && it.IterationID == iterID {
 			t.Fatalf("expected grant_reauth decision cleared after reauthorize")
 		}
+	}
+
+	// A reviewer added later is covered too, under the purpose review sessions are opened with.
+	reviewed := domain.RoleCandidate{Role: domain.RoleReviewer, AgentID: "worker-a"}
+	if err := st.SaveRoleCandidates(ctx, iterID, []domain.RoleCandidate{reviewed}); err != nil {
+		t.Fatalf("save reviewer: %v", err)
+	}
+	withReview, err := a.buildReauthorizeGrantParams(ctx, st, iterID, "tok-3")
+	if err != nil {
+		t.Fatalf("build params: %v", err)
+	}
+	if want := domain.StartupGrantPurposes(true, false); !reflect.DeepEqual(withReview.Purposes, want) {
+		t.Fatalf("reauthorize purposes with a reviewer = %v, want %v", withReview.Purposes, want)
 	}
 }

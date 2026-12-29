@@ -39,6 +39,8 @@ type fakeTriggerCanceler struct {
 	mu        sync.Mutex
 	scheduled map[string]time.Time
 	cancelled []string
+	asked     int
+	down      bool
 }
 
 func newFakeTriggerCanceler() *fakeTriggerCanceler {
@@ -48,6 +50,9 @@ func newFakeTriggerCanceler() *fakeTriggerCanceler {
 func (f *fakeTriggerCanceler) ScheduleResume(_ context.Context, key string, at time.Time, _ map[string]any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.asked++; f.down {
+		return errors.New("gateway does not answer")
+	}
 	f.scheduled[key] = at
 	return nil
 }
@@ -98,13 +103,13 @@ func (s *countingStarter) Count() int {
 }
 
 type countingPlanner struct {
-	mu         sync.Mutex
-	planCalls  int
-	goalCalls  int
+	mu           sync.Mutex
+	planCalls    int
+	goalCalls    int
 	exploreCalls int
-	onPlan     func(ctx context.Context, req planner.TriggerRequest) (planner.TriggerResult, error)
-	onGoal     func(ctx context.Context, req planner.TriggerRequest) (planner.TriggerResult, error)
-	onExplore  func(ctx context.Context, req planner.TriggerRequest) (planner.TriggerResult, error)
+	onPlan       func(ctx context.Context, req planner.TriggerRequest) (planner.TriggerResult, error)
+	onGoal       func(ctx context.Context, req planner.TriggerRequest) (planner.TriggerResult, error)
+	onExplore    func(ctx context.Context, req planner.TriggerRequest) (planner.TriggerResult, error)
 }
 
 func (p *countingPlanner) TriggerPlan(ctx context.Context, req planner.TriggerRequest) (planner.TriggerResult, error) {
@@ -855,5 +860,43 @@ func TestWaitingRecoveryBlocksCompletionUntilRecovered(t *testing.T) {
 	}
 	if !evalDone.Completed || evalDone.IterationStatus != domain.IterationCompleted || notifyCount != 1 {
 		t.Fatalf("expected completion after failover task accepted, got %+v notify=%d", evalDone, notifyCount)
+	}
+}
+
+// Started outside its hours it is wakened at the minute they begin, not by whatever looks at it next.
+func TestWakenedWhenItsHoursBegin(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, time.Date(2026, 7, 1, 21, 50, 0, 0, time.UTC))
+	seedDraftIteration(t, ctx, h.st, "it", "at night", false)
+	if _, err := h.profMgr.ApplyPreset(ctx, "it", PresetChecklist, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.limMgr.SetConfig(ctx, limits.Config{IterationID: "it", Timezone: "UTC", Windows: []limits.TimeWindow{{Start: "22:00", End: "06:00"}}}); err != nil {
+		t.Fatal(err)
+	}
+	addTask(t, ctx, h.st, "it", "T1", domain.SourceManual, domain.TaskQueued)
+	h.trigs.down = true
+	if _, err := h.profMgr.StartIteration(ctx, StartRequest{IterationID: "it", Actor: "human:alice"}); err != nil {
+		t.Fatal(err)
+	}
+	look := func() {
+		t.Helper()
+		if res, err := h.profMgr.Evaluate(ctx, "it", "sweep"); err != nil || res.RuntimeState != StateWaitingLimit {
+			t.Fatalf("%+v, %v", res, err)
+		}
+	}
+	h.trigs.down = false
+	look()
+	begin := time.Date(2026, 7, 1, 22, 0, 0, 0, time.UTC)
+	if at := h.trigs.scheduled[limits.ResumeTriggerPrefix+"it"]; !at.Equal(begin) {
+		t.Fatalf("to be wakened at %v", h.trigs.scheduled)
+	}
+	asked := h.trigs.asked
+	if look(); h.trigs.asked != asked {
+		t.Fatal("asked for the same again")
+	}
+	h.clk.Advance(10 * time.Minute)
+	if res, err := h.profMgr.Evaluate(ctx, "it", "limits_resume"); err != nil || res.DispatchedCount != 1 {
+		t.Fatalf("%+v, %v", res, err)
 	}
 }

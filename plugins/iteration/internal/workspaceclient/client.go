@@ -29,6 +29,8 @@ type FileOpsClient interface {
 }
 
 const (
+	// MaxFileBytes is the most the gateway reads or writes of a file in one call; there is no writing in pieces.
+	MaxFileBytes = 512 * 1024
 	// MaxGitTimeoutMs and MaxExecTimeoutMs are the most the gateway lets one git call and one command run.
 	MaxGitTimeoutMs  = 1_800_000
 	MaxExecTimeoutMs = 1_800_000

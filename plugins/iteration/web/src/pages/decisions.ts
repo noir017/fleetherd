@@ -7,6 +7,8 @@ import {
 } from '../core/d2c-state.js';
 import { ensureD2cStyles } from '../core/d2c-styles.js';
 import { withLocale } from '../core/i18n.js';
+import { landingHoldText } from '../core/landing-hold.js';
+import { waitReasonText } from '../core/wait-reason.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 
@@ -31,37 +33,28 @@ registerListAction({
   }),
 });
 
-function localizeDecisionReason(raw: string | undefined, item: PendingDecisionItem, t: PageContext['t']): string {
-  const text = (raw ?? '').trim();
-  if (!text) return '';
-  const low = text.toLowerCase();
-  if (item.kind === 'landing_hold') {
-    if (low.includes('overlap') || low.includes('uncommitted') || low.includes('dirty') || item.blockingReason === 'overlapping_local_changes' || item.blockingReason === 'untracked_overlap') {
-      return t('dec.reason.overlappingChanges');
-    }
-    if (low.includes('in progress') || low.includes('rebase') || low.includes('merge') || item.blockingReason === 'git_in_progress') {
-      return t('dec.reason.gitInProgress');
-    }
+/** What is known about it under the headline, each thing once. */
+function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
+  const lines: string[] = [];
+  const say = (raw: string | undefined): void => {
+    const text = waitReasonText(raw, t);
+    if (text && !lines.includes(text)) lines.push(text);
+  };
+  switch (item.kind) {
+    case 'grant_reauth':
+      break;
+    case 'landing_hold':
+      if (item.blockingReason === 'check_failed') say(item.detail);
+      break;
+    case 'suggestion':
+      say(item.detail);
+      break;
+    default:
+      say(item.waitCode);
+      say(item.summary);
+      if (!item.waitCode) say(item.detail);
   }
-  if (low.includes('all_confirm') || low.includes('every task') || low.includes('human confirmation for all')) {
-    return t('dec.reason.allConfirm');
-  }
-  if (low === 'waiting_human_acceptance' || low === 'pending_accept') {
-    return t('dec.reason.waitingHumanAccept');
-  }
-  if (low.includes('human_confirm_marked') || low.includes('marked for human')) {
-    return t('dec.reason.humanMarked');
-  }
-  if (low.includes('rework_exhausted') || low.includes('rework attempts exhausted')) {
-    return t('dec.reason.reworkExhausted');
-  }
-  if (low.includes('manager_escalat') || low.includes('escalated')) {
-    return t('dec.reason.managerEscalated');
-  }
-  if (low.includes('no_available_worker') || low.includes('no_available_reviewer') || low.includes('no available')) {
-    return t('dec.reason.noAvailableAgent');
-  }
-  return text;
+  return lines;
 }
 
 function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
@@ -74,18 +67,25 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
       return t('dec.oneLine.permission');
     case 'blocked':
       return t('dec.oneLine.blocked', { task: item.taskTitle || item.taskId || '' });
+    case 'grant_reauth':
+      return item.summary === 'scope_grant_revoked'
+        ? t('dec.oneLine.grant_revoked')
+        : t('dec.oneLine.grant_missing');
     case 'suggestion':
       return t('dec.oneLine.suggestion', {
         plugin: item.callerPluginId || '',
         title: item.summary || '',
       });
     case 'landing_hold':
-      return t('dec.oneLine.landing_hold', {
-        branch: item.fallbackBranch || '',
-        dir: item.blockingDir || '',
-      });
-    case 'grant_reauth':
-      return t('dec.oneLine.grant_reauth');
+      return landingHoldText(
+        {
+          branch: item.fallbackBranch || '',
+          targetRef: item.targetRef || '',
+          dir: item.blockingDir,
+          reason: item.blockingReason || '',
+        },
+        t,
+      );
   }
 }
 
@@ -370,12 +370,15 @@ registerPage({
                         merged?: boolean;
                         stillBlocked?: boolean;
                         needsRework?: boolean;
+                        reason?: string;
                         detail?: string;
                       };
                     };
                     const r = res?.result;
                     if (r?.merged) {
                       currentCtx.ui.showToast(t('dec.landingMergedToast'), { tone: 'ok' });
+                    } else if (r?.reason === 'in_progress') {
+                      currentCtx.ui.showToast(t('dec.landingInProgressToast'), { tone: 'info' });
                     } else if (r?.needsRework) {
                       currentCtx.ui.showToast(
                         t('dec.landingConflictToast', { detail: r.detail || '' }),
@@ -524,14 +527,9 @@ registerPage({
                               <span class="d2c-kv-label">${formatShortTime(item.createdAt, locale)}</span>
                             </div>
                             <p class="d2c-card-body"><strong>${oneLinePrompt(item, t)}</strong></p>
-                            ${item.summary && item.kind !== 'suggestion'
-                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.summary, item, t)}</p>`
-                              : ui.nothing}
-                            ${item.detail
-                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.detail, item, t)}</p>`
-                              : ui.nothing}
+                            ${whyLines(item, t).map((line) => ui.html`<p class="d2c-section-sub">${line}</p>`)}
                             ${item.kind === 'landing_hold' && item.reasons && item.reasons.length > 0
-                              ? ui.html`<p class="d2c-section-sub">${item.reasons.join(', ')}</p>`
+                              ? ui.html`<p class="d2c-section-sub">${t('hold.files', { files: item.reasons.join(', ') })}</p>`
                               : ui.nothing}
                             <div class="d2c-actions">${renderItemActions(item)}</div>
                           </article>

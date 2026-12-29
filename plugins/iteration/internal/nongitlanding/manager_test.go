@@ -23,6 +23,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/handoff"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspacemode"
 )
 
@@ -129,21 +130,23 @@ func (c *localFileOps) ReadFile(_ context.Context, params gatewayplugin.Workspac
 	if err != nil {
 		return gatewayplugin.WorkspaceReadFileResult{}, err
 	}
-	if params.Encoding == "base64" {
-		return gatewayplugin.WorkspaceReadFileResult{
-			Content:  base64.StdEncoding.EncodeToString(raw),
-			Encoding: "base64",
-			Size:     int64(len(raw)),
-		}, nil
+	if err := workspaceclient.CheckRead(params, len(raw)); err != nil {
+		return gatewayplugin.WorkspaceReadFileResult{}, err
 	}
-	return gatewayplugin.WorkspaceReadFileResult{
-		Content:  string(raw),
-		Encoding: "utf8",
-		Size:     int64(len(raw)),
-	}, nil
+	sum := sha256.Sum256(raw)
+	res := gatewayplugin.WorkspaceReadFileResult{
+		Content: string(raw), Encoding: "utf8", Size: int64(len(raw)), SHA256: hex.EncodeToString(sum[:]),
+	}
+	if params.Encoding == "base64" {
+		res.Content, res.Encoding = base64.StdEncoding.EncodeToString(raw), "base64"
+	}
+	return res, nil
 }
 
 func (c *localFileOps) WriteFile(_ context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error) {
+	if err := workspaceclient.CheckWrite(params); err != nil {
+		return gatewayplugin.WorkspaceWriteFileResult{}, err
+	}
 	p, err := c.resolve(params.WorkspaceRef, params.Path)
 	if err != nil {
 		return gatewayplugin.WorkspaceWriteFileResult{}, err
@@ -212,10 +215,10 @@ func (c *localFileOps) Git(_ context.Context, _ gatewayplugin.WorkspaceGitParams
 }
 
 type fakeTopics struct {
-	mu           sync.Mutex
-	controls     map[string]gatewayplugin.TopicControlStatus
-	closedTopics []string
-	collapsed    []string
+	mu            sync.Mutex
+	controls      map[string]gatewayplugin.TopicControlStatus
+	closedTopics  []string
+	collapsed     []string
 	visibilityErr map[string]error
 }
 

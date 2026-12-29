@@ -77,7 +77,7 @@ describe('Iteration D1c board, task actions, and lifecycle view RPCs', () => {
       tasks: [
         { id: 'T1', title: 'Accepted parent', status: 'accepted', priority: 20 },
         { id: 'T2', title: 'Downstream queued', status: 'queued', priority: 10 },
-        { id: 'T3', title: 'Needs human accept', status: 'pending_accept', priority: 30 },
+        { id: 'T3', title: 'Needs human accept', status: 'pending_accept', awaitsPerson: true, priority: 30 },
         { id: 'T4', title: 'Running task', status: 'running', priority: 15 },
         { id: 'T5', title: 'Verifying task', status: 'verifying', priority: 12 },
         { id: 'T6', title: 'Blocked task', status: 'blocked', priority: 5 },

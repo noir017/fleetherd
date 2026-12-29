@@ -274,3 +274,28 @@ func TestTransactionsOptimisticLockAndReplay(t *testing.T) {
 		t.Fatalf("worker usage = (%d, %v), want 6000", wrkSum, err)
 	}
 }
+
+// Another process may be in the file at the moment it is opened, a backup, or whoever reads it after a crash.
+func TestOpenWaitsForWhoeverIsInTheFile(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "store"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", filepath.Join(dir, "store", "iteration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.SetMaxOpenConns(1)
+	for _, q := range []string{"CREATE TABLE theirs (x)", "BEGIN EXCLUSIVE"} {
+		if _, err := other.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.AfterFunc(300*time.Millisecond, func() { _, _ = other.Exec("COMMIT") })
+	st, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+}

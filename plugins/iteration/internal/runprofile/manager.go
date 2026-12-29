@@ -25,6 +25,7 @@ type Dependencies struct {
 	Planner     PlannerCaller
 	Triggers    TriggerCanceler
 	OnCompleted func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
+	OnReport    func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
 	// Settled says whether the plugin has nothing left to do for a task by itself. Nil: it never has.
 	Settled func(ctx context.Context, iterationID, taskID string) (bool, error)
 	Now     func() time.Time
@@ -37,6 +38,7 @@ type Manager struct {
 	planner     PlannerCaller
 	triggers    TriggerCanceler
 	onCompleted func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
+	onReport    func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
 	settled     func(ctx context.Context, iterationID, taskID string) (bool, error)
 	nowFn       func() time.Time
 
@@ -56,6 +58,7 @@ func NewManager(deps Dependencies) *Manager {
 		planner:     deps.Planner,
 		triggers:    deps.Triggers,
 		onCompleted: deps.OnCompleted,
+		onReport:    deps.OnReport,
 		settled:     deps.Settled,
 		nowFn:       nowFn,
 		locks:       make(map[string]*sync.Mutex),
@@ -413,14 +416,17 @@ func (m *Manager) Evaluate(ctx context.Context, iterationID string, reason strin
 }
 
 func (m *Manager) notifyIfCompleted(ctx context.Context, res EvaluateResult) {
-	if m.onCompleted == nil || !res.Completed || res.AlreadyCompleted || res.Summary == nil {
+	if res.Completed && !res.AlreadyCompleted && res.Summary != nil && m.onCompleted != nil {
+		if it, err := m.store.GetIteration(ctx, res.IterationID); err == nil {
+			m.onCompleted(ctx, it, *res.Summary)
+		}
 		return
 	}
-	it, err := m.store.GetIteration(ctx, res.IterationID)
-	if err != nil {
-		return
+	if res.Report != nil && !res.ReportAlreadySent && m.onReport != nil {
+		if it, err := m.store.GetIteration(ctx, res.IterationID); err == nil {
+			m.onReport(ctx, it, *res.Report)
+		}
 	}
-	m.onCompleted(ctx, it, *res.Summary)
 }
 
 func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason string) (EvaluateResult, error) {
@@ -485,6 +491,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		if st, lErr := m.limits.Status(ctx, iterID); lErr == nil {
 			limStatus = st
 			limAllowed = st.Allowed
+			_ = m.limits.WakeWhenAllowed(ctx, iterID, st.NextRunnableAt, st.BlockCode, st.BlockReason) // tried again by the next sweep
 		}
 	}
 
@@ -540,6 +547,9 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 			res.WaitReason = limStatus.BlockCode
 			res.NextWakeAt = limStatus.NextRunnableAt
 			_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+			if len(tasks) > 0 {
+				m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, limStatus.BlockCode, limStatus.BlockReason, limStatus.NextRunnableAt, nowMs)
+			}
 			return res, nil
 		}
 		if m.waker != nil {
@@ -561,6 +571,9 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 					res.RuntimeState = StateWaitingLimit
 					res.WaitReason = blk.Code
 					_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+					if len(tasks) > 0 {
+						m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, blk.Code, blk.Reason, limStatus.NextRunnableAt, nowMs)
+					}
 					return res, nil
 				}
 			}
@@ -592,6 +605,9 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		res.RuntimeState = StateWaitingDependency
 		res.WaitReason = fmt.Sprintf("waiting on upstream dependencies for tasks: %s", strings.Join(counts.blockedDepTaskIDs, ", "))
 		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		if len(tasks) > 0 {
+			m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, StopReasonWaitingDependency, res.WaitReason, 0, nowMs)
+		}
 		return res, nil
 	}
 
@@ -600,6 +616,9 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		res.RuntimeState = StateWaitingHuman
 		res.WaitReason = fmt.Sprintf("waiting for human decision on tasks: %s", strings.Join(counts.waitingHumanTaskLabels, ", "))
 		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		if len(tasks) > 0 {
+			m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, StopReasonWaitingHuman, res.WaitReason, 0, nowMs)
+		}
 		return res, nil
 	}
 
@@ -676,6 +695,9 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 				res.WaitReason = limStatus.BlockCode
 				res.NextWakeAt = limStatus.NextRunnableAt
 				_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+				if len(tasks) > 0 {
+					m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, limStatus.BlockCode, limStatus.BlockReason, limStatus.NextRunnableAt, nowMs)
+				}
 				return res, nil
 			}
 			if m.planner != nil {
@@ -692,7 +714,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 				switch {
 				case tr.Invoked:
 					res.RuntimeState = StateExploring
-				case tr.SkipReason == "explore_backoff":
+				case tr.SkipReason == "explore_backoff" || tr.SkipReason == "explore_backoff_active":
 					res.RuntimeState = StateSleeping
 					res.WaitReason = "explore_backoff"
 					res.NextWakeAt = tr.NextAllowedAt
@@ -965,7 +987,7 @@ func (m *Manager) completeIterationLocked(
 	if err != nil {
 		return EvaluateResult{}, err
 	}
-	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, stopReason, stopDetail, nowMs)
+	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.fallbackHold(ctx, it.ID), stopReason, stopDetail, 0, nowMs)
 	payloadBytes, _ := json.Marshal(summary)
 
 	savedRec, alreadyCompleted, err := m.store.SaveCompletionSummaryAndComplete(ctx, store.CompletionSummaryRecord{
@@ -1005,6 +1027,55 @@ func (m *Manager) completeIterationLocked(
 		AlreadyCompleted: alreadyCompleted,
 		Summary:          finalSum,
 	}, nil
+}
+
+func (m *Manager) attachWrapUpReportLocked(
+	ctx context.Context,
+	res *EvaluateResult,
+	it domain.Iteration,
+	profile RunProfile,
+	tasks []domain.Task,
+	stopReason string,
+	stopDetail string,
+	nextWakeAt int64,
+	nowMs int64,
+) {
+	usageSum, err := m.store.SummarizeTotalUsage(ctx, it.ID)
+	if err != nil {
+		return
+	}
+	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.fallbackHold(ctx, it.ID), stopReason, stopDetail, nextWakeAt, nowMs)
+	payloadBytes, _ := json.Marshal(summary)
+	savedRec, alreadyRecorded, err := m.store.SaveWrapUpSummary(ctx, store.CompletionSummaryRecord{
+		IterationID:             it.ID,
+		StopReason:              summary.StopReason,
+		StopDetail:              summary.StopDetail,
+		SucceededCount:          summary.SucceededCount,
+		FailedCount:             summary.FailedCount,
+		WaitingHumanCount:       summary.WaitingHumanCount,
+		SkippedOrCancelledCount: summary.SkippedOrCancelledCount,
+		TotalTasks:              summary.TotalTasks,
+		TotalTokens:             summary.Usage.TotalTokens,
+		ManagerTokens:           summary.Usage.ManagerTokens,
+		WorkerTokens:            summary.Usage.WorkerTokens,
+		ReviewerTokens:          summary.Usage.ReviewerTokens,
+		UnknownTurnCount:        summary.Usage.UnknownTurnCount,
+		OnNewTaskAfterStop:      string(summary.OnNewTaskAfterStop),
+		SummaryText:             summary.SummaryText,
+		PayloadJSON:             string(payloadBytes),
+		CompletedAt:             nowMs,
+	}, summary.ReportKey)
+	if err != nil {
+		return
+	}
+	res.Report = decodeCompletionSummary(savedRec)
+	res.ReportAlreadySent = alreadyRecorded
+}
+
+// fallbackHold is empty unless what was landed waits on a branch of its own.
+func (m *Manager) fallbackHold(ctx context.Context, iterationID string) store.LandingFallbackHold {
+	hold, _, _ := m.store.GetActiveLandingFallbackHold(ctx, iterationID)
+	return hold
 }
 
 type taskClassification struct {
@@ -1169,8 +1240,10 @@ func buildCompletionSummary(
 	profile RunProfile,
 	tasks []domain.Task,
 	usage store.TotalUsageSummary,
+	hold store.LandingFallbackHold,
 	stopReason string,
 	stopDetail string,
+	nextWakeAt int64,
 	completedAt int64,
 ) CompletionSummary {
 	sum := CompletionSummary{
@@ -1180,6 +1253,7 @@ func buildCompletionSummary(
 		StopDetail:         stopDetail,
 		CompletedAt:        completedAt,
 		TotalTasks:         len(tasks),
+		NextWakeAt:         nextWakeAt,
 		OnNewTaskAfterStop: profile.Stop.OnNewTaskAfterStop,
 		Usage: CompletionUsageSummary{
 			TotalTokens:      usage.TotalTokens,
@@ -1200,6 +1274,7 @@ func buildCompletionSummary(
 			sum.SucceededTaskIDs = append(sum.SucceededTaskIDs, t.ID)
 		case domain.TaskFailed:
 			sum.FailedCount++
+			sum.BlockedCount++
 			sum.FailedTasks = append(sum.FailedTasks, TaskOutcomeItem{
 				TaskID: t.ID,
 				Title:  t.Title,
@@ -1208,6 +1283,12 @@ func buildCompletionSummary(
 			})
 		case domain.TaskBlocked, domain.TaskPendingApproval, domain.TaskPendingAccept:
 			sum.WaitingHumanCount++
+			if t.Status == domain.TaskPendingAccept {
+				sum.PendingAcceptCount++
+			}
+			if t.Status == domain.TaskBlocked {
+				sum.BlockedCount++
+			}
 			sum.WaitingHumanTasks = append(sum.WaitingHumanTasks, TaskOutcomeItem{
 				TaskID: t.ID,
 				Title:  t.Title,
@@ -1219,38 +1300,150 @@ func buildCompletionSummary(
 		}
 	}
 
+	if hold.FallbackBranch != "" {
+		sum.FallbackBranch, sum.FallbackTargetRef = hold.FallbackBranch, hold.TargetRef
+		sum.WaitingHumanCount++
+	}
+
+	sum.NextStep = formatNextStep(sum, profile)
+	sum.ReportKey = buildReportKey(iterID, sum)
 	sum.SummaryText = formatSummaryText(sum)
 	return sum
 }
 
-func formatSummaryText(sum CompletionSummary) string {
-	reasonLabel := map[string]string{
-		StopReasonQueueDrained:     "清单任务全部完成",
-		StopReasonGoalAchieved:     "目标已核验达标",
-		StopReasonExploreExhausted: "自主探索已无新任务",
-		StopReasonDeadlineReached:  "已到截止时间",
-		StopReasonTaskLimitReached: "已达任务数上限",
-	}[sum.StopReason]
-	if reasonLabel == "" {
-		reasonLabel = sum.StopReason
+func buildReportKey(iterID string, sum CompletionSummary) string {
+	var parts []string
+	parts = append(parts, iterID, sum.StopReason)
+	if sum.NextWakeAt > 0 {
+		parts = append(parts, fmt.Sprintf("wake=%d", sum.NextWakeAt))
 	}
-	afterLabel := map[NewTaskAfterStopPolicy]string{
-		AfterStopReject:       "停后拒绝新任务（需新建或人工重开）",
-		AfterStopReopen:       "停后来新任务自动重开唤醒",
-		AfterStopQueuePending: "停后来新任务暂存待人审核重开",
-	}[sum.OnNewTaskAfterStop]
+	parts = append(parts, fmt.Sprintf("ok=%d:pa=%d:blk=%d:wait=%d", sum.SucceededCount, sum.PendingAcceptCount, sum.BlockedCount, sum.WaitingHumanCount))
+	var waitIDs []string
+	for _, item := range sum.WaitingHumanTasks {
+		waitIDs = append(waitIDs, item.TaskID+":"+string(item.Status))
+	}
+	for _, item := range sum.FailedTasks {
+		waitIDs = append(waitIDs, item.TaskID+":"+string(item.Status))
+	}
+	sort.Strings(waitIDs)
+	if len(waitIDs) > 0 {
+		parts = append(parts, strings.Join(waitIDs, ","))
+	}
+	if sum.FallbackBranch != "" {
+		parts = append(parts, "held")
+	}
+	return strings.Join(parts, "|")
+}
+
+func formatNextStep(sum CompletionSummary, profile RunProfile) string {
+	if sum.NextWakeAt > 0 {
+		loc := time.UTC
+		if tz := strings.TrimSpace(profile.Limits.Timezone); tz != "" {
+			if loaded, err := time.LoadLocation(tz); err == nil {
+				loc = loaded
+			}
+		}
+		at := time.UnixMilli(sum.NextWakeAt).In(loc).Format("2006-01-02 15:04")
+		switch sum.StopReason {
+		case StopReasonOutsideTimeWindow:
+			return fmt.Sprintf("预计 %s 时段开启后自动继续", at)
+		case StopReasonDailyTokenLimit:
+			return fmt.Sprintf("预计 %s 次日额度重置后继续", at)
+		default:
+			return fmt.Sprintf("预计 %s 自动继续", at)
+		}
+	}
+	switch {
+	case sum.StopReason == StopReasonWaitingHuman, sum.StopReason == StopReasonWaitingDependency:
+		return "等你处理待定项后继续"
+	case isNaturalStop(sum.StopReason):
+		return map[NewTaskAfterStopPolicy]string{
+			AfterStopReject:       "已自然收尾（停后拒绝新任务）",
+			AfterStopReopen:       "已自然收尾（来新任务自动重开）",
+			AfterStopQueuePending: "已自然收尾（来新任务暂存待审）",
+		}[sum.OnNewTaskAfterStop]
+	default:
+		return ""
+	}
+}
+
+// StopReasonLabel is how a stop or limit code reads to the person.
+func StopReasonLabel(code string) string {
+	switch code {
+	case StopReasonQueueDrained:
+		return "清单任务全部完成"
+	case StopReasonGoalAchieved:
+		return "目标已核验达标"
+	case StopReasonExploreExhausted:
+		return "自主探索已无新任务"
+	case StopReasonDeadlineReached:
+		return "已到截止时间"
+	case StopReasonTaskLimitReached:
+		return "已达任务数上限"
+	case StopReasonOutsideTimeWindow:
+		return "运行时间窗口已结束"
+	case StopReasonDailyTokenLimit:
+		return "已达今日 token 上限"
+	case StopReasonWaitingHuman:
+		return "当前无可执行任务，等待你决定"
+	case StopReasonWaitingDependency:
+		return "剩余任务受上游阻塞，暂无可执行任务"
+	case limits.CodeQuotaExhausted, limits.CodeQuotaBelowThreshold, limits.CodeAgentCooldown:
+		return "智能体额度用完，等待恢复"
+	case limits.CodeHostOffline, limits.CodeAgentUnavailable:
+		return "智能体暂不可用，等待恢复"
+	default:
+		return "暂无可执行任务"
+	}
+}
+
+// isNaturalStop tells a finished iteration from one that only reports where it stands.
+func isNaturalStop(code string) bool {
+	switch code {
+	case StopReasonQueueDrained, StopReasonGoalAchieved, StopReasonExploreExhausted, StopReasonDeadlineReached, StopReasonTaskLimitReached:
+		return true
+	default:
+		return false
+	}
+}
+
+func formatSummaryText(sum CompletionSummary) string {
+	reasonLabel := StopReasonLabel(sum.StopReason)
+	prefix := "阶段小结"
+	if isNaturalStop(sum.StopReason) {
+		prefix = "已自然收尾"
+	}
 
 	parts := []string{
-		fmt.Sprintf("已自然收尾（%s）：做成 %d 件，未成 %d 件，待人处理 %d 件",
-			reasonLabel, sum.SucceededCount, sum.FailedCount, sum.WaitingHumanCount),
+		fmt.Sprintf("%s（%s）：已收 %d 件，待收 %d 件，受阻 %d 件，待你定 %d 件",
+			prefix, reasonLabel, sum.SucceededCount, sum.PendingAcceptCount, sum.BlockedCount, sum.WaitingHumanCount),
+	}
+	var needsHuman []string
+	for _, item := range sum.WaitingHumanTasks {
+		if len(needsHuman) >= 3 {
+			break
+		}
+		label := strings.TrimSpace(item.Title)
+		if label == "" {
+			label = item.TaskID
+		}
+		needsHuman = append(needsHuman, label)
+	}
+	if len(needsHuman) > 0 {
+		parts = append(parts, "要你定："+strings.Join(needsHuman, "、"))
+	}
+	if strings.TrimSpace(sum.NextStep) != "" {
+		parts = append(parts, "下一步："+sum.NextStep)
+	}
+	parts = append(parts,
 		fmt.Sprintf("累计消耗 %d tokens（主智能体 %d / 执行 %d / 验收 %d）",
 			sum.Usage.TotalTokens, sum.Usage.ManagerTokens, sum.Usage.WorkerTokens, sum.Usage.ReviewerTokens),
-	}
+	)
 	if sum.Usage.UnknownTurnCount > 0 {
 		parts = append(parts, fmt.Sprintf("另有 %d 轮用量未知", sum.Usage.UnknownTurnCount))
 	}
-	if afterLabel != "" {
-		parts = append(parts, afterLabel)
+	if sum.FallbackBranch != "" {
+		parts = append(parts, fmt.Sprintf("代码暂时落在 %s，还没进 %s；你的目录腾出来后会自动合回", sum.FallbackBranch, sum.FallbackTargetRef))
 	}
 	return strings.Join(parts, "；") + "。"
 }

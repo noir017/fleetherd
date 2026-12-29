@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -289,5 +291,50 @@ func TestGitSnapshotRepointFallbackAndRemoteHost(t *testing.T) {
 		if strings.HasPrefix(e.Name(), "iter-read-") {
 			t.Fatalf("leftover temp read worktree %q", e.Name())
 		}
+	}
+}
+
+// A snapshot of a process that was killed is removed by the next one; one in use, and another gateway's, are not.
+func TestStaleSnapshotsAreDropped(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.CreateIteration(ctx, domain.Iteration{ID: "it", Title: "t", Direction: "d", Status: domain.IterationRunning}, "e1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.CreateTask(ctx, domain.Task{IterationID: "it", ID: "T1", Title: "T1", Source: domain.SourceManual, Status: domain.TaskAccepted, CurrentAttempt: 1}, "e2", "test"); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "-c", "user.email=dev@example.com", "-c", "user.name=Dev", "commit", "--allow-empty", "-m", "base")
+	head := runGit(t, repo, "rev-parse", "HEAD")
+	if _, err := st.CreateLandingRun(ctx, store.LandingRun{ID: "run1", IterationID: "it", TaskID: "T1", AttemptNo: 1, RepoRoot: repo, State: store.LandingStateLanded}); err != nil {
+		t.Fatal(err)
+	}
+	ws := newRealGitWorkspaceClient(t, "local")
+	mgr := NewManager(st, ws)
+	opened, _, err := mgr.openWorkspace(ctx, "local", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inUse, err := OpenGitSnapshot(ctx, st, ws, opened.WorkspaceRef, "local", "", head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := startedAt.Add(-time.Minute).UnixMilli()
+	stale := fmt.Sprintf(".worktrees/iter-read-%s-%d-00", snapshotOwner(st), before)
+	others := fmt.Sprintf(".worktrees/iter-read-ffffffff-%d-00", before)
+	runGit(t, repo, "worktree", "add", "--detach", stale, head)
+	runGit(t, repo, "worktree", "add", "--detach", others, head)
+	if err := mgr.DropStaleSnapshots(ctx); err != nil {
+		t.Fatal(err)
+	}
+	list := runGit(t, repo, "worktree", "list")
+	if strings.Contains(list, stale) || !strings.Contains(list, others) || !strings.Contains(list, inUse.worktreeRel) {
+		t.Fatalf("left:\n%s", list)
 	}
 }

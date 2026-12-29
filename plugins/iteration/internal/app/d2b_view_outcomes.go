@@ -65,23 +65,30 @@ type outcomesCounts struct {
 }
 
 type outcomesCompletionSummary struct {
-	ID                      int64  `json:"id"`
-	Active                  bool   `json:"active"`
-	StopReason              string `json:"stopReason"`
-	StopDetail              string `json:"stopDetail,omitempty"`
-	SucceededCount          int    `json:"succeededCount"`
-	FailedCount             int    `json:"failedCount"`
-	WaitingHumanCount       int    `json:"waitingHumanCount"`
-	SkippedOrCancelledCount int    `json:"skippedOrCancelledCount"`
-	TotalTasks              int    `json:"totalTasks"`
-	TotalTokens             int64  `json:"totalTokens"`
-	ManagerTokens           int64  `json:"managerTokens"`
-	WorkerTokens            int64  `json:"workerTokens"`
-	ReviewerTokens          int64  `json:"reviewerTokens"`
-	UnknownTurnCount        int    `json:"unknownTurnCount"`
-	OnNewTaskAfterStop      string `json:"onNewTaskAfterStop,omitempty"`
-	SummaryText             string `json:"summaryText"`
-	CompletedAt             int64  `json:"completedAt"`
+	ID                      int64    `json:"id"`
+	Active                  bool     `json:"active"`
+	StopReason              string   `json:"stopReason"`
+	StopDetail              string   `json:"stopDetail,omitempty"`
+	SucceededCount          int      `json:"succeededCount"`
+	PendingAcceptCount      int      `json:"pendingAcceptCount"`
+	BlockedCount            int      `json:"blockedCount"`
+	FailedCount             int      `json:"failedCount"`
+	WaitingHumanCount       int      `json:"waitingHumanCount"`
+	SkippedOrCancelledCount int      `json:"skippedOrCancelledCount"`
+	TotalTasks              int      `json:"totalTasks"`
+	NextWakeAt              int64    `json:"nextWakeAt,omitempty"`
+	NextStep                string   `json:"nextStep,omitempty"`
+	WaitingHumanItems       []string `json:"waitingHumanItems,omitempty"`
+	TotalTokens             int64    `json:"totalTokens"`
+	ManagerTokens           int64    `json:"managerTokens"`
+	WorkerTokens            int64    `json:"workerTokens"`
+	ReviewerTokens          int64    `json:"reviewerTokens"`
+	UnknownTurnCount        int      `json:"unknownTurnCount"`
+	OnNewTaskAfterStop      string   `json:"onNewTaskAfterStop,omitempty"`
+	SummaryText             string   `json:"summaryText"`
+	CompletedAt             int64    `json:"completedAt"`
+
+	held int // 1 when WaitingHumanCount has work in it that waited on a branch of its own
 }
 
 type outcomesArtifactItem struct {
@@ -126,6 +133,7 @@ type outcomesCodeDelivery struct {
 	PushAttempted   bool     `json:"pushAttempted,omitempty"`
 	PushSucceeded   bool     `json:"pushSucceeded,omitempty"`
 	PushError       string   `json:"pushError,omitempty"`
+	FallbackBranch  string   `json:"fallbackBranch,omitempty"`
 	CanLoadDiff     bool     `json:"canLoadDiff"`
 }
 
@@ -265,11 +273,15 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 		TotalTasks:    len(tasks),
 		ArtifactCount: len(allArtifacts),
 	}
+	hold := activeLandingHold(ctx, st, iterID)
+	if completionSummary != nil && hold == nil {
+		completionSummary.WaitingHumanCount -= completionSummary.held // merged back since it was written
+	}
 	taskViews := make([]outcomesTaskItem, 0, len(tasks))
 	batchItems := make([]outcomesBatchItem, 0)
 
 	for _, t := range tasks {
-		tv := buildOutcomesTaskItem(ctx, st, iterID, t, artifactsByTask[t.ID])
+		tv := buildOutcomesTaskItem(ctx, st, iterID, t, artifactsByTask[t.ID], hold)
 		switch tv.DeliveryState {
 		case "accepted":
 			counts.AcceptedCount++
@@ -326,6 +338,7 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 			AcceptanceMode:   acceptMode,
 		},
 		"completionSummary": completionSummary,
+		"landingHold":       hold,
 		"counts":            counts,
 		"batchAcceptable":   batchItems,
 		"tasks":             taskViews,
@@ -335,7 +348,7 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 }
 
 func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomesCompletionSummary {
-	return &outcomesCompletionSummary{
+	out := &outcomesCompletionSummary{
 		ID:                      rec.ID,
 		Active:                  rec.Active,
 		StopReason:              rec.StopReason,
@@ -354,6 +367,38 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 		SummaryText:             rec.SummaryText,
 		CompletedAt:             rec.CompletedAt,
 	}
+	if strings.TrimSpace(rec.PayloadJSON) != "" && strings.TrimSpace(rec.PayloadJSON) != "{}" {
+		var extra struct {
+			PendingAcceptCount int    `json:"pendingAcceptCount"`
+			BlockedCount       int    `json:"blockedCount"`
+			NextWakeAt         int64  `json:"nextWakeAt"`
+			NextStep           string `json:"nextStep"`
+			FallbackBranch     string `json:"fallbackBranch"`
+			WaitingHumanTasks  []struct {
+				TaskID string `json:"taskId"`
+				Title  string `json:"title"`
+			} `json:"waitingHumanTasks"`
+		}
+		if json.Unmarshal([]byte(rec.PayloadJSON), &extra) == nil {
+			out.PendingAcceptCount = extra.PendingAcceptCount
+			out.BlockedCount = extra.BlockedCount
+			out.NextWakeAt = extra.NextWakeAt
+			out.NextStep = extra.NextStep
+			if extra.FallbackBranch != "" {
+				out.held = 1
+			}
+			for _, item := range extra.WaitingHumanTasks {
+				label := strings.TrimSpace(item.Title)
+				if label == "" {
+					label = item.TaskID
+				}
+				if label != "" {
+					out.WaitingHumanItems = append(out.WaitingHumanItems, label)
+				}
+			}
+		}
+	}
+	return out
 }
 
 func outcomesTaskSortRank(t outcomesTaskItem) int {
@@ -377,6 +422,7 @@ func buildOutcomesTaskItem(
 	iterID string,
 	t domain.Task,
 	rawArtifacts []store.TaskArtifact,
+	hold *landingHoldView,
 ) outcomesTaskItem {
 	arts := make([]outcomesArtifactItem, 0, len(rawArtifacts))
 	hasBrokenArtifact := false
@@ -402,7 +448,7 @@ func buildOutcomesTaskItem(
 
 	verifView := buildOutcomesVerificationView(ctx, st, iterID, t.ID, currentManifestHash, hasBrokenArtifact)
 	acceptView := buildOutcomesAcceptanceView(ctx, st, iterID, t, verifView, currentManifestHash)
-	codeView := buildOutcomesCodeDelivery(ctx, st, iterID, t.ID)
+	codeView := buildOutcomesCodeDelivery(ctx, st, iterID, t.ID, hold)
 	nonGitView := buildOutcomesNonGitDelivery(ctx, st, iterID, t.ID)
 
 	deliveryState := classifyDeliveryState(t.Status, len(arts) > 0, deliverySummary != "", codeView != nil)
@@ -563,7 +609,7 @@ func buildOutcomesAcceptanceView(
 	return view
 }
 
-func buildOutcomesCodeDelivery(ctx context.Context, st *store.Store, iterID, taskID string) *outcomesCodeDelivery {
+func buildOutcomesCodeDelivery(ctx context.Context, st *store.Store, iterID, taskID string, hold *landingHoldView) *outcomesCodeDelivery {
 	gitRecs, gitErr := st.ListTaskGitRecords(ctx, iterID, taskID)
 	landingRuns, landErr := st.ListLandingRuns(ctx, iterID, taskID, 1)
 	hasGit := gitErr == nil && len(gitRecs) > 0
@@ -612,6 +658,12 @@ func buildOutcomesCodeDelivery(ctx context.Context, st *store.Store, iterID, tas
 		out.PushError = lr.PushError
 		if lr.RepoRoot != "" && (lr.TaskHeadCommit != "" || lr.LandedCommit != "") {
 			out.CanLoadDiff = true
+		}
+		if out.LandingState == string(store.LandingStateLanded) && hold != nil {
+			if co, ok, cErr := st.GetLandingCheckoutAttempt(ctx, lr.ID); cErr == nil && ok && co.FallbackBranch == hold.Branch {
+				out.FallbackBranch = hold.Branch
+				out.LandingState = "landed_fallback"
+			}
 		}
 	}
 	return out
@@ -880,7 +932,7 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 		} else if isDir {
 			return buildDirectoryPreviewResponse(art, host, targetRel, subPath, entries), nil
 		}
-		snap, snapErr := artifacts.OpenGitSnapshot(ctx, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
+		snap, snapErr := artifacts.OpenGitSnapshot(ctx, st, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
 		if snapErr != nil {
 			return map[string]any{
 				"refId":    art.RefID,
@@ -1467,7 +1519,7 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 	readPath := targetRel
 	if art.LandedCommit != "" {
 		var snapErr error
-		snap, snapErr = artifacts.OpenGitSnapshot(ctx, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
+		snap, snapErr = artifacts.OpenGitSnapshot(ctx, st, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
 		if snapErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("artifact_missing: %v", snapErr), nil)
 		}

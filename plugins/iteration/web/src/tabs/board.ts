@@ -15,8 +15,10 @@ import {
 } from '../core/board-state.js';
 import { withLocale } from '../core/i18n.js';
 import { formatTokens } from '../core/format.js';
+import { landingHoldText } from '../core/landing-hold.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext, TabHandle } from '../core/types.js';
+import { waitReasonText } from '../core/wait-reason.js';
 import { columnLabel, triggerLabel, waitingKindLabel } from './board/labels.js';
 import { registerLifecycleDetailActions, rememberIterationMainTopic } from './board/lifecycle.js';
 import { ensureBoardStyles } from './board/styles.js';
@@ -59,6 +61,13 @@ function describeLimit(
         resume: t('board.limitResumeGrant'),
         tone: 'warn',
       };
+    case 'landing_hold':
+      return {
+        title: t('hold.title'),
+        body: notice.hold ? landingHoldText(notice.hold, t) : '',
+        resume: notice.hold?.files?.length ? t('hold.files', { files: notice.hold.files.join(', ') }) : '',
+        tone: 'warn',
+      };
     case 'paused_scheduling':
       return {
         title: t('board.limitPausedSchedulingTitle'),
@@ -72,6 +81,32 @@ function describeLimit(
         body: notice.reason ? `${t('board.limitPausedImmediateBody')} ${notice.reason}` : t('board.limitPausedImmediateBody'),
         resume: t('board.limitResumeManual'),
         tone: 'err',
+      };
+    case 'outside_time_window':
+      return {
+        title: t('board.limitOutsideWindowTitle'),
+        body: notice.reason
+          ? t('board.limitOutsideWindowBodyTz', { tz: notice.reason })
+          : t('board.limitOutsideWindowBody'),
+        resume: resumeText,
+        tone: 'info',
+      };
+    case 'deadline_reached':
+      return {
+        title: t('board.limitDeadlineTitle'),
+        body: t('board.limitDeadlineBody'),
+        resume: '',
+        tone: 'warn',
+      };
+    case 'max_tasks_reached':
+      return {
+        title: t('board.limitMaxTasksTitle'),
+        body: t('board.limitMaxTasksBody', {
+          used: String(notice.used ?? 0),
+          limit: String(notice.limit ?? 0),
+        }),
+        resume: '',
+        tone: 'warn',
       };
     case 'schedule_window':
       return {
@@ -270,11 +305,11 @@ registerTab({
               <span class="iter-task-title">${card.title}</span>
               <span class="iter-task-id">${card.id}</span>
             </div>
-            ${isWaitingCol
+            ${isWaitingCol || card.waitingKind === 'landing'
               ? ui.html`
                   <div class="iter-task-waiting-box">
                     <div><strong>${waitingKindLabel(card.waitingKind, t)}</strong></div>
-                    ${card.waitingSummary ? ui.html`<div>${card.waitingSummary}</div>` : ui.nothing}
+                    ${card.waitingSummary ? ui.html`<div>${waitReasonText(card.waitingSummary, t)}</div>` : ui.nothing}
                   </div>
                 `
               : ui.nothing}

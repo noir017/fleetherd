@@ -53,32 +53,13 @@ func registerC6bModules(r *Registry, a *App) {
 }
 
 type pluginPlannerTopicsAdapter struct {
+	topicsclient.Client
 	p *gatewayplugin.Plugin
 }
 
 func (c *pluginPlannerTopicsAdapter) EnsureTopic(ctx context.Context, params gatewayplugin.EnsureTopicParams) (gatewayplugin.EnsureTopicResult, error) {
 	params.Title = topicsclient.TruncateTitle(params.Title)
 	return c.p.EnsureTopic(ctx, params)
-}
-
-func (c *pluginPlannerTopicsAdapter) SendTopicMessage(ctx context.Context, params gatewayplugin.SendTopicMessageParams) (gatewayplugin.SendTopicMessageResult, error) {
-	return c.p.SendTopicMessage(ctx, params)
-}
-
-func (c *pluginPlannerTopicsAdapter) GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
-	return c.p.GetTopic(ctx, params)
-}
-
-func (c *pluginPlannerTopicsAdapter) GetTopicTurn(ctx context.Context, params gatewayplugin.GetTopicTurnParams) (gatewayplugin.GetTopicTurnResult, error) {
-	return c.p.GetTopicTurn(ctx, params)
-}
-
-func (c *pluginPlannerTopicsAdapter) SetTopicTools(ctx context.Context, params gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
-	return c.p.SetTopicTools(ctx, params)
-}
-
-func (c *pluginPlannerTopicsAdapter) ResetTopicSession(ctx context.Context, params gatewayplugin.ResetTopicSessionParams) (gatewayplugin.ResetTopicSessionResult, error) {
-	return c.p.ResetTopicSession(ctx, params)
 }
 
 // PlannerManager returns the singleton planner.Manager wired to this App's store,
@@ -96,8 +77,8 @@ func (a *App) PlannerManager() (*planner.Manager, error) {
 		memMgr = itermemory.NewManager(st, mem)
 	}
 	var topicsClient planner.TopicsClient
-	if p := a.Plugin(); p != nil {
-		topicsClient = &pluginPlannerTopicsAdapter{p: p}
+	if topics, err := a.TopicsClient(); err == nil {
+		topicsClient = &pluginPlannerTopicsAdapter{Client: topics, p: a.Plugin()}
 	}
 	mgr := planner.NewManager(planner.Dependencies{
 		Store:        st,
@@ -178,6 +159,9 @@ func (a *App) handleC6bProposeExploration(ctx context.Context, req *gatewayplugi
 	res, err := mgr.HandleProposeExploration(ctx, req.Params, req.Context)
 	if err != nil {
 		return nil, mapC6bError(err)
+	}
+	if res.IterationID != "" {
+		a.nudge(res.IterationID)
 	}
 	return res, nil
 }

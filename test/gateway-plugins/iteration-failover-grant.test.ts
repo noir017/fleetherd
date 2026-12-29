@@ -160,7 +160,7 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
           const rec = getRecoveryRow(h.iterationDbPath, 'f3-worker-crash', 'T1');
           return rec?.['state'] === 'backoff_waiting' && Number(rec?.['retry_count']) === retry;
         },
-        { timeoutMs: 20_000, intervalMs: 100, label: `backoff_waiting retry ${retry}` }
+        { timeoutMs: 20_000, intervalMs: 100, label: `backoff_waiting retry ${retry}`, diagnose: () => JSON.stringify(h.dumpIteration('f3-worker-crash')) }
       );
       const db = openSqlite(h.iterationDbPath);
       try {
@@ -171,7 +171,15 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
       } finally {
         db.close();
       }
-      await h.callIteration('iteration.recovery.tick', { iterationId: 'f3-worker-crash' });
+      // The record is written a moment before the slot of the crashed attempt is given back; until then a tick starts nothing.
+      await waitFor(
+        async () => {
+          await h.callIteration('iteration.recovery.tick', { iterationId: 'f3-worker-crash' });
+          const rec = getRecoveryRow(h.iterationDbPath, 'f3-worker-crash', 'T1');
+          return rec?.['state'] !== 'backoff_waiting' || Number(rec?.['retry_count']) > retry;
+        },
+        { timeoutMs: 20_000, intervalMs: 100, label: `retry ${retry} started` }
+      );
     }
 
     await h.waitForAllAccepted('f3-worker-crash', ['T1'], 40_000);

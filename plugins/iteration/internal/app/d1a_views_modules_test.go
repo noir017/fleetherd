@@ -12,6 +12,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 func newTestViewApp(t *testing.T) (*App, *Registry) {
@@ -132,6 +133,7 @@ func TestViewListAndDetailHeaderEndpoints(t *testing.T) {
 	}, "ev-3", "human:owner"); err != nil {
 		t.Fatalf("CreateTask T2: %v", err)
 	}
+	putAcceptance(t, st, "iter-alpha", "T2", store.AcceptanceStatusPendingHuman)
 	if _, err := st.RecordUsage(ctx, domain.UsageRecord{
 		IterationID:    "iter-alpha",
 		Scope:          domain.UsageScopeWorker,

@@ -232,7 +232,7 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
 			a.mu.Lock()
 			a.ws = workspaceclient.NewPluginClient(p)
-			a.topics = topicsclient.NewPluginClient(p)
+			a.topics = topicsclient.Counting(topicsclient.NewPluginClient(p), a.countTurn)
 			a.plug = p
 			a.mu.Unlock()
 			dataDir := a.opts.DataDirOverride
@@ -244,23 +244,50 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 					return
 				}
 			}
-			if err := a.initStorage(ctx, dataDir); err != nil {
-				_, _ = fmt.Fprintf(a.logger, "[%s] failed to open isolated store: %v\n", version.PluginID, err)
-				return
-			}
-			if len(reg.StartupHooks()) > 0 {
-				// ctx ends with the connection to the gateway, and so must everything started here.
-				bgCtx, cancel := context.WithCancel(ctx)
-				a.mu.Lock()
-				a.bgCancel = cancel
-				a.mu.Unlock()
-				go a.runStartupHooks(bgCtx, p, reg)
-			}
+			// ctx ends with the connection to the gateway, and so must everything started here.
+			bgCtx, cancel := context.WithCancel(ctx)
+			a.mu.Lock()
+			a.bgCancel = cancel
+			a.mu.Unlock()
+			a.begin(bgCtx, p, reg, dataDir)
 		},
 		OnShutdown: func(ctx context.Context) error {
 			return a.runShutdownHooks(ctx, reg)
 		},
 	}
+}
+
+// begin opens the database and starts working. Without one the plugin would be there and do nothing until somebody
+// started it anew, so it goes on trying.
+func (a *App) begin(ctx context.Context, p *gatewayplugin.Plugin, reg *Registry, dataDir string) {
+	said := ""
+	open := func() bool {
+		err := a.initStorage(ctx, dataDir)
+		if err == nil {
+			go a.runStartupHooks(ctx, p, reg)
+			return true
+		}
+		if err.Error() != said {
+			said = err.Error()
+			_, _ = fmt.Fprintf(a.logger, "[%s] failed to open isolated store, trying again: %v\n", version.PluginID, err)
+		}
+		return false
+	}
+	if open() {
+		return
+	}
+	go func() {
+		for wait := time.Second; ; wait = min(2*wait, time.Minute) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if open() {
+				return
+			}
+		}
+	}()
 }
 
 func (a *App) runStartupHooks(ctx context.Context, p *gatewayplugin.Plugin, reg *Registry) {

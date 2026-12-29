@@ -135,8 +135,6 @@ describe('iteration periodic retrospective (C9c / I39)', () => {
                 dropObsolete: [{ taskId: 'T4', reason: 'no longer needed' }],
                 reprioritize: [{ taskId: 'T3', priority: 25 }],
               }),
-              inputTokens: 150,
-              outputTokens: 90,
             },
           },
         },

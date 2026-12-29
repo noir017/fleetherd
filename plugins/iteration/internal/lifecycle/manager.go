@@ -31,6 +31,7 @@ type Manager struct {
 	grants    GrantsClient
 	cards     CardsClient
 	worktrees WorktreeReclaimer
+	landing   MergeWorktreeCleaner
 	memory    MemoryPurger
 	scheduler SchedulerWaker
 	brief     func(ctx context.Context, topicKey string) string
@@ -62,6 +63,7 @@ func NewManager(deps Dependencies) *Manager {
 		grants:    deps.Grants,
 		cards:     deps.Cards,
 		worktrees: deps.Worktrees,
+		landing:   deps.Landing,
 		memory:    deps.Memory,
 		scheduler: deps.Scheduler,
 		now:       nowFn,
@@ -1133,7 +1135,7 @@ func (m *Manager) executeTerminateLocked(
 			if iv.IterationID != iterID {
 				continue
 			}
-			_, _ = m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", "iteration_terminated", 0, 0, 0)
+			_, _ = m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", "iteration_terminated")
 			if iv.PlannerSessionID != "" && iv.PlannerLeaseToken != "" {
 				_, _ = m.store.ReleasePlannerLease(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
 			}
@@ -1256,7 +1258,7 @@ func (m *Manager) executeTerminateLocked(
 		wts, wtErr := m.worktrees.List(ctx, iterID)
 		if wtErr == nil {
 			for _, wt := range wts {
-				if wt.Status != store.WorktreeStatusActive {
+				if wt.Status == store.WorktreeStatusReclaimed {
 					continue
 				}
 				if _, rErr := m.worktrees.Reclaim(ctx, worktree.ReclaimInput{
@@ -1268,6 +1270,12 @@ func (m *Manager) executeTerminateLocked(
 				}
 			}
 		}
+	}
+
+	// 5b. Clean up any temporary landing merge worktrees (and serialize with in-flight merge)
+	// BEFORE revoking workspace scope grant.
+	if m.landing != nil {
+		effects.WorktreesReclaimed += m.landing.CleanupIterationMergeWorktrees(ctx, iterID)
 	}
 
 	// 6. Revoke startup scope grant after worktrees have been reclaimed.
@@ -1538,7 +1546,7 @@ func (m *Manager) ReconcileStartup(ctx context.Context) (*StartupReconcileReport
 		if m.worktrees != nil {
 			wts, _ := m.worktrees.List(ctx, iterID)
 			for _, wt := range wts {
-				if wt.Status == store.WorktreeStatusActive {
+				if wt.Status != store.WorktreeStatusReclaimed {
 					if _, rErr := m.worktrees.Reclaim(ctx, worktree.ReclaimInput{
 						IterationID: iterID,
 						TaskID:      wt.TaskID,

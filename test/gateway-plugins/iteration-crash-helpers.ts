@@ -674,10 +674,12 @@ export async function startCrashHarness(
               const attempts = db.prepare(`SELECT task_id, attempt_no, state, outcome_reason, topic_id FROM attempt_sessions WHERE iteration_id = ?`).all(iterationId);
               const verifications = db.prepare(`SELECT task_id, attempt_no, verification_no, outcome, outcome_reason FROM verification_runs WHERE iteration_id = ?`).all(iterationId);
               const landings = db.prepare(`SELECT task_id, attempt_no, state, failure_reason FROM landing_runs WHERE iteration_id = ?`).all(iterationId);
+              const recovery = db.prepare(`SELECT * FROM task_recovery_states WHERE iteration_id = ?`).all(iterationId);
+              const recoveryLog = db.prepare(`SELECT task_id, attempt_no, action, from_agent_id, to_agent_id, detail_json, created_at FROM recovery_audit_log WHERE iteration_id = ? ORDER BY created_at`).all(iterationId);
               const traceLines = fs.existsSync(traceFile)
                 ? fs.readFileSync(traceFile, 'utf8').trim().split('\n').slice(-10)
                 : [];
-              return JSON.stringify({ tasks, attempts, verifications, landings, traceTail: traceLines });
+              return JSON.stringify({ tasks, attempts, verifications, landings, recovery, recoveryLog, traceTail: traceLines });
             } finally {
               db.close();
             }

@@ -1,3 +1,5 @@
+import { formatShortTime } from '../core/d2c-state.js';
+import { landingHoldText, type LandingHold } from '../core/landing-hold.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext } from '../core/types.js';
 import { openCodeDiffDialog } from './outcomes/diff-dialog.js';
@@ -53,6 +55,7 @@ registerTab({
       const filtered = filterTasks(data.tasks, filter);
       ctx.ui.render(
         ctx.ui.html`
+          ${data.landingHold ? renderLandingHold(ctx, data.landingHold) : ctx.ui.nothing}
           ${data.completionSummary ? renderCompletionSummary(ctx, data.completionSummary) : ctx.ui.nothing}
           ${renderToolbar(ctx, data, filter, (next) => {
             filter = next;
@@ -201,8 +204,34 @@ function stopReasonLabel(ctx: TabContext, reason: string): string {
   return val === key ? ctx.t('outcomes.stopReason.default') : val;
 }
 
+function renderLandingHold(ctx: TabContext, hold: LandingHold): unknown {
+  return ctx.ui.html`
+    <div class="iter-out-stale-banner" role="status" data-testid="outcomes-landing-hold">
+      <span class="iter-out-stale-title">${ctx.t('hold.title')}</span>
+      <span>${landingHoldText(hold, ctx.t)}</span>
+      ${hold.files?.length ? ctx.ui.html`<span>${ctx.t('hold.files', { files: hold.files.join(', ') })}</span>` : ctx.ui.nothing}
+    </div>
+  `;
+}
+
+const NATURAL_STOPS: readonly string[] = [
+  'queue_drained',
+  'goal_achieved',
+  'explore_exhausted',
+  'deadline_reached',
+  'task_limit_reached',
+];
+
+function nextStepLabel(ctx: TabContext, summary: OutcomesCompletionSummary): string {
+  if (summary.nextWakeAt) {
+    return ctx.t('outcomes.nextStep.wakes', { at: formatShortTime(summary.nextWakeAt, ctx.locale) });
+  }
+  return summary.waitingHumanCount > 0 ? ctx.t('outcomes.nextStep.decide') : '';
+}
+
 function renderCompletionSummary(ctx: TabContext, summary: OutcomesCompletionSummary): unknown {
-  const summaryLine = ctx.t('outcomes.summaryLine', {
+  const next = nextStepLabel(ctx, summary);
+  const summaryLine = ctx.t(NATURAL_STOPS.includes(summary.stopReason) ? 'outcomes.summaryLine' : 'outcomes.summaryLineSoFar', {
     reason: stopReasonLabel(ctx, summary.stopReason),
     succeeded: summary.succeededCount,
     failed: summary.failedCount,
@@ -221,22 +250,23 @@ function renderCompletionSummary(ctx: TabContext, summary: OutcomesCompletionSum
           <span class="iter-out-stat-val">${summary.succeededCount}</span>
         </div>
         <div class="iter-out-stat">
+          <span class="iter-out-stat-label">${ctx.t('outcomes.summaryPendingAccept')}</span>
+          <span class="iter-out-stat-val">${summary.pendingAcceptCount ?? 0}</span>
+        </div>
+        <div class="iter-out-stat">
+          <span class="iter-out-stat-label">${ctx.t('outcomes.summaryBlocked')}</span>
+          <span class="iter-out-stat-val">${summary.blockedCount ?? summary.failedCount}</span>
+        </div>
+        <div class="iter-out-stat">
           <span class="iter-out-stat-label">${ctx.t('outcomes.summaryWaiting')}</span>
           <span class="iter-out-stat-val">${summary.waitingHumanCount}</span>
-        </div>
-        <div class="iter-out-stat">
-          <span class="iter-out-stat-label">${ctx.t('outcomes.summaryFailed')}</span>
-          <span class="iter-out-stat-val">${summary.failedCount}</span>
-        </div>
-        <div class="iter-out-stat">
-          <span class="iter-out-stat-label">${ctx.t('outcomes.summarySkipped')}</span>
-          <span class="iter-out-stat-val">${summary.skippedOrCancelledCount}</span>
         </div>
         <div class="iter-out-stat">
           <span class="iter-out-stat-label">${ctx.t('outcomes.summaryTokens')}</span>
           <span class="iter-out-stat-val">${summary.totalTokens.toLocaleString()}</span>
         </div>
       </div>
+      ${next ? ctx.ui.html`<p class="iter-out-muted">${ctx.t('outcomes.summaryNextStep', { next })}</p>` : ctx.ui.nothing}
       ${summary.unknownTurnCount > 0
         ? ctx.ui.html`<p class="iter-out-muted">${ctx.t('outcomes.summaryUnknownTurns', { count: summary.unknownTurnCount })}</p>`
         : ctx.ui.nothing}
@@ -435,7 +465,7 @@ function renderCodeSection(ctx: TabContext, taskId: string, taskTitle: string, c
       <div class="iter-out-code-box">
         <div class="iter-out-kv-row">
           ${code.branch ? ctx.ui.html`<span>${ctx.t('outcomes.codeBranch')}: <code class="iter-out-mono">${code.branch}</code></span>` : ctx.ui.nothing}
-          ${code.targetRef ? ctx.ui.html`<span>→ <code class="iter-out-mono">${code.targetRef}</code></span>` : ctx.ui.nothing}
+          ${code.targetRef ? ctx.ui.html`<span>→ <code class="iter-out-mono">${code.fallbackBranch || code.targetRef}</code></span>` : ctx.ui.nothing}
           ${code.landedCommit ? ctx.ui.html`<span>${ctx.t('outcomes.codeLanded')}: <code class="iter-out-mono">${shortHash(code.landedCommit)}</code></span>` : ctx.ui.nothing}
           ${code.landingState
             ? ctx.ui.html`<span class="iter-out-pill ${code.landingState === 'landed' ? 'iter-out-pill--ok' : hasFailure ? 'iter-out-pill--err' : 'iter-out-pill--info'}">

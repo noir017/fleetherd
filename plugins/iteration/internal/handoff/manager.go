@@ -62,6 +62,11 @@ type ArtifactEntry struct {
 	Status        string `json:"status"`
 	NeedsRepair   bool   `json:"needsRepair,omitempty"`
 	LastCheckNote string `json:"lastCheckNote,omitempty"`
+	StagedPath    string `json:"stagedPath,omitempty"`
+	InWorkspace   bool   `json:"inWorkspace,omitempty"`
+	Oversized     bool   `json:"oversized,omitempty"`
+	ReadablePath  string `json:"readablePath,omitempty"`
+	ManifestPath  string `json:"manifestPath,omitempty"`
 }
 
 // PrerequisiteDelivery holds the accepted summary and artifact entry points of one direct prerequisite.
@@ -610,7 +615,7 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 
 		readPath := art.RelPath
 		if art.LandedCommit != "" {
-			snap, err := artifacts.OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
+			snap, err := artifacts.OpenGitSnapshot(ctx, m.store, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
 			if err != nil {
 				return ReadArtifactResult{}, fmt.Errorf("%w: %w: %v", ErrStaleHandoff, ErrArtifactMissing, err)
 			}
@@ -676,7 +681,7 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 		targetRel := path.Join(art.RelPath, sub)
 		readPath := targetRel
 		if art.LandedCommit != "" {
-			snap, err := artifacts.OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
+			snap, err := artifacts.OpenGitSnapshot(ctx, m.store, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
 			if err != nil {
 				return ReadArtifactResult{}, fmt.Errorf("%w: %w: %v", ErrStaleHandoff, ErrArtifactMissing, err)
 			}

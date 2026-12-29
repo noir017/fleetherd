@@ -255,6 +255,18 @@ const BOARD_CSS = `
   background: color-mix(in srgb, var(--fh-warn, #d97706) 12%, transparent);
   font-size: var(--fh-fs-xs, 12px);
   color: var(--fh-fg-hi, inherit);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.iter-task-waiting-box .fh-tag,
+.iter-detail-body .fh-tag {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 

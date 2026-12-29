@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,7 @@ import (
 var errNotOwner = gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "topic is not owned by this plugin", json.RawMessage(`{"reason":"not_topic_owner"}`))
 
 type fakeTopicsClient struct {
+	closed       []string
 	mu           sync.Mutex
 	nextTopicNum int
 	nextTurnNum  int
@@ -169,6 +171,9 @@ func (f *fakeTopicsClient) SetTopicTools(_ context.Context, params gatewayplugin
 }
 
 func (f *fakeTopicsClient) CloseTopic(_ context.Context, params gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, params.TopicID)
 	return gatewayplugin.CloseTopicResult{TopicID: params.TopicID, Closed: true}, nil
 }
 
@@ -193,11 +198,14 @@ func (f *fakeTopicsClient) setLiveState(topicID string, ctrl gatewayplugin.Topic
 	f.byID[topicID] = cur
 }
 
+// laterMs moves the clock of every environment on; whoever sets it puts it back.
+var laterMs atomic.Int64
+
 func openTestEnv(t *testing.T) (*store.Store, *memory.Store, *fakeTopicsClient, *execution.Manager, *[]execution.AttemptFinishedEvent) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	now := func() time.Time { return time.UnixMilli(1_700_000_000_000) }
+	now := func() time.Time { return time.UnixMilli(1_700_000_000_000 + laterMs.Load()) }
 	st, err := store.Open(ctx, dir, store.Options{Now: now})
 	if err != nil {
 		t.Fatalf("open store: %v", err)

@@ -100,6 +100,7 @@ func (w *world) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult
 	case store.RecoveryStageReview:
 		w.setTask(domain.TaskVerifying, "")
 	}
+	w.tick() // a sweep comes by while it is being started
 	return DispatchResult{AttemptNo: w.no}, nil
 }
 
@@ -195,6 +196,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"disk full", said("fatal: write error: No space left on device"), "person(waiting_human_environment)"},
 		{"permission declined", FailureSignal{TurnFailureReason: "permission_denied"}, "person(permission_denied)"},
 		{"permission taken back", FailureSignal{NotAuthorized: true}, "wait for permission"},
+		{"taken back while it was at it, and given again since", said("git worktree add: workspace grant for git write has been revoked"), "wait for permission"},
 		{"outside what was allowed", said("failed to post confirmation card"), "person(waiting_human_out_of_scope)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -367,5 +369,42 @@ func TestCountsDoNotOutliveTheirOccasion(t *testing.T) {
 		if w.tick(); len(w.steps) != had {
 			t.Fatalf("a dropped step was taken: %v", w.steps[had:])
 		}
+	}
+}
+
+// When to try again is on record a moment before the try that failed gives its slot back. One begun in that moment works
+// in the same slot, loses it to the end of the one before, reads "queued", and is dispatched a second time.
+func TestNothingIsStartedBeforeTheTryBeforeHasEnded(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ name, workers, err string }{
+		{"the same agent, right away", "a", "prompt is too long"},
+		{"the same agent, when it is time", "a", "Internal error"},
+		{"when an agent is back", "a", "quota exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, store.RecoveryStageWork, tc.workers, "")
+			claim, ok, err := w.st.TakeDispatchSlot(ctx, store.SlotRequest{IterationID: "it", TaskID: "T1", AgentID: "a", OperationID: "op-1", Limit: 1})
+			if err != nil || !ok {
+				t.Fatalf("slot: %v %v", ok, err)
+			}
+			if _, err := w.st.SyncDispatchClaimForRecovery(ctx, store.RecoveryClaimSyncInput{IterationID: "it", TaskID: "T1", AgentID: "a", AttemptNo: 1, TopicID: "t", OperationID: "op-1"}); err != nil {
+				t.Fatal(err)
+			}
+			w.refuse = ErrNotNow // whoever settled the failure does not start it itself
+			w.fail(FailureSignal{ErrorMessage: tc.err})
+			w.refuse, w.opIDs = nil, nil
+			w.now = w.now.Add(9 * time.Hour)
+			if w.tick(); len(w.steps) != 0 {
+				t.Fatalf("%v while the first try still has the slot", w.steps)
+			}
+			if _, _, err := w.st.ReleaseDispatchClaim(ctx, claim.ID, store.ClaimStateFailed, "turn_failed", "", domain.TaskQueued, "", "", "test"); err != nil {
+				t.Fatal(err)
+			}
+			w.tick()
+			w.tick()
+			if got := strings.Join(w.steps, ", "); got != "again a" {
+				t.Fatalf("after its end: %q, want one try", got)
+			}
+		})
 	}
 }

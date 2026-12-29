@@ -20,6 +20,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 type Manager struct {
@@ -250,6 +251,14 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 		return m.recordSkipped(ctx, req.IterationID, triggerKey, triggerKind, "nothing_new", res)
 	}
 
+	if !isHuman {
+		if at, err := m.afterFailures(ctx, req.IterationID); err != nil {
+			return res, err
+		} else if now < at {
+			return m.recordSkipped(ctx, req.IterationID, triggerKey, triggerKind, "failed_recently", res)
+		}
+	}
+
 	// Enforce separate manager daily token cap (never blocks workers).
 	dayKey := m.dayKey(cfg.Timezone)
 	usedTokens, err := m.st.SumDailyUsage(ctx, req.IterationID, domain.UsageScopeManager, dayKey)
@@ -385,7 +394,7 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 		ParentTopicID: parentTopicID,
 		Platform:      dispatchCfg.Platform,
 		Channel:       dispatchCfg.Channel,
-		Title:         fmt.Sprintf("[Manager] Retrospective #%d", run.RunNo),
+		Title:         fmt.Sprintf("Retrospective #%d", run.RunNo),
 		Cwd:           dispatchCfg.Cwd,
 		Model:         sel.Candidate.Model,
 		Effort:        sel.Candidate.Thinking,
@@ -561,26 +570,7 @@ func (m *Manager) HandleSubmitRetrospective(
 	}
 	reportMD := formatShortReportMarkdown(run.RunNo, report, planStatus, escalationReasons)
 
-	// 4. Record manager token usage if provided directly in tool payload.
-	cfg, _, _ := m.st.GetRetrospectiveConfig(ctx, run.IterationID)
-	totalTok := in.TotalTokens
-	if totalTok == 0 {
-		totalTok = in.InputTokens + in.OutputTokens
-	}
-	if totalTok > 0 {
-		_, _ = m.st.RecordUsage(ctx, domain.UsageRecord{
-			IterationID:    run.IterationID,
-			Scope:          domain.UsageScopeManager,
-			SessionID:      run.PlannerSessionID,
-			DayKey:         m.dayKey(cfg.Timezone),
-			InputTokens:    in.InputTokens,
-			OutputTokens:   in.OutputTokens,
-			TotalTokens:    totalTok,
-			IdempotencyKey: fmt.Sprintf("retro-submit:%s:r%d", run.IterationID, run.RunNo),
-		})
-	}
-
-	// 5. Recompute post-retrospective activity stats so watermark reflects any auto-applied plan changes.
+	// 4. Recompute post-retrospective activity stats so watermark reflects any auto-applied plan changes.
 	now := m.st.NowMs()
 	postStats, err := m.st.QueryRetrospectiveActivityStats(ctx, run.IterationID, now)
 	if err != nil {
@@ -596,7 +586,7 @@ func (m *Manager) HandleSubmitRetrospective(
 		}
 	}
 	var nextIntervalAt int64
-	if cfg.Enabled && cfg.IntervalMs > 0 {
+	if cfg, _, _ := m.st.GetRetrospectiveConfig(ctx, run.IterationID); cfg.Enabled && cfg.IntervalMs > 0 {
 		nextIntervalAt = now + cfg.IntervalMs
 	}
 
@@ -617,9 +607,6 @@ func (m *Manager) HandleSubmitRetrospective(
 		PlanVersionNo:         planVersionNo,
 		PlanStatus:            planStatus,
 		EscalationReasonsJSON: string(escJSON),
-		InputTokens:           in.InputTokens,
-		OutputTokens:          in.OutputTokens,
-		TotalTokens:           totalTok,
 		StateDigest:           postStats.StateDigest,
 		CompletedCount:        postStats.AcceptedCount,
 		MaxEventSeq:           postStats.MaxEventSeq,
@@ -1080,24 +1067,11 @@ func (m *Manager) ApplyApprovedPlan(ctx context.Context, iterationID string, run
 
 // HandleTopicEvent handles gateway.topics events (specifically topic.turn.ended) for retrospective topics.
 func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
-	if ev.Type != gatewayplugin.EventTopicTurnEnded {
+	turn, ok := topicsclient.EndedTurn(ev)
+	if !ok {
 		return false, nil
 	}
-	var payload struct {
-		TopicID string                        `json:"topicId"`
-		Turn    gatewayplugin.TopicTurnRecord `json:"turn"`
-	}
-	if err := json.Unmarshal(ev.Data, &payload); err != nil {
-		return false, nil
-	}
-	topicID := strings.TrimSpace(payload.TopicID)
-	if topicID == "" {
-		topicID = strings.TrimSpace(payload.Turn.TopicID)
-	}
-	if topicID == "" {
-		return false, nil
-	}
-	run, err := m.st.GetRetrospectiveRunByTopicID(ctx, topicID)
+	run, err := m.st.GetRetrospectiveRunByTopicID(ctx, turn.TopicID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return false, nil
@@ -1113,36 +1087,18 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		return true, err
 	}
 
-	// Record manager token usage idempotently by turnId.
-	if payload.Turn.Usage != nil && payload.Turn.Usage.Tokens != nil && payload.Turn.Usage.Tokens.Total > 0 {
-		inTok := int64(payload.Turn.Usage.Tokens.Input)
-		outTok := int64(payload.Turn.Usage.Tokens.Output)
-		tok := int64(payload.Turn.Usage.Tokens.Total)
-		cfg, _, _ := m.st.GetRetrospectiveConfig(ctx, run.IterationID)
-		idemKey := fmt.Sprintf("retro-turn:%s:%s", run.IterationID, payload.Turn.TurnID)
-		if payload.Turn.TurnID == "" {
-			idemKey = fmt.Sprintf("retro-turn:%s:r%d:ev:%s", run.IterationID, run.RunNo, ev.ID)
-		}
-		replayed, uErr := m.st.RecordUsage(ctx, domain.UsageRecord{
-			IterationID:    run.IterationID,
-			Scope:          domain.UsageScopeManager,
-			SessionID:      run.PlannerSessionID,
-			DayKey:         m.dayKey(cfg.Timezone),
-			InputTokens:    inTok,
-			OutputTokens:   outTok,
-			TotalTokens:    tok,
-			IdempotencyKey: idemKey,
-		})
-		if uErr == nil && !replayed {
-			_ = m.st.RecordRetrospectiveRunTokens(ctx, run.IterationID, run.RunNo, inTok, outTok, tok)
-		}
+	if in, out, total, sErr := m.st.SumTopicUsage(ctx, run.IterationID, run.TopicID, 0); sErr == nil {
+		_ = m.st.SetRetrospectiveRunTokens(ctx, run.IterationID, run.RunNo, in, out, total)
 	}
 
 	// If the turn finished without submitting submit_retrospective, fail cleanly and release lease.
 	if run.State.IsActive() {
-		reason := fmt.Sprintf("turn ended (%s) without submit_retrospective", payload.Turn.Status)
+		reason := fmt.Sprintf("turn ended (%s) without submit_retrospective", turn.Status)
 		_, _ = m.st.FailRetrospectiveRun(ctx, run.IterationID, run.RunNo, reason)
 		m.releaseLeaseBestEffort(ctx, run)
+	}
+	if m.topics != nil {
+		topicsclient.CloseEnded(ctx, m.topics, run.TopicID, turn.TurnID, fmt.Sprintf("retro-close:%s:r%d", run.IterationID, run.RunNo))
 	}
 	return true, nil
 }
@@ -1200,25 +1156,7 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 				TopicID: cur.TopicID,
 				TurnID:  cur.TurnID,
 			}); tErr == nil && turnRes.Turn != nil {
-				st := turnRes.Turn.Status
-				if st == gatewayplugin.TopicTurnStatusRunning {
-					stillLive = true
-				} else if turnRes.Turn.Usage != nil && turnRes.Turn.Usage.Tokens != nil && turnRes.Turn.Usage.Tokens.Total > 0 {
-					inTok := int64(turnRes.Turn.Usage.Tokens.Input)
-					outTok := int64(turnRes.Turn.Usage.Tokens.Output)
-					tok := int64(turnRes.Turn.Usage.Tokens.Total)
-					cfg, _, _ := m.st.GetRetrospectiveConfig(ctx, cur.IterationID)
-					_, _ = m.st.RecordUsage(ctx, domain.UsageRecord{
-						IterationID:    cur.IterationID,
-						Scope:          domain.UsageScopeManager,
-						SessionID:      cur.PlannerSessionID,
-						DayKey:         m.dayKey(cfg.Timezone),
-						InputTokens:    inTok,
-						OutputTokens:   outTok,
-						TotalTokens:    tok,
-						IdempotencyKey: fmt.Sprintf("retro-turn:%s:%s", cur.IterationID, cur.TurnID),
-					})
-				}
+				stillLive = turnRes.Turn.Status == gatewayplugin.TopicTurnStatusRunning
 			}
 		} else {
 			// Without a topics client (e.g. unit test), trust active lease TTL.
@@ -1337,13 +1275,15 @@ func (m *Manager) GetLatestReport(ctx context.Context, iterationID string) (*sto
 
 // --- Internal helpers ---
 
-func (m *Manager) anomalySince(state store.RetrospectiveState, cfg store.RetrospectiveConfig) int64 {
-	now := m.st.NowMs()
-	win := cfg.AnomalyWindowMs
-	if win <= 0 {
-		win = store.DefaultRetroAnomalyWindowMs
+func anomalyWindow(cfg store.RetrospectiveConfig) int64 {
+	if cfg.AnomalyWindowMs > 0 {
+		return cfg.AnomalyWindowMs
 	}
-	since := now - win
+	return store.DefaultRetroAnomalyWindowMs
+}
+
+func (m *Manager) anomalySince(state store.RetrospectiveState, cfg store.RetrospectiveConfig) int64 {
+	since := m.st.NowMs() - anomalyWindow(cfg)
 	if since < 0 {
 		since = 0
 	}
@@ -1378,7 +1318,9 @@ func (m *Manager) collectSatisfiedReasons(
 				reasons = append(reasons, ReasonInterval)
 			}
 		}
-		if cfg.AnomalyThreshold > 0 && stats.AnomalyCount >= cfg.AnomalyThreshold {
+		// Once per window: one job that fails all the way through its reworks is not worth looking back at twice.
+		if cfg.AnomalyThreshold > 0 && stats.AnomalyCount >= cfg.AnomalyThreshold &&
+			(state.LastAnomalyRetroAt == 0 || now-state.LastAnomalyRetroAt >= anomalyWindow(cfg)) {
 			reasons = append(reasons, ReasonAnomalyBurst)
 		}
 	}
@@ -1414,6 +1356,33 @@ func (m *Manager) recordSkipped(
 		})
 	}
 	return res, nil
+}
+
+const (
+	failedRetroRest    = time.Hour
+	failedRetroRestMax = 8 * time.Hour
+)
+
+// afterFailures is when a retrospective may be tried again by itself: the reason for one that failed is still there on
+// the next sweep, and an agent that cannot do it would be asked all night.
+func (m *Manager) afterFailures(ctx context.Context, iterationID string) (int64, error) {
+	runs, err := m.st.ListRetrospectiveRuns(ctx, iterationID, 8)
+	if err != nil {
+		return 0, err
+	}
+	rest := time.Duration(0)
+	for _, r := range runs { // the latest first
+		if r.State != store.RetroRunFailed {
+			break
+		}
+		if rest = min(2*rest, failedRetroRestMax); rest == 0 {
+			rest = failedRetroRest
+		}
+	}
+	if rest == 0 {
+		return 0, nil
+	}
+	return max(runs[0].FinishedAt, runs[0].StartedAt) + rest.Milliseconds(), nil
 }
 
 func (m *Manager) listManagerCandidates(ctx context.Context, iterationID string) ([]domain.RoleCandidate, error) {

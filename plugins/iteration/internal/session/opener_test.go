@@ -214,3 +214,17 @@ func TestWithoutPermissionTheGatewayIsNotAsked(t *testing.T) {
 		t.Fatalf("%v %v", err, g.sent)
 	}
 }
+
+// Taken back and given again between the claim and the opening: under the old permission the gateway would put up a card.
+func TestAFirstOpeningIsUnderThePermissionOfNow(t *testing.T) {
+	ctx, st, g, o := setup(t)
+	if _, err := st.SaveDispatchConfig(ctx, store.DispatchConfig{IterationID: "it", Host: "local", Cwd: "/x", GrantID: "g-new", ScopeID: "it"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Open(ctx, "it", brief); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.grants, []string{"g-new"}) {
+		t.Fatalf("opened under %v", g.grants)
+	}
+}

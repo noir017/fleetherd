@@ -23,6 +23,7 @@ import (
 )
 
 type fakeTopics struct {
+	closed []string
 	mu           sync.Mutex
 	openCalls    []gatewayplugin.OpenWorkSessionParams
 	turnStatus   map[string]gatewayplugin.TopicTurnStatus
@@ -70,6 +71,13 @@ func (f *fakeTopics) GetTopicTurn(_ context.Context, p gatewayplugin.GetTopicTur
 		rec.Usage = &gatewayplugin.TopicTurnUsage{Tokens: &gatewayplugin.TopicTurnTokenCount{Total: tok}}
 	}
 	return gatewayplugin.GetTopicTurnResult{Turn: &rec}, nil
+}
+
+func (f *fakeTopics) CloseTopic(_ context.Context, p gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, p.TopicID)
+	return gatewayplugin.CloseTopicResult{}, nil
 }
 
 func (f *fakeTopics) SetTopicTools(_ context.Context, _ gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
@@ -506,8 +514,6 @@ func TestSubmitRetrospectiveMemoryPlanReviewAndShortReport(t *testing.T) {
 			"dropObsolete":[{"taskId":"T4","reason":"superseded"}],
 			"reprioritize":[{"taskId":"T3","priority":20,"reason":"unblock downstream"}]
 		}`,
-		InputTokens:  120,
-		OutputTokens: 80,
 	})
 	sub1, err := env.mgr.HandleSubmitRetrospective(ctx, payload1, gatewayplugin.SessionActionContext{
 		Topic: tr1.TopicID,
@@ -644,14 +650,9 @@ func TestRestartAndDuplicateEventsNoExtraCall(t *testing.T) {
 		t.Fatalf("unexpected reconcile live result: %+v openCalls=%d", rec1, len(env.topics.openCalls))
 	}
 
-	// Duplicate turn.ended event -> records manager tokens once, fails unsubmitted run cleanly & releases lease.
-	turnEndedPayload, _ := json.Marshal(map[string]any{
-		"topicId": "topic-retro-1",
-		"turn": gatewayplugin.TopicTurnRecord{
-			TurnID: "turn-retro-1",
-			Status: gatewayplugin.TopicTurnStatusDone,
-			Usage:  &gatewayplugin.TopicTurnUsage{Tokens: &gatewayplugin.TopicTurnTokenCount{Total: 320, Input: 200, Output: 120}},
-		},
+	// Duplicate turn.ended event -> fails the unsubmitted run once, releases the lease and ends the agent's process.
+	turnEndedPayload, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
+		TopicID: "topic-retro-1", TurnID: "turn-retro-1", Status: gatewayplugin.TopicTurnStatusDone,
 	})
 	turnEv := gatewayplugin.PluginEvent{
 		ID:     "ev-turn-end-1",
@@ -666,9 +667,11 @@ func TestRestartAndDuplicateEventsNoExtraCall(t *testing.T) {
 		t.Fatalf("duplicate turn.ended: handled=%v err=%v", handled, err)
 	}
 
-	used, err := env.st.SumDailyUsage(ctx, "iter-idem", domain.UsageScopeManager, env.now.UTC().Format("2006-01-02"))
-	if err != nil || used != 320 {
-		t.Fatalf("expected 320 tokens counted once, got %d err=%v", used, err)
+	if run, err := env.st.GetRetrospectiveRunByTopicID(ctx, "topic-retro-1"); err != nil || run.ErrorMessage != "turn ended (done) without submit_retrospective" {
+		t.Fatalf("run says %q, %v", run.ErrorMessage, err)
+	}
+	if len(env.topics.closed) == 0 || env.topics.closed[0] != "topic-retro-1" {
+		t.Fatalf("closed %v", env.topics.closed)
 	}
 	leaseStatus, _ := env.st.GetPlannerLease(ctx, "iter-idem")
 	if leaseStatus.Active {
@@ -812,8 +815,6 @@ func TestSelfSideEffectsDoNotTriggerAndNewWorkDoesAcrossRestart(t *testing.T) {
 		NextStepsJson:    `["Work on T3"]`,
 		MemoryUpdatesJson: `[{"key":"self-mem","category":"experience","title":"Pitfall","content":"Watch leases","sourceNote":"r1"}]`,
 		PlanChangesJson:  `{"summary":"Drop T4, boost T3","dropObsolete":[{"taskId":"T4","reason":"obsolete"}],"reprioritize":[{"taskId":"T3","priority":20}]}`,
-		InputTokens:      120,
-		OutputTokens:     80,
 	})
 	sub1, err := mgr.HandleSubmitRetrospective(ctx, payload1, gatewayplugin.SessionActionContext{
 		Topic: tr1.TopicID,
@@ -827,13 +828,8 @@ func TestSelfSideEffectsDoNotTriggerAndNewWorkDoesAcrossRestart(t *testing.T) {
 	}
 
 	// Simulate turn.ended usage recording + limits bookkeeping event after submission.
-	turnEnd1, _ := json.Marshal(map[string]any{
-		"topicId": tr1.TopicID,
-		"turn": gatewayplugin.TopicTurnRecord{
-			TurnID: "turn-retro-1",
-			Status: gatewayplugin.TopicTurnStatusDone,
-			Usage:  &gatewayplugin.TopicTurnUsage{Tokens: &gatewayplugin.TopicTurnTokenCount{Input: 10, Output: 5, Total: 15}},
-		},
+	turnEnd1, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
+		TopicID: tr1.TopicID, TurnID: "turn-retro-1", Status: gatewayplugin.TopicTurnStatusDone,
 	})
 	if _, err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
 		ID:     "ev-turn-end-self-1",
@@ -908,8 +904,6 @@ func TestSelfSideEffectsDoNotTriggerAndNewWorkDoesAcrossRestart(t *testing.T) {
 		BlockersJson:     `[]`,
 		DecisionsJson:    `[]`,
 		NextStepsJson:    `["Done"]`,
-		InputTokens:      60,
-		OutputTokens:     40,
 	})
 	if _, err := mgr.HandleSubmitRetrospective(ctx, payload2, gatewayplugin.SessionActionContext{
 		Topic: tr2.TopicID,

@@ -89,14 +89,25 @@ export function resolveConversationCwd(
   // A remote directory cannot be checked synchronously from here; prepareRemoteSpawn checks it on
   // the host, with the same fallback to the root.
   if (def.host) return chosen;
+  let why = 'is gone';
   try {
-    if (statSync(chosen).isDirectory()) return chosen;
-    console.warn(`[agent] recorded working dir "${chosen}" is not a directory; using ${root}`);
+    if (statSync(chosen).isDirectory()) {
+      reportedDirs.delete(chosen);
+      return chosen;
+    }
+    why = 'is not a directory';
   } catch {
-    console.warn(`[agent] recorded working dir "${chosen}" is gone; using ${root}`);
+    // said below
+  }
+  // The topic list asks this of every topic each time it is drawn.
+  if (!reportedDirs.has(chosen)) {
+    reportedDirs.add(chosen);
+    console.warn(`[agent] recorded working dir "${chosen}" ${why}; using ${root}`);
   }
   return root;
 }
+
+const reportedDirs = new Set<string>();
 
 /**
  * The part of an agent child's environment that has nothing to do with a session: the daemon's own

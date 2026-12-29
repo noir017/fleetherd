@@ -395,7 +395,8 @@ describe('C9d / I40 iteration.supervision peer collaboration integration', () =>
     await expect(
       peerCall('suggestion.submit', {
         iterationId: 'iter-a',
-        summary: 'Should be denied',
+        title: 'Should be denied',
+        body: 'Should be denied under observe grant',
         operationId: 'op-sug-denied',
       })
     ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });

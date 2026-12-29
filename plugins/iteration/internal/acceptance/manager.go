@@ -585,23 +585,134 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 	return result, err
 }
 
-// HumanAccept explicitly accepts a task on behalf of a human actor, bound strictly to the current artifact version.
-// Runs PreAcceptHooks (I26/I27) before committing; only on success marks accepted and wakes downstream.
-func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*ProcessResult, error) {
+// humanAcceptance is what a person's accept is checked against: outside the task's lock first, then under it.
+type humanAcceptance struct {
+	override     bool
+	fresh        verification.FreshnessResult
+	task         domain.Task
+	attemptNo    int
+	snapshot     []verification.ArtifactSnapshotEntry
+	snapshotJSON string
+	manifestHash string
+}
+
+// beginHumanAccept checks who asks and, unless the person overrides the reviewer, that the verdict still holds.
+func (m *Manager) beginHumanAccept(ctx context.Context, req *HumanAcceptRequest) (humanAcceptance, error) {
 	req.IterationID = strings.TrimSpace(req.IterationID)
 	req.TaskID = strings.TrimSpace(req.TaskID)
 	req.Actor = strings.TrimSpace(req.Actor)
+	req.Reason = strings.TrimSpace(req.Reason)
+	var h humanAcceptance
 	if req.IterationID == "" || req.TaskID == "" {
-		return nil, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
+		return h, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
 	}
 	if !isHumanActor(req.Actor) {
-		return nil, fmt.Errorf("%w: only a human may accept a task waiting for human confirmation", ErrHumanActorRequired)
+		return h, fmt.Errorf("%w: only a human may accept a task waiting for human confirmation", ErrHumanActorRequired)
 	}
+	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
+	if err != nil {
+		return h, err
+	}
+	h.override = req.OverrideVerification || task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed
+	if !h.override {
+		h.fresh, err = m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
+		return h, err
+	}
+	if req.Reason == "" {
+		return h, fmt.Errorf("%w: reason is required to override verification and accept anyway", ErrReasonRequired)
+	}
+	if task.CurrentAttempt <= 0 {
+		return h, fmt.Errorf("%w: task %s has no completed attempt to accept", ErrTaskNotReadyForAccept, task.ID)
+	}
+	if run, rErr := m.store.GetLatestVerificationRun(ctx, req.IterationID, req.TaskID); rErr == nil {
+		h.fresh = verification.FreshnessResult{Outcome: run.Outcome, Run: &run}
+	}
+	return h, nil
+}
 
-	fresh, err := m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
+// checkHumanAcceptLocked ties the accept to what was handed in. A result means the task is accepted already.
+func (m *Manager) checkHumanAcceptLocked(ctx context.Context, req HumanAcceptRequest, h *humanAcceptance) (*ProcessResult, error) {
+	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 	if err != nil {
 		return nil, err
 	}
+	h.task = task
+	switch task.Status {
+	case domain.TaskAccepted:
+		// By policy, or by another click, while this one was on its way.
+		if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil && latest.Status == store.AcceptanceStatusAccepted {
+			return &ProcessResult{Record: latest, Task: task, Accepted: true}, nil
+		}
+		return nil, fmt.Errorf("%w: task %s status is %s", ErrTaskNotReadyForAccept, task.ID, task.Status)
+	case domain.TaskPendingAccept:
+	case domain.TaskBlocked, domain.TaskFailed:
+		if !h.override {
+			return nil, fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+		}
+	default:
+		return nil, fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+	}
+
+	h.attemptNo = task.CurrentAttempt
+	if !h.override && h.fresh.Run != nil && h.fresh.Run.AttemptNo > 0 {
+		h.attemptNo = h.fresh.Run.AttemptNo
+	}
+	h.snapshot, h.snapshotJSON, h.manifestHash, err = m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, h.attemptNo, req.SkipArtifactRecheck || h.fresh.ArtifactsChecked)
+	if err != nil {
+		if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
+			_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), req.Actor)
+		}
+		return nil, err
+	}
+	if !h.override && h.fresh.VerifiedManifestHash != "" && h.manifestHash != h.fresh.VerifiedManifestHash {
+		return nil, fmt.Errorf("%w: artifacts changed after verification (verified=%s current=%s)",
+			ErrStaleAcceptance, shortHash(h.fresh.VerifiedManifestHash), shortHash(h.manifestHash))
+	}
+	if exp := strings.TrimSpace(req.ExpectedManifestHash); exp != "" && exp != h.manifestHash {
+		reason := fmt.Sprintf("approval bound to manifest %s does not match current %s", shortHash(exp), shortHash(h.manifestHash))
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: req.IterationID,
+			TaskID:      req.TaskID,
+			Kind:        "stale_acceptance_decision",
+			SourceRef:   "manifest:" + shortHash(exp),
+			ExpectedRef: "manifest:" + shortHash(h.manifestHash),
+			Reason:      reason,
+			Actor:       req.Actor,
+		})
+		return nil, fmt.Errorf("%w: %s", ErrStaleAcceptance, reason)
+	}
+	return nil, nil
+}
+
+func (m *Manager) putHumanAccept(ctx context.Context, req HumanAcceptRequest, h humanAcceptance) error {
+	return m.store.PutHumanAccept(ctx, store.HumanAccept{
+		IterationID: req.IterationID, TaskID: req.TaskID, AttemptNo: h.attemptNo,
+		ManifestHash: h.manifestHash, Actor: req.Actor, Reason: req.Reason, Override: h.override,
+	})
+}
+
+// RecordHumanAccept writes down that the person accepted the task, without landing it: HumanAccept or SettleTask does
+// that later. A result means it is accepted already and nothing was written.
+func (m *Manager) RecordHumanAccept(ctx context.Context, req HumanAcceptRequest) (*ProcessResult, error) {
+	h, err := m.beginHumanAccept(ctx, &req)
+	if err != nil {
+		return nil, err
+	}
+	defer m.lockTask(req.IterationID, req.TaskID)()
+	if done, err := m.checkHumanAcceptLocked(ctx, req, &h); done != nil || err != nil {
+		return done, err
+	}
+	return nil, m.putHumanAccept(ctx, req, h)
+}
+
+// HumanAccept accepts a task on a person's behalf, bound to the version handed in, and lands it. The PreAcceptHooks run
+// before anything is committed; only when they pass is the task accepted and what waits for it woken.
+func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*ProcessResult, error) {
+	h, err := m.beginHumanAccept(ctx, &req)
+	if err != nil {
+		return nil, err
+	}
+	isOverride, fresh := h.override, h.fresh
 
 	var eventToEmit *AcceptanceEvent
 	var wakeIter, wakeTask, wakeReason string
@@ -610,52 +721,16 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 	err = func() error {
 		defer m.lockTask(req.IterationID, req.TaskID)()
 
-		task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
-		if err != nil {
+		done, err := m.checkHumanAcceptLocked(ctx, req, &h)
+		if done != nil || err != nil {
+			result = done
 			return err
 		}
-		if task.Status == domain.TaskAccepted {
-			// By policy, or by another click, while this one was on its way.
-			if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil && latest.Status == store.AcceptanceStatusAccepted {
-				result = &ProcessResult{Record: latest, Task: task, Accepted: true}
-				return nil
-			}
-		}
-		if task.Status != domain.TaskPendingAccept {
-			return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
-		}
+		task, attemptNo := h.task, h.attemptNo
+		snapshot, snapshotJSON, manifestHash := h.snapshot, h.snapshotJSON, h.manifestHash
 		policy, err := m.store.GetAcceptancePolicy(ctx, req.IterationID)
 		if err != nil {
 			return err
-		}
-
-		attemptNo := task.CurrentAttempt
-		if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
-			attemptNo = fresh.Run.AttemptNo
-		}
-		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck || fresh.ArtifactsChecked)
-		if err != nil {
-			if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
-				_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), req.Actor)
-			}
-			return err
-		}
-		if fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
-			return fmt.Errorf("%w: artifacts changed after verification (verified=%s current=%s)",
-				ErrStaleAcceptance, shortHash(fresh.VerifiedManifestHash), shortHash(manifestHash))
-		}
-		if exp := strings.TrimSpace(req.ExpectedManifestHash); exp != "" && exp != manifestHash {
-			_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
-				IterationID: req.IterationID,
-				TaskID:      req.TaskID,
-				Kind:        "stale_acceptance_decision",
-				SourceRef:   "manifest:" + shortHash(exp),
-				ExpectedRef: "manifest:" + shortHash(manifestHash),
-				Reason:      fmt.Sprintf("approval bound to manifest %s does not match current %s", shortHash(exp), shortHash(manifestHash)),
-				Actor:       req.Actor,
-			})
-			return fmt.Errorf("%w: approval bound to manifest %s does not match current %s",
-				ErrStaleAcceptance, shortHash(exp), shortHash(manifestHash))
 		}
 
 		var verificationNo int
@@ -665,11 +740,13 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		changedFiles := collectChangedFiles(snapshot, req.ChangedFiles)
 		changedJSON, _ := json.Marshal(changedFiles)
 
+		decisionSource := "human_accept"
+		if isOverride {
+			decisionSource = "human_override_accept"
+		}
+
 		// From here on it may take minutes. Kept until a record answers it, so that a restart does not ask again.
-		if err := m.store.PutHumanAccept(ctx, store.HumanAccept{
-			IterationID: req.IterationID, TaskID: req.TaskID, AttemptNo: attemptNo,
-			ManifestHash: manifestHash, Actor: req.Actor, Reason: strings.TrimSpace(req.Reason),
-		}); err != nil {
+		if err := m.putHumanAccept(ctx, req, h); err != nil {
 			return err
 		}
 		hookRes, hookErr := m.runPreAcceptHooks(ctx, PreAcceptRequest{
@@ -679,7 +756,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 			VerificationNo:       verificationNo,
 			VerificationOutcome:  fresh.Outcome,
 			PolicyMode:           policy.Mode,
-			DecisionSource:       "human_accept",
+			DecisionSource:       decisionSource,
 			Actor:                req.Actor,
 			ArtifactManifestHash: manifestHash,
 			Artifacts:            snapshot,
@@ -790,7 +867,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 			VerificationOutcome:  fresh.Outcome,
 			PolicyMode:           policy.Mode,
 			Status:               store.AcceptanceStatusAccepted,
-			DecisionSource:       "human_accept",
+			DecisionSource:       decisionSource,
 			DecidedBy:            req.Actor,
 			Reason:               strings.TrimSpace(req.Reason),
 			TriggersJSON:         "[]",
@@ -1057,6 +1134,10 @@ func (m *Manager) ensureFreshVerification(ctx context.Context, iterationID, task
 	if m.verify == nil {
 		return verification.FreshnessResult{}, fmt.Errorf("%w: verification manager is unavailable", ErrVerificationRequired)
 	}
+	task, err := m.store.GetTask(ctx, iterationID, taskID)
+	if err != nil {
+		return verification.FreshnessResult{}, err
+	}
 	fresh, err := m.verify.CheckVerdictFreshness(ctx, iterationID, taskID)
 	if err != nil {
 		return verification.FreshnessResult{}, err
@@ -1064,10 +1145,12 @@ func (m *Manager) ensureFreshVerification(ctx context.Context, iterationID, task
 	if fresh.Valid && (fresh.Passed || fresh.Waived) {
 		return fresh, nil
 	}
-	if fresh.Stale {
+	// A verdict about an earlier attempt, taken back when that one was sent to be reworked, says nothing of this one.
+	nothingYet := fresh.Reason == "no_verification_record" || fresh.Run != nil && fresh.Run.AttemptNo < task.CurrentAttempt
+	if fresh.Stale && !nothingYet {
 		return verification.FreshnessResult{}, fmt.Errorf("%w: %s", ErrStaleAcceptance, fresh.Reason)
 	}
-	if fresh.Reason == "no_verification_record" {
+	if nothingYet {
 		eval, err := m.verify.EvaluateTaskPolicy(ctx, iterationID, taskID)
 		if err != nil {
 			return verification.FreshnessResult{}, err

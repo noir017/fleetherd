@@ -370,3 +370,55 @@ func TestSettleDoesAReopenedTaskOver(t *testing.T) {
 	n.wake()
 	n.want("T2", domain.TaskRunning)
 }
+
+// Without verification a rework after a failed check, or after the person sent it back, hands in what is accepted: the
+// waiver of the attempt before was taken back with that attempt, and must not stand in the way of this one.
+func TestSettleAcceptsAReworkThatNeedsNoVerification(t *testing.T) {
+	ctx := context.Background()
+	for _, by := range []string{"check", "person"} {
+		t.Run(by, func(t *testing.T) {
+			n := newDeafNode(t, 1, "T1")
+			if _, err := n.verify.SetPolicy(ctx, store.VerificationPolicy{IterationID: "it", Mode: domain.VerifyNone}, "human", ""); err != nil {
+				t.Fatal(err)
+			}
+			if by == "person" {
+				if _, err := n.accept.SetPolicy(ctx, store.AcceptancePolicy{IterationID: "it", Mode: store.AcceptanceAllConfirm}, "human", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fail := by == "check"
+			hook := &landHook{do: func(context.Context) (acceptance.PreAcceptResult, error) {
+				if fail {
+					return acceptance.PreAcceptResult{NeedsRework: true, Detail: "the check failed"}, nil
+				}
+				return acceptance.PreAcceptResult{Allowed: true}, nil
+			}}
+			n.accept.RegisterPreAcceptHook(hook)
+			n.wake()
+			n.handIn("T1")
+			n.settle("T1")
+			if by == "person" {
+				n.want("T1", domain.TaskPendingAccept)
+				if _, err := n.accept.HumanReject(ctx, acceptance.HumanRejectRequest{IterationID: "it", TaskID: "T1", Actor: "human:me", Reason: "a line is missing"}); err != nil {
+					t.Fatal(err)
+				}
+				n.settle("T1")
+			}
+			if got := n.want("T1", domain.TaskRunning); got.CurrentAttempt != 2 {
+				t.Fatalf("attempt %d, want the rework", got.CurrentAttempt)
+			}
+			fail = false
+			n.handIn("T1")
+			n.settle("T1")
+			if by == "person" {
+				n.want("T1", domain.TaskPendingAccept)
+				rec, err := n.st.GetLatestAcceptanceRecord(ctx, "it", "T1")
+				if err != nil || rec.Status != store.AcceptanceStatusPendingHuman || rec.AttemptNo != 2 {
+					t.Fatalf("record %s of attempt %d, want the rework put to the person; %v", rec.Status, rec.AttemptNo, err)
+				}
+				return
+			}
+			n.want("T1", domain.TaskAccepted)
+		})
+	}
+}

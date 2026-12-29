@@ -360,12 +360,15 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
 
   it('aggregates cross-iteration decisions and keeps sidebar badge across gateway restart', async () => {
     const h = await bootHarness();
+    // iter-dec-2 has no startup authorization: nothing can start in it, so that waits for the person as well.
+    const authorize = (iterationId: string) =>
+      h.approveScopeGrantByClick({ scopeId: iterationId, roots: [h.workDir], agents: ['worker-a'], purposes: ['work'] });
     h.seedIterationAndTasks({
       iterationId: 'iter-dec-1',
       title: 'Alpha Iter',
       status: 'running',
       tasks: [
-        { id: 'T1', title: 'Review output', status: 'pending_accept' },
+        { id: 'T1', title: 'Review output', status: 'pending_accept', awaitsPerson: true },
         { id: 'T2', title: 'Stuck build', status: 'blocked' },
       ],
     });
@@ -375,6 +378,8 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
       status: 'running',
       tasks: [{ id: 'T3', title: 'Queued task', status: 'queued' }],
     });
+
+    await authorize('iter-dec-1');
 
     // Seed a pending suggestion in iter-dec-2
     const db = openSqlite(h.iterationDbPath);
@@ -406,21 +411,22 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
       totalCount: number;
       items: Array<{ id: string; kind: string; iterationId: string }>;
     }>('ui.decisions.list', {});
-    expect(decisions.totalCount).toBe(3);
-    expect(decisions.items.map((i) => i.kind).sort()).toEqual([
-      'acceptance',
-      'blocked',
-      'suggestion',
+    expect(decisions.items.map((i) => [i.kind, i.iterationId]).sort()).toEqual([
+      ['acceptance', 'iter-dec-1'],
+      ['blocked', 'iter-dec-1'],
+      ['grant_reauth', 'iter-dec-2'],
+      ['suggestion', 'iter-dec-2'],
     ]);
+    expect(decisions.totalCount).toBe(4);
 
-    // Restart gateway and verify sidebar badge automatically restores to 3
+    // Restart gateway and verify sidebar badge automatically restores to 4
     await h.restartGateway();
     await waitFor(
-      () => getIterationsBadge(h) === 3,
+      () => getIterationsBadge(h) === 4,
       {
         timeoutMs: 15_000,
         intervalMs: 100,
-        label: 'sidebar badge restores to 3 after gateway restart',
+        label: 'sidebar badge restores to 4 after gateway restart',
         diagnose: () =>
           JSON.stringify({
             entries: h.daemon().gatewayPlugins().entries().listEntries(),
@@ -429,7 +435,7 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
       },
     );
 
-    // Resolve all 3 items via view RPCs
+    // Resolve all 4 items via view RPCs
     const { callView: callAfterRestart } = await openIterationsView(h);
     await callAfterRestart('ui.iteration.task.skip', {
       iterationId: 'iter-dec-1',
@@ -446,7 +452,10 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
       decision: 'dismissed',
     });
 
-    const emptyDec = await callAfterRestart<{ totalCount: number }>('ui.decisions.list', {});
+    await authorize('iter-dec-2');
+
+    const emptyDec = await callAfterRestart<{ items: unknown[]; totalCount: number }>('ui.decisions.list', {});
+    expect(emptyDec.items).toEqual([]);
     expect(emptyDec.totalCount).toBe(0);
 
     // Sidebar badge hides (null) when pending count reaches 0

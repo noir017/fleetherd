@@ -814,12 +814,14 @@ func (m *Manager) FinishAttempt(ctx context.Context, ev execution.AttemptFinishe
 		// Rework, direct attempts, or attempts whose claim was yielded while waiting on a
 		// human permission card may finish without an active dispatch claim; still transition
 		// the task for the latest attempt so verification/acceptance or blocked state proceeds cleanly.
+		// The task is read before the attempts: when another attempt begins in between, its version has moved on.
+		task, tErr := m.store.GetTask(ctx, ev.IterationID, ev.TaskID)
 		if ev.AttemptNo > 0 {
 			if latestNo, lErr := m.store.GetLatestAttemptNo(ctx, ev.IterationID, ev.TaskID); lErr == nil && latestNo > ev.AttemptNo {
 				return "stale_attempt_ignored", nil
 			}
 		}
-		if task, tErr := m.store.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil &&
+		if tErr == nil &&
 			(task.Status == domain.TaskRunning ||
 				(task.Status == domain.TaskBlocked && strings.HasPrefix(task.WaitReason, "waiting_permission"))) {
 			if _, uErr := m.store.UpdateTaskStatus(

@@ -58,12 +58,12 @@ type PreAcceptRequest struct {
 
 // PreAcceptResult reports whether the pre-accept check and landing succeeded.
 type PreAcceptResult struct {
-	Allowed     bool   `json:"allowed"`
-	Reason      string `json:"reason,omitempty"`
-	Detail      string `json:"detail,omitempty"`
-	NeedsRework bool   `json:"needsRework,omitempty"`
-	Retryable   bool   `json:"retryable,omitempty"`
-	WaitingHuman bool  `json:"waitingHuman,omitempty"`
+	Allowed      bool   `json:"allowed"`
+	Reason       string `json:"reason,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	NeedsRework  bool   `json:"needsRework,omitempty"`
+	Retryable    bool   `json:"retryable,omitempty"`
+	WaitingHuman bool   `json:"waitingHuman,omitempty"`
 }
 
 // PreAcceptHook runs immediately before a task is finalized as accepted (both auto-accept and human accept).
@@ -146,6 +146,7 @@ type HumanAcceptRequest struct {
 	TaskID               string   `json:"taskId"`
 	Actor                string   `json:"actor"`
 	Reason               string   `json:"reason,omitempty"`
+	OverrideVerification bool     `json:"overrideVerification,omitempty"`
 	ExpectedManifestHash string   `json:"expectedManifestHash,omitempty"`
 	ChangedFiles         []string `json:"changedFiles,omitempty"`
 	EventID              string   `json:"eventId,omitempty"`

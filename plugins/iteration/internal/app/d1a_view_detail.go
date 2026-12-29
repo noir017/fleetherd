@@ -44,6 +44,11 @@ func (a *App) handleViewIterationHeader(ctx context.Context, req *gatewayplugin.
 		}
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to load iteration header", nil)
 	}
+	waiting, err := a.waiting(ctx, st, in.IterationID)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what waits for you", nil)
+	}
+	summary.WaitingHumanCount = len(waiting[in.IterationID])
 	latestSeq, err := st.LatestEventSeq(ctx)
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to read event cursor", nil)

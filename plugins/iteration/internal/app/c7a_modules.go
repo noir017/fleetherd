@@ -15,6 +15,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 func init() {
@@ -41,7 +42,8 @@ func registerC7aModules(r *Registry, a *App) {
 		gatewayplugin.CapabilityAgentsHealth,
 	)
 	r.RegisterEventHandler("c7a.limits.agents", gatewayplugin.EventSourceGatewayAgents, OrderEventPrimary, a.handleC7aAgentEvent)
-	r.RegisterEventHandler("c7a.limits.topics", gatewayplugin.EventSourceGatewayTopics, OrderEventPrimary+30, a.handleC7aTopicEvent)
+	// First of all: every turn of every role is entered here and nowhere else, and the others read the sum.
+	r.RegisterEventHandler("c7a.limits.topics", gatewayplugin.EventSourceGatewayTopics, OrderEventPrimary-40, a.handleC7aTopicEvent)
 	r.RegisterEventHandler("c7a.limits.triggers", gatewayplugin.TriggersEventSource, OrderEventPrimary+10, a.handleC7aTriggerEvent)
 
 	r.RegisterStartup("c7a.limits.register-gates", OrderStartupReconcile+50, a.startupC7aLimits)
@@ -182,21 +184,23 @@ func (a *App) handleC7aAgentEvent(ctx context.Context, ev gatewayplugin.PluginEv
 }
 
 func (a *App) handleC7aTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
-	if ev.Type != gatewayplugin.EventTopicTurnEnded {
+	turn, ok := topicsclient.EndedTurn(ev)
+	if !ok {
 		return false, nil
-	}
-	var turn gatewayplugin.TopicTurnRecord
-	if err := json.Unmarshal(ev.Data, &turn); err != nil {
-		return false, nil
-	}
-	if strings.TrimSpace(turn.TopicID) == "" {
-		turn.TopicID = ev.Object
 	}
 	mgr, err := a.LimitsManager()
 	if err != nil {
 		return false, err
 	}
 	return mgr.HandleTopicTurnEnded(ctx, turn)
+}
+
+func (a *App) countTurn(ctx context.Context, turn gatewayplugin.TopicTurnRecord) {
+	mgr, err := a.LimitsManager()
+	if err == nil {
+		_, err = mgr.HandleTopicTurnEnded(ctx, turn)
+	}
+	a.logSweepError("usage", err)
 }
 
 func (a *App) handleC7aTriggerEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {

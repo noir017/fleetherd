@@ -1,3 +1,4 @@
+import { waitReasonText } from '../../core/wait-reason.js';
 import type { UiBadgeTone } from 'fleetherd-webview-sdk';
 import type { BoardColumnId, ConfirmationTrigger } from '../../core/board-state.js';
 
@@ -74,6 +75,8 @@ export function waitingKindLabel(kind: string | undefined, t: TranslateFn): stri
       return t('board.waitingAccept');
     case 'plan_approval':
       return t('board.waitingPlanApproval');
+    case 'landing':
+      return t('board.waitingLanding');
     case 'reopened':
       return t('board.waitingReopened');
     default:
@@ -83,7 +86,7 @@ export function waitingKindLabel(kind: string | undefined, t: TranslateFn): stri
 
 export function triggerLabel(trigger: ConfirmationTrigger, t: TranslateFn): string {
   if (trigger.detail && trigger.detail.trim()) {
-    return trigger.detail.trim();
+    return waitReasonText(trigger.detail, t);
   }
   switch (trigger.code) {
     case 'manual_mark':

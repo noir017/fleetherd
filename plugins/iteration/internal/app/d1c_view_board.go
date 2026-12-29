@@ -15,7 +15,9 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/lifecycle"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/reconcile"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -61,15 +63,22 @@ var boardColumnOrder = []boardColumnID{
 	boardColDone,
 }
 
-func classifyTaskBoardColumn(status domain.TaskStatus) boardColumnID {
+// classifyTaskBoardColumn puts a task where the person looks for it. waits is whether it is waiting for them: a result
+// that is being landed reads pending_accept too.
+func classifyTaskBoardColumn(status domain.TaskStatus, waits bool) boardColumnID {
 	switch status {
-	case domain.TaskPendingAccept, domain.TaskPendingApproval, domain.TaskReopened:
+	case domain.TaskPendingApproval:
+		return boardColWaitingHuman
+	case domain.TaskPendingAccept:
+		if !waits {
+			return boardColVerifying
+		}
 		return boardColWaitingHuman
 	case domain.TaskRunning:
 		return boardColRunning
 	case domain.TaskVerifying:
 		return boardColVerifying
-	case domain.TaskQueued:
+	case domain.TaskQueued, domain.TaskReopened:
 		return boardColQueued
 	case domain.TaskBlocked, domain.TaskFailed:
 		return boardColBlocked
@@ -81,13 +90,15 @@ func classifyTaskBoardColumn(status domain.TaskStatus) boardColumnID {
 }
 
 type boardLimitNotice struct {
-	Kind      string   `json:"kind"` // paused_scheduling | paused_immediate | schedule_window | daily_token_limit | agent_quota | all_agents_unavailable
-	Reason    string   `json:"reason,omitempty"`
-	ResumeAt  int64    `json:"resumeAt,omitempty"`
-	Agents    []string `json:"agents,omitempty"`
-	Scope     string   `json:"scope,omitempty"` // worker | manager | all
-	Used      int64    `json:"used,omitempty"`
-	Limit     int64    `json:"limit,omitempty"`
+	Kind     string   `json:"kind"` // paused_scheduling | paused_immediate | schedule_window | daily_token_limit | agent_quota | all_agents_unavailable
+	Reason   string   `json:"reason,omitempty"`
+	ResumeAt int64    `json:"resumeAt,omitempty"`
+	Agents   []string `json:"agents,omitempty"`
+	Scope    string   `json:"scope,omitempty"` // worker | manager | all
+	Used     int64    `json:"used,omitempty"`
+	Limit    int64    `json:"limit,omitempty"`
+
+	Hold *landingHoldView `json:"hold,omitempty"`
 }
 
 type boardLifecycleView struct {
@@ -242,7 +253,11 @@ func computeWaitingInfo(
 	task domain.Task,
 	accBrief store.BoardTaskAcceptanceBrief,
 	override store.TaskAcceptanceOverride,
+	waits bool,
 ) (kind, summary string, triggers []acceptance.ConfirmationTrigger) {
+	if task.Status == domain.TaskPendingAccept && !waits {
+		return "landing", "", nil
+	}
 	if accBrief.TriggersJSON != "" {
 		_ = json.Unmarshal([]byte(accBrief.TriggersJSON), &triggers)
 	}
@@ -357,6 +372,10 @@ func (a *App) computeBoardLimits(
 		})
 	}
 
+	if hold, held, err := st.GetActiveLandingFallbackHold(ctx, summary.ID); err == nil && held && summary.Status != domain.IterationTerminated {
+		notices = append(notices, boardLimitNotice{Kind: "landing_hold", Hold: landingHoldFrom(hold)})
+	}
+
 	nextDayUTC := func(dayKey string) int64 {
 		t, err := time.Parse("2006-01-02", dayKey)
 		if err != nil {
@@ -365,13 +384,54 @@ func (a *App) computeBoardLimits(
 		return t.UTC().Add(24 * time.Hour).UnixMilli()
 	}
 
+	nowTime := time.UnixMilli(nowMs)
+	limitLoc := time.UTC
+	if rl, rlFound, rlErr := st.GetRunLimits(ctx, summary.ID); rlErr == nil && rlFound {
+		if loc, tzName, tErr := limits.ValidateTimezone(rl.Timezone); tErr == nil {
+			limitLoc = loc
+			var windows []limits.TimeWindow
+			if strings.TrimSpace(rl.WindowsJSON) != "" && rl.WindowsJSON != "[]" {
+				_ = json.Unmarshal([]byte(rl.WindowsJSON), &windows)
+			}
+			if len(windows) > 0 && !limits.InWindows(nowTime, windows, loc) {
+				var resumeAt int64
+				if nextOpen, ok := limits.NextWindowOpen(nowTime, windows, loc); ok {
+					resumeAt = nextOpen.UnixMilli()
+				}
+				notices = append(notices, boardLimitNotice{
+					Kind:     "outside_time_window",
+					Reason:   tzName,
+					ResumeAt: resumeAt,
+				})
+			}
+		}
+		if rl.DeadlineAt > 0 && nowMs >= rl.DeadlineAt {
+			notices = append(notices, boardLimitNotice{
+				Kind:     "deadline_reached",
+				ResumeAt: rl.DeadlineAt,
+			})
+		}
+		if rl.MaxTasks > 0 && (summary.DoneCount >= rl.MaxTasks || rl.LastBlockCode == limits.CodeTaskLimitReached) {
+			notices = append(notices, boardLimitNotice{
+				Kind:  "max_tasks_reached",
+				Used:  int64(summary.DoneCount),
+				Limit: int64(rl.MaxTasks),
+			})
+		}
+	}
+
+	nextMidnightMs := limits.NextLocalMidnight(nowTime, limitLoc).UnixMilli()
+	if nextMidnightMs <= 0 {
+		nextMidnightMs = nextDayUTC(summary.TodayUsage.DayKey)
+	}
+
 	if summary.TodayUsage.WorkerDailyLimit > 0 && summary.TodayUsage.WorkerTokens >= summary.TodayUsage.WorkerDailyLimit {
 		notices = append(notices, boardLimitNotice{
 			Kind:     "daily_token_limit",
 			Scope:    "worker",
 			Used:     summary.TodayUsage.WorkerTokens,
 			Limit:    summary.TodayUsage.WorkerDailyLimit,
-			ResumeAt: nextDayUTC(summary.TodayUsage.DayKey),
+			ResumeAt: nextMidnightMs,
 		})
 	}
 	if summary.TodayUsage.ManagerDailyLimit > 0 && summary.TodayUsage.ManagerTokens >= summary.TodayUsage.ManagerDailyLimit {
@@ -380,7 +440,7 @@ func (a *App) computeBoardLimits(
 			Scope:    "manager",
 			Used:     summary.TodayUsage.ManagerTokens,
 			Limit:    summary.TodayUsage.ManagerDailyLimit,
-			ResumeAt: nextDayUTC(summary.TodayUsage.DayKey),
+			ResumeAt: nextMidnightMs,
 		})
 	}
 
@@ -409,7 +469,7 @@ func (a *App) computeBoardLimits(
 				availableCount := 0
 				for _, agentID := range workerIDs {
 					h, ok := healthByID[agentID]
-					if !ok || h.Status == "" || h.Status == "healthy" {
+					if !ok || h.Status == "" || h.Status == string(roles.AgentAvailable) || h.Status == "healthy" {
 						availableCount++
 						continue
 					}
@@ -417,11 +477,11 @@ func (a *App) computeBoardLimits(
 					if resumeAt == 0 || (h.NextCheckAt > 0 && h.NextCheckAt < resumeAt) {
 						resumeAt = h.NextCheckAt
 					}
-					if resumeAt > 0 && resumeAt <= nowMs && h.Status != "unavailable" {
+					if resumeAt > 0 && resumeAt <= nowMs && h.Status != string(roles.AgentUnavailable) {
 						availableCount++
 						continue
 					}
-					if h.FailureCategory == "agent_quota" || strings.Contains(strings.ToLower(h.Reason), "quota") {
+					if h.Status == string(roles.AgentQuotaExhausted) || h.FailureCategory == "agent_quota" || strings.Contains(strings.ToLower(h.Reason), "quota") {
 						quotaAgents = append(quotaAgents, agentID)
 						if resumeAt > 0 && (earliestQuotaResume == 0 || resumeAt < earliestQuotaResume) {
 							earliestQuotaResume = resumeAt
@@ -513,6 +573,12 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to load iteration", nil)
 	}
 
+	waiting, err := a.waiting(ctx, st, in.IterationID)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what waits for you", nil)
+	}
+	summary.WaitingHumanCount = len(waiting[in.IterationID])
+
 	tasks, err := st.ListTasks(ctx, in.IterationID)
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list tasks", nil)
@@ -551,14 +617,15 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 	}
 
 	for _, t := range tasks {
-		col := classifyTaskBoardColumn(t.Status)
+		waits := waiting.task(t.IterationID, t.ID)
+		col := classifyTaskBoardColumn(t.Status, waits)
 		att := attemptBriefs[t.ID]
 		ver := verifyBriefs[t.ID]
 		acc := acceptBriefs[t.ID]
 		ovr := overrides[t.ID]
 
 		canAccept, canReject, canMark, canReorder, canSkip, canReopen := computeTaskCapabilities(summary.Status, t)
-		wKind, wSummary, wTriggers := computeWaitingInfo(t, acc, ovr)
+		wKind, wSummary, wTriggers := computeWaitingInfo(t, acc, ovr, waits)
 
 		changedCount := len(parseStringArrayJSON(gitFiles[t.ID]))
 		if changedCount == 0 {
@@ -894,7 +961,12 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 
 	ovr, _ := st.GetTaskAcceptanceOverride(ctx, in.IterationID, in.TaskID)
 	canAccept, canReject, canMark, canReorder, canSkip, canReopen := computeTaskCapabilities(it.Status, task)
-	wKind, wSummary, wTriggers := computeWaitingInfo(task, latestAccBrief, ovr)
+	waiting, err := a.waiting(ctx, st, in.IterationID)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what waits for you", nil)
+	}
+	waits := waiting.task(in.IterationID, in.TaskID)
+	wKind, wSummary, wTriggers := computeWaitingInfo(task, latestAccBrief, ovr, waits)
 
 	var affectedDownstream []string
 	if edges, eErr := st.ListEdges(ctx, in.IterationID); eErr == nil {
@@ -908,10 +980,11 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 
 	return map[string]any{
 		"task":                task,
-		"column":              classifyTaskBoardColumn(task.Status),
+		"column":              classifyTaskBoardColumn(task.Status, waits),
 		"humanConfirmMarked":  ovr.HumanDecision == store.TaskAcceptHumanRequire,
 		"humanConfirmReason":  ovr.HumanReason,
 		"canAccept":           canAccept,
+		"canAcceptAnyway":     it.Status != domain.IterationTerminated && (task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed) && task.CurrentAttempt > 0,
 		"canReject":           canReject,
 		"canMarkHumanConfirm": canMark,
 		"canReorder":          canReorder,
@@ -960,18 +1033,20 @@ func (a *App) handleViewTaskAccept(ctx context.Context, req *gatewayplugin.ViewC
 		return nil, err
 	}
 	var in struct {
-		IterationID string `json:"iterationId"`
-		TaskID      string `json:"taskId"`
-		Reason      string `json:"reason,omitempty"`
+		IterationID          string `json:"iterationId"`
+		TaskID               string `json:"taskId"`
+		Reason               string `json:"reason,omitempty"`
+		OverrideVerification bool   `json:"overrideVerification,omitempty"`
 	}
 	if err := json.Unmarshal(req.Params, &in); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid ui.iteration.task.accept params", nil)
 	}
 	done, err := a.acceptByHuman(ctx, []acceptance.HumanAcceptRequest{{
-		IterationID: strings.TrimSpace(in.IterationID),
-		TaskID:      strings.TrimSpace(in.TaskID),
-		Actor:       actor,
-		Reason:      strings.TrimSpace(in.Reason),
+		IterationID:          strings.TrimSpace(in.IterationID),
+		TaskID:               strings.TrimSpace(in.TaskID),
+		Actor:                actor,
+		Reason:               strings.TrimSpace(in.Reason),
+		OverrideVerification: in.OverrideVerification,
 	}})
 	if err != nil {
 		return nil, err
@@ -1277,9 +1352,14 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		if uErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, uErr.Error(), nil)
 		}
-		if it.Status == domain.IterationRunning {
-			a.nudge(in.IterationID)
+	}
+	if it.Status == domain.IterationCompleted {
+		if it, err = st.ReopenCompletedIteration(ctx, in.IterationID, actor, "task reopened: "+reason); err != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("reopen the iteration: %v", err), nil)
 		}
+	}
+	if it.Status == domain.IterationRunning {
+		a.nudge(in.IterationID)
 	}
 
 	latestSeq, _ := st.LatestEventSeq(ctx)

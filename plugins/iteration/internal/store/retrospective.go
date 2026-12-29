@@ -397,9 +397,6 @@ type CompleteRetrospectiveInput struct {
 	PlanVersionNo         int
 	PlanStatus            string
 	EscalationReasonsJSON string
-	InputTokens           int64
-	OutputTokens          int64
-	TotalTokens           int64
 	StateDigest           string
 	CompletedCount        int
 	MaxEventSeq           int64
@@ -431,18 +428,12 @@ func (s *Store) CompleteRetrospectiveRun(ctx context.Context, in CompleteRetrosp
 			SET state = ?, report_json = ?, report_markdown = ?, memory_results_json = ?,
 			    rework_analyses_json = ?, plan_changes_json = ?, plan_version_no = ?,
 			    plan_status = ?, escalation_reasons_json = ?,
-			    input_tokens = CASE WHEN ? > 0 THEN ? ELSE input_tokens END,
-			    output_tokens = CASE WHEN ? > 0 THEN ? ELSE output_tokens END,
-			    total_tokens = CASE WHEN ? > 0 THEN ? ELSE total_tokens END,
 			    finished_at = ?
 			WHERE iteration_id = ? AND run_no = ?
 		`,
 			string(RetroRunCompleted), in.ReportJSON, in.ReportMarkdown, in.MemoryResultsJSON,
 			in.ReworkAnalysesJSON, in.PlanChangesJSON, in.PlanVersionNo,
 			in.PlanStatus, in.EscalationReasonsJSON,
-			in.InputTokens, in.InputTokens,
-			in.OutputTokens, in.OutputTokens,
-			in.TotalTokens, in.TotalTokens,
 			now, in.IterationID, in.RunNo,
 		)
 		if err != nil {
@@ -529,18 +520,12 @@ func (s *Store) UpdateRetrospectiveRunPlanStatus(ctx context.Context, iterationI
 	return updated, err
 }
 
-func (s *Store) RecordRetrospectiveRunTokens(ctx context.Context, iterationID string, runNo int, inTok, outTok, totalTok int64) error {
-	if totalTok == 0 {
-		totalTok = inTok + outTok
-	}
-	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-			UPDATE retrospective_runs
-			SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, total_tokens = total_tokens + ?
-			WHERE iteration_id = ? AND run_no = ?
-		`, inTok, outTok, totalTok, iterationID, runNo)
-		return err
-	})
+// SetRetrospectiveRunTokens keeps what a retrospective used with it, to be shown; the ledger is what counts.
+func (s *Store) SetRetrospectiveRunTokens(ctx context.Context, iterationID string, runNo int, in, out, total int64) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE retrospective_runs SET input_tokens = ?, output_tokens = ?, total_tokens = ? WHERE iteration_id = ? AND run_no = ?
+	`, in, out, total, iterationID, runNo)
+	return err
 }
 
 const selectRetrospectiveRunSQL = `
@@ -860,13 +845,13 @@ func (s *Store) ListRunningIterations(ctx context.Context) ([]domain.Iteration, 
 // ApplyRetrospectivePlanMutation updates tasks, edges, and optionally direction atomically
 // after a plan version has been approved (auto or human).
 type RetrospectivePlanMutation struct {
-	IterationID string
-	Direction   string
-	CancelIDs   []string
-	UpsertTasks []domain.Task
+	IterationID  string
+	Direction    string
+	CancelIDs    []string
+	UpsertTasks  []domain.Task
 	ReplaceEdges []domain.TaskEdge
-	Actor       string
-	EventID     string
+	Actor        string
+	EventID      string
 }
 
 func (s *Store) ApplyRetrospectivePlanMutation(ctx context.Context, m RetrospectivePlanMutation) error {

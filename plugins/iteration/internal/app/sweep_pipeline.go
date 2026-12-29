@@ -68,6 +68,9 @@ func (a *App) nudgeTask(iterationID, taskID string) {
 		return
 	}
 	a.background().do("task:"+iterationID+"/"+taskID, func(ctx context.Context) {
+		if a.background().held(iterationID) {
+			return // the sweep comes back to it
+		}
 		coord, err := a.ReconcileCoordinator()
 		if err != nil {
 			return
@@ -99,6 +102,9 @@ func (a *App) recoverLandings() {
 		_, err = mgr.Recover(ctx)
 		a.logSweepError("landings", err)
 		a.reclaimLanded()
+		if arts, err := a.artifactManager(); err == nil {
+			a.logSweepError("snapshots", arts.DropStaleSnapshots(ctx))
+		}
 	})
 }
 

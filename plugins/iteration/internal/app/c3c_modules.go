@@ -157,8 +157,7 @@ func (a *App) checkIterationScopeGrant(ctx context.Context, st *store.Store, ite
 	resolved := st.ResolveIterationGrant(ctx, iterID, "", "", "work")
 	if resolved.GrantID != "" {
 		if getter := a.scopeGrantGetter(); getter != nil {
-			gRes, gErr := getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: resolved.GrantID})
-			if gErr != nil || gRes.Grant.RevokedAt > 0 {
+			if grantGone(getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: resolved.GrantID})) {
 				_, _ = st.ClearIterationGrantID(ctx, iterID, resolved.GrantID)
 				// Fall through to see if a newer active grant exists for this scope.
 			} else {
@@ -172,7 +171,7 @@ func (a *App) checkIterationScopeGrant(ctx context.Context, st *store.Store, ite
 	if ev, ok := a.pendingGrantBuf().consume(iterID); ok && !ev.Revoked && ev.GrantID != "" {
 		_ = st.SyncIterationGrantID(ctx, iterID, ev.GrantID, iterID)
 		if getter := a.scopeGrantGetter(); getter != nil {
-			if gRes, gErr := getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: ev.GrantID}); gErr == nil && gRes.Grant.RevokedAt == 0 {
+			if !grantGone(getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: ev.GrantID})) {
 				return ev.GrantID, "", true
 			}
 			_, _ = st.ClearIterationGrantID(ctx, iterID, ev.GrantID)
@@ -205,6 +204,15 @@ func (a *App) checkIterationScopeGrant(ctx context.Context, st *store.Store, ite
 		}
 	}
 	return "", "scope_grant_missing", false
+}
+
+// grantGone reads the gateway's answer about a grant. No answer, as when it is being restarted, says nothing.
+func grantGone(res gatewayplugin.GetScopeGrantResult, err error) bool {
+	var rpcErr *gatewayplugin.RPCError
+	if errors.As(err, &rpcErr) {
+		return strings.Contains(string(rpcErr.Data), "grant_not_found")
+	}
+	return err == nil && res.Grant.RevokedAt > 0
 }
 
 // replayPendingGrantEvent consumes any buffered early grant.approved event for iterID,

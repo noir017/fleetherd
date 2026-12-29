@@ -37,12 +37,12 @@ type d2aScheduleRuleInput struct {
 }
 
 type d2aScheduleRulePreview struct {
-	ID        string           `json:"id"`
-	Valid     bool             `json:"valid"`
-	Timezone  string           `json:"timezone"`
-	NextRuns  []d2aScheduleRun `json:"nextRuns"`
-	Error     string           `json:"error,omitempty"`
-	ErrorZh   string           `json:"errorZh,omitempty"`
+	ID       string           `json:"id"`
+	Valid    bool             `json:"valid"`
+	Timezone string           `json:"timezone"`
+	NextRuns []d2aScheduleRun `json:"nextRuns"`
+	Error    string           `json:"error,omitempty"`
+	ErrorZh  string           `json:"errorZh,omitempty"`
 }
 
 type d2aCreateDraftInput struct {
@@ -61,14 +61,14 @@ type d2aCreateDraftInput struct {
 }
 
 type d2aTemplateOption struct {
-	ID                    string                   `json:"id"`
-	Enabled               bool                     `json:"enabled"`
-	ComingSoon            bool                     `json:"comingSoon"`
-	RequiresManager       bool                     `json:"requiresManager"`
-	Sources               runprofile.SourcesConfig `json:"sources"`
-	Stop                  runprofile.StopConfig    `json:"stop"`
-	Limits                limits.Config            `json:"limits"`
-	EditableFields        []string                 `json:"editableFields"`
+	ID              string                   `json:"id"`
+	Enabled         bool                     `json:"enabled"`
+	ComingSoon      bool                     `json:"comingSoon"`
+	RequiresManager bool                     `json:"requiresManager"`
+	Sources         runprofile.SourcesConfig `json:"sources"`
+	Stop            runprofile.StopConfig    `json:"stop"`
+	Limits          limits.Config            `json:"limits"`
+	EditableFields  []string                 `json:"editableFields"`
 }
 
 type d2aPreviewResult struct {
@@ -903,6 +903,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 	if err != nil {
 		return nil, err
 	}
+	parentTopicID := a.ensureIterationPrimaryTopic(ctx, iterID, preview.Summary.Title, preview.Summary.Directory, roleCfg, agentIDs)
 	dispatchCfg := store.DispatchConfig{
 		IterationID:       iterID,
 		Host:              preview.Summary.Host,
@@ -910,6 +911,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		RepoRoot:          preview.Summary.Directory,
 		BaseRef:           preview.Summary.TargetBranch,
 		UseWorktree:       preview.Summary.WorkspaceMode == d1bWorkspaceWorktree,
+		ParentTopicID:     parentTopicID,
 		GrantID:           grantRes.Grant.GrantID,
 		ScopeID:           iterID,
 		Purpose:           "work",
@@ -948,14 +950,14 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 	})
 
 	return map[string]any{
-		"iterationId":     updated.ID,
-		"grantId":         grantRes.Grant.GrantID,
-		"status":          string(updated.Status),
-		"template":        preview.Summary.Template,
-		"taskCount":       preview.Summary.TaskCount,
-		"scheduleCount":   scheduleCount,
-		"warnings":        preview.Warnings,
-		"revision":        a.viewHub().Revision(),
-		"latestSeq":       latestSeq,
+		"iterationId":   updated.ID,
+		"grantId":       grantRes.Grant.GrantID,
+		"status":        string(updated.Status),
+		"template":      preview.Summary.Template,
+		"taskCount":     preview.Summary.TaskCount,
+		"scheduleCount": scheduleCount,
+		"warnings":      preview.Warnings,
+		"revision":      a.viewHub().Revision(),
+		"latestSeq":     latestSeq,
 	}, nil
 }

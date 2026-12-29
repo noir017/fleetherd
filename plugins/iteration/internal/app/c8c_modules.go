@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
-	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -17,6 +15,14 @@ import (
 
 func init() {
 	registerModule("c8c", registerC8cModules)
+	registerHousekeeping("c8c.collapse", func(ctx context.Context, a *App) error {
+		mgr, err := a.NonGitLandingManager()
+		if err != nil {
+			return err
+		}
+		_, err = mgr.SweepDueCollapses(ctx, "")
+		return err
+	})
 }
 
 func registerC8cModules(r *Registry, a *App) {
@@ -33,7 +39,6 @@ func registerC8cModules(r *Registry, a *App) {
 	r.Register("iteration.sessions.collapse.sweep", a.handleSessionCollapseSweep)
 	r.Register("iteration.sessions.collapse.list", a.handleSessionCollapseList)
 	r.RegisterStartup("c8c.landing.init", OrderStartupRecover+20, a.initC8cNonGitLanding)
-	r.RegisterShutdown("c8c.collapse.stop", 110, a.stopC8cCollapseSweeper)
 }
 
 type c8cTopicsAdapter struct {
@@ -50,58 +55,6 @@ func (t c8cTopicsAdapter) CloseTopic(ctx context.Context, params gatewayplugin.C
 
 func (t c8cTopicsAdapter) SetTopicVisibility(ctx context.Context, params gatewayplugin.SetTopicVisibilityParams) (gatewayplugin.SetTopicVisibilityResult, error) {
 	return t.plug.SetTopicVisibility(ctx, params)
-}
-
-type collapseSweeper struct {
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-}
-
-func (s *collapseSweeper) start(fn func(context.Context)) {
-	s.mu.Lock()
-	if s.cancel != nil {
-		s.mu.Unlock()
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
-	s.wg.Add(1)
-	s.mu.Unlock()
-
-	go func() {
-		defer s.wg.Done()
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				sweepCtx, sweepCancel := context.WithTimeout(ctx, 10*time.Second)
-				fn(sweepCtx)
-				sweepCancel()
-			}
-		}
-	}()
-}
-
-func (s *collapseSweeper) stop() {
-	s.mu.Lock()
-	cancel := s.cancel
-	s.cancel = nil
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
-		s.wg.Wait()
-	}
-}
-
-func (a *App) collapseSweeper() *collapseSweeper {
-	if v, ok := a.service("c8c.collapse_sweeper"); ok {
-		return v.(*collapseSweeper)
-	}
-	return a.setService("c8c.collapse_sweeper", &collapseSweeper{}).(*collapseSweeper)
 }
 
 func mapC8cError(err error) error {
@@ -170,27 +123,13 @@ func (a *App) attachNonGitLandingHooks(mgr *nongitlanding.Manager) {
 	acceptMgr.RegisterDecisionListener(nongitlanding.DecisionListenerName, mgr.HandleAcceptanceDecision)
 }
 
-func (a *App) initC8cNonGitLanding(ctx context.Context, p *gatewayplugin.Plugin) error {
+func (a *App) initC8cNonGitLanding(ctx context.Context, _ *gatewayplugin.Plugin) error {
 	mgr, err := a.NonGitLandingManager()
 	if err != nil {
 		return err
 	}
 	if _, err := mgr.SweepDueCollapses(ctx, ""); err != nil {
 		_, _ = fmt.Fprintf(a.logger, "[iteration] c8c startup collapse sweep warning: %v\n", err)
-	}
-	if p != nil {
-		a.collapseSweeper().start(func(sweepCtx context.Context) {
-			if _, serr := mgr.SweepDueCollapses(sweepCtx, ""); serr != nil {
-				_, _ = fmt.Fprintf(a.logger, "[iteration] c8c collapse sweep warning: %v\n", serr)
-			}
-		})
-	}
-	return nil
-}
-
-func (a *App) stopC8cCollapseSweeper(_ context.Context) error {
-	if v, ok := a.service("c8c.collapse_sweeper"); ok {
-		v.(*collapseSweeper).stop()
 	}
 	return nil
 }

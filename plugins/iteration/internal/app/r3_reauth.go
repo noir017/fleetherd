@@ -9,9 +9,7 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
-	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
@@ -82,20 +80,7 @@ func (a *App) buildReauthorizeGrantParams(
 		)
 	}
 
-	purposes := []string{"work"}
-	if hasReviewer || it.VerificationMode != domain.VerifyNone {
-		purposes = append(purposes, "verify")
-	}
-	if hasManager {
-		purposes = append(purposes, "plan", "retrospect")
-	} else if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
-		if prof, pErr := rpMgr.GetProfile(ctx, iterID); pErr == nil {
-			if prof.Sources.GoalDecompose || prof.Sources.Explore || prof.Stop.WhenGoalAchieved {
-				purposes = append(purposes, "plan", "retrospect")
-			}
-		}
-	}
-	purposes = sortedUnique(purposes)
+	purposes := domain.StartupGrantPurposes(hasReviewer || it.VerificationMode != domain.VerifyNone, hasManager)
 
 	cmds := loadLandingCommands(ctx, st, iterID)
 	summary := d1bPreviewSummary{
@@ -124,107 +109,45 @@ func (a *App) buildReauthorizeGrantParams(
 	return grantParams, nil
 }
 
-func isGrantRevokedWaitReason(waitReason string) bool {
-	lower := strings.ToLower(strings.TrimSpace(waitReason))
-	if lower == "" {
-		return false
-	}
-	return strings.Contains(lower, "revoked") ||
-		strings.Contains(lower, "grant_revoked") ||
-		strings.Contains(lower, "scope_grant")
-}
-
-// recoverTasksAfterGrantApproved retries tasks whose landing was blocked by a
-// revoked startup grant so they can land cleanly once re-authorized.
-func (a *App) recoverTasksAfterGrantApproved(ctx context.Context, iterID, actor string) int {
-	st, err := a.Store()
-	if err != nil {
-		return 0
-	}
-	tasks, err := st.ListTasks(ctx, iterID)
-	if err != nil {
-		return 0
-	}
-	accMgr, accErr := a.AcceptanceManager()
-	if accErr != nil || accMgr == nil {
-		return 0
-	}
-	recovered := 0
-	for _, t := range tasks {
-		if t.Status != domain.TaskPendingAccept {
-			continue
-		}
-		if !strings.HasPrefix(t.WaitReason, "landing_failed:") || !isGrantRevokedWaitReason(t.WaitReason) {
-			continue
-		}
-		if t.CurrentAttempt <= 0 {
-			continue
-		}
-		evID := fmt.Sprintf("r3:reauth:accept:%s:%s:%d", iterID, t.ID, time.Now().UnixMilli())
-		res, pErr := accMgr.ProcessTask(ctx, acceptance.ProcessRequest{
-			IterationID: iterID,
-			TaskID:      t.ID,
-			EventID:     evID,
-		})
-		if pErr == nil && res != nil && res.Task.Status == domain.TaskAccepted {
-			recovered++
-		}
-	}
-	return recovered
-}
-
+// listGrantReauthDecisions lists the iterations nothing can start in because their
+// startup authorization is missing or was taken back. Summary is the denial code.
 func (a *App) listGrantReauthDecisions(ctx context.Context, st *store.Store, filterIterID string) []store.PendingDecisionRow {
-	var iters []domain.Iteration
-	if filterIterID != "" {
-		it, err := st.GetIteration(ctx, filterIterID)
-		if err != nil {
-			return nil
-		}
-		iters = []domain.Iteration{it}
-	} else {
-		if list, err := st.ListRunningIterations(ctx); err == nil {
-			iters = append(iters, list...)
-		}
-		for _, status := range []domain.IterationStatus{domain.IterationPausedScheduling, domain.IterationPausedImmediate} {
-			if ids, err := st.ListIterationIDsByStatus(ctx, status); err == nil {
-				for _, id := range ids {
-					if it, gErr := st.GetIteration(ctx, id); gErr == nil {
-						iters = append(iters, it)
-					}
-				}
-			}
-		}
+	if a.scopeGrantsLister() == nil && a.scopeGrantGetter() == nil {
+		return nil
 	}
 	var out []store.PendingDecisionRow
-	for _, it := range iters {
-		if it.Status != domain.IterationRunning &&
-			it.Status != domain.IterationPausedScheduling &&
-			it.Status != domain.IterationPausedImmediate {
+	for _, status := range []domain.IterationStatus{
+		domain.IterationRunning,
+		domain.IterationPausedScheduling,
+		domain.IterationPausedImmediate,
+	} {
+		ids, err := st.ListIterationIDsByStatus(ctx, status)
+		if err != nil {
 			continue
 		}
-		_, denyCode, hasGrant := a.checkIterationScopeGrant(ctx, st, it.ID)
-		if hasGrant {
-			continue
-		}
-		if denyCode != "scope_grant_revoked" {
-			if _, hasDC, dcErr := st.GetDispatchConfig(ctx, it.ID); dcErr != nil || !hasDC {
+		for _, id := range ids {
+			if filterIterID != "" && id != filterIterID {
 				continue
 			}
+			it, err := st.GetIteration(ctx, id)
+			if err != nil {
+				continue
+			}
+			_, denyCode, ok := a.checkIterationScopeGrant(ctx, st, id)
+			if ok {
+				continue
+			}
+			out = append(out, store.PendingDecisionRow{
+				ID:             "grant-reauth:" + id,
+				Kind:           "grant_reauth",
+				IterationID:    id,
+				IterationTitle: it.Title,
+				Summary:        denyCode,
+				CanInline:      true,
+				TargetTab:      "grants",
+				CreatedAt:      it.UpdatedAt,
+			})
 		}
-		summary := "Startup authorization was revoked"
-		if denyCode != "scope_grant_revoked" {
-			summary = "Startup authorization is missing"
-		}
-		out = append(out, store.PendingDecisionRow{
-			ID:             "grant-reauth:" + it.ID,
-			Kind:           "grant_reauth",
-			IterationID:    it.ID,
-			IterationTitle: it.Title,
-			Summary:        summary,
-			CanInline:      true,
-			TargetTab:      "grants",
-			CreatedAt:      it.UpdatedAt,
-		})
 	}
 	return out
 }
@@ -274,18 +197,7 @@ func (a *App) handleUIIterationGrantsReauthorize(ctx context.Context, req *gatew
 		PayloadJSON: string(payload),
 	})
 
-	recovered := a.recoverTasksAfterGrantApproved(ctx, iterID, actor)
-
-	dispatched := 0
-	if schedMgr, sErr := a.SchedulerManager(); sErr == nil && schedMgr != nil {
-		if wakeRes, wErr := schedMgr.Wake(ctx, scheduler.WakeRequest{
-			IterationID: iterID,
-			Reason:      "grant_reauthorized",
-			Actor:       actor,
-		}); wErr == nil {
-			dispatched = len(wakeRes.Dispatched)
-		}
-	}
+	a.nudge(iterID) // what waited for the permission is done now: see recovery.TickRecovery
 
 	a.publishGrantStateChanged(ctx, iterID, "grant.scope.reauthorized")
 
@@ -293,8 +205,6 @@ func (a *App) handleUIIterationGrantsReauthorize(ctx context.Context, req *gatew
 		"iterationId":     iterID,
 		"grantId":         grantID,
 		"reauthorized":    true,
-		"recoveredTasks":  recovered,
-		"dispatchedCount": dispatched,
 		"revision":        a.viewHub().Revision(),
 		"latestSeq":       a.d2cLatestEventSeq(ctx),
 	}, nil

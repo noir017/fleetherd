@@ -319,18 +319,6 @@
             "decisionId": {
               "type": "string",
               "description": "Optional idempotency key for this intervention decision."
-            },
-            "inputTokens": {
-              "type": "integer",
-              "description": "Optional input token count attributed to manager usage."
-            },
-            "outputTokens": {
-              "type": "integer",
-              "description": "Optional output token count attributed to manager usage."
-            },
-            "totalTokens": {
-              "type": "integer",
-              "description": "Optional total token count attributed to manager usage."
             }
           },
           "required": [
@@ -379,18 +367,6 @@
             "planChangesJson": {
               "type": "string",
               "description": "Optional JSON object of plan adjustments routed through plan review: {\"summary\":\"...\",\"direction\":\"...\",\"mergeDuplicates\":[...],\"dropObsolete\":[...],\"reprioritize\":[...],\"addTasks\":[...],\"updateEdges\":[...]}."
-            },
-            "inputTokens": {
-              "type": "integer",
-              "description": "Optional input token count attributed to manager usage."
-            },
-            "outputTokens": {
-              "type": "integer",
-              "description": "Optional output token count attributed to manager usage."
-            },
-            "totalTokens": {
-              "type": "integer",
-              "description": "Optional total token count attributed to manager usage."
             }
           },
           "additionalProperties": false

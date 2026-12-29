@@ -116,6 +116,36 @@ func (s TaskStatus) Valid() bool {
 	}
 }
 
+// AllTaskStatuses returns every valid TaskStatus in canonical order.
+func AllTaskStatuses() []TaskStatus {
+	return []TaskStatus{
+		TaskPendingApproval,
+		TaskQueued,
+		TaskRunning,
+		TaskVerifying,
+		TaskPendingAccept,
+		TaskAccepted,
+		TaskFailed,
+		TaskBlocked,
+		TaskReopened,
+		TaskSkipped,
+		TaskCancelled,
+	}
+}
+
+// TaskStatusNeedsHuman reports whether a task in this status cannot advance
+// without human intervention and therefore must appear in the pending-decisions inbox.
+func TaskStatusNeedsHuman(s TaskStatus) bool {
+	switch s {
+	case TaskPendingApproval, TaskPendingAccept, TaskFailed, TaskBlocked:
+		return true
+	case TaskQueued, TaskRunning, TaskVerifying, TaskReopened, TaskAccepted, TaskSkipped, TaskCancelled:
+		return false
+	default:
+		return false
+	}
+}
+
 type AttemptStatus string
 
 const (
