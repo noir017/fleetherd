@@ -1,0 +1,134 @@
+{
+  "ensureRequest": {
+    "operationId": "op-ensure-main-01",
+    "key": "main",
+    "role": "primary",
+    "agentId": "assistant-a",
+    "platform": "web",
+    "channel": "main",
+    "title": "Workspace Assistant"
+  },
+  "ensureResult": {
+    "topic": {
+      "topicId": "web:t:main:th-100",
+      "key": "main",
+      "role": "primary",
+      "pluginId": "sample-plugin",
+      "agentId": "assistant-a",
+      "platform": "web",
+      "channel": "main",
+      "thread": "th-100",
+      "title": "[assistant-a] Workspace Assistant",
+      "busy": false,
+      "createdAt": 1700000000000
+    },
+    "created": true
+  },
+  "openRequest": {
+    "operationId": "op-open-job-42",
+    "key": "job-42-attempt-1",
+    "agentId": "worker-a",
+    "parentTopicId": "web:t:main:th-100",
+    "model": "model-fast",
+    "effort": "high",
+    "cwd": "/tmp/demo-repo",
+    "title": "Job 42",
+    "prompt": "Run the build check and summarize any errors."
+  },
+  "openResult": {
+    "topic": {
+      "topicId": "web:t:main:th-101",
+      "key": "job-42-attempt-1",
+      "role": "work",
+      "pluginId": "sample-plugin",
+      "agentId": "worker-a",
+      "platform": "web",
+      "channel": "main",
+      "thread": "th-101",
+      "parentTopicId": "web:t:main:th-100",
+      "title": "[worker-a] Job 42",
+      "cwd": "/tmp/demo-repo",
+      "model": "model-fast",
+      "effort": "high",
+      "busy": true,
+      "createdAt": 1700000001000
+    },
+    "created": true,
+    "turn": {
+      "topicId": "web:t:main:th-101",
+      "turnId": "turn-001",
+      "status": "started",
+      "source": "plugin",
+      "agentId": "worker-a",
+      "deduplicated": false
+    }
+  },
+  "sendRequest": {
+    "operationId": "op-send-01",
+    "topicId": "web:t:main:th-100",
+    "inboundId": "inb-001",
+    "agentId": "assistant-a"
+  },
+  "sendResult": {
+    "topicId": "web:t:main:th-100",
+    "turnId": "turn-002",
+    "status": "started",
+    "source": "user",
+    "agentId": "assistant-a",
+    "deduplicated": false
+  },
+  "turnDone": {
+    "turnId": "turn-001",
+    "topicId": "web:t:main:th-101",
+    "agentId": "worker-a",
+    "source": "plugin",
+    "status": "done",
+    "startedAt": 1700000001000,
+    "endedAt": 1700000005000,
+    "reply": "Build check passed with zero errors.",
+    "turnSeq": 1
+  },
+  "turnFailed": {
+    "turnId": "turn-003",
+    "topicId": "web:t:main:th-101",
+    "agentId": "worker-a",
+    "source": "plugin",
+    "status": "failed",
+    "startedAt": 1700000010000,
+    "endedAt": 1700000012000,
+    "error": "upstream rate limit reached",
+    "failureReason": "limit",
+    "turnSeq": 2
+  },
+  "turnStopped": {
+    "turnId": "turn-004",
+    "topicId": "web:t:main:th-101",
+    "agentId": "worker-a",
+    "source": "plugin",
+    "status": "stopped",
+    "startedAt": 1700000020000,
+    "endedAt": 1700000021000,
+    "turnSeq": 3
+  },
+  "inboundEvent": {
+    "inboundId": "inb-001",
+    "topicId": "web:t:main:th-100",
+    "text": "Please summarize today's status.",
+    "sender": "user-1",
+    "platform": "web",
+    "channel": "main",
+    "thread": "th-100",
+    "messageId": "msg-55",
+    "at": 1700000002000,
+    "consumed": false,
+    "source": "user"
+  },
+  "closeRequest": {
+    "operationId": "op-close-42",
+    "topicId": "web:t:main:th-101"
+  },
+  "closeResult": {
+    "topicId": "web:t:main:th-101",
+    "closed": true
+  }
+}

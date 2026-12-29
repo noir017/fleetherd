@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  TOPICS_EVENT_SOURCE,
+  TOPICS_MANAGE_CAPABILITY,
+  TOPICS_METHODS,
+  closeTopic,
+  ensureTopic,
+  getTopic,
+  getTopicTurn,
+  listTopics,
+  openWorkSession,
+  sendTopicMessage,
+  type TopicRpcCaller,
+} from '../src/index.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+const FIXTURE_PATH = path.join(
+  REPO_ROOT,
+  'protocol/gateway-plugins/v1/payloads/topics-manage.json'
+);
+
+test('topics-manage fixture matches TypeScript SDK RPC wrappers', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const responses: Record<string, unknown> = {
+    [TOPICS_METHODS.ensure]: fixture.ensureResult,
+    [TOPICS_METHODS.open]: fixture.openResult,
+    [TOPICS_METHODS.send]: fixture.sendResult,
+    [TOPICS_METHODS.get]: {
+      topic: (fixture.ensureResult as { topic: unknown }).topic,
+      latestTurn: fixture.turnDone,
+      pendingInbound: [fixture.inboundEvent],
+    },
+    [TOPICS_METHODS.list]: {
+      topics: [(fixture.openResult as { topic: unknown }).topic],
+    },
+    [TOPICS_METHODS.getTurn]: {
+      turn: fixture.turnFailed,
+    },
+    [TOPICS_METHODS.close]: fixture.closeResult,
+  };
+
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      return responses[method] as TResult;
+    },
+  };
+
+  assert.equal(TOPICS_MANAGE_CAPABILITY, 'topics.manage');
+  assert.equal(TOPICS_EVENT_SOURCE, 'gateway.topics');
+
+  const ensured = await ensureTopic(caller, fixture.ensureRequest as Parameters<typeof ensureTopic>[1]);
+  assert.equal(ensured.created, true);
+  assert.equal(ensured.topic.role, 'primary');
+
+  const opened = await openWorkSession(caller, fixture.openRequest as Parameters<typeof openWorkSession>[1]);
+  assert.equal(opened.created, true);
+  assert.equal(opened.topic.role, 'work');
+  assert.equal(opened.topic.model, 'model-fast');
+
+  const sent = await sendTopicMessage(caller, fixture.sendRequest as Parameters<typeof sendTopicMessage>[1]);
+  assert.equal(sent.source, 'user');
+  assert.equal(sent.deduplicated, false);
+
+  const got = await getTopic(caller, { topicId: ensured.topic.topicId });
+  assert.equal(got.pendingInbound.length, 1);
+  assert.equal(got.latestTurn?.status, 'done');
+
+  const listed = await listTopics(caller, { role: 'work' });
+  assert.equal(listed.topics.length, 1);
+
+  const turn = await getTopicTurn(caller, { topicId: opened.topic.topicId, turnId: 'turn-003' });
+  assert.equal(turn.turn?.status, 'failed');
+  assert.equal(turn.turn?.failureReason, 'limit');
+
+  const closed = await closeTopic(caller, fixture.closeRequest as Parameters<typeof closeTopic>[1]);
+  assert.equal(closed.closed, true);
+
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    [
+      TOPICS_METHODS.ensure,
+      TOPICS_METHODS.open,
+      TOPICS_METHODS.send,
+      TOPICS_METHODS.get,
+      TOPICS_METHODS.list,
+      TOPICS_METHODS.getTurn,
+      TOPICS_METHODS.close,
+    ]
+  );
+});

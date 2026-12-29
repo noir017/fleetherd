@@ -1,0 +1,242 @@
+import type { RequestOptions } from './plugin.js';
+
+export const TOPICS_MANAGE_CAPABILITY = 'topics.manage' as const;
+export const TOPICS_EVENT_SOURCE = 'gateway.topics' as const;
+
+export const TOPICS_METHODS = {
+  ensure: 'topics.ensure',
+  open: 'topics.open',
+  send: 'topics.send',
+  get: 'topics.get',
+  list: 'topics.list',
+  getTurn: 'topics.turn',
+  close: 'topics.close',
+} as const;
+
+export const TOPIC_EVENT_TYPES = {
+  inbound: 'topic.inbound',
+  opened: 'topic.opened',
+  turnStarted: 'topic.turn.started',
+  turnEnded: 'topic.turn.ended',
+  closed: 'topic.closed',
+} as const;
+
+export type ManagedTopicRole = 'primary' | 'work';
+export type TopicTurnStatus = 'running' | 'done' | 'failed' | 'stopped';
+export type TopicTurnSource = 'user' | 'plugin';
+
+export interface TopicSummary {
+  readonly topicId: string;
+  readonly key: string;
+  readonly role: ManagedTopicRole;
+  readonly pluginId: string;
+  readonly agentId: string;
+  readonly platform?: string;
+  readonly channel?: string;
+  readonly thread?: string;
+  readonly parentTopicId?: string;
+  readonly title?: string;
+  readonly cwd?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly busy: boolean;
+  readonly createdAt: number;
+}
+
+export interface TopicInboundMessage {
+  readonly inboundId: string;
+  readonly topicId: string;
+  readonly text: string;
+  readonly sender: string;
+  readonly platform: string;
+  readonly channel: string;
+  readonly thread?: string;
+  readonly messageId: string;
+  readonly at: number;
+  readonly consumed: boolean;
+  readonly source: 'user';
+}
+
+export interface TopicTurnRecord {
+  readonly turnId: string;
+  readonly topicId: string;
+  readonly agentId: string;
+  readonly source: TopicTurnSource;
+  readonly status: TopicTurnStatus;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly reply?: string;
+  readonly error?: string;
+  readonly failureReason?: string;
+  readonly refused?: string;
+  readonly turnSeq?: number;
+}
+
+export interface EnsureTopicParams {
+  readonly operationId: string;
+  readonly key: string;
+  readonly role?: 'primary';
+  readonly agentId: string;
+  readonly platform?: string;
+  readonly channel?: string;
+  readonly title?: string;
+  readonly cwd?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
+export interface EnsureTopicResult {
+  readonly topic: TopicSummary;
+  readonly created: boolean;
+}
+
+export interface OpenWorkSessionParams {
+  readonly operationId: string;
+  readonly key: string;
+  readonly agentId: string;
+  readonly parentTopicId?: string;
+  readonly platform?: string;
+  readonly channel?: string;
+  readonly title?: string;
+  readonly cwd?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly prompt?: string;
+}
+
+export interface SendTopicMessageResult {
+  readonly topicId: string;
+  readonly turnId: string;
+  readonly status: 'started' | 'joined' | 'queued' | 'deduplicated';
+  readonly source?: TopicTurnSource;
+  readonly agentId?: string;
+  readonly deduplicated: boolean;
+}
+
+export interface OpenWorkSessionResult {
+  readonly topic: TopicSummary;
+  readonly created: boolean;
+  readonly turn?: SendTopicMessageResult | TopicTurnRecord;
+}
+
+export interface SendTopicMessageParams {
+  readonly operationId: string;
+  readonly topicId: string;
+  readonly text?: string;
+  readonly inboundId?: string;
+  readonly agentId?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly queue?: boolean;
+}
+
+export interface GetTopicParams {
+  readonly topicId?: string;
+  readonly key?: string;
+}
+
+export interface GetTopicResult {
+  readonly topic: TopicSummary;
+  readonly latestTurn?: TopicTurnRecord;
+  readonly pendingInbound: readonly TopicInboundMessage[];
+}
+
+export interface ListTopicsParams {
+  readonly role?: ManagedTopicRole;
+  readonly parentTopicId?: string;
+}
+
+export interface ListTopicsResult {
+  readonly topics: readonly TopicSummary[];
+}
+
+export interface GetTopicTurnParams {
+  readonly topicId: string;
+  readonly turnId?: string;
+}
+
+export interface GetTopicTurnResult {
+  readonly turn?: TopicTurnRecord;
+}
+
+export interface CloseTopicParams {
+  readonly operationId: string;
+  readonly topicId: string;
+}
+
+export interface CloseTopicResult {
+  readonly topicId: string;
+  readonly closed: boolean;
+}
+
+export interface TopicRpcCaller {
+  request<TResult = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    options?: RequestOptions
+  ): Promise<TResult>;
+}
+
+function toRecord(obj: object): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+export function ensureTopic(
+  caller: TopicRpcCaller,
+  params: EnsureTopicParams,
+  options?: RequestOptions
+): Promise<EnsureTopicResult> {
+  return caller.request<EnsureTopicResult>(TOPICS_METHODS.ensure, toRecord(params), options);
+}
+
+export function openWorkSession(
+  caller: TopicRpcCaller,
+  params: OpenWorkSessionParams,
+  options?: RequestOptions
+): Promise<OpenWorkSessionResult> {
+  return caller.request<OpenWorkSessionResult>(TOPICS_METHODS.open, toRecord(params), options);
+}
+
+export function sendTopicMessage(
+  caller: TopicRpcCaller,
+  params: SendTopicMessageParams,
+  options?: RequestOptions
+): Promise<SendTopicMessageResult> {
+  return caller.request<SendTopicMessageResult>(TOPICS_METHODS.send, toRecord(params), options);
+}
+
+export function getTopic(
+  caller: TopicRpcCaller,
+  params: GetTopicParams,
+  options?: RequestOptions
+): Promise<GetTopicResult> {
+  return caller.request<GetTopicResult>(TOPICS_METHODS.get, toRecord(params), options);
+}
+
+export function listTopics(
+  caller: TopicRpcCaller,
+  params: ListTopicsParams = {},
+  options?: RequestOptions
+): Promise<ListTopicsResult> {
+  return caller.request<ListTopicsResult>(TOPICS_METHODS.list, toRecord(params), options);
+}
+
+export function getTopicTurn(
+  caller: TopicRpcCaller,
+  params: GetTopicTurnParams,
+  options?: RequestOptions
+): Promise<GetTopicTurnResult> {
+  return caller.request<GetTopicTurnResult>(TOPICS_METHODS.getTurn, toRecord(params), options);
+}
+
+export function closeTopic(
+  caller: TopicRpcCaller,
+  params: CloseTopicParams,
+  options?: RequestOptions
+): Promise<CloseTopicResult> {
+  return caller.request<CloseTopicResult>(TOPICS_METHODS.close, toRecord(params), options);
+}

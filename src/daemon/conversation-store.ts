@@ -79,6 +79,17 @@ function writeOnExit(store: ConversationStore): void {
 }
 
 /** One conversation's persisted state. */
+export type ManagedTopicRole = 'primary' | 'work';
+
+/** Ownership metadata for a conversation managed by a gateway plugin (B02). */
+export interface ManagedTopicRecord {
+  readonly pluginId: string;
+  readonly key: string;
+  readonly role: ManagedTopicRole;
+  readonly parentTopicId?: string;
+  readonly createdAt: number;
+}
+
 export interface ConversationRecord {
   /** The agent currently bound to this conversation. */
   agent: string;
@@ -148,6 +159,8 @@ export interface ConversationRecord {
    */
   model?: string;
   effort?: string;
+  /** Gateway-plugin ownership metadata; absent for ordinary conversations. */
+  managed?: ManagedTopicRecord;
 }
 
 export class ConversationStore {
@@ -417,6 +430,70 @@ export class ConversationStore {
     return [...this.map.entries()];
   }
 
+  /** Snapshot of one conversation's persisted record, if present. */
+  recordOf(key: string): ConversationRecord | undefined {
+    return this.map.get(key);
+  }
+
+  /** Ownership metadata for a plugin-managed conversation, if present. */
+  managedOf(key: string): ManagedTopicRecord | undefined {
+    return this.map.get(key)?.managed;
+  }
+
+  /**
+   * Persist plugin ownership on a conversation. Refuses to overwrite an ordinary conversation or a
+   * conversation owned by a different plugin. Written immediately so restarts never lose ownership.
+   */
+  setManaged(
+    key: string,
+    agentId: string,
+    managed: ManagedTopicRecord,
+    lane?: ConversationRecord['lane']
+  ): boolean {
+    const existing = this.map.get(key);
+    if (existing) {
+      if (!existing.managed || existing.managed.pluginId !== managed.pluginId) {
+        return false;
+      }
+      existing.agent = agentId;
+      existing.managed = managed;
+      if (lane) existing.lane = lane;
+    } else {
+      this.map.set(key, {
+        agent: agentId,
+        agentSessions: {},
+        managed,
+        ...(lane ? { lane } : {}),
+      });
+    }
+    this.write();
+    return true;
+  }
+
+  /** Locate a persisted managed conversation by `(pluginId, key)`. */
+  findManaged(
+    pluginId: string,
+    managedKey: string
+  ): { conversationId: string; record: ConversationRecord } | undefined {
+    for (const [conversationId, record] of this.map.entries()) {
+      if (record.managed?.pluginId === pluginId && record.managed.key === managedKey) {
+        return { conversationId, record };
+      }
+    }
+    return undefined;
+  }
+
+  /** List persisted managed conversations, optionally filtered to one owning plugin. */
+  listManaged(pluginId?: string): Array<{ conversationId: string; record: ConversationRecord }> {
+    const out: Array<{ conversationId: string; record: ConversationRecord }> = [];
+    for (const [conversationId, record] of this.map.entries()) {
+      if (!record.managed) continue;
+      if (pluginId !== undefined && record.managed.pluginId !== pluginId) continue;
+      out.push({ conversationId, record });
+    }
+    return out;
+  }
+
   /**
    * Forget a conversation entirely — every agent's session id AND the binding.
    *
@@ -494,6 +571,7 @@ function toRecord(v: unknown): ConversationRecord | null {
     generation?: unknown;
     model?: unknown;
     effort?: unknown;
+    managed?: unknown;
   };
   if (typeof o.agent !== 'string' || !o.agent) return null;
   const sessions: Record<string, string> = {};
@@ -516,6 +594,31 @@ function toRecord(v: unknown): ConversationRecord | null {
     ...(typeof o.inFlight === 'number' && Number.isFinite(o.inFlight) ? { inFlight: o.inFlight } : {}),
     ...generationField(o.generation),
     ...choiceFields(o.model, o.effort),
+    ...managedField(o.managed),
+  };
+}
+
+function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
+  if (!v || typeof v !== 'object') return {};
+  const o = v as {
+    pluginId?: unknown;
+    key?: unknown;
+    role?: unknown;
+    parentTopicId?: unknown;
+    createdAt?: unknown;
+  };
+  if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
+  if (typeof o.key !== 'string' || !o.key) return {};
+  if (o.role !== 'primary' && o.role !== 'work') return {};
+  if (typeof o.createdAt !== 'number' || !Number.isFinite(o.createdAt)) return {};
+  return {
+    managed: {
+      pluginId: o.pluginId,
+      key: o.key,
+      role: o.role,
+      ...(typeof o.parentTopicId === 'string' && o.parentTopicId ? { parentTopicId: o.parentTopicId } : {}),
+      createdAt: o.createdAt,
+    },
   };
 }
 
