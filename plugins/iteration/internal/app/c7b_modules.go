@@ -112,6 +112,23 @@ func (a *App) RunProfileManager() (*runprofile.Manager, error) {
 	return a.setService("c7b.runprofile", mgr).(*runprofile.Manager), nil
 }
 
+func humanStopReasonZh(reason string) string {
+	switch strings.TrimSpace(reason) {
+	case runprofile.StopReasonQueueDrained:
+		return "队列任务已全部完成"
+	case runprofile.StopReasonGoalAchieved:
+		return "已达成目标"
+	case runprofile.StopReasonExploreExhausted:
+		return "探索未发现更多可做事项"
+	case runprofile.StopReasonDeadlineReached:
+		return "已到截止时间"
+	case runprofile.StopReasonTaskLimitReached:
+		return "已达任务数上限"
+	default:
+		return "迭代已结束"
+	}
+}
+
 func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
 	st, err := a.Store()
 	if err != nil {
@@ -136,13 +153,13 @@ func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, sum
 				OperationID: "op-iter-completed:" + it.ID,
 				TopicID:     topicID,
 				CardKey:     "iter-completed:" + it.ID,
-				Title:       fmt.Sprintf("Iteration completed: %s", title),
+				Title:       fmt.Sprintf("迭代已完成：%s", title),
 				Body:        summary.SummaryText,
 				Tone:        gatewayplugin.CardToneSuccess,
 				Rows: []gatewayplugin.CardRow{
-					{Label: "Iteration", Value: it.ID},
-					{Label: "Stop Reason", Value: summary.StopReason},
-					{Label: "Succeeded", Value: fmt.Sprintf("%d / %d", summary.SucceededCount, summary.TotalTasks)},
+					{Label: "迭代", Value: title},
+					{Label: "结束原因", Value: humanStopReasonZh(summary.StopReason)},
+					{Label: "已完成", Value: fmt.Sprintf("%d / %d", summary.SucceededCount, summary.TotalTasks)},
 				},
 			})
 			if postErr == nil {

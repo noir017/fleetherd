@@ -82,7 +82,9 @@ body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .iter-toolbar {
@@ -228,8 +230,16 @@ body {
     padding: 12px;
   }
 
+  .iter-header-actions {
+    width: 100%;
+  }
+
   .iter-app .fh-btn {
     min-width: 40px;
+    min-height: 40px;
+  }
+
+  .iter-app .fh-seg-item {
     min-height: 40px;
   }
 

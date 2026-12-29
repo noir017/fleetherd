@@ -256,9 +256,15 @@ registerTab({
             type="button"
             class="iter-task-open-btn"
             @click=${() =>
-              openTaskDetailDialog(currentCtx, currentCtx.iterationId, card.id, () => {
+              openTaskDetailDialog(
+                currentCtx,
+                currentCtx.iterationId,
+                card.id,
+                () => {
                 void fetchBoard();
-              })}
+                },
+                card.title,
+              )}
           >
             <div class="iter-task-head">
               <span class="iter-task-title">${card.title}</span>

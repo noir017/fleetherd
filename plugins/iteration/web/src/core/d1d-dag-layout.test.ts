@@ -106,6 +106,9 @@ test('viewport helpers clamp zoom and preserve anchor point', () => {
   assert.equal(clampScale(0.01), 0.25);
   const fit = fitTransform(800, 400, 400, 400);
   assert.equal(fit.scale, 0.5);
+  const mobileFit = fitTransform(1200, 400, 340, 360, 0.72);
+  assert.equal(mobileFit.scale, 0.72);
+  assert.equal(mobileFit.x, 0);
   const z = zoomAroundPoint({ x: 0, y: 0, scale: 1 }, 2, 100, 50);
   assert.equal(z.scale, 2);
   assert.equal(z.x, -100);

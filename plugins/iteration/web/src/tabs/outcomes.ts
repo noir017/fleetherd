@@ -202,13 +202,19 @@ function stopReasonLabel(ctx: TabContext, reason: string): string {
 }
 
 function renderCompletionSummary(ctx: TabContext, summary: OutcomesCompletionSummary): unknown {
+  const summaryLine = ctx.t('outcomes.summaryLine', {
+    reason: stopReasonLabel(ctx, summary.stopReason),
+    succeeded: summary.succeededCount,
+    failed: summary.failedCount,
+    waiting: summary.waitingHumanCount,
+  });
   return ctx.ui.html`
     <section class="iter-out-summary-card" data-testid="outcomes-completion-summary">
       <div class="iter-out-summary-head">
         <h3 class="iter-out-summary-title">${ctx.t('outcomes.summaryTitle')}</h3>
         <span class="iter-out-pill iter-out-pill--info">${stopReasonLabel(ctx, summary.stopReason)}</span>
       </div>
-      ${summary.summaryText ? ctx.ui.html`<p class="iter-out-text">${summary.summaryText}</p>` : ctx.ui.nothing}
+      <p class="iter-out-text">${summaryLine}</p>
       <div class="iter-out-summary-grid">
         <div class="iter-out-stat">
           <span class="iter-out-stat-label">${ctx.t('outcomes.summaryAccepted')}</span>

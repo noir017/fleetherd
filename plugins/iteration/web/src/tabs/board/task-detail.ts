@@ -23,6 +23,7 @@ export function openTaskDetailDialog(
   iterationId: string,
   taskId: string,
   onMutated: () => void,
+  taskTitle?: string,
 ): void {
   const { ui, t, sdk } = ctx;
   const bodyHost = document.createElement('div');
@@ -604,8 +605,9 @@ export function openTaskDetailDialog(
     );
   };
 
+  const cleanTitle = taskTitle?.trim();
   const dlg = ui.openDialog({
-    title: `${taskId}`,
+    title: cleanTitle ? `${taskId} · ${cleanTitle}` : `${taskId}`,
     body: bodyHost,
     showCancel: false,
     confirmLabel: t('board.actionClose'),

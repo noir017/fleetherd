@@ -68,6 +68,19 @@ function renderMarkdownBlock(ctx: TabContext, block: SafeMarkdownBlock): unknown
       return ctx.ui.html`<blockquote>${renderInlineSpans(ctx, block.spans)}</blockquote>`;
     case 'list':
       return ctx.ui.html`<ul>${block.items.map((it) => ctx.ui.html`<li>${renderInlineSpans(ctx, it)}</li>`)}</ul>`;
+    case 'table':
+      return ctx.ui.html`<div class="iter-out-table-wrap">
+        <table class="iter-out-md-table">
+          <thead>
+            <tr>${block.headers.map((cell) => ctx.ui.html`<th>${renderInlineSpans(ctx, cell)}</th>`)}</tr>
+          </thead>
+          <tbody>
+            ${block.rows.map(
+              (row) => ctx.ui.html`<tr>${row.map((cell) => ctx.ui.html`<td>${renderInlineSpans(ctx, cell)}</td>`)}</tr>`,
+            )}
+          </tbody>
+        </table>
+      </div>`;
     default:
       return ctx.ui.html`<p>${renderInlineSpans(ctx, block.spans)}</p>`;
   }
@@ -175,7 +188,9 @@ export function openArtifactPreviewDialog(ctx: TabContext, artifact: OutcomesArt
   ctx.ui.openDialog({
     title: artifact.title || artifact.relPath || ctx.t('outcomes.previewTitle'),
     body: hostEl,
+    showCancel: false,
     confirmLabel: ctx.t('outcomes.close'),
+    onConfirm: () => true,
     onClose: () => {
       closed = true;
       revokeBlob();

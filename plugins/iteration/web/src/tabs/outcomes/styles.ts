@@ -422,6 +422,31 @@ const OUTCOMES_CSS = `
   padding-left: 20px;
 }
 
+.iter-out-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.iter-out-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fh-fs-sm, 13px);
+}
+
+.iter-out-md-table th,
+.iter-out-md-table td {
+  padding: 6px 10px;
+  border: 1px solid var(--fh-line, rgba(128, 128, 128, 0.28));
+  text-align: left;
+  vertical-align: top;
+}
+
+.iter-out-md-table th {
+  background: var(--fh-bg-2, rgba(128, 128, 128, 0.1));
+  color: var(--fh-fg-hi, inherit);
+  font-weight: 600;
+}
+
 .iter-out-img {
   max-width: 100%;
   max-height: 460px;

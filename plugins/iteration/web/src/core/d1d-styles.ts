@@ -65,6 +65,10 @@ const CSS = `
   flex-wrap: wrap;
 }
 
+.d1d-toolbar-group .fh-seg-item {
+  min-height: 36px;
+}
+
 .d1d-btn-touch {
   min-height: 40px;
   padding-inline: 12px;

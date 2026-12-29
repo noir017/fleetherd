@@ -9,7 +9,12 @@ export type SafeMarkdownBlock =
   | { readonly kind: 'paragraph'; readonly spans: readonly SafeInlineSpan[] }
   | { readonly kind: 'code'; readonly lang: string; readonly text: string }
   | { readonly kind: 'list'; readonly items: readonly (readonly SafeInlineSpan[])[] }
-  | { readonly kind: 'quote'; readonly spans: readonly SafeInlineSpan[] };
+  | { readonly kind: 'quote'; readonly spans: readonly SafeInlineSpan[] }
+  | {
+      readonly kind: 'table';
+      readonly headers: readonly (readonly SafeInlineSpan[])[];
+      readonly rows: readonly (readonly (readonly SafeInlineSpan[])[])[];
+    };
 
 export interface DiffLine {
   readonly kind: 'add' | 'del' | 'hunk' | 'meta' | 'ctx';
@@ -81,6 +86,27 @@ export function parseInlineMarkdown(line: string): SafeInlineSpan[] {
   return spans;
 }
 
+function splitTableRow(raw: string): string[] {
+  let line = raw.trim();
+  if (line.startsWith('|')) line = line.slice(1);
+  if (line.endsWith('|')) line = line.slice(0, -1);
+  return line.split('|').map((c) => c.trim());
+}
+
+function isTableSeparator(raw: string): boolean {
+  const cells = splitTableRow(raw);
+  if (cells.length === 0) return false;
+  return cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function startsTableAt(lines: readonly string[], idx: number): boolean {
+  const header = (lines[idx] ?? '').trim();
+  const sep = (lines[idx + 1] ?? '').trim();
+  if (!header.includes('|') || !sep.includes('-')) return false;
+  const headerCells = splitTableRow(header);
+  return headerCells.length >= 2 && isTableSeparator(sep);
+}
+
 export function parseMarkdownBlocks(source: string): SafeMarkdownBlock[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: SafeMarkdownBlock[] = [];
@@ -138,10 +164,38 @@ export function parseMarkdownBlocks(source: string): SafeMarkdownBlock[] {
       continue;
     }
 
+    if (startsTableAt(lines, i)) {
+      const headerCells = splitTableRow(lines[i] ?? '');
+      const colCount = headerCells.length;
+      const headers = headerCells.map((c) => parseInlineMarkdown(c));
+      i += 2;
+      const rows: SafeInlineSpan[][][] = [];
+      while (i < lines.length) {
+        const cur = (lines[i] ?? '').trim();
+        if (!cur || !cur.includes('|')) break;
+        const rawCells = splitTableRow(cur);
+        const normalized: SafeInlineSpan[][] = [];
+        for (let c = 0; c < colCount; c++) {
+          normalized.push(parseInlineMarkdown(rawCells[c] ?? ''));
+        }
+        rows.push(normalized);
+        i++;
+      }
+      blocks.push({ kind: 'table', headers, rows });
+      continue;
+    }
+
     const paraLines: string[] = [];
     while (i < lines.length) {
       const cur = (lines[i] ?? '').trim();
-      if (!cur || cur.startsWith('```') || /^#{1,4}\s+/.test(cur) || cur.startsWith('> ') || /^(?:[-*+]|\d+\.)\s+/.test(cur)) {
+      if (
+        !cur ||
+        cur.startsWith('```') ||
+        /^#{1,4}\s+/.test(cur) ||
+        cur.startsWith('> ') ||
+        /^(?:[-*+]|\d+\.)\s+/.test(cur) ||
+        startsTableAt(lines, i)
+      ) {
         break;
       }
       paraLines.push(lines[i] ?? '');
