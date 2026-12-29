@@ -213,16 +213,25 @@ describe('Iteration D1b create-to-start integration (I42)', () => {
     );
 
     // 6. Zero chat confirmation cards throughout the entire flow!
-    expect(h.platform().cards).toHaveLength(0);
+    expect(h.platform().confirmationCards()).toHaveLength(0);
 
-    // 7. Header endpoint reflects the started iteration immediately for detail navigation.
+    // 7. Header endpoint reflects natural checklist completion after both tasks are accepted.
+    await waitFor(
+      async () => {
+        const hdr = await callView<{
+          iteration: { id: string; title: string; status: string; totalCount: number };
+        }>('ui.iteration.header', { iterationId: started.iterationId });
+        return hdr.iteration.status === 'completed';
+      },
+      { timeoutMs: 15_000, intervalMs: 150, label: 'checklist header reflects completed status' }
+    );
     const header = await callView<{
       iteration: { id: string; title: string; status: string; totalCount: number };
     }>('ui.iteration.header', { iterationId: started.iterationId });
     expect(header.iteration).toMatchObject({
       id: started.iterationId,
       title: 'D1b E2E Checklist',
-      status: 'running',
+      status: 'completed',
       totalCount: 2,
     });
   }, 60_000);
