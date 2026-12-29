@@ -111,7 +111,7 @@ func (f *fakeTopicsClient) GetTopic(_ context.Context, params gatewayplugin.GetT
 		sum, ok = f.topicsByKey[params.Key]
 	}
 	if !ok {
-		return gatewayplugin.GetTopicResult{}, errors.New("topic not found")
+		return gatewayplugin.GetTopicResult{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "topic is not owned by this plugin", json.RawMessage(`{"reason":"not_topic_owner"}`))
 	}
 	return gatewayplugin.GetTopicResult{
 		Topic:      sum,
@@ -788,7 +788,7 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 	ctx := context.Background()
 	st, topics, _, _, mgr, _ := setupTestEnv(t)
 
-	// Case 1: open interrupted before topic binding and topic not found by key -> fails cleanly instead of hanging.
+	// Case 1: an opening of before session_openings, of which nobody knows what it was for -> fails instead of hanging.
 	if _, _, err := st.CreateVerificationRun(ctx, store.VerificationRun{
 		IterationID:     "iter-1",
 		TaskID:          "T1",
@@ -812,8 +812,8 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 		t.Fatalf("expected interrupted open finished, got %+v", rep1)
 	}
 	r1, err := mgr.GetRun(ctx, "iter-1", "T1", 1)
-	if err != nil || r1.Outcome != store.VerificationFailed || r1.OutcomeReason != "open_interrupted" {
-		t.Fatalf("expected failed/open_interrupted, got (%s, %s) err=%v", r1.Outcome, r1.OutcomeReason, err)
+	if err != nil || r1.Outcome != store.VerificationFailed || !strings.HasPrefix(r1.OutcomeReason, "open_failed") {
+		t.Fatalf("expected failed/open_failed, got (%s, %s) err=%v", r1.Outcome, r1.OutcomeReason, err)
 	}
 
 	// Case 2: gateway SIGKILL cleared in-memory turn while topic is idle -> reminds reviewer instead of hanging.
@@ -841,6 +841,27 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 	}
 	if rep2.Reminded != 1 || rep2.StillRunning != 0 {
 		t.Fatalf("expected 1 reminder when gateway restart lost turn, got %+v", rep2)
+	}
+	// ... with the whole brief in it, and not counted against the reviewer.
+	if last := topics.sendCalls[len(topics.sendCalls)-1]; !strings.Contains(last.Text, "# Independent Verification Brief") {
+		t.Fatalf("sent without the brief: %s", last.Text)
+	}
+	if run, _ := mgr.GetRun(ctx, "iter-1", "T1", start2.Run.VerificationNo); run.ReminderCount != 0 || run.LastTurnID == start2.Run.LastTurnID {
+		t.Fatalf("after sending the brief again: %+v", run)
+	}
+
+	// Case 3: the gateway goes away while the session opens -> the run stays open, and Reconcile opens the session.
+	topics.openFailErr = gatewayplugin.NewRPCError(gatewayplugin.ErrCodeConnectionClosed, "Connection closed", nil)
+	start3, err := mgr.StartVerification(ctx, StartVerificationRequest{IterationID: "iter-1", TaskID: "T1", AttemptNo: 1, GrantID: "grant-1", OperationID: "op-cut"})
+	if err != nil || start3.Run.Outcome != store.VerificationOpening {
+		t.Fatalf("cut off while opening: %+v %v", start3, err)
+	}
+	topics.openFailErr = nil
+	if rep3, err := mgr.Reconcile(ctx); err != nil || rep3.Reattached != 1 {
+		t.Fatalf("Reconcile after the gateway is back: %+v %v", rep3, err)
+	}
+	if run, _ := mgr.GetRun(ctx, "iter-1", "T1", start3.Run.VerificationNo); run.Outcome != store.VerificationRunning || run.TopicID == "" {
+		t.Fatalf("the interrupted review: %+v", run)
 	}
 }
 

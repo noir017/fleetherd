@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -31,19 +30,16 @@ var (
 // maxBriefs bounds how often one session gets its brief again: a turn that brings the gateway down does it every time.
 const maxBriefs = 8
 
-// Opener opens sessions and sends briefs. One per process: it knows which openings are still under way here.
+// Opener opens sessions and sends briefs. Whoever calls it holds the lock of the job the session is for.
 type Opener struct {
 	store      *store.Store
 	topics     topicsclient.Client
 	authorized func(ctx context.Context, iterationID string) bool
-
-	mu      sync.Mutex
-	opening map[string]struct{}
 }
 
 // NewOpener returns an Opener. authorized may be nil when nothing has to be asked.
 func NewOpener(st *store.Store, topics topicsclient.Client, authorized func(ctx context.Context, iterationID string) bool) *Opener {
-	return &Opener{store: st, topics: topics, authorized: authorized, opening: map[string]struct{}{}}
+	return &Opener{store: st, topics: topics, authorized: authorized}
 }
 
 // Opened is a session the gateway has.
@@ -55,10 +51,6 @@ type Opened struct {
 
 // Open records params and asks the gateway for the session. On ErrUnsure the caller leaves its record as `opening`.
 func (o *Opener) Open(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) (Opened, error) {
-	if !o.begin(p.Key) {
-		return Opened{}, ErrUnsure
-	}
-	defer o.end(p.Key)
 	if err := o.Remember(ctx, iterationID, p); err != nil {
 		return Opened{}, err
 	}
@@ -79,11 +71,6 @@ func (o *Opener) Remember(ctx context.Context, iterationID string, p gatewayplug
 
 // Settle finishes an opening that was cut short: it takes up the session when the gateway has it, else opens it.
 func (o *Opener) Settle(ctx context.Context, key string) (Opened, error) {
-	if !o.begin(key) {
-		return Opened{}, ErrUnsure
-	}
-	defer o.end(key)
-
 	got, err := o.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{Key: key})
 	if err == nil {
 		out := Opened{TopicID: got.Topic.TopicID}
@@ -169,7 +156,9 @@ func (o *Opener) Brief(ctx context.Context, key string) string {
 }
 
 // Allowed reports whether the iteration has the person's permission to work.
-func (o *Opener) Allowed(ctx context.Context, iterationID string) bool { return o.allowed(ctx, iterationID) }
+func (o *Opener) Allowed(ctx context.Context, iterationID string) bool {
+	return o.allowed(ctx, iterationID)
+}
 
 // load returns the opening under key with the permission the iteration has now, which may not be the one it was made under.
 func (o *Opener) load(ctx context.Context, key string) (store.SessionOpening, gatewayplugin.OpenWorkSessionParams, error) {
@@ -214,20 +203,4 @@ func spent(err error) bool {
 
 func (o *Opener) allowed(ctx context.Context, iterationID string) bool {
 	return o.authorized == nil || o.authorized(ctx, iterationID)
-}
-
-func (o *Opener) begin(key string) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if _, busy := o.opening[key]; busy {
-		return false
-	}
-	o.opening[key] = struct{}{}
-	return true
-}
-
-func (o *Opener) end(key string) {
-	o.mu.Lock()
-	delete(o.opening, key)
-	o.mu.Unlock()
 }

@@ -799,7 +799,8 @@ func (s *Store) UpdateVerificationControl(
 	return out, err
 }
 
-// FinishVerificationFailed transitions a non-terminal verification run to failed.
+// FinishVerificationFailed transitions a non-terminal verification run to failed. The task stays in verifying: its work
+// is done, and it is the review that has to be done again.
 func (s *Store) FinishVerificationFailed(
 	ctx context.Context,
 	iterationID, taskID string,
@@ -824,13 +825,6 @@ func (s *Store) FinishVerificationFailed(
 			WHERE iteration_id = ? AND task_id = ? AND verification_no = ?
 		`, string(VerificationFailed), reason, now, now, iterationID, taskID, verificationNo); err != nil {
 			return fmt.Errorf("finish verification failed: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE tasks
-			SET status = ?, wait_reason = ?, version = version + 1, updated_at = ?
-			WHERE iteration_id = ? AND id = ? AND status = ?
-		`, string(domain.TaskFailed), reason, now, iterationID, taskID, string(domain.TaskVerifying)); err != nil {
-			return fmt.Errorf("update task after verification failed: %w", err)
 		}
 		if eventID == "" {
 			eventID = fmt.Sprintf("evt-verify-fail:%s:%s:v%d", iterationID, taskID, verificationNo)
