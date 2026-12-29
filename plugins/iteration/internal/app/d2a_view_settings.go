@@ -349,6 +349,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		agentIDs = append(agentIDs, ag.AgentID)
 	}
 
+	defer a.hold(ctx, iterID)()
 	grantID := ""
 	if dc, ok, dcErr := st.GetDispatchConfig(ctx, iterID); dcErr == nil && ok {
 		grantID = dc.GrantID
@@ -519,9 +520,6 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 	}
 	if grantID != "" {
 		_ = st.SyncIterationGrantID(ctx, iterID, grantID, iterID)
-	}
-	if reauthNeeded && grantID != "" {
-		a.recoverTasksAfterGrantApproved(ctx, iterID, actor)
 	}
 
 	// Sync schedule rules: upsert current list, delete removed rules.

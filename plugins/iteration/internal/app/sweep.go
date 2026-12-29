@@ -151,7 +151,7 @@ func (a *App) advanceIteration(ctx context.Context, iterationID string) {
 		return
 	}
 	for _, step := range orderedSweepSteps() {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || a.background().held(iterationID) {
 			return
 		}
 		// Read again before each step: the one before may have paused or completed it, and so may the person.
@@ -161,6 +161,35 @@ func (a *App) advanceIteration(ctx context.Context, iterationID string) {
 		}
 		a.logSweepError(step.name+" "+iterationID, step.fn(ctx, a, it))
 	}
+}
+
+// hold keeps an iteration from beginning anything until release is called, so that nothing starts under a new
+// permission with the agents or the directory of before. What is under way goes on; release has it looked over.
+func (a *App) hold(ctx context.Context, iterationID string) (release func()) {
+	bg := a.background()
+	bg.mu.Lock()
+	bg.holds[iterationID]++
+	bg.mu.Unlock()
+	for end := time.Now().Add(holdPatience); !bg.inline && bg.busy("iteration:"+iterationID) && ctx.Err() == nil && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func() {
+		bg.mu.Lock()
+		if bg.holds[iterationID]--; bg.holds[iterationID] <= 0 {
+			delete(bg.holds, iterationID)
+		}
+		bg.mu.Unlock()
+		a.nudge(iterationID)
+	}
+}
+
+// holdPatience is how long a change waits for the step that is being taken; opening a session may take longer.
+const holdPatience = 5 * time.Second
+
+func (b *background) held(iterationID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.holds[iterationID] > 0
 }
 
 // logSweepError logs an error the first time it is seen in a row, so that one stuck step does not fill the log.
@@ -204,6 +233,7 @@ type background struct {
 	draining bool
 	closed   bool
 	lastErr  map[string]string
+	holds    map[string]int // iterations that are being changed
 }
 
 type backgroundJob struct {
@@ -218,7 +248,7 @@ func (a *App) background() *background {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	// Without a gateway (unit tests) a job runs in the caller's goroutine, so that its effects are there on return.
-	b := &background{ctx: ctx, cancel: cancel, jobs: map[string]*backgroundJob{}, lastErr: map[string]string{}, inline: a.Plugin() == nil}
+	b := &background{ctx: ctx, cancel: cancel, jobs: map[string]*backgroundJob{}, lastErr: map[string]string{}, holds: map[string]int{}, inline: a.Plugin() == nil}
 	return a.setService(backgroundKey, b).(*background)
 }
 

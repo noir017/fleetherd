@@ -68,6 +68,9 @@ func (a *App) nudgeTask(iterationID, taskID string) {
 		return
 	}
 	a.background().do("task:"+iterationID+"/"+taskID, func(ctx context.Context) {
+		if a.background().held(iterationID) {
+			return // the sweep comes back to it
+		}
 		coord, err := a.ReconcileCoordinator()
 		if err != nil {
 			return
