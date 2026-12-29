@@ -883,13 +883,32 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 		return nil
 	}
 
-	if topicRes.LatestTurn == nil || topicRes.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning {
+	if topicRes.Topic.Busy || (topicRes.LatestTurn != nil && topicRes.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning) {
+		report.StillRunning++
+		return nil
+	}
+
+	var turn gatewayplugin.TopicTurnRecord
+	if topicRes.LatestTurn != nil {
+		turn = *topicRes.LatestTurn
+	} else if sess.LastTurnID != "" {
+		if it, iErr := m.store.GetIteration(ctx, sess.IterationID); iErr == nil && it.Status != domain.IterationRunning {
+			report.PausedOrTakenOver++
+			return nil
+		}
+		turn = gatewayplugin.TopicTurnRecord{
+			TurnID:  sess.LastTurnID + ":restarted",
+			TopicID: sess.TopicID,
+			AgentID: sess.AgentID,
+			Status:  gatewayplugin.TopicTurnStatusDone,
+		}
+	} else {
 		report.StillRunning++
 		return nil
 	}
 
 	beforeReminders := sess.ReminderCount
-	if err := m.handleTurnEndedLocked(ctx, sess.TopicID, *topicRes.LatestTurn); err != nil {
+	if err := m.handleTurnEndedLocked(ctx, sess.TopicID, turn); err != nil {
 		return err
 	}
 	after, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)

@@ -193,3 +193,139 @@ func TestC3cEndToEndSubmitResultTriggersImmediateBackfill(t *testing.T) {
 		t.Fatalf("expected T2 status running after T1 finished, got %s", t2.Status)
 	}
 }
+
+func TestC3cAttemptSucceededAdvancesToVerificationAndAcceptance(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	t.Run("verifying starts verification automatically", func(t *testing.T) {
+		a := New(Options{Logger: io.Discard, Now: func() time.Time { return now }})
+		if err := a.initStorage(ctx, t.TempDir()); err != nil {
+			t.Fatalf("initStorage: %v", err)
+		}
+		defer func() { _ = a.closeStorage() }()
+		topics := &fakeC3cTopics{}
+		a.mu.Lock()
+		a.topics = topics
+		a.mu.Unlock()
+
+		st, _ := a.Store()
+		if _, err := st.CreateIteration(ctx, domain.Iteration{
+			ID:               "iter-v",
+			Title:            "Auto Verify",
+			Status:           domain.IterationRunning,
+			MaxConcurrency:   1,
+			VerificationMode: domain.VerifyAll,
+		}, "evt-iter", "human:tester"); err != nil {
+			t.Fatalf("create iteration: %v", err)
+		}
+		if err := st.SaveRoleCandidates(ctx, "iter-v", roles.Flatten(roles.Config{
+			Worker:   []domain.RoleCandidate{{AgentID: "worker-a"}},
+			Reviewer: []domain.RoleCandidate{{AgentID: "reviewer-a"}},
+		})); err != nil {
+			t.Fatalf("save roles: %v", err)
+		}
+		if _, _, err := st.CreateTask(ctx, domain.Task{
+			IterationID: "iter-v", ID: "T1", Title: "Needs Verify", Priority: 10, Source: domain.SourceManual, Kind: domain.TaskKindComplete,
+		}, "evt-t1", "human:tester"); err != nil {
+			t.Fatalf("create T1: %v", err)
+		}
+		pr := planreview.NewManager(st)
+		prop, _ := pr.ProposeVersion(ctx, planreview.ProposeInput{IterationID: "iter-v", CreatedBy: "human:tester"})
+		_, _ = pr.ApproveVersion(ctx, planreview.DecideInput{IterationID: "iter-v", VersionNo: prop.Version.VersionNo, HumanActor: "human:tester"})
+
+		cfgRaw, _ := json.Marshal(store.DispatchConfig{IterationID: "iter-v", Host: "local", Cwd: "/tmp/work", GrantID: "grant-1", ScopeID: "scope-1"})
+		if _, err := a.handleSchedulerConfigSet(ctx, cfgRaw); err != nil {
+			t.Fatalf("config.set: %v", err)
+		}
+		wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: "iter-v", Reason: "start"})
+		wakeAny, err := a.handleSchedulerWake(ctx, wakeRaw)
+		if err != nil {
+			t.Fatalf("wake: %v", err)
+		}
+		t1TopicID := wakeAny.(scheduler.WakeResult).Dispatched[0].TopicID
+
+		submitParams, _ := json.Marshal(map[string]any{"status": "succeeded", "summary": "done", "receiptId": "rcpt-v1"})
+		callRaw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+			Action:  execution.SubmitResultActionID,
+			Params:  submitParams,
+			Context: gatewayplugin.SessionActionContext{Platform: "web", Conversation: t1TopicID, Agent: "worker-a", Session: "s-1", Turn: 1},
+		})
+		if _, err := a.handleSessionsCall(ctx, callRaw); err != nil {
+			t.Fatalf("submit_result: %v", err)
+		}
+
+		runs, err := st.ListVerificationRuns(ctx, "iter-v", "T1")
+		if err != nil || len(runs) != 1 {
+			t.Fatalf("expected 1 verification run started automatically, got %d (err=%v)", len(runs), err)
+		}
+	})
+
+	t.Run("pending_accept initializes landing and runs acceptance", func(t *testing.T) {
+		a := New(Options{Logger: io.Discard, Now: func() time.Time { return now }})
+		if err := a.initStorage(ctx, t.TempDir()); err != nil {
+			t.Fatalf("initStorage: %v", err)
+		}
+		defer func() { _ = a.closeStorage() }()
+		topics := &fakeC3cTopics{}
+		a.mu.Lock()
+		a.topics = topics
+		a.mu.Unlock()
+
+		st, _ := a.Store()
+		if _, err := st.CreateIteration(ctx, domain.Iteration{
+			ID:               "iter-a",
+			Title:            "Auto Accept",
+			Status:           domain.IterationRunning,
+			MaxConcurrency:   1,
+			VerificationMode: domain.VerifyNone,
+		}, "evt-iter", "human:tester"); err != nil {
+			t.Fatalf("create iteration: %v", err)
+		}
+		if err := st.SaveRoleCandidates(ctx, "iter-a", roles.Flatten(roles.Config{
+			Worker: []domain.RoleCandidate{{AgentID: "worker-a"}},
+		})); err != nil {
+			t.Fatalf("save roles: %v", err)
+		}
+		if _, _, err := st.CreateTask(ctx, domain.Task{
+			IterationID: "iter-a", ID: "T1", Title: "Direct Accept", Priority: 10, Source: domain.SourceManual, Kind: domain.TaskKindComplete,
+		}, "evt-t1", "human:tester"); err != nil {
+			t.Fatalf("create T1: %v", err)
+		}
+		pr := planreview.NewManager(st)
+		prop, _ := pr.ProposeVersion(ctx, planreview.ProposeInput{IterationID: "iter-a", CreatedBy: "human:tester"})
+		_, _ = pr.ApproveVersion(ctx, planreview.DecideInput{IterationID: "iter-a", VersionNo: prop.Version.VersionNo, HumanActor: "human:tester"})
+
+		cfgRaw, _ := json.Marshal(store.DispatchConfig{IterationID: "iter-a", Host: "local", Cwd: "/tmp/work", GrantID: "grant-1", ScopeID: "scope-1"})
+		if _, err := a.handleSchedulerConfigSet(ctx, cfgRaw); err != nil {
+			t.Fatalf("config.set: %v", err)
+		}
+		wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: "iter-a", Reason: "start"})
+		wakeAny, err := a.handleSchedulerWake(ctx, wakeRaw)
+		if err != nil {
+			t.Fatalf("wake: %v", err)
+		}
+		t1TopicID := wakeAny.(scheduler.WakeResult).Dispatched[0].TopicID
+
+		submitParams, _ := json.Marshal(map[string]any{"status": "succeeded", "summary": "done", "receiptId": "rcpt-a1"})
+		callRaw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+			Action:  execution.SubmitResultActionID,
+			Params:  submitParams,
+			Context: gatewayplugin.SessionActionContext{Platform: "web", Conversation: t1TopicID, Agent: "worker-a", Session: "s-1", Turn: 1},
+		})
+		if _, err := a.handleSessionsCall(ctx, callRaw); err != nil {
+			t.Fatalf("submit_result: %v", err)
+		}
+
+		t1, err := st.GetTask(ctx, "iter-a", "T1")
+		if err != nil {
+			t.Fatalf("get T1: %v", err)
+		}
+		if t1.Status != domain.TaskAccepted {
+			t.Fatalf("expected T1 accepted automatically, got %s", t1.Status)
+		}
+		if _, ok := a.service("c4d.landing"); !ok {
+			t.Fatalf("expected LandingManager initialized before acceptance")
+		}
+	})
+}

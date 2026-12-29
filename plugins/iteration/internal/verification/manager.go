@@ -747,6 +747,15 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 				}
 			}
 			if run.TopicID == "" {
+				if _, transitioned, fErr := m.store.FinishVerificationFailed(
+					ctx,
+					run.IterationID, run.TaskID, run.VerificationNo,
+					"open_interrupted",
+					fmt.Sprintf("evt-verify-open-lost:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
+					"system:reconcile",
+				); fErr == nil && transitioned {
+					report.Finished++
+				}
 				continue
 			}
 		}
@@ -774,6 +783,20 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		if turn == nil && run.LastTurnID != "" {
 			if turnRes, err := m.topics.GetTopicTurn(ctx, gatewayplugin.GetTopicTurnParams{TopicID: run.TopicID, TurnID: run.LastTurnID}); err == nil {
 				turn = turnRes.Turn
+			}
+		}
+		if turn == nil && run.LastTurnID != "" {
+			if it, iErr := m.store.GetIteration(ctx, run.IterationID); iErr == nil && it.Status == domain.IterationRunning {
+				prevRem := run.ReminderCount
+				if err := m.handleMissingVerdictLocked(ctx, run, run.LastTurnID+":restarted"); err == nil {
+					updated, _ := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
+					if updated.Outcome.IsTerminal() {
+						report.Finished++
+					} else if updated.ReminderCount > prevRem {
+						report.Reminded++
+					}
+				}
+				continue
 			}
 		}
 		if turn != nil {
