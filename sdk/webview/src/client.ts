@@ -93,6 +93,7 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
   private readonly _missedListeners = new Set<() => void>();
   private readonly _closeListeners = new Set<(reason: string) => void>();
   private readonly _onPageHide: () => void;
+  private readonly _onKeyDown: (ev: Event) => void;
 
   constructor(
     port: MessagePortLike,
@@ -132,7 +133,13 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     this._onPageHide = () => {
       this._terminate('pagehide');
     };
+    this._onKeyDown = (rawEv: Event) => {
+      const ev = rawEv as { readonly key?: unknown; readonly defaultPrevented?: unknown; readonly isComposing?: unknown };
+      if (ev.key !== 'Escape' || ev.defaultPrevented || ev.isComposing) return;
+      this._safePost({ type: 'exitFullscreen' });
+    };
     this._win.addEventListener('pagehide', this._onPageHide);
+    this._win.addEventListener('keydown', this._onKeyDown);
 
     this._safePost({ type: 'ready' });
   }
@@ -312,6 +319,7 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     if (this._closed) return;
     this._closed = true;
     this._win.removeEventListener('pagehide', this._onPageHide);
+    this._win.removeEventListener('keydown', this._onKeyDown);
     const port = this._port;
     this._port = null;
     if (port) {

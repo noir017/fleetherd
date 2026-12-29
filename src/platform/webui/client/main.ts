@@ -48,6 +48,11 @@ import type { HistoryReadResponse } from './features/history/helpers.js';
 import { countWaiting, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
 import type { DraftTopic, ListView } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
+import {
+  CMD_GATEWAY_PLUGINS_OPEN_VIEW,
+  parsePluginViewSoloQuery,
+  type PluginViewDockAdapter,
+} from './features/gateway-plugins/index.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
 import { getTheme, setTheme } from './theme.js';
 import type { TopicInfo } from './plugins/api.js';
@@ -2507,6 +2512,26 @@ function buildFilesDeps(rt: AppRuntime, codeBlocks: (root: Element) => void): Fi
   };
 }
 
+function buildGatewayPluginsDock(shell: WorkbenchShell): PluginViewDockAdapter {
+  return {
+    getMode: () => shell.getMode(),
+    isSolo: () => shell.isSolo(),
+    getEditorWidth: () => document.querySelector('.wb-editor-area')?.getBoundingClientRect().width || window.innerWidth,
+    getActiveGroupId: () => shell.dock.getActiveGroupId(),
+    getActiveGroupPanel: () => shell.dock.getActiveGroupPanel(),
+    getGroups: () => shell.dock.getGroups(),
+    getPanel: (id) => shell.dock.getPanel(id),
+    setActiveGroup: (groupId) => shell.dock.setActiveGroup(groupId),
+    removePanel: (id) => shell.dock.removePanel(id),
+    maximizeGroup: (groupId) => shell.dock.maximizeGroup(groupId),
+    exitMaximized: () => shell.dock.exitMaximized(),
+    getMaximizedGroup: () => shell.dock.getMaximizedGroup(),
+    closeMobileDrawers: () => shell.closeMobileDrawers(),
+    openEditor: (kind, input, opts) => shell.editors.open(kind, input, opts),
+    onDidLayoutChange: shell.dock.onDidLayoutChange,
+  };
+}
+
 function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
   const { boot, icons, overlays, commands, keybindings, registry, shell, storage, state, codeView, api } = rt;
   const codeBlocks = (root: Element): void => focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
@@ -2567,6 +2592,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       overlays,
       onBadgeChange: () => registry.refreshActivityBadges(),
       isDesktop: () => shell.getMode() === 'desktop',
+      dock: buildGatewayPluginsDock(shell),
     },
     notifications: {
       sources: [createSkillSearchesSource()],
@@ -3714,6 +3740,11 @@ function wireSoloTitle(rt: AppRuntime): void {
     return;
   }
   const pageTitle = document.title;
+  const soloPluginView = parsePluginViewSoloQuery(location.search);
+  if (soloPluginView) {
+    document.title = soloWindowTitle(soloPluginView.title ?? soloPluginView.view, pageTitle);
+    return;
+  }
   const sync = (): void => {
     document.title = soloWindowTitle(topicById(rt.state, rt.state.topic)?.title ?? '', pageTitle);
   };
@@ -3734,6 +3765,10 @@ function wireLoginGate(rt: AppRuntime): void {
       .then((r) => {
         if (r.ok) {
           if (rt.secretInput) rt.secretInput.value = '';
+          if (parsePluginViewSoloQuery(location.search)) {
+            location.reload();
+            return;
+          }
           rt.streamClient.connect();
           return;
         }
@@ -3951,6 +3986,13 @@ function reconcileRestoredMainSession(rt: AppRuntime, urlTopic: string): void {
 
 function finishBootstrap(rt: AppRuntime): void {
   const { shell, state } = rt;
+  const soloPluginView = shell.isSolo() ? parsePluginViewSoloQuery(location.search) : null;
+  if (soloPluginView) {
+    state.bootstrapped = true;
+    void rt.commands.execute(CMD_GATEWAY_PLUGINS_OPEN_VIEW, soloPluginView);
+    rt.streamClient.connect();
+    return;
+  }
   const restored = shell.restoreLayout();
   dropPinnedIfNonDesktop(rt);
   shell.views.reveal('topics', { openPart: !restored && shell.getMode() === 'desktop' });

@@ -1205,4 +1205,11 @@ export const zhCNExtras = {
   'gwPlugins.viewNavigatedBody': '该视图尝试跳转到其他文档，出于隔离要求已被卸载。',
   'gwPlugins.viewRetry': '重试',
   'gwPlugins.viewReopen': '重新打开',
+  'gwPlugins.viewFullscreen': '全屏',
+  'gwPlugins.viewExitFullscreen': '退出全屏',
+  'gwPlugins.viewOpenNewTab': '在新标签页打开',
+  'gwPlugins.viewClose': '关闭视图',
+  'gwPlugins.viewBack': '返回',
+  'gwPlugins.viewTopicMissingTitle': '话题不存在',
+  'gwPlugins.viewTopicMissingBody': '该话题已被删除或不再可用。',
 } as const satisfies Record<ExtrasMessageKey, string>;

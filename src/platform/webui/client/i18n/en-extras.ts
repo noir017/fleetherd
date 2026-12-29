@@ -1205,6 +1205,13 @@ export const enExtras = {
   'gwPlugins.viewNavigatedBody': 'The view attempted to navigate to another document and was torn down for isolation.',
   'gwPlugins.viewRetry': 'Retry',
   'gwPlugins.viewReopen': 'Reopen',
+  'gwPlugins.viewFullscreen': 'Fullscreen',
+  'gwPlugins.viewExitFullscreen': 'Exit fullscreen',
+  'gwPlugins.viewOpenNewTab': 'Open in new tab',
+  'gwPlugins.viewClose': 'Close view',
+  'gwPlugins.viewBack': 'Back',
+  'gwPlugins.viewTopicMissingTitle': 'Topic not found',
+  'gwPlugins.viewTopicMissingBody': 'This topic was deleted or is no longer available.',
 } as const;
 
 export type ExtrasMessageKey = keyof typeof enExtras;
