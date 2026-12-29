@@ -12,6 +12,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/reconcile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -162,7 +163,7 @@ func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.Dispatc
 			Replayed:  res.Replayed,
 		}, nil
 	}
-	execMgr, err := d.app.ExecutionManager()
+	schedMgr, err := d.app.SchedulerManager()
 	if err != nil {
 		return recovery.DispatchResult{}, err
 	}
@@ -183,7 +184,7 @@ func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.Dispatc
 	if cwd == "" {
 		cwd = grant.Cwd
 	}
-	res, err := execMgr.StartAttempt(ctx, execution.StartAttemptRequest{
+	res, err := schedMgr.StartInSlot(ctx, execution.StartAttemptRequest{
 		IterationID:    req.IterationID,
 		TaskID:         req.TaskID,
 		AgentID:        req.Candidate.AgentID,
@@ -208,19 +209,6 @@ func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.Dispatc
 	})
 	if err != nil {
 		return recovery.DispatchResult{}, err
-	}
-	if st, stErr := d.app.Store(); stErr == nil {
-		_, _ = st.SyncDispatchClaimForRecovery(ctx, store.RecoveryClaimSyncInput{
-			IterationID: req.IterationID,
-			TaskID:      req.TaskID,
-			AgentID:     req.Candidate.AgentID,
-			Model:       req.Candidate.Model,
-			Thinking:    req.Candidate.Thinking,
-			AttemptNo:   res.Session.AttemptNo,
-			TopicID:     res.Session.TopicID,
-			OperationID: req.OperationID,
-			Actor:       "recovery",
-		})
 	}
 	return recovery.DispatchResult{
 		AttemptNo: res.Session.AttemptNo,
@@ -284,29 +272,6 @@ func failureSignalFromExecution(ev execution.AttemptFinishedEvent) recovery.Fail
 	}
 }
 
-func (a *App) onExecutionFailedForRecovery(ctx context.Context, ev execution.AttemptFinishedEvent) {
-	if ev.State != store.SessionStateFailed {
-		return
-	}
-	mgr, err := a.RecoveryManager()
-	if err != nil {
-		return
-	}
-	if _, err := mgr.HandleFailure(ctx, recovery.HandleFailureRequest{
-		IterationID: ev.IterationID,
-		TaskID:      ev.TaskID,
-		AttemptNo:   ev.AttemptNo,
-		AgentID:     ev.AgentID,
-		Role:        domain.RoleWorker,
-		TopicID:     ev.TopicID,
-		Signal:      failureSignalFromExecution(ev),
-		Actor:       "execution",
-	}); err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] recovery for failed execution (%s/%s#a%d) failed: %v\n",
-			ev.IterationID, ev.TaskID, ev.AttemptNo, err)
-	}
-}
-
 func failureSignalFromVerification(ev verification.VerificationCompletedEvent) recovery.FailureSignal {
 	reason := strings.TrimSpace(ev.TurnFailureReason)
 	outcome := strings.TrimSpace(ev.OutcomeReason)
@@ -328,27 +293,40 @@ func failureSignalFromVerification(ev verification.VerificationCompletedEvent) r
 	}
 }
 
-func (a *App) onVerificationFailedForRecovery(ctx context.Context, ev verification.VerificationCompletedEvent) {
-	if ev.Outcome != store.VerificationFailed {
-		return
-	}
+// askRecovery is asked by the coordinator about every worker or reviewer session that ended without a result, a worker's
+// while its slot is still held.
+func (a *App) askRecovery(ctx context.Context, f reconcile.FailedWork) (keepSlot bool, err error) {
 	mgr, err := a.RecoveryManager()
 	if err != nil {
-		return
+		return false, err
 	}
-	if _, err := mgr.HandleFailure(ctx, recovery.HandleFailureRequest{
-		IterationID: ev.IterationID,
-		TaskID:      ev.TaskID,
-		AttemptNo:   ev.VerificationNo,
-		AgentID:     ev.AgentID,
-		Role:        domain.RoleReviewer,
-		TopicID:     ev.TopicID,
-		Signal:      failureSignalFromVerification(ev),
-		Actor:       "verification",
-	}); err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] recovery for failed verification (%s/%s#v%d) failed: %v\n",
-			ev.IterationID, ev.TaskID, ev.VerificationNo, err)
+	if f.Stage == reconcile.StageLand {
+		return false, nil // R2: recovery decides whether it is tried again, waits for a grant, or for a person
 	}
+	req := recovery.HandleFailureRequest{
+		IterationID: f.IterationID,
+		TaskID:      f.TaskID,
+		AttemptNo:   f.No,
+		AgentID:     f.AgentID,
+		Role:        domain.RoleWorker,
+		TopicID:     f.TopicID,
+		Actor:       "execution",
+		Signal: failureSignalFromExecution(execution.AttemptFinishedEvent{
+			OutcomeReason: f.OutcomeReason, TurnFailureReason: f.TurnFailureReason, ErrorMessage: f.ErrorMessage,
+		}),
+	}
+	if f.Stage == reconcile.StageReview {
+		req.Role = domain.RoleReviewer
+		req.Actor = "verification"
+		req.Signal = failureSignalFromVerification(verification.VerificationCompletedEvent{
+			OutcomeReason: f.OutcomeReason, TurnFailureReason: f.TurnFailureReason,
+		})
+	}
+	res, err := mgr.HandleFailure(ctx, req)
+	if err != nil {
+		return false, err
+	}
+	return res.Dispatched != nil, nil
 }
 
 // RecoveryManager returns the singleton recovery.Manager wired to App stores and gateway clients.

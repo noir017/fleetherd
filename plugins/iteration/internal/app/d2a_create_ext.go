@@ -18,7 +18,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspacemode"
@@ -921,20 +920,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 	}
 	a.replayPendingGrantEvent(ctx, iterID, false)
 
-	dispatchedCount := 0
-	if len(preview.Parsed.Tasks) > 0 {
-		wakeRes, wakeErr := schedMgr.Wake(ctx, scheduler.WakeRequest{
-			IterationID: iterID,
-			Reason:      "iteration_started",
-			Actor:       actor,
-		})
-		if wakeErr == nil {
-			dispatchedCount = len(wakeRes.Dispatched)
-		}
-	} else if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
-		// Best-effort evaluate for goal/explore/daemon (triggers planner decompose/explore or enters sleep).
-		_, _ = rpMgr.Evaluate(ctx, iterID, actor)
-	}
+	a.nudge(iterID)
 
 	latestSeq, _ := st.LatestEventSeq(ctx)
 	a.createDraftStore().Clear(actor)
@@ -951,7 +937,6 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		"status":          string(updated.Status),
 		"template":        preview.Summary.Template,
 		"taskCount":       preview.Summary.TaskCount,
-		"dispatchedCount": dispatchedCount,
 		"scheduleCount":   scheduleCount,
 		"revision":        a.viewHub().Revision(),
 		"latestSeq":       latestSeq,

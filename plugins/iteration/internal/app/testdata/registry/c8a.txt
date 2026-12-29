@@ -11,4 +11,3 @@ method iteration.workspace.prepare
 method iteration.workspace.preserve
 method iteration.workspace.reconcile
 method iteration.workspace.rejection-notice
-startup 230 c8a.workspace.reconcile

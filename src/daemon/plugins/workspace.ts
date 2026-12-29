@@ -78,7 +78,7 @@ export const MAX_WORKSPACE_HASH_BYTES = 100 * 1024 * 1024;
 export const DEFAULT_EXEC_TIMEOUT_MS = 120_000;
 export const MAX_EXEC_TIMEOUT_MS = 1_800_000;
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
-export const MAX_GIT_TIMEOUT_MS = 300_000;
+export const MAX_GIT_TIMEOUT_MS = 1_800_000;
 const MAX_RECEIPTS_PER_PLUGIN = 200;
 
 export type WorkspaceExecStatus =
@@ -1140,8 +1140,7 @@ export class PluginWorkspaceService {
     return tidyPath(resolved, P);
   }
 
-  private async collectAuthorizedRoots(ws: Workspace): Promise<string[]> {
-    const P = sep(ws);
+  private authorizedCandidates(ws: Workspace): Set<string> {
     const rawCandidates: string[] = [];
     const cfg = this.getConfig();
 
@@ -1162,16 +1161,7 @@ export class PluginWorkspaceService {
     }
     const extra = this.extraAllowedRoots[ws.host];
     if (extra) rawCandidates.push(...extra);
-
-    const resolved = new Set<string>();
-    for (const candidate of rawCandidates) {
-      const dir = await this.tryResolveAuthDir(ws, candidate, P);
-      if (!dir) continue;
-      resolved.add(dir);
-      const top = await this.tryGitTopLevel(ws, dir, P);
-      if (top) resolved.add(top);
-    }
-    return [...resolved];
+    return new Set(rawCandidates);
   }
 
   private async tryResolveAuthDir(
@@ -1211,9 +1201,17 @@ export class PluginWorkspaceService {
 
   private async findAuthorizedRoot(ws: Workspace, targetRoot: string): Promise<string | undefined> {
     const P = sep(ws);
-    const roots = await this.collectAuthorizedRoots(ws);
-    for (const root of roots) {
-      if (inside(targetRoot, root, P)) return root;
+    const dirs = new Set<string>();
+    for (const candidate of this.authorizedCandidates(ws)) {
+      const dir = await this.tryResolveAuthDir(ws, candidate, P);
+      if (!dir) continue;
+      if (inside(targetRoot, dir, P)) return dir;
+      dirs.add(dir);
+    }
+    // Every call asks this, and git costs a process per directory (a round trip on a host): only when none has it.
+    for (const dir of dirs) {
+      const top = await this.tryGitTopLevel(ws, dir, P);
+      if (top && inside(targetRoot, top, P)) return top;
     }
     return undefined;
   }

@@ -4,18 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
-	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -50,112 +47,28 @@ func registerC3cModules(r *Registry, a *App) {
 		if err != nil {
 			return err
 		}
-		_, err = mgr.Recover(ctx)
+		// Only what is on record: the sweep that starts after this hands out the work.
+		_, err = mgr.RecoverClaims(ctx)
 		return err
 	})
-	r.RegisterShutdown("c3c.autowake.stop", OrderShutdownStopBG, a.stopAutoWake)
 }
 
-type autoWakeRunner struct {
-	mu     sync.Mutex
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	closed bool
-}
-
-func (a *App) autoWakeRunner() *autoWakeRunner {
-	if v, ok := a.service("c3c.autowake"); ok {
-		return v.(*autoWakeRunner)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	r := &autoWakeRunner{ctx: ctx, cancel: cancel}
-	return a.setService("c3c.autowake", r).(*autoWakeRunner)
-}
-
-func (a *App) stopAutoWake(_ context.Context) error {
-	v, ok := a.service("c3c.autowake")
-	if !ok {
-		return nil
-	}
-	r := v.(*autoWakeRunner)
-	r.mu.Lock()
-	r.closed = true
-	cancel := r.cancel
-	r.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	r.wg.Wait()
-	return nil
-}
-
-// triggerAutoWake wakes an iteration after any state mutation that can transition it
-// from blocked to dispatchable (config, policy, plan approval, grant, limits, recovery).
-func (a *App) triggerAutoWake(iterationID, reason string) {
-	iterID := strings.TrimSpace(iterationID)
-	if iterID == "" {
-		return
-	}
+// triggerAutoWake has the iteration looked over after any change that can make a task dispatchable
+// (config, policy, plan approval, grant, limits, recovery, a new task). See nudge.
+func (a *App) triggerAutoWake(iterationID, _ string) {
 	if _, err := a.TopicsClient(); err != nil {
 		return
 	}
-	if st, err := a.Store(); err == nil {
-		if rec, ok, rerr := st.GetRunProfile(context.Background(), iterID); rerr == nil && ok && rec.RuntimeState == string(runprofile.StateSleeping) {
-			return
-		}
-	}
-	run := func(ctx context.Context) {
-		mgr, err := a.SchedulerManager()
-		if err != nil {
-			return
-		}
-		if _, err := mgr.Wake(ctx, scheduler.WakeRequest{
-			IterationID: iterID,
-			Reason:      reason,
-		}); err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(a.logger, "[iteration] auto-wake (%s, reason=%s) failed: %v\n", iterID, reason, err)
-		}
-	}
-	// When running under a live gateway plugin, wake asynchronously so config/approval RPCs
-	// return immediately and never block on topics.open I/O.
-	if a.Plugin() != nil {
-		runner := a.autoWakeRunner()
-		runner.mu.Lock()
-		if runner.closed {
-			runner.mu.Unlock()
-			return
-		}
-		baseCtx := runner.ctx
-		runner.wg.Add(1)
-		runner.mu.Unlock()
-		go func() {
-			defer runner.wg.Done()
-			wakeCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
-			defer cancel()
-			run(wakeCtx)
-		}()
-		return
-	}
-	wakeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	run(wakeCtx)
+	a.nudge(strings.TrimSpace(iterationID))
 }
 
 // triggerAutoWakeAllRunning wakes all currently running iterations (e.g., after an agent
 // recovers health/quota or a scope grant is approved without a specific scopeId).
-func (a *App) triggerAutoWakeAllRunning(reason string) {
-	st, err := a.Store()
-	if err != nil {
+func (a *App) triggerAutoWakeAllRunning(_ string) {
+	if _, err := a.TopicsClient(); err != nil {
 		return
 	}
-	iterIDs, err := st.ListIterationIDsByStatus(context.Background(), domain.IterationRunning)
-	if err != nil {
-		return
-	}
-	for _, id := range iterIDs {
-		a.triggerAutoWake(id, reason)
-	}
+	a.nudgeAll()
 }
 
 type c3cScopeGrantGetter func(ctx context.Context, params gatewayplugin.GetScopeGrantParams) (gatewayplugin.GetScopeGrantResult, error)
@@ -443,6 +356,7 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		Starter:                execMgr,
 		Availability:           scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
 		OnTaskAttemptSucceeded: a.onTaskAttemptSucceeded,
+		KeepFailedClaims:       true,
 	})
 	if wm, wmErr := a.WorkspaceModeManager(); wmErr == nil {
 		mgr.RegisterGate(wm.BuildSharedDirGate())
@@ -512,117 +426,16 @@ func (a *App) onTaskAttemptSucceeded(ctx context.Context, _ domain.Iteration, ev
 	}
 }
 
+// onExecutionAttemptFinished only has the task looked at: giving back the slot, recovery, verification and landing are
+// read from the database by the coordinator's SettleTask, in the background.
 func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.AttemptFinishedEvent) {
-	mgr, err := a.SchedulerManager()
-	if err != nil {
-		return
-	}
-	if _, err := mgr.HandleAttemptFinished(ctx, ev); err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] scheduler backfill after attempt finish (%s/%s#%d) failed: %v\n",
-			ev.IterationID, ev.TaskID, ev.AttemptNo, err)
-		return
-	}
-	if ev.State == store.SessionStateSucceeded {
-		if rMgr, rErr := a.RecoveryManager(); rErr == nil && rMgr != nil && strings.TrimSpace(ev.AgentID) != "" {
+	if ev.State == store.SessionStateSucceeded && strings.TrimSpace(ev.AgentID) != "" {
+		if rMgr, err := a.RecoveryManager(); err == nil && rMgr != nil {
 			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
 		}
-		a.advanceAfterAttemptSucceeded(ctx, ev)
-		return
 	}
-	if ev.State == store.SessionStateFailed {
-		a.onExecutionFailedForRecovery(ctx, ev)
-	}
-}
-
-func (a *App) advanceAfterAttemptSucceeded(ctx context.Context, ev execution.AttemptFinishedEvent) {
-	st, err := a.Store()
-	if err != nil {
-		return
-	}
-	it, err := st.GetIteration(ctx, ev.IterationID)
-	if err != nil || it.Status != domain.IterationRunning {
-		return
-	}
-	task, err := st.GetTask(ctx, ev.IterationID, ev.TaskID)
-	if err != nil {
-		return
-	}
-	switch task.Status {
-	case domain.TaskVerifying:
-		if task.WaitReason != "" {
-			return
-		}
-		vMgr, err := a.VerificationManager()
-		if err != nil || vMgr == nil {
-			return
-		}
-		cfg, _, _ := st.GetDispatchConfig(ctx, ev.IterationID)
-		cwd := cfg.Cwd
-		host := cfg.Host
-		if sess, sErr := st.GetAttemptSession(ctx, ev.IterationID, ev.TaskID, ev.AttemptNo); sErr == nil {
-			if sess.Cwd != "" {
-				cwd = sess.Cwd
-			}
-			if sess.Host != "" {
-				host = sess.Host
-			}
-		}
-		if _, err := vMgr.StartVerification(ctx, verification.StartVerificationRequest{
-			IterationID:   ev.IterationID,
-			TaskID:        ev.TaskID,
-			AttemptNo:     ev.AttemptNo,
-			Host:          host,
-			Cwd:           cwd,
-			GrantID:       cfg.GrantID,
-			ScopeID:       cfg.ScopeID,
-			ParentTopicID: cfg.ParentTopicID,
-			Platform:      cfg.Platform,
-			Channel:       cfg.Channel,
-		}); err != nil {
-			_, _ = fmt.Fprintf(a.logger, "[iteration] start verification after attempt (%s/%s#%d) failed: %v\n",
-				ev.IterationID, ev.TaskID, ev.AttemptNo, err)
-		}
-	case domain.TaskPendingAccept:
-		_, _ = a.LandingManager()
-		accMgr, err := a.AcceptanceManager()
-		if err != nil || accMgr == nil {
-			return
-		}
-		if res, err := accMgr.ProcessTask(ctx, acceptance.ProcessRequest{
-			IterationID: ev.IterationID,
-			TaskID:      ev.TaskID,
-			EventID:     fmt.Sprintf("auto-accept:%s:%s:a%d", ev.IterationID, ev.TaskID, ev.AttemptNo),
-		}); err != nil {
-			_, _ = fmt.Fprintf(a.logger, "[iteration] process acceptance after attempt (%s/%s#%d) failed: %v\n",
-				ev.IterationID, ev.TaskID, ev.AttemptNo, err)
-		} else if res != nil && res.WaitingHuman {
-			a.wakeSchedulerAfterAccept(ctx, ev.IterationID, ev.TaskID, "task_waiting_human")
-		}
-	}
-	if ev.State == store.SessionStateSucceeded {
-		if st, sErr := a.Store(); sErr == nil {
-			if task, tErr := st.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil && task.Status == domain.TaskPendingAccept {
-				if pol, pErr := st.GetAcceptancePolicy(ctx, ev.IterationID); pErr == nil && pol.Mode == store.AcceptanceAuto {
-					a.onVerificationPassedForAcceptance(ctx, verification.VerificationCompletedEvent{
-						IterationID: ev.IterationID,
-						TaskID:      ev.TaskID,
-						AttemptNo:   ev.AttemptNo,
-						Outcome:     store.VerificationWaived,
-					})
-				}
-			}
-		}
-	}
-	if st, sErr := a.Store(); sErr == nil {
-		latestSeq, _ := st.LatestEventSeq(ctx)
-		_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
-			"reason":      "task.attempt_finished",
-			"iterationId": ev.IterationID,
-			"taskId":      ev.TaskID,
-			"revision":    a.viewHub().Revision(),
-			"latestSeq":   latestSeq,
-		})
-	}
+	a.nudgeTask(ev.IterationID, ev.TaskID)
+	a.publishTaskChanged(ctx, "task.attempt_finished", ev.IterationID, ev.TaskID)
 }
 
 func (a *App) handleSchedulerConfigSet(ctx context.Context, raw json.RawMessage) (any, error) {

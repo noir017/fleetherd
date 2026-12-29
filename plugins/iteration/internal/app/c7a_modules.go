@@ -162,7 +162,7 @@ func (a *App) LimitsManager() (*limits.Manager, error) {
 		Store:    st,
 		Health:   &pluginHealthProvider{app: a},
 		Triggers: &pluginLimitsTriggerScheduler{app: a},
-		Waker:    &appSchedulerWaker{app: a},
+		Waker:    nudgeWaker{a},
 		Recovery: &appRecoveryHooks{app: a},
 		Now:      a.opts.Now,
 	})

@@ -41,7 +41,7 @@ func (s *orderedStubReconcilers) ReconcileStartup(_ context.Context) error {
 	return nil
 }
 
-func TestC5dReconcileOrderAndSingleC4dLandingPass(t *testing.T) {
+func TestC5dReconcileOrder(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	a := New(Options{Now: func() time.Time { return now }})
@@ -73,19 +73,15 @@ func TestC5dReconcileOrderAndSingleC4dLandingPass(t *testing.T) {
 	coord.SetLimitsReconciler(stub)
 	coord.SetRunProfileReconciler(stub)
 
-	// Startup pipeline + initC4dLanding should invoke landing reconciliation once (not twice).
+	// Start-up itself lands nothing and settles nothing: that may take minutes, and the sweep does it afterwards.
 	if err := a.startupReconcilePipeline(ctx, nil); err != nil {
 		t.Fatalf("startupReconcilePipeline: %v", err)
 	}
-	if err := a.initC4dLanding(ctx, nil); err != nil {
-		t.Fatalf("initC4dLanding: %v", err)
-	}
-	if stub.landingCalls != 1 {
-		t.Fatalf("expected landing reconciler called once on startup, got %d", stub.landingCalls)
+	if len(stub.order) != 0 {
+		t.Fatalf("start-up waited for %v", stub.order)
 	}
 
 	// ReconcileAll runs landing -> limits -> runprofile in deterministic order.
-	stub.order = nil
 	rep, err := coord.ReconcileAll(ctx, "manual", "order_check")
 	if err != nil {
 		t.Fatalf("ReconcileAll: %v", err)

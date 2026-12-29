@@ -9,7 +9,6 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
-	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
@@ -120,83 +119,72 @@ func TestC5cReworkRPCsAndVerificationRejectionWiring(t *testing.T) {
 		t.Fatalf("policy.set: %v", err)
 	}
 
-	// Start and complete initial worker attempt.
-	execMgr, err := a.ExecutionManager()
+	schedMgr, err := a.SchedulerManager()
 	if err != nil {
-		t.Fatalf("ExecutionManager: %v", err)
+		t.Fatalf("SchedulerManager: %v", err)
 	}
-	initAttempt, err := execMgr.StartAttempt(ctx, execution.StartAttemptRequest{
-		IterationID: "iter-c5c", TaskID: "T1", AgentID: "worker-a", Cwd: "/tmp/c5c", GrantID: "grant-c5c", ScopeID: "iter-c5c", OperationID: "op-init",
-	})
-	if err != nil {
-		t.Fatalf("StartAttempt: %v", err)
+	start := func(taskID string) string {
+		t.Helper()
+		res, err := schedMgr.StartInSlot(ctx, execution.StartAttemptRequest{
+			IterationID: "iter-c5c", TaskID: taskID, AgentID: "worker-a", Cwd: "/tmp/c5c", GrantID: "grant-c5c", ScopeID: "iter-c5c", OperationID: "op-init-" + taskID,
+		})
+		if err != nil {
+			t.Fatalf("start %s: %v", taskID, err)
+		}
+		return res.Session.TopicID
 	}
-	if _, err := execMgr.HandleSubmitResult(ctx, json.RawMessage(`{"status":"succeeded","summary":"v1","receiptId":"r1"}`), gatewayplugin.SessionActionContext{
-		Conversation: initAttempt.Session.TopicID,
-		Agent:        "worker-a",
-	}); err != nil {
-		t.Fatalf("HandleSubmitResult init: %v", err)
+	call := func(action, topicID, agent, params string) any {
+		t.Helper()
+		raw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+			Action: action, Params: json.RawMessage(params),
+			Context: gatewayplugin.SessionActionContext{Conversation: topicID, Agent: agent, Platform: "web"},
+		})
+		out, err := handlers["sessions.call"](ctx, raw)
+		if err != nil {
+			t.Fatalf("%s from %s: %v", action, topicID, err)
+		}
+		return out
+	}
+	// What the reviewer of the task's latest attempt says.
+	verdict := func(taskID, params string) {
+		t.Helper()
+		run, err := st.GetLatestVerificationRun(ctx, "iter-c5c", taskID)
+		if err != nil || run.TopicID == "" || run.Outcome != store.VerificationRunning {
+			t.Fatalf("no reviewer at work on %s: %+v, %v", taskID, run, err)
+		}
+		call(verification.SubmitVerificationActionID, run.TopicID, "reviewer-1", params)
+	}
+	state := func(taskID string) store.TaskReworkState {
+		t.Helper()
+		out, err := handlers["iteration.rework.get"](ctx, json.RawMessage(`{"iterationId":"iter-c5c","taskId":"`+taskID+`"}`))
+		if err != nil {
+			t.Fatalf("rework.get %s: %v", taskID, err)
+		}
+		return out.(store.TaskReworkState)
 	}
 
-	// Trigger automatic rework via VerificationRejected callback (C4a -> C5c wiring).
-	a.onVerificationCompleted(ctx, verification.VerificationCompletedEvent{
-		IterationID:    "iter-c5c",
-		TaskID:         "T1",
-		AttemptNo:      initAttempt.Session.AttemptNo,
-		VerificationNo: 1,
-		Outcome:        store.VerificationRejected,
-		Summary:        "unit tests failed",
-		Findings:       []string{"nil pointer deref"},
-	})
-
-	stateOut, err := handlers["iteration.rework.get"](ctx, json.RawMessage(`{"iterationId":"iter-c5c","taskId":"T1"}`))
-	if err != nil {
-		t.Fatalf("rework.get: %v", err)
-	}
-	rwState := stateOut.(store.TaskReworkState)
-	if rwState.ReworkCount != 1 || !rwState.LastReusedSession || rwState.LastWorkerTopicID != initAttempt.Session.TopicID {
-		t.Fatalf("expected rework 1 reusing original topic, got %+v", rwState)
+	// Handed in -> verified by itself -> turned down -> reworked in the same session.
+	topic := start("T1")
+	call(execution.SubmitResultActionID, topic, "worker-a", `{"status":"succeeded","summary":"v1","receiptId":"r1"}`)
+	verdict("T1", `{"verdict":"reject","summary":"unit tests failed","findingsJson":"[\"nil pointer deref\"]"}`)
+	if rw := state("T1"); rw.ReworkCount != 1 || !rw.LastReusedSession || rw.LastWorkerTopicID != topic {
+		t.Fatalf("expected rework 1 reusing original topic, got %+v", rw)
 	}
 
-	// Complete rework attempt #2, then trigger 2nd rejection via RPC -> manager intervention.
-	if _, err := execMgr.HandleSubmitResult(ctx, json.RawMessage(`{"status":"succeeded","summary":"v2","receiptId":"r2"}`), gatewayplugin.SessionActionContext{
-		Conversation: initAttempt.Session.TopicID,
-		Agent:        "worker-a",
-	}); err != nil {
-		t.Fatalf("HandleSubmitResult rework: %v", err)
+	// Turned down again, with the one rework used up -> the main agent is asked, once.
+	call(execution.SubmitResultActionID, topic, "worker-a", `{"status":"succeeded","summary":"v2","receiptId":"r2"}`)
+	verdict("T1", `{"verdict":"reject","summary":"still failing"}`)
+	ivs, err := st.ListReworkInterventions(ctx, "iter-c5c", "T1")
+	if err != nil || len(ivs) != 1 || ivs[0].TopicID == "" {
+		t.Fatalf("expected one manager intervention, got %+v, %v", ivs, err)
 	}
-	handleOut, err := handlers["iteration.rework.handle"](ctx, json.RawMessage(`{
-		"iterationId":"iter-c5c",
-		"taskId":"T1",
-		"triggerKey":"verify:iter-c5c:T1:v2",
-		"source":"verification_rejected",
-		"summary":"still failing"
-	}`))
-	if err != nil {
-		t.Fatalf("rework.handle: %v", err)
-	}
-	hRes := handleOut.(*rework.HandleResult)
-	if hRes.Action != rework.ActionManagerIntervene || hRes.TopicID == "" {
-		t.Fatalf("expected manager intervention, got %+v", hRes)
-	}
-
-	// Submit manager intervention via sessions.call (`manager.submit_intervention`).
-	callRaw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
-		Action: rework.SubmitInterventionActionID,
-		Params: json.RawMessage(`{"action":"change_approach","summary":"Use streaming parser","approach":"Switch from DOM to streaming parser","totalTokens":800}`),
-		Context: gatewayplugin.SessionActionContext{
-			Conversation: hRes.TopicID,
-			Agent:        "manager-1",
-			Platform:     "web",
-		},
-	})
-	scOut, err := handlers["sessions.call"](ctx, callRaw)
-	if err != nil {
-		t.Fatalf("sessions.call manager.submit_intervention: %v", err)
-	}
-	scRes := scOut.(*rework.SubmitInterventionResponse)
-	if !scRes.Accepted || scRes.Action != rework.InterventionChangeApproach || scRes.DispatchedAttempt != 3 {
+	scRes := call(rework.SubmitInterventionActionID, ivs[0].TopicID, "manager-1",
+		`{"action":"change_approach","summary":"Use streaming parser","approach":"Switch from DOM to streaming parser","totalTokens":800}`).(*rework.SubmitInterventionResponse)
+	if !scRes.Accepted || scRes.Action != rework.InterventionChangeApproach {
 		t.Fatalf("unexpected manager submission result: %+v", scRes)
+	}
+	if n, err := st.GetLatestAttemptNo(ctx, "iter-c5c", "T1"); err != nil || n != 3 {
+		t.Fatalf("latest attempt = %d, %v; want 3, started after the main agent's decision", n, err)
 	}
 
 	// Verify manager usage recorded under scope="manager".
@@ -205,39 +193,21 @@ func TestC5cReworkRPCsAndVerificationRejectionWiring(t *testing.T) {
 		t.Fatalf("expected 800 manager tokens, got %d err=%v", mgrTokens, err)
 	}
 
-	// Verify C4c -> C5c wiring: human acceptance rejection triggers rework on another task T2.
+	// A person turns a finished task down -> rework too.
 	if _, _, err := st.CreateTask(ctx, domain.Task{
 		ID: "T2", IterationID: "iter-c5c", Title: "Human rejected task", Source: domain.SourceManual, Status: domain.TaskQueued,
 	}, "test", "ev-create-t2"); err != nil {
 		t.Fatalf("CreateTask T2: %v", err)
 	}
-	t2Attempt, err := execMgr.StartAttempt(ctx, execution.StartAttemptRequest{
-		IterationID: "iter-c5c", TaskID: "T2", AgentID: "worker-a", Cwd: "/tmp/c5c", GrantID: "grant-c5c", ScopeID: "iter-c5c", OperationID: "op-t2-init",
-	})
-	if err != nil {
-		t.Fatalf("StartAttempt T2: %v", err)
+	if _, err := handlers["iteration.acceptance.policy.set"](ctx, json.RawMessage(`{"iterationId":"iter-c5c","mode":"all_confirm","actor":"human-1"}`)); err != nil {
+		t.Fatalf("acceptance policy: %v", err)
 	}
-	if _, err := execMgr.HandleSubmitResult(ctx, json.RawMessage(`{"status":"succeeded","summary":"t2-v1","receiptId":"r-t2-1"}`), gatewayplugin.SessionActionContext{
-		Conversation: t2Attempt.Session.TopicID,
-		Agent:        "worker-a",
-	}); err != nil {
-		t.Fatalf("HandleSubmitResult T2: %v", err)
+	call(execution.SubmitResultActionID, start("T2"), "worker-a", `{"status":"succeeded","summary":"t2-v1","receiptId":"r-t2-1"}`)
+	verdict("T2", `{"verdict":"pass","summary":"fine","evidenceJson":"[{\"kind\":\"command\",\"command\":\"go test\",\"exitCode\":0,\"summary\":\"ok\"}]"}`)
+	if _, err := handlers["iteration.acceptance.human.reject"](ctx, json.RawMessage(`{"iterationId":"iter-c5c","taskId":"T2","actor":"human-1","reason":"copy does not match brand tone"}`)); err != nil {
+		t.Fatalf("human reject: %v", err)
 	}
-	a.onAcceptanceDecisionForRework(ctx, acceptance.AcceptanceEvent{
-		IterationID:  "iter-c5c",
-		TaskID:       "T2",
-		AcceptanceNo: 1,
-		AttemptNo:    t2Attempt.Session.AttemptNo,
-		Status:       store.AcceptanceStatusRejected,
-		Reason:       "copy does not match brand tone",
-		Actor:        "human-1",
-	})
-	t2StateOut, err := handlers["iteration.rework.get"](ctx, json.RawMessage(`{"iterationId":"iter-c5c","taskId":"T2"}`))
-	if err != nil {
-		t.Fatalf("rework.get T2: %v", err)
-	}
-	t2State := t2StateOut.(store.TaskReworkState)
-	if t2State.ReworkCount != 1 || !t2State.LastReusedSession {
-		t.Fatalf("expected C4c human reject to trigger rework 1 with session reuse, got %+v", t2State)
+	if rw := state("T2"); rw.ReworkCount != 1 || !rw.LastReusedSession {
+		t.Fatalf("expected human reject to trigger rework 1 with session reuse, got %+v", rw)
 	}
 }

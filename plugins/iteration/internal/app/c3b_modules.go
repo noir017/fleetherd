@@ -32,7 +32,7 @@ func registerC3bModules(r *Registry, a *App) {
 	r.Register("iteration.execution.get", a.handleExecutionGet)
 	r.Register("iteration.execution.list", a.handleExecutionList)
 	r.Register("iteration.execution.reconcile", a.handleExecutionReconcile)
-	r.RegisterSessionAction(execution.SubmitResultActionID, a.handleC3bSessionCall)
+	r.RegisterSessionAction(execution.SubmitResultActionID, a.detachedAction(a.handleC3bSessionCall))
 	r.RegisterEventSource(
 		gatewayplugin.EventSourceGatewayTopics,
 		gatewayplugin.CapabilityEventsSubscribe,

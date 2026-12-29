@@ -20,6 +20,9 @@ var (
 	ErrTaskNotClaimable = errors.New("task is not claimable")
 )
 
+// DispatchOperationPrefix starts the operation of every claim that was taken from the ready queue.
+const DispatchOperationPrefix = "iter-dispatch:"
+
 type DispatchClaimState string
 
 const (
@@ -560,7 +563,7 @@ func (s *Store) CreateDispatchClaimTx(ctx context.Context, tx *sql.Tx, in Create
 	}
 
 	now := s.NowMs()
-	opID := fmt.Sprintf("iter-dispatch:%s:%s:c%d", in.IterationID, in.TaskID, nextClaimNo)
+	opID := fmt.Sprintf(DispatchOperationPrefix+"%s:%s:c%d", in.IterationID, in.TaskID, nextClaimNo)
 
 	res, err := tx.ExecContext(ctx, `
 		UPDATE tasks

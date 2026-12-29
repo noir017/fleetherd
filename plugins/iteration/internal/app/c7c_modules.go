@@ -9,7 +9,6 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/permissions"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -55,16 +54,9 @@ func (a *App) PermissionsManager() (*permissions.Manager, error) {
 	mgr := permissions.NewManager(permissions.Dependencies{
 		Store:  st,
 		Topics: topics,
-		Waker: permissions.SchedulerWakerFunc(func(ctx context.Context, iterationID, reason string) error {
-			sched, sErr := a.SchedulerManager()
-			if sErr != nil {
-				return sErr
-			}
-			_, wErr := sched.Wake(ctx, scheduler.WakeRequest{
-				IterationID: iterationID,
-				Reason:      reason,
-			})
-			return wErr
+		Waker: permissions.SchedulerWakerFunc(func(_ context.Context, iterationID, _ string) error {
+			a.nudge(iterationID)
+			return nil
 		}),
 	})
 	return a.setService("c7c.permissions", mgr).(*permissions.Manager), nil

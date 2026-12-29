@@ -247,13 +247,19 @@ describe('Iteration run profiles & stop conditions integration (C7b / I33)', () 
         diagnose: () => JSON.stringify({ trace: h.readTrace() }),
       }
     );
-    h.setTaskStatus(checkId, 'T1', 'accepted');
+    // Nothing else has to be asked for: it is accepted, and the drained checklist completes.
+    await waitFor(
+      async () =>
+        (await h.callIteration<StatusSnapshotView>('iteration.profile.status', { iterationId: checkId }))
+          .iterationStatus === 'completed',
+      { timeoutMs: 15_000, intervalMs: 100, label: 'checklist completed by itself' }
+    );
 
-    // Restart plugin before final evaluation -> natural completion persists cleanly.
+    // Restart plugin -> natural completion persists cleanly.
     await h.restartPlugin();
     const evalDone = await h.callIteration<EvaluateResultView>('iteration.profile.evaluate', {
       iterationId: checkId,
-      reason: 't1_accepted_after_restart',
+      reason: 'asked_again_after_restart',
     });
     expect(evalDone.completed).toBe(true);
     expect(evalDone.iterationStatus).toBe('completed');
@@ -317,7 +323,7 @@ describe('Iteration run profiles & stop conditions integration (C7b / I33)', () 
     });
     expect(daemonStatus.runtimeState).toBe('sleeping');
 
-    // Insert a new task and notify new-task -> daemon wakes from sleep and dispatches D1.
+    // A new task is all it takes: the sleeping daemon wakes by itself and dispatches D1.
     const db = new DatabaseSync(h.iterationDbPath);
     try {
       db.exec('PRAGMA busy_timeout = 5000');
@@ -334,16 +340,6 @@ describe('Iteration run profiles & stop conditions integration (C7b / I33)', () 
       db.close();
     }
     await approvePlan(h, daemonId);
-
-    const wakeDec = await h.callIteration<NewTaskDecisionView>('iteration.profile.new-task', {
-      iterationId: daemonId,
-      source: 'external',
-      taskId: 'D1',
-      reason: 'webhook',
-    });
-    expect(wakeDec.allowed).toBe(true);
-    expect(wakeDec.woken).toBe(true);
-    expect(wakeDec.action).toBe('woken_from_sleep');
 
     // Assert D1 was actually dispatched once (regardless of whether this call or a concurrent wake won the claim).
     const d1Sessions = await waitFor(

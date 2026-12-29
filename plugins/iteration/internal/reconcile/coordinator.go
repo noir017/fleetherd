@@ -3,7 +3,6 @@ package reconcile
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/lifecycle"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planner"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
@@ -36,7 +36,11 @@ type Coordinator struct {
 	landing      LandingReconciler
 	limits       LimitsReconciler
 	runProfile   RunProfileReconciler
+	askRecovery  AskRecovery
 	now          func() time.Time
+
+	// tasks lets one task be settled by one caller at a time.
+	tasks keylock.Locks
 }
 
 // NewCoordinator creates a reconciliation Coordinator.
@@ -57,6 +61,7 @@ func NewCoordinator(deps Dependencies) *Coordinator {
 		landing:      deps.Landing,
 		limits:       deps.Limits,
 		runProfile:   deps.RunProfile,
+		askRecovery:  deps.AskRecovery,
 		now:          nowFn,
 	}
 }
@@ -209,7 +214,7 @@ func (c *Coordinator) reconcilePipelineLocked(ctx context.Context, triggerKind, 
 			runningSet := make(map[string]struct{}, len(runningIDs))
 			for _, iterID := range runningIDs {
 				runningSet[iterID] = struct{}{}
-				c.stitchIterationLocked(ctx, iterID, &rep)
+				c.settleIteration(ctx, iterID, &rep)
 			}
 			// Also converge any interrupted landing runs belonging to non-running
 			// (e.g. paused/terminated) iterations without waking or dispatching them.
@@ -277,16 +282,8 @@ func (c *Coordinator) reconcilePipelineLocked(ctx context.Context, triggerKind, 
 	return rep, nil
 }
 
-func (c *Coordinator) stitchIterationLocked(ctx context.Context, iterID string, rep *Report) {
-	tasks, err := c.store.ListTasks(ctx, iterID)
-	if err != nil {
-		rep.Errors++
-		return
-	}
-	cfg, _, _ := c.store.GetDispatchConfig(ctx, iterID)
-
-	// 0. Reconcile interrupted landing runs BEFORE stitching acceptance so leftover
-	// merge worktrees are cleaned and already-landed commits are confirmed first.
+// settleIteration takes every open task of the iteration as far as it goes, one after the other.
+func (c *Coordinator) settleIteration(ctx context.Context, iterID string, rep *Report) {
 	if c.landing != nil {
 		lStats, lErr := c.landing.ReconcileLanding(ctx, iterID)
 		if lErr != nil {
@@ -298,217 +295,14 @@ func (c *Coordinator) stitchIterationLocked(ctx context.Context, iterID string, 
 			rep.Landing.Errors += lStats.Errors
 		}
 	}
-
+	tasks, err := c.store.ListTasks(ctx, iterID)
+	if err != nil {
+		rep.Errors++
+		return
+	}
 	for _, task := range tasks {
-		if task.Status == domain.TaskAccepted || task.Status == domain.TaskCancelled || task.Status == domain.TaskBlocked {
-			continue
-		}
-		sessions, sErr := c.store.ListAttemptSessions(ctx, iterID, task.ID)
-		if sErr != nil || len(sessions) == 0 {
-			continue
-		}
-		latestSess := sessions[len(sessions)-1]
-
-		// 1. Check unhandled verification rejection (crash between verification.reject and rework.HandleTrigger).
-		if c.stitchUnhandledVerificationRejection(ctx, iterID, task, latestSess, rep) {
-			continue
-		}
-
-		// 2. Check unhandled acceptance rejection / landing_failed (crash between acceptance and rework.HandleTrigger).
-		if c.stitchUnhandledAcceptanceRejection(ctx, iterID, task, latestSess, rep) {
-			continue
-		}
-
-		// 3. Task stuck in `verifying` with a succeeded attempt and no verification run yet.
-		if task.Status == domain.TaskVerifying && latestSess.State == store.SessionStateSucceeded && c.verification != nil {
-			c.stitchMissingVerification(ctx, iterID, task, latestSess, cfg, rep)
-		}
-
-		// Re-fetch task in case verification waived it into pending_accept.
-		curTask, tErr := c.store.GetTask(ctx, iterID, task.ID)
-		if tErr != nil {
-			continue
-		}
-
-		// 4. Task stuck in `pending_accept` without an acceptance record for the current attempt.
-		if curTask.Status == domain.TaskPendingAccept && latestSess.State == store.SessionStateSucceeded && c.acceptance != nil {
-			c.stitchMissingAcceptance(ctx, iterID, curTask, latestSess, rep)
+		if _, err := c.settle(ctx, iterID, task.ID, rep); err != nil {
+			rep.Errors++
 		}
 	}
-}
-
-func (c *Coordinator) stitchMissingVerification(
-	ctx context.Context,
-	iterID string,
-	task domain.Task,
-	latestSess store.AttemptSession,
-	cfg store.DispatchConfig,
-	rep *Report,
-) {
-	runs, err := c.store.ListVerificationRuns(ctx, iterID, task.ID)
-	if err != nil {
-		rep.Errors++
-		return
-	}
-	for _, r := range runs {
-		if r.AttemptNo != latestSess.AttemptNo {
-			continue
-		}
-		switch r.Outcome {
-		case store.VerificationOpening, store.VerificationRunning, store.VerificationPaused, store.VerificationTakenOver,
-			store.VerificationPassed, store.VerificationWaived, store.VerificationRejected:
-			return
-		}
-	}
-	if _, err := c.verification.StartVerification(ctx, verification.StartVerificationRequest{
-		IterationID:   iterID,
-		TaskID:        task.ID,
-		AttemptNo:     latestSess.AttemptNo,
-		Host:          cfg.Host,
-		Cwd:           latestSess.Cwd,
-		GrantID:       cfg.GrantID,
-		ScopeID:       cfg.ScopeID,
-		ParentTopicID: cfg.ParentTopicID,
-		Platform:      cfg.Platform,
-		Channel:       cfg.Channel,
-	}); err != nil {
-		rep.Errors++
-		return
-	}
-	rep.VerificationsStarted++
-}
-
-func (c *Coordinator) stitchMissingAcceptance(
-	ctx context.Context,
-	iterID string,
-	task domain.Task,
-	latestSess store.AttemptSession,
-	rep *Report,
-) {
-	recs, err := c.store.ListAcceptanceRecords(ctx, iterID, task.ID, "")
-	if err != nil {
-		rep.Errors++
-		return
-	}
-	for _, r := range recs {
-		if r.AttemptNo == latestSess.AttemptNo {
-			return
-		}
-	}
-	if _, err := c.acceptance.ProcessTask(ctx, acceptance.ProcessRequest{
-		IterationID: iterID,
-		TaskID:      task.ID,
-		EventID:     fmt.Sprintf("reconcile-accept:%s:%s:a%d", iterID, task.ID, latestSess.AttemptNo),
-	}); err != nil {
-		rep.Errors++
-		return
-	}
-	rep.AcceptancesProcessed++
-}
-
-func (c *Coordinator) stitchUnhandledVerificationRejection(
-	ctx context.Context,
-	iterID string,
-	task domain.Task,
-	latestSess store.AttemptSession,
-	rep *Report,
-) bool {
-	if c.rework == nil || !latestSess.State.IsTerminal() {
-		return false
-	}
-	runs, err := c.store.ListVerificationRuns(ctx, iterID, task.ID)
-	if err != nil || len(runs) == 0 {
-		return false
-	}
-	latestRun := runs[len(runs)-1]
-	if latestRun.AttemptNo != latestSess.AttemptNo || latestRun.Outcome != store.VerificationRejected {
-		return false
-	}
-	triggerKey := fmt.Sprintf("verify:%s:%s:v%d", iterID, task.ID, latestRun.VerificationNo)
-	if _, exists, _ := c.store.GetReworkTrigger(ctx, iterID, task.ID, triggerKey); exists {
-		return false
-	}
-	var findings []string
-	_ = json.Unmarshal([]byte(latestRun.FindingsJSON), &findings)
-	var evidence []verification.EvidenceItem
-	_ = json.Unmarshal([]byte(latestRun.EvidenceJSON), &evidence)
-	reason := latestRun.VerdictSummary
-	if reason == "" {
-		reason = latestRun.OutcomeReason
-	}
-	res, err := c.rework.HandleTrigger(ctx, rework.TriggerInput{
-		IterationID:          iterID,
-		TaskID:               task.ID,
-		TriggerKey:           triggerKey,
-		Source:               rework.SourceVerificationRejected,
-		AttemptNo:            latestRun.AttemptNo,
-		VerificationNo:       latestRun.VerificationNo,
-		Summary:              latestRun.VerdictSummary,
-		Reason:               reason,
-		Findings:             findings,
-		Evidence:             evidence,
-		ArtifactManifestHash: latestRun.ArtifactManifestHash,
-		Actor:                "system:reconcile",
-	})
-	if err != nil {
-		rep.Errors++
-		return false
-	}
-	if res != nil && !res.Deduplicated && res.Action != rework.ActionIterationPaused && res.Action != rework.ActionIterationEnded {
-		rep.ReworksTriggered++
-	}
-	return true
-}
-
-func (c *Coordinator) stitchUnhandledAcceptanceRejection(
-	ctx context.Context,
-	iterID string,
-	task domain.Task,
-	latestSess store.AttemptSession,
-	rep *Report,
-) bool {
-	if c.rework == nil || !latestSess.State.IsTerminal() {
-		return false
-	}
-	recs, err := c.store.ListAcceptanceRecords(ctx, iterID, task.ID, "")
-	if err != nil || len(recs) == 0 {
-		return false
-	}
-	latestRec := recs[len(recs)-1]
-	if latestRec.AttemptNo != latestSess.AttemptNo {
-		return false
-	}
-	var source rework.TriggerSource
-	switch latestRec.Status {
-	case store.AcceptanceStatusRejected:
-		source = rework.SourceHumanRejected
-	case store.AcceptanceStatusLandingFailed:
-		source = rework.SourceLandingFailed
-	default:
-		return false
-	}
-	triggerKey := fmt.Sprintf("acceptance:%s:%s:a%d:%s", iterID, task.ID, latestRec.AcceptanceNo, latestRec.Status)
-	if _, exists, _ := c.store.GetReworkTrigger(ctx, iterID, task.ID, triggerKey); exists {
-		return false
-	}
-	res, err := c.rework.HandleTrigger(ctx, rework.TriggerInput{
-		IterationID:          iterID,
-		TaskID:               task.ID,
-		TriggerKey:           triggerKey,
-		Source:               source,
-		AttemptNo:            latestRec.AttemptNo,
-		VerificationNo:       latestRec.VerificationNo,
-		Summary:              latestRec.Reason,
-		Reason:               latestRec.Reason,
-		ArtifactManifestHash: latestRec.ArtifactManifestHash,
-		Actor:                "system:reconcile",
-	})
-	if err != nil {
-		rep.Errors++
-		return false
-	}
-	if res != nil && !res.Deduplicated && res.Action != rework.ActionIterationPaused && res.Action != rework.ActionIterationEnded {
-		rep.ReworksTriggered++
-	}
-	return true
 }

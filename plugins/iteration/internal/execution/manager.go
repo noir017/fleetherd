@@ -18,6 +18,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/handoff"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
@@ -47,8 +48,24 @@ type Manager struct {
 	workspace  WorkspacePreparer
 	onFinished func(ctx context.Context, ev AttemptFinishedEvent)
 
-	// mu serializes per-topic event/receipt/reconcile mutations inside this plugin process.
-	mu sync.Mutex
+	// locks serializes what happens to one task: its receipts, its topic's events, reconciling it.
+	locks keylock.Locks
+
+	pendingMu sync.Mutex
+	pending   []AttemptFinishedEvent
+}
+
+func (m *Manager) lockTask(iterationID, taskID string) func() {
+	return m.locks.Lock(iterationID + "/" + taskID)
+}
+
+// lockTopic locks the task the topic works for. A topic that belongs to no attempt needs no lock.
+func (m *Manager) lockTopic(ctx context.Context, topicID string) func() {
+	sess, err := m.store.GetAttemptSessionByTopicID(ctx, strings.TrimSpace(topicID))
+	if err != nil {
+		return func() {}
+	}
+	return m.lockTask(sess.IterationID, sess.TaskID)
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -77,6 +94,8 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 	if strings.TrimSpace(req.IterationID) == "" || strings.TrimSpace(req.TaskID) == "" || strings.TrimSpace(req.AgentID) == "" {
 		return nil, fmt.Errorf("%w: iterationId, taskId, and agentId are required", ErrInvalidInput)
 	}
+	// Held while the session opens: until it is bound, neither a reconcile nor its own agent can make sense of it.
+	defer m.lockTask(req.IterationID, req.TaskID)()
 	it, err := m.store.GetIteration(ctx, req.IterationID)
 	if err != nil {
 		return nil, err
@@ -361,10 +380,9 @@ func (m *Manager) HandleSubmitResult(
 	rawParams json.RawMessage,
 	sessionCtx gatewayplugin.SessionActionContext,
 ) (*SubmitResultResponse, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	defer m.flushFinished(ctx)
 	topicID := strings.TrimSpace(sessionCtx.Conversation)
+	defer m.lockTopic(ctx, topicID)()
 	if topicID == "" {
 		return nil, ErrSessionNotBound
 	}
@@ -532,9 +550,7 @@ func (m *Manager) HandleSubmitResult(
 
 // HandleTopicEvent correlates gateway.topics lifecycle events with the matching task attempt.
 func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	defer m.flushFinished(ctx)
 	if ev.Source != "" && ev.Source != gatewayplugin.EventSourceGatewayTopics {
 		return nil
 	}
@@ -549,6 +565,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleTurnEndedLocked(ctx, topicID, turn)
 
 	case gatewayplugin.EventTopicControlChanged:
@@ -566,6 +583,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleControlChangedLocked(ctx, topicID, payload.ControlStatus, payload.Actor, payload.Reason)
 
 	case gatewayplugin.EventTopicClosed:
@@ -577,6 +595,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleTopicClosedLocked(ctx, topicID)
 
 	default:
@@ -658,6 +677,10 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		}
 		if errMsg == "" {
 			errMsg = "work session turn failed"
+		}
+		// Written first: whoever decides what comes next reads it from the session, perhaps after a restart.
+		if fErr := m.store.SetAttemptTurnFailure(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, strings.TrimSpace(turn.FailureReason)); fErr != nil {
+			return fErr
 		}
 		updated, changed, fErr := m.store.FinishAttemptSession(
 			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
@@ -878,9 +901,7 @@ func (m *Manager) handleTopicClosedLocked(ctx context.Context, topicID string) e
 // Reconcile inspects all non-terminal attempt sessions against the live gateway after a plugin or gateway restart.
 // It never re-opens or re-dispatches an already created session.
 func (m *Manager) Reconcile(ctx context.Context) (*ReconcileReport, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	defer m.flushFinished(ctx)
 	if m.topics == nil {
 		return nil, ErrTopicsUnavailable
 	}
@@ -891,11 +912,47 @@ func (m *Manager) Reconcile(ctx context.Context) (*ReconcileReport, error) {
 	report := &ReconcileReport{}
 	for _, sess := range active {
 		report.Checked++
-		if err := m.reconcileOneLocked(ctx, sess, report); err != nil {
+		unlock := m.lockTask(sess.IterationID, sess.TaskID)
+		// It may have been opened, or have ended, while this waited for the lock.
+		cur, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
+		if err == nil && !cur.State.IsTerminal() {
+			err = m.reconcileOneLocked(ctx, cur, report)
+		}
+		if err != nil {
 			report.Errors++
 		}
+		unlock()
 	}
 	return report, nil
+}
+
+// ReconcileIteration does the same for one iteration while the plugin runs. A session that is only just being opened is
+// left to whoever opens it.
+func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) error {
+	defer m.flushFinished(ctx)
+	if m.topics == nil {
+		return nil
+	}
+	active, err := m.store.ListActiveAttemptSessions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sess := range active {
+		if sess.IterationID != iterationID || sess.TopicID == "" {
+			continue
+		}
+		unlock := m.lockTask(sess.IterationID, sess.TaskID)
+		cur, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
+		if err == nil && !cur.State.IsTerminal() {
+			err = m.reconcileOneLocked(ctx, cur, &ReconcileReport{})
+		}
+		unlock()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("session of %s/%s: %w", sess.IterationID, sess.TaskID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSession, report *ReconcileReport) error {
@@ -1042,8 +1099,22 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, sess store.Att
 	})
 }
 
-func (m *Manager) notifyFinished(ctx context.Context, ev AttemptFinishedEvent) {
-	if m.onFinished != nil {
+func (m *Manager) notifyFinished(_ context.Context, ev AttemptFinishedEvent) {
+	if m.onFinished == nil {
+		return
+	}
+	m.pendingMu.Lock()
+	m.pending = append(m.pending, ev)
+	m.pendingMu.Unlock()
+}
+
+// flushFinished tells what finished once the task's lock is gone.
+func (m *Manager) flushFinished(ctx context.Context) {
+	m.pendingMu.Lock()
+	events := m.pending
+	m.pending = nil
+	m.pendingMu.Unlock()
+	for _, ev := range events {
 		m.onFinished(ctx, ev)
 	}
 }

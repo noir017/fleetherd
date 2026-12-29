@@ -277,7 +277,7 @@ func dedupCommits(commits ...string) []string {
 func (m *Manager) inspectGitBackedArtifact(ctx context.Context, art store.TaskArtifact) (string, string, error) {
 	opened, cleanup, err := m.openWorkspace(ctx, art.Host, art.WorkspaceRoot)
 	if err != nil {
-		return store.ArtifactStatusMissing, fmt.Sprintf("workspace unavailable: %v", err), nil
+		return unavailable(err)
 	}
 	defer cleanup()
 

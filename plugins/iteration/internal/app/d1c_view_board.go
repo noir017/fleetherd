@@ -15,7 +15,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/lifecycle"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -967,19 +966,19 @@ func (a *App) handleViewTaskAccept(ctx context.Context, req *gatewayplugin.ViewC
 	if err := json.Unmarshal(req.Params, &in); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid ui.iteration.task.accept params", nil)
 	}
-	mgr, err := a.AcceptanceManager()
-	if err != nil {
-		return nil, err
-	}
-	res, err := mgr.HumanAccept(ctx, acceptance.HumanAcceptRequest{
+	done, err := a.acceptByHuman(ctx, []acceptance.HumanAcceptRequest{{
 		IterationID: strings.TrimSpace(in.IterationID),
 		TaskID:      strings.TrimSpace(in.TaskID),
 		Actor:       actor,
 		Reason:      strings.TrimSpace(in.Reason),
-	})
+	}})
 	if err != nil {
-		return nil, mapC4cError(err)
+		return nil, err
 	}
+	if done[0].err != nil {
+		return nil, mapC4cError(done[0].err)
+	}
+	res := done[0].res
 	st, _ := a.Store()
 	var latestSeq int64
 	if st != nil {
@@ -1266,15 +1265,7 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		if uErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, uErr.Error(), nil)
 		}
-		if it.Status == domain.IterationRunning {
-			if schedMgr, sErr := a.SchedulerManager(); sErr == nil {
-				_, _ = schedMgr.Wake(ctx, scheduler.WakeRequest{
-					IterationID: in.IterationID,
-					Reason:      "task_reopened",
-					Actor:       actor,
-				})
-			}
-		}
+		a.nudge(in.IterationID)
 	}
 
 	latestSeq, _ := st.LatestEventSeq(ctx)
