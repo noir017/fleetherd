@@ -665,3 +665,61 @@ func TestRestartReconcileDoesNotReopenOrDuplicateDispatch(t *testing.T) {
 		t.Fatalf("second reconcile on same ended turn must not duplicate reminder, got %d", len(topics.sendCalls))
 	}
 }
+
+func TestReconcileRemindsWhenGatewayRestartClearsTurn(t *testing.T) {
+	ctx := context.Background()
+	st, _, topics, mgr, _ := openTestEnv(t)
+	seedIterationAndTasks(t, st, "iter-gw-kill",
+		domain.Task{ID: "t-run", Title: "Running Task"},
+	)
+
+	started, err := mgr.StartAttempt(ctx, execution.StartAttemptRequest{
+		IterationID: "iter-gw-kill", TaskID: "t-run", AgentID: "worker-a", OperationID: "op-gw1",
+	})
+	if err != nil {
+		t.Fatalf("StartAttempt: %v", err)
+	}
+
+	// Simulate gateway SIGKILL + restart: topic exists and is idle (Busy=false), LatestTurn is nil.
+	topics.mu.Lock()
+	cur := topics.byID[started.Session.TopicID]
+	cur.Topic.Busy = false
+	cur.Topic.ControlStatus = gatewayplugin.TopicControlStatusActive
+	cur.LatestTurn = nil
+	topics.byID[started.Session.TopicID] = cur
+	topics.mu.Unlock()
+
+	rep, err := mgr.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if rep.Reminded != 1 || rep.StillRunning != 0 {
+		t.Fatalf("expected 1 reminder after gateway restart cleared turn, got %+v", rep)
+	}
+	if len(topics.sendCalls) != 1 {
+		t.Fatalf("expected 1 reminder send, got %d", len(topics.sendCalls))
+	}
+
+	// When iteration is paused, lost turn must NOT send a reminder.
+	it, err := st.GetIteration(ctx, "iter-gw-kill")
+	if err != nil {
+		t.Fatalf("GetIteration: %v", err)
+	}
+	if _, err := st.UpdateIterationStatus(ctx, "iter-gw-kill", it.Version, domain.IterationPausedImmediate, "evt-pause", "human"); err != nil {
+		t.Fatalf("pause iteration: %v", err)
+	}
+	topics.mu.Lock()
+	cur = topics.byID[started.Session.TopicID]
+	cur.Topic.Busy = false
+	cur.LatestTurn = nil
+	topics.byID[started.Session.TopicID] = cur
+	topics.mu.Unlock()
+
+	repPaused, err := mgr.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("Reconcile paused: %v", err)
+	}
+	if repPaused.PausedOrTakenOver != 1 || repPaused.Reminded != 0 || len(topics.sendCalls) != 1 {
+		t.Fatalf("expected paused iteration skipped with no extra send, got rep=%+v sends=%d", repPaused, len(topics.sendCalls))
+	}
+}

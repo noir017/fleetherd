@@ -658,3 +658,47 @@ func TestScopePolicy_RejectsInvalidPatterns(t *testing.T) {
 		t.Fatalf("expected ErrInvalidInput for absolute path pattern, got %v", err)
 	}
 }
+
+func TestCapture_ReworkAttemptReusesAttempt1Worktree(t *testing.T) {
+	ctx := context.Background()
+	repoDir, baseSHA := initTestRepo(t)
+	st := setupStoreWithTasks(t, t.TempDir(), "iter-rework", "task-1")
+	defer func() { _ = st.Close() }()
+
+	ws := newRealGitWorkspaceClient()
+	wtMgr := worktree.NewManager(st, ws)
+	recMgr := gitrecord.NewManager(st, ws)
+
+	wt, err := wtMgr.Create(ctx, worktree.CreateInput{
+		IterationID: "iter-rework",
+		TaskID:      "task-1",
+		AttemptNo:   1,
+		Host:        "local",
+		RepoRoot:    repoDir,
+		BaseRef:     "main",
+	})
+	if err != nil {
+		t.Fatalf("worktree.Create: %v", err)
+	}
+
+	writeFile(t, wt.WorktreeAbs, "rework.txt", "attempt 1\n")
+	runGitCmd(t, wt.WorktreeAbs, "add", "rework.txt")
+	runGitCmd(t, wt.WorktreeAbs, "commit", "-m", "feat: attempt 1")
+
+	writeFile(t, wt.WorktreeAbs, "rework.txt", "attempt 2\n")
+	runGitCmd(t, wt.WorktreeAbs, "add", "rework.txt")
+	runGitCmd(t, wt.WorktreeAbs, "commit", "-m", "fix: attempt 2")
+	head2 := runGitCmd(t, wt.WorktreeAbs, "rev-parse", "HEAD")
+
+	rec, err := recMgr.Capture(ctx, gitrecord.CaptureInput{
+		IterationID: "iter-rework",
+		TaskID:      "task-1",
+		AttemptNo:   2,
+	})
+	if err != nil {
+		t.Fatalf("Capture(attempt=2): %v", err)
+	}
+	if rec.WorktreeID != wt.ID || rec.BaseCommit != baseSHA || rec.HeadCommit != head2 {
+		t.Fatalf("unexpected capture for reused worktree: %+v", rec)
+	}
+}

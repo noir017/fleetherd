@@ -118,6 +118,9 @@ type PauseRequest struct {
 	Actor       string `json:"actor"`
 	Reason      string `json:"reason,omitempty"`
 	OperationID string `json:"operationId,omitempty"`
+	// AllowDelegatedPlugin is an internal-only flag (never accepted from JSON) set after
+	// verifying a manage-level inter-plugin collaboration grant.
+	AllowDelegatedPlugin bool `json:"-"`
 }
 
 type ResumeRequest struct {
@@ -125,6 +128,9 @@ type ResumeRequest struct {
 	Actor       string `json:"actor"`
 	Reason      string `json:"reason,omitempty"`
 	OperationID string `json:"operationId,omitempty"`
+	// AllowDelegatedPlugin is an internal-only flag (never accepted from JSON) set after
+	// verifying a manage-level inter-plugin collaboration grant and human-pause guards.
+	AllowDelegatedPlugin bool `json:"-"`
 }
 
 type ConfirmRequest struct {

@@ -1,0 +1,19 @@
+cap events.subscribe
+cap grants.scope
+cap sessions.actions
+cap topics.manage
+cap triggers.manage
+method iteration.retrospective.config.get
+method iteration.retrospective.config.set
+method iteration.retrospective.evaluate
+method iteration.retrospective.get
+method iteration.retrospective.latest
+method iteration.retrospective.list
+method iteration.retrospective.plan.apply
+method iteration.retrospective.reconcile
+method iteration.retrospective.status
+method iteration.retrospective.trigger
+action manager.submit_retrospective
+source gateway.topics
+source gateway.triggers
+startup 240 c9c.retrospective.reconcile

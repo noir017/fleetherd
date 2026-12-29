@@ -178,7 +178,7 @@ func (h preAcceptHook) BeforeAccept(ctx context.Context, req acceptance.PreAccep
 
 func (m *Manager) isGitWorktreeTask(ctx context.Context, iterationID, taskID string, attemptNo int) (bool, error) {
 	if attemptNo > 0 {
-		if _, err := m.store.GetWorktreeByAttempt(ctx, iterationID, taskID, attemptNo); err == nil {
+		if _, err := m.store.GetWorktreeForAttemptOrLatest(ctx, iterationID, taskID, attemptNo); err == nil {
 			return true, nil
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return false, err
@@ -672,10 +672,14 @@ func (m *Manager) finishAfterLanded(
 		reclaim = *cfg.ReclaimTaskWorktree
 	}
 	if reclaim && m.worktrees != nil {
+		reclaimAttempt := run.AttemptNo
+		if wt, wtErr := m.store.GetWorktreeForAttemptOrLatest(ctx, run.IterationID, run.TaskID, run.AttemptNo); wtErr == nil {
+			reclaimAttempt = wt.AttemptNo
+		}
 		_, _ = m.worktrees.Reclaim(ctx, worktree.ReclaimInput{
 			IterationID: run.IterationID,
 			TaskID:      run.TaskID,
-			AttemptNo:   run.AttemptNo,
+			AttemptNo:   reclaimAttempt,
 		})
 	}
 
@@ -896,7 +900,7 @@ func (m *Manager) resolveEffectiveConfig(ctx context.Context, iterationID, taskI
 		}
 	}
 	if cfg.RepoRoot == "" || cfg.Host == "" || cfg.TargetRef == "" {
-		if wt, err := m.store.GetWorktreeByAttempt(ctx, iterationID, taskID, attemptNo); err == nil {
+		if wt, err := m.store.GetWorktreeForAttemptOrLatest(ctx, iterationID, taskID, attemptNo); err == nil {
 			if cfg.Host == "" {
 				cfg.Host = wt.Host
 			}
