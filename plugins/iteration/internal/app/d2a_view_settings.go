@@ -343,13 +343,20 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 	if dc, ok, dcErr := st.GetDispatchConfig(ctx, iterID); dcErr == nil && ok {
 		grantID = dc.GrantID
 	}
+	if _, _, hasActiveGrant := a.checkIterationScopeGrant(ctx, st, iterID); !hasActiveGrant {
+		reauthNeeded = true
+	}
 
 	if reauthNeeded {
+		reauthSummary := "Re-authorize startup scope"
+		if preview.BaselineImpact != nil && len(preview.BaselineImpact.ChangedFields) > 0 {
+			reauthSummary = fmt.Sprintf("Updated settings re-authorization (%s)", strings.Join(preview.BaselineImpact.ChangedFields, ", "))
+		}
 		grantParams := gatewayplugin.RequestScopeGrantParams{
 			OperationID:   fmt.Sprintf("iter-reauth:%s:%d", iterID, time.Now().UnixMilli()),
 			ScopeID:       iterID,
-			Title:         preview.Summary.Title,
-			Summary:       fmt.Sprintf("Updated settings re-authorization (%s)", strings.Join(preview.BaselineImpact.ChangedFields, ", ")),
+			Title:         truncateTopicTitle(preview.Summary.Title),
+			Summary:       reauthSummary,
 			Host:          preview.Summary.Host,
 			Roots:         []string{preview.Summary.Directory},
 			Agents:        agentIDs,
@@ -489,6 +496,9 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 	}
 	if grantID != "" {
 		_ = st.SyncIterationGrantID(ctx, iterID, grantID, iterID)
+	}
+	if reauthNeeded && grantID != "" {
+		a.recoverTasksAfterGrantApproved(ctx, iterID, actor)
 	}
 
 	// Sync schedule rules: upsert current list, delete removed rules.

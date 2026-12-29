@@ -112,6 +112,7 @@ registerTab({
     let loading = true;
     let loadError: string | null = null;
     let loadSeq = 0;
+    let reauthorizing = false;
     let disposed = false;
 
     const root = document.createElement('div');
@@ -162,6 +163,26 @@ registerTab({
         void load();
       } catch (err) {
         currentCtx.ui.showToast(err instanceof Error ? err.message : String(err), { tone: 'err' });
+      }
+    };
+
+    const reauthorizeScope = async (): Promise<void> => {
+      if (reauthorizing) return;
+      reauthorizing = true;
+      render();
+      try {
+        await currentCtx.sdk.call('ui.iteration.grants.reauthorize', {
+          iterationId: currentCtx.iterationId,
+        });
+        currentCtx.ui.showToast(currentCtx.t('grants.reauthorizedToast'), { tone: 'ok' });
+        void load();
+      } catch (err) {
+        currentCtx.ui.showToast(err instanceof Error ? err.message : String(err), { tone: 'err' });
+      } finally {
+        if (!disposed) {
+          reauthorizing = false;
+          render();
+        }
       }
     };
 
@@ -241,12 +262,28 @@ registerTab({
 
     const render = (): void => {
       const { ui, t, locale } = currentCtx;
+      const hasActiveScope = scopeGrants.some((g) => g.active);
       ui.render(
         ui.html`
           <section class="d2c-stack">
-            <div>
-              <h2 class="d2c-section-title">${t('grants.scopeHeading')}</h2>
-              <p class="d2c-section-sub">${t('grants.scopeSubtitle')}</p>
+            <div class="d2c-toolbar">
+              <div>
+                <h2 class="d2c-section-title">${t('grants.scopeHeading')}</h2>
+                <p class="d2c-section-sub">${t('grants.scopeSubtitle')}</p>
+              </div>
+              ${!loading && !hasActiveScope
+                ? ui.html`
+                    <button
+                      type="button"
+                      class="fh-btn fh-btn--primary"
+                      data-testid="d2c-reauthorize-scope"
+                      ?disabled=${reauthorizing}
+                      @click=${() => void reauthorizeScope()}
+                    >
+                      ${t('grants.reauthorizeBtn')}
+                    </button>
+                  `
+                : ui.nothing}
             </div>
 
             ${loadError
