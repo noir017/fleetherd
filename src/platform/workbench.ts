@@ -1188,7 +1188,7 @@ export interface GatewayPluginListItem {
   failureCount: number;
   nextRetryAt?: number;
   capabilities: GatewayPluginCapabilitiesView;
-  views?: GatewayPluginViewSummary[];
+  views?: readonly GatewayPluginViewSummary[];
   hasSettings: boolean;
   /** True when the plugin was rejected or auto-disabled and requires operator attention. */
   needsAttention: boolean;
@@ -1463,6 +1463,38 @@ export interface GatewayPluginViewDocument {
   csp: string;
 }
 
+export interface GatewayPluginViewCallInput {
+  instance: string;
+  sessionKey: string;
+  method: string;
+  params?: unknown;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export type GatewayPluginViewCallResult =
+  | {
+      ok: true;
+      result?: unknown;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      error: string;
+      rpcCode?: number;
+      data?: unknown;
+    };
+
+export interface GatewayPluginViewEvent {
+  sessionKey: string;
+  instance: string;
+  plugin: string;
+  view: string;
+  event: string;
+  data?: unknown;
+}
+
 /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
 export interface GatewayPluginViewsPanel {
   open(input: GatewayPluginViewOpenInput): Promise<GatewayPluginViewOpenResult>;
@@ -1470,6 +1502,8 @@ export interface GatewayPluginViewsPanel {
   heartbeat(instance: string, sessionKey: string): boolean;
   close(instance: string, sessionKey: string, reason?: string): boolean;
   closeForSession(sessionKey: string, reason?: string): number;
+  call(input: GatewayPluginViewCallInput): Promise<GatewayPluginViewCallResult>;
+  subscribeEvents(listener: (event: GatewayPluginViewEvent) => void): () => void;
 }
 
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };

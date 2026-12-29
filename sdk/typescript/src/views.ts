@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ERROR_CODES } from './constants.js';
 import { ProtocolError } from './error.js';
-import type { Plugin } from './plugin.js';
+import type { Plugin, RequestContext, RequestOptions } from './plugin.js';
 
 /** Capability name required for isolated plugin views. */
 export const UI_VIEWS_CAPABILITY = 'ui.views' as const;
@@ -15,6 +15,12 @@ export const VIEWS_OPEN_METHOD = 'views.open' as const;
 
 /** JSON-RPC notification name sent by the gateway when closing a view instance. */
 export const VIEWS_CLOSE_METHOD = 'views.close' as const;
+
+/** JSON-RPC method name forwarded by the gateway when a view invokes a plugin method. */
+export const VIEWS_CALL_METHOD = 'views.call' as const;
+
+/** JSON-RPC method name sent by a plugin to push an event to open view instances. */
+export const UI_EMIT_METHOD = 'ui.emit' as const;
 
 /** Maximum UTF-8 byte length of one `views.asset` chunk (256 KiB). */
 export const VIEW_ASSET_CHUNK_BYTES = 256 * 1024;
@@ -38,6 +44,8 @@ export interface ViewAssetResponse {
 /** Gateway-minted context supplied on `views.open`. */
 export interface ViewContext {
   readonly operator: string;
+  readonly actor?: string;
+  readonly pluginId?: string;
   readonly topic?: string;
   readonly view: string;
 }
@@ -55,6 +63,34 @@ export interface ViewCloseNotification {
   readonly instance: string;
   readonly view: string;
   readonly reason: string;
+}
+
+/** Request parameters sent by the gateway for `views.call`. */
+export interface ViewCallRequest {
+  readonly instance: string;
+  readonly view: string;
+  readonly method: string;
+  readonly params?: unknown;
+  readonly context: ViewContext;
+}
+
+/** Handler signature for {@link handleViewCall}. */
+export type ViewCallHandler = (
+  req: ViewCallRequest,
+  ctx: RequestContext,
+) => unknown | Promise<unknown>;
+
+/** Request parameters sent by a plugin for `ui.emit`. */
+export interface UiEmitParams {
+  readonly instance?: string;
+  readonly view?: string;
+  readonly event: string;
+  readonly data?: unknown;
+}
+
+/** Response returned by the gateway for `ui.emit`. */
+export interface UiEmitResult {
+  readonly delivered: number;
 }
 
 /** Options for {@link serveViewsDir}. */
@@ -138,4 +174,58 @@ export function serveViewsDir(plugin: Plugin, dir: string, options: ServeViewsOp
       );
     }
   });
+}
+
+/** Parses and validates a `views.call` request payload. */
+export function parseViewCallRequest(raw: unknown): ViewCallRequest {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'views.call params must be an object');
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.instance !== 'string' || !rec.instance) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'views.call requires instance');
+  }
+  if (typeof rec.view !== 'string' || !rec.view) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'views.call requires view');
+  }
+  if (typeof rec.method !== 'string' || !rec.method) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'views.call requires method');
+  }
+  if (!rec.context || typeof rec.context !== 'object' || Array.isArray(rec.context)) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'views.call requires context');
+  }
+  return {
+    instance: rec.instance,
+    view: rec.view,
+    method: rec.method,
+    ...(rec.params !== undefined ? { params: rec.params } : {}),
+    context: rec.context as ViewContext,
+  };
+}
+
+/** Registers a `views.call` handler on `plugin` receiving parsed request and gateway-minted context. */
+export function handleViewCall(plugin: Plugin, handler: ViewCallHandler): void {
+  plugin.handle(VIEWS_CALL_METHOD, (rawParams, ctx) => handler(parseViewCallRequest(rawParams), ctx));
+}
+
+/** Pushes an event (`ui.emit`) from the plugin to one view instance or all open instances of a view. */
+export async function emitViewEvent(
+  plugin: Plugin,
+  params: UiEmitParams,
+  options?: RequestOptions,
+): Promise<UiEmitResult> {
+  if (!params.instance && !params.view) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'ui.emit requires either instance or view');
+  }
+  if (!params.event) {
+    throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'ui.emit requires event');
+  }
+  const payload: Record<string, unknown> = { event: params.event };
+  if (params.instance !== undefined) payload.instance = params.instance;
+  if (params.view !== undefined) payload.view = params.view;
+  if (params.data !== undefined) payload.data = params.data;
+  const raw = (await plugin.request(UI_EMIT_METHOD, payload, options)) as
+    | { readonly delivered?: unknown }
+    | undefined;
+  return { delivered: typeof raw?.delivered === 'number' ? raw.delivered : 0 };
 }

@@ -82,6 +82,9 @@ function createViewPlugin(opts: { id: string; html?: string; js?: string; css?: 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 const assets = { html: ${html}, js: ${js}, css: ${css} };
+let nextReqId = 1;
+const pendingSlow = new Map();
+let cancelledCount = 0;
 rl.on('line', (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
@@ -94,6 +97,17 @@ rl.on('line', (line) => {
     return;
   }
   if (msg.method === 'protocol.exit') process.exit(0);
+  if (msg.method === 'protocol.cancel') {
+    const id = msg.params?.id;
+    const timer = pendingSlow.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      pendingSlow.delete(id);
+      cancelledCount += 1;
+      send({ jsonrpc: '2.0', id, error: { code: -32001, message: 'cancelled' } });
+    }
+    return;
+  }
   if (msg.method === 'views.asset') {
     const text = assets[msg.params?.part] ?? '';
     send({ jsonrpc: '2.0', id: msg.id, result: { text } });
@@ -101,6 +115,38 @@ rl.on('line', (line) => {
   }
   if (msg.method === 'views.open') {
     send({ jsonrpc: '2.0', id: msg.id, result: { ok: true } });
+    return;
+  }
+  if (msg.method === 'views.call') {
+    const m = msg.params?.method;
+    if (m === 'echo') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { echoed: msg.params?.params ?? null, ctx: msg.params?.context } });
+      return;
+    }
+    if (m === 'emit') {
+      const targetInstance = msg.params?.params?.targetInstance ?? msg.params?.instance;
+      send({
+        jsonrpc: '2.0',
+        id: 'emit-' + (nextReqId++),
+        method: 'ui.emit',
+        params: { instance: targetInstance, event: 'tick', data: { from: 'plugin' } },
+      });
+      send({ jsonrpc: '2.0', id: msg.id, result: { emitted: true } });
+      return;
+    }
+    if (m === 'slow') {
+      const timer = setTimeout(() => {
+        pendingSlow.delete(msg.id);
+        send({ jsonrpc: '2.0', id: msg.id, result: { slow: true } });
+      }, 5000);
+      pendingSlow.set(msg.id, timer);
+      return;
+    }
+    if (m === 'stats') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { cancelledCount } });
+      return;
+    }
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'unknown method' } });
     return;
   }
 });
@@ -247,5 +293,113 @@ describe('gateway plugin view routes (D01)', () => {
     const body = (await res.json()) as { ok: boolean; code: string };
     expect(body.ok).toBe(false);
     expect(body.code).toBe('asset_unsafe');
+  });
+
+  it('handles views.call, cross-session isolation, protocol.cancel on abort, and session-scoped SSE ui.emit (D02)', async () => {
+    const { baseUrl, token } = await startServerWithViewPlugin({ id: 'view-d02' });
+    const cookieA = await login(baseUrl, token);
+    const cookieB = await login(baseUrl, token);
+
+    const openA = (await (
+      await fetch(`${baseUrl}/api/gateway-plugins/views/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+        body: JSON.stringify({ plugin: 'view-d02', view: 'board' }),
+      })
+    ).json()) as { ok: boolean; instance: string };
+    expect(openA.ok).toBe(true);
+
+    // Session A calls echo -> receives result + gateway-minted context
+    const echoRes = await fetch(`${baseUrl}/api/gateway-plugins/views/call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ instance: openA.instance, method: 'echo', params: { x: 42 } }),
+    });
+    expect(echoRes.status).toBe(200);
+    const echoBody = (await echoRes.json()) as {
+      ok: boolean;
+      result: { echoed: { x: number }; ctx: { operator: string; view: string } };
+    };
+    expect(echoBody.ok).toBe(true);
+    expect(echoBody.result.echoed).toEqual({ x: 42 });
+    expect(echoBody.result.ctx.operator).toBe('owner');
+    expect(echoBody.result.ctx.view).toBe('board');
+
+    // Session B cannot call Session A's instance -> 404
+    const hijackRes = await fetch(`${baseUrl}/api/gateway-plugins/views/call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieB },
+      body: JSON.stringify({ instance: openA.instance, method: 'echo' }),
+    });
+    expect(hijackRes.status).toBe(404);
+
+    // Open SSE streams for both Session A and Session B
+    const sseACtrl = new AbortController();
+    const sseBCtrl = new AbortController();
+    const sseARes = await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookieA }, signal: sseACtrl.signal });
+    const sseBRes = await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookieB }, signal: sseBCtrl.signal });
+    expect(sseARes.status).toBe(200);
+    expect(sseBRes.status).toBe(200);
+
+    const eventsA: string[] = [];
+    const eventsB: string[] = [];
+    const readStream = async (res: Response, out: string[]) => {
+      const reader = res.body!.getReader();
+      const dec = new TextDecoder();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          out.push(dec.decode(value, { stream: true }));
+        }
+      } catch {
+        // aborted on cleanup
+      }
+    };
+    void readStream(sseARes, eventsA);
+    void readStream(sseBRes, eventsB);
+    await waitFor(() => eventsA.join('').includes('"sync"') && eventsB.join('').includes('"sync"'));
+
+    // Trigger ui.emit targeting Session A's instance
+    const emitRes = await fetch(`${baseUrl}/api/gateway-plugins/views/call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ instance: openA.instance, method: 'emit' }),
+    });
+    expect(emitRes.status).toBe(200);
+
+    await waitFor(() => eventsA.join('').includes('gateway-plugin-view-event'));
+    expect(eventsA.join('')).toContain('"event":"tick"');
+    expect(eventsB.join('')).not.toContain('gateway-plugin-view-event');
+
+    sseACtrl.abort();
+    sseBCtrl.abort();
+
+    // Aborting an HTTP call sends protocol.cancel to plugin
+    const slowCtrl = new AbortController();
+    const slowPromise = fetch(`${baseUrl}/api/gateway-plugins/views/call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ instance: openA.instance, method: 'slow' }),
+      signal: slowCtrl.signal,
+    }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 80));
+    slowCtrl.abort();
+    await slowPromise;
+
+    let cancelled = 0;
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && cancelled < 1) {
+      const st = (await (
+        await fetch(`${baseUrl}/api/gateway-plugins/views/call`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+          body: JSON.stringify({ instance: openA.instance, method: 'stats' }),
+        })
+      ).json()) as { result?: { cancelledCount?: number } };
+      cancelled = st.result?.cancelledCount ?? 0;
+      if (cancelled < 1) await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(cancelled).toBeGreaterThanOrEqual(1);
   });
 });

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { GatewayPluginViewsPanel } from '../workbench.js';
 import {
   GATEWAY_PLUGIN_VIEW_INSTANCE_RE,
+  GatewayPluginViewCallRequestSchema,
   GatewayPluginViewInstanceRequestSchema,
   GatewayPluginViewOpenRequestSchema,
   type parseBody,
@@ -9,6 +10,7 @@ import {
 
 export const MAX_VIEW_OPEN_BODY_BYTES = 64 * 1024;
 export const MAX_VIEW_INSTANCE_BODY_BYTES = 4 * 1024;
+export const MAX_VIEW_CALL_BODY_BYTES = 1 << 20;
 
 interface ViewRq {
   req: IncomingMessage;
@@ -114,10 +116,51 @@ export function gatewayPluginViewRoutes(tools: GatewayPluginViewRouteTools): Gat
     send(req, res, 200, { ok: true });
   };
 
+  const call: GatewayPluginViewRoute['run'] = async ({ req, res, sessionKey }, ctx) => {
+    const body = await readBody(
+      req,
+      res,
+      GatewayPluginViewCallRequestSchema,
+      false,
+      MAX_VIEW_CALL_BODY_BYTES
+    );
+    if (!body) return;
+    if (!sessionKey) {
+      return send(req, res, 401, { ok: false, error: 'not signed in' });
+    }
+    const panel = ctx.room.gatewayPluginViews();
+    if (!panel) {
+      return send(req, res, 404, { ok: false, code: 'not_found', error: 'View instance not found.' });
+    }
+    const ac = new AbortController();
+    const onClose = (): void => {
+      if (!ac.signal.aborted) ac.abort();
+    };
+    req.on('close', onClose);
+    res.on('close', onClose);
+    try {
+      const result = await panel.call({
+        instance: body.instance,
+        sessionKey,
+        method: body.method,
+        ...(body.params !== undefined ? { params: body.params } : {}),
+        ...(body.timeoutMs !== undefined ? { timeoutMs: body.timeoutMs } : {}),
+        signal: ac.signal,
+      });
+      if (res.writableEnded || res.destroyed) return;
+      if (result.ok) return send(req, res, 200, result);
+      send(req, res, result.status, result);
+    } finally {
+      req.off('close', onClose);
+      res.off('close', onClose);
+    }
+  };
+
   return [
     { method: 'POST', path: '/api/gateway-plugins/views/open', run: open },
     { method: 'POST', path: '/api/gateway-plugins/views/close', run: close },
     { method: 'POST', path: '/api/gateway-plugins/views/heartbeat', run: heartbeat },
+    { method: 'POST', path: '/api/gateway-plugins/views/call', run: call },
   ];
 }
 

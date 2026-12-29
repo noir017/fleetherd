@@ -515,5 +515,20 @@ export function buildGatewayPluginViewsPanel(
     closeForSession(sessionKey, reason) {
       return manager.closeForSession(sessionKey, reason);
     },
+    async call(input) {
+      const res = await manager.call(input);
+      if (res.ok) return res;
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code,
+        error: sanitizePanelText(res.error, undefined, redact),
+        ...(res.rpcCode !== undefined ? { rpcCode: res.rpcCode } : {}),
+        ...(res.data !== undefined ? { data: res.data } : {}),
+      };
+    },
+    subscribeEvents(listener) {
+      return manager.subscribeEvents(listener);
+    },
   };
 }

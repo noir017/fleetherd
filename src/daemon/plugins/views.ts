@@ -2,15 +2,18 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { PluginCapabilityRegistry } from './capabilities.js';
 import type { GatewayPluginManifest, GatewayPluginView } from './manifest.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
 import type { PluginSession } from './session.js';
 
 export const UI_VIEWS_CAPABILITY = 'ui.views';
+export const UI_EMIT_METHOD = 'ui.emit';
 
 export const VIEWS_METHODS = {
   asset: 'views.asset',
   open: 'views.open',
   close: 'views.close',
+  call: 'views.call',
 } as const;
 
 export const VIEW_ASSET_PARTS = ['html', 'js', 'css'] as const;
@@ -22,9 +25,22 @@ export const VIEW_HEARTBEAT_TIMEOUT_MS = 10 * 60 * 1000;
 export const VIEW_SWEEP_INTERVAL_MS = 30 * 1000;
 export const VIEW_INSTANCE_ID_RE = /^[0-9a-f]{64}$/;
 export const DEFAULT_VIEW_RPC_TIMEOUT_MS = 10_000;
+export const DEFAULT_VIEW_CALL_TIMEOUT_MS = 30_000;
+export const MAX_VIEW_CALL_TIMEOUT_MS = 30_000;
+export const MAX_VIEW_IN_FLIGHT_CALLS = 32;
+export const MAX_VIEW_MESSAGE_BYTES = (1 << 20) - 4096;
 
 const FORBIDDEN_SCRIPT_CLOSE_RE = /<\/script/i;
 const FORBIDDEN_STYLE_CLOSE_RE = /<\/style/i;
+
+const UiEmitParamsSchema = z
+  .object({
+    instance: z.string().regex(VIEW_INSTANCE_ID_RE).optional(),
+    view: z.string().min(1).max(128).optional(),
+    event: z.string().min(1).max(128),
+    data: z.unknown().optional(),
+  })
+  .strict();
 
 const ViewAssetResponseSchema = z
   .object({
@@ -89,6 +105,50 @@ export type ViewOpenResult =
       readonly error: string;
     };
 
+export interface ViewCallInput {
+  readonly instance: string;
+  readonly sessionKey: string;
+  readonly method: string;
+  readonly params?: unknown;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export type ViewCallErrorCode =
+  | 'not_found'
+  | 'plugin_not_running'
+  | 'invalid_request'
+  | 'too_many_requests'
+  | 'payload_too_large'
+  | 'cancelled'
+  | 'timeout'
+  | 'plugin_error';
+
+export type ViewCallResult =
+  | {
+      readonly ok: true;
+      readonly result?: unknown;
+    }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly code: ViewCallErrorCode;
+      readonly error: string;
+      readonly rpcCode?: number;
+      readonly data?: unknown;
+    };
+
+export interface ViewEventMessage {
+  readonly sessionKey: string;
+  readonly instance: string;
+  readonly plugin: string;
+  readonly view: string;
+  readonly event: string;
+  readonly data?: unknown;
+}
+
+export type ViewEventListener = (event: ViewEventMessage) => void;
+
 export interface RenderedViewDocument {
   readonly html: string;
   readonly csp: string;
@@ -125,6 +185,7 @@ interface ViewInstanceRecord {
   readonly params?: Record<string, unknown>;
   readonly pluginGeneration: number;
   lastSeenAt: number;
+  readonly inFlight: Set<AbortController>;
 }
 
 export class ViewAssetError extends Error {
@@ -136,11 +197,37 @@ export class ViewAssetError extends Error {
   }
 }
 
-export function registerUiViewsCapability(registry: PluginCapabilityRegistry): void {
+export function registerUiViewsCapability(
+  registry: PluginCapabilityRegistry,
+  viewManager?: PluginViewManager
+): void {
   registry.register({
     name: UI_VIEWS_CAPABILITY,
-    methods: {},
+    methods: viewManager
+      ? {
+          [UI_EMIT_METHOD]: {
+            paramsSchema: UiEmitParamsSchema,
+            handler: (params, ctx) =>
+              viewManager.emitFromPlugin(ctx.pluginId, params as Record<string, unknown>),
+          },
+        }
+      : {},
   });
+}
+
+function jsonByteLength(value: unknown): number {
+  if (value === undefined) return 0;
+  const encoded = JSON.stringify(value);
+  return encoded === undefined ? 0 : Buffer.byteLength(encoded, 'utf8');
+}
+
+function abortInstanceCalls(rec: ViewInstanceRecord, reason: string): void {
+  if (rec.inFlight.size === 0) return;
+  const controllers = [...rec.inFlight];
+  rec.inFlight.clear();
+  for (const ac of controllers) {
+    if (!ac.signal.aborted) ac.abort(new Error(reason));
+  }
 }
 
 function escapeHtml(text: string): string {
@@ -231,6 +318,7 @@ export class PluginViewManager {
   private readonly onLog: ((message: string) => void) | undefined;
   private readonly cache = new Map<string, CachedViewDocument>();
   private readonly instances = new Map<string, ViewInstanceRecord>();
+  private readonly eventListeners = new Set<ViewEventListener>();
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: PluginViewManagerOptions) {
@@ -252,8 +340,19 @@ export class PluginViewManager {
       clearInterval(this.sweepTimer);
       this.sweepTimer = undefined;
     }
+    for (const rec of this.instances.values()) {
+      abortInstanceCalls(rec, 'view manager disposed');
+    }
     this.instances.clear();
     this.cache.clear();
+    this.eventListeners.clear();
+  }
+
+  subscribeEvents(listener: ViewEventListener): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
   }
 
   async open(input: ViewOpenInput): Promise<ViewOpenResult> {
@@ -263,8 +362,10 @@ export class PluginViewManager {
 
     const instance = crypto.randomBytes(32).toString('hex');
     const context: Record<string, unknown> = {
+      operator: 'owner',
       actor: 'operator',
       pluginId: runtime.id,
+      view: decl.id,
       viewId: decl.id,
       ...(input.topic !== undefined ? { topic: input.topic } : {}),
     };
@@ -294,6 +395,7 @@ export class PluginViewManager {
       ...(input.params !== undefined ? { params: input.params } : {}),
       pluginGeneration: runtime.generation,
       lastSeenAt: this.now(),
+      inFlight: new Set(),
     });
 
     return {
@@ -389,11 +491,233 @@ export class PluginViewManager {
     return true;
   }
 
+  async call(input: ViewCallInput): Promise<ViewCallResult> {
+    if (typeof input.method !== 'string' || input.method.length === 0 || input.method.length > 128) {
+      return { ok: false, status: 400, code: 'invalid_request', error: 'Invalid view call method.' };
+    }
+    const rec = this.getValidInstance(input.instance, input.sessionKey);
+    if (!rec) {
+      return { ok: false, status: 404, code: 'not_found', error: 'View instance not found.' };
+    }
+    const runtime = this.getPlugin(rec.pluginId);
+    if (!runtime || runtime.state !== 'running' || !runtime.session || runtime.generation !== rec.pluginGeneration) {
+      return { ok: false, status: 409, code: 'plugin_not_running', error: 'Plugin is not running.' };
+    }
+    if (rec.inFlight.size >= MAX_VIEW_IN_FLIGHT_CALLS) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'too_many_requests',
+        error: `Too many in-flight view calls (max ${MAX_VIEW_IN_FLIGHT_CALLS}).`,
+      };
+    }
+    const context: Record<string, unknown> = {
+      operator: 'owner',
+      actor: 'operator',
+      pluginId: rec.pluginId,
+      view: rec.viewId,
+      viewId: rec.viewId,
+      ...(rec.topic !== undefined ? { topic: rec.topic } : {}),
+    };
+    const rpcParams: Record<string, unknown> = {
+      instance: rec.instance,
+      view: rec.viewId,
+      method: input.method,
+      ...(input.params !== undefined ? { params: input.params } : {}),
+      context,
+    };
+    if (jsonByteLength(rpcParams) > MAX_VIEW_MESSAGE_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        code: 'payload_too_large',
+        error: `View call payload exceeds the ${MAX_VIEW_MESSAGE_BYTES} byte limit.`,
+      };
+    }
+    const timeoutMs =
+      input.timeoutMs !== undefined && Number.isFinite(input.timeoutMs)
+        ? Math.max(1, Math.min(MAX_VIEW_CALL_TIMEOUT_MS, Math.floor(input.timeoutMs)))
+        : DEFAULT_VIEW_CALL_TIMEOUT_MS;
+
+    return this.executeViewCall(runtime.session, rec, input.method, rpcParams, timeoutMs, input.signal);
+  }
+
+  private async executeViewCall(
+    session: PluginSession,
+    rec: ViewInstanceRecord,
+    method: string,
+    rpcParams: Record<string, unknown>,
+    timeoutMs: number,
+    externalSignal: AbortSignal | undefined
+  ): Promise<ViewCallResult> {
+    const ac = new AbortController();
+    rec.inFlight.add(ac);
+    rec.lastSeenAt = this.now();
+    const onExternalAbort = (): void => {
+      if (!ac.signal.aborted) ac.abort(externalSignal?.reason ?? new Error('cancelled'));
+    };
+    if (externalSignal?.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    const startedAt = this.now();
+    try {
+      const result = await session.request(VIEWS_METHODS.call, rpcParams, {
+        timeoutMs,
+        signal: ac.signal,
+      });
+      if (jsonByteLength(result) > MAX_VIEW_MESSAGE_BYTES) {
+        this.auditCall(rec.pluginId, rec.viewId, method, 'payload_too_large', startedAt);
+        return {
+          ok: false,
+          status: 413,
+          code: 'payload_too_large',
+          error: `View call response exceeds the ${MAX_VIEW_MESSAGE_BYTES} byte limit.`,
+        };
+      }
+      this.auditCall(rec.pluginId, rec.viewId, method, 'ok', startedAt);
+      return result !== undefined ? { ok: true, result } : { ok: true };
+    } catch (err) {
+      return this.mapViewCallError(rec, method, startedAt, ac.signal.aborted, err);
+    } finally {
+      rec.inFlight.delete(ac);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  private mapViewCallError(
+    rec: ViewInstanceRecord,
+    method: string,
+    startedAt: number,
+    aborted: boolean,
+    err: unknown
+  ): Extract<ViewCallResult, { ok: false }> {
+    if (aborted) {
+      this.auditCall(rec.pluginId, rec.viewId, method, 'cancelled', startedAt);
+      return { ok: false, status: 499, code: 'cancelled', error: 'View call cancelled.' };
+    }
+    if (err instanceof PluginRpcError) {
+      if (err.code === PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT) {
+        this.auditCall(rec.pluginId, rec.viewId, method, 'timeout', startedAt);
+        return {
+          ok: false,
+          status: 504,
+          code: 'timeout',
+          error: err.message || 'View call timed out.',
+          rpcCode: err.code,
+        };
+      }
+      if (err.code === PROTOCOL_ERROR_CODES.REQUEST_CANCELLED) {
+        this.auditCall(rec.pluginId, rec.viewId, method, 'cancelled', startedAt);
+        return {
+          ok: false,
+          status: 499,
+          code: 'cancelled',
+          error: err.message || 'View call cancelled.',
+          rpcCode: err.code,
+        };
+      }
+      this.auditCall(rec.pluginId, rec.viewId, method, `rpc_error:${err.code}`, startedAt);
+      const includeData = err.data !== undefined && jsonByteLength(err.data) <= MAX_VIEW_MESSAGE_BYTES;
+      return {
+        ok: false,
+        status: 422,
+        code: 'plugin_error',
+        error: err.message || 'Plugin view call failed.',
+        rpcCode: err.code,
+        ...(includeData ? { data: err.data } : {}),
+      };
+    }
+    this.auditCall(rec.pluginId, rec.viewId, method, 'error', startedAt);
+    return {
+      ok: false,
+      status: 502,
+      code: 'plugin_error',
+      error: err instanceof Error ? err.message : 'View call failed.',
+    };
+  }
+
+  private auditCall(pluginId: string, viewId: string, method: string, outcome: string, startedAt: number): void {
+    const durationMs = Math.max(0, this.now() - startedAt);
+    this.onLog?.(
+      `[plugins] views.call plugin=${pluginId} view=${viewId} method=${method} outcome=${outcome} durationMs=${durationMs}`
+    );
+  }
+
+  emitFromPlugin(pluginId: string, params: Record<string, unknown>): { readonly delivered: number } {
+    const parsed = UiEmitParamsSchema.safeParse(params);
+    if (!parsed.success) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, 'Invalid ui.emit parameters.');
+    }
+    const { instance, view, event, data } = parsed.data;
+    if (!instance && !view) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        'ui.emit requires either instance or view.'
+      );
+    }
+    const payloadBytes = jsonByteLength({ event, ...(data !== undefined ? { data } : {}) });
+    if (payloadBytes > MAX_VIEW_MESSAGE_BYTES) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        `ui.emit payload exceeds the ${MAX_VIEW_MESSAGE_BYTES} byte limit.`
+      );
+    }
+
+    this.sweepExpired();
+    const targets = this.resolveEmitTargets(pluginId, instance, view);
+    for (const rec of targets) {
+      this.dispatchViewEvent(rec, event, data);
+    }
+    return { delivered: targets.length };
+  }
+
+  private resolveEmitTargets(
+    pluginId: string,
+    instance: string | undefined,
+    view: string | undefined
+  ): ViewInstanceRecord[] {
+    if (instance) {
+      const rec = this.instances.get(instance);
+      const matches = rec && rec.pluginId === pluginId && (!view || rec.viewId === view);
+      return matches ? [rec] : [];
+    }
+    if (!view) return [];
+    const targets: ViewInstanceRecord[] = [];
+    for (const rec of this.instances.values()) {
+      if (rec.pluginId === pluginId && rec.viewId === view) targets.push(rec);
+    }
+    return targets;
+  }
+
+  private dispatchViewEvent(rec: ViewInstanceRecord, event: string, data: unknown): void {
+    const message: ViewEventMessage = {
+      sessionKey: rec.sessionKey,
+      instance: rec.instance,
+      plugin: rec.pluginId,
+      view: rec.viewId,
+      event,
+      ...(data !== undefined ? { data } : {}),
+    };
+    for (const listener of this.eventListeners) {
+      try {
+        listener(message);
+      } catch (err) {
+        this.onLog?.(
+          `[plugins] ui.emit listener failed for ${rec.viewId}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  }
+
   close(instance: string, sessionKey: string, reason = 'closed'): boolean {
     if (!VIEW_INSTANCE_ID_RE.test(instance)) return false;
     const rec = this.instances.get(instance);
     if (!rec || !sameSessionKey(rec.sessionKey, sessionKey)) return false;
     this.instances.delete(instance);
+    abortInstanceCalls(rec, `view closed (${reason})`);
     const runtime = this.getPlugin(rec.pluginId);
     if (runtime?.session && runtime.generation === rec.pluginGeneration) {
       this.notifyClose(runtime.session, rec.instance, rec.viewId, reason);
@@ -406,6 +730,7 @@ export class PluginViewManager {
     for (const [id, rec] of this.instances) {
       if (!sameSessionKey(rec.sessionKey, sessionKey)) continue;
       this.instances.delete(id);
+      abortInstanceCalls(rec, `session closed (${reason})`);
       closed += 1;
       const runtime = this.getPlugin(rec.pluginId);
       if (runtime?.session && runtime.generation === rec.pluginGeneration) {
@@ -424,6 +749,7 @@ export class PluginViewManager {
     for (const [id, rec] of this.instances) {
       if (rec.pluginId !== pluginId) continue;
       this.instances.delete(id);
+      abortInstanceCalls(rec, `plugin invalidated (${reason})`);
       closed += 1;
       if (runtime?.session && runtime.generation === rec.pluginGeneration) {
         this.notifyClose(runtime.session, rec.instance, rec.viewId, reason);
@@ -438,6 +764,7 @@ export class PluginViewManager {
     for (const [id, rec] of this.instances) {
       if (now - rec.lastSeenAt <= this.heartbeatTimeoutMs) continue;
       this.instances.delete(id);
+      abortInstanceCalls(rec, 'view expired');
       expired += 1;
       const runtime = this.getPlugin(rec.pluginId);
       if (runtime?.session && runtime.generation === rec.pluginGeneration) {
@@ -473,6 +800,7 @@ export class PluginViewManager {
     if (!rec) return undefined;
     if (this.now() - rec.lastSeenAt > this.heartbeatTimeoutMs) {
       this.instances.delete(instance);
+      abortInstanceCalls(rec, 'view expired');
       const rt = this.getPlugin(rec.pluginId);
       if (rt?.session && rt.generation === rec.pluginGeneration) {
         this.notifyClose(rt.session, rec.instance, rec.viewId, 'expired');

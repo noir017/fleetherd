@@ -21,6 +21,10 @@ const (
 	MethodViewsOpen = "views.open"
 	// MethodViewsClose is the gateway-to-plugin notification sent when a view instance closes.
 	MethodViewsClose = "views.close"
+	// MethodViewsCall is the gateway-to-plugin request method forwarded from a view iframe.
+	MethodViewsCall = "views.call"
+	// MethodUIEmit is the plugin-to-gateway request method to push events to open views.
+	MethodUIEmit = "ui.emit"
 	// ViewAssetChunkBytes is the maximum UTF-8 byte length of one views.asset chunk (256 KiB).
 	ViewAssetChunkBytes = 256 * 1024
 )
@@ -52,6 +56,8 @@ type ViewAssetResponse struct {
 // ViewContext carries gateway-minted identity and placement metadata for a view instance.
 type ViewContext struct {
 	Operator string `json:"operator"`
+	Actor    string `json:"actor,omitempty"`
+	PluginID string `json:"pluginId,omitempty"`
 	Topic    string `json:"topic,omitempty"`
 	View     string `json:"view"`
 }
@@ -69,6 +75,69 @@ type ViewCloseRequest struct {
 	Instance string `json:"instance"`
 	View     string `json:"view"`
 	Reason   string `json:"reason"`
+}
+
+// ViewCallRequest is the payload sent by the gateway for views.call.
+type ViewCallRequest struct {
+	Instance string          `json:"instance"`
+	View     string          `json:"view"`
+	Method   string          `json:"method"`
+	Params   json.RawMessage `json:"params,omitempty"`
+	Context  ViewContext     `json:"context"`
+}
+
+// ViewCallHandler handles a views.call request from an open view instance.
+type ViewCallHandler func(ctx context.Context, req ViewCallRequest) (any, error)
+
+// UIEmitParams is the payload sent by a plugin for ui.emit.
+type UIEmitParams struct {
+	Instance string `json:"instance,omitempty"`
+	View     string `json:"view,omitempty"`
+	Event    string `json:"event"`
+	Data     any    `json:"data,omitempty"`
+}
+
+// UIEmitResult is the response returned by the gateway for ui.emit.
+type UIEmitResult struct {
+	Delivered int `json:"delivered"`
+}
+
+// HandleViewCall registers a views.call handler receiving parsed ViewCallRequest (including gateway-minted Context).
+func (p *Plugin) HandleViewCall(handler ViewCallHandler) error {
+	if handler == nil {
+		return errors.New("gatewayplugin: view call handler must not be nil")
+	}
+	return p.Handle(MethodViewsCall, func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var req ViewCallRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, NewRPCError(ErrCodeInvalidParams, "invalid views.call params", nil)
+		}
+		if req.Instance == "" || req.View == "" || req.Method == "" {
+			return nil, NewRPCError(ErrCodeInvalidParams, "views.call requires instance, view, and method", nil)
+		}
+		return handler(ctx, req)
+	})
+}
+
+// EmitUI sends a ui.emit request to push an event to one view instance or all open instances of a view.
+func (p *Plugin) EmitUI(ctx context.Context, params UIEmitParams) (UIEmitResult, error) {
+	if params.Instance == "" && params.View == "" {
+		return UIEmitResult{}, errors.New("gatewayplugin: ui.emit requires instance or view")
+	}
+	if params.Event == "" {
+		return UIEmitResult{}, errors.New("gatewayplugin: ui.emit requires event")
+	}
+	raw, err := p.Call(ctx, MethodUIEmit, params)
+	if err != nil {
+		return UIEmitResult{}, err
+	}
+	var out UIEmitResult
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return UIEmitResult{}, err
+		}
+	}
+	return out, nil
 }
 
 // ViewAssetOptions configures ServeViewsFS / ServeViewsDir.

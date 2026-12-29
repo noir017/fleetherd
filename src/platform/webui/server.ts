@@ -952,7 +952,7 @@ async function login({ req, res }: Req, ctx: Ctx): Promise<void> {
  */
 const MAX_STREAM_TOPICS = 16;
 
-function stream({ req, res, url }: Req, ctx: Ctx): void {
+function stream({ req, res, url, sessionKey }: Req, ctx: Ctx): void {
   const topics: string[] = [];
   for (const wanted of url.searchParams.getAll('t')) {
     if (topics.length >= MAX_STREAM_TOPICS) break;
@@ -984,8 +984,8 @@ function stream({ req, res, url }: Req, ctx: Ctx): void {
   const parsedTv = Number.isInteger(tv) ? tv : undefined;
   const unsubscribe =
     topics.length > 1
-      ? ctx.room.subscribeMany(topics, sink, lastIds, parsedTv)
-      : ctx.room.subscribe(topics[0]!, sink, lastIds[0], parsedTv);
+      ? ctx.room.subscribeMany(topics, sink, lastIds, parsedTv, sessionKey)
+      : ctx.room.subscribe(topics[0]!, sink, lastIds[0], parsedTv, sessionKey);
   // The response's close, not only the request's: a stream cut for falling behind is ended from
   // this side, and either way it has to leave the room's fan-out at once.
   let left = false;

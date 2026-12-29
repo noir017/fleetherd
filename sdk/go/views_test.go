@@ -1,6 +1,9 @@
 package gatewayplugin
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -65,5 +68,40 @@ func TestReadViewAssetChunkingAndUTF8(t *testing.T) {
 	_, err = readViewAssetChunk(fsys, ViewAssetRequest{View: "../etc", Part: ViewPartHTML, Offset: 0}, 256)
 	if err == nil {
 		t.Fatalf("expected error for path traversal view id")
+	}
+}
+
+func TestViewCallAndEmitTypes(t *testing.T) {
+	raw := `{"instance":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","view":"dashboard","method":"items.list","params":{"limit":20},"context":{"operator":"owner","actor":"operator","pluginId":"demo-plugin","topic":"web:main/demo","view":"dashboard"}}`
+	var req ViewCallRequest
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		t.Fatalf("unmarshal ViewCallRequest: %v", err)
+	}
+	if req.Method != "items.list" || req.Context.Operator != "owner" || req.Context.View != "dashboard" {
+		t.Fatalf("unexpected ViewCallRequest: %+v", req)
+	}
+
+	p, err := NewPlugin(Options{
+		PluginID:      "demo",
+		PluginVersion: "1.0.0",
+		Reader:        bytes.NewBuffer(nil),
+		Writer:        bytes.NewBuffer(nil),
+	})
+	if err != nil {
+		t.Fatalf("NewPlugin: %v", err)
+	}
+	if err := p.HandleViewCall(nil); err == nil {
+		t.Fatalf("expected error for nil handler")
+	}
+	if err := p.HandleViewCall(func(_ context.Context, r ViewCallRequest) (any, error) {
+		return map[string]string{"m": r.Method}, nil
+	}); err != nil {
+		t.Fatalf("HandleViewCall failed: %v", err)
+	}
+	if _, err := p.EmitUI(context.Background(), UIEmitParams{Event: "tick"}); err == nil {
+		t.Fatalf("expected error when neither instance nor view is set")
+	}
+	if _, err := p.EmitUI(context.Background(), UIEmitParams{View: "dashboard"}); err == nil {
+		t.Fatalf("expected error when event is empty")
 	}
 }

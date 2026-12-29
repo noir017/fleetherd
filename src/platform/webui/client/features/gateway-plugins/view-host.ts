@@ -5,6 +5,7 @@ import { onLocaleChange, t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import type { GatewayPluginsStore } from './store.js';
 import {
+  GATEWAY_PLUGIN_EDITOR_KIND,
   parseGatewayPluginViewEditorInput,
   type GatewayPluginPanelComponent,
   type GatewayPluginPanelInitContext,
@@ -21,6 +22,52 @@ export type PluginViewHostState =
   | 'navigated';
 
 export const DEFAULT_PLUGIN_VIEW_HEARTBEAT_MS = 60_000;
+export const MAX_VIEW_IN_FLIGHT_CALLS = 32;
+export const MAX_VIEW_BRIDGE_PAYLOAD_BYTES = (1 << 20) - 4096;
+
+const VALID_INBOUND_MESSAGE_TYPES = new Set([
+  'call',
+  'cancel',
+  'ready',
+  'close',
+  'openSettings',
+]);
+
+export type PluginViewOutboundMessage =
+  | {
+      readonly type: 'init';
+      readonly plugin: string;
+      readonly view: string;
+      readonly instance: string;
+      readonly topic?: string;
+      readonly params?: Record<string, unknown>;
+    }
+  | {
+      readonly type: 'callResult';
+      readonly id: string | number;
+      readonly ok: true;
+      readonly result?: unknown;
+    }
+  | {
+      readonly type: 'callResult';
+      readonly id: string | number;
+      readonly ok: false;
+      readonly error: {
+        readonly code: string;
+        readonly status?: number;
+        readonly message: string;
+        readonly rpcCode?: number;
+        readonly data?: unknown;
+      };
+    }
+  | {
+      readonly type: 'event';
+      readonly event: string;
+      readonly data?: unknown;
+    }
+  | {
+      readonly type: 'missedEvents';
+    };
 
 export interface PluginViewHostOptions {
   readonly plugin: string;
@@ -32,6 +79,8 @@ export interface PluginViewHostOptions {
   readonly store?: GatewayPluginsStore;
   readonly deps?: GatewayPluginsPluginDeps;
   readonly onTitleChange?: (title: string) => void;
+  readonly onClose?: () => void;
+  readonly onWarn?: (message: string) => void;
 }
 
 interface OpenApiResponse {
@@ -41,6 +90,24 @@ interface OpenApiResponse {
   readonly title?: string;
   readonly code?: string;
   readonly error?: string;
+}
+
+interface CallApiResponse {
+  readonly ok?: boolean;
+  readonly result?: unknown;
+  readonly code?: string;
+  readonly error?: string;
+  readonly rpcCode?: number;
+  readonly data?: unknown;
+}
+
+function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).byteLength;
+}
+
+function isCallId(value: unknown): value is string | number {
+  return (typeof value === 'string' && value.length > 0 && value.length <= 128) ||
+    (typeof value === 'number' && Number.isFinite(value));
 }
 
 function classifyOpenFailure(status: number, body: OpenApiResponse | null): {
@@ -57,24 +124,31 @@ function classifyOpenFailure(status: number, body: OpenApiResponse | null): {
 export class PluginViewHost implements Disposable {
   readonly element: HTMLElement;
   private readonly _doc: Document;
+  private readonly _win: Window;
   private readonly _fetchFn: typeof fetch;
   private readonly _heartbeatMs: number;
   private readonly _opts: PluginViewHostOptions;
   private readonly _frameSlot: HTMLElement;
   private readonly _overlaySlot: HTMLElement;
   private readonly _disposables = new DisposableStore();
+  private readonly _inFlight = new Map<string, AbortController>();
+  private readonly _warnedUnknownTypes = new Set<string>();
   private _iframe: HTMLIFrameElement | null = null;
+  private _port: MessagePort | null = null;
   private _instance: string | null = null;
   private _state: PluginViewHostState = 'loading';
   private _detail = '';
   private _loadCount = 0;
   private _openSeq = 0;
+  private _wasDisconnected = false;
+  private _autoReopened = false;
   private _heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private _disposed = false;
 
   constructor(opts: PluginViewHostOptions) {
     this._opts = opts;
     this._doc = opts.deps?.doc ?? document;
+    this._win = opts.deps?.win ?? window;
     this._fetchFn =
       opts.deps?.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
     this._heartbeatMs = opts.deps?.heartbeatMs ?? DEFAULT_PLUGIN_VIEW_HEARTBEAT_MS;
@@ -109,6 +183,11 @@ export class PluginViewHost implements Disposable {
   }
 
   async open(): Promise<void> {
+    this._autoReopened = false;
+    await this._openInternal();
+  }
+
+  private async _openInternal(): Promise<void> {
     if (this._disposed) return;
     const seq = ++this._openSeq;
     this._teardownInstance(true);
@@ -176,12 +255,31 @@ export class PluginViewHost implements Disposable {
         ctx.events.on('stream.state', ({ state }) => {
           if (this._disposed) return;
           if (state === 'closed' || state === 'reconnecting') {
+            this._wasDisconnected = true;
             if (this._state === 'loading' || this._state === 'ready') {
               this._setState('disconnected', '');
             }
-          } else if (state === 'open' && this._state === 'disconnected' && this._iframe && this._instance) {
-            this._setState('ready', '');
+          } else if (state === 'open') {
+            const hadGap = this._wasDisconnected;
+            this._wasDisconnected = false;
+            if (this._state === 'disconnected' && this._iframe && this._instance) {
+              this._setState('ready', '');
+            }
+            if (hadGap && this._port && this._instance) {
+              this._postToPort(this._port, { type: 'missedEvents' });
+            }
           }
+        }),
+      );
+      this._disposables.add(
+        ctx.events.on('gatewayPlugins.viewEvent', (ev) => {
+          if (this._disposed || !this._port || !this._instance) return;
+          if (ev.instance !== this._instance) return;
+          this._postToPort(this._port, {
+            type: 'event',
+            event: ev.event,
+            ...(ev.data !== undefined ? { data: ev.data } : {}),
+          });
         }),
       );
     }
@@ -190,15 +288,37 @@ export class PluginViewHost implements Disposable {
     if (store) {
       this._disposables.add(
         store.onDidChange(() => {
-          if (this._disposed || !this._instance) return;
+          if (this._disposed) return;
           const plugin = store.plugins().find((p) => p.id === this._opts.plugin);
-          if (plugin && plugin.state !== 'running') {
+          if (!plugin) return;
+          if (this._instance && plugin.state !== 'running') {
             this._teardownInstance(false);
             this._setState('plugin-stopped', plugin.reason ?? '');
+            return;
+          }
+          if (
+            !this._instance &&
+            this._state === 'plugin-stopped' &&
+            plugin.state === 'running' &&
+            !this._autoReopened
+          ) {
+            this._autoReopened = true;
+            void this._openInternal();
           }
         }),
       );
     }
+
+    const onWindowMessage = (ev: MessageEvent): void => {
+      if (this._disposed || !this._iframe || !this._instance) return;
+      // Verify event.source strictly against the active iframe's contentWindow.
+      if (ev.source !== this._iframe.contentWindow) return;
+      if (!this._port && this._isHandshakeRequest(ev.data)) {
+        this._attachBridge(this._iframe, this._instance);
+      }
+    };
+    this._win.addEventListener('message', onWindowMessage);
+    this._disposables.add(toDisposable(() => this._win.removeEventListener('message', onWindowMessage)));
   }
 
   private _mountIframe(instance: string, url: string, title: string): void {
@@ -215,6 +335,7 @@ export class PluginViewHost implements Disposable {
       if (this._disposed || this._iframe !== iframe) return;
       this._loadCount += 1;
       if (this._loadCount === 1) {
+        this._attachBridge(iframe, instance);
         if (this._state === 'loading') {
           this._setState('ready', '');
         }
@@ -228,6 +349,250 @@ export class PluginViewHost implements Disposable {
     this._iframe = iframe;
     this._frameSlot.appendChild(iframe);
     iframe.src = url;
+  }
+
+  private _isHandshakeRequest(data: unknown): boolean {
+    return Boolean(
+      data &&
+        typeof data === 'object' &&
+        (data as Record<string, unknown>).type === 'bridge-init',
+    );
+  }
+
+  private _attachBridge(iframe: HTMLIFrameElement, instance: string): void {
+    if (this._disposed || this._iframe !== iframe || this._instance !== instance) return;
+    if (this._port) return;
+    const targetWindow = iframe.contentWindow;
+    if (!targetWindow || typeof MessageChannel === 'undefined') return;
+
+    const channel = new MessageChannel();
+    const port = channel.port1;
+    this._port = port;
+    port.onmessage = (ev: MessageEvent) => {
+      if (this._disposed || this._port !== port || this._instance !== instance) return;
+      this._handlePortMessage(port, instance, ev.data);
+    };
+
+    const initMsg: PluginViewOutboundMessage = {
+      type: 'init',
+      plugin: this._opts.plugin,
+      view: this._opts.view,
+      instance,
+      ...(this._opts.topic ? { topic: this._opts.topic } : {}),
+      ...(this._opts.params ? { params: this._opts.params } : {}),
+    };
+    try {
+      targetWindow.postMessage(initMsg, '*', [channel.port2]);
+    } catch {
+      this._closeBridge();
+    }
+  }
+
+  private _closeBridge(): void {
+    if (this._port) {
+      this._port.onmessage = null;
+      try {
+        this._port.close();
+      } catch {
+        // ignore close errors on detached port
+      }
+      this._port = null;
+    }
+    if (this._inFlight.size > 0) {
+      const controllers = [...this._inFlight.values()];
+      this._inFlight.clear();
+      for (const ac of controllers) {
+        if (!ac.signal.aborted) ac.abort();
+      }
+    }
+  }
+
+  private _postToPort(port: MessagePort, msg: PluginViewOutboundMessage): void {
+    if (this._disposed || this._port !== port) return;
+    try {
+      port.postMessage(msg);
+    } catch {
+      // port closed concurrently
+    }
+  }
+
+  private _handlePortMessage(port: MessagePort, instance: string, raw: unknown): void {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      this._warnUnknownType('<non-object>');
+      return;
+    }
+    const msg = raw as Record<string, unknown>;
+    const type = typeof msg.type === 'string' ? msg.type : '<missing>';
+    if (!VALID_INBOUND_MESSAGE_TYPES.has(type)) {
+      this._warnUnknownType(type);
+      return;
+    }
+
+    switch (type) {
+      case 'ready':
+        if (this._state === 'loading') this._setState('ready', '');
+        return;
+      case 'close':
+        this._teardownInstance(true);
+        this._opts.onClose?.();
+        return;
+      case 'openSettings':
+        void this._opts.ctx?.editors.open(GATEWAY_PLUGIN_EDITOR_KIND, { id: this._opts.plugin });
+        return;
+      case 'cancel':
+        this._handleCancelMessage(msg);
+        return;
+      case 'call':
+        void this._handleCallMessage(port, instance, msg);
+        return;
+    }
+  }
+
+  private _warnUnknownType(type: string): void {
+    if (this._warnedUnknownTypes.has(type)) return;
+    this._warnedUnknownTypes.add(type);
+    const text = `[gateway-plugins] Dropped unknown view bridge message type "${type}" for ${this._opts.plugin}/${this._opts.view}`;
+    if (this._opts.onWarn) {
+      this._opts.onWarn(text);
+    } else {
+      console.warn(text);
+    }
+  }
+
+  private _handleCancelMessage(msg: Record<string, unknown>): void {
+    if (!isCallId(msg.id)) return;
+    const key = String(msg.id);
+    const ac = this._inFlight.get(key);
+    if (!ac) return;
+    this._inFlight.delete(key);
+    if (!ac.signal.aborted) ac.abort();
+  }
+
+  private async _handleCallMessage(
+    port: MessagePort,
+    instance: string,
+    msg: Record<string, unknown>,
+  ): Promise<void> {
+    const id = msg.id;
+    if (!isCallId(id)) return;
+    const method = msg.method;
+    if (typeof method !== 'string' || method.length === 0 || method.length > 128) {
+      this._postCallError(port, id, 'invalid_request', 400, 'Invalid call method.');
+      return;
+    }
+    const key = String(id);
+    if (this._inFlight.has(key)) {
+      this._postCallError(port, id, 'invalid_request', 400, 'Duplicate in-flight call id.');
+      return;
+    }
+    if (this._inFlight.size >= MAX_VIEW_IN_FLIGHT_CALLS) {
+      this._postCallError(
+        port,
+        id,
+        'too_many_requests',
+        429,
+        `Too many in-flight view calls (max ${MAX_VIEW_IN_FLIGHT_CALLS}).`,
+      );
+      return;
+    }
+
+    const payload: Record<string, unknown> = { instance, method };
+    if (msg.params !== undefined) payload.params = msg.params;
+    if (typeof msg.timeoutMs === 'number' && Number.isFinite(msg.timeoutMs) && msg.timeoutMs > 0) {
+      payload.timeoutMs = Math.min(30_000, Math.floor(msg.timeoutMs));
+    }
+    let encoded: string;
+    try {
+      encoded = JSON.stringify(payload);
+    } catch {
+      this._postCallError(port, id, 'invalid_request', 400, 'Call parameters are not JSON-serializable.');
+      return;
+    }
+    if (utf8ByteLength(encoded) > MAX_VIEW_BRIDGE_PAYLOAD_BYTES) {
+      this._postCallError(port, id, 'payload_too_large', 413, 'View call payload exceeds the 1 MiB limit.');
+      return;
+    }
+
+    await this._dispatchViewCall(port, instance, id, key, encoded);
+  }
+
+  private async _dispatchViewCall(
+    port: MessagePort,
+    instance: string,
+    id: string | number,
+    key: string,
+    encodedBody: string,
+  ): Promise<void> {
+    const ac = new AbortController();
+    this._inFlight.set(key, ac);
+    try {
+      const res = await this._fetchFn('/api/gateway-plugins/views/call', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: encodedBody,
+        signal: ac.signal,
+      });
+      const body = await parseCallResponse(res);
+      if (!this._isCallStillActive(port, instance, ac)) return;
+      this._deliverCallResponse(port, id, res.status, res.ok, body);
+    } catch (err) {
+      if (!this._isCallStillActive(port, instance, ac)) return;
+      const message = err instanceof Error && err.message ? err.message : 'Network error';
+      this._postCallError(port, id, 'network_error', 0, message);
+    } finally {
+      if (this._inFlight.get(key) === ac) {
+        this._inFlight.delete(key);
+      }
+    }
+  }
+
+  private _isCallStillActive(port: MessagePort, instance: string, ac: AbortController): boolean {
+    return !this._disposed && this._port === port && this._instance === instance && !ac.signal.aborted;
+  }
+
+  private _deliverCallResponse(
+    port: MessagePort,
+    id: string | number,
+    status: number,
+    ok: boolean,
+    body: CallApiResponse | null,
+  ): void {
+    if (ok && body?.ok) {
+      this._postToPort(port, {
+        type: 'callResult',
+        id,
+        ok: true,
+        ...(body.result !== undefined ? { result: body.result } : {}),
+      });
+      return;
+    }
+    const code = typeof body?.code === 'string' ? body.code : 'plugin_error';
+    const message = typeof body?.error === 'string' && body.error ? body.error : `HTTP ${status}`;
+    this._postCallError(port, id, code, status, message, body?.rpcCode, body?.data);
+  }
+
+  private _postCallError(
+    port: MessagePort,
+    id: string | number,
+    code: string,
+    status: number,
+    message: string,
+    rpcCode?: number,
+    data?: unknown,
+  ): void {
+    this._postToPort(port, {
+      type: 'callResult',
+      id,
+      ok: false,
+      error: {
+        code,
+        status,
+        message,
+        ...(rpcCode !== undefined ? { rpcCode } : {}),
+        ...(data !== undefined ? { data } : {}),
+      },
+    });
   }
 
   private _clearIframe(): void {
@@ -274,6 +639,7 @@ export class PluginViewHost implements Disposable {
 
   private _teardownInstance(notifyServer: boolean): void {
     this._stopHeartbeat();
+    this._closeBridge();
     this._clearIframe();
     const prev = this._instance;
     this._instance = null;
@@ -367,6 +733,15 @@ async function parseOpenResponse(res: Response): Promise<OpenApiResponse | null>
   try {
     const raw: unknown = await res.json();
     return raw && typeof raw === 'object' ? (raw as OpenApiResponse) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function parseCallResponse(res: Response): Promise<CallApiResponse | null> {
+  try {
+    const raw: unknown = await res.json();
+    return raw && typeof raw === 'object' ? (raw as CallApiResponse) : null;
   } catch {
     return null;
   }

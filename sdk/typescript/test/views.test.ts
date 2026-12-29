@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   ERROR_CODES,
   ProtocolError,
+  parseViewCallRequest,
   parseViewAssetRequest,
   sliceUtf8AssetChunk,
 } from '../src/index.js';
@@ -57,4 +58,20 @@ test('serveViewsDir fixture directory structure', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('parseViewCallRequest validates required fields and preserves context', () => {
+  const req = parseViewCallRequest({
+    instance: '0'.repeat(64),
+    view: 'dashboard',
+    method: 'items.list',
+    params: { limit: 10 },
+    context: { operator: 'owner', actor: 'operator', pluginId: 'demo', view: 'dashboard' },
+  });
+  assert.equal(req.method, 'items.list');
+  assert.equal(req.context.operator, 'owner');
+  assert.throws(
+    () => parseViewCallRequest({ instance: '0'.repeat(64), view: 'dashboard' }),
+    (err: unknown) => err instanceof ProtocolError && err.code === ERROR_CODES.INVALID_PARAMS,
+  );
 });

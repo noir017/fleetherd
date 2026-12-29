@@ -27,5 +27,30 @@
     "instance": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "view": "dashboard",
     "reason": "closed"
+  },
+  "callRequest": {
+    "instance": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "view": "dashboard",
+    "method": "items.list",
+    "params": {
+      "limit": 20
+    },
+    "context": {
+      "operator": "owner",
+      "actor": "operator",
+      "pluginId": "demo-plugin",
+      "topic": "web:main/demo",
+      "view": "dashboard"
+    }
+  },
+  "uiEmitRequest": {
+    "instance": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "event": "items.updated",
+    "data": {
+      "count": 3
+    }
+  },
+  "uiEmitResponse": {
+    "delivered": 1
   }
 }

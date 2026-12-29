@@ -576,7 +576,7 @@ export class GatewayPluginSupervisor {
     registerServicesDiscoverCapability(registry, this.serviceCatalog);
     registerServicesCallCapability(registry, this.serviceCaller);
     registerServicesProvideCapability(registry, this.serviceEventManager);
-    registerUiViewsCapability(registry);
+    registerUiViewsCapability(registry, this.viewManager);
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
     }
