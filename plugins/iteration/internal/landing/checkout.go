@@ -22,6 +22,7 @@ const (
 	BlockingReasonOperationInProgress = "operation_in_progress"
 	BlockingReasonCheckoutOutsideRoot = "checkout_outside_root"
 	BlockingReasonCheckoutFFDenied    = "checkout_ff_not_granted"
+	BlockingReasonFallbackNotGranted  = "fallback_branch_not_granted"
 )
 
 var nonSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -573,6 +574,10 @@ func (m *Manager) landOnFallbackBranchLocked(
 	fallbackBranch := m.resolveFallbackBranchName(ctx, run.IterationID)
 	fullFallbackRef := "refs/heads/" + fallbackBranch
 
+	if ok, authReason := m.isFallbackBranchAuthorized(ctx, run.GrantID, fallbackBranch); !ok {
+		return m.waitForHumanLandingLocked(ctx, run, insp, fallbackBranch, authReason), nil
+	}
+
 	existingTip, existErr := m.resolveRefCommit(ctx, opened, fullFallbackRef, run.GrantID)
 	var landedFallbackSHA string
 
@@ -594,6 +599,9 @@ func (m *Manager) landOnFallbackBranchLocked(
 			Args:         []string{"branch", fallbackBranch, mergedOnTargetSHA},
 		})
 		if brErr != nil {
+			if isPermissionDeniedErr(brErr) {
+				return m.waitForHumanLandingLocked(ctx, run, insp, fallbackBranch, brErr.Error()), nil
+			}
 			return m.failRunError(ctx, run, "fallback_branch_create_failed", brErr)
 		}
 		if brRes.ExitCode == nil || *brRes.ExitCode != 0 {
@@ -662,6 +670,9 @@ func (m *Manager) landOnFallbackBranchLocked(
 			})
 			m.cleanupMergeWorktree(ctx, opened, fbRel, run.GrantID)
 			if updErr != nil {
+				if isPermissionDeniedErr(updErr) {
+					return m.waitForHumanLandingLocked(ctx, run, insp, fallbackBranch, updErr.Error()), nil
+				}
 				return m.failRunError(ctx, run, "fallback_update_ref_failed", updErr)
 			}
 			if updRes.ExitCode == nil || *updRes.ExitCode != 0 {
@@ -1030,4 +1041,82 @@ func (m *Manager) ProbeTargetCheckout(ctx context.Context, host, repoRoot, targe
 		return "", err
 	}
 	return wt.AbsPath, nil
+}
+
+func (m *Manager) isFallbackBranchAuthorized(ctx context.Context, grantID, fallbackBranch string) (bool, string) {
+	grantID = strings.TrimSpace(grantID)
+	if grantID == "" || m.grants == nil {
+		return true, ""
+	}
+	gRes, err := m.grants.GetScopeGrant(ctx, gatewayplugin.GetScopeGrantParams{GrantID: grantID})
+	if err != nil {
+		return true, ""
+	}
+	if gRes.Grant.RevokedAt > 0 {
+		return false, fmt.Sprintf("startup grant %s has been revoked", grantID)
+	}
+	want := normalizeBranchShort(fallbackBranch)
+	if gRes.Grant.Git != nil {
+		for _, b := range gRes.Grant.Git.TargetBranches {
+			if normalizeBranchShort(b) == want {
+				return true, ""
+			}
+		}
+	}
+	return false, fmt.Sprintf("fallback branch %s is not authorized in startup grant %s", fallbackBranch, grantID)
+}
+
+func isPermissionDeniedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rpcErr *gatewayplugin.RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == gatewayplugin.ErrCodePermissionDenied {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not authorized in grant") ||
+		strings.Contains(msg, "permission denied") ||
+		strings.Contains(msg, "rpc error -32008")
+}
+
+func (m *Manager) waitForHumanLandingLocked(
+	ctx context.Context,
+	run store.LandingRun,
+	insp checkoutInspection,
+	fallbackBranch string,
+	authReason string,
+) LandResult {
+	baseDetail := strings.TrimSpace(insp.Detail)
+	if baseDetail == "" {
+		baseDetail = fmt.Sprintf("target branch %s could not be fast-forwarded in %s (%s)", run.TargetRef, insp.CheckoutDir, insp.Reason)
+	}
+	detail := fmt.Sprintf(
+		"%s; fallback branch %s is not included in the current startup grant (%s). Resolve the checkout overlap or re-authorize the iteration, then accept this task; other independent tasks continue running.",
+		baseDetail,
+		fallbackBranch,
+		strings.TrimSpace(authReason),
+	)
+	run.State = store.LandingStateWaitingHuman
+	run.FailureReason = BlockingReasonFallbackNotGranted
+	run.FailureOutput = detail
+	run.FinishedAt = m.store.NowMs()
+	run, _ = m.store.UpdateLandingRun(ctx, run)
+	m.emitLandingEvent(ctx, "landing.waiting_human", run, map[string]any{
+		"blockingDir":    insp.CheckoutDir,
+		"blockingReason": insp.Reason,
+		"blockingFiles":  insp.BlockingFiles,
+		"fallbackBranch": fallbackBranch,
+		"reason":         BlockingReasonFallbackNotGranted,
+		"detail":         detail,
+	})
+	return LandResult{
+		Run:          viewFromRun(run),
+		Landed:       false,
+		WaitingHuman: true,
+		NeedsRework:  false,
+		Retryable:    false,
+		Reason:       BlockingReasonFallbackNotGranted,
+		Detail:       detail,
+	}
 }

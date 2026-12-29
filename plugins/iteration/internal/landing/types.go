@@ -27,11 +27,17 @@ type WorkspaceClient interface {
 	Exec(ctx context.Context, params gatewayplugin.WorkspaceExecParams) (gatewayplugin.WorkspaceExecReceipt, error)
 }
 
+// ScopeGrantReader optionally inspects the active startup scope grant before writing a fallback branch.
+type ScopeGrantReader interface {
+	GetScopeGrant(ctx context.Context, params gatewayplugin.GetScopeGrantParams) (gatewayplugin.GetScopeGrantResult, error)
+}
+
 type Dependencies struct {
 	Store     *store.Store
 	Workspace WorkspaceClient
 	GitRecord *gitrecord.Manager
 	Worktree  *worktree.Manager
+	Grants    ScopeGrantReader
 	// BeforeAdvance is an optional test hook invoked right before atomic update-ref.
 	BeforeAdvance func(ctx context.Context, run store.LandingRun) error
 }
@@ -110,6 +116,7 @@ type LandResult struct {
 	Landed         bool    `json:"landed"`
 	AlreadyLanded  bool    `json:"alreadyLanded,omitempty"`
 	FallbackBranch string  `json:"fallbackBranch,omitempty"`
+	WaitingHuman   bool    `json:"waitingHuman,omitempty"`
 	NeedsRework    bool    `json:"needsRework,omitempty"`
 	Retryable      bool    `json:"retryable,omitempty"`
 	Reason         string  `json:"reason,omitempty"`

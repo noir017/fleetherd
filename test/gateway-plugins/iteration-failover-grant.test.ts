@@ -12,6 +12,7 @@
  * 5. Gateway SIGKILL mid-flight (running worker + verifying reviewer) -> restarts and re-dispatches with startup grant -> all landed (0 extra cards).
  */
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -67,9 +68,15 @@ async function bootHarness(
 interface MultiCandidateSetup {
   readonly iterationId: string;
   readonly tasks: readonly { readonly id: string; readonly title: string; readonly description: string }[];
+  readonly deps?: readonly { readonly taskId: string; readonly dependsOn: string }[];
   readonly workers: readonly string[];
   readonly reviewers: readonly string[];
   readonly maxConcurrency?: number;
+  readonly gitGrant?: {
+    readonly targetBranches: readonly string[];
+    readonly allowPush: boolean;
+    readonly allowCheckoutFastForward?: boolean;
+  };
 }
 
 async function setupIteration(
@@ -112,6 +119,12 @@ async function setupIteration(
     opts.tasks.forEach((t, idx) =>
       insertTask.run(opts.iterationId, t.id, t.title, t.description, 100 - idx * 10, idx + 1, now, now)
     );
+    if (opts.deps && opts.deps.length > 0) {
+      const insertDep = db.prepare(
+        `INSERT INTO task_dependencies (iteration_id, task_id, depends_on_task_id, created_at) VALUES (?, ?, ?, ?)`
+      );
+      opts.deps.forEach((d) => insertDep.run(opts.iterationId, d.taskId, d.dependsOn, now));
+    }
   } finally {
     db.close();
   }
@@ -140,7 +153,8 @@ async function setupIteration(
     roots: [h.workDir],
     agents: allAgents,
     purposes: ['work', 'review'],
-    git: { targetBranches: ['main'], allowPush: false },
+    // Match D1b real startup grant (F5): clean checked-out main fast-forwards directly instead of falling back.
+    git: opts.gitGrant ?? { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
   });
 
   const cardsIndexAfterStartup = h.cards().length;
@@ -786,5 +800,142 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
     const t2 = getTaskRow(h.iterationDbPath, 'f3-f4-recovery-stop', 'T2');
     expect(t2?.['status']).toBe('accepted');
     expect(Number(t2?.['rework_count'] ?? 0)).toBe(0);
+  }, 90_000);
+
+  it('legacy grant (target branch only, no fallback branch) holds overlapping task for human while independent task runs and lands with 0 extra cards', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a', 'reviewer-a'],
+      initialScenario: {
+        rules: [
+          {
+            id: 'worker-t1-overlap',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: T1',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T1 wrote overlap.txt',
+              writeFiles: { 'overlap.txt': 'agent-t1-version\n' },
+              gitCommitMessage: 'feat(T1): write overlap.txt',
+              artifacts: [{ kind: 'file', title: 'overlap.txt', relPath: 'overlap.txt' }],
+            },
+          },
+          {
+            id: 'worker-t2-independent',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: T2',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T2 wrote independent.txt',
+              writeFiles: { 'independent.txt': 'agent-t2-version\n' },
+              gitCommitMessage: 'feat(T2): write independent.txt',
+              artifacts: [{ kind: 'file', title: 'independent.txt', relPath: 'independent.txt' }],
+            },
+          },
+          {
+            id: 'worker-t3-downstream',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: T3',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T3 wrote downstream.txt',
+              writeFiles: { 'downstream.txt': 'agent-t3-version\n' },
+              gitCommitMessage: 'feat(T3): write downstream.txt',
+              artifacts: [{ kind: 'file', title: 'downstream.txt', relPath: 'downstream.txt' }],
+            },
+          },
+          {
+            id: 'reviewer-pass-all',
+            agentId: 'reviewer-a',
+            action: {
+              type: 'submit_verification',
+              verdict: 'pass',
+              summary: 'verified',
+              evidence: [{ kind: 'command', command: 'git status --short', exitCode: 0, summary: 'ok' }],
+            },
+          },
+        ],
+      },
+    });
+
+    // Human has an uncommitted file overlapping T1 (but NOT T2) in their checked-out main directory.
+    const humanOverlap = 'human-unsaved-work\n';
+    fs.writeFileSync(path.join(h.workDir, 'overlap.txt'), humanOverlap, 'utf8');
+
+    const { cardsIndexAfterStartup } = await setupIteration(h, {
+      iterationId: 'f6-legacy-overlap-wait',
+      tasks: [
+        { id: 'T1', title: 'Write overlap.txt', description: 'Write overlap.txt and commit it.' },
+        { id: 'T2', title: 'Write independent.txt', description: 'Write independent.txt and commit it.' },
+        { id: 'T3', title: 'Write downstream.txt', description: 'Write downstream.txt after T1.' },
+      ],
+      deps: [{ taskId: 'T3', dependsOn: 'T1' }],
+      workers: ['worker-a'],
+      reviewers: ['reviewer-a'],
+      maxConcurrency: 1,
+      // Pre-F5 style grant: only authorizes target branch 'main' (no iteration/* fallback branch).
+      gitGrant: { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
+    });
+
+    // T1 hits overlap & unauthorized fallback -> enters waiting_human (NOT failed_error);
+    // T2 (independent) must still wake, run, verify, and land onto main!
+    await waitFor(
+      () => {
+        const t1 = getTaskRow(h.iterationDbPath, 'f6-legacy-overlap-wait', 'T1');
+        const t2 = getTaskRow(h.iterationDbPath, 'f6-legacy-overlap-wait', 'T2');
+        return t1?.['status'] === 'pending_accept' && t2?.['status'] === 'accepted';
+      },
+      { timeoutMs: 45_000, intervalMs: 150, label: 'T1 waiting_human while independent T2 accepted' }
+    );
+
+    expect(h.confirmationCards(cardsIndexAfterStartup)).toHaveLength(0);
+
+    const t1 = getTaskRow(h.iterationDbPath, 'f6-legacy-overlap-wait', 'T1');
+    const t3 = getTaskRow(h.iterationDbPath, 'f6-legacy-overlap-wait', 'T3');
+    expect(t1?.['status']).toBe('pending_accept');
+    expect(String(t1?.['wait_reason'] ?? '')).toMatch(/^awaiting_human_accept:/);
+    expect(t3?.['status']).toBe('queued');
+
+    // Landing run and acceptance record must both be waiting_human / pending_human (NOT failed_error / landing_failed).
+    const db = openSqlite(h.iterationDbPath);
+    try {
+      const lr = db
+        .prepare(`SELECT state, failure_reason FROM landing_runs WHERE iteration_id = ? AND task_id = 'T1' ORDER BY created_at DESC LIMIT 1`)
+        .get('f6-legacy-overlap-wait');
+      expect(lr?.['state']).toBe('waiting_human');
+      expect(lr?.['failure_reason']).toBe('fallback_branch_not_granted');
+
+      const ar = db
+        .prepare(`SELECT status, landing_status FROM acceptance_records WHERE iteration_id = ? AND task_id = 'T1' ORDER BY acceptance_no DESC LIMIT 1`)
+        .get('f6-legacy-overlap-wait');
+      expect(ar?.['status']).toBe('pending_human');
+      expect(ar?.['landing_status']).toBe('waiting_human');
+    } finally {
+      db.close();
+    }
+
+    // No unauthorized fallback branch created; human file intact; T2's file landed in checkout.
+    const fallbackBranches = execFileSync('git', ['branch', '--list', 'iteration/*'], {
+      cwd: h.workDir,
+      encoding: 'utf8',
+    }).trim();
+    expect(fallbackBranches).toBe('');
+    expect(fs.readFileSync(path.join(h.workDir, 'overlap.txt'), 'utf8')).toBe(humanOverlap);
+    expect(fs.readFileSync(path.join(h.workDir, 'independent.txt'), 'utf8')).toBe('agent-t2-version\n');
+
+    // Human removes their conflicting file and accepts T1 -> T1 lands onto main and wakes downstream T3.
+    fs.unlinkSync(path.join(h.workDir, 'overlap.txt'));
+    await h.callIteration('iteration.acceptance.human.accept', {
+      iterationId: 'f6-legacy-overlap-wait',
+      taskId: 'T1',
+      actor: 'human:owner-1',
+    });
+
+    await h.waitForAllAccepted('f6-legacy-overlap-wait', ['T1', 'T2', 'T3'], 40_000);
+    expect(h.confirmationCards(cardsIndexAfterStartup)).toHaveLength(0);
+    expect(fs.readFileSync(path.join(h.workDir, 'overlap.txt'), 'utf8')).toBe('agent-t1-version\n');
+    expect(fs.readFileSync(path.join(h.workDir, 'downstream.txt'), 'utf8')).toBe('agent-t3-version\n');
   }, 90_000);
 });

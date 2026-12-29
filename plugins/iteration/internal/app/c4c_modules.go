@@ -94,9 +94,14 @@ func (a *App) onVerificationPassedForAcceptance(ctx context.Context, ev verifica
 	if err != nil {
 		return
 	}
-	if _, err := mgr.HandleVerificationCompleted(ctx, ev); err != nil {
+	res, err := mgr.HandleVerificationCompleted(ctx, ev)
+	if err != nil {
 		_, _ = fmt.Fprintf(a.logger, "[iteration] acceptance after verification (%s/%s#v%d) failed: %v\n",
 			ev.IterationID, ev.TaskID, ev.VerificationNo, err)
+		return
+	}
+	if res != nil && res.WaitingHuman {
+		a.wakeSchedulerAfterAccept(ctx, ev.IterationID, ev.TaskID, "task_waiting_human")
 	}
 }
 
