@@ -197,11 +197,14 @@ func (f *fakeTopicsClient) setLiveState(topicID string, ctrl gatewayplugin.Topic
 	f.byID[topicID] = cur
 }
 
+var testNow time.Time
+
 func openTestEnv(t *testing.T) (*store.Store, *memory.Store, *fakeTopicsClient, *execution.Manager, *[]execution.AttemptFinishedEvent) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	now := func() time.Time { return time.UnixMilli(1_700_000_000_000) }
+	testNow = time.UnixMilli(1_700_000_000_000)
+	now := func() time.Time { return testNow }
 	st, err := store.Open(ctx, dir, store.Options{Now: now})
 	if err != nil {
 		t.Fatalf("open store: %v", err)

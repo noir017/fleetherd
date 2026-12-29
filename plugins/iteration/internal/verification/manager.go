@@ -903,7 +903,7 @@ func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) er
 	}
 	var report ReconcileReport
 	for _, run := range active {
-		if run.IterationID == iterationID && run.TopicID != "" {
+		if run.IterationID == iterationID && (run.TopicID != "" || session.Stuck(run.CreatedAt, m.store.NowMs())) {
 			m.reconcileOne(ctx, run, &report)
 		}
 	}

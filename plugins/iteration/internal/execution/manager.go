@@ -1041,7 +1041,7 @@ func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) er
 	}
 	var errs []error
 	for _, sess := range active {
-		if sess.IterationID != iterationID || sess.TopicID == "" {
+		if sess.IterationID != iterationID || sess.TopicID == "" && !session.Stuck(sess.CreatedAt, m.store.NowMs()) {
 			continue
 		}
 		unlock := m.lockTask(sess.IterationID, sess.TaskID)

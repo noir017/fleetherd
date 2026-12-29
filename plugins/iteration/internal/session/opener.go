@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -62,8 +63,20 @@ func (o *Opener) Open(ctx context.Context, iterationID string, p gatewayplugin.O
 	if !o.allowed(ctx, iterationID) {
 		return Opened{}, ErrNotAuthorized
 	}
+	// The permission p was made under may have been taken back, and given anew, since. Under one that is gone the
+	// gateway asks the person, and says nothing until they answer.
+	if _, p, err = o.load(ctx, p.Key); err != nil {
+		return Opened{}, err
+	}
 	return o.call(ctx, p)
 }
+
+// openingTakes is longer than an opening that is being waited for: past it the gateway did not answer in time, and
+// nobody but the sweep comes back to it.
+const openingTakes = 45 * time.Second
+
+// Stuck reports whether a session on record since then without a topic is to be settled by the sweep.
+func Stuck(createdAt, nowMs int64) bool { return nowMs-createdAt >= openingTakes.Milliseconds() }
 
 // Remember records what a session is for without opening one: a rework that goes into an existing session.
 func (o *Opener) Remember(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) error {
