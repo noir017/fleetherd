@@ -499,18 +499,23 @@ export class PluginTriggerManager {
     this.cancelTimer = null;
 
     const now = this.clock.now();
-    let wake = now + LOOK_AGAIN_MS;
+    let wake: number | undefined;
     let dirty = false;
 
     for (const rec of [...this.records.values()]) {
       if (rec.state !== 'active') continue;
       const result = this.evaluateTrigger(rec, now);
       if (result.dirty) dirty = true;
-      if (result.nextAt !== undefined) wake = Math.min(wake, result.nextAt);
+      if (result.nextAt !== undefined) {
+        wake = wake === undefined ? result.nextAt : Math.min(wake, result.nextAt);
+      }
     }
 
     if (dirty) this.save();
-    this.cancelTimer = this.clock.schedule(() => this.look(), Math.max(0, wake - now));
+    if (wake !== undefined) {
+      const delay = Math.max(0, Math.min(wake - now, LOOK_AGAIN_MS));
+      this.cancelTimer = this.clock.schedule(() => this.look(), delay);
+    }
   }
 
   private evaluateTrigger(

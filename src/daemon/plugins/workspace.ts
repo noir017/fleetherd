@@ -474,6 +474,15 @@ export class PluginWorkspaceService {
     return this.grantStore.listScopeGrants(pluginId);
   }
 
+  grants(): PluginWorkspaceGrantStore {
+    return this.grantStore;
+  }
+
+  normalizeScopeRoot(host: string, rawRoot: string): string {
+    const P = (host === 'local' ? path : path.posix) as typeof path.posix;
+    return this.normalizeKnownRoot(host, rawRoot, P);
+  }
+
   grantCommand(input: {
     readonly pluginId: string;
     readonly host: string;

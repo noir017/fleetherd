@@ -115,6 +115,14 @@ type DeleteResult struct {
 	Deduplicated bool   `json:"deduplicated,omitempty"`
 }
 
+// PurgeSpaceResult is returned by PurgeSpace.
+type PurgeSpaceResult struct {
+	Space              string `json:"space"`
+	NotesDeleted       int64  `json:"notesDeleted"`
+	RevisionsDeleted   int64  `json:"revisionsDeleted"`
+	IdempotencyDeleted int64  `json:"idempotencyDeleted"`
+}
+
 // ListOptions filters and paginates notes within a single space.
 type ListOptions struct {
 	Space           string

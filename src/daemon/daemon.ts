@@ -87,6 +87,7 @@ import { ExternalTopics } from './external-topics.js';
 import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
 import { PluginTopicManager } from './plugins/topics.js';
 import { PluginCardManager } from './plugins/cards.js';
+import { PluginScopeGrantManager } from './plugins/scope-grants.js';
 import type { TurnEnd } from './turn-runner.js';
 import { packageVersion } from '../remote/binaries.js';
 import { encode } from '@toon-format/toon';
@@ -256,65 +257,7 @@ export class Daemon {
     this.delegation = this.buildDelegation(config, clock);
     this.crossSessionGuard = new CrossSessionGuard({ now: () => clock.now() });
     ({ calls: this.externalCalls, mcp: this.externalMcp } = this.buildExternal(clock));
-    this.plugins = new GatewayPluginSupervisor({
-      gatewayVersion: packageVersion(),
-      configDir: configDir(),
-      ...(store
-        ? {
-            createTopics: ({ eventBus, isPluginReady }) =>
-              new PluginTopicManager({
-                store,
-                eventBus,
-                isPluginReady,
-                platforms: this.platforms,
-                clock,
-                isUserAllowed: (platform, userId) => {
-                  const allow = this.config.access.allowFrom;
-                  return allow.length === 0 || allow.includes(`${platform}:${userId}`);
-                },
-                defaultPlatform: () => {
-                  for (const [id, adapter] of this.platforms) {
-                    if (adapter.capabilities.thread) return { platform: id, channel: 'main' };
-                  }
-                  return undefined;
-                },
-                conversationKeyForMessage: (msg) => this.registry.conversationKeyForMessage(msg),
-                openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
-                sendManagedMessage: (opts) => this.registry.sendManagedMessage(opts),
-                closeManagedSession: (key) => this.registry.closeManagedSession(key),
-                stopManagedTopic: (key, opts) => this.registry.stopManagedTopic(key, opts),
-                hasActiveWork: (key) => this.registry.hasManagedActiveWork(key),
-                replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
-                controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
-                isBusy: (key) => this.registry.isBusy(key),
-                lastReplyFromHistory: (key) => {
-                  const kept = this.registry.replyOf(key);
-                  if (!kept) return undefined;
-                  return {
-                    text: kept.text,
-                    outcome: 'done',
-                    ...(kept.turn !== undefined ? { turnSeq: kept.turn } : {}),
-                  };
-                },
-              }),
-            createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName }) =>
-              new PluginCardManager({
-                stateFile: path.join(configDir(), 'plugin-cards.json'),
-                store,
-                platforms: this.platforms,
-                eventBus,
-                isPluginEnabled,
-                isPluginReady,
-                pluginDisplayName,
-                clock,
-                isUserAllowed: (platform, userId) => {
-                  const allow = this.config.access.allowFrom;
-                  return allow.length === 0 || allow.includes(`${platform}:${userId}`);
-                },
-              }),
-          }
-        : {}),
-    });
+    this.plugins = this.buildPlugins(store);
     if (schedules) {
       this.schedules = new ScheduleService(
         config,
@@ -366,6 +309,86 @@ export class Daemon {
       },
       handle: (action, address, signal) => this.reverse.handleReverse(action, address, signal),
     }, secrets.redact);
+  }
+
+  private buildPlugins(store: ConversationStore | undefined): GatewayPluginSupervisor {
+    const clock = this.clock;
+    const isUserAllowed = (platform: string, userId: string): boolean => {
+      const allow = this.config.access.allowFrom;
+      return allow.length === 0 || allow.includes(`${platform}:${userId}`);
+    };
+    const defaultPlatform = (): { platform: string; channel: string } | undefined => {
+      for (const [id, adapter] of this.platforms) {
+        if (adapter.capabilities.thread) return { platform: id, channel: 'main' };
+      }
+      return undefined;
+    };
+    return new GatewayPluginSupervisor({
+      gatewayVersion: packageVersion(),
+      configDir: configDir(),
+      createScopeGrants: ({ workspace, eventBus }) =>
+        new PluginScopeGrantManager({
+          workspace,
+          eventBus,
+          platforms: this.platforms,
+          ...(store ? { store } : {}),
+          clock,
+          isUserAllowed,
+          defaultPlatform,
+        }),
+      ...(store
+        ? {
+            getTopicBinding: (conversationId) => {
+              const managed = store.managedOf(conversationId);
+              return managed ? { pluginId: managed.pluginId, tools: managed.tools ?? [] } : undefined;
+            },
+            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools }) =>
+              new PluginTopicManager({
+                store,
+                eventBus,
+                isPluginReady,
+                validateTools,
+                platforms: this.platforms,
+                clock,
+                authorizer: scopeGrants.createWorkSessionAuthorizer(),
+                onGrantRevoked: (listener) =>
+                  scopeGrants.grantStore().onRevoke((grant) => listener(grant.grantId)),
+                isUserAllowed,
+                defaultPlatform,
+                conversationKeyForMessage: (msg) => this.registry.conversationKeyForMessage(msg),
+                openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
+                sendManagedMessage: (opts) => this.registry.sendManagedMessage(opts),
+                closeManagedSession: (key) => this.registry.closeManagedSession(key),
+                stopManagedTopic: (key, opts) => this.registry.stopManagedTopic(key, opts),
+                hasActiveWork: (key) => this.registry.hasManagedActiveWork(key),
+                replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
+                controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
+                isBusy: (key) => this.registry.isBusy(key),
+                lastReplyFromHistory: (key) => {
+                  const kept = this.registry.replyOf(key);
+                  if (!kept) return undefined;
+                  return {
+                    text: kept.text,
+                    outcome: 'done',
+                    ...(kept.turn !== undefined ? { turnSeq: kept.turn } : {}),
+                  };
+                },
+              }),
+            createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName }) =>
+              new PluginCardManager({
+                stateFile: path.join(configDir(), 'plugin-cards.json'),
+                store,
+                platforms: this.platforms,
+                eventBus,
+                isPluginEnabled,
+                isPluginReady,
+                pluginDisplayName,
+                clock,
+                isUserAllowed,
+              }),
+          }
+        : {}),
+    });
   }
 
   private buildRegistryHooks() {
@@ -1111,6 +1134,7 @@ export class Daemon {
   }
 
   private onButton(ev: ButtonInteraction): void {
+    if (this.plugins.scopeGrants().onButton(ev)) return;
     if (this.plugins.topics()?.onButton(ev)) return;
     if (this.plugins.cards()?.onButton(ev)) return;
     this.menus.onButton(ev);

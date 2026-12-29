@@ -11,6 +11,12 @@ export interface PluginToolSource {
   readonly runningWithCapability: boolean;
 }
 
+/** Tool names bound to a specific plugin-managed conversation (B14). */
+export interface TopicToolBinding {
+  readonly pluginId: string;
+  readonly tools: readonly string[];
+}
+
 export interface PluginToolViewEntry {
   readonly name: string;
   readonly exposedName: string;
@@ -30,15 +36,20 @@ export interface PluginToolsView {
  * Precedence: built-in native tools always win; among plugins, earlier in `config.yaml` wins.
  */
 export function resolveActivePluginMcpTools(
-  plugins: readonly PluginToolSource[]
+  plugins: readonly PluginToolSource[],
+  binding?: TopicToolBinding
 ): PluginMcpToolDescriptor[] {
   const claimed = new Set<string>(RESERVED_NATIVE_TOOL_NAMES);
   const exposed: PluginMcpToolDescriptor[] = [];
+  const boundTools = binding?.tools?.length ? new Set(binding.tools) : undefined;
 
   for (const plugin of plugins) {
     if (!plugin.runningWithCapability) continue;
     const tools = plugin.manifest.contributes?.tools ?? [];
     for (const tool of tools) {
+      if (tool.scope === 'bound') {
+        if (!binding || binding.pluginId !== plugin.id || !boundTools?.has(tool.name)) continue;
+      }
       const exposedName = formatPluginToolName(plugin.id, tool.name);
       if (claimed.has(exposedName)) continue;
       claimed.add(exposedName);
@@ -77,6 +88,7 @@ export function buildPluginToolsView(
     if (plugin.id === targetPluginId) break;
     const tools = plugin.manifest.contributes?.tools ?? [];
     for (const tool of tools) {
+      if (tool.scope === 'bound') continue;
       const exposedName = formatPluginToolName(plugin.id, tool.name);
       if (!ownerByExposedName.has(exposedName)) {
         ownerByExposedName.set(exposedName, plugin.id);
