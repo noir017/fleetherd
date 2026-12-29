@@ -1,13 +1,14 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import type {
   GatewayPluginDetail,
+  GatewayPluginEntrySummary,
   GatewayPluginListFieldView,
   GatewayPluginListItem,
   GatewayPluginLogEntry,
   GatewayPluginServicesView,
   GatewayPluginViewSummary,
 } from '../../../../workbench.js';
-import { icon } from '../../../icons.js';
+import { icon, isKnownIconName } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { openConfirmDialog, renderEmptyState, renderNotice, renderStatusDot, renderTag } from '../../components/index.js';
@@ -136,6 +137,49 @@ function renderViewsSection(
             : nothing}
         </div>`,
       )}
+    </div>
+  </section>`;
+}
+
+function renderEntryTarget(entry: GatewayPluginEntrySummary): TemplateResult | typeof nothing {
+  if (entry.view) {
+    return renderTag({ label: tr('gwPlugins.entryTargetView', { target: entry.view }), tone: 'neutral' });
+  }
+  if (entry.action) {
+    return renderTag({ label: tr('gwPlugins.entryTargetAction', { target: entry.action }), tone: 'neutral' });
+  }
+  return nothing;
+}
+
+function renderEntriesSection(plugin: GatewayPluginListItem): TemplateResult | typeof nothing {
+  const entries = plugin.entries;
+  if (!entries || entries.length === 0) return nothing;
+
+  return html`<section class="fh-gwp-block" data-gwp-section="entries">
+    <h3 class="fh-gwp-block-title">${tr('gwPlugins.entriesTitle')}</h3>
+    <div class="fh-gwp-views-list">
+      ${entries.map((entry) => {
+        const svg = isKnownIconName(entry.resolvedIcon) ? icon(entry.resolvedIcon) : icon('plug');
+        return html`<div class="fh-gwp-view-row" data-gwp-entry-item=${entry.id}>
+          <div class="fh-gwp-view-row-info">
+            <span class="fh-gwp-entry-icon" aria-hidden="true">${unsafeHTML(svg)}</span>
+            <span class="fh-gwp-view-row-title">${entry.title}</span>
+            <span class="fh-gwp-meta-id">${entry.id}</span>
+            ${renderTag({ label: tr(`gwPlugins.entryWhere.${entry.where}`), tone: 'neutral' })}
+            ${renderTag({ label: tr(`gwPlugins.entryShow.${entry.show}`), tone: 'neutral' })}
+            ${renderEntryTarget(entry)}
+            ${entry.iconFallback
+              ? renderTag({
+                  label: tr('gwPlugins.entryIconFallback', {
+                    declared: entry.icon,
+                    fallback: entry.resolvedIcon,
+                  }),
+                  tone: 'warn',
+                })
+              : nothing}
+          </div>
+        </div>`;
+      })}
     </div>
   </section>`;
 }
@@ -577,6 +621,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
       html`<div class="fh-gwp-editor-inner">
         ${renderPluginHeader(detail.plugin, this._now(), () => void this._refreshLive())}
         ${renderViewsSection(detail.plugin, (v) => this._handleOpenView(v))}
+        ${renderEntriesSection(detail.plugin)}
         ${renderServicesSection(detail.services)}
         ${renderSettingsSection(this._pluginId, this._model, this._saving, {
           onInput: (item, val) => this._handleInput(item, val),

@@ -158,6 +158,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
       onToggleSideView: this._deps.onToggleSideView,
       getSecondaryToggle: this._deps.getSecondaryToggle,
       onToggleSecondary: this._deps.onToggleSecondary,
+      isNarrow: this._deps.isNarrow,
     });
 
     this._initSubControllers();
@@ -272,6 +273,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
         icon: this._resolveIcon(tool.icon),
         active: Boolean(tool.active),
         badge: tool.badge ?? null,
+        ...(tool.danger ? { danger: true } : {}),
         run: () => this._deps.onToggleTopicTool?.(tool.id, topicId),
       })),
     );

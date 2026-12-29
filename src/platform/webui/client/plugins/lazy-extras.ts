@@ -4,6 +4,7 @@ import { createEmptyState, type EmptyStateController, type EmptyStateOptions } f
 import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
 import { GatewayPluginsShellState } from '../features/gateway-plugins/shell-state.js';
+import { GatewayPluginEntriesController } from '../features/gateway-plugins/entries-controller.js';
 import type { GatewayPluginsPluginDeps } from '../features/gateway-plugins/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
 import { iterateBadge, iterateIn } from '../features/iterate/words.js';
@@ -757,6 +758,7 @@ export function createLazyGatewayPluginsPlugin(loader: ExtrasLoader, deps?: Gate
         deps?.onBadgeChange?.();
       };
       if (!deps?.shellState) ctx.subscriptions.add(shellState);
+      ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, shellState, mergedDeps));
       ctx.subscriptions.add(shellState.onDidChange(syncActivity));
       ctx.subscriptions.add(
         toDisposable(() => {

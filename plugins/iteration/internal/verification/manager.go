@@ -34,7 +34,8 @@ type Manager struct {
 	artifacts   *artifacts.Manager
 	onCompleted func(ctx context.Context, ev VerificationCompletedEvent)
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	pending []VerificationCompletedEvent
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -138,6 +139,7 @@ func (m *Manager) EvaluateTaskPolicy(ctx context.Context, iterationID, taskID st
 // StartVerification evaluates I23 policy and either records a waived run, awaits manager decision,
 // or opens a clean isolated I24 reviewer session covered by the startup scope grant.
 func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRequest) (*StartVerificationResult, error) {
+	defer m.flushCompleted(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -387,6 +389,7 @@ func (m *Manager) HandleSubmitVerdict(
 	rawParams json.RawMessage,
 	sessionCtx gatewayplugin.SessionActionContext,
 ) (*SubmitVerdictResponse, error) {
+	defer m.flushCompleted(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -594,6 +597,7 @@ func (m *Manager) ListRuns(ctx context.Context, iterationID, taskID string) ([]s
 
 // HandleTopicEvent correlates gateway.topics lifecycle events with active verification sessions.
 func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) error {
+	defer m.flushCompleted(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -647,6 +651,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 
 // Reconcile inspects active verification runs after restart or event gap without re-opening topics.
 func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
+	defer m.flushCompleted(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -758,14 +763,18 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, reason, "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
 		if err == nil && transitioned {
-			m.notifyCompleted(ctx, buildCompletedEvent(failed))
+			ev := buildCompletedEvent(failed)
+			ev.TurnFailureReason = strings.TrimSpace(turn.FailureReason)
+			m.notifyCompleted(ctx, ev)
 		}
 		return err
 	case gatewayplugin.TopicTurnStatusStopped:
 		failed, transitioned, err := m.store.FinishVerificationFailed(ctx, run.IterationID, run.TaskID, run.VerificationNo, "turn_stopped", "", "gateway:topics")
 		m.revokeBoundToolsBestEffort(ctx, run)
 		if err == nil && transitioned {
-			m.notifyCompleted(ctx, buildCompletedEvent(failed))
+			ev := buildCompletedEvent(failed)
+			ev.TurnFailureReason = "stopped"
+			m.notifyCompleted(ctx, ev)
 		}
 		return err
 	default:
@@ -990,8 +999,25 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, run store.Veri
 	})
 }
 
-func (m *Manager) notifyCompleted(ctx context.Context, ev VerificationCompletedEvent) {
+func (m *Manager) notifyCompleted(_ context.Context, ev VerificationCompletedEvent) {
 	if m.onCompleted != nil {
+		m.pending = append(m.pending, ev)
+	}
+}
+
+func (m *Manager) flushCompleted(ctx context.Context) {
+	if m.onCompleted == nil {
+		return
+	}
+	m.mu.Lock()
+	if len(m.pending) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	events := m.pending
+	m.pending = nil
+	m.mu.Unlock()
+	for _, ev := range events {
 		m.onCompleted(ctx, ev)
 	}
 }

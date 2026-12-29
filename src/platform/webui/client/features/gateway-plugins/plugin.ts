@@ -1,6 +1,8 @@
 import { t as tr } from '../../i18n/index.js';
 import { definePlugin, type PluginContext, type WebuiPlugin } from '../../plugins/api.js';
 import { createGatewayPluginEditor } from './editor.js';
+import { GatewayPluginEntriesController } from './entries-controller.js';
+import { GatewayPluginsShellState } from './shell-state.js';
 import { GatewayPluginsStore } from './store.js';
 import {
   CMD_GATEWAY_PLUGINS_REFRESH,
@@ -55,7 +57,11 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
 
       if (!deps.shellState) {
         let activityHandle: { dispose(): void } | null = null;
+        const localShellState = new GatewayPluginsShellState();
+        ctx.subscriptions.add(localShellState);
+        ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, localShellState, deps));
         const syncActivity = (): void => {
+          localShellState.setPlugins(store.plugins());
           const has = store.plugins().length > 0;
           if (has && !activityHandle) {
             activityHandle = ctx.activity.register({

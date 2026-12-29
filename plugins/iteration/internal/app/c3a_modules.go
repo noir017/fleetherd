@@ -12,6 +12,10 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
+func init() {
+	registerModule("c3a", registerC3aModules)
+}
+
 func registerC3aModules(r *Registry, a *App) {
 	r.Register("iteration.plan.policy.set", a.handlePlanPolicySet)
 	r.Register("iteration.plan.policy.get", a.handlePlanPolicyGet)

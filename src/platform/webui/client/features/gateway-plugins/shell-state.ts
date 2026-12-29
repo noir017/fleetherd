@@ -41,6 +41,10 @@ export class GatewayPluginsShellState implements Disposable {
     return this._plugins.length > 0;
   }
 
+  hasDeclaredEntries(): boolean {
+    return this._plugins.some((p) => (p.entries?.length ?? 0) > 0);
+  }
+
   attentionCount(): number | null {
     let count = 0;
     for (const p of this._plugins) {

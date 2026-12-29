@@ -1212,6 +1212,16 @@ export const enExtras = {
   'gwPlugins.viewBack': 'Back',
   'gwPlugins.viewTopicMissingTitle': 'Topic not found',
   'gwPlugins.viewTopicMissingBody': 'This topic was deleted or is no longer available.',
+  'gwPlugins.entriesTitle': 'UI Entries',
+  'gwPlugins.entryWhere.activity': 'Activity bar',
+  'gwPlugins.entryWhere.topic-tool': 'Topic toolbar',
+  'gwPlugins.entryWhere.topic-menu': 'Topic menu',
+  'gwPlugins.entryWhere.message-menu': 'Message menu',
+  'gwPlugins.entryShow.always': 'Always',
+  'gwPlugins.entryShow.set': 'Dynamic',
+  'gwPlugins.entryTargetView': 'View: {target}',
+  'gwPlugins.entryTargetAction': 'Action: {target}',
+  'gwPlugins.entryIconFallback': 'Unknown icon "{declared}", using "{fallback}"',
 } as const;
 
 export type ExtrasMessageKey = keyof typeof enExtras;

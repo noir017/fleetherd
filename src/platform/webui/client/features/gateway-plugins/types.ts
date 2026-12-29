@@ -49,6 +49,7 @@ export interface GatewayPluginsPluginDeps {
   readonly heartbeatMs?: number;
   readonly dock?: PluginViewDockAdapter;
   readonly placement?: PluginViewPlacementController;
+  readonly notify?: (message: string) => void;
 }
 
 export interface GatewayPluginsListResponse {
