@@ -71,6 +71,39 @@ func (s *Store) GetWorktreeByAttempt(ctx context.Context, iterationID, taskID st
 	return scanWorktree(row)
 }
 
+// GetWorktreeForAttemptOrLatest returns the worktree bound to attemptNo, or if none
+// exists (for example when rework reuses an earlier attempt's worktree), falls back to
+// the latest active worktree for the task with attempt_no <= attemptNo.
+func (s *Store) GetWorktreeForAttemptOrLatest(ctx context.Context, iterationID, taskID string, attemptNo int) (TaskWorktree, error) {
+	if attemptNo > 0 {
+		if wt, err := s.GetWorktreeByAttempt(ctx, iterationID, taskID, attemptNo); err == nil {
+			return wt, nil
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return TaskWorktree{}, err
+		}
+		row := s.db.QueryRowContext(ctx, `
+			SELECT id, iteration_id, task_id, attempt_no, host, repo_root,
+			       worktree_rel, worktree_abs, branch, base_ref, base_commit,
+			       status, created_at, updated_at, reclaimed_at
+			FROM task_worktrees
+			WHERE iteration_id = ? AND task_id = ? AND status = ? AND attempt_no <= ?
+			ORDER BY attempt_no DESC, created_at DESC
+			LIMIT 1
+		`, iterationID, taskID, WorktreeStatusActive, attemptNo)
+		return scanWorktree(row)
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, iteration_id, task_id, attempt_no, host, repo_root,
+		       worktree_rel, worktree_abs, branch, base_ref, base_commit,
+		       status, created_at, updated_at, reclaimed_at
+		FROM task_worktrees
+		WHERE iteration_id = ? AND task_id = ? AND status = ?
+		ORDER BY attempt_no DESC, created_at DESC
+		LIMIT 1
+	`, iterationID, taskID, WorktreeStatusActive)
+	return scanWorktree(row)
+}
+
 func (s *Store) ListWorktrees(ctx context.Context, iterationID string) ([]TaskWorktree, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, iteration_id, task_id, attempt_no, host, repo_root,

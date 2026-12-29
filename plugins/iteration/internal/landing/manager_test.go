@@ -638,3 +638,53 @@ func TestLandingPreAcceptHookRespectsHumanConfirmAndEmitsLandingFailed(t *testin
 		t.Fatalf("expected landing_failed AcceptanceEvent with NeedsRework=true, got %+v", lastEv)
 	}
 }
+
+func TestLandingReworkAttemptReusesAttempt1WorktreeAndReclaimsIt(t *testing.T) {
+	ctx := context.Background()
+	repo, st, ws, wtMgr, gitMgr := setupTestRepoAndStore(t)
+	mgr := NewManager(Dependencies{Store: st, Workspace: ws, GitRecord: gitMgr, Worktree: wtMgr})
+	reclaimTrue := true
+	if _, err := mgr.SetConfig(ctx, Config{
+		IterationID:         "iter-1",
+		Host:                "local",
+		RepoRoot:            repo,
+		TargetRef:           "main",
+		ReclaimTaskWorktree: &reclaimTrue,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Attempt 1 creates the worktree; attempt 2 reuses it with an additional commit.
+	wt1 := createTaskWithCommit(t, st, wtMgr, repo, "T1", "rework.txt", "v1\n")
+	if err := os.WriteFile(filepath.Join(wt1.WorktreeAbs, "rework.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, wt1.WorktreeAbs, "add", "rework.txt")
+	runGit(t, wt1.WorktreeAbs, "commit", "-m", "fix T1 attempt 2")
+
+	isGit, err := mgr.isGitWorktreeTask(ctx, "iter-1", "T1", 2)
+	if err != nil || !isGit {
+		t.Fatalf("expected attempt 2 reusing attempt 1 worktree to be recognized as git worktree task, got isGit=%v err=%v", isGit, err)
+	}
+
+	res, err := mgr.Land(ctx, LandInput{IterationID: "iter-1", TaskID: "T1", AttemptNo: 2})
+	if err != nil || !res.Landed {
+		t.Fatalf("Land(attempt=2) failed: res=%+v err=%v", res, err)
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(repo, "rework.txt"))
+	if err != nil || string(gotBytes) != "v2\n" {
+		// Working tree may not be checked out to main tip if bare/detached; check git show main:rework.txt.
+		if shown := runGit(t, repo, "show", "refs/heads/main:rework.txt"); shown != "v2" {
+			t.Fatalf("expected v2 landed on main, got %q", shown)
+		}
+	}
+
+	// Attempt 1's worktree must be reclaimed after attempt 2 landed.
+	wtAfter, err := st.GetWorktreeByAttempt(ctx, "iter-1", "T1", 1)
+	if err != nil {
+		t.Fatalf("GetWorktreeByAttempt(1): %v", err)
+	}
+	if wtAfter.Status != store.WorktreeStatusReclaimed {
+		t.Fatalf("expected attempt 1 worktree reclaimed after attempt 2 landed, got %s", wtAfter.Status)
+	}
+}
