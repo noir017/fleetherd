@@ -565,7 +565,9 @@ async function executeAction(msgId, sessionId, session, turn, action, cancelStat
   fail(msgId, `unknown scripted action type: ${String(type)}`);
 }
 
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('close', () => process.exit(0));
+rl.on('line', (line) => {
   let msg;
   try {
     msg = JSON.parse(line);

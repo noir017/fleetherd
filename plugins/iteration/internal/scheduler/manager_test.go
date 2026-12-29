@@ -737,3 +737,55 @@ func TestCrashBetweenClaimAndStartRecoversCleanly(t *testing.T) {
 		t.Fatalf("expected T1 started exactly once, got %d", starter.callCountFor("T1"))
 	}
 }
+
+func TestWakeReadsDispatchConfigAfterGates(t *testing.T) {
+	ctx := context.Background()
+	st, _, pr, starter, sched := setupTestEnv(t, 1)
+
+	addTasksAndApprove(t, st, pr, "iter-1", []domain.Task{
+		{ID: "T1", Title: "Config arrives during gate", Priority: 10},
+	}, nil)
+
+	var once sync.Once
+	sched.RegisterGate(scheduler.NewGateFunc("concurrent_config_write", func(gctxCtx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+		if gctx.Task != nil {
+			return scheduler.GateDecision{Allow: true}, nil
+		}
+		var saveErr error
+		once.Do(func() {
+			_, saveErr = st.SaveDispatchConfig(gctxCtx, store.DispatchConfig{
+				IterationID:       "iter-1",
+				Host:              "local",
+				Cwd:               "/tmp/late-cwd",
+				GrantID:           "grant-late",
+				ScopeID:           "scope-late",
+				HasApprovedAgents: true,
+				ApprovedAgents:    []string{"worker-b"},
+			})
+		})
+		if saveErr != nil {
+			return scheduler.GateDecision{}, saveErr
+		}
+		return scheduler.GateDecision{Allow: true}, nil
+	}))
+
+	res, err := sched.Wake(ctx, scheduler.WakeRequest{IterationID: "iter-1"})
+	if err != nil {
+		t.Fatalf("wake: %v", err)
+	}
+	if len(res.Dispatched) != 1 {
+		t.Fatalf("expected 1 dispatched task, got %+v", res)
+	}
+	starter.mu.Lock()
+	defer starter.mu.Unlock()
+	if len(starter.calls) != 1 {
+		t.Fatalf("expected 1 StartAttempt call, got %d", len(starter.calls))
+	}
+	call := starter.calls[0]
+	if call.GrantID != "grant-late" || call.ScopeID != "scope-late" || call.Cwd != "/tmp/late-cwd" {
+		t.Fatalf("expected fresh DispatchConfig from after gates, got GrantID=%q ScopeID=%q Cwd=%q", call.GrantID, call.ScopeID, call.Cwd)
+	}
+	if call.AgentID != "worker-b" {
+		t.Fatalf("expected approvedAgents=[worker-b] to be applied, got AgentID=%q", call.AgentID)
+	}
+}
