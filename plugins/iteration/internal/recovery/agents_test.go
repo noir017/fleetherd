@@ -11,7 +11,7 @@ import (
 
 var out = FailureSignal{ErrorMessage: "fetch failed"}
 
-// once gives a job to an agent and has it fail.
+// once gives a job to an agent and has it fail. Within half a minute that would be the same trouble as the one before.
 func (n *night) once(task, agent string) {
 	n.t.Helper()
 	n.now = n.now.Add(time.Second)
@@ -76,6 +76,7 @@ func TestAnAgentRestsAfterTwoJobsInARow(t *testing.T) {
 	if n.rest() != 0 {
 		t.Fatal("something was handed in, and the count did not begin anew")
 	}
+	n.now = n.now.Add(time.Minute)
 	n.once("T6", "x")
 	if n.rest() != time.Hour {
 		t.Fatalf("the rests did not begin anew: %s", n.rest())
@@ -87,6 +88,7 @@ func TestWithEverybodyRestingTheFirstToBeDueIsTried(t *testing.T) {
 	n := newNight(t, out, time.Second, "T1", "T2", "T3", "T4")
 	both := []domain.RoleCandidate{{AgentID: "x"}, {AgentID: "y"}}
 	n.once("T1", "x")
+	n.now = n.now.Add(time.Minute)
 	n.once("T2", "x")
 	n.now = n.now.Add(61 * time.Minute)
 	n.once("T3", "x") // its trial: two hours from here
@@ -126,6 +128,7 @@ func TestOnlyAJobDoneClearsWhatWasCounted(t *testing.T) {
 		t.Fatalf("it rests for %s over an answer", n.rest())
 	}
 	n.sig = out
+	n.now = n.now.Add(time.Minute)
 	n.once("T3", "x")
 	if n.rest() != time.Hour {
 		t.Fatalf("it rests for %s, want an hour", n.rest())

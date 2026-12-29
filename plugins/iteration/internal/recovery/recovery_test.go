@@ -287,6 +287,7 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 		}
 	}
 
+	now = now.Add(time.Minute) // sooner than half a minute it would be the same trouble
 	// task-b loses nothing by it, and does not begin counting anew with an agent that has just had its tries: it waits for it too.
 	rb, err := mgr.HandleFailure(ctx, HandleFailureRequest{
 		IterationID: "iter-1", TaskID: "task-b", AttemptNo: 1, AgentID: "agent-1",

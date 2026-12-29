@@ -80,13 +80,14 @@ func (m *Manager) healthLocked(ctx context.Context, agentID string) (store.Agent
 }
 
 // countLocked counts a failure that is the agent's own. rest says whether the agent is to rest now. shared says that other
-// jobs fail with it as well, so that it is not this one. Jobs that were all at work when the first of them failed have
-// seen the same thing go wrong, which counts once.
+// jobs fail with it as well, so that it is not this one. Jobs that were all at work when the first of them failed, or fail
+// before that one is tried again, have seen the same thing go wrong, which counts once: the network was away for a moment.
 func (m *Manager) countLocked(ctx context.Context, f AgentFailure, plan Plan) (rest, shared bool, err error) {
 	if f.AgentID == "" {
 		return false, false, nil
 	}
 	h, err := m.healthLocked(ctx, f.AgentID)
+	now := m.now().UnixMilli()
 	switch {
 	case err != nil:
 		return false, false, err
@@ -97,10 +98,10 @@ func (m *Manager) countLocked(ctx context.Context, f AgentFailure, plan Plan) (r
 	case h.FailedJob == f.Job:
 		return false, false, nil
 	case h.FailedJob == "":
-		h.FailedJob, h.FailedAt = f.Job, m.now().UnixMilli()
+		h.FailedJob, h.FailedAt = f.Job, now
 		_, err = m.store.UpsertAgentHealth(ctx, h)
 		return false, false, err
-	case f.Began > 0 && f.Began <= h.FailedAt:
+	case f.Began > 0 && f.Began <= h.FailedAt, now-h.FailedAt < m.policy.InitialBackoff.Milliseconds():
 		return false, true, nil
 	}
 	return true, true, nil

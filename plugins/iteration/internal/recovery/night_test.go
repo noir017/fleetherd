@@ -151,12 +151,12 @@ func (n *night) queue(ctx context.Context, tasks []string) {
 	}
 }
 
-// Four jobs lose the network at the same moment. That is one failure of the agent, not four: each is done again at once,
-// and the agent does not go to rest over it.
+// Four jobs lose the network at the same moment, and a fifth that is only begun then does as well. That is one failure of
+// the agent, not five: each is done again at once, and the agent does not go to rest over it.
 func TestOneOutageSeenByManyJobsCountsOnce(t *testing.T) {
 	ctx := context.Background()
 	tasks := []string{"T1", "T2", "T3", "T4"}
-	n := newNight(t, FailureSignal{ErrorMessage: "fetch failed"}, time.Second, tasks...)
+	n := newNight(t, FailureSignal{ErrorMessage: "fetch failed"}, time.Second, append(tasks, "T5")...)
 	for round, rests := range []bool{false, true} { // when it goes on, it is no moment's trouble any more
 		for _, task := range tasks {
 			n.begin(task, "x")
@@ -166,6 +166,9 @@ func TestOneOutageSeenByManyJobsCountsOnce(t *testing.T) {
 			n.end(ctx, task)
 			n.now = n.now.Add(time.Second)
 		}
+		if round == 0 {
+			n.once("T5", "x")
+		}
 		states, err := n.mgr.AgentStates(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -173,6 +176,7 @@ func TestOneOutageSeenByManyJobsCountsOnce(t *testing.T) {
 		if _, out := states["x"]; out != rests {
 			t.Fatalf("after %d outages: resting is %v, want %v", round+1, out, rests)
 		}
+		n.now = n.now.Add(30 * time.Second)
 	}
 }
 
