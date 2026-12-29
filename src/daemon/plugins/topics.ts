@@ -299,6 +299,8 @@ export interface PluginTopicManagerDeps {
   }) => Promise<'started' | 'joined' | 'queued'>;
   /** The messages of a topic that no turn has been given yet (ConversationRegistry.awaitingMessages). */
   readonly awaitingMessages?: (key: ConversationId) => ReadonlySet<string>;
+  /** Whether the agent of a topic has been given the text of the turn that runs there (ConversationRegistry.isPrompted). */
+  readonly isPrompted?: (key: ConversationId) => boolean;
   /** Why a topic cannot be worked in (ConversationRegistry.managedDefect). */
   readonly defectOf?: (key: ConversationId) => ManagedTopicDefect | undefined;
   readonly mendManagedTopic?: (opts: {
@@ -701,6 +703,8 @@ export class PluginTopicManager {
   /** The messages of records on their way into the topic, and what the others went in as. */
   private readonly sending = new Set<PluginTurnRecord>();
   private readonly messageOf = new WeakMap<PluginTurnRecord, string>();
+  /** The permission a turn was asked for under; one the person allowed by itself has none. */
+  private readonly grantOf = new WeakMap<PluginTurnRecord, string>();
   /** How often each topic was closed: a send that sees it change is refused, not delivered into a closed topic. */
   private readonly closings = new Map<ConversationId, number>();
   private readonly pendingPermissionByTopic = new Map<ConversationId, TopicPermissionPending>();
@@ -722,6 +726,7 @@ export class PluginTopicManager {
     }
     this.unsubGrantRevoked = deps.onGrantRevoked?.((grantId) => {
       this.cancelPendingForGrant(grantId);
+      this.callOffUnprompted(grantId);
     });
   }
 
@@ -1214,7 +1219,7 @@ export class PluginTopicManager {
     const broken = this.deps.defectOf?.(topicId);
     if (broken) deny(`nobody works in this topic (${broken}); open it again under its key "${managed.key}"`, { reason: 'topic_broken', broken });
     const address = laneToAddress(record.lane);
-    await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
+    const grantId = await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
     assertOpen();
 
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
@@ -1230,6 +1235,7 @@ export class PluginTopicManager {
       inboundItem.consumed = true;
       inboundItem.dispatchedTurnId = turnId;
     }
+    if (grantId) this.grantOf.set(turnRecord, grantId);
     this.recordTurn(topicId, turnRecord);
     this.sending.add(turnRecord);
 
@@ -1379,12 +1385,28 @@ export class PluginTopicManager {
       });
     }
     this.deps.store.setManagedTools(topicId, pluginId, []);
+    this.endSession(topicId);
+    return { topicId, closed: true };
+  }
+
+  private endSession(topicId: ConversationId): void {
     if (this.closeSession(topicId) && this.begun(topicId).length > 0) {
       this.onTurnEnded(topicId, { kind: 'failed', error: new TurnFailure(CLOSED_BEFORE_DONE, 'other') });
     }
     this.pendingPermissionByTopic.delete(topicId);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.closed, { topicId });
-    return { topicId, closed: true };
+  }
+
+  /**
+   * A permission was taken back while an agent that was given work under it is still starting up: it is not given it any
+   * more. The plugin hears what it hears of a topic that was closed, and asks again. An agent that has its text goes on.
+   */
+  private callOffUnprompted(grantId: string): void {
+    for (const topicId of [...this.turnsByTopic.keys()]) {
+      if (!this.unended(topicId).some((t) => this.grantOf.get(t) === grantId) || this.deps.isPrompted?.(topicId)) continue;
+      console.log(`[topics] ${topicId}: its permission was taken back before the agent had its message; it does not get it`);
+      this.endSession(topicId);
+    }
   }
 
   /** True when a message was waiting there for a turn, and its sender has yet to be told that there will be none. */
@@ -2158,10 +2180,10 @@ export class PluginTopicManager {
     targetAgentId: string,
     text: string,
     address: ConversationAddress
-  ): Promise<void> {
-    if (alreadyAuthorized || managed.role !== 'work') return;
+  ): Promise<string | undefined> {
+    if (alreadyAuthorized || managed.role !== 'work') return undefined;
     const grantId = params.grantId ?? managed.grantId;
-    if (!grantId && params.scopeId === undefined && params.purpose === undefined) return;
+    if (!grantId && params.scopeId === undefined && params.purpose === undefined) return undefined;
     const scopeId = params.scopeId ?? managed.scopeId;
     const purpose = params.purpose ?? managed.purpose;
     const req: WorkSessionLaunchRequest = {
@@ -2176,7 +2198,8 @@ export class PluginTopicManager {
       ...(managed.host ? { host: managed.host } : {}),
       prompt: text,
     };
-    await this.authorizeWorkSession(req, record.lane!.platform, address);
+    const via = await this.authorizeWorkSession(req, record.lane!.platform, address);
+    return via === 'grant' ? grantId : undefined;
   }
 
   private cancelPendingForGrant(grantId: string): void {

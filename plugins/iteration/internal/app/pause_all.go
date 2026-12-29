@@ -28,13 +28,18 @@ func init() {
 		// Ahead of those who have the sessions go on: they ask whether work may begin.
 		r.RegisterEventHandler("w2.pause-all", gatewayplugin.EventSourceGatewayTopics, OrderEventPrimary-60, a.handlePauseAllEvent)
 		r.RegisterGapHandler("w2.pause-all", OrderStartupReconcile-10, func(context.Context) error {
-			s := a.pauseAllState()
-			s.mu.Lock()
-			s.known = false
-			s.mu.Unlock()
+			a.askAboutPauseAll()
 			return nil
 		})
 	})
+}
+
+// askAboutPauseAll has the gateway asked again the next time somebody wants to know.
+func (a *App) askAboutPauseAll() {
+	s := a.pauseAllState()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.known = false
 }
 
 func (a *App) handlePauseAllEvent(_ context.Context, ev gatewayplugin.PluginEvent) (bool, error) {

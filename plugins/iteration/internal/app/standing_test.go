@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"slices"
@@ -34,8 +35,9 @@ type gate struct {
 	ops     map[string]gatewayplugin.SendTopicMessageResult
 	events  []gatewayplugin.PluginEvent
 	n       int
-	revoked bool
-	paused  bool // everything, by the person
+	permits *permits
+	cards   []string // questions to the person that would not have been needed
+	paused  bool     // everything, by the person
 	closed  map[string]int
 	refused map[string]error // an answer is kept by operation id, a refusal too
 	// windsDown: a turn that is paused goes on for a moment, until end is called.
@@ -45,14 +47,17 @@ type gate struct {
 }
 
 type gateTopic struct {
-	sum  gatewayplugin.TopicSummary
-	turn *gatewayplugin.TopicTurnRecord
-	text string // what the turn was asked
-	said int    // messages it got, the first one too
+	sum   gatewayplugin.TopicSummary
+	turn  *gatewayplugin.TopicTurnRecord
+	text  string // what the turn was asked
+	under string // the permission it was asked under
+	said  int    // messages it got, the first one too
 }
 
 func newGate(now func() time.Time) *gate {
-	return &gate{now: now, topics: map[string]*gateTopic{}, byKey: map[string]string{}, ops: map[string]gatewayplugin.SendTopicMessageResult{}, closed: map[string]int{}, refused: map[string]error{}, fault: func(string, bool) error { return nil }}
+	g := &gate{now: now, topics: map[string]*gateTopic{}, byKey: map[string]string{}, ops: map[string]gatewayplugin.SendTopicMessageResult{}, closed: map[string]int{}, refused: map[string]error{}, fault: func(string, bool) error { return nil }}
+	g.permits = &permits{revoked: g.takenBack}
+	return g
 }
 
 func (g *gate) ms() int64 { return g.now().UnixMilli() }
@@ -83,24 +88,71 @@ func denied(reason string) error {
 	return gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "denied: "+reason, json.RawMessage(`{"reason":"`+reason+`"}`))
 }
 
+// blocked is how a call is refused that a pause is in the way of.
+func (g *gate) blocked(status gatewayplugin.TopicControlStatus) error {
+	return gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "denied: control_blocked",
+		json.RawMessage(fmt.Sprintf(`{"reason":"control_blocked","controlStatus":%q,"pausedAll":%t}`, status, g.paused)))
+}
+
+// allowed: without a permission in force for the agent the gateway puts a card up and says nothing until it is answered.
+func (g *gate) allowed(what, grant, agent string) error {
+	for _, p := range g.permits.all {
+		if p.GrantID == grant && p.RevokedAt == 0 && slices.Contains(p.Agents, agent) {
+			return nil
+		}
+	}
+	g.cards = append(g.cards, fmt.Sprintf("%s for %s under %q", what, agent, grant))
+	return gatewayplugin.NewRPCError(gatewayplugin.ErrCodeRequestTimeout, "nobody has answered the card yet", nil)
+}
+
+func (g *gate) inForce() string {
+	for i := len(g.permits.all) - 1; i >= 0; i-- {
+		if p := g.permits.all[i]; p.RevokedAt == 0 {
+			return p.GrantID
+		}
+	}
+	return ""
+}
+
+// startsUp is how long an agent takes until it has its work.
+const startsUp = 5 * time.Second
+
+// takenBack: an agent that is only starting under a permission does not get its work once that is gone.
+func (g *gate) takenBack(grantID string) {
+	for _, id := range slices.Sorted(maps.Keys(g.topics)) {
+		if t := g.topics[id]; t.under == grantID && t.sum.Busy && g.ms()-t.turn.StartedAt < startsUp.Milliseconds() {
+			g.end(t, gatewayplugin.TopicTurnStatusFailed, "other", "the topic was closed before this message was answered")
+			g.tell(gatewayplugin.EventTopicClosed, id, map[string]string{"topicId": id})
+		}
+	}
+}
+
 func (g *gate) OpenWorkSession(_ context.Context, p gatewayplugin.OpenWorkSessionParams) (gatewayplugin.OpenWorkSessionResult, error) {
-	if err := g.fault("open", false); err != nil {
+	if err, ok := g.refused[p.OperationID]; ok {
 		return gatewayplugin.OpenWorkSessionResult{}, err
 	}
-	if g.revoked {
-		return gatewayplugin.OpenWorkSessionResult{}, denied("grant_revoked")
-	}
-	if g.paused {
-		return gatewayplugin.OpenWorkSessionResult{}, denied("control_blocked")
+	if err := g.fault("open", false); err != nil {
+		if !topicsclient.IsUnsure(err) {
+			g.refused[p.OperationID] = err
+		}
+		return gatewayplugin.OpenWorkSessionResult{}, err
 	}
 	created := false
 	t := g.topics[g.byKey[p.Key]]
 	if t == nil {
+		if g.paused {
+			g.refused[p.OperationID] = g.blocked(gatewayplugin.TopicControlStatusActive)
+			return gatewayplugin.OpenWorkSessionResult{}, g.refused[p.OperationID]
+		}
+		if err := g.allowed("open "+p.Key, p.GrantID, p.AgentID); err != nil {
+			return gatewayplugin.OpenWorkSessionResult{}, err
+		}
 		g.n++
 		t = &gateTopic{sum: gatewayplugin.TopicSummary{TopicID: fmt.Sprintf("web:main/t%d", g.n), Key: p.Key, AgentID: p.AgentID, Cwd: p.Cwd, Role: gatewayplugin.ManagedTopicRoleWork, ControlStatus: gatewayplugin.TopicControlStatusActive, Tools: p.Tools}}
 		g.topics[t.sum.TopicID], g.byKey[p.Key], created = t, t.sum.TopicID, true
 		g.begin(t, p.Prompt)
 		t.said++
+		t.under = p.GrantID
 	}
 	turn, _ := json.Marshal(map[string]string{"turnId": t.turn.TurnID})
 	if err := g.fault("open", true); err != nil {
@@ -126,10 +178,12 @@ func (g *gate) SendTopicMessage(_ context.Context, p gatewayplugin.SendTopicMess
 	switch {
 	case t == nil:
 		return gatewayplugin.SendTopicMessageResult{}, denied("not_topic_owner")
-	case g.revoked:
-		return gatewayplugin.SendTopicMessageResult{}, denied("grant_revoked")
 	case g.paused || t.sum.ControlStatus != gatewayplugin.TopicControlStatusActive:
-		return gatewayplugin.SendTopicMessageResult{}, denied("control_blocked")
+		g.refused[p.OperationID] = g.blocked(t.sum.ControlStatus)
+		return gatewayplugin.SendTopicMessageResult{}, g.refused[p.OperationID]
+	}
+	if err := g.allowed("send to "+t.sum.Key, p.GrantID, t.sum.AgentID); err != nil {
+		return gatewayplugin.SendTopicMessageResult{}, err
 	}
 	var id string
 	t.said++
@@ -137,6 +191,7 @@ func (g *gate) SendTopicMessage(_ context.Context, p gatewayplugin.SendTopicMess
 		id = t.turn.TurnID // it hears it in the turn it is in
 	} else {
 		id = g.begin(t, p.Text)
+		t.under = p.GrantID
 	}
 	res := gatewayplugin.SendTopicMessageResult{TopicID: p.TopicID, TurnID: id}
 	g.ops[p.OperationID] = res
@@ -167,7 +222,13 @@ func (g *gate) GetTopicTurn(ctx context.Context, p gatewayplugin.GetTopicTurnPar
 }
 
 func (g *gate) ListTopics(context.Context, gatewayplugin.ListTopicsParams) (gatewayplugin.ListTopicsResult, error) {
-	return gatewayplugin.ListTopicsResult{}, nil
+	var res gatewayplugin.ListTopicsResult
+	for _, id := range slices.Sorted(maps.Keys(g.topics)) {
+		sum := g.topics[id].sum
+		sum.PausedAll = g.paused
+		res.Topics = append(res.Topics, sum)
+	}
+	return res, nil
 }
 
 func (g *gate) SetTopicTools(_ context.Context, p gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
@@ -198,18 +259,44 @@ func (g *gate) ControlTopic(_ context.Context, p gatewayplugin.ControlTopicParam
 
 func (g *gate) control(t *gateTopic, action, actor string) {
 	switch action {
-	case "pause":
+	case "pause", "takeover":
 		t.sum.ControlStatus, t.sum.PausedBy = gatewayplugin.TopicControlStatusPaused, gatewayplugin.TopicControlActor(actor)
+		if action == "takeover" {
+			t.sum.ControlStatus, t.sum.PausedBy = gatewayplugin.TopicControlStatusTakenOver, ""
+		}
+		g.tellControl(t, actor) // first: the turn is only being stopped
 		if !g.windsDown {
 			g.end(t, gatewayplugin.TopicTurnStatusStopped, "", "")
 		}
-	case "resume":
+		return
+	case "resume", "handback":
 		t.sum.ControlStatus, t.sum.PausedBy = gatewayplugin.TopicControlStatusActive, ""
 	case "terminate":
 		t.sum.ControlStatus = gatewayplugin.TopicControlStatusTerminated
 		g.end(t, gatewayplugin.TopicTurnStatusStopped, "", "")
 	}
-	g.tell(gatewayplugin.EventTopicControlChanged, t.sum.TopicID, map[string]string{"topicId": t.sum.TopicID, "controlStatus": string(t.sum.ControlStatus), "actor": actor})
+	g.tellControl(t, actor)
+}
+
+func (g *gate) tellControl(t *gateTopic, actor string) {
+	g.tell(gatewayplugin.EventTopicControlChanged, t.sum.TopicID, map[string]any{"topicId": t.sum.TopicID, "controlStatus": t.sum.ControlStatus, "actor": actor, "pausedAll": g.paused})
+}
+
+// pauseAll is the switch of the main topic, which holds for everything.
+func (g *gate) pauseAll(on bool) {
+	g.paused = on
+	for _, id := range slices.Sorted(maps.Keys(g.topics)) {
+		t := g.topics[id]
+		if t.sum.ControlStatus == gatewayplugin.TopicControlStatusTerminated {
+			continue
+		}
+		g.tellControl(t, "human")
+	}
+	for _, id := range slices.Sorted(maps.Keys(g.topics)) {
+		if t := g.topics[id]; on && t.sum.ControlStatus != gatewayplugin.TopicControlStatusTakenOver {
+			g.end(t, gatewayplugin.TopicTurnStatusStopped, "", "")
+		}
+	}
 }
 
 func (g *gate) ResetTopicSession(context.Context, gatewayplugin.ResetTopicSessionParams) (gatewayplugin.ResetTopicSessionResult, error) {
@@ -240,6 +327,12 @@ type life struct {
 	did   []string
 	added int
 	out   map[string]time.Time // agents that fail until then
+	// as the person has them in the settings
+	mode    domain.VerificationMode
+	lanes   int
+	boss    bool
+	cwd     string
+	workers []string
 }
 
 func newLife(t *testing.T, seed int64) *life {
@@ -252,7 +345,8 @@ func newLife(t *testing.T, seed int64) *life {
 // startLife begins an iteration with the tasks of list, two agents to do them and, by mode, two who look at them.
 func startLife(t *testing.T, seed int64, mode domain.VerificationMode, lanes int, boss bool, list string) *life {
 	t.Helper()
-	l := &life{t: t, seed: seed, rnd: rand.New(rand.NewSource(seed)), dir: t.TempDir(), now: time.Date(2026, 12, 30, 22, 0, 0, 0, time.UTC), log: &bytes.Buffer{}, out: map[string]time.Time{}}
+	l := &life{t: t, seed: seed, rnd: rand.New(rand.NewSource(seed)), dir: t.TempDir(), now: time.Date(2026, 12, 30, 22, 0, 0, 0, time.UTC), log: &bytes.Buffer{}, out: map[string]time.Time{},
+		mode: mode, lanes: lanes, boss: boss, cwd: "/projects/one", workers: []string{"w1", "w2"}}
 	l.g = newGate(func() time.Time { return l.now })
 	l.boot()
 	st, _ := l.a.Store()
@@ -268,7 +362,8 @@ func startLife(t *testing.T, seed int64, mode domain.VerificationMode, lanes int
 		err = st.SaveRoleCandidates(l.ctx, "it", roles)
 	}
 	if err == nil {
-		_, err = st.SaveDispatchConfig(l.ctx, store.DispatchConfig{IterationID: "it", Host: "local", Cwd: "/tmp/w", GrantID: "g", ScopeID: "it"})
+		grant := l.g.permits.give(gatewayplugin.RequestScopeGrantParams{ScopeID: "it", Host: "local", Roots: []string{l.cwd}, Agents: l.agents()})
+		_, err = st.SaveDispatchConfig(l.ctx, store.DispatchConfig{IterationID: "it", Host: "local", Cwd: l.cwd, GrantID: grant.GrantID, ScopeID: "it", HasApprovedAgents: true, ApprovedAgents: l.agents()})
 	}
 	if err == nil {
 		_, err = planreview.NewManager(st).SetPolicy(l.ctx, "it", store.PlanReviewAuto, "human:owner", "")
@@ -281,6 +376,40 @@ func startLife(t *testing.T, seed int64, mode domain.VerificationMode, lanes int
 	}
 	l.added = strings.Count(list, "\n") + 1
 	return l
+}
+
+func (l *life) agents() []string {
+	all := slices.Clone(l.workers)
+	if l.mode == domain.VerifyAll {
+		all = append(all, "r1", "r2")
+	}
+	if l.boss {
+		all = append(all, "boss")
+	}
+	return all
+}
+
+// save is the person saving the settings page, which allows the iteration anew when it has to be.
+func (l *life) save() error {
+	list := func(ids ...string) []any {
+		out := []any{}
+		for _, id := range ids {
+			out = append(out, map[string]any{"agentId": id})
+		}
+		return out
+	}
+	who := map[string]any{"worker": list(l.workers...), "reviewer": list(), "manager": list()}
+	if l.mode == domain.VerifyAll {
+		who["reviewer"] = list("r1", "r2")
+	}
+	if l.boss {
+		who["manager"] = list("boss")
+	}
+	return l.view("ui.d2a.settings.save", map[string]any{
+		"iterationId": "it", "template": "checklist", "title": "it", "host": "local", "directory": l.cwd, "workspaceMode": "shared", "workspaceAllowParallel": true,
+		"workspaceAckConflictRisk": true, "maxConcurrency": l.lanes, "verificationMode": string(l.mode), "acceptanceMode": string(store.AcceptanceOnDemand),
+		"planReviewMode": string(store.PlanReviewAuto), "roles": who,
+	})
 }
 
 func (l *life) end() {
@@ -297,18 +426,11 @@ func (l *life) boot() {
 		l.t.Fatal(err)
 	}
 	l.a.mu.Lock()
-	l.a.topics = l.g
+	l.a.topics = topicsclient.Granted(topicsclient.Resending(l.g, l.a.sessionTools), l.a.agentRemoved)
 	l.a.mu.Unlock()
 	bg := l.a.background()
 	bg.ctx, bg.cancel = l.ctx, l.kill
-	l.a.setService(c3cScopeGetterKey, c3cScopeGrantGetter(func(_ context.Context, p gatewayplugin.GetScopeGrantParams) (gatewayplugin.GetScopeGrantResult, error) {
-		res := gatewayplugin.GetScopeGrantResult{}
-		res.Grant.GrantID = p.GrantID
-		if l.g.revoked {
-			res.Grant.RevokedAt = 1
-		}
-		return res, nil
-	}))
+	l.g.permits.serve(l.a)
 	l.reg = NewRegistry()
 	registerModules(l.reg, l.a)
 }
@@ -484,7 +606,7 @@ func (l *life) something() {
 	life := func(what string) {
 		l.note("%s: %v", what, l.view("ui.iteration.lifecycle."+what, map[string]any{"iterationId": "it"}))
 	}
-	switch x := l.rnd.Intn(100); {
+	switch x := l.rnd.Intn(118); {
 	case x < 45:
 		if r := l.running(); len(r) > 0 {
 			l.finish(r[l.rnd.Intn(len(r))], false)
@@ -529,15 +651,28 @@ func (l *life) something() {
 	case x < 86:
 		on(one(domain.TaskPendingAccept, domain.TaskBlocked), "ui.iteration.task.accept", map[string]any{"reason": "fine by me"})
 	case x < 90:
-		l.g.revoked = !l.g.revoked
-		if !l.g.revoked {
-			_ = l.store().SyncIterationGrantID(l.ctx, "it", "g"+strconv.Itoa(len(l.did)), "it")
+		if id := l.g.inForce(); id != "" {
+			l.note("permission %s is taken back: %v", id, l.view("ui.iteration.grants.revoke-scope", map[string]any{"iterationId": "it", "grantId": id}))
+		} else {
+			l.allowAgain()
 		}
-		l.note("permission revoked: %v", l.g.revoked)
 	case x < 94:
 		agent := []string{"w1", "w2", "r1", "r2"}[l.rnd.Intn(4)]
 		l.out[agent] = l.now.Add(time.Duration(l.rnd.Intn(180)) * time.Minute)
 		l.note("%s has no quota until %s", agent, l.out[agent].Format("15:04"))
+	case x < 107:
+		l.person()
+	case x < 109:
+		l.g.pauseAll(!l.g.paused)
+		l.note("everything is paused from the main topic: %v", l.g.paused)
+	case x < 112:
+		l.cwd = []string{"/projects/one", "/projects/two", "/projects/three"}[l.rnd.Intn(3)]
+		l.note("the iteration is to go on in %s: %v", l.cwd, l.save())
+	case x < 115:
+		l.workers = [][]string{{"w1", "w2"}, {"w2", "w1"}, {"w2"}, {"w1", "w3"}}[l.rnd.Intn(4)]
+		l.note("the work is for %v: %v", l.workers, l.save())
+	case x < 118:
+		l.allowAgain()
 	default:
 		n := l.rnd.Intn(3)
 		what := []error{denied("topic_closed"), errGoingDown, context.DeadlineExceeded, errors.New("rpc error -32000: something is wrong"), gatewayplugin.NewRPCError(gatewayplugin.ErrCodeConnectionClosed, "Connection closed", nil)}[l.rnd.Intn(5)]
@@ -553,9 +688,48 @@ func (l *life) something() {
 	}
 }
 
+func (l *life) allowAgain() {
+	l.note("the iteration is allowed again: %v", l.view("ui.iteration.grants.reauthorize", map[string]any{"iterationId": "it"}))
+}
+
+// person has them do something in one of the sessions: pause it, take it over, give it back, or now and then end it.
+func (l *life) person() {
+	var held, open []*gateTopic
+	for _, id := range slices.Sorted(maps.Keys(l.g.topics)) {
+		switch t := l.g.topics[id]; t.sum.ControlStatus {
+		case gatewayplugin.TopicControlStatusPaused, gatewayplugin.TopicControlStatusTakenOver:
+			held = append(held, t)
+		case gatewayplugin.TopicControlStatusActive:
+			if t.sum.Busy {
+				open = append(open, t)
+			}
+		}
+	}
+	if len(held) > 0 && (len(open) == 0 || l.rnd.Intn(3) > 0) {
+		l.giveBack(held[l.rnd.Intn(len(held))])
+	} else if len(open) > 0 {
+		t := open[l.rnd.Intn(len(open))]
+		what := []string{"pause", "pause", "takeover", "takeover", "pause", "takeover", "terminate"}[l.rnd.Intn(7)]
+		l.g.control(t, what, "human")
+		l.note("the person: %s %s", what, t.sum.Key)
+	}
+}
+
+func (l *life) giveBack(t *gateTopic) {
+	what := "resume"
+	if t.sum.ControlStatus == gatewayplugin.TopicControlStatusTakenOver {
+		what = "handback"
+	}
+	l.g.control(t, what, "human")
+	l.note("the person: %s %s", what, t.sum.Key)
+}
+
 // answers says what a task waits for as the gateway, the clock and the page have it, not as the plugin works it out.
 func (l *life) answers(t domain.Task, rows []store.PendingDecisionRow) string {
 	ctx, st := context.Background(), l.store()
+	if l.g.paused {
+		return "everything is held by the person"
+	}
 	for _, r := range rows {
 		if r.TaskID == t.ID || r.TaskID == "" {
 			return "person: " + r.Kind + " " + r.Summary
@@ -565,9 +739,6 @@ func (l *life) answers(t domain.Task, rows []store.PendingDecisionRow) string {
 		if strings.Contains(top.sum.Key, ":"+t.ID+":") || strings.HasSuffix(top.sum.Key, ":"+t.ID) {
 			if top.turn != nil && top.turn.Status == gatewayplugin.TopicTurnStatusRunning {
 				return "turn: " + top.sum.Key
-			}
-			if top.sum.ControlStatus == gatewayplugin.TopicControlStatusPaused {
-				return "held by the person"
 			}
 		}
 	}
@@ -584,20 +755,44 @@ func (l *life) answers(t domain.Task, rows []store.PendingDecisionRow) string {
 			return "an agent rests"
 		}
 	}
-	if t.Status == domain.TaskQueued {
-		edges, _ := st.ListEdges(ctx, "it")
-		for _, e := range edges {
-			if e.TaskID != t.ID {
-				continue
-			}
-			if d, err := st.GetTask(ctx, "it", e.DependsOnTaskID); err == nil && !over(d) {
-				return "after " + d.ID
-			}
+	if t.Status == domain.TaskQueued || t.Status == domain.TaskAccepted {
+		if d := l.before(t.ID); d != "" {
+			return "after " + d
 		}
 	}
 	it, _ := st.GetIteration(ctx, "it")
-	if n := len(l.running()); n >= it.MaxConcurrency {
+	n := len(l.running())
+	for _, r := range rows {
+		if r.Kind == "held_session" {
+			n++ // it keeps its place, and the person is told
+		}
+	}
+	if n >= it.MaxConcurrency {
 		return "slots"
+	}
+	return ""
+}
+
+// before returns a task that is still to be done before this one, through those that were dropped.
+func (l *life) before(taskID string) string {
+	ctx, st := context.Background(), l.store()
+	edges, _ := st.ListEdges(ctx, "it")
+	for _, e := range edges {
+		if e.TaskID != taskID {
+			continue
+		}
+		d, err := st.GetTask(ctx, "it", e.DependsOnTaskID)
+		if err != nil {
+			l.t.Fatal(err)
+		}
+		if !over(d) {
+			return d.ID
+		}
+		if d.Status != domain.TaskAccepted {
+			if id := l.before(d.ID); id != "" {
+				return id
+			}
+		}
 	}
 	return ""
 }
@@ -681,6 +876,9 @@ func TestNoJobIsEverLeftLying(t *testing.T) {
 				}
 			}
 			l.morning()
+			if len(l.g.cards) > 0 {
+				l.fail("cards that nobody needed: %v", l.g.cards)
+			}
 			if l.caught() != "" {
 				l.fail("the net had to catch: %s", l.caught())
 			}
@@ -688,15 +886,11 @@ func TestNoJobIsEverLeftLying(t *testing.T) {
 	}
 }
 
-// leftToThePerson are the ends nobody has yet decided on: what is done with a task that builds on one that was skipped,
-// and who looks again at one whose ground was reopened under it. Until then the net puts them before the person.
-var leftToThePerson = []string{"which is skipped", "which is cancelled", "to be looked at again"}
-
 // caught returns what only the net got going again. Each is a defect of whoever was to see to it.
 func (l *life) caught() string {
 	var out []string
 	for _, line := range strings.Split(l.log.String(), "\n") {
-		if strings.Contains(line, "waited for nobody") && !slices.ContainsFunc(leftToThePerson, func(s string) bool { return strings.Contains(line, s) }) {
+		if strings.Contains(line, "waited for nobody") {
 			out = append(out, line)
 		}
 	}
@@ -706,12 +900,19 @@ func (l *life) caught() string {
 // morning: the permission is there, nothing is paused, and the agents do their job.
 func (l *life) morning() {
 	l.t.Helper()
-	if l.g.revoked {
-		l.g.revoked = false
-		_ = l.store().SyncIterationGrantID(l.ctx, "it", "g-morning", "it")
-	}
 	l.note("everybody behaves from here on")
 	clear(l.out)
+	if l.g.paused {
+		l.g.pauseAll(false)
+	}
+	if l.g.inForce() == "" {
+		l.allowAgain()
+	}
+	for _, id := range slices.Sorted(maps.Keys(l.g.topics)) {
+		if t := l.g.topics[id]; t.sum.ControlStatus != gatewayplugin.TopicControlStatusActive && t.sum.ControlStatus != gatewayplugin.TopicControlStatusTerminated && t.sum.PausedBy != "plugin" {
+			l.giveBack(t)
+		}
+	}
 	if s := l.status(); s == domain.IterationPausedImmediate || s == domain.IterationPausedScheduling {
 		if err := l.view("ui.iteration.lifecycle.resume", map[string]any{"iterationId": "it"}); err != nil {
 			l.fail("resume: %v", err)
@@ -752,7 +953,7 @@ func (l *life) states() []string {
 }
 
 func (l *life) settled() bool {
-	if s := l.status(); s == domain.IterationCompleted || s == domain.IterationTerminated {
+	if l.status() == domain.IterationTerminated {
 		return true
 	}
 	rows, err := l.a.listPendingDecisions(l.ctx, l.store(), "it")
@@ -768,24 +969,19 @@ func (l *life) settled() bool {
 	for _, t := range tasks {
 		byID[t.ID] = t
 	}
-	edges, _ := l.store().ListEdges(context.Background(), "it")
 	var fine func(id string) bool
 	fine = func(id string) bool {
 		if over(byID[id]) || asked[id] {
 			return true
 		}
-		if byID[id].Status != domain.TaskQueued {
+		if s := byID[id].Status; s != domain.TaskQueued && s != domain.TaskAccepted {
 			return false
 		}
 		if asked[""] { // the plan, or the permission: nothing is begun before the person has said so
 			return true
 		}
-		for _, e := range edges { // behind one that waits for the person
-			if e.TaskID == id && !over(byID[e.DependsOnTaskID]) && fine(e.DependsOnTaskID) {
-				return true
-			}
-		}
-		return false
+		before := l.before(id) // one that waits for the person
+		return before != "" && fine(before)
 	}
 	for _, t := range tasks {
 		if !fine(t.ID) {

@@ -39,6 +39,7 @@ export function whyLines(item: PendingDecisionItem, t: PageContext['t']): readon
   switch (item.kind) {
     case 'grant_reauth':
     case 'stray_files':
+    case 'held_session':
       return [];
     case 'landing_hold':
       return item.blockingReason === 'check_failed' ? dedupeWaitReasons([item.detail], t) : [];
@@ -77,6 +78,10 @@ export function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): s
       });
     case 'stray_files':
       return t('dec.oneLine.stray_files', { session: item.summary, dir: item.blockingDir || '' });
+    case 'held_session':
+      return t(item.summary === 'taken_over' ? 'dec.oneLine.session_taken_over' : 'dec.oneLine.session_paused', {
+        task: item.taskTitle || item.taskId || '',
+      });
     case 'landing_hold':
       return landingHoldText(
         {
@@ -254,6 +259,7 @@ registerPage({
           `;
 
         case 'permission':
+        case 'held_session':
           return ui.html`
             ${item.topicId
               ? ui.html`
@@ -262,7 +268,7 @@ registerPage({
                     class="fh-btn fh-btn--primary"
                     @click=${() => void sdk.openTopic(item.topicId!)}
                   >
-                    ${t('dec.action.openCard')}
+                    ${t(item.kind === 'permission' ? 'dec.action.openCard' : 'dec.action.openHeld')}
                   </button>
                 `
               : ui.nothing}

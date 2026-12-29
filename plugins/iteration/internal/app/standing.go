@@ -12,6 +12,7 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/progress"
@@ -83,7 +84,7 @@ type round struct {
 	now      int64
 	tasks    map[string]domain.Task
 	order    []string
-	deps     map[string][]string
+	graph    dag.ReadyReport
 	sessions map[string]store.AttemptSession     // of the latest attempt
 	runs     map[string]store.VerificationRun    // still open
 	helps    map[string]store.ReworkIntervention // of the main agent, still open
@@ -93,7 +94,7 @@ type round struct {
 
 func (a *App) look(ctx context.Context, st *store.Store, it domain.Iteration) (*round, error) {
 	r := &round{
-		a: a, st: st, it: it, now: st.NowMs(), tasks: map[string]domain.Task{}, deps: map[string][]string{},
+		a: a, st: st, it: it, now: st.NowMs(), tasks: map[string]domain.Task{},
 		sessions: map[string]store.AttemptSession{}, runs: map[string]store.VerificationRun{},
 		helps: map[string]store.ReworkIntervention{}, claims: map[string]store.DispatchClaim{},
 	}
@@ -109,9 +110,7 @@ func (a *App) look(ctx context.Context, st *store.Store, it domain.Iteration) (*
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range edges {
-		r.deps[e.TaskID] = append(r.deps[e.TaskID], e.DependsOnTaskID)
-	}
+	r.graph = dag.ComputeReady(tasks, edges)
 	sessions, err := st.ListAttemptSessions(ctx, it.ID, "")
 	if err != nil {
 		return nil, err
@@ -148,8 +147,9 @@ func (a *App) look(ctx context.Context, st *store.Store, it domain.Iteration) (*
 	return r, err
 }
 
+// over: nothing is left to do about a task. An accepted one is not, while it is to be looked at again.
 func over(t domain.Task) bool {
-	return t.Status == domain.TaskAccepted || t.Status == domain.TaskSkipped || t.Status == domain.TaskCancelled
+	return t.Status == domain.TaskAccepted && !t.NeedsRecheck || t.Status == domain.TaskSkipped || t.Status == domain.TaskCancelled
 }
 
 // person returns what the person is asked about a task; "" is the iteration as a whole.
@@ -256,6 +256,9 @@ func (r *round) task(ctx context.Context, t domain.Task) (w waitsFor, whole bool
 	}
 
 	switch t.Status {
+	case domain.TaskAccepted: // to be looked at again, once all it was built on is there
+		w, _ := r.dependency(t)
+		return w, false, nil
 	case domain.TaskQueued:
 		if w, ok := r.dependency(t); !ok {
 			return w, false, nil
@@ -298,21 +301,15 @@ func (r *round) task(ctx context.Context, t domain.Task) (w waitsFor, whole bool
 	return waitsFor{}, false, nil
 }
 
-// dependency: ok when all that t builds on is there. A task that is not over answers for itself; one that is over and
-// still does not count will never do so by itself.
+// dependency: ok when all that t builds on is there. What is not answers for itself.
 func (r *round) dependency(t domain.Task) (w waitsFor, ok bool) {
-	ok = !t.NeedsRecheck
-	for _, id := range r.deps[t.ID] {
-		d, there := r.tasks[id]
-		switch {
-		case there && d.Status == domain.TaskAccepted && !d.NeedsRecheck:
-			continue
-		case !there || over(d):
+	for _, d := range r.graph.Info[t.ID].Unsatisfied {
+		if _, there := r.tasks[d.TaskID]; !there {
 			return waitsFor{}, false
 		}
-		w, ok = waitsFor{Kind: waitJob, Detail: id}, false
+		w = waitsFor{Kind: waitJob, Detail: d.TaskID}
 	}
-	return w, ok
+	return w, w.Kind == waitNothing && !t.NeedsRecheck
 }
 
 // ready: nothing is missing, so what keeps t back is what keeps the dispatcher from handing it out.
@@ -349,6 +346,13 @@ func (r *round) ready(ctx context.Context, t domain.Task, planned bool) (waitsFo
 	}
 	if w, ok := r.person(""); ok { // the permission, or the plan
 		return w, false, nil
+	}
+	if why.Code == codeChangingDirectory {
+		for id := range r.tasks { // what is just landing there is let through
+			if took := r.a.background().runningFor("task:" + r.it.ID + "/" + id); took > longerThanALook {
+				return waitsFor{Kind: waitJob, Detail: id}, false, nil
+			}
+		}
 	}
 	return waitsFor{Detail: why.Code + ": " + why.Reason}, why.Scope == scheduler.GateScopeIteration, nil
 }
@@ -530,6 +534,11 @@ func sweepStanding(ctx context.Context, a *App, it domain.Iteration) error {
 	}
 	w.looked[it.ID] = now
 	w.mu.Unlock()
+	if a.pausedAll(ctx) {
+		// The person holds everything. Whether they still do is asked anew: the news that it is over may be lost.
+		a.askAboutPauseAll()
+		return nil
+	}
 
 	r, err := a.look(ctx, st, it)
 	if err != nil {
@@ -644,14 +653,12 @@ func (r *round) stoppedAt(ctx context.Context, t domain.Task, wait waitsFor) str
 		parts = append(parts, fmt.Sprintf("recovery %s of %s #%d", rec.State, rec.Stage, rec.LastAttemptNo))
 	}
 	if _, ok := r.dependency(t); !ok {
-		for _, id := range r.deps[t.ID] {
-			if d := r.tasks[id]; d.Status != domain.TaskAccepted || d.NeedsRecheck {
-				recheck := ""
-				if d.NeedsRecheck {
-					recheck = ", to be looked at again"
-				}
-				parts = append(parts, fmt.Sprintf("builds on %s, which is %s%s", id, d.Status, recheck))
+		for _, d := range r.graph.Info[t.ID].Unsatisfied {
+			recheck := ""
+			if d.NeedsRecheck {
+				recheck = ", to be looked at again"
 			}
+			parts = append(parts, fmt.Sprintf("builds on %s, which is %s%s", d.TaskID, d.Status, recheck))
 		}
 		if t.NeedsRecheck {
 			parts = append(parts, "is to be looked at again itself")

@@ -54,6 +54,7 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 		"suggestion":   0,
 		"landing_hold": 0,
 		"stray_files":  0,
+		"held_session": 0,
 		"grant_reauth": 0,
 	}
 	iterSeen := make(map[string]string)
@@ -120,6 +121,13 @@ func (a *App) listPendingDecisions(ctx context.Context, st *store.Store, filterI
 	}
 	items = append(items, a.listGrantReauthDecisions(ctx, st, strings.TrimSpace(filterIterationID))...)
 	items = append(items, a.stuckIterations(ctx, st, strings.TrimSpace(filterIterationID))...)
+	if !a.pausedAll(ctx) { // then they hold everything, and know it
+		held, err := st.ListHeldSessions(ctx, filterIterationID)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, held...)
+	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].CreatedAt > items[j].CreatedAt })
 	return items, nil
 }

@@ -24,7 +24,7 @@ interface Ran {
 }
 
 /** A real registry and manager over an agent that records what it is given. `bystander` is the gateway's default. */
-function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer?: AgentSession['steer'] } = {}) {
+function rig(dir: string, opts: { mergeWindowMs?: number; startMs?: number; turnMs?: number; steer?: AgentSession['steer'] } = {}) {
   const work = path.join(dir, 'work');
   const tree = path.join(work, 'tree');
   fs.mkdirSync(tree, { recursive: true });
@@ -83,10 +83,24 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
       let s = sessions.get(conversationId);
       if (s) return s;
       let end: (() => void) | undefined;
+      let starting = false;
       let model = 'model-a';
       s = {
         conversationId,
+        turnNotStarted: () => starting,
         runTurn: async (input: RunTurnInput) => {
+          let over = false;
+          if (opts.startMs) {
+            starting = true;
+            await Promise.race([wait(opts.startMs), new Promise<void>((r) => {
+              end = () => {
+                over = true;
+                r();
+              };
+            })]);
+            starting = false;
+          }
+          if (over) return;
           ran.push({ agent: agentId, text: input.prompt, cwd: store.conversationCwd(conversationId) });
           await Promise.race([wait(opts.turnMs ?? 1), new Promise<void>((r) => (end = r))]);
         },
@@ -109,6 +123,7 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
 
   const eventBus = new PluginEventBus();
   const held: { manager?: PluginTopicManager } = {};
+  let takenBack: (grantId: string) => void = () => {};
   const platforms = new Map([['web', platform]]);
   const registry = new ConversationRegistry(cfg, platforms, agents, clock, {
     onTurnStarted: (id) => held.manager?.onTurnStarted(id),
@@ -129,6 +144,11 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
     sendManagedMessage: (o) => registry.sendManagedMessage(o),
     closeManagedSession: (key) => registry.closeManagedSession(key),
     awaitingMessages: (key) => registry.awaitingMessages(key),
+    isPrompted: (key) => registry.isPrompted(key),
+    onGrantRevoked: (listener) => {
+      takenBack = listener;
+      return () => {};
+    },
     defectOf: (key) => registry.managedDefect(key),
     mendManagedTopic: (o) => registry.mendManagedTopic(o),
     stopManagedTopic: (key, o) => registry.stopManagedTopic(key, o),
@@ -154,6 +174,7 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
   return {
     statusOf, cfg, said, registry, manager, store, sessions, versions, ran, asked, ended, posting, tree, work, open, send,
     close: (topicId: ConversationId) => manager.closeTopic('p', topicId),
+    takeBack: (grantId: string) => takenBack(grantId),
     end: () => {
       manager.dispose();
       registry.dispose();
@@ -214,6 +235,36 @@ describe("a plugin's topic is worked in by its own agent, in its own directory",
     await wait(260);
     expect(r.ran.map((x) => x.text)).toEqual(['going', 'after']);
     expect(r.ended.map((e) => [e.turnId, e.status])).toEqual([[first.turnId, 'failed'], [second.turnId, 'done']]);
+  });
+
+  it('work given under a permission that is taken back before the agent has started goes nowhere, and its sender is told', async () => {
+    for (const opts of [{ mergeWindowMs: 30 }, { startMs: 60 }]) {
+      const r = start(opts);
+      const under = (id: ConversationId, text: string, grantId: string) => r.manager.dispatchMessage('p', id, { topicId: id, text, grantId });
+      const [gone, kept] = [await r.open('gone', { grantId: 'g1' }), await r.open('kept', { grantId: 'g2' })];
+      const sent = (await under(gone, 'gone', 'g1')) as { turnId: string };
+      await under(kept, 'kept', 'g2');
+      await wait(15);
+      r.takeBack('g1');
+      expect(r.ended).toMatchObject([{ turnId: sent.turnId, status: 'failed', error: closedWhile.error }]);
+      await wait(120);
+      expect(r.ran.map((x) => x.text)).toEqual(['kept']);
+      expect(r.ended).toHaveLength(2);
+      await under(gone, 'again', 'g3'); // allowed anew
+      await wait(120);
+      expect(r.ran.map((x) => x.text)).toEqual(['kept', 'again']);
+    }
+  });
+
+  it('an agent that has its work when the permission is taken back finishes it', async () => {
+    const r = start({ startMs: 5, turnMs: 60 });
+    const id = await r.open('k', { grantId: 'g1' });
+    await r.manager.dispatchMessage('p', id, { topicId: id, text: 'going', grantId: 'g1' });
+    await wait(35);
+    r.takeBack('g1');
+    await wait(80);
+    expect(r.ran.map((x) => x.text)).toEqual(['going']);
+    expect(r.ended.map((e) => e.status)).toEqual(['done']);
   });
 
   it('out of memory it is still its own agent\'s, while a conversation of nobody\'s is the default one\'s', async () => {

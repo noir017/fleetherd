@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planner"
@@ -1204,14 +1205,7 @@ func (m *Manager) unsettled(ctx context.Context, tasks []domain.Task) (map[strin
 }
 
 func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveries map[string]store.TaskRecoveryRecord, unsettled map[string]bool) taskClassification {
-	byID := make(map[string]domain.Task, len(tasks))
-	for _, t := range tasks {
-		byID[t.ID] = t
-	}
-	depsByTask := make(map[string][]string, len(edges))
-	for _, e := range edges {
-		depsByTask[e.TaskID] = append(depsByTask[e.TaskID], e.DependsOnTaskID)
-	}
+	graph := dag.ComputeReady(tasks, edges).Info
 
 	var c taskClassification
 	for _, t := range tasks {
@@ -1244,15 +1238,7 @@ func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveri
 		case domain.TaskRunning, domain.TaskVerifying:
 			c.inFlight++
 		case domain.TaskQueued, domain.TaskReopened:
-			allAccepted := true
-			for _, depID := range depsByTask[t.ID] {
-				dep, ok := byID[depID]
-				if !ok || dep.Status != domain.TaskAccepted {
-					allAccepted = false
-					break
-				}
-			}
-			if allAccepted {
+			if len(graph[t.ID].Unsatisfied) == 0 {
 				c.ready++
 			} else {
 				c.queuedBlockedByDep++

@@ -146,6 +146,7 @@ export type DecisionKind =
   | 'suggestion'
   | 'landing_hold'
   | 'stray_files'
+  | 'held_session'
   | 'grant_reauth';
 
 export interface PendingDecisionItem {
@@ -195,6 +196,7 @@ export const DECISION_KINDS: readonly ('all' | DecisionKind)[] = [
   'suggestion',
   'landing_hold',
   'stray_files',
+  'held_session',
   'grant_reauth',
 ];
 

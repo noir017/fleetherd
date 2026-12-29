@@ -79,6 +79,8 @@ type Dependencies struct {
 	Triggers     TriggerScheduler
 	Scheduler    SchedulerWaker
 	Availability AvailabilityProvider
+	// Authorized says whether anything of the iteration may be begun right now. nil: yes.
+	Authorized func(ctx context.Context, iterationID string) bool
 }
 
 func IntervalTriggerKey(iterationID string) string {
