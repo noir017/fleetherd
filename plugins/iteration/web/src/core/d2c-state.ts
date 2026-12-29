@@ -139,6 +139,7 @@ export interface PendingDecisionItem {
   readonly taskId?: string;
   readonly taskTitle?: string;
   readonly versionNo?: number;
+  readonly planFingerprint?: string;
   readonly requestId?: string;
   readonly suggestionId?: string;
   readonly callerPluginId?: string;

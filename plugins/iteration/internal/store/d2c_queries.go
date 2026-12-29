@@ -82,14 +82,15 @@ type HistoryTaskOption struct {
 
 // PendingDecisionRow represents one unified item waiting for human decision across all iterations.
 type PendingDecisionRow struct {
-	ID             string   `json:"id"`
-	Kind           string   `json:"kind"`
-	IterationID    string   `json:"iterationId"`
-	IterationTitle string   `json:"iterationTitle"`
-	TaskID         string   `json:"taskId,omitempty"`
-	TaskTitle      string   `json:"taskTitle,omitempty"`
-	VersionNo      int      `json:"versionNo,omitempty"`
-	RequestID      string   `json:"requestId,omitempty"`
+	ID              string   `json:"id"`
+	Kind            string   `json:"kind"`
+	IterationID     string   `json:"iterationId"`
+	IterationTitle  string   `json:"iterationTitle"`
+	TaskID          string   `json:"taskId,omitempty"`
+	TaskTitle       string   `json:"taskTitle,omitempty"`
+	VersionNo       int      `json:"versionNo,omitempty"`
+	PlanFingerprint string   `json:"planFingerprint,omitempty"`
+	RequestID       string   `json:"requestId,omitempty"`
 	SuggestionID   string   `json:"suggestionId,omitempty"`
 	CallerPluginID string   `json:"callerPluginId,omitempty"`
 	TopicID        string   `json:"topicId,omitempty"`
@@ -548,7 +549,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		planArgs = append(planArgs, strings.TrimSpace(filterIterationID))
 	}
 	pRows, err := s.db.QueryContext(ctx, `
-		SELECT pv.iteration_id, i.title, pv.version_no, pv.direction, pv.human_reasons_json,
+		SELECT pv.iteration_id, i.title, pv.version_no, pv.plan_fingerprint, pv.direction, pv.human_reasons_json,
 		       pv.created_by, pv.created_at
 		FROM plan_versions pv
 		JOIN iterations i ON i.id = pv.iteration_id
@@ -558,27 +559,28 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		return nil, fmt.Errorf("query pending plans: %w", err)
 	}
 	for pRows.Next() {
-		var iterID, iterTitle, direction, reasonsJSON, createdBy string
+		var iterID, iterTitle, planFingerprint, direction, reasonsJSON, createdBy string
 		var versionNo int
 		var createdAt int64
-		if err := pRows.Scan(&iterID, &iterTitle, &versionNo, &direction, &reasonsJSON, &createdBy, &createdAt); err != nil {
+		if err := pRows.Scan(&iterID, &iterTitle, &versionNo, &planFingerprint, &direction, &reasonsJSON, &createdBy, &createdAt); err != nil {
 			_ = pRows.Close()
 			return nil, err
 		}
 		var reasons []string
 		_ = json.Unmarshal([]byte(reasonsJSON), &reasons)
 		items = append(items, PendingDecisionRow{
-			ID:             fmt.Sprintf("plan:%s:%d", iterID, versionNo),
-			Kind:           "plan_review",
-			IterationID:    iterID,
-			IterationTitle: iterTitle,
-			VersionNo:      versionNo,
-			AgentID:        createdBy,
-			Summary:        direction,
-			Reasons:        reasons,
-			CanInline:      true,
-			TargetTab:      "plan",
-			CreatedAt:      createdAt,
+			ID:              fmt.Sprintf("plan:%s:%d", iterID, versionNo),
+			Kind:            "plan_review",
+			IterationID:     iterID,
+			IterationTitle:  iterTitle,
+			VersionNo:       versionNo,
+			PlanFingerprint: planFingerprint,
+			AgentID:         createdBy,
+			Summary:         direction,
+			Reasons:         reasons,
+			CanInline:       true,
+			TargetTab:       "plan",
+			CreatedAt:       createdAt,
 		})
 	}
 	_ = pRows.Close()

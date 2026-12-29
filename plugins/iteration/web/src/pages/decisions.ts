@@ -163,6 +163,7 @@ registerPage({
                   await sdk.call('ui.iteration.plan.approve', {
                     iterationId: item.iterationId,
                     versionNo: item.versionNo,
+                    expectedFingerprint: item.planFingerprint,
                   });
                 })}
             >
@@ -178,6 +179,7 @@ registerPage({
                   await sdk.call('ui.iteration.plan.reject', {
                     iterationId: item.iterationId,
                     versionNo: item.versionNo,
+                    expectedFingerprint: item.planFingerprint,
                     note: reason,
                   });
                 });

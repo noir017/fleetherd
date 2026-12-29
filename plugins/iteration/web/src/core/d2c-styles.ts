@@ -251,6 +251,8 @@ const D2C_CSS = `
 }
 
 @media (max-width: 768px) {
+  .fh-btn,
+  .fh-tab-btn,
   .d2c-chip,
   .d2c-input,
   .d2c-select,
