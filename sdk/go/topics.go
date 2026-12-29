@@ -1,0 +1,241 @@
+package gatewayplugin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+)
+
+const (
+	// CapabilityTopicsManage is the capability required for managed topics and work sessions.
+	CapabilityTopicsManage = "topics.manage"
+	// EventSourceGatewayTopics is the event source for managed topic and turn lifecycle events.
+	EventSourceGatewayTopics = "gateway.topics"
+
+	MethodTopicsEnsure  = "topics.ensure"
+	MethodTopicsOpen    = "topics.open"
+	MethodTopicsSend    = "topics.send"
+	MethodTopicsGet     = "topics.get"
+	MethodTopicsList    = "topics.list"
+	MethodTopicsGetTurn = "topics.turn"
+	MethodTopicsClose   = "topics.close"
+
+	EventTopicInbound     = "topic.inbound"
+	EventTopicOpened      = "topic.opened"
+	EventTopicTurnStarted = "topic.turn.started"
+	EventTopicTurnEnded   = "topic.turn.ended"
+	EventTopicClosed      = "topic.closed"
+)
+
+// ManagedTopicRole distinguishes a plugin's primary topic from its work sessions.
+type ManagedTopicRole string
+
+const (
+	ManagedTopicRolePrimary ManagedTopicRole = "primary"
+	ManagedTopicRoleWork    ManagedTopicRole = "work"
+)
+
+// TopicTurnStatus describes the lifecycle state of a turn in a managed topic.
+type TopicTurnStatus string
+
+const (
+	TopicTurnStatusRunning TopicTurnStatus = "running"
+	TopicTurnStatusDone    TopicTurnStatus = "done"
+	TopicTurnStatusFailed  TopicTurnStatus = "failed"
+	TopicTurnStatusStopped TopicTurnStatus = "stopped"
+)
+
+// TopicSummary describes a plugin-owned managed topic or work session.
+type TopicSummary struct {
+	TopicID       string           `json:"topicId"`
+	Key           string           `json:"key"`
+	Role          ManagedTopicRole `json:"role"`
+	PluginID      string           `json:"pluginId"`
+	AgentID       string           `json:"agentId"`
+	Platform      string           `json:"platform,omitempty"`
+	Channel       string           `json:"channel,omitempty"`
+	Thread        string           `json:"thread,omitempty"`
+	ParentTopicID string           `json:"parentTopicId,omitempty"`
+	Title         string           `json:"title,omitempty"`
+	Cwd           string           `json:"cwd,omitempty"`
+	Model         string           `json:"model,omitempty"`
+	Effort        string           `json:"effort,omitempty"`
+	Busy          bool             `json:"busy"`
+	CreatedAt     int64            `json:"createdAt"`
+}
+
+// TopicInboundMessage is an inbound user message recorded on a managed primary topic.
+type TopicInboundMessage struct {
+	InboundID string `json:"inboundId"`
+	TopicID   string `json:"topicId"`
+	Text      string `json:"text"`
+	Sender    string `json:"sender"`
+	Platform  string `json:"platform"`
+	Channel   string `json:"channel"`
+	Thread    string `json:"thread,omitempty"`
+	MessageID string `json:"messageId"`
+	At        int64  `json:"at"`
+	Consumed  bool   `json:"consumed"`
+	Source    string `json:"source"`
+}
+
+// TopicTurnRecord describes a tracked turn and its outcome/reply.
+type TopicTurnRecord struct {
+	TurnID        string          `json:"turnId"`
+	TopicID       string          `json:"topicId"`
+	AgentID       string          `json:"agentId"`
+	Source        string          `json:"source"`
+	Status        TopicTurnStatus `json:"status"`
+	StartedAt     int64           `json:"startedAt"`
+	EndedAt       int64           `json:"endedAt,omitempty"`
+	Reply         string          `json:"reply,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	FailureReason string          `json:"failureReason,omitempty"`
+	Refused       string          `json:"refused,omitempty"`
+	TurnSeq       int             `json:"turnSeq,omitempty"`
+}
+
+type EnsureTopicParams struct {
+	OperationID string           `json:"operationId"`
+	Key         string           `json:"key"`
+	Role        ManagedTopicRole `json:"role,omitempty"`
+	AgentID     string           `json:"agentId"`
+	Platform    string           `json:"platform,omitempty"`
+	Channel     string           `json:"channel,omitempty"`
+	Title       string           `json:"title,omitempty"`
+	Cwd         string           `json:"cwd,omitempty"`
+	Model       string           `json:"model,omitempty"`
+	Effort      string           `json:"effort,omitempty"`
+}
+
+type EnsureTopicResult struct {
+	Topic   TopicSummary `json:"topic"`
+	Created bool         `json:"created"`
+}
+
+type OpenWorkSessionParams struct {
+	OperationID   string `json:"operationId"`
+	Key           string `json:"key"`
+	AgentID       string `json:"agentId"`
+	ParentTopicID string `json:"parentTopicId,omitempty"`
+	Platform      string `json:"platform,omitempty"`
+	Channel       string `json:"channel,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Cwd           string `json:"cwd,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	Prompt        string `json:"prompt,omitempty"`
+}
+
+type SendTopicMessageResult struct {
+	TopicID      string `json:"topicId"`
+	TurnID       string `json:"turnId"`
+	Status       string `json:"status"`
+	Source       string `json:"source,omitempty"`
+	AgentID      string `json:"agentId,omitempty"`
+	Deduplicated bool   `json:"deduplicated"`
+}
+
+type OpenWorkSessionResult struct {
+	Topic   TopicSummary    `json:"topic"`
+	Created bool            `json:"created"`
+	Turn    json.RawMessage `json:"turn,omitempty"`
+}
+
+type SendTopicMessageParams struct {
+	OperationID string `json:"operationId"`
+	TopicID     string `json:"topicId"`
+	Text        string `json:"text,omitempty"`
+	InboundID   string `json:"inboundId,omitempty"`
+	AgentID     string `json:"agentId,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	Queue       bool   `json:"queue,omitempty"`
+}
+
+type GetTopicParams struct {
+	TopicID string `json:"topicId,omitempty"`
+	Key     string `json:"key,omitempty"`
+}
+
+type GetTopicResult struct {
+	Topic          TopicSummary          `json:"topic"`
+	LatestTurn     *TopicTurnRecord      `json:"latestTurn,omitempty"`
+	PendingInbound []TopicInboundMessage `json:"pendingInbound"`
+}
+
+type ListTopicsParams struct {
+	Role          ManagedTopicRole `json:"role,omitempty"`
+	ParentTopicID string           `json:"parentTopicId,omitempty"`
+}
+
+type ListTopicsResult struct {
+	Topics []TopicSummary `json:"topics"`
+}
+
+type GetTopicTurnParams struct {
+	TopicID string `json:"topicId"`
+	TurnID  string `json:"turnId,omitempty"`
+}
+
+type GetTopicTurnResult struct {
+	Turn *TopicTurnRecord `json:"turn,omitempty"`
+}
+
+type CloseTopicParams struct {
+	OperationID string `json:"operationId"`
+	TopicID     string `json:"topicId"`
+}
+
+type CloseTopicResult struct {
+	TopicID string `json:"topicId"`
+	Closed  bool   `json:"closed"`
+}
+
+func callTopicRPC[T any](p *Plugin, ctx context.Context, method string, params any, opts ...CallOptions) (T, error) {
+	var zero T
+	raw, err := p.Call(ctx, method, params, opts...)
+	if err != nil {
+		return zero, err
+	}
+	var out T
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return zero, fmt.Errorf("decode %s result: %w", method, err)
+	}
+	return out, nil
+}
+
+// EnsureTopic creates or reclaims a managed primary topic owned by this plugin.
+func (p *Plugin) EnsureTopic(ctx context.Context, params EnsureTopicParams, opts ...CallOptions) (EnsureTopicResult, error) {
+	return callTopicRPC[EnsureTopicResult](p, ctx, MethodTopicsEnsure, params, opts...)
+}
+
+// OpenWorkSession opens (or reclaims by key) a work session owned by this plugin.
+func (p *Plugin) OpenWorkSession(ctx context.Context, params OpenWorkSessionParams, opts ...CallOptions) (OpenWorkSessionResult, error) {
+	return callTopicRPC[OpenWorkSessionResult](p, ctx, MethodTopicsOpen, params, opts...)
+}
+
+// SendTopicMessage dispatches a turn into an owned managed topic.
+func (p *Plugin) SendTopicMessage(ctx context.Context, params SendTopicMessageParams, opts ...CallOptions) (SendTopicMessageResult, error) {
+	return callTopicRPC[SendTopicMessageResult](p, ctx, MethodTopicsSend, params, opts...)
+}
+
+// GetTopic fetches metadata, latest turn, and pending inbound messages for an owned topic.
+func (p *Plugin) GetTopic(ctx context.Context, params GetTopicParams, opts ...CallOptions) (GetTopicResult, error) {
+	return callTopicRPC[GetTopicResult](p, ctx, MethodTopicsGet, params, opts...)
+}
+
+// ListTopics lists managed topics owned by this plugin.
+func (p *Plugin) ListTopics(ctx context.Context, params ListTopicsParams, opts ...CallOptions) (ListTopicsResult, error) {
+	return callTopicRPC[ListTopicsResult](p, ctx, MethodTopicsList, params, opts...)
+}
+
+// GetTopicTurn fetches a specific turn's status and reply (or the latest turn when TurnID is empty).
+func (p *Plugin) GetTopicTurn(ctx context.Context, params GetTopicTurnParams, opts ...CallOptions) (GetTopicTurnResult, error) {
+	return callTopicRPC[GetTopicTurnResult](p, ctx, MethodTopicsGetTurn, params, opts...)
+}
+
+// CloseTopic releases runtime resources of an owned work session while preserving history.
+func (p *Plugin) CloseTopic(ctx context.Context, params CloseTopicParams, opts ...CallOptions) (CloseTopicResult, error) {
+	return callTopicRPC[CloseTopicResult](p, ctx, MethodTopicsClose, params, opts...)
+}

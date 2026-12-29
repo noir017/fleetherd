@@ -232,6 +232,7 @@ export class ConversationTurns {
         this.showLive(id);
         this.outcomes.turnStarted(id);
         ctx.status.turn(id, true);
+        ctx.hooks?.onTurnStarted?.(id);
       },
       recordTurnEnd: (id, end) => {
         ctx.status.turn(id, false);
@@ -258,6 +259,7 @@ export class ConversationTurns {
     this.ctx.status.live(id, undefined);
     if (end.kind !== 'failed') this.failedInputs.ended(id);
     this.outcomes.turnEnded(id, end);
+    this.ctx.hooks?.onTurnEnded?.(id, end);
   }
 
   private recordTool(id: ConversationId, evt: ToolEvent): void {
