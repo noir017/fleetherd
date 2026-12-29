@@ -194,13 +194,14 @@ func TestTheSweepFinishesAnOpeningTheGatewayNeverAnswered(t *testing.T) {
 	st, _, topics, mgr, _ := openTestEnv(t)
 	seedIterationAndTasks(t, st, "it", domain.Task{ID: "t", Title: "T", Description: theWork})
 	topics.openErr = context.DeadlineExceeded
+	t.Cleanup(func() { laterMs.Store(0) })
 	startOne(t, mgr, "it")
 	topics.openErr = nil
 	for _, c := range []struct {
 		after time.Duration
 		state store.AttemptSessionState
 	}{{20 * time.Second, store.SessionStateOpening}, {40 * time.Second, store.SessionStateRunning}} {
-		testNow = testNow.Add(c.after)
+		laterMs.Add(c.after.Milliseconds())
 		if err := mgr.ReconcileIteration(ctx, "it"); err != nil {
 			t.Fatal(err)
 		}

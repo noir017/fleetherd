@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -197,14 +198,14 @@ func (f *fakeTopicsClient) setLiveState(topicID string, ctrl gatewayplugin.Topic
 	f.byID[topicID] = cur
 }
 
-var testNow time.Time
+// laterMs moves the clock of every environment on; whoever sets it puts it back.
+var laterMs atomic.Int64
 
 func openTestEnv(t *testing.T) (*store.Store, *memory.Store, *fakeTopicsClient, *execution.Manager, *[]execution.AttemptFinishedEvent) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	testNow = time.UnixMilli(1_700_000_000_000)
-	now := func() time.Time { return testNow }
+	now := func() time.Time { return time.UnixMilli(1_700_000_000_000 + laterMs.Load()) }
 	st, err := store.Open(ctx, dir, store.Options{Now: now})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
