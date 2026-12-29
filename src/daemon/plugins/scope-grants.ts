@@ -220,12 +220,8 @@ function formatGrantCard(pluginId: string, params: z.infer<typeof RequestGrantPa
   pushListLine(lines, 'Prepare commands', cmds?.prepare, ' ; ');
   pushListLine(lines, 'Check commands', cmds?.check, ' ; ');
   pushListLine(lines, 'Post commands', cmds?.post, ' ; ');
-  if (params.git?.targetBranches?.length) {
-    pushListLine(lines, 'Git target branches', params.git.targetBranches);
-  }
-  if (params.git?.branchPrefixes?.length) {
-    pushListLine(lines, 'Git branch prefixes', params.git.branchPrefixes);
-  }
+  pushListLine(lines, 'Git target branches', params.git?.targetBranches);
+  pushListLine(lines, 'Git branch prefixes', params.git?.branchPrefixes);
   if (params.git?.allowCheckoutFastForward) {
     lines.push('• Git checkout update: fast-forward checked-out target branch (preserves uncommitted changes)');
   }

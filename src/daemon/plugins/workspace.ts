@@ -276,6 +276,24 @@ const FORBIDDEN_GIT_FLAGS = new Set([
   '--namespace',
 ]);
 
+const FORBIDDEN_GIT_FLAG_PREFIXES = [
+  '--config-env=',
+  '--exec-path=',
+  '--git-dir=',
+  '--work-tree=',
+  '--upload-pack=',
+  '--receive-pack=',
+  '--namespace=',
+] as const;
+
+const BRANCH_LIST_FILTER_PREFIXES = [
+  '--merged',
+  '--no-merged',
+  '--contains',
+  '--no-contains',
+  '--points-at',
+] as const;
+
 const openSchema = z
   .object({
     host: z.string().min(1),
@@ -1331,6 +1349,18 @@ export class PluginWorkspaceService {
     this.pluginReceiptOrder.set(receipt.pluginId, order);
   }
 
+  private assertNoForbiddenGitFlags(args: readonly string[]): void {
+    for (const arg of args) {
+      if (FORBIDDEN_GIT_FLAGS.has(arg) || FORBIDDEN_GIT_FLAG_PREFIXES.some((p) => arg.startsWith(p))) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git option "${arg}" is not allowed`,
+          { reason: 'git_flag_forbidden', flag: arg }
+        );
+      }
+    }
+  }
+
   private async validateGitArgs(
     handle: WorkspaceHandle,
     ws: Workspace,
@@ -1346,24 +1376,7 @@ export class PluginWorkspaceService {
         { reason: 'git_subcommand_forbidden', subcommand: subcommand ?? '' }
       );
     }
-    for (const arg of args) {
-      if (
-        FORBIDDEN_GIT_FLAGS.has(arg) ||
-        arg.startsWith('--config-env=') ||
-        arg.startsWith('--exec-path=') ||
-        arg.startsWith('--git-dir=') ||
-        arg.startsWith('--work-tree=') ||
-        arg.startsWith('--upload-pack=') ||
-        arg.startsWith('--receive-pack=') ||
-        arg.startsWith('--namespace=')
-      ) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git option "${arg}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: arg }
-        );
-      }
-    }
+    this.assertNoForbiddenGitFlags(args);
     if (subcommand === 'symbolic-ref') {
       this.validateGitSymbolicRefArgs(args.slice(1));
       return;
@@ -1436,6 +1449,22 @@ export class PluginWorkspaceService {
     });
   }
 
+  private classifyBranchFlag(token: string): 'delete' | 'show_current' | 'list' | 'list_value' | 'read' {
+    if (BRANCH_DELETE_FLAGS.has(token)) return 'delete';
+    if (token === '--show-current') return 'show_current';
+    if (token === '-l' || token === '--list') return 'list';
+    if (ALLOWED_BRANCH_READ_VALUE_FLAGS.has(token)) return 'list_value';
+    const isPrefixFlag = ALLOWED_BRANCH_READ_PREFIX_FLAGS.some((p) => token.startsWith(p));
+    if (ALLOWED_BRANCH_READ_FLAGS.has(token) || isPrefixFlag) {
+      return BRANCH_LIST_FILTER_PREFIXES.some((p) => token.startsWith(p)) ? 'list' : 'read';
+    }
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      `git branch option "${token}" is not allowed`,
+      { reason: 'git_flag_forbidden', flag: token }
+    );
+  }
+
   private parseBranchArgs(rest: readonly string[]): {
     readonly isDelete: boolean;
     readonly isList: boolean;
@@ -1454,43 +1483,17 @@ export class PluginWorkspaceService {
         continue;
       }
       if (!afterDashDash && token.startsWith('-')) {
-        if (BRANCH_DELETE_FLAGS.has(token)) {
-          isDelete = true;
-          continue;
-        }
-        if (token === '--show-current') {
-          isShowCurrent = true;
-          continue;
-        }
-        if (token === '-l' || token === '--list') {
-          isList = true;
-          continue;
-        }
-        if (ALLOWED_BRANCH_READ_VALUE_FLAGS.has(token)) {
+        const kind = this.classifyBranchFlag(token);
+        if (kind === 'delete') isDelete = true;
+        else if (kind === 'show_current') isShowCurrent = true;
+        else if (kind === 'list') isList = true;
+        else if (kind === 'list_value') {
           isList = true;
           if (i + 1 < rest.length && !rest[i + 1]!.startsWith('-')) {
             i += 1;
           }
-          continue;
         }
-        const isPrefixFlag = ALLOWED_BRANCH_READ_PREFIX_FLAGS.some((p) => token.startsWith(p));
-        if (ALLOWED_BRANCH_READ_FLAGS.has(token) || isPrefixFlag) {
-          if (
-            token.startsWith('--merged') ||
-            token.startsWith('--no-merged') ||
-            token.startsWith('--contains') ||
-            token.startsWith('--no-contains') ||
-            token.startsWith('--points-at')
-          ) {
-            isList = true;
-          }
-          continue;
-        }
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git branch option "${token}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: token }
-        );
+        continue;
       }
       positionals.push(token);
     }
