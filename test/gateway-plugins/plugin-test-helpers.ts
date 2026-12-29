@@ -17,6 +17,10 @@ export const TS_EXAMPLE_DIR = path.join(REPO_ROOT, 'examples', 'gateway-typescri
 export const GO_EXAMPLE_BIN = path.join(GO_EXAMPLE_DIR, 'bin', 'echo-go');
 export const TS_SDK_ENTRY = path.join(REPO_ROOT, 'sdk', 'typescript', 'dist', 'index.js');
 export const TS_EXAMPLE_ENTRY = path.join(TS_EXAMPLE_DIR, 'dist', 'index.js');
+export const GO_COLLAB_DIR = path.join(REPO_ROOT, 'examples', 'gateway-collab-go');
+export const TS_COLLAB_DIR = path.join(REPO_ROOT, 'examples', 'gateway-collab-typescript');
+export const GO_COLLAB_BIN = path.join(GO_COLLAB_DIR, 'bin', 'collab-go');
+export const TS_COLLAB_ENTRY = path.join(TS_COLLAB_DIR, 'dist', 'index.js');
 
 export interface ProcessEntry {
   readonly pid: number;
@@ -83,6 +87,8 @@ export function assertBuiltExamples(): void {
   if (!fs.existsSync(GO_EXAMPLE_BIN)) missing.push('examples/gateway-go/bin/echo-go');
   if (!fs.existsSync(TS_SDK_ENTRY)) missing.push('sdk/typescript/dist/index.js');
   if (!fs.existsSync(TS_EXAMPLE_ENTRY)) missing.push('examples/gateway-typescript/dist/index.js');
+  if (!fs.existsSync(GO_COLLAB_BIN)) missing.push('examples/gateway-collab-go/bin/collab-go');
+  if (!fs.existsSync(TS_COLLAB_ENTRY)) missing.push('examples/gateway-collab-typescript/dist/index.js');
   if (missing.length > 0) {
     throw new Error(
       [

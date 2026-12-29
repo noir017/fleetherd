@@ -185,3 +185,39 @@ plugins:
   - 插件未运行、断线或超时：已保存（超时时明确提示「已保存，未确认生效」，必要时可重启插件）。
 - **与 `/reload` 的关系**：`/reload` 只重读 `config.yaml` 和 `.env`，不会冲掉 `plugin-settings.json`；若 `.env` 中的秘密变量发生变化，网关会自动将最新解析值通过 `settings.changed` 推送给运行中的插件，不重启进程。
 - **清单校验顺序**：校验先检查 `apiVersion`，再检查 `engines.fleetherd`（不兼容时同时写明需要的版本范围与当前网关版本），最后才按严格模式检查其余字段；未声明 `engines` 但遇到未知字段时，会拒绝并提示可能是网关版本过旧。
+
+## 协同示例插件
+
+仓库内置一对可独立复制运行的跨语言协同示例，用于演示插件间服务发现、只读/有副作用调用、事件订阅、KV 持久化与运行参数即时生效：
+
+- `examples/gateway-collab-go`（`collab-go`，提供 `collab.go`，使用 `collab.typescript`）
+- `examples/gateway-collab-typescript`（`collab-typescript`，提供 `collab.typescript`，使用 `collab.go`）
+
+两者各自提供一个只读动作 `list`、一个写入自身 KV 存储的副作用动作 `append`、一个 `entry.added` 事件（带快照），以及一条运行参数 `peer.access`（`"read"` 或 `"write"`，默认 `"write"`），修改后无需重启立即生效。
+
+### 构建
+
+在仓库根目录执行：
+
+```bash
+# Go 协同示例插件（无 CGO，独立二进制）
+(cd examples/gateway-collab-go && CGO_ENABLED=0 go build -o bin/collab-go .)
+
+# TypeScript SDK（构建 TypeScript 示例前须先构建）
+(cd sdk/typescript && npm install && npm run build)
+
+# TypeScript 协同示例插件（install-links 生成自包含依赖）
+(cd examples/gateway-collab-typescript && npm install && npm run build)
+```
+
+### 运行
+
+将构建好的目录复制到仓库及任意智能体 `cwd` / 网页端 `files.roots` 之外，在 `config.yaml` 中同时启用后执行重载：
+
+```yaml
+plugins:
+  - path: /opt/fleetherd-plugins/gateway-collab-go
+    enabled: true
+  - path: /opt/fleetherd-plugins/gateway-collab-typescript
+    enabled: true
+```

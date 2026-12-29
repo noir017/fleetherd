@@ -8,13 +8,22 @@ import { validateGatewayPluginDir, validateGatewayPluginDirs } from '../../src/d
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const goExampleDir = path.join(root, 'examples', 'gateway-go');
 const tsExampleDir = path.join(root, 'examples', 'gateway-typescript');
+const goCollabDir = path.join(root, 'examples', 'gateway-collab-go');
+const tsCollabDir = path.join(root, 'examples', 'gateway-collab-typescript');
 const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string };
 
 describe('gateway plugin example manifests', () => {
   beforeAll(() => {
     const goBin = path.join(goExampleDir, 'bin', 'echo-go');
     const tsEntry = path.join(tsExampleDir, 'dist', 'index.js');
-    if (!fs.existsSync(goBin) || !fs.existsSync(tsEntry)) {
+    const goCollabBin = path.join(goCollabDir, 'bin', 'collab-go');
+    const tsCollabEntry = path.join(tsCollabDir, 'dist', 'index.js');
+    if (
+      !fs.existsSync(goBin) ||
+      !fs.existsSync(tsEntry) ||
+      !fs.existsSync(goCollabBin) ||
+      !fs.existsSync(tsCollabEntry)
+    ) {
       execFileSync(process.execPath, [path.join(root, 'scripts', 'test-sdk.mjs'), 'build-examples'], {
         cwd: root,
         stdio: 'inherit',
@@ -42,9 +51,34 @@ describe('gateway plugin example manifests', () => {
     expect(res.plugin.entryPath).toBe(path.join(res.plugin.dir, 'dist', 'index.js'));
   });
 
-  it('validates both example directories together without id collisions', () => {
-    const results = validateGatewayPluginDirs([goExampleDir, tsExampleDir], rootPkg.version);
-    expect(results).toHaveLength(2);
+  it('validates the built collab-go example directory', () => {
+    const res = validateGatewayPluginDir(goCollabDir, rootPkg.version);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.plugin.id).toBe('collab-go');
+    expect(res.plugin.manifest.entry.runtime).toBe('exec');
+    expect(res.plugin.manifest.entry.path).toBe('bin/collab-go');
+    expect(res.plugin.manifest.services?.provides[0]?.id).toBe('collab.go');
+    expect(res.plugin.manifest.services?.uses[0]?.id).toBe('collab.typescript');
+  });
+
+  it('validates the built collab-typescript example directory', () => {
+    const res = validateGatewayPluginDir(tsCollabDir, rootPkg.version);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.plugin.id).toBe('collab-typescript');
+    expect(res.plugin.manifest.entry.runtime).toBe('node');
+    expect(res.plugin.manifest.entry.path).toBe('dist/index.js');
+    expect(res.plugin.manifest.services?.provides[0]?.id).toBe('collab.typescript');
+    expect(res.plugin.manifest.services?.uses[0]?.id).toBe('collab.go');
+  });
+
+  it('validates all four example directories together without id collisions', () => {
+    const results = validateGatewayPluginDirs(
+      [goExampleDir, tsExampleDir, goCollabDir, tsCollabDir],
+      rootPkg.version
+    );
+    expect(results).toHaveLength(4);
     expect(results.every((r) => r.ok)).toBe(true);
   });
 });

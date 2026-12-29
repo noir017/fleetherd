@@ -1,0 +1,57 @@
+{
+  "id": "collab-go",
+  "name": "Collab Go Example",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "entry": {
+    "runtime": "exec",
+    "path": "bin/collab-go"
+  },
+  "capabilities": {
+    "required": [
+      "services.discover",
+      "services.call",
+      "services.provide",
+      "events.subscribe",
+      "storage.kv",
+      "operations.query"
+    ],
+    "optional": []
+  },
+  "contributes": {
+    "settings": [
+      {
+        "key": "peer.access",
+        "title": "Peer access level",
+        "description": "Controls whether the peer plugin may only read or also write entries.",
+        "type": "string",
+        "default": "write",
+        "enum": ["read", "write"]
+      }
+    ]
+  },
+  "services": {
+    "provides": [
+      {
+        "id": "collab.go",
+        "version": "1.0.0",
+        "title": "Collab Go Board",
+        "actions": [
+          { "id": "list", "title": "List board entries", "effect": false },
+          { "id": "append", "title": "Append a board entry", "effect": true }
+        ],
+        "events": [
+          { "id": "entry.added", "title": "Board entry added" }
+        ]
+      }
+    ],
+    "uses": [
+      {
+        "id": "collab.typescript",
+        "version": "^1.0.0",
+        "actions": ["list", "append"],
+        "events": ["entry.added"]
+      }
+    ]
+  }
+}
