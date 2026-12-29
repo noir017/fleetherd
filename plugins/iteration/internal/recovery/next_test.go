@@ -195,6 +195,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"disk full", said("fatal: write error: No space left on device"), "person(waiting_human_environment)"},
 		{"permission declined", FailureSignal{TurnFailureReason: "permission_denied"}, "person(permission_denied)"},
 		{"permission taken back", FailureSignal{NotAuthorized: true}, "wait for permission"},
+		{"taken back while it was at it, and given again since", said("git worktree add: workspace grant for git write has been revoked"), "wait for permission"},
 		{"outside what was allowed", said("failed to post confirmation card"), "person(waiting_human_out_of_scope)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

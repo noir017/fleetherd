@@ -120,7 +120,10 @@ func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (
 		}
 		looked = &r
 	}
-	outOfScope := cls.Class == ClassNotAuthorized && !req.Signal.NotAuthorized && m.authorized(ctx, req.IterationID)
+	// Refused with the permission in hand: it asks for more than was allowed. Refused because that permission had been
+	// taken back is not that, though the person may have given a new one by now.
+	outOfScope := cls.Class == ClassNotAuthorized && !req.Signal.NotAuthorized &&
+		!strings.Contains(req.Signal.ErrorMessage, "revoked") && m.authorized(ctx, req.IterationID)
 	var snap SiteSnapshot
 	if req.Stage == store.RecoveryStageWork {
 		snap = m.InspectSite(ctx, req)

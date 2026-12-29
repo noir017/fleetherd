@@ -454,7 +454,8 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
 
     await authorize('iter-dec-2');
 
-    const emptyDec = await callAfterRestart<{ totalCount: number }>('ui.decisions.list', {});
+    const emptyDec = await callAfterRestart<{ items: unknown[]; totalCount: number }>('ui.decisions.list', {});
+    expect(emptyDec.items).toEqual([]);
     expect(emptyDec.totalCount).toBe(0);
 
     // Sidebar badge hides (null) when pending count reaches 0

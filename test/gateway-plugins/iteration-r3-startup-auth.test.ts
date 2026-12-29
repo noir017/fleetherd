@@ -76,7 +76,7 @@ describe('Iteration R3 startup commands & one-click re-authorization', () => {
         rules: [
           {
             id: 't1-missing-file',
-            promptIncludes: 'Task: T1',
+            promptIncludes: 'T1', // the task, and each rework of it
             action: {
               type: 'submit_result',
               status: 'succeeded',
@@ -138,7 +138,7 @@ describe('Iteration R3 startup commands & one-click re-authorization', () => {
         iterationId: started.iterationId,
       });
       const t1 = findBoardTask(board, 'T1');
-      return Boolean(t1 && t1.status !== 'queued' && t1.status !== 'running' && (t1.waitReason?.includes('landing_failed') || t1.status === 'blocked' || t1.status === 'failed'));
+      return t1?.status === 'blocked'; // after every rework failed the check as well
     }, {
       timeoutMs: 30_000,
       label: 'T1 landing check failure',

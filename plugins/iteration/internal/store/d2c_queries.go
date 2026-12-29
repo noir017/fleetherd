@@ -673,7 +673,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		        AND latest.max_no = ar.acceptance_no
 		JOIN iterations i ON i.id = ar.iteration_id
 		JOIN tasks t ON t.iteration_id = ar.iteration_id AND t.id = ar.task_id
-		WHERE ar.status = 'waiting_human' AND i.status NOT IN ('terminated')
+		WHERE ar.status = 'waiting_human' AND t.status = 'pending_accept' AND i.status NOT IN ('terminated')
 		  AND NOT EXISTS (
 		      SELECT 1 FROM human_accepts ha
 		      WHERE ha.iteration_id = ar.iteration_id AND ha.task_id = ar.task_id
