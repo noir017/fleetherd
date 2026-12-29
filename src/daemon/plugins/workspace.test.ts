@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -845,5 +846,64 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
       return true;
     });
+  });
+
+  it('supports ranged readFile with offset/maxBytes and full-file sha256 over 512 KiB', async () => {
+    const { allowedRoot, service } = setupLocal();
+    const { workspaceRef } = await service.open('plugin-a', { host: 'local', root: allowedRoot });
+
+    // 1.2 MiB file (> 512 KiB single-frame limit)
+    const total = 1_200_000;
+    const payload = Buffer.alloc(total);
+    for (let i = 0; i < total; i += 1) {
+      payload[i] = (i * 31 + 7) & 0xff;
+    }
+    const expectedHash = createHash('sha256').update(payload).digest('hex');
+    fs.writeFileSync(path.join(allowedRoot, 'big.bin'), payload);
+
+    const st = await service.stat('plugin-a', { workspaceRef, path: 'big.bin', includeSha256: true });
+    expect(st.exists).toBe(true);
+    expect(st.size).toBe(total);
+    expect(st.sha256).toBe(expectedHash);
+
+    // Without offset, whole-file readFile still rejects > 512 KiB.
+    await expect(service.readFile('plugin-a', { workspaceRef, path: 'big.bin' })).rejects.toThrow(/limit/);
+
+    // With offset + maxBytes, stream-read in 256 KiB chunks and verify full sha256.
+    const chunkSize = 256 * 1024;
+    const hasher = createHash('sha256');
+    let offset = 0;
+    let chunks = 0;
+    for (;;) {
+      const res = await service.readFile('plugin-a', {
+        workspaceRef,
+        path: 'big.bin',
+        offset,
+        maxBytes: chunkSize,
+        encoding: 'base64',
+      });
+      expect(res.offset).toBe(offset);
+      expect(res.totalSize).toBe(total);
+      const buf = Buffer.from(res.content, 'base64');
+      expect(buf.length).toBe(res.size);
+      hasher.update(buf);
+      offset += buf.length;
+      chunks += 1;
+      if (res.eof) break;
+    }
+    expect(offset).toBe(total);
+    expect(chunks).toBe(Math.ceil(total / chunkSize));
+    expect(hasher.digest('hex')).toBe(expectedHash);
+
+    // Offset at or past EOF returns empty slice with eof=true.
+    const tail = await service.readFile('plugin-a', {
+      workspaceRef,
+      path: 'big.bin',
+      offset: total + 100,
+      maxBytes: 1024,
+      encoding: 'base64',
+    });
+    expect(tail.size).toBe(0);
+    expect(tail.eof).toBe(true);
   });
 });

@@ -148,10 +148,11 @@ export interface Workspace {
   /** A whole file; throws for one larger than `maxBytes` rather than handing back part of it. */
   readFile(p: string, maxBytes: number): Promise<Buffer>;
   /**
-   * The first `max` bytes of a file, a piece at a time: what a download sends without holding the
-   * file whole. Opens nothing until it is iterated; ends early where the file does.
+   * Up to `max` bytes of a file starting at `offset` (default 0), a piece at a time: what a
+   * download sends without holding the file whole. Opens nothing until it is iterated; ends early
+   * where the file does.
    */
-  readPieces(p: string, max: number): AsyncIterable<Uint8Array>;
+  readPieces(p: string, max: number, offset?: number): AsyncIterable<Uint8Array>;
   /**
    * Replace a file atomically, if it is still what `expect` says: a temporary beside it, fsynced,
    * then renamed over it. A symlink is followed and the file it points at is written — the link
@@ -238,7 +239,7 @@ export function remoteWorkspace(host: HostOps, root: string): Workspace {
     stat: (p) => host.stat(p, REMOTE_OP_TIMEOUT_MS),
     listDir: (p) => host.listDir(p, REMOTE_OP_TIMEOUT_MS),
     readFile: (p, maxBytes) => host.readFile(p, maxBytes, REMOTE_OP_TIMEOUT_MS),
-    readPieces: (p, max) => host.readPieces(p, max, REMOTE_OP_TIMEOUT_MS),
+    readPieces: (p, max, offset) => host.readPieces(p, max, REMOTE_OP_TIMEOUT_MS, offset),
     async writeFile(p, data, expect) {
       if (data.length > EDIT_WRITE_MAX) return writeInPieces(host, p, data, expect);
       const r = await host.editWrite(p, data, expect, REMOTE_OP_TIMEOUT_MS);
@@ -399,12 +400,13 @@ export function localWorkspace(root: string): Workspace {
       if (st.size > maxBytes) throw new Error(`${p} is ${st.size} bytes, over the ${maxBytes}-byte limit`);
       return fs.promises.readFile(p);
     },
-    async *readPieces(p, max) {
+    async *readPieces(p, max, startOffset = 0) {
       if (max <= 0) return;
       const fh = await fs.promises.open(p, 'r');
       try {
-        for (let at = 0; at < max; ) {
-          const { bytesRead, buffer } = await fh.read(Buffer.allocUnsafe(Math.min(LOCAL_PIECE, max - at)), 0, null, at);
+        const end = startOffset + max;
+        for (let at = startOffset; at < end; ) {
+          const { bytesRead, buffer } = await fh.read(Buffer.allocUnsafe(Math.min(LOCAL_PIECE, end - at)), 0, null, at);
           if (bytesRead === 0) return;
           at += bytesRead;
           yield buffer.subarray(0, bytesRead);

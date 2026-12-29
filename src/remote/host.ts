@@ -425,10 +425,11 @@ export class RemoteHost extends EventEmitter {
     return Buffer.concat(parts);
   }
 
-  /** The first `max` bytes of a file, a piece at a time, so nobody holds it whole. `timeoutMs` bounds each piece. */
-  async *readPieces(path: string, max: number, timeoutMs?: number): AsyncGenerator<Buffer> {
-    for (let offset = 0; offset < max; ) {
-      const { body } = await this.rpc('readFile', { path, offset, max: Math.min(PIECE, max - offset) }, undefined, { timeoutMs });
+  /** Up to `max` bytes of a file from `startOffset`, a piece at a time, so nobody holds it whole. `timeoutMs` bounds each piece. */
+  async *readPieces(path: string, max: number, timeoutMs?: number, startOffset = 0): AsyncGenerator<Buffer> {
+    const end = startOffset + max;
+    for (let offset = startOffset; offset < end; ) {
+      const { body } = await this.rpc('readFile', { path, offset, max: Math.min(PIECE, end - offset) }, undefined, { timeoutMs });
       if (body.length === 0) return;
       offset += body.length;
       yield body;

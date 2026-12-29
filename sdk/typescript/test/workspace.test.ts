@@ -11,6 +11,8 @@ import {
   type WorkspaceExecReceipt,
   type WorkspaceGitResult,
   type WorkspaceOpenResult,
+  type WorkspaceReadFileParams,
+  type WorkspaceReadFileResult,
   type WorkspaceStatResult,
 } from '../src/index.js';
 
@@ -33,9 +35,14 @@ test('workspace protocol payloads conform to TypeScript SDK shapes', () => {
   ) as {
     openResult: WorkspaceOpenResult;
     statResult: WorkspaceStatResult;
+    readFileRequest: WorkspaceReadFileParams;
+    readFileResult: WorkspaceReadFileResult;
   };
   assert.equal(filesFixture.openResult.workspaceRef, 'ws_example_01');
   assert.equal(filesFixture.statResult.exists, true);
+  assert.equal(filesFixture.readFileRequest.offset, 262144);
+  assert.equal(filesFixture.readFileResult.eof, true);
+  assert.equal(filesFixture.readFileResult.totalSize, 262149);
 
   const execFixture = JSON.parse(
     fs.readFileSync(
