@@ -78,7 +78,7 @@ const client = await buildClient({ outdir: out });
 
 fs.writeFileSync(
   path.join(out, 'manifest.json'),
-  `${JSON.stringify({ app: client.app.file, boot: client.boot.file, style: client.style.file, codeview: entryName, extras: client.extras.file }, null, 2)}\n`,
+  `${JSON.stringify({ app: client.app.file, boot: client.boot.file, style: client.style.file, codeview: entryName, extras: client.extras.file, pluginUiJs: client.pluginUiJs.file, pluginUiCss: client.pluginUiCss.file }, null, 2)}\n`,
   'utf8'
 );
 
@@ -114,6 +114,8 @@ const files = [
   path.join(out, client.boot.file),
   path.join(out, client.style.file),
   path.join(out, client.extras.file),
+  path.join(out, client.pluginUiJs.file),
+  path.join(out, client.pluginUiCss.file),
 ];
 for (const file of files) {
   const bytes = fs.readFileSync(file);
