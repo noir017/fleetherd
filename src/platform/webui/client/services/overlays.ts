@@ -1,4 +1,5 @@
 import { addDisposableListener, focusSafely } from '../base/dom.js';
+import { Emitter, type Event } from '../base/event.js';
 import { type Disposable, DisposableStore, toDisposable } from '../base/lifecycle.js';
 
 export interface OverlayEntry {
@@ -15,6 +16,9 @@ export class OverlayManager implements Disposable {
   private readonly _guards: EscapeGuard[] = [];
   private readonly _fallbacks: EscapeFallback[] = [];
   private readonly _disposables = new DisposableStore();
+  private readonly _onDidChange = new Emitter<number>();
+
+  readonly onDidChange: Event<number> = this._onDidChange.event;
 
   get size(): number {
     return this._stack.length;
@@ -22,9 +26,13 @@ export class OverlayManager implements Disposable {
 
   push(entry: OverlayEntry): Disposable {
     this._stack.push(entry);
+    this._onDidChange.fire(this._stack.length);
     return toDisposable(() => {
       const idx = this._stack.indexOf(entry);
-      if (idx >= 0) this._stack.splice(idx, 1);
+      if (idx >= 0) {
+        this._stack.splice(idx, 1);
+        this._onDidChange.fire(this._stack.length);
+      }
     });
   }
 
@@ -54,7 +62,10 @@ export class OverlayManager implements Disposable {
       const result = top.close();
       if (result === false) return true;
       const idx = this._stack.indexOf(top);
-      if (idx >= 0) this._stack.splice(idx, 1);
+      if (idx >= 0) {
+        this._stack.splice(idx, 1);
+        this._onDidChange.fire(this._stack.length);
+      }
       const target = typeof top.restoreFocus === 'function' ? top.restoreFocus() : top.restoreFocus;
       focusSafely(target);
       return true;
@@ -84,6 +95,7 @@ export class OverlayManager implements Disposable {
     this._stack.length = 0;
     this._guards.length = 0;
     this._fallbacks.length = 0;
+    this._onDidChange.dispose();
     this._disposables.dispose();
   }
 }

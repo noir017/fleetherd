@@ -24,6 +24,7 @@ import {
   killPidsBestEffort,
   waitFor,
 } from './plugin-test-helpers.js';
+import { ensureIterationPlugin } from './ensure-artifacts.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const ITERATION_PLUGIN_DIR = path.join(REPO_ROOT, 'plugins', 'iteration');
@@ -52,19 +53,9 @@ function openSqlite(dbPath: string): SqliteDatabase {
   return new mod.DatabaseSync(dbPath);
 }
 
-/** Fail loudly when plugins/iteration/bin/iteration has not been built for this host arch. */
+/** Ensure plugins/iteration/bin/iteration is built for the current host arch and up to date. */
 export function assertBuiltIterationPlugin(): void {
-  if (!fs.existsSync(ITERATION_PLUGIN_BIN)) {
-    throw new Error(
-      [
-        `Iteration plugin binary is missing: ${ITERATION_PLUGIN_BIN}`,
-        'Build it locally before running integration tests (never offload cross-arch):',
-        '  OFFLOAD=0 node plugins/iteration/build.mjs --native',
-        'Then run:',
-        '  OFFLOAD=0 npx vitest run test/gateway-plugins/iteration-integration.test.ts',
-      ].join('\n')
-    );
-  }
+  ensureIterationPlugin();
 }
 
 export interface ScriptedArtifactSpec {
@@ -85,6 +76,7 @@ export type ScriptedAction =
       readonly errorMessage?: string;
       readonly receiptId?: string;
       readonly writeFiles?: Readonly<Record<string, string>>;
+      readonly gitCommitMessage?: string;
       readonly toolName?: string;
       readonly verifyToolsAfterSubmit?: boolean;
       readonly text?: string;
@@ -352,6 +344,11 @@ export interface IterationTestHarness {
       readonly prepare?: readonly string[];
       readonly check?: readonly string[];
       readonly post?: readonly string[];
+    };
+    readonly git?: {
+      readonly targetBranches?: readonly string[];
+      readonly allowPush?: boolean;
+      readonly pushRemotes?: readonly string[];
     };
     readonly userId?: string;
   }): Promise<PublicScopeGrant>;
@@ -650,6 +647,15 @@ export async function startIterationHarness(
                 ...(params.commands.prepare ? { prepare: [...params.commands.prepare] } : {}),
                 ...(params.commands.check ? { check: [...params.commands.check] } : {}),
                 ...(params.commands.post ? { post: [...params.commands.post] } : {}),
+              },
+            }
+          : {}),
+        ...(params.git
+          ? {
+              git: {
+                ...(params.git.targetBranches ? { targetBranches: [...params.git.targetBranches] } : {}),
+                ...(params.git.allowPush !== undefined ? { allowPush: params.git.allowPush } : {}),
+                ...(params.git.pushRemotes ? { pushRemotes: [...params.git.pushRemotes] } : {}),
               },
             }
           : {}),

@@ -397,7 +397,7 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     expect(rev.stdout.trim()).toBe('main');
 
     await expect(
-      service.git('plugin-a', { workspaceRef, args: ['push', 'origin', 'main'] })
+      service.git('plugin-a', { workspaceRef, args: ['reset', '--hard'] })
     ).rejects.toSatisfy((e) => {
       expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_subcommand_forbidden');
       return true;
@@ -617,6 +617,230 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
         { workspaceRef: reopened.workspaceRef, kind: 'check', command: 'echo test-v2' },
         new AbortController().signal
       )
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
+      return true;
+    });
+  });
+
+  it('enforces grant-scoped git write boundaries: isolated merge, CAS fast-forward update-ref, opt-in push, and refuses force/history rewrite/other branches (I26)', async () => {
+    const { baseDir, allowedRoot } = setupLocal();
+    const bareRemote = path.join(baseDir, 'remote.git');
+    fs.mkdirSync(bareRemote, { recursive: true });
+    execFileSync('git', ['init', '--bare', bareRemote]);
+
+    const repoDir = path.join(allowedRoot, 'repo-landing');
+    fs.mkdirSync(repoDir, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main', repoDir]);
+    execFileSync('git', ['-C', repoDir, 'config', 'user.email', 'test@example.com']);
+    execFileSync('git', ['-C', repoDir, 'config', 'user.name', 'Test User']);
+    execFileSync('git', ['-C', repoDir, 'remote', 'add', 'origin', bareRemote]);
+    fs.writeFileSync(path.join(repoDir, 'base.txt'), 'base\n', 'utf8');
+    execFileSync('git', ['-C', repoDir, 'add', '.']);
+    execFileSync('git', ['-C', repoDir, 'commit', '-m', 'init']);
+    execFileSync('git', ['-C', repoDir, 'push', '-u', 'origin', 'main']);
+    const baseSha = execFileSync('git', ['-C', repoDir, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim();
+
+    // Create a feature branch commit and a second unapproved branch.
+    execFileSync('git', ['-C', repoDir, 'checkout', '-b', 'other']);
+    const otherSha = execFileSync('git', ['-C', repoDir, 'rev-parse', 'refs/heads/other'], { encoding: 'utf8' }).trim();
+    execFileSync('git', ['-C', repoDir, 'checkout', '-b', 'feat-1', 'main']);
+    fs.writeFileSync(path.join(repoDir, 'feat.txt'), 'feat-1\n', 'utf8');
+    execFileSync('git', ['-C', repoDir, 'add', '.']);
+    execFileSync('git', ['-C', repoDir, 'commit', '-m', 'feat 1']);
+    const featSha = execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    execFileSync('git', ['-C', repoDir, 'checkout', 'main']);
+
+    // Create a detached merge worktree for testing merge/update-ref.
+    const service = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [allowedRoot] },
+    });
+
+    // Without any git write grant, merge, update-ref, and push are all refused.
+    const noGrantOpen = await service.open('iteration', { host: 'local', root: repoDir });
+    const addRes = await service.git('iteration', {
+      workspaceRef: noGrantOpen.workspaceRef,
+      args: ['worktree', 'add', '--detach', '.worktrees/merge-1', baseSha],
+    });
+    expect(addRes.exitCode).toBe(0);
+
+    await expect(
+      service.git('iteration', {
+        workspaceRef: noGrantOpen.workspaceRef,
+        cwd: '.worktrees/merge-1',
+        args: ['merge', '--no-ff', '--no-edit', featSha],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_write_not_granted');
+      return true;
+    });
+
+    // Approve startup scope grant with targetBranches=['main'] and allowPush omitted (default false).
+    const grantNoPush = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'iter-git-1',
+      host: 'local',
+      roots: [repoDir],
+      git: { targetBranches: ['main'] },
+    });
+    const opened = await service.open('iteration', {
+      host: 'local',
+      root: repoDir,
+      grantId: grantNoPush.grantId,
+    });
+
+    // Merge in repo root (user checkout) is strictly forbidden.
+    await expect(
+      service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        cwd: '.',
+        args: ['merge', '--no-ff', '--no-edit', featSha],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_merge_root_forbidden');
+      return true;
+    });
+
+    // Merge inside isolated worktree succeeds.
+    const mergeRes = await service.git('iteration', {
+      workspaceRef: opened.workspaceRef,
+      cwd: '.worktrees/merge-1',
+      args: ['merge', '--no-ff', '--no-edit', '-m', 'merge feat-1', featSha],
+    });
+    expect(mergeRes.exitCode).toBe(0);
+    const mergedSha = (
+      await service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        cwd: '.worktrees/merge-1',
+        args: ['rev-parse', 'HEAD'],
+      })
+    ).stdout.trim();
+
+    // Forbidden branch mutations via `git branch -f` / `-M` are rejected.
+    for (const badBranchArgs of [
+      ['branch', '-f', 'main', mergedSha],
+      ['branch', '-M', 'other', 'main'],
+    ]) {
+      await expect(
+        service.git('iteration', { workspaceRef: opened.workspaceRef, args: badBranchArgs })
+      ).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_flag_forbidden');
+        return true;
+      });
+    }
+
+    // update-ref without CAS old-oid is refused.
+    await expect(
+      service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        args: ['update-ref', 'refs/heads/main', mergedSha],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_cas_required');
+      return true;
+    });
+
+    // update-ref on unapproved branch is refused.
+    await expect(
+      service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        args: ['update-ref', 'refs/heads/other', mergedSha, otherSha],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_ref_not_granted');
+      return true;
+    });
+
+    // update-ref delete is refused.
+    await expect(
+      service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        args: ['update-ref', '-d', 'refs/heads/main', baseSha],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_flag_forbidden');
+      return true;
+    });
+
+    // update-ref CAS fast-forward on approved branch succeeds.
+    const updRes = await service.git('iteration', {
+      workspaceRef: opened.workspaceRef,
+      args: ['update-ref', 'refs/heads/main', mergedSha, baseSha],
+    });
+    expect(updRes.exitCode).toBe(0);
+    expect(
+      execFileSync('git', ['-C', repoDir, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()
+    ).toBe(mergedSha);
+
+    // update-ref attempting history rewind (mergedSha -> baseSha) is refused.
+    await expect(
+      service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        args: ['update-ref', 'refs/heads/main', baseSha, mergedSha],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_history_rewrite_forbidden');
+      return true;
+    });
+
+    // Push is refused by default when allowPush is not approved.
+    await expect(
+      service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        args: ['push', 'origin', 'refs/heads/main:refs/heads/main'],
+      })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_push_not_granted');
+      return true;
+    });
+
+    // Grant with allowPush=true permits non-force push to approved remote & branch, while still blocking force/delete/other.
+    const grantPush = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'iter-git-push',
+      host: 'local',
+      roots: [repoDir],
+      git: { targetBranches: ['main'], allowPush: true, pushRemotes: ['origin'] },
+    });
+    const openedPush = await service.open('iteration', {
+      host: 'local',
+      root: repoDir,
+      grantId: grantPush.grantId,
+    });
+
+    for (const [args, reason] of [
+      [['push', '--force', 'origin', 'main'], 'git_flag_forbidden'],
+      [['push', '-f', 'origin', 'main'], 'git_flag_forbidden'],
+      [['push', 'origin', '+refs/heads/main:refs/heads/main'], 'git_force_push_forbidden'],
+      [['push', 'origin', ':main'], 'git_force_push_forbidden'],
+      [['push', 'origin', 'other'], 'git_ref_not_granted'],
+      [['push', 'upstream', 'main'], 'git_remote_not_granted'],
+    ] as const) {
+      await expect(
+        service.git('iteration', { workspaceRef: openedPush.workspaceRef, args: [...args] })
+      ).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, reason);
+        return true;
+      });
+    }
+
+    const pushRes = await service.git('iteration', {
+      workspaceRef: openedPush.workspaceRef,
+      args: ['push', 'origin', 'refs/heads/main:refs/heads/main'],
+    });
+    expect(pushRes.exitCode).toBe(0);
+    expect(
+      execFileSync('git', ['--git-dir', bareRemote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()
+    ).toBe(mergedSha);
+
+    // Revoking the grant immediately blocks further git writes.
+    service.revokeGrant(grantPush.grantId);
+    await expect(
+      service.git('iteration', {
+        workspaceRef: openedPush.workspaceRef,
+        args: ['push', 'origin', 'refs/heads/main:refs/heads/main'],
+      })
     ).rejects.toSatisfy((e) => {
       expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
       return true;

@@ -4,12 +4,11 @@
  * Runs the real fleetherd Daemon + compiled `plugins/iteration/bin/iteration` +
  * real `fleetherd mcp` + scripted fake ACP agent in an isolated temp config dir.
  *
- * Prerequisites (build locally for host arch — never offload cross-arch):
- *   OFFLOAD=0 node plugins/iteration/build.mjs --native
- *
- * Run locally (OFFLOAD=0 required so native binary arch matches):
- *   OFFLOAD=0 npx vitest run test/gateway-plugins/iteration-integration.test.ts
+ * Run directly on either local or remote offload hosts (builds the native binary
+ * on demand when missing, stale, or compiled for another architecture):
+ *   npx vitest run test/gateway-plugins/iteration-integration.test.ts
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -204,9 +203,16 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
     expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
 
     // Verify B14 immediate tool revocation on T1.
-    const traceAfterT1 = h.readTrace();
-    const t1Listed = traceAfterT1.find((e) => e.event === 'mcp_tools_listed');
-    const t1After = traceAfterT1.find((e) => e.event === 'mcp_tools_after_submit');
+    const t1After = await waitFor(
+      () => h.readTrace().find((e) => e.event === 'mcp_tools_after_submit') ?? false,
+      {
+        timeoutMs: 10_000,
+        intervalMs: 50,
+        label: 'T1 mcp_tools_after_submit trace',
+        diagnose: () => JSON.stringify({ trace: h.readTrace() }),
+      }
+    );
+    const t1Listed = h.readTrace().find((e) => e.event === 'mcp_tools_listed');
     expect(t1Listed?.toolNames).toContain('iteration_submit_result');
     expect(t1After?.toolNames).not.toContain('iteration_submit_result');
 
@@ -526,4 +532,230 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
     expect(trace.some((e) => e.event === 'quota_exhausted' && String(e.message).includes('429'))).toBe(true);
     expect(trace.some((e) => e.event === 'crashing')).toBe(true);
   });
+
+  it('runs two tasks in a real git repo from dispatch to pre-merge checks and atomic landing with 0 clicks and untouched user checkout (I26)', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a'],
+      initialScenario: {
+        rules: [
+          {
+            id: 'land-t1',
+            promptIncludes: 'Task: T1',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T1 committed outputs/t1.txt',
+              writeFiles: {
+                'outputs/t1.txt': 'landed-from-T1\n',
+              },
+              gitCommitMessage: 'feat: T1 output',
+              artifacts: [
+                {
+                  kind: 'file',
+                  title: 'T1 Output',
+                  relPath: 'outputs/t1.txt',
+                },
+              ],
+            },
+          },
+          {
+            id: 'land-t2',
+            promptIncludes: 'Task: T2',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T2 committed outputs/t2.txt',
+              writeFiles: {
+                'outputs/t2.txt': 'landed-from-T2\n',
+              },
+              gitCommitMessage: 'feat: T2 output',
+              artifacts: [
+                {
+                  kind: 'file',
+                  title: 'T2 Output',
+                  relPath: 'outputs/t2.txt',
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    const repoDir = path.join(h.workDir, 'repo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const git = (...args: string[]): string =>
+      execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: 'pipe' }).trim();
+
+    // Initialize real git repo on branch main with a dirty uncommitted user file.
+    git('init', '-b', 'main');
+    git('config', 'user.email', 'owner@example.com');
+    git('config', 'user.name', 'Repo Owner');
+    fs.writeFileSync(path.join(repoDir, 'shared.txt'), 'base-line\n', 'utf8');
+    git('add', 'shared.txt');
+    git('commit', '-m', 'init');
+    fs.writeFileSync(path.join(repoDir, 'shared.txt'), 'user-uncommitted-edit\n', 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'scratch.txt'), 'untracked-user-note\n', 'utf8');
+
+    const iterationId = 'iter-i26-landing';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'Two-task real git landing',
+      direction: 'Dispatch two tasks in isolated worktrees, run pre-merge checks, and land onto main',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Write T1 output',
+          description: 'Commit outputs/t1.txt in isolated worktree.',
+          acceptanceCriteria: 'outputs/t1.txt landed on main.',
+        },
+        {
+          id: 'T2',
+          title: 'Write T2 output',
+          description: 'Commit outputs/t2.txt in isolated worktree.',
+          acceptanceCriteria: 'outputs/t2.txt landed on main.',
+        },
+      ],
+      edges: [{ taskId: 'T2', dependsOnTaskId: 'T1' }],
+    });
+
+    const proposed = await h.callIteration<{ version: { versionNo: number }; requiresHuman: boolean }>(
+      'iteration.plan.propose',
+      { iterationId, createdBy: 'owner-1', eventId: 'evt-i26-propose' }
+    );
+    if (proposed.requiresHuman) {
+      await h.callIteration('iteration.plan.approve', {
+        iterationId,
+        versionNo: proposed.version.versionNo,
+        humanActor: 'owner-1',
+        eventId: 'evt-i26-approve',
+      });
+    }
+
+    // Approve ONE startup grant including approved commands and target branch `main`.
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [repoDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+      commands: {
+        prepare: ['echo prep-ok'],
+        check: ['test -f shared.txt'],
+        post: ['echo post-ok'],
+      },
+      git: {
+        targetBranches: ['main'],
+      },
+    });
+    const cardsAfterStartup = h.platform().cards.length;
+
+    await h.callIteration('iteration.landing.config.set', {
+      iterationId,
+      host: 'local',
+      repoRoot: repoDir,
+      targetRef: 'main',
+      grantId: grant.grantId,
+      prepareCommands: ['echo prep-ok'],
+      checkCommands: ['test -f shared.txt'],
+      postCommands: ['echo post-ok'],
+    });
+    await h.callIteration('iteration.verification.policy.set', {
+      iterationId,
+      mode: 'none',
+      actor: 'human:owner-1',
+      eventId: 'evt-i26-vpol',
+    });
+    await h.callIteration('iteration.acceptance.policy.set', {
+      iterationId,
+      mode: 'auto',
+      actor: 'human:owner-1',
+      eventId: 'evt-i26-policy',
+    });
+
+    for (const taskId of ['T1', 'T2'] as const) {
+      const wt = await h.callIteration<{ worktreeAbs: string }>('iteration.worktree.create', {
+        iterationId,
+        taskId,
+        attemptNo: 1,
+        host: 'local',
+        repoRoot: repoDir,
+        baseRef: 'main',
+      });
+      expect(wt.worktreeAbs).toContain('.worktrees');
+
+      const started = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+        iterationId,
+        taskId,
+        agentId: 'worker-a',
+        cwd: wt.worktreeAbs,
+        grantId: grant.grantId,
+        scopeId: iterationId,
+        purpose: 'work',
+      });
+
+      await waitFor(
+        async () => {
+          const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+            iterationId,
+            taskId,
+            attemptNo: started.session.attemptNo,
+          });
+          return s.state === 'succeeded' ? s : false;
+        },
+        {
+          timeoutMs: 20_000,
+          intervalMs: 100,
+          label: `${taskId} attempt succeeded`,
+          diagnose: () => JSON.stringify({ trace: h.readTrace(), cards: h.platform().cards }),
+        }
+      );
+
+      await h.callIteration('iteration.verification.start', {
+        iterationId,
+        taskId,
+      });
+      const acc = await waitFor(
+        async () => {
+          try {
+            const rec = await h.callIteration<{ status: string }>('iteration.acceptance.get', {
+              iterationId,
+              taskId,
+            });
+            return rec.status === 'accepted' ? rec : false;
+          } catch {
+            return false;
+          }
+        },
+        {
+          timeoutMs: 15_000,
+          intervalMs: 100,
+          label: `${taskId} auto-landed and accepted`,
+        }
+      );
+      expect(acc.status).toBe('accepted');
+    }
+
+    // 0 confirmation cards after startup approval.
+    expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
+
+    // Both commits landed on refs/heads/main.
+    expect(git('show', 'refs/heads/main:outputs/t1.txt')).toBe('landed-from-T1');
+    expect(git('show', 'refs/heads/main:outputs/t2.txt')).toBe('landed-from-T2');
+
+    // User's checkout directory and uncommitted changes remain untouched.
+    expect(fs.readFileSync(path.join(repoDir, 'shared.txt'), 'utf8')).toBe('user-uncommitted-edit\n');
+    expect(fs.readFileSync(path.join(repoDir, 'scratch.txt'), 'utf8')).toBe('untracked-user-note\n');
+
+    // Landing audit records show both tasks landed and no leftover merge worktrees.
+    const landed = await h.callIteration<{ runs: Array<{ taskId: string; state: string }> }>(
+      'iteration.landing.list',
+      { iterationId }
+    );
+    expect(landed.runs.filter((r) => r.state === 'landed').map((r) => r.taskId).sort()).toEqual(['T1', 'T2']);
+    const wtDir = path.join(repoDir, '.worktrees');
+    const leftoverMerge = fs.existsSync(wtDir)
+      ? fs.readdirSync(wtDir).filter((name) => name.startsWith('iter-merge-'))
+      : [];
+    expect(leftoverMerge).toEqual([]);
+  }, 60_000);
 });

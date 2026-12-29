@@ -17,6 +17,12 @@ import {
 } from './types.js';
 import { createGatewayPluginsView } from './view.js';
 import { createGatewayPluginViewEditor } from './view-host.js';
+import {
+  CMD_GATEWAY_PLUGINS_OPEN_VIEW,
+  PluginViewPlacementController,
+  pluginViewPanelId,
+  type OpenPluginViewRequest,
+} from './view-placement.js';
 
 export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}): WebuiPlugin {
   return definePlugin({
@@ -24,20 +30,36 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
     activate(ctx: PluginContext): void {
       const store = new GatewayPluginsStore(ctx, deps);
       ctx.subscriptions.add(store);
+      const doc = deps.doc ?? document;
+      const win = deps.win ?? window;
+      const ownedPlacement = !deps.placement && deps.dock ? new PluginViewPlacementController(deps.dock, doc, win) : null;
+      const placement = deps.placement ?? ownedPlacement ?? undefined;
+      if (ownedPlacement) ctx.subscriptions.add(ownedPlacement);
+      if (placement && deps.overlays) {
+        ctx.subscriptions.add(deps.overlays.registerFallback(() => placement.exitFullscreen()));
+      }
+      if (placement) {
+        ctx.subscriptions.add(
+          ctx.events.on('topic.active', ({ id }) => {
+            if (id) placement.syncActiveTopic(id);
+          }),
+        );
+      }
+      const effectiveDeps: GatewayPluginsPluginDeps = placement ? { ...deps, placement } : deps;
 
       ctx.views.register({
         id: GATEWAY_PLUGINS_VIEW_ID,
         title: () => tr('gwPlugins.title'),
         icon: 'plug',
         part: 'sidebar',
-        component: () => createGatewayPluginsView(ctx, store, deps),
+        component: () => createGatewayPluginsView(ctx, store, effectiveDeps),
       });
 
       if (!deps.shellState) {
         let activityHandle: { dispose(): void } | null = null;
         const localShellState = new GatewayPluginsShellState();
         ctx.subscriptions.add(localShellState);
-        ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, localShellState, deps));
+        ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, localShellState, effectiveDeps));
         const syncActivity = (): void => {
           localShellState.setPlugins(store.plugins());
           const has = store.plugins().length > 0;
@@ -72,7 +94,7 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
           const parsed = parseGatewayPluginEditorInput(input);
           return parsed?.name ?? parsed?.id ?? tr('gwPlugins.title');
         },
-        component: () => createGatewayPluginEditor(store, deps, ctx),
+        component: () => createGatewayPluginEditor(store, effectiveDeps, ctx),
       });
 
       ctx.editors.register({
@@ -81,13 +103,30 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
           const parsed = parseGatewayPluginViewEditorInput(input);
           return parsed?.title ?? parsed?.view ?? tr('gwPlugins.title');
         },
-        component: () => createGatewayPluginViewEditor(ctx, store, deps),
+        component: () => createGatewayPluginViewEditor(ctx, store, effectiveDeps),
       });
 
       ctx.commands.register(
         CMD_GATEWAY_PLUGINS_REFRESH,
         () => store.refreshList(),
         { title: tr('gwPlugins.refresh') },
+      );
+
+      ctx.commands.register(
+        CMD_GATEWAY_PLUGINS_OPEN_VIEW,
+        (raw: unknown) => {
+          const parsed = parseGatewayPluginViewEditorInput(raw);
+          if (!parsed) return undefined;
+          const mode =
+            raw && typeof raw === 'object' && typeof (raw as { mode?: unknown }).mode === 'string'
+              ? ((raw as { mode: OpenPluginViewRequest['mode'] }).mode)
+              : undefined;
+          const req: OpenPluginViewRequest = { ...parsed, ...(mode ? { mode } : {}) };
+          if (placement) return placement.openView(req);
+          ctx.editors.open(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, parsed, { id: pluginViewPanelId(parsed) });
+          return undefined;
+        },
+        { title: tr('gwPlugins.viewOpen') },
       );
     },
   });

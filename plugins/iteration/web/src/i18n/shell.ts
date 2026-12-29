@@ -1,0 +1,38 @@
+import { registerMessages } from '../core/i18n.js';
+
+registerMessages('shell', {
+  en: {
+    loading: 'Loading…',
+    refresh: 'Refresh',
+    retry: 'Retry',
+    backToList: 'Iterations',
+    syncError: 'Connection lost while syncing updates. Click Retry to refresh.',
+    loadError: 'Failed to load data: {message}',
+    statusDraft: 'Draft',
+    statusRunning: 'Running',
+    statusPausedScheduling: 'Paused (draining)',
+    statusPausedImmediate: 'Paused',
+    statusCompleted: 'Completed',
+    statusTerminated: 'Terminated',
+    usageManager: 'Mgr {value}',
+    usageWorker: 'Exec {value}',
+    tokensUnit: '{count} tokens',
+  },
+  'zh-CN': {
+    loading: '加载中…',
+    refresh: '刷新',
+    retry: '重试',
+    backToList: '返回列表',
+    syncError: '连接中断，未能补齐最新状态，请点击重试刷新。',
+    loadError: '加载失败：{message}',
+    statusDraft: '草稿',
+    statusRunning: '运行中',
+    statusPausedScheduling: '已暂停调度',
+    statusPausedImmediate: '已立即暂停',
+    statusCompleted: '已完成',
+    statusTerminated: '已终止',
+    usageManager: '主 {value}',
+    usageWorker: '执行 {value}',
+    tokensUnit: '{count} tokens',
+  },
+});

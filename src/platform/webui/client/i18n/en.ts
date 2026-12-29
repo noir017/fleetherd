@@ -708,6 +708,7 @@ export const en = {
   'gwPlugins.entryUnavailable': 'This plugin entry is no longer available.',
   'gwPlugins.entryActionFailed': 'Plugin action failed: {error}',
   'gwPlugins.entryActionFailedGeneric': 'Plugin action could not be completed.',
+  'gwPlugins.viewOpen': 'Open',
   'topic.managed.pause': 'Pause',
   'topic.managed.resume': 'Resume',
   'topic.managed.takeover': 'Take over',

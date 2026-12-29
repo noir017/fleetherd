@@ -709,6 +709,7 @@ export const zhCN = {
   'gwPlugins.entryUnavailable': '该插件入口已不可用。',
   'gwPlugins.entryActionFailed': '插件动作执行失败：{error}',
   'gwPlugins.entryActionFailedGeneric': '未能完成该插件动作。',
+  'gwPlugins.viewOpen': '打开',
   'topic.managed.pause': '暂停',
   'topic.managed.resume': '恢复',
   'topic.managed.takeover': '接管',

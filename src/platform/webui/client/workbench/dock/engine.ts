@@ -343,6 +343,10 @@ export class DynamicDockEngine implements DockEngine {
     return this._maximizedGroup !== undefined;
   }
 
+  getMaximizedGroup(): string | undefined {
+    return this._maximizedGroup;
+  }
+
   registerComponent(name: string, factory: () => PanelComponent): Disposable {
     if (this._factories.has(name)) {
       throw new Error(`Dock component already registered: ${name}`);
