@@ -124,6 +124,7 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 func (a *App) onVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) {
 	a.onVerificationFailedForRecovery(ctx, ev)
 	a.onVerificationPassedForAcceptance(ctx, ev)
+	a.onVerificationRejectedForRework(ctx, ev)
 }
 
 func (a *App) handleC4aSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {

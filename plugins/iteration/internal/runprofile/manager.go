@@ -1,0 +1,1158 @@
+package runprofile
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/planner"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
+
+type Dependencies struct {
+	Store    *store.Store
+	Limits   LimitsService
+	Waker    SchedulerWaker
+	Planner  PlannerCaller
+	Triggers TriggerCanceler
+	Now      func() time.Time
+}
+
+type Manager struct {
+	store    *store.Store
+	limits   LimitsService
+	waker    SchedulerWaker
+	planner  PlannerCaller
+	triggers TriggerCanceler
+	nowFn    func() time.Time
+
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func NewManager(deps Dependencies) *Manager {
+	nowFn := deps.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return &Manager{
+		store:    deps.Store,
+		limits:   deps.Limits,
+		waker:    deps.Waker,
+		planner:  deps.Planner,
+		triggers: deps.Triggers,
+		nowFn:    nowFn,
+		locks:    make(map[string]*sync.Mutex),
+	}
+}
+
+func (m *Manager) now() time.Time {
+	return m.nowFn().UTC()
+}
+
+func (m *Manager) lockIteration(iterID string) func() {
+	m.mu.Lock()
+	l, ok := m.locks[iterID]
+	if !ok {
+		l = &sync.Mutex{}
+		m.locks[iterID] = l
+	}
+	m.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+// ListPresets returns the four pre-filled templates with their editable fields.
+func (m *Manager) ListPresets() []PresetTemplate {
+	return ListPresets()
+}
+
+// ApplyPreset populates an iteration's three composable groups from a preset template,
+// applies any field-level overrides, and persists the result.
+func (m *Manager) ApplyPreset(ctx context.Context, iterationID string, presetID PresetID, overrides *ProfileOverrides) (RunProfile, error) {
+	profile, err := BuildProfileFromPreset(iterationID, presetID)
+	if err != nil {
+		return RunProfile{}, err
+	}
+	if overrides != nil {
+		if overrides.Sources != nil {
+			profile.Sources = *overrides.Sources
+		}
+		if overrides.Stop != nil {
+			profile.Stop = *overrides.Stop
+		}
+		if overrides.Limits != nil {
+			lim := *overrides.Limits
+			lim.IterationID = profile.IterationID
+			profile.Limits = lim
+		}
+	}
+	return m.SetProfile(ctx, profile)
+}
+
+// SetProfile validates and persists the three composable groups (Sources, Stop, Limits)
+// and synchronizes the underlying limits and manager configs.
+func (m *Manager) SetProfile(ctx context.Context, profile RunProfile) (RunProfile, error) {
+	iterID := strings.TrimSpace(profile.IterationID)
+	if iterID == "" {
+		return RunProfile{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	unlock := m.lockIteration(iterID)
+	defer unlock()
+
+	it, err := m.store.GetIteration(ctx, iterID)
+	if err != nil {
+		return RunProfile{}, err
+	}
+	profile.IterationID = iterID
+	profile = NormalizeProfile(profile)
+
+	if issues := ValidateProfile(profile, it.Direction); len(issues) > 0 {
+		return RunProfile{}, fmt.Errorf("%w: %s", ErrInvalidInput, issues[0].Message)
+	}
+
+	srcBytes, err := json.Marshal(profile.Sources)
+	if err != nil {
+		return RunProfile{}, fmt.Errorf("marshal sources: %w", err)
+	}
+	stopBytes, err := json.Marshal(profile.Stop)
+	if err != nil {
+		return RunProfile{}, fmt.Errorf("marshal stop: %w", err)
+	}
+
+	if _, err := m.store.SaveRunProfile(ctx, store.RunProfileRecord{
+		IterationID: iterID,
+		PresetID:    string(profile.PresetID),
+		SourcesJSON: string(srcBytes),
+		StopJSON:    string(stopBytes),
+	}); err != nil {
+		return RunProfile{}, err
+	}
+
+	if m.limits != nil {
+		limCfg := profile.Limits
+		limCfg.IterationID = iterID
+		savedLim, err := m.limits.SetConfig(ctx, limCfg)
+		if err != nil {
+			return RunProfile{}, err
+		}
+		profile.Limits = savedLim
+	}
+
+	if err := m.syncManagerConfig(ctx, it, profile); err != nil {
+		return RunProfile{}, err
+	}
+
+	return m.getProfileLocked(ctx, iterID)
+}
+
+func (m *Manager) syncManagerConfig(ctx context.Context, it domain.Iteration, profile RunProfile) error {
+	existing, ok, err := m.store.GetManagerConfig(ctx, it.ID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		existing = store.ManagerConfig{IterationID: it.ID}
+	}
+	existing.IterationID = it.ID
+	existing.GoalEnabled = profile.Sources.GoalDecompose || profile.Stop.WhenGoalAchieved
+	if strings.TrimSpace(profile.Sources.GoalCriteria) != "" {
+		existing.GoalCriteria = strings.TrimSpace(profile.Sources.GoalCriteria)
+	}
+	existing.ExploreEnabled = profile.Sources.Explore
+	if profile.Sources.ExploreMinReadyTasks > 0 {
+		existing.ExploreMinReadyTasks = profile.Sources.ExploreMinReadyTasks
+	}
+	if profile.Sources.ExploreBatchSize > 0 {
+		existing.ExploreBatchSize = profile.Sources.ExploreBatchSize
+	}
+	if strings.TrimSpace(it.Direction) != "" && strings.TrimSpace(existing.ExploreDirection) == "" {
+		existing.ExploreDirection = strings.TrimSpace(it.Direction)
+	}
+	if profile.Sources.ExploreAllowedScopes != nil {
+		existing.ExploreAllowedScopes = append([]string(nil), profile.Sources.ExploreAllowedScopes...)
+	}
+	if profile.Sources.ExploreForbiddenScopes != nil {
+		existing.ExploreForbiddenScopes = append([]string(nil), profile.Sources.ExploreForbiddenScopes...)
+	}
+	if strings.TrimSpace(profile.Limits.Timezone) != "" {
+		existing.Timezone = strings.TrimSpace(profile.Limits.Timezone)
+	}
+	_, err = m.store.UpsertManagerConfig(ctx, existing)
+	return err
+}
+
+// GetProfile loads the composable RunProfile for an iteration.
+func (m *Manager) GetProfile(ctx context.Context, iterationID string) (RunProfile, error) {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" {
+		return RunProfile{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	return m.getProfileLocked(ctx, iterID)
+}
+
+func (m *Manager) getProfileLocked(ctx context.Context, iterID string) (RunProfile, error) {
+	if _, err := m.store.GetIteration(ctx, iterID); err != nil {
+		return RunProfile{}, err
+	}
+	rec, exists, err := m.store.GetRunProfile(ctx, iterID)
+	if err != nil {
+		return RunProfile{}, err
+	}
+	var profile RunProfile
+	if !exists || (strings.TrimSpace(rec.SourcesJSON) == "{}" && strings.TrimSpace(rec.StopJSON) == "{}") {
+		profile = DefaultProfile(iterID)
+	} else {
+		profile = RunProfile{
+			IterationID: iterID,
+			PresetID:    PresetID(rec.PresetID),
+		}
+		if err := json.Unmarshal([]byte(rec.SourcesJSON), &profile.Sources); err != nil {
+			return RunProfile{}, fmt.Errorf("decode sources_json: %w", err)
+		}
+		if err := json.Unmarshal([]byte(rec.StopJSON), &profile.Stop); err != nil {
+			return RunProfile{}, fmt.Errorf("decode stop_json: %w", err)
+		}
+	}
+	if m.limits != nil {
+		if limCfg, lErr := m.limits.GetConfig(ctx, iterID); lErr == nil {
+			profile.Limits = limCfg
+		}
+	}
+	profile = NormalizeProfile(profile)
+	return profile, nil
+}
+
+// ValidateBeforeStart verifies all pre-start requirements (including conditional manager role requirement)
+// before an iteration transitions to running.
+func (m *Manager) ValidateBeforeStart(ctx context.Context, iterationID string) (StartValidationResult, error) {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" {
+		return StartValidationResult{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	it, err := m.store.GetIteration(ctx, iterID)
+	if err != nil {
+		return StartValidationResult{}, err
+	}
+	profile, err := m.getProfileLocked(ctx, iterID)
+	if err != nil {
+		return StartValidationResult{}, err
+	}
+	mgrReq := ComputeManagerRequirement(profile)
+	res := StartValidationResult{
+		IterationID:        iterID,
+		ManagerRequirement: mgrReq,
+	}
+
+	// 1. Structural profile checks (sources, stop, direction, limits).
+	res.Issues = append(res.Issues, ValidateProfile(profile, it.Direction)...)
+
+	// 2. Role candidate checks (worker always required; reviewer if verification != none; manager ONLY when needed).
+	cands, err := m.store.ListRoleCandidates(ctx, iterID)
+	if err != nil {
+		return StartValidationResult{}, err
+	}
+	var roleCfg roles.Config
+	for _, c := range cands {
+		switch c.Role {
+		case domain.RoleManager:
+			roleCfg.Manager = append(roleCfg.Manager, c)
+		case domain.RoleWorker:
+			roleCfg.Worker = append(roleCfg.Worker, c)
+		case domain.RoleReviewer:
+			roleCfg.Reviewer = append(roleCfg.Reviewer, c)
+		}
+	}
+	if len(roleCfg.Worker) == 0 {
+		res.Issues = append(res.Issues, ValidationIssue{
+			Code:    "missing_worker_role",
+			Field:   "roles.worker",
+			Message: "启动前必须至少配置 1 个执行智能体（worker）候选。",
+		})
+	}
+	if it.VerificationMode != domain.VerifyNone && len(roleCfg.Reviewer) == 0 {
+		res.Issues = append(res.Issues, ValidationIssue{
+			Code:    "missing_reviewer_role",
+			Field:   "roles.reviewer",
+			Message: fmt.Sprintf("当前验收模式为 %s，启动前必须至少配置 1 个验收智能体（reviewer）候选。", it.VerificationMode),
+		})
+	}
+	if mgrReq.Required && len(roleCfg.Manager) == 0 {
+		res.Issues = append(res.Issues, ValidationIssue{
+			Code:    "missing_manager_role",
+			Field:   "roles.manager",
+			Message: mgrReq.Message,
+		})
+	}
+	if err := roles.ValidateConfig(roleCfg, roles.Requirements{
+		VerificationMode: it.VerificationMode,
+		NeedsManager:     mgrReq.Required,
+	}); err != nil && len(res.Issues) == 0 {
+		res.Issues = append(res.Issues, ValidationIssue{
+			Code:    "invalid_role_config",
+			Field:   "roles",
+			Message: err.Error(),
+		})
+	}
+
+	res.Valid = len(res.Issues) == 0
+	return res, nil
+}
+
+// StartIteration runs ValidateBeforeStart and refuses to start if any requirement (such as a needed manager)
+// is missing. When valid, it transitions draft -> running and runs an initial Evaluate pass.
+func (m *Manager) StartIteration(ctx context.Context, req StartRequest) (StartResult, error) {
+	iterID := strings.TrimSpace(req.IterationID)
+	if iterID == "" {
+		return StartResult{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	actor := strings.TrimSpace(req.Actor)
+	if actor == "" {
+		actor = "human:operator"
+	}
+
+	unlock := m.lockIteration(iterID)
+	defer unlock()
+
+	it, err := m.store.GetIteration(ctx, iterID)
+	if err != nil {
+		return StartResult{}, err
+	}
+	if it.Status == domain.IterationTerminated {
+		return StartResult{}, fmt.Errorf("%w: cannot start terminated iteration %s", ErrIterationTerminated, iterID)
+	}
+	if it.Status != domain.IterationDraft && it.Status != domain.IterationRunning {
+		return StartResult{}, fmt.Errorf("%w: cannot start iteration %s from status %s", ErrInvalidTransition, iterID, it.Status)
+	}
+
+	val, err := m.ValidateBeforeStart(ctx, iterID)
+	if err != nil {
+		return StartResult{}, err
+	}
+	if !val.Valid {
+		for _, iss := range val.Issues {
+			if iss.Code == "missing_manager_role" {
+				return StartResult{
+					IterationID: iterID,
+					Status:      it.Status,
+					Validation:  val,
+				}, fmt.Errorf("%w: %s", ErrManagerRequired, iss.Message)
+			}
+		}
+		return StartResult{
+			IterationID: iterID,
+			Status:      it.Status,
+			Validation:  val,
+		}, fmt.Errorf("%w: %s", ErrStartValidationFailed, val.Issues[0].Message)
+	}
+
+	if it.Status == domain.IterationDraft {
+		updated, err := m.store.UpdateIterationStatus(ctx, iterID, it.Version, domain.IterationRunning, fmt.Sprintf("ev-start:%s:%d", iterID, m.now().UnixMilli()), actor)
+		if err != nil {
+			return StartResult{}, err
+		}
+		it = updated
+	}
+
+	evalRes, err := m.evaluateLocked(ctx, iterID, "iteration_started")
+	if err != nil {
+		return StartResult{
+			IterationID: iterID,
+			Status:      it.Status,
+			Validation:  val,
+		}, err
+	}
+	return StartResult{
+		IterationID: iterID,
+		Status:      evalRes.IterationStatus,
+		Validation:  val,
+		Evaluation:  &evalRes,
+	}, nil
+}
+
+// Evaluate inspects the iteration's current tasks, limits, goal state, and exploration state,
+// and advances it according to its three composable groups (never switching on PresetID).
+func (m *Manager) Evaluate(ctx context.Context, iterationID string, reason string) (EvaluateResult, error) {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" {
+		return EvaluateResult{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "evaluate"
+	}
+	unlock := m.lockIteration(iterID)
+	defer unlock()
+	return m.evaluateLocked(ctx, iterID, reason)
+}
+
+func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason string) (EvaluateResult, error) {
+	now := m.now()
+	nowMs := now.UnixMilli()
+
+	it, err := m.store.GetIteration(ctx, iterID)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	res := EvaluateResult{
+		IterationID:     iterID,
+		IterationStatus: it.Status,
+	}
+
+	switch it.Status {
+	case domain.IterationDraft:
+		res.RuntimeState = StateIdle
+		return res, nil
+	case domain.IterationTerminated:
+		res.RuntimeState = StateTerminated
+		return res, nil
+	case domain.IterationPausedScheduling, domain.IterationPausedImmediate:
+		res.RuntimeState = StatePausedHuman
+		res.WaitReason = "paused_by_human:" + string(it.Status)
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		return res, nil
+	case domain.IterationCompleted:
+		res.RuntimeState = StateCompleted
+		res.Completed = true
+		res.AlreadyCompleted = true
+		if sumRec, ok, sErr := m.store.GetActiveCompletionSummary(ctx, iterID); sErr == nil && ok {
+			res.Summary = decodeCompletionSummary(sumRec)
+		}
+		return res, nil
+	}
+
+	profile, err := m.getProfileLocked(ctx, iterID)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	profileRec, _, _ := m.store.GetRunProfile(ctx, iterID)
+
+	tasks, err := m.store.ListTasks(ctx, iterID)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	edges, err := m.store.ListEdges(ctx, iterID)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+
+	counts := classifyTasks(tasks, edges)
+
+	var limStatus limits.Status
+	limAllowed := true
+	if m.limits != nil {
+		if st, lErr := m.limits.Status(ctx, iterID); lErr == nil {
+			limStatus = st
+			limAllowed = st.Allowed
+		}
+	}
+
+	mgrSess, mgrErr := m.store.GetManagerSession(ctx, iterID)
+	hasMgrSess := mgrErr == nil
+
+	// 1. In-flight tasks present: never stop mid-flight (natural drain).
+	if counts.inFlight > 0 {
+		res.RuntimeState = StateActive
+		// While active, if autonomous exploration is enabled and ready count is low, top up queue.
+		if profile.Sources.Explore && limAllowed && !isExploreExhausted(profile, hasMgrSess, mgrSess) &&
+			counts.ready < profile.Sources.ExploreMinReadyTasks && m.planner != nil {
+			tr, tErr := m.planner.TriggerExplore(ctx, planner.TriggerRequest{
+				IterationID: iterID,
+				Reason:      "explore_low_ready:" + reason,
+			})
+			if tErr == nil {
+				res.ManagerInvoked = tr.Invoked
+				res.ManagerRunKind = tr.RunKind
+				res.ManagerSkipReason = tr.SkipReason
+			}
+		}
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), "", 0, nowMs)
+		return res, nil
+	}
+
+	// 2. Hard terminal limits reached (deadline_reached / task_limit_reached) with 0 in-flight: natural stop.
+	if profile.Stop.WhenLimitsReached && isTerminalLimitBlock(limStatus.BlockCode) {
+		return m.completeIterationLocked(ctx, it, profile, tasks, limStatus.BlockCode, limStatus.BlockReason, nowMs)
+	}
+
+	// 3. Goal already verified as achieved with 0 in-flight: natural stop.
+	if profile.Stop.WhenGoalAchieved && hasMgrSess && mgrSess.GoalAchieved {
+		return m.completeIterationLocked(ctx, it, profile, tasks, StopReasonGoalAchieved, mgrSess.GoalSummary, nowMs)
+	}
+
+	// 4. Ready tasks available: dispatch via scheduler (or wait if temporary limit like outside_time_window / daily_token_limit).
+	if counts.ready > 0 {
+		if !limAllowed {
+			res.RuntimeState = StateWaitingLimit
+			res.WaitReason = limStatus.BlockCode
+			res.NextWakeAt = limStatus.NextRunnableAt
+			_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+			return res, nil
+		}
+		if m.waker != nil {
+			wakeRes, wErr := m.waker.Wake(ctx, scheduler.WakeRequest{
+				IterationID: iterID,
+				Reason:      "runprofile:" + reason,
+				Actor:       "plugin:iteration",
+			})
+			if wErr != nil {
+				return EvaluateResult{}, wErr
+			}
+			res.DispatchedCount = len(wakeRes.Dispatched)
+			if len(wakeRes.Dispatched) == 0 && len(wakeRes.Blocked) > 0 {
+				blk := wakeRes.Blocked[0]
+				if blk.Scope == scheduler.GateScopeIteration && blk.Code != "" {
+					if profile.Stop.WhenLimitsReached && isTerminalLimitBlock(blk.Code) {
+						return m.completeIterationLocked(ctx, it, profile, tasks, blk.Code, blk.Reason, nowMs)
+					}
+					res.RuntimeState = StateWaitingLimit
+					res.WaitReason = blk.Code
+					_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+					return res, nil
+				}
+			}
+		}
+		// If exploration is enabled and ready count after dispatch is still below threshold, trigger explore.
+		remainingReady := counts.ready - res.DispatchedCount
+		if remainingReady < 0 {
+			remainingReady = 0
+		}
+		if profile.Sources.Explore && limAllowed && !isExploreExhausted(profile, hasMgrSess, mgrSess) &&
+			remainingReady < profile.Sources.ExploreMinReadyTasks && m.planner != nil {
+			tr, tErr := m.planner.TriggerExplore(ctx, planner.TriggerRequest{
+				IterationID: iterID,
+				Reason:      "explore_low_ready:" + reason,
+			})
+			if tErr == nil {
+				res.ManagerInvoked = tr.Invoked
+				res.ManagerRunKind = tr.RunKind
+				res.ManagerSkipReason = tr.SkipReason
+			}
+		}
+		res.RuntimeState = StateActive
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), "", 0, nowMs)
+		return res, nil
+	}
+
+	// 5. Queued tasks exist, but none are ready (blocked on upstream dependencies): NEVER falsely report completed!
+	if counts.queuedBlockedByDep > 0 {
+		res.RuntimeState = StateWaitingDependency
+		res.WaitReason = fmt.Sprintf("waiting on upstream dependencies for tasks: %s", strings.Join(counts.blockedDepTaskIDs, ", "))
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		return res, nil
+	}
+
+	// 6. Tasks waiting on human decision (pending_approval / pending_accept / blocked): NEVER falsely report completed!
+	if counts.waitingHuman > 0 {
+		res.RuntimeState = StateWaitingHuman
+		res.WaitReason = fmt.Sprintf("waiting for human decision on tasks: %s", strings.Join(counts.waitingHumanTaskLabels, ", "))
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		return res, nil
+	}
+
+	// 7. Queue is drained (inFlight == 0, queued == 0, waitingHuman == 0).
+	// 7a. Initial goal decomposition when goalDecompose is enabled and no tasks exist yet.
+	if profile.Sources.GoalDecompose && len(tasks) == 0 && m.planner != nil {
+		tr, tErr := m.planner.TriggerPlan(ctx, planner.TriggerRequest{
+			IterationID: iterID,
+			Reason:      "goal_initial_decompose:" + reason,
+		})
+		if tErr != nil {
+			return EvaluateResult{}, tErr
+		}
+		res.ManagerInvoked = tr.Invoked
+		res.ManagerRunKind = tr.RunKind
+		res.ManagerSkipReason = tr.SkipReason
+		if tr.SkipReason == "manager_daily_token_limit_reached" {
+			res.RuntimeState = StateWaitingLimit
+			res.WaitReason = tr.SkipReason
+		} else {
+			res.RuntimeState = StatePlanning
+		}
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		return res, nil
+	}
+
+	// 7b. Goal achievement check (evidence-backed) when stop.whenGoalAchieved is enabled.
+	if profile.Stop.WhenGoalAchieved && (!hasMgrSess || !mgrSess.GoalAchieved) && len(tasks) > 0 && m.planner != nil {
+		tr, tErr := m.planner.TriggerGoalCheck(ctx, planner.TriggerRequest{
+			IterationID: iterID,
+			Reason:      "goal_check_on_drain:" + reason,
+		})
+		if tErr != nil {
+			return EvaluateResult{}, tErr
+		}
+		res.ManagerInvoked = tr.Invoked
+		res.ManagerRunKind = tr.RunKind
+		res.ManagerSkipReason = tr.SkipReason
+		if tr.SkipReason == "manager_daily_token_limit_reached" {
+			res.RuntimeState = StateWaitingLimit
+			res.WaitReason = tr.SkipReason
+		} else {
+			res.RuntimeState = StateVerifyingGoal
+		}
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		return res, nil
+	}
+
+	// 7c. Autonomous exploration when sources.explore is enabled.
+	if profile.Sources.Explore {
+		if isExploreExhausted(profile, hasMgrSess, mgrSess) {
+			if profile.Stop.WhenExploreExhausted {
+				return m.completeIterationLocked(
+					ctx, it, profile, tasks,
+					StopReasonExploreExhausted,
+					fmt.Sprintf("autonomous exploration exhausted after %d consecutive empty pass(es)", mgrSess.ExploreConsecutiveEmpty),
+					nowMs,
+				)
+			}
+		} else {
+			if !limAllowed {
+				res.RuntimeState = StateWaitingLimit
+				res.WaitReason = limStatus.BlockCode
+				res.NextWakeAt = limStatus.NextRunnableAt
+				_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+				return res, nil
+			}
+			if m.planner != nil {
+				tr, tErr := m.planner.TriggerExplore(ctx, planner.TriggerRequest{
+					IterationID: iterID,
+					Reason:      "explore_queue_empty:" + reason,
+				})
+				if tErr != nil {
+					return EvaluateResult{}, tErr
+				}
+				res.ManagerInvoked = tr.Invoked
+				res.ManagerRunKind = tr.RunKind
+				res.ManagerSkipReason = tr.SkipReason
+				switch {
+				case tr.Invoked:
+					res.RuntimeState = StateExploring
+				case tr.SkipReason == "explore_backoff":
+					res.RuntimeState = StateSleeping
+					res.WaitReason = "explore_backoff"
+					res.NextWakeAt = tr.NextAllowedAt
+				case tr.SkipReason == "manager_daily_token_limit_reached":
+					res.RuntimeState = StateWaitingLimit
+					res.WaitReason = tr.SkipReason
+				default:
+					res.RuntimeState = StateSleeping
+					res.WaitReason = tr.SkipReason
+				}
+				sleepingSince := int64(0)
+				if res.RuntimeState == StateSleeping {
+					sleepingSince = preserveSleepingSince(profileRec, nowMs)
+				}
+				_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, sleepingSince, nowMs)
+				return res, nil
+			}
+		}
+	}
+
+	// 7d. Queue drained stop condition (e.g. checklist).
+	if profile.Stop.WhenQueueDrained {
+		return m.completeIterationLocked(
+			ctx, it, profile, tasks,
+			StopReasonQueueDrained,
+			fmt.Sprintf("all %d task(s) reached terminal state", len(tasks)),
+			nowMs,
+		)
+	}
+
+	// 7e. Idle sleep (e.g. daemon waiting for schedule/external/manual tasks).
+	res.RuntimeState = StateSleeping
+	res.WaitReason = "idle_waiting_for_tasks"
+	sleepingSince := preserveSleepingSince(profileRec, nowMs)
+	_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, sleepingSince, nowMs)
+	return res, nil
+}
+
+// HandleNewTaskArrived wakes a sleeping running iteration or applies Stop.OnNewTaskAfterStop
+// when a new task arrives after a natural stop (completed). Never revives terminated or human-paused iterations.
+func (m *Manager) HandleNewTaskArrived(ctx context.Context, req NewTaskArrivedRequest) (NewTaskDecision, error) {
+	iterID := strings.TrimSpace(req.IterationID)
+	if iterID == "" {
+		return NewTaskDecision{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	actor := strings.TrimSpace(req.Actor)
+	if actor == "" {
+		actor = "plugin:iteration"
+	}
+	unlock := m.lockIteration(iterID)
+	defer unlock()
+
+	it, err := m.store.GetIteration(ctx, iterID)
+	if err != nil {
+		return NewTaskDecision{}, err
+	}
+	switch it.Status {
+	case domain.IterationTerminated:
+		return NewTaskDecision{
+			IterationID:     iterID,
+			IterationStatus: it.Status,
+			Allowed:         false,
+			Action:          "rejected",
+			Reason:          "iteration is terminated and cannot be revived",
+		}, ErrIterationTerminated
+	case domain.IterationPausedScheduling, domain.IterationPausedImmediate:
+		return NewTaskDecision{
+			IterationID:     iterID,
+			IterationStatus: it.Status,
+			Allowed:         true,
+			Action:          "deferred_human_paused",
+			Reason:          "iteration is paused by human; task will wait until human resumes",
+		}, nil
+	case domain.IterationDraft:
+		return NewTaskDecision{
+			IterationID:     iterID,
+			IterationStatus: it.Status,
+			Allowed:         true,
+			Action:          "queued_in_draft",
+			Reason:          "iteration is still in draft; start iteration to begin dispatch",
+		}, nil
+	case domain.IterationRunning:
+		profileRec, _, _ := m.store.GetRunProfile(ctx, iterID)
+		wasSleeping := profileRec.RuntimeState == string(StateSleeping)
+		nowMs := m.now().UnixMilli()
+		if wasSleeping {
+			_ = m.store.WithTx(ctx, func(tx *sql.Tx) error {
+				payload, _ := json.Marshal(map[string]any{
+					"source": string(req.Source),
+					"taskId": req.TaskID,
+					"reason": req.Reason,
+				})
+				_, txErr := m.store.AppendEventTx(ctx, tx, domain.Event{
+					EventID:     fmt.Sprintf("ev-wake-sleep:%s:%s:%d", iterID, req.TaskID, nowMs),
+					IterationID: iterID,
+					Kind:        "runprofile.woke_from_sleep",
+					Actor:       actor,
+					PayloadJSON: string(payload),
+					CreatedAt:   nowMs,
+				})
+				return txErr
+			})
+		}
+		evalRes, err := m.evaluateLocked(ctx, iterID, "new_task_arrived")
+		if err != nil {
+			return NewTaskDecision{}, err
+		}
+		action := "active_woken"
+		if wasSleeping {
+			action = "woken_from_sleep"
+		}
+		return NewTaskDecision{
+			IterationID:     iterID,
+			IterationStatus: evalRes.IterationStatus,
+			Allowed:         true,
+			Action:          action,
+			Woken:           true,
+			DispatchedCount: evalRes.DispatchedCount,
+			Reason:          req.Reason,
+		}, nil
+	case domain.IterationCompleted:
+		profile, err := m.getProfileLocked(ctx, iterID)
+		if err != nil {
+			return NewTaskDecision{}, err
+		}
+		switch profile.Stop.OnNewTaskAfterStop {
+		case AfterStopReject:
+			return NewTaskDecision{
+				IterationID:     iterID,
+				IterationStatus: it.Status,
+				Allowed:         false,
+				Action:          "rejected",
+				Reason:          "iteration already completed; policy is reject (create a new iteration or explicitly reopen)",
+			}, nil
+		case AfterStopQueuePending:
+			return NewTaskDecision{
+				IterationID:     iterID,
+				IterationStatus: it.Status,
+				Allowed:         true,
+				Action:          "queued_pending_approval",
+				Reopened:        false,
+				Reason:          "iteration already completed; new task held as pending_approval until human reopens",
+			}, nil
+		case AfterStopReopen:
+			reopened, err := m.store.ReopenCompletedIteration(ctx, iterID, actor, "new_task_arrived:"+string(req.Source))
+			if err != nil {
+				return NewTaskDecision{}, err
+			}
+			evalRes, err := m.evaluateLocked(ctx, iterID, "reopened_on_new_task")
+			if err != nil {
+				return NewTaskDecision{}, err
+			}
+			return NewTaskDecision{
+				IterationID:     iterID,
+				IterationStatus: reopened.Status,
+				Allowed:         true,
+				Action:          "reopened",
+				Reopened:        true,
+				Woken:           true,
+				DispatchedCount: evalRes.DispatchedCount,
+				Reason:          "iteration reopened automatically on new task arrival",
+			}, nil
+		default:
+			return NewTaskDecision{
+				IterationID:     iterID,
+				IterationStatus: it.Status,
+				Allowed:         false,
+				Action:          "rejected",
+				Reason:          "unsupported onNewTaskAfterStop policy",
+			}, nil
+		}
+	default:
+		return NewTaskDecision{}, fmt.Errorf("%w: unexpected iteration status %s", ErrInvalidTransition, it.Status)
+	}
+}
+
+// Status returns the complete composable profile, manager requirement, runtime state, limits status, and active summary.
+func (m *Manager) Status(ctx context.Context, iterationID string) (StatusSnapshot, error) {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" {
+		return StatusSnapshot{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	it, err := m.store.GetIteration(ctx, iterID)
+	if err != nil {
+		return StatusSnapshot{}, err
+	}
+	profile, err := m.getProfileLocked(ctx, iterID)
+	if err != nil {
+		return StatusSnapshot{}, err
+	}
+	rec, exists, err := m.store.GetRunProfile(ctx, iterID)
+	if err != nil {
+		return StatusSnapshot{}, err
+	}
+	snap := StatusSnapshot{
+		IterationID:        iterID,
+		IterationStatus:    it.Status,
+		RuntimeState:       deriveRuntimeState(it.Status, rec, exists),
+		WaitReason:         rec.WaitReason,
+		SleepingSince:      rec.SleepingSince,
+		LastEvaluatedAt:    rec.LastEvaluatedAt,
+		Profile:            profile,
+		ManagerRequirement: ComputeManagerRequirement(profile),
+	}
+	if m.limits != nil {
+		if ls, lErr := m.limits.Status(ctx, iterID); lErr == nil {
+			snap.LimitsStatus = &ls
+		}
+	}
+	if sumRec, ok, sErr := m.store.GetActiveCompletionSummary(ctx, iterID); sErr == nil && ok {
+		snap.ActiveSummary = decodeCompletionSummary(sumRec)
+	}
+	return snap, nil
+}
+
+// GetSummaries returns the active summary (if any) and full completion summary history for an iteration.
+func (m *Manager) GetSummaries(ctx context.Context, iterationID string) (*CompletionSummary, []CompletionSummary, error) {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" {
+		return nil, nil, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	recs, err := m.store.ListCompletionSummaries(ctx, iterID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var active *CompletionSummary
+	out := make([]CompletionSummary, 0, len(recs))
+	for _, r := range recs {
+		s := decodeCompletionSummary(r)
+		if s == nil {
+			continue
+		}
+		out = append(out, *s)
+		if s.Active && active == nil {
+			copySum := *s
+			active = &copySum
+		}
+	}
+	return active, out, nil
+}
+
+// ReconcileStartup re-evaluates all running iterations after a plugin restart without duplicating side effects.
+func (m *Manager) ReconcileStartup(ctx context.Context) error {
+	ids, err := m.store.ListRunningIterationIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, iterID := range ids {
+		_, exists, pErr := m.store.GetRunProfile(ctx, iterID)
+		if pErr != nil || !exists {
+			continue
+		}
+		if _, err := m.Evaluate(ctx, iterID, "startup_reconcile"); err != nil {
+			continue
+		}
+	}
+	return nil
+}
+
+func (m *Manager) completeIterationLocked(
+	ctx context.Context,
+	it domain.Iteration,
+	profile RunProfile,
+	tasks []domain.Task,
+	stopReason string,
+	stopDetail string,
+	nowMs int64,
+) (EvaluateResult, error) {
+	usageSum, err := m.store.SummarizeTotalUsage(ctx, it.ID)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, stopReason, stopDetail, nowMs)
+	payloadBytes, _ := json.Marshal(summary)
+
+	savedRec, alreadyCompleted, err := m.store.SaveCompletionSummaryAndComplete(ctx, store.CompletionSummaryRecord{
+		IterationID:             it.ID,
+		StopReason:              summary.StopReason,
+		StopDetail:              summary.StopDetail,
+		SucceededCount:          summary.SucceededCount,
+		FailedCount:             summary.FailedCount,
+		WaitingHumanCount:       summary.WaitingHumanCount,
+		SkippedOrCancelledCount: summary.SkippedOrCancelledCount,
+		TotalTasks:              summary.TotalTasks,
+		TotalTokens:             summary.Usage.TotalTokens,
+		ManagerTokens:           summary.Usage.ManagerTokens,
+		WorkerTokens:            summary.Usage.WorkerTokens,
+		ReviewerTokens:          summary.Usage.ReviewerTokens,
+		UnknownTurnCount:        summary.Usage.UnknownTurnCount,
+		OnNewTaskAfterStop:      string(summary.OnNewTaskAfterStop),
+		SummaryText:             summary.SummaryText,
+		PayloadJSON:             string(payloadBytes),
+		CompletedAt:             nowMs,
+	}, "plugin:iteration")
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+
+	if !alreadyCompleted && m.triggers != nil {
+		_ = m.triggers.CancelResume(ctx, limits.ResumeTriggerPrefix+it.ID)
+	}
+
+	finalSum := decodeCompletionSummary(savedRec)
+	return EvaluateResult{
+		IterationID:      it.ID,
+		IterationStatus:  domain.IterationCompleted,
+		RuntimeState:     StateCompleted,
+		WaitReason:       finalSum.StopReason,
+		Completed:        true,
+		AlreadyCompleted: alreadyCompleted,
+		Summary:          finalSum,
+	}, nil
+}
+
+type taskClassification struct {
+	inFlight               int
+	ready                  int
+	queuedBlockedByDep     int
+	blockedDepTaskIDs      []string
+	waitingHuman           int
+	waitingHumanTaskLabels []string
+}
+
+func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge) taskClassification {
+	byID := make(map[string]domain.Task, len(tasks))
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	depsByTask := make(map[string][]string, len(edges))
+	for _, e := range edges {
+		depsByTask[e.TaskID] = append(depsByTask[e.TaskID], e.DependsOnTaskID)
+	}
+
+	var c taskClassification
+	for _, t := range tasks {
+		switch t.Status {
+		case domain.TaskRunning, domain.TaskVerifying:
+			c.inFlight++
+		case domain.TaskQueued, domain.TaskReopened:
+			allAccepted := true
+			for _, depID := range depsByTask[t.ID] {
+				dep, ok := byID[depID]
+				if !ok || dep.Status != domain.TaskAccepted {
+					allAccepted = false
+					break
+				}
+			}
+			if allAccepted {
+				c.ready++
+			} else {
+				c.queuedBlockedByDep++
+				c.blockedDepTaskIDs = append(c.blockedDepTaskIDs, t.ID)
+			}
+		case domain.TaskPendingApproval, domain.TaskPendingAccept, domain.TaskBlocked:
+			c.waitingHuman++
+			c.waitingHumanTaskLabels = append(c.waitingHumanTaskLabels, fmt.Sprintf("%s(%s)", t.ID, t.Status))
+		}
+	}
+	sort.Strings(c.blockedDepTaskIDs)
+	sort.Strings(c.waitingHumanTaskLabels)
+	return c
+}
+
+func isTerminalLimitBlock(code string) bool {
+	return code == limits.CodeDeadlineReached || code == limits.CodeTaskLimitReached
+}
+
+func isExploreExhausted(profile RunProfile, hasMgrSess bool, sess store.ManagerSession) bool {
+	if !hasMgrSess {
+		return false
+	}
+	maxEmpty := profile.Stop.ExploreMaxEmptyPasses
+	if maxEmpty <= 0 {
+		maxEmpty = 1
+	}
+	return sess.ExploreConsecutiveEmpty >= maxEmpty
+}
+
+func preserveSleepingSince(rec store.RunProfileRecord, nowMs int64) int64 {
+	if rec.RuntimeState == string(StateSleeping) && rec.SleepingSince > 0 {
+		return rec.SleepingSince
+	}
+	return nowMs
+}
+
+func deriveRuntimeState(status domain.IterationStatus, rec store.RunProfileRecord, exists bool) RuntimeState {
+	switch status {
+	case domain.IterationDraft:
+		return StateIdle
+	case domain.IterationTerminated:
+		return StateTerminated
+	case domain.IterationCompleted:
+		return StateCompleted
+	case domain.IterationPausedScheduling, domain.IterationPausedImmediate:
+		return StatePausedHuman
+	default:
+		if exists && strings.TrimSpace(rec.RuntimeState) != "" {
+			return RuntimeState(rec.RuntimeState)
+		}
+		return StateActive
+	}
+}
+
+func buildCompletionSummary(
+	iterID string,
+	profile RunProfile,
+	tasks []domain.Task,
+	usage store.TotalUsageSummary,
+	stopReason string,
+	stopDetail string,
+	completedAt int64,
+) CompletionSummary {
+	sum := CompletionSummary{
+		IterationID:        iterID,
+		Active:             true,
+		StopReason:         stopReason,
+		StopDetail:         stopDetail,
+		CompletedAt:        completedAt,
+		TotalTasks:         len(tasks),
+		OnNewTaskAfterStop: profile.Stop.OnNewTaskAfterStop,
+		Usage: CompletionUsageSummary{
+			TotalTokens:      usage.TotalTokens,
+			ManagerTokens:    usage.ManagerTokens,
+			WorkerTokens:     usage.WorkerTokens,
+			ReviewerTokens:   usage.ReviewerTokens,
+			UnknownTurnCount: usage.UnknownTurnCount,
+		},
+	}
+	if usage.UnknownTurnCount > 0 {
+		sum.Usage.Warning = fmt.Sprintf("有 %d 个回合未上报用量（已记为 unknown，未按 0 折算）", usage.UnknownTurnCount)
+	}
+
+	for _, t := range tasks {
+		switch t.Status {
+		case domain.TaskAccepted:
+			sum.SucceededCount++
+			sum.SucceededTaskIDs = append(sum.SucceededTaskIDs, t.ID)
+		case domain.TaskFailed:
+			sum.FailedCount++
+			sum.FailedTasks = append(sum.FailedTasks, TaskOutcomeItem{
+				TaskID: t.ID,
+				Title:  t.Title,
+				Status: t.Status,
+				Reason: t.WaitReason,
+			})
+		case domain.TaskBlocked, domain.TaskPendingApproval, domain.TaskPendingAccept:
+			sum.WaitingHumanCount++
+			sum.WaitingHumanTasks = append(sum.WaitingHumanTasks, TaskOutcomeItem{
+				TaskID: t.ID,
+				Title:  t.Title,
+				Status: t.Status,
+				Reason: t.WaitReason,
+			})
+		case domain.TaskSkipped, domain.TaskCancelled:
+			sum.SkippedOrCancelledCount++
+		}
+	}
+
+	sum.SummaryText = formatSummaryText(sum)
+	return sum
+}
+
+func formatSummaryText(sum CompletionSummary) string {
+	reasonLabel := map[string]string{
+		StopReasonQueueDrained:     "清单任务全部完成",
+		StopReasonGoalAchieved:     "目标已核验达标",
+		StopReasonExploreExhausted: "自主探索已无新任务",
+		StopReasonDeadlineReached:  "已到截止时间",
+		StopReasonTaskLimitReached: "已达任务数上限",
+	}[sum.StopReason]
+	if reasonLabel == "" {
+		reasonLabel = sum.StopReason
+	}
+	afterLabel := map[NewTaskAfterStopPolicy]string{
+		AfterStopReject:       "停后拒绝新任务（需新建或人工重开）",
+		AfterStopReopen:       "停后来新任务自动重开唤醒",
+		AfterStopQueuePending: "停后来新任务暂存待人审核重开",
+	}[sum.OnNewTaskAfterStop]
+
+	parts := []string{
+		fmt.Sprintf("已自然收尾（%s）：做成 %d 件，未成 %d 件，待人处理 %d 件",
+			reasonLabel, sum.SucceededCount, sum.FailedCount, sum.WaitingHumanCount),
+		fmt.Sprintf("累计消耗 %d tokens（主智能体 %d / 执行 %d / 验收 %d）",
+			sum.Usage.TotalTokens, sum.Usage.ManagerTokens, sum.Usage.WorkerTokens, sum.Usage.ReviewerTokens),
+	}
+	if sum.Usage.UnknownTurnCount > 0 {
+		parts = append(parts, fmt.Sprintf("另有 %d 轮用量未知", sum.Usage.UnknownTurnCount))
+	}
+	if afterLabel != "" {
+		parts = append(parts, afterLabel)
+	}
+	return strings.Join(parts, "；") + "。"
+}
+
+func decodeCompletionSummary(rec store.CompletionSummaryRecord) *CompletionSummary {
+	var sum CompletionSummary
+	if strings.TrimSpace(rec.PayloadJSON) != "" && strings.TrimSpace(rec.PayloadJSON) != "{}" {
+		_ = json.Unmarshal([]byte(rec.PayloadJSON), &sum)
+	}
+	sum.ID = rec.ID
+	sum.IterationID = rec.IterationID
+	sum.Active = rec.Active
+	sum.StopReason = rec.StopReason
+	sum.StopDetail = rec.StopDetail
+	sum.CompletedAt = rec.CompletedAt
+	sum.SucceededCount = rec.SucceededCount
+	sum.FailedCount = rec.FailedCount
+	sum.WaitingHumanCount = rec.WaitingHumanCount
+	sum.SkippedOrCancelledCount = rec.SkippedOrCancelledCount
+	sum.TotalTasks = rec.TotalTasks
+	sum.OnNewTaskAfterStop = NewTaskAfterStopPolicy(rec.OnNewTaskAfterStop)
+	sum.SummaryText = rec.SummaryText
+	sum.Usage.TotalTokens = rec.TotalTokens
+	sum.Usage.ManagerTokens = rec.ManagerTokens
+	sum.Usage.WorkerTokens = rec.WorkerTokens
+	sum.Usage.ReviewerTokens = rec.ReviewerTokens
+	sum.Usage.UnknownTurnCount = rec.UnknownTurnCount
+	return &sum
+}

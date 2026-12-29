@@ -81,12 +81,17 @@ type StartAttemptRequest struct {
 	MaxReminders   *int   `json:"maxReminders,omitempty"`
 	MaxPromptRunes int    `json:"maxPromptRunes,omitempty"`
 	Actor          string `json:"actor,omitempty"`
+	// ReuseTopicID prefers continuing an existing worker topic (I30 rework); falls back to a new topic if unusable.
+	ReuseTopicID string `json:"reuseTopicId,omitempty"`
+	// ExtraBrief appends rework feedback or revised guidance to the prompt (and serves as the continuation message on session reuse).
+	ExtraBrief string `json:"extraBrief,omitempty"`
 }
 
 // StartAttemptResult summarizes the started (or idempotently replayed) attempt session.
 type StartAttemptResult struct {
 	Session         store.AttemptSession `json:"session"`
 	Replayed        bool                 `json:"replayed"`
+	ReusedSession   bool                 `json:"reusedSession,omitempty"`
 	PromptTruncated bool                 `json:"promptTruncated,omitempty"`
 	PromptRunes     int                  `json:"promptRunes,omitempty"`
 	WorktreePath    string               `json:"worktreePath,omitempty"`

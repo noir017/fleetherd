@@ -271,6 +271,7 @@ func (a *App) RecoveryManager() (*recovery.Manager, error) {
 		Topics:     topics,
 		Workspace:  ws,
 		Operations: ops,
+		Health:     &appLimitsHealthProbe{app: a},
 		Triggers:   tr,
 		Dispatcher: disp,
 		Now:        a.opts.Now,

@@ -21,6 +21,7 @@ type BriefInput struct {
 	WorkspaceNotice    string
 	PrereqBlock        string
 	MemoryBlock        string
+	ExtraBrief         string
 	ResultToolName     string
 	MaxRunes           int
 }
@@ -99,6 +100,9 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 	}
 	if s := strings.TrimSpace(in.MemoryBlock); s != "" {
 		sections = append(sections, briefSection{name: "memory", heading: "## Iteration Memory", body: s, trimOrder: 1})
+	}
+	if s := strings.TrimSpace(in.ExtraBrief); s != "" {
+		sections = append(sections, briefSection{name: "rework", heading: "## Rework Feedback & Guidance", body: s, trimOrder: 6})
 	}
 
 	render := func(secs []briefSection) string {
