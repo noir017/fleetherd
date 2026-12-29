@@ -791,6 +791,20 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 		}
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return WakeResult{}, err
+	} else {
+		// If the dispatch claim was already yielded (e.g. while waiting on a human permission card
+		// that was later approved or declined), still transition the task cleanly to nextStatus.
+		if task, tErr := m.store.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil {
+			if task.Status == domain.TaskRunning ||
+				(task.Status == domain.TaskBlocked && strings.HasPrefix(task.WaitReason, "waiting_permission")) {
+				_, _ = m.store.UpdateTaskStatus(
+					ctx, ev.IterationID, ev.TaskID, task.Version,
+					nextStatus, waitReason,
+					fmt.Sprintf("evt-claim-done-noclaim:%s:%s:a%d", ev.IterationID, ev.TaskID, ev.AttemptNo),
+					"plugin:iteration",
+				)
+			}
+		}
 	}
 
 	if m.starter == nil {

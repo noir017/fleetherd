@@ -492,6 +492,42 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return nil
 	}
 
+	// If this attempt had a blocking permission outcome (denied/timeout/unavailable/interrupted),
+	// finish cleanly without sending a missing-receipt reminder (never re-ask the same permission).
+	if perm, hasBlocking, pErr := m.store.GetLatestBlockingPermissionForAttempt(
+		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
+	); pErr == nil && hasBlocking {
+		reason := "permission_" + string(perm.Status)
+		msg := perm.RetryGuidance
+		if msg == "" {
+			msg = perm.Summary
+		}
+		updated, changed, fErr := m.store.FinishAttemptSession(
+			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
+			store.SessionStateStopped, domain.AttemptCancelled,
+			reason, msg,
+			fmt.Sprintf("evt-turn-perm:%s:%s:a%d:%s", sess.IterationID, sess.TaskID, sess.AttemptNo, turn.TurnID),
+			"gateway",
+		)
+		if fErr != nil {
+			return fErr
+		}
+		m.revokeBoundToolsBestEffort(ctx, updated)
+		if changed {
+			m.notifyFinished(ctx, AttemptFinishedEvent{
+				IterationID:   updated.IterationID,
+				TaskID:        updated.TaskID,
+				AttemptNo:     updated.AttemptNo,
+				TopicID:       updated.TopicID,
+				AgentID:       updated.AgentID,
+				State:         updated.State,
+				OutcomeReason: updated.OutcomeReason,
+				ErrorMessage:  msg,
+			})
+		}
+		return nil
+	}
+
 	switch turn.Status {
 	case gatewayplugin.TopicTurnStatusDone:
 		return m.handleMissingReceiptLocked(ctx, sess, turn.TurnID)
@@ -807,6 +843,10 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	}
 	if sess.State == store.SessionStatePaused || sess.State == store.SessionStateTakenOver {
 		report.PausedOrTakenOver++
+		return nil
+	}
+	if topicRes.Topic.PendingPermission != nil {
+		report.StillRunning++
 		return nil
 	}
 
