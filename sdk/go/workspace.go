@@ -48,8 +48,9 @@ const (
 )
 
 type WorkspaceOpenParams struct {
-	Host string `json:"host"`
-	Root string `json:"root"`
+	Host    string `json:"host"`
+	Root    string `json:"root"`
+	GrantID string `json:"grantId,omitempty"`
 }
 
 type WorkspaceOpenResult struct {
@@ -172,6 +173,7 @@ type WorkspaceExecParams struct {
 	Env          map[string]string `json:"env,omitempty"`
 	TimeoutMs    int               `json:"timeoutMs,omitempty"`
 	ExecID       string            `json:"execId,omitempty"`
+	GrantID      string            `json:"grantId,omitempty"`
 }
 
 type WorkspaceExecReceipt struct {

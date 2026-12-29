@@ -9,7 +9,8 @@
       "CI": "1"
     },
     "timeoutMs": 60000,
-    "execId": "exec_example_01"
+    "execId": "exec_example_01",
+    "grantId": "grant_example_01"
   },
   "execReceipt": {
     "execId": "exec_example_01",
@@ -59,7 +60,8 @@
     "data": {
       "reason": "command_changed_reapproval_required",
       "kind": "check",
-      "commandHash": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+      "commandHash": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "holdScope": "task"
     }
   }
 }

@@ -504,4 +504,122 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     expect(receipt.tail).toBe('remote-ok\n');
     expect(capturedEnv).toEqual({ CI: '1' });
   });
+
+  it('supports startup scope grant, worktree inheritance, restart persistence, human edit approval, task-scoped refusal, revocation, and separate deploy (decisions.md)', async () => {
+    const { baseDir, allowedRoot, service } = setupLocal();
+    const worktreeDir = path.join(allowedRoot, '.worktrees', 'iter-1-t1-a1');
+    fs.mkdirSync(worktreeDir, { recursive: true });
+
+    // 1. One-click startup approval covers root + prepare/check/post (never deploy).
+    const scopeGrant = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'iter-1',
+      host: 'local',
+      roots: [allowedRoot],
+      commands: {
+        prepare: ['echo prep'],
+        check: ['echo test-v1'],
+        post: ['echo post-merge'],
+      },
+    });
+
+    // Repeated execution in repo root and inside worktree subdir passes with zero re-approval.
+    const wtOpen = await service.open('iteration', {
+      host: 'local',
+      root: worktreeDir,
+      grantId: scopeGrant.grantId,
+    });
+    for (const [kind, command] of [
+      ['prepare', 'echo prep'],
+      ['check', 'echo test-v1'],
+      ['post', 'echo post-merge'],
+      ['check', 'echo test-v1'],
+    ] as const) {
+      const r = await service.exec(
+        'iteration',
+        { workspaceRef: wtOpen.workspaceRef, kind, command },
+        new AbortController().signal
+      );
+      expect(r.status).toBe('completed');
+    }
+
+    // 2. Deploy is still separately authorized even under an active startup scope grant.
+    await expect(
+      service.exec(
+        'iteration',
+        { workspaceRef: wtOpen.workspaceRef, kind: 'deploy', command: 'echo release' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      const rpc = expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'deploy_grant_required');
+      expect((rpc.data as { holdScope?: string }).holdScope).toBe('task');
+      return true;
+    });
+
+    // 3. Agent changing a command outside approved scope fails with holdScope='task'; other approved tasks continue.
+    await expect(
+      service.exec(
+        'iteration',
+        { workspaceRef: wtOpen.workspaceRef, kind: 'check', command: 'echo agent-mutated' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      const rpc = expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'command_changed_reapproval_required');
+      expect((rpc.data as { holdScope?: string }).holdScope).toBe('task');
+      return true;
+    });
+    const siblingRun = await service.exec(
+      'iteration',
+      { workspaceRef: wtOpen.workspaceRef, kind: 'prepare', command: 'echo prep' },
+      new AbortController().signal
+    );
+    expect(siblingRun.status).toBe('completed');
+
+    // 4. Human editing command = immediate approval.
+    service.updateScopeCommandsByHuman(scopeGrant.grantId, { check: ['echo test-v2'] });
+    const v2Run = await service.exec(
+      'iteration',
+      { workspaceRef: wtOpen.workspaceRef, kind: 'check', command: 'echo test-v2' },
+      new AbortController().signal
+    );
+    expect(v2Run.status).toBe('completed');
+    expect(v2Run.tail.trim()).toBe('test-v2');
+
+    // 5. Gateway restart: fresh PluginWorkspaceService loads persisted grants and runs without human click.
+    const restarted = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [allowedRoot] },
+    });
+    const reopened = await restarted.open('iteration', {
+      host: 'local',
+      root: worktreeDir,
+      grantId: scopeGrant.grantId,
+    });
+    const afterRestart = await restarted.exec(
+      'iteration',
+      { workspaceRef: reopened.workspaceRef, kind: 'check', command: 'echo test-v2' },
+      new AbortController().signal
+    );
+    expect(afterRestart.status).toBe('completed');
+    expect(afterRestart.tail.trim()).toBe('test-v2');
+
+    // 6. Revoking grant immediately blocks file ops and execs on that grant.
+    expect(restarted.revokeGrant(scopeGrant.grantId)).toBe(true);
+    await expect(
+      restarted.stat('iteration', { workspaceRef: reopened.workspaceRef, path: '.' })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
+      return true;
+    });
+    await expect(
+      restarted.exec(
+        'iteration',
+        { workspaceRef: reopened.workspaceRef, kind: 'check', command: 'echo test-v2' },
+        new AbortController().signal
+      )
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
+      return true;
+    });
+  });
 });

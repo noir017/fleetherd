@@ -1,7 +1,8 @@
 {
   "openRequest": {
     "host": "local",
-    "root": "/srv/repos/demo"
+    "root": "/srv/repos/demo",
+    "grantId": "grant_example_01"
   },
   "openResult": {
     "workspaceRef": "ws_example_01",

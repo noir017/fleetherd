@@ -23,6 +23,27 @@ import {
 } from './capabilities.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
+import {
+  PluginWorkspaceGrantStore,
+  hashWorkspaceCommand,
+  type WorkspaceDeployGrant,
+  type WorkspaceDeployGrantInput,
+  type WorkspaceExecKind,
+  type WorkspaceScopeCommandKind,
+  type WorkspaceScopeCommands,
+  type WorkspaceScopeGrant,
+  type WorkspaceScopeGrantInput,
+} from './workspace-grants.js';
+
+export type {
+  WorkspaceDeployGrant,
+  WorkspaceDeployGrantInput,
+  WorkspaceExecKind,
+  WorkspaceScopeCommandKind,
+  WorkspaceScopeCommands,
+  WorkspaceScopeGrant,
+  WorkspaceScopeGrantInput,
+};
 
 export const WORKSPACE_FILES_CAPABILITY = 'workspace.files';
 export const WORKSPACE_EXEC_CAPABILITY = 'workspace.exec';
@@ -50,8 +71,6 @@ export const MAX_EXEC_TIMEOUT_MS = 1_800_000;
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 export const MAX_GIT_TIMEOUT_MS = 300_000;
 const MAX_RECEIPTS_PER_PLUGIN = 200;
-
-export type WorkspaceExecKind = 'prepare' | 'check' | 'post' | 'deploy';
 
 export type WorkspaceExecStatus =
   | 'running'
@@ -116,6 +135,7 @@ interface WorkspaceHandle {
   readonly host: string;
   readonly root: string;
   readonly authorizedRoot: string;
+  readonly grantId?: string;
   readonly openedAt: number;
 }
 
@@ -185,6 +205,7 @@ const openSchema = z
   .object({
     host: z.string().min(1),
     root: z.string().min(1),
+    grantId: z.string().min(1).max(128).optional(),
   })
   .strict();
 
@@ -272,6 +293,7 @@ const execSchema = z
     env: z.record(z.string(), z.string()).optional(),
     timeoutMs: z.number().int().positive().max(MAX_EXEC_TIMEOUT_MS).optional(),
     execId: z.string().min(1).max(128).optional(),
+    grantId: z.string().min(1).max(128).optional(),
   })
   .strict();
 
@@ -299,7 +321,7 @@ const gitSchema = z
   .strict();
 
 export function hashCommand(command: string): string {
-  return createHash('sha256').update(command, 'utf8').digest('hex');
+  return hashWorkspaceCommand(command);
 }
 
 function sha256Hex(data: Uint8Array): string {
@@ -309,10 +331,6 @@ function sha256Hex(data: Uint8Array): string {
 function tidyPath(p: string, P: typeof path.posix): string {
   const n = P.normalize(p);
   return n.length > P.parse(n).root.length && n.endsWith(P.sep) ? n.slice(0, -1) : n;
-}
-
-function grantSlotKey(pluginId: string, host: string, root: string, kind: WorkspaceExecKind): string {
-  return `${pluginId}\0${host}\0${root}\0${kind}`;
 }
 
 function isForbiddenEnvKey(key: string, secretKeys: ReadonlySet<string>): boolean {
@@ -397,7 +415,7 @@ export class PluginWorkspaceService {
   private readonly runRemoteBash: typeof runRemoteBashCommand;
 
   private readonly handles = new Map<string, WorkspaceHandle>();
-  private readonly grants = new Map<string, WorkspaceCommandGrant[]>();
+  private readonly grantStore: PluginWorkspaceGrantStore;
   private readonly activeExecs = new Map<string, ActiveExec>();
   private readonly receipts = new Map<string, WorkspaceExecReceipt>();
   private readonly pluginReceiptOrder = new Map<string, string[]>();
@@ -413,6 +431,47 @@ export class PluginWorkspaceService {
     this.clock = options.clock ?? (() => Date.now());
     this.runLocalBash = options.runLocalBash ?? runBashCommand;
     this.runRemoteBash = options.runRemoteBash ?? runRemoteBashCommand;
+    this.grantStore = new PluginWorkspaceGrantStore({
+      baseDir: this.baseDir,
+      clock: this.clock,
+    });
+  }
+
+  /** Gateway-side checkpoint (used by I07): approve workspace roots + prepare/check/post commands once at startup. Persists across restarts. */
+  approveScopeGrant(input: WorkspaceScopeGrantInput): WorkspaceScopeGrant {
+    return this.grantStore.approveScopeGrant(input, (host, rawRoot) => {
+      const P = (host === 'local' ? path : path.posix) as typeof path.posix;
+      return this.normalizeKnownRoot(host, rawRoot, P);
+    });
+  }
+
+  /** Gateway-side checkpoint: human editing commands equals immediate approval, persisted without extra confirmation. */
+  updateScopeCommandsByHuman(
+    grantId: string,
+    commands: WorkspaceScopeCommands
+  ): WorkspaceScopeGrant {
+    return this.grantStore.updateScopeCommandsByHuman(grantId, commands);
+  }
+
+  /** Gateway-side checkpoint: deploy commands always require a dedicated deploy grant. */
+  approveDeployGrant(input: WorkspaceDeployGrantInput): WorkspaceDeployGrant {
+    return this.grantStore.approveDeployGrant(input, (host, rawRoot) => {
+      const P = (host === 'local' ? path : path.posix) as typeof path.posix;
+      return this.normalizeKnownRoot(host, rawRoot, P);
+    });
+  }
+
+  /** Revoke a startup scope grant or deploy grant; subsequent operations fail closed immediately. */
+  revokeGrant(grantId: string): boolean {
+    return this.grantStore.revokeGrant(grantId);
+  }
+
+  getGrant(grantId: string): WorkspaceScopeGrant | undefined {
+    return this.grantStore.getScopeGrant(grantId);
+  }
+
+  listGrants(pluginId?: string): readonly WorkspaceScopeGrant[] {
+    return this.grantStore.listScopeGrants(pluginId);
   }
 
   grantCommand(input: {
@@ -424,21 +483,18 @@ export class PluginWorkspaceService {
   }): WorkspaceCommandGrant {
     const P = (input.host === 'local' ? path : path.posix) as typeof path.posix;
     const normalizedRoot = this.normalizeKnownRoot(input.host, input.root, P);
-    const grant: WorkspaceCommandGrant = {
+    const saved = this.grantStore.addSingleCommandGrant({
+      ...input,
+      root: normalizedRoot,
+    });
+    return {
       pluginId: input.pluginId,
       host: input.host,
       root: normalizedRoot,
       kind: input.kind,
-      commandHash: hashCommand(input.command),
-      grantedAt: this.clock(),
+      commandHash: saved.commandHash,
+      grantedAt: saved.grantedAt,
     };
-    const key = grantSlotKey(grant.pluginId, grant.host, grant.root, grant.kind);
-    const list = this.grants.get(key) ?? [];
-    if (!list.some((g) => g.commandHash === grant.commandHash)) {
-      list.push(grant);
-      this.grants.set(key, list);
-    }
-    return grant;
   }
 
   revokeCommands(input: {
@@ -449,12 +505,7 @@ export class PluginWorkspaceService {
   }): void {
     const P = (input.host === 'local' ? path : path.posix) as typeof path.posix;
     const normalizedRoot = this.normalizeKnownRoot(input.host, input.root, P);
-    const kinds: readonly WorkspaceExecKind[] = input.kind
-      ? [input.kind]
-      : ['prepare', 'check', 'post', 'deploy'];
-    for (const kind of kinds) {
-      this.grants.delete(grantSlotKey(input.pluginId, input.host, normalizedRoot, kind));
-    }
+    this.grantStore.revokeMatchingCommands({ ...input, root: normalizedRoot });
   }
 
   clearPlugin(pluginId: string): void {
@@ -495,6 +546,7 @@ export class PluginWorkspaceService {
         { reason: 'unauthorized_root', host, root: resolvedRoot }
       );
     }
+    this.grantStore.assertScopeRootAllowed(pluginId, host, resolvedRoot, raw.grantId, sep(ws));
 
     const ref = `ws_${randomUUID()}`;
     this.handles.set(ref, {
@@ -503,6 +555,7 @@ export class PluginWorkspaceService {
       host,
       root: resolvedRoot,
       authorizedRoot,
+      ...(raw.grantId ? { grantId: raw.grantId } : {}),
       openedAt: this.clock(),
     });
     return { workspaceRef: ref, host, root: resolvedRoot };
@@ -667,7 +720,16 @@ export class PluginWorkspaceService {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
     const cwd = this.resolveScopedPath(handle, ws, raw.cwd ?? '.', { allowRoot: true });
     const commandHash = hashCommand(raw.command);
-    this.assertCommandAuthorized(pluginId, handle, raw.kind, commandHash);
+    const effectiveGrantId = raw.grantId ?? handle.grantId;
+    this.grantStore.assertCommandAllowed({
+      pluginId,
+      host: handle.host,
+      root: handle.root,
+      kind: raw.kind,
+      commandHash,
+      ...(effectiveGrantId ? { grantId: effectiveGrantId } : {}),
+      P: sep(ws),
+    });
     const envOverlay = validateEnvOverlay(raw.env);
 
     const execId = raw.execId ?? `exec_${randomUUID()}`;
@@ -874,6 +936,9 @@ export class PluginWorkspaceService {
         { reason: 'unauthorized_root', host: handle.host, root: handle.root }
       );
     }
+    if (handle.grantId) {
+      this.grantStore.assertScopeRootAllowed(pluginId, handle.host, handle.root, handle.grantId, sep(ws));
+    }
     return { handle, ws };
   }
 
@@ -1069,38 +1134,6 @@ export class PluginWorkspaceService {
       hash.update(chunk);
     }
     return hash.digest('hex');
-  }
-
-  private assertCommandAuthorized(
-    pluginId: string,
-    handle: WorkspaceHandle,
-    kind: WorkspaceExecKind,
-    commandHash: string
-  ): void {
-    const key = grantSlotKey(pluginId, handle.host, handle.root, kind);
-    const granted = this.grants.get(key) ?? [];
-    if (granted.some((g) => g.commandHash === commandHash)) {
-      return;
-    }
-    if (kind === 'deploy' && granted.length === 0) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        'deploy commands require a dedicated deploy authorization grant',
-        { reason: 'deploy_grant_required', kind, commandHash }
-      );
-    }
-    if (granted.length > 0) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `command changed for "${kind}" and requires re-approval`,
-        { reason: 'command_changed_reapproval_required', kind, commandHash }
-      );
-    }
-    throw new PluginRpcError(
-      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-      `command is not authorized for "${kind}" in this workspace`,
-      { reason: 'command_not_granted', kind, commandHash }
-    );
   }
 
   private async runCommandOnHost(

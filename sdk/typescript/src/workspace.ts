@@ -32,6 +32,7 @@ export type WorkspaceExecStatus =
 export interface WorkspaceOpenParams {
   readonly host: string;
   readonly root: string;
+  readonly grantId?: string;
 }
 
 export interface WorkspaceOpenResult {
@@ -154,6 +155,7 @@ export interface WorkspaceExecParams {
   readonly env?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
   readonly execId?: string;
+  readonly grantId?: string;
 }
 
 export interface WorkspaceExecReceipt {
