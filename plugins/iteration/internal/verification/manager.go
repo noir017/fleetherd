@@ -1035,7 +1035,7 @@ func (m *Manager) redeliverLocked(ctx context.Context, run store.VerificationRun
 	switch {
 	case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
 		return nil // looked at again by the next Reconcile
-	case errors.Is(err, session.ErrTooOften), errors.Is(err, domain.ErrNotFound):
+	case errors.Is(err, session.ErrTooOften), errors.Is(err, domain.ErrNotFound), errors.Is(err, topicsclient.ErrAgentRemoved):
 		return m.failOpening(ctx, run, err, "system:reconcile")
 	case err != nil:
 		return fmt.Errorf("send the brief again: %w", err)
@@ -1161,6 +1161,9 @@ func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.Veri
 		ScopeID:     grant.ScopeID,
 		Purpose:     grant.Purpose,
 	})
+	if errors.Is(err, topicsclient.ErrAgentRemoved) {
+		return m.failOpening(ctx, run, err, "system:verification")
+	}
 	if err != nil {
 		return err
 	}

@@ -880,6 +880,9 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 		ScopeID:     grant.ScopeID,
 		Purpose:     grant.Purpose,
 	})
+	if errors.Is(err, topicsclient.ErrAgentRemoved) {
+		return m.failLocked(ctx, sess, "agent_removed", err.Error(), &ReconcileReport{})
+	}
 	if err != nil {
 		return fmt.Errorf("send missing-receipt reminder: %w", err)
 	}
@@ -1201,7 +1204,7 @@ func (m *Manager) redeliverLocked(ctx context.Context, sess store.AttemptSession
 	switch {
 	case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
 		return nil // looked at again by the next Reconcile
-	case errors.Is(err, session.ErrTooOften), errors.Is(err, domain.ErrNotFound):
+	case errors.Is(err, session.ErrTooOften), errors.Is(err, domain.ErrNotFound), errors.Is(err, topicsclient.ErrAgentRemoved):
 		return m.failLocked(ctx, sess, "turn_failed", err.Error(), &ReconcileReport{})
 	case err != nil:
 		return fmt.Errorf("send the brief again: %w", err)

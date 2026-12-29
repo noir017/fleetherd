@@ -3,12 +3,15 @@ package landing
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 )
 
 // atWork is a repository the person is at work in: something staged, something not, a file git does not know, and a
@@ -208,5 +211,37 @@ func TestALockedBranchWhenTheFallbackIsMergedBack(t *testing.T) {
 	}
 	if after := look(); after != before {
 		t.Fatalf("was\n%s\nis\n%s", before, after)
+	}
+}
+
+// The iteration goes on in another repository. What is on the fallback branch goes back if it can, and is left to the
+// person if it cannot: nobody asks about it again.
+func TestLeavingARepositoryWithSomethingOnTheFallbackBranch(t *testing.T) {
+	ctx := context.Background()
+	for _, inTheWay := range []bool{true, false} {
+		repo, m, _, land, _ := atWork(t)
+		put(t, repo, "one.txt", "in the way\n")
+		if res := land(); res.FallbackBranch == "" {
+			t.Fatalf("%+v", res)
+		}
+		if !inTheWay {
+			os.Remove(filepath.Join(repo, "one.txt"))
+		}
+		if _, err := m.SetConfig(ctx, Config{IterationID: "iter-1", Host: "local", RepoRoot: t.TempDir(), TargetRef: "main"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.LeaveDirectory(ctx, "iter-1", ""); err != nil {
+			t.Fatal(err)
+		}
+		noHold(t, m)
+		evs, err := m.store.ListEvents(ctx, "iter-1", 0, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := slices.ContainsFunc(evs, func(e domain.Event) bool { return e.Kind == "landing.fallback_left" })
+		_, err = exec.Command("git", "-C", repo, "show", "main:one.txt").Output()
+		if onMain := err == nil; said != inTheWay || onMain == inTheWay {
+			t.Fatalf("in the way %v: said %v, on main %v", inTheWay, said, onMain)
+		}
 	}
 }

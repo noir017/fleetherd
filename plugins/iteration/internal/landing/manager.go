@@ -315,6 +315,13 @@ func (m *Manager) Land(ctx context.Context, in LandInput) (LandResult, error) {
 		}
 	}
 
+	// While it queued, the person may have given a new permission and the one from before been taken back.
+	if in.GrantID == "" {
+		if now, err := m.resolveEffectiveConfig(ctx, in.IterationID, in.TaskID, attemptNo, ""); err == nil {
+			cfg.GrantID = now.GrantID
+		}
+	}
+
 	// Idempotency: if this exact (iteration, task, attempt, head) already landed, return immediately.
 	if prev, perr := m.store.GetLatestLandingRun(ctx, in.IterationID, in.TaskID, attemptNo); perr == nil {
 		if prev.State == store.LandingStateLanded && (prev.TaskHeadCommit == "" || prev.TaskHeadCommit == rec.HeadCommit) {

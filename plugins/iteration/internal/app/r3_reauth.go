@@ -197,6 +197,7 @@ func (a *App) handleUIIterationGrantsReauthorize(ctx context.Context, req *gatew
 		PayloadJSON: string(payload),
 	})
 
+	a.handOver(iterID)
 	a.nudge(iterID) // what waited for the permission is done now: see recovery.TickRecovery
 
 	a.publishGrantStateChanged(ctx, iterID, "grant.scope.reauthorized")

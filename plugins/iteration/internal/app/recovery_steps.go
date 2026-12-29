@@ -48,7 +48,8 @@ func (a *App) SessionOpener() (*session.Opener, error) {
 
 // iterationAuthorized reports whether anything of the iteration may be begun right now.
 func (a *App) iterationAuthorized(ctx context.Context, iterationID string) bool {
-	return a.hasGrant(ctx, iterationID) && !a.pausedAll(ctx)
+	st, err := a.Store()
+	return err == nil && a.hasGrant(ctx, iterationID) && !a.pausedAll(ctx) && !a.leavesDirectory(ctx, st, iterationID)
 }
 
 func (a *App) hasGrant(ctx context.Context, iterationID string) bool {

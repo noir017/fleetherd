@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/lifecycle"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planner"
@@ -57,8 +58,12 @@ type Dependencies struct {
 	AskRecovery  AskRecovery
 	// RecheckInputs may be nil: then an accepted result is looked at where it was made.
 	RecheckInputs RecheckInputs
+	StartOver     StartOver
 	Now           func() time.Time
 }
+
+// StartOver calls off all there is of a task that is left behind (store.IsLeftBehind) and puts it back into the queue.
+type StartOver func(ctx context.Context, task domain.Task) error
 
 // Report summarizes one full or pipeline reconciliation pass.
 type Report struct {
