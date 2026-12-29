@@ -228,6 +228,19 @@ func (s *Store) ResolvePermissionWait(
 	return out, changed, err
 }
 
+// UnresolvePermissionWait takes back an interruption that was only concluded, for the given reason, from a card that was
+// gone: the answer has come after all.
+func (s *Store) UnresolvePermissionWait(ctx context.Context, requestID, reason string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE permission_waits SET status = ?, reason = '', retry_guidance = '', resolved_at = 0, updated_at = ?
+		WHERE request_id = ? AND status = ? AND reason = ?
+	`, string(PermissionWaitWaiting), s.now().UnixMilli(), requestID, string(PermissionWaitInterrupted), reason)
+	if err != nil {
+		return fmt.Errorf("take back an interrupted permission wait: %w", err)
+	}
+	return nil
+}
+
 // GetPermissionWait retrieves a permission wait by requestId.
 func (s *Store) GetPermissionWait(ctx context.Context, requestID string) (PermissionWait, error) {
 	return scanPermissionWait(s.db.QueryRowContext(ctx,

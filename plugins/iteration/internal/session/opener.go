@@ -102,6 +102,9 @@ func (o *Opener) Settle(ctx context.Context, key string) (Opened, error) {
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return Opened{}, err
 		}
+		if err == nil && got.Topic.Broken != "" {
+			return o.mend(ctx, rec, p, got.Topic)
+		}
 		if err == nil && !inPlace(got.Topic, p) { // without a record, from an older version, nothing is known against it
 			return o.putRight(ctx, rec, p, got.Topic)
 		}
@@ -156,31 +159,45 @@ func (o *Opener) RedeliverWithin(ctx context.Context, key, topicID, why string, 
 	if !o.allowed(ctx, rec.IterationID) {
 		return "", ErrNotAuthorized
 	}
-	n, err := o.store.CountSessionBrief(ctx, key)
-	if err != nil {
-		return "", err
-	}
-	if limit > 0 && n > limit {
-		return "", ErrTooOften
-	}
-	sent, err := o.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
-		OperationID: fmt.Sprintf("%s:b%d", p.OperationID, n),
-		TopicID:     topicID,
-		Text:        strings.TrimSpace(why) + "\n\n" + p.Prompt,
-		AgentID:     p.AgentID,
-		Model:       p.Model,
-		Effort:      p.Effort,
-		GrantID:     p.GrantID,
-		ScopeID:     p.ScopeID,
-		Purpose:     p.Purpose,
-	})
-	if err != nil {
-		if topicsclient.IsUnsure(err) || ctx.Err() != nil {
+	for again := false; ; again = true {
+		n, err := o.store.CountSessionBrief(ctx, key)
+		if err != nil {
+			return "", err
+		}
+		if limit > 0 && n > limit {
+			return "", ErrTooOften
+		}
+		if len(p.Tools) > 0 { // a closing in between has taken them away
+			if _, err := o.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
+				OperationID: fmt.Sprintf("%s:b%d:tools", p.OperationID, n), TopicID: topicID, Tools: p.Tools,
+			}); err != nil {
+				return "", fmt.Errorf("%w: give the session its tools: %v", ErrUnsure, err)
+			}
+		}
+		sent, err := o.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
+			OperationID: fmt.Sprintf("%s:b%d", p.OperationID, n),
+			TopicID:     topicID,
+			Text:        strings.TrimSpace(why) + "\n\n" + p.Prompt,
+			AgentID:     p.AgentID,
+			Model:       p.Model,
+			Effort:      p.Effort,
+			GrantID:     p.GrantID,
+			ScopeID:     p.ScopeID,
+			Purpose:     p.Purpose,
+		})
+		switch {
+		case err == nil:
+			return sent.TurnID, nil
+		case topicsclient.IsBroken(err):
+			out, err := o.mend(ctx, rec, p, gatewayplugin.TopicSummary{TopicID: topicID})
+			return out.TurnID, err
+		case topicsclient.IsClosedMeanwhile(err) && !again:
+			continue
+		case topicsclient.IsUnsure(err), topicsclient.IsClosedMeanwhile(err), ctx.Err() != nil:
 			return "", fmt.Errorf("%w: %v", ErrUnsure, err)
 		}
 		return "", err
 	}
-	return sent.TurnID, nil
 }
 
 // Brief returns the brief recorded under key, or "".

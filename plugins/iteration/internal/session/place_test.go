@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -99,5 +100,68 @@ func TestASessionInTheWrongPlaceIsStoppedAndMoved(t *testing.T) {
 				t.Fatalf("in the right place it is left alone: %v, %q", err, g.did)
 			}
 		})
+	}
+}
+
+// A topic without a directory or an agent on record is one nobody works in. Opened again under its key it is whole; under
+// the operation id of the first time, the gateway would only repeat its answer of then.
+func TestABrokenTopicIsOpenedAgainUnderItsKey(t *testing.T) {
+	for _, broken := range []string{gatewayplugin.TopicBrokenNoDirectory, gatewayplugin.TopicBrokenNoAgent} {
+		ctx, _, plain, o := setup(t)
+		wanted := brief
+		wanted.Cwd = "/work/.worktrees/T1"
+		if _, err := o.Open(ctx, "it", wanted); err != nil {
+			t.Fatal(err)
+		}
+		delete(plain.topics, "k") // it is there, and as good as not
+		o.topics = &elsewhere{gateway: plain, at: gatewayplugin.TopicSummary{TopicID: "topic-k", Broken: broken}}
+		told := 0
+		o.OnMisplaced(func(context.Context, Misplaced) { told++ })
+		got, err := o.Settle(ctx, "k")
+		if err != nil || got.TopicID != "topic-k" || !slices.Equal(plain.opens, []string{"op", "op:o2"}) {
+			t.Fatalf("%s: %+v %v, opened by %v", broken, got, err, plain.opens)
+		}
+		if want := map[string]int{gatewayplugin.TopicBrokenNoDirectory: 1}[broken]; told != want {
+			t.Fatalf("%s: looked %d times for what was left elsewhere, want %d", broken, told, want)
+		}
+	}
+}
+
+// closing is a gateway that closes the topic while the first messages are on their way.
+type closing struct {
+	*gateway
+	left int
+	did  []string
+}
+
+func (g *closing) SetTopicTools(_ context.Context, p gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
+	g.did = append(g.did, "tools")
+	return gatewayplugin.SetTopicToolsResult{}, nil
+}
+
+func (g *closing) SendTopicMessage(_ context.Context, p gatewayplugin.SendTopicMessageParams) (gatewayplugin.SendTopicMessageResult, error) {
+	g.did = append(g.did, p.OperationID)
+	if g.left--; g.left >= 0 {
+		return gatewayplugin.SendTopicMessageResult{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "the topic was closed", json.RawMessage(`{"reason":"topic_closed"}`))
+	}
+	return gatewayplugin.SendTopicMessageResult{TurnID: "turn"}, nil
+}
+
+func TestABriefThatMeetsAClosingIsSentAgain(t *testing.T) {
+	for left, want := range [][]string{
+		{"tools", "op:b1"}, {"tools", "op:b1", "tools", "op:b2"}, {"tools", "op:b1", "tools", "op:b2"},
+	} {
+		ctx, _, plain, o := setup(t)
+		wanted := brief
+		wanted.Tools = []string{"submit"}
+		if _, err := o.Open(ctx, "it", wanted); err != nil {
+			t.Fatal(err)
+		}
+		g := &closing{gateway: plain, left: left}
+		o.topics = g
+		turn, err := o.Redeliver(ctx, "k", "topic-k", "Again.")
+		if left < 2 && (err != nil || turn != "turn") || left == 2 && !errors.Is(err, ErrUnsure) || !slices.Equal(g.did, want) {
+			t.Fatalf("closed %d times: %q, %v after %v", left, turn, err, g.did)
+		}
 	}
 }

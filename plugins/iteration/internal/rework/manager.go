@@ -1477,6 +1477,9 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 			ScopeID:     grant.ScopeID,
 			Purpose:     grant.Purpose,
 		})
+		if topicsclient.IsClosedMeanwhile(sendErr) || topicsclient.IsBroken(sendErr) {
+			return m.redeliverLocked(ctx, iv)
+		}
 		if topicsclient.IsUnsure(sendErr) || ctx.Err() != nil {
 			return nil // the same reminder is sent again under the same operation id
 		}
@@ -1562,7 +1565,7 @@ func (m *Manager) tryAgainLocked(ctx context.Context, iv store.ReworkInterventio
 	if turn.Status == gatewayplugin.TopicTurnStatusStopped {
 		return m.failInterventionLocked(ctx, iv, reason)
 	}
-	if sig.TurnFailureReason == "restart" {
+	if topicsclient.CutOff(turn) {
 		return m.redeliverLocked(ctx, iv)
 	}
 	plan := recovery.PlanFor(store.RecoveryStageWork, recovery.Classify(sig).Class)
@@ -1718,6 +1721,14 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, iv store.ReworkInterve
 		return false, m.failInterventionLocked(ctx, iv, "manager_topic_missing")
 	}
 	if err != nil {
+		return false, err
+	}
+	if got.Topic.Broken != "" {
+		report.Reminded++
+		_, err := m.sessions.Settle(ctx, iv.TopicKey)
+		if errors.Is(err, session.ErrUnsure) || errors.Is(err, session.ErrNotAuthorized) {
+			return false, nil
+		}
 		return false, err
 	}
 	turn := got.LatestTurn

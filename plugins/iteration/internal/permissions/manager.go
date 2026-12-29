@@ -188,6 +188,10 @@ func (m *Manager) handleResolvedLocked(ctx context.Context, resolved gatewayplug
 	}
 
 	status, waitReason, guidance := mapResolvedOutcome(resolved.Outcome, summary, resolved.Reason)
+	// Reconcile came by after the answer and before the news of it, and found the card gone.
+	if err := m.store.UnresolvePermissionWait(ctx, resolved.RequestID, ReasonNoAnswerWhileDown); err != nil {
+		return err
+	}
 	_, changed, err := m.store.ResolvePermissionWait(ctx, store.PermissionWait{
 		RequestID:     resolved.RequestID,
 		IterationID:   iterID,

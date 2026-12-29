@@ -1004,6 +1004,14 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 		report.Errors++
 		return
 	}
+	if got.Topic.Broken != "" && running {
+		if err := m.mendLocked(ctx, run); err != nil {
+			report.Errors++
+			return
+		}
+		report.Reminded++
+		return
+	}
 	if got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTerminated {
 		if err := m.handleControlChangedLocked(ctx, run.TopicID, string(gatewayplugin.TopicControlStatusTerminated), "system:reconcile", "terminated"); err == nil {
 			report.Finished++
@@ -1073,6 +1081,19 @@ func (m *Manager) GiveUp(ctx context.Context, run store.VerificationRun, why str
 const cutOffNote = "The gateway was restarted and cut this session off, or this never reached you. " +
 	"Below is the whole verification again. What you have already checked still counts; go on from there."
 
+// mendLocked has a session whose topic the gateway cannot work in opened again, with its whole brief.
+func (m *Manager) mendLocked(ctx context.Context, run store.VerificationRun) error {
+	opened, err := m.sessions.Settle(ctx, run.TopicKey)
+	switch {
+	case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
+		return nil
+	case err != nil:
+		return m.failOpening(ctx, run, err, "system:reconcile")
+	}
+	_, err = m.store.BindVerificationTopic(ctx, run.IterationID, run.TaskID, run.VerificationNo, opened.TopicID, opened.TurnID, "", "system:reconcile")
+	return err
+}
+
 // redeliverLocked gives an idle session its whole brief again.
 func (m *Manager) redeliverLocked(ctx context.Context, run store.VerificationRun) error {
 	turnID, err := m.sessions.Redeliver(ctx, run.TopicKey, run.TopicID, cutOffNote)
@@ -1118,7 +1139,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 	case gatewayplugin.TopicTurnStatusDone:
 		return m.handleMissingVerdictLocked(ctx, run, turn.TurnID)
 	case gatewayplugin.TopicTurnStatusFailed:
-		if strings.TrimSpace(turn.FailureReason) == "restart" {
+		if topicsclient.CutOff(turn) {
 			return m.redeliverLocked(ctx, run)
 		}
 		reason := strings.TrimSpace(turn.Error)
@@ -1217,6 +1238,9 @@ func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.Veri
 		ScopeID:     grant.ScopeID,
 		Purpose:     grant.Purpose,
 	})
+	if topicsclient.IsClosedMeanwhile(err) || topicsclient.IsBroken(err) {
+		return m.redeliverLocked(ctx, run)
+	}
 	if err != nil {
 		return err
 	}

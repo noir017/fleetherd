@@ -163,11 +163,18 @@ func (g *gate) ListTopics(context.Context, gatewayplugin.ListTopicsParams) (gate
 }
 
 func (g *gate) SetTopicTools(_ context.Context, p gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
+	if t := g.topics[p.TopicID]; t != nil {
+		t.sum.Tools = p.Tools
+	}
 	return gatewayplugin.SetTopicToolsResult{}, g.fault("tools", false)
 }
 
 func (g *gate) CloseTopic(_ context.Context, p gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error) {
 	g.closed[p.TopicID]++
+	if t := g.topics[p.TopicID]; t != nil {
+		t.sum.Tools = nil
+		g.end(t, gatewayplugin.TopicTurnStatusFailed, "other", "the topic was closed before this message was answered")
+	}
 	g.tell(gatewayplugin.EventTopicClosed, p.TopicID, map[string]string{"topicId": p.TopicID})
 	return gatewayplugin.CloseTopicResult{TopicID: p.TopicID, Closed: true}, nil
 }
@@ -525,7 +532,7 @@ func (l *life) something() {
 		l.note("%s has no quota until %s", agent, l.out[agent].Format("15:04"))
 	default:
 		n := l.rnd.Intn(3)
-		what := []error{context.DeadlineExceeded, errors.New("rpc error -32000: something is wrong"), gatewayplugin.NewRPCError(gatewayplugin.ErrCodeConnectionClosed, "Connection closed", nil)}[l.rnd.Intn(3)]
+		what := []error{denied("topic_closed"), context.DeadlineExceeded, errors.New("rpc error -32000: something is wrong"), gatewayplugin.NewRPCError(gatewayplugin.ErrCodeConnectionClosed, "Connection closed", nil)}[l.rnd.Intn(4)]
 		l.note("call %d fails: %v", n, what)
 		l.g.fault = func(string, bool) error {
 			if n--; n == -1 {

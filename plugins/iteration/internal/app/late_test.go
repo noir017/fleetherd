@@ -133,6 +133,48 @@ func TestLateNewsOfTheAttemptBeforeIsNotOfTheRework(t *testing.T) {
 	l.wantDone()
 }
 
+// A session is closed while its agent is at it, or while a reminder is on its way to it. That is no failure of the agent:
+// it is told its job again, with the tools that the closing took away.
+func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
+	for _, who := range []string{"w", "r", "b"} {
+		for _, when := range []string{"at work", "as it is reminded"} {
+			t.Run(who+" "+when, func(t *testing.T) {
+				l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
+				defer l.end()
+				top := l.until(who)
+				tools := top.sum.Tools
+				if when == "at work" {
+					_, _ = l.g.CloseTopic(l.ctx, gatewayplugin.CloseTopicParams{TopicID: top.sum.TopicID})
+				} else {
+					l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+					once := true
+					l.g.fault = func(call string, after bool) error {
+						if call == "send" && once {
+							once = false
+							top.sum.Tools = nil
+							return denied("topic_closed")
+						}
+						return nil
+					}
+				}
+				for range 3 {
+					l.deliver()
+					l.sweep()
+					l.now = l.now.Add(15 * time.Second)
+				}
+				l.g.fault = func(string, bool) error { return nil }
+				if !top.sum.Busy || top.said != 2 || !slices.Equal(top.sum.Tools, tools) {
+					l.fail("busy %v, told %d things, tools %v; want it at work again with %v", top.sum.Busy, top.said, top.sum.Tools, tools)
+				}
+				if h, err := l.store().GetAgentHealth(l.ctx, top.sum.AgentID); err == nil && who != "b" && h.FailedJob != "" {
+					l.fail("it counts against the agent: %+v", h)
+				}
+				l.wantDone()
+			})
+		}
+	}
+}
+
 // The plugin is killed right after a reminder has gone out, and the turn it began is over, with nothing handed in, by the
 // time the plugin is back. That reminder counts, and the next one follows; it does not wait for an answer to it for ever.
 func TestAReminderSentAsThePluginDiedIsCounted(t *testing.T) {

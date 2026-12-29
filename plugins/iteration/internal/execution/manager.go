@@ -781,7 +781,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return m.handleMissingReceiptLocked(ctx, sess, turn.TurnID)
 
 	case gatewayplugin.TopicTurnStatusFailed:
-		if strings.TrimSpace(turn.FailureReason) == "restart" {
+		if topicsclient.CutOff(turn) {
 			return m.redeliverLocked(ctx, sess, cutOffNote)
 		}
 		errMsg := strings.TrimSpace(turn.Error)
@@ -932,6 +932,9 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 		ScopeID:     grant.ScopeID,
 		Purpose:     grant.Purpose,
 	})
+	if topicsclient.IsClosedMeanwhile(err) || topicsclient.IsBroken(err) {
+		return m.redeliverLocked(ctx, sess, cutOffNote)
+	}
 	if err != nil {
 		return fmt.Errorf("send missing-receipt reminder: %w", err)
 	}
@@ -1126,6 +1129,9 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	if err != nil {
 		return err
 	}
+	if topicRes.Topic.Broken != "" && running {
+		return m.mendLocked(ctx, sess, report)
+	}
 
 	ctrl := topicRes.Topic.ControlStatus
 	if ctrl != "" && string(ctrl) != sess.ControlStatus {
@@ -1229,6 +1235,21 @@ func (m *Manager) redeliverLocked(ctx context.Context, sess store.AttemptSession
 		return fmt.Errorf("send the brief again: %w", err)
 	}
 	_, err = m.store.BindAttemptSessionTopic(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, sess.TopicID, turnID, "", "plugin:iteration")
+	return err
+}
+
+// mendLocked has a session whose topic the gateway cannot work in opened again, with its whole brief.
+func (m *Manager) mendLocked(ctx context.Context, sess store.AttemptSession, report *ReconcileReport) error {
+	opened, err := m.sessions.Settle(ctx, sess.TopicKey)
+	switch {
+	case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
+		report.StillRunning++
+		return nil
+	case err != nil:
+		return m.failLocked(ctx, sess, "open_failed", err.Error(), report)
+	}
+	report.Reminded++
+	_, err = m.store.BindAttemptSessionTopic(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, opened.TopicID, opened.TurnID, "", "plugin:iteration")
 	return err
 }
 

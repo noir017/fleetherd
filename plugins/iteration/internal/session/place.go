@@ -37,7 +37,7 @@ func (o *Opener) OnMisplaced(fn func(context.Context, Misplaced)) { o.misplaced 
 
 const movedNote = "The gateway was restarted while this session was being opened. Whatever you did before this message was in the wrong directory and does not count. Below is the whole job; the directory you are in now is the right one."
 
-// putRight stops a session that is in the wrong place, moves it to the right one, and gives it its brief there. Cut off in
+// putRight stops a session that is in the wrong place, moves it to the right one, and gives it its tools and its brief there. Cut off in
 // between it is done again; nothing goes on in the wrong place meanwhile.
 func (o *Opener) putRight(ctx context.Context, rec store.SessionOpening, p gatewayplugin.OpenWorkSessionParams, top gatewayplugin.TopicSummary) (Opened, error) {
 	op := fmt.Sprintf("%s:place%d", p.OperationID, rec.Briefs)
@@ -57,11 +57,23 @@ func (o *Opener) putRight(ctx context.Context, rec store.SessionOpening, p gatew
 	}); err != nil {
 		return Opened{}, fmt.Errorf("%w: move the session to %q: %v", ErrUnsure, p.Cwd, err)
 	}
-	if len(p.Tools) > 0 { // closing took them away
-		if _, err := o.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{OperationID: op + ":tools", TopicID: top.TopicID, Tools: p.Tools}); err != nil {
-			return Opened{}, fmt.Errorf("%w: give the session its tools: %v", ErrUnsure, err)
-		}
-	}
 	turnID, err := o.Redeliver(ctx, rec.TopicKey, top.TopicID, movedNote)
 	return Opened{TopicID: top.TopicID, TurnID: turnID}, err
+}
+
+// mend has a topic that the gateway cannot work in opened again under its key: it is the same topic afterwards, whole, and
+// begins with its brief. Only an older gateway left one without a directory, and had the agent work in its own.
+func (o *Opener) mend(ctx context.Context, rec store.SessionOpening, p gatewayplugin.OpenWorkSessionParams, top gatewayplugin.TopicSummary) (Opened, error) {
+	if top.Broken == gatewayplugin.TopicBrokenNoDirectory && o.misplaced != nil {
+		o.misplaced(ctx, Misplaced{IterationID: rec.IterationID, Key: rec.TopicKey, Title: p.Title, TopicID: top.TopicID, Host: p.Host, WantCwd: p.Cwd, Since: rec.CreatedAt})
+	}
+	if !o.allowed(ctx, rec.IterationID) {
+		return Opened{}, ErrNotAuthorized
+	}
+	n, err := o.store.CountSessionOpen(ctx, rec.TopicKey) // under the operation id it was opened with, the answer of then would come again
+	if err != nil {
+		return Opened{}, err
+	}
+	p.OperationID = fmt.Sprintf("%s:o%d", p.OperationID, n)
+	return o.call(ctx, p)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 )
@@ -24,6 +25,23 @@ func Reason(err error) string {
 // IsNoSuchTopic reports whether the gateway said that the topic is not there (or not ours, which it tells the same way).
 // A gateway that did not answer has not said so.
 func IsNoSuchTopic(err error) bool { return Reason(err) == "not_topic_owner" }
+
+// IsClosedMeanwhile reports whether a message met the closing of its topic: nothing of it has arrived, and sent again,
+// under an operation id of its own, it will.
+func IsClosedMeanwhile(err error) bool { return Reason(err) == "topic_closed" }
+
+// IsBroken reports whether the gateway has the topic, but not who is to work in it or where. Opened again under its key it
+// is whole (session.Opener.Settle).
+func IsBroken(err error) bool { return Reason(err) == "topic_broken" }
+
+// closedBeforeDone is CLOSED_BEFORE_DONE of src/daemon/agent.ts.
+const closedBeforeDone = "the topic was closed before this message was answered"
+
+// CutOff reports whether a turn failed because the gateway was restarted or its topic closed under it. Neither says
+// anything about the agent or the job, which is told again.
+func CutOff(turn gatewayplugin.TopicTurnRecord) bool {
+	return strings.TrimSpace(turn.FailureReason) == "restart" || strings.Contains(turn.Error, closedBeforeDone)
+}
 
 // IsUnsure reports whether a call may or may not have had its effect: it was cut off, not refused.
 func IsUnsure(err error) bool {
