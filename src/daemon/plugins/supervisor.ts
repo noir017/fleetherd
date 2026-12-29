@@ -524,15 +524,7 @@ export class GatewayPluginSupervisor {
     this.serviceCatalog = services.catalog;
     this.serviceCaller = services.caller;
     this.serviceEventManager = services.events;
-    this.workspaceService =
-      options.workspaceService ??
-      new PluginWorkspaceService({
-        baseDir: this.dataBaseDir,
-        getConfig: () => this.lastConfig,
-        getHosts: () => this.options.getHosts?.() ?? this.configuredHosts,
-        redact: this.redact,
-        clock: () => this.clock.now(),
-      });
+    this.workspaceService = this.initWorkspaceService(options);
     this.topicManager =
       options.topics ??
       options.createTopics?.({
@@ -568,6 +560,19 @@ export class GatewayPluginSupervisor {
         onLog: (msg) => this.safeLog(msg),
       });
     return { catalog, caller, events };
+  }
+
+  private initWorkspaceService(options: GatewayPluginSupervisorOptions): PluginWorkspaceService {
+    return (
+      options.workspaceService ??
+      new PluginWorkspaceService({
+        baseDir: this.dataBaseDir,
+        getConfig: () => this.lastConfig,
+        getHosts: () => this.options.getHosts?.() ?? this.configuredHosts,
+        redact: this.redact,
+        clock: () => this.clock.now(),
+      })
+    );
   }
 
   private initRegistry(customRegistry?: PluginCapabilityRegistry): PluginCapabilityRegistry {
