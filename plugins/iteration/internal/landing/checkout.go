@@ -1,0 +1,1033 @@
+package landing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
+
+const (
+	BlockingReasonOverlapFiles        = "overlap_files"
+	BlockingReasonOperationInProgress = "operation_in_progress"
+	BlockingReasonCheckoutOutsideRoot = "checkout_outside_root"
+	BlockingReasonCheckoutFFDenied    = "checkout_ff_not_granted"
+)
+
+var nonSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+// FallbackBranchName computes a readable, git-safe fallback branch name such as "iteration/<slug>".
+func FallbackBranchName(title, iterationID string) string {
+	slug := strings.Trim(nonSlugRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(title)), "-"), "-")
+	if len(slug) > 40 {
+		slug = strings.TrimRight(slug[:40], "-")
+	}
+	if slug == "" {
+		slug = strings.Trim(nonSlugRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(iterationID)), "-"), "-")
+	}
+	if slug == "" {
+		slug = "fallback"
+	}
+	return "iteration/" + slug
+}
+
+type worktreeEntry struct {
+	Path     string
+	Head     string
+	Branch   string // e.g. "refs/heads/main"
+	Detached bool
+	Bare     bool
+}
+
+type targetCheckout struct {
+	Found          bool
+	AbsPath        string
+	RelPath        string // "." for repoRoot
+	OutsideRoot    bool
+	RebasingTarget bool
+}
+
+type checkoutInspection struct {
+	CanFastForward bool
+	CheckoutDir    string
+	CheckoutRel    string
+	Reason         string
+	BlockingFiles  []string
+	Detail         string
+}
+
+type FallbackHoldView struct {
+	IterationID    string                   `json:"iterationId"`
+	Host           string                   `json:"host"`
+	RepoRoot       string                   `json:"repoRoot"`
+	TargetRef      string                   `json:"targetRef"`
+	FallbackBranch string                   `json:"fallbackBranch"`
+	FallbackCommit string                   `json:"fallbackCommit"`
+	BlockingDir    string                   `json:"blockingDir"`
+	BlockingReason string                   `json:"blockingReason"`
+	BlockingFiles  []string                 `json:"blockingFiles,omitempty"`
+	Detail         string                   `json:"detail"`
+	Status         store.FallbackHoldStatus `json:"status"`
+	LastTaskID     string                   `json:"lastTaskId,omitempty"`
+	LastAttemptNo  int                      `json:"lastAttemptNo,omitempty"`
+	CreatedAt      int64                    `json:"createdAt"`
+	UpdatedAt      int64                    `json:"updatedAt"`
+	ResolvedAt     int64                    `json:"resolvedAt,omitempty"`
+}
+
+type MergeFallbackInput struct {
+	IterationID string `json:"iterationId"`
+	GrantID     string `json:"grantId,omitempty"`
+	Actor       string `json:"actor,omitempty"`
+}
+
+type MergeFallbackResult struct {
+	Merged         bool              `json:"merged"`
+	StillBlocked   bool              `json:"stillBlocked,omitempty"`
+	NeedsRework    bool              `json:"needsRework,omitempty"`
+	LandedCommit   string            `json:"landedCommit,omitempty"`
+	TargetRef      string            `json:"targetRef,omitempty"`
+	FallbackBranch string            `json:"fallbackBranch,omitempty"`
+	BlockingDir    string            `json:"blockingDir,omitempty"`
+	BlockingReason string            `json:"blockingReason,omitempty"`
+	BlockingFiles  []string          `json:"blockingFiles,omitempty"`
+	ConflictFiles  []string          `json:"conflictFiles,omitempty"`
+	Reason         string            `json:"reason,omitempty"`
+	Detail         string            `json:"detail,omitempty"`
+	Hold           *FallbackHoldView `json:"hold,omitempty"`
+}
+
+func fallbackHoldFromStore(h store.LandingFallbackHold) FallbackHoldView {
+	var files []string
+	_ = json.Unmarshal([]byte(h.BlockingFilesJSON), &files)
+	return FallbackHoldView{
+		IterationID:    h.IterationID,
+		Host:           h.Host,
+		RepoRoot:       h.RepoRoot,
+		TargetRef:      h.TargetRef,
+		FallbackBranch: h.FallbackBranch,
+		FallbackCommit: h.FallbackCommit,
+		BlockingDir:    h.BlockingDir,
+		BlockingReason: h.BlockingReason,
+		BlockingFiles:  files,
+		Detail:         h.Detail,
+		Status:         h.Status,
+		LastTaskID:     h.LastTaskID,
+		LastAttemptNo:  h.LastAttemptNo,
+		CreatedAt:      h.CreatedAt,
+		UpdatedAt:      h.UpdatedAt,
+		ResolvedAt:     h.ResolvedAt,
+	}
+}
+
+func parseWorktreeListPorcelain(stdout string) []worktreeEntry {
+	var entries []worktreeEntry
+	var cur *worktreeEntry
+	flush := func() {
+		if cur != nil && cur.Path != "" {
+			entries = append(entries, *cur)
+		}
+		cur = nil
+	}
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if line == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(line, "worktree ") {
+			flush()
+			cur = &worktreeEntry{Path: strings.TrimSpace(strings.TrimPrefix(line, "worktree "))}
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "HEAD "):
+			cur.Head = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
+		case strings.HasPrefix(line, "branch "):
+			cur.Branch = strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+		case line == "detached":
+			cur.Detached = true
+		case line == "bare":
+			cur.Bare = true
+		}
+	}
+	flush()
+	return entries
+}
+
+func relativeToRoot(wtPath, root string) (rel string, outside bool) {
+	normWT := path.Clean(strings.ReplaceAll(strings.TrimSpace(wtPath), "\\", "/"))
+	normRoot := path.Clean(strings.ReplaceAll(strings.TrimSpace(root), "\\", "/"))
+	if normWT == normRoot {
+		return ".", false
+	}
+	prefix := normRoot
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	if strings.HasPrefix(normWT, prefix) {
+		return strings.TrimPrefix(normWT, prefix), false
+	}
+	return "", true
+}
+
+func (m *Manager) findTargetBranchCheckout(
+	ctx context.Context,
+	opened gatewayplugin.WorkspaceOpenResult,
+	targetBranch string,
+	grantID string,
+) (targetCheckout, error) {
+	res, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef,
+		Host:         opened.Host,
+		GrantID:      grantID,
+		Args:         []string{"worktree", "list", "--porcelain"},
+	})
+	if err != nil {
+		return targetCheckout{}, err
+	}
+	if res.ExitCode == nil || *res.ExitCode != 0 {
+		return targetCheckout{}, fmt.Errorf("worktree list: %s", strings.TrimSpace(res.Stderr))
+	}
+	fullRef := "refs/heads/" + targetBranch
+	entries := parseWorktreeListPorcelain(res.Stdout)
+	for _, e := range entries {
+		if e.Branch == fullRef {
+			rel, outside := relativeToRoot(e.Path, opened.Root)
+			return targetCheckout{
+				Found:       true,
+				AbsPath:     e.Path,
+				RelPath:     rel,
+				OutsideRoot: outside,
+			}, nil
+		}
+	}
+	// A worktree rebasing targetBranch appears as "detached" in worktree list,
+	// with refs/heads/<targetBranch> recorded in rebase-merge/head-name or rebase-apply/head-name.
+	for _, e := range entries {
+		if !e.Detached {
+			continue
+		}
+		rel, outside := relativeToRoot(e.Path, opened.Root)
+		if outside {
+			continue
+		}
+		if m.isWorktreeRebasingRef(ctx, opened, rel, fullRef, grantID) {
+			return targetCheckout{
+				Found:          true,
+				AbsPath:        e.Path,
+				RelPath:        rel,
+				OutsideRoot:    false,
+				RebasingTarget: true,
+			}, nil
+		}
+	}
+	return targetCheckout{}, nil
+}
+
+func (m *Manager) isWorktreeRebasingRef(
+	ctx context.Context,
+	opened gatewayplugin.WorkspaceOpenResult,
+	relCwd string,
+	fullRef string,
+	grantID string,
+) bool {
+	res, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef,
+		Host:         opened.Host,
+		Cwd:          relCwd,
+		GrantID:      grantID,
+		Args:         []string{"rev-parse", "--git-path", "rebase-merge/head-name", "--git-path", "rebase-apply/head-name"},
+	})
+	if err != nil || res.ExitCode == nil || *res.ExitCode != 0 {
+		return false
+	}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		p := strings.TrimSpace(line)
+		if p == "" {
+			continue
+		}
+		relToRoot := resolveGitPathRelToRoot(opened.Root, relCwd, p)
+		if relToRoot == "" {
+			continue
+		}
+		rf, rerr := m.ws.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+			Path:         relToRoot,
+		})
+		if rerr == nil && strings.TrimSpace(rf.Content) == fullRef {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveGitPathRelToRoot(repoRoot, relCwd, gitPath string) string {
+	p := strings.ReplaceAll(strings.TrimSpace(gitPath), "\\", "/")
+	if p == "" {
+		return ""
+	}
+	if strings.HasPrefix(p, "/") {
+		rel, outside := relativeToRoot(p, repoRoot)
+		if outside {
+			return ""
+		}
+		return rel
+	}
+	if relCwd == "" || relCwd == "." {
+		clean := path.Clean(p)
+		if strings.HasPrefix(clean, "..") {
+			return ""
+		}
+		return clean
+	}
+	clean := path.Clean(path.Join(relCwd, p))
+	if strings.HasPrefix(clean, "..") {
+		return ""
+	}
+	return clean
+}
+
+func (m *Manager) inspectCheckoutForMerge(
+	ctx context.Context,
+	opened gatewayplugin.WorkspaceOpenResult,
+	wt targetCheckout,
+	baseCommit string,
+	mergedCommit string,
+	grantID string,
+) (checkoutInspection, error) {
+	if wt.OutsideRoot {
+		return checkoutInspection{
+			CanFastForward: false,
+			CheckoutDir:    wt.AbsPath,
+			Reason:         BlockingReasonCheckoutOutsideRoot,
+			Detail:         fmt.Sprintf("target branch is checked out in %s which is outside authorized workspace root %s", wt.AbsPath, opened.Root),
+		}, nil
+	}
+	if wt.RebasingTarget {
+		return checkoutInspection{
+			CanFastForward: false,
+			CheckoutDir:    wt.AbsPath,
+			CheckoutRel:    wt.RelPath,
+			Reason:         BlockingReasonOperationInProgress,
+			Detail:         fmt.Sprintf("directory %s is currently rebasing the target branch; finish or abort the rebase, then merge back", wt.AbsPath),
+		}, nil
+	}
+	// Check for in-progress git operations (merge, rebase, cherry-pick, revert, bisect).
+	stateRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef,
+		Host:         opened.Host,
+		Cwd:          wt.RelPath,
+		GrantID:      grantID,
+		Args: []string{
+			"rev-parse",
+			"--git-path", "MERGE_HEAD",
+			"--git-path", "REBASE_HEAD",
+			"--git-path", "CHERRY_PICK_HEAD",
+			"--git-path", "REVERT_HEAD",
+			"--git-path", "BISECT_LOG",
+			"--git-path", "rebase-merge",
+			"--git-path", "rebase-apply",
+		},
+	})
+	if err == nil && stateRes.ExitCode != nil && *stateRes.ExitCode == 0 {
+		for _, line := range strings.Split(stateRes.Stdout, "\n") {
+			relToRoot := resolveGitPathRelToRoot(opened.Root, wt.RelPath, line)
+			if relToRoot == "" {
+				continue
+			}
+			st, serr := m.ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{
+				WorkspaceRef: opened.WorkspaceRef,
+				Host:         opened.Host,
+				Path:         relToRoot,
+			})
+			if serr == nil && st.Exists {
+				return checkoutInspection{
+					CanFastForward: false,
+					CheckoutDir:    wt.AbsPath,
+					CheckoutRel:    wt.RelPath,
+					Reason:         BlockingReasonOperationInProgress,
+					Detail:         fmt.Sprintf("directory %s has an in-progress git merge/rebase/conflict (%s); finish or abort it, then merge back", wt.AbsPath, path.Base(relToRoot)),
+				}, nil
+			}
+		}
+	}
+	if unmerged := m.listConflictedFiles(ctx, opened, wt.RelPath, grantID); len(unmerged) > 0 {
+		sort.Strings(unmerged)
+		return checkoutInspection{
+			CanFastForward: false,
+			CheckoutDir:    wt.AbsPath,
+			CheckoutRel:    wt.RelPath,
+			Reason:         BlockingReasonOperationInProgress,
+			BlockingFiles:  unmerged,
+			Detail:         fmt.Sprintf("directory %s has unresolved merge conflicts in %s; resolve them, then merge back", wt.AbsPath, strings.Join(unmerged, ", ")),
+		}, nil
+	}
+
+	// List files touched by baseCommit..mergedCommit.
+	diffRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef,
+		Host:         opened.Host,
+		GrantID:      grantID,
+		Args:         []string{"diff", "--name-only", baseCommit, mergedCommit},
+	})
+	if err != nil {
+		return checkoutInspection{}, err
+	}
+	if diffRes.ExitCode == nil || *diffRes.ExitCode != 0 {
+		return checkoutInspection{}, fmt.Errorf("git diff --name-only: %s", strings.TrimSpace(diffRes.Stderr))
+	}
+	incomingFiles := parseNameLines(diffRes.Stdout)
+
+	// List all modified, staged, and untracked files in the checked-out directory.
+	statusRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		WorkspaceRef: opened.WorkspaceRef,
+		Host:         opened.Host,
+		Cwd:          wt.RelPath,
+		GrantID:      grantID,
+		Args:         []string{"status", "--porcelain=v1", "-uall"},
+	})
+	if err != nil {
+		return checkoutInspection{}, err
+	}
+	if statusRes.ExitCode == nil || *statusRes.ExitCode != 0 {
+		return checkoutInspection{}, fmt.Errorf("git status: %s", strings.TrimSpace(statusRes.Stderr))
+	}
+	dirtyFiles := parsePorcelainPaths(statusRes.Stdout)
+	overlaps := findOverlappingPaths(incomingFiles, dirtyFiles)
+	if len(overlaps) > 0 {
+		return checkoutInspection{
+			CanFastForward: false,
+			CheckoutDir:    wt.AbsPath,
+			CheckoutRel:    wt.RelPath,
+			Reason:         BlockingReasonOverlapFiles,
+			BlockingFiles:  overlaps,
+			Detail:         formatOverlapDetail(wt.AbsPath, overlaps),
+		}, nil
+	}
+
+	return checkoutInspection{
+		CanFastForward: true,
+		CheckoutDir:    wt.AbsPath,
+		CheckoutRel:    wt.RelPath,
+	}, nil
+}
+
+func formatOverlapDetail(dir string, files []string) string {
+	return fmt.Sprintf(
+		"directory %s has uncommitted or untracked changes overlapping incoming files (%s); commit, stash, or move them, then merge back",
+		dir,
+		strings.Join(files, ", "),
+	)
+}
+
+func parseNameLines(stdout string) []string {
+	var out []string
+	for _, raw := range strings.Split(stdout, "\n") {
+		p := unquoteGitPath(strings.TrimSpace(raw))
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func parsePorcelainPaths(stdout string) []string {
+	var out []string
+	for _, raw := range strings.Split(stdout, "\n") {
+		line := strings.TrimRight(raw, "\r")
+		if len(line) < 4 {
+			continue
+		}
+		body := line[3:]
+		if idx := strings.Index(body, " -> "); idx >= 0 {
+			p1 := unquoteGitPath(body[:idx])
+			p2 := unquoteGitPath(body[idx+4:])
+			if p1 != "" {
+				out = append(out, p1)
+			}
+			if p2 != "" {
+				out = append(out, p2)
+			}
+			continue
+		}
+		if p := unquoteGitPath(body); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func unquoteGitPath(p string) string {
+	p = strings.TrimSpace(p)
+	if len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"' {
+		if uq, err := strconv.Unquote(p); err == nil {
+			p = uq
+		}
+	}
+	p = strings.TrimSuffix(strings.ReplaceAll(p, "\\", "/"), "/")
+	return p
+}
+
+func findOverlappingPaths(incoming, dirty []string) []string {
+	seen := make(map[string]struct{})
+	var overlaps []string
+	for _, inc := range incoming {
+		for _, d := range dirty {
+			if pathsCollide(inc, d) {
+				if _, ok := seen[inc]; !ok {
+					seen[inc] = struct{}{}
+					overlaps = append(overlaps, inc)
+				}
+				break
+			}
+		}
+	}
+	sort.Strings(overlaps)
+	return overlaps
+}
+
+func pathsCollide(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func parseOverwriteFilesFromStderr(stderr string) []string {
+	var out []string
+	inBlock := false
+	for _, raw := range strings.Split(stderr, "\n") {
+		line := strings.TrimRight(raw, "\r")
+		if strings.Contains(line, "would be overwritten by merge") {
+			inBlock = true
+			continue
+		}
+		if !inBlock {
+			continue
+		}
+		if strings.HasPrefix(line, "\t") {
+			if f := strings.TrimSpace(line); f != "" {
+				out = append(out, f)
+			}
+			continue
+		}
+		inBlock = false
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (m *Manager) resolveFallbackBranchName(ctx context.Context, iterationID string) string {
+	if hold, ok, err := m.store.GetActiveLandingFallbackHold(ctx, iterationID); err == nil && ok && hold.FallbackBranch != "" {
+		return hold.FallbackBranch
+	}
+	title := ""
+	if it, err := m.store.GetIteration(ctx, iterationID); err == nil {
+		title = it.Title
+	}
+	return FallbackBranchName(title, iterationID)
+}
+
+func (m *Manager) cleanupFallbackBranchAfterMerge(
+	ctx context.Context,
+	opened gatewayplugin.WorkspaceOpenResult,
+	iterationID string,
+	fallbackBranch string,
+	grantID string,
+) {
+	if fallbackBranch != "" {
+		_, _ = m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+			GrantID:      grantID,
+			Args:         []string{"branch", "-D", fallbackBranch},
+		})
+	}
+	_ = m.store.ResolveLandingFallbackHold(ctx, iterationID)
+}
+
+func (m *Manager) landOnFallbackBranchLocked(
+	ctx context.Context,
+	opened gatewayplugin.WorkspaceOpenResult,
+	run store.LandingRun,
+	cfg Config,
+	insp checkoutInspection,
+	mergedOnTargetSHA string,
+	activeHold *store.LandingFallbackHold,
+) (LandResult, error) {
+	fallbackBranch := m.resolveFallbackBranchName(ctx, run.IterationID)
+	fullFallbackRef := "refs/heads/" + fallbackBranch
+
+	existingTip, existErr := m.resolveRefCommit(ctx, opened, fullFallbackRef, run.GrantID)
+	var landedFallbackSHA string
+
+	if existErr != nil || existingTip == "" {
+		// First time falling back: create fallbackBranch pointing to mergedOnTargetSHA.
+		_ = m.store.UpsertLandingCheckoutAttempt(ctx, store.LandingCheckoutAttempt{
+			RunID:          run.ID,
+			IterationID:    run.IterationID,
+			CheckoutDir:    insp.CheckoutRel,
+			TargetRef:      run.TargetRef,
+			BaseCommit:     run.BaseTargetCommit,
+			MergedCommit:   mergedOnTargetSHA,
+			FallbackBranch: fallbackBranch,
+		})
+		brRes, brErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+			GrantID:      run.GrantID,
+			Args:         []string{"branch", fallbackBranch, mergedOnTargetSHA},
+		})
+		if brErr != nil {
+			return m.failRunError(ctx, run, "fallback_branch_create_failed", brErr)
+		}
+		if brRes.ExitCode == nil || *brRes.ExitCode != 0 {
+			return m.failRunError(ctx, run, "fallback_branch_create_failed", errors.New(strings.TrimSpace(brRes.Stderr)))
+		}
+		landedFallbackSHA = mergedOnTargetSHA
+	} else {
+		// Fallback branch already exists: merge task onto fallbackBranch in an isolated merge worktree.
+		if isAnc, aerr := m.isAncestor(ctx, opened, run.TaskHeadCommit, existingTip, run.GrantID); aerr == nil && isAnc {
+			landedFallbackSHA = existingTip
+		} else {
+			fbRel := fmt.Sprintf("%s%s-fb", mergeWorktreePrefix, run.ID)
+			addRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+				WorkspaceRef: opened.WorkspaceRef,
+				Host:         opened.Host,
+				GrantID:      run.GrantID,
+				Args:         []string{"worktree", "add", "--detach", fbRel, existingTip},
+			})
+			if err != nil || addRes.ExitCode == nil || *addRes.ExitCode != 0 {
+				m.cleanupMergeWorktree(ctx, opened, fbRel, run.GrantID)
+				if err != nil {
+					return m.failRunError(ctx, run, "fallback_worktree_add_failed", err)
+				}
+				return m.failRunError(ctx, run, "fallback_worktree_add_failed", errors.New(strings.TrimSpace(addRes.Stderr)))
+			}
+			mergeMsg := fmt.Sprintf("Merge task %s (attempt %d) into %s", run.TaskID, run.AttemptNo, fallbackBranch)
+			mRes, mErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+				WorkspaceRef: opened.WorkspaceRef,
+				Host:         opened.Host,
+				Cwd:          fbRel,
+				GrantID:      run.GrantID,
+				Args:         []string{"merge", "--no-ff", "--no-edit", "-m", mergeMsg, run.TaskHeadCommit},
+			})
+			if mErr != nil {
+				m.cleanupMergeWorktree(ctx, opened, fbRel, run.GrantID)
+				return m.failRunError(ctx, run, "fallback_merge_rpc_error", mErr)
+			}
+			if mRes.ExitCode == nil || *mRes.ExitCode != 0 {
+				conflicts := m.listConflictedFiles(ctx, opened, fbRel, run.GrantID)
+				m.cleanupMergeWorktree(ctx, opened, fbRel, run.GrantID)
+				return m.failRunConflict(ctx, run, conflicts, trimOutput(mRes.Stdout+"\n"+mRes.Stderr))
+			}
+			fbMergedSHA, err := m.resolveHeadInDir(ctx, opened, fbRel, run.GrantID)
+			if err != nil {
+				m.cleanupMergeWorktree(ctx, opened, fbRel, run.GrantID)
+				return m.failRunError(ctx, run, "fallback_head_resolve_failed", err)
+			}
+			if failedCmd, failedOut, needsRework, retryable, reason := m.runPreMergeCommands(ctx, opened, fbRel, run.GrantID, cfg); reason != "" {
+				m.cleanupMergeWorktree(ctx, opened, fbRel, run.GrantID)
+				return m.failRunCheck(ctx, run, failedCmd, failedOut, needsRework, retryable, reason)
+			}
+			_ = m.store.UpsertLandingCheckoutAttempt(ctx, store.LandingCheckoutAttempt{
+				RunID:          run.ID,
+				IterationID:    run.IterationID,
+				CheckoutDir:    insp.CheckoutRel,
+				TargetRef:      run.TargetRef,
+				BaseCommit:     existingTip,
+				MergedCommit:   fbMergedSHA,
+				FallbackBranch: fallbackBranch,
+			})
+			updRes, updErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+				WorkspaceRef: opened.WorkspaceRef,
+				Host:         opened.Host,
+				GrantID:      run.GrantID,
+				Args:         []string{"update-ref", fullFallbackRef, fbMergedSHA, existingTip},
+			})
+			m.cleanupMergeWorktree(ctx, opened, fbRel, run.GrantID)
+			if updErr != nil {
+				return m.failRunError(ctx, run, "fallback_update_ref_failed", updErr)
+			}
+			if updRes.ExitCode == nil || *updRes.ExitCode != 0 {
+				return m.failRunError(ctx, run, "fallback_update_ref_failed", errors.New(trimOutput(updRes.Stderr+"\n"+updRes.Stdout)))
+			}
+			landedFallbackSHA = fbMergedSHA
+		}
+	}
+
+	filesJSON, _ := json.Marshal(nonNilSlice(insp.BlockingFiles))
+	detail := insp.Detail
+	if detail == "" {
+		detail = fmt.Sprintf("target branch %s could not be fast-forwarded in %s (%s); landed on %s", run.TargetRef, insp.CheckoutDir, insp.Reason, fallbackBranch)
+	}
+	hold, _ := m.store.UpsertLandingFallbackHold(ctx, store.LandingFallbackHold{
+		IterationID:       run.IterationID,
+		Host:              run.Host,
+		RepoRoot:          run.RepoRoot,
+		TargetRef:         run.TargetRef,
+		FallbackBranch:    fallbackBranch,
+		FallbackCommit:    landedFallbackSHA,
+		BlockingDir:       insp.CheckoutDir,
+		BlockingReason:    insp.Reason,
+		BlockingFilesJSON: string(filesJSON),
+		Detail:            detail,
+		Status:            store.FallbackHoldStatusActive,
+		LastTaskID:        run.TaskID,
+		LastAttemptNo:     run.AttemptNo,
+	})
+	_ = activeHold
+
+	m.emitLandingEvent(ctx, "landing.fallback_hold", run, map[string]any{
+		"fallbackBranch": fallbackBranch,
+		"fallbackCommit": landedFallbackSHA,
+		"blockingDir":    insp.CheckoutDir,
+		"blockingReason": insp.Reason,
+		"blockingFiles":  insp.BlockingFiles,
+		"detail":         detail,
+	})
+
+	run.LandedCommit = landedFallbackSHA
+	run.State = store.LandingStatePostRunning
+	run, err := m.store.UpdateLandingRun(ctx, run)
+	if err != nil {
+		return LandResult{}, err
+	}
+	// Do not push targetRef when landed on fallback branch.
+	cfgNoPush := cfg
+	cfgNoPush.PushEnabled = false
+	res, err := m.finishAfterLanded(ctx, opened, run, cfgNoPush)
+	if err != nil {
+		return LandResult{}, err
+	}
+	res.FallbackBranch = hold.FallbackBranch
+	res.Detail = fmt.Sprintf("landed %s onto fallback branch %s (%s blocked in %s)", shortSHA(landedFallbackSHA), hold.FallbackBranch, run.TargetRef, insp.CheckoutDir)
+	return res, nil
+}
+
+// GetFallbackHold returns the current fallback hold for an iteration, if any.
+func (m *Manager) GetFallbackHold(ctx context.Context, iterationID string) (FallbackHoldView, bool, error) {
+	h, ok, err := m.store.GetActiveLandingFallbackHold(ctx, iterationID)
+	if err != nil || !ok {
+		return FallbackHoldView{}, false, err
+	}
+	return fallbackHoldFromStore(h), true, nil
+}
+
+// MergeFallback merges an iteration's active fallback branch back into its target branch
+// once the human has resolved the blocking condition in their checked-out directory.
+func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (MergeFallbackResult, error) {
+	iterID := strings.TrimSpace(in.IterationID)
+	if iterID == "" {
+		return MergeFallbackResult{}, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	if m.ws == nil {
+		return MergeFallbackResult{}, ErrWorkspaceUnavailable
+	}
+	hold, ok, err := m.store.GetActiveLandingFallbackHold(ctx, iterID)
+	if err != nil {
+		return MergeFallbackResult{}, err
+	}
+	if !ok {
+		return MergeFallbackResult{}, domain.ErrNotFound
+	}
+	cfg, err := m.resolveEffectiveConfig(ctx, iterID, hold.LastTaskID, hold.LastAttemptNo, in.GrantID)
+	if err != nil {
+		return MergeFallbackResult{}, err
+	}
+	repoKey := hold.Host + "\x00" + hold.RepoRoot + "\x00" + hold.TargetRef
+	unlock := m.lockRepo(repoKey)
+	defer unlock()
+
+	// Re-read under lock.
+	hold, ok, err = m.store.GetActiveLandingFallbackHold(ctx, iterID)
+	if err != nil {
+		return MergeFallbackResult{}, err
+	}
+	if !ok {
+		return MergeFallbackResult{Merged: true, TargetRef: hold.TargetRef}, nil
+	}
+
+	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
+		Host:    hold.Host,
+		Root:    hold.RepoRoot,
+		GrantID: cfg.GrantID,
+	})
+	if err != nil {
+		return MergeFallbackResult{}, err
+	}
+	defer func() {
+		_, _ = m.ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+		})
+	}()
+
+	fullTarget := "refs/heads/" + hold.TargetRef
+	fullFallback := "refs/heads/" + hold.FallbackBranch
+	maxRetries := cfg.MaxCASRetries
+	if maxRetries <= 0 {
+		maxRetries = 3
+	}
+
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		baseTarget, err := m.resolveRefCommit(ctx, opened, fullTarget, cfg.GrantID)
+		if err != nil {
+			return MergeFallbackResult{}, err
+		}
+		fbTip, err := m.resolveRefCommit(ctx, opened, fullFallback, cfg.GrantID)
+		if err != nil {
+			// Fallback branch already removed; resolve hold.
+			_ = m.store.ResolveLandingFallbackHold(ctx, iterID)
+			return MergeFallbackResult{Merged: true, LandedCommit: baseTarget, TargetRef: hold.TargetRef, FallbackBranch: hold.FallbackBranch}, nil
+		}
+		if isAnc, aerr := m.isAncestor(ctx, opened, fbTip, baseTarget, cfg.GrantID); aerr == nil && isAnc {
+			m.cleanupFallbackBranchAfterMerge(ctx, opened, iterID, hold.FallbackBranch, cfg.GrantID)
+			return MergeFallbackResult{Merged: true, LandedCommit: baseTarget, TargetRef: hold.TargetRef, FallbackBranch: hold.FallbackBranch}, nil
+		}
+
+		mergeRel := fmt.Sprintf("%sfb-%s-r%d", mergeWorktreePrefix, randHex(4), attempt+1)
+		addRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+			GrantID:      cfg.GrantID,
+			Args:         []string{"worktree", "add", "--detach", mergeRel, baseTarget},
+		})
+		if err != nil || addRes.ExitCode == nil || *addRes.ExitCode != 0 {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+			if err != nil {
+				return MergeFallbackResult{}, err
+			}
+			return MergeFallbackResult{}, errors.New(strings.TrimSpace(addRes.Stderr))
+		}
+
+		mergeMsg := fmt.Sprintf("Merge %s into %s", hold.FallbackBranch, hold.TargetRef)
+		mergeRes, mergeErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+			Cwd:          mergeRel,
+			GrantID:      cfg.GrantID,
+			Args:         []string{"merge", "--no-ff", "--no-edit", "-m", mergeMsg, fbTip},
+		})
+		if mergeErr != nil {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+			return MergeFallbackResult{}, mergeErr
+		}
+		if mergeRes.ExitCode == nil || *mergeRes.ExitCode != 0 {
+			conflicts := m.listConflictedFiles(ctx, opened, mergeRel, cfg.GrantID)
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+			detail := fmt.Sprintf("merge conflict merging %s into %s: %s", hold.FallbackBranch, hold.TargetRef, strings.Join(conflicts, ", "))
+			if len(conflicts) == 0 {
+				detail = "merge failed: " + trimOutput(mergeRes.Stdout+"\n"+mergeRes.Stderr)
+			}
+			hv := fallbackHoldFromStore(hold)
+			return MergeFallbackResult{
+				Merged:         false,
+				NeedsRework:    true,
+				TargetRef:      hold.TargetRef,
+				FallbackBranch: hold.FallbackBranch,
+				ConflictFiles:  conflicts,
+				Reason:         "merge_conflict",
+				Detail:         detail,
+				Hold:           &hv,
+			}, nil
+		}
+
+		mergedSHA, err := m.resolveHeadInDir(ctx, opened, mergeRel, cfg.GrantID)
+		if err != nil {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+			return MergeFallbackResult{}, err
+		}
+		if failedCmd, failedOut, needsRework, _, reason := m.runPreMergeCommands(ctx, opened, mergeRel, cfg.GrantID, cfg); reason != "" {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+			hv := fallbackHoldFromStore(hold)
+			return MergeFallbackResult{
+				Merged:         false,
+				NeedsRework:    needsRework,
+				TargetRef:      hold.TargetRef,
+				FallbackBranch: hold.FallbackBranch,
+				Reason:         reason,
+				Detail:         fmt.Sprintf("pre-merge check failed (%s): %s", failedCmd, failedOut),
+				Hold:           &hv,
+			}, nil
+		}
+
+		wt, wtErr := m.findTargetBranchCheckout(ctx, opened, hold.TargetRef, cfg.GrantID)
+		if wtErr != nil {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+			return MergeFallbackResult{}, wtErr
+		}
+		var advErr error
+		var advExit *int
+		var advStderr string
+		var blockedInsp *checkoutInspection
+
+		if !wt.Found {
+			updRes, uerr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+				WorkspaceRef: opened.WorkspaceRef,
+				Host:         opened.Host,
+				GrantID:      cfg.GrantID,
+				Args:         []string{"update-ref", fullTarget, mergedSHA, baseTarget},
+			})
+			advErr, advExit, advStderr = uerr, updRes.ExitCode, updRes.Stderr
+		} else {
+			insp, ierr := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, cfg.GrantID)
+			if ierr != nil {
+				m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+				return MergeFallbackResult{}, ierr
+			}
+			if !insp.CanFastForward {
+				blockedInsp = &insp
+			} else {
+				ffRes, ferr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+					WorkspaceRef: opened.WorkspaceRef,
+					Host:         opened.Host,
+					Cwd:          insp.CheckoutRel,
+					GrantID:      cfg.GrantID,
+					Args:         []string{"merge", "--ff-only", mergedSHA},
+				})
+				advErr, advExit, advStderr = ferr, ffRes.ExitCode, ffRes.Stderr
+				if advErr != nil || advExit == nil || *advExit != 0 {
+					latestTarget, _ := m.resolveRefCommit(ctx, opened, fullTarget, cfg.GrantID)
+					if latestTarget != "" && latestTarget != baseTarget && attempt < maxRetries {
+						m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+						continue
+					}
+					reInsp, _ := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, cfg.GrantID)
+					if !reInsp.CanFastForward {
+						blockedInsp = &reInsp
+					} else if files := parseOverwriteFilesFromStderr(advStderr); len(files) > 0 {
+						blockedInsp = &checkoutInspection{
+							CanFastForward: false,
+							CheckoutDir:    wt.AbsPath,
+							CheckoutRel:    wt.RelPath,
+							Reason:         BlockingReasonOverlapFiles,
+							BlockingFiles:  files,
+							Detail:         formatOverlapDetail(wt.AbsPath, files),
+						}
+					} else if advErr != nil {
+						blockedInsp = &checkoutInspection{
+							CanFastForward: false,
+							CheckoutDir:    wt.AbsPath,
+							CheckoutRel:    wt.RelPath,
+							Reason:         BlockingReasonCheckoutFFDenied,
+							Detail:         advErr.Error(),
+						}
+					}
+				}
+			}
+		}
+
+		m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+
+		if blockedInsp != nil {
+			filesJSON, _ := json.Marshal(nonNilSlice(blockedInsp.BlockingFiles))
+			updated, _ := m.store.UpsertLandingFallbackHold(ctx, store.LandingFallbackHold{
+				IterationID:       hold.IterationID,
+				Host:              hold.Host,
+				RepoRoot:          hold.RepoRoot,
+				TargetRef:         hold.TargetRef,
+				FallbackBranch:    hold.FallbackBranch,
+				FallbackCommit:    fbTip,
+				BlockingDir:       blockedInsp.CheckoutDir,
+				BlockingReason:    blockedInsp.Reason,
+				BlockingFilesJSON: string(filesJSON),
+				Detail:            blockedInsp.Detail,
+				Status:            store.FallbackHoldStatusActive,
+				LastTaskID:        hold.LastTaskID,
+				LastAttemptNo:     hold.LastAttemptNo,
+			})
+			hv := fallbackHoldFromStore(updated)
+			return MergeFallbackResult{
+				Merged:         false,
+				StillBlocked:   true,
+				TargetRef:      hold.TargetRef,
+				FallbackBranch: hold.FallbackBranch,
+				BlockingDir:    blockedInsp.CheckoutDir,
+				BlockingReason: blockedInsp.Reason,
+				BlockingFiles:  blockedInsp.BlockingFiles,
+				Reason:         blockedInsp.Reason,
+				Detail:         blockedInsp.Detail,
+				Hold:           &hv,
+			}, nil
+		}
+
+		if advErr == nil && advExit != nil && *advExit == 0 {
+			m.cleanupFallbackBranchAfterMerge(ctx, opened, iterID, hold.FallbackBranch, cfg.GrantID)
+			rawPayload, _ := json.Marshal(map[string]any{
+				"targetRef":      hold.TargetRef,
+				"fallbackBranch": hold.FallbackBranch,
+				"landedCommit":   mergedSHA,
+			})
+			_, _ = m.store.AppendEvent(ctx, domain.Event{
+				EventID:     fmt.Sprintf("landing.fallback_merged:%s:%s", iterID, randHex(4)),
+				IterationID: iterID,
+				Kind:        "landing.fallback_merged",
+				Actor:       firstNonEmpty(in.Actor, "human"),
+				PayloadJSON: string(rawPayload),
+			})
+			return MergeFallbackResult{
+				Merged:         true,
+				LandedCommit:   mergedSHA,
+				TargetRef:      hold.TargetRef,
+				FallbackBranch: hold.FallbackBranch,
+				Detail:         fmt.Sprintf("merged %s into %s (%s)", hold.FallbackBranch, hold.TargetRef, shortSHA(mergedSHA)),
+			}, nil
+		}
+
+		latestTarget, _ := m.resolveRefCommit(ctx, opened, fullTarget, cfg.GrantID)
+		if latestTarget != "" && latestTarget != baseTarget && attempt < maxRetries {
+			continue
+		}
+		if advErr != nil {
+			return MergeFallbackResult{}, advErr
+		}
+		return MergeFallbackResult{}, errors.New(trimOutput(advStderr))
+	}
+
+	return MergeFallbackResult{}, fmt.Errorf("landing: fallback merge CAS retries exhausted")
+}
+
+// ProbeTargetCheckout inspects which directory (if any) currently has targetBranch checked out
+// so the pre-start authorization preview can tell the user which directory will be fast-forwarded.
+func (m *Manager) ProbeTargetCheckout(ctx context.Context, host, repoRoot, targetBranch string) (string, error) {
+	if m.ws == nil || strings.TrimSpace(repoRoot) == "" || strings.TrimSpace(targetBranch) == "" {
+		return "", nil
+	}
+	if strings.TrimSpace(host) == "" {
+		host = "local"
+	}
+	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
+		Host: host,
+		Root: repoRoot,
+	})
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_, _ = m.ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+		})
+	}()
+	wt, err := m.findTargetBranchCheckout(ctx, opened, normalizeBranchShort(targetBranch), "")
+	if err != nil || !wt.Found {
+		return "", err
+	}
+	return wt.AbsPath, nil
+}

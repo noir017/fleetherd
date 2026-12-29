@@ -383,6 +383,11 @@ func (m *Manager) executeLandingLocked(
 	}
 	fullRef := "refs/heads/" + run.TargetRef
 
+	var activeHold *store.LandingFallbackHold
+	if h, ok, herr := m.store.GetActiveLandingFallbackHold(ctx, run.IterationID); herr == nil && ok && h.TargetRef == run.TargetRef {
+		activeHold = &h
+	}
+
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		run.CASAttempts = attempt + 1
 		baseTarget, err := m.resolveRefCommit(ctx, opened, fullRef, run.GrantID)
@@ -427,6 +432,33 @@ func (m *Manager) executeLandingLocked(
 		}
 
 		// Merge task's commit inside the isolated merge worktree (never touching user's checkout).
+		if activeHold != nil && activeHold.FallbackBranch != "" {
+			if fbTip, fberr := m.resolveRefCommit(ctx, opened, "refs/heads/"+activeHold.FallbackBranch, run.GrantID); fberr == nil && fbTip != "" {
+				fbInTarget, _ := m.isAncestor(ctx, opened, fbTip, baseTarget, run.GrantID)
+				fbInTask, _ := m.isAncestor(ctx, opened, fbTip, run.TaskHeadCommit, run.GrantID)
+				if !fbInTarget && !fbInTask {
+					fbMsg := fmt.Sprintf("Merge fallback branch %s into %s", activeHold.FallbackBranch, run.TargetRef)
+					fbRes, fbErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+						WorkspaceRef: opened.WorkspaceRef,
+						Host:         opened.Host,
+						Cwd:          mergeRel,
+						GrantID:      run.GrantID,
+						Args:         []string{"merge", "--no-ff", "--no-edit", "-m", fbMsg, fbTip},
+					})
+					if fbErr != nil {
+						m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+						run.WorktreeCleaned = true
+						return m.failRunError(ctx, run, "git_merge_rpc_error", fbErr)
+					}
+					if fbRes.ExitCode == nil || *fbRes.ExitCode != 0 {
+						conflicts := m.listConflictedFiles(ctx, opened, mergeRel, run.GrantID)
+						m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+						run.WorktreeCleaned = true
+						return m.failRunConflict(ctx, run, conflicts, trimOutput(fbRes.Stdout+"\n"+fbRes.Stderr))
+					}
+				}
+			}
+		}
 		mergeMsg := fmt.Sprintf("Merge task %s (attempt %d) into %s", run.TaskID, run.AttemptNo, run.TargetRef)
 		mergeRes, mergeErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 			WorkspaceRef: opened.WorkspaceRef,
@@ -444,30 +476,7 @@ func (m *Manager) executeLandingLocked(
 			conflicts := m.listConflictedFiles(ctx, opened, mergeRel, run.GrantID)
 			m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
 			run.WorktreeCleaned = true
-			conflictsJSON, _ := json.Marshal(nonNilSlice(conflicts))
-			output := trimOutput(mergeRes.Stdout + "\n" + mergeRes.Stderr)
-			run.State = store.LandingStateFailedConflict
-			run.ConflictFilesJSON = string(conflictsJSON)
-			run.FailureReason = "merge_conflict"
-			run.FailureOutput = output
-			run.FinishedAt = m.store.NowMs()
-			run, _ = m.store.UpdateLandingRun(ctx, run)
-			detail := fmt.Sprintf("merge conflict in %s", strings.Join(conflicts, ", "))
-			if len(conflicts) == 0 {
-				detail = "git merge failed: " + output
-			}
-			m.emitLandingEvent(ctx, "landing.failed", run, map[string]any{
-				"reason":        "merge_conflict",
-				"conflictFiles": conflicts,
-				"output":        output,
-			})
-			return LandResult{
-				Run:         viewFromRun(run),
-				Landed:      false,
-				NeedsRework: true,
-				Reason:      "merge_conflict",
-				Detail:      detail,
-			}, nil
+			return m.failRunConflict(ctx, run, conflicts, trimOutput(mergeRes.Stdout+"\n"+mergeRes.Stderr))
 		}
 
 		// Record the merged commit SHA before running checks.
@@ -489,29 +498,105 @@ func (m *Manager) executeLandingLocked(
 		if failedCmd, failedOut, needsRework, retryable, reason := m.runPreMergeCommands(ctx, opened, mergeRel, run.GrantID, cfg); reason != "" {
 			m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
 			run.WorktreeCleaned = true
-			run.State = store.LandingStateFailedCheck
-			run.FailedCommand = failedCmd
-			run.FailureReason = reason
-			run.FailureOutput = failedOut
+			return m.failRunCheck(ctx, run, failedCmd, failedOut, needsRework, retryable, reason)
+		}
+
+		// F5: Check whether targetBranch is checked out in any worktree (including repo root).
+		wt, wtErr := m.findTargetBranchCheckout(ctx, opened, run.TargetRef, run.GrantID)
+		if wtErr != nil {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+			run.WorktreeCleaned = true
+			return m.failRunError(ctx, run, "worktree_list_failed", wtErr)
+		}
+
+		if !wt.Found {
+			// Target branch is not checked out anywhere: advance ref via CAS update-ref as before.
+			run.State = store.LandingStateAdvancing
+			run, err = m.store.UpdateLandingRun(ctx, run)
+			if err != nil {
+				m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+				return LandResult{}, err
+			}
+			if m.beforeAdvance != nil {
+				if hookErr := m.beforeAdvance(ctx, run); hookErr != nil {
+					m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+					run.WorktreeCleaned = true
+					return m.failRunError(ctx, run, "before_advance_hook_error", hookErr)
+				}
+			}
+
+			updRes, updErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+				WorkspaceRef: opened.WorkspaceRef,
+				Host:         opened.Host,
+				GrantID:      run.GrantID,
+				Args:         []string{"update-ref", fullRef, mergedSHA, baseTarget},
+			})
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+			run.WorktreeCleaned = true
+
+			if updErr != nil {
+				return m.failRunError(ctx, run, "git_update_ref_rpc_error", updErr)
+			}
+			if updRes.ExitCode != nil && *updRes.ExitCode == 0 {
+				if activeHold != nil {
+					m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, activeHold.FallbackBranch, run.GrantID)
+				}
+				run.LandedCommit = mergedSHA
+				run.State = store.LandingStatePostRunning
+				run, err = m.store.UpdateLandingRun(ctx, run)
+				if err != nil {
+					return LandResult{}, err
+				}
+				return m.finishAfterLanded(ctx, opened, run, cfg)
+			}
+
+			latestTarget, _ := m.resolveRefCommit(ctx, opened, fullRef, run.GrantID)
+			if latestTarget != "" && latestTarget != baseTarget && attempt < maxRetries {
+				continue
+			}
+			out := trimOutput(updRes.Stderr + "\n" + updRes.Stdout)
+			run.State = store.LandingStateFailedCAS
+			run.FailureReason = "cas_race_exhausted"
+			run.FailureOutput = out
 			run.FinishedAt = m.store.NowMs()
 			run, _ = m.store.UpdateLandingRun(ctx, run)
-			detail := fmt.Sprintf("pre-merge check failed (%s): %s", failedCmd, failedOut)
 			m.emitLandingEvent(ctx, "landing.failed", run, map[string]any{
-				"reason":  reason,
-				"command": failedCmd,
-				"output":  failedOut,
+				"reason":      run.FailureReason,
+				"casAttempts": run.CASAttempts,
+				"output":      out,
 			})
 			return LandResult{
 				Run:         viewFromRun(run),
 				Landed:      false,
-				NeedsRework: needsRework,
-				Retryable:   retryable,
-				Reason:      reason,
-				Detail:      detail,
+				NeedsRework: false,
+				Retryable:   true,
+				Reason:      run.FailureReason,
+				Detail:      fmt.Sprintf("target branch %s moved concurrently (%d attempts): %s", run.TargetRef, run.CASAttempts, out),
 			}, nil
 		}
 
-		// Persist advancing state right before atomic CAS ref update so crash recovery can reconcile.
+		// Target branch IS checked out in wt: inspect before updating.
+		insp, inspErr := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, run.GrantID)
+		if inspErr != nil {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+			run.WorktreeCleaned = true
+			return m.failRunError(ctx, run, "checkout_inspect_failed", inspErr)
+		}
+		if !insp.CanFastForward {
+			m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+			run.WorktreeCleaned = true
+			return m.landOnFallbackBranchLocked(ctx, opened, run, cfg, insp, mergedSHA, activeHold)
+		}
+
+		// Persist checkout attempt + advancing state before fast-forwarding the checked-out worktree.
+		_ = m.store.UpsertLandingCheckoutAttempt(ctx, store.LandingCheckoutAttempt{
+			RunID:        run.ID,
+			IterationID:  run.IterationID,
+			CheckoutDir:  insp.CheckoutRel,
+			TargetRef:    run.TargetRef,
+			BaseCommit:   baseTarget,
+			MergedCommit: mergedSHA,
+		})
 		run.State = store.LandingStateAdvancing
 		run, err = m.store.UpdateLandingRun(ctx, run)
 		if err != nil {
@@ -526,20 +611,20 @@ func (m *Manager) executeLandingLocked(
 			}
 		}
 
-		updRes, updErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
+		ffRes, ffErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 			WorkspaceRef: opened.WorkspaceRef,
 			Host:         opened.Host,
+			Cwd:          insp.CheckoutRel,
 			GrantID:      run.GrantID,
-			Args:         []string{"update-ref", fullRef, mergedSHA, baseTarget},
+			Args:         []string{"merge", "--ff-only", mergedSHA},
 		})
 		m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
 		run.WorktreeCleaned = true
 
-		if updErr != nil {
-			return m.failRunError(ctx, run, "git_update_ref_rpc_error", updErr)
-		}
-		if updRes.ExitCode != nil && *updRes.ExitCode == 0 {
-			// Branch has officially landed! Persist immediately before running post-merge commands.
+		if ffErr == nil && ffRes.ExitCode != nil && *ffRes.ExitCode == 0 {
+			if activeHold != nil {
+				m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, activeHold.FallbackBranch, run.GrantID)
+			}
 			run.LandedCommit = mergedSHA
 			run.State = store.LandingStatePostRunning
 			run, err = m.store.UpdateLandingRun(ctx, run)
@@ -549,30 +634,40 @@ func (m *Manager) executeLandingLocked(
 			return m.finishAfterLanded(ctx, opened, run, cfg)
 		}
 
-		// CAS failure: check whether targetRef moved concurrently; if so, retry from latest targetRef.
+		// Check whether targetRef moved concurrently (human committed on targetBranch): retry from latest.
 		latestTarget, _ := m.resolveRefCommit(ctx, opened, fullRef, run.GrantID)
 		if latestTarget != "" && latestTarget != baseTarget && attempt < maxRetries {
 			continue
 		}
-		out := trimOutput(updRes.Stderr + "\n" + updRes.Stdout)
-		run.State = store.LandingStateFailedCAS
-		run.FailureReason = "cas_race_exhausted"
-		run.FailureOutput = out
-		run.FinishedAt = m.store.NowMs()
-		run, _ = m.store.UpdateLandingRun(ctx, run)
-		m.emitLandingEvent(ctx, "landing.failed", run, map[string]any{
-			"reason":      run.FailureReason,
-			"casAttempts": run.CASAttempts,
-			"output":      out,
-		})
-		return LandResult{
-			Run:         viewFromRun(run),
-			Landed:      false,
-			NeedsRework: false,
-			Retryable:   true,
-			Reason:      run.FailureReason,
-			Detail:      fmt.Sprintf("target branch %s moved concurrently (%d attempts): %s", run.TargetRef, run.CASAttempts, out),
-		}, nil
+
+		// TOCTOU block (overlap/operation started between check and merge --ff-only, or ff denied):
+		// never touch user's files; fall back to separate iteration branch.
+		reInsp, _ := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, run.GrantID)
+		if reInsp.CanFastForward {
+			if files := parseOverwriteFilesFromStderr(ffRes.Stderr); len(files) > 0 {
+				reInsp = checkoutInspection{
+					CanFastForward: false,
+					CheckoutDir:    wt.AbsPath,
+					CheckoutRel:    wt.RelPath,
+					Reason:         BlockingReasonOverlapFiles,
+					BlockingFiles:  files,
+					Detail:         formatOverlapDetail(wt.AbsPath, files),
+				}
+			} else {
+				errDetail := trimOutput(ffRes.Stderr + "\n" + ffRes.Stdout)
+				if ffErr != nil {
+					errDetail = ffErr.Error()
+				}
+				reInsp = checkoutInspection{
+					CanFastForward: false,
+					CheckoutDir:    wt.AbsPath,
+					CheckoutRel:    wt.RelPath,
+					Reason:         BlockingReasonCheckoutFFDenied,
+					Detail:         errDetail,
+				}
+			}
+		}
+		return m.landOnFallbackBranchLocked(ctx, opened, run, cfg, reInsp, mergedSHA, activeHold)
 	}
 
 	return LandResult{}, fmt.Errorf("landing: unexpected CAS loop exit")
@@ -760,6 +855,12 @@ func (m *Manager) recoverOneLocked(ctx context.Context, run store.LandingRun, re
 	}
 
 	fullRef := "refs/heads/" + run.TargetRef
+	checkoutAttempt, hasAttempt, _ := m.store.GetLandingCheckoutAttempt(ctx, run.ID)
+	landedOnFallback := false
+	if hasAttempt && checkoutAttempt.FallbackBranch != "" {
+		fullRef = "refs/heads/" + checkoutAttempt.FallbackBranch
+		landedOnFallback = true
+	}
 	currentTarget, err := m.resolveRefCommit(ctx, opened, fullRef, run.GrantID)
 	if err != nil {
 		report.Errors = append(report.Errors, fmt.Sprintf("%s: resolve %s: %v", run.ID, fullRef, err))
@@ -768,10 +869,14 @@ func (m *Manager) recoverOneLocked(ctx context.Context, run store.LandingRun, re
 
 	// Determine whether the merge commit actually reached targetRef before the crash.
 	landed := false
-	if run.MergedCommit != "" {
-		if currentTarget == run.MergedCommit {
+	checkCommit := run.MergedCommit
+	if hasAttempt && checkoutAttempt.MergedCommit != "" {
+		checkCommit = checkoutAttempt.MergedCommit
+	}
+	if checkCommit != "" {
+		if currentTarget == checkCommit {
 			landed = true
-		} else if isAnc, aerr := m.isAncestor(ctx, opened, run.MergedCommit, currentTarget, run.GrantID); aerr == nil && isAnc {
+		} else if isAnc, aerr := m.isAncestor(ctx, opened, checkCommit, currentTarget, run.GrantID); aerr == nil && isAnc {
 			landed = true
 		}
 	}
@@ -781,9 +886,18 @@ func (m *Manager) recoverOneLocked(ctx context.Context, run store.LandingRun, re
 
 	if landed {
 		if run.LandedCommit == "" {
-			run.LandedCommit = firstNonEmpty(run.MergedCommit, currentTarget)
+			run.LandedCommit = firstNonEmpty(checkCommit, currentTarget)
 		}
 		cfg, _ := m.resolveEffectiveConfig(ctx, run.IterationID, run.TaskID, run.AttemptNo, run.GrantID)
+		if landedOnFallback {
+			cfg.PushEnabled = false
+		} else if hold, ok, _ := m.store.GetActiveLandingFallbackHold(ctx, run.IterationID); ok && hold.TargetRef == run.TargetRef {
+			if hold.FallbackCommit != "" {
+				if isAnc, aerr := m.isAncestor(ctx, opened, hold.FallbackCommit, currentTarget, run.GrantID); aerr == nil && isAnc {
+					m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, hold.FallbackBranch, run.GrantID)
+				}
+			}
+		}
 		if _, ferr := m.finishAfterLanded(ctx, opened, run, cfg); ferr != nil {
 			report.Errors = append(report.Errors, fmt.Sprintf("%s: finish after recovery: %v", run.ID, ferr))
 			return
@@ -860,6 +974,61 @@ func (m *Manager) runPreMergeCommands(
 	return "", "", false, false, ""
 }
 
+func (m *Manager) failRunConflict(ctx context.Context, run store.LandingRun, conflicts []string, output string) (LandResult, error) {
+	conflictsJSON, _ := json.Marshal(nonNilSlice(conflicts))
+	run.State = store.LandingStateFailedConflict
+	run.ConflictFilesJSON = string(conflictsJSON)
+	run.FailureReason = "merge_conflict"
+	run.FailureOutput = output
+	run.FinishedAt = m.store.NowMs()
+	run, _ = m.store.UpdateLandingRun(ctx, run)
+	detail := fmt.Sprintf("merge conflict in %s", strings.Join(conflicts, ", "))
+	if len(conflicts) == 0 {
+		detail = "git merge failed: " + output
+	}
+	m.emitLandingEvent(ctx, "landing.failed", run, map[string]any{
+		"reason":        "merge_conflict",
+		"conflictFiles": conflicts,
+		"output":        output,
+	})
+	return LandResult{
+		Run:         viewFromRun(run),
+		Landed:      false,
+		NeedsRework: true,
+		Reason:      "merge_conflict",
+		Detail:      detail,
+	}, nil
+}
+
+func (m *Manager) failRunCheck(
+	ctx context.Context,
+	run store.LandingRun,
+	failedCmd, failedOut string,
+	needsRework, retryable bool,
+	reason string,
+) (LandResult, error) {
+	run.State = store.LandingStateFailedCheck
+	run.FailedCommand = failedCmd
+	run.FailureReason = reason
+	run.FailureOutput = failedOut
+	run.FinishedAt = m.store.NowMs()
+	run, _ = m.store.UpdateLandingRun(ctx, run)
+	detail := fmt.Sprintf("pre-merge check failed (%s): %s", failedCmd, failedOut)
+	m.emitLandingEvent(ctx, "landing.failed", run, map[string]any{
+		"reason":  reason,
+		"command": failedCmd,
+		"output":  failedOut,
+	})
+	return LandResult{
+		Run:         viewFromRun(run),
+		Landed:      false,
+		NeedsRework: needsRework,
+		Retryable:   retryable,
+		Reason:      reason,
+		Detail:      detail,
+	}, nil
+}
+
 func (m *Manager) failRunError(ctx context.Context, run store.LandingRun, reason string, err error) (LandResult, error) {
 	cls := classifyErr(err)
 	retryable := cls.SafeToRetry || cls.MustReconcile
@@ -921,6 +1090,13 @@ func (m *Manager) resolveEffectiveConfig(ctx context.Context, iterationID, taskI
 			if cfg.TargetRef == "" {
 				cfg.TargetRef = normalizeBranchShort(wt.BaseRef)
 			}
+		}
+	}
+	// F5: If an active fallback hold exists, never let a task worktree's fallback BaseRef
+	// shadow the real targetRef; always attempt to land back onto hold.TargetRef first.
+	if hold, ok, err := m.store.GetActiveLandingFallbackHold(ctx, iterationID); err == nil && ok && hold.TargetRef != "" {
+		if cfg.TargetRef == "" || cfg.TargetRef == hold.FallbackBranch {
+			cfg.TargetRef = hold.TargetRef
 		}
 	}
 	return cfg, nil

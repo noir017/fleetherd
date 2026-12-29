@@ -109,6 +109,7 @@ export interface ScopeGrantView {
   readonly git?: {
     readonly targetBranches?: readonly string[];
     readonly allowPush?: boolean;
+    readonly allowCheckoutFastForward?: boolean;
   };
   readonly approvedBy: string;
   readonly createdAt: number;
@@ -129,7 +130,13 @@ export interface CollabGrantView {
   readonly updatedAt: number;
 }
 
-export type DecisionKind = 'plan_review' | 'acceptance' | 'permission' | 'blocked' | 'suggestion';
+export type DecisionKind =
+  | 'plan_review'
+  | 'acceptance'
+  | 'permission'
+  | 'blocked'
+  | 'suggestion'
+  | 'landing_hold';
 
 export interface PendingDecisionItem {
   readonly id: string;
@@ -145,6 +152,9 @@ export interface PendingDecisionItem {
   readonly callerPluginId?: string;
   readonly topicId?: string;
   readonly agentId?: string;
+  readonly fallbackBranch?: string;
+  readonly blockingDir?: string;
+  readonly blockingReason?: string;
   readonly summary: string;
   readonly detail?: string;
   readonly reasons?: readonly string[];
@@ -170,6 +180,7 @@ export const DECISION_KINDS: readonly ('all' | DecisionKind)[] = [
   'permission',
   'blocked',
   'suggestion',
+  'landing_hold',
 ];
 
 export const COLLAB_LEVELS: readonly CollabLevel[] = ['observe', 'assist', 'manage', 'none'];

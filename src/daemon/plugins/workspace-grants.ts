@@ -16,12 +16,14 @@ export interface WorkspaceScopeCommands {
 
 export interface WorkspaceScopeGitGrant {
   readonly targetBranches: readonly string[];
+  readonly allowCheckoutFastForward?: boolean;
   readonly allowPush?: boolean;
   readonly pushRemotes?: readonly string[];
 }
 
 export interface WorkspaceScopeGitGrantInput {
   readonly targetBranches?: readonly string[];
+  readonly allowCheckoutFastForward?: boolean;
   readonly allowPush?: boolean;
   readonly pushRemotes?: readonly string[];
 }
@@ -146,32 +148,38 @@ export function normalizeGitRemoteName(raw: string): string | null {
   return trimmed;
 }
 
+function normalizeGitNameList(
+  rawList: readonly string[] | undefined,
+  normalize: (raw: string) => string | null,
+  label: string
+): string[] {
+  const out: string[] = [];
+  for (const raw of rawList ?? []) {
+    const norm = normalize(raw);
+    if (!norm) {
+      throw new Error(`invalid git ${label} "${raw}"`);
+    }
+    if (!out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
 function normalizeScopeGitGrant(input: WorkspaceScopeGitGrantInput | undefined): WorkspaceScopeGitGrant | undefined {
   if (!input) return undefined;
-  const rawBranches = input.targetBranches ?? [];
-  const branches: string[] = [];
-  for (const raw of rawBranches) {
-    const norm = normalizeGitBranchName(raw);
-    if (!norm) {
-      throw new Error(`invalid git target branch "${raw}"`);
-    }
-    if (!branches.includes(norm)) branches.push(norm);
-  }
+  const branches = normalizeGitNameList(input.targetBranches, normalizeGitBranchName, 'target branch');
   const allowPush = input.allowPush === true;
   if (allowPush && branches.length === 0) {
     throw new Error('git allowPush requires at least one targetBranch');
   }
-  const remotes: string[] = [];
-  for (const raw of input.pushRemotes ?? []) {
-    const norm = normalizeGitRemoteName(raw);
-    if (!norm) {
-      throw new Error(`invalid git remote "${raw}"`);
-    }
-    if (!remotes.includes(norm)) remotes.push(norm);
+  const allowCheckoutFastForward = input.allowCheckoutFastForward === true;
+  if (allowCheckoutFastForward && branches.length === 0) {
+    throw new Error('git allowCheckoutFastForward requires at least one targetBranch');
   }
-  if (branches.length === 0 && !allowPush && remotes.length === 0) return undefined;
+  const remotes = normalizeGitNameList(input.pushRemotes, normalizeGitRemoteName, 'remote');
+  if (branches.length === 0 && !allowPush && !allowCheckoutFastForward && remotes.length === 0) return undefined;
   return {
     targetBranches: branches,
+    ...(allowCheckoutFastForward ? { allowCheckoutFastForward: true } : {}),
     ...(allowPush ? { allowPush: true } : {}),
     ...(remotes.length > 0 ? { pushRemotes: remotes } : {}),
   };
@@ -544,6 +552,7 @@ export class PluginWorkspaceGrantStore {
     readonly root: string;
     readonly grantId?: string;
     readonly targetBranch?: string;
+    readonly requireCheckoutFastForward?: boolean;
     readonly requirePush?: boolean;
     readonly remote?: string;
     readonly P: typeof path.posix;
@@ -561,6 +570,7 @@ export class PluginWorkspaceGrantStore {
     grant: WorkspaceScopeGrant,
     input: {
       readonly targetBranch?: string;
+      readonly requireCheckoutFastForward?: boolean;
       readonly requirePush?: boolean;
       readonly remote?: string;
     }
@@ -582,6 +592,13 @@ export class PluginWorkspaceGrantStore {
           { reason: 'git_ref_not_granted', branch: input.targetBranch, grantId: grant.grantId, holdScope: 'task' }
         );
       }
+    }
+    if (input.requireCheckoutFastForward && !git.allowCheckoutFastForward) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git checkout fast-forward is not authorized in grant "${grant.grantId}"`,
+        { reason: 'git_checkout_ff_not_granted', grantId: grant.grantId, holdScope: 'task' }
+      );
     }
     if (input.requirePush) {
       if (!git.allowPush) {
@@ -608,6 +625,7 @@ export class PluginWorkspaceGrantStore {
     readonly host: string;
     readonly root: string;
     readonly targetBranch?: string;
+    readonly requireCheckoutFastForward?: boolean;
     readonly requirePush?: boolean;
     readonly remote?: string;
     readonly P: typeof path.posix;

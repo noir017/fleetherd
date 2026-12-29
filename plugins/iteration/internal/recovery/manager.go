@@ -299,6 +299,15 @@ func (m *Manager) handleTransientLocked(
 	}
 
 	if prevRec.RetryCount >= maxRetries {
+		// When multiple candidates exist for this role, bounded transient retries
+		// escalate to agent failover instead of permanently failing the task.
+		if candidates, cErr := m.candidatesForRole(ctx, req.IterationID, req.Role); cErr == nil && len(candidates) > 1 {
+			prevRec.RetryCount = 0
+			return m.handleAgentFailoverLocked(ctx, task, prevRec, req, Classification{
+				Class:  ClassAgentUnavailable,
+				Reason: "transient_retries_exhausted:" + cls.Reason,
+			})
+		}
 		prevRec.State = store.RecoveryStateExhausted
 		prevRec.NextRetryAt = 0
 		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
@@ -568,10 +577,26 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 	if err != nil {
 		return nil, err
 	}
+	reviewerCandidates, _ := m.candidatesForRole(ctx, iterationID, domain.RoleReviewer)
+	allCandidates := make([]domain.RoleCandidate, 0, len(candidates)+len(reviewerCandidates))
+	seenCand := make(map[string]struct{}, len(candidates)+len(reviewerCandidates))
+	for _, c := range candidates {
+		if _, ok := seenCand[c.AgentID]; !ok {
+			seenCand[c.AgentID] = struct{}{}
+			allCandidates = append(allCandidates, c)
+		}
+	}
+	for _, c := range reviewerCandidates {
+		if _, ok := seenCand[c.AgentID]; !ok {
+			seenCand[c.AgentID] = struct{}{}
+			allCandidates = append(allCandidates, c)
+		}
+	}
 
 	// 1. Check unavailable agents whose cooldown or check interval has elapsed.
 	var earliestFutureCheck int64
-	for _, c := range candidates {
+	probedUnavailable := make(map[string]bool)
+	for _, c := range allCandidates {
 		h, err := m.store.GetAgentHealth(ctx, c.AgentID)
 		if err != nil {
 			continue
@@ -604,20 +629,23 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 				res.RecoveredAgents = append(res.RecoveredAgents, c.AgentID)
 				continue
 			}
-			// Still unavailable -> advance low-frequency backoff interval.
-			nextCount := h.CheckCount + 1
-			nextCheck := now.Add(NextCheckInterval(m.policy, nextCount)).UnixMilli()
-			if obs.CooldownUntil > nextCheck {
-				nextCheck = obs.CooldownUntil
-			}
-			h.CheckCount = nextCount
-			h.NextCheckAt = nextCheck
-			if obs.Reason != "" {
-				h.Reason = obs.Reason
-			}
-			_, _ = m.store.UpsertAgentHealth(ctx, h)
-			if earliestFutureCheck == 0 || nextCheck < earliestFutureCheck {
-				earliestFutureCheck = nextCheck
+			if pErr == nil && known && !obs.Available {
+				// Definitively unavailable according to live probe -> advance backoff interval.
+				probedUnavailable[c.AgentID] = true
+				nextCount := h.CheckCount + 1
+				nextCheck := now.Add(NextCheckInterval(m.policy, nextCount)).UnixMilli()
+				if obs.CooldownUntil > nextCheck {
+					nextCheck = obs.CooldownUntil
+				}
+				h.CheckCount = nextCount
+				h.NextCheckAt = nextCheck
+				if obs.Reason != "" {
+					h.Reason = obs.Reason
+				}
+				_, _ = m.store.UpsertAgentHealth(ctx, h)
+				if earliestFutureCheck == 0 || nextCheck < earliestFutureCheck {
+					earliestFutureCheck = nextCheck
+				}
 			}
 		}
 	}
@@ -631,7 +659,14 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 	if err != nil {
 		return nil, err
 	}
-	m.enrichAvailabilityWithProbe(ctx, candidates, healthMap)
+	m.enrichAvailabilityWithProbe(ctx, allCandidates, healthMap)
+
+	candidatesForTask := func(taskID string) []domain.RoleCandidate {
+		if task, tErr := m.store.GetTask(ctx, iterationID, taskID); tErr == nil && task.Status == domain.TaskVerifying && len(reviewerCandidates) > 0 {
+			return reviewerCandidates
+		}
+		return candidates
+	}
 
 	for _, rec := range backoffList {
 		if rec.NextRetryAt > nowMs {
@@ -640,7 +675,8 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 			}
 			continue
 		}
-		sel, selErr := roles.SelectCandidate(candidates, healthMap, approvedAgents)
+		taskCands := candidatesForTask(rec.TaskID)
+		sel, selErr := roles.SelectCandidate(taskCands, healthMap, approvedAgents)
 		if selErr != nil {
 			res.StillWaiting = append(res.StillWaiting, rec.TaskID)
 			continue
@@ -675,15 +711,27 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 		return nil, err
 	}
 	for _, rec := range waitingList {
-		sel, selErr := roles.SelectCandidate(candidates, healthMap, approvedAgents)
+		taskCands := candidatesForTask(rec.TaskID)
+		sel, selErr := roles.SelectCandidate(taskCands, healthMap, approvedAgents)
 		var chosen domain.RoleCandidate
 		usedCanary := false
 
 		if selErr == nil {
 			chosen = sel.Candidate
-		} else if m.health == nil {
-			// No read-only gateway health probe: allow at most ONE canary task per cooldown-expired agent.
-			cand, ok := m.tryClaimCanaryCandidate(ctx, candidates, approvedAgents, rec.TaskID, nowMs)
+		} else {
+			// Allow at most ONE canary task per cooldown-expired agent when either no probe is wired
+			// or the probe returned no definitive unavailability for that candidate.
+			canaryPool := make([]domain.RoleCandidate, 0, len(taskCands))
+			for _, c := range taskCands {
+				if !probedUnavailable[c.AgentID] {
+					canaryPool = append(canaryPool, c)
+				}
+			}
+			if len(canaryPool) == 0 {
+				res.StillWaiting = append(res.StillWaiting, rec.TaskID)
+				continue
+			}
+			cand, ok := m.tryClaimCanaryCandidate(ctx, canaryPool, approvedAgents, rec.TaskID, nowMs)
 			if !ok {
 				res.StillWaiting = append(res.StillWaiting, rec.TaskID)
 				continue
@@ -691,9 +739,6 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 			chosen = cand
 			usedCanary = true
 			res.RecoveredAgents = append(res.RecoveredAgents, cand.AgentID)
-		} else {
-			res.StillWaiting = append(res.StillWaiting, rec.TaskID)
-			continue
 		}
 
 		claimed, cErr := m.store.ClaimTaskRecoveryDispatch(

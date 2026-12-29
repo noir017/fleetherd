@@ -47,6 +47,16 @@ function describeLimit(
     : '';
 
   switch (notice.kind) {
+    case 'waiting_for_grant':
+      return {
+        title: t('board.limitWaitingGrantTitle'),
+        body:
+          notice.reason === 'revoked'
+            ? t('board.limitWaitingGrantRevokedBody')
+            : t('board.limitWaitingGrantBody'),
+        resume: t('board.limitResumeGrant'),
+        tone: 'warn',
+      };
     case 'paused_scheduling':
       return {
         title: t('board.limitPausedSchedulingTitle'),

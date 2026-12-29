@@ -19,6 +19,7 @@
         },
         "git": {
           "targetBranches": ["main"],
+          "allowCheckoutFastForward": true,
           "allowPush": false
         }
       },
@@ -37,7 +38,8 @@
             "post": ["098765"]
           },
           "git": {
-            "targetBranches": ["main"]
+            "targetBranches": ["main"],
+            "allowCheckoutFastForward": true
           },
           "approvedBy": "human",
           "createdAt": 1767000000000,
@@ -64,7 +66,8 @@
             "post": ["098765"]
           },
           "git": {
-            "targetBranches": ["main"]
+            "targetBranches": ["main"],
+            "allowCheckoutFastForward": true
           },
           "approvedBy": "human",
           "createdAt": 1767000000000,

@@ -107,6 +107,14 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 	if baseRef == "" {
 		baseRef = "HEAD"
 	}
+	// F5: If landing fell back to a separate iteration branch because the target branch's
+	// checkout was blocked, base subsequent task worktrees on the fallback branch so work continues.
+	if hold, ok, herr := m.store.GetActiveLandingFallbackHold(ctx, in.IterationID); herr == nil && ok && hold.FallbackBranch != "" {
+		normBase := strings.TrimPrefix(baseRef, "refs/heads/")
+		if baseRef == "HEAD" || normBase == hold.TargetRef {
+			baseRef = hold.FallbackBranch
+		}
+	}
 	baseRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 		WorkspaceRef: opened.WorkspaceRef,
 		Host:         opened.Host,

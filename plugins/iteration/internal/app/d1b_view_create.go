@@ -310,6 +310,8 @@ type d1bPreviewSummary struct {
 	Directory              string               `json:"directory"`
 	WorkspaceMode          string               `json:"workspaceMode"`
 	TargetBranch           string               `json:"targetBranch"`
+	CheckoutUpdateDir      string               `json:"checkoutUpdateDir,omitempty"`
+	FallbackBranch         string               `json:"fallbackBranch,omitempty"`
 	Agents                 []d1bAuthorizedAgent `json:"agents"`
 	Purposes               []string             `json:"purposes"`
 	Commands               d1bCommandsInput     `json:"commands"`
@@ -449,14 +451,16 @@ func (a *App) handleViewCreateParseChecklist(_ context.Context, req *gatewayplug
 	return parseChecklistText(in.Text), nil
 }
 
-func (a *App) handleViewCreatePreview(_ context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
+func (a *App) handleViewCreatePreview(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
 	var in d2aCreateDraftInput
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &in); err != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid preview params", nil)
 		}
 	}
-	return d2aEvaluateCreateDraft(in, time.Now()), nil
+	res := d2aEvaluateCreateDraft(in, time.Now())
+	a.populateCheckoutPreview(ctx, &res.Summary)
+	return res, nil
 }
 
 func (a *App) handleViewCreateStart(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
@@ -515,11 +519,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 			Post:    preview.Summary.Commands.Post,
 		}
 	}
-	if preview.Summary.TargetBranch != "" {
-		grantParams.Git = &gatewayplugin.ScopeGrantGit{
-			TargetBranches: []string{preview.Summary.TargetBranch},
-		}
-	}
+	grantParams.Git = buildStartupGitGrant(preview.Summary, iterID)
 
 	grantRes, err := a.requestStartupScopeGrant(ctx, grantParams)
 	if err != nil {
@@ -672,6 +672,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("mark iteration running: %v", err), nil)
 	}
+	a.replayPendingGrantEvent(ctx, iterID, false)
 
 	dispatchedCount := 0
 	wakeRes, wakeErr := schedMgr.Wake(ctx, scheduler.WakeRequest{

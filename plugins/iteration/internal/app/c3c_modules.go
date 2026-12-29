@@ -158,26 +158,251 @@ func (a *App) triggerAutoWakeAllRunning(reason string) {
 	}
 }
 
-func (a *App) handleC3cGrantEvent(_ context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
-	if ev.Type != "grant.approved" {
+type c3cScopeGrantGetter func(ctx context.Context, params gatewayplugin.GetScopeGrantParams) (gatewayplugin.GetScopeGrantResult, error)
+
+const (
+	c3cScopeGetterKey    = "c3c.scope_getter"
+	c3cPendingGrantsKey  = "c3c.pending_grants"
+)
+
+type pendingGrantEvent struct {
+	GrantID    string
+	ScopeID    string
+	Revoked    bool
+	ReceivedAt int64
+}
+
+type pendingGrantBuffer struct {
+	mu     sync.Mutex
+	events map[string]pendingGrantEvent
+}
+
+func (a *App) pendingGrantBuf() *pendingGrantBuffer {
+	if v, ok := a.service(c3cPendingGrantsKey); ok {
+		return v.(*pendingGrantBuffer)
+	}
+	b := &pendingGrantBuffer{events: make(map[string]pendingGrantEvent)}
+	return a.setService(c3cPendingGrantsKey, b).(*pendingGrantBuffer)
+}
+
+func (b *pendingGrantBuffer) record(scopeID, grantID string, revoked bool) {
+	sid := strings.TrimSpace(scopeID)
+	gid := strings.TrimSpace(grantID)
+	if sid == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if revoked {
+		if cur, ok := b.events[sid]; ok && !cur.Revoked && (gid == "" || cur.GrantID == gid) {
+			delete(b.events, sid)
+		}
+		return
+	}
+	b.events[sid] = pendingGrantEvent{
+		GrantID:    gid,
+		ScopeID:    sid,
+		Revoked:    false,
+		ReceivedAt: time.Now().UnixMilli(),
+	}
+}
+
+func (b *pendingGrantBuffer) consume(scopeID string) (pendingGrantEvent, bool) {
+	sid := strings.TrimSpace(scopeID)
+	if sid == "" {
+		return pendingGrantEvent{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ev, ok := b.events[sid]
+	if ok {
+		delete(b.events, sid)
+	}
+	return ev, ok
+}
+
+func (a *App) scopeGrantGetter() c3cScopeGrantGetter {
+	if v, ok := a.service(c3cScopeGetterKey); ok {
+		if fn, ok := v.(c3cScopeGrantGetter); ok {
+			return fn
+		}
+	}
+	if p := a.Plugin(); p != nil && p.HasCapability(gatewayplugin.CapabilityGrantsScope) {
+		return p.GetScopeGrant
+	}
+	return nil
+}
+
+// checkIterationScopeGrant checks whether iterationID currently has an active startup scope grant.
+// Uses store.ResolveIterationGrant as the single source of truth, verifying against the gateway
+// when connected so revocations or out-of-band approvals are reflected accurately.
+func (a *App) checkIterationScopeGrant(ctx context.Context, st *store.Store, iterationID string) (string, string, bool) {
+	iterID := strings.TrimSpace(iterationID)
+	if st == nil || iterID == "" {
+		return "", "scope_grant_missing", false
+	}
+	resolved := st.ResolveIterationGrant(ctx, iterID, "", "", "work")
+	if resolved.GrantID != "" {
+		if getter := a.scopeGrantGetter(); getter != nil {
+			gRes, gErr := getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: resolved.GrantID})
+			if gErr != nil || gRes.Grant.RevokedAt > 0 {
+				_, _ = st.ClearIterationGrantID(ctx, iterID, resolved.GrantID)
+				// Fall through to see if a newer active grant exists for this scope.
+			} else {
+				return resolved.GrantID, "", true
+			}
+		} else {
+			return resolved.GrantID, "", true
+		}
+	}
+
+	if ev, ok := a.pendingGrantBuf().consume(iterID); ok && !ev.Revoked && ev.GrantID != "" {
+		_ = st.SyncIterationGrantID(ctx, iterID, ev.GrantID, iterID)
+		if getter := a.scopeGrantGetter(); getter != nil {
+			if gRes, gErr := getter(ctx, gatewayplugin.GetScopeGrantParams{GrantID: ev.GrantID}); gErr == nil && gRes.Grant.RevokedAt == 0 {
+				return ev.GrantID, "", true
+			}
+			_, _ = st.ClearIterationGrantID(ctx, iterID, ev.GrantID)
+		} else {
+			return ev.GrantID, "", true
+		}
+	}
+
+	if lister := a.scopeGrantsLister(); lister != nil {
+		if lRes, lErr := lister(ctx, gatewayplugin.ListScopeGrantsParams{
+			ScopeID:        iterID,
+			IncludeRevoked: true,
+		}); lErr == nil {
+			var latestActive string
+			hasRevoked := false
+			for _, g := range lRes.Grants {
+				if g.RevokedAt == 0 && strings.TrimSpace(g.GrantID) != "" {
+					latestActive = strings.TrimSpace(g.GrantID)
+				} else if g.RevokedAt > 0 {
+					hasRevoked = true
+				}
+			}
+			if latestActive != "" {
+				_ = st.SyncIterationGrantID(ctx, iterID, latestActive, iterID)
+				return latestActive, "", true
+			}
+			if hasRevoked {
+				return "", "scope_grant_revoked", false
+			}
+		}
+	}
+	return "", "scope_grant_missing", false
+}
+
+// replayPendingGrantEvent consumes any buffered early grant.approved event for iterID,
+// writes its grantId back to the store, and optionally wakes the scheduler.
+func (a *App) replayPendingGrantEvent(ctx context.Context, iterationID string, autoWake bool) string {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" {
+		return ""
+	}
+	ev, ok := a.pendingGrantBuf().consume(iterID)
+	if !ok || ev.Revoked || ev.GrantID == "" {
+		return ""
+	}
+	if st, err := a.Store(); err == nil {
+		_ = st.SyncIterationGrantID(ctx, iterID, ev.GrantID, iterID)
+	}
+	if autoWake {
+		a.triggerAutoWake(iterID, "grant_approved_deferred")
+	}
+	return ev.GrantID
+}
+
+func (a *App) publishGrantStateChanged(ctx context.Context, iterID, reason string) {
+	a.viewHub().NotifyStoreChange()
+	if st, err := a.Store(); err == nil {
+		latestSeq, _ := st.LatestEventSeq(ctx)
+		_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
+			"reason":      reason,
+			"iterationId": iterID,
+			"revision":    a.viewHub().Revision(),
+			"latestSeq":   latestSeq,
+		})
+	}
+}
+
+func (a *App) handleC3cGrantEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
+	if ev.Type != "grant.approved" && ev.Type != "grant.revoked" {
 		return false, nil
 	}
 	var payload struct {
+		GrantID string `json:"grantId"`
 		ScopeID string `json:"scopeId"`
 		Grant   struct {
+			GrantID string `json:"grantId"`
 			ScopeID string `json:"scopeId"`
 		} `json:"grant"`
 	}
 	_ = json.Unmarshal(ev.Data, &payload)
+	grantID := strings.TrimSpace(payload.GrantID)
+	if grantID == "" {
+		grantID = strings.TrimSpace(payload.Grant.GrantID)
+	}
+	if grantID == "" {
+		grantID = strings.TrimSpace(ev.Object)
+	}
 	scopeID := strings.TrimSpace(payload.ScopeID)
 	if scopeID == "" {
 		scopeID = strings.TrimSpace(payload.Grant.ScopeID)
 	}
-	if scopeID != "" {
-		a.triggerAutoWake(scopeID, "grant_approved")
-	} else {
-		a.triggerAutoWakeAllRunning("grant_approved")
+
+	st, stErr := a.Store()
+	if ev.Type == "grant.revoked" {
+		if scopeID != "" {
+			a.pendingGrantBuf().record(scopeID, grantID, true)
+		}
+		if stErr == nil {
+			affected, _ := st.ClearIterationGrantID(ctx, scopeID, grantID)
+			if len(affected) == 0 && scopeID != "" {
+				if _, err := st.GetIteration(ctx, scopeID); err == nil {
+					affected = []string{scopeID}
+				}
+			}
+			for _, id := range affected {
+				a.publishGrantStateChanged(ctx, id, "grant.revoked")
+			}
+		}
+		return true, nil
 	}
+
+	// grant.approved
+	if scopeID == "" {
+		a.triggerAutoWakeAllRunning("grant_approved")
+		return true, nil
+	}
+	if stErr != nil {
+		a.pendingGrantBuf().record(scopeID, grantID, false)
+		return true, nil
+	}
+	it, err := st.GetIteration(ctx, scopeID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			// Grant arrived before CreateIteration finished (e.g. startup flow or pre-grant):
+			// buffer it so creation/config replays it without dropping the wake or logging not-found.
+			a.pendingGrantBuf().record(scopeID, grantID, false)
+			return true, nil
+		}
+		return true, nil
+	}
+	if it.Status == domain.IterationDraft {
+		a.pendingGrantBuf().record(scopeID, grantID, false)
+		return true, nil
+	}
+	if _, hasCfg, cfgErr := st.GetDispatchConfig(ctx, scopeID); cfgErr != nil || !hasCfg {
+		a.pendingGrantBuf().record(scopeID, grantID, false)
+		return true, nil
+	}
+	if grantID != "" {
+		_ = st.SyncIterationGrantID(ctx, scopeID, grantID, scopeID)
+	}
+	a.publishGrantStateChanged(ctx, scopeID, "grant.approved")
+	a.triggerAutoWake(scopeID, "grant_approved")
 	return true, nil
 }
 
@@ -235,6 +460,36 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		}
 		return scheduler.AllowDecision(), nil
 	}))
+	mgr.RegisterGate(scheduler.NewGateFunc("scope_grant", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+		if gctx.Task != nil {
+			return scheduler.AllowDecision(), nil
+		}
+		_, denyCode, ok := a.checkIterationScopeGrant(ctx, st, gctx.Iteration.ID)
+		if !ok {
+			if denyCode == "scope_grant_revoked" {
+				return scheduler.DenyIteration("scope_grant_revoked", "startup scope authorization was revoked; waiting for re-authorization"), nil
+			}
+			return scheduler.DenyIteration("scope_grant_missing", "waiting for startup scope authorization"), nil
+		}
+		return scheduler.AllowDecision(), nil
+	}))
+	mgr.RegisterGate(scheduler.NewGateFunc("recovery_wait", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+		if gctx.Task == nil {
+			return scheduler.AllowDecision(), nil
+		}
+		rec, err := st.GetTaskRecovery(ctx, gctx.Iteration.ID, gctx.Task.ID)
+		if err != nil {
+			return scheduler.AllowDecision(), nil
+		}
+		switch rec.State {
+		case store.RecoveryStateBackoffWaiting:
+			return scheduler.DenyTask("recovery_backoff_waiting", "task is waiting for recovery backoff retry"), nil
+		case store.RecoveryStateWaitingCandidates:
+			return scheduler.DenyTask("recovery_waiting_candidates", "task is waiting for an unavailable candidate to recover"), nil
+		default:
+			return scheduler.AllowDecision(), nil
+		}
+	}))
 	return a.setService("c3c.sched", mgr).(*scheduler.Manager), nil
 }
 
@@ -268,7 +523,14 @@ func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.Attem
 		return
 	}
 	if ev.State == store.SessionStateSucceeded {
+		if rMgr, rErr := a.RecoveryManager(); rErr == nil && rMgr != nil && strings.TrimSpace(ev.AgentID) != "" {
+			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
+		}
 		a.advanceAfterAttemptSucceeded(ctx, ev)
+		return
+	}
+	if ev.State == store.SessionStateFailed {
+		a.onExecutionFailedForRecovery(ctx, ev)
 	}
 }
 
@@ -370,9 +632,22 @@ func (a *App) handleSchedulerConfigSet(ctx context.Context, raw json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(in.GrantID) == "" {
+		if ev, ok := a.pendingGrantBuf().consume(in.IterationID); ok && !ev.Revoked && ev.GrantID != "" {
+			in.GrantID = ev.GrantID
+			if strings.TrimSpace(in.ScopeID) == "" {
+				in.ScopeID = in.IterationID
+			}
+		}
+	}
 	res, err := mgr.SaveDispatchConfig(ctx, in)
 	if err != nil {
 		return nil, mapC3cError(err)
+	}
+	if res.GrantID != "" {
+		if st, sErr := a.Store(); sErr == nil {
+			_ = st.SyncIterationGrantID(ctx, res.IterationID, res.GrantID, res.ScopeID)
+		}
 	}
 	a.triggerAutoWake(res.IterationID, "dispatch_config_set")
 	return res, nil

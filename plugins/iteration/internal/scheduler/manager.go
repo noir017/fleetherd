@@ -360,6 +360,7 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 
 		// 4. Launch isolated work sessions outside the SQLite transaction.
 		slotFreed := false
+		resolvedGrant := m.store.ResolveIterationGrant(ctx, iterID, cfg.GrantID, cfg.ScopeID, cfg.Purpose)
 		for _, item := range claimed {
 			attemptedTasks[item.claim.TaskID] = struct{}{}
 			startReq := execution.StartAttemptRequest{
@@ -373,9 +374,9 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 				RepoRoot:       cfg.RepoRoot,
 				BaseRef:        cfg.BaseRef,
 				UseWorktree:    cfg.UseWorktree,
-				GrantID:        cfg.GrantID,
-				ScopeID:        cfg.ScopeID,
-				Purpose:        cfg.Purpose,
+				GrantID:        resolvedGrant.GrantID,
+				ScopeID:        resolvedGrant.ScopeID,
+				Purpose:        resolvedGrant.Purpose,
 				ParentTopicID:  cfg.ParentTopicID,
 				Platform:       cfg.Platform,
 				Channel:        cfg.Channel,
