@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -42,11 +43,25 @@ func writeFrame(t *testing.T, w io.Writer, msg map[string]any) {
 
 // I01: end-to-end stdio wire protocol handshake, isolated storage init, info query, clean shutdown & exit 0.
 func TestWireLifecycleWithIsolatedStorage(t *testing.T) {
+	t.Run("at once", func(t *testing.T) { wireLifecycle(t, false) })
+	t.Run("the database cannot be opened at first", func(t *testing.T) { wireLifecycle(t, true) })
+}
+
+func wireLifecycle(t *testing.T, inTheWay bool) {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	var logs bytes.Buffer
 
 	dataDir := filepath.Join(t.TempDir(), "plugin-data", "iteration", "files")
+	if inTheWay {
+		if err := os.MkdirAll(filepath.Dir(dataDir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dataDir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(300*time.Millisecond, func() { _ = os.Remove(dataDir) })
+	}
 	a := app.New(app.Options{
 		Stdin:  inR,
 		Stdout: outW,
