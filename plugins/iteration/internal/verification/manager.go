@@ -414,7 +414,7 @@ func (m *Manager) HandleSubmitVerdict(
 	}
 
 	// Idempotent replay when verdict was already recorded.
-	if run.VerdictID != "" {
+	if run.VerdictID != "" && (strings.TrimSpace(parsed.VerdictID) == "" || strings.TrimSpace(parsed.VerdictID) == run.VerdictID) {
 		return &SubmitVerdictResponse{
 			Accepted:             true,
 			Deduplicated:         true,

@@ -338,8 +338,8 @@ func (m *Manager) HandleSubmitResult(
 		return nil, err
 	}
 
-	// Idempotent replay: if a receipt was already recorded for this attempt, never duplicate artifacts or events.
-	if sess.ReceiptID != "" {
+	// Idempotent replay: if a receipt was already recorded for this attempt with the same (or unspecified) receiptId, never duplicate artifacts or events.
+	if sess.ReceiptID != "" && (strings.TrimSpace(parsed.ReceiptID) == "" || strings.TrimSpace(parsed.ReceiptID) == sess.ReceiptID) {
 		return &SubmitResultResponse{
 			Accepted:     true,
 			Deduplicated: true,
