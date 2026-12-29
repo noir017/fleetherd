@@ -146,7 +146,7 @@ func (o *Opener) Redeliver(ctx context.Context, key, topicID, why string) (turnI
 	if err != nil {
 		return "", err
 	}
-	if n > maxBriefs {
+	if !rec.Owed && n-rec.Excused > maxBriefs {
 		return "", ErrTooOften
 	}
 	sent, err := o.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
@@ -166,7 +166,7 @@ func (o *Opener) Redeliver(ctx context.Context, key, topicID, why string) (turnI
 		}
 		return "", err
 	}
-	return sent.TurnID, nil
+	return sent.TurnID, o.store.PaySessionBrief(ctx, key)
 }
 
 // Brief returns the brief recorded under key, or "".
@@ -178,13 +178,13 @@ func (o *Opener) Brief(ctx context.Context, key string) string {
 	return p.Prompt
 }
 
-// Briefs returns how often the brief recorded under key was sent again.
+// Briefs returns how often the brief recorded under key was sent again after something had gone wrong.
 func (o *Opener) Briefs(ctx context.Context, key string) int {
 	rec, err := o.store.GetSessionOpening(ctx, key)
 	if err != nil {
 		return 0
 	}
-	return rec.Briefs
+	return rec.Briefs - rec.Excused
 }
 
 // Allowed reports whether the iteration has the person's permission to work.
@@ -211,7 +211,8 @@ func (o *Opener) load(ctx context.Context, key string) (store.SessionOpening, ga
 func (o *Opener) call(ctx context.Context, p gatewayplugin.OpenWorkSessionParams) (Opened, error) {
 	res, err := o.topics.OpenWorkSession(ctx, p)
 	if err != nil {
-		if ctx.Err() != nil || topicsclient.IsUnsure(err) {
+		// "Pause all" was pressed on the way: nothing is wrong with the session, it opens once that is over.
+		if ctx.Err() != nil || topicsclient.IsUnsure(err) || topicsclient.IsPausedAll(err) {
 			return Opened{}, fmt.Errorf("%w: %w", ErrUnsure, err)
 		}
 		return Opened{}, err
@@ -226,11 +227,12 @@ func (o *Opener) call(ctx context.Context, p gatewayplugin.OpenWorkSessionParams
 	return out, nil
 }
 
-// spent reports whether an operation id can never succeed again: its call died with the gateway that ran it, or the
-// params are no longer the same.
+// spent reports whether an operation id can never succeed again: its call died with the gateway that ran it, the params
+// are no longer the same, or it was refused, which the gateway answers again whenever it is asked.
 func spent(err error) bool {
 	var rpc *gatewayplugin.RPCError
-	return errors.As(err, &rpc) && (rpc.Code == gatewayplugin.ErrCodeOutcomeUnknown || topicsclient.Reason(err) == "operation_conflict")
+	return errors.As(err, &rpc) &&
+		(rpc.Code == gatewayplugin.ErrCodeOutcomeUnknown || topicsclient.Reason(err) == "operation_conflict" || topicsclient.IsPausedAll(err))
 }
 
 func (o *Opener) allowed(ctx context.Context, iterationID string) bool {

@@ -838,21 +838,12 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		return m.handleTurnEndedLocked(ctx, turn.TopicID, turn)
 
 	case gatewayplugin.EventTopicControlChanged:
-		var payload struct {
-			TopicID       string `json:"topicId"`
-			Actor         string `json:"actor"`
-			ControlStatus string `json:"controlStatus"`
-			Reason        string `json:"reason"`
+		change, err := topicsclient.ChangedControl(ev)
+		if err != nil {
+			return err
 		}
-		if err := json.Unmarshal(ev.Data, &payload); err != nil {
-			return fmt.Errorf("decode %s: %w", ev.Type, err)
-		}
-		topicID := payload.TopicID
-		if topicID == "" {
-			topicID = ev.Object
-		}
-		defer m.lockTopic(ctx, topicID)()
-		return m.handleControlChangedLocked(ctx, topicID, payload.ControlStatus, payload.Actor, payload.Reason)
+		defer m.lockTopic(ctx, change.TopicID)()
+		return m.handleControlChangedLocked(ctx, change)
 
 	case gatewayplugin.EventTopicClosed:
 		var payload struct {
@@ -965,13 +956,31 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 		report.Errors++
 		return
 	}
-	if got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTerminated {
-		if err := m.handleControlChangedLocked(ctx, run.TopicID, string(gatewayplugin.TopicControlStatusTerminated), "system:reconcile", "terminated"); err == nil {
-			report.Finished++
+	ctrl := topicsclient.ControlOf(got.Topic)
+	if string(ctrl) != run.ControlStatus {
+		change := topicsclient.ControlChange{TopicID: run.TopicID, Status: ctrl, Actor: "system:reconcile"}
+		if ctrl == gatewayplugin.TopicControlStatusTerminated {
+			change.Reason = "terminated"
 		}
-		return
+		if err := m.handleControlChangedLocked(ctx, change); err != nil {
+			report.Errors++
+			return
+		}
+		heardBefore := run.LastTurnID
+		if run, err = m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo); err != nil {
+			report.Errors++
+			return
+		}
+		if run.LastTurnID != heardBefore {
+			report.Reminded++
+			return // given back, and has its brief: what the gateway said above is of before that
+		}
 	}
-	if got.Topic.ControlStatus == gatewayplugin.TopicControlStatusPaused || got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTakenOver {
+	switch ctrl {
+	case gatewayplugin.TopicControlStatusTerminated:
+		report.Finished++
+		return
+	case gatewayplugin.TopicControlStatusPaused, gatewayplugin.TopicControlStatusTakenOver:
 		report.PausedOrTakenOver++
 		return
 	}
@@ -985,7 +994,7 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 	}
 	// The gateway keeps turns in memory: after it was restarted it knows none, or only the last reply in its history.
 	turn := got.LatestTurn
-	if turn == nil || run.LastTurnID == "" || strings.HasPrefix(turn.TurnID, "history-") {
+	if turn == nil || run.LastTurnID == "" || strings.HasPrefix(turn.TurnID, "history-") || m.sessions.Owed(ctx, run.TopicKey) {
 		if err := m.redeliverLocked(ctx, run); err != nil {
 			report.Errors++
 			return
@@ -1016,8 +1025,8 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 	report.StillRunning++
 }
 
-const cutOffNote = "The gateway was restarted and cut this session off, or this never reached you. " +
-	"Below is the whole verification again. What you have already checked still counts; go on from there."
+const cutOffNote = "This session was stopped for a while (paused, taken over by a person, or cut off by a restart), or this never reached you. " +
+	"Go on now. Below is the whole verification again. What you have already checked still counts; go on from there."
 
 // redeliverLocked gives an idle session its whole brief again.
 func (m *Manager) redeliverLocked(ctx context.Context, run store.VerificationRun) error {
@@ -1048,6 +1057,9 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 	}
 	if run.Outcome == store.VerificationTakenOver || run.Outcome == store.VerificationPaused {
 		return nil
+	}
+	if m.sessions.Owed(ctx, run.TopicKey) {
+		return m.goOnLocked(ctx, run) // it was a pause or a takeover that ended this turn
 	}
 
 	switch turn.Status {
@@ -1155,8 +1167,8 @@ func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.Veri
 	return err
 }
 
-func (m *Manager) handleControlChangedLocked(ctx context.Context, topicID, controlStatus, actor, reason string) error {
-	run, err := m.store.GetVerificationRunByTopicID(ctx, topicID)
+func (m *Manager) handleControlChangedLocked(ctx context.Context, change topicsclient.ControlChange) error {
+	run, err := m.store.GetVerificationRunByTopicID(ctx, change.TopicID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil
@@ -1167,27 +1179,58 @@ func (m *Manager) handleControlChangedLocked(ctx context.Context, topicID, contr
 		return nil
 	}
 	var next store.VerificationOutcome
-	switch controlStatus {
-	case "paused":
+	reason := ""
+	switch change.Status {
+	case gatewayplugin.TopicControlStatusPaused:
 		next = store.VerificationPaused
-	case "taken_over":
+	case gatewayplugin.TopicControlStatusTakenOver:
 		next = store.VerificationTakenOver
-	case "active":
+	case gatewayplugin.TopicControlStatusActive:
 		next = store.VerificationRunning
-	case "stopped", "terminated":
+	case gatewayplugin.TopicControlStatusTerminated, "stopped":
 		next = store.VerificationFailed
-		if reason == "" {
+		if reason = change.Reason; reason == "" {
 			reason = "terminated_by_human"
 		}
 	default:
 		return nil
 	}
-	updated, err := m.store.UpdateVerificationControl(ctx, run.IterationID, run.TaskID, run.VerificationNo, controlStatus, next, reason, actor)
-	if err == nil && updated.Outcome.IsTerminal() {
+	// Written down before the outcome: whatever comes between them, the session still goes on when it is given back.
+	if !change.ByPlugin() && (next == store.VerificationPaused || next == store.VerificationTakenOver) {
+		if err := m.sessions.Owe(ctx, run.TopicKey); err != nil {
+			return err
+		}
+	}
+	updated, err := m.store.UpdateVerificationControl(ctx, run.IterationID, run.TaskID, run.VerificationNo, string(change.Status), next, reason, change.Actor)
+	if err != nil {
+		return err
+	}
+	if updated.Outcome.IsTerminal() {
 		m.revokeBoundToolsBestEffort(ctx, updated)
 		m.notifyCompleted(ctx, buildCompletedEvent(updated))
+		return nil
 	}
-	return err
+	if change.Status == gatewayplugin.TopicControlStatusActive && !change.ByPlugin() {
+		return m.goOnLocked(ctx, updated)
+	}
+	return nil
+}
+
+// goOnLocked has a reviewer's session that was paused or taken over, and is given back, hear its brief again. While the
+// turn that was stopped is still winding down it does nothing: the end of that turn, or the next Reconcile, comes back.
+func (m *Manager) goOnLocked(ctx context.Context, run store.VerificationRun) error {
+	if m.topics == nil || run.Outcome.IsTerminal() || run.TopicID == "" || !m.sessions.Owed(ctx, run.TopicKey) {
+		return nil
+	}
+	it, err := m.store.GetIteration(ctx, run.IterationID)
+	if err != nil || it.Status != domain.IterationRunning && it.Status != domain.IterationPausedScheduling {
+		return err
+	}
+	got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: run.TopicID})
+	if err != nil || !topicsclient.Idle(got) {
+		return err
+	}
+	return m.redeliverLocked(ctx, run)
 }
 
 func (m *Manager) handleTopicClosedLocked(ctx context.Context, topicID string) error {

@@ -21,6 +21,21 @@ func Reason(err error) string {
 	return data.Reason
 }
 
+// IsPausedAll reports whether the gateway refused because a person has paused everything this plugin does.
+func IsPausedAll(err error) bool {
+	var rpc *gatewayplugin.RPCError
+	if !errors.As(err, &rpc) || rpc == nil || len(rpc.Data) == 0 {
+		return false
+	}
+	var data struct {
+		Reason        string                           `json:"reason"`
+		PausedAll     bool                             `json:"pausedAll"`
+		ControlStatus gatewayplugin.TopicControlStatus `json:"controlStatus"`
+	}
+	_ = json.Unmarshal(rpc.Data, &data)
+	return data.Reason == "control_blocked" && data.PausedAll && data.ControlStatus != gatewayplugin.TopicControlStatusTerminated
+}
+
 // IsNoSuchTopic reports whether the gateway said that the topic is not there (or not ours, which it tells the same way).
 // A gateway that did not answer has not said so.
 func IsNoSuchTopic(err error) bool { return Reason(err) == "not_topic_owner" }

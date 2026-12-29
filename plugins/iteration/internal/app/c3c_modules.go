@@ -394,6 +394,9 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 			}
 			return scheduler.DenyIteration("scope_grant_missing", "waiting for startup scope authorization"), nil
 		}
+		if a.pausedAll(ctx) {
+			return scheduler.DenyIteration("paused_all", "everything is paused from the main topic"), nil
+		}
 		return scheduler.AllowDecision(), nil
 	}))
 	mgr.RegisterGate(scheduler.NewGateFunc("recovery_wait", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {

@@ -55,7 +55,7 @@ func (a *App) iterationAuthorized(ctx context.Context, iterationID string) bool 
 		return false
 	}
 	_, _, ok := a.checkIterationScopeGrant(ctx, st, iterationID)
-	return ok
+	return ok && !a.pausedAll(ctx)
 }
 
 // onSessionOpened pauses a session that was still opening when its iteration was paused at once.

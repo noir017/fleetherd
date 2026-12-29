@@ -643,22 +643,12 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		return m.handleTurnEndedLocked(ctx, turn.TopicID, turn)
 
 	case gatewayplugin.EventTopicControlChanged:
-		var payload struct {
-			TopicID       string `json:"topicId"`
-			Action        string `json:"action"`
-			Actor         string `json:"actor"`
-			ControlStatus string `json:"controlStatus"`
-			Reason        string `json:"reason"`
+		change, err := topicsclient.ChangedControl(ev)
+		if err != nil {
+			return err
 		}
-		if err := json.Unmarshal(ev.Data, &payload); err != nil {
-			return fmt.Errorf("decode %s: %w", ev.Type, err)
-		}
-		topicID := payload.TopicID
-		if topicID == "" {
-			topicID = ev.Object
-		}
-		defer m.lockTopic(ctx, topicID)()
-		return m.handleControlChangedLocked(ctx, topicID, payload.ControlStatus, payload.Actor, payload.Reason)
+		defer m.lockTopic(ctx, change.TopicID)()
+		return m.handleControlChangedLocked(ctx, change)
 
 	case gatewayplugin.EventTopicClosed:
 		var payload struct {
@@ -703,6 +693,9 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 			Actor:       "gateway",
 		})
 		return nil
+	}
+	if m.sessions.Owed(ctx, sess.TopicKey) {
+		return m.goOnLocked(ctx, sess) // it was a pause or a takeover that ended this turn
 	}
 
 	// If this attempt had a blocking permission outcome (denied/timeout/unavailable/interrupted),
@@ -897,8 +890,8 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 	return err
 }
 
-func (m *Manager) handleControlChangedLocked(ctx context.Context, topicID, controlStatus, actor, reason string) error {
-	sess, err := m.store.GetAttemptSessionByTopicID(ctx, topicID)
+func (m *Manager) handleControlChangedLocked(ctx context.Context, change topicsclient.ControlChange) error {
+	sess, err := m.store.GetAttemptSessionByTopicID(ctx, change.TopicID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil
@@ -911,7 +904,7 @@ func (m *Manager) handleControlChangedLocked(ctx context.Context, topicID, contr
 
 	var nextState store.AttemptSessionState
 	outcomeReason := ""
-	switch gatewayplugin.TopicControlStatus(controlStatus) {
+	switch change.Status {
 	case gatewayplugin.TopicControlStatusTakenOver:
 		nextState = store.SessionStateTakenOver
 	case gatewayplugin.TopicControlStatusPaused:
@@ -919,8 +912,8 @@ func (m *Manager) handleControlChangedLocked(ctx context.Context, topicID, contr
 	case gatewayplugin.TopicControlStatusTerminated:
 		nextState = store.SessionStateStopped
 		outcomeReason = "human_terminated"
-		if reason != "" {
-			outcomeReason = "terminated:" + reason
+		if change.Reason != "" {
+			outcomeReason = "terminated:" + change.Reason
 		}
 	case gatewayplugin.TopicControlStatusActive:
 		if sess.ReminderCount > 0 {
@@ -932,16 +925,26 @@ func (m *Manager) handleControlChangedLocked(ctx context.Context, topicID, contr
 		return nil
 	}
 
+	actor := change.Actor
 	if actor == "" {
 		actor = "human"
 	}
-	eventID := fmt.Sprintf("evt-ctrl:%s:%s:a%d:%s:%d", sess.IterationID, sess.TaskID, sess.AttemptNo, controlStatus, sess.UpdatedAt)
+	// Written down before the state: whatever comes between them, the session still goes on when it is given back.
+	if !change.ByPlugin() && (nextState == store.SessionStatePaused || nextState == store.SessionStateTakenOver) {
+		if err := m.sessions.Owe(ctx, sess.TopicKey); err != nil {
+			return err
+		}
+	}
+	eventID := fmt.Sprintf("evt-ctrl:%s:%s:a%d:%s:%d", sess.IterationID, sess.TaskID, sess.AttemptNo, change.Status, sess.UpdatedAt)
 	updated, changed, err := m.store.UpdateAttemptSessionControl(
 		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
-		controlStatus, nextState, outcomeReason, eventID, actor,
+		string(change.Status), nextState, outcomeReason, eventID, actor,
 	)
 	if err != nil {
 		return err
+	}
+	if change.Status == gatewayplugin.TopicControlStatusActive && !change.ByPlugin() {
+		return m.goOnLocked(ctx, updated)
 	}
 	if changed && nextState == store.SessionStateStopped {
 		m.revokeBoundToolsBestEffort(ctx, updated)
@@ -957,6 +960,27 @@ func (m *Manager) handleControlChangedLocked(ctx context.Context, topicID, contr
 		})
 	}
 	return nil
+}
+
+// goOnLocked has a session that was paused or taken over, and is given back, hear its brief again. While the turn that
+// was stopped is still winding down it does nothing: the end of that turn, or the next Reconcile, comes back to it.
+func (m *Manager) goOnLocked(ctx context.Context, sess store.AttemptSession) error {
+	if m.topics == nil || sess.State.IsTerminal() || sess.TopicID == "" || !m.sessions.Owed(ctx, sess.TopicKey) {
+		return nil
+	}
+	// With only the scheduling paused, work that has begun is finished.
+	it, err := m.store.GetIteration(ctx, sess.IterationID)
+	if err != nil || it.Status != domain.IterationRunning && it.Status != domain.IterationPausedScheduling {
+		return err
+	}
+	got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID})
+	if err != nil {
+		return err
+	}
+	if !topicsclient.Idle(got) {
+		return nil
+	}
+	return m.redeliverLocked(ctx, sess, cutOffNote)
 }
 
 func (m *Manager) handleTopicClosedLocked(ctx context.Context, topicID string) error {
@@ -1089,9 +1113,9 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 		return err
 	}
 
-	ctrl := topicRes.Topic.ControlStatus
-	if ctrl != "" && string(ctrl) != sess.ControlStatus {
-		if err := m.handleControlChangedLocked(ctx, sess.TopicID, string(ctrl), "gateway", "reconciled"); err != nil {
+	heardBefore := sess.LastTurnID
+	if ctrl := topicsclient.ControlOf(topicRes.Topic); string(ctrl) != sess.ControlStatus {
+		if err := m.handleControlChangedLocked(ctx, topicsclient.ControlChange{TopicID: sess.TopicID, Status: ctrl, Actor: "gateway", Reason: "reconciled"}); err != nil {
 			return err
 		}
 		sess, err = m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
@@ -1103,6 +1127,10 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	if sess.State.IsTerminal() {
 		report.Finished++
 		return nil
+	}
+	if sess.LastTurnID != heardBefore {
+		report.Reminded++
+		return nil // given back, and has its brief: what the gateway said above is of before that
 	}
 	if sess.State == store.SessionStatePaused || sess.State == store.SessionStateTakenOver {
 		report.PausedOrTakenOver++
@@ -1127,7 +1155,7 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	if err != nil {
 		return err
 	}
-	if !heard {
+	if m.sessions.Owed(ctx, sess.TopicKey) || !heard {
 		if err := m.redeliverLocked(ctx, sess, cutOffNote); err != nil {
 			return err
 		}
@@ -1153,8 +1181,8 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	return nil
 }
 
-const cutOffNote = "The gateway was restarted and cut this session off, or this never reached you. " +
-	"Below is the whole task again. Look at the working directory first: keep what is already done, and go on from there. " +
+const cutOffNote = "This session was stopped for a while (paused, taken over by a person, or cut off by a restart), or this never reached you. " +
+	"Go on now. Below is the whole task again. Look at the working directory first: keep what is already done, and go on from there. " +
 	"A permission you were waiting for has to be asked for again."
 
 // heardLocked reports whether turn is one this session was given and the gateway saw the end of. The gateway keeps turns
