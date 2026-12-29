@@ -1,4 +1,5 @@
 import type {
+  GatewayPluginListFieldView,
   GatewayPluginSettingItem,
   GatewayPluginSettingsView,
 } from '../../../../workbench.js';
@@ -13,6 +14,17 @@ import {
   type SelectOption,
 } from '../../components/index.js';
 import { getLocale, t as tr } from '../../i18n/index.js';
+import {
+  baselineListRows,
+  convertListDraftForSave,
+  createEmptyListRow,
+  formatListSummary,
+  listRowsEqual,
+  parseListErrorPath,
+  renderListSetting,
+  type ListDraftRow,
+  type ScalarDraftValue,
+} from './list-setting.js';
 import type { GatewayPluginSettingsPayload } from './store.js';
 
 export type SettingDraftValue = string | boolean;
@@ -39,6 +51,15 @@ export interface SettingsBanner {
 export interface SettingsFormCallbacks {
   readonly onInput: (item: GatewayPluginSettingItem, value: SettingDraftValue) => void;
   readonly onRestoreDefault: (item: GatewayPluginSettingItem) => void;
+  readonly onListAdd: (item: GatewayPluginSettingItem) => void;
+  readonly onListRemove: (item: GatewayPluginSettingItem, rowId: string) => void;
+  readonly onListToggle: (item: GatewayPluginSettingItem, rowId: string) => void;
+  readonly onListFieldInput: (
+    item: GatewayPluginSettingItem,
+    rowId: string,
+    field: GatewayPluginListFieldView,
+    value: ScalarDraftValue,
+  ) => void;
   readonly onSave: () => void;
   readonly onDiscard: () => void;
   readonly onUseCurrent: () => void;
@@ -200,8 +221,12 @@ const SETTING_RENDERERS: Readonly<Record<SettingControlKind, SettingControlRende
 export class SettingsDraftModel {
   private _baseline: GatewayPluginSettingsView;
   private readonly _drafts = new Map<string, SettingDraftValue>();
+  private readonly _listDrafts = new Map<string, ListDraftRow[]>();
+  private readonly _baselineListCache = new Map<string, ListDraftRow[]>();
+  private readonly _expandedRows = new Map<string, Set<string>>();
   private readonly _unsetKeys = new Set<string>();
   private readonly _fieldErrors = new Map<string, string>();
+  private readonly _listRowErrors = new Map<string, Map<string, string>>();
   private _conflict: SettingsConflictState | null = null;
   private _banner: SettingsBanner | null = null;
 
@@ -225,8 +250,16 @@ export class SettingsDraftModel {
     return this._fieldErrors.get(key) ?? null;
   }
 
+  listRowErrors(rowId: string): ReadonlyMap<string, string> | undefined {
+    return this._listRowErrors.get(rowId);
+  }
+
+  expandedRowsOf(settingKey: string): ReadonlySet<string> {
+    return this._expandedRows.get(settingKey) ?? EMPTY_ROW_SET;
+  }
+
   isDirty(): boolean {
-    return this._drafts.size > 0 || this._unsetKeys.size > 0;
+    return this._drafts.size > 0 || this._listDrafts.size > 0 || this._unsetKeys.size > 0;
   }
 
   setBanner(banner: SettingsBanner | null): void {
@@ -235,21 +268,39 @@ export class SettingsDraftModel {
 
   clearFieldErrors(): void {
     this._fieldErrors.clear();
+    this._listRowErrors.clear();
   }
 
   setFieldErrors(errors: readonly { readonly key: string; readonly error: string }[]): void {
     this._fieldErrors.clear();
+    this._listRowErrors.clear();
+    const items = indexItems(this._baseline);
     for (const err of errors) {
+      const parsed = parseListErrorPath(err.key);
+      if (parsed) {
+        const item = items.get(parsed.settingKey);
+        if (item?.type === 'list') {
+          const row = this.currentListRows(item)[parsed.index];
+          if (row) {
+            this._setRowError(parsed.settingKey, row.rowId, parsed.field ?? '_row', err.error);
+            continue;
+          }
+        }
+      }
       this._fieldErrors.set(err.key, err.error);
     }
   }
 
   replaceBaseline(next: GatewayPluginSettingsView, clearDrafts = true): void {
     this._baseline = next;
+    this._baselineListCache.clear();
     if (clearDrafts) {
       this._drafts.clear();
+      this._listDrafts.clear();
+      this._expandedRows.clear();
       this._unsetKeys.clear();
       this._fieldErrors.clear();
+      this._listRowErrors.clear();
       this._conflict = null;
     }
   }
@@ -263,6 +314,9 @@ export class SettingsDraftModel {
 
   canRestoreDefault(item: GatewayPluginSettingItem): boolean {
     if (this._unsetKeys.has(item.key)) return false;
+    if (item.type === 'list') {
+      return !item.isDefault || this.currentListRows(item).length > 0;
+    }
     const current = this.currentValue(item);
     const def = defaultDraftValue(item);
     return !item.isDefault || current !== def;
@@ -282,6 +336,13 @@ export class SettingsDraftModel {
   restoreDefault(item: GatewayPluginSettingItem): void {
     this._fieldErrors.delete(item.key);
     this._drafts.delete(item.key);
+    if (item.type === 'list') {
+      for (const row of this.currentListRows(item)) {
+        this._listRowErrors.delete(row.rowId);
+      }
+      this._listDrafts.delete(item.key);
+      this._expandedRows.delete(item.key);
+    }
     if (item.isDefault) {
       this._unsetKeys.delete(item.key);
     } else {
@@ -289,10 +350,76 @@ export class SettingsDraftModel {
     }
   }
 
+  currentListRows(item: GatewayPluginSettingItem): readonly ListDraftRow[] {
+    if (this._unsetKeys.has(item.key)) return [];
+    const draft = this._listDrafts.get(item.key);
+    if (draft) return draft;
+    return this._baselineRows(item);
+  }
+
+  toggleListRow(item: GatewayPluginSettingItem, rowId: string): void {
+    let set = this._expandedRows.get(item.key);
+    if (!set) {
+      set = new Set<string>();
+      this._expandedRows.set(item.key, set);
+    }
+    if (set.has(rowId)) set.delete(rowId);
+    else set.add(rowId);
+  }
+
+  addListRow(item: GatewayPluginSettingItem): void {
+    const maxItems = item.maxItems ?? 50;
+    const prev = this.currentListRows(item);
+    if (prev.length >= maxItems) return;
+    const nextRow = createEmptyListRow(item);
+    this._commitListRows(item, [...prev, nextRow]);
+    let set = this._expandedRows.get(item.key);
+    if (!set) {
+      set = new Set<string>();
+      this._expandedRows.set(item.key, set);
+    }
+    set.add(nextRow.rowId);
+  }
+
+  removeListRow(item: GatewayPluginSettingItem, rowId: string): void {
+    const prev = this.currentListRows(item);
+    const next = prev.filter((r) => r.rowId !== rowId);
+    if (next.length === prev.length) return;
+    this._listRowErrors.delete(rowId);
+    this._expandedRows.get(item.key)?.delete(rowId);
+    this._commitListRows(item, next);
+  }
+
+  updateListRowField(
+    item: GatewayPluginSettingItem,
+    rowId: string,
+    field: GatewayPluginListFieldView,
+    value: ScalarDraftValue,
+  ): void {
+    const prev = this.currentListRows(item);
+    let changed = false;
+    const next = prev.map((row) => {
+      if (row.rowId !== rowId) return row;
+      changed = true;
+      return { ...row, values: { ...row.values, [field.key]: value } };
+    });
+    if (!changed) return;
+    const rowErrs = this._listRowErrors.get(rowId);
+    if (rowErrs) {
+      rowErrs.delete(field.key);
+      rowErrs.delete('_row');
+      if (rowErrs.size === 0) this._listRowErrors.delete(rowId);
+    }
+    this._commitListRows(item, next);
+  }
+
   discard(): void {
     this._drafts.clear();
+    this._listDrafts.clear();
+    this._expandedRows.clear();
     this._unsetKeys.clear();
     this._fieldErrors.clear();
+    this._listRowErrors.clear();
     this._conflict = null;
     this._banner = null;
   }
@@ -300,13 +427,24 @@ export class SettingsDraftModel {
   markConflict(serverSettings: GatewayPluginSettingsView): void {
     const serverItems = indexItems(serverSettings);
     const baseItems = indexItems(this._baseline);
-    const keys = new Set<string>([...this._drafts.keys(), ...this._unsetKeys]);
+    const keys = new Set<string>([...this._drafts.keys(), ...this._listDrafts.keys(), ...this._unsetKeys]);
     const diffs: SettingsConflictDiff[] = [];
     for (const key of keys) {
       const serverItem = serverItems.get(key);
       const baseItem = baseItems.get(key);
       const refItem = serverItem ?? baseItem;
       if (!refItem) continue;
+      if (refItem.type === 'list') {
+        const serverRows = serverItem ? baselineListRows(serverItem) : [];
+        const draftRows = this.currentListRows(refItem);
+        diffs.push({
+          key,
+          title: refItem.title,
+          currentText: formatListSummary(refItem, serverRows),
+          draftText: formatListSummary(refItem, draftRows),
+        });
+        continue;
+      }
       const serverVal = serverItem ? baselineDraftValue(serverItem) : undefined;
       const draftVal = this.currentValue(refItem);
       diffs.push({
@@ -328,6 +466,7 @@ export class SettingsDraftModel {
   rebaseConflictRevision(): void {
     if (!this._conflict) return;
     this._baseline = this._conflict.serverSettings;
+    this._baselineListCache.clear();
     this._conflict = null;
   }
 
@@ -353,6 +492,20 @@ export class SettingsDraftModel {
       }
     }
 
+    for (const [key, rows] of this._listDrafts) {
+      const item = items.get(key);
+      if (!item || item.type !== 'list') continue;
+      const parsed = convertListDraftForSave(item, rows);
+      if (!parsed.ok) {
+        for (const rowErr of parsed.rowErrors) {
+          this._setRowError(key, rowErr.rowId, rowErr.field, rowErr.error);
+        }
+        hasErrors = true;
+        continue;
+      }
+      set[key] = parsed.value;
+    }
+
     if (hasErrors) return { ok: false };
     const payload: GatewayPluginSettingsPayload = {
       id: pluginId,
@@ -362,7 +515,44 @@ export class SettingsDraftModel {
     };
     return { ok: true, payload };
   }
+
+  private _baselineRows(item: GatewayPluginSettingItem): ListDraftRow[] {
+    let cached = this._baselineListCache.get(item.key);
+    if (!cached) {
+      cached = baselineListRows(item);
+      this._baselineListCache.set(item.key, cached);
+    }
+    return cached;
+  }
+
+  private _commitListRows(item: GatewayPluginSettingItem, next: ListDraftRow[]): void {
+    this._unsetKeys.delete(item.key);
+    this._fieldErrors.delete(item.key);
+    const base = this._baselineRows(item);
+    if (!item.invalidStored && listRowsEqual(next, base, item.fields ?? [])) {
+      this._listDrafts.delete(item.key);
+    } else {
+      this._listDrafts.set(item.key, next);
+    }
+  }
+
+  private _setRowError(settingKey: string, rowId: string, field: string, error: string): void {
+    let map = this._listRowErrors.get(rowId);
+    if (!map) {
+      map = new Map<string, string>();
+      this._listRowErrors.set(rowId, map);
+    }
+    map.set(field, error);
+    let expanded = this._expandedRows.get(settingKey);
+    if (!expanded) {
+      expanded = new Set<string>();
+      this._expandedRows.set(settingKey, expanded);
+    }
+    expanded.add(rowId);
+  }
 }
+
+const EMPTY_ROW_SET: ReadonlySet<string> = new Set();
 
 function indexItems(view: GatewayPluginSettingsView): Map<string, GatewayPluginSettingItem> {
   const map = new Map<string, GatewayPluginSettingItem>();
@@ -423,6 +613,26 @@ function renderSettingRow(
   saving: boolean,
   cb: SettingsFormCallbacks,
 ): TemplateResult {
+  if (item.type === 'list') {
+    return renderListSetting({
+      pluginId,
+      item,
+      rows: model.currentListRows(item),
+      hosts: model.baseline().hosts ?? [],
+      expandedRows: model.expandedRowsOf(item.key),
+      rowErrors: (rowId) => model.listRowErrors(rowId),
+      topError: model.fieldError(item.key),
+      canRestoreDefault: model.canRestoreDefault(item),
+      disabled: saving,
+      callbacks: {
+        onAdd: () => cb.onListAdd(item),
+        onRemove: (rowId) => cb.onListRemove(item, rowId),
+        onToggle: (rowId) => cb.onListToggle(item, rowId),
+        onFieldInput: (rowId, field, value) => cb.onListFieldInput(item, rowId, field, value),
+        onRestoreDefault: () => cb.onRestoreDefault(item),
+      },
+    });
+  }
   const kind = resolveControlKind(item);
   const renderer = SETTING_RENDERERS[kind];
   const inputId = `gwp-${pluginId}-${item.key}`.replace(/[^a-zA-Z0-9_-]/g, '_');

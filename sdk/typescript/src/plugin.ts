@@ -94,6 +94,18 @@ export interface RequestOptions {
 }
 
 /** Handshake state delivered once protocol.initialized has been accepted. */
+/** One resolved object item inside a `type: "list"` plugin setting. */
+export type PluginSettingListItem = Readonly<Record<string, unknown>>;
+
+/** Resolved value of a gateway plugin setting delivered in `config` or `settings.changed`. */
+export type PluginSettingValue = string | number | boolean | readonly PluginSettingListItem[];
+
+/** Request params delivered by the gateway for `settings.changed`. */
+export interface SettingsChangedParams {
+  readonly revision: number;
+  readonly values: Readonly<Record<string, unknown>>;
+}
+
 export interface HandshakeInfo {
   /** Gateway version string reported in protocol.initialize. */
   readonly gatewayVersion: string;

@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -1204,5 +1207,81 @@ func TestNumericRequestIDCanonicalWireBytesAndSemantics(t *testing.T) {
 	afterLine := waitLine("after duplicate response")
 	if !strings.Contains(afterLine, `"id":8,`) || !strings.Contains(afterLine, `"echo":"after"`) {
 		t.Fatalf("after duplicate response = %s, want id:8 echo after", afterLine)
+	}
+}
+
+func TestListSettingsInInitializeConfigAndSettingsChanged(t *testing.T) {
+	rawFixture, err := os.ReadFile(filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "settings-list.json"))
+	if err != nil {
+		t.Fatalf("read settings-list fixture: %v", err)
+	}
+	var fixture struct {
+		InitializeConfig      json.RawMessage `json:"initializeConfig"`
+		SettingsChangedParams json.RawMessage `json:"settingsChangedParams"`
+	}
+	if err := json.Unmarshal(rawFixture, &fixture); err != nil {
+		t.Fatalf("unmarshal settings-list fixture: %v", err)
+	}
+	var compactInit, compactChanged bytes.Buffer
+	if err := json.Compact(&compactInit, fixture.InitializeConfig); err != nil {
+		t.Fatalf("compact initializeConfig: %v", err)
+	}
+	if err := json.Compact(&compactChanged, fixture.SettingsChangedParams); err != nil {
+		t.Fatalf("compact settingsChangedParams: %v", err)
+	}
+
+	var gotChanged SettingsChangedParams
+	h := newTestHarness(t, false, map[string]Handler{
+		"settings.changed": func(_ context.Context, params json.RawMessage) (any, error) {
+			if err := json.Unmarshal(params, &gotChanged); err != nil {
+				return nil, err
+			}
+			return map[string]any{}, nil
+		},
+	})
+
+	h.sendLine(fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":1,"method":"protocol.initialize","params":{"apiVersion":1,"pluginId":"demo-plugin","gatewayVersion":"4.2.0","capabilities":{"available":[]},"config":%s}}`,
+		compactInit.String(),
+	))
+	h.waitHandled()
+	_ = h.nextFrame()
+	h.sendLine(`{"jsonrpc":"2.0","method":"protocol.initialized","params":{"grantedCapabilities":[]}}`)
+	h.waitHandled()
+
+	var initCfg struct {
+		Connections []SettingListItem `json:"connections"`
+	}
+	if err := json.Unmarshal(h.plugin.Config(), &initCfg); err != nil {
+		t.Fatalf("unmarshal init config: %v", err)
+	}
+	if len(initCfg.Connections) != 2 {
+		t.Fatalf("len(initCfg.Connections) = %d, want 2", len(initCfg.Connections))
+	}
+	if initCfg.Connections[0]["name"] != "local-chrome" || initCfg.Connections[0]["authHeader"] != "Bearer demo-local-token" {
+		t.Fatalf("unexpected first connection: %v", initCfg.Connections[0])
+	}
+	if _, hasAuth := initCfg.Connections[1]["authHeader"]; hasAuth {
+		t.Fatalf("expected unset secret authHeader to be omitted from second connection")
+	}
+
+	h.sendLine(fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":2,"method":"settings.changed","params":%s}`,
+		compactChanged.String(),
+	))
+	h.waitHandled()
+	reply := h.nextFrame()
+	if _, ok := reply["result"]; !ok {
+		t.Fatalf("settings.changed reply = %v, want result", reply)
+	}
+	if gotChanged.Revision != 2 {
+		t.Fatalf("gotChanged.Revision = %d, want 2", gotChanged.Revision)
+	}
+	var updated []SettingListItem
+	if err := json.Unmarshal(gotChanged.Values["connections"], &updated); err != nil {
+		t.Fatalf("unmarshal updated connections: %v", err)
+	}
+	if len(updated) != 1 || updated[0]["url"] != "http://127.0.0.1:9333" || updated[0]["headless"] != false {
+		t.Fatalf("unexpected updated connections: %v", updated)
 	}
 }

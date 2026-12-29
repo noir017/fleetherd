@@ -473,6 +473,15 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
      the next start.
    - Not running, connection closed (`-32004`), or timeout (`-32002`): values remain saved on disk;
      timeouts are reported as saved without confirmation that the plugin applied them.
+ - **List settings (`type: "list"`) delivery**: List settings use the same `protocol.initialize`
+   (`params.config`) and `settings.changed` (`params.values`) channels without introducing new
+   protocol methods. Each list key maps to an array of objects (`Record<string, unknown>[]`) with
+   per-field defaults populated; `"host"` fields carry the configured host ID from `config.yaml`
+   (omitted or empty for the gateway's local host); per-item `"secret": true` fields are resolved
+   from `{ "$env": "VAR_NAME" }` immediately before dispatch, added to the redactor, and omitted when
+   the environment variable is unset.
+ - **Shared fixture**: [`protocol/gateway-plugins/v1/payloads/settings-list.json`](../protocol/gateway-plugins/v1/payloads/settings-list.json)
+   is shared across the gateway, Go SDK, and TypeScript SDK tests.
 
  ## 15. Service Discovery: `services.*`
 

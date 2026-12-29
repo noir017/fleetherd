@@ -6,6 +6,15 @@ import (
 	"unicode/utf8"
 )
 
+// SettingListItem represents one object entry inside a `type: "list"` gateway plugin setting.
+type SettingListItem map[string]any
+
+// SettingsChangedParams is the payload delivered by the gateway for `settings.changed`.
+type SettingsChangedParams struct {
+	Revision int                        `json:"revision"`
+	Values   map[string]json.RawMessage `json:"values"`
+}
+
 func parseParamsObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {

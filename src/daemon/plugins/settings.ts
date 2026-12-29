@@ -9,6 +9,27 @@ import {
 } from './manifest.js';
 import { PROTOCOL_TIMEOUTS_MS } from './protocol.js';
 import { sanitizePluginReason } from './restart.js';
+import {
+  buildListView,
+  cloneStoredListValue,
+  MAX_LIST_SETTING_ITEMS,
+  resolveListValues,
+  validateListSettingValue,
+  type ListItemIssueKind,
+  type PluginSettingListItemIssue,
+  type PluginSettingListRowView,
+  type PluginSettingListSecretCell,
+  type SecretRefHelpers,
+} from './settings-list.js';
+
+export {
+  MAX_LIST_SETTING_ITEMS,
+  validateListSettingValue,
+  type ListItemIssueKind,
+  type PluginSettingListItemIssue,
+  type PluginSettingListRowView,
+  type PluginSettingListSecretCell,
+};
 
 export const PLUGIN_SETTINGS_FILENAME = 'plugin-settings.json';
 export const SETTINGS_METHODS = {
@@ -32,6 +53,7 @@ export interface PluginSettingViewItem {
   readonly isDefault: boolean;
   readonly secret: boolean;
   readonly value?: unknown;
+  readonly listItems?: readonly PluginSettingListRowView[];
   readonly secretState?: PluginSettingSecretState;
   readonly envVar?: string;
   readonly invalidStored?: boolean;
@@ -49,6 +71,7 @@ export interface PluginSettingsView {
   readonly items: readonly PluginSettingViewItem[];
   readonly groups: readonly PluginSettingGroupView[];
   readonly unknownStoredKeys: readonly string[];
+  readonly hosts: readonly string[];
 }
 
 export interface PluginSettingsUpdateInput {
@@ -122,6 +145,7 @@ export type PluginSettingsUpdateResult =
 export interface PluginSettingsStoreOptions {
   readonly baseDir: string;
   readonly getEnv?: () => NodeJS.ProcessEnv;
+  readonly getHosts?: () => readonly string[];
   readonly redact?: (text: string) => string;
   readonly addSecret?: (value: string) => void;
   readonly onLog?: (message: string) => void;
@@ -211,6 +235,7 @@ const SETTING_TYPE_VALIDATORS: {
   number: validateNumberValue,
   integer: validateIntegerValue,
   boolean: validateBooleanValue,
+  list: (decl, value) => validateListSettingValue(decl, value, SECRET_REF_HELPERS)[0]?.reason,
 };
 
 export function isSecretEnvRef(value: unknown): value is SecretEnvRef {
@@ -233,8 +258,14 @@ function validateSecretRef(value: unknown): string | undefined {
   return undefined;
 }
 
+const SECRET_REF_HELPERS: SecretRefHelpers = {
+  isPlainObject,
+  isSecretEnvRef,
+  validateSecretRef,
+};
+
 export function validateSettingValue(decl: GatewayPluginSetting, value: unknown): string | undefined {
-  if (decl.secret) return validateSecretRef(value);
+  if ('secret' in decl && decl.secret) return validateSecretRef(value);
   const validator = SETTING_TYPE_VALIDATORS[decl.type] as
     | SettingTypeValidator<GatewayPluginSetting>
     | undefined;
@@ -246,6 +277,7 @@ export function validateSettingValue(decl: GatewayPluginSetting, value: unknown)
 
 function cloneStoredValue(value: unknown): unknown {
   if (isSecretEnvRef(value)) return { $env: value.$env };
+  if (Array.isArray(value)) return cloneStoredListValue(value, SECRET_REF_HELPERS);
   return value;
 }
 
@@ -315,7 +347,8 @@ function buildDeclMap(manifest: GatewayPluginManifest): ReadonlyMap<string, Gate
 
 function validateUpdatePatch(
   declMap: ReadonlyMap<string, GatewayPluginSetting>,
-  input: PluginSettingsUpdateInput
+  input: PluginSettingsUpdateInput,
+  knownHosts: ReadonlySet<string>
 ): PluginSettingValidationError[] {
   const errors: PluginSettingValidationError[] = [];
   const unsetKeys = new Set<string>();
@@ -341,9 +374,15 @@ function validateUpdatePatch(
         continue;
       }
       const decl = declMap.get(key)!;
-      const err = validateSettingValue(decl, input.set[key]);
-      if (err !== undefined) {
-        errors.push({ key, reason: err });
+      if (decl.type === 'list') {
+        errors.push(
+          ...validateListSettingValue(decl, input.set[key], SECRET_REF_HELPERS, { knownHosts })
+        );
+      } else {
+        const err = validateSettingValue(decl, input.set[key]);
+        if (err !== undefined) {
+          errors.push({ key, reason: err });
+        }
       }
     }
   }
@@ -355,6 +394,7 @@ export class PluginSettingsStore {
   private readonly filePath: string;
   private readonly stateFile: StateFile;
   private readonly getEnv: () => NodeJS.ProcessEnv;
+  private readonly getHosts: () => readonly string[];
   private readonly redact: (text: string) => string;
   private readonly addSecret: (value: string) => void;
   private readonly onLog: ((message: string) => void) | undefined;
@@ -374,6 +414,7 @@ export class PluginSettingsStore {
       lost: 'Plugin settings fell back to defaults.',
     });
     this.getEnv = options.getEnv ?? (() => process.env);
+    this.getHosts = options.getHosts ?? (() => []);
     this.redact = options.redact ?? secrets.redact;
     this.addSecret = options.addSecret ?? ((v) => secrets.add([v]));
     this.onLog = options.onLog;
@@ -416,6 +457,8 @@ export class PluginSettingsStore {
     const stored = record?.values ?? emptyDict<unknown>();
     const revision = record?.revision ?? 0;
     const env = this.getEnv();
+    const hosts = [...new Set(this.getHosts())].sort();
+    const knownHosts = new Set(hosts);
     const decls = manifest.contributes?.settings ?? [];
     const declKeys = new Set<string>();
 
@@ -426,7 +469,7 @@ export class PluginSettingsStore {
     for (const decl of decls) {
       if (FORBIDDEN_KEYS.has(decl.key)) continue;
       declKeys.add(decl.key);
-      const item = this.buildViewItem(decl, stored, env);
+      const item = this.buildViewItem(decl, stored, env, knownHosts);
       items.push(item);
       let bucket = groupItems.get(item.group);
       if (!bucket) {
@@ -446,7 +489,7 @@ export class PluginSettingsStore {
       .filter((k) => !FORBIDDEN_KEYS.has(k) && !declKeys.has(k))
       .sort();
 
-    return { pluginId, revision, items, groups, unknownStoredKeys };
+    return { pluginId, revision, items, groups, unknownStoredKeys, hosts };
   }
 
   update(pluginId: string, input: PluginSettingsUpdateInput): Promise<PluginSettingsUpdateResult> {
@@ -511,10 +554,33 @@ export class PluginSettingsStore {
   private buildViewItem(
     decl: GatewayPluginSetting,
     stored: Record<string, unknown>,
-    env: NodeJS.ProcessEnv
+    env: NodeJS.ProcessEnv,
+    knownHosts: ReadonlySet<string>
   ): PluginSettingViewItem {
     const group = decl.group ?? DEFAULT_SETTING_GROUP;
     const hasStored = Object.prototype.hasOwnProperty.call(stored, decl.key);
+
+    if (decl.type === 'list') {
+      const built = buildListView(
+        decl,
+        stored[decl.key],
+        hasStored,
+        env,
+        knownHosts,
+        this.addSecret,
+        SECRET_REF_HELPERS
+      );
+      return {
+        key: decl.key,
+        declaration: decl,
+        group,
+        isDefault: built.isDefault,
+        secret: false,
+        listItems: built.listItems,
+        ...(built.invalidStored ? { invalidStored: true } : {}),
+        ...(built.invalidReason !== undefined ? { invalidReason: built.invalidReason } : {}),
+      };
+    }
 
     if (decl.secret) {
       if (!hasStored) {
@@ -595,6 +661,19 @@ export class PluginSettingsStore {
       if (FORBIDDEN_KEYS.has(decl.key)) continue;
       const hasStored = Object.prototype.hasOwnProperty.call(stored, decl.key);
 
+      if (decl.type === 'list') {
+        values[decl.key] = resolveListValues(
+          decl,
+          stored[decl.key],
+          hasStored,
+          env,
+          this.addSecret,
+          secretValues,
+          SECRET_REF_HELPERS
+        );
+        continue;
+      }
+
       if (decl.secret) {
         if (!hasStored) continue;
         const storedVal = stored[decl.key];
@@ -644,7 +723,8 @@ export class PluginSettingsStore {
     }
 
     const declMap = buildDeclMap(manifest);
-    const errors = validateUpdatePatch(declMap, input);
+    const knownHosts = new Set(this.getHosts());
+    const errors = validateUpdatePatch(declMap, input, knownHosts);
     if (errors.length > 0) {
       const detail = errors.map((e) => `${e.key}: ${e.reason}`).join('; ');
       return {

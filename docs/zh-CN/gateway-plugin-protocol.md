@@ -294,6 +294,8 @@
   - 返回 `-32602`（`INVALID_PARAMS`）：插件拒绝该配置。用户发起的保存会自动恢复旧值并再次递增 `revision` 写盘，返回脱敏并截短后的错误说明。
   - 返回 `-32601`（`METHOD_NOT_FOUND`）：插件不支持热更新，新值已保存，下次启动生效。
   - 插件未运行、连接断开（`-32004`）或超时（`-32002`）：新值已保存；超时场景明确标示为「已保存，未确认生效」。
+- **列表项（`type: "list"`）下发格式**：复用 `protocol.initialize`（`params.config`）与 `settings.changed`（`params.values`），不新增协议方法。对应键的值为对象数组（`Record<string, unknown>[]`），每项补齐字段默认值；`"host"` 字段在指定远端主机时为 `config.yaml` 中的主机 ID，指向网关本机时省略或为空；项内 `"secret": true` 字段仅在发出前由 `{ "$env": "VAR_NAME" }` 解析为真实值并加入脱敏表，变量未设置时省略该字段。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/settings-list.json`](../../protocol/gateway-plugins/v1/payloads/settings-list.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
 
 ## 15. 服务发现：`services.*`
 

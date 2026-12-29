@@ -119,7 +119,8 @@ export interface PluginReconcilePlan {
   readonly unchanged: readonly string[];
 }
 
-export type GatewayPluginSupervisorConfig = Pick<Config, 'agents' | 'platforms' | 'plugins'>;
+export type GatewayPluginSupervisorConfig = Pick<Config, 'agents' | 'platforms' | 'plugins'> &
+  Partial<Pick<Config, 'hosts'>>;
 
 export interface GatewayPluginSupervisorOptions {
   readonly gatewayVersion?: string;
@@ -135,6 +136,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly serviceCaller?: PluginServiceCaller;
   readonly serviceEvents?: PluginServiceEvents;
   readonly settingsTimeoutMs?: number;
+  readonly getHosts?: () => readonly string[];
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly restartPolicy?: Partial<PluginRestartPolicy>;
@@ -438,6 +440,7 @@ export class GatewayPluginSupervisor {
   private readonly listeners = new Set<GatewayPluginStateListener>();
 
   private lastConfig: GatewayPluginSupervisorConfig | undefined;
+  private configuredHosts: readonly string[] = [];
   private lastEntries: readonly GatewayPluginDecision[] = [];
   private lastUpdatedAt = 0;
   private pendingDesired: DesiredState | undefined;
@@ -491,6 +494,7 @@ export class GatewayPluginSupervisor {
       new PluginSettingsStore({
         baseDir: this.dataBaseDir,
         getEnv: () => this.options.env ?? process.env,
+        getHosts: () => this.options.getHosts?.() ?? this.configuredHosts,
         redact: this.redact,
         onLog: (msg) => this.safeError(msg),
         ...(options.settingsTimeoutMs !== undefined
@@ -640,6 +644,7 @@ export class GatewayPluginSupervisor {
   configure(config: GatewayPluginSupervisorConfig): PluginReconcilePlan {
     if (this.stopped) return EMPTY_PLAN;
 
+    this.configuredHosts = Object.keys(config.hosts ?? {}).sort();
     const configured = config.plugins ?? [];
     if (
       configured.length === 0 &&

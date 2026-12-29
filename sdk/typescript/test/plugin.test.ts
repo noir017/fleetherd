@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { getEventListeners } from 'node:events';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
@@ -16,7 +17,9 @@ import {
   TIMEOUTS_MS,
   type HandshakeInfo,
   type PluginOptions,
+  type PluginSettingListItem,
   type RequestHandler,
+  type SettingsChangedParams,
 } from '../src/index.js';
 import { createPluginWithHooks, type PluginClock } from '../src/plugin.js';
 
@@ -897,4 +900,57 @@ test('no unhandledRejection or uncaughtException on unawaited failures, throwing
   const summary = JSON.parse(stdout.trim()) as { ok: boolean; failures: number };
   assert.equal(summary.ok, true);
   assert.equal(summary.failures, 0);
+});
+
+test('list setting payload is received in initialize config and settings.changed', async () => {
+  const fixturePath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../../../../protocol/gateway-plugins/v1/payloads/settings-list.json'
+  );
+  const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8')) as {
+    initializeConfig: Record<string, unknown>;
+    settingsChangedParams: SettingsChangedParams;
+  };
+
+  let updatedList: readonly PluginSettingListItem[] | undefined;
+  let updatedRevision = -1;
+
+  const h = createHarness({
+    handlers: {
+      'settings.changed': (params) => {
+        const typed = params as unknown as SettingsChangedParams;
+        updatedRevision = typed.revision;
+        updatedList = typed.values.connections as readonly PluginSettingListItem[];
+        return {};
+      },
+    },
+  });
+
+  await h.doHandshake({ config: fixture.initializeConfig });
+
+  const initial = h.plugin.config.connections as readonly PluginSettingListItem[];
+  assert.equal(Array.isArray(initial), true);
+  assert.equal(initial.length, 2);
+  assert.equal(initial[0]?.name, 'local-chrome');
+  assert.equal(initial[0]?.authHeader, 'Bearer demo-local-token');
+  assert.equal(initial[1]?.host, 'worker-a');
+  assert.equal('authHeader' in (initial[1] ?? {}), false);
+
+  await h.sendLine({
+    jsonrpc: '2.0',
+    id: 42,
+    method: 'settings.changed',
+    params: fixture.settingsChangedParams,
+  });
+  const frames = parseFrames(h.outChunks);
+  const reply = frames.find((f) => f.id === 42);
+  assert.ok(reply);
+  assert.deepEqual(reply.result, {});
+  assert.equal(updatedRevision, 2);
+  assert.equal(updatedList?.length, 1);
+  assert.equal(updatedList?.[0]?.url, 'http://127.0.0.1:9333');
+  assert.equal(updatedList?.[0]?.headless, false);
+
+  h.input.end();
+  await h.runPromise;
 });

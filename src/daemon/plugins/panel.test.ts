@@ -615,4 +615,91 @@ describe('buildGatewayPluginsPanel', () => {
       'version_mismatch',
     ]);
   });
+
+  it('projects list settings metadata, hosts, and missing-host/missing-env diagnostics without leaking secrets', async () => {
+    const baseDir = makeTempDir('panel-list-');
+    const pluginDir = makeTempDir('panel-list-plugin-');
+    fs.writeFileSync(
+      path.join(pluginDir, 'fleetherd-gateway-plugin.json'),
+      JSON.stringify({
+        id: 'list-demo',
+        name: 'List Demo',
+        version: '1.0.0',
+        apiVersion: 1,
+        entry: { runtime: 'node', path: 'index.mjs' },
+        contributes: {
+          settings: [
+            {
+              key: 'connections',
+              title: 'Connections',
+              type: 'list',
+              itemTitle: 'Connection',
+              keyField: 'name',
+              fields: [
+                { key: 'name', title: 'Alias', type: 'string', required: true },
+                { key: 'host', title: 'Host', type: 'host' },
+                { key: 'token', title: 'Token', type: 'string', secret: true },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    fs.writeFileSync(path.join(pluginDir, 'index.mjs'), 'export {};\n');
+
+    const secretVal = 'top-secret-panel-value-42';
+    let hosts = ['box-a', 'box-b'];
+    const sup = new GatewayPluginSupervisor({
+      configDir: baseDir,
+      gatewayVersion: '4.2.0',
+      env: { TOKEN_OK: secretVal },
+      getHosts: () => hosts,
+      launch: () => {
+        throw new Error('not launched in unit test');
+      },
+    });
+    sup.settings().registerManifest('list-demo', {
+      id: 'list-demo',
+      name: 'List Demo',
+      version: '1.0.0',
+      apiVersion: 1,
+      entry: { runtime: 'node', path: 'index.mjs' },
+      contributes: {
+        settings: [
+          {
+            key: 'connections',
+            title: 'Connections',
+            type: 'list',
+            itemTitle: 'Connection',
+            keyField: 'name',
+            fields: [
+              { key: 'name', title: 'Alias', type: 'string', required: true },
+              { key: 'host', title: 'Host', type: 'host' },
+              { key: 'token', title: 'Token', type: 'string', secret: true },
+            ],
+          },
+        ],
+      },
+    });
+    const saved = await sup.updateSettings('list-demo', {
+      revision: 0,
+      set: {
+        connections: [
+          { name: 'main', host: 'box-a', token: { $env: 'TOKEN_OK' } },
+          { name: 'backup', host: 'box-b', token: { $env: 'TOKEN_MISSING' } },
+        ],
+      },
+    });
+    expect(saved.ok).toBe(true);
+    hosts = ['box-b'];
+
+    const view = sup.viewSettings('list-demo')!;
+    expect(view.hosts).toEqual(['box-b']);
+    expect(JSON.stringify(view)).not.toContain(secretVal);
+    expect(view.items[0]!.listItems?.[0]!.issues?.some((i) => i.kind === 'missing_host')).toBe(true);
+    expect(view.items[0]!.listItems?.[1]!.secrets.token).toEqual({
+      secretState: 'missing_env',
+      envVar: 'TOKEN_MISSING',
+    });
+  });
 });

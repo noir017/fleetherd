@@ -61,9 +61,12 @@ export {
   type PluginLogger,
   type PluginOptions,
   type PluginRunResult,
+  type PluginSettingListItem,
+  type PluginSettingValue,
   type RequestContext,
   type RequestHandler,
   type RequestOptions,
+  type SettingsChangedParams,
   type ShutdownContext,
   type ShutdownHandler,
 } from './plugin.js';
