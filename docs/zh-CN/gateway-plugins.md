@@ -10,11 +10,16 @@
 
 ```yaml
 plugins:
+  # 按名字启用随包官方插件（位于 dist/gateway-plugins/<id>/linux-<arch>/）
+  - id: iteration
+    enabled: true
+  # 按目录路径启用本地或第三方插件
   - path: /opt/fleetherd-plugins/demo
     enabled: true
 ```
 
-- **如何启用**：直接在 `config.yaml` 中填写 `path` 和布尔值 `enabled: true`，然后执行 `/reload`（或 `fleetherd reload`）。字符串 `"true"`、环境变量展开 `${VAR}` 或拼错成 `enable` 都会在配置校验阶段直接报错。
+- **两种写法（`id` 或 `path`）**：每条配置必须在 `id`（随包官方插件名，按本机架构从 `dist/gateway-plugins/<id>/linux-<amd64|arm64>/` 查找）与 `path`（本地插件目录路径）之间二选一，同时填写或都不填会在配置校验阶段直接报错。随包插件走与 `path` 完全相同的禁放目录、清单、版本与重复标识校验，且清单中的 `id` 必须与所写一致。
+- **如何启用**：直接在 `config.yaml` 中填写 `id` 或 `path` 以及布尔值 `enabled: true`，然后执行 `/reload`（或 `fleetherd reload`）。字符串 `"true"`、环境变量展开 `${VAR}` 或拼错成 `enable` 都会在配置校验阶段直接报错。
 - **如何关闭**：将 `enabled` 设为 `false`、省略 `enabled`（默认 `false`）或删除该条目后重载。未启用的条目不会读取目录，也不会占用插件 `id`。
 - **只能通过 `config.yaml` 变更**：`/setting plugins` 会被点名拒绝，没有网页路由、反向命令或 MCP 工具可以安装或启用插件。
 - **禁放目录**：已启用的插件若位于任意网页端实例的 `files.roots`、任意本机智能体的 `cwd` 或 `~/.fleetherd/agents/<id>` 内（含软链接绕入），一律拒绝。单个无效或不兼容条目不影响其他插件，也不阻止网关启动。
