@@ -131,6 +131,7 @@ var (
 		"network is unreachable",
 		"dns",
 		"stream closed",
+		".lock': file exists", // git: another one is at work in the repository
 	}
 	// Also an error nobody listed here, ClassAgentError being what is left; these are written down to have a name.
 	crashPatterns = []string{

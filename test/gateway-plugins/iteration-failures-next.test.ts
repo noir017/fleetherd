@@ -74,7 +74,7 @@ describe('what follows a failure', () => {
 
   it('a landing that something held up is done again, and the work is not', async () => {
     const h = await boot(['worker-a', 'reviewer-a'], [steps.done('T1'), steps.verdict('pass')]);
-    const lock = path.join(h.workDir, '.git', 'refs', 'heads', 'main.lock'); // another git at work on the branch
+    const lock = path.join(h.workDir, '.git', 'index.lock'); // another git at work in the checkout
     fs.writeFileSync(lock, '');
     await setupIteration(h, { iterationId: 'next-land', tasks: T1, workers: ['worker-a'], reviewers: ['reviewer-a'] });
     await waitFor(() => row(h, 'next-land')?.['wait_reason'] === 'transient_backoff_retry_1', {

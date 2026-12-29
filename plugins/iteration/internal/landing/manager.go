@@ -648,6 +648,11 @@ func (m *Manager) executeLandingLocked(
 			continue
 		}
 
+		// Another git at work in the checkout for a moment: nothing was touched, and there is nothing for a person to clear.
+		if busy := errors.New(trimOutput(ffRes.Stderr)); ffErr == nil && classifyErr(busy).Class == recovery.ClassTransient {
+			return m.failRunError(ctx, run, "checkout_busy", busy)
+		}
+
 		// TOCTOU block (overlap/operation started between check and merge --ff-only, or ff denied):
 		// never touch user's files; fall back to separate iteration branch.
 		reInsp, _ := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, run.GrantID)
