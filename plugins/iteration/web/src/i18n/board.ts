@@ -172,6 +172,10 @@ registerMessages('board', {
     lifeDeleteConfirm: 'Delete permanently',
     lifeDeleteSendCard: 'Send confirmation card to topic',
     lifeDeletedToast: 'Iteration deleted.',
+    resumeShortly: 'shortly',
+    resumeInMinutes: 'in {min}m ({clock})',
+    resumeInHoursMinutes: 'in {hrs}h {min}m ({clock})',
+    resumeInHours: 'in {hrs}h ({clock})',
   },
   'zh-CN': {
     tabLabel: '看板',
@@ -344,5 +348,9 @@ registerMessages('board', {
     lifeDeleteConfirm: '永久删除',
     lifeDeleteSendCard: '发确认卡片到主话题',
     lifeDeletedToast: '迭代已删除。',
+    resumeShortly: '即将恢复',
+    resumeInMinutes: '{min} 分钟后（{clock}）',
+    resumeInHoursMinutes: '{hrs} 小时 {min} 分钟后（{clock}）',
+    resumeInHours: '{hrs} 小时后（{clock}）',
   },
 });

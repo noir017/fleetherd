@@ -6,6 +6,6 @@
     "rootDir": "./src",
     "types": ["node"]
   },
-  "include": ["src/core/*.ts", "src/pages/create.ts", "src/pages/create.test.ts"],
+  "include": ["src/core/*.ts", "src/i18n/*.ts", "src/main.ts", "src/pages/*.ts"],
   "exclude": []
 }

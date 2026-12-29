@@ -1,4 +1,5 @@
 import type { FleetherdUI, UiTemplate } from 'fleetherd-webview-sdk';
+import { isZhLocale } from './i18n.js';
 
 export interface SourcesDraft {
   manual: boolean;
@@ -327,7 +328,7 @@ export function renderD2aTemplatePanels(opts: {
 }): UiTemplate {
   const { ui, t, locale, direction, extras, schedulePreviews, onDirectionChange, cb } = opts;
   const { html, renderNotice } = ui;
-  const isZh = locale.toLowerCase().startsWith('zh');
+  const isZh = isZhLocale(locale);
   const showGoal = extras.sources.goalDecompose || extras.stop.whenGoalAchieved;
   const showExplore = extras.sources.explore;
   const showSchedule = extras.sources.schedule || extras.sources.external;

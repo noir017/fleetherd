@@ -10,6 +10,7 @@ import {
   type StopDraft,
 } from '../core/d2a-create-helpers.js';
 import { registerTab } from '../core/registry.js';
+import { isZhLocale, withLocale } from '../core/i18n.js';
 import type { TabContext, TabHandle } from '../core/types.js';
 
 interface RoleCandidate {
@@ -268,7 +269,7 @@ registerTab({
       if (disposed) return;
       const { ui, t, locale } = currentCtx;
       const { html, render, renderNotice } = ui;
-      const isZh = locale.toLowerCase().startsWith('zh');
+      const isZh = isZhLocale(locale);
 
       if (loading) {
         render(html`<p class="d2a-note">${t('shell.loading')}</p>`, root);
@@ -528,7 +529,8 @@ registerTab({
       update(nextCtx) {
         currentCtx = nextCtx;
       },
-      onLocaleChange() {
+      onLocaleChange(nextLocale) {
+        currentCtx = withLocale(currentCtx, nextLocale);
         renderView();
       },
       dispose() {
