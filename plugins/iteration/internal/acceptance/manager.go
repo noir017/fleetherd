@@ -543,6 +543,15 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 				ErrStaleAcceptance, shortHash(fresh.VerifiedManifestHash), shortHash(manifestHash))
 		}
 		if exp := strings.TrimSpace(req.ExpectedManifestHash); exp != "" && exp != manifestHash {
+			_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+				IterationID: req.IterationID,
+				TaskID:      req.TaskID,
+				Kind:        "stale_acceptance_decision",
+				SourceRef:   "manifest:" + shortHash(exp),
+				ExpectedRef: "manifest:" + shortHash(manifestHash),
+				Reason:      fmt.Sprintf("approval bound to manifest %s does not match current %s", shortHash(exp), shortHash(manifestHash)),
+				Actor:       req.Actor,
+			})
 			return fmt.Errorf("%w: approval bound to manifest %s does not match current %s",
 				ErrStaleAcceptance, shortHash(exp), shortHash(manifestHash))
 		}
@@ -710,6 +719,15 @@ func (m *Manager) HumanReject(ctx context.Context, req HumanRejectRequest) (*Pro
 		}
 		snapshot, snapshotJSON, manifestHash := verification.BuildArtifactSnapshot(taskArts)
 		if exp := strings.TrimSpace(req.ExpectedManifestHash); exp != "" && exp != manifestHash {
+			_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+				IterationID: req.IterationID,
+				TaskID:      req.TaskID,
+				Kind:        "stale_acceptance_decision",
+				SourceRef:   "manifest:" + shortHash(exp),
+				ExpectedRef: "manifest:" + shortHash(manifestHash),
+				Reason:      fmt.Sprintf("rejection bound to manifest %s does not match current %s", shortHash(exp), shortHash(manifestHash)),
+				Actor:       req.Actor,
+			})
 			return fmt.Errorf("%w: rejection bound to manifest %s does not match current %s",
 				ErrStaleAcceptance, shortHash(exp), shortHash(manifestHash))
 		}

@@ -1441,6 +1441,31 @@ func (m *Manager) ReconcileStartup(ctx context.Context) (*StartupReconcileReport
 		}
 		unlock()
 	}
+
+	// Also finish any incomplete immediate pause (e.g. plugin crashed mid-PauseImmediate).
+	pausedIDs, pErr := m.store.ListIterationIDsByStatus(ctx, domain.IterationPausedImmediate)
+	if pErr == nil {
+		for _, iterID := range pausedIDs {
+			unlock := m.lockIteration(iterID)
+			rec, ok, rErr := m.store.GetActivePauseRecord(ctx, iterID)
+			if rErr == nil && ok {
+				existing, _ := m.store.ListPauseSessions(ctx, rec.PauseID)
+				recorded := make(map[string]struct{}, len(existing))
+				for _, ps := range existing {
+					recorded[ps.TopicID] = struct{}{}
+				}
+				if refs, lErr := m.listManagedSessions(ctx, iterID); lErr == nil {
+					for _, ref := range refs {
+						if _, already := recorded[ref.TopicID]; already {
+							continue
+						}
+							_, _, _ = m.pauseOneSession(ctx, iterID, rec.PauseID, ref, "system:reconcile", "reconciled on startup")
+					}
+				}
+			}
+			unlock()
+		}
+	}
 	return report, nil
 }
 

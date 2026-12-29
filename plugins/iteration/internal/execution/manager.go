@@ -354,8 +354,55 @@ func (m *Manager) HandleSubmitResult(
 	if sess.State == store.SessionStateTakenOver || sess.State == store.SessionStateStopped {
 		return nil, fmt.Errorf("%w: state=%s", ErrSessionClosed, sess.State)
 	}
-	if it, itErr := m.store.GetIteration(ctx, sess.IterationID); itErr != nil || it.Status == domain.IterationTerminated {
-		return nil, fmt.Errorf("%w: iteration terminated", ErrSessionClosed)
+	if sess.State.IsTerminal() {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: sess.IterationID,
+			TaskID:      sess.TaskID,
+			Kind:        "stale_attempt_receipt",
+			SourceRef:   fmt.Sprintf("attempt#%d:%s", sess.AttemptNo, topicID),
+			Reason:      fmt.Sprintf("attempt session already terminal (state=%s)", sess.State),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, sess)
+		return nil, fmt.Errorf("%w: state=%s", ErrSessionClosed, sess.State)
+	}
+	if latestNo, lErr := m.store.GetLatestAttemptNo(ctx, sess.IterationID, sess.TaskID); lErr == nil && latestNo > sess.AttemptNo {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: sess.IterationID,
+			TaskID:      sess.TaskID,
+			Kind:        "superseded_attempt_receipt",
+			SourceRef:   fmt.Sprintf("attempt#%d:%s", sess.AttemptNo, topicID),
+			ExpectedRef: fmt.Sprintf("attempt#%d", latestNo),
+			Reason:      fmt.Sprintf("attempt #%d superseded by attempt #%d", sess.AttemptNo, latestNo),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, sess)
+		return nil, fmt.Errorf("%w: attempt #%d superseded by #%d", ErrSessionClosed, sess.AttemptNo, latestNo)
+	}
+	if it, itErr := m.store.GetIteration(ctx, sess.IterationID); itErr != nil || it.Status == domain.IterationTerminated || it.Status == domain.IterationCompleted {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: sess.IterationID,
+			TaskID:      sess.TaskID,
+			Kind:        "terminal_iteration_receipt",
+			SourceRef:   fmt.Sprintf("attempt#%d:%s", sess.AttemptNo, topicID),
+			Reason:      "iteration is terminated or completed",
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, sess)
+		return nil, fmt.Errorf("%w: iteration ended", ErrSessionClosed)
+	}
+	if task, tErr := m.store.GetTask(ctx, sess.IterationID, sess.TaskID); tErr == nil &&
+		(task.Status == domain.TaskAccepted || task.Status == domain.TaskCancelled) {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: sess.IterationID,
+			TaskID:      sess.TaskID,
+			Kind:        "terminal_task_receipt",
+			SourceRef:   fmt.Sprintf("attempt#%d:%s", sess.AttemptNo, topicID),
+			Reason:      fmt.Sprintf("task already %s", task.Status),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, sess)
+		return nil, fmt.Errorf("%w: task already %s", ErrSessionClosed, task.Status)
 	}
 
 	fp := receiptFingerprint(parsed.Status, parsed.Summary, parsed.Error, parsed.Artifacts)
@@ -503,6 +550,18 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return nil
 	}
 	if sess.State == store.SessionStateTakenOver || sess.State == store.SessionStatePaused {
+		return nil
+	}
+	if prior, pErr := m.store.IsTurnFromPriorAttempt(ctx, topicID, sess.AttemptNo, turn.TurnID); pErr == nil && prior {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: sess.IterationID,
+			TaskID:      sess.TaskID,
+			Kind:        "stale_turn_ended",
+			SourceRef:   fmt.Sprintf("topic:%s:turn:%s", topicID, turn.TurnID),
+			ExpectedRef: fmt.Sprintf("attempt#%d", sess.AttemptNo),
+			Reason:      "late turn.ended from prior attempt on reused topic",
+			Actor:       "gateway",
+		})
 		return nil
 	}
 

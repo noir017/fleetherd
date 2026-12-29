@@ -683,13 +683,44 @@ func (m *Manager) HandleSubmitIntervention(
 		}, nil
 	}
 	if iv.State.IsTerminal() {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: iv.IterationID,
+			TaskID:      iv.TaskID,
+			Kind:        "stale_manager_intervention",
+			SourceRef:   fmt.Sprintf("intervention#%d:%s", iv.InterventionNo, topicID),
+			Reason:      fmt.Sprintf("intervention already terminal (state=%s)", iv.State),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeInterventionToolsBestEffort(ctx, iv.TopicID)
 		return nil, fmt.Errorf("%w: state=%s", ErrSessionClosed, iv.State)
 	}
 	if it, itErr := m.store.GetIteration(ctx, iv.IterationID); itErr == nil &&
 		(it.Status == domain.IterationTerminated || it.Status == domain.IterationCompleted) {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: iv.IterationID,
+			TaskID:      iv.TaskID,
+			Kind:        "stale_manager_intervention",
+			SourceRef:   fmt.Sprintf("intervention#%d:%s", iv.InterventionNo, topicID),
+			Reason:      fmt.Sprintf("iteration already %s", it.Status),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
 		m.revokeInterventionToolsBestEffort(ctx, iv.TopicID)
 		m.releaseLeaseBestEffort(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
 		return nil, fmt.Errorf("%w: iteration status=%s", ErrSessionClosed, it.Status)
+	}
+	if task, tErr := m.store.GetTask(ctx, iv.IterationID, iv.TaskID); tErr == nil &&
+		(task.Status == domain.TaskAccepted || task.Status == domain.TaskCancelled) {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: iv.IterationID,
+			TaskID:      iv.TaskID,
+			Kind:        "stale_manager_intervention",
+			SourceRef:   fmt.Sprintf("intervention#%d:%s", iv.InterventionNo, topicID),
+			Reason:      fmt.Sprintf("task already %s", task.Status),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeInterventionToolsBestEffort(ctx, iv.TopicID)
+		m.releaseLeaseBestEffort(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
+		return nil, fmt.Errorf("%w: task already %s", ErrSessionClosed, task.Status)
 	}
 
 	var p submitInterventionParams

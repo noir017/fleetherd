@@ -428,13 +428,69 @@ func (m *Manager) HandleSubmitVerdict(
 		}, nil
 	}
 	if run.Outcome == store.VerificationInvalidated {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: run.IterationID,
+			TaskID:      run.TaskID,
+			Kind:        "stale_verification_verdict",
+			SourceRef:   fmt.Sprintf("verify#%d:attempt#%d:%s", run.VerificationNo, run.AttemptNo, topicID),
+			Reason:      "verification run already invalidated",
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, run)
 		return nil, ErrStaleVerification
 	}
 	if run.Outcome == store.VerificationTakenOver || run.Outcome == store.VerificationFailed {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: run.IterationID,
+			TaskID:      run.TaskID,
+			Kind:        "stale_verification_verdict",
+			SourceRef:   fmt.Sprintf("verify#%d:attempt#%d:%s", run.VerificationNo, run.AttemptNo, topicID),
+			Reason:      fmt.Sprintf("verification session closed (outcome=%s)", run.Outcome),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, run)
 		return nil, fmt.Errorf("%w: outcome=%s", ErrSessionClosed, run.Outcome)
 	}
-	if it, itErr := m.store.GetIteration(ctx, run.IterationID); itErr != nil || it.Status == domain.IterationTerminated {
-		return nil, fmt.Errorf("%w: iteration terminated", ErrStaleVerification)
+	if it, itErr := m.store.GetIteration(ctx, run.IterationID); itErr != nil ||
+		it.Status == domain.IterationTerminated || it.Status == domain.IterationCompleted {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: run.IterationID,
+			TaskID:      run.TaskID,
+			Kind:        "stale_verification_verdict",
+			SourceRef:   fmt.Sprintf("verify#%d:attempt#%d:%s", run.VerificationNo, run.AttemptNo, topicID),
+			Reason:      "iteration is terminated or completed",
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, run)
+		return nil, fmt.Errorf("%w: iteration ended", ErrStaleVerification)
+	}
+	if task, tErr := m.store.GetTask(ctx, run.IterationID, run.TaskID); tErr == nil &&
+		(task.Status == domain.TaskAccepted || task.Status == domain.TaskCancelled) {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: run.IterationID,
+			TaskID:      run.TaskID,
+			Kind:        "stale_verification_verdict",
+			SourceRef:   fmt.Sprintf("verify#%d:attempt#%d:%s", run.VerificationNo, run.AttemptNo, topicID),
+			Reason:      fmt.Sprintf("task already %s", task.Status),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		m.revokeBoundToolsBestEffort(ctx, run)
+		return nil, fmt.Errorf("%w: task already %s", ErrStaleVerification, task.Status)
+	}
+	if latestNo, lErr := m.store.GetLatestAttemptNo(ctx, run.IterationID, run.TaskID); lErr == nil &&
+		run.AttemptNo > 0 && latestNo > run.AttemptNo {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: run.IterationID,
+			TaskID:      run.TaskID,
+			Kind:        "stale_verification_verdict",
+			SourceRef:   fmt.Sprintf("verify#%d:attempt#%d:%s", run.VerificationNo, run.AttemptNo, topicID),
+			ExpectedRef: fmt.Sprintf("attempt#%d", latestNo),
+			Reason:      fmt.Sprintf("verification for attempt #%d superseded by attempt #%d", run.AttemptNo, latestNo),
+			Actor:       "agent:" + sessionCtx.Agent,
+		})
+		_, _, _ = m.store.InvalidateVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo, fmt.Sprintf("superseded_by_attempt_%d", latestNo), "system:verification")
+		m.revokeBoundToolsBestEffort(ctx, run)
+		return nil, fmt.Errorf("%w: verification for attempt #%d superseded by attempt #%d", ErrStaleVerification, run.AttemptNo, latestNo)
 	}
 
 	snapshot := decodeArtifactSnapshot(run.ArtifactSnapshotJSON)
@@ -446,6 +502,14 @@ func (m *Manager) HandleSubmitVerdict(
 	if parsed.Verdict == "pass" {
 		stale, staleReason, _ := m.checkRunFreshnessLocked(ctx, run, true)
 		if stale {
+			_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+				IterationID: run.IterationID,
+				TaskID:      run.TaskID,
+				Kind:        "stale_verification_verdict",
+				SourceRef:   fmt.Sprintf("verify#%d:attempt#%d:%s", run.VerificationNo, run.AttemptNo, topicID),
+				Reason:      "artifact_changed_during_verification: " + staleReason,
+				Actor:       "agent:" + sessionCtx.Agent,
+			})
 			invalidated, changed, invErr := m.store.InvalidateVerificationRun(
 				ctx,
 				run.IterationID, run.TaskID, run.VerificationNo,
