@@ -194,6 +194,12 @@ type WorkerStarter interface {
 	StartAttempt(ctx context.Context, req execution.StartAttemptRequest) (*execution.StartAttemptResult, error)
 }
 
+// SlotTaker is what a WorkerStarter also is when work slots are limited: TakeSlot takes the slot the attempt will run
+// in, or says there is none. Taking it twice for the same operation is taking it once.
+type SlotTaker interface {
+	TakeSlot(ctx context.Context, req execution.StartAttemptRequest) error
+}
+
 // VerifierInvalidator abstracts verification.Manager.InvalidateForRework.
 type VerifierInvalidator interface {
 	InvalidateForRework(ctx context.Context, iterationID, taskID, reason, actor string) (int, error)

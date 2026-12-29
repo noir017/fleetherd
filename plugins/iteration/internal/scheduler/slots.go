@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
@@ -59,6 +61,19 @@ func (m *Manager) StartInSlot(ctx context.Context, req execution.StartAttemptReq
 	return res, err
 }
 
+// SlotStarter starts attempts through StartInSlot, for a package that knows only StartAttempt.
+type SlotStarter struct{ M *Manager }
+
+func (s SlotStarter) StartAttempt(ctx context.Context, req execution.StartAttemptRequest) (*execution.StartAttemptResult, error) {
+	return s.M.StartInSlot(ctx, req)
+}
+
+// TakeSlot takes the slot StartAttempt will use, or returns ErrNoSlot.
+func (s SlotStarter) TakeSlot(ctx context.Context, req execution.StartAttemptRequest) error {
+	_, err := s.M.takeSlot(ctx, req)
+	return err
+}
+
 func (m *Manager) takeSlot(ctx context.Context, req execution.StartAttemptRequest) (store.DispatchClaim, error) {
 	unlock := m.lockIteration(req.IterationID)
 	defer unlock()
@@ -112,4 +127,47 @@ func (m *Manager) slotGatesBlock(ctx context.Context, it domain.Iteration, activ
 	return evalGates(ctx, guards, DispatchGateContext{
 		Iteration: it, ActiveClaims: active, Now: time.UnixMilli(m.store.NowMs()).UTC(),
 	})
+}
+
+// AdoptRunning counts sessions at work that hold no slot: one whose permission request a person allowed goes on by
+// itself, after its slot was given away while it waited. It is never refused, only counted from then on.
+func (m *Manager) AdoptRunning(ctx context.Context, iterationID string) error {
+	active, err := m.store.ListActiveAttemptSessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, sess := range active {
+		if sess.IterationID != iterationID || (sess.State != store.SessionStateRunning && sess.State != store.SessionStateReminding) {
+			continue
+		}
+		if err := m.adopt(ctx, sess); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) adopt(ctx context.Context, sess store.AttemptSession) error {
+	defer m.lockIteration(sess.IterationID)()
+	task, err := m.store.GetTask(ctx, sess.IterationID, sess.TaskID)
+	if err != nil || task.Status != domain.TaskRunning {
+		return err
+	}
+	if _, err := m.store.GetActiveDispatchClaimByTask(ctx, sess.IterationID, sess.TaskID); !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	cur, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
+	if err != nil || cur.State.IsTerminal() {
+		return err
+	}
+	claim, ok, err := m.store.TakeDispatchSlot(ctx, store.SlotRequest{
+		IterationID: sess.IterationID, TaskID: sess.TaskID, AgentID: sess.AgentID, Model: sess.Model, Thinking: sess.Thinking,
+		OperationID: fmt.Sprintf("iter-adopt:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
+		Limit:       math.MaxInt,
+	})
+	if err != nil || !ok {
+		return err
+	}
+	_, err = m.store.MarkDispatchClaimDispatched(ctx, claim.ID, sess.AttemptNo, sess.TopicID)
+	return err
 }

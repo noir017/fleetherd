@@ -102,9 +102,7 @@ func (a *App) LifecycleManager() (*lifecycle.Manager, error) {
 	if memMgr, mErr := a.MemoryManager(); mErr == nil {
 		deps.Memory = memMgr
 	}
-	if schedMgr, sErr := a.SchedulerManager(); sErr == nil {
-		deps.Scheduler = schedMgr
-	}
+	deps.Scheduler = nudgeWaker{a}
 	mgr := lifecycle.NewManager(deps)
 	stored := a.setService("c5b.lifecycle", mgr).(*lifecycle.Manager)
 	if schedMgr, sErr := a.SchedulerManager(); sErr == nil {

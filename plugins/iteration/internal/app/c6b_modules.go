@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -40,9 +39,9 @@ func registerC6bModules(r *Registry, a *App) {
 	r.Register("iteration.manager.session.reset", a.handleManagerSessionReset)
 	r.Register("iteration.manager.status", a.handleManagerStatus)
 
-	r.RegisterSessionAction(planner.ActionProposePlan, a.handleC6bProposePlan)
-	r.RegisterSessionAction(planner.ActionAssessGoal, a.handleC6bAssessGoal)
-	r.RegisterSessionAction(planner.ActionProposeExploration, a.handleC6bProposeExploration)
+	r.RegisterSessionAction(planner.ActionProposePlan, a.detachedAction(a.handleC6bProposePlan))
+	r.RegisterSessionAction(planner.ActionAssessGoal, a.detachedAction(a.handleC6bAssessGoal))
+	r.RegisterSessionAction(planner.ActionProposeExploration, a.detachedAction(a.handleC6bProposeExploration))
 
 	r.RegisterEventSource(
 		gatewayplugin.EventSourceGatewayTopics,
@@ -98,16 +97,12 @@ func (a *App) PlannerManager() (*planner.Manager, error) {
 	if p := a.Plugin(); p != nil {
 		topicsClient = &pluginPlannerTopicsAdapter{p: p}
 	}
-	var schedWaker planner.SchedulerWaker
-	if sm, smErr := a.SchedulerManager(); smErr == nil && sm != nil {
-		schedWaker = sm
-	}
 	mgr := planner.NewManager(planner.Dependencies{
 		Store:        st,
 		PlanReview:   planreview.NewManager(st),
 		Memory:       memMgr,
 		Topics:       topicsClient,
-		Scheduler:    schedWaker,
+		Scheduler:    nudgeWaker{a},
 		Availability: scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
 	})
 	return a.setService("c6b.planner", mgr).(*planner.Manager), nil
@@ -139,7 +134,11 @@ func (a *App) handleC6bTopicEvent(ctx context.Context, ev gatewayplugin.PluginEv
 	if err != nil {
 		return false, err
 	}
-	return mgr.HandleTopicEvent(ctx, ev)
+	handled, err := mgr.HandleTopicEvent(ctx, ev)
+	if handled && ev.Type == gatewayplugin.EventTopicTurnEnded {
+		a.nudgeAll()
+	}
+	return handled, err
 }
 
 func (a *App) handleC6bProposePlan(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {
@@ -164,13 +163,7 @@ func (a *App) handleC6bAssessGoal(ctx context.Context, req *gatewayplugin.Sessio
 		return nil, mapC6bError(err)
 	}
 	if res.GoalAchieved && res.IterationID != "" {
-		go func(iterID string) {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
-				_, _ = rpMgr.Evaluate(bgCtx, iterID, "goal_achieved")
-			}
-		}(res.IterationID)
+		a.nudge(res.IterationID)
 	}
 	return res, nil
 }

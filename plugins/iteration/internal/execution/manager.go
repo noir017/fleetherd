@@ -926,6 +926,35 @@ func (m *Manager) Reconcile(ctx context.Context) (*ReconcileReport, error) {
 	return report, nil
 }
 
+// ReconcileIteration does the same for one iteration while the plugin runs. A session that is only just being opened is
+// left to whoever opens it.
+func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) error {
+	defer m.flushFinished(ctx)
+	if m.topics == nil {
+		return nil
+	}
+	active, err := m.store.ListActiveAttemptSessions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sess := range active {
+		if sess.IterationID != iterationID || sess.TopicID == "" {
+			continue
+		}
+		unlock := m.lockTask(sess.IterationID, sess.TaskID)
+		cur, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
+		if err == nil && !cur.State.IsTerminal() {
+			err = m.reconcileOneLocked(ctx, cur, &ReconcileReport{})
+		}
+		unlock()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("session of %s/%s: %w", sess.IterationID, sess.TaskID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSession, report *ReconcileReport) error {
 	var topicRes gatewayplugin.GetTopicResult
 	var err error

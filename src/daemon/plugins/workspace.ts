@@ -72,7 +72,7 @@ export const MAX_WORKSPACE_HASH_BYTES = 100 * 1024 * 1024;
 export const DEFAULT_EXEC_TIMEOUT_MS = 120_000;
 export const MAX_EXEC_TIMEOUT_MS = 1_800_000;
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
-export const MAX_GIT_TIMEOUT_MS = 300_000;
+export const MAX_GIT_TIMEOUT_MS = 1_800_000;
 const MAX_RECEIPTS_PER_PLUGIN = 200;
 
 export type WorkspaceExecStatus =

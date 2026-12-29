@@ -841,6 +841,29 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	return report, nil
 }
 
+// ReconcileIteration does the same for one iteration while the plugin runs. A session that is only just being opened is
+// left to whoever opens it.
+func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) error {
+	defer m.flushCompleted(ctx)
+	if m.topics == nil {
+		return nil
+	}
+	active, err := m.store.ListActiveVerificationRuns(ctx)
+	if err != nil {
+		return err
+	}
+	var report ReconcileReport
+	for _, run := range active {
+		if run.IterationID == iterationID && run.TopicID != "" {
+			m.reconcileOne(ctx, run, &report)
+		}
+	}
+	if report.Errors > 0 {
+		return fmt.Errorf("verification: %d session(s) of %s could not be read", report.Errors, iterationID)
+	}
+	return nil
+}
+
 func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, report *ReconcileReport) {
 	defer m.lockTask(run.IterationID, run.TaskID)()
 	report.Checked++

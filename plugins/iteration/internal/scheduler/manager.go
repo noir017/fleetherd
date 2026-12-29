@@ -910,13 +910,18 @@ func (m *Manager) reconcileClaim(ctx context.Context, claim store.DispatchClaim,
 	}
 
 	if claim.State == store.ClaimStateClaimed {
+		// What was not taken from the queue (StartInSlot) does not go back there; whoever asked for the slot asks again.
+		next := domain.TaskQueued
+		if !strings.HasPrefix(claim.OperationID, store.DispatchOperationPrefix) {
+			next = ""
+		}
 		att, err := m.store.FindAttemptByOperationID(ctx, claim.OperationID)
 		if errors.Is(err, domain.ErrNotFound) {
 			// Crashed between DB claim and StartAttempt: revert task to queued and abandon claim.
 			_, _, relErr := m.store.ReleaseDispatchClaim(
 				ctx, claim.ID, store.ClaimStateAbandoned,
 				"restart_before_start", "",
-				domain.TaskQueued, "",
+				next, "",
 				fmt.Sprintf("evt-claim-abandon:%s:%s:c%d", claim.IterationID, claim.TaskID, claim.ClaimNo),
 				"plugin:iteration",
 			)
@@ -934,7 +939,7 @@ func (m *Manager) reconcileClaim(ctx context.Context, claim store.DispatchClaim,
 			_, _, relErr := m.store.ReleaseDispatchClaim(
 				ctx, claim.ID, store.ClaimStateAbandoned,
 				"restart_before_session", "",
-				domain.TaskQueued, "",
+				next, "",
 				fmt.Sprintf("evt-claim-abandon:%s:%s:c%d", claim.IterationID, claim.TaskID, claim.ClaimNo),
 				"plugin:iteration",
 			)

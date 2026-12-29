@@ -43,7 +43,7 @@ func registerC6aModules(r *Registry, a *App) {
 	r.Register("iteration.external.submit", a.handleExternalSubmit)
 	r.Register("iteration.external.deliveries", a.handleExternalDeliveries)
 	r.Register(gatewayplugin.MethodServicesInvoke, a.handleServiceInvoke)
-	r.RegisterSessionAction(sources.SessionActionTasksSubmit, a.handleC6aSessionCall)
+	r.RegisterSessionAction(sources.SessionActionTasksSubmit, a.detachedAction(a.handleC6aSessionCall))
 	r.RegisterEventSource(
 		gatewayplugin.TriggersEventSource,
 		gatewayplugin.CapabilityEventsSubscribe,
