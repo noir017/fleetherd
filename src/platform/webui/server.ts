@@ -492,9 +492,9 @@ const OPEN: Route[] = [
     method: 'GET',
     path: '/plugin-view/',
     prefix: true,
-    run: async ({ req, res, rest }, ctx) => {
+    run: async ({ req, res, url, rest }, ctx) => {
       const key = await sessionIdentity(req, ctx);
-      servePluginViewDocument(res, ctx.room.gatewayPluginViews(), rest, key);
+      servePluginViewDocument(res, ctx.room.gatewayPluginViews(), rest, key, url.searchParams.get('theme') ?? undefined);
     },
   },
 ];

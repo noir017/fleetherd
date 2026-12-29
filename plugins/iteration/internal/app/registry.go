@@ -7,6 +7,8 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 )
 
@@ -41,11 +43,88 @@ func (r *Registry) Handlers() map[string]gatewayplugin.Handler {
 // C2-C9 each add one line here without reordering existing entries.
 func registerModules(r *Registry, a *App) {
 	r.Register("iteration.info", a.handleInfo)
+	r.Register(gatewayplugin.MethodSessionsCall, a.handleSessionsCall)
+	r.Register(gatewayplugin.MethodEventsDeliver, a.handleEventsDeliver)
 	registerC2Modules(r, a)
 	registerC3aModules(r, a)
 	registerC8bModules(r, a)
 	registerC9bModules(r, a)
 	registerC3bModules(r, a)
+	registerC6aModules(r, a)
+}
+
+func (a *App) handleSessionsCall(ctx context.Context, raw json.RawMessage) (any, error) {
+	req, err := gatewayplugin.ParseSessionCallRequest(raw)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
+	}
+	switch req.Action {
+	case execution.SubmitResultActionID:
+		return a.handleC3bSessionCall(ctx, req)
+	case sources.SessionActionTasksSubmit:
+		return a.handleC6aSessionCall(ctx, req)
+	default:
+		return nil, gatewayplugin.NewRPCError(
+			gatewayplugin.ErrCodeMethodNotFound,
+			fmt.Sprintf("session action not found: %s", req.Action),
+			nil,
+		)
+	}
+}
+
+func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any, error) {
+	req, err := gatewayplugin.ParseEventsDeliverRequest(raw)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
+	}
+	processed := 0
+	var execMgr *execution.Manager
+	var schedMgr *sources.ScheduleManager
+	for _, ev := range req.Events {
+		switch ev.Source {
+		case gatewayplugin.EventSourceGatewayTopics:
+			if execMgr == nil {
+				execMgr, err = a.ExecutionManager()
+				if err != nil {
+					return nil, err
+				}
+			}
+			if err := execMgr.HandleTopicEvent(ctx, ev); err != nil {
+				_, _ = fmt.Fprintf(a.logger, "[iteration] handle topic event %s (%s) failed: %v\n", ev.ID, ev.Type, err)
+			} else {
+				processed++
+			}
+		case gatewayplugin.TriggersEventSource:
+			if ev.Type != gatewayplugin.TriggerEventFired {
+				continue
+			}
+			if schedMgr == nil {
+				schedMgr, err = a.scheduleManager()
+				if err != nil {
+					return nil, err
+				}
+			}
+			var data gatewayplugin.TriggerFiredEventData
+			if err := json.Unmarshal(ev.Data, &data); err != nil {
+				continue
+			}
+			if _, err := schedMgr.HandleTriggerFired(ctx, data); err == nil {
+				processed++
+			}
+		}
+	}
+	if req.Gap != nil {
+		if execMgr == nil {
+			execMgr, err = a.ExecutionManager()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if _, err := execMgr.Reconcile(ctx); err != nil {
+			_, _ = fmt.Fprintf(a.logger, "[iteration] reconcile after event gap failed: %v\n", err)
+		}
+	}
+	return map[string]any{"ok": true, "processed": processed}, nil
 }
 
 func (a *App) handleInfo(ctx context.Context, _ json.RawMessage) (any, error) {

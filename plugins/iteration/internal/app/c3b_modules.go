@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -17,8 +16,6 @@ import (
 )
 
 func registerC3bModules(r *Registry, a *App) {
-	r.Register(gatewayplugin.MethodSessionsCall, a.handleSessionsCall)
-	r.Register(gatewayplugin.MethodEventsDeliver, a.handleEventsDeliver)
 	r.Register("iteration.execution.start", a.handleExecutionStart)
 	r.Register("iteration.execution.get", a.handleExecutionGet)
 	r.Register("iteration.execution.list", a.handleExecutionList)
@@ -88,54 +85,16 @@ func (a *App) ExecutionManager() (*execution.Manager, error) {
 	return a.exec, nil
 }
 
-func (a *App) handleSessionsCall(ctx context.Context, raw json.RawMessage) (any, error) {
-	req, err := gatewayplugin.ParseSessionCallRequest(raw)
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
-	}
-	switch req.Action {
-	case execution.SubmitResultActionID:
-		mgr, err := a.ExecutionManager()
-		if err != nil {
-			return nil, err
-		}
-		res, err := mgr.HandleSubmitResult(ctx, req.Params, req.Context)
-		if err != nil {
-			return nil, mapC3bError(err)
-		}
-		return res, nil
-	default:
-		return nil, gatewayplugin.NewRPCError(
-			gatewayplugin.ErrCodeMethodNotFound,
-			fmt.Sprintf("session action not found: %s", req.Action),
-			nil,
-		)
-	}
-}
-
-func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any, error) {
-	req, err := gatewayplugin.ParseEventsDeliverRequest(raw)
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
-	}
+func (a *App) handleC3bSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {
 	mgr, err := a.ExecutionManager()
 	if err != nil {
 		return nil, err
 	}
-	for _, ev := range req.Events {
-		if ev.Source != gatewayplugin.EventSourceGatewayTopics {
-			continue
-		}
-		if err := mgr.HandleTopicEvent(ctx, ev); err != nil {
-			_, _ = fmt.Fprintf(a.logger, "[iteration] handle topic event %s (%s) failed: %v\n", ev.ID, ev.Type, err)
-		}
+	res, err := mgr.HandleSubmitResult(ctx, req.Params, req.Context)
+	if err != nil {
+		return nil, mapC3bError(err)
 	}
-	if req.Gap != nil {
-		if _, err := mgr.Reconcile(ctx); err != nil {
-			_, _ = fmt.Fprintf(a.logger, "[iteration] reconcile after event gap failed: %v\n", err)
-		}
-	}
-	return map[string]any{"ok": true}, nil
+	return res, nil
 }
 
 func (a *App) handleExecutionStart(ctx context.Context, raw json.RawMessage) (any, error) {

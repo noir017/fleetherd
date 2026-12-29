@@ -313,3 +313,15 @@ export {
   type UpsertTriggerParams,
   type UpsertTriggerResult,
 } from './triggers.js';
+
+export {
+  DataChannelError,
+  HOSTS_FORWARD_CAPABILITY,
+  HOSTS_OPEN_METHOD,
+  dialDataChannel,
+  openHostForward,
+  type DataChannelDialOptions,
+  type HostForwardClient,
+  type HostsOpenParams,
+  type HostsOpenResult,
+} from './hosts.js';

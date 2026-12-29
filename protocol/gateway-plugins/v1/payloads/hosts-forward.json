@@ -1,0 +1,44 @@
+{
+  "initializeParams": {
+    "apiVersion": 1,
+    "pluginId": "sample-plugin",
+    "gatewayVersion": "4.2.0",
+    "capabilities": {
+      "available": ["hosts.forward"]
+    },
+    "dataDir": "/var/lib/fleetherd/plugin-data/sample-plugin/files",
+    "dataSocket": "/var/lib/fleetherd/plugin-data/sample-plugin/data.sock"
+  },
+  "openRequest": {
+    "setting": "connections",
+    "item": "worker-browser"
+  },
+  "openResult": {
+    "channel": "ch_example_single_use_token_32bytes"
+  },
+  "dataChannelHandshakeRequest": {
+    "channel": "ch_example_single_use_token_32bytes"
+  },
+  "dataChannelHandshakeOk": {
+    "ok": true
+  },
+  "dataChannelHandshakeError": {
+    "ok": false,
+    "error": "invalid_or_expired_channel"
+  },
+  "openErrorHostNotConfigured": {
+    "code": -32602,
+    "message": "item \"local-chrome\" has no host configured; connect directly",
+    "data": {
+      "reason": "host_not_configured"
+    }
+  },
+  "openErrorHostOffline": {
+    "code": -32603,
+    "message": "host \"worker-a\" is offline",
+    "data": {
+      "reason": "host_offline",
+      "host": "worker-a"
+    }
+  }
+}

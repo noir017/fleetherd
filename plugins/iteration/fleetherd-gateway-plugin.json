@@ -15,12 +15,18 @@
       "workspace.exec",
       "topics.manage",
       "grants.scope",
+      "triggers.manage",
+      "services.provide",
       "sessions.actions",
       "events.subscribe"
     ]
   },
   "contributes": {
     "sessionActions": [
+      {
+        "id": "tasks.submit",
+        "title": "Submit external task to an iteration"
+      },
       {
         "id": "worker.submit_result",
         "title": "Submit iteration task attempt result"
@@ -60,6 +66,28 @@
           "required": ["status", "summary"],
           "additionalProperties": false
         }
+      }
+    ]
+  },
+  "services": {
+    "provides": [
+      {
+        "id": "iteration.tasks",
+        "version": "1.0.0",
+        "title": "Iteration Task Delivery",
+        "actions": [
+          {
+            "id": "submit",
+            "title": "Submit external task",
+            "effect": true
+          }
+        ],
+        "events": [
+          {
+            "id": "task.submitted",
+            "title": "External task submitted"
+          }
+        ]
       }
     ]
   }

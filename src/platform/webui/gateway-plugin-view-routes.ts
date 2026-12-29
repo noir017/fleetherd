@@ -173,11 +173,31 @@ function sendViewNotFound(res: ServerResponse): void {
   res.end('not found');
 }
 
+const INITIAL_THEME_PALETTE: Readonly<Record<'dark' | 'light', { readonly bg: string; readonly fg: string }>> = {
+  dark: { bg: '#1f1f1f', fg: '#cccccc' },
+  light: { bg: '#ffffff', fg: '#3b3b3b' },
+};
+
+export function applyInitialViewTheme(html: string, theme: string | undefined): string {
+  if (theme !== 'dark' && theme !== 'light') return html;
+  const palette = INITIAL_THEME_PALETTE[theme];
+  const style = `<style>html,body{color-scheme:${theme};background:${palette.bg};color:${palette.fg}}</style>`;
+  let out = html.replace('<html>', `<html data-theme="${theme}">`);
+  const viewportTag = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+  if (out.includes(viewportTag)) {
+    out = out.replace(viewportTag, `${viewportTag}\n${style}`);
+  } else if (out.includes('<head>')) {
+    out = out.replace('<head>', `<head>\n${style}`);
+  }
+  return out;
+}
+
 export function servePluginViewDocument(
   res: ServerResponse,
   panel: GatewayPluginViewsPanel | null,
   instance: string,
-  sessionKey: string | undefined
+  sessionKey: string | undefined,
+  initialTheme?: string
 ): void {
   if (!sessionKey || !panel || !GATEWAY_PLUGIN_VIEW_INSTANCE_RE.test(instance)) {
     return sendViewNotFound(res);
@@ -193,5 +213,5 @@ export function servePluginViewDocument(
     'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': doc.csp,
   });
-  res.end(doc.html);
+  res.end(applyInitialViewTheme(doc.html, initialTheme));
 }
