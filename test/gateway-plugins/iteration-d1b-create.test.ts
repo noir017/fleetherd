@@ -111,7 +111,7 @@ describe('Iteration D1b create-to-start integration (I42)', () => {
     expect(meta.agents.some((a) => a.agentId === 'worker-a')).toBe(true);
     expect(meta.templates).toHaveLength(4);
     expect(meta.templates[0]).toMatchObject({ id: 'checklist', enabled: true, comingSoon: false });
-    expect(meta.templates.slice(1).every((t) => !t.enabled && t.comingSoon)).toBe(true);
+    expect(meta.templates.every((t) => t.enabled && !t.comingSoon)).toBe(true);
 
     // 2. Parse checklist reports line-numbered error on bad line.
     const badParse = await callView<{
@@ -141,6 +141,8 @@ describe('Iteration D1b create-to-start integration (I42)', () => {
       host: 'local',
       directory: h.workDir,
       workspaceMode: 'shared',
+      workspaceAllowParallel: true,
+      workspaceAckConflictRisk: true,
       targetBranch: 'main',
       checklistText: 'T1: Produce first output\nT2: Produce second output',
       roles: {

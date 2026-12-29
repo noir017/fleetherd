@@ -1,0 +1,157 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+)
+
+// ManagerInvocationRecord records one invocation of the iteration manager agent
+// along with the day key and reason so the UI can show how many times it was
+// called today and why each call happened.
+type ManagerInvocationRecord struct {
+	ID           int64  `json:"id"`
+	IterationID  string `json:"iterationId"`
+	DayKey       string `json:"dayKey"`
+	RunKind      string `json:"runKind"`
+	ReasonCode   string `json:"reasonCode"`
+	ReasonDetail string `json:"reasonDetail,omitempty"`
+	TurnID       string `json:"turnId,omitempty"`
+	TopicID      string `json:"topicId,omitempty"`
+	InvokedAt    int64  `json:"invokedAt"`
+}
+
+func (s *Store) RecordManagerInvocation(ctx context.Context, rec ManagerInvocationRecord) (ManagerInvocationRecord, error) {
+	rec.IterationID = strings.TrimSpace(rec.IterationID)
+	rec.DayKey = strings.TrimSpace(rec.DayKey)
+	rec.RunKind = strings.TrimSpace(rec.RunKind)
+	rec.ReasonCode = strings.TrimSpace(rec.ReasonCode)
+	rec.ReasonDetail = strings.TrimSpace(rec.ReasonDetail)
+	rec.TurnID = strings.TrimSpace(rec.TurnID)
+	rec.TopicID = strings.TrimSpace(rec.TopicID)
+	if rec.IterationID == "" || rec.DayKey == "" || rec.RunKind == "" {
+		return ManagerInvocationRecord{}, fmt.Errorf("record manager invocation: iterationId, dayKey, and runKind are required")
+	}
+	if rec.ReasonCode == "" {
+		rec.ReasonCode = rec.RunKind
+	}
+	if rec.InvokedAt <= 0 {
+		rec.InvokedAt = s.NowMs()
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO manager_invocation_logs (
+			iteration_id, day_key, run_kind, reason_code, reason_detail, turn_id, topic_id, invoked_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, rec.IterationID, rec.DayKey, rec.RunKind, rec.ReasonCode, rec.ReasonDetail, rec.TurnID, rec.TopicID, rec.InvokedAt)
+	if err != nil {
+		return ManagerInvocationRecord{}, fmt.Errorf("insert manager_invocation_logs: %w", err)
+	}
+	if id, err := res.LastInsertId(); err == nil {
+		rec.ID = id
+	}
+	return rec, nil
+}
+
+func (s *Store) ListManagerInvocations(ctx context.Context, iterationID, dayKey string, limit int) ([]ManagerInvocationRecord, int, error) {
+	iterationID = strings.TrimSpace(iterationID)
+	dayKey = strings.TrimSpace(dayKey)
+	if limit <= 0 {
+		limit = 50
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM manager_invocation_logs
+		WHERE iteration_id = ? AND (? = '' OR day_key = ?)
+	`, iterationID, dayKey, dayKey).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count manager_invocation_logs: %w", err)
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, iteration_id, day_key, run_kind, reason_code, reason_detail, turn_id, topic_id, invoked_at
+		FROM manager_invocation_logs
+		WHERE iteration_id = ? AND (? = '' OR day_key = ?)
+		ORDER BY invoked_at DESC, id DESC
+		LIMIT ?
+	`, iterationID, dayKey, dayKey, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list manager_invocation_logs: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]ManagerInvocationRecord, 0)
+	for rows.Next() {
+		var r ManagerInvocationRecord
+		if err := rows.Scan(
+			&r.ID, &r.IterationID, &r.DayKey, &r.RunKind,
+			&r.ReasonCode, &r.ReasonDetail, &r.TurnID, &r.TopicID, &r.InvokedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
+// IterationSettingsPatch updates mutable runtime settings of an existing iteration.
+type IterationSettingsPatch struct {
+	Title                  string
+	Direction              string
+	MaxConcurrency         int
+	VerificationMode       domain.VerificationMode
+	ManagerDailyTokenLimit int64
+	WorkerDailyTokenLimit  int64
+}
+
+func (s *Store) UpdateIterationSettings(
+	ctx context.Context,
+	iterationID string,
+	patch IterationSettingsPatch,
+	actor string,
+) (domain.Iteration, error) {
+	var updated domain.Iteration
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		cur, err := getIterationTx(ctx, tx, iterationID)
+		if err != nil {
+			return err
+		}
+		title := strings.TrimSpace(patch.Title)
+		if title == "" {
+			title = cur.Title
+		}
+		maxConc := patch.MaxConcurrency
+		if maxConc <= 0 {
+			maxConc = cur.MaxConcurrency
+		}
+		verifyMode := patch.VerificationMode
+		if !verifyMode.Valid() {
+			verifyMode = cur.VerificationMode
+		}
+		now := s.NowMs()
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE iterations
+			SET title = ?, direction = ?, max_concurrency = ?, verification_mode = ?,
+			    manager_daily_token_limit = ?, worker_daily_token_limit = ?,
+			    version = version + 1, updated_at = ?
+			WHERE id = ?
+		`, title, strings.TrimSpace(patch.Direction), maxConc, string(verifyMode),
+			patch.ManagerDailyTokenLimit, patch.WorkerDailyTokenLimit, now, iterationID); err != nil {
+			return fmt.Errorf("update iteration settings: %w", err)
+		}
+		if _, err := s.RefreshPlanFingerprintTx(ctx, tx, iterationID); err != nil {
+			return err
+		}
+		_, _ = s.AppendEventTx(ctx, tx, domain.Event{
+			EventID:     fmt.Sprintf("d2a:settings:%s:%d", iterationID, now),
+			IterationID: iterationID,
+			Kind:        "iteration.settings_updated",
+			Actor:       actor,
+			PayloadJSON: fmt.Sprintf(`{"title":%q,"maxConcurrency":%d,"verificationMode":%q}`, title, maxConc, verifyMode),
+		})
+		updated, err = getIterationTx(ctx, tx, iterationID)
+		return err
+	})
+	return updated, err
+}
