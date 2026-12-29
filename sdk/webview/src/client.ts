@@ -454,6 +454,13 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     this._safePost({ type: 'openSettings' });
   }
 
+  openTopic(topicId: string): void {
+    if (this._closed) return;
+    const id = typeof topicId === 'string' ? topicId.trim() : '';
+    if (!id) return;
+    this._safePost({ type: 'openTopic', topicId: id });
+  }
+
   dispose(): void {
     this._terminate('disposed');
   }
