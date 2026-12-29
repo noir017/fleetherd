@@ -1191,7 +1191,6 @@ export const zhCNExtras = {
   'gwPlugins.logsRedactedHint': '敏感内容已脱敏。当前显示最近 {count} 行。',
   'gwPlugins.logsOmittedHint': '超出最近日志窗口的更早内容已省略。',
   'gwPlugins.viewsTitle': '视图',
-  'gwPlugins.viewOpen': '打开',
   'gwPlugins.viewPlace.page': '页面',
   'gwPlugins.viewPlace.topic': '话题',
   'gwPlugins.viewMissingCapability': '需授予 ui.views 能力后才能打开视图。',

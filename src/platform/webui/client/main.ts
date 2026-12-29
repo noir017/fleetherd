@@ -2540,6 +2540,17 @@ function buildGatewayPluginsDock(shell: WorkbenchShell): PluginViewDockAdapter {
   };
 }
 
+function buildGatewayPluginsDeps(rt: AppRuntime): BuiltinPluginsDeps['gatewayPlugins'] {
+  return {
+    fetchFn: pageFetch,
+    overlays: rt.overlays,
+    onBadgeChange: () => rt.registry.refreshActivityBadges(),
+    isDesktop: () => rt.shell.getMode() === 'desktop',
+    dock: buildGatewayPluginsDock(rt.shell),
+    notify: (msg) => rt.shell.notify(msg),
+  };
+}
+
 function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
   const { boot, icons, overlays, commands, keybindings, registry, shell, storage, state, codeView, api } = rt;
   const codeBlocks = (root: Element): void => focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
@@ -2595,14 +2606,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       codeView,
       overlays,
     },
-    gatewayPlugins: {
-      fetchFn: pageFetch,
-      overlays,
-      onBadgeChange: () => registry.refreshActivityBadges(),
-      isDesktop: () => shell.getMode() === 'desktop',
-      dock: buildGatewayPluginsDock(shell),
-      notify: (msg) => shell.notify(msg),
-    },
+    gatewayPlugins: buildGatewayPluginsDeps(rt),
     notifications: {
       sources: [createSkillSearchesSource()],
       onBadgeChange: () => registry.refreshActivityBadges(),

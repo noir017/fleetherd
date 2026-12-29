@@ -1191,7 +1191,6 @@ export const enExtras = {
   'gwPlugins.logsRedactedHint': 'Sensitive values are redacted. Showing the most recent {count} line(s).',
   'gwPlugins.logsOmittedHint': 'Older lines beyond the recent window are omitted.',
   'gwPlugins.viewsTitle': 'Views',
-  'gwPlugins.viewOpen': 'Open',
   'gwPlugins.viewPlace.page': 'Page',
   'gwPlugins.viewPlace.topic': 'Topic',
   'gwPlugins.viewMissingCapability': 'Grant ui.views capability to open views.',
