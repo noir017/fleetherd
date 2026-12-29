@@ -1,0 +1,350 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseConfig, type Config } from '../../config/schema.js';
+import type { ConversationAddress } from '../../core/conversation.js';
+import type { PlatformAdapter } from '../../platform/adapter.js';
+import type { ConversationId, InboundMessage, MessageRef } from '../../types.js';
+import type { AgentFactory, AgentSession, RunTurnInput } from '../agent.js';
+import { ConversationRegistry } from '../conversation.js';
+import { ConversationStore, type ConversationRecord } from '../conversation-store.js';
+import { PluginEventBus } from './events.js';
+import { PluginRpcError } from './rpc.js';
+import { PluginTopicManager, TOPIC_EVENT_TYPES, TOPICS_EVENT_SOURCE } from './topics.js';
+
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const MODELS = [{ value: 'model-a', name: 'A' }, { value: 'model-b', name: 'B' }];
+
+interface Ran {
+  agent: string;
+  text: string;
+  cwd: string | undefined;
+}
+
+/** A real registry and manager over an agent that records what it is given. `bystander` is the gateway's default. */
+function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer?: AgentSession['steer'] } = {}) {
+  const work = path.join(dir, 'work');
+  const tree = path.join(work, 'tree');
+  fs.mkdirSync(tree, { recursive: true });
+  const parsed = parseConfig({
+    platforms: { web: { type: 'webui', token: 'test-token' } },
+    agents: ['bystander', 'worker', 'other'].map((id) => ({ id, harness: 'opencode', cwd: work, model: 'model-a' })),
+    routing: { default: 'bystander', pipeline: [] },
+  });
+  const window = opts.mergeWindowMs ?? 1;
+  const cfg: Config = { ...parsed, inbound: { ...parsed.inbound, mergeWindowMs: window, maxMergeWindowMs: window } };
+  const clock = {
+    now: () => Date.now(),
+    schedule: (fn: () => void, ms: number) => {
+      const t = setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    },
+  };
+  let n = 0;
+  /** Awaited by every message put into a topic. */
+  const said: string[] = [];
+  const posting: { until: Promise<void> | undefined; ms: () => number } = { until: undefined, ms: () => 0 };
+  const platform = {
+    platform: 'web',
+    capabilities: { thread: true, editMessage: true, buttons: true, editButtons: true },
+    createThread: async () => ({ address: { channel: 'main', thread: `t-${++n}` }, messageId: '' }),
+    sendMessage: async (address: ConversationAddress, text: string): Promise<MessageRef> => {
+      said.push(text);
+      await posting.until;
+      const ms = posting.ms();
+      if (ms > 0) await wait(ms);
+      return { address, messageId: `m-${++n}` };
+    },
+    editMessage: async () => {},
+    addReaction: async () => {},
+    startTyping: async () => {},
+    stopTyping: async () => {},
+    measureRendered: (t: string) => t.length,
+  } as unknown as PlatformAdapter;
+
+  const store = new ConversationStore(path.join(dir, 'conversations.json'));
+  /** The file as it was after each write: any of these is what a gateway killed at that moment comes back to. */
+  const versions: Array<Record<string, ConversationRecord>> = [];
+  const disk = (store as unknown as { disk: { write(text: string): void } }).disk;
+  const write = disk.write.bind(disk);
+  disk.write = (text) => {
+    versions.push(JSON.parse(text) as Record<string, ConversationRecord>);
+    write(text);
+  };
+
+  const ran: Ran[] = [];
+  const asked = new Set<string>();
+  const sessions = new Map<string, AgentSession>();
+  const agents: AgentFactory = {
+    getOrCreate(conversationId, agentId) {
+      asked.add(agentId);
+      let s = sessions.get(conversationId);
+      if (s) return s;
+      let end: (() => void) | undefined;
+      let model = 'model-a';
+      s = {
+        conversationId,
+        runTurn: async (input: RunTurnInput) => {
+          ran.push({ agent: agentId, text: input.prompt, cwd: store.conversationCwd(conversationId) });
+          await Promise.race([wait(opts.turnMs ?? 1), new Promise<void>((r) => (end = r))]);
+        },
+        ...(opts.steer ? { steer: opts.steer } : {}),
+        abort: () => end?.(),
+        dispose: () => end?.(),
+        ensureSession: async () => {},
+        modelSelector: () => ({ current: model, options: MODELS }),
+        setModel: async (v: string) => (model = v),
+      } as unknown as AgentSession;
+      sessions.set(conversationId, s);
+      return s;
+    },
+    peek: (id) => sessions.get(id),
+    dispose: (id) => {
+      sessions.get(id)?.dispose();
+      sessions.delete(id);
+    },
+  };
+
+  const eventBus = new PluginEventBus();
+  const held: { manager?: PluginTopicManager } = {};
+  const platforms = new Map([['web', platform]]);
+  const registry = new ConversationRegistry(cfg, platforms, agents, clock, {
+    onTurnStarted: (id) => held.manager?.onTurnStarted(id),
+    onTurnEnded: (id, end) => held.manager?.onTurnEnded(id, end),
+    overIn: (id) => held.manager?.overIn(id),
+  }, store);
+  const manager = new PluginTopicManager({
+    store,
+    eventBus,
+    isPluginReady: () => true,
+    platforms,
+    clock,
+    defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+    conversationKeyForMessage: (msg) => registry.conversationKeyForMessage(msg),
+    openManagedTopic: (o) => registry.openManagedTopic(o),
+    sendManagedMessage: (o) => registry.sendManagedMessage(o),
+    closeManagedSession: (key) => registry.closeManagedSession(key),
+    stopManagedTopic: (key, o) => registry.stopManagedTopic(key, o),
+    replaceManagedSession: (o) => registry.replaceManagedSession(o),
+    isBusy: (key) => registry.isBusy(key),
+    authorizer: () => ({ decision: 'allow' }),
+  });
+  held.manager = manager;
+
+  const ended: Array<{ turnId: string; status: string; error?: string }> = [];
+  const publish = eventBus.publish.bind(eventBus);
+  eventBus.publish = (event) => {
+    if (event.source === TOPICS_EVENT_SOURCE && event.type === TOPIC_EVENT_TYPES.turnEnded) ended.push(event.data as (typeof ended)[number]);
+    return publish(event);
+  };
+  const open = async (key: string, extra: Record<string, unknown> = {}): Promise<ConversationId> => {
+    const r = await manager.openWorkSession('p', { key, agentId: 'worker', cwd: tree, ...extra } as Parameters<typeof manager.openWorkSession>[1]);
+    return (r.topic as { topicId: ConversationId }).topicId;
+  };
+  const send = (topicId: ConversationId, text: string) => manager.dispatchMessage('p', topicId, { topicId, text });
+  return {
+    cfg, said, registry, manager, store, sessions, versions, ran, asked, ended, posting, tree, work, open, send,
+    close: (topicId: ConversationId) => manager.closeTopic('p', topicId),
+    end: () => {
+      manager.dispose();
+      registry.dispose();
+    },
+  };
+}
+
+describe("a plugin's topic is worked in by its own agent, in its own directory", () => {
+  const dirs: string[] = [];
+  const ends: Array<() => void> = [];
+  afterEach(() => {
+    for (const end of ends.splice(0)) end();
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const start = (opts?: Parameters<typeof rig>[1]): ReturnType<typeof rig> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-own-'));
+    dirs.push(dir);
+    const r = rig(dir, opts);
+    ends.push(r.end);
+    return r;
+  };
+  const closedWhile = { kind: 'failed', error: 'the topic was closed before this message was answered' };
+
+  it('a message still being put into the topic when it is closed is refused, and runs nowhere', async () => {
+    const r = start();
+    const id = await r.open('k');
+    let posted = (): void => {};
+    r.posting.until = new Promise((done) => (posted = done));
+    const sent = r.send(id, 'late');
+    await wait(5);
+    r.close(id);
+    posted();
+    r.posting.until = undefined;
+    await expect(sent).rejects.toSatisfy((e) => e instanceof PluginRpcError && (e.data as { reason?: string }).reason === 'topic_closed');
+    await wait(30);
+    expect(r.ran).toEqual([]);
+    expect([...r.asked]).not.toContain('bystander');
+  });
+
+  it('one that waits for its turn when the topic is closed gets none, and its sender is told', async () => {
+    const r = start({ mergeWindowMs: 30 });
+    const id = await r.open('k');
+    const sent = (await r.send(id, 'waiting')) as { turnId: string };
+    r.close(id);
+    await wait(60);
+    expect(r.ran).toEqual([]);
+    expect(r.ended).toMatchObject([{ turnId: sent.turnId, status: closedWhile.kind, error: closedWhile.error }]);
+  });
+
+  it('a turn that is going ends with the close, once, and what waits behind it never runs', async () => {
+    const r = start({ turnMs: 200 });
+    const id = await r.open('k');
+    const first = (await r.send(id, 'going')) as { turnId: string };
+    await wait(20);
+    r.close(id);
+    expect(r.ended).toMatchObject([{ turnId: first.turnId, status: 'failed', error: closedWhile.error }]);
+    const second = (await r.send(id, 'after')) as { turnId: string };
+    await wait(260);
+    expect(r.ran.map((x) => x.text)).toEqual(['going', 'after']);
+    expect(r.ended.map((e) => [e.turnId, e.status])).toEqual([[first.turnId, 'failed'], [second.turnId, 'done']]);
+  });
+
+  it('out of memory it is still its own agent\'s, while a conversation of nobody\'s is the default one\'s', async () => {
+    const r = start();
+    const id = await r.open('k');
+    r.close(id);
+    const agentIdOf = (key: string): string => (r.registry as unknown as { agentIdOf(k: string): string }).agentIdOf(key);
+    expect(agentIdOf(id)).toBe('worker');
+    r.store.bind('web#main#ordinary', 'worker');
+    expect(agentIdOf('web#main#ordinary')).toBe('bystander');
+  });
+
+  it('a message the agent was just being offered goes nowhere either', async () => {
+    let answer = (_: 'refused'): void => {};
+    const r = start({ turnMs: 200, steer: () => new Promise((done) => (answer = done)) });
+    const id = await r.open('k');
+    await r.send(id, 'going');
+    await wait(20);
+    await r.send(id, 'offered');
+    await wait(20);
+    r.close(id);
+    answer('refused');
+    await wait(60);
+    expect(r.ran.map((x) => x.text)).toEqual(['going']);
+    expect(r.sessions.has(id)).toBe(false);
+  });
+
+  it('a turn that has begun but not reached its agent does not start one that is gone', async () => {
+    const r = start();
+    let go = (): void => {};
+    (r.registry as unknown as { turnChanges: { start(): Promise<undefined> } }).turnChanges.start = () =>
+      new Promise((done) => (go = () => done(undefined)));
+    const id = await r.open('k');
+    const sent = (await r.send(id, 'begun')) as { turnId: string };
+    await wait(20);
+    r.close(id);
+    go();
+    await wait(20);
+    expect(r.ran).toEqual([]);
+    expect(r.ended).toMatchObject([{ turnId: sent.turnId, status: 'failed' }]);
+  });
+
+  it('sends and closes at any moment: each message is run by the topic\'s agent, refused, or told of as ended', async () => {
+    const r = start({ mergeWindowMs: 2, turnMs: 4 });
+    const ids = await Promise.all(Array.from({ length: 6 }, (_, i) => r.open(`k${i}`)));
+    let seed = 11;
+    const roll = (below: number): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 12) % below;
+    r.posting.ms = () => (roll(2) ? 2 + roll(6) : 0);
+    const sent: Array<{ text: string; turnId?: string }> = [];
+    for (let round = 0; round < 25; round += 1) {
+      await Promise.all(
+        ids.map(async (id, i) => {
+          const text = `<${round}.${i}>`;
+          const [before, after] = [roll(3), roll(8)];
+          await wait(before);
+          const got = r.send(id, text).then((x) => (x as { turnId: string }).turnId, () => undefined);
+          await wait(after);
+          r.close(id);
+          sent.push({ text, turnId: await got });
+        })
+      );
+      await wait(15);
+    }
+    expect([...r.asked]).toEqual(['worker']);
+    for (const { text, turnId } of sent) {
+      const times = r.ran.filter((x) => x.text.includes(text)).length;
+      if (turnId === undefined) expect(times, `${text} was refused`).toBe(0);
+      else expect(r.ended.some((e) => e.turnId === turnId && (e.status === 'failed' || times === 1)), `${text} ended`).toBe(true);
+      expect(times).toBeLessThanOrEqual(1);
+    }
+    expect(r.ran.length).toBeGreaterThan(20);
+    expect(sent.filter((s) => s.turnId === undefined).length).toBeGreaterThan(5);
+  });
+
+  it('a topic the plugin gave another agent goes to that one, also for what a person writes there', async () => {
+    const r = start();
+    const params = { key: 'main', agentId: 'worker' } as Parameters<typeof r.manager.ensureTopic>[1];
+    const id = ((await r.manager.ensureTopic('p', params)).topic as { topicId: ConversationId; thread?: string }).topicId;
+    r.store.setConversationChoice(id, 'worker', 'model', 'model-b');
+    await r.manager.ensureTopic('p', { ...params, agentId: 'other', pinned: true });
+    expect(r.store.recordOf(id)).toMatchObject({ agent: 'other' });
+    expect(r.store.recordOf(id)?.model).toBeUndefined();
+    r.manager.humanControlTopic(id, 'takeover');
+    const lane = r.store.recordOf(id)!.lane!;
+    const msg: InboundMessage = {
+      conversation: { platform: 'web', channel: lane.channel, thread: lane.thread, kind: 'direct', user: 'me' },
+      messageId: 'x', content: 'hello', timestamp: Date.now(),
+    };
+    r.registry.route(msg);
+    await wait(40);
+    expect(r.ran).toMatchObject([{ agent: 'other', text: 'hello' }]);
+  });
+
+  it('one whose agent is no longer configured is not handed to the default agent', async () => {
+    const r = start();
+    const id = await r.open('k');
+    const lane = r.store.recordOf(id)!.lane!;
+    r.cfg.agents.splice(r.cfg.agents.findIndex((a) => a.id === 'worker'), 1);
+    const write = (content: string): void => r.registry.route({
+      conversation: { platform: 'web', channel: lane.channel, thread: lane.thread, kind: 'direct', user: 'me' },
+      messageId: 'x', content, timestamp: Date.now(),
+    });
+    write('hello');
+    r.close(id);
+    write('and out of memory');
+    await wait(40);
+    expect(r.ran).toEqual([]);
+    expect([...r.asked]).toEqual([]);
+    expect(r.said.filter((t) => t.includes('no longer configured'))).toHaveLength(2);
+    expect(r.store.boundAgent(id)).toBe('worker');
+  });
+
+  it('its agent, directory, model and name reach the disk together', async () => {
+    const r = start();
+    const id = await r.open('k', { model: 'model-b', title: 'Job' });
+    const seen = r.versions.map((v) => v[id]).filter((x) => x !== undefined);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const rec of seen) expect(rec).toMatchObject({ agent: 'worker', cwd: r.tree, model: 'model-b', managed: { key: 'k' }, title: expect.stringContaining('Job') });
+  });
+
+  it('a directory that is the agent\'s own is on record too, and one that cannot be had leaves no topic', async () => {
+    const r = start();
+    expect(r.store.conversationCwd(await r.open('own', { cwd: r.work }))).toBe(r.work);
+    await expect(r.open('none', { cwd: path.join(r.work, 'missing') })).rejects.toThrow(/no directory/);
+    expect(r.store.findManaged('p', 'none')).toBeUndefined();
+    expect(r.versions.some((v) => Object.values(v).some((rec) => rec.managed?.key === 'none'))).toBe(false);
+  });
+
+  it('a reset, and a new session under another agent, never pass through a half', async () => {
+    const r = start();
+    const id = await r.open('k');
+    const next = path.join(r.work, 'next');
+    fs.mkdirSync(next);
+    r.versions.length = 0;
+    await r.manager.resetTopic('p', { topicId: id, agentId: 'other', cwd: next, model: 'model-b' } as Parameters<typeof r.manager.resetTopic>[1]);
+    for (const v of r.versions) expect([v[id]?.agent, v[id]?.cwd]).toEqual(['other', next]);
+    r.versions.length = 0;
+    r.registry.resetConversation(id);
+    expect(r.versions.length).toBeGreaterThan(0);
+    for (const v of r.versions) expect(v[id]).toMatchObject({ agent: 'other', cwd: next, model: 'model-b', managed: { key: 'k' } });
+  });
+});

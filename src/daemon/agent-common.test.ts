@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { AgentDef } from '../config/schema.js';
 import type { Welcome } from '../remote/connection.js';
 import type { RemoteHost } from '../remote/host.js';
-import { buildAgentEnv, buildHarnessEnv, expandHome, prepareRemoteSpawn, prependPath, windowsSpawnOptions } from './agent-common.js';
+import { buildAgentEnv, buildHarnessEnv, expandHome, prepareRemoteSpawn, prependPath, sessionDirectory, windowsSpawnOptions } from './agent-common.js';
 import type { AgentProvision } from './provision.js';
 import { shellLaunch } from './shell-run.js';
 
@@ -151,5 +151,33 @@ describe('agent provision dispatch', () => {
     expect(res.welcome).toBe(welcome);
     expect(res.cwd).toBe('/home/me/.fleetherd/agents/gwt');
     expect(seen).toEqual([]);
+  });
+});
+
+describe('the directory a session starts in', () => {
+  const root = fs.realpathSync(os.tmpdir());
+  const gone = path.join(root, 'fh-no-such-directory');
+  const def = { id: 'cc', harness: 'claude', args: [], env: {}, cwd: root, permissions: 'auto', options: {} } as unknown as AgentDef;
+  const kept = (cwd: string | undefined, managed: boolean) => ({ conversationCwd: () => cwd, managedOf: () => (managed ? { pluginId: 'p' } : undefined) });
+
+  it("a person's chosen directory that is gone falls back to the agent's; a plugin's topic does not start", () => {
+    expect(sessionDirectory(def, 'k', kept(gone, false))).toEqual({ cwd: root, owned: false });
+    expect(() => sessionDirectory(def, 'k', kept(gone, true))).toThrow(/workspace root does not exist: .*fh-no-such-directory/);
+    expect(sessionDirectory(def, 'k', kept(root, true))).toEqual({ cwd: root, owned: true });
+    expect(sessionDirectory(def, 'k', kept(undefined, true))).toEqual({ cwd: root, owned: false });
+  });
+
+  it('on a host likewise, where only the spawn can tell', async () => {
+    const welcome: Welcome = { version: '9.0.0', instance: 'i1', home: '/home/me', pid: 1, os: 'linux', arch: 'amd64', resumed: false };
+    const host = {
+      id: 'myhost',
+      ready: async () => welcome,
+      mkdirp: async () => {},
+      stat: async (p: string) => (p === '/work' ? { exists: true, dir: true } : { exists: false }),
+    } as unknown as RemoteHost;
+    const remote = { ...def, host: 'myhost', cwd: '/work' } as AgentDef;
+    expect((await prepareRemoteSpawn(remote, host, '/work/tree', [])).cwd).toBe('/work');
+    await expect(prepareRemoteSpawn(remote, host, '/work/tree', [], true)).rejects.toThrow(/workspace root does not exist: \/work\/tree/);
+    expect((await prepareRemoteSpawn(remote, host, '/work', [], true)).cwd).toBe('/work');
   });
 });

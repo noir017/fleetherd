@@ -24,7 +24,7 @@ import type {
   PermissionAnswer,
   TurnUsage,
 } from '../../types.js';
-import { turnFailureReason } from '../agent.js';
+import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js';
 import type {
   ConversationRecord,
   ConversationStore,
@@ -291,8 +291,10 @@ export interface PluginTopicManagerDeps {
     model?: string;
     effort?: string;
     queue?: boolean;
+    assertOpen?: () => void;
   }) => Promise<'started' | 'joined' | 'queued'>;
-  readonly closeManagedSession: (key: ConversationId) => void;
+  /** `undelivered`: a message waited there, and no turn had begun for it, so no turn's end told of it. */
+  readonly closeManagedSession: (key: ConversationId) => { undelivered: boolean } | void;
   readonly stopManagedTopic?: (
     key: ConversationId,
     opts?: { stopRunning?: boolean; stopBackground?: boolean; dropAll?: boolean }
@@ -326,11 +328,23 @@ export interface PluginTopicManagerDeps {
   ) => { ok: true; tools: string[] } | { ok: false; error: string };
 }
 
+type ConfirmationOutcome = 'approved' | 'declined' | 'timeout' | 'withdrawn';
+
+const CONFIRMATION_STATUS: Readonly<Record<ConfirmationOutcome, string>> = {
+  approved: '✓ Started',
+  declined: '✕ Cancelled',
+  timeout: '⏱ Confirmation timed out',
+  withdrawn: '✕ No longer needed',
+};
+
 interface PendingConfirmation {
   readonly confirmId: string;
   readonly platform: string;
+  readonly pluginId: string;
+  /** The session it asks about. */
+  readonly key: string;
   readonly grantId?: string;
-  readonly resolve: (approved: boolean) => void;
+  readonly resolve: (outcome: ConfirmationOutcome) => void;
   readonly cancelTimer: () => void;
   settled: boolean;
 }
@@ -667,6 +681,8 @@ export class PluginTopicManager {
   private readonly pendingInbounds = new Map<ConversationId, PendingInboundItem[]>();
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
+  /** How often each topic was closed: a send that sees it change is refused, not delivered into a closed topic. */
+  private readonly closings = new Map<ConversationId, number>();
   private readonly pendingPermissionByTopic = new Map<ConversationId, TopicPermissionPending>();
   private readonly controlListeners = new Set<() => void>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
@@ -935,6 +951,8 @@ export class PluginTopicManager {
     const opened = await this.openTopicOnRegistry(
       buildOpenTopicRequest(target, params, managed)
     );
+    // An earlier call may still be asking about it, under a permission that has since been taken back and given anew.
+    this.settleConfirmations('withdrawn', (p) => p.pluginId === pluginId && p.key === params.key);
     const record = this.deps.store.recordOf(opened.key)!;
     const summary = this.describeTopic(opened.key, record);
 
@@ -983,7 +1001,7 @@ export class PluginTopicManager {
       this.deps.store.clear(topicId);
       this.turnsByTopic.delete(topicId);
       this.activeTurnByTopic.delete(topicId);
-      this.deps.closeManagedSession(topicId);
+      this.closeSession(topicId);
       throw err;
     }
   }
@@ -1035,40 +1053,36 @@ export class PluginTopicManager {
       { id: `${PLUGIN_TOPIC_CONFIRM_PREFIX}${confirmId}:cancel`, label: 'Cancel', style: 'danger' as const },
     ];
 
+    // Asked again under another call: one card for one session.
+    this.settleConfirmations('withdrawn', (p) => p.pluginId === req.pluginId && p.key === req.key);
+    // On the books before it is posted: the permission may be taken back, or the session opened, while it goes out.
+    const answered = new Promise<ConfirmationOutcome>((resolve) => {
+      this.confirmations.set(confirmId, {
+        confirmId,
+        platform: platformId,
+        pluginId: req.pluginId,
+        key: req.key,
+        ...(req.grantId ? { grantId: req.grantId } : {}),
+        cancelTimer: this.clock.schedule(
+          () => this.settleConfirmations('timeout', (p) => p.confirmId === confirmId),
+          this.confirmTimeoutMs
+        ),
+        settled: false,
+        resolve,
+      });
+    });
+
     let msgRef;
     try {
       msgRef = await adapter.sendButtons(address, cardText, buttons, undefined, { kind: 'dispatch' });
     } catch {
+      this.settleConfirmations('withdrawn', (p) => p.confirmId === confirmId);
       deny('failed to post confirmation card', { reason: 'confirmation_unavailable' });
     }
 
-    const outcome = await new Promise<'approved' | 'declined' | 'timeout'>((resolve) => {
-      const cancelTimer = this.clock.schedule(() => {
-        const entry = this.confirmations.get(confirmId);
-        if (!entry || entry.settled) return;
-        entry.settled = true;
-        this.confirmations.delete(confirmId);
-        resolve('timeout');
-      }, this.confirmTimeoutMs);
-
-      this.confirmations.set(confirmId, {
-        confirmId,
-        platform: platformId,
-        ...(req.grantId ? { grantId: req.grantId } : {}),
-        cancelTimer,
-        settled: false,
-        resolve: (approved) => resolve(approved ? 'approved' : 'declined'),
-      });
-    });
-
+    const outcome = await answered;
     if (adapter.capabilities.editButtons) {
-      const statusLine =
-        outcome === 'approved'
-          ? '✓ Started'
-          : outcome === 'declined'
-            ? '✕ Cancelled'
-            : '⏱ Confirmation timed out';
-      void adapter.editButtons(msgRef, `${cardText}\n\n${statusLine}`, []).catch(() => {});
+      void adapter.editButtons(msgRef, `${cardText}\n\n${CONFIRMATION_STATUS[outcome]}`, []).catch(() => {});
     }
 
     if (outcome === 'declined') {
@@ -1076,6 +1090,9 @@ export class PluginTopicManager {
     }
     if (outcome === 'timeout') {
       deny('work session confirmation timed out', { reason: 'confirmation_timeout' });
+    }
+    if (outcome === 'withdrawn') {
+      deny('work session launch denied: it was opened, or asked about, again since', { reason: 'confirmation_withdrawn' });
     }
   }
 
@@ -1101,11 +1118,18 @@ export class PluginTopicManager {
       return true;
     }
 
-    pending.settled = true;
-    pending.cancelTimer();
-    this.confirmations.delete(confirmId);
-    pending.resolve(action === 'start');
+    this.settleConfirmations(action === 'start' ? 'approved' : 'declined', (p) => p === pending);
     return true;
+  }
+
+  private settleConfirmations(outcome: ConfirmationOutcome, which: (pending: PendingConfirmation) => boolean): void {
+    for (const [id, pending] of this.confirmations) {
+      if (pending.settled || !which(pending)) continue;
+      pending.settled = true;
+      pending.cancelTimer();
+      this.confirmations.delete(id);
+      pending.resolve(outcome);
+    }
   }
 
   async dispatchMessage(
@@ -1117,6 +1141,10 @@ export class PluginTopicManager {
     const { record, managed } = this.requireOwned(pluginId, topicId);
     if (!record.lane) invalidParams('managed topic has no persisted platform lane');
     this.assertCanSchedule(pluginId, record.managed?.control);
+    const closings = this.closings.get(topicId);
+    const assertOpen = (): void => {
+      if (this.closings.get(topicId) !== closings) deny('the topic was closed while this message was on its way; send it again', { reason: 'topic_closed' });
+    };
 
     const resolved = this.resolveDispatchInput(topicId, params);
     if (resolved.deduplicated) return resolved.response;
@@ -1125,6 +1153,7 @@ export class PluginTopicManager {
     const targetAgentId = params.agentId ?? record.agent;
     const address = laneToAddress(record.lane);
     await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
+    assertOpen();
 
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
     const turnRecord: PluginTurnRecord = {
@@ -1156,6 +1185,7 @@ export class PluginTopicManager {
         ...(params.model ? { model: params.model } : {}),
         ...(params.effort ? { effort: params.effort } : {}),
         ...(params.queue ? { queue: true } : {}),
+        assertOpen,
       });
     } catch (err) {
       if (inboundItem) {
@@ -1166,6 +1196,7 @@ export class PluginTopicManager {
       turnRecord.status = 'failed';
       turnRecord.error = err instanceof Error ? err.message : String(err);
       turnRecord.endedAt = this.clock.now();
+      if (err instanceof PluginRpcError) throw err;
       invalidParams(turnRecord.error);
     }
 
@@ -1279,10 +1310,18 @@ export class PluginTopicManager {
       });
     }
     this.deps.store.setManagedTools(topicId, pluginId, []);
-    this.deps.closeManagedSession(topicId);
+    if (this.closeSession(topicId) && this.activeTurnByTopic.has(topicId)) {
+      this.onTurnEnded(topicId, { kind: 'failed', error: new TurnFailure(CLOSED_BEFORE_DONE, 'other') });
+    }
     this.pendingPermissionByTopic.delete(topicId);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.closed, { topicId });
     return { topicId, closed: true };
+  }
+
+  /** True when a message was waiting there for a turn, and its sender has yet to be told that there will be none. */
+  private closeSession(topicId: ConversationId): boolean {
+    this.closings.set(topicId, (this.closings.get(topicId) ?? 0) + 1);
+    return this.deps.closeManagedSession(topicId)?.undelivered === true;
   }
 
   setTopicTools(
@@ -1511,7 +1550,7 @@ export class PluginTopicManager {
       this.activeTurnByTopic.delete(topicId);
       const info =
         this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? empty;
-      this.deps.closeManagedSession(topicId);
+      this.closeSession(topicId);
       return info;
     }
     return empty;
@@ -2013,7 +2052,7 @@ export class PluginTopicManager {
       if (!pending.settled) {
         pending.settled = true;
         pending.cancelTimer();
-        pending.resolve(false);
+        pending.resolve('declined');
       }
     }
     this.confirmations.clear();
@@ -2051,14 +2090,7 @@ export class PluginTopicManager {
   }
 
   private cancelPendingForGrant(grantId: string): void {
-    for (const [id, pending] of this.confirmations) {
-      if (pending.grantId === grantId && !pending.settled) {
-        pending.settled = true;
-        pending.cancelTimer();
-        this.confirmations.delete(id);
-        pending.resolve(false);
-      }
-    }
+    this.settleConfirmations('declined', (p) => p.grantId === grantId);
   }
 }
 

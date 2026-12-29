@@ -183,6 +183,9 @@ export class ConversationStore {
   private readonly disk: StateFile;
   /** Armed while a change that can wait is in `map` but not on disk (see "When a change reaches the disk"). */
   private deferred: ReturnType<typeof setTimeout> | undefined;
+  /** How many `once` are open, and whether a write waits for the last of them. */
+  private held = 0;
+  private owed = false;
 
   constructor(file: string) {
     this.disk = new StateFile(file, {
@@ -470,6 +473,11 @@ export class ConversationStore {
       if (!existing.managed || existing.managed.pluginId !== managed.pluginId) {
         return false;
       }
+      if (existing.agent !== agentId) {
+        // As in bind: they were chosen from the other agent's lists.
+        delete existing.model;
+        delete existing.effort;
+      }
       existing.agent = agentId;
       existing.managed = managed;
       if (lane) existing.lane = lane;
@@ -596,7 +604,7 @@ export class ConversationStore {
 
   /** Write anything still held back, now. A no-op when nothing is. */
   flush(): void {
-    if (this.deferred !== undefined) this.write();
+    if (this.deferred !== undefined || this.owed) this.write();
   }
 
   /** Hold this change for up to DEFER_MS; a write in the meantime carries it. */
@@ -610,12 +618,30 @@ export class ConversationStore {
   }
 
   /**
+   * Everything `work` changes reaches the disk in one write: a gateway killed at any moment comes back to all of it
+   * or none. A topic whose agent was kept and whose directory was not would go on in the agent's default one.
+   */
+  once<T>(work: () => T): T {
+    this.held++;
+    try {
+      return work();
+    } finally {
+      if (--this.held === 0 && this.owed) this.write();
+    }
+  }
+
+  /**
    * The whole map to disk, atomically: temp file, then rename over the old one, so a kill at any
    * point leaves either the previous file or this one — never a truncated one that loads as empty.
    * 0600, like schedules.json: titles are taken from what people wrote, and nobody else reads it.
    * A file that could not be read is moved out of the way in between, or not written over at all.
    */
   private write(): void {
+    if (this.held > 0) {
+      this.owed = true;
+      return;
+    }
+    this.owed = false;
     if (this.deferred !== undefined) {
       clearTimeout(this.deferred);
       this.deferred = undefined;
