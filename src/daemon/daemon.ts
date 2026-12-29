@@ -333,7 +333,7 @@ export class Daemon {
         isCoolingDown: (agentId) => this.registry.coolingDown(agentId),
         getCooldownUntil: (agentId) => this.registry.cooldownUntil(agentId),
       },
-      createScopeGrants: ({ workspace, eventBus }) =>
+      createScopeGrants: ({ workspace, eventBus, consumeViewApprovalToken }) =>
         new PluginScopeGrantManager({
           workspace,
           eventBus,
@@ -342,6 +342,7 @@ export class Daemon {
           clock,
           isUserAllowed,
           defaultPlatform,
+          consumeViewApprovalToken,
         }),
       ...(store
         ? {
