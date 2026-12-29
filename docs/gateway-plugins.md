@@ -295,8 +295,14 @@ Plugins granted the `ui.entries` capability can register declarative WebUI entry
 
 ```json
 {
+  "id": "demo-entries",
+  "name": "Demo Entries Plugin",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": { "runtime": "node", "path": "index.mjs" },
   "capabilities": {
-    "required": ["ui.views", "ui.entries"]
+    "required": ["ui.views", "ui.entries"],
+    "optional": []
   },
   "contributes": {
     "views": [
