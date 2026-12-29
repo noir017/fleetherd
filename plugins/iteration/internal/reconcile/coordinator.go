@@ -34,6 +34,8 @@ type Coordinator struct {
 	lifecycle    *lifecycle.Manager
 	scheduler    *scheduler.Manager
 	landing      LandingReconciler
+	limits       LimitsReconciler
+	runProfile   RunProfileReconciler
 	now          func() time.Time
 }
 
@@ -53,6 +55,8 @@ func NewCoordinator(deps Dependencies) *Coordinator {
 		lifecycle:    deps.Lifecycle,
 		scheduler:    deps.Scheduler,
 		landing:      deps.Landing,
+		limits:       deps.Limits,
+		runProfile:   deps.RunProfile,
 		now:          nowFn,
 	}
 }
@@ -62,6 +66,20 @@ func (c *Coordinator) SetLandingReconciler(lr LandingReconciler) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.landing = lr
+}
+
+// SetLimitsReconciler attaches a C7a limits reconciler dynamically.
+func (c *Coordinator) SetLimitsReconciler(lr LimitsReconciler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.limits = lr
+}
+
+// SetRunProfileReconciler attaches a C7b run-profile reconciler dynamically.
+func (c *Coordinator) SetRunProfileReconciler(rp RunProfileReconciler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.runProfile = rp
 }
 
 // RecordEventCursor persists the latest processed cursor for ev.Source.
@@ -122,7 +140,7 @@ func (c *Coordinator) ReconcilePipeline(ctx context.Context, triggerKind, reason
 }
 
 // ReconcileAll executes the complete cross-package reconciliation sequence in deterministic order:
-// execution -> verification -> rework -> planner -> lifecycle -> pipeline stitch -> C4d landing -> scheduler recover.
+// execution -> verification -> lifecycle -> rework -> planner -> pipeline stitch -> C4d landing -> C7a limits -> scheduler recover -> C7b runprofile.
 func (c *Coordinator) ReconcileAll(ctx context.Context, triggerKind, reason string) (Report, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -188,9 +206,44 @@ func (c *Coordinator) reconcilePipelineLocked(ctx context.Context, triggerKind, 
 		if err != nil {
 			rep.Errors++
 		} else {
+			runningSet := make(map[string]struct{}, len(runningIDs))
 			for _, iterID := range runningIDs {
+				runningSet[iterID] = struct{}{}
 				c.stitchIterationLocked(ctx, iterID, &rep)
 			}
+			// Also converge any interrupted landing runs belonging to non-running
+			// (e.g. paused/terminated) iterations without waking or dispatching them.
+			if c.landing != nil {
+				if incomplete, lErr := c.store.ListIncompleteLandingRuns(ctx); lErr == nil && len(incomplete) > 0 {
+					seen := make(map[string]struct{})
+					for _, run := range incomplete {
+						if _, isRunning := runningSet[run.IterationID]; isRunning {
+							continue
+						}
+						if _, done := seen[run.IterationID]; done {
+							continue
+						}
+						seen[run.IterationID] = struct{}{}
+						lStats, rErr := c.landing.ReconcileLanding(ctx, run.IterationID)
+						if rErr != nil {
+							rep.Errors++
+						} else {
+							rep.Landing.Checked += lStats.Checked
+							rep.Landing.Resumed += lStats.Resumed
+							rep.Landing.Finished += lStats.Finished
+							rep.Landing.Errors += lStats.Errors
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if includeSubmodules && c.limits != nil {
+		if err := c.limits.ReconcileTriggers(ctx); err != nil {
+			rep.Errors++
+		} else {
+			rep.LimitsReconciled = true
 		}
 	}
 
@@ -200,6 +253,14 @@ func (c *Coordinator) reconcilePipelineLocked(ctx context.Context, triggerKind, 
 			rep.Errors++
 		} else {
 			rep.Scheduler = &sr
+		}
+	}
+
+	if includeSubmodules && c.runProfile != nil {
+		if err := c.runProfile.ReconcileStartup(ctx); err != nil {
+			rep.Errors++
+		} else {
+			rep.RunProfileReconciled = true
 		}
 	}
 

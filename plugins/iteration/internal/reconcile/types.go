@@ -31,6 +31,16 @@ type LandingReconcileStats struct {
 	Errors   int `json:"errors"`
 }
 
+// LimitsReconciler is the extension seam for C7a run-limits trigger reconciliation.
+type LimitsReconciler interface {
+	ReconcileTriggers(ctx context.Context) error
+}
+
+// RunProfileReconciler is the extension seam for C7b run-profile startup/gap reconciliation.
+type RunProfileReconciler interface {
+	ReconcileStartup(ctx context.Context) error
+}
+
 // Dependencies holds the store and sibling module managers orchestrated by Coordinator.
 type Dependencies struct {
 	Store        *store.Store
@@ -42,6 +52,8 @@ type Dependencies struct {
 	Lifecycle    *lifecycle.Manager
 	Scheduler    *scheduler.Manager
 	Landing      LandingReconciler
+	Limits       LimitsReconciler
+	RunProfile   RunProfileReconciler
 	Now          func() time.Time
 }
 
@@ -59,6 +71,8 @@ type Report struct {
 	AcceptancesProcessed int                           `json:"acceptancesProcessed"`
 	ReworksTriggered     int                           `json:"reworksTriggered"`
 	Landing              LandingReconcileStats         `json:"landing,omitempty"`
+	LimitsReconciled     bool                          `json:"limitsReconciled,omitempty"`
+	RunProfileReconciled bool                          `json:"runProfileReconciled,omitempty"`
 	Errors               int                           `json:"errors"`
 }
 

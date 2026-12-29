@@ -60,6 +60,16 @@ func (a *App) ReconcileCoordinator() (*reconcile.Coordinator, error) {
 	plannerMgr, _ := a.PlannerManager()
 	lifecycleMgr, _ := a.LifecycleManager()
 	schedMgr, _ := a.SchedulerManager()
+	landingMgr, _ := a.LandingManager()
+	limitsMgr, _ := a.LimitsManager()
+	runProfileMgr, _ := a.RunProfileManager()
+	if schedMgr != nil && limitsMgr != nil {
+		schedMgr.RegisterGate(limitsMgr.DispatchGate())
+	}
+	var landingRec reconcile.LandingReconciler
+	if landingMgr != nil {
+		landingRec = &landingReconcilerAdapter{mgr: landingMgr}
+	}
 
 	coord := reconcile.NewCoordinator(reconcile.Dependencies{
 		Store:        st,
@@ -70,6 +80,9 @@ func (a *App) ReconcileCoordinator() (*reconcile.Coordinator, error) {
 		Planner:      plannerMgr,
 		Lifecycle:    lifecycleMgr,
 		Scheduler:    schedMgr,
+		Landing:      landingRec,
+		Limits:       limitsMgr,
+		RunProfile:   runProfileMgr,
 	})
 	return a.setService("c5d.reconcile", coord).(*reconcile.Coordinator), nil
 }
@@ -131,15 +144,24 @@ func (a *App) gapReconcileC5d(ctx context.Context) error {
 		return err
 	}
 	// Submodule gap handlers (c3b, c4a, c5c) already ran at orders 200..220;
-	// run lifecycle + planner + cross-stage stitch + scheduler recover to converge completely.
+	// run lifecycle -> planner + cross-stage stitch + C4d landing -> C7a limits -> scheduler recover -> C7b runprofile.
 	if lc, lErr := a.LifecycleManager(); lErr == nil {
 		_, _ = lc.ReconcileStartup(ctx)
 	}
 	if _, rErr := coord.ReconcilePipeline(ctx, "gap", "events_deliver_gap"); rErr != nil {
 		return rErr
 	}
+	if limMgr, limErr := a.LimitsManager(); limErr == nil {
+		if sched, sErr := a.SchedulerManager(); sErr == nil {
+			sched.RegisterGate(limMgr.DispatchGate())
+		}
+		_ = limMgr.ReconcileTriggers(ctx)
+	}
 	if sched, sErr := a.SchedulerManager(); sErr == nil {
 		_, _ = sched.Recover(ctx)
+	}
+	if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
+		_ = rpMgr.ReconcileStartup(ctx)
 	}
 	return nil
 }
