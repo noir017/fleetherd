@@ -197,6 +197,10 @@ type outcomesTaskItem struct {
 	RecheckReason   string                   `json:"recheckReason,omitempty"`
 	DeliveryState   string                   `json:"deliveryState"` // undelivered | delivered | pending_accept | accepted | rejected | failed
 	DeliverySummary string                   `json:"deliverySummary,omitempty"`
+	WaitingForHuman bool                     `json:"waitingForHuman,omitempty"`
+	WaitReason      string                   `json:"waitReason,omitempty"`
+	WaitDetail      string                   `json:"waitDetail,omitempty"`
+	CanReopen       bool                     `json:"canReopen,omitempty"`
 	Artifacts       []outcomesArtifactItem   `json:"artifacts"`
 	CodeDelivery    *outcomesCodeDelivery    `json:"codeDelivery,omitempty"`
 	NonGitDelivery  *outcomesNonGitDelivery  `json:"nonGitDelivery,omitempty"`
@@ -270,18 +274,35 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 	}
 
 	counts := outcomesCounts{
-		TotalTasks:    len(tasks),
-		ArtifactCount: len(allArtifacts),
+		TotalTasks: len(tasks),
 	}
 	hold := activeLandingHold(ctx, st, iterID)
 	if completionSummary != nil && hold == nil {
 		completionSummary.WaitingHumanCount -= completionSummary.held // merged back since it was written
 	}
+	waitingDecisions, _ := a.listPendingDecisions(ctx, st, iterID)
+	if waitingDecisions == nil {
+		waitingDecisions = []store.PendingDecisionRow{}
+	}
+	waitingByTask := make(map[string]store.PendingDecisionRow, len(waitingDecisions))
+	for _, wd := range waitingDecisions {
+		if wd.TaskID != "" && wd.Kind != "landing_hold" {
+			if _, exists := waitingByTask[wd.TaskID]; !exists {
+				waitingByTask[wd.TaskID] = wd
+			}
+		}
+	}
 	taskViews := make([]outcomesTaskItem, 0, len(tasks))
 	batchItems := make([]outcomesBatchItem, 0)
 
 	for _, t := range tasks {
-		tv := buildOutcomesTaskItem(ctx, st, iterID, t, artifactsByTask[t.ID], hold)
+		wd, hasWD := waitingByTask[t.ID]
+		var wdPtr *store.PendingDecisionRow
+		if hasWD {
+			wdPtr = &wd
+		}
+		tv := buildOutcomesTaskItem(ctx, st, iterID, iter.Status, t, artifactsByTask[t.ID], hold, wdPtr)
+		counts.ArtifactCount += len(tv.Artifacts)
 		switch tv.DeliveryState {
 		case "accepted":
 			counts.AcceptedCount++
@@ -338,6 +359,7 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 			AcceptanceMode:   acceptMode,
 		},
 		"completionSummary": completionSummary,
+		"waitingDecisions":  waitingDecisions,
 		"landingHold":       hold,
 		"counts":            counts,
 		"batchAcceptable":   batchItems,
@@ -405,28 +427,83 @@ func outcomesTaskSortRank(t outcomesTaskItem) int {
 	switch {
 	case t.Acceptance.CanAccept || t.DeliveryState == "pending_accept":
 		return 0
-	case t.Verification.Stale || t.Acceptance.Status == string(store.AcceptanceStatusLandingFailed):
+	case t.WaitingForHuman:
 		return 1
-	case len(t.Artifacts) > 0 && t.DeliveryState != "accepted":
+	case t.Verification.Stale || t.Acceptance.Status == string(store.AcceptanceStatusLandingFailed):
 		return 2
-	case t.DeliveryState == "accepted":
+	case len(t.Artifacts) > 0 && t.DeliveryState != "accepted":
 		return 3
-	default:
+	case t.DeliveryState == "accepted":
 		return 4
+	default:
+		return 5
 	}
+}
+
+func artifactLogicalKey(a store.TaskArtifact) string {
+	switch a.Kind {
+	case "file", "directory":
+		if rel := strings.TrimSpace(a.RelPath); rel != "" {
+			return a.Kind + "\x00" + path.Clean(rel)
+		}
+	case "link":
+		if u := strings.TrimSpace(a.LinkURL); u != "" {
+			return a.Kind + "\x00" + u
+		}
+	case "git_commit":
+		if title := strings.TrimSpace(a.Title); title != "" {
+			return a.Kind + "\x00" + title
+		}
+	}
+	return a.RefID
+}
+
+func dedupeLatestArtifacts(raw []store.TaskArtifact) []store.TaskArtifact {
+	if len(raw) <= 1 {
+		return raw
+	}
+	bestIdx := make(map[string]int, len(raw))
+	for i, a := range raw {
+		key := artifactLogicalKey(a)
+		prev, ok := bestIdx[key]
+		if !ok {
+			bestIdx[key] = i
+			continue
+		}
+		p := raw[prev]
+		if a.AttemptNo > p.AttemptNo ||
+			(a.AttemptNo == p.AttemptNo && a.CreatedAt > p.CreatedAt) ||
+			(a.AttemptNo == p.AttemptNo && a.CreatedAt == p.CreatedAt && a.RefID > p.RefID) {
+			bestIdx[key] = i
+		}
+	}
+	keep := make(map[int]struct{}, len(bestIdx))
+	for _, idx := range bestIdx {
+		keep[idx] = struct{}{}
+	}
+	out := make([]store.TaskArtifact, 0, len(bestIdx))
+	for i, a := range raw {
+		if _, ok := keep[i]; ok {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func buildOutcomesTaskItem(
 	ctx context.Context,
 	st *store.Store,
 	iterID string,
+	iterStatus domain.IterationStatus,
 	t domain.Task,
 	rawArtifacts []store.TaskArtifact,
 	hold *landingHoldView,
+	waitingDec *store.PendingDecisionRow,
 ) outcomesTaskItem {
-	arts := make([]outcomesArtifactItem, 0, len(rawArtifacts))
+	displayArtifacts := dedupeLatestArtifacts(rawArtifacts)
+	arts := make([]outcomesArtifactItem, 0, len(displayArtifacts))
 	hasBrokenArtifact := false
-	for _, a := range rawArtifacts {
+	for _, a := range displayArtifacts {
 		item := toOutcomesArtifactItem(a)
 		if a.Status == store.ArtifactStatusMissing || a.Status == store.ArtifactStatusReplaced || a.Status == store.ArtifactStatusNeedsRepair {
 			hasBrokenArtifact = true
@@ -452,6 +529,24 @@ func buildOutcomesTaskItem(
 	nonGitView := buildOutcomesNonGitDelivery(ctx, st, iterID, t.ID)
 
 	deliveryState := classifyDeliveryState(t.Status, len(arts) > 0, deliverySummary != "", codeView != nil)
+	_, _, _, _, _, canReopen := computeTaskCapabilities(iterStatus, t)
+	waitingForHuman := waitingDec != nil
+	waitReason := strings.TrimSpace(t.WaitReason)
+	waitDetail := ""
+	if waitingDec != nil {
+		if strings.TrimSpace(waitingDec.WaitCode) != "" {
+			waitReason = strings.TrimSpace(waitingDec.WaitCode)
+		}
+		if strings.TrimSpace(waitingDec.Detail) != "" {
+			waitDetail = strings.TrimSpace(waitingDec.Detail)
+		} else if strings.TrimSpace(waitingDec.Summary) != "" && strings.TrimSpace(waitingDec.Summary) != waitReason {
+			waitDetail = strings.TrimSpace(waitingDec.Summary)
+		}
+	} else if t.Status == domain.TaskBlocked || t.Status == domain.TaskFailed {
+		if rs, rErr := st.GetTaskReworkState(ctx, iterID, t.ID); rErr == nil {
+			waitDetail = formatBlockReportDetail(rs.BlockReportJSON, waitReason)
+		}
+	}
 
 	return outcomesTaskItem{
 		TaskID:          t.ID,
@@ -463,6 +558,10 @@ func buildOutcomesTaskItem(
 		RecheckReason:   t.RecheckReason,
 		DeliveryState:   deliveryState,
 		DeliverySummary: deliverySummary,
+		WaitingForHuman: waitingForHuman,
+		WaitReason:      waitReason,
+		WaitDetail:      waitDetail,
+		CanReopen:       canReopen,
 		Artifacts:       arts,
 		CodeDelivery:    codeView,
 		NonGitDelivery:  nonGitView,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,6 +45,7 @@ type App struct {
 	services map[string]any
 	bgCancel context.CancelFunc
 	initE    error
+	uiLocale string
 }
 
 func New(opts Options) *App {
@@ -108,6 +110,56 @@ func (a *App) Plugin() *gatewayplugin.Plugin {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.plug
+}
+
+// NormalizeUILocale maps browser locale tags to "zh-CN" or "en".
+func NormalizeUILocale(raw string) string {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	if low == "" {
+		return ""
+	}
+	if low == "zh" || strings.HasPrefix(low, "zh-") || strings.HasPrefix(low, "zh_") {
+		return "zh-CN"
+	}
+	return "en"
+}
+
+const uiLocaleSetting = "ui.locale"
+
+// UILocale returns the language of the page the person last had open ("zh-CN" or "en"), or "" when there was none.
+func (a *App) UILocale() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.uiLocale == "" && a.store != nil {
+		saved, _ := a.store.PluginSetting(context.Background(), uiLocaleSetting)
+		return NormalizeUILocale(saved)
+	}
+	return a.uiLocale
+}
+
+// SetUILocale updates the remembered UI locale and refreshes dynamic sidebar entry titles.
+func (a *App) SetUILocale(raw string) {
+	norm := NormalizeUILocale(raw)
+	if norm == "" || norm == a.UILocale() {
+		return
+	}
+	a.mu.Lock()
+	a.uiLocale = norm
+	st := a.store
+	a.mu.Unlock()
+	if st != nil {
+		// Kept, because most cards are written while no page is open, and after a restart nothing else says it.
+		a.logSweepError("save ui locale", st.SetPluginSetting(context.Background(), uiLocaleSetting, norm))
+	}
+	a.badgeHub().scheduleSync()
+}
+
+func (a *App) formatPrimaryTopicTitle(title string) string {
+	trimmed := strings.TrimSpace(title)
+	if a.UILocale() == "zh-CN" {
+		return fmt.Sprintf("迭代：%s", trimmed)
+	}
+	return fmt.Sprintf("Iteration: %s", trimmed)
 }
 
 func (a *App) activeRegistry() *Registry {

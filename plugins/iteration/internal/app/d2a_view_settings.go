@@ -653,8 +653,13 @@ func (a *App) handleViewD2aUsageGet(ctx context.Context, req *gatewayplugin.View
 		}
 	}
 
-	invs, totalToday, err := st.ListManagerInvocations(ctx, iterID, dayKey, 50)
+	loc, err := time.LoadLocation(tz)
 	if err != nil {
+		loc = time.UTC
+	}
+	invs, totalToday, err := st.ListManagerInvocations(ctx, iterID, dayKey, loc, 50)
+	if err != nil {
+		a.logSweepError("list manager calls", err)
 		invs = []store.ManagerInvocationRecord{}
 		totalToday = 0
 	}

@@ -51,6 +51,10 @@ function reasonLabelKey(code: string): string {
       return 'd2a.reasonExplore';
     case 'inbound':
       return 'd2a.reasonInbound';
+    case 'retrospective':
+      return 'd2a.reasonRetrospective';
+    case 'intervene':
+      return 'd2a.reasonIntervene';
     default:
       return 'd2a.reasonOther';
   }

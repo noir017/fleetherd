@@ -124,7 +124,7 @@ func TestListAndGetIterationSummaries(t *testing.T) {
 	if got.ActiveCount != 2 || got.WaitingHumanCount != 4 || got.QueuedCount != 1 || got.DoneCount != 1 || got.FailedCount != 1 || got.TotalCount != 9 {
 		t.Fatalf("unexpected counts: %+v", got)
 	}
-	if got.TodayUsage.ManagerTokens != 1500 || got.TodayUsage.WorkerTokens != 4500 || got.TodayUsage.TotalTokens != 6000 {
+	if got.TodayUsage.ManagerTokens != 1500 || got.TodayUsage.WorkerTokens != 4000 || got.TodayUsage.ReviewerTokens != 500 || got.TodayUsage.TotalTokens != 6000 {
 		t.Fatalf("unexpected usage: %+v", got.TodayUsage)
 	}
 
