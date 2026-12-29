@@ -980,6 +980,9 @@ func (m *Manager) buildVerifiedArtifactsLocked(
 	if err != nil {
 		return nil, "", "", err
 	}
+	if !skipRecheck && m.attemptAlreadyLanded(ctx, iterationID, taskID, attemptNo) {
+		skipRecheck = true
+	}
 	if !skipRecheck && m.artifacts != nil {
 		verified := make([]store.TaskArtifact, 0, len(items))
 		for _, a := range items {
@@ -999,6 +1002,22 @@ func (m *Manager) buildVerifiedArtifactsLocked(
 	}
 	entries, rawJSON, hash := verification.BuildArtifactSnapshot(items)
 	return entries, rawJSON, hash, nil
+}
+
+func (m *Manager) attemptAlreadyLanded(ctx context.Context, iterationID, taskID string, attemptNo int) bool {
+	if m.store == nil {
+		return false
+	}
+	runs, err := m.store.ListLandingRuns(ctx, iterationID, taskID, 20)
+	if err != nil {
+		return false
+	}
+	for _, r := range runs {
+		if r.AttemptNo == attemptNo && r.State == store.LandingStateLanded {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) checkRecordFreshnessLocked(ctx context.Context, rec store.AcceptanceRecord) (stale bool, reason string, curHash string) {
