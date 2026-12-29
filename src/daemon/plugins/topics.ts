@@ -1220,6 +1220,8 @@ export class PluginTopicManager {
     if (broken) deny(`nobody works in this topic (${broken}); open it again under its key "${managed.key}"`, { reason: 'topic_broken', broken });
     const address = laneToAddress(record.lane);
     const grantId = await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
+    // One asked for under a permission that has been taken back since would outlive the answer to it.
+    if (grantId) this.settleConfirmations('withdrawn', (p) => p.pluginId === pluginId && p.key === managed.key && p.grantId !== undefined && p.grantId !== grantId);
     assertOpen();
 
     const turnId = `turn-${randomUUID().slice(0, 12)}`;

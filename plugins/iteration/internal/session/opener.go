@@ -193,7 +193,7 @@ func (o *Opener) RedeliverWithin(ctx context.Context, key, topicID, why string, 
 			return out.TurnID, err
 		case topicsclient.NotDelivered(err) && !again:
 			continue
-		case topicsclient.IsUnsure(err), topicsclient.NotDelivered(err), topicsclient.IsPausedAll(err), ctx.Err() != nil:
+		case topicsclient.IsUnsure(err), overtaken(err), ctx.Err() != nil:
 			return "", fmt.Errorf("%w: %v", ErrUnsure, err)
 		}
 		return "", err
