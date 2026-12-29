@@ -27,6 +27,7 @@ import type {
   BackgroundTasksView,
   OfflineMachine,
   PendingQueueItem,
+  PluginCard,
   SettingsScreen,
   SlashCommandSpec,
   SubagentEnd,
@@ -1154,6 +1155,8 @@ export interface WebMessage {
    * after it is settled and across a restart: an answered question is still read as one.
    */
   ask?: AskCard;
+  /** Declarative card posted by a gateway plugin (`SendOptions.pluginCard`). */
+  pluginCard?: PluginCard;
   /** Lifecycle reactions currently on this message (👀 / ✅ / ❌). Empty, never absent, for the same reason. */
   reactions: string[];
   /**

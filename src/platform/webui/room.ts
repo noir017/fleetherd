@@ -66,6 +66,7 @@ import type {
   InboundMessage,
   OfflineMachine,
   PendingQueueItem,
+  PluginCard,
   SettingsScreen,
   SlashCommandSpec,
   StatusOption,
@@ -155,6 +156,7 @@ import {
   escapeHtml,
   renderWebAsk,
   renderWebMarkdown,
+  renderWebPluginCard,
   renderWebSubagent,
   renderWebToolLines,
   withoutThoughts,
@@ -350,8 +352,9 @@ interface Stored {
  * paragraph. Shared by the send path (`index.ts`) and every later edit (`revise`) because a
  * bubble's kind is given once and both ends must render the same way.
  */
-export function webMessageHtml(kind: MessageKind | undefined, text: string, ask?: AskCard): string {
+export function webMessageHtml(kind: MessageKind | undefined, text: string, ask?: AskCard, pluginCard?: PluginCard): string {
   if (ask) return renderWebAsk(ask);
+  if (pluginCard) return renderWebPluginCard(pluginCard);
   // Only a tool bubble's glyphs become icons: a report's lines are sub-agent updates, not tools.
   if (kind === 'tools') return renderWebToolLines(text, toolGlyph);
   if (kind === 'subagent') return renderWebSubagent(text, toolGlyph);
@@ -1201,6 +1204,8 @@ export class WebRoom {
   }
 
   private askSummaryLine(rec: Stored): string {
+    const pcard = rec.msg.pluginCard;
+    if (pcard) return oneLine(pcard.title);
     const ask = rec.msg.ask;
     if (ask?.variant === 'permission') return oneLine(ask.prompt);
     // A relayed message's prompt is for another topic, not a question to the person: what is asked is in the text.
@@ -1215,6 +1220,19 @@ export class WebRoom {
   private pendingAsk(room: Room | undefined): PendingAsk | undefined {
     const rec = this.awaitingRecords(room).at(-1);
     if (!rec) return undefined;
+    const pcard = rec.msg.pluginCard;
+    if (pcard) {
+      const choices = (pcard.actions ?? []).map((a) => a.label).join(' / ');
+      const wants = pcard.form?.fields
+        ? new Intl.ListFormat(this.locale).format(pcard.form.fields.map((f) => f.label))
+        : choices;
+      return {
+        permission: false,
+        form: pcard.form !== undefined,
+        text: oneLine(pcard.title),
+        wants,
+      };
+    }
     const ask = rec.msg.ask;
     const choices = (ask?.options ?? rec.msg.buttons ?? []).map((o) => o.label).join(' / ');
     // A form's buttons only send it or call it off: what it asks for is its fields.
@@ -3017,7 +3035,7 @@ export class WebRoom {
   ): WebMessage {
     const room = this.roomOf(topicId);
     const { buttonsOnly: partButtonsOnly, ...rest } = part;
-    const buttonsOnly = partButtonsOnly === true || rest.ask?.acceptsText === false;
+    const buttonsOnly = partButtonsOnly === true || rest.ask?.acceptsText === false || rest.pluginCard !== undefined;
     const handoff = rest.handoff ? this.enrichHandoff(topicId, rest.handoff) : undefined;
     // A card painted a moment after its subagent ended, or one that outgrew its message there.
     const ended = rest.series !== undefined ? room.bg?.settled.find((t) => t.toolCallId === rest.series) : undefined;
@@ -3068,7 +3086,7 @@ export class WebRoom {
     if (msg.own) {
       for (const id of [...room.awaiting]) {
         const existing = room.stored.get(id);
-        if (existing?.buttonsOnly || existing?.msg.ask?.acceptsText === false) continue;
+        if (existing?.buttonsOnly || existing?.msg.ask?.acceptsText === false || existing?.msg.pluginCard !== undefined) continue;
         room.awaiting.delete(id);
       }
     }
@@ -3108,15 +3126,15 @@ export class WebRoom {
     text: string,
     buttons?: ButtonSpec[],
     screen?: SettingsScreen,
-    more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard } = {}
+    more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard; pluginCard?: PluginCard } = {}
   ): void {
-    const { workdir, handoff, ask } = more;
+    const { workdir, handoff, ask, pluginCard } = more;
     const room = this.roomOf(topicId);
     const rec = this.mustFind(room, id, 'edit');
     rec.text = text;
     // A tool or report bubble stays one: its kind was given on the send, and every edit after it
     // is the same bubble with another line or another ✓ (see SendOptions in adapter.ts).
-    const html = webMessageHtml(rec.msg.kind, text, ask);
+    const html = webMessageHtml(rec.msg.kind, text, ask, pluginCard);
     rec.msg = { ...rec.msg, html, ...(buttons ? { buttons } : {}) };
     if (screen) {
       rec.msg.settings = screen;
@@ -3139,12 +3157,17 @@ export class WebRoom {
     } else {
       delete rec.msg.handoff;
     }
-    if (ask) rec.msg.ask = ask;
     if (ask) {
       rec.msg.ask = ask;
       if (ask.acceptsText === false) rec.buttonsOnly = true;
     } else {
       delete rec.msg.ask;
+    }
+    if (pluginCard) {
+      rec.msg.pluginCard = pluginCard;
+      rec.buttonsOnly = true;
+    } else {
+      delete rec.msg.pluginCard;
     }
     room.stored.set(id, rec);
     this.enqueue(room, topicId, id);

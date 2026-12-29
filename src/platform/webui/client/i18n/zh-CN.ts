@@ -720,4 +720,12 @@ export const zhCN = {
   'topic.managed.confirmTerminateBody': '这会永久终止这个插件话题并停止正在运行的回合，无法恢复。对话历史仍可查看。',
   'topic.managed.controlFailed': '话题控制失败：{error}',
   'topic.managed.controlFailedGeneric': '未能更新话题控制状态。',
+  'msg.pluginCardSubmit': '提交',
+  'msg.pluginCardCancel': '取消',
+  'msg.pluginCardResolved': '已处理',
+  'msg.pluginCardDismissed': '已关闭',
+  'msg.pluginCardExpired': '已过期',
+  'msg.pluginCardUnavailable': '不可用',
+  'msg.pluginCardUnavailableHint': '该插件当前已停用。',
+  'msg.pluginCardInactive': '当前无法操作。',
 } as const satisfies Record<MessageKey, string>;

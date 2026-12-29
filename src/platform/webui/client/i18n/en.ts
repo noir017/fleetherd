@@ -719,6 +719,14 @@ export const en = {
   'topic.managed.confirmTerminateBody': 'This permanently ends this plugin-managed topic and stops any running turn. Its history stays readable.',
   'topic.managed.controlFailed': 'Topic control failed: {error}',
   'topic.managed.controlFailedGeneric': 'Could not update topic control state.',
+  'msg.pluginCardSubmit': 'Submit',
+  'msg.pluginCardCancel': 'Cancel',
+  'msg.pluginCardResolved': 'Completed',
+  'msg.pluginCardDismissed': 'Dismissed',
+  'msg.pluginCardExpired': 'Expired',
+  'msg.pluginCardUnavailable': 'Unavailable',
+  'msg.pluginCardUnavailableHint': 'This plugin is currently disabled.',
+  'msg.pluginCardInactive': 'Actions are not currently active.',
 } as const;
 
 export type MessageKey = keyof typeof en;

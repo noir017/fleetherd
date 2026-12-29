@@ -30,7 +30,22 @@ import { configDir } from '../../config/load.js';
 import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import { WORKDIR_PAGE_SIZE_MAX } from '../../core/paging.js';
-import type { AgentHandoffAction, AskCard, AskCardOption, ElicitField, ElicitOption, MessageRef, SettingsScreen, SlashCommandSpec, SubagentEnd } from '../../types.js';
+import {
+  PLUGIN_CARD_ICONS,
+  type AgentHandoffAction,
+  type AskCard,
+  type AskCardOption,
+  type ElicitField,
+  type ElicitOption,
+  type MessageRef,
+  type PluginCard,
+  type PluginCardAction,
+  type PluginCardForm,
+  type PluginCardRow,
+  type SettingsScreen,
+  type SlashCommandSpec,
+  type SubagentEnd,
+} from '../../types.js';
 import { MESSAGE_KINDS, type MessageKind, type PlatformAdapter, type SendOptions } from '../adapter.js';
 import type { TopicPresence, TopicTree, WorkbenchHost } from '../workbench.js';
 import { StateFile } from '../state-file.js';
@@ -703,6 +718,7 @@ function parseKept(value: unknown): Kept | null {
       ...(tc ? { turnChanges: tc } : {}),
       ...(ho ? { handoff: ho } : {}),
       ...keptAsk(msg.ask),
+      ...keptPluginCard(msg.pluginCard),
       ...(typeof card === 'string' ? { card } : {}),
       ...keptQuiet(msg.quiet),
       ...keptRewindTurn(rewindTurn),
@@ -762,6 +778,32 @@ const optionalText = z.string().optional();
 const optionalNumber = z.number().optional();
 const fieldBase = { key: z.string(), label: z.string(), description: optionalText, required: z.boolean() };
 
+const KeptFieldSchema = z.discriminatedUnion('kind', [
+  z.object({
+    ...fieldBase,
+    kind: z.literal('text'),
+    default: optionalText,
+    minLength: optionalNumber,
+    maxLength: optionalNumber,
+    secret: z.boolean().optional(),
+  } satisfies KeptShape<FieldOf<'text'>>),
+  z.object({
+    ...fieldBase,
+    kind: z.literal('number'),
+    integer: z.boolean(),
+    default: optionalNumber,
+    min: optionalNumber,
+    max: optionalNumber,
+  } satisfies KeptShape<FieldOf<'number'>>),
+  z.object({ ...fieldBase, kind: z.literal('boolean'), default: z.boolean().optional() } satisfies KeptShape<FieldOf<'boolean'>>),
+  z.object({
+    ...fieldBase,
+    kind: z.literal('choice'),
+    options: z.array(z.object({ label: z.string(), value: z.string(), description: optionalText } satisfies KeptShape<ElicitOption>)),
+    default: optionalText,
+  } satisfies KeptShape<FieldOf<'choice'>>),
+]);
+
 const KeptAskSchema = z.object({
   variant: z.enum(['question', 'permission', 'form', 'relay']),
   prompt: z.string(),
@@ -785,38 +827,50 @@ const KeptAskSchema = z.object({
   typed: optionalText,
   reason: optionalText,
   emptyDone: z.boolean().optional(),
-  fields: z
-    .array(
-      z.discriminatedUnion('kind', [
-        z.object({
-          ...fieldBase,
-          kind: z.literal('text'),
-          default: optionalText,
-          minLength: optionalNumber,
-          maxLength: optionalNumber,
-          secret: z.boolean().optional(),
-        } satisfies KeptShape<FieldOf<'text'>>),
-        z.object({
-          ...fieldBase,
-          kind: z.literal('number'),
-          integer: z.boolean(),
-          default: optionalNumber,
-          min: optionalNumber,
-          max: optionalNumber,
-        } satisfies KeptShape<FieldOf<'number'>>),
-        z.object({ ...fieldBase, kind: z.literal('boolean'), default: z.boolean().optional() } satisfies KeptShape<FieldOf<'boolean'>>),
-        z.object({
-          ...fieldBase,
-          kind: z.literal('choice'),
-          options: z.array(z.object({ label: z.string(), value: z.string(), description: optionalText } satisfies KeptShape<ElicitOption>)),
-          default: optionalText,
-        } satisfies KeptShape<FieldOf<'choice'>>),
-      ])
-    )
-    .optional(),
+  fields: z.array(KeptFieldSchema).optional(),
   submitted: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
   problem: optionalText,
 } satisfies KeptShape<AskCard>);
+
+const KeptPluginCardSchema = z.object({
+  cardId: z.string(),
+  pluginId: z.string(),
+  pluginName: optionalText,
+  title: z.string(),
+  subtitle: optionalText,
+  body: optionalText,
+  icon: z.enum(PLUGIN_CARD_ICONS).optional(),
+  tone: z.enum(['neutral', 'info', 'warning', 'danger', 'success']).optional(),
+  badge: optionalText,
+  rows: z.array(z.object({ label: z.string(), value: z.string() } satisfies KeptShape<PluginCardRow>)).optional(),
+  actions: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        style: z.enum(['primary', 'secondary', 'danger']).optional(),
+        disabled: z.boolean().optional(),
+      } satisfies KeptShape<PluginCardAction>)
+    )
+    .optional(),
+  form: z
+    .object({
+      fields: z.array(KeptFieldSchema),
+      submitLabel: optionalText,
+      cancelLabel: optionalText,
+      submitted: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      problem: optionalText,
+    } satisfies KeptShape<PluginCardForm>)
+    .optional(),
+  statusText: optionalText,
+  state: z.enum(['open', 'resolved', 'dismissed', 'expired', 'unavailable']),
+  version: z.number(),
+} satisfies KeptShape<PluginCard>);
+
+function keptPluginCard(value: unknown): { pluginCard?: PluginCard } {
+  const { data } = KeptPluginCardSchema.safeParse(value);
+  return data ? { pluginCard: data } : {};
+}
 
 /**
  * A kept question's card, whole or not at all: without it the message is the question's text. One
@@ -1134,6 +1188,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
       const workdir = opts?.workdir;
       const handoff = opts?.handoff;
       const ask = opts?.ask;
+      const pluginCard = opts?.pluginCard;
       return ref(
         topic,
         room.post(
@@ -1142,11 +1197,12 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
             own: false,
             // The same rule as a plain send: a report sent with buttons is still line-based, and
             // rendering it as markdown would leave the page a "Show all" with nothing to open.
-            html: webMessageHtml(kind, text, ask),
+            html: webMessageHtml(kind, text, ask, pluginCard),
             buttons,
             ...(screen ? { settings: screen } : {}),
             ...(workdir ? { workdir } : {}),
             ...(ask ? { ask } : {}),
+            ...(pluginCard ? { pluginCard } : {}),
             ...(opts?.acceptsText === false ? { buttonsOnly: true } : {}),
             ...(kind ? { kind } : {}),
             ...seriesOf(opts),
@@ -1161,6 +1217,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
         ...(opts?.workdir ? { workdir: opts.workdir } : {}),
         ...(opts?.handoff ? { handoff: opts.handoff } : {}),
         ...(opts?.ask ? { ask: opts.ask } : {}),
+        ...(opts?.pluginCard ? { pluginCard: opts.pluginCard } : {}),
       });
     },
     async addReaction(r, emoji) {
