@@ -35,6 +35,9 @@ type ModuleRegisterFunc func(r *Registry, a *App)
 // SessionActionHandler handles one sessions.call action.
 type SessionActionHandler func(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error)
 
+// ViewMethodHandler handles one views.call method for an authenticated human operator.
+type ViewMethodHandler func(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error)
+
 // EventHandler handles one events.deliver event for a registered source.
 // Returning handled=true marks the event as processed.
 type EventHandler func(ctx context.Context, ev gatewayplugin.PluginEvent) (handled bool, err error)
@@ -105,6 +108,7 @@ func registerModule(name string, fn ModuleRegisterFunc) {
 type Registry struct {
 	handlers       map[string]gatewayplugin.Handler
 	sessionActions map[string]SessionActionHandler
+	viewMethods    map[string]ViewMethodHandler
 	eventHandlers  map[string]eventHandlerEntry
 	eventSources   map[string]eventSourceEntry
 	gapHandlers    map[string]OrderedGapHandler
@@ -117,6 +121,7 @@ func NewRegistry() *Registry {
 	return &Registry{
 		handlers:       make(map[string]gatewayplugin.Handler),
 		sessionActions: make(map[string]SessionActionHandler),
+		viewMethods:    make(map[string]ViewMethodHandler),
 		eventHandlers:  make(map[string]eventHandlerEntry),
 		eventSources:   make(map[string]eventSourceEntry),
 		gapHandlers:    make(map[string]OrderedGapHandler),
@@ -138,6 +143,16 @@ func (r *Registry) RegisterSessionAction(action string, h SessionActionHandler) 
 		panic(fmt.Sprintf("iteration plugin: duplicate session action registration for %q", action))
 	}
 	r.sessionActions[action] = h
+}
+
+func (r *Registry) RegisterViewMethod(method string, h ViewMethodHandler) {
+	if method == "" {
+		panic("iteration plugin: empty view method")
+	}
+	if _, dup := r.viewMethods[method]; dup {
+		panic(fmt.Sprintf("iteration plugin: duplicate view method registration for %q", method))
+	}
+	r.viewMethods[method] = h
 }
 
 func (r *Registry) RegisterEventSource(source string, requiredCaps ...string) {
@@ -223,6 +238,15 @@ func (r *Registry) Methods() []string {
 func (r *Registry) SessionActions() []string {
 	out := make([]string, 0, len(r.sessionActions))
 	for k := range r.sessionActions {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (r *Registry) ViewMethods() []string {
+	out := make([]string, 0, len(r.viewMethods))
+	for k := range r.viewMethods {
 		out = append(out, k)
 	}
 	sort.Strings(out)
@@ -321,6 +345,7 @@ func registerModules(r *Registry, a *App) {
 	a.mu.Unlock()
 	r.Register("iteration.info", a.handleInfo)
 	r.Register(gatewayplugin.MethodSessionsCall, a.handleSessionsCall)
+	r.Register(gatewayplugin.MethodViewsCall, a.handleViewsCall)
 	r.Register(gatewayplugin.MethodEventsDeliver, a.handleEventsDeliver)
 	r.RegisterStartup("core.subscribe-events", OrderStartupSubscribe, func(ctx context.Context, p *gatewayplugin.Plugin) error {
 		return a.subscribeRegisteredEvents(ctx, p, r)
@@ -389,6 +414,29 @@ func (a *App) handleSessionsCall(ctx context.Context, raw json.RawMessage) (any,
 		)
 	}
 	return h(ctx, req)
+}
+
+func (a *App) handleViewsCall(ctx context.Context, raw json.RawMessage) (any, error) {
+	r := a.activeRegistry()
+	var req gatewayplugin.ViewCallRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid views.call params", nil)
+	}
+	if req.Instance == "" || req.View == "" || req.Method == "" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "views.call requires instance, view, and method", nil)
+	}
+	if _, err := RequireHumanViewActor(&req); err != nil {
+		return nil, err
+	}
+	h, ok := r.viewMethods[req.Method]
+	if !ok {
+		return nil, gatewayplugin.NewRPCError(
+			gatewayplugin.ErrCodeMethodNotFound,
+			fmt.Sprintf("view method not found: %s", req.Method),
+			nil,
+		)
+	}
+	return h(ctx, &req)
 }
 
 func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any, error) {
