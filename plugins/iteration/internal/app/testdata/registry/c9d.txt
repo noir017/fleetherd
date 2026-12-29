@@ -1,0 +1,16 @@
+cap grants.scope
+cap services.provide
+cap ui.views
+method iteration.collab.events.check
+method iteration.collab.grant.list
+method iteration.collab.grant.revoke
+method iteration.collab.grant.set
+method iteration.collab.suggestions.list
+method services.authorize
+method services.snapshot
+viewmethod collab.grants.list
+viewmethod collab.grants.revoke
+viewmethod collab.grants.set
+viewmethod collab.suggestions.list
+startup 260 c9d.collab.watch
+shutdown 200 c9d.collab.stop
