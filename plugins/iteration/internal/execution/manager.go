@@ -299,6 +299,19 @@ func (m *Manager) startAttemptLocked(
 		if inErr != nil {
 			return nil, fmt.Errorf("load prerequisite inputs: %w", inErr)
 		}
+		if len(inputs.Prerequisites) > 0 && strings.TrimSpace(cwd) != "" {
+			staged, stageErr := m.handoff.StageTaskInputs(ctx, handoff.StageInputsRequest{
+				Host:     host,
+				WorkDir:  cwd,
+				RepoRoot: strings.TrimSpace(req.RepoRoot),
+				GrantID:  strings.TrimSpace(req.GrantID),
+				Inputs:   inputs,
+			})
+			if stageErr != nil {
+				return nil, fmt.Errorf("stage prerequisite inputs: %w", stageErr)
+			}
+			inputs = staged
+		}
 		prereqBlock = handoff.FormatPromptInputs(inputs)
 	}
 

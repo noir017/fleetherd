@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -140,6 +141,7 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 	if err := ValidateManagedRelPath(worktreeRel); err != nil {
 		return store.TaskWorktree{}, err
 	}
+	_ = EnsureGitInfoExclude(ctx, m.ws, in.Host, in.RepoRoot, "", DefaultGitExcludePatterns...)
 	branch := fmt.Sprintf("iter/%s/%s/a%d", iterSeg, taskSeg, in.AttemptNo)
 	id := fmt.Sprintf("wt_%s_%s_a%d", iterSeg, taskSeg, in.AttemptNo)
 
@@ -227,6 +229,13 @@ func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorkt
 		return store.TaskWorktree{}, fmt.Errorf("stat worktree: %w", err)
 	}
 	if st.Exists {
+		if wt.Host == "local" {
+			wtAbs := wt.WorktreeAbs
+			if strings.TrimSpace(wtAbs) == "" {
+				wtAbs = filepath.Join(wt.RepoRoot, filepath.FromSlash(wt.WorktreeRel))
+			}
+			MakeLocalTreeWritable(filepath.Join(wtAbs, "inputs"))
+		}
 		remRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 			WorkspaceRef: opened.WorkspaceRef,
 			Host:         opened.Host,

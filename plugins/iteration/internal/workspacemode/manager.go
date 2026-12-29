@@ -403,7 +403,7 @@ func (m *Manager) prepareIsolatedDir(
 	}
 
 	notice := fmt.Sprintf(
-		"Workspace mode: isolated_dir. Your dedicated working directory is %s. Write all deliverables inside this directory and declare them in submit_result so they are preserved before temporary cleanup. Read prerequisite outputs on demand via their artifact refIds rather than modifying other tasks' directories.",
+		"Workspace mode: isolated_dir. Your dedicated working directory is %s. Write all deliverables ONLY inside this directory (never write to the parent project directory) and declare them in submit_result so they are preserved before temporary cleanup. Direct prerequisite outputs are staged read-only under inputs/<task>/ when present.",
 		workDirAbs,
 	)
 	switch {
