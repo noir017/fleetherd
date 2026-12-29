@@ -1,0 +1,6 @@
+method events.deliver
+method iteration.info
+method sessions.call
+startup 100 core.subscribe-events
+shutdown 100 core.stop-bg
+shutdown 300 core.close-storage
