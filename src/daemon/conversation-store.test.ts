@@ -657,3 +657,30 @@ describe('migrateLegacySessions', () => {
     expect(store.agentSession('discord#c9#', 'cc')).toBe('cc-9');
   });
 });
+
+describe('ConversationStore: once', () => {
+  it('writes what was changed inside in one piece, nested or not, and also when it throws', () => {
+    const s = new ConversationStore(file);
+    const seen: string[] = [];
+    const disk = (s as unknown as { disk: { write(text: string): void } }).disk;
+    const write = disk.write.bind(disk);
+    disk.write = (text) => {
+      seen.push(text);
+      write(text);
+    };
+    s.once(() => {
+      s.bind('k', 'cc');
+      s.once(() => s.setConversationCwd('k', 'cc', '/work/tree'));
+      expect(seen).toEqual([]);
+    });
+    expect(seen).toHaveLength(1);
+    expect(new ConversationStore(file).conversationCwd('k')).toBe('/work/tree');
+    expect(() => s.once(() => {
+      s.bind('other', 'cc');
+      throw new Error('no');
+    })).toThrow('no');
+    expect(new ConversationStore(file).boundAgent('other')).toBe('cc');
+    s.once(() => {});
+    expect(seen).toHaveLength(2);
+  });
+});

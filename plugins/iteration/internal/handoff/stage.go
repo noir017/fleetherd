@@ -203,6 +203,13 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 				Host:         openedDst.Host,
 				Path:         depDir,
 			}); mkErr == nil {
+				// What was handed over may itself be called MANIFEST.md, and is not written over.
+				manifestRel = freeStagePath(ctx, fc, openedDst, manifestRel)
+				for ai := range p.Artifacts {
+					if p.Artifacts[ai].ManifestPath != "" {
+						p.Artifacts[ai].ManifestPath = manifestRel
+					}
+				}
 				if _, wErr := fc.WriteFile(ctx, gatewayplugin.WorkspaceWriteFileParams{
 					WorkspaceRef: openedDst.WorkspaceRef,
 					Host:         openedDst.Host,
@@ -492,6 +499,19 @@ func listSourceDirFiles(
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+// freeStagePath returns rel, or the first of rel-1, rel-2 ... (before its extension) where nothing is.
+func freeStagePath(ctx context.Context, fc workspaceclient.FileOpsClient, ws gatewayplugin.WorkspaceOpenResult, rel string) string {
+	ext := path.Ext(rel)
+	free := rel
+	for n := 1; ; n++ {
+		st, err := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{WorkspaceRef: ws.WorkspaceRef, Host: ws.Host, Path: free})
+		if err != nil || !st.Exists {
+			return free
+		}
+		free = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(rel, ext), n, ext)
+	}
 }
 
 func removeStageDir(ctx context.Context, fc workspaceclient.FileOpsClient, wsRef, host, rel string) error {

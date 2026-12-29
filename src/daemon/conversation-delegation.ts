@@ -272,9 +272,11 @@ export class ConversationDelegation {
     }
     const key = conv?.key ?? opts.ephemeralKey;
     const address = opened && conv ? opened : opts.address;
-    this.ctx.ensureState(key, opts.platform, opts.agentId, { fresh: true });
-    if (opts.cwd) this.ctx.store?.setConversationCwd(key, opts.agentId, opts.cwd);
-    if (key !== opts.ephemeralKey) this.ctx.store?.setConversationTitle(key, opts.agentId, title);
+    this.keptAtOnce(() => {
+      this.ctx.ensureState(key, opts.platform, opts.agentId, { fresh: true });
+      if (opts.cwd) this.ctx.store?.setConversationCwd(key, opts.agentId, opts.cwd);
+      if (key !== opts.ephemeralKey) this.ctx.store?.setConversationTitle(key, opts.agentId, title);
+    });
     if (opened && conv) adapter.workbench?.refreshWorkdir(opened);
     return { key, address, ephemeral: key === opts.ephemeralKey };
   }
@@ -309,6 +311,12 @@ export class ConversationDelegation {
     }
   }
 
+  /** What `work` writes about a conversation reaches the disk whole or not at all (ConversationStore.once). */
+  private keptAtOnce(work: () => void): void {
+    if (this.ctx.store?.once) this.ctx.store.once(work);
+    else work();
+  }
+
   /** Forget a throwaway scheduled conversation entirely: its child, its state, its record. */
   releaseScheduled(key: ConversationId): void {
     this.ctx.agents.dispose(key);
@@ -339,13 +347,14 @@ export class ConversationDelegation {
       .address;
     const conv = this.ctx.conversationAt(opts.platform, opened);
     if (!conv) throw new Error('the new topic does not map to a conversation of its own under this deployment\'s scope');
-    this.ctx.ensureState(conv.key, opts.platform, opts.agentId, { fresh: true });
-    if (opts.title) this.ctx.store?.setConversationTitle(conv.key, opts.agentId, name);
-    if (cwd) {
+    this.keptAtOnce(() => {
+      this.ctx.ensureState(conv.key, opts.platform, opts.agentId, { fresh: true });
+      if (opts.title) this.ctx.store?.setConversationTitle(conv.key, opts.agentId, name);
+      if (!cwd) return;
       const moved = this.controls.setWorkdir(conv.key, opts.agentId, cwd);
       if (moved.kind === 'missing') throw new Error(`no directory ${cwd} on the machine "${opts.agentId}" runs on`);
       if (moved.kind === 'failed') throw new Error(moved.reason);
-    }
+    });
     // createThread announced the topic before bind/cwd were recorded, caching the default dir.
     adapter.workbench?.refreshWorkdir(opened);
     await this.applyTaskChoices(conv.key, opts, adapter, opened);
@@ -433,7 +442,7 @@ export class ConversationDelegation {
       forward?: { heading: string; text: string };
       /** Optional prompt text sent to the agent instead of `text` (avoids duplicating `header` in chat). */
       promptText?: string;
-      /** Invoked with the posted chat message id once the dispatch message lands. */
+      /** Invoked with the posted chat message id once the dispatch message lands; when it throws, nothing goes to the agent. */
       onPosted?: (messageId: string) => void;
     } = {}
   ): Promise<'started' | 'joined' | 'queued'> {

@@ -334,6 +334,7 @@ export class Daemon {
       gatewayVersion: packageVersion(),
       configDir: configDir(),
       getRemoteHost: (id) => remoteHosts.get(id),
+      onTreeRemoved: (ws, root) => this.registry.workTreeRemoved(ws, root),
       agentHealthDeps: {
         getQuota: () => this.registry.quotaReadout(),
         isHostOffline: (hostId) => this.availability.offline().has(hostId),
@@ -374,6 +375,8 @@ export class Daemon {
                 openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
                 sendManagedMessage: (opts) => this.registry.sendManagedMessage(opts),
                 closeManagedSession: (key) => this.registry.closeManagedSession(key),
+                defectOf: (key) => this.registry.managedDefect(key),
+                mendManagedTopic: (opts) => this.registry.mendManagedTopic(opts),
                 stopManagedTopic: (key, opts) => this.registry.stopManagedTopic(key, opts),
                 hasActiveWork: (key) => this.registry.hasManagedActiveWork(key),
                 replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),

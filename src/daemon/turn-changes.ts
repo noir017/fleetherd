@@ -36,11 +36,11 @@ import {
  * ancestor of that store (`$HOME` itself, say), the store's own path is written into its
  * `info/exclude` first: otherwise `git add` refuses the nested repository.
  *
- * ── `sh -c`, for two fixed scripts ─────────────────────────────────────────
+ * ── `sh -c`, for three fixed scripts ─────────────────────────────────────────
  * `Workspace.run` takes argv and never a shell, which is what keeps a path with a space or a `;`
  * in it from becoming a command. The cost is that `~` is not expanded: argv is handed to exec as
  * written. So the home directory of the machine the agent runs on is read with a FIXED script —
- * `printf %s "${HOME:-}"` — and a file is removed with a fixed script whose dynamic parts are
+ * `printf %s "${HOME:-}"` — and a file or a snapshot directory is removed with a fixed script whose dynamic parts are
  * positional arguments, never spliced into the text. The exclude line is not a script at all: it
  * goes through `writeFile`, a temporary beside it and a rename. The alternative, one interpolated
  * command string per call, is the thing that rule exists to prevent. A machine with no `sh`
@@ -82,6 +82,10 @@ import {
  * collects the objects. The date rather than `--prune=now` on purpose: a concurrent snapshot has
  * loose objects written but not yet in a tree, and `now` would delete them between `add` and
  * `write-tree`. A topic deleted from the page forgets its records and their refs at once.
+ *
+ * A plugin's topics come by the dozen a night, each in a work tree of its own, and nobody deletes them from the page.
+ * So a plugin's session that is closed lets go of its trees (`letGo`), and a work tree the plugin deletes takes its
+ * whole snapshot repository with it (`dropTree`), unless a person's conversation has turns in there.
  */
 
 /** The start snapshot's budget, the whole of it — see the header. */
@@ -141,6 +145,7 @@ const GC_MIN_GAP_MS = 60 * 60 * 1000;
 const GC_PRUNE = '1.day.ago';
 /** `rm -f -- "$1" "$1.lock"`: the dynamic half is a positional argument, never part of the text. */
 const RM_SCRIPT = 'rm -f -- "$1" "$1.lock"';
+const RM_DIR_SCRIPT = 'rm -rf -- "$1"';
 /**
  * Where git starts when it needs the snapshot repository alone. Never the topic's directory: that
  * one is often deleted before anybody looks back, and a process cannot start in it then.
@@ -169,7 +174,8 @@ interface TurnRecord {
 
 interface State {
   v: 1;
-  conversations: Record<string, { turns: TurnRecord[] }>;
+  /** `next`: the number after the last turn whose record was let go of, so that no later turn is taken for it. */
+  conversations: Record<string, { turns: TurnRecord[]; next?: number }>;
 }
 
 /** One turn's start snapshot, handed back to the turn so it can take the end one later. */
@@ -197,6 +203,8 @@ export interface TurnChangesOptions {
   workspaceFor(ref: ConversationRef): Workspace | undefined;
   /** A machine by the name a record gives it (defaults to `workspaceOn`). */
   workspaceOn?(host: string, root: string): Workspace | undefined;
+  /** Whether a conversation is a plugin's topic: what is kept of a person's is theirs (`dropTree`). */
+  isPlugins?(id: string): boolean;
   log?: (line: string) => void;
   /** Tests only: override the budgets below so a suite need not wait seconds for them. */
   startTimeoutMs?: number;
@@ -278,6 +286,10 @@ export class TurnChanges {
    * when the last of them lands, so this set holds only conversations with work in flight.
    */
   private readonly openHandles = new Map<string, number>();
+  /** Plugin sessions closed while an end snapshot was running: let go of when it has landed. */
+  private readonly closing = new Set<string>();
+  /** Snapshot repositories deleted with their work trees, by `placeOf`, until a turn starts there again. */
+  private readonly gone = new Set<string>();
   /** Diffs already computed, by `<git dir>\0<start tree>\0<end tree>` — the trees never change. */
   private readonly diffs = new Map<string, Diff>();
   private readonly log: (line: string) => void;
@@ -304,6 +316,7 @@ export class TurnChanges {
     if (!platform.workbench) return undefined;
     const ws = this.opts.workspaceFor(ref);
     if (!ws) return undefined;
+    this.closing.delete(id);
     const key = `${ws.host}\u0000${ws.root}`;
     if ((this.slow.get(key) ?? 0) > Date.now()) return undefined;
     const budget = this.opts.startTimeoutMs ?? SNAPSHOT_START_TIMEOUT_MS;
@@ -355,12 +368,13 @@ export class TurnChanges {
     }
     this.openHandles.delete(id);
     this.forgotten.delete(id);
+    if (this.closing.has(id)) this.letGo(id);
   }
 
   /** One turn's change list, for the git window's status tab. */
   async status(id: string, ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult> {
     const record = this.record(id, turn);
-    if (!record) return { ok: false, reason: 'error', text: `no changes were recorded for turn ${turn}` };
+    if (!record) return { ok: false, reason: 'error', text: this.whyNone(id, turn) };
     const { ws, refusal } = this.sourceOf(ref, record);
     const diff = ws && (await this.diffOf(ws, record));
     if (!diff) return { ok: false, reason: 'error', ...refusal() };
@@ -375,7 +389,7 @@ export class TurnChanges {
   /** One changed file of one turn: both sides whole (for a code view) and the unified diff. */
   async file(id: string, ref: ConversationRef, turn: number, rel: string): Promise<TurnChangeFileResult> {
     const record = this.record(id, turn);
-    if (!record) return { ok: false, text: `no changes were recorded for turn ${turn}` };
+    if (!record) return { ok: false, text: this.whyNone(id, turn) };
     const { ws, refusal } = this.sourceOf(ref, record);
     const diff = ws && (await this.diffOf(ws, record));
     if (!diff) return { ok: false, ...refusal() };
@@ -442,6 +456,69 @@ export class TurnChanges {
     this.clearMarkIfIdle(id);
   }
 
+  /**
+   * A plugin's session was closed: the trees of its turns are let go of, after the end snapshot still running has put
+   * its counts under the reply. A turn that starts there again before that keeps them until the next close.
+   */
+  letGo(id: string): void {
+    if ((this.openHandles.get(id) ?? 0) > 0) {
+      this.closing.add(id);
+      return;
+    }
+    this.closing.delete(id);
+    const turns = this.takeRecords(id, () => true);
+    if (turns.length === 0) return;
+    void this.save();
+    for (const list of byPlace(turns)) void this.releasePlace(id, list);
+  }
+
+  private async releasePlace(id: string, list: TurnRecord[]): Promise<void> {
+    const { host, root, gitDir } = list[0]!;
+    const ws = (this.opts.workspaceOn ?? workspaceOn)(host, root);
+    if (!ws) return;
+    const tree = await ws.stat(root).catch(() => undefined);
+    if (tree && !tree.exists) await this.dropTree(ws, root);
+    else await this.releaseRefs(ws, gitDir, id, list, DROPPED);
+  }
+
+  /**
+   * The work tree at `root` was deleted by a plugin: its snapshot repository goes too, unless a person's conversation
+   * has turns in there. The project's own snapshots, which any topic there shares, are of another root.
+   */
+  async dropTree(ws: Workspace, root: string): Promise<void> {
+    const home = await this.homeOf(ws, Date.now() + END_TIMEOUT_MS);
+    if (!home) return;
+    const snapDir = snapshotDirOf(home, root);
+    const gitDir = `${snapDir}/.git`;
+    const inThere = (t: TurnRecord): boolean => t.host === ws.host && t.gitDir === gitDir;
+    const ids = Object.entries(this.state.conversations).flatMap(([id, { turns }]) => (turns.some(inThere) ? [id] : []));
+    if (!ids.every((id) => this.opts.isPlugins?.(id))) return;
+    this.gone.add(placeOf(ws.host, gitDir));
+    for (const id of ids) this.takeRecords(id, inThere);
+    if (ids.length > 0) void this.save();
+    // On the chain a start waits on, so that it cannot find the repository half deleted, and behind the snapshot running.
+    const run = Promise.all([this.initChains.get(snapDir), this.treeChains.get(gitDir)]).then(() => removeDir(ws, snapDir));
+    this.initChains.set(snapDir, run);
+    await run;
+    if (this.initChains.get(snapDir) === run) this.initChains.delete(snapDir);
+    this.gcSeen.delete(gitDir);
+  }
+
+  /** Takes a conversation's records out, keeping the count of its turns: a chip already on the page must not open a later turn. */
+  private takeRecords(id: string, which: (t: TurnRecord) => boolean): TurnRecord[] {
+    const kept = this.state.conversations[id];
+    const taken = kept?.turns.filter(which) ?? [];
+    if (!kept || taken.length === 0) return [];
+    kept.next = this.numberAfter(id);
+    kept.turns = kept.turns.filter((t) => !which(t));
+    return taken;
+  }
+
+  private whyNone(id: string, turn: number): string {
+    const released = turn < (this.state.conversations[id]?.next ?? 0);
+    return released ? `the changes of turn ${turn} are no longer kept: the plugin closed this session` : `no changes were recorded for turn ${turn}`;
+  }
+
   /** Drop a `forgotten` mark once no started turn is left that could act on it. */
   private clearMarkIfIdle(id: string): void {
     if ((this.openHandles.get(id) ?? 0) === 0) this.forgotten.delete(id);
@@ -461,6 +538,7 @@ export class TurnChanges {
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? SNAPSHOT_START_TIMEOUT_MS);
     const repo = await this.repoOf(ws, deadline);
     if (!repo) return undefined;
+    this.gone.delete(placeOf(ws.host, repo.gitDir));
     const start = await this.treeOf(ws, repo, deadline);
     if (!start.tree) {
       // "Slow" (no answer, or git reporting a failure) is remembered; a directory that was merely
@@ -492,6 +570,10 @@ export class TurnChanges {
     // writing this one back would recreate them (and their refs) for a page that no longer has it.
     if (this.forgotten.has(handle.id)) {
       this.log(`[changes] ${handle.id}: turn ${turn} finished after its topic was dropped; not recorded`);
+      return;
+    }
+    if (this.gone.has(placeOf(handle.ws.host, handle.gitDir))) {
+      this.log(`[changes] ${handle.id}: turn ${turn} finished after its work tree was deleted; not recorded`);
       return;
     }
     const additions = diff.files.reduce((n, f) => n + f.additions, 0);
@@ -542,13 +624,7 @@ export class TurnChanges {
       }
       return undefined;
     }
-    let dir: string;
-    if (ws.host === 'local') {
-      dir = os.homedir().replaceAll('\\', '/');
-    } else {
-      const home = await shell(ws, 'printf %s "${HOME:-}"', [], left(deadline));
-      dir = home?.code === 0 ? home.output.toString('utf8').trim() : '';
-    }
+    const dir = await this.homeOf(ws, deadline);
     if (!dir) {
       this.log(`[changes] cannot read $HOME on ${ws.host}; no turn changes for ${ws.root}`);
       return undefined;
@@ -572,6 +648,12 @@ export class TurnChanges {
       return undefined;
     }
     return { root, gitDir };
+  }
+
+  private async homeOf(ws: Workspace, deadline: number): Promise<string> {
+    if (ws.host === 'local') return os.homedir().replaceAll('\\', '/');
+    const home = await shell(ws, 'printf %s "${HOME:-}"', [], left(deadline));
+    return home?.code === 0 ? home.output.toString('utf8').trim() : '';
   }
 
   /**
@@ -918,10 +1000,14 @@ export class TurnChanges {
       this.numbering.set(id, known + 1);
       return known;
     }
-    const turns = this.state.conversations[id]?.turns ?? [];
-    const turn = turns.reduce((n, t) => Math.max(n, t.turn), 0) + 1;
+    const turn = this.numberAfter(id);
     this.numbering.set(id, turn + 1);
     return turn;
+  }
+
+  private numberAfter(id: string): number {
+    const { turns, next = 1 } = this.state.conversations[id] ?? { turns: [] };
+    return turns.reduce((n, t) => Math.max(n, t.turn + 1), next);
   }
 
   private attach(handle: TurnChangesHandle, entry: TurnChangeEntry): void {
@@ -942,7 +1028,7 @@ export class TurnChanges {
       if (raw.v !== 1 || !raw.conversations || typeof raw.conversations !== 'object') return;
       for (const [id, value] of Object.entries(raw.conversations)) {
         if (!Array.isArray(value?.turns)) continue;
-        this.state.conversations[id] = { turns: value.turns.filter(isRecord) };
+        this.state.conversations[id] = { turns: value.turns.filter(isRecord), ...(typeof value.next === 'number' ? { next: value.next } : {}) };
       }
     } catch {
       // No file yet, or one we cannot read: every conversation starts with no turns, which is
@@ -1033,6 +1119,18 @@ function byGitDir(records: readonly TurnRecord[]): Map<string, TurnRecord[]> {
     else out.set(r.gitDir, [r]);
   }
   return out;
+}
+
+const placeOf = (host: string, gitDir: string): string => `${host}\0${gitDir}`;
+
+/** By machine and snapshot repository: two machines may have one at the same path. */
+function byPlace(records: readonly TurnRecord[]): TurnRecord[][] {
+  const out = new Map<string, TurnRecord[]>();
+  for (const r of records) {
+    const place = placeOf(r.host, r.gitDir);
+    out.set(place, [...(out.get(place) ?? []), r]);
+  }
+  return [...out.values()];
 }
 
 /** The path of `p` under `root`, or undefined when it is not under it. POSIX, as the host is. */
@@ -1176,7 +1274,7 @@ async function shell(
   timeoutMs: number
 ): Promise<WorkspaceRunResult | undefined> {
   try {
-    return await ws.run(['sh', '-c', script, 'fleetherd', ...args], { timeoutMs });
+    return await ws.run(['sh', '-c', script, 'fleetherd', ...args], { cwd: ANYWHERE, timeoutMs });
   } catch {
     return undefined;
   }
@@ -1190,4 +1288,11 @@ async function removeIndexPair(ws: Workspace, indexPath: string): Promise<void> 
     return;
   }
   await shell(ws, RM_SCRIPT, [indexPath], 5_000);
+}
+
+/** Delete one snapshot repository, and nothing that is not one. */
+async function removeDir(ws: Workspace, snapDir: string): Promise<void> {
+  if (!/\/\.fleetherd\/snapshots\/[0-9a-f]{16}$/.test(snapDir)) return;
+  if (ws.host === 'local') await fs.promises.rm(snapDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  else await shell(ws, RM_DIR_SCRIPT, [snapDir], END_TIMEOUT_MS);
 }

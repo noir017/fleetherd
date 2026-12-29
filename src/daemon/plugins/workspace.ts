@@ -39,9 +39,13 @@ import {
   type WorkspaceScopeGrantInput,
 } from './workspace-grants.js';
 import {
-  ALLOWED_WORKTREE_LIST_FLAGS,
-  ALLOWED_WORKTREE_PRUNE_FLAGS,
-  validateReadGitSubcommandArgs,
+  gitPreamble,
+  hasOption,
+  isReadGitCommand,
+  listsBranches,
+  optionWords,
+  readGitArgv,
+  readGitWords,
 } from './workspace-git-policy.js';
 
 export type {
@@ -134,6 +138,8 @@ export interface PluginWorkspaceServiceOptions {
   readonly remoteHostFor?: (host: string) => RemoteHost | undefined;
   readonly allowedRoots?: Readonly<Record<string, readonly string[]>>;
   readonly redact?: (text: string) => string;
+  /** A plugin deleted the work tree at `root` (a git worktree, or a repository taken apart file by file). */
+  readonly onTreeRemoved?: (ws: Workspace, root: string) => void;
   readonly clock?: () => number;
   readonly runLocalBash?: typeof runBashCommand;
   readonly runRemoteBash?: typeof runRemoteBashCommand;
@@ -171,131 +177,8 @@ const FORBIDDEN_ENV_EXACT = new Set([
 
 const FORBIDDEN_ENV_PREFIXES = ['FLEETHERD_', 'TALKCODE_', 'LD_', 'DYLD_'];
 
-const ALLOWED_GIT_SUBCOMMANDS = new Set([
-  'rev-parse',
-  'status',
-  'diff',
-  'log',
-  'show',
-  'ls-files',
-  'ls-tree',
-  'cat-file',
-  'branch',
-  'symbolic-ref',
-  'for-each-ref',
-  'merge-base',
-  'check-ref-format',
-  'show-ref',
-  'worktree',
-  'rev-list',
-  'merge',
-  'update-ref',
-  'push',
-]);
-
-const ALLOWED_BRANCH_READ_FLAGS = new Set([
-  '--show-current',
-  '-l',
-  '--list',
-  '-a',
-  '--all',
-  '-r',
-  '--remotes',
-  '-v',
-  '-vv',
-  '--verbose',
-  '-q',
-  '--quiet',
-  '-i',
-  '--ignore-case',
-  '--color',
-  '--no-color',
-  '--abbrev',
-  '--no-abbrev',
-  '--column',
-  '--no-column',
-  '--merged',
-  '--no-merged',
-]);
-
-const ALLOWED_BRANCH_READ_VALUE_FLAGS = new Set([
-  '--format',
-  '--sort',
-  '--contains',
-  '--no-contains',
-  '--merged',
-  '--no-merged',
-  '--points-at',
-]);
-
-const ALLOWED_BRANCH_READ_PREFIX_FLAGS = [
-  '--format=',
-  '--sort=',
-  '--contains=',
-  '--no-contains=',
-  '--merged=',
-  '--no-merged=',
-  '--points-at=',
-  '--color=',
-  '--abbrev=',
-  '--column=',
-] as const;
-
-const BRANCH_DELETE_FLAGS = new Set(['-d', '-D', '--delete']);
-const ALLOWED_SYMBOLIC_REF_FLAGS = new Set(['--short', '-q', '--quiet', '--no-recurse']);
-const ALLOWED_WORKTREE_ADD_FLAGS = new Set(['--detach', '-d', '-q', '--quiet', '--lock', '--no-checkout']);
-const ALLOWED_WORKTREE_REMOVE_FLAGS = new Set(['-f', '--force']);
-
-const ALLOWED_MERGE_FLAGS = new Set([
-  '--no-ff',
-  '--ff-only',
-  '--ff',
-  '--no-edit',
-  '--no-commit',
-  '--abort',
-  '--quit',
-]);
-
-const ALLOWED_MERGE_VALUE_FLAGS = new Set(['-m', '--message', '-s', '--strategy', '-X', '--strategy-option']);
-
 const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const ZERO_GIT_OID_RE = /^0+$/;
-
-const ALLOWED_WORKTREE_ACTIONS = new Set([
-  'add',
-  'list',
-  'remove',
-  'prune',
-]);
-
-const FORBIDDEN_GIT_FLAGS = new Set([
-  '-c',
-  '--config-env',
-  '--exec-path',
-  '--git-dir',
-  '--work-tree',
-  '--upload-pack',
-  '--receive-pack',
-  '--namespace',
-]);
-
-const FORBIDDEN_GIT_FLAG_PREFIXES = [
-  '--config-env=',
-  '--exec-path=',
-  '--git-dir=',
-  '--work-tree=',
-  '--upload-pack=',
-  '--receive-pack=',
-  '--namespace=',
-] as const;
-
-const BRANCH_LIST_FILTER_PREFIXES = [
-  '--merged',
-  '--no-merged',
-  '--contains',
-  '--no-contains',
-  '--points-at',
-] as const;
 
 const openSchema = z
   .object({
@@ -492,6 +375,7 @@ export class PluginWorkspaceService {
   private readonly remoteHostFor: (host: string) => RemoteHost | undefined;
   private readonly extraAllowedRoots: Readonly<Record<string, readonly string[]>>;
   private readonly redact: (text: string) => string;
+  private readonly onTreeRemoved: (ws: Workspace, root: string) => void;
   private readonly clock: () => number;
   private readonly runLocalBash: typeof runBashCommand;
   private readonly runRemoteBash: typeof runRemoteBashCommand;
@@ -505,6 +389,7 @@ export class PluginWorkspaceService {
   constructor(options: PluginWorkspaceServiceOptions) {
     this.baseDir = options.baseDir;
     this.getConfig = options.getConfig ?? (() => undefined);
+    this.onTreeRemoved = options.onTreeRemoved ?? (() => {});
     this.getHosts = options.getHosts ?? (() => []);
     this.workspaceFor = options.workspaceFor ?? workspaceOn;
     this.remoteHostFor = options.remoteHostFor ?? ((id) => remoteHosts.get(id));
@@ -822,7 +707,10 @@ export class PluginWorkspaceService {
   ): Promise<{ removed: boolean; notEmpty?: boolean }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
     const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
-    return ws.remove(abs, handle.root);
+    const res = await ws.remove(abs, handle.root);
+    const P = sep(ws);
+    if (res.removed && P.basename(abs) === '.git') this.onTreeRemoved(ws, P.dirname(abs));
+    return res;
   }
 
   async exec(
@@ -967,45 +855,20 @@ export class PluginWorkspaceService {
     if (raw.grantId) {
       this.grantStore.assertScopeRootAllowed(pluginId, handle.host, handle.root, raw.grantId, sep(ws));
     }
-    await this.validateGitArgs(handle, ws, cwd, raw.args, effectiveGrantId);
+    const gitArgs = await this.authorizedGitArgv(handle, ws, cwd, raw.args, effectiveGrantId);
 
     const runEnv =
       handle.host === 'local'
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
-    const extraGitArgs: string[] = [];
-    const subcommand = raw.args[0];
-    if (
-      subcommand === 'merge' ||
-      subcommand === 'commit' ||
-      subcommand === 'cherry-pick' ||
-      subcommand === 'revert'
-    ) {
-      const [nameRes, emailRes] = await Promise.all([
-        ws.run(['git', 'config', '--get', 'user.name'], {
-          cwd,
-          timeoutMs: 5000,
-          ...(runEnv ? { env: runEnv } : {}),
-        }),
-        ws.run(['git', 'config', '--get', 'user.email'], {
-          cwd,
-          timeoutMs: 5000,
-          ...(runEnv ? { env: runEnv } : {}),
-        }),
-      ]);
-      if (nameRes.code !== 0 || !nameRes.output.toString('utf8').trim()) {
-        extraGitArgs.push('-c', 'user.name=fleetherd');
-      }
-      if (emailRes.code !== 0 || !emailRes.output.toString('utf8').trim()) {
-        extraGitArgs.push('-c', 'user.email=fleetherd@local');
-      }
-    }
-    const argv = ['git', '-c', 'core.hooksPath=/dev/null', ...extraGitArgs, ...raw.args];
+    const identity = raw.args[0] === 'merge' ? await this.identityArgs(ws, cwd, runEnv) : [];
+    const argv = ['git', ...gitPreamble(raw.args[0]!), ...identity, ...gitArgs];
     const res = await ws.run(argv, {
       cwd,
       timeoutMs: raw.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
       ...(runEnv ? { env: runEnv } : {}),
     });
+    if (res.code === 0 && gitArgs[0] === 'worktree' && gitArgs[1] === 'remove') this.onTreeRemoved(ws, gitArgs.at(-1)!);
     return {
       exitCode: res.code,
       stdout: this.redact(res.output.toString('utf8')),
@@ -1014,6 +877,17 @@ export class PluginWorkspaceService {
       timedOut: res.timedOut,
       ...(res.spawnError ? { spawnError: this.redact(res.spawnError) } : {}),
     };
+  }
+
+  /** Who a merge commit is by where the machine's git has nobody set. */
+  private async identityArgs(ws: Workspace, cwd: string, env: Record<string, string> | undefined): Promise<string[]> {
+    const ask = (key: string) => ws.run(['git', 'config', '--get', key], { cwd, timeoutMs: 5000, ...(env ? { env } : {}) });
+    const [name, email] = await Promise.all([ask('user.name'), ask('user.email')]);
+    const unset = (r: Awaited<ReturnType<typeof ask>>): boolean => r.code !== 0 || !r.output.toString('utf8').trim();
+    return [
+      ...(unset(name) ? ['-c', 'user.name=fleetherd'] : []),
+      ...(unset(email) ? ['-c', 'user.email=fleetherd@local'] : []),
+    ];
   }
 
   private assertHostConfigured(host: string): void {
@@ -1357,61 +1231,38 @@ export class PluginWorkspaceService {
     this.pluginReceiptOrder.set(receipt.pluginId, order);
   }
 
-  private assertNoForbiddenGitFlags(args: readonly string[]): void {
-    for (const arg of args) {
-      if (FORBIDDEN_GIT_FLAGS.has(arg) || FORBIDDEN_GIT_FLAG_PREFIXES.some((p) => arg.startsWith(p))) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git option "${arg}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: arg }
-        );
-      }
-    }
-  }
-
-  private async validateGitArgs(
+  /** Refuses a git command the plugin may not run, or returns what git is given for it. */
+  private async authorizedGitArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
     args: readonly string[],
     grantId: string | undefined
-  ): Promise<void> {
-    const subcommand = args[0];
-    if (!subcommand || !ALLOWED_GIT_SUBCOMMANDS.has(subcommand)) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `git subcommand "${subcommand ?? ''}" is not allowed`,
-        { reason: 'git_subcommand_forbidden', subcommand: subcommand ?? '' }
-      );
+  ): Promise<string[]> {
+    const [subcommand = '', ...rest] = args;
+    if (isReadGitCommand(subcommand)) {
+      return readGitArgv(subcommand, rest, (rawPath) => this.assertScopedGitPath(handle, ws, cwd, rawPath));
     }
-    this.assertNoForbiddenGitFlags(args);
-    if (subcommand === 'symbolic-ref') {
-      this.validateGitSymbolicRefArgs(args.slice(1));
-      return;
+    switch (subcommand) {
+      case 'symbolic-ref':
+        return this.symbolicRefArgv(rest);
+      case 'worktree':
+        return this.worktreeArgv(handle, ws, cwd, rest, grantId);
+      case 'branch':
+        return this.branchArgv(handle, ws, rest, grantId);
+      case 'merge':
+        return this.mergeArgv(handle, ws, cwd, rest, grantId);
+      case 'update-ref':
+        return this.updateRefArgv(handle, ws, rest, grantId);
+      case 'push':
+        return this.pushArgv(handle, ws, rest, grantId);
+      default:
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+          `git subcommand "${subcommand}" is not allowed`,
+          { reason: 'git_subcommand_forbidden', subcommand }
+        );
     }
-    if (subcommand === 'worktree') {
-      this.validateGitWorktreeArgs(handle, ws, args.slice(1), grantId);
-      return;
-    }
-    if (subcommand === 'branch') {
-      this.validateGitBranchArgs(handle, ws, args.slice(1), grantId);
-      return;
-    }
-    if (subcommand === 'merge') {
-      await this.validateGitMergeArgs(handle, ws, cwd, args.slice(1), grantId);
-      return;
-    }
-    if (subcommand === 'update-ref') {
-      await this.validateGitUpdateRefArgs(handle, ws, args.slice(1), grantId);
-      return;
-    }
-    if (subcommand === 'push') {
-      await this.validateGitPushArgs(handle, ws, args.slice(1), grantId);
-      return;
-    }
-    validateReadGitSubcommandArgs(subcommand, args.slice(1), (rawPath) =>
-      this.assertScopedGitPath(handle, ws, cwd, rawPath)
-    );
   }
 
   private assertScopedGitPath(
@@ -1432,26 +1283,16 @@ export class PluginWorkspaceService {
     this.resolveScopedPath(handle, ws, candidate, { allowRoot: true });
   }
 
-  private validateGitSymbolicRefArgs(rest: readonly string[]): void {
-    const positionals: string[] = [];
-    for (const token of rest) {
-      if (ALLOWED_SYMBOLIC_REF_FLAGS.has(token)) continue;
-      if (token.startsWith('-')) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git symbolic-ref option "${token}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: token }
-        );
-      }
-      positionals.push(token);
-    }
-    if (positionals.length !== 1) {
+  private symbolicRefArgv(rest: readonly string[]): string[] {
+    const read = readGitWords('symbolic-ref', rest);
+    if (read.positionals.length !== 1) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
         'git symbolic-ref is read-only and accepts only a single ref name',
         { reason: 'git_symbolic_ref_write_forbidden' }
       );
     }
+    return ['symbolic-ref', ...optionWords(read), ...read.positionals];
   }
 
   private assertAuthorizedShortBranch(
@@ -1479,65 +1320,18 @@ export class PluginWorkspaceService {
     });
   }
 
-  private classifyBranchFlag(token: string): 'delete' | 'show_current' | 'list' | 'list_value' | 'read' {
-    if (BRANCH_DELETE_FLAGS.has(token)) return 'delete';
-    if (token === '--show-current') return 'show_current';
-    if (token === '-l' || token === '--list') return 'list';
-    if (ALLOWED_BRANCH_READ_VALUE_FLAGS.has(token)) return 'list_value';
-    const isPrefixFlag = ALLOWED_BRANCH_READ_PREFIX_FLAGS.some((p) => token.startsWith(p));
-    if (ALLOWED_BRANCH_READ_FLAGS.has(token) || isPrefixFlag) {
-      return BRANCH_LIST_FILTER_PREFIXES.some((p) => token.startsWith(p)) ? 'list' : 'read';
-    }
-    throw new PluginRpcError(
-      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-      `git branch option "${token}" is not allowed`,
-      { reason: 'git_flag_forbidden', flag: token }
-    );
-  }
-
-  private parseBranchArgs(rest: readonly string[]): {
-    readonly isDelete: boolean;
-    readonly isList: boolean;
-    readonly isShowCurrent: boolean;
-    readonly positionals: readonly string[];
-  } {
-    let isDelete = false;
-    let isList = false;
-    let isShowCurrent = false;
-    let afterDashDash = false;
-    const positionals: string[] = [];
-    for (let i = 0; i < rest.length; i += 1) {
-      const token = rest[i]!;
-      if (!afterDashDash && token === '--') {
-        afterDashDash = true;
-        continue;
-      }
-      if (!afterDashDash && token.startsWith('-')) {
-        const kind = this.classifyBranchFlag(token);
-        if (kind === 'delete') isDelete = true;
-        else if (kind === 'show_current') isShowCurrent = true;
-        else if (kind === 'list') isList = true;
-        else if (kind === 'list_value') {
-          isList = true;
-          if (i + 1 < rest.length && !rest[i + 1]!.startsWith('-')) {
-            i += 1;
-          }
-        }
-        continue;
-      }
-      positionals.push(token);
-    }
-    return { isDelete, isList, isShowCurrent, positionals };
-  }
-
-  private validateGitBranchArgs(
+  private branchArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     rest: readonly string[],
     grantId: string | undefined
-  ): void {
-    const { isDelete, isList, isShowCurrent, positionals } = this.parseBranchArgs(rest);
-    if (isDelete) {
+  ): string[] {
+    const read = readGitWords('branch', rest, true);
+    const names = [...read.positionals, ...(read.paths ?? [])];
+    const isShowCurrent = hasOption(read, '--show-current');
+    const isList = listsBranches(read);
+    const words = [...optionWords(read), ...(read.paths ? ['--'] : []), ...names];
+    if (hasOption(read, '-d', '-D', '--delete')) {
       if (isList || isShowCurrent) {
         throw new PluginRpcError(
           PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -1545,34 +1339,34 @@ export class PluginWorkspaceService {
           { reason: 'git_flag_forbidden' }
         );
       }
-      if (positionals.length === 0) {
+      if (names.length === 0) {
         throw new PluginRpcError(
           PROTOCOL_ERROR_CODES.INVALID_PARAMS,
           'git branch delete requires at least one branch name'
         );
       }
-      for (const rawBranch of positionals) {
-        this.assertAuthorizedShortBranch(handle, ws, rawBranch, grantId);
-      }
-      return;
+      for (const name of names) this.assertAuthorizedShortBranch(handle, ws, name, grantId);
+      return ['branch', ...words];
     }
     if (isShowCurrent) {
-      if (positionals.length > 0) {
+      if (names.length > 0) {
         throw new PluginRpcError(
           PROTOCOL_ERROR_CODES.INVALID_PARAMS,
           'git branch --show-current takes no branch arguments'
         );
       }
-      return;
+      return ['branch', ...words];
     }
-    if (isList || positionals.length === 0) return;
-    if (positionals.length > 2) {
+    // Said outright, so git cannot read as a creation what was let through as a listing.
+    if (isList || names.length === 0) return ['branch', '--list', ...words];
+    if (names.length > 2) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
         'git branch create accepts at most <branch> [<start-point>]'
       );
     }
-    this.assertAuthorizedShortBranch(handle, ws, positionals[0]!, grantId);
+    this.assertAuthorizedShortBranch(handle, ws, names[0]!, grantId);
+    return ['branch', ...words];
   }
 
   private isStrictCheckoutFastForward(rest: readonly string[]): boolean {
@@ -1591,8 +1385,7 @@ export class PluginWorkspaceService {
     const pathsRes = await ws.run(
       [
         'git',
-        '-c',
-        'core.hooksPath=/dev/null',
+        ...gitPreamble('rev-parse'),
         'rev-parse',
         '--git-path',
         'MERGE_HEAD',
@@ -1628,7 +1421,7 @@ export class PluginWorkspaceService {
       }
     }
     const unmerged = await ws.run(
-      ['git', '-c', 'core.hooksPath=/dev/null', 'diff', '--name-only', '--diff-filter=U'],
+      ['git', ...gitPreamble('diff'), 'diff', '--name-only', '--diff-filter=U'],
       { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
     );
     if (unmerged.code === 0 && unmerged.output.toString('utf8').trim() !== '') {
@@ -1652,7 +1445,7 @@ export class PluginWorkspaceService {
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
     const sym = await ws.run(
-      ['git', '-c', 'core.hooksPath=/dev/null', 'symbolic-ref', '--short', 'HEAD'],
+      ['git', ...gitPreamble('symbolic-ref'), 'symbolic-ref', '--short', 'HEAD'],
       { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
     );
     const branch = sym.code === 0 ? normalizeGitBranchName(sym.output.toString('utf8')) : null;
@@ -1674,7 +1467,7 @@ export class PluginWorkspaceService {
     });
     await this.assertNoGitOperationInProgress(handle, ws, cwd, branch, runEnv);
     const anc = await ws.run(
-      ['git', '-c', 'core.hooksPath=/dev/null', 'merge-base', '--is-ancestor', 'HEAD', newOid],
+      ['git', ...gitPreamble('merge-base'), 'merge-base', '--is-ancestor', 'HEAD', newOid],
       { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
     );
     if (anc.code !== 0) {
@@ -1696,23 +1489,23 @@ export class PluginWorkspaceService {
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
     const sym = await ws.run(
-      ['git', '-c', 'core.hooksPath=/dev/null', 'symbolic-ref', '--short', 'HEAD'],
+      ['git', ...gitPreamble('symbolic-ref'), 'symbolic-ref', '--short', 'HEAD'],
       { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
     );
     return sym.code === 0 ? normalizeGitBranchName(sym.output.toString('utf8')) : null;
   }
 
-  private async validateGitMergeArgs(
+  private async mergeArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
     rest: readonly string[],
     grantId: string | undefined
-  ): Promise<void> {
+  ): Promise<string[]> {
     if (cwd === handle.root) {
       if (this.isStrictCheckoutFastForward(rest)) {
         await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
-        return;
+        return ['merge', ...rest];
       }
       this.grantStore.assertGitWriteAllowed({
         pluginId: handle.pluginId,
@@ -1731,7 +1524,7 @@ export class PluginWorkspaceService {
     if (checkedOut !== null) {
       if (this.isStrictCheckoutFastForward(rest)) {
         await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
-        return;
+        return ['merge', ...rest];
       }
       if (rest.length === 1 && (rest[0] === '--abort' || rest[0] === '--quit')) {
         this.grantStore.assertGitWriteAllowed({
@@ -1743,7 +1536,7 @@ export class PluginWorkspaceService {
           allowBranchPrefix: true,
           P: sep(ws),
         });
-        return;
+        return ['merge', ...rest];
       }
       this.grantStore.assertGitWriteAllowed({
         pluginId: handle.pluginId,
@@ -1754,8 +1547,7 @@ export class PluginWorkspaceService {
         requireBranchPrefixOnly: true,
         P: sep(ws),
       });
-      this.validateWorktreeMergeFlags(rest);
-      return;
+      return this.worktreeMergeArgv(rest);
     }
     this.grantStore.assertGitWriteAllowed({
       pluginId: handle.pluginId,
@@ -1764,75 +1556,28 @@ export class PluginWorkspaceService {
       ...(grantId ? { grantId } : {}),
       P: sep(ws),
     });
-    this.validateWorktreeMergeFlags(rest);
+    return this.worktreeMergeArgv(rest);
   }
 
-  private validateWorktreeMergeFlags(rest: readonly string[]): void {
-    let positionalCount = 0;
-    let sawAbort = false;
-    for (let i = 0; i < rest.length; i += 1) {
-      const token = rest[i]!;
-      if (ALLOWED_MERGE_FLAGS.has(token)) {
-        if (token === '--abort' || token === '--quit') sawAbort = true;
-        continue;
-      }
-      if (ALLOWED_MERGE_VALUE_FLAGS.has(token)) {
-        if (i + 1 >= rest.length) {
-          throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, `git merge option "${token}" requires a value`);
-        }
-        i += 1;
-        continue;
-      }
-      if (
-        token.startsWith('--message=') ||
-        token.startsWith('--strategy=') ||
-        token.startsWith('--strategy-option=')
-      ) {
-        continue;
-      }
-      if (token.startsWith('-')) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git merge option "${token}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: token }
-        );
-      }
-      positionalCount += 1;
-    }
-    if (!sawAbort && positionalCount !== 1) {
+  private worktreeMergeArgv(rest: readonly string[]): string[] {
+    const read = readGitWords('merge', rest);
+    if (!hasOption(read, '--abort', '--quit') && read.positionals.length !== 1) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
         'git merge requires a single commit/branch argument (or --abort/--quit)'
       );
     }
+    return ['merge', ...optionWords(read), ...read.positionals];
   }
 
-  private async validateGitUpdateRefArgs(
+  private async updateRefArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     rest: readonly string[],
     grantId: string | undefined
-  ): Promise<void> {
-    const positionals: string[] = [];
-    for (let i = 0; i < rest.length; i += 1) {
-      const token = rest[i]!;
-      if (token === '--no-deref') continue;
-      if (token === '-m') {
-        if (i + 1 >= rest.length) {
-          throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, 'git update-ref -m requires a message');
-        }
-        i += 1;
-        continue;
-      }
-      if (token.startsWith('-')) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git update-ref option "${token}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: token }
-        );
-      }
-      positionals.push(token);
-    }
+  ): Promise<string[]> {
+    const read = readGitWords('update-ref', rest);
+    const { positionals } = read;
     if (positionals.length !== 3) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -1877,7 +1622,7 @@ export class PluginWorkspaceService {
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
     const anc = await ws.run(
-      ['git', '-c', 'core.hooksPath=/dev/null', 'merge-base', '--is-ancestor', oldOid, newOid],
+      ['git', ...gitPreamble('merge-base'), 'merge-base', '--is-ancestor', oldOid, newOid],
       {
         cwd: handle.root,
         timeoutMs: DEFAULT_GIT_TIMEOUT_MS,
@@ -1891,6 +1636,7 @@ export class PluginWorkspaceService {
         { reason: 'git_history_rewrite_forbidden', branch, oldOid, newOid }
       );
     }
+    return ['update-ref', ...optionWords(read), ref, newOid, oldOid];
   }
 
   private async assertPushRefNotAmbiguous(
@@ -1904,11 +1650,11 @@ export class PluginWorkspaceService {
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
     const tagRes = await ws.run(
-      ['git', '-c', 'core.hooksPath=/dev/null', 'show-ref', '--verify', '--quiet', `refs/tags/${branch}`],
+      ['git', ...gitPreamble('show-ref'), 'show-ref', '--verify', '--quiet', `refs/tags/${branch}`],
       { cwd: handle.root, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
     );
     const headRes = await ws.run(
-      ['git', '-c', 'core.hooksPath=/dev/null', 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`],
+      ['git', ...gitPreamble('show-ref'), 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`],
       { cwd: handle.root, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
     );
     if (tagRes.code === 0 || headRes.code !== 0) {
@@ -1920,24 +1666,14 @@ export class PluginWorkspaceService {
     }
   }
 
-  private async validateGitPushArgs(
+  private async pushArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
     rest: readonly string[],
     grantId: string | undefined
-  ): Promise<void> {
-    const positionals: string[] = [];
-    for (const token of rest) {
-      if (token === '--porcelain') continue;
-      if (token.startsWith('-')) {
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git push option "${token}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: token }
-        );
-      }
-      positionals.push(token);
-    }
+  ): Promise<string[]> {
+    const read = readGitWords('push', rest);
+    const { positionals } = read;
     if (positionals.length !== 2) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -1993,90 +1729,70 @@ export class PluginWorkspaceService {
     if (!isFullHeadRefspec) {
       await this.assertPushRefNotAmbiguous(handle, ws, dstBranch, refspec);
     }
+    return ['push', ...optionWords(read), remote, refspec];
   }
 
-  private validateGitWorktreeArgs(
+  private worktreeArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
+    cwd: string,
     rest: readonly string[],
     grantId: string | undefined
-  ): void {
-    const action = rest[0];
-    if (!action || !ALLOWED_WORKTREE_ACTIONS.has(action)) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `git worktree action "${action ?? ''}" is not allowed`,
-        { reason: 'git_subcommand_forbidden', action: action ?? '' }
-      );
-    }
-    if (action === 'add') {
-      this.validateGitWorktreeAddArgs(handle, ws, rest.slice(1), grantId);
-      return;
-    }
-    if (action === 'remove') {
-      this.validateGitWorktreeRemoveArgs(handle, ws, rest.slice(1));
-      return;
-    }
-    const allowedFlags = action === 'list' ? ALLOWED_WORKTREE_LIST_FLAGS : ALLOWED_WORKTREE_PRUNE_FLAGS;
-    for (const token of rest.slice(1)) {
-      if (allowedFlags.has(token)) continue;
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `git worktree ${action} argument "${token}" is not allowed`,
-        { reason: 'git_flag_forbidden', flag: token }
-      );
-    }
-  }
-
-  private parseWorktreeAddArgs(rest: readonly string[]): {
-    readonly isDetach: boolean;
-    readonly newBranch: string | undefined;
-    readonly positionals: readonly string[];
-  } {
-    let isDetach = false;
-    let newBranch: string | undefined;
-    let afterDashDash = false;
-    const positionals: string[] = [];
-    for (let i = 0; i < rest.length; i += 1) {
-      const token = rest[i]!;
-      if (!afterDashDash && token === '--') {
-        afterDashDash = true;
-        continue;
+  ): string[] {
+    const [action = '', ...words] = rest;
+    switch (action) {
+      case 'add':
+        return this.worktreeAddArgv(handle, ws, cwd, words, grantId);
+      case 'remove':
+        return this.worktreeRemoveArgv(handle, ws, cwd, words);
+      case 'list':
+      case 'prune': {
+        const read = readGitWords(`worktree ${action}`, words);
+        if (read.positionals.length > 0) {
+          throw new PluginRpcError(
+            PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+            `git worktree ${action} argument "${read.positionals[0]}" is not allowed`,
+            { reason: 'git_flag_forbidden', flag: read.positionals[0] }
+          );
+        }
+        return ['worktree', action, ...optionWords(read)];
       }
-      if (!afterDashDash && token.startsWith('-')) {
-        if (token === '-b') {
-          if (newBranch !== undefined || i + 1 >= rest.length) {
-            throw new PluginRpcError(
-              PROTOCOL_ERROR_CODES.INVALID_PARAMS,
-              'git worktree add -b requires a single branch name'
-            );
-          }
-          newBranch = rest[i + 1]!;
-          i += 1;
-          continue;
-        }
-        if (ALLOWED_WORKTREE_ADD_FLAGS.has(token)) {
-          if (token === '--detach' || token === '-d') isDetach = true;
-          continue;
-        }
+      default:
         throw new PluginRpcError(
           PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git worktree add option "${token}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: token }
+          `git worktree action "${action}" is not allowed`,
+          { reason: 'git_subcommand_forbidden', action }
         );
-      }
-      positionals.push(token);
     }
-    return { isDetach, newBranch, positionals };
   }
 
-  private validateGitWorktreeAddArgs(
+  /**
+   * Where a worktree command's path leads, as git is given it: in full, because `git worktree remove x` takes any
+   * worktree whose path ends in `x`, one outside the workspace included.
+   */
+  private worktreePath(handle: WorkspaceHandle, ws: Workspace, cwd: string, rawPath: string): string {
+    const P = sep(ws);
+    const full = P.isAbsolute(rawPath) ? rawPath : P.resolve(cwd, rawPath);
+    return this.resolveScopedPath(handle, ws, full, { allowRoot: false });
+  }
+
+  private worktreeAddArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
+    cwd: string,
     rest: readonly string[],
     grantId: string | undefined
-  ): void {
-    const { isDetach, newBranch, positionals } = this.parseWorktreeAddArgs(rest);
+  ): string[] {
+    const read = readGitWords('worktree add', rest, true);
+    const isDetach = hasOption(read, '--detach', '-d');
+    const branches = read.options.filter((o) => o.name === '-b');
+    if (branches.length > 1) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+        'git worktree add -b requires a single branch name'
+      );
+    }
+    const newBranch = branches[0]?.value;
     if (isDetach && newBranch !== undefined) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
@@ -2090,7 +1806,7 @@ export class PluginWorkspaceService {
         { reason: 'git_worktree_branch_required' }
       );
     }
-    const targetPath = positionals[0];
+    const [targetPath, ...from] = [...read.positionals, ...(read.paths ?? [])];
     if (!targetPath) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
@@ -2098,49 +1814,35 @@ export class PluginWorkspaceService {
         { reason: 'invalid_path' }
       );
     }
-    if (positionals.length > 2) {
+    if (from.length > 1) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
         'git worktree add accepts at most <path> [<commit-ish>]'
       );
     }
-    this.resolveScopedPath(handle, ws, targetPath, { allowRoot: false });
+    const target = this.worktreePath(handle, ws, cwd, targetPath);
     if (newBranch !== undefined) {
       this.assertAuthorizedShortBranch(handle, ws, newBranch, grantId);
     }
+    return ['worktree', 'add', ...optionWords(read), '--', target, ...from];
   }
 
-  private validateGitWorktreeRemoveArgs(
+  private worktreeRemoveArgv(
     handle: WorkspaceHandle,
     ws: Workspace,
+    cwd: string,
     rest: readonly string[]
-  ): void {
-    let afterDashDash = false;
-    const positionals: string[] = [];
-    for (const token of rest) {
-      if (!afterDashDash && token === '--') {
-        afterDashDash = true;
-        continue;
-      }
-      if (!afterDashDash && token.startsWith('-')) {
-        if (ALLOWED_WORKTREE_REMOVE_FLAGS.has(token)) continue;
-        throw new PluginRpcError(
-          PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-          `git worktree remove option "${token}" is not allowed`,
-          { reason: 'git_flag_forbidden', flag: token }
-        );
-      }
-      positionals.push(token);
-    }
-    const targetPath = positionals[0];
-    if (!targetPath || positionals.length !== 1) {
+  ): string[] {
+    const read = readGitWords('worktree remove', rest, true);
+    const [targetPath, ...more] = [...read.positionals, ...(read.paths ?? [])];
+    if (!targetPath || more.length > 0) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.INVALID_PARAMS,
         'git worktree remove requires a single target path',
         { reason: 'invalid_path' }
       );
     }
-    this.resolveScopedPath(handle, ws, targetPath, { allowRoot: false });
+    return ['worktree', 'remove', ...optionWords(read), '--', this.worktreePath(handle, ws, cwd, targetPath)];
   }
 }
 

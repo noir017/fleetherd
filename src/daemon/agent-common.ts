@@ -5,7 +5,7 @@ import type { Readable, Writable } from 'node:stream';
 import type { AgentDef } from '../config/schema.js';
 import type { Welcome } from '../remote/connection.js';
 import type { RemoteHost } from '../remote/host.js';
-import type { AgentStreamHandlers } from './agent.js';
+import { TurnFailure, type AgentStreamHandlers } from './agent.js';
 import { remoteHosts } from './remote-hosts.js';
 import type { AgentProvision } from './provision.js';
 import { ensureReverseCliShim } from './reverse-cli-shim.js';
@@ -265,6 +265,26 @@ export function remoteAgentEnv(def: AgentDef, sessionToken?: string): Record<str
 }
 
 /**
+ * Where a session is about to start. `owned`: the directory a plugin's topic was given, which is worked in or not at
+ * all. What a person's `/cd` that is gone falls back to, the agent's own directory, is where the person's files are,
+ * and nothing the plugin was allowed to touch.
+ */
+export function sessionDirectory(
+  def: AgentDef,
+  conversationId: string,
+  store?: { conversationCwd(key: string): string | undefined; managedOf?: (key: string) => unknown }
+): { cwd: string; owned: boolean } {
+  const cwd = resolveConversationCwd(def, conversationId, store);
+  if (!store?.managedOf?.(conversationId)) return { cwd, owned: false };
+  const given = store.conversationCwd(conversationId);
+  if (given !== cwd) throw directoryGone(given);
+  return { cwd, owned: true };
+}
+
+const directoryGone = (dir: string | undefined): TurnFailure =>
+  new TurnFailure(`the workspace root does not exist: ${dir === undefined ? 'this topic has no directory on record' : `${dir}, which this topic was opened in, is gone`}`, 'startup');
+
+/**
  * Everything a remote spawn needs before the process can start: the host reached (or the reason it
  * cannot be), the directory resolved and present on it, and the bundled skill and the operator's
  * instructions placed for the harness. Mirrors what the local path does — an agent's own workspace is created, a configured
@@ -275,7 +295,9 @@ export async function prepareRemoteSpawn(
   def: AgentDef,
   host: RemoteHost,
   cwd: string,
-  provisions: readonly AgentProvision[]
+  provisions: readonly AgentProvision[],
+  /** The directory is the topic's own (sessionDirectory): no other will do. */
+  owned = false
 ): Promise<{ welcome: Welcome; cwd: string }> {
   const welcome = await host.ready();
   const root = remoteAgentRoot(def, welcome.home);
@@ -283,6 +305,7 @@ export async function prepareRemoteSpawn(
   if (dir !== root) {
     const st = await host.stat(dir);
     if (!st.exists || !st.dir) {
+      if (owned) throw directoryGone(dir);
       console.warn(`[agent] recorded working dir "${dir}" is gone on ${host.id}; using ${root}`);
       dir = root;
     }
