@@ -39,6 +39,7 @@ export interface TopicSummary {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly pinned?: boolean;
   readonly busy: boolean;
   readonly createdAt: number;
 }
@@ -83,6 +84,7 @@ export interface EnsureTopicParams {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly pinned?: boolean;
 }
 
 export interface EnsureTopicResult {

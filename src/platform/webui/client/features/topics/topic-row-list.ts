@@ -42,6 +42,7 @@ export const DEFAULT_TOPIC_ICONS: TopicIcons = {
   expand: icon('expand'),
   popOut: icon('popOut'),
   activity: icon('activity'),
+  pin: icon('pin'),
 };
 
 export function resolveTopicIcons(custom?: Partial<TopicIcons>): TopicIcons {

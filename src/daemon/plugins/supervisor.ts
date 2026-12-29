@@ -631,6 +631,11 @@ export class GatewayPluginSupervisor {
     };
   }
 
+  /** Whether the given plugin currently has a ready live session. */
+  isPluginReady(pluginId: string): boolean {
+    return this.getReadySession(pluginId) !== undefined;
+  }
+
   list(): readonly GatewayPluginSnapshot[] {
     const snapshots: GatewayPluginSnapshot[] = [];
     const seenIds = new Set<string>();

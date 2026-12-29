@@ -60,6 +60,7 @@ type TopicSummary struct {
 	Cwd           string           `json:"cwd,omitempty"`
 	Model         string           `json:"model,omitempty"`
 	Effort        string           `json:"effort,omitempty"`
+	Pinned        bool             `json:"pinned,omitempty"`
 	Busy          bool             `json:"busy"`
 	CreatedAt     int64            `json:"createdAt"`
 }
@@ -106,6 +107,7 @@ type EnsureTopicParams struct {
 	Cwd         string           `json:"cwd,omitempty"`
 	Model       string           `json:"model,omitempty"`
 	Effort      string           `json:"effort,omitempty"`
+	Pinned      *bool            `json:"pinned,omitempty"`
 }
 
 type EnsureTopicResult struct {

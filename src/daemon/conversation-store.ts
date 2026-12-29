@@ -87,6 +87,7 @@ export interface ManagedTopicRecord {
   readonly key: string;
   readonly role: ManagedTopicRole;
   readonly parentTopicId?: string;
+  readonly pinned?: boolean;
   readonly createdAt: number;
 }
 
@@ -605,6 +606,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     key?: unknown;
     role?: unknown;
     parentTopicId?: unknown;
+    pinned?: unknown;
     createdAt?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
@@ -617,6 +619,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       key: o.key,
       role: o.role,
       ...(typeof o.parentTopicId === 'string' && o.parentTopicId ? { parentTopicId: o.parentTopicId } : {}),
+      ...(o.pinned === true ? { pinned: true } : {}),
       createdAt: o.createdAt,
     },
   };

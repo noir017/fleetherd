@@ -702,4 +702,7 @@ export const zhCN = {
   'gwPlugins.activityTitle': '网关插件',
   'gwPlugins.title': '网关插件',
   'gwPlugins.refresh': '刷新',
+  'topics.groupPinned': '置顶',
+  'topic.pinnedTitle': '由插件 {plugin} 置顶',
+  'topic.pluginInactive': '插件已停用（{plugin}）',
 } as const satisfies Record<MessageKey, string>;
