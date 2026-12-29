@@ -1165,7 +1165,7 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       scopeId: 'iter-git-id',
       host: 'local',
       roots: [repoDir],
-      git: { targetBranches: ['main'], allowWorktrees: true },
+      git: { targetBranches: ['main'] },
     });
     const opened = await service.open('iteration', { host: 'local', root: repoDir, grantId: grant.grantId });
 

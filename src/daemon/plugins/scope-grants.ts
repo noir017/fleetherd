@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ConversationAddress } from '../../core/conversation.js';
 import type { PlatformAdapter } from '../../platform/adapter.js';
 import type { ButtonInteraction } from '../../types.js';
-import type { ConversationRecord, ConversationStore } from '../conversation-store.js';
+import type { ConversationStore } from '../conversation-store.js';
 import {
   defineCapabilityMethod,
   type PluginCapabilityRegistry,
@@ -288,20 +288,20 @@ export class PluginScopeGrantManager {
     return { grant: toPublicScopeGrant(grant) };
   }
 
+  private resolveParentLane(pluginId: string, parentTopicId: string) {
+    const rec = this.deps.store?.recordOf(parentTopicId);
+    if (!rec?.managed || rec.managed.pluginId !== pluginId) {
+      deny('parentTopicId is not owned by this plugin', { reason: 'not_topic_owner' });
+    }
+    return rec.lane;
+  }
+
   private resolveTarget(
     pluginId: string,
     params: z.infer<typeof RequestGrantParamsSchema>
   ): { platform: string; address: ConversationAddress } {
-    let parentRecord: ConversationRecord | undefined;
-    if (params.parentTopicId) {
-      const rec = this.deps.store?.recordOf(params.parentTopicId);
-      if (!rec?.managed || rec.managed.pluginId !== pluginId) {
-        deny('parentTopicId is not owned by this plugin', { reason: 'not_topic_owner' });
-      }
-      parentRecord = rec;
-    }
-    if (parentRecord?.lane) {
-      const lane = parentRecord.lane;
+    const lane = params.parentTopicId ? this.resolveParentLane(pluginId, params.parentTopicId) : undefined;
+    if (lane) {
       return {
         platform: params.platform ?? lane.platform,
         address: lane.thread ? { channel: lane.channel, thread: lane.thread } : { channel: lane.channel },
@@ -317,7 +317,7 @@ export class PluginScopeGrantManager {
       });
     }
     const channel = params.channel ?? fallback.channel;
-    const thread = !params.channel && fallback.thread ? fallback.thread : undefined;
+    const thread = !params.channel ? fallback.thread : undefined;
     return {
       platform: params.platform ?? fallback.platform,
       address: thread ? { channel, thread } : { channel },

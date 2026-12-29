@@ -54,22 +54,16 @@ describe('what follows a failure', () => {
     expect(prompts(h, 'reviewer-a')).toHaveLength(2);
   }, 60_000);
 
-  it('without a git identity the worker is asked once, and accepting lands it once there is one', async () => {
+  it('without a git identity the worker is asked once and landing falls back to the fixed committer identity', async () => {
     const h = await boot(['worker-a', 'reviewer-a'], [steps.done('T1'), steps.verdict('pass')]);
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: h.workDir, stdio: 'ignore' });
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: h.workDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     git('config', '--unset', 'user.name');
     git('config', '--unset', 'user.email');
     git('config', 'user.useConfigOnly', 'true');
     await setupIteration(h, { iterationId: 'next-noid', tasks: T1, workers: ['worker-a'], reviewers: ['reviewer-a'] });
-    await waitFor(() => row(h, 'next-noid')?.['wait_reason'] === 'waiting_human_environment', {
-      timeoutMs: 30_000, label: 'left to the person', diagnose: () => JSON.stringify(row(h, 'next-noid')),
-    });
-    expect([row(h, 'next-noid')?.['status'], row(h, 'next-noid')?.['rework_count'], prompts(h, 'worker-a').length]).toEqual(['pending_accept', 0, 1]);
-    git('config', 'user.name', 'iter-t3');
-    git('config', 'user.email', 'iter-t3@example.test');
-    await h.callIteration('iteration.acceptance.human.accept', { iterationId: 'next-noid', taskId: 'T1', actor: 'human:owner-1' });
-    await h.waitForAllAccepted('next-noid', ['T1'], 20_000);
-    expect(prompts(h, 'worker-a')).toHaveLength(1);
+    await h.waitForAllAccepted('next-noid', ['T1'], 30_000);
+    expect([row(h, 'next-noid')?.['status'], row(h, 'next-noid')?.['rework_count'], prompts(h, 'worker-a').length]).toEqual(['accepted', 0, 1]);
+    expect(git('log', '-1', '--format=%cn <%ce>')).toBe('fleetherd <fleetherd@local>');
   }, 90_000);
 
   it('a landing that something held up is done again, and the work is not', async () => {
