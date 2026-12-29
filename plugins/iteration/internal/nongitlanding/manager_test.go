@@ -812,3 +812,38 @@ func TestWorkSessionAutoCollapseDelayAndExemptions(t *testing.T) {
 		t.Fatalf("expected abnormal exemption, got %+v", stFail)
 	}
 }
+
+func TestPreAcceptHookSkipsReworkAttemptReusingGitWorktree(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	defer h.st.Close()
+
+	iterID := "iter-rw-wt"
+	h.seedIterationAndTasks(t, iterID, store.WorkspaceModeSharedDir)
+	// Worktree row exists only for attempt 1; rework attempt 2 reuses it.
+	if _, err := h.st.CreateWorktree(ctx, store.TaskWorktree{
+		ID:          "wt-rw-1",
+		IterationID: iterID,
+		TaskID:      "T1",
+		AttemptNo:   1,
+		Host:        "local",
+		RepoRoot:    h.baseDir,
+		Branch:      "iter/rw/T1/a1",
+		WorktreeRel: ".worktrees/iter-rw-T1-a1",
+		Status:      store.WorktreeStatusActive,
+	}); err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	res, err := h.mgr.beforeAccept(ctx, acceptance.PreAcceptRequest{
+		IterationID: iterID,
+		Task:        domain.Task{ID: "T1", IterationID: iterID, CurrentAttempt: 2},
+		AttemptNo:   2,
+		Actor:       "system:acceptance",
+	})
+	if err != nil {
+		t.Fatalf("PreAccept: %v", err)
+	}
+	if !res.Allowed || res.NeedsRework {
+		t.Fatalf("expected rework attempt reusing git worktree to pass through nongitlanding, got %+v", res)
+	}
+}

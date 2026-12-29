@@ -67,8 +67,8 @@ func TestViewCreateMetaReturnsTemplatesAndAgents(t *testing.T) {
 		t.Fatalf("unexpected checklist template: %+v", out.Templates[0])
 	}
 	for _, tpl := range out.Templates[1:] {
-		if tpl.Enabled || !tpl.ComingSoon {
-			t.Fatalf("expected reserved template %s to be comingSoon & disabled, got %+v", tpl.ID, tpl)
+		if !tpl.Enabled || tpl.ComingSoon {
+			t.Fatalf("expected template %s to be enabled in D2a, got %+v", tpl.ID, tpl)
 		}
 	}
 	if out.Defaults["workspaceMode"] != "worktree" || out.Defaults["targetBranch"] != "main" || out.Defaults["timezone"] != "UTC" {

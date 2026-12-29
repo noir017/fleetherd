@@ -619,6 +619,21 @@ func (m *Manager) CheckVerdictFreshness(ctx context.Context, iterationID, taskID
 		}, nil
 	}
 
+	// Once landing has succeeded, the task worktree may already be reclaimed;
+	// do not invalidate a passed/waived verdict just because its worktree is gone.
+	if m.attemptAlreadyLanded(ctx, run.IterationID, run.TaskID, run.AttemptNo) {
+		return FreshnessResult{
+			Valid:                true,
+			Stale:                false,
+			Waived:               run.Outcome == store.VerificationWaived,
+			Passed:               run.Outcome == store.VerificationPassed,
+			Outcome:              run.Outcome,
+			CurrentManifestHash:  run.ArtifactManifestHash,
+			VerifiedManifestHash: run.ArtifactManifestHash,
+			Run:                  &run,
+		}, nil
+	}
+
 	stale, staleReason, curHash := m.checkRunFreshnessLocked(ctx, run, true)
 	if stale {
 		invalidated, changed, err := m.store.InvalidateVerificationRun(
@@ -654,6 +669,22 @@ func (m *Manager) CheckVerdictFreshness(ctx context.Context, iterationID, taskID
 		VerifiedManifestHash: run.ArtifactManifestHash,
 		Run:                  &run,
 	}, nil
+}
+
+func (m *Manager) attemptAlreadyLanded(ctx context.Context, iterationID, taskID string, attemptNo int) bool {
+	if m.store == nil {
+		return false
+	}
+	runs, err := m.store.ListLandingRuns(ctx, iterationID, taskID, 20)
+	if err != nil {
+		return false
+	}
+	for _, r := range runs {
+		if r.AttemptNo == attemptNo && r.State == store.LandingStateLanded {
+			return true
+		}
+	}
+	return false
 }
 
 // InvalidateForRework invalidates prior passed/waived verdicts when a task enters rework (I30 hook)
