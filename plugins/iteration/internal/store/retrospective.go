@@ -20,7 +20,7 @@ const (
 	DefaultRetroAnomalyThreshold   = 3
 	DefaultRetroAnomalyWindowMs    = int64(60 * 60 * 1000) // 1 hour
 	DefaultRetroLeaseTTLMs         = int64(10 * 60 * 1000) // 10 minutes
-	DefaultRetroPurpose            = "manager"
+	DefaultRetroPurpose            = domain.PurposeManager
 )
 
 type RetrospectiveRunState string

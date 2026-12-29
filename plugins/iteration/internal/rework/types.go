@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
@@ -25,7 +26,7 @@ const (
 	// ExposedSubmitInterventionToolName is the full MCP tool name exposed to manager agents.
 	ExposedSubmitInterventionToolName = "iteration_submit_rework_intervention"
 
-	DefaultManagerPurpose = "plan"
+	DefaultManagerPurpose = domain.PurposeManager
 	DefaultLeaseTTL       = 10 * time.Minute
 	DefaultMaxReminders   = 2
 )

@@ -1254,6 +1254,23 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	return rep, nil
 }
 
+// EnsureIntervalScheduled arms the periodic retrospective interval trigger for a running
+// iteration when retrospective is enabled and at least one manager candidate is configured.
+func (m *Manager) EnsureIntervalScheduled(ctx context.Context, iterationID string) bool {
+	if m.triggers == nil || strings.TrimSpace(iterationID) == "" {
+		return false
+	}
+	cfg, _, err := m.st.GetRetrospectiveConfig(ctx, iterationID)
+	if err != nil || !cfg.Enabled || cfg.IntervalMs <= 0 {
+		return false
+	}
+	managers, err := m.listManagerCandidates(ctx, iterationID)
+	if err != nil || len(managers) == 0 {
+		return false
+	}
+	return m.syncIntervalTriggerBestEffort(ctx, iterationID, cfg)
+}
+
 func (m *Manager) GetStatus(ctx context.Context, iterationID string) (StatusView, error) {
 	it, err := m.st.GetIteration(ctx, iterationID)
 	if err != nil {

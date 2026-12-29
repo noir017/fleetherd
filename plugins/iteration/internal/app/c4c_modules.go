@@ -11,6 +11,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -106,6 +107,9 @@ func (a *App) onVerificationPassedForAcceptance(ctx context.Context, ev verifica
 }
 
 func (a *App) wakeSchedulerAfterAccept(ctx context.Context, iterationID, taskID, reason string) {
+	if reason != "task_waiting_human" {
+		a.triggerRetrospectiveEvaluate(iterationID, retrospective.ReasonCompletedCount)
+	}
 	st, sErr := a.Store()
 	hasProfile := false
 	if sErr == nil {
@@ -235,6 +239,7 @@ func (a *App) handleAcceptanceEscalate(ctx context.Context, raw json.RawMessage)
 	if err != nil {
 		return nil, mapC4cError(err)
 	}
+	a.triggerRetrospectiveEvaluate(in.IterationID, retrospective.ReasonAnomalyBurst)
 	return res, nil
 }
 

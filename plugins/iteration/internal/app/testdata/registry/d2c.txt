@@ -12,3 +12,4 @@ viewmethod ui.iteration.memory.get
 viewmethod ui.iteration.memory.list
 viewmethod ui.iteration.memory.put
 viewmethod ui.iteration.memory.restore
+viewmethod ui.iteration.retrospective.trigger

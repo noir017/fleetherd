@@ -518,13 +518,7 @@ func d2aEvaluateCreateDraft(in d2aCreateDraftInput, now time.Time) d2aPreviewRes
 	}
 
 	authorizedAgents := collectAuthorizedAgents(roleCfg)
-	purposes := []string{"work"}
-	if verifyMode != domain.VerifyNone {
-		purposes = append(purposes, "review")
-	}
-	if len(roleCfg.Manager) > 0 {
-		purposes = append(purposes, "plan")
-	}
+	purposes := domain.StartupGrantPurposes(verifyMode != domain.VerifyNone, len(roleCfg.Manager) > 0)
 
 	summary := d1bPreviewSummary{
 		Title:                  title,
@@ -786,7 +780,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		mcfg.Cwd = preview.Summary.Directory
 		mcfg.GrantID = grantRes.Grant.GrantID
 		mcfg.ScopeID = iterID
-		mcfg.Purpose = "plan"
+		mcfg.Purpose = domain.PurposeManager
 		mcfg.GoalEnabled = preview.Sources.GoalDecompose || preview.Stop.WhenGoalAchieved
 		mcfg.GoalCriteria = preview.Sources.GoalCriteria
 		mcfg.ExploreEnabled = preview.Sources.Explore
@@ -937,6 +931,9 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("mark iteration running: %v", err), nil)
 	}
 	a.replayPendingGrantEvent(ctx, iterID, false)
+	if retroMgr, rErr := a.RetrospectiveManager(); rErr == nil {
+		retroMgr.EnsureIntervalScheduled(ctx, iterID)
+	}
 
 	dispatchedCount := 0
 	if len(preview.Parsed.Tasks) > 0 {
