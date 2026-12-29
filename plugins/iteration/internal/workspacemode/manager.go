@@ -544,7 +544,7 @@ func buildSharedDirPromptNotice(baseRoot string, allowParallel bool, customNotic
 // shared_dir defaults to serial execution scoped strictly to its (host, baseRoot) directory,
 // never blocking other iterations that work in different directories.
 func (m *Manager) BuildSharedDirGate() scheduler.DispatchGate {
-	return scheduler.NewGateFunc("shared_dir_serial", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+	return scheduler.NewSlotGate(scheduler.NewGateFunc("shared_dir_serial", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
 		// Evaluate at iteration scope and task scope (when claiming a batch); skip per-candidate repeats.
 		if gctx.Candidate != nil {
 			return scheduler.AllowDecision(), nil
@@ -588,7 +588,7 @@ func (m *Manager) BuildSharedDirGate() scheduler.DispatchGate {
 		}
 
 		return scheduler.AllowDecision(), nil
-	})
+	}))
 }
 
 // ComputeDiff compares the current files in a shared_dir workspace against its pre-attempt baseline snapshot.

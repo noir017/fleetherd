@@ -15,7 +15,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -53,109 +52,24 @@ func registerC3cModules(r *Registry, a *App) {
 		_, err = mgr.Recover(ctx)
 		return err
 	})
-	r.RegisterShutdown("c3c.autowake.stop", OrderShutdownStopBG, a.stopAutoWake)
 }
 
-type autoWakeRunner struct {
-	mu     sync.Mutex
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	closed bool
-}
-
-func (a *App) autoWakeRunner() *autoWakeRunner {
-	if v, ok := a.service("c3c.autowake"); ok {
-		return v.(*autoWakeRunner)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	r := &autoWakeRunner{ctx: ctx, cancel: cancel}
-	return a.setService("c3c.autowake", r).(*autoWakeRunner)
-}
-
-func (a *App) stopAutoWake(_ context.Context) error {
-	v, ok := a.service("c3c.autowake")
-	if !ok {
-		return nil
-	}
-	r := v.(*autoWakeRunner)
-	r.mu.Lock()
-	r.closed = true
-	cancel := r.cancel
-	r.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	r.wg.Wait()
-	return nil
-}
-
-// triggerAutoWake wakes an iteration after any state mutation that can transition it
-// from blocked to dispatchable (config, policy, plan approval, grant, limits, recovery).
-func (a *App) triggerAutoWake(iterationID, reason string) {
-	iterID := strings.TrimSpace(iterationID)
-	if iterID == "" {
-		return
-	}
+// triggerAutoWake has the iteration looked over after any change that can make a task dispatchable
+// (config, policy, plan approval, grant, limits, recovery, a new task). See nudge.
+func (a *App) triggerAutoWake(iterationID, _ string) {
 	if _, err := a.TopicsClient(); err != nil {
 		return
 	}
-	if st, err := a.Store(); err == nil {
-		if rec, ok, rerr := st.GetRunProfile(context.Background(), iterID); rerr == nil && ok && rec.RuntimeState == string(runprofile.StateSleeping) {
-			return
-		}
-	}
-	run := func(ctx context.Context) {
-		mgr, err := a.SchedulerManager()
-		if err != nil {
-			return
-		}
-		if _, err := mgr.Wake(ctx, scheduler.WakeRequest{
-			IterationID: iterID,
-			Reason:      reason,
-		}); err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(a.logger, "[iteration] auto-wake (%s, reason=%s) failed: %v\n", iterID, reason, err)
-		}
-	}
-	// When running under a live gateway plugin, wake asynchronously so config/approval RPCs
-	// return immediately and never block on topics.open I/O.
-	if a.Plugin() != nil {
-		runner := a.autoWakeRunner()
-		runner.mu.Lock()
-		if runner.closed {
-			runner.mu.Unlock()
-			return
-		}
-		baseCtx := runner.ctx
-		runner.wg.Add(1)
-		runner.mu.Unlock()
-		go func() {
-			defer runner.wg.Done()
-			wakeCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
-			defer cancel()
-			run(wakeCtx)
-		}()
-		return
-	}
-	wakeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	run(wakeCtx)
+	a.nudge(strings.TrimSpace(iterationID))
 }
 
 // triggerAutoWakeAllRunning wakes all currently running iterations (e.g., after an agent
 // recovers health/quota or a scope grant is approved without a specific scopeId).
-func (a *App) triggerAutoWakeAllRunning(reason string) {
-	st, err := a.Store()
-	if err != nil {
+func (a *App) triggerAutoWakeAllRunning(_ string) {
+	if _, err := a.TopicsClient(); err != nil {
 		return
 	}
-	iterIDs, err := st.ListIterationIDsByStatus(context.Background(), domain.IterationRunning)
-	if err != nil {
-		return
-	}
-	for _, id := range iterIDs {
-		a.triggerAutoWake(id, reason)
-	}
+	a.nudgeAll()
 }
 
 type c3cScopeGrantGetter func(ctx context.Context, params gatewayplugin.GetScopeGrantParams) (gatewayplugin.GetScopeGrantResult, error)
