@@ -849,6 +849,9 @@ export async function startIterationHarness(
             'SELECT task_id, attempt_no, state, topic_id, outcome_reason FROM attempt_sessions WHERE iteration_id = ?'
           ),
           recovery: rows('SELECT * FROM task_recovery_states WHERE iteration_id = ?'),
+          recoveryLog: rows(
+            'SELECT task_id, attempt_no, action, from_agent_id, to_agent_id, detail_json, created_at FROM recovery_audit_log WHERE iteration_id = ? ORDER BY created_at'
+          ),
           claims: rows('SELECT * FROM dispatch_claims WHERE iteration_id = ?'),
           landings: rows('SELECT task_id, state, failed_command, failure_output FROM landing_runs WHERE iteration_id = ?'),
           events: rows('SELECT kind, task_id, payload_json, created_at FROM events WHERE iteration_id = ? ORDER BY seq DESC LIMIT 25'),

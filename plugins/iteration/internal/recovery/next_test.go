@@ -100,6 +100,7 @@ func (w *world) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult
 	case store.RecoveryStageReview:
 		w.setTask(domain.TaskVerifying, "")
 	}
+	w.tick() // a sweep comes by while it is being started
 	return DispatchResult{AttemptNo: w.no}, nil
 }
 

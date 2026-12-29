@@ -94,6 +94,11 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 
 	var due []dueStart
 	for _, rec := range recs {
+		if _, busy := m.starting[rec.IterationID+"/"+rec.TaskID]; busy {
+			// The task reads as moved on already. Dropped now, the counts would begin anew with every try.
+			res.StillWaiting = append(res.StillWaiting, rec.TaskID)
+			continue
+		}
 		if ok, err := m.stillWanted(ctx, rec); err != nil {
 			return nil, err
 		} else if !ok {
