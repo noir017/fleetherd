@@ -275,7 +275,14 @@ func TestManifestDeclaresC6aServiceAndSessionAction(t *testing.T) {
 	if len(m.Contributes.SessionActions) == 0 || m.Contributes.SessionActions[0].ID != "tasks.submit" {
 		t.Fatalf("expected tasks.submit session action in manifest, got %+v", m.Contributes.SessionActions)
 	}
-	if len(m.Services.Provides) == 0 || m.Services.Provides[0].ID != "iteration.tasks" {
+	foundTasks := false
+	for _, svc := range m.Services.Provides {
+		if svc.ID == "iteration.tasks" {
+			foundTasks = true
+			break
+		}
+	}
+	if !foundTasks {
 		t.Fatalf("expected iteration.tasks service in manifest, got %+v", m.Services.Provides)
 	}
 }
