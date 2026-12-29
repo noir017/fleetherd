@@ -92,6 +92,30 @@ type TopicInboundMessage struct {
 	Source    string `json:"source"`
 }
 
+// TopicTurnTokenCount reports billed token counts for a turn.
+type TopicTurnTokenCount struct {
+	Total      int `json:"total"`
+	Input      int `json:"input"`
+	CacheRead  int `json:"cacheRead"`
+	CacheWrite int `json:"cacheWrite"`
+	Output     int `json:"output"`
+}
+
+// TopicTurnMoney reports monetary cost in a currency code.
+type TopicTurnMoney struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+}
+
+// TopicTurnUsage reports read-only token, cost, and subagent usage for a turn.
+type TopicTurnUsage struct {
+	Tokens      *TopicTurnTokenCount `json:"tokens,omitempty"`
+	TokensShort bool                 `json:"tokensShort,omitempty"`
+	SessionCost *TopicTurnMoney      `json:"sessionCost,omitempty"`
+	Subagents   int                  `json:"subagents"`
+	Unseen      *int64               `json:"unseen,omitempty"`
+}
+
 // TopicTurnRecord describes a tracked turn and its outcome/reply.
 type TopicTurnRecord struct {
 	TurnID        string          `json:"turnId"`
@@ -106,6 +130,7 @@ type TopicTurnRecord struct {
 	FailureReason string          `json:"failureReason,omitempty"`
 	Refused       string          `json:"refused,omitempty"`
 	TurnSeq       int             `json:"turnSeq,omitempty"`
+	Usage         *TopicTurnUsage `json:"usage,omitempty"`
 }
 
 type EnsureTopicParams struct {

@@ -8,10 +8,12 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
@@ -115,6 +117,9 @@ func (a *App) ReworkManager() (*rework.Manager, error) {
 }
 
 func (a *App) onVerificationRejectedForRework(ctx context.Context, ev verification.VerificationCompletedEvent) {
+	if ev.Outcome != store.VerificationRejected {
+		return
+	}
 	mgr, err := a.ReworkManager()
 	if err != nil {
 		return
@@ -139,6 +144,44 @@ func (a *App) onVerificationRejectedForRework(ctx context.Context, ev verificati
 	}); err != nil {
 		_, _ = fmt.Fprintf(a.logger, "[iteration] rework after verification rejection (%s/%s#v%d) failed: %v\n",
 			ev.IterationID, ev.TaskID, ev.VerificationNo, err)
+	}
+}
+
+func (a *App) onAcceptanceDecisionForRework(ctx context.Context, ev acceptance.AcceptanceEvent) {
+	var source rework.TriggerSource
+	switch ev.Status {
+	case store.AcceptanceStatusRejected:
+		source = rework.SourceHumanRejected
+	case store.AcceptanceStatusLandingFailed:
+		if !ev.NeedsRework {
+			return
+		}
+		source = rework.SourceLandingFailed
+	default:
+		return
+	}
+	mgr, err := a.ReworkManager()
+	if err != nil {
+		return
+	}
+	actor := ev.Actor
+	if actor == "" {
+		actor = "acceptance"
+	}
+	if _, err := mgr.HandleTrigger(ctx, rework.TriggerInput{
+		IterationID:          ev.IterationID,
+		TaskID:               ev.TaskID,
+		TriggerKey:           fmt.Sprintf("acceptance:%s:%s:a%d:%s", ev.IterationID, ev.TaskID, ev.AcceptanceNo, ev.Status),
+		Source:               source,
+		AttemptNo:            ev.AttemptNo,
+		VerificationNo:       ev.VerificationNo,
+		Summary:              ev.Reason,
+		Reason:               ev.Reason,
+		ArtifactManifestHash: ev.ArtifactManifestHash,
+		Actor:                actor,
+	}); err != nil {
+		_, _ = fmt.Fprintf(a.logger, "[iteration] rework after acceptance %s (%s/%s#a%d) failed: %v\n",
+			ev.Status, ev.IterationID, ev.TaskID, ev.AcceptanceNo, err)
 	}
 }
 

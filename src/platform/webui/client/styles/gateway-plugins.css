@@ -652,6 +652,21 @@
   overflow-wrap: anywhere;
 }
 
+.fh-gwp-entry-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--fh-fg-dim);
+  flex: none;
+}
+
+.fh-gwp-entry-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
 .fh-gwp-view-editor,
 .fh-gwp-view-host {
   position: relative;

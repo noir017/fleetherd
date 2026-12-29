@@ -1,0 +1,8 @@
+cap workspace.exec
+cap workspace.files
+method iteration.artifact.list
+method iteration.artifact.register
+method iteration.artifact.verify
+method iteration.worktree.create
+method iteration.worktree.list
+method iteration.worktree.reclaim

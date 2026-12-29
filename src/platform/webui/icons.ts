@@ -163,9 +163,28 @@ const PATHS = {
   send: '<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/>',
   // Gateway plugins: an electrical plug.
   plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/>',
+  // Browser window (R01-1): a frame with its top bar and window dots.
+  browser:
+    '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>' +
+    '<circle cx="6.5" cy="6.5" r=".75" fill="currentColor" stroke="none"/>' +
+    '<circle cx="9.5" cy="6.5" r=".75" fill="currentColor" stroke="none"/>',
+  // Human takeover of a plugin-managed topic: an open raised hand.
+  hand:
+    '<path d="M18 11V6a1.5 1.5 0 0 0-3 0v4M15 10V4.5a1.5 1.5 0 0 0-3 0V10M12 10V5.5a1.5 1.5 0 0 0-3 0V12"/>' +
+    '<path d="M9 12v-1.5a1.5 1.5 0 0 0-3 0V15a6 6 0 0 0 6 6h1.5a5.5 5.5 0 0 0 5.5-5.5V11a1.5 1.5 0 0 0-3 0"/>',
+  // Plugin-wide pause/resume on a managed primary topic: pause/play inside a ring.
+  pauseAll: '<circle cx="12" cy="12" r="9"/><path d="M9.5 8.5v7M14.5 8.5v7"/>',
+  resumeAll: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;
+export const ICON_NAMES: readonly IconName[] = Object.keys(PATHS) as readonly IconName[];
+
+const KNOWN_ICON_NAMES: ReadonlySet<string> = new Set(Object.keys(PATHS));
+
+export function isKnownIconName(name: string): name is IconName {
+  return KNOWN_ICON_NAMES.has(name);
+}
 
 /** One icon's markup. `ic-<name>` names it for CSS and for tests; `extra` adds classes. */
 export function icon(name: IconName, extra?: string): string {

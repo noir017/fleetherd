@@ -1,0 +1,13 @@
+cap events.subscribe
+cap grants.scope
+cap sessions.actions
+cap topics.manage
+cap workspace.exec
+cap workspace.files
+method iteration.execution.get
+method iteration.execution.list
+method iteration.execution.reconcile
+method iteration.execution.start
+action worker.submit_result
+source gateway.topics
+startup 200 c3b.execution.reconcile

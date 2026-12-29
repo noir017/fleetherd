@@ -16,7 +16,8 @@
       {
         "id": "board",
         "title": "Live Task Board",
-        "place": "page"
+        "place": "page",
+        "ui": 1
       }
     ]
   }

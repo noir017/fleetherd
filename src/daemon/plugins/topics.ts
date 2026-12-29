@@ -15,7 +15,7 @@ import {
   type ManagedTopicControlStatus,
 } from '../../core/managed-topic-control.js';
 import type { PlatformAdapter } from '../../platform/adapter.js';
-import type { ButtonInteraction, ConversationId, InboundMessage } from '../../types.js';
+import type { ButtonInteraction, ConversationId, InboundMessage, TurnUsage } from '../../types.js';
 import { turnFailureReason } from '../agent.js';
 import type { ConversationRecord, ConversationStore, ManagedTopicRecord, ManagedTopicRole } from '../conversation-store.js';
 import type { TurnEnd } from '../turn-runner.js';
@@ -112,6 +112,27 @@ export interface PendingInboundItem {
   dispatchedTurnId?: string;
 }
 
+export interface TopicTurnTokenCount {
+  readonly total: number;
+  readonly input: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number;
+}
+
+export interface TopicTurnMoney {
+  readonly amount: number;
+  readonly currency: string;
+}
+
+export interface TopicTurnUsage {
+  readonly tokens?: TopicTurnTokenCount;
+  readonly tokensShort?: boolean;
+  readonly sessionCost?: TopicTurnMoney;
+  readonly subagents: number;
+  readonly unseen?: number;
+}
+
 export interface PluginTurnRecord {
   readonly turnId: string;
   readonly topicId: ConversationId;
@@ -125,6 +146,7 @@ export interface PluginTurnRecord {
   failureReason?: string;
   refused?: string;
   turnSeq?: number;
+  usage?: TopicTurnUsage;
 }
 
 export interface WorkSessionLaunchRequest {
@@ -436,6 +458,33 @@ function toPublicInbound(item: PendingInboundItem): Record<string, unknown> {
   };
 }
 
+function toPublicTurnUsage(used: TurnUsage): TopicTurnUsage {
+  return {
+    ...(used.tokens
+      ? {
+          tokens: {
+            total: used.tokens.total,
+            input: used.tokens.input,
+            cacheRead: used.tokens.cacheRead,
+            cacheWrite: used.tokens.cacheWrite,
+            output: used.tokens.output,
+          },
+        }
+      : {}),
+    ...(used.tokensShort ? { tokensShort: true } : {}),
+    ...(used.sessionCost
+      ? {
+          sessionCost: {
+            amount: used.sessionCost.amount,
+            currency: used.sessionCost.currency,
+          },
+        }
+      : {}),
+    subagents: used.subagents,
+    ...(used.unseen !== undefined ? { unseen: used.unseen } : {}),
+  };
+}
+
 function toPublicTurn(turn: PluginTurnRecord): Record<string, unknown> {
   return {
     turnId: turn.turnId,
@@ -450,6 +499,7 @@ function toPublicTurn(turn: PluginTurnRecord): Record<string, unknown> {
     ...(turn.failureReason !== undefined ? { failureReason: turn.failureReason } : {}),
     ...(turn.refused !== undefined ? { refused: turn.refused } : {}),
     ...(turn.turnSeq !== undefined ? { turnSeq: turn.turnSeq } : {}),
+    ...(turn.usage !== undefined ? { usage: turn.usage } : {}),
   };
 }
 
@@ -478,6 +528,7 @@ export class PluginTopicManager {
   private readonly pendingInbounds = new Map<ConversationId, PendingInboundItem[]>();
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
+  private readonly controlListeners = new Set<() => void>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
   private readonly unsubGrantRevoked: (() => void) | undefined;
   private readonly pauseStore: PluginPauseStore;
@@ -1127,6 +1178,21 @@ export class PluginTopicManager {
     return this.applyTopicControl(params.topicId, params.action, 'plugin', params.reason);
   }
 
+  subscribeControlChange(listener: () => void): () => void {
+    this.controlListeners.add(listener);
+    return () => {
+      this.controlListeners.delete(listener);
+    };
+  }
+
+  isPluginPausedAll(pluginId: string): boolean {
+    return this.pauseStore.isPaused(pluginId);
+  }
+
+  isOwnedBy(pluginId: string, topicId: ConversationId): boolean {
+    return this.deps.store.recordOf(topicId)?.managed?.pluginId === pluginId;
+  }
+
   /** Human control entry: works even when the owning plugin is offline (B17/B18). */
   humanControlTopic(
     topicId: ConversationId,
@@ -1166,18 +1232,7 @@ export class PluginTopicManager {
       this.deps.store.setManagedControl(topicId, next.state);
     }
 
-    let stopInfo = { stopped: false, discarded: 0, backgroundStopped: false };
-    if (action === 'pause' || action === 'takeover') {
-      this.pendingInbounds.delete(topicId);
-      stopInfo = this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true }) ?? stopInfo;
-    } else if (action === 'terminate') {
-      this.pendingInbounds.delete(topicId);
-      this.activeTurnByTopic.delete(topicId);
-      stopInfo =
-        this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? stopInfo;
-      this.deps.closeManagedSession(topicId);
-    }
-
+    const stopInfo = this.stopForTopicControl(topicId, action);
     const updated = this.deps.store.recordOf(topicId) ?? record;
     const summary = this.describeTopic(topicId, updated);
     if (next.changed) {
@@ -1190,6 +1245,7 @@ export class PluginTopicManager {
         pausedAll: summary.pausedAll,
         ...(reason ? { reason } : {}),
       });
+      for (const listener of this.controlListeners) listener();
     }
     return {
       topic: summary,
@@ -1198,6 +1254,26 @@ export class PluginTopicManager {
       discarded: stopInfo.discarded,
       backgroundStopped: stopInfo.backgroundStopped,
     };
+  }
+
+  private stopForTopicControl(
+    topicId: ConversationId,
+    action: ManagedTopicControlAction
+  ): { stopped: boolean; discarded: number; backgroundStopped: boolean } {
+    const empty = { stopped: false, discarded: 0, backgroundStopped: false };
+    if (action === 'pause' || action === 'takeover') {
+      this.pendingInbounds.delete(topicId);
+      return this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true }) ?? empty;
+    }
+    if (action === 'terminate') {
+      this.pendingInbounds.delete(topicId);
+      this.activeTurnByTopic.delete(topicId);
+      const info =
+        this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? empty;
+      this.deps.closeManagedSession(topicId);
+      return info;
+    }
+    return empty;
   }
 
   /** Plugin RPC: pause all automated execution for this plugin (B18). */
@@ -1242,6 +1318,7 @@ export class PluginTopicManager {
         : { stoppedTopics: 0, discardedQueued: 0, backgroundStopped: 0 };
     if (next.changed) {
       this.publishPauseAllChanged(owned, action, actor, next.state.paused, reason);
+      for (const listener of this.controlListeners) listener();
     }
 
     return {
@@ -1531,6 +1608,16 @@ export class PluginTopicManager {
       source: active.source,
       startedAt: active.startedAt,
     });
+  }
+
+  /** Hook called by ConversationTurns when a turn reports token/cost usage. */
+  onTurnUsage(topicId: ConversationId, used: TurnUsage): void {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed) return;
+    if (ignoresLateEvents(record.managed.control)) return;
+    const target = this.activeTurnByTopic.get(topicId) ?? this.latestTurnFor(topicId);
+    if (!target) return;
+    target.usage = toPublicTurnUsage(used);
   }
 
   /** Hook called by ConversationTurns when any turn ends (done, failed, or stopped). */

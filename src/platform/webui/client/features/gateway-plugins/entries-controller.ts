@@ -1,0 +1,348 @@
+import type {
+  GatewayPluginEntryActionResult,
+  GatewayPluginEntryBadge,
+  GatewayPluginResolvedEntry,
+} from '../../../../workbench.js';
+import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
+import { t as tr } from '../../i18n/index.js';
+import type { PluginContext, TopicInfo } from '../../plugins/api.js';
+import { ApiError } from '../../services/api.js';
+import type { GatewayPluginsShellState } from './shell-state.js';
+import { GATEWAY_PLUGIN_VIEW_EDITOR_KIND, type GatewayPluginsPluginDeps } from './types.js';
+
+const ENTRY_ID_PREFIX = 'gw-plugin-entry:';
+const ACTIVITY_ORDER_BASE = 110;
+const MENU_ORDER_BASE = 500;
+const MAX_ACTIVITY_TITLE = 32;
+const MAX_MENU_TITLE = 40;
+const MAX_EDITOR_TITLE = 48;
+const MAX_NOTICE_TEXT = 160;
+
+export function truncateEntryText(raw: string, maxLen = MAX_MENU_TITLE): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(cleaned);
+  if (chars.length <= maxLen) return cleaned;
+  return `${chars.slice(0, Math.max(1, maxLen - 1)).join('')}…`;
+}
+
+function entryKey(entry: GatewayPluginResolvedEntry): string {
+  return `${ENTRY_ID_PREFIX}${entry.pluginId}:${entry.id}`;
+}
+
+function resolveTopicTitle(entry: GatewayPluginResolvedEntry, topicId: string | undefined): string {
+  if (topicId && entry.topics?.[topicId]?.title) {
+    return entry.topics[topicId].title;
+  }
+  return entry.title;
+}
+
+function isTopicEntryVisible(entry: GatewayPluginResolvedEntry, topicId: string): boolean {
+  const state = entry.topics?.[topicId];
+  if (state !== undefined) return state.visible;
+  return entry.visible;
+}
+
+function resolveTopicBadge(entry: GatewayPluginResolvedEntry, topicId: string): GatewayPluginEntryBadge {
+  const state = entry.topics?.[topicId];
+  if (state && state.badge !== undefined) return state.badge;
+  return entry.badge;
+}
+
+function extractTopicId(target: unknown): string | undefined {
+  if (!target || typeof target !== 'object') return undefined;
+  const rec = target as Record<string, unknown>;
+  if (typeof rec.id === 'string' && rec.id) return rec.id;
+  if (typeof rec.topicId === 'string' && rec.topicId) return rec.topicId;
+  return undefined;
+}
+
+function extractMessageTarget(target: unknown): { readonly topicId: string; readonly messageKey: string } | undefined {
+  if (!target || typeof target !== 'object') return undefined;
+  const rec = target as Record<string, unknown>;
+  if (typeof rec.topicId !== 'string' || !rec.topicId) return undefined;
+  if (typeof rec.messageKey !== 'string' || !rec.messageKey) return undefined;
+  return { topicId: rec.topicId, messageKey: rec.messageKey };
+}
+
+function noopPanel() {
+  return {
+    element: document.createElement('div'),
+    init(): void {},
+    dispose(): void {},
+  };
+}
+
+function extractApiErrorInfo(err: unknown): { readonly code?: string; readonly error?: string } {
+  if (err instanceof ApiError && err.body && typeof err.body === 'object') {
+    const rec = err.body as Record<string, unknown>;
+    return {
+      code: typeof rec.code === 'string' ? rec.code : undefined,
+      error: typeof rec.error === 'string' ? rec.error : undefined,
+    };
+  }
+  return {};
+}
+
+interface ResolvedEntriesResponse {
+  readonly ok?: boolean;
+  readonly entries?: readonly GatewayPluginResolvedEntry[];
+}
+
+export class GatewayPluginEntriesController implements Disposable {
+  private readonly _subs = new DisposableStore();
+  private readonly _entrySubs = new DisposableStore();
+  private _entries: readonly GatewayPluginResolvedEntry[] = [];
+  private _sig = '';
+  private _seq = 0;
+  private _disposed = false;
+
+  constructor(
+    private readonly _ctx: PluginContext,
+    private readonly _shellState: GatewayPluginsShellState,
+    private readonly _deps: GatewayPluginsPluginDeps = {},
+  ) {
+    this._subs.add(this._entrySubs);
+    this._subs.add(
+      this._shellState.onDidChange(() => {
+        if (!this._shellState.hasDeclaredEntries()) {
+          this._clearRegistrations();
+          return;
+        }
+        void this.refresh();
+      }),
+    );
+    this._subs.add(
+      this._ctx.events.on('gatewayPlugins.entriesChanged', () => {
+        if (!this._shellState.hasDeclaredEntries()) {
+          this._clearRegistrations();
+          return;
+        }
+        void this.refresh();
+      }),
+    );
+    this._subs.add(
+      this._ctx.events.on('stream.state', ({ state }) => {
+        if (state === 'open' && this._shellState.hasDeclaredEntries()) {
+          void this.refresh();
+        }
+      }),
+    );
+    if (this._shellState.hasDeclaredEntries()) {
+      void this.refresh();
+    }
+  }
+
+  entries(): readonly GatewayPluginResolvedEntry[] {
+    return this._entries;
+  }
+
+  async refresh(): Promise<void> {
+    if (this._disposed) return;
+    if (!this._shellState.hasDeclaredEntries()) {
+      this._clearRegistrations();
+      return;
+    }
+    const seq = ++this._seq;
+    try {
+      const res = await this._ctx.api.get<ResolvedEntriesResponse>('/api/gateway-plugins/entries');
+      if (this._disposed || seq !== this._seq) return;
+      const list = Array.isArray(res?.entries) ? res.entries : [];
+      this._applyEntries(list);
+    } catch {
+      // Keep last known entries on transient network errors; stale clicks handle errors explicitly.
+    }
+  }
+
+  private _clearRegistrations(): void {
+    this._seq++;
+    if (this._entries.length === 0 && this._sig === '') return;
+    this._entries = [];
+    this._sig = '';
+    this._entrySubs.clear();
+    this._deps.onBadgeChange?.();
+  }
+
+  private _applyEntries(entries: readonly GatewayPluginResolvedEntry[]): void {
+    const nextSig = JSON.stringify(entries);
+    if (nextSig === this._sig) return;
+    this._sig = nextSig;
+    this._entries = entries;
+    this._entrySubs.clear();
+
+    let activityIdx = 0;
+    let menuIdx = 0;
+    for (const entry of entries) {
+      if (entry.where === 'activity') {
+        if (entry.visible) this._registerActivity(entry, activityIdx++);
+      } else if (entry.where === 'topic-tool') {
+        this._registerTopicTool(entry);
+      } else if (entry.where === 'topic-menu') {
+        this._registerTopicMenu(entry, menuIdx++);
+      } else if (entry.where === 'message-menu') {
+        this._registerMessageMenu(entry, menuIdx++);
+      }
+    }
+    this._deps.onBadgeChange?.();
+  }
+
+  private _registerActivity(entry: GatewayPluginResolvedEntry, idx: number): void {
+    const id = entryKey(entry);
+    this._entrySubs.add(
+      this._ctx.activity.register({
+        id,
+        title: truncateEntryText(entry.title, MAX_ACTIVITY_TITLE),
+        icon: entry.icon,
+        view: id,
+        order: ACTIVITY_ORDER_BASE + idx,
+        badge: () => entry.badge,
+        onClick: () => {
+          void this._activateEntry(entry);
+        },
+      }),
+    );
+  }
+
+  private _registerTopicTool(entry: GatewayPluginResolvedEntry): void {
+    const id = entryKey(entry);
+    this._entrySubs.add(
+      this._ctx.topicTools.register({
+        id,
+        title: truncateEntryText(entry.title, MAX_ACTIVITY_TITLE),
+        titleForTopic: (topic: TopicInfo) => truncateEntryText(resolveTopicTitle(entry, topic.id), MAX_ACTIVITY_TITLE),
+        icon: entry.icon,
+        defaultPart: 'panel',
+        available: (topic: TopicInfo) => isTopicEntryVisible(entry, topic.id),
+        badge: (topic: TopicInfo) => resolveTopicBadge(entry, topic.id),
+        component: noopPanel,
+        onClick: (topic: TopicInfo) => {
+          void this._activateEntry(entry, { topicId: topic.id });
+        },
+      }),
+    );
+  }
+
+  private _registerTopicMenu(entry: GatewayPluginResolvedEntry, idx: number): void {
+    const id = entryKey(entry);
+    this._entrySubs.add(
+      this._ctx.menus.register('topic.row', {
+        id,
+        label: truncateEntryText(entry.title, MAX_MENU_TITLE),
+        icon: entry.icon,
+        group: 'gateway-plugins',
+        order: MENU_ORDER_BASE + idx,
+        when: (target) => {
+          const topicId = extractTopicId(target);
+          return Boolean(topicId && isTopicEntryVisible(entry, topicId));
+        },
+        run: (target) => {
+          const topicId = extractTopicId(target);
+          if (topicId) void this._activateEntry(entry, { topicId });
+        },
+      }),
+    );
+  }
+
+  private _registerMessageMenu(entry: GatewayPluginResolvedEntry, idx: number): void {
+    const id = entryKey(entry);
+    this._entrySubs.add(
+      this._ctx.menus.register('message', {
+        id,
+        label: truncateEntryText(entry.title, MAX_MENU_TITLE),
+        icon: entry.icon,
+        group: 'gateway-plugins',
+        order: MENU_ORDER_BASE + idx,
+        when: (target) => {
+          const msg = extractMessageTarget(target);
+          return Boolean(msg && isTopicEntryVisible(entry, msg.topicId));
+        },
+        run: (target) => {
+          const msg = extractMessageTarget(target);
+          if (msg) void this._activateEntry(entry, msg);
+        },
+      }),
+    );
+  }
+
+  private async _activateEntry(
+    entry: GatewayPluginResolvedEntry,
+    target?: { readonly topicId?: string; readonly messageKey?: string },
+  ): Promise<void> {
+    const pluginItem = this._shellState.plugins().find((p) => p.id === entry.pluginId);
+    if (pluginItem && pluginItem.state !== 'running') {
+      this._deps.notify?.(tr('gwPlugins.entryPluginStopped'));
+      void this.refresh();
+      return;
+    }
+
+    if (entry.view && !entry.action) {
+      this._ctx.editors.open(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, {
+        plugin: entry.pluginId,
+        view: entry.view,
+        title: truncateEntryText(resolveTopicTitle(entry, target?.topicId), MAX_EDITOR_TITLE),
+        ...(target?.topicId ? { topic: target.topicId } : {}),
+      });
+      return;
+    }
+
+    if (!entry.action) return;
+    await this._invokeAction(entry, target);
+  }
+
+  private async _invokeAction(
+    entry: GatewayPluginResolvedEntry,
+    target?: { readonly topicId?: string; readonly messageKey?: string },
+  ): Promise<void> {
+    try {
+      const res = await this._ctx.api.post<GatewayPluginEntryActionResult>('/api/gateway-plugins/entries/action', {
+        plugin: entry.pluginId,
+        entry: entry.id,
+        ...(target?.topicId ? { topic: target.topicId } : {}),
+        ...(target?.messageKey ? { message: target.messageKey } : {}),
+      });
+      if (!res || !res.ok) {
+        this._handleActionFailure(res?.code, res?.error);
+        return;
+      }
+      if (res.openView) {
+        this._ctx.editors.open(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, {
+          plugin: res.openView.plugin,
+          view: res.openView.view,
+          title: truncateEntryText(res.openView.title, MAX_EDITOR_TITLE),
+          ...(res.openView.topic ? { topic: res.openView.topic } : {}),
+          ...(res.openView.params ? { params: res.openView.params } : {}),
+        });
+      } else if (res.message) {
+        this._deps.notify?.(truncateEntryText(res.message, MAX_NOTICE_TEXT));
+      }
+    } catch (err) {
+      const info = extractApiErrorInfo(err);
+      this._handleActionFailure(info.code, info.error);
+    }
+  }
+
+  private _handleActionFailure(code: string | undefined, error: string | undefined): void {
+    if (code === 'plugin_not_running') {
+      this._deps.notify?.(tr('gwPlugins.entryPluginStopped'));
+      void this.refresh();
+      return;
+    }
+    if (code === 'unknown_entry' || code === 'entry_not_visible') {
+      this._deps.notify?.(tr('gwPlugins.entryUnavailable'));
+      void this.refresh();
+      return;
+    }
+    if (error) {
+      this._deps.notify?.(tr('gwPlugins.entryActionFailed', { error: truncateEntryText(error, MAX_NOTICE_TEXT) }));
+      return;
+    }
+    this._deps.notify?.(tr('gwPlugins.entryActionFailedGeneric'));
+  }
+
+  dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
+    this._entries = [];
+    this._sig = '';
+    this._subs.dispose();
+  }
+}

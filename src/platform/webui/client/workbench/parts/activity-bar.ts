@@ -14,6 +14,7 @@ export interface ActivityBarItem {
   readonly quietBadge?: boolean;
   readonly order?: number;
   readonly section?: 'top' | 'bottom';
+  readonly onClick?: () => void;
 }
 
 export interface ActivityBarOptions {

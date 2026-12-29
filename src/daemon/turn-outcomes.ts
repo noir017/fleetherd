@@ -72,6 +72,8 @@ export interface TurnOutcomesDeps {
    * listens, for the update cards it held for a parent answered by that agent.
    */
   onCooldownOver?(agentId: string): void;
+  /** An agent's usage-limit cooldown started, updated its wait deadline, or ended. */
+  onCooldownChange?(agentId: string): void;
   /** The last process went away in a turn that began then, and nobody will hear how it ended. */
   onUnseenEnd?(id: ConversationId, agentId: string, began: number): void;
 }
@@ -162,6 +164,11 @@ export class TurnOutcomes {
   /** Whether an agent is cooling down after a usage limit (see Cooldown). */
   coolingDown(agentId: string): boolean {
     return this.cooldowns.has(agentId);
+  }
+
+  /** When an agent's active cooldown wait ends (epoch ms), or undefined if not cooling down or probing. */
+  cooldownUntil(agentId: string): number | undefined {
+    return this.cooldowns.get(agentId)?.until;
   }
 
   /** The conversation's last finished reply, while it is still the last thing that happened. */
@@ -556,6 +563,7 @@ export class TurnOutcomes {
     cd.until = this.deps.clock.now() + delay;
     cd.cancel = this.deps.clock.schedule(() => this.cooldownElapsed(agentId), delay);
     console.log(`[outcomes] ${agentId}: cooling down for ${seconds(delay)} (strike ${cd.strikes})`);
+    this.deps.onCooldownChange?.(agentId);
   }
 
   /** The wait is over: send one waiting continue to find out, or end the cooldown if none waits. */
@@ -570,7 +578,10 @@ export class TurnOutcomes {
       if (message === undefined) break;
       cd.probe = id;
       console.log(`[outcomes] ${agentId}: cooldown over; ${id} tries first`);
-      if (this.sendContinue(id, attempt, message)) return;
+      if (this.sendContinue(id, attempt, message)) {
+        this.deps.onCooldownChange?.(agentId);
+        return;
+      }
       cd.probe = undefined;
     }
     this.liftCooldown(agentId, 'nothing waits on it any more');
@@ -599,6 +610,7 @@ export class TurnOutcomes {
       this.deps.onNeedsPerson?.(id);
     }
     this.deps.onCooldownOver?.(agentId);
+    this.deps.onCooldownChange?.(agentId);
   }
 
   /** The probe ran out of attempts: everything waiting with it is the person's now. */
