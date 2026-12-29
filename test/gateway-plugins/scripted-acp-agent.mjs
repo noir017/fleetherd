@@ -1,6 +1,6 @@
 // Scripted fake ACP agent over stdio for gateway-plugin integration tests.
 // Reads behavior rules from $SCRIPTED_SCENARIO_FILE and appends JSONL trace events to $SCRIPTED_TRACE_FILE.
-// Supported actions: submit_result | no_submit | error | quota_exhausted | slow | crash.
+// Supported actions: submit_result | no_submit | error | quota_exhausted | slow | crash | request_permission.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -19,6 +19,31 @@ let sessionSeq = 0;
 const sessions = new Map();
 /** @type {Map<string, { cancelled: boolean; onCancel?: () => void }>} */
 const activePrompts = new Map();
+let clientReqSeq = 0;
+/** @type {Map<number, { resolve: (v: { result?: unknown; error?: { code?: number; message?: string } }) => void }>} */
+const pendingClientRequests = new Map();
+
+function callClient(method, params, cancelState) {
+  return new Promise((resolve) => {
+    const id = ++clientReqSeq;
+    let done = false;
+    const finish = (outcome) => {
+      if (done) return;
+      done = true;
+      pendingClientRequests.delete(id);
+      resolve(outcome);
+    };
+    pendingClientRequests.set(id, { resolve: finish });
+    if (cancelState) {
+      const prev = cancelState.onCancel;
+      cancelState.onCancel = () => {
+        prev?.();
+        finish({ error: { code: -32800, message: 'cancelled' } });
+      };
+    }
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+}
 
 function trace(event, extra = {}) {
   if (!traceFile) return;
@@ -278,6 +303,65 @@ async function waitDelayOrGate(action, cancelState) {
 async function executeAction(msgId, sessionId, session, turn, action, cancelState) {
   const type = action?.type || 'no_submit';
 
+  if (type === 'request_permission') {
+    const toolCallId = String(action.toolCallId || `tc-perm-${turn}`);
+    const title = String(action.title || 'Run privileged shell command');
+    const kind = String(action.kind || 'execute');
+    const rawInput = action.rawInput && typeof action.rawInput === 'object'
+      ? action.rawInput
+      : { command: String(action.command || 'deploy --prod') };
+    const options = Array.isArray(action.options) && action.options.length > 0
+      ? action.options
+      : [
+          { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
+        ];
+    trace('permission_requested', { sessionId, turn, toolCallId, title, kind });
+    const resp = await callClient(
+      'session/request_permission',
+      {
+        sessionId,
+        toolCall: { toolCallId, title, kind, rawInput },
+        options,
+      },
+      cancelState
+    );
+    const selectedOptionId =
+      resp?.result &&
+      typeof resp.result === 'object' &&
+      resp.result.outcome &&
+      resp.result.outcome.outcome === 'selected'
+        ? String(resp.result.outcome.optionId || '')
+        : '';
+    const approved = selectedOptionId.startsWith('allow');
+    trace('permission_answered', {
+      sessionId,
+      turn,
+      toolCallId,
+      approved,
+      optionId: selectedOptionId,
+      error: resp?.error?.message || '',
+    });
+    if (cancelState.cancelled) {
+      reply(msgId, { stopReason: 'cancelled' });
+      return;
+    }
+    if (approved) {
+      const nextAction = action.onAllow || {
+        type: 'submit_result',
+        summary: `Completed after human approved ${title}.`,
+      };
+      await executeAction(msgId, sessionId, session, turn, nextAction, cancelState);
+      return;
+    }
+    const denyAction = action.onDeny || {
+      type: 'no_submit',
+      text: `Permission declined for ${title}.`,
+    };
+    await executeAction(msgId, sessionId, session, turn, denyAction, cancelState);
+    return;
+  }
+
   if (type === 'slow') {
     if (action.partialText) {
       emitChunk(sessionId, String(action.partialText));
@@ -412,6 +496,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   try {
     msg = JSON.parse(line);
   } catch {
+    return;
+  }
+
+  if (typeof msg.id === 'number' && !msg.method && pendingClientRequests.has(msg.id)) {
+    const waiter = pendingClientRequests.get(msg.id);
+    pendingClientRequests.delete(msg.id);
+    waiter.resolve({ result: msg.result, error: msg.error });
     return;
   }
 

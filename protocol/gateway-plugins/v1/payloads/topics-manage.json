@@ -266,5 +266,25 @@
     "actor": "human",
     "reason": "human_opened",
     "at": 1700000010000
+  },
+  "permissionWaitingEvent": {
+    "requestId": "perm-a1b2c3d4e5f6",
+    "topicId": "web:t:main:th-101",
+    "turnId": "turn-001",
+    "agentId": "worker-a",
+    "summary": "Bash: npm run build",
+    "askedAt": 1700000005000,
+    "expiresAt": 1700000605000
+  },
+  "permissionResolvedEvent": {
+    "requestId": "perm-a1b2c3d4e5f6",
+    "topicId": "web:t:main:th-101",
+    "turnId": "turn-001",
+    "agentId": "worker-a",
+    "summary": "Bash: npm run build",
+    "outcome": "approved",
+    "scope": "once",
+    "askedAt": 1700000005000,
+    "resolvedAt": 1700000012000
   }
 }

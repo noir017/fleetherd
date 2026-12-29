@@ -48,6 +48,7 @@ export interface ViewContext {
   readonly pluginId?: string;
   readonly topic?: string;
   readonly view: string;
+  readonly approvalToken?: string;
 }
 
 /** Request parameters sent by the gateway for `views.open`. */

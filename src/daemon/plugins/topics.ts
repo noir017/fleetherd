@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import {
   blocksIdleReclaim,
@@ -15,7 +16,14 @@ import {
   type ManagedTopicControlStatus,
 } from '../../core/managed-topic-control.js';
 import type { PlatformAdapter } from '../../platform/adapter.js';
-import type { ButtonInteraction, ConversationId, InboundMessage, TurnUsage } from '../../types.js';
+import type {
+  AgentPermissionRequest,
+  ButtonInteraction,
+  ConversationId,
+  InboundMessage,
+  PermissionAnswer,
+  TurnUsage,
+} from '../../types.js';
 import { turnFailureReason } from '../agent.js';
 import type {
   ConversationRecord,
@@ -71,6 +79,8 @@ export const TOPIC_EVENT_TYPES = {
   controlChanged: 'topic.control.changed',
   sessionReset: 'topic.session.reset',
   visibilityChanged: 'topic.visibility.changed',
+  permissionWaiting: 'topic.permission.waiting',
+  permissionResolved: 'topic.permission.resolved',
 } as const;
 
 export const PLUGIN_TOPIC_CONFIRM_PREFIX = 'ptp:' as const;
@@ -79,6 +89,55 @@ export const DEFAULT_HUMAN_VISIBILITY_HOLD_MS = 10 * 60 * 1_000;
 const MAX_PENDING_INBOUND_PER_TOPIC = 100;
 const MAX_TURNS_PER_TOPIC = 50;
 const PROMPT_PREVIEW_CHARS = 400;
+const PERMISSION_SUMMARY_MAX_CHARS = 120;
+
+export type TopicPermissionOutcome = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'unavailable';
+export type TopicPermissionScope = 'once' | 'always';
+
+export interface TopicPermissionPending {
+  readonly requestId: string;
+  readonly topicId: ConversationId;
+  readonly turnId?: string;
+  readonly agentId: string;
+  readonly summary: string;
+  readonly askedAt: number;
+  readonly expiresAt?: number;
+}
+
+export interface TopicPermissionResolution {
+  readonly requestId: string;
+  readonly topicId: ConversationId;
+  readonly turnId?: string;
+  readonly agentId: string;
+  readonly summary: string;
+  readonly outcome: TopicPermissionOutcome;
+  readonly scope?: TopicPermissionScope;
+  readonly askedAt: number;
+  readonly resolvedAt: number;
+  readonly waitedMs?: number;
+  readonly reason?: string;
+}
+
+const PERMISSION_SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/-----BEGIN [^-]+-----[\s\S]*/gi, '[redacted]'],
+  [/\b(Bearer|Basic|Token)\s+[^\s"'`]+/gi, '$1 ***'],
+  [/\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api[_-]?key|auth|credential)[A-Za-z0-9_.-]*)\s*([:=])\s*[^\s"'`,;)]+/gi, '$1$2***'],
+  [/\b(?:sk|pk|ghp|gho|ghu|ghs|ghr|xox[baprs]|AIza)[A-Za-z0-9_-]{8,}\b/g, '***'],
+];
+
+/** Redact and bound a permission request title for read-only plugin events; never carry raw detail/diffs. */
+export function sanitizePermissionSummary(raw: string | undefined): string {
+  let text = secrets.redact(raw ?? '');
+  for (const [pattern, mask] of PERMISSION_SECRET_PATTERNS) {
+    text = text.replace(pattern, mask);
+  }
+  text = text.replace(/\s+/g, ' ').trim();
+  if (!text) return 'tool permission request';
+  if (text.length > PERMISSION_SUMMARY_MAX_CHARS) {
+    return `${text.slice(0, PERMISSION_SUMMARY_MAX_CHARS - 1).trimEnd()}…`;
+  }
+  return text;
+}
 
 export type PluginTurnStatus = 'running' | 'done' | 'failed' | 'stopped';
 export type PluginTurnSource = 'user' | 'plugin';
@@ -106,6 +165,7 @@ export interface PluginTopicSummary {
   readonly generation: number;
   readonly createdAt: number;
   readonly tools?: readonly string[];
+  readonly pendingPermission?: TopicPermissionPending;
 }
 
 export interface PendingInboundItem {
@@ -543,6 +603,63 @@ function formatConfirmCard(req: WorkSessionLaunchRequest): string {
   return lines.join('\n');
 }
 
+function optionalRecordTopicFields(
+  record: ConversationRecord
+): Partial<PluginTopicSummary> {
+  return {
+    ...(record.lane ? { platform: record.lane.platform, channel: record.lane.channel } : {}),
+    ...(record.lane?.thread ? { thread: record.lane.thread } : {}),
+    ...(record.title ? { title: record.title } : {}),
+    ...(record.cwd ? { cwd: record.cwd } : {}),
+    ...(record.model ? { model: record.model } : {}),
+    ...(record.effort ? { effort: record.effort } : {}),
+  };
+}
+
+function optionalManagedTopicFields(
+  managed: ManagedTopicRecord,
+  pausedBy: ManagedTopicControlActor | undefined,
+  pendingPermission: TopicPermissionPending | undefined
+): Partial<PluginTopicSummary> {
+  return {
+    ...(managed.parentTopicId ? { parentTopicId: managed.parentTopicId } : {}),
+    ...(managed.pinned ? { pinned: true } : {}),
+    ...(pausedBy ? { pausedBy } : {}),
+    ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
+    ...(pendingPermission ? { pendingPermission } : {}),
+  };
+}
+
+function buildPermissionResolution(input: {
+  topicId: ConversationId;
+  requestId: string;
+  record: ConversationRecord;
+  current: TopicPermissionPending | undefined;
+  activeTurnId: string | undefined;
+  request: AgentPermissionRequest;
+  answer: PermissionAnswer;
+  resolvedAt: number;
+}): TopicPermissionResolution {
+  const { topicId, requestId, record, current, activeTurnId, request, answer, resolvedAt } = input;
+  const askedAt = current?.askedAt ?? resolvedAt;
+  const turnId = current?.turnId ?? activeTurnId;
+  const summary = current?.summary ?? sanitizePermissionSummary(request.title);
+  const mapped = mapPermissionAnswer(request, answer);
+  return {
+    requestId,
+    topicId,
+    ...(turnId ? { turnId } : {}),
+    agentId: current?.agentId ?? record.agent,
+    summary,
+    outcome: mapped.outcome,
+    ...(mapped.scope ? { scope: mapped.scope } : {}),
+    askedAt,
+    resolvedAt,
+    ...(mapped.waitedMs !== undefined ? { waitedMs: mapped.waitedMs } : {}),
+    ...(mapped.reason ? { reason: mapped.reason } : {}),
+  };
+}
+
 export class PluginTopicManager {
   private readonly clock: PluginTopicClock;
   private readonly confirmTimeoutMs: number;
@@ -550,6 +667,7 @@ export class PluginTopicManager {
   private readonly pendingInbounds = new Map<ConversationId, PendingInboundItem[]>();
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
+  private readonly pendingPermissionByTopic = new Map<ConversationId, TopicPermissionPending>();
   private readonly controlListeners = new Set<() => void>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
   private readonly unsubGrantRevoked: (() => void) | undefined;
@@ -607,28 +725,21 @@ export class PluginTopicManager {
     const managed = record.managed!;
     const controlStatus = controlStatusOf(managed.control);
     const pausedBy = controlStatus === 'paused' ? managed.control?.pausedBy : undefined;
+    const pendingPermission = this.pendingPermissionByTopic.get(topicId);
     return {
       topicId,
       key: managed.key,
       role: managed.role,
       pluginId: managed.pluginId,
       agentId: record.agent,
-      ...(record.lane ? { platform: record.lane.platform, channel: record.lane.channel } : {}),
-      ...(record.lane?.thread ? { thread: record.lane.thread } : {}),
-      ...(managed.parentTopicId ? { parentTopicId: managed.parentTopicId } : {}),
-      ...(record.title ? { title: record.title } : {}),
-      ...(record.cwd ? { cwd: record.cwd } : {}),
-      ...(record.model ? { model: record.model } : {}),
-      ...(record.effort ? { effort: record.effort } : {}),
-      ...(managed.pinned ? { pinned: true } : {}),
+      ...optionalRecordTopicFields(record),
+      ...optionalManagedTopicFields(managed, pausedBy, pendingPermission),
       visibility: managed.visibility ?? 'visible',
       busy: this.deps.isBusy?.(topicId) ?? this.activeTurnByTopic.has(topicId),
       controlStatus,
-      ...(pausedBy ? { pausedBy } : {}),
       pausedAll: this.pauseStore.isPaused(managed.pluginId),
       generation: record.generation ?? 0,
       createdAt: managed.createdAt,
-      ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
     };
   }
 
@@ -1160,6 +1271,7 @@ export class PluginTopicManager {
     }
     this.deps.store.setManagedTools(topicId, pluginId, []);
     this.deps.closeManagedSession(topicId);
+    this.pendingPermissionByTopic.delete(topicId);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.closed, { topicId });
     return { topicId, closed: true };
   }
@@ -1244,7 +1356,7 @@ export class PluginTopicManager {
     if (this.deps.hasActiveWork?.(topicId) || this.deps.isBusy?.(topicId) || this.activeTurnByTopic.has(topicId)) {
       deny('topic has active work and cannot be collapsed', { reason: 'topic_running' });
     }
-    if (this.deps.isWaitingForHuman?.(topicId)) {
+    if (this.pendingPermissionByTopic.has(topicId) || this.deps.isWaitingForHuman?.(topicId)) {
       deny('topic is waiting for human input and cannot be collapsed', { reason: 'waiting_human' });
     }
     const latest = this.latestTurnFor(topicId);
@@ -1761,6 +1873,7 @@ export class PluginTopicManager {
       this.recordTurn(topicId, active);
     }
     this.activeTurnByTopic.delete(topicId);
+    this.pendingPermissionByTopic.delete(topicId);
     active.endedAt = this.clock.now();
     if (end.turn !== undefined) active.turnSeq = end.turn;
 
@@ -1785,6 +1898,63 @@ export class PluginTopicManager {
     }
 
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.turnEnded, toPublicTurn(active));
+  }
+
+  /**
+   * Read-only hook called when a managed topic is about to ask a human for tool permission
+   * (Security invariant #1: plugins only observe, never approve or see raw request detail/secrets).
+   */
+  onPermissionWaiting(
+    topicId: ConversationId,
+    request: AgentPermissionRequest,
+    timeoutMs?: number
+  ): string | undefined {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed) return undefined;
+    if (ignoresLateEvents(record.managed.control)) return undefined;
+    const askedAt = this.clock.now();
+    const turnId = this.activeTurnByTopic.get(topicId)?.turnId;
+    const pending: TopicPermissionPending = {
+      requestId: `perm-${randomUUID().slice(0, 12)}`,
+      topicId,
+      ...(turnId ? { turnId } : {}),
+      agentId: record.agent,
+      summary: sanitizePermissionSummary(request.title),
+      askedAt,
+      ...(timeoutMs !== undefined && timeoutMs > 0 ? { expiresAt: askedAt + timeoutMs } : {}),
+    };
+    this.pendingPermissionByTopic.set(topicId, pending);
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.permissionWaiting, pending);
+    return pending.requestId;
+  }
+
+  /** Read-only hook called when a pending human permission prompt reaches a decision or expires. */
+  onPermissionResolved(
+    topicId: ConversationId,
+    requestId: string,
+    request: AgentPermissionRequest,
+    answer: PermissionAnswer
+  ): void {
+    const current = this.pendingPermissionByTopic.get(topicId);
+    if (current?.requestId === requestId) {
+      this.pendingPermissionByTopic.delete(topicId);
+    }
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed) return;
+    if (ignoresLateEvents(record.managed.control)) return;
+
+    const resolvedAt = this.clock.now();
+    const payload = buildPermissionResolution({
+      topicId,
+      requestId,
+      record,
+      current,
+      activeTurnId: this.activeTurnByTopic.get(topicId)?.turnId,
+      request,
+      answer,
+      resolvedAt,
+    });
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.permissionResolved, payload);
   }
 
   private recordTurn(topicId: ConversationId, turn: PluginTurnRecord): void {
@@ -1834,6 +2004,7 @@ export class PluginTopicManager {
       }
     }
     this.confirmations.clear();
+    this.pendingPermissionByTopic.clear();
   }
 
   private async maybeAuthorizeWorkSend(
@@ -1874,6 +2045,31 @@ export class PluginTopicManager {
         this.confirmations.delete(id);
         pending.resolve(false);
       }
+    }
+  }
+}
+
+function mapPermissionAnswer(
+  request: AgentPermissionRequest,
+  answer: PermissionAnswer
+): { outcome: TopicPermissionOutcome; scope?: TopicPermissionScope; waitedMs?: number; reason?: string } {
+  switch (answer.kind) {
+    case 'selected': {
+      const picked = request.options.find((o) => o.optionId === answer.optionId);
+      if (picked?.allows === true) {
+        return { outcome: 'approved', scope: picked.always ? 'always' : 'once' };
+      }
+      return { outcome: 'denied' };
+    }
+    case 'unanswered':
+      return { outcome: 'timeout', waitedMs: answer.waitedMs };
+    case 'unavailable':
+      return { outcome: 'unavailable', reason: sanitizePermissionSummary(answer.why) };
+    case 'cancelled':
+      return { outcome: 'cancelled' };
+    default: {
+      const _exhaustive: never = answer;
+      throw new Error(`unknown permission answer: ${JSON.stringify(_exhaustive)}`);
     }
   }
 }

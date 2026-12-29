@@ -145,5 +145,6 @@ export interface WebviewClient<
 
   close(): void;
   openSettings(): void;
+  openTopic(topicId: string): void;
   dispose(): void;
 }

@@ -28,6 +28,8 @@ export const TOPIC_EVENT_TYPES = {
   controlChanged: 'topic.control.changed',
   sessionReset: 'topic.session.reset',
   visibilityChanged: 'topic.visibility.changed',
+  permissionWaiting: 'topic.permission.waiting',
+  permissionResolved: 'topic.permission.resolved',
 } as const;
 
 export type ManagedTopicRole = 'primary' | 'work';
@@ -37,6 +39,32 @@ export type TopicTurnSource = 'user' | 'plugin';
 export type TopicControlStatus = 'active' | 'paused' | 'taken_over' | 'terminated';
 export type TopicControlAction = 'pause' | 'resume' | 'takeover' | 'handback' | 'terminate';
 export type TopicControlActor = 'human' | 'plugin';
+export type TopicPermissionOutcome = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'unavailable';
+export type TopicPermissionScope = 'once' | 'always';
+
+export interface TopicPermissionPending {
+  readonly requestId: string;
+  readonly topicId: string;
+  readonly turnId?: string;
+  readonly agentId: string;
+  readonly summary: string;
+  readonly askedAt: number;
+  readonly expiresAt?: number;
+}
+
+export interface TopicPermissionResolution {
+  readonly requestId: string;
+  readonly topicId: string;
+  readonly turnId?: string;
+  readonly agentId: string;
+  readonly summary: string;
+  readonly outcome: TopicPermissionOutcome;
+  readonly scope?: TopicPermissionScope;
+  readonly askedAt: number;
+  readonly resolvedAt: number;
+  readonly waitedMs?: number;
+  readonly reason?: string;
+}
 
 export interface TopicSummary {
   readonly topicId: string;
@@ -61,6 +89,7 @@ export interface TopicSummary {
   readonly pausedAll?: boolean;
   readonly generation?: number;
   readonly createdAt: number;
+  readonly pendingPermission?: TopicPermissionPending;
 }
 
 export interface TopicInboundMessage {

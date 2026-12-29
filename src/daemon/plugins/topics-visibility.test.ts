@@ -385,4 +385,53 @@ describe('topics.set-visibility (G2)', () => {
 
     expectHumanActive();
   });
+
+  it('rejects collapsing a work session waiting for permission approval (C7c)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-vis-'));
+    const rig = makeRig(dir);
+    cleanups.push(() => {
+      rig.cleanup();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const primary = await rig.manager.ensureTopic('plugin-a', {
+      key: 'main',
+      agentId: 'assistant',
+      title: 'Primary',
+    });
+    const work = await rig.manager.openWorkSession('plugin-a', {
+      key: 'work-perm',
+      agentId: 'worker',
+      parentTopicId: primary.topic.topicId,
+      title: 'Work Perm',
+    });
+    const topicId = work.topic.topicId;
+
+    const req = {
+      title: 'Bash: npm run build',
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' as const },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' as const },
+      ],
+    };
+    const requestId = rig.manager.onPermissionWaiting(topicId, req, 60_000);
+    expect(requestId).toBeDefined();
+
+    let caught: unknown;
+    try {
+      rig.manager.setTopicVisibility('plugin-a', { topicId, visibility: 'collapsed' });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(PluginRpcError);
+    expect(((caught as PluginRpcError).data as { reason?: string })?.reason).toBe('waiting_human');
+
+    rig.manager.onPermissionResolved(topicId, requestId!, req, {
+      kind: 'selected',
+      optionId: 'allow-once',
+    });
+    const collapsed = rig.manager.setTopicVisibility('plugin-a', { topicId, visibility: 'collapsed' });
+    expect(collapsed.visibility).toBe('collapsed');
+    expect(collapsed.changed).toBe(true);
+  });
 });

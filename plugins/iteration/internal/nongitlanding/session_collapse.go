@@ -241,6 +241,9 @@ func (m *Manager) evaluateExemptionLocked(
 			case gatewayplugin.TopicControlStatusPaused:
 				return store.SessionCollapseExemptWaitingHuman
 			}
+			if got.Topic.PendingPermission != nil {
+				return store.SessionCollapseExemptWaitingHuman
+			}
 		}
 	}
 	return ""

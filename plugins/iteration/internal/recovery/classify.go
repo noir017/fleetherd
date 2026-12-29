@@ -85,6 +85,24 @@ func Classify(sig FailureSignal) Classification {
 		}
 	}
 
+	// Permission denials/timeouts are human decisions, never transient errors or agent failures.
+	if reason == "permission_denied" || reason == "permission_timeout" ||
+		reason == "permission_unavailable" || reason == "permission_interrupted" ||
+		reason == "waiting_permission" ||
+		strings.Contains(errLower, "permission_denied") ||
+		strings.Contains(errLower, "permission_timeout") ||
+		strings.Contains(errLower, "declined automatically") {
+		r := reason
+		if r == "" {
+			r = "permission_declined"
+		}
+		return Classification{
+			Class:       ClassPermanent,
+			Reason:      r,
+			SafeToRetry: false,
+		}
+	}
+
 	effectiveRisk := sig.ExternalEffectRisk
 	if effectiveRisk < EffectExternalIrreversible && containsAny(actionLower, irreversibleActionHints) {
 		effectiveRisk = EffectExternalIrreversible

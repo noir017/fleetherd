@@ -330,6 +330,96 @@
   "services": {
     "provides": [
       {
+        "id": "iteration.supervision",
+        "version": "1.0.0",
+        "title": "Iteration Supervision & Collaboration",
+        "actions": [
+          {
+            "id": "anomalies.get",
+            "title": "Query iteration anomalies and pending decisions",
+            "effect": false
+          },
+          {
+            "id": "dependencies.update",
+            "title": "Update task dependencies",
+            "effect": true
+          },
+          {
+            "id": "draft.create",
+            "title": "Create draft iteration",
+            "effect": true
+          },
+          {
+            "id": "iteration.pause",
+            "title": "Pause authorized iteration",
+            "effect": true
+          },
+          {
+            "id": "iteration.resume",
+            "title": "Resume plugin-paused iteration",
+            "effect": true
+          },
+          {
+            "id": "iterations.list",
+            "title": "List visible iterations",
+            "effect": false
+          },
+          {
+            "id": "progress.get",
+            "title": "Query iteration progress",
+            "effect": false
+          },
+          {
+            "id": "results.get",
+            "title": "Query iteration results and artifacts",
+            "effect": false
+          },
+          {
+            "id": "suggestion.submit",
+            "title": "Submit advisory suggestion",
+            "effect": true
+          },
+          {
+            "id": "task.add",
+            "title": "Add task to iteration",
+            "effect": true
+          },
+          {
+            "id": "task.reassign",
+            "title": "Reassign task to approved worker",
+            "effect": true
+          },
+          {
+            "id": "task.retry",
+            "title": "Retry failed or blocked task",
+            "effect": true
+          },
+          {
+            "id": "tasks.reorder",
+            "title": "Reorder iteration task priorities",
+            "effect": true
+          }
+        ],
+        "events": [
+          {
+            "id": "completed",
+            "title": "Iteration completed or terminated"
+          },
+          {
+            "id": "decision.needed",
+            "title": "Human decision needed"
+          },
+          {
+            "id": "stalled",
+            "title": "Iteration stalled with no progress"
+          },
+          {
+            "id": "status.changed",
+            "title": "Iteration status changed"
+          }
+        ]
+      },
+      {
         "id": "iteration.tasks",
         "version": "1.0.0",
         "title": "Iteration Task Delivery",

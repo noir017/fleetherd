@@ -33,7 +33,9 @@ const (
 	EventTopicClosed      = "topic.closed"
 	EventTopicControlChanged = "topic.control.changed"
 	EventTopicSessionReset   = "topic.session.reset"
-	EventTopicVisibilityChanged = "topic.visibility.changed"
+	EventTopicVisibilityChanged  = "topic.visibility.changed"
+	EventTopicPermissionWaiting  = "topic.permission.waiting"
+	EventTopicPermissionResolved = "topic.permission.resolved"
 )
 
 // ManagedTopicRole distinguishes a plugin's primary topic from its work sessions.
@@ -53,6 +55,52 @@ const (
 	TopicTurnStatusFailed  TopicTurnStatus = "failed"
 	TopicTurnStatusStopped TopicTurnStatus = "stopped"
 )
+
+
+// TopicPermissionOutcome describes how a human tool-permission prompt settled.
+type TopicPermissionOutcome string
+
+const (
+	TopicPermissionOutcomeApproved    TopicPermissionOutcome = "approved"
+	TopicPermissionOutcomeDenied      TopicPermissionOutcome = "denied"
+	TopicPermissionOutcomeTimeout     TopicPermissionOutcome = "timeout"
+	TopicPermissionOutcomeCancelled   TopicPermissionOutcome = "cancelled"
+	TopicPermissionOutcomeUnavailable TopicPermissionOutcome = "unavailable"
+)
+
+// TopicPermissionScope describes whether an approval applies once or for subsequent matching calls.
+type TopicPermissionScope string
+
+const (
+	TopicPermissionScopeOnce   TopicPermissionScope = "once"
+	TopicPermissionScopeAlways TopicPermissionScope = "always"
+)
+
+// TopicPermissionPending is the read-only payload emitted when a managed topic waits for human permission.
+type TopicPermissionPending struct {
+	RequestID string `json:"requestId"`
+	TopicID   string `json:"topicId"`
+	TurnID    string `json:"turnId,omitempty"`
+	AgentID   string `json:"agentId"`
+	Summary   string `json:"summary"`
+	AskedAt   int64  `json:"askedAt"`
+	ExpiresAt int64  `json:"expiresAt,omitempty"`
+}
+
+// TopicPermissionResolution is the read-only payload emitted when a pending permission prompt settles.
+type TopicPermissionResolution struct {
+	RequestID  string                 `json:"requestId"`
+	TopicID    string                 `json:"topicId"`
+	TurnID     string                 `json:"turnId,omitempty"`
+	AgentID    string                 `json:"agentId"`
+	Summary    string                 `json:"summary"`
+	Outcome    TopicPermissionOutcome `json:"outcome"`
+	Scope      TopicPermissionScope   `json:"scope,omitempty"`
+	AskedAt    int64                  `json:"askedAt"`
+	ResolvedAt int64                  `json:"resolvedAt"`
+	WaitedMs   int64                  `json:"waitedMs,omitempty"`
+	Reason     string                 `json:"reason,omitempty"`
+}
 
 // TopicSummary describes a plugin-owned managed topic or work session.
 type TopicSummary struct {
@@ -78,6 +126,7 @@ type TopicSummary struct {
 	PausedAll     bool               `json:"pausedAll,omitempty"`
 	Generation    int                `json:"generation,omitempty"`
 	CreatedAt     int64            `json:"createdAt"`
+	PendingPermission *TopicPermissionPending `json:"pendingPermission,omitempty"`
 }
 
 // TopicInboundMessage is an inbound user message recorded on a managed primary topic.
