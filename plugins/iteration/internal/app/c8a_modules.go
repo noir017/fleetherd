@@ -152,6 +152,7 @@ func (a *App) handleWorkspacePolicySet(ctx context.Context, raw json.RawMessage)
 	if err != nil {
 		return nil, mapC8aError(err)
 	}
+	a.triggerAutoWake(pol.IterationID, "workspace_policy_set")
 	return pol, nil
 }
 

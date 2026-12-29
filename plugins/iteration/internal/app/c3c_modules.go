@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -22,6 +24,7 @@ func init() {
 }
 
 func registerC3cModules(r *Registry, a *App) {
+	r.UseCapabilities(gatewayplugin.CapabilityGrantsScope)
 	r.Register("iteration.scheduler.config.set", a.handleSchedulerConfigSet)
 	r.Register("iteration.scheduler.config.get", a.handleSchedulerConfigGet)
 	r.Register("iteration.scheduler.wake", a.handleSchedulerWake)
@@ -31,6 +34,12 @@ func registerC3cModules(r *Registry, a *App) {
 	r.Register("iteration.scheduler.lease.renew", a.handleSchedulerLeaseRenew)
 	r.Register("iteration.scheduler.lease.release", a.handleSchedulerLeaseRelease)
 	r.Register("iteration.scheduler.lease.get", a.handleSchedulerLeaseGet)
+	r.RegisterEventSource(
+		"gateway.grants",
+		gatewayplugin.CapabilityEventsSubscribe,
+		gatewayplugin.CapabilityGrantsScope,
+	)
+	r.RegisterEventHandler("c3c.scheduler.grants", "gateway.grants", OrderEventPrimary, a.handleC3cGrantEvent)
 	r.RegisterStartup("c3c.scheduler.recover", OrderStartupRecover, func(ctx context.Context, p *gatewayplugin.Plugin) error {
 		if !p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) || !p.HasCapability(gatewayplugin.CapabilityTopicsManage) {
 			return nil
@@ -42,6 +51,127 @@ func registerC3cModules(r *Registry, a *App) {
 		_, err = mgr.Recover(ctx)
 		return err
 	})
+	r.RegisterShutdown("c3c.autowake.stop", OrderShutdownStopBG, a.stopAutoWake)
+}
+
+type autoWakeRunner struct {
+	mu     sync.Mutex
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	closed bool
+}
+
+func (a *App) autoWakeRunner() *autoWakeRunner {
+	if v, ok := a.service("c3c.autowake"); ok {
+		return v.(*autoWakeRunner)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &autoWakeRunner{ctx: ctx, cancel: cancel}
+	return a.setService("c3c.autowake", r).(*autoWakeRunner)
+}
+
+func (a *App) stopAutoWake(_ context.Context) error {
+	v, ok := a.service("c3c.autowake")
+	if !ok {
+		return nil
+	}
+	r := v.(*autoWakeRunner)
+	r.mu.Lock()
+	r.closed = true
+	cancel := r.cancel
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	r.wg.Wait()
+	return nil
+}
+
+// triggerAutoWake wakes an iteration after any state mutation that can transition it
+// from blocked to dispatchable (config, policy, plan approval, grant, limits, recovery).
+func (a *App) triggerAutoWake(iterationID, reason string) {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" {
+		return
+	}
+	if _, err := a.TopicsClient(); err != nil {
+		return
+	}
+	run := func(ctx context.Context) {
+		mgr, err := a.SchedulerManager()
+		if err != nil {
+			return
+		}
+		if _, err := mgr.Wake(ctx, scheduler.WakeRequest{
+			IterationID: iterID,
+			Reason:      reason,
+		}); err != nil && ctx.Err() == nil {
+			_, _ = fmt.Fprintf(a.logger, "[iteration] auto-wake (%s, reason=%s) failed: %v\n", iterID, reason, err)
+		}
+	}
+	// When running under a live gateway plugin, wake asynchronously so config/approval RPCs
+	// return immediately and never block on topics.open I/O.
+	if a.Plugin() != nil {
+		runner := a.autoWakeRunner()
+		runner.mu.Lock()
+		if runner.closed {
+			runner.mu.Unlock()
+			return
+		}
+		baseCtx := runner.ctx
+		runner.wg.Add(1)
+		runner.mu.Unlock()
+		go func() {
+			defer runner.wg.Done()
+			wakeCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+			defer cancel()
+			run(wakeCtx)
+		}()
+		return
+	}
+	wakeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run(wakeCtx)
+}
+
+// triggerAutoWakeAllRunning wakes all currently running iterations (e.g., after an agent
+// recovers health/quota or a scope grant is approved without a specific scopeId).
+func (a *App) triggerAutoWakeAllRunning(reason string) {
+	st, err := a.Store()
+	if err != nil {
+		return
+	}
+	iterIDs, err := st.ListIterationIDsByStatus(context.Background(), domain.IterationRunning)
+	if err != nil {
+		return
+	}
+	for _, id := range iterIDs {
+		a.triggerAutoWake(id, reason)
+	}
+}
+
+func (a *App) handleC3cGrantEvent(_ context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
+	if ev.Type != "grant.approved" {
+		return false, nil
+	}
+	var payload struct {
+		ScopeID string `json:"scopeId"`
+		Grant   struct {
+			ScopeID string `json:"scopeId"`
+		} `json:"grant"`
+	}
+	_ = json.Unmarshal(ev.Data, &payload)
+	scopeID := strings.TrimSpace(payload.ScopeID)
+	if scopeID == "" {
+		scopeID = strings.TrimSpace(payload.Grant.ScopeID)
+	}
+	if scopeID != "" {
+		a.triggerAutoWake(scopeID, "grant_approved")
+	} else {
+		a.triggerAutoWakeAllRunning("grant_approved")
+	}
+	return true, nil
 }
 
 func mapC3cError(err error) error {
@@ -85,6 +215,19 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 	if wm, wmErr := a.WorkspaceModeManager(); wmErr == nil {
 		mgr.RegisterGate(wm.BuildSharedDirGate())
 	}
+	mgr.RegisterGate(scheduler.NewGateFunc("dispatch_config", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+		if gctx.Task != nil {
+			return scheduler.AllowDecision(), nil
+		}
+		_, hasCfg, cfgErr := st.GetDispatchConfig(ctx, gctx.Iteration.ID)
+		if cfgErr != nil {
+			return scheduler.GateDecision{}, cfgErr
+		}
+		if !hasCfg {
+			return scheduler.DenyIteration("dispatch_config_missing", "dispatch config is not configured yet"), nil
+		}
+		return scheduler.AllowDecision(), nil
+	}))
 	return a.setService("c3c.sched", mgr).(*scheduler.Manager), nil
 }
 
@@ -131,6 +274,7 @@ func (a *App) handleSchedulerConfigSet(ctx context.Context, raw json.RawMessage)
 	if err != nil {
 		return nil, mapC3cError(err)
 	}
+	a.triggerAutoWake(res.IterationID, "dispatch_config_set")
 	return res, nil
 }
 

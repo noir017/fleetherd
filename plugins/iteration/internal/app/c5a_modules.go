@@ -342,6 +342,9 @@ func (a *App) handleRecoveryTick(ctx context.Context, raw json.RawMessage) (any,
 	if err != nil {
 		return nil, mapC5aError(err)
 	}
+	if len(res.ResumedTasks) > 0 || res.ProbeChecksRun > 0 {
+		a.triggerAutoWake(req.IterationID, "recovery_tick")
+	}
 	return res, nil
 }
 
@@ -391,6 +394,9 @@ func (a *App) handleRecoveryHealthRecord(ctx context.Context, raw json.RawMessag
 	rec, err := mgr.RecordAgentHealth(ctx, req)
 	if err != nil {
 		return nil, mapC5aError(err)
+	}
+	if roles.AgentStatus(rec.Status) == roles.AgentAvailable {
+		a.triggerAutoWakeAllRunning("agent_health_recovered")
 	}
 	return rec, nil
 }

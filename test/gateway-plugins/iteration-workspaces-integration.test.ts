@@ -214,17 +214,18 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
     });
     await approvePlan(h, iterationId);
 
-    // First wake: even with maxConcurrency=2 and 2 ready tasks, shared_dir serializes to 1 active task.
-    const wake1 = await h.callIteration<WakeResultView>(
-      'iteration.scheduler.wake',
-      {
-        iterationId,
-        reason: 'initial_shared_wake',
+    // approvePlan auto-wakes: even with maxConcurrency=2 and 2 ready tasks, shared_dir serializes to 1 active task (S1).
+    await waitFor(
+      async () => {
+        const s1 = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'S1',
+          attemptNo: 1,
+        }).catch(() => undefined);
+        return s1?.state === 'running' || s1?.state === 'opening' ? s1 : false;
       },
-      30_000
+      { timeoutMs: 15_000, intervalMs: 50, label: 'S1 auto-dispatched after approvePlan' }
     );
-    expect(wake1.dispatched).toHaveLength(1);
-    expect(wake1.dispatched?.[0]?.claim.taskId).toBe('S1');
 
     // Second wake while S1 is still running is blocked by shared_dir_serial_busy.
     const wakeWhileBusy = await h.callIteration<WakeResultView>('iteration.scheduler.wake', {
@@ -402,13 +403,7 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
       approvedAgents: ['worker-a'],
     });
 
-    // Single wake dispatches BOTH I1 and I2 in parallel.
-    const wake1 = await h.callIteration<WakeResultView>('iteration.scheduler.wake', {
-      iterationId,
-      reason: 'parallel_isolated_wake',
-    });
-    expect(wake1.dispatched).toHaveLength(2);
-
+    // config.set after approvePlan auto-wakes and dispatches BOTH I1 and I2 in parallel (no manual wake needed).
     await waitFor(
       async () => {
         const s1 = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
@@ -514,5 +509,101 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
       { host: 'local', dirPath: ws2.workDirAbs }
     );
     expect(ownerI2.owners.some((o) => o.iterationId === iterationId && o.taskId === 'I2')).toBe(true);
+  });
+
+  it('I18 reverse order: config.set before approvePlan also auto-wakes and dispatches parallel isolated tasks', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a'],
+      initialScenario: {
+        rules: [
+          {
+            id: 'r1-submit',
+            promptIncludes: 'Task: R1',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'R1 done',
+              writeFiles: { 'outputs/report.txt': 'reverse-R1\n' },
+              artifacts: [{ kind: 'file', title: 'R1 Report', relPath: 'outputs/report.txt' }],
+            },
+          },
+          {
+            id: 'r2-submit',
+            promptIncludes: 'Task: R2',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'R2 done',
+              writeFiles: { 'outputs/report.txt': 'reverse-R2\n' },
+              artifacts: [{ kind: 'file', title: 'R2 Report', relPath: 'outputs/report.txt' }],
+            },
+          },
+        ],
+      },
+    });
+
+    const iterationId = 'iter-c8a-isolated-reverse';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'Isolated directory reverse order',
+      direction: 'Configure policy and scheduler first, then approvePlan auto-wakes R1 and R2',
+      maxConcurrency: 2,
+      tasks: [
+        { id: 'R1', title: 'Reverse isolated task 1', description: 'Produce outputs/report.txt' },
+        { id: 'R2', title: 'Reverse isolated task 2', description: 'Produce outputs/report.txt' },
+      ],
+    });
+    seedWorkerRole(h.iterationDbPath, iterationId, 'worker-a');
+
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [h.workDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+    });
+    const cardsAfterGrant = h.platform().cards.length;
+
+    await h.callIteration('iteration.workspace.policy.set', {
+      iterationId,
+      mode: 'isolated_dir',
+      host: 'local',
+      baseRoot: h.workDir,
+      actor: 'human:owner-1',
+    });
+    await h.callIteration('iteration.scheduler.config.set', {
+      iterationId,
+      host: 'local',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+      approvedAgents: ['worker-a'],
+    });
+    // Plan is not approved yet, so 0 tasks dispatched so far.
+    const beforeApprove = await h.callIteration<{ sessions?: readonly AttemptSessionView[] }>(
+      'iteration.execution.list',
+      { iterationId }
+    );
+    expect(beforeApprove.sessions ?? []).toHaveLength(0);
+
+    // Approving plan auto-wakes and dispatches BOTH R1 and R2 without manual wake.
+    await approvePlan(h, iterationId);
+    await waitFor(
+      async () => {
+        const s1 = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'R1',
+          attemptNo: 1,
+        }).catch(() => undefined);
+        const s2 = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'R2',
+          attemptNo: 1,
+        }).catch(() => undefined);
+        return s1?.state === 'succeeded' && s2?.state === 'succeeded';
+      },
+      { timeoutMs: 25_000, intervalMs: 100, label: 'R1 and R2 auto-dispatched and succeeded after approvePlan' }
+    );
+    expect(h.platform().cards.length).toBe(cardsAfterGrant);
   });
 });
