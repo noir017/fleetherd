@@ -38,6 +38,8 @@ var (
 	ErrSessionClosed             = errors.New("verification: verification session is closed or controlled by a human")
 	ErrTopicsUnavailable         = errors.New("verification: gateway topics client is unavailable")
 	ErrNoReviewerAvailable       = errors.New("verification: no reviewer candidate available")
+	// ErrNoSlot means as many reviewers are at work as the person allows. The task stays in verifying and is asked for again.
+	ErrNoSlot = errors.New("verification: no free reviewer slot")
 )
 
 type PolicyAction string

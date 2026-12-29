@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -73,20 +74,13 @@ func (m *Manager) takeSlot(ctx context.Context, req execution.StartAttemptReques
 	for _, c := range active {
 		held = held || c.TaskID == req.TaskID
 	}
+	m.slotMu.Lock()
+	defer m.slotMu.Unlock()
 	if !held {
-		for _, g := range m.snapshotGates() {
-			if _, guards := g.(SlotGate); !guards {
-				continue
-			}
-			blocked, err := evalGates(ctx, []DispatchGate{g}, DispatchGateContext{
-				Iteration: it, ActiveClaims: len(active), Now: time.UnixMilli(m.store.NowMs()).UTC(),
-			})
-			if err != nil {
-				return store.DispatchClaim{}, err
-			}
-			if blocked != nil {
-				return store.DispatchClaim{}, ErrNoSlot
-			}
+		if blocked, err := m.slotGatesBlock(ctx, it, len(active)); err != nil {
+			return store.DispatchClaim{}, err
+		} else if blocked != nil {
+			return store.DispatchClaim{}, ErrNoSlot
 		}
 	}
 	claim, ok, err := m.store.TakeDispatchSlot(ctx, store.SlotRequest{
@@ -105,4 +99,17 @@ func (m *Manager) takeSlot(ctx context.Context, req execution.StartAttemptReques
 		return store.DispatchClaim{}, ErrNoSlot
 	}
 	return claim, nil
+}
+
+// slotGatesBlock asks the gates that guard every work session. The caller holds slotMu.
+func (m *Manager) slotGatesBlock(ctx context.Context, it domain.Iteration, active int) (*BlockedItem, error) {
+	var guards []DispatchGate
+	for _, g := range m.snapshotGates() {
+		if _, ok := g.(SlotGate); ok {
+			guards = append(guards, g)
+		}
+	}
+	return evalGates(ctx, guards, DispatchGateContext{
+		Iteration: it, ActiveClaims: active, Now: time.UnixMilli(m.store.NowMs()).UTC(),
+	})
 }
