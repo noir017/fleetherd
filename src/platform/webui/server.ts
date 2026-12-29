@@ -51,7 +51,12 @@ import type { InstructionsPanel, InstructionsTarget } from '../workbench.js';
 import { ASSET_FILE, loadAssets, type WebAssets } from './assets.js';
 import { SESSION_COOKIE, readCookie, sessionCookie, type WebAuth } from './auth.js';
 import { gatewayPluginRoutes } from './gateway-plugin-routes.js';
-import { gatewayPluginViewRoutes, servePluginViewDocument } from './gateway-plugin-view-routes.js';
+import {
+  gatewayPluginViewRoutes,
+  handlePluginViewStreamUpgrade,
+  PLUGIN_VIEW_STREAM_PATH_PREFIX,
+  servePluginViewDocument,
+} from './gateway-plugin-view-routes.js';
 import { gatewayPluginEntryRoutes } from './gateway-plugin-entry-routes.js';
 import { ICON_PNG, ICON_SVG, renderManifest } from './manifest.js';
 import { servePage, type BootPluginEntry, type PageAssets } from './page.js';
@@ -701,10 +706,6 @@ async function sessionIdentity(req: IncomingMessage, ctx: Ctx): Promise<string |
     return undefined;
   }
   return `sso:${result.who}`;
-}
-
-async function admitted(req: IncomingMessage, ctx: Ctx): Promise<boolean> {
-  return (await sessionIdentity(req, ctx)) !== undefined;
 }
 
 /**
@@ -2357,9 +2358,10 @@ function upgrade(req: IncomingMessage, socket: Socket, head: Buffer, ctx: Ctx): 
   // await a key fetch. A client that resets the connection inside that window would otherwise
   // throw ECONNRESET with nobody listening, i.e. straight to the daemon's uncaught handler.
   socket.on('error', () => socket.destroy());
-  // Nothing else here speaks WebSocket. Anything outside the terminal prefix is either a
-  // probe or a future route that has not thought about this gate yet; both get nothing.
-  if (!ctx.terminal.enabled || !url.pathname.startsWith('/term/')) return refuse(socket, 404, 'Not Found');
+  const isTerm = ctx.terminal.enabled && url.pathname.startsWith('/term/');
+  const isViewStream = url.pathname.startsWith(PLUGIN_VIEW_STREAM_PATH_PREFIX);
+  // Only the terminal proxy and gateway-plugin view streams speak WebSocket here.
+  if (!isTerm && !isViewStream) return refuse(socket, 404, 'Not Found');
   // A WebSocket handshake is not subject to the same-origin policy and carries cookies
   // regardless of `SameSite` — so for this one route the Origin check is not the second lock
   // it is elsewhere, it is the only one. A missing Origin is refused here for the same reason
@@ -2371,12 +2373,17 @@ function upgrade(req: IncomingMessage, socket: Socket, head: Buffer, ctx: Ctx): 
   // key fetch and this comparison is between two headers the caller sent anyway — it discloses
   // nothing and waiting on the provider to say no to it would be slower for no reason.
   if (!req.headers.origin || !sameOrigin(req)) return refuse(socket, 403, 'Forbidden');
-  void admitted(req, ctx).then(
-    (ok) => {
-      if (!ok) return refuse(socket, 401, 'Unauthorized');
+  void sessionIdentity(req, ctx).then(
+    (sessionKey) => {
+      if (!sessionKey) return refuse(socket, 401, 'Unauthorized');
       // Re-checked after the await: a socket the client gave up on in the meantime must not be
       // handed to ttyd, which would then hold a PTY open against a connection that is gone.
       if (socket.destroyed) return;
+      if (isViewStream) {
+        const streamId = url.pathname.slice(PLUGIN_VIEW_STREAM_PATH_PREFIX.length);
+        handlePluginViewStreamUpgrade(req, socket, head, streamId, sessionKey, ctx.room.gatewayPluginViews());
+        return;
+      }
       // Whether a topic exists is answered only to someone already admitted. It is a weak
       // secret — four random bytes, and not a capability anywhere — but before this gate it
       // was no secret at all: 400 here and 401 for an id that does not exist is an oracle a

@@ -11,16 +11,17 @@
   "capabilities": {
     "required": [],
     "optional": [
-      "workspace.files",
-      "workspace.exec",
-      "topics.manage",
+      "events.subscribe",
       "grants.scope",
-      "triggers.manage",
+      "operations.query",
       "services.provide",
       "sessions.actions",
-      "events.subscribe",
-      "operations.query",
-      "ui.views"
+      "topics.manage",
+      "triggers.manage",
+      "ui.cards",
+      "ui.views",
+      "workspace.exec",
+      "workspace.files"
     ]
   },
   "contributes": {
@@ -44,6 +45,18 @@
       {
         "id": "reviewer.submit_verdict",
         "title": "Submit iteration verification verdict"
+      },
+      {
+        "id": "manager.propose_plan",
+        "title": "Propose iteration plan changes (tasks, dependencies, acceptance criteria)"
+      },
+      {
+        "id": "manager.assess_goal",
+        "title": "Submit evidence-backed iteration goal achievement assessment"
+      },
+      {
+        "id": "manager.propose_exploration",
+        "title": "Propose bounded exploration tasks within direction and scope"
       }
     ],
     "tools": [
@@ -120,6 +133,95 @@
             }
           },
           "required": ["verdict", "summary"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "propose_plan",
+        "description": "Propose a complete set of iteration tasks, dependency edges, acceptance criteria, or requirement updates through plan review.",
+        "action": "manager.propose_plan",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "direction": {
+              "type": "string",
+              "description": "Optional updated iteration direction (always requires human confirmation)."
+            },
+            "tasksJson": {
+              "type": "string",
+              "description": "JSON array of tasks: [{\"id\":\"T1\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"priority\":10}]."
+            },
+            "edgesJson": {
+              "type": "string",
+              "description": "Optional JSON array of DAG edges: [{\"taskId\":\"T2\",\"dependsOnTaskId\":\"T1\"}]."
+            },
+            "cancelTaskIdsJson": {
+              "type": "string",
+              "description": "Optional JSON array of task IDs to cancel."
+            },
+            "scopeJson": {
+              "type": "string",
+              "description": "Optional JSON object of scope changes: {\"agents\":[],\"roots\":[],\"purposes\":[],\"commands\":[]}."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of the proposed plan changes."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "assess_goal",
+        "description": "Assess whether the iteration goal has been achieved. Claiming achieved=true requires verifiable evidence of accepted tasks or artifacts.",
+        "action": "manager.assess_goal",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "achieved": {
+              "type": "boolean",
+              "description": "True only when the goal is verified as achieved with concrete evidence."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of the goal assessment."
+            },
+            "evidenceJson": {
+              "type": "string",
+              "description": "JSON array of verifiable evidence items: [{\"kind\":\"task_accepted|artifact|verification|command|link\",\"taskId\":\"...\",\"artifactRef\":\"...\",\"command\":\"...\",\"exitCode\":0,\"summary\":\"...\"}]."
+            },
+            "missingCriteriaJson": {
+              "type": "string",
+              "description": "Optional JSON array of remaining unmet goal criteria when achieved is false."
+            }
+          },
+          "required": ["achieved", "summary"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "propose_exploration",
+        "description": "Propose up to the configured batch size of non-duplicate exploration tasks within the allowed direction and scope, or report noMoreWork=true.",
+        "action": "manager.propose_exploration",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "candidatesJson": {
+              "type": "string",
+              "description": "JSON array of candidate tasks: [{\"id\":\"...\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"scope\":\"...\",\"priority\":0,\"dedupKey\":\"...\",\"outOfScope\":false}]."
+            },
+            "noMoreWork": {
+              "type": "boolean",
+              "description": "Set to true when no worthwhile non-duplicate work remains in scope."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of the exploration pass."
+            }
+          },
           "additionalProperties": false
         }
       }

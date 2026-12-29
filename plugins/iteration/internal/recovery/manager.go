@@ -80,6 +80,14 @@ func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (
 	if req.Actor == "" {
 		req.Actor = "recovery"
 	}
+	if it, itErr := m.store.GetIteration(ctx, req.IterationID); itErr != nil {
+		return nil, itErr
+	} else if it.Status == domain.IterationTerminated {
+		return &HandleFailureResult{
+			Action:     "ignored_terminated",
+			TaskStatus: domain.TaskCancelled,
+		}, nil
+	}
 
 	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 	if err != nil {
@@ -535,6 +543,14 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 
 	if strings.TrimSpace(iterationID) == "" {
 		return nil, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
+	}
+	if it, itErr := m.store.GetIteration(ctx, iterationID); itErr != nil {
+		if errors.Is(itErr, domain.ErrNotFound) {
+			return &RecoveryTickResult{}, nil
+		}
+		return nil, itErr
+	} else if it.Status != domain.IterationRunning {
+		return &RecoveryTickResult{}, nil
 	}
 	now := m.now()
 	nowMs := now.UnixMilli()
