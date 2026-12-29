@@ -601,8 +601,8 @@ func (m *Manager) auditLocked(ctx context.Context, rec store.TaskRecoveryRecord,
 	})
 }
 
-// PersonGoesOn drops what recovery had planned for a task, because the person has it done again. An agent that was
-// signed out is asked again at once: they may just have signed it in. reviewOnly says that the work itself is done and
+// PersonGoesOn drops what recovery had planned for a task, because the person has it done again. Agents that rest are
+// asked again at once: the person may just have signed one in. Only a quota comes back by itself. reviewOnly says that the work itself is done and
 // only its verification failed.
 func (m *Manager) PersonGoesOn(ctx context.Context, iterationID, taskID string) (reviewOnly bool, err error) {
 	m.mu.Lock()
@@ -620,7 +620,7 @@ func (m *Manager) PersonGoesOn(ctx context.Context, iterationID, taskID string) 
 		return false, err
 	}
 	for _, h := range all {
-		if h.FailureCategory == string(ClassAgentSignedOut) {
+		if h.Status == string(roles.AgentUnavailable) {
 			if _, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{AgentID: h.AgentID, Status: string(roles.AgentAvailable), Reason: "asked_again_by_person"}); err != nil {
 				return false, err
 			}

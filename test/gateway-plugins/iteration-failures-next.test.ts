@@ -60,7 +60,6 @@ describe('what follows a failure', () => {
     git('config', '--unset', 'user.name');
     git('config', '--unset', 'user.email');
     git('config', 'user.useConfigOnly', 'true');
-    // Another commit on main, or the merge would be a fast-forward that needs no identity.
     await setupIteration(h, { iterationId: 'next-noid', tasks: T1, workers: ['worker-a'], reviewers: ['reviewer-a'] });
     await waitFor(() => row(h, 'next-noid')?.['wait_reason'] === 'waiting_human_environment', {
       timeoutMs: 30_000, label: 'left to the person', diagnose: () => JSON.stringify(row(h, 'next-noid')),
@@ -71,6 +70,20 @@ describe('what follows a failure', () => {
     await h.callIteration('iteration.acceptance.human.accept', { iterationId: 'next-noid', taskId: 'T1', actor: 'human:owner-1' });
     await h.waitForAllAccepted('next-noid', ['T1'], 20_000);
     expect(prompts(h, 'worker-a')).toHaveLength(1);
+  }, 90_000);
+
+  it('a landing that something held up is done again, and the work is not', async () => {
+    const h = await boot(['worker-a', 'reviewer-a'], [steps.done('T1'), steps.verdict('pass')]);
+    const lock = path.join(h.workDir, '.git', 'refs', 'heads', 'main.lock'); // another git at work on the branch
+    fs.writeFileSync(lock, '');
+    await setupIteration(h, { iterationId: 'next-land', tasks: T1, workers: ['worker-a'], reviewers: ['reviewer-a'] });
+    await waitFor(() => row(h, 'next-land')?.['wait_reason'] === 'transient_backoff_retry_1', {
+      timeoutMs: 30_000, label: 'the landing is put off', diagnose: () => JSON.stringify(row(h, 'next-land')),
+    });
+    fs.rmSync(lock);
+    await comeDue(h, 'next-land', 'T1', 'backoff_waiting');
+    await h.waitForAllAccepted('next-land', ['T1'], 20_000);
+    expect([row(h, 'next-land')?.['rework_count'], prompts(h, 'worker-a').length, prompts(h, 'reviewer-a').length]).toEqual([0, 1, 1]);
   }, 90_000);
 
   it('a rework in a directory of its own finds what is there, and its file is accepted', async () => {

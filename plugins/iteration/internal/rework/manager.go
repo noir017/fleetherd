@@ -1559,6 +1559,27 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	return report, nil
 }
 
+// ReconcileIteration does the same for one iteration while the plugin runs.
+func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) error {
+	if m.topics == nil {
+		return nil
+	}
+	active, err := m.store.ListActiveReworkInterventions(ctx)
+	if err != nil {
+		return err
+	}
+	var report ReconcileReport
+	for _, iv := range active {
+		if iv.IterationID == iterationID {
+			m.reconcileOne(ctx, iv, &report)
+		}
+	}
+	if report.Errors > 0 {
+		return fmt.Errorf("rework: a session of the main agent of %s could not be looked at", iterationID)
+	}
+	return nil
+}
+
 func (m *Manager) reconcileOne(ctx context.Context, iv store.ReworkIntervention, report *ReconcileReport) {
 	report.Checked++
 	opening, err := m.reconcileOneLocked(ctx, iv, report)

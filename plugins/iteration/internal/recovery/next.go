@@ -33,8 +33,9 @@ type Plan struct {
 var plans = map[FailureClass]Plan{
 	// The network, or a service that is down or overloaded.
 	ClassTransient: {Retries: 3, Handover: true, Benched: true, Last: LastWait},
-	// The agent's program failed or said something nobody here knows: maybe temporary, maybe not.
-	ClassAgentError: {Retries: 3, Handover: true, Last: LastManager},
+	// The agent's program failed or said something nobody here knows: maybe temporary, maybe not. After so many failures
+	// in a row the next job does not start with that agent either.
+	ClassAgentError: {Retries: 3, Handover: true, Benched: true, Last: LastManager},
 	// That session cannot go on (too long, lost, rejected as malformed).
 	ClassSessionBroken: {Retries: 2, Soon: true, Handover: true, Last: LastManager},
 	// Said it was done and never handed anything in, reminders included.

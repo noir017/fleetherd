@@ -29,6 +29,9 @@ func sweepSessions(ctx context.Context, a *App, it domain.Iteration) error {
 	if mgr, err := a.VerificationManager(); err == nil {
 		errs = append(errs, mgr.ReconcileIteration(ctx, it.ID))
 	}
+	if mgr, err := a.ReworkManager(); err == nil {
+		errs = append(errs, mgr.ReconcileIteration(ctx, it.ID))
+	}
 	if mgr, err := a.PlannerManager(); err == nil {
 		errs = append(errs, mgr.ReconcileIteration(ctx, it.ID))
 	}
