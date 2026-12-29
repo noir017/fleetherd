@@ -588,13 +588,15 @@ func (a *App) advanceAfterAttemptSucceeded(ctx context.Context, ev execution.Att
 		if err != nil || accMgr == nil {
 			return
 		}
-		if _, err := accMgr.ProcessTask(ctx, acceptance.ProcessRequest{
+		if res, err := accMgr.ProcessTask(ctx, acceptance.ProcessRequest{
 			IterationID: ev.IterationID,
 			TaskID:      ev.TaskID,
 			EventID:     fmt.Sprintf("auto-accept:%s:%s:a%d", ev.IterationID, ev.TaskID, ev.AttemptNo),
 		}); err != nil {
 			_, _ = fmt.Fprintf(a.logger, "[iteration] process acceptance after attempt (%s/%s#%d) failed: %v\n",
 				ev.IterationID, ev.TaskID, ev.AttemptNo, err)
+		} else if res != nil && res.WaitingHuman {
+			a.wakeSchedulerAfterAccept(ctx, ev.IterationID, ev.TaskID, "task_waiting_human")
 		}
 	}
 	if ev.State == store.SessionStateSucceeded {

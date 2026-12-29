@@ -19,6 +19,7 @@ const (
 	LandingStateAdvancing      LandingState = "advancing"
 	LandingStatePostRunning    LandingState = "post_running"
 	LandingStateLanded         LandingState = "landed"
+	LandingStateWaitingHuman   LandingState = "waiting_human"
 	LandingStateFailedConflict LandingState = "failed_conflict"
 	LandingStateFailedCheck    LandingState = "failed_check"
 	LandingStateFailedVerify   LandingState = "failed_verify"
@@ -28,7 +29,7 @@ const (
 
 func (s LandingState) IsTerminal() bool {
 	switch s {
-	case LandingStateLanded, LandingStateFailedConflict, LandingStateFailedCheck,
+	case LandingStateLanded, LandingStateWaitingHuman, LandingStateFailedConflict, LandingStateFailedCheck,
 		LandingStateFailedVerify, LandingStateFailedCAS, LandingStateFailedError:
 		return true
 	default:

@@ -2,11 +2,14 @@ package landing
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -344,5 +347,147 @@ func TestCheckoutConcurrentHumanCommitRetriesAndFastForwards(t *testing.T) {
 	}
 	if status := runGit(t, repo, "status", "--porcelain=v1"); status != "" {
 		t.Fatalf("expected clean status, got:\n%s", status)
+	}
+}
+
+type fakeGrantReader struct {
+	grants map[string]gatewayplugin.ScopeGrant
+}
+
+func (f *fakeGrantReader) GetScopeGrant(_ context.Context, params gatewayplugin.GetScopeGrantParams) (gatewayplugin.GetScopeGrantResult, error) {
+	if g, ok := f.grants[params.GrantID]; ok {
+		return gatewayplugin.GetScopeGrantResult{Grant: g}, nil
+	}
+	return gatewayplugin.GetScopeGrantResult{}, errors.New("grant not found")
+}
+
+type permDeniedFallbackWS struct {
+	WorkspaceClient
+}
+
+func (w *permDeniedFallbackWS) Git(ctx context.Context, params gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error) {
+	if len(params.Args) >= 2 && (params.Args[0] == "branch" || params.Args[0] == "update-ref") &&
+		strings.Contains(params.Args[1], "iteration/") {
+		return gatewayplugin.WorkspaceGitResult{}, gatewayplugin.NewRPCError(
+			gatewayplugin.ErrCodePermissionDenied,
+			"git target branch \""+params.Args[1]+"\" is not authorized in grant",
+			nil,
+		)
+	}
+	return w.WorkspaceClient.Git(ctx, params)
+}
+
+func TestLegacyGrantOverlapWaitsForHumanWithoutCreatingFallbackBranchOrFailing(t *testing.T) {
+	repo, st, ws, wtMgr, gitMgr := setupTestRepoAndStore(t)
+	ctx := context.Background()
+
+	grants := &fakeGrantReader{
+		grants: map[string]gatewayplugin.ScopeGrant{
+			"grant-legacy": {
+				GrantID: "grant-legacy",
+				ScopeID: "iter-1",
+				Host:    "local",
+				Roots:   []string{repo},
+				Git: &gatewayplugin.ScopeGrantGit{
+					TargetBranches:           []string{"main"},
+					AllowCheckoutFastForward: true,
+				},
+			},
+		},
+	}
+	mgr := NewManager(Dependencies{
+		Store:     st,
+		Workspace: ws,
+		GitRecord: gitMgr,
+		Worktree:  wtMgr,
+		Grants:    grants,
+	})
+	if _, err := mgr.SetConfig(ctx, Config{
+		IterationID: "iter-1",
+		Host:        "local",
+		RepoRoot:    repo,
+		TargetRef:   "main",
+		GrantID:     "grant-legacy",
+	}); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+
+	createTaskWithCommit(t, st, wtMgr, repo, "T1", "shared.txt", "agent-t1\n")
+	createTaskWithCommit(t, st, wtMgr, repo, "T2", "independent.txt", "agent-t2\n")
+
+	// Human edits shared.txt (overlaps T1, does NOT overlap T2).
+	humanContent := "human-edit-keep-me\n"
+	if err := os.WriteFile(filepath.Join(repo, "shared.txt"), []byte(humanContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// T1 hits overlap, cannot use unauthorized fallback branch -> enters waiting_human, NOT failed_error.
+	res1, err := mgr.Land(ctx, LandInput{IterationID: "iter-1", TaskID: "T1", AttemptNo: 1})
+	if err != nil {
+		t.Fatalf("Land T1 returned error: %v", err)
+	}
+	if res1.Landed || !res1.WaitingHuman || res1.NeedsRework || res1.Run.State != store.LandingStateWaitingHuman {
+		t.Fatalf("expected T1 waiting_human without failure/rework, got %+v", res1)
+	}
+	if res1.Reason != BlockingReasonFallbackNotGranted {
+		t.Fatalf("expected reason=%q, got %q", BlockingReasonFallbackNotGranted, res1.Reason)
+	}
+	// Must NOT create unauthorized fallback branch or active fallback hold.
+	branches := runGit(t, repo, "branch", "--list", "iteration/*")
+	if strings.TrimSpace(branches) != "" {
+		t.Fatalf("expected no unauthorized fallback branch created, got: %q", branches)
+	}
+	if _, ok, _ := mgr.GetFallbackHold(ctx, "iter-1"); ok {
+		t.Fatalf("expected no active fallback hold when fallback branch was not created")
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "shared.txt")); string(got) != humanContent {
+		t.Fatalf("human file altered: got %q want %q", string(got), humanContent)
+	}
+
+	// Independent task T2 (non-overlapping) still lands directly onto main!
+	res2, err := mgr.Land(ctx, LandInput{IterationID: "iter-1", TaskID: "T2", AttemptNo: 1})
+	if err != nil || !res2.Landed || res2.FallbackBranch != "" {
+		t.Fatalf("expected independent T2 to land directly onto main, res=%+v err=%v", res2, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "independent.txt")); string(got) != "agent-t2\n" {
+		t.Fatalf("independent.txt = %q", string(got))
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "shared.txt")); string(got) != humanContent {
+		t.Fatalf("human file altered after T2 landing: got %q", string(got))
+	}
+
+	// Once human resolves the overlap, re-running Land for T1 succeeds cleanly onto main.
+	runGit(t, repo, "checkout", "--", "shared.txt")
+	res1Retry, err := mgr.Land(ctx, LandInput{IterationID: "iter-1", TaskID: "T1", AttemptNo: 1})
+	if err != nil || !res1Retry.Landed || res1Retry.FallbackBranch != "" {
+		t.Fatalf("expected T1 to land after overlap cleared, res=%+v err=%v", res1Retry, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "shared.txt")); string(got) != "agent-t1\n" {
+		t.Fatalf("shared.txt = %q", string(got))
+	}
+}
+
+func TestLegacyGrantPermissionDeniedOnFallbackRPCWaitsForHuman(t *testing.T) {
+	repo, st, ws, wtMgr, gitMgr := setupTestRepoAndStore(t)
+	ctx := context.Background()
+
+	// Grants is nil (fallback defense-in-depth): gateway rejects fallback branch write with PERMISSION_DENIED.
+	mgr := NewManager(Dependencies{
+		Store:     st,
+		Workspace: &permDeniedFallbackWS{WorkspaceClient: ws},
+		GitRecord: gitMgr,
+		Worktree:  wtMgr,
+	})
+	createTaskWithCommit(t, st, wtMgr, repo, "T1", "shared.txt", "agent-t1\n")
+	if err := os.WriteFile(filepath.Join(repo, "shared.txt"), []byte("human-overlap\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := mgr.Land(ctx, LandInput{IterationID: "iter-1", TaskID: "T1", AttemptNo: 1})
+	if err != nil {
+		t.Fatalf("Land returned error: %v", err)
+	}
+	if res.Landed || !res.WaitingHuman || res.NeedsRework || res.Run.State != store.LandingStateWaitingHuman {
+		t.Fatalf("expected waiting_human on PERMISSION_DENIED fallback, got %+v", res)
 	}
 }

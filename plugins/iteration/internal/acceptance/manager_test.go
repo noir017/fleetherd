@@ -3,6 +3,7 @@ package acceptance
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -508,6 +509,73 @@ func TestPreAcceptLandingHookSeam(t *testing.T) {
 	}
 	if !resOK.Accepted || resOK.Task.Status != domain.TaskAccepted || resOK.Record.LandingStatus != "succeeded" || len(*wakes) != 1 {
 		t.Fatalf("expected accepted + landing succeeded + wake, got %+v wakes=%v", resOK, *wakes)
+	}
+}
+
+func TestProcessTaskPreAcceptHookWaitingHumanKeepsPendingHumanWithoutLandingFailed(t *testing.T) {
+	ctx := context.Background()
+	st, _, aMgr, wakes, events, _ := openTestEnv(t)
+	seedIterAndTask(t, st, "iter-wait", "T1", domain.VerifyAll)
+	seedArtifact(t, st, "iter-wait", "T1", "art-w1", store.ArtifactKindFile, "shared.txt", "sha256:w1")
+	seedPassedVerification(t, st, "iter-wait", "T1", false, "")
+	if _, err := aMgr.SetPolicy(ctx, store.AcceptancePolicy{
+		IterationID: "iter-wait",
+		Mode:        store.AcceptanceAuto,
+	}, "human:owner", ""); err != nil {
+		t.Fatalf("set policy: %v", err)
+	}
+
+	hook := &fakeHook{
+		name: "i26.git.landing",
+		result: PreAcceptResult{
+			Allowed:      false,
+			WaitingHuman: true,
+			Reason:       "fallback_branch_not_granted",
+			Detail:       "overlap on shared.txt and fallback branch not in startup grant",
+		},
+	}
+	aMgr.RegisterPreAcceptHook(hook)
+
+	// Auto-process must hold task in pending_human (NOT landing_failed, NOT error, NOT rework).
+	res, err := aMgr.ProcessTask(ctx, ProcessRequest{IterationID: "iter-wait", TaskID: "T1", SkipArtifactRecheck: true})
+	if err != nil {
+		t.Fatalf("expected nil error for waiting_human hook, got %v", err)
+	}
+	if res.Accepted || !res.WaitingHuman || res.NeedsRework {
+		t.Fatalf("expected WaitingHuman=true Accepted=false NeedsRework=false, got %+v", res)
+	}
+	if res.Record.Status != store.AcceptanceStatusPendingHuman || res.Record.LandingStatus != "waiting_human" {
+		t.Fatalf("expected pending_human + waiting_human landing status, got %+v", res.Record)
+	}
+	if res.Task.Status != domain.TaskPendingAccept || !strings.HasPrefix(res.Task.WaitReason, "awaiting_human_accept:") {
+		t.Fatalf("expected pending_accept with awaiting_human_accept wait reason, got status=%s wait=%q", res.Task.Status, res.Task.WaitReason)
+	}
+	if len(*wakes) != 0 {
+		t.Fatalf("waiting_human must not wake downstream, wakes=%v", *wakes)
+	}
+	if len(*events) != 1 || (*events)[0].Status != store.AcceptanceStatusPendingHuman || (*events)[0].NeedsRework {
+		t.Fatalf("expected pending_human event without rework, got %+v", *events)
+	}
+
+	// Idempotent re-process does not duplicate records.
+	res2, err := aMgr.ProcessTask(ctx, ProcessRequest{IterationID: "iter-wait", TaskID: "T1", SkipArtifactRecheck: true})
+	if err != nil || !res2.WaitingHuman || res2.Record.AcceptanceNo != res.Record.AcceptanceNo {
+		t.Fatalf("expected idempotent waiting_human record, got res2=%+v err=%v", res2, err)
+	}
+
+	// Once resolved, human accepts and downstream wakes.
+	hook.result = PreAcceptResult{Allowed: true, Detail: "fast-forward merged to main"}
+	resOK, err := aMgr.HumanAccept(ctx, HumanAcceptRequest{
+		IterationID:         "iter-wait",
+		TaskID:              "T1",
+		Actor:               "human:owner",
+		SkipArtifactRecheck: true,
+	})
+	if err != nil {
+		t.Fatalf("HumanAccept after resolution: %v", err)
+	}
+	if !resOK.Accepted || resOK.Task.Status != domain.TaskAccepted || len(*wakes) != 1 {
+		t.Fatalf("expected accepted + wake after resolution, got %+v wakes=%v", resOK, *wakes)
 	}
 }
 

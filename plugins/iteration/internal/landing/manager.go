@@ -27,6 +27,7 @@ type Manager struct {
 	ws            WorkspaceClient
 	gitRec        *gitrecord.Manager
 	worktrees     *worktree.Manager
+	grants        ScopeGrantReader
 	beforeAdvance func(ctx context.Context, run store.LandingRun) error
 
 	locksMu   sync.Mutex
@@ -39,6 +40,7 @@ func NewManager(deps Dependencies) *Manager {
 		ws:            deps.Workspace,
 		gitRec:        deps.GitRecord,
 		worktrees:     deps.Worktree,
+		grants:        deps.Grants,
 		beforeAdvance: deps.BeforeAdvance,
 		repoLocks:     make(map[string]*sync.Mutex),
 	}
@@ -168,11 +170,12 @@ func (h preAcceptHook) BeforeAccept(ctx context.Context, req acceptance.PreAccep
 		}, err
 	}
 	return acceptance.PreAcceptResult{
-		Allowed:     res.Landed,
-		Reason:      res.Reason,
-		Detail:      res.Detail,
-		NeedsRework: res.NeedsRework,
-		Retryable:   res.Retryable,
+		Allowed:      res.Landed,
+		Reason:       res.Reason,
+		Detail:       res.Detail,
+		NeedsRework:  res.NeedsRework,
+		Retryable:    res.Retryable,
+		WaitingHuman: res.WaitingHuman,
 	}, nil
 }
 

@@ -63,6 +63,7 @@ type PreAcceptResult struct {
 	Detail      string `json:"detail,omitempty"`
 	NeedsRework bool   `json:"needsRework,omitempty"`
 	Retryable   bool   `json:"retryable,omitempty"`
+	WaitingHuman bool  `json:"waitingHuman,omitempty"`
 }
 
 // PreAcceptHook runs immediately before a task is finalized as accepted (both auto-accept and human accept).

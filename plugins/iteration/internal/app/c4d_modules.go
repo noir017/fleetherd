@@ -90,11 +90,16 @@ func (a *App) LandingManager() (*landing.Manager, error) {
 		ws = &landingWorkspaceAdapter{Client: wsClient, plug: a.Plugin()}
 		wtMgr = worktree.NewManager(st, wsClient)
 	}
+	var grantsReader landing.ScopeGrantReader
+	if p := a.Plugin(); p != nil {
+		grantsReader = p
+	}
 	mgr := landing.NewManager(landing.Dependencies{
 		Store:     st,
 		Workspace: ws,
 		GitRecord: gitMgr,
 		Worktree:  wtMgr,
+		Grants:    grantsReader,
 	})
 	stored := a.setService("c4d.landing", mgr).(*landing.Manager)
 	a.attachLandingPreAcceptHook(stored)

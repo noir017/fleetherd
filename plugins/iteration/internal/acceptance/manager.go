@@ -426,6 +426,61 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 			if detail == "" {
 				detail = "pre-accept landing hook denied acceptance"
 			}
+			if hookErr == nil && hookRes.WaitingHuman {
+				waitTriggers := []ConfirmationTrigger{{
+					Code:   "landing_waiting_human",
+					Source: "landing",
+					Detail: detail,
+				}}
+				waitTriggersJSON, _ := json.Marshal(waitTriggers)
+				if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil &&
+					latest.Status == store.AcceptanceStatusPendingHuman &&
+					latest.ArtifactManifestHash == manifestHash &&
+					latest.LandingStatus == "waiting_human" &&
+					latest.Reason == detail {
+					result = &ProcessResult{
+						Evaluation:   eval,
+						Record:       latest,
+						Task:         task,
+						WaitingHuman: true,
+					}
+					return nil
+				}
+				rec, updatedTask, cerr := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+					IterationID:          req.IterationID,
+					TaskID:               req.TaskID,
+					AttemptNo:            attemptNo,
+					VerificationNo:       verificationNo,
+					VerificationOutcome:  verSnap.Outcome,
+					PolicyMode:           eval.PolicyMode,
+					Status:               store.AcceptanceStatusPendingHuman,
+					DecisionSource:       "landing_wait_human",
+					DecidedBy:            "system:acceptance",
+					Reason:               detail,
+					TriggersJSON:         string(waitTriggersJSON),
+					ArtifactManifestHash: manifestHash,
+					ArtifactSnapshotJSON: snapshotJSON,
+					ChangedFilesJSON:     string(changedJSON),
+					LandingStatus:        "waiting_human",
+					LandingDetail:        detail,
+				}, store.TaskAcceptanceUpdate{
+					Apply:      true,
+					Status:     domain.TaskPendingAccept,
+					WaitReason: "awaiting_human_accept: " + detail,
+				}, "acceptance.pending_human", req.EventID, "system:acceptance")
+				if cerr != nil {
+					return cerr
+				}
+				ev := buildAcceptanceEvent(rec, waitTriggers, false, false, false, nil)
+				eventToEmit = &ev
+				result = &ProcessResult{
+					Evaluation:   eval,
+					Record:       rec,
+					Task:         updatedTask,
+					WaitingHuman: true,
+				}
+				return nil
+			}
 			rec, updatedTask, cerr := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
 				IterationID:          req.IterationID,
 				TaskID:               req.TaskID,
@@ -615,6 +670,47 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 			}
 			if detail == "" {
 				detail = "pre-accept landing hook denied acceptance"
+			}
+			if hookErr == nil && hookRes.WaitingHuman {
+				waitTriggers := []ConfirmationTrigger{{
+					Code:   "landing_waiting_human",
+					Source: "landing",
+					Detail: detail,
+				}}
+				waitTriggersJSON, _ := json.Marshal(waitTriggers)
+				rec, updatedTask, cerr := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
+					IterationID:          req.IterationID,
+					TaskID:               req.TaskID,
+					AttemptNo:            attemptNo,
+					VerificationNo:       verificationNo,
+					VerificationOutcome:  fresh.Outcome,
+					PolicyMode:           policy.Mode,
+					Status:               store.AcceptanceStatusPendingHuman,
+					DecisionSource:       "landing_wait_human",
+					DecidedBy:            req.Actor,
+					Reason:               detail,
+					TriggersJSON:         string(waitTriggersJSON),
+					ArtifactManifestHash: manifestHash,
+					ArtifactSnapshotJSON: snapshotJSON,
+					ChangedFilesJSON:     string(changedJSON),
+					LandingStatus:        "waiting_human",
+					LandingDetail:        detail,
+				}, store.TaskAcceptanceUpdate{
+					Apply:      true,
+					Status:     domain.TaskPendingAccept,
+					WaitReason: "awaiting_human_accept: " + detail,
+				}, "acceptance.pending_human", req.EventID, req.Actor)
+				if cerr != nil {
+					return cerr
+				}
+				ev := buildAcceptanceEvent(rec, waitTriggers, false, false, false, nil)
+				eventToEmit = &ev
+				result = &ProcessResult{
+					Record:       rec,
+					Task:         updatedTask,
+					WaitingHuman: true,
+				}
+				return nil
 			}
 			rec, updatedTask, cerr := m.store.CreateAcceptanceRecord(ctx, store.AcceptanceRecord{
 				IterationID:          req.IterationID,
