@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test .test-out/core/*.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test .test-out/core/*.test.js .test-out/pages/*.test.js"
   },
   "dependencies": {
     "fleetherd-webview-sdk": "file:../../../sdk/webview"
