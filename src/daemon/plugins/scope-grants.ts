@@ -356,17 +356,33 @@ export class PluginScopeGrantManager {
       if (!verified) {
         deny('invalid or expired view approval token', { reason: 'invalid_approval_token' });
       }
-      const grant = this.approveByHuman({
-        pluginId,
-        scopeId: params.scopeId,
-        host: params.host ?? 'local',
-        ...(params.roots ? { roots: params.roots } : {}),
-        ...(params.agents ? { agents: params.agents } : {}),
-        ...(params.purposes ? { purposes: params.purposes } : {}),
-        ...(params.commands ? { commands: params.commands } : {}),
-      });
-      return { grant: toPublicScopeGrant(grant) };
+    } else {
+      await this.confirmGrantViaCard(pluginId, params);
     }
+    const grant = this.approveByHuman(this.buildGrantInput(pluginId, params));
+    return { grant: toPublicScopeGrant(grant) };
+  }
+
+  private buildGrantInput(
+    pluginId: string,
+    params: z.infer<typeof RequestGrantParamsSchema>
+  ): WorkspaceScopeGrantInput {
+    return {
+      pluginId,
+      scopeId: params.scopeId,
+      host: params.host ?? 'local',
+      ...(params.roots ? { roots: params.roots } : {}),
+      ...(params.agents ? { agents: params.agents } : {}),
+      ...(params.purposes ? { purposes: params.purposes } : {}),
+      ...(params.commands ? { commands: params.commands } : {}),
+      ...(params.git ? { git: params.git } : {}),
+    };
+  }
+
+  private async confirmGrantViaCard(
+    pluginId: string,
+    params: z.infer<typeof RequestGrantParamsSchema>
+  ): Promise<void> {
     const target = this.resolveTarget(pluginId, params);
     const adapter = this.deps.platforms?.get(target.platform);
     if (!adapter?.capabilities.buttons) {
@@ -406,18 +422,6 @@ export class PluginScopeGrantManager {
     if (outcome === 'timeout') {
       deny('startup scope grant confirmation timed out', { reason: 'confirmation_timeout' });
     }
-
-    const grant = this.approveByHuman({
-      pluginId,
-      scopeId: params.scopeId,
-      host: params.host ?? 'local',
-      ...(params.roots ? { roots: params.roots } : {}),
-      ...(params.agents ? { agents: params.agents } : {}),
-      ...(params.purposes ? { purposes: params.purposes } : {}),
-      ...(params.commands ? { commands: params.commands } : {}),
-      ...(params.git ? { git: params.git } : {}),
-    });
-    return { grant: toPublicScopeGrant(grant) };
   }
 
   private waitForHumanDecision(
