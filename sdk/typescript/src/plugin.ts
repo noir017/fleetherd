@@ -123,6 +123,8 @@ export interface HandshakeInfo {
   readonly config: Readonly<Record<string, unknown>>;
   /** Per-plugin persistent data directory supplied by the gateway, or undefined when omitted by an older gateway. */
   readonly dataDir?: string;
+  /** Per-plugin Unix domain socket path for out-of-band binary data channels, or undefined when omitted. */
+  readonly dataSocket?: string;
 }
 
 /** Context passed to the onInitialized callback once handshake completes. */
@@ -166,6 +168,8 @@ export interface RequestContext {
   readonly config: Readonly<Record<string, unknown>>;
   /** Per-plugin persistent data directory supplied by the gateway, or undefined when omitted by an older gateway. */
   readonly dataDir?: string;
+  /** Per-plugin Unix domain socket path for out-of-band binary data channels, or undefined when omitted. */
+  readonly dataSocket?: string;
 }
 
 /** Handler function invoked for an incoming JSON-RPC request from the gateway. */
@@ -255,6 +259,7 @@ interface PendingHandshakeState {
   readonly availableCapabilities: readonly string[];
   readonly config: Readonly<Record<string, unknown>>;
   readonly dataDir?: string;
+  readonly dataSocket?: string;
 }
 
 const DEFAULT_CLOCK: PluginClock = {
@@ -457,6 +462,11 @@ export class Plugin {
   /** Per-plugin data directory supplied in protocol.initialize, or undefined when not provided. */
   get dataDir(): string | undefined {
     return this.handshakeInfo?.dataDir;
+  }
+
+  /** Per-plugin Unix domain socket path supplied in protocol.initialize, or undefined when not provided. */
+  get dataSocket(): string | undefined {
+    return this.handshakeInfo?.dataSocket;
   }
 
   /** Promise that resolves with HandshakeInfo when protocol.initialized arrives, or rejects if closed earlier. */
@@ -1167,11 +1177,20 @@ export class Plugin {
       dataDir = record.dataDir;
     }
 
+    let dataSocket: string | undefined;
+    if (Object.hasOwn(record, 'dataSocket') && record.dataSocket !== undefined) {
+      if (typeof record.dataSocket !== 'string' || record.dataSocket.length === 0) {
+        return null;
+      }
+      dataSocket = record.dataSocket;
+    }
+
     return {
       gatewayVersion: record.gatewayVersion,
       availableCapabilities,
       config,
       ...(dataDir !== undefined ? { dataDir } : {}),
+      ...(dataSocket !== undefined ? { dataSocket } : {}),
     };
   }
 
@@ -1346,6 +1365,7 @@ export class Plugin {
       grantedCapabilities: this.grantedCapabilities,
       config: this.config,
       ...(this.dataDir !== undefined ? { dataDir: this.dataDir } : {}),
+      ...(this.dataSocket !== undefined ? { dataSocket: this.dataSocket } : {}),
     };
 
     let returned: unknown;
@@ -1504,6 +1524,9 @@ export class Plugin {
       config: Object.freeze({ ...this.pendingHandshake.config }),
       ...(this.pendingHandshake.dataDir !== undefined
         ? { dataDir: this.pendingHandshake.dataDir }
+        : {}),
+      ...(this.pendingHandshake.dataSocket !== undefined
+        ? { dataSocket: this.pendingHandshake.dataSocket }
         : {}),
     });
     this.handshakeInfo = info;
