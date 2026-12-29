@@ -22,7 +22,12 @@ import {
   type PluginLauncherTimeouts,
   type RunningGatewayPlugin,
 } from './launcher.js';
-import type { GatewayPluginManifest, GatewayPluginView, ValidatedGatewayPlugin } from './manifest.js';
+import type {
+  GatewayPluginEntry,
+  GatewayPluginManifest,
+  GatewayPluginView,
+  ValidatedGatewayPlugin,
+} from './manifest.js';
 import { PluginLogStore, type PluginLogEntry } from './plugin-logs.js';
 import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS } from './protocol.js';
 import {
@@ -44,6 +49,11 @@ import {
   registerUiViewsCapability,
   type PluginViewRuntime,
 } from './views.js';
+import {
+  PluginEntryManager,
+  registerUiEntriesCapability,
+  type PluginEntryRuntime,
+} from './entries.js';
 import {
   PluginServiceCaller,
   registerServicesCallCapability,
@@ -122,6 +132,7 @@ export interface GatewayPluginSnapshot {
     readonly optional: readonly string[];
   };
   readonly views?: readonly GatewayPluginView[];
+  readonly entries?: readonly GatewayPluginEntry[];
   readonly failureCount?: number;
   readonly nextRetryAt?: number;
   readonly disabledReason?: string;
@@ -468,6 +479,8 @@ export class GatewayPluginSupervisor {
   private readonly serviceCaller: PluginServiceCaller;
   private readonly serviceEventManager: PluginServiceEvents;
   private readonly viewManager: PluginViewManager;
+  private readonly entryManager: PluginEntryManager;
+  private readonly entriesListeners = new Set<() => void>();
   private readonly workspaceService: PluginWorkspaceService;
   private readonly sessionActionsManager: PluginSessionActions;
   private readonly topicManager: PluginTopicManager | undefined;
@@ -553,6 +566,15 @@ export class GatewayPluginSupervisor {
       getPlugin: (pluginId) => this.resolveViewRuntime(pluginId),
       now: () => this.clock.now(),
       onLog: (msg) => this.safeLog(msg),
+    });
+    this.entryManager = new PluginEntryManager({
+      getPlugin: (pluginId) => this.resolveEntryRuntime(pluginId),
+      listPlugins: () => this.listEntryRuntimes(),
+      hasDeclaredEntriesAny: () => this.hasAnyDeclaredEntries(),
+      isKnownConversation: (pluginId, conversation) =>
+        this.sessionActionsManager.hasConversation(pluginId, conversation) ||
+        this.topicManager?.isOwnedBy(pluginId, conversation) === true,
+      onChange: () => this.emitEntriesChanged(),
     });
     this.workspaceService = this.initWorkspaceService(options);
     this.sessionActionsManager = services.sessionActions;
@@ -644,6 +666,7 @@ export class GatewayPluginSupervisor {
     registerServicesCallCapability(registry, this.serviceCaller);
     registerServicesProvideCapability(registry, this.serviceEventManager);
     registerUiViewsCapability(registry, this.viewManager);
+    registerUiEntriesCapability(registry, this.entryManager);
     registerWorkspaceFilesCapability(registry, this.workspaceService);
     registerWorkspaceExecCapability(registry, this.workspaceService);
     registerSessionsActionsCapability(registry);
@@ -702,6 +725,62 @@ export class GatewayPluginSupervisor {
     return this.viewManager;
   }
 
+  entries(): PluginEntryManager {
+    return this.entryManager;
+  }
+
+  subscribeEntries(listener: () => void): () => void {
+    this.entriesListeners.add(listener);
+    return () => {
+      this.entriesListeners.delete(listener);
+    };
+  }
+
+  private emitEntriesChanged(): void {
+    for (const listener of this.entriesListeners) {
+      try {
+        listener();
+      } catch {
+        // Listener failure must not break plugin lifecycle.
+      }
+    }
+  }
+
+  private hasAnyDeclaredEntries(): boolean {
+    for (const entry of this.lastEntries) {
+      if (entry.status === 'enabled' && (entry.plugin.manifest.contributes?.entries?.length ?? 0) > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private resolveEntryRuntime(pluginId: string): PluginEntryRuntime | undefined {
+    const rt = this.resolveViewRuntime(pluginId);
+    if (!rt) return undefined;
+    return {
+      id: rt.id,
+      state: rt.state,
+      manifest: rt.manifest,
+      capabilities: rt.capabilities,
+      ...(rt.session ? { session: rt.session } : {}),
+    };
+  }
+
+  private listEntryRuntimes(): PluginEntryRuntime[] {
+    const out: PluginEntryRuntime[] = [];
+    const seen = new Set<string>();
+    for (const entry of this.lastEntries) {
+      if (entry.status !== 'enabled') continue;
+      const id = entry.plugin.id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const rt = this.resolveEntryRuntime(id);
+      if (rt) out.push(rt);
+    }
+    return out;
+  }
+
   private resolveViewRuntime(pluginId: string): PluginViewRuntime | undefined {
     const active = this.active.get(pluginId);
     if (active) {
@@ -753,6 +832,7 @@ export class GatewayPluginSupervisor {
 
   notifyConversationEnded(conversation: string, reason: ConversationEndReason = 'ended'): void {
     this.sessionActionsManager.notifyConversationEnded(conversation, reason);
+    this.entryManager.clearConversation(conversation);
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -1151,6 +1231,7 @@ export class GatewayPluginSupervisor {
       this.emitChange(this.snapshotForActive(entry));
     }
     this.viewManager.invalidatePlugin(entry.id, 'plugin_stopped');
+    this.entryManager.clearPlugin(entry.id);
     try {
       await entry.proc.stop(reason);
     } catch (err) {
@@ -1228,6 +1309,7 @@ export class GatewayPluginSupervisor {
       }
       this.serviceEventManager.handleProviderUnavailable(plugin.id);
       this.viewManager.invalidatePlugin(plugin.id, 'plugin_stopped');
+      this.entryManager.clearPlugin(plugin.id);
       this.workspaceService.clearPlugin(plugin.id);
     });
     this.emitChange(this.snapshotForActive(active));
@@ -1271,6 +1353,9 @@ export class GatewayPluginSupervisor {
     this.emitChange(this.snapshotForActive(active));
     void this.serviceEventManager.handleProviderAvailable(active.id);
     this.triggerManager.onPluginReady(active.id);
+    if (active.manifest.contributes?.entries?.length) {
+      this.emitEntriesChanged();
+    }
 
     active.pingStop = createPingMonitor({
       clock: this.clock,
@@ -1515,6 +1600,9 @@ export class GatewayPluginSupervisor {
       ...(active.manifest.contributes?.views?.length
         ? { views: active.manifest.contributes.views }
         : {}),
+      ...(active.manifest.contributes?.entries?.length
+        ? { entries: active.manifest.contributes.entries }
+        : {}),
       failureCount,
       updatedAt: active.updatedAt,
     };
@@ -1555,6 +1643,9 @@ export class GatewayPluginSupervisor {
       declaredCapabilities: declaredCapsOf(decision.plugin),
       ...(decision.plugin.manifest.contributes?.views?.length
         ? { views: decision.plugin.manifest.contributes.views }
+        : {}),
+      ...(decision.plugin.manifest.contributes?.entries?.length
+        ? { entries: decision.plugin.manifest.contributes.entries }
         : {}),
       failureCount,
       updatedAt: this.lastUpdatedAt,

@@ -288,3 +288,21 @@ export {
   type UpsertTriggerParams,
   type UpsertTriggerResult,
 } from './triggers.js';
+
+export {
+  UI_ACTION_METHOD,
+  UI_ENTRIES_CAPABILITY,
+  UI_SET_ENTRIES_METHOD,
+  handleUIAction,
+  parseUIActionRequest,
+  setEntries,
+  type DynamicEntryItem,
+  type EntryBadge,
+  type SetEntriesParams,
+  type SetEntriesResult,
+  type UIActionContext,
+  type UIActionHandler,
+  type UIActionOpenView,
+  type UIActionRequest,
+  type UIActionResponse,
+} from './entries.js';

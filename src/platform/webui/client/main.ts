@@ -3258,6 +3258,8 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
       else state.launchCache.clearAgents();
     },
     'gateway-plugins-changed': () => rt.events.emit('gatewayPlugins.changed', undefined),
+    'gateway-plugin-entries-changed': () =>
+      rt.events.emit('gatewayPlugins.entriesChanged', undefined),
     'gateway-plugin-view-event': () => {
       const viewEv = ev as Extract<WebEvent, { t: 'gateway-plugin-view-event' }>;
       rt.events.emit('gatewayPlugins.viewEvent', {

@@ -286,6 +286,10 @@ export class PluginSessionActions {
     });
   }
 
+  hasConversation(pluginId: string, conversationId: string): boolean {
+    return this.interactedByPlugin.get(pluginId)?.has(conversationId) === true;
+  }
+
   private recordInteraction(pluginId: string, conversationId: string): void {
     let convs = this.interactedByPlugin.get(pluginId);
     if (!convs) {

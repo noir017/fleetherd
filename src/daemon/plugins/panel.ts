@@ -15,10 +15,12 @@ import type {
   GatewayPluginSettingsUpdateResult,
   GatewayPluginSettingsView,
   GatewayPluginsPanel,
+  GatewayPluginEntriesPanel,
   GatewayPluginViewsPanel,
   GatewayPluginToolsView,
 } from '../../platform/workbench.js';
 import { PLUGIN_LOG_MAX_LINES, redactPluginLog } from './plugin-logs.js';
+import { summarizeDeclaredEntries } from './entries.js';
 import {
   MAX_LIST_SETTING_ITEMS,
   type PluginSettingListRowView,
@@ -265,6 +267,11 @@ function mapViewSummaries(
   return { views: views.map((v) => ({ id: v.id, title: v.title, place: v.place })) };
 }
 
+function mapEntrySummaries(entries: GatewayPluginSnapshot['entries']) {
+  const list = summarizeDeclaredEntries(entries);
+  return list.length > 0 ? { entries: list } : {};
+}
+
 function toListItem(
   entry: ResolvedPluginEntry,
   settingsView: PluginSettingsView | undefined,
@@ -296,6 +303,7 @@ function toListItem(
       granted: [...(snapshot.capabilities ?? [])],
     },
     ...mapViewSummaries(snapshot.views),
+    ...mapEntrySummaries(snapshot.entries),
     hasSettings: (settingsView?.items.length ?? 0) > 0,
     needsAttention,
     updatedAt: snapshot.updatedAt,
@@ -556,6 +564,32 @@ export function buildGatewayPluginViewsPanel(
     },
     subscribeEvents(listener) {
       return manager.subscribeEvents(listener);
+    },
+  };
+}
+
+export function buildGatewayPluginEntriesPanel(
+  supervisor: GatewayPluginSupervisor,
+  options: GatewayPluginsPanelOptions = {}
+): GatewayPluginEntriesPanel {
+  const redact = options.redact ?? secrets.redact;
+  const manager = supervisor.entries();
+  return {
+    hasDeclaredEntries() {
+      return manager.hasDeclaredEntries();
+    },
+    list(resolveTopicId) {
+      return manager.listEntries(resolveTopicId);
+    },
+    async invokeAction(input) {
+      const res = await manager.invokeAction(input);
+      if (res.ok) return res;
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code,
+        error: sanitizePanelText(res.error, undefined, redact),
+      };
     },
   };
 }

@@ -2,7 +2,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { AgentDef, Config } from '../config/schema.js';
-import type { ConversationRef } from '../core/conversation.js';
+import { conversationKey, type ConversationRef } from '../core/conversation.js';
+import { controlStatusOf } from '../core/managed-topic-control.js';
 import { localeOf } from '../core/i18n/index.js';
 import { ScheduleRefusalError } from '../core/schedule.js';
 import type { HistoryStore } from '../history/store.js';
@@ -27,7 +28,11 @@ import { standingInstructions } from './instructions.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
-import { buildGatewayPluginsPanel, buildGatewayPluginViewsPanel } from './plugins/panel.js';
+import {
+  buildGatewayPluginEntriesPanel,
+  buildGatewayPluginsPanel,
+  buildGatewayPluginViewsPanel,
+} from './plugins/panel.js';
 import type { GatewayPluginSupervisor } from './plugins/supervisor.js';
 import type { ReviewService } from './review.js';
 import { remoteHosts } from './remote-hosts.js';
@@ -89,8 +94,16 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   if (deps.plugins) {
     wb.useGatewayPlugins?.(buildGatewayPluginsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
     wb.useGatewayPluginViews?.(buildGatewayPluginViewsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
+    wb.useGatewayPluginEntries?.(buildGatewayPluginEntriesPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
     if (wb.gatewayPluginsChanged) {
       deps.plugins.subscribe(() => wb.gatewayPluginsChanged?.());
+    }
+    if (wb.gatewayPluginEntriesChanged) {
+      deps.plugins.subscribeEntries(() => wb.gatewayPluginEntriesChanged?.());
+    }
+    const topicsMgr = deps.plugins.topics();
+    if (topicsMgr && wb.managedTopicsChanged) {
+      topicsMgr.subscribeControlChange(() => wb.managedTopicsChanged?.());
     }
   }
   wb.useManagedTopicLookup?.((ref) => {
@@ -102,7 +115,36 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
       role: managed.role,
       ...(managed.pinned ? { pinned: true } : {}),
       pluginActive: deps.plugins?.isPluginReady(managed.pluginId) ?? false,
+      controlStatus: controlStatusOf(managed.control),
+      pausedAll: deps.plugins?.topics()?.isPluginPausedAll(managed.pluginId) ?? false,
     };
+  });
+  wb.useManagedTopicControl?.((ref, action) => {
+    const managed = deps.registry.managedForRef(ref);
+    if (!managed) return { ok: false, status: 404, error: 'Not a plugin-managed topic.' };
+    const topicsMgr = deps.plugins?.topics();
+    if (!topicsMgr) return { ok: false, status: 503, error: 'Plugin topics manager unavailable.' };
+    const topicId = conversationKey('per_thread', ref);
+    try {
+      if (action === 'pause-all' || action === 'resume-all') {
+        if (managed.role !== 'primary') {
+          return { ok: false, status: 400, error: 'Pause all is only available on the primary topic.' };
+        }
+        if (action === 'pause-all') topicsMgr.humanPauseAll(managed.pluginId);
+        else topicsMgr.humanResumeAll(managed.pluginId);
+      } else {
+        topicsMgr.humanControlTopic(topicId, action);
+      }
+      const latest = deps.registry.managedForRef(ref);
+      return {
+        ok: true,
+        controlStatus: controlStatusOf(latest?.control),
+        pausedAll: topicsMgr.isPluginPausedAll(managed.pluginId),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Control action failed.';
+      return { ok: false, status: 409, error: message };
+    }
   });
 
   const schedulePanel = buildSchedulePanel(deps);

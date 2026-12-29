@@ -429,6 +429,7 @@ export class PluginTopicManager {
   private readonly pendingInbounds = new Map<ConversationId, PendingInboundItem[]>();
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
+  private readonly controlListeners = new Set<() => void>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
   private readonly pauseStore: PluginPauseStore;
   private eventSourceRegistered = false;
@@ -999,6 +1000,21 @@ export class PluginTopicManager {
     return this.applyTopicControl(params.topicId, params.action, 'plugin', params.reason);
   }
 
+  subscribeControlChange(listener: () => void): () => void {
+    this.controlListeners.add(listener);
+    return () => {
+      this.controlListeners.delete(listener);
+    };
+  }
+
+  isPluginPausedAll(pluginId: string): boolean {
+    return this.pauseStore.isPaused(pluginId);
+  }
+
+  isOwnedBy(pluginId: string, topicId: ConversationId): boolean {
+    return this.deps.store.recordOf(topicId)?.managed?.pluginId === pluginId;
+  }
+
   /** Human control entry: works even when the owning plugin is offline (B17/B18). */
   humanControlTopic(
     topicId: ConversationId,
@@ -1062,6 +1078,7 @@ export class PluginTopicManager {
         pausedAll: summary.pausedAll,
         ...(reason ? { reason } : {}),
       });
+      for (const listener of this.controlListeners) listener();
     }
     return {
       topic: summary,
@@ -1114,6 +1131,7 @@ export class PluginTopicManager {
         : { stoppedTopics: 0, discardedQueued: 0, backgroundStopped: 0 };
     if (next.changed) {
       this.publishPauseAllChanged(owned, action, actor, next.state.paused, reason);
+      for (const listener of this.controlListeners) listener();
     }
 
     return {
