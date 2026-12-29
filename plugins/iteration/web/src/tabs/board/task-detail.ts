@@ -358,7 +358,7 @@ export function openTaskDetailDialog(
                       ? ui.html`<p class="iter-detail-text">${att.summary}</p>`
                       : ui.nothing}
                     ${att.errorMessage
-                      ? ui.html`<p class="iter-error-inline">${att.errorMessage}</p>`
+                      ? ui.html`<p class="iter-error-inline">${dedupeWaitReasons([att.errorMessage], t).join(' ')}</p>`
                       : ui.nothing}
                   </div>
                 `,
@@ -372,7 +372,7 @@ export function openTaskDetailDialog(
                 ${d.reworkReasons.map(
                   (rw) => ui.html`
                     <div class="iter-detail-item">
-                      <p class="iter-detail-text">${rw.reason}</p>
+                      <p class="iter-detail-text">${dedupeWaitReasons([rw.reason], t).join(' ')}</p>
                       <span class="iter-detail-muted">
                         ${rw.attemptNo ? t('board.badgeAttempt', { n: rw.attemptNo }) : ''}
                         ${rw.actor ? ` · ${rw.actor}` : ''}
