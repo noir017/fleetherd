@@ -289,6 +289,7 @@ type LimitsService interface {
 	SetConfig(ctx context.Context, cfg limits.Config) (limits.Config, error)
 	GetConfig(ctx context.Context, iterationID string) (limits.Config, error)
 	Status(ctx context.Context, iterationID string) (limits.Status, error)
+	WakeWhenAllowed(ctx context.Context, iterationID string, nextRunnableAt int64, code, reason string) error
 }
 
 type TriggerCanceler interface {

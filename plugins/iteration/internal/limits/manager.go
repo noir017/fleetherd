@@ -653,16 +653,12 @@ func (m *Manager) checkDispatchGate(ctx context.Context, gctx scheduler.Dispatch
 
 	eval := evaluateIterationLimits(cfg, loc, now, usedTasks, usageReport)
 	if !eval.allowed {
-		_ = m.store.UpdateRunLimitsBlockState(ctx, gctx.Iteration.ID, eval.nextRunnableAt, eval.code, eval.reason)
-		_ = m.armOrCancelResumeTrigger(ctx, gctx.Iteration.ID, eval.nextRunnableAt, eval.code)
+		_ = m.WakeWhenAllowed(ctx, gctx.Iteration.ID, eval.nextRunnableAt, eval.code, eval.reason)
 		m.recordIterationBlockEvent(ctx, gctx.Iteration.ID, eval, usageReport, now.UnixMilli())
 		return scheduler.DenyIteration(eval.code, eval.reason), nil
 	}
 
-	if rec.LastBlockCode != "" || rec.NextRunnableAt != 0 {
-		_ = m.store.UpdateRunLimitsBlockState(ctx, gctx.Iteration.ID, 0, "", "")
-		_ = m.armOrCancelResumeTrigger(ctx, gctx.Iteration.ID, 0, "")
-	}
+	_ = m.WakeWhenAllowed(ctx, gctx.Iteration.ID, 0, "", "")
 	return scheduler.AllowDecision(), nil
 }
 
@@ -996,6 +992,18 @@ func (m *Manager) syncIterationTrigger(ctx context.Context, it domain.Iteration,
 	}
 	_ = m.store.UpdateRunLimitsBlockState(ctx, it.ID, 0, "", "")
 	return m.armOrCancelResumeTrigger(ctx, it.ID, 0, "")
+}
+
+// WakeWhenAllowed has the iteration wakened at the moment what keeps it from starting anything ends; the sweep would
+// only come to it some time after. Without a code nothing keeps it. Asking again for the same costs nothing.
+func (m *Manager) WakeWhenAllowed(ctx context.Context, iterationID string, nextRunnableAt int64, code, reason string) error {
+	if rec, _, err := m.store.GetRunLimits(ctx, iterationID); err == nil && rec.NextRunnableAt == nextRunnableAt && rec.LastBlockCode == code {
+		return nil
+	}
+	if err := m.armOrCancelResumeTrigger(ctx, iterationID, nextRunnableAt, code); err != nil {
+		return err
+	}
+	return m.store.UpdateRunLimitsBlockState(ctx, iterationID, nextRunnableAt, code, reason)
 }
 
 func (m *Manager) armOrCancelResumeTrigger(ctx context.Context, iterationID string, nextRunnableAt int64, reason string) error {

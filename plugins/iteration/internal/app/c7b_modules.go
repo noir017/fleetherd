@@ -90,6 +90,14 @@ func (s *appLimitsService) Status(ctx context.Context, iterationID string) (limi
 	return lm.Status(ctx, iterationID)
 }
 
+func (s *appLimitsService) WakeWhenAllowed(ctx context.Context, iterationID string, nextRunnableAt int64, code, reason string) error {
+	lm, err := s.app.LimitsManager()
+	if err != nil {
+		return err
+	}
+	return lm.WakeWhenAllowed(ctx, iterationID, nextRunnableAt, code, reason)
+}
+
 // RunProfileManager returns the singleton runprofile.Manager wired to store, limits, scheduler, planner, and triggers.
 func (a *App) RunProfileManager() (*runprofile.Manager, error) {
 	if v, ok := a.service("c7b.runprofile"); ok {

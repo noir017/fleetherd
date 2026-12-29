@@ -491,6 +491,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		if st, lErr := m.limits.Status(ctx, iterID); lErr == nil {
 			limStatus = st
 			limAllowed = st.Allowed
+			_ = m.limits.WakeWhenAllowed(ctx, iterID, st.NextRunnableAt, st.BlockCode, st.BlockReason) // tried again by the next sweep
 		}
 	}
 
