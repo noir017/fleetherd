@@ -281,8 +281,43 @@ func computeWaitingInfo(
 	case domain.TaskReopened:
 		kind = "reopened"
 		summary = strings.TrimSpace(task.WaitReason)
+	case domain.TaskBlocked, domain.TaskFailed:
+		kind = "blocked"
+		summary = strings.TrimSpace(task.WaitReason)
 	}
 	return kind, summary, triggers
+}
+
+func formatBlockReportDetail(blockReportJSON, skipSummary string) string {
+	if strings.TrimSpace(blockReportJSON) == "" {
+		return ""
+	}
+	var br struct {
+		Reason         string `json:"reason"`
+		StuckOn        string `json:"stuckOn"`
+		DecisionNeeded string `json:"decisionNeeded"`
+	}
+	if err := json.Unmarshal([]byte(blockReportJSON), &br); err != nil {
+		return ""
+	}
+	skip := strings.TrimSpace(skipSummary)
+	parts := make([]string, 0, 3)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || s == skip {
+			return
+		}
+		for _, p := range parts {
+			if p == s {
+				return
+			}
+		}
+		parts = append(parts, s)
+	}
+	add(br.Reason)
+	add(br.StuckOn)
+	add(br.DecisionNeeded)
+	return strings.Join(parts, " · ")
 }
 
 func parseStringArrayJSON(raw string) []string {
@@ -967,6 +1002,17 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 	}
 	waits := waiting.task(in.IterationID, in.TaskID)
 	wKind, wSummary, wTriggers := computeWaitingInfo(task, latestAccBrief, ovr, waits)
+	wDetail := ""
+	if task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed {
+		if rs, rErr := st.GetTaskReworkState(ctx, in.IterationID, in.TaskID); rErr == nil {
+			wDetail = formatBlockReportDetail(rs.BlockReportJSON, wSummary)
+		}
+		if wDetail == "" && len(attempts) > 0 {
+			if lastErr := strings.TrimSpace(attempts[len(attempts)-1].ErrorMessage); lastErr != "" && lastErr != wSummary {
+				wDetail = lastErr
+			}
+		}
+	}
 
 	var affectedDownstream []string
 	if edges, eErr := st.ListEdges(ctx, in.IterationID); eErr == nil {
@@ -992,6 +1038,7 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 		"canReopen":           canReopen,
 		"waitingKind":         wKind,
 		"waitingSummary":      wSummary,
+		"waitingDetail":       wDetail,
 		"waitingTriggers":     wTriggers,
 		"attempts":            attempts,
 		"reworkReasons":       reworkReasons,
@@ -1320,7 +1367,8 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 	if in.ExpectedVersion > 0 {
 		ver = in.ExpectedVersion
 	}
-	reason := strings.TrimSpace(in.Reason)
+	rawHint := strings.TrimSpace(in.Reason)
+	reason := rawHint
 	if reason == "" {
 		reason = "reopened by operator"
 	}
@@ -1351,6 +1399,13 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		updated, uErr = st.UpdateTaskStatus(ctx, in.IterationID, in.TaskID, ver, next, "", eventID, actor)
 		if uErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, uErr.Error(), nil)
+		}
+	}
+	if updated.Status == domain.TaskQueued || updated.Status == domain.TaskReopened {
+		if rawHint != "" {
+			_ = st.SetTaskHumanHint(ctx, in.IterationID, in.TaskID, rawHint)
+		} else {
+			_ = st.ClearTaskHumanHint(ctx, in.IterationID, in.TaskID)
 		}
 	}
 	if it.Status == domain.IterationCompleted {

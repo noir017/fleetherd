@@ -600,24 +600,25 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		return res, nil
 	}
 
-	// 5. Queued tasks exist, but none are ready (blocked on upstream dependencies): NEVER falsely report completed!
-	if counts.queuedBlockedByDep > 0 {
-		res.RuntimeState = StateWaitingDependency
-		res.WaitReason = fmt.Sprintf("waiting on upstream dependencies for tasks: %s", strings.Join(counts.blockedDepTaskIDs, ", "))
-		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
-		if len(tasks) > 0 {
-			m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, StopReasonWaitingDependency, res.WaitReason, 0, nowMs)
-		}
-		return res, nil
-	}
-
-	// 6. Tasks waiting on human decision (pending_approval / pending_accept / blocked): NEVER falsely report completed!
+	// 5. Tasks waiting on human decision (pending_approval / pending_accept / blocked): checked before upstream deps
+	// because downstream tasks queued behind a human-waiting task are actually waiting on the person.
 	if counts.waitingHuman > 0 {
 		res.RuntimeState = StateWaitingHuman
 		res.WaitReason = fmt.Sprintf("waiting for human decision on tasks: %s", strings.Join(counts.waitingHumanTaskLabels, ", "))
 		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
 		if len(tasks) > 0 {
 			m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, StopReasonWaitingHuman, res.WaitReason, 0, nowMs)
+		}
+		return res, nil
+	}
+
+	// 6. Queued tasks exist, but none are ready (blocked on upstream dependencies): NEVER falsely report completed!
+	if counts.queuedBlockedByDep > 0 {
+		res.RuntimeState = StateWaitingDependency
+		res.WaitReason = fmt.Sprintf("waiting on upstream dependencies for tasks: %s", strings.Join(counts.blockedDepTaskIDs, ", "))
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		if len(tasks) > 0 {
+			m.attachWrapUpReportLocked(ctx, &res, it, profile, tasks, StopReasonWaitingDependency, res.WaitReason, 0, nowMs)
 		}
 		return res, nil
 	}

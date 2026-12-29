@@ -401,18 +401,21 @@ func TestWaitingHumanOrDependencyNeverFalselyCompletes(t *testing.T) {
 	if startRes.Status != domain.IterationRunning || startRes.Evaluation.Completed {
 		t.Fatalf("must not complete while T2 waits on T1(pending_accept), got %+v", startRes)
 	}
-	if startRes.Evaluation.RuntimeState != StateWaitingDependency {
-		t.Fatalf("expected waiting_dependency, got %s (%s)", startRes.Evaluation.RuntimeState, startRes.Evaluation.WaitReason)
+	if startRes.Evaluation.RuntimeState != StateWaitingHuman || !strings.Contains(startRes.Evaluation.WaitReason, "T1") {
+		t.Fatalf("expected waiting_human mentioning T1 when T2 is queued behind human-waiting T1, got %s (%s)", startRes.Evaluation.RuntimeState, startRes.Evaluation.WaitReason)
+	}
+	if rec, ok, sErr := h.st.GetActiveCompletionSummary(ctx, "iter-wait"); sErr != nil || !ok || rec.StopReason != string(StopReasonWaitingHuman) {
+		t.Fatalf("expected active wrap-up stopReason waiting_human, got ok=%v rec=%+v err=%v", ok, rec, sErr)
 	}
 
-	// Cancel T2 so only T1(pending_accept) remains -> must show waiting_human, NOT completed.
-	finishTask(t, ctx, h.st, "iter-wait", "T2", domain.TaskCancelled)
-	ev, err := h.profMgr.Evaluate(ctx, "iter-wait", "after_cancel_t2")
+	// Cancel T1 so nothing waits on human, leaving T2 queued behind cancelled T1 -> must show waiting_dependency.
+	finishTask(t, ctx, h.st, "iter-wait", "T1", domain.TaskCancelled)
+	ev, err := h.profMgr.Evaluate(ctx, "iter-wait", "after_cancel_t1")
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
-	if ev.Completed || ev.RuntimeState != StateWaitingHuman || !strings.Contains(ev.WaitReason, "T1") {
-		t.Fatalf("expected waiting_human mentioning T1, got %+v", ev)
+	if ev.Completed || ev.RuntimeState != StateWaitingDependency || !strings.Contains(ev.WaitReason, "T2") {
+		t.Fatalf("expected waiting_dependency mentioning T2, got %+v", ev)
 	}
 }
 

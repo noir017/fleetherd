@@ -79,8 +79,10 @@ export function waitingKindLabel(kind: string | undefined, t: TranslateFn): stri
       return t('board.waitingLanding');
     case 'reopened':
       return t('board.waitingReopened');
+    case 'blocked':
+      return t('board.waitingBlocked');
     default:
-      return t('board.waitingAccept');
+      return '';
   }
 }
 

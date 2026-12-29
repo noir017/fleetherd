@@ -62,6 +62,71 @@ const OUTCOMES_CSS = `
   color: var(--fh-fg-hi, inherit);
 }
 
+.iter-out-waiting-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.iter-out-waiting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: var(--fh-r-sm, 8px);
+  border: 1px solid color-mix(in srgb, var(--fh-warn, #d97706) 45%, var(--fh-line, rgba(128, 128, 128, 0.25)));
+  background: var(--fh-bg, transparent);
+}
+
+.iter-out-waiting-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.iter-out-waiting-name {
+  font-size: var(--fh-fs-sm, 13px);
+  font-weight: 600;
+  color: var(--fh-fg-hi, inherit);
+  overflow-wrap: anywhere;
+}
+
+.iter-out-waiting-reason {
+  font-size: var(--fh-fs-xs, 12px);
+  color: var(--fh-fg-dim, inherit);
+  overflow-wrap: anywhere;
+}
+
+.iter-out-waiting-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.iter-out-next-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.iter-out-wait-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--fh-r-sm, 8px);
+  border: 1px solid color-mix(in srgb, var(--fh-warn, #d97706) 45%, var(--fh-line, rgba(128, 128, 128, 0.25)));
+  background: color-mix(in srgb, var(--fh-warn, #d97706) 8%, var(--fh-bg, transparent));
+}
+
 .iter-out-toolbar {
   display: flex;
   align-items: center;

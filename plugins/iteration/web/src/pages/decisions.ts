@@ -9,6 +9,7 @@ import { ensureD2cStyles } from '../core/d2c-styles.js';
 import { withLocale } from '../core/i18n.js';
 import { landingHoldText } from '../core/landing-hold.js';
 import { waitReasonText } from '../core/wait-reason.js';
+import { askReopenHintDialog } from '../core/reopen-dialog.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 
@@ -34,7 +35,7 @@ registerListAction({
 });
 
 /** What is known about it under the headline, each thing once. */
-function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
+export function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
   const lines: string[] = [];
   const say = (raw: string | undefined): void => {
     const text = waitReasonText(raw, t);
@@ -52,7 +53,7 @@ function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly stri
     default:
       say(item.waitCode);
       say(item.summary);
-      if (!item.waitCode) say(item.detail);
+      say(item.detail);
   }
   return lines;
 }
@@ -293,13 +294,18 @@ registerPage({
             <button
               type="button"
               class="fh-btn fh-btn--primary"
-              @click=${() =>
-                void runAction(async () => {
-                  await sdk.call('ui.iteration.task.reopen', {
-                    iterationId: item.iterationId,
-                    taskId: item.taskId,
+              @click=${() => {
+                void askReopenHintDialog(ctx, item.taskTitle || item.taskId).then((hint) => {
+                  if (hint === null) return;
+                  void runAction(async () => {
+                    await sdk.call('ui.iteration.task.reopen', {
+                      iterationId: item.iterationId,
+                      taskId: item.taskId,
+                      ...(hint ? { reason: hint } : {}),
+                    });
                   });
-                })}
+                });
+              }}
             >
               ${t('dec.action.retryTask')}
             </button>

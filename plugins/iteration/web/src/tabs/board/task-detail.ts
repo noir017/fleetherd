@@ -138,13 +138,18 @@ export function openTaskDetailDialog(
           ${actionErr ? ui.html`<p class="iter-error-inline">${actionErr}</p>` : ui.nothing}
         </div>
 
-        ${d.canAccept || d.canAcceptAnyway || d.canReject
+        ${d.canAccept || d.canAcceptAnyway || d.canReject || d.waitingKind === 'blocked'
           ? ui.html`
               <div class="iter-detail-section">
                 <h4 class="iter-detail-sec-title">${t('board.detailWaitingDecision')}</h4>
                 <div class="iter-task-waiting-box">
-                  <div><strong>${waitingKindLabel(d.waitingKind, t)}</strong></div>
+                  ${waitingKindLabel(d.waitingKind, t)
+                    ? ui.html`<div><strong>${waitingKindLabel(d.waitingKind, t)}</strong></div>`
+                    : ui.nothing}
                   ${d.waitingSummary ? ui.html`<div>${waitReasonText(d.waitingSummary, t)}</div>` : ui.nothing}
+                  ${d.waitingDetail && d.waitingDetail !== waitReasonText(d.waitingSummary, t)
+                    ? ui.html`<div data-testid="task-waiting-detail">${d.waitingDetail}</div>`
+                    : ui.nothing}
                   ${d.waitingTriggers && d.waitingTriggers.length > 0
                     ? ui.html`
                         <div class="iter-chip-row" style="margin-top:6px">
