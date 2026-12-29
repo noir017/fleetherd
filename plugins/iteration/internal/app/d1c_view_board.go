@@ -1277,9 +1277,14 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		if uErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, uErr.Error(), nil)
 		}
-		if it.Status == domain.IterationRunning {
-			a.nudge(in.IterationID)
+	}
+	if it.Status == domain.IterationCompleted {
+		if reopenedIt, rErr := st.ReopenCompletedIteration(ctx, in.IterationID, actor, "task reopened: "+reason); rErr == nil {
+			it = reopenedIt
 		}
+	}
+	if it.Status == domain.IterationRunning {
+		a.nudge(in.IterationID)
 	}
 
 	latestSeq, _ := st.LatestEventSeq(ctx)
