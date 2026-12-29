@@ -83,6 +83,7 @@ type d2aPreviewResult struct {
 	WorkspaceAckConflictRisk bool                          `json:"workspaceAckConflictRisk"`
 	ManagerRequirement       runprofile.ManagerRequirement `json:"managerRequirement"`
 	SchedulePreviews         []d2aScheduleRulePreview      `json:"schedulePreviews,omitempty"`
+	Warnings                 []string                      `json:"warnings,omitempty"`
 }
 
 func d2aBuildMetaTemplates() []d2aTemplateOption {
@@ -517,13 +518,7 @@ func d2aEvaluateCreateDraft(in d2aCreateDraftInput, now time.Time) d2aPreviewRes
 	}
 
 	authorizedAgents := collectAuthorizedAgents(roleCfg)
-	purposes := []string{"work"}
-	if verifyMode != domain.VerifyNone {
-		purposes = append(purposes, "review")
-	}
-	if len(roleCfg.Manager) > 0 {
-		purposes = append(purposes, "plan")
-	}
+	purposes := domain.StartupGrantPurposes(verifyMode != domain.VerifyNone, len(roleCfg.Manager) > 0)
 
 	summary := d1bPreviewSummary{
 		Title:                  title,
@@ -569,7 +564,23 @@ func d2aEvaluateCreateDraft(in d2aCreateDraftInput, now time.Time) d2aPreviewRes
 		WorkspaceAckConflictRisk: wsMode == d1bWorkspaceShared && in.WorkspaceAckConflictRisk,
 		ManagerRequirement:       mgrReq,
 		SchedulePreviews:         schedPreviews,
+		Warnings:                 collectUnmatchedScopeWarnings(host, dir, src.ExploreAllowedScopes, src.ExploreForbiddenScopes),
 	}
+}
+
+func collectUnmatchedScopeWarnings(host, dir string, allowed, forbidden []string) []string {
+	h := strings.TrimSpace(host)
+	if h != "" && h != "local" {
+		return nil
+	}
+	var warnings []string
+	for _, pat := range domain.FindUnmatchedScopePatterns(dir, allowed) {
+		warnings = append(warnings, fmt.Sprintf("允许范围规则 %q 未匹配仓库内任何路径", pat))
+	}
+	for _, pat := range domain.FindUnmatchedScopePatterns(dir, forbidden) {
+		warnings = append(warnings, fmt.Sprintf("禁止范围规则 %q 未匹配仓库内任何路径", pat))
+	}
+	return warnings
 }
 
 func d2aManagerReasonsEn(reasons []string) []string {
@@ -769,7 +780,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		mcfg.Cwd = preview.Summary.Directory
 		mcfg.GrantID = grantRes.Grant.GrantID
 		mcfg.ScopeID = iterID
-		mcfg.Purpose = "plan"
+		mcfg.Purpose = domain.PurposeManager
 		mcfg.GoalEnabled = preview.Sources.GoalDecompose || preview.Stop.WhenGoalAchieved
 		mcfg.GoalCriteria = preview.Sources.GoalCriteria
 		mcfg.ExploreEnabled = preview.Sources.Explore
@@ -920,6 +931,9 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("mark iteration running: %v", err), nil)
 	}
 	a.replayPendingGrantEvent(ctx, iterID, false)
+	if retroMgr, rErr := a.RetrospectiveManager(); rErr == nil {
+		retroMgr.EnsureIntervalScheduled(ctx, iterID)
+	}
 
 	dispatchedCount := 0
 	if len(preview.Parsed.Tasks) > 0 {
@@ -953,6 +967,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		"taskCount":       preview.Summary.TaskCount,
 		"dispatchedCount": dispatchedCount,
 		"scheduleCount":   scheduleCount,
+		"warnings":        preview.Warnings,
 		"revision":        a.viewHub().Revision(),
 		"latestSeq":       latestSeq,
 	}, nil

@@ -7,6 +7,7 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -81,5 +82,53 @@ func (a *App) handleUIIterationHistoryList(ctx context.Context, req *gatewayplug
 		},
 		"revision":  a.viewHub().Revision(),
 		"latestSeq": a.d2cLatestEventSeq(ctx),
+	}, nil
+}
+
+func (a *App) handleUIIterationRetrospectiveTrigger(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
+	actor, err := RequireHumanViewActor(req)
+	if err != nil {
+		return nil, err
+	}
+	var p struct {
+		IterationID string `json:"iterationId"`
+		ExtraNotes  string `json:"extraNotes,omitempty"`
+	}
+	if len(req.Params) > 0 {
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid retrospective trigger params", nil)
+		}
+	}
+	iterID := strings.TrimSpace(p.IterationID)
+	if iterID == "" {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId is required", nil)
+	}
+	mgr, err := a.RetrospectiveManager()
+	if err != nil {
+		return nil, err
+	}
+	res, err := mgr.Evaluate(ctx, retrospective.TriggerRequest{
+		IterationID: iterID,
+		TriggerKind: retrospective.ReasonHuman,
+		Actor:       actor,
+		ExtraNotes:  strings.TrimSpace(p.ExtraNotes),
+	})
+	if err != nil {
+		return nil, mapC9cError(err)
+	}
+	latestSeq := a.d2cLatestEventSeq(ctx)
+	if res.Action == "opened" {
+		_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
+			"reason":      "retrospective.triggered",
+			"iterationId": iterID,
+			"runNo":       res.RunNo,
+			"revision":    a.viewHub().Revision(),
+			"latestSeq":   latestSeq,
+		})
+	}
+	return map[string]any{
+		"result":    res,
+		"revision":  a.viewHub().Revision(),
+		"latestSeq": latestSeq,
 	}, nil
 }

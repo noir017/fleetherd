@@ -30,6 +30,7 @@ export const TRIGGER_EVENT_TYPES = {
 } as const;
 
 export const DEFAULT_TRIGGER_GRACE_MS = CATCH_UP_GRACE_MS;
+export const MAX_TRIGGER_GRACE_MS = 24 * 60 * 60_000;
 export const MAX_TRIGGER_PAYLOAD_BYTES = 8 * 1024;
 export const MAX_TRIGGERS_PER_PLUGIN = 100;
 
@@ -122,7 +123,7 @@ const UpsertParamsSchema = z
     cron: z.string().min(1).max(256).optional(),
     at: z.string().min(1).max(128).optional(),
     tz: z.string().min(1).max(128).optional(),
-    graceMs: z.number().int().min(0).max(CATCH_UP_GRACE_MS).optional(),
+    graceMs: z.number().int().min(0).max(MAX_TRIGGER_GRACE_MS).optional(),
     payload: z.record(z.string(), z.unknown()).optional(),
   })
   .strict()
@@ -209,7 +210,7 @@ function parseStoredRecord(raw: unknown): PluginTriggerRecord | undefined {
     key: d.key,
     when: d.when,
     state: d.state,
-    graceMs: Math.max(0, Math.min(CATCH_UP_GRACE_MS, Math.floor(d.graceMs))),
+    graceMs: Math.max(0, Math.min(MAX_TRIGGER_GRACE_MS, Math.floor(d.graceMs))),
     ...(d.payload !== undefined ? { payload: d.payload } : {}),
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
@@ -259,6 +260,16 @@ function latestDueSlot(when: ScheduleWhen, first: number, now: number): number {
   return latest;
 }
 
+function defaultGraceMsForWhen(when: ScheduleWhen, refNow: number): number {
+  if ('at' in when) return DEFAULT_TRIGGER_GRACE_MS;
+  const first = plannedAfter(when, refNow);
+  if (first === undefined) return DEFAULT_TRIGGER_GRACE_MS;
+  const second = plannedAfter(when, first);
+  if (second === undefined || second <= first) return DEFAULT_TRIGGER_GRACE_MS;
+  const intervalMs = second - first;
+  return Math.max(DEFAULT_TRIGGER_GRACE_MS, Math.min(MAX_TRIGGER_GRACE_MS, intervalMs));
+}
+
 export class PluginTriggerManager {
   private readonly filePath: string;
   private readonly eventBus: PluginEventBus;
@@ -289,6 +300,9 @@ export class PluginTriggerManager {
       canReceive: (pluginId, event) => {
         const data = event.data as { pluginId?: unknown } | undefined;
         return data?.pluginId === pluginId;
+      },
+      onSubscribed: () => {
+        if (this.started) this.look();
       },
       snapshot: (object, ctx) => {
         const pluginId = ctx?.pluginId;
@@ -416,7 +430,7 @@ export class PluginTriggerManager {
       key: params.key,
       when: parsed,
       state: 'active',
-      graceMs: params.graceMs ?? DEFAULT_TRIGGER_GRACE_MS,
+      graceMs: params.graceMs ?? defaultGraceMsForWhen(parsed, now),
       ...(params.payload !== undefined ? { payload: params.payload } : {}),
       createdAt: now,
       updatedAt: now,
@@ -538,8 +552,8 @@ export class PluginTriggerManager {
     if (!this.isPluginEnabled(rec.pluginId)) {
       return this.recordDisabledSkip(rec, latest, now, oneShot);
     }
-    if (!this.isPluginReady(rec.pluginId)) {
-      // Hold due slot while the enabled plugin is restarting/booting up to graceMs.
+    if (!this.isPluginReady(rec.pluginId) || !this.eventBus.hasSubscriber(TRIGGERS_EVENT_SOURCE, rec.pluginId)) {
+      // Hold due slot while the enabled plugin is restarting/booting or has not yet subscribed to gateway.triggers.
       const expiry = latest + rec.graceMs + 1;
       return { dirty: false, nextAt: Math.min(now + LOOK_AGAIN_MS, expiry) };
     }

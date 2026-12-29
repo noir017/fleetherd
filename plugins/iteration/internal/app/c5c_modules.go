@@ -11,6 +11,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -145,6 +146,7 @@ func (a *App) onVerificationRejectedForRework(ctx context.Context, ev verificati
 		_, _ = fmt.Fprintf(a.logger, "[iteration] rework after verification rejection (%s/%s#v%d) failed: %v\n",
 			ev.IterationID, ev.TaskID, ev.VerificationNo, err)
 	}
+	a.triggerRetrospectiveEvaluate(ev.IterationID, retrospective.ReasonAnomalyBurst)
 }
 
 func (a *App) onAcceptanceDecisionForRework(ctx context.Context, ev acceptance.AcceptanceEvent) {
@@ -183,6 +185,7 @@ func (a *App) onAcceptanceDecisionForRework(ctx context.Context, ev acceptance.A
 		_, _ = fmt.Fprintf(a.logger, "[iteration] rework after acceptance %s (%s/%s#a%d) failed: %v\n",
 			ev.Status, ev.IterationID, ev.TaskID, ev.AcceptanceNo, err)
 	}
+	a.triggerRetrospectiveEvaluate(ev.IterationID, retrospective.ReasonAnomalyBurst)
 }
 
 func (a *App) handleC5cTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {

@@ -35,6 +35,7 @@ func registerD2cModules(r *Registry, a *App) {
 	r.RegisterViewMethod("ui.iteration.memory.list", a.handleUIIterationMemoryList)
 	r.RegisterViewMethod("ui.iteration.memory.put", a.handleUIIterationMemoryPut)
 	r.RegisterViewMethod("ui.iteration.memory.restore", a.handleUIIterationMemoryRestore)
+	r.RegisterViewMethod("ui.iteration.retrospective.trigger", a.handleUIIterationRetrospectiveTrigger)
 
 	r.RegisterStartup("d2c.badge.sync", OrderStartupReconcile+60, a.startD2cBadgeSync)
 	r.RegisterShutdown("d2c.badge.stop", OrderShutdownModule+10, a.stopD2cBadgeSync)
