@@ -1,0 +1,444 @@
+import {
+  DECISION_KINDS,
+  filterDecisions,
+  formatShortTime,
+  type DecisionKind,
+  type PendingDecisionItem,
+} from '../core/d2c-state.js';
+import { ensureD2cStyles } from '../core/d2c-styles.js';
+import { registerListAction, registerPage } from '../core/registry.js';
+import type { PageContext, PageHandle } from '../core/types.js';
+
+interface DecisionsListResponse {
+  readonly items: readonly PendingDecisionItem[];
+  readonly totalCount: number;
+  readonly countsByKind: Readonly<Record<string, number>>;
+  readonly iterations: readonly { readonly id: string; readonly title: string }[];
+  readonly revision: number;
+  readonly latestSeq: number;
+}
+
+registerListAction({
+  id: 'decisions-inbox',
+  order: 5,
+  build: (ctx) => ({
+    id: 'decisions-inbox',
+    label: ctx.t('dec.inboxButton'),
+    icon: ctx.ui.icon('bell'),
+    variant: 'secondary',
+    onClick: () => ctx.navigate({ page: 'decisions' }),
+  }),
+});
+
+function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
+  switch (item.kind) {
+    case 'plan_review':
+      return t('dec.oneLine.plan_review', { ver: item.versionNo ?? 1 });
+    case 'acceptance':
+      return t('dec.oneLine.acceptance', { task: item.taskTitle || item.taskId || '' });
+    case 'permission':
+      return t('dec.oneLine.permission');
+    case 'blocked':
+      return t('dec.oneLine.blocked', { task: item.taskTitle || item.taskId || '' });
+    case 'suggestion':
+      return t('dec.oneLine.suggestion', {
+        plugin: item.callerPluginId || '',
+        title: item.summary || '',
+      });
+  }
+}
+
+function askReasonDialog(ctx: PageContext): Promise<string | null> {
+  return new Promise((resolve) => {
+    const { ui, t } = ctx;
+    let reason = '';
+    const bodyHost = document.createElement('div');
+    let settled = false;
+    const dlg = ui.openDialog({
+      title: t('dec.rejectReasonTitle'),
+      body: bodyHost,
+      confirmLabel: t('mem.save'),
+      cancelLabel: t('mem.cancel'),
+      onConfirm: () => {
+        if (!reason.trim()) {
+          dlg.setError(t('dec.rejectReasonRequired'));
+          return false;
+        }
+        settled = true;
+        resolve(reason.trim());
+        return true;
+      },
+      onClose: () => {
+        if (!settled) resolve(null);
+      },
+    });
+    ui.render(
+      ui.html`
+        <div class="d2c-form">
+          <textarea
+            class="d2c-textarea"
+            placeholder=${t('dec.rejectReasonPlaceholder')}
+            @input=${(e: Event) => {
+              reason = (e.target as HTMLTextAreaElement).value;
+            }}
+          ></textarea>
+        </div>
+      `,
+      bodyHost,
+    );
+  });
+}
+
+registerPage({
+  id: 'decisions',
+  order: 15,
+  mount(ctx: PageContext): PageHandle {
+    ensureD2cStyles();
+    let currentCtx = ctx;
+    let activeKind: 'all' | DecisionKind = 'all';
+    let filterIterId = '';
+    let items: readonly PendingDecisionItem[] = [];
+    let counts: Readonly<Record<string, number>> = {};
+    let iterOpts: readonly { readonly id: string; readonly title: string }[] = [];
+    let loading = true;
+    let loadError: string | null = null;
+    let loadSeq = 0;
+    let disposed = false;
+
+    const root = document.createElement('div');
+    root.className = 'iter-page-host d2c-stack';
+    root.setAttribute('data-testid', 'd2c-decisions-page');
+    ctx.container.replaceChildren(root);
+
+    const load = async (): Promise<void> => {
+      const seq = ++loadSeq;
+      loading = true;
+      loadError = null;
+      render();
+      try {
+        const res = (await currentCtx.sdk.call('ui.decisions.list', {})) as DecisionsListResponse;
+        if (disposed || seq !== loadSeq) return;
+        items = res.items ?? [];
+        counts = res.countsByKind ?? {};
+        iterOpts = res.iterations ?? [];
+        currentCtx.recordCursor(res.revision, res.latestSeq);
+      } catch (err) {
+        if (disposed || seq !== loadSeq) return;
+        loadError = err instanceof Error ? err.message : String(err);
+      } finally {
+        if (!disposed && seq === loadSeq) {
+          loading = false;
+          render();
+        }
+      }
+    };
+
+    const runAction = async (fn: () => Promise<void>): Promise<void> => {
+      try {
+        await fn();
+        currentCtx.ui.showToast(currentCtx.t('dec.doneToast'), { tone: 'ok' });
+        void load();
+      } catch (err) {
+        currentCtx.ui.showToast(err instanceof Error ? err.message : String(err), { tone: 'err' });
+      }
+    };
+
+    const renderItemActions = (item: PendingDecisionItem) => {
+      const { ui, t, sdk, navigate } = currentCtx;
+      const jump = () =>
+        navigate({
+          page: 'detail',
+          iterationId: item.iterationId,
+          tab: item.targetTab || 'board',
+        });
+
+      switch (item.kind) {
+        case 'plan_review':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.iteration.plan.approve', {
+                    iterationId: item.iterationId,
+                    versionNo: item.versionNo,
+                  });
+                })}
+            >
+              ${t('dec.action.approvePlan')}
+            </button>
+            <button
+              type="button"
+              class="fh-btn fh-btn--danger"
+              @click=${async () => {
+                const reason = await askReasonDialog(currentCtx);
+                if (!reason) return;
+                await runAction(async () => {
+                  await sdk.call('ui.iteration.plan.reject', {
+                    iterationId: item.iterationId,
+                    versionNo: item.versionNo,
+                    note: reason,
+                  });
+                });
+              }}
+            >
+              ${t('dec.action.rejectPlan')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.viewPlan')}
+            </button>
+          `;
+
+        case 'acceptance':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.iteration.task.accept', {
+                    iterationId: item.iterationId,
+                    taskId: item.taskId,
+                  });
+                })}
+            >
+              ${t('dec.action.acceptResult')}
+            </button>
+            <button
+              type="button"
+              class="fh-btn fh-btn--danger"
+              @click=${async () => {
+                const reason = await askReasonDialog(currentCtx);
+                if (!reason) return;
+                await runAction(async () => {
+                  await sdk.call('ui.iteration.task.reject', {
+                    iterationId: item.iterationId,
+                    taskId: item.taskId,
+                    reason,
+                  });
+                });
+              }}
+            >
+              ${t('dec.action.rejectResult')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
+
+        case 'permission':
+          return ui.html`
+            ${item.topicId
+              ? ui.html`
+                  <button
+                    type="button"
+                    class="fh-btn fh-btn--primary"
+                    @click=${() => void sdk.openTopic(item.topicId!)}
+                  >
+                    ${t('dec.action.openCard')}
+                  </button>
+                `
+              : ui.nothing}
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
+
+        case 'blocked':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.iteration.task.reopen', {
+                    iterationId: item.iterationId,
+                    taskId: item.taskId,
+                  });
+                })}
+            >
+              ${t('dec.action.retryTask')}
+            </button>
+            <button
+              type="button"
+              class="fh-btn fh-btn--secondary"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.iteration.task.skip', {
+                    iterationId: item.iterationId,
+                    taskId: item.taskId,
+                  });
+                })}
+            >
+              ${t('dec.action.skipTask')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
+
+        case 'suggestion':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.decisions.suggestion.decide', {
+                    suggestionId: item.suggestionId,
+                    decision: 'accepted',
+                  });
+                })}
+            >
+              ${t('dec.action.adoptSuggestion')}
+            </button>
+            <button
+              type="button"
+              class="fh-btn fh-btn--secondary"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.decisions.suggestion.decide', {
+                    suggestionId: item.suggestionId,
+                    decision: 'dismissed',
+                  });
+                })}
+            >
+              ${t('dec.action.dismissSuggestion')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
+      }
+    };
+
+    const render = (): void => {
+      const { ui, t, locale, navigate } = currentCtx;
+      const visible = filterDecisions(items, activeKind, filterIterId);
+      ui.render(
+        ui.html`
+          <header class="iter-header">
+            <div class="iter-header-left">
+              <div class="iter-title-row">
+                <button
+                  type="button"
+                  class="fh-btn fh-btn--ghost"
+                  @click=${() => navigate({ page: 'list' })}
+                >
+                  ${t('dec.backToList')}
+                </button>
+              </div>
+              <div class="iter-title-row">
+                <h1 class="iter-title">${t('dec.title')}</h1>
+                ${items.length > 0 ? ui.renderBadge({ count: items.length, tone: 'warn' }) : ui.nothing}
+              </div>
+              <p class="iter-subtitle">${t('dec.subtitle')}</p>
+            </div>
+            <div class="iter-header-actions">
+              <button type="button" class="fh-btn fh-btn--ghost" @click=${() => void load()}>
+                ${t('shell.refresh')}
+              </button>
+            </div>
+          </header>
+
+          <div class="d2c-toolbar">
+            <div class="d2c-chips">
+              ${DECISION_KINDS.map(
+                (k) => ui.html`
+                  <button
+                    type="button"
+                    class="d2c-chip"
+                    aria-pressed=${activeKind === k ? 'true' : 'false'}
+                    @click=${() => {
+                      activeKind = k;
+                      render();
+                    }}
+                  >
+                    <span>${t(`dec.filter.${k}`)}</span>
+                    <span class="d2c-chip-count">${counts[k] ?? 0}</span>
+                  </button>
+                `,
+              )}
+            </div>
+            ${iterOpts.length > 1
+              ? ui.html`
+                  <select
+                    class="d2c-select"
+                    .value=${filterIterId}
+                    @change=${(e: Event) => {
+                      filterIterId = (e.target as HTMLSelectElement).value;
+                      render();
+                    }}
+                  >
+                    <option value="">${t('dec.filterAllIterations')}</option>
+                    ${iterOpts.map(
+                      (it) => ui.html`<option value=${it.id} ?selected=${filterIterId === it.id}>${it.title}</option>`,
+                    )}
+                  </select>
+                `
+              : ui.nothing}
+          </div>
+
+          ${loadError
+            ? ui.html`<div class="fh-card d2c-card">${loadError}</div>`
+            : loading && items.length === 0
+              ? ui.html`<div class="d2c-section-sub">...</div>`
+              : visible.length === 0
+                ? ui.html`
+                    <div class="fh-card d2c-card">
+                      <strong>${t('dec.emptyTitle')}</strong>
+                      <p class="d2c-section-sub">${t('dec.emptyBody')}</p>
+                    </div>
+                  `
+                : ui.html`
+                    <div class="d2c-list">
+                      ${visible.map(
+                        (item) => ui.html`
+                          <article class="fh-card d2c-card" data-decision-id=${item.id} data-decision-kind=${item.kind}>
+                            <div class="d2c-card-head">
+                              <div class="d2c-card-title-row">
+                                ${ui.renderTag({
+                                  label: t(`dec.kind.${item.kind}`),
+                                  tone: item.kind === 'permission' || item.kind === 'blocked' ? 'warn' : 'accent',
+                                })}
+                                <strong>${item.iterationTitle}</strong>
+                              </div>
+                              <span class="d2c-kv-label">${formatShortTime(item.createdAt, locale)}</span>
+                            </div>
+                            <p class="d2c-card-body"><strong>${oneLinePrompt(item, t)}</strong></p>
+                            ${item.summary && item.kind !== 'suggestion'
+                              ? ui.html`<p class="d2c-section-sub">${item.summary}</p>`
+                              : ui.nothing}
+                            ${item.detail ? ui.html`<p class="d2c-section-sub">${item.detail}</p>` : ui.nothing}
+                            <div class="d2c-actions">${renderItemActions(item)}</div>
+                          </article>
+                        `,
+                      )}
+                    </div>
+                  `}
+        `,
+        root,
+      );
+    };
+
+    const unsub = ctx.onPush(() => {
+      void load();
+    });
+    void load();
+
+    return {
+      update(nextCtx: PageContext) {
+        currentCtx = nextCtx;
+        void load();
+      },
+      onLocaleChange() {
+        render();
+      },
+      dispose() {
+        disposed = true;
+        unsub();
+      },
+    };
+  },
+});
