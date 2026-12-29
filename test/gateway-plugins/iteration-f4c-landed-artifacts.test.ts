@@ -496,7 +496,6 @@ describe('F4c: landed code task artifacts stay verifiable, readable, previewable
       execFileSync('git', args, { cwd: wtFail.worktreeAbs, encoding: 'utf8' }).trim();
     gitWTFail('add', '.');
     gitWTFail('commit', '-m', 'conflicting work');
-    const failHead = gitWTFail('rev-parse', 'HEAD');
 
     const artFail = await h.callIteration<{ refId: string }>('iteration.artifact.register', {
       iterationId,
