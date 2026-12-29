@@ -116,3 +116,24 @@ func TestARetrospectiveThatWasCutOffIsAskedAgainSoon(t *testing.T) {
 		t.Fatalf("asked at %v, want %v", at, want)
 	}
 }
+
+// Without the person's permission the gateway would ask them with a card. It is looked back once the permission is there.
+func TestNobodyLooksBackWithoutAPermission(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.seedIteration(t, "it", true)
+	for i := 1; i <= 10; i++ {
+		env.addTask(t, "it", fmt.Sprintf("T%d", i), domain.SourceGoal, domain.TaskAccepted, 0)
+	}
+	allowed := false
+	env.mgr.authorized = func(context.Context, string) bool { return allowed }
+	for _, kind := range []string{"", ReasonHuman} {
+		if res, err := env.mgr.Trigger(ctx, TriggerRequest{IterationID: "it", TriggerKind: kind}); err != nil || res.Action == "started" || len(env.topics.openCalls) != 0 {
+			t.Fatalf("%q: %+v, %v, %d opened", kind, res, err, len(env.topics.openCalls))
+		}
+	}
+	allowed = true
+	if res, err := env.mgr.Evaluate(ctx, TriggerRequest{IterationID: "it"}); err != nil || res.Action != "started" {
+		t.Fatalf("allowed again: %+v, %v", res, err)
+	}
+}

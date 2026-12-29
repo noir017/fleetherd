@@ -553,7 +553,9 @@ func TestPauseAllIsNoJobLeftLying(t *testing.T) {
 	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a\nT2: b")
 	defer l.end()
 	l.until("w")
+	l.g.events = nil
 	l.g.pauseAll(true)
+	slices.Reverse(l.g.events) // the turn that was stopped is told of before the pause that stopped it
 	l.quietly(20 * time.Minute)
 	l.wantNobodyAsked()
 	l.g.pauseAll(false)
@@ -619,7 +621,7 @@ func TestAReviewThatWasNeverAskedForIsBegunAgain(t *testing.T) {
 
 // Killed between the two, a session that is on record without what it is to be opened with could only be given up on.
 func TestWhatASessionIsOpenedWithIsWrittenDownFirst(t *testing.T) {
-	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a")
+	l := startLife(t, 1, domain.VerifyNone, 2, false, "T1: a")
 	defer l.end()
 	exec := func(q string) {
 		t.Helper()
@@ -628,10 +630,37 @@ func TestWhatASessionIsOpenedWithIsWrittenDownFirst(t *testing.T) {
 		}
 	}
 	exec(`CREATE TRIGGER gone BEFORE INSERT ON attempt_sessions BEGIN SELECT RAISE(ABORT, 'the plugin is killed here'); END`)
+	if err := l.view("ui.iteration.tasks.add", map[string]any{"iterationId": "it", "text": "T2: b"}); err != nil {
+		t.Fatal(err)
+	}
 	l.sweep()
 	exec(`DROP TRIGGER gone`)
-	if _, err := l.store().GetSessionOpening(l.ctx, "iter:it:task:T1:a1"); err != nil {
+	if _, err := l.store().GetSessionOpening(l.ctx, "iter:it:task:T2:a1"); err != nil {
 		t.Fatalf("the session came first: %v", err)
 	}
 	l.wantDone()
+}
+
+// The person has paused the only session there may be, or taken it over. Whatever comes after it waits, and they are told
+// what for; given back, it goes on, and the row is gone.
+func TestASessionThePersonHoldsIsOnTheirList(t *testing.T) {
+	for _, what := range []string{"pause", "takeover"} {
+		for _, who := range []string{"w", "r"} {
+			t.Run(what+" "+who, func(t *testing.T) {
+				l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a\nT2: b")
+				defer l.end()
+				top := l.until(who)
+				l.g.control(top, what, "human")
+				l.quietly(20 * time.Minute)
+				rows, err := l.a.listPendingDecisions(l.ctx, l.store(), "it")
+				if err != nil || len(rows) != 1 || rows[0].Kind != "held_session" || rows[0].TaskID != "T1" || rows[0].TopicID != top.sum.TopicID {
+					l.fail("the person is told %+v, %v", rows, err)
+				}
+				l.giveBack(top)
+				l.quietly(30 * time.Second)
+				l.wantNobodyAsked()
+				l.wantDone()
+			})
+		}
+	}
 }
