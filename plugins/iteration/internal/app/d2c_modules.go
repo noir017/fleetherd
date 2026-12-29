@@ -54,6 +54,7 @@ type BadgeSyncHub struct {
 	stopped    bool
 	lastCount  int
 	hasSynced  bool
+	retryCount int
 }
 
 func newBadgeSyncHub(a *App) *BadgeSyncHub {
@@ -136,11 +137,16 @@ func (h *BadgeSyncHub) SyncNow(ctx context.Context) (int, error) {
 	h.mu.Lock()
 	h.lastCount = count
 	h.hasSynced = true
+	h.retryCount = 0
 	h.mu.Unlock()
 	return count, nil
 }
 
 func (h *BadgeSyncHub) scheduleSync() {
+	h.scheduleSyncAfter(0)
+}
+
+func (h *BadgeSyncHub) scheduleSyncAfter(overrideDelay time.Duration) {
 	h.mu.Lock()
 	if h.stopped {
 		h.mu.Unlock()
@@ -150,9 +156,12 @@ func (h *BadgeSyncHub) scheduleSync() {
 		h.mu.Unlock()
 		return
 	}
-	delay := h.debounce
+	delay := overrideDelay
 	if delay <= 0 {
-		delay = d2cBadgeDebouncePeriod
+		delay = h.debounce
+		if delay <= 0 {
+			delay = d2cBadgeDebouncePeriod
+		}
 	}
 	h.timer = time.AfterFunc(delay, func() {
 		h.mu.Lock()
@@ -164,7 +173,18 @@ func (h *BadgeSyncHub) scheduleSync() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = h.SyncNow(ctx)
+		if _, err := h.SyncNow(ctx); err != nil {
+			h.mu.Lock()
+			retries := h.retryCount
+			shouldRetry := !h.stopped && retries < 6
+			if shouldRetry {
+				h.retryCount = retries + 1
+			}
+			h.mu.Unlock()
+			if shouldRetry {
+				h.scheduleSyncAfter(250 * time.Millisecond)
+			}
+		}
 	})
 	h.mu.Unlock()
 }

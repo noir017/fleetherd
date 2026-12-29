@@ -614,6 +614,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 	if err != nil {
 		return nil, fmt.Errorf("query pending acceptances: %w", err)
 	}
+	acceptTaskKeys := make(map[string]struct{})
 	for aRows.Next() {
 		var iterID, iterTitle, taskID, taskTitle, reason, triggersJSON string
 		var updatedAt int64
@@ -623,6 +624,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		}
 		var triggers []string
 		_ = json.Unmarshal([]byte(triggersJSON), &triggers)
+		acceptTaskKeys[iterID+":"+taskID] = struct{}{}
 		items = append(items, PendingDecisionRow{
 			ID:             fmt.Sprintf("accept:%s:%s", iterID, taskID),
 			Kind:           "acceptance",
@@ -638,6 +640,47 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		})
 	}
 	_ = aRows.Close()
+
+	// Fallback: tasks marked pending_accept without an explicit waiting_human acceptance_record.
+	paArgs := []any{}
+	paIterFilter := ""
+	if strings.TrimSpace(filterIterationID) != "" {
+		paIterFilter = " AND t.iteration_id = ?"
+		paArgs = append(paArgs, strings.TrimSpace(filterIterationID))
+	}
+	paRows, err := s.db.QueryContext(ctx, `
+		SELECT t.iteration_id, i.title, t.id, t.title, t.wait_reason, t.updated_at
+		FROM tasks t
+		JOIN iterations i ON i.id = t.iteration_id
+		WHERE t.status = 'pending_accept' AND i.status NOT IN ('terminated')`+paIterFilter+`
+		ORDER BY t.updated_at DESC`, paArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("query pending_accept tasks: %w", err)
+	}
+	for paRows.Next() {
+		var iterID, iterTitle, taskID, taskTitle, waitReason string
+		var updatedAt int64
+		if err := paRows.Scan(&iterID, &iterTitle, &taskID, &taskTitle, &waitReason, &updatedAt); err != nil {
+			_ = paRows.Close()
+			return nil, err
+		}
+		if _, exists := acceptTaskKeys[iterID+":"+taskID]; exists {
+			continue
+		}
+		items = append(items, PendingDecisionRow{
+			ID:             fmt.Sprintf("accept:%s:%s", iterID, taskID),
+			Kind:           "acceptance",
+			IterationID:    iterID,
+			IterationTitle: iterTitle,
+			TaskID:         taskID,
+			TaskTitle:      taskTitle,
+			Summary:        waitReason,
+			CanInline:      true,
+			TargetTab:      "board",
+			CreatedAt:      updatedAt,
+		})
+	}
+	_ = paRows.Close()
 
 	// 3. Gateway tool-permission waits (cannot approve in webview; jumps back to original permission card topic).
 	permTaskKeys := make(map[string]struct{})
