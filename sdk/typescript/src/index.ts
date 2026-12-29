@@ -255,6 +255,9 @@ export {
   type TopicTurnRecord,
   type TopicTurnSource,
   type TopicTurnStatus,
+  type TopicTurnTokenCount,
+  type TopicTurnMoney,
+  type TopicTurnUsage,
   type TopicControlStatus,
   type TopicControlAction,
   type TopicControlActor,
@@ -315,6 +318,24 @@ export {
 } from './triggers.js';
 
 export {
+  UI_ACTION_METHOD,
+  UI_ENTRIES_CAPABILITY,
+  UI_SET_ENTRIES_METHOD,
+  handleUIAction,
+  parseUIActionRequest,
+  setEntries,
+  type DynamicEntryItem,
+  type EntryBadge,
+  type SetEntriesParams,
+  type SetEntriesResult,
+  type UIActionContext,
+  type UIActionHandler,
+  type UIActionOpenView,
+  type UIActionRequest,
+  type UIActionResponse,
+} from './entries.js';
+
+export {
   DataChannelError,
   HOSTS_FORWARD_CAPABILITY,
   HOSTS_OPEN_METHOD,
@@ -360,3 +381,22 @@ export {
   type PostCardResult,
   type UpdateCardParams,
 } from './cards.js';
+
+export {
+  AGENTS_EVENT_SOURCE,
+  AGENTS_HEALTH_CAPABILITY,
+  AGENTS_HEALTH_METHODS,
+  AGENT_EVENT_TYPES,
+  getAgentsHealth,
+  type AgentAvailabilityChangedEventData,
+  type AgentAvailabilityStatus,
+  type AgentHealthRecord,
+  type AgentHealthRpcCaller,
+  type AgentHostStatus,
+  type AgentQuotaChangedEventData,
+  type AgentQuotaPool,
+  type AgentQuotaStatus,
+  type AgentUnavailableReason,
+  type GetAgentsHealthParams,
+  type GetAgentsHealthResult,
+} from './agents.js';

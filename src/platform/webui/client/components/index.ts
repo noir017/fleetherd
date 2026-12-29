@@ -123,12 +123,15 @@ export {
   EmptyState,
   renderEmptyState,
   renderNotice,
+  showToast,
   type EmptyStateAction,
   type EmptyStateController,
   type EmptyStateOptions,
   type NoticeController,
   type NoticeOptions,
   type NoticeTone,
+  type ToastController,
+  type ToastOptions,
 } from './notice/index.js';
 
 export {

@@ -1,5 +1,6 @@
 import { WebviewBridgeError } from './errors.js';
 import { applyLocaleToRoot, applyThemeToRoot, normalizeTheme } from './theme.js';
+import { syncUiLocale } from './ui.js';
 import type {
   ConnectOptions,
   DefaultWebviewEventMap,
@@ -120,6 +121,7 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     if (this._autoApplyTheme) {
       applyThemeToRoot(this._doc, this._theme);
       applyLocaleToRoot(this._doc, this._locale);
+      syncUiLocale(this._locale, this._win);
     }
 
     port.onmessage = (ev: MessageEvent) => {
@@ -416,6 +418,7 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
     this._context = { ...this._context, locale: msg.locale };
     if (this._autoApplyTheme) {
       applyLocaleToRoot(this._doc, msg.locale);
+      syncUiLocale(msg.locale, this._win);
     }
     for (const cb of [...this._localeListeners]) {
       cb(msg.locale);

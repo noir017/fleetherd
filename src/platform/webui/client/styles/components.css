@@ -175,8 +175,8 @@
 .fh-tag--neutral { background: var(--fh-btn2); color: var(--fh-fg-dim); }
 .fh-tag--accent { background: var(--fh-toggle); color: var(--fh-fg-hi); }
 .fh-tag--ok { background: var(--fh-ok-bg); color: var(--fh-ok); }
-.fh-tag--warn { background: var(--warn-tint-2); color: var(--fh-warn); }
-.fh-tag--err { background: var(--err-tint-2); color: var(--fh-err); }
+.fh-tag--warn { background: var(--fh-warn-bg); color: var(--fh-warn); }
+.fh-tag--err { background: var(--fh-err-bg); color: var(--fh-err); }
 
 .fh-tag--hc-claude { background: var(--fh-hc-claude-bg); color: var(--fh-hc-claude); }
 .fh-tag--hc-codex { background: var(--fh-hc-codex-bg); color: var(--fh-hc-codex); }
@@ -195,7 +195,7 @@
 }
 
 .fh-dot--ok { background: var(--fh-ok); }
-.fh-dot--live { background: var(--dot-live); }
+.fh-dot--live { background: var(--fh-dot-live); }
 .fh-dot--warn { background: var(--fh-warn); }
 .fh-dot--err { background: var(--fh-err); }
 .fh-dot--idle { background: var(--fh-idle); }
@@ -934,7 +934,9 @@
   position: fixed;
   z-index: 1200;
   min-width: 170px;
-  max-width: 280px;
+  max-width: min(280px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 4px;
   background: var(--fh-bg-widget);
   border: 1px solid var(--fh-line);
@@ -1069,7 +1071,7 @@ fh-dropdown[aria-expanded="true"] {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: var(--scrim-2);
+  background: var(--fh-scrim-strong);
 }
 
 .fh-dialog {
@@ -1138,7 +1140,7 @@ fh-dropdown[aria-expanded="true"] {
   align-items: flex-start;
   justify-content: center;
   padding: 52px 16px 16px;
-  background: var(--scrim);
+  background: var(--fh-scrim);
 }
 
 .fh-qp {
@@ -1546,7 +1548,7 @@ fh-dropdown[aria-expanded="true"] {
   transform: translateY(-50%);
   border-radius: 50%;
   background: var(--fh-accent);
-  box-shadow: 0 4px 14px var(--shadow);
+  box-shadow: 0 4px 14px var(--fh-shadow);
   color: var(--fh-on-accent);
   font-size: var(--fh-fs-xl);
   font-weight: 600;
@@ -1569,7 +1571,7 @@ fh-dropdown[aria-expanded="true"] {
   position: fixed;
   inset: 0;
   z-index: 1320;
-  background: var(--scrim);
+  background: var(--fh-scrim);
 }
 
 /* What a sheet asks before it goes comes after it in the page, and on top of it. */
@@ -1904,3 +1906,60 @@ html[data-theme="light"] .fh-mgroup {
   cursor: pointer;
   flex: none;
 }
+
+/* Card & Toast */
+.fh-card {
+  border: 1px solid var(--fh-line);
+  border-radius: var(--fh-radius-card);
+  background: var(--fh-card);
+  overflow: hidden;
+}
+
+.fh-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--fh-line);
+}
+
+.fh-card-title {
+  margin: 0;
+  font-size: var(--fh-fs-ui);
+  font-weight: 600;
+  color: var(--fh-fg-hi);
+}
+
+.fh-card-body {
+  padding: 12px 14px;
+}
+
+.fh-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fh-line);
+}
+
+.fh-toast {
+  position: fixed;
+  right: 14px;
+  bottom: 18px;
+  z-index: 1400;
+  max-width: min(360px, calc(100vw - 28px));
+  padding: 8px 12px;
+  border-radius: var(--fh-radius-card);
+  background: var(--fh-bg-widget);
+  color: var(--fh-fg-hi);
+  border: 1px solid var(--fh-line);
+  box-shadow: 0 6px 18px var(--fh-shadow);
+  font-size: var(--fh-fs-sm);
+  line-height: 1.4;
+}
+
+.fh-toast--ok { border-color: var(--fh-ok); }
+.fh-toast--warn { border-color: var(--fh-warn); }
+.fh-toast--err { border-color: var(--fh-err); }

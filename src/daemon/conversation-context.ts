@@ -182,6 +182,7 @@ export interface ConversationHooks {
   /** `/new` or `/clear` was typed and is done. True: this conversation's directory is not the person's to pick, so no menu asks. */
   onContextCleared?(id: ConversationId): boolean;
   onCooldownOver?(agentId: string): void;
+  onCooldownChange?(agentId: string): void;
   /** Why no agent may start in this conversation any more, for the person; undefined where one may. Asked wherever one would be. */
   overIn?(id: ConversationId): string | undefined;
   /** What a person wrote in such a conversation, in place of a turn. */

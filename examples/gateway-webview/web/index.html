@@ -1,42 +1,56 @@
 <div class="board-shell" id="app">
   <header class="board-header">
     <div class="board-title-group">
-      <h1 class="board-title" id="title">Live Task Board</h1>
-      <p class="board-subtitle" id="subtitle">Isolated plugin view synced with host theme &amp; locale</p>
+      <div class="board-title-row">
+        <h1 class="board-title" id="title">Live Task Board</h1>
+        <span id="status-dot-slot"></span>
+        <span id="open-badge-slot"></span>
+      </div>
+      <p class="board-subtitle" id="subtitle">Isolated plugin view powered by gateway WebUI components</p>
     </div>
-    <div class="board-actions">
-      <span class="board-pill" id="meta-pill">dark · en</span>
-      <button type="button" class="board-btn board-btn--secondary" id="settings-btn">Settings</button>
+    <div class="board-header-right">
+      <span id="meta-tag-slot"></span>
+      <div id="action-bar-slot"></div>
     </div>
   </header>
 
+  <div id="notice-slot"></div>
+
   <section class="board-metrics" aria-label="Live metrics">
-    <article class="board-card">
-      <span class="board-card-label" id="tick-label">Backend push counter</span>
-      <strong class="board-card-value" id="tick-value">0</strong>
-      <span class="board-card-hint" id="tick-hint">Waiting for push…</span>
+    <article class="fh-card">
+      <div class="fh-card-head">
+        <span class="fh-card-title" id="tick-label">Backend push counter</span>
+      </div>
+      <div class="fh-card-body">
+        <strong class="board-metric-value" id="tick-value">0</strong>
+        <span class="board-metric-hint" id="tick-hint">Waiting for push…</span>
+      </div>
     </article>
-    <article class="board-card">
-      <span class="board-card-label" id="progress-label">Completed</span>
-      <strong class="board-card-value" id="progress-value">0 / 0</strong>
-      <span class="board-card-hint" id="vis-hint">Visible</span>
+    <article class="fh-card">
+      <div class="fh-card-head">
+        <span class="fh-card-title" id="progress-label">Completed</span>
+      </div>
+      <div class="fh-card-body">
+        <strong class="board-metric-value" id="progress-value">0 / 0</strong>
+        <span class="board-metric-hint" id="vis-hint">Visible</span>
+      </div>
     </article>
   </section>
 
-  <div class="board-error" id="error-banner" hidden role="alert"></div>
-
-  <section class="board-panel">
-    <form class="board-form" id="add-form">
-      <input
-        type="text"
-        class="board-input"
-        id="item-input"
-        maxlength="120"
-        placeholder="Add a new item…"
-        autocomplete="off"
-      />
-      <button type="submit" class="board-btn board-btn--primary" id="add-btn">Add item</button>
-    </form>
-    <ul class="board-list" id="item-list"></ul>
+  <section class="fh-card board-workspace">
+    <div id="tabs-slot"></div>
+    <div class="board-tab-panel" id="panel-tasks">
+      <div class="board-toolbar">
+        <div id="filter-bar-slot" class="board-filter-grow"></div>
+        <div id="segmented-slot"></div>
+      </div>
+      <div id="list-slot"></div>
+    </div>
+    <div class="board-tab-panel" id="panel-tree" hidden>
+      <div id="tree-slot"></div>
+    </div>
+    <div class="board-tab-panel" id="panel-form" hidden>
+      <div id="form-slot"></div>
+    </div>
   </section>
 </div>

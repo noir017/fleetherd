@@ -17,6 +17,7 @@ export interface MobileNavTab {
   readonly icon: string;
   readonly view: string;
   readonly badge?: () => number | 'dot' | null;
+  readonly onClick?: () => void;
 }
 
 export interface MobileMoreExtraItem {
@@ -25,6 +26,7 @@ export interface MobileMoreExtraItem {
   readonly icon: string;
   readonly view: string;
   readonly badge?: string;
+  readonly onClick?: () => void;
 }
 
 export interface MobileMoreState {
@@ -244,7 +246,7 @@ function buildMoreNavItems(
       iconBox: true,
       value: extra.badge,
       chevron: true,
-      onClick: () => state.onOpenExtra?.(extra.view),
+      onClick: () => (extra.onClick ? extra.onClick() : state.onOpenExtra?.(extra.view)),
     });
   }
   return items;
