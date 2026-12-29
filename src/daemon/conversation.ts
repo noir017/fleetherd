@@ -69,7 +69,7 @@ import {
   taskDirectory,
 } from './conversation-delegation.js';
 import { ConversationHistory } from './conversation-history.js';
-import type { ConversationStore, ManagedTopicRecord } from './conversation-store.js';
+import type { ConversationRecord, ConversationStore, ManagedTopicRecord } from './conversation-store.js';
 import { SessionTokenRegistry } from './conversation-token-registry.js';
 import type { CarriedConversation, HandedOverConversation } from './handover.js';
 import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult } from './conversation-turns.js';
@@ -1420,6 +1420,128 @@ export class ConversationRegistry {
     this.releaseState(key);
   }
 
+  /** Stop running turns/background work and discard queued automated turns on a managed topic (B17/B18). */
+  stopManagedTopic(
+    key: ConversationId,
+    opts?: { stopRunning?: boolean; stopBackground?: boolean; dropAll?: boolean }
+  ): { stopped: boolean; discarded: number; backgroundStopped: boolean } {
+    return this.turns.stopAndDiscardAutomated(key, opts);
+  }
+
+  /** Whether a managed topic currently has a running turn, background work, or pending ask/sub-agent. */
+  hasManagedActiveWork(key: ConversationId): boolean {
+    return this.turns.hasActiveWork(key);
+  }
+
+  /**
+   * Replace the underlying harness session at a turn boundary while preserving the managed topic's
+   * identity (`managed`, `lane`, `title`, `cwd`, `model`, `effort`) and keeping prior `HistoryStore`
+   * turns readable (B28). Rolls back to the previous binding/session ids if creating the new session fails.
+   * Never sends any compaction command: compaction belongs to the harness.
+   */
+  async replaceManagedSession(opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    agentId?: string;
+    cwd?: string;
+    model?: string;
+    effort?: string;
+  }): Promise<{ agentId: string; generation: number; sessionId?: string }> {
+    const { targetAgent, nextCwd, snapshot, nextGeneration } = this.prepareReplaceManagedSession(opts);
+    const prevStateAgent = this.conversations.get(opts.key)?.agentId;
+    const sameAgent = targetAgent === snapshot?.agent;
+    const preservedModel = opts.model ?? (sameAgent ? snapshot?.model : undefined);
+    const preservedEffort = opts.effort ?? (sameAgent ? snapshot?.effort : undefined);
+
+    try {
+      this.agents.dispose(opts.key);
+      this.takenOverTurns.delete(opts.key);
+      this.stageReplacedStoreBinding(opts.key, targetAgent, snapshot?.agent, nextGeneration);
+      const state = this.ensureState(opts.key, opts.platform, targetAgent);
+      state.agentId = targetAgent;
+      if (nextCwd) {
+        this.applyManagedWorkdir(opts.key, targetAgent, nextCwd);
+        this.platforms.get(opts.platform)?.workbench?.refreshWorkdir(opts.address);
+      }
+      const session = this.agents.getOrCreate(opts.key, targetAgent);
+      if (session.ensureSession) {
+        await session.ensureSession(this.tokens.tokenFor(opts.key));
+      }
+      await this.applyManagedChoices(opts.key, opts.platform, targetAgent, preservedModel, preservedEffort);
+      this.finalizeReplacedSession(opts.key, state);
+      const sessionId = this.store?.agentSession(opts.key, targetAgent);
+      return {
+        agentId: targetAgent,
+        generation: nextGeneration,
+        ...(sessionId ? { sessionId } : {}),
+      };
+    } catch (err) {
+      this.rollbackReplacedSession(opts.key, snapshot, prevStateAgent);
+      throw err;
+    }
+  }
+
+  private finalizeReplacedSession(key: ConversationId, state: ConversationState): void {
+    this.turns.forgetTurns(key);
+    this.progress.forget(key);
+    state.headerSent = false;
+    this.forgetUsage(key, state);
+    this.clearRewindMarkers(key);
+  }
+
+  private rollbackReplacedSession(
+    key: ConversationId,
+    snapshot: ReturnType<typeof snapshotRecord>,
+    prevStateAgent: string | undefined
+  ): void {
+    this.agents.dispose(key);
+    if (snapshot) this.store?.restoreSessionBinding(key, snapshot);
+    const state = this.conversations.get(key);
+    if (state && prevStateAgent) state.agentId = prevStateAgent;
+  }
+
+  private prepareReplaceManagedSession(opts: {
+    key: ConversationId;
+    agentId?: string;
+    cwd?: string;
+  }): {
+    targetAgent: string;
+    nextCwd: string | undefined;
+    snapshot: ReturnType<typeof snapshotRecord>;
+    nextGeneration: number;
+  } {
+    if (this.turns.draining) throw new Error('the gateway is restarting');
+    if (this.turns.hasActiveWork(opts.key)) {
+      throw new Error('topic has an active turn or background work; wait for turn boundary');
+    }
+    const record = this.store?.recordOf?.(opts.key);
+    const targetAgent = opts.agentId?.trim() || this.conversations.get(opts.key)?.agentId || record?.agent;
+    if (!targetAgent) throw new Error('topic has no bound agent');
+    const def = findAgent(this.config, targetAgent);
+    if (!def) throw new Error(`no agent "${targetAgent}" is configured`);
+    if (def.private) throw new Error(`agent "${targetAgent}" is private`);
+    const nextCwd = opts.cwd ? taskDirectory(def, opts.cwd) : undefined;
+    return {
+      targetAgent,
+      nextCwd,
+      snapshot: snapshotRecord(record),
+      nextGeneration: (record?.generation ?? 0) + 1,
+    };
+  }
+
+  private stageReplacedStoreBinding(
+    key: ConversationId,
+    targetAgent: string,
+    prevAgent: string | undefined,
+    nextGeneration: number
+  ): void {
+    if (!this.store) return;
+    this.store.clearAgentSessions(key);
+    if (targetAgent !== prevAgent) this.store.bind(key, targetAgent);
+    this.store.setGeneration(key, targetAgent, nextGeneration);
+  }
+
   private async applyManagedChoices(
     key: ConversationId,
     platform: string,
@@ -1673,4 +1795,25 @@ function stripAgentPrefix(choice: AgentChoice, msg: InboundMessage): { msg: Inbo
   const parsed = parseTextCommand(msg.content);
   const bare = parsed && !parsed.rest && !(msg.attachments?.length ?? 0) ? parsed.name : undefined;
   return { msg: { ...msg, content: parsed?.rest ?? '' }, ...(bare !== undefined ? { bare } : {}) };
+}
+
+function snapshotRecord(record: ConversationRecord | undefined):
+  | {
+      agent: string;
+      agentSessions: Record<string, string>;
+      generation?: number;
+      cwd?: string;
+      model?: string;
+      effort?: string;
+    }
+  | undefined {
+  if (!record) return undefined;
+  return {
+    agent: record.agent,
+    agentSessions: { ...record.agentSessions },
+    ...(record.generation !== undefined ? { generation: record.generation } : {}),
+    ...(record.cwd !== undefined ? { cwd: record.cwd } : {}),
+    ...(record.model !== undefined ? { model: record.model } : {}),
+    ...(record.effort !== undefined ? { effort: record.effort } : {}),
+  };
 }

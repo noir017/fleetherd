@@ -11,6 +11,10 @@ export const TOPICS_METHODS = {
   list: 'topics.list',
   getTurn: 'topics.turn',
   close: 'topics.close',
+  control: 'topics.control',
+  pauseAll: 'topics.pause-all',
+  resumeAll: 'topics.resume-all',
+  reset: 'topics.reset',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -19,11 +23,16 @@ export const TOPIC_EVENT_TYPES = {
   turnStarted: 'topic.turn.started',
   turnEnded: 'topic.turn.ended',
   closed: 'topic.closed',
+  controlChanged: 'topic.control.changed',
+  sessionReset: 'topic.session.reset',
 } as const;
 
 export type ManagedTopicRole = 'primary' | 'work';
 export type TopicTurnStatus = 'running' | 'done' | 'failed' | 'stopped';
 export type TopicTurnSource = 'user' | 'plugin';
+export type TopicControlStatus = 'active' | 'paused' | 'taken_over' | 'terminated';
+export type TopicControlAction = 'pause' | 'resume' | 'takeover' | 'handback' | 'terminate';
+export type TopicControlActor = 'human' | 'plugin';
 
 export interface TopicSummary {
   readonly topicId: string;
@@ -40,6 +49,10 @@ export interface TopicSummary {
   readonly model?: string;
   readonly effort?: string;
   readonly busy: boolean;
+  readonly controlStatus?: TopicControlStatus;
+  readonly pausedBy?: TopicControlActor;
+  readonly pausedAll?: boolean;
+  readonly generation?: number;
   readonly createdAt: number;
 }
 
@@ -239,4 +252,83 @@ export function closeTopic(
   options?: RequestOptions
 ): Promise<CloseTopicResult> {
   return caller.request<CloseTopicResult>(TOPICS_METHODS.close, toRecord(params), options);
+}
+
+export interface ControlTopicParams {
+  readonly operationId: string;
+  readonly topicId: string;
+  readonly action: TopicControlAction;
+  readonly reason?: string;
+}
+
+export interface ControlTopicResult {
+  readonly topic: TopicSummary;
+  readonly changed: boolean;
+  readonly stopped: boolean;
+  readonly discarded: number;
+  readonly backgroundStopped: boolean;
+}
+
+export interface PauseAllTopicsParams {
+  readonly operationId: string;
+  readonly reason?: string;
+}
+
+export interface PauseAllTopicsResult {
+  readonly pluginId: string;
+  readonly pausedAll: boolean;
+  readonly pausedBy?: TopicControlActor;
+  readonly changed: boolean;
+  readonly affectedTopics: number;
+  readonly stoppedTopics: number;
+  readonly discardedQueued: number;
+  readonly backgroundStopped: number;
+}
+
+export interface ResetTopicSessionParams {
+  readonly operationId: string;
+  readonly topicId: string;
+  readonly agentId?: string;
+  readonly cwd?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly reason?: string;
+}
+
+export interface ResetTopicSessionResult {
+  readonly topic: TopicSummary;
+  readonly generation: number;
+  readonly sessionId?: string;
+}
+
+export function controlTopic(
+  caller: TopicRpcCaller,
+  params: ControlTopicParams,
+  options?: RequestOptions
+): Promise<ControlTopicResult> {
+  return caller.request<ControlTopicResult>(TOPICS_METHODS.control, toRecord(params), options);
+}
+
+export function pauseAllTopics(
+  caller: TopicRpcCaller,
+  params: PauseAllTopicsParams,
+  options?: RequestOptions
+): Promise<PauseAllTopicsResult> {
+  return caller.request<PauseAllTopicsResult>(TOPICS_METHODS.pauseAll, toRecord(params), options);
+}
+
+export function resumeAllTopics(
+  caller: TopicRpcCaller,
+  params: PauseAllTopicsParams,
+  options?: RequestOptions
+): Promise<PauseAllTopicsResult> {
+  return caller.request<PauseAllTopicsResult>(TOPICS_METHODS.resumeAll, toRecord(params), options);
+}
+
+export function resetTopicSession(
+  caller: TopicRpcCaller,
+  params: ResetTopicSessionParams,
+  options?: RequestOptions
+): Promise<ResetTopicSessionResult> {
+  return caller.request<ResetTopicSessionResult>(TOPICS_METHODS.reset, toRecord(params), options);
 }

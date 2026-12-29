@@ -190,6 +190,10 @@ export interface ConversationHooks {
   onTurnStarted?(id: ConversationId): void;
   /** A turn finished (done, failed, or stopped) on this conversation. */
   onTurnEnded?(id: ConversationId, end: TurnEnd): void;
+  /** Why automated (non-human) turns/steers/continues must not execute here (B18); undefined when allowed. */
+  refusesAutomatedTurn?(id: ConversationId): string | undefined;
+  /** True when automatic idle session reclaim must stay off (e.g. human takeover, B17/B18). */
+  keepsFromReclaim?(id: ConversationId): boolean;
 }
 
 /**
