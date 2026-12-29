@@ -46,6 +46,7 @@ export interface GatewayPluginsPluginDeps {
   readonly isDesktop?: () => boolean;
   readonly sections?: readonly GatewayPluginPageSection[];
   readonly heartbeatMs?: number;
+  readonly notify?: (message: string) => void;
 }
 
 export interface GatewayPluginsListResponse {

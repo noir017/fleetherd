@@ -412,3 +412,18 @@
   - `POST /api/gateway-plugins/views/call` 校验实例归属当前登录会话，单窗口在途上限 `32`（超出返回 `429`），默认/最长超时 `30s`，消息体上限 `1 MiB` 减信封（`1044480` 字节，超出返回 `413`），随后向插件转发 `views.call` 并附带网关签发的 `context`。取消或关闭实例会中止在途调用并向插件发送 `protocol.cancel`。审计日志仅记录插件、视图、方法、结果与耗时，绝不记录 `params` 或 `result`。
   - `ui.emit` 可按单个 `instance` 或 `view` 全部打开实例定向推送，复用现有 WebUI SSE 连接但仅投递给实例所属登录会话。SSE 重连后会向视图发送 `missedEvents`；插件重启会作废旧实例，恢复为 `running` 时宿主自动重开一次。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/views.json`](../../protocol/gateway-plugins/v1/payloads/views.json)。
+
+## 20. 声明式网页入口与托管话题控制：`ui.set-entries` 与 `ui.action`
+
+获得 `ui.entries` 能力的插件可在 `manifest.json` 的 `contributes.entries` 中声明入口数组 `[{ id, where, title, icon, show, view?, action? }]`（`where` 为 `"activity" | "topic-tool" | "topic-menu" | "message-menu"`；`show` 为 `"always" | "set"`；`view` 与 `action` 互斥；`icon` 须匹配 `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`）。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `ui.set-entries` | 插件 → 网关 | `{ conversation?, items: [{ id, visible, title?, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
+| `ui.action` | 网关 → 插件 | `{ entry, action, context: { operator, actor, pluginId, conversation?, topic?, message? } }` | `{ message?, openView?: { view, topic?, params? } }` |
+
+- **作用域与整包替换**：`ui.set-entries` 对目标作用域做全量替换（省略 `conversation` 为 `"global"`，否则仅作用于该 `conversation`）。会话级更新要求插件拥有该托管话题或已在该会话中获得会话动作授权。
+- **动作调用与 `openView` 校验**：`POST /api/gateway-plugins/entries/action` 携带网关签发的 `context` 转发到 `ui.action`。若插件返回 `openView`，其中 `openView.view` 必须是同一插件已声明的视图。
+- **HTTP 路由与 SSE**：`GET /api/gateway-plugins/entries` 返回所有运行中插件解析后的入口；入口变更通过 WebUI SSE 推送 `gateway-plugin-entries-changed`。插件停止、崩溃、停用或会话结束时自动清空对应状态。
+- **托管话题人工控制**：`POST /api/topics/managed-control` 接收 `{ topic, action }`（`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`），执行 B17/B18 人高于插件的状态机约束（`pause-all`/`resume-all` 仅限主话题），插件离线时同样可用，成功后立即重播话题列表。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/entries.json`](../../protocol/gateway-plugins/v1/payloads/entries.json)，由网关、Go SDK（`sdk/go/entries.go`）与 TypeScript SDK（`sdk/typescript/src/entries.ts`）共同校验。

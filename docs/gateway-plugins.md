@@ -309,3 +309,54 @@ To keep plugin bundles small and visually consistent with Fleetherd's Web UI, vi
 ```
 
 To copy `examples/gateway-webview/` outside this repository, point `replace github.com/noir017/fleetherd/sdk/go` in `go.mod` and `"fleetherd-webview-sdk"` in `web/package.json` to your local `fleetherd/sdk/go` and `fleetherd/sdk/webview` directories, run steps 2 and 3, then add the directory under `gatewayPlugins.plugins` in `config.yaml` and open **Live Task Board** from the Gateway Plugins page.
+
+## Declarative WebUI Entries (`ui.entries`)
+
+Plugins granted the `ui.entries` capability can register declarative WebUI entry points in `manifest.json` under `contributes.entries` without shipping custom frontend code:
+
+```json
+{
+  "id": "demo-entries",
+  "name": "Demo Entries Plugin",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": { "runtime": "node", "path": "index.mjs" },
+  "capabilities": {
+    "required": ["ui.views", "ui.entries"],
+    "optional": []
+  },
+  "contributes": {
+    "views": [
+      { "id": "dashboard", "title": "Dashboard", "place": "page" },
+      { "id": "browser-pane", "title": "Browser", "place": "topic" }
+    ],
+    "entries": [
+      { "id": "board", "where": "activity", "title": "Board", "icon": "browser", "show": "always", "view": "dashboard" },
+      { "id": "browser-open", "where": "topic-tool", "title": "Browser", "icon": "browser", "show": "set", "view": "browser-pane" },
+      { "id": "topic-sync", "where": "topic-menu", "title": "Sync Topic", "icon": "refresh", "show": "always", "action": "sync" },
+      { "id": "msg-inspect", "where": "message-menu", "title": "Inspect", "icon": "search", "show": "always", "action": "inspect" }
+    ]
+  }
+}
+```
+
+- **Four entry locations (`where`)**:
+  - `activity`: left activity bar (placed after built-in items, order `>= 100`).
+  - `topic-tool`: topic toolbar (tab strip actions on desktop; topic header on mobile, overflowing into the `...` menu on narrow screens).
+  - `topic-menu`: topic row context menu.
+  - `message-menu`: message context menu.
+- **Icons, titles, and visibility**:
+  - `icon` must be a plain built-in icon name (no raw SVG, URL, or HTML); unknown names fall back to `plug` and show a warning on the plugin detail page.
+  - `title` is rendered as truncated plain text (never HTML).
+  - `show: "always"` makes the entry visible while the plugin is running; `show: "set"` keeps it hidden until enabled via `ui.set-entries` (global or per-conversation scope) with optional numeric or `"dot"` badges.
+  - Each entry declares either `view` (matching a declared `contributes.views` ID) or `action` (invoking `ui.action` on the plugin), never both.
+- **Lifecycle**: Dynamic state clears automatically when a plugin stops, crashes, is disabled, or a conversation ends. Clicking a stale menu item shows a clear notice. When no enabled plugin declares `entries`, the WebUI skips fetching `/api/gateway-plugins/entries`.
+
+## Managed-Topic Toolbar Controls
+
+Topics created and managed by a gateway plugin expose human control buttons directly in the topic toolbar (tab strip on desktop; topic header and overflow menu on mobile):
+
+- **Per-topic controls**: **Pause**, **Resume**, **Take over**, **Hand back**, and **Terminate**.
+- **Plugin-wide controls (primary topic only)**: **Pause all** / **Resume all**.
+- **State-aware visibility**: Only actions valid for the topic's current control state (`active`, `paused`, `taken_over`, `terminated`) and plugin-wide `pausedAll` flag are shown (`terminated` shows no control buttons).
+- **Confirmation & availability**: **Terminate** asks for confirmation once before calling `POST /api/topics/managed-control`; all other actions take effect immediately. Controls remain available even when the owning plugin is stopped or disabled. Ordinary topics are unaffected.

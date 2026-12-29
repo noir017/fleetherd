@@ -1,0 +1,86 @@
+{
+  "manifestEntries": [
+    {
+      "id": "board",
+      "where": "activity",
+      "title": "Board",
+      "icon": "browser",
+      "show": "always",
+      "view": "dashboard"
+    },
+    {
+      "id": "browser-open",
+      "where": "topic-tool",
+      "title": "Browser",
+      "icon": "browser",
+      "show": "set",
+      "view": "browser-pane"
+    },
+    {
+      "id": "topic-sync",
+      "where": "topic-menu",
+      "title": "Sync Topic",
+      "icon": "refresh",
+      "show": "always",
+      "action": "sync"
+    },
+    {
+      "id": "msg-inspect",
+      "where": "message-menu",
+      "title": "Inspect",
+      "icon": "search",
+      "show": "always",
+      "action": "inspect"
+    }
+  ],
+  "setEntriesGlobalRequest": {
+    "items": [
+      {
+        "id": "board",
+        "visible": true,
+        "title": "Board",
+        "badge": 3
+      }
+    ]
+  },
+  "setEntriesConversationRequest": {
+    "conversation": "web:main/demo",
+    "items": [
+      {
+        "id": "browser-open",
+        "visible": true,
+        "badge": "dot"
+      }
+    ]
+  },
+  "setEntriesResponse": {
+    "ok": true,
+    "scope": "web:main/demo",
+    "count": 1
+  },
+  "uiActionRequest": {
+    "entry": "msg-inspect",
+    "action": "inspect",
+    "context": {
+      "operator": "owner",
+      "actor": "operator",
+      "pluginId": "demo-plugin",
+      "conversation": "web:main/demo",
+      "topic": "demo",
+      "message": "m-42"
+    }
+  },
+  "uiActionResponseMessage": {
+    "message": "Inspected message m-42."
+  },
+  "uiActionResponseOpenView": {
+    "message": "Opening browser view.",
+    "openView": {
+      "view": "browser-pane",
+      "topic": "demo",
+      "params": {
+        "focus": "m-42"
+      }
+    }
+  }
+}
