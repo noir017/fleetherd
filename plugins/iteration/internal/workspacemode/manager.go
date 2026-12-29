@@ -427,6 +427,45 @@ func (m *Manager) prepareGitWorktree(
 	in PrepareInput,
 	host, repoRoot string,
 ) (*PrepareResult, error) {
+	if preserved := strings.TrimSpace(in.Cwd); preserved != "" && preserved != repoRoot {
+		if wts, wErr := m.store.ListWorktrees(ctx, in.IterationID); wErr == nil {
+			for i := len(wts) - 1; i >= 0; i-- {
+				wt := wts[i]
+				if wt.TaskID != in.TaskID || wt.Status != store.WorktreeStatusActive {
+					continue
+				}
+				if wt.WorktreeAbs == preserved || (wt.WorktreeRel != "" && strings.HasSuffix(filepath.ToSlash(preserved), "/"+filepath.ToSlash(wt.WorktreeRel))) {
+					notice := fmt.Sprintf(
+						"Workspace mode: git_worktree (preserved from attempt #%d). You are resuming in the preserved git worktree on branch %s. Inspect existing files/commits and commit your changes before submitting results.",
+						wt.AttemptNo, wt.Branch,
+					)
+					saved, err := m.store.UpsertTaskWorkspace(ctx, store.TaskWorkspace{
+						ID:            recID,
+						IterationID:   in.IterationID,
+						TaskID:        in.TaskID,
+						AttemptNo:     in.AttemptNo,
+						Mode:          store.WorkspaceModeGitWorktree,
+						Host:          wt.Host,
+						BaseRoot:      wt.RepoRoot,
+						WorkDirRel:    wt.WorktreeRel,
+						WorkDirAbs:    wt.WorktreeAbs,
+						GrantID:       strings.TrimSpace(in.GrantID),
+						Status:        store.TaskWorkspaceStatusActive,
+						InPlaceNotice: notice,
+					})
+					if err != nil {
+						return nil, err
+					}
+					return &PrepareResult{
+						Workspace:    saved,
+						Reused:       true,
+						WorktreeRel:  wt.WorktreeRel,
+						PromptNotice: notice,
+					}, nil
+				}
+			}
+		}
+	}
 	if m.worktree == nil {
 		return nil, fmt.Errorf("%w: worktree manager is unavailable", ErrInvalidInput)
 	}

@@ -235,6 +235,23 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		}
 		return scheduler.AllowDecision(), nil
 	}))
+	mgr.RegisterGate(scheduler.NewGateFunc("recovery_wait", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+		if gctx.Task == nil {
+			return scheduler.AllowDecision(), nil
+		}
+		rec, err := st.GetTaskRecovery(ctx, gctx.Iteration.ID, gctx.Task.ID)
+		if err != nil {
+			return scheduler.AllowDecision(), nil
+		}
+		switch rec.State {
+		case store.RecoveryStateBackoffWaiting:
+			return scheduler.DenyTask("recovery_backoff_waiting", "task is waiting for recovery backoff retry"), nil
+		case store.RecoveryStateWaitingCandidates:
+			return scheduler.DenyTask("recovery_waiting_candidates", "task is waiting for an unavailable candidate to recover"), nil
+		default:
+			return scheduler.AllowDecision(), nil
+		}
+	}))
 	return a.setService("c3c.sched", mgr).(*scheduler.Manager), nil
 }
 
@@ -268,7 +285,14 @@ func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.Attem
 		return
 	}
 	if ev.State == store.SessionStateSucceeded {
+		if rMgr, rErr := a.RecoveryManager(); rErr == nil && rMgr != nil && strings.TrimSpace(ev.AgentID) != "" {
+			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
+		}
 		a.advanceAfterAttemptSucceeded(ctx, ev)
+		return
+	}
+	if ev.State == store.SessionStateFailed {
+		a.onExecutionFailedForRecovery(ctx, ev)
 	}
 }
 

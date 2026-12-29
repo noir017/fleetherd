@@ -94,6 +94,24 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 	if purpose == "" {
 		purpose = "work"
 	}
+	grant := m.store.ResolveIterationGrant(ctx, req.IterationID, req.GrantID, req.ScopeID, purpose)
+	req.GrantID = grant.GrantID
+	req.ScopeID = grant.ScopeID
+	if grant.Purpose != "" {
+		purpose = grant.Purpose
+	}
+	if strings.TrimSpace(req.Host) == "" && grant.Host != "" {
+		host = grant.Host
+	}
+	if strings.TrimSpace(req.ParentTopicID) == "" {
+		req.ParentTopicID = grant.ParentTopicID
+	}
+	if strings.TrimSpace(req.Platform) == "" {
+		req.Platform = grant.Platform
+	}
+	if strings.TrimSpace(req.Channel) == "" {
+		req.Channel = grant.Channel
+	}
 	maxReminders := DefaultMaxReminders
 	if req.MaxReminders != nil {
 		if *req.MaxReminders < 0 {
@@ -654,14 +672,15 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		m.revokeBoundToolsBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
-				IterationID:   updated.IterationID,
-				TaskID:        updated.TaskID,
-				AttemptNo:     updated.AttemptNo,
-				TopicID:       updated.TopicID,
-				AgentID:       updated.AgentID,
-				State:         updated.State,
-				OutcomeReason: updated.OutcomeReason,
-				ErrorMessage:  errMsg,
+				IterationID:       updated.IterationID,
+				TaskID:            updated.TaskID,
+				AttemptNo:         updated.AttemptNo,
+				TopicID:           updated.TopicID,
+				AgentID:           updated.AgentID,
+				State:             updated.State,
+				OutcomeReason:     updated.OutcomeReason,
+				TurnFailureReason: strings.TrimSpace(turn.FailureReason),
+				ErrorMessage:      errMsg,
 			})
 		}
 		return nil
@@ -736,13 +755,17 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 		"Reminder %d/%d: your turn ended without submitting a result receipt. Please call `%s` with `summary` and optional `artifactsJson` now so this task attempt can be recorded.",
 		nextReminder, sess.MaxReminders, ExposedSubmitResultToolName,
 	)
+	grant := m.store.ResolveIterationGrant(ctx, sess.IterationID, sess.GrantID, sess.ScopeID, sess.Purpose)
+	if grant.Purpose == "" {
+		grant.Purpose = "work"
+	}
 	sent, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 		OperationID: fmt.Sprintf("iter-remind:%s:%s:a%d:r%d", sess.IterationID, sess.TaskID, sess.AttemptNo, nextReminder),
 		TopicID:     sess.TopicID,
 		Text:        reminderText,
-		GrantID:     sess.GrantID,
-		ScopeID:     sess.ScopeID,
-		Purpose:     sess.Purpose,
+		GrantID:     grant.GrantID,
+		ScopeID:     grant.ScopeID,
+		Purpose:     grant.Purpose,
 	})
 	if err != nil {
 		return fmt.Errorf("send missing-receipt reminder: %w", err)

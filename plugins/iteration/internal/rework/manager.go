@@ -522,6 +522,7 @@ func (m *Manager) startManagerInterventionLocked(
 	if purpose == "" {
 		purpose = DefaultManagerPurpose
 	}
+	grant := m.store.ResolveIterationGrant(ctx, it.ID, cfg.GrantID, cfg.ScopeID, purpose)
 	opened, openErr := m.topics.OpenWorkSession(ctx, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   opID,
 		Key:           topicKey,
@@ -534,9 +535,9 @@ func (m *Manager) startManagerInterventionLocked(
 		Model:         sel.Candidate.Model,
 		Effort:        sel.Candidate.Thinking,
 		Prompt:        brief,
-		GrantID:       cfg.GrantID,
-		ScopeID:       cfg.ScopeID,
-		Purpose:       purpose,
+		GrantID:       grant.GrantID,
+		ScopeID:       grant.ScopeID,
+		Purpose:       grant.Purpose,
 		Host:          cfg.Host,
 		Tools:         []string{SubmitInterventionToolName},
 	})
@@ -1148,14 +1149,15 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 	}
 	if m.topics != nil {
 		cfg, _, _ := m.store.GetDispatchConfig(ctx, iv.IterationID)
+		grant := m.store.ResolveIterationGrant(ctx, iv.IterationID, cfg.GrantID, cfg.ScopeID, DefaultManagerPurpose)
 		_, sendErr := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 			OperationID: fmt.Sprintf("rework-mgr-remind:%s:%s:i%d:r%d", iv.IterationID, iv.TaskID, iv.InterventionNo, iv.ReminderCount+1),
 			TopicID:     iv.TopicID,
 			Text:        fmt.Sprintf("Reminder %d/%d: please call `%s` with your decision (`reassign`, `split`, `change_approach`, or `escalate`).", iv.ReminderCount+1, iv.MaxReminders, ExposedSubmitInterventionToolName),
 			AgentID:     iv.AgentID,
-			GrantID:     cfg.GrantID,
-			ScopeID:     cfg.ScopeID,
-			Purpose:     DefaultManagerPurpose,
+			GrantID:     grant.GrantID,
+			ScopeID:     grant.ScopeID,
+			Purpose:     grant.Purpose,
 		})
 		if sendErr != nil {
 			return m.failInterventionLocked(ctx, iv, "manager_reminder_failed: "+sendErr.Error())

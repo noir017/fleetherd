@@ -82,9 +82,11 @@ func (m *Manager) InspectSite(ctx context.Context, req HandleFailureRequest) Sit
 	if host == "" {
 		host = "local"
 	}
+	grant := m.store.ResolveIterationGrant(ctx, req.IterationID, "", "", "")
 	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
-		Host: host,
-		Root: snap.Cwd,
+		Host:    host,
+		Root:    snap.Cwd,
+		GrantID: grant.GrantID,
 	})
 	if err != nil {
 		snap.InspectionNote = fmt.Sprintf("workspace inspection unavailable: %v", err)
@@ -97,18 +99,21 @@ func (m *Manager) InspectSite(ctx context.Context, req HandleFailureRequest) Sit
 	if headRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 		WorkspaceRef: opened.WorkspaceRef,
 		Args:         []string{"rev-parse", "--short", "HEAD"},
+		GrantID:      grant.GrantID,
 	}); err == nil && exitCodeZero(headRes.ExitCode) {
 		snap.GitHead = strings.TrimSpace(headRes.Stdout)
 	}
 	if statusRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 		WorkspaceRef: opened.WorkspaceRef,
 		Args:         []string{"status", "--porcelain"},
+		GrantID:      grant.GrantID,
 	}); err == nil && exitCodeZero(statusRes.ExitCode) {
 		snap.GitStatus = strings.TrimSpace(statusRes.Stdout)
 	}
 	if logRes, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 		WorkspaceRef: opened.WorkspaceRef,
 		Args:         []string{"log", "-n", "5", "--oneline"},
+		GrantID:      grant.GrantID,
 	}); err == nil && exitCodeZero(logRes.ExitCode) {
 		for _, line := range strings.Split(strings.TrimSpace(logRes.Stdout), "\n") {
 			if l := strings.TrimSpace(line); l != "" {

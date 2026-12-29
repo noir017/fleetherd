@@ -263,9 +263,23 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 	if purpose == "" {
 		purpose = DefaultVerificationPurpose
 	}
-	scopeID := strings.TrimSpace(req.ScopeID)
-	if scopeID == "" && strings.TrimSpace(req.GrantID) != "" {
-		scopeID = req.IterationID
+	grant := m.store.ResolveIterationGrant(ctx, req.IterationID, req.GrantID, req.ScopeID, purpose)
+	grantID := grant.GrantID
+	scopeID := grant.ScopeID
+	if grant.Purpose != "" {
+		purpose = grant.Purpose
+	}
+	if strings.TrimSpace(req.Host) == "" && grant.Host != "" {
+		host = grant.Host
+	}
+	if strings.TrimSpace(req.ParentTopicID) == "" {
+		req.ParentTopicID = grant.ParentTopicID
+	}
+	if strings.TrimSpace(req.Platform) == "" {
+		req.Platform = grant.Platform
+	}
+	if strings.TrimSpace(req.Channel) == "" {
+		req.Channel = grant.Channel
 	}
 	maxReminders := DefaultMaxReminders
 	if req.MaxReminders != nil && *req.MaxReminders >= 0 {
@@ -326,7 +340,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		Thinking:             reviewer.Thinking,
 		Host:                 host,
 		Cwd:                  effectiveCwd,
-		GrantID:              strings.TrimSpace(req.GrantID),
+		GrantID:              grantID,
 		ScopeID:              scopeID,
 		Purpose:              purpose,
 		ParentTopicID:        strings.TrimSpace(req.ParentTopicID),
@@ -951,13 +965,17 @@ func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.Veri
 		"Your turn finished without submitting a structured verification verdict. Please call `%s` with `verdict` (`pass` or `reject`), `summary`, and verifiable `evidenceJson` (required for `pass`). (Reminder %d/%d)",
 		ExposedSubmitVerificationToolName, nextCount, run.MaxReminders,
 	)
+	grant := m.store.ResolveIterationGrant(ctx, run.IterationID, run.GrantID, run.ScopeID, run.Purpose)
+	if grant.Purpose == "" {
+		grant.Purpose = DefaultVerificationPurpose
+	}
 	sent, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 		OperationID: fmt.Sprintf("iter-verify-remind:%s:%s:v%d:r%d", run.IterationID, run.TaskID, run.VerificationNo, nextCount),
 		TopicID:     run.TopicID,
 		Text:        nudge,
-		GrantID:     run.GrantID,
-		ScopeID:     run.ScopeID,
-		Purpose:     run.Purpose,
+		GrantID:     grant.GrantID,
+		ScopeID:     grant.ScopeID,
+		Purpose:     grant.Purpose,
 	})
 	if err != nil {
 		return err
