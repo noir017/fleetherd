@@ -236,6 +236,7 @@ plugins:
 ## Isolated Plugin Views (`ui.views`)
 
 Plugins can declare sandboxed web views in `manifest.json` under `contributes.views` alongside the `ui.views` capability. Each view entry declares `{ "id", "title", "place" }`, where `place` is `"page"` (opened in a Web UI editor tab from the plugin management page) or `"topic"` (reserved for topic-attached views).
+An optional positive integer `"ui"` (currently `1`) opts the view into the gateway's built-in WebUI component runtime and stylesheet.
 
 ```json
 {
@@ -253,7 +254,7 @@ Plugins can declare sandboxed web views in `manifest.json` under `contributes.vi
   },
   "contributes": {
     "views": [
-      { "id": "dashboard", "title": "Dashboard", "place": "page" }
+      { "id": "dashboard", "title": "Dashboard", "place": "page", "ui": 1 }
     ]
   }
 }
@@ -271,6 +272,26 @@ When a user opens a view, the gateway fetches `<view>/index.html`, `index.js`, a
 - `sdk.context` (`plugin`, `view`, `instance`, `topic?`, `params?`, `locale`), `sdk.onThemeChange`, `sdk.onLocaleChange`, `sdk.onVisibilityChange`, `sdk.onMissedEvents`, `sdk.close()`, and `sdk.openSettings()`.
 - **Sandbox storage note**: Isolated views have an opaque `null` origin and cannot access `localStorage`, `sessionStorage`, or cookies (touching them throws `SecurityError`). Persist any state through your plugin backend via `sdk.call(...)` and `storage.*`.
 - **Bundling**: `fleetherd-webview-sdk/build` (`sdk/webview/build.mjs`) provides a minimal `esbuild` helper that outputs `<outDir>/index.html`, `index.js`, and `index.css` with no external requests and rejects raw `</script` or `</style` sequences.
+
+### Gateway-Provided WebUI Components (`ui: 1`)
+
+To keep plugin bundles small and visually consistent with Fleetherd's Web UI, views can declare `"ui": 1` in `contributes.views[]` instead of bundling their own UI toolkit:
+
+- **Opt-in & version negotiation**:
+  - Omit `"ui"`: the gateway injects no component JS or CSS (zero overhead for custom views).
+  - `"ui": 1`: the gateway prepends its shared WebUI component CSS before the plugin's `index.css` and its component runtime JS (`window.__FLEETHERD_UI__`) before `index.js`, adding both script hashes to the view's `Content-Security-Policy`. Upgrading the gateway automatically upgrades the look and fixes of every `"ui": 1` plugin without rebuilding plugins.
+  - Unsupported newer version (for example `"ui": 2` on a gateway that supports up to `1`): the gateway renders a clear upgrade notice inside the view instead of a blank or broken page.
+- **Accessing components from `sdk/webview/`**:
+  - Call `requireUI()` (or `getUI()` for optional use) from `fleetherd-webview-sdk`. `sdk/webview/` contains only TypeScript types and this thin accessor — no component implementation is bundled into your plugin.
+  - `connect()` automatically forwards host `locale` (`en` / `zh-CN`) into `window.__FLEETHERD_UI__.setLocale(...)`, and `--fh-*` theme tokens drive dark/light styling automatically.
+- **Available components in `ui: 1`**:
+  - **Actions & buttons**: `createActionBar`, `renderActionBar`, `.fh-btn` (`--primary`, `--secondary`, `--ghost`, `--danger`)
+  - **Overlays & menus**: `openDialog`, `openConfirmDialog`, `openBottomSheet`, `createMenu`, `openQuickPick`
+  - **Feedback & status**: `createNotice`, `renderNotice`, `createEmptyState`, `renderEmptyState`, `showToast`, `mountBadge`/`renderBadge`, `mountTag`/`renderTag`, `mountStatusDot`/`renderStatusDot`
+  - **Forms & dropdowns**: `renderFieldRow`, `renderTextInput`, `renderSelect`, `renderSwitch`, `renderRadioGroup`, `renderSegmentedField`, `renderGroupedList`, custom elements `<fh-dropdown>` and `<fh-combobox>`
+  - **Navigation, data & layout**: `createTabs`/`renderTabs`, `createSegmented`/`renderSegmented`, `createFilterBar` (defaults to in-memory state so sandboxed `localStorage` never throws), `createList`, `createTree`, `createSplitter`, `.fh-card` (`.fh-card-head`, `.fh-card-body`, `.fh-card-foot`)
+  - **Icons & templates**: `ui.icon(name)` (inline SVG from the gateway's own icon set; `ui.iconNames` lists available names), `ui.html`, `ui.nothing`, `ui.render`
+- **Not included**: Host-specific pickers (`agentpicker`, `workdirpicker`) are intentionally excluded because they are coupled to gateway-internal agent lists and filesystem browsing APIs; plugins that need those values should accept them via view `params` or backend RPC.
 
 ### Embedded Go + TypeScript Example (`examples/gateway-webview/`)
 

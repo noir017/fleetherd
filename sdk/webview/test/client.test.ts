@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   connect,
+  getUI,
+  requireUI,
+  syncUiLocale,
   WebviewBridgeError,
+  WEBVIEW_UI_GLOBAL,
+  WEBVIEW_UI_VERSION,
   type DocumentLike,
   type MessagePortLike,
   type WindowLike,
@@ -386,6 +391,41 @@ describe('sdk/webview connect & bridge', () => {
     sdk.dispose();
     assert.equal(stream.closed, true);
     assert.deepEqual(closes, ['disposed']);
+    hostPort.close();
+  });
+
+  it('accesses gateway UI via getUI/requireUI and syncs locale on init and locale change', async () => {
+    const h = createFakeHarness();
+    assert.equal(getUI(h.win), null);
+    assert.throws(() => requireUI(WEBVIEW_UI_VERSION, h.win), /ui/);
+
+    const localeCalls: string[] = [];
+    const fakeUi = {
+      version: WEBVIEW_UI_VERSION,
+      setLocale(loc: string) {
+        localeCalls.push(loc);
+      },
+    };
+    (h.win as unknown as Record<string, unknown>)[WEBVIEW_UI_GLOBAL] = fakeUi;
+
+    assert.equal(getUI(h.win), fakeUi);
+    assert.equal(requireUI(WEBVIEW_UI_VERSION, h.win), fakeUi);
+    assert.throws(() => requireUI(WEBVIEW_UI_VERSION + 1, h.win), /older than required/);
+
+    syncUiLocale('zh-CN', h.win);
+    assert.deepEqual(localeCalls, ['zh-CN']);
+    localeCalls.length = 0;
+
+    const pending = connect({ targetWindow: h.win, rootDocument: h.doc, timeoutMs: 2000 });
+    const { hostPort } = h.sendInit({ locale: 'zh-CN' });
+    const sdk = await pending;
+    assert.deepEqual(localeCalls, ['zh-CN']);
+
+    hostPort.postMessage({ type: 'locale', locale: 'en' });
+    await waitUntil(() => localeCalls.length === 2);
+    assert.deepEqual(localeCalls, ['zh-CN', 'en']);
+
+    sdk.dispose();
     hostPort.close();
   });
 });

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import { loadPluginUiAssets, type PluginUiAssetBundle } from '../../platform/webui/assets.js';
 import type { PluginCapabilityRegistry } from './capabilities.js';
 import type { GatewayPluginManifest, GatewayPluginView } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
@@ -29,6 +30,9 @@ export const DEFAULT_VIEW_CALL_TIMEOUT_MS = 30_000;
 export const MAX_VIEW_CALL_TIMEOUT_MS = 30_000;
 export const MAX_VIEW_IN_FLIGHT_CALLS = 32;
 export const MAX_VIEW_MESSAGE_BYTES = (1 << 20) - 4096;
+export const SUPPORTED_PLUGIN_UI_VERSION = 1 as const;
+
+export type PluginViewUiAssets = PluginUiAssetBundle;
 
 const FORBIDDEN_SCRIPT_CLOSE_RE = /<\/script/i;
 const FORBIDDEN_STYLE_CLOSE_RE = /<\/style/i;
@@ -61,6 +65,7 @@ export interface PluginViewRuntime {
 
 export interface PluginViewManagerOptions {
   readonly getPlugin: (pluginId: string) => PluginViewRuntime | undefined;
+  readonly getUiAssets?: (version: number) => PluginViewUiAssets | null;
   readonly now?: () => number;
   readonly rpcTimeoutMs?: number;
   readonly heartbeatTimeoutMs?: number;
@@ -264,11 +269,62 @@ function sameSessionKey(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+const VIEW_BASE_CSP_DIRECTIVES: readonly string[] = [
+  "default-src 'none'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'font-src data:',
+  "connect-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+  'sandbox allow-scripts allow-forms',
+];
+
+function buildViewCsp(scriptSrc: string): string {
+  return [VIEW_BASE_CSP_DIRECTIVES[0], `script-src ${scriptSrc}`, ...VIEW_BASE_CSP_DIRECTIVES.slice(1)].join('; ');
+}
+
+export function buildUnsupportedUiVersionDocument(input: {
+  readonly title: string;
+  readonly requiredVersion: number;
+  readonly supportedVersion?: number;
+}): RenderedViewDocument {
+  const supported = input.supportedVersion ?? SUPPORTED_PLUGIN_UI_VERSION;
+  const required = input.requiredVersion;
+  const css = [
+    'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}',
+    '.fh-upgrade-card{max-width:460px;width:100%;padding:20px 22px;border-radius:8px;border:1px solid rgba(128,128,128,.35);background:rgba(128,128,128,.08);line-height:1.55;}',
+    '.fh-upgrade-title{margin:0 0 8px;font-size:16px;font-weight:600;}',
+    '.fh-upgrade-desc{margin:0 0 6px;font-size:13px;opacity:.85;}',
+    '.fh-upgrade-en{margin:0;font-size:12px;opacity:.7;}',
+  ].join('');
+  const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(input.title)}</title>
+<style>${css}</style>
+</head>
+<body>
+<main class="fh-upgrade-card" role="alert">
+<h1 class="fh-upgrade-title">这个插件要的界面版本比网关新，请升级网关</h1>
+<p class="fh-upgrade-desc">需要界面版本 v${required}，当前网关最高支持 v${supported}。</p>
+<p class="fh-upgrade-en">This plugin requires UI v${required}, which is newer than this gateway (v${supported}). Please upgrade the gateway.</p>
+</main>
+</body>
+</html>`;
+  return { html, csp: buildViewCsp("'none'") };
+}
+
 export function buildViewDocument(input: {
   readonly title: string;
   readonly html: string;
   readonly css: string;
   readonly js: string;
+  readonly uiCss?: string;
+  readonly uiJs?: string;
 }): RenderedViewDocument {
   const totalBytes =
     Buffer.byteLength(input.html, 'utf8') +
@@ -280,42 +336,38 @@ export function buildViewDocument(input: {
       `View assets exceed the ${MAX_VIEW_TOTAL_BYTES} byte (5 MiB) limit.`
     );
   }
-  if (FORBIDDEN_SCRIPT_CLOSE_RE.test(input.js)) {
+  const uiCss = input.uiCss ?? '';
+  const uiJs = input.uiJs ?? '';
+  if (FORBIDDEN_SCRIPT_CLOSE_RE.test(input.js) || FORBIDDEN_SCRIPT_CLOSE_RE.test(uiJs)) {
     throw new ViewAssetError('asset_unsafe', 'View script must not contain "</script".');
   }
-  if (FORBIDDEN_STYLE_CLOSE_RE.test(input.css)) {
+  if (FORBIDDEN_STYLE_CLOSE_RE.test(input.css) || FORBIDDEN_STYLE_CLOSE_RE.test(uiCss)) {
     throw new ViewAssetError('asset_unsafe', 'View stylesheet must not contain "</style".');
   }
 
-  const jsHash =
-    input.js.length > 0
-      ? crypto.createHash('sha256').update(input.js, 'utf8').digest('base64')
-      : null;
-  const scriptSrc = jsHash ? `'sha256-${jsHash}'` : "'none'";
-  const csp = [
-    "default-src 'none'",
-    `script-src ${scriptSrc}`,
-    "style-src 'unsafe-inline'",
-    'img-src data: blob:',
-    'font-src data:',
-    "connect-src 'none'",
-    "form-action 'none'",
-    "base-uri 'none'",
-    "frame-ancestors 'self'",
-    'sandbox allow-scripts allow-forms',
-  ].join('; ');
+  const scriptHashes: string[] = [];
+  if (uiJs.length > 0) {
+    scriptHashes.push(`'sha256-${crypto.createHash('sha256').update(uiJs, 'utf8').digest('base64')}'`);
+  }
+  if (input.js.length > 0) {
+    scriptHashes.push(`'sha256-${crypto.createHash('sha256').update(input.js, 'utf8').digest('base64')}'`);
+  }
+  const scriptSrc = scriptHashes.length > 0 ? scriptHashes.join(' ') : "'none'";
+  const csp = buildViewCsp(scriptSrc);
 
+  const uiStyleTag = uiCss.length > 0 ? `\n<style>${uiCss}</style>` : '';
   const styleTag = input.css.length > 0 ? `\n<style>${input.css}</style>` : '';
+  const uiScriptTag = uiJs.length > 0 ? `\n<script>${uiJs}</script>` : '';
   const scriptTag = input.js.length > 0 ? `\n<script>${input.js}</script>` : '';
   const html = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(input.title)}</title>${styleTag}
+<title>${escapeHtml(input.title)}</title>${uiStyleTag}${styleTag}
 </head>
 <body>
-${input.html}${scriptTag}
+${input.html}${uiScriptTag}${scriptTag}
 </body>
 </html>`;
 
@@ -331,6 +383,7 @@ function findDeclaredView(
 
 export class PluginViewManager {
   private readonly getPlugin: (pluginId: string) => PluginViewRuntime | undefined;
+  private readonly getUiAssets: (version: number) => PluginViewUiAssets | null;
   private readonly now: () => number;
   private readonly rpcTimeoutMs: number;
   private readonly heartbeatTimeoutMs: number;
@@ -343,6 +396,9 @@ export class PluginViewManager {
 
   constructor(options: PluginViewManagerOptions) {
     this.getPlugin = options.getPlugin;
+    this.getUiAssets =
+      options.getUiAssets ??
+      ((version: number) => (version === SUPPORTED_PLUGIN_UI_VERSION ? loadPluginUiAssets() : null));
     this.now = options.now ?? Date.now;
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_VIEW_RPC_TIMEOUT_MS;
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? VIEW_HEARTBEAT_TIMEOUT_MS;
@@ -406,6 +462,42 @@ export class PluginViewManager {
     const { runtime, session, decl } = target;
 
     const instance = crypto.randomBytes(32).toString('hex');
+    if (decl.ui !== undefined && decl.ui > SUPPORTED_PLUGIN_UI_VERSION) {
+      const cacheKey = `${runtime.id}\0${decl.id}`;
+      const rendered = buildUnsupportedUiVersionDocument({
+        title: decl.title,
+        requiredVersion: decl.ui,
+      });
+      this.cache.set(cacheKey, {
+        version: runtime.version,
+        generation: runtime.generation,
+        html: rendered.html,
+        csp: rendered.csp,
+      });
+      this.instances.set(instance, {
+        instance,
+        pluginId: runtime.id,
+        viewId: decl.id,
+        title: decl.title,
+        place: decl.place,
+        sessionKey: input.sessionKey,
+        ...(input.topic !== undefined ? { topic: input.topic } : {}),
+        ...(input.params !== undefined ? { params: input.params } : {}),
+        pluginGeneration: runtime.generation,
+        lastSeenAt: this.now(),
+        inFlight: new Set(),
+      });
+      return {
+        ok: true,
+        instance,
+        url: `plugin-view/${instance}`,
+        plugin: runtime.id,
+        view: decl.id,
+        title: decl.title,
+        place: decl.place,
+      };
+    }
+
     const context: Record<string, unknown> = {
       operator: 'owner',
       actor: 'operator',
@@ -897,11 +989,26 @@ export class PluginViewManager {
     }
 
     try {
+      let uiCss = '';
+      let uiJs = '';
+      if (decl.ui !== undefined) {
+        const uiAssets = this.getUiAssets(decl.ui);
+        if (!uiAssets) {
+          return {
+            ok: false,
+            status: 503,
+            code: 'asset_invalid',
+            error: 'Gateway web UI component assets are not built.',
+          };
+        }
+        uiCss = uiAssets.css;
+        uiJs = uiAssets.js;
+      }
       const budget = { remaining: MAX_VIEW_TOTAL_BYTES };
       const html = await this.fetchPart(session, decl.id, 'html', budget);
       const js = await this.fetchPart(session, decl.id, 'js', budget);
       const css = await this.fetchPart(session, decl.id, 'css', budget);
-      const rendered = buildViewDocument({ title: decl.title, html, css, js });
+      const rendered = buildViewDocument({ title: decl.title, html, css, js, uiCss, uiJs });
       const cached: CachedViewDocument = {
         version: runtime.version,
         generation: runtime.generation,

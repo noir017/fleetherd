@@ -14,7 +14,12 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
+
+func init() {
+	registerModule("c3c", registerC3cModules)
+}
 
 func registerC3cModules(r *Registry, a *App) {
 	r.Register("iteration.scheduler.config.set", a.handleSchedulerConfigSet)
@@ -26,6 +31,17 @@ func registerC3cModules(r *Registry, a *App) {
 	r.Register("iteration.scheduler.lease.renew", a.handleSchedulerLeaseRenew)
 	r.Register("iteration.scheduler.lease.release", a.handleSchedulerLeaseRelease)
 	r.Register("iteration.scheduler.lease.get", a.handleSchedulerLeaseGet)
+	r.RegisterStartup("c3c.scheduler.recover", OrderStartupRecover, func(ctx context.Context, p *gatewayplugin.Plugin) error {
+		if !p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) || !p.HasCapability(gatewayplugin.CapabilityTopicsManage) {
+			return nil
+		}
+		mgr, err := a.SchedulerManager()
+		if err != nil {
+			return err
+		}
+		_, err = mgr.Recover(ctx)
+		return err
+	})
 }
 
 func mapC3cError(err error) error {
@@ -48,36 +64,44 @@ func mapC3cError(err error) error {
 // SchedulerManager returns the singleton scheduler.Manager wired to this App's store,
 // plan review manager, and execution manager.
 func (a *App) SchedulerManager() (*scheduler.Manager, error) {
-	a.mu.RLock()
-	if a.sched != nil {
-		mgr := a.sched
-		a.mu.RUnlock()
-		return mgr, nil
+	if v, ok := a.service("c3c.sched"); ok {
+		return v.(*scheduler.Manager), nil
 	}
-	a.mu.RUnlock()
-
 	execMgr, err := a.ExecutionManager()
 	if err != nil {
 		return nil, err
 	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.sched != nil {
-		return a.sched, nil
+	st, err := a.Store()
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
-	if a.store == nil {
-		if a.initE != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, a.initE.Error(), nil)
-		}
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
-	}
-	a.sched = scheduler.NewManager(scheduler.Dependencies{
-		Store:      a.store,
-		PlanReview: planreview.NewManager(a.store),
-		Starter:    execMgr,
+	mgr := scheduler.NewManager(scheduler.Dependencies{
+		Store:                  st,
+		PlanReview:             planreview.NewManager(st),
+		Starter:                execMgr,
+		Availability:           scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
+		OnTaskAttemptSucceeded: a.onTaskAttemptSucceeded,
 	})
-	return a.sched, nil
+	return a.setService("c3c.sched", mgr).(*scheduler.Manager), nil
+}
+
+func (a *App) onTaskAttemptSucceeded(ctx context.Context, _ domain.Iteration, ev execution.AttemptFinishedEvent) (domain.TaskStatus, string) {
+	vMgr, err := a.VerificationManager()
+	if err != nil {
+		return "", ""
+	}
+	eval, err := vMgr.EvaluateTaskPolicy(ctx, ev.IterationID, ev.TaskID)
+	if err != nil {
+		return "", ""
+	}
+	switch eval.Action {
+	case verification.ActionWaive:
+		return domain.TaskPendingAccept, "verification_waived"
+	case verification.ActionPendingManager:
+		return domain.TaskVerifying, "pending_verification_decision"
+	default:
+		return domain.TaskVerifying, ""
+	}
 }
 
 func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.AttemptFinishedEvent) {

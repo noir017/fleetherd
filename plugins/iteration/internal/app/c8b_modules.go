@@ -11,7 +11,12 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/handoff"
 )
 
+func init() {
+	registerModule("c8b", registerC8bModules)
+}
+
 func registerC8bModules(r *Registry, a *App) {
+	r.UseCapabilities(gatewayplugin.CapabilityWorkspaceFiles)
 	r.Register("iteration.handoff.inputs", a.handleHandoffInputs)
 	r.Register("iteration.handoff.check", a.handleHandoffCheck)
 	r.Register("iteration.handoff.read", a.handleHandoffRead)

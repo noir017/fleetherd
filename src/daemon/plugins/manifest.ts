@@ -474,6 +474,7 @@ export const GatewayPluginViewSchema = z
     id: z.string().regex(VIEW_ID_RE, 'view id must be lowercase dot-separated segments'),
     title: z.string().min(1),
     place: z.enum(VIEW_PLACES),
+    ui: z.number().int().min(1).optional(),
   })
   .strict();
 

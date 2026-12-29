@@ -751,6 +751,33 @@ describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
       })
     );
     expect(badId.ok).toBe(false);
+
+    const withUi = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          views: [
+            { id: 'v1', title: 'V1', place: 'page', ui: 1 },
+            { id: 'v99', title: 'Future', place: 'page', ui: 99 },
+          ],
+        },
+      })
+    );
+    expect(withUi.ok).toBe(true);
+    if (withUi.ok) {
+      expect(withUi.manifest.contributes?.views?.[0]?.ui).toBe(1);
+      expect(withUi.manifest.contributes?.views?.[1]?.ui).toBe(99);
+    }
+
+    for (const badUi of [0, -1, 1.5, '1']) {
+      const bad = parseGatewayPluginManifest(
+        minimalManifest({
+          contributes: {
+            views: [{ id: 'bad-ui', title: 'Bad UI', place: 'page', ui: badUi }],
+          },
+        })
+      );
+      expect(bad.ok).toBe(false);
+    }
   });
 });
 

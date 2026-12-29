@@ -407,4 +407,97 @@ describe('PluginViewManager', () => {
 
     manager.dispose();
   });
+
+  it('injects gateway UI bundle before plugin assets when ui: 1, omits it when unset, and shows upgrade notice for ui: 99', async () => {
+    const uiJs = 'window.__FLEETHERD_UI__={version:1};';
+    const uiCss = '.fh-btn{color:red}';
+    const pluginJs = 'console.log("plugin");';
+    const pluginCss = '.my-view{padding:8px}';
+
+    const session = makeFakeSession({
+      request: async (method, params) => {
+        if (method === 'views.open') return { ok: true };
+        if (method === 'views.asset') {
+          const part = String(params?.part);
+          if (part === 'html') return { text: '<div id="app"></div>' };
+          if (part === 'js') return { text: pluginJs };
+          if (part === 'css') return { text: pluginCss };
+        }
+        return { text: '' };
+      },
+    });
+
+    const manifest = makeManifest([
+      { id: 'with-ui', title: 'With UI', place: 'page' },
+      { id: 'plain', title: 'Plain', place: 'page' },
+      { id: 'future', title: 'Future UI', place: 'page' },
+    ]);
+    const views = manifest.contributes!.views! as Array<{ id: string; title: string; place: 'page' | 'topic'; ui?: number }>;
+    views[0]!.ui = 1;
+    views[2]!.ui = 99;
+
+    const runtime: PluginViewRuntime = {
+      id: 'ui-demo',
+      version: '1.0.0',
+      state: 'running',
+      generation: 1,
+      capabilities: [UI_VIEWS_CAPABILITY],
+      manifest,
+      session,
+    };
+
+    const manager = new PluginViewManager({
+      getPlugin: () => runtime,
+      getUiAssets: (v) => (v === 1 ? { js: uiJs, css: uiCss } : null),
+      sweepIntervalMs: 0,
+    });
+
+    // ui: 1 -> injects gateway UI before plugin assets and adds both sha256 hashes
+    const openUi = await manager.open({ plugin: 'ui-demo', view: 'with-ui', sessionKey: 'cookie:1' });
+    expect(openUi.ok).toBe(true);
+    if (!openUi.ok) return;
+    const docUi = manager.render(openUi.instance, 'cookie:1');
+    expect(docUi).toBeDefined();
+    expect(docUi!.html.indexOf(uiCss)).toBeGreaterThan(-1);
+    expect(docUi!.html.indexOf(uiCss)).toBeLessThan(docUi!.html.indexOf(pluginCss));
+    expect(docUi!.html.indexOf(uiJs)).toBeGreaterThan(-1);
+    expect(docUi!.html.indexOf(uiJs)).toBeLessThan(docUi!.html.indexOf(pluginJs));
+    const uiHash = crypto.createHash('sha256').update(uiJs, 'utf8').digest('base64');
+    const pluginHash = crypto.createHash('sha256').update(pluginJs, 'utf8').digest('base64');
+    expect(docUi!.csp).toContain(`script-src 'sha256-${uiHash}' 'sha256-${pluginHash}'`);
+
+    // plain (no ui) -> no gateway UI injected
+    const openPlain = await manager.open({ plugin: 'ui-demo', view: 'plain', sessionKey: 'cookie:1' });
+    expect(openPlain.ok).toBe(true);
+    if (!openPlain.ok) return;
+    const docPlain = manager.render(openPlain.instance, 'cookie:1');
+    expect(docPlain!.html).not.toContain(uiJs);
+    expect(docPlain!.html).not.toContain(uiCss);
+    expect(docPlain!.csp).toContain(`script-src 'sha256-${pluginHash}'`);
+
+    // ui: 99 -> renders clear upgrade notice with script-src 'none'
+    const openFuture = await manager.open({ plugin: 'ui-demo', view: 'future', sessionKey: 'cookie:1' });
+    expect(openFuture.ok).toBe(true);
+    if (!openFuture.ok) return;
+    const docFuture = manager.render(openFuture.instance, 'cookie:1');
+    expect(docFuture!.html).toContain('这个插件要的界面版本比网关新，请升级网关');
+    expect(docFuture!.html).toContain('v99');
+    expect(docFuture!.html).not.toContain(pluginJs);
+    expect(docFuture!.csp).toContain("script-src 'none'");
+
+    manager.dispose();
+
+    // Missing built assets -> clear 503 failure
+    const managerMissing = new PluginViewManager({
+      getPlugin: () => runtime,
+      getUiAssets: () => null,
+      sweepIntervalMs: 0,
+    });
+    const missingRes = await managerMissing.open({ plugin: 'ui-demo', view: 'with-ui', sessionKey: 'cookie:1' });
+    expect(missingRes.ok).toBe(false);
+    if (!missingRes.ok) {
+      expect(missingRes.status).toBe(503);
+    }
+    managerMissing.dispose();
+  });
 });
