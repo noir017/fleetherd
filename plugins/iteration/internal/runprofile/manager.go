@@ -25,7 +25,9 @@ type Dependencies struct {
 	Planner     PlannerCaller
 	Triggers    TriggerCanceler
 	OnCompleted func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
-	Now         func() time.Time
+	// Settled says whether the plugin has nothing left to do for a task by itself. Nil: it never has.
+	Settled func(ctx context.Context, iterationID, taskID string) (bool, error)
+	Now     func() time.Time
 }
 
 type Manager struct {
@@ -35,6 +37,7 @@ type Manager struct {
 	planner     PlannerCaller
 	triggers    TriggerCanceler
 	onCompleted func(ctx context.Context, it domain.Iteration, summary CompletionSummary)
+	settled     func(ctx context.Context, iterationID, taskID string) (bool, error)
 	nowFn       func() time.Time
 
 	mu    sync.Mutex
@@ -53,6 +56,7 @@ func NewManager(deps Dependencies) *Manager {
 		planner:     deps.Planner,
 		triggers:    deps.Triggers,
 		onCompleted: deps.OnCompleted,
+		settled:     deps.Settled,
 		nowFn:       nowFn,
 		locks:       make(map[string]*sync.Mutex),
 	}
@@ -469,7 +473,11 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		return EvaluateResult{}, err
 	}
 
-	counts := classifyTasks(tasks, edges, m.loadPendingRecoveries(ctx, iterID))
+	unsettled, err := m.unsettled(ctx, tasks)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	counts := classifyTasks(tasks, edges, m.loadPendingRecoveries(ctx, iterID), unsettled)
 
 	var limStatus limits.Status
 	limAllowed := true
@@ -486,6 +494,18 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 	// 1. In-flight tasks present: never stop mid-flight (natural drain).
 	if counts.inFlight > 0 {
 		res.RuntimeState = StateActive
+		// A free slot does not wait for whoever still works beside it.
+		if counts.ready > 0 && limAllowed && m.waker != nil {
+			wakeRes, wErr := m.waker.Wake(ctx, scheduler.WakeRequest{
+				IterationID: iterID,
+				Reason:      "runprofile:" + reason,
+				Actor:       "plugin:iteration",
+			})
+			if wErr != nil {
+				return EvaluateResult{}, wErr
+			}
+			res.DispatchedCount = len(wakeRes.Dispatched)
+		}
 		// While active, if autonomous exploration is enabled and ready count is low, top up queue.
 		if profile.Sources.Explore && limAllowed && !isExploreExhausted(profile, hasMgrSess, mgrSess) &&
 			counts.ready < profile.Sources.ExploreMinReadyTasks && m.planner != nil {
@@ -1023,7 +1043,29 @@ func (m *Manager) loadPendingRecoveries(ctx context.Context, iterID string) map[
 	return out
 }
 
-func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveries map[string]store.TaskRecoveryRecord) taskClassification {
+// unsettled returns the tasks the plugin itself still has something to do for: a landing that is under way, a failure
+// nobody has decided about. They are at work, whatever their status reads.
+func (m *Manager) unsettled(ctx context.Context, tasks []domain.Task) (map[string]bool, error) {
+	if m.settled == nil {
+		return nil, nil
+	}
+	out := map[string]bool{}
+	for _, t := range tasks {
+		switch t.Status {
+		case domain.TaskPendingAccept, domain.TaskFailed, domain.TaskReopened, domain.TaskBlocked:
+			ok, err := m.settled(ctx, t.IterationID, t.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				out[t.ID] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveries map[string]store.TaskRecoveryRecord, unsettled map[string]bool) taskClassification {
 	byID := make(map[string]domain.Task, len(tasks))
 	for _, t := range tasks {
 		byID[t.ID] = t
@@ -1035,6 +1077,10 @@ func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveri
 
 	var c taskClassification
 	for _, t := range tasks {
+		if unsettled[t.ID] {
+			c.inFlight++
+			continue
+		}
 		if rec, ok := pendingRecoveries[t.ID]; ok &&
 			t.Status != domain.TaskAccepted &&
 			t.Status != domain.TaskCancelled &&

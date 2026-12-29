@@ -10,6 +10,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 )
 
@@ -310,4 +311,62 @@ func (b *background) stop() {
 	b.mu.Unlock()
 	cancel()
 	b.wg.Wait()
+}
+
+// nudgeWaker is the scheduler as the other packages see it: asking it to wake has the iteration looked over in the
+// background, and whoever asks, often a tool call with seconds to live, does not wait for sessions to open.
+type nudgeWaker struct{ app *App }
+
+func (w nudgeWaker) Wake(_ context.Context, req scheduler.WakeRequest) (scheduler.WakeResult, error) {
+	w.app.nudge(req.IterationID)
+	return scheduler.WakeResult{IterationID: req.IterationID, Reason: req.Reason}, nil
+}
+
+// detached runs fn on the plugin's own context and waits for it as long as the caller does. When the gateway gives up
+// on a call, what the call began is finished all the same, and asking again finds it done.
+func detached[T any](ctx context.Context, a *App, fn func(context.Context) (T, error)) (T, error) {
+	bg := a.background()
+	if bg.inline {
+		return fn(ctx)
+	}
+	type outcome struct {
+		val T
+		err error
+	}
+	done := make(chan outcome, 1)
+	if !bg.track(func(own context.Context) {
+		val, err := fn(own)
+		done <- outcome{val, err}
+	}) {
+		return fn(ctx)
+	}
+	select {
+	case o := <-done:
+		return o.val, o.err
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	}
+}
+
+// track runs fn on a goroutine that stop waits for. It says false once the plugin is shutting down.
+func (b *background) track(fn func(context.Context)) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return false
+	}
+	b.wg.Add(1)
+	ctx := b.ctx
+	go func() {
+		defer b.wg.Done()
+		fn(ctx)
+	}()
+	return true
+}
+
+func (a *App) detachedAction(h SessionActionHandler) SessionActionHandler {
+	return func(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {
+		return detached(ctx, a, func(ctx context.Context) (any, error) { return h(ctx, req) })
+	}
 }

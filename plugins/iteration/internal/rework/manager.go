@@ -9,13 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
@@ -34,8 +34,23 @@ type Dependencies struct {
 	PlanReview    *planreview.Manager
 	Availability  AvailabilityProvider
 	WakeScheduler func(ctx context.Context, iterationID, reason string)
-	LeaseTTL      time.Duration
-	Now           func() time.Time
+	// Later has ApplyIntervention called for the task soon, so that the main agent's tool call only writes its
+	// decision down. Without it the call carries the decision out itself.
+	Later    func(iterationID, taskID string)
+	LeaseTTL time.Duration
+	Now      func() time.Time
+}
+
+// A trigger's action from when it is counted until the worker, or the main agent, is started.
+const (
+	actionReworkDecided  = "rework_dispatched"
+	actionManagerDecided = "manager_decided"
+)
+
+// TriggerState says whether a trigger has been dealt with, and whether what was decided has been started.
+func (m *Manager) TriggerState(ctx context.Context, iterationID, taskID, triggerKey string) (decided, started bool, err error) {
+	t, found, err := m.store.GetReworkTrigger(ctx, iterationID, taskID, triggerKey)
+	return found, found && t.ActionTaken != actionReworkDecided && t.ActionTaken != actionManagerDecided, err
 }
 
 // Manager implements I30: bounded automatic rework (preferring worker session reuse),
@@ -50,10 +65,25 @@ type Manager struct {
 	planReview    *planreview.Manager
 	availability  AvailabilityProvider
 	wakeScheduler func(ctx context.Context, iterationID, reason string)
+	later         func(iterationID, taskID string)
 	leaseTTL      time.Duration
 	now           func() time.Time
 
-	mu sync.Mutex
+	// locks serializes what happens to one task: starting its rework may take a while.
+	locks keylock.Locks
+}
+
+func (m *Manager) lockTask(iterationID, taskID string) func() {
+	return m.locks.Lock(iterationID + "/" + taskID)
+}
+
+// lockTopic locks the task a manager intervention's topic is about.
+func (m *Manager) lockTopic(ctx context.Context, topicID string) func() {
+	iv, err := m.store.GetReworkInterventionByTopicID(ctx, topicID)
+	if err != nil {
+		return func() {}
+	}
+	return m.lockTask(iv.IterationID, iv.TaskID)
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -74,6 +104,7 @@ func NewManager(deps Dependencies) *Manager {
 		planReview:    deps.PlanReview,
 		availability:  deps.Availability,
 		wakeScheduler: deps.WakeScheduler,
+		later:         deps.Later,
 		leaseTTL:      ttl,
 		now:           nowFn,
 	}
@@ -134,11 +165,9 @@ func (m *Manager) effectiveLimits(ctx context.Context, iterationID string, st st
 // or execution failure, and deterministically performs automatic rework, manager intervention,
 // human blocking, or non-counting ignore.
 func (m *Manager) HandleTrigger(ctx context.Context, in TriggerInput) (*HandleResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	iterID := strings.TrimSpace(in.IterationID)
 	taskID := strings.TrimSpace(in.TaskID)
+	defer m.lockTask(iterID, taskID)()
 	triggerKey := strings.TrimSpace(in.TriggerKey)
 	if iterID == "" || taskID == "" || triggerKey == "" || !in.Source.Valid() {
 		return nil, fmt.Errorf("%w: iterationId, taskId, triggerKey, and valid source are required", ErrInvalidInput)
@@ -196,6 +225,15 @@ func (m *Manager) HandleTrigger(ctx context.Context, in TriggerInput) (*HandleRe
 	// Strict idempotency: replayed events or restarts never double-count rework or re-invoke manager.
 	if existing, found, err := m.store.GetReworkTrigger(ctx, iterID, taskID, triggerKey); err != nil {
 		return nil, err
+	} else if found && existing.ActionTaken == actionReworkDecided {
+		// Counted, but the plugin went away before the worker was started.
+		return m.executeReworkLocked(ctx, it, task, st, in, existing.Reason, existing.FindingsJSON, existing.EvidenceJSON, maxRew, maxMgr, actor, true)
+	} else if found && existing.ActionTaken == actionManagerDecided {
+		allRoles, err := m.store.ListRoleCandidates(ctx, iterID)
+		if err != nil {
+			return nil, err
+		}
+		return m.startManagerInterventionLocked(ctx, it, task, st, allRoles, filterRole(allRoles, domain.RoleManager), in, existing.Reason, existing.FindingsJSON, existing.EvidenceJSON, maxRew, maxMgr, actor, true)
 	} else if found {
 		res := &HandleResult{
 			IterationID:          iterID,
@@ -270,14 +308,9 @@ func (m *Manager) HandleTrigger(ctx context.Context, in TriggerInput) (*HandleRe
 	findingsJSON, _ := json.Marshal(nonNilStrings(in.Findings))
 	evidenceJSON, _ := json.Marshal(nonNilEvidence(in.Evidence))
 
-	// Invalidate prior verification verdicts before rework so old conclusions can never be reused.
-	if m.verifier != nil {
-		_, _ = m.verifier.InvalidateForRework(ctx, iterID, taskID, reason, actor)
-	}
-
 	// Branch 1: Automatic rework budget remaining.
 	if st.ReworkCount < maxRew {
-		return m.executeReworkLocked(ctx, it, task, st, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, actor)
+		return m.executeReworkLocked(ctx, it, task, st, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, actor, false)
 	}
 
 	// Branch 2: Automatic rework exhausted -> try manager intervention once (if configured & remaining), else block for human.
@@ -293,7 +326,7 @@ func (m *Manager) HandleTrigger(ctx context.Context, in TriggerInput) (*HandleRe
 		return m.blockForHumanLocked(ctx, iterID, taskID, triggerKey, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, "waiting_human_rework_exhausted", "Automatic rework and manager intervention limits are both exhausted.", actor)
 	}
 
-	return m.startManagerInterventionLocked(ctx, it, task, st, allRoles, managers, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, actor)
+	return m.startManagerInterventionLocked(ctx, it, task, st, allRoles, managers, in, reason, string(findingsJSON), string(evidenceJSON), maxRew, maxMgr, actor, false)
 }
 
 func (m *Manager) executeReworkLocked(
@@ -305,6 +338,7 @@ func (m *Manager) executeReworkLocked(
 	reason, findingsJSON, evidenceJSON string,
 	maxRew, maxMgr int,
 	actor string,
+	decided bool,
 ) (*HandleResult, error) {
 	if m.starter == nil {
 		return nil, fmt.Errorf("%w: worker starter is unavailable", ErrInvalidInput)
@@ -336,26 +370,42 @@ func (m *Manager) executeReworkLocked(
 		return m.blockForHumanLocked(ctx, it.ID, task.ID, in.TriggerKey, in, reason, findingsJSON, evidenceJSON, maxRew, maxMgr, "waiting_human_no_worker", fmt.Sprintf("No available approved worker candidate for rework: %v", err), actor)
 	}
 
-	_, updated, _, err := m.store.RecordReworkDecision(ctx, store.RecordReworkDecisionInput{
-		IterationID:     it.ID,
-		TaskID:          task.ID,
-		TriggerKey:      in.TriggerKey,
-		Source:          string(in.Source),
-		Counted:         true,
-		IncrementRework: true,
-		ActionTaken:     "rework_dispatched",
-		NewState:        store.ReworkStateReworking,
-		Reason:          reason,
-		FindingsJSON:    findingsJSON,
-		EvidenceJSON:    evidenceJSON,
-		ManifestHash:    strings.TrimSpace(in.ArtifactManifestHash),
-		TaskStatus:      domain.TaskRunning,
-		TaskWaitReason:  "",
-		EventKind:       "rework.started",
-		Actor:           actor,
-	})
-	if err != nil {
-		return nil, err
+	opID := fmt.Sprintf("rework:%s:%s:%s", it.ID, task.ID, in.TriggerKey)
+	// The slot first: without one nothing is written down, and the same trigger comes again later.
+	if slots, ok := m.starter.(SlotTaker); ok {
+		slot := execution.StartAttemptRequest{
+			IterationID: it.ID, TaskID: task.ID, OperationID: opID,
+			AgentID: chosen.AgentID, Model: chosen.Model, Thinking: chosen.Thinking,
+		}
+		if err := slots.TakeSlot(ctx, slot); err != nil {
+			return nil, err
+		}
+	}
+
+	m.dropVerdicts(ctx, it.ID, task.ID, reason, actor)
+	updated := st
+	if !decided {
+		_, updated, _, err = m.store.RecordReworkDecision(ctx, store.RecordReworkDecisionInput{
+			IterationID:     it.ID,
+			TaskID:          task.ID,
+			TriggerKey:      in.TriggerKey,
+			Source:          string(in.Source),
+			Counted:         true,
+			IncrementRework: true,
+			ActionTaken:     actionReworkDecided,
+			NewState:        store.ReworkStateReworking,
+			Reason:          reason,
+			FindingsJSON:    findingsJSON,
+			EvidenceJSON:    evidenceJSON,
+			ManifestHash:    strings.TrimSpace(in.ArtifactManifestHash),
+			TaskStatus:      domain.TaskRunning,
+			TaskWaitReason:  "",
+			EventKind:       "rework.started",
+			Actor:           actor,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	feedback := BuildReworkFeedback(FeedbackInput{
@@ -372,7 +422,7 @@ func (m *Manager) executeReworkLocked(
 		RevisedApproach:      st.RevisedApproach,
 	})
 
-	startReq := buildStartAttemptReq(it.ID, task.ID, chosen, cfg, prevSess, reuseTopicID, feedback, fmt.Sprintf("rework:%s:%s:%s", it.ID, task.ID, in.TriggerKey), actor)
+	startReq := buildStartAttemptReq(it.ID, task.ID, chosen, cfg, prevSess, reuseTopicID, feedback, opID, actor)
 	started, err := m.starter.StartAttempt(ctx, startReq)
 	if err != nil {
 		return nil, fmt.Errorf("dispatch rework attempt: %w", err)
@@ -401,6 +451,13 @@ func (m *Manager) executeReworkLocked(
 	}, nil
 }
 
+// dropVerdicts makes sure an old conclusion is not reused for the reworked result.
+func (m *Manager) dropVerdicts(ctx context.Context, iterationID, taskID, reason, actor string) {
+	if m.verifier != nil {
+		_, _ = m.verifier.InvalidateForRework(ctx, iterationID, taskID, reason, actor)
+	}
+}
+
 func (m *Manager) startManagerInterventionLocked(
 	ctx context.Context,
 	it domain.Iteration,
@@ -411,6 +468,7 @@ func (m *Manager) startManagerInterventionLocked(
 	reason, findingsJSON, evidenceJSON string,
 	maxRew, maxMgr int,
 	actor string,
+	decided bool,
 ) (*HandleResult, error) {
 	if m.topics == nil {
 		return nil, ErrTopicsUnavailable
@@ -436,6 +494,9 @@ func (m *Manager) startManagerInterventionLocked(
 	}
 
 	nextIvNo := st.ManagerInterventions + 1
+	if decided {
+		nextIvNo = st.ManagerInterventions
+	}
 	plannerSessionID := fmt.Sprintf("rework-mgr:%s:%s:i%d", it.ID, task.ID, nextIvNo)
 	leaseToken := ""
 	if m.lease != nil {
@@ -459,27 +520,31 @@ func (m *Manager) startManagerInterventionLocked(
 		leaseToken = lease.Token
 	}
 
-	_, updated, _, err := m.store.RecordReworkDecision(ctx, store.RecordReworkDecisionInput{
-		IterationID:      it.ID,
-		TaskID:           task.ID,
-		TriggerKey:       in.TriggerKey,
-		Source:           string(in.Source),
-		Counted:          true,
-		IncrementManager: true,
-		ActionTaken:      "manager_intervene",
-		NewState:         store.ReworkStateManagerActive,
-		Reason:           reason,
-		FindingsJSON:     findingsJSON,
-		EvidenceJSON:     evidenceJSON,
-		ManifestHash:     strings.TrimSpace(in.ArtifactManifestHash),
-		TaskStatus:       domain.TaskBlocked,
-		TaskWaitReason:   "manager_intervention_active",
-		EventKind:        "rework.manager_intervention_started",
-		Actor:            actor,
-	})
-	if err != nil {
-		m.releaseLeaseBestEffort(ctx, it.ID, plannerSessionID, leaseToken)
-		return nil, err
+	m.dropVerdicts(ctx, it.ID, task.ID, reason, actor)
+	updated := st
+	if !decided {
+		_, updated, _, err = m.store.RecordReworkDecision(ctx, store.RecordReworkDecisionInput{
+			IterationID:      it.ID,
+			TaskID:           task.ID,
+			TriggerKey:       in.TriggerKey,
+			Source:           string(in.Source),
+			Counted:          true,
+			IncrementManager: true,
+			ActionTaken:      actionManagerDecided,
+			NewState:         store.ReworkStateManagerActive,
+			Reason:           reason,
+			FindingsJSON:     findingsJSON,
+			EvidenceJSON:     evidenceJSON,
+			ManifestHash:     strings.TrimSpace(in.ArtifactManifestHash),
+			TaskStatus:       domain.TaskBlocked,
+			TaskWaitReason:   "manager_intervention_active",
+			EventKind:        "rework.manager_intervention_started",
+			Actor:            actor,
+		})
+		if err != nil {
+			m.releaseLeaseBestEffort(ctx, it.ID, plannerSessionID, leaseToken)
+			return nil, err
+		}
 	}
 
 	topicKey := fmt.Sprintf("iter:%s:task:%s:mgr-iv%d", it.ID, task.ID, nextIvNo)
@@ -546,6 +611,7 @@ func (m *Manager) startManagerInterventionLocked(
 		_, _ = m.store.FinishReworkIntervention(ctx, it.ID, task.ID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", openErr.Error(), 0, 0, 0)
 		rep := m.buildBlockReport(ctx, it.ID, task.ID, reason, in.Findings, fmt.Sprintf("Manager intervention session failed to start: %v", openErr), "Please review the failure history and decide how to proceed or adjust configuration.")
 		repJSON, _ := json.Marshal(rep)
+		_ = m.store.UpdateReworkTriggerOutcome(ctx, it.ID, task.ID, in.TriggerKey, "manager_intervene", 0, iv.InterventionNo, false, "")
 		_, _ = m.store.UpdateTaskReworkDirective(ctx, it.ID, task.ID, store.ReworkStateBlockedHuman, "", "", "", "", string(repJSON), domain.TaskBlocked, "waiting_human_manager_failed", "rework.blocked_human", fmt.Sprintf("evt-rework-mgr-fail:%s:%s:i%d", it.ID, task.ID, iv.InterventionNo), actor)
 		m.wakeBestEffort(ctx, it.ID, "task_blocked_human")
 		return &HandleResult{
@@ -594,6 +660,7 @@ func (m *Manager) blockForHumanLocked(
 	maxRew, maxMgr int,
 	waitReason, decisionNeeded, actor string,
 ) (*HandleResult, error) {
+	m.dropVerdicts(ctx, iterID, taskID, reason, actor)
 	rep := m.buildBlockReport(ctx, iterID, taskID, reason, in.Findings, reason, decisionNeeded)
 	repJSON, _ := json.Marshal(rep)
 	_, updated, _, err := m.store.RecordReworkDecision(ctx, store.RecordReworkDecisionInput{
@@ -655,10 +722,8 @@ func (m *Manager) HandleSubmitIntervention(
 	rawParams json.RawMessage,
 	sessionCtx gatewayplugin.SessionActionContext,
 ) (*SubmitInterventionResponse, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	topicID := strings.TrimSpace(sessionCtx.Conversation)
+	defer m.lockTopic(ctx, topicID)()
 	if topicID == "" {
 		return nil, ErrSessionNotBound
 	}
@@ -828,7 +893,6 @@ func (m *Manager) HandleSubmitIntervention(
 		return nil, err
 	}
 
-	actor := "manager:" + iv.AgentID
 	resp := &SubmitInterventionResponse{
 		Accepted:       true,
 		IterationID:    iv.IterationID,
@@ -838,14 +902,111 @@ func (m *Manager) HandleSubmitIntervention(
 		Action:         action,
 	}
 
+	if m.later != nil {
+		m.later(iv.IterationID, iv.TaskID)
+		return resp, nil
+	}
+	return resp, m.applyInterventionLocked(ctx, iv, action, targetCandidate, subtasks, p, cfg, workers, approved, resp)
+}
+
+// InterventionToApply returns the main agent's latest decision about the task while it is not carried out yet.
+func (m *Manager) InterventionToApply(ctx context.Context, iterationID, taskID string) (store.ReworkIntervention, bool, error) {
+	ivs, err := m.store.ListReworkInterventions(ctx, iterationID, taskID)
+	if err != nil || len(ivs) == 0 {
+		return store.ReworkIntervention{}, false, err
+	}
+	iv := ivs[len(ivs)-1]
+	if iv.DecisionID == "" {
+		return iv, false, nil
+	}
+	st, err := m.store.GetTaskReworkState(ctx, iterationID, taskID)
+	if err != nil {
+		return iv, false, err
+	}
+	if st.State == store.ReworkStateManagerActive {
+		return iv, true, nil
+	}
+	action := InterventionAction(iv.DecisionAction)
+	if st.State != store.ReworkStateReworking || (action != InterventionReassign && action != InterventionChangeApproach) {
+		return iv, false, nil
+	}
+	att, err := m.store.FindAttemptByOperationID(ctx, interventionOperation(iv))
+	if err == nil {
+		_, err = m.store.GetAttemptSession(ctx, iterationID, taskID, att.AttemptNo)
+	}
+	if errors.Is(err, domain.ErrNotFound) {
+		return iv, true, nil
+	}
+	return iv, false, err
+}
+
+func interventionOperation(iv store.ReworkIntervention) string {
+	return fmt.Sprintf("rework-mgr-dispatch:%s:%s:i%d", iv.IterationID, iv.TaskID, iv.InterventionNo)
+}
+
+// ApplyIntervention carries out a decision that HandleSubmitIntervention wrote down. Safe to repeat after a crash.
+func (m *Manager) ApplyIntervention(ctx context.Context, iterationID, taskID string) error {
+	defer m.lockTask(iterationID, taskID)()
+	iv, todo, err := m.InterventionToApply(ctx, iterationID, taskID)
+	if err != nil || !todo {
+		return err
+	}
+	var p submitInterventionParams
+	if err := json.Unmarshal([]byte(iv.DecisionJSON), &p); err != nil {
+		return fmt.Errorf("decode intervention decision: %w", err)
+	}
+	cfg, _, err := m.store.GetDispatchConfig(ctx, iterationID)
+	if err != nil {
+		return err
+	}
+	allRoles, err := m.store.ListRoleCandidates(ctx, iterationID)
+	if err != nil {
+		return err
+	}
+	workers := filterRole(allRoles, domain.RoleWorker)
+	target := domain.RoleCandidate{Role: domain.RoleWorker, AgentID: strings.TrimSpace(p.TargetAgentID)}
+	for _, w := range workers {
+		if w.AgentID == target.AgentID {
+			target = w
+		}
+	}
+	if v := strings.TrimSpace(p.TargetModel); v != "" {
+		target.Model = v
+	}
+	if v := strings.TrimSpace(p.TargetThinking); v != "" {
+		target.Thinking = v
+	}
+	var subtasks []SplitSubtaskSpec
+	if strings.TrimSpace(p.SubtasksJSON) != "" {
+		if err := json.Unmarshal([]byte(p.SubtasksJSON), &subtasks); err != nil {
+			return fmt.Errorf("decode subtasks: %w", err)
+		}
+	}
+	return m.applyInterventionLocked(ctx, iv, InterventionAction(iv.DecisionAction), target, subtasks, p, cfg, workers,
+		resolveApprovedAgents(nil, cfg), &SubmitInterventionResponse{})
+}
+
+func (m *Manager) applyInterventionLocked(
+	ctx context.Context,
+	iv store.ReworkIntervention,
+	action InterventionAction,
+	targetCandidate domain.RoleCandidate,
+	subtasks []SplitSubtaskSpec,
+	p submitInterventionParams,
+	cfg store.DispatchConfig,
+	workers []domain.RoleCandidate,
+	approved map[string]struct{},
+	resp *SubmitInterventionResponse,
+) error {
+	actor := "manager:" + iv.AgentID
 	switch action {
 	case InterventionReassign, InterventionChangeApproach:
 		if err := m.applyReassignOrApproachLocked(ctx, iv, action, targetCandidate, p, cfg, workers, approved, actor, resp); err != nil {
-			return nil, err
+			return err
 		}
 	case InterventionSplit:
-		if err := m.applySplitLocked(ctx, iv, subtasks, summary, actor, resp); err != nil {
-			return nil, err
+		if err := m.applySplitLocked(ctx, iv, subtasks, strings.TrimSpace(p.Summary), actor, resp); err != nil {
+			return err
 		}
 	case InterventionEscalate:
 		st, _ := m.store.GetTaskReworkState(ctx, iv.IterationID, iv.TaskID)
@@ -869,13 +1030,13 @@ func (m *Manager) HandleSubmitIntervention(
 			"rework.blocked_human", fmt.Sprintf("evt-rework-mgr-esc:%s:%s:i%d", iv.IterationID, iv.TaskID, iv.InterventionNo), actor,
 		)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		resp.BlockReport = &rep
 		m.wakeBestEffort(ctx, iv.IterationID, "task_blocked_human")
 	}
 
-	return resp, nil
+	return nil
 }
 
 func (m *Manager) applyReassignOrApproachLocked(
@@ -908,14 +1069,17 @@ func (m *Manager) applyReassignOrApproachLocked(
 		assignedModel = targetCandidate.Model
 		assignedThinking = targetCandidate.Thinking
 	}
-	updatedSt, err := m.store.UpdateTaskReworkDirective(
-		ctx, iv.IterationID, iv.TaskID, store.ReworkStateReworking,
-		assignedAgent, assignedModel, assignedThinking, strings.TrimSpace(p.Approach), "",
-		domain.TaskRunning, "",
-		"rework.manager_applied", fmt.Sprintf("evt-rework-mgr-apply:%s:%s:i%d", iv.IterationID, iv.TaskID, iv.InterventionNo), actor,
-	)
-	if err != nil {
-		return err
+	updatedSt := st
+	if st.State != store.ReworkStateReworking {
+		updatedSt, err = m.store.UpdateTaskReworkDirective(
+			ctx, iv.IterationID, iv.TaskID, store.ReworkStateReworking,
+			assignedAgent, assignedModel, assignedThinking, strings.TrimSpace(p.Approach), "",
+			domain.TaskRunning, "",
+			"rework.manager_applied", fmt.Sprintf("evt-rework-mgr-apply:%s:%s:i%d", iv.IterationID, iv.TaskID, iv.InterventionNo), actor,
+		)
+		if err != nil {
+			return err
+		}
 	}
 	if m.starter == nil {
 		return nil
@@ -955,7 +1119,7 @@ func (m *Manager) applyReassignOrApproachLocked(
 		ManagerGuidance:      strings.TrimSpace(p.Summary),
 	})
 
-	startReq := buildStartAttemptReq(iv.IterationID, iv.TaskID, chosen, cfg, prevSess, reuseTopicID, feedback, fmt.Sprintf("rework-mgr-dispatch:%s:%s:i%d", iv.IterationID, iv.TaskID, iv.InterventionNo), actor)
+	startReq := buildStartAttemptReq(iv.IterationID, iv.TaskID, chosen, cfg, prevSess, reuseTopicID, feedback, interventionOperation(iv), actor)
 	started, err := m.starter.StartAttempt(ctx, startReq)
 	if err != nil {
 		return fmt.Errorf("dispatch worker after manager intervention: %w", err)
@@ -996,6 +1160,10 @@ func (m *Manager) applySplitLocked(
 
 	createdIDs := make([]string, 0, len(subtasks))
 	for _, sub := range subtasks {
+		if _, err := m.store.GetTask(ctx, iv.IterationID, strings.TrimSpace(sub.ID)); err == nil {
+			createdIDs = append(createdIDs, strings.TrimSpace(sub.ID)) // made before a restart
+			continue
+		}
 		pri := parentTask.Priority
 		if sub.Priority != nil {
 			pri = *sub.Priority
@@ -1073,9 +1241,6 @@ func (m *Manager) applySplitLocked(
 
 // HandleTopicEvent processes gateway.topics events for active manager intervention sessions.
 func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	switch ev.Type {
 	case gatewayplugin.EventTopicTurnEnded:
 		var data struct {
@@ -1092,6 +1257,11 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		// The gateway sends the turn itself, not one wrapped in "turn".
+		if data.Turn.TurnID == "" {
+			_ = json.Unmarshal(ev.Data, &data.Turn)
+		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleInterventionTurnEndedLocked(ctx, topicID, data.Turn)
 	case gatewayplugin.EventTopicClosed:
 		var data struct {
@@ -1102,6 +1272,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.failInterventionByTopicLocked(ctx, topicID, "manager_topic_closed")
 	case gatewayplugin.EventTopicControlChanged:
 		var data struct {
@@ -1117,6 +1288,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 			if topicID == "" {
 				topicID = ev.Object
 			}
+			defer m.lockTopic(ctx, topicID)()
 			return m.failInterventionByTopicLocked(ctx, topicID, "manager_session_"+data.ControlStatus)
 		}
 	}
@@ -1206,9 +1378,6 @@ func (m *Manager) failInterventionLocked(ctx context.Context, iv store.ReworkInt
 // Reconcile checks active manager intervention sessions after plugin/gateway restart
 // without opening duplicate manager sessions or double-counting interventions.
 func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	var report ReconcileReport
 	if m.topics == nil {
 		return report, nil
@@ -1218,62 +1387,71 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		return report, err
 	}
 	for _, iv := range active {
-		report.Checked++
-		if it, itErr := m.store.GetIteration(ctx, iv.IterationID); itErr == nil {
-			if it.Status == domain.IterationTerminated || it.Status == domain.IterationCompleted {
-				m.revokeInterventionToolsBestEffort(ctx, iv.TopicID)
-				if err := m.failInterventionLocked(ctx, iv, "iteration_"+string(it.Status)); err != nil {
-					report.Errors++
-				} else {
-					report.Failed++
-				}
-				continue
-			}
-			if it.Status == domain.IterationPausedImmediate {
-				report.StillRunning++
-				continue
-			}
-		}
-		if iv.TopicID == "" {
-			if err := m.failInterventionLocked(ctx, iv, "manager_open_interrupted"); err != nil {
-				report.Errors++
-			} else {
-				report.Failed++
-			}
-			continue
-		}
-		got, getErr := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: iv.TopicID})
-		if getErr != nil {
-			if err := m.failInterventionLocked(ctx, iv, "manager_topic_missing"); err != nil {
-				report.Errors++
-			} else {
-				report.Failed++
-			}
-			continue
-		}
-		if got.Topic.Busy {
-			report.StillRunning++
-			continue
-		}
-		if got.LatestTurn != nil && got.LatestTurn.Status != gatewayplugin.TopicTurnStatusRunning {
-			before := iv.ReminderCount
-			if err := m.handleInterventionTurnEndedLocked(ctx, iv.TopicID, *got.LatestTurn); err != nil {
-				report.Errors++
-				continue
-			}
-			updated, _ := m.store.GetReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo)
-			if updated.State == store.InterventionFailed {
-				report.Failed++
-			} else if updated.ReminderCount > before {
-				report.Reminded++
-			} else {
-				report.StillRunning++
-			}
-			continue
-		}
-		report.StillRunning++
+		m.reconcileOne(ctx, iv, &report)
 	}
 	return report, nil
+}
+
+func (m *Manager) reconcileOne(ctx context.Context, iv store.ReworkIntervention, report *ReconcileReport) {
+	defer m.lockTask(iv.IterationID, iv.TaskID)()
+	report.Checked++
+	// It may have been opened, or decided, while this waited for the lock.
+	if cur, err := m.store.GetReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo); err != nil {
+		report.Errors++
+		return
+	} else if iv = cur; iv.State.IsTerminal() {
+		return
+	}
+	if it, itErr := m.store.GetIteration(ctx, iv.IterationID); itErr == nil {
+		if it.Status == domain.IterationTerminated || it.Status == domain.IterationCompleted {
+			m.revokeInterventionToolsBestEffort(ctx, iv.TopicID)
+			if err := m.failInterventionLocked(ctx, iv, "iteration_"+string(it.Status)); err != nil {
+				report.Errors++
+			} else {
+				report.Failed++
+			}
+			return
+		}
+		if it.Status == domain.IterationPausedImmediate {
+			report.StillRunning++
+			return
+		}
+	}
+	if iv.TopicID == "" {
+		// Cut off while it was being opened: the trigger is still open, and dealing with it again opens the same one.
+		report.StillRunning++
+		return
+	}
+	got, getErr := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: iv.TopicID})
+	if getErr != nil {
+		if err := m.failInterventionLocked(ctx, iv, "manager_topic_missing"); err != nil {
+			report.Errors++
+		} else {
+			report.Failed++
+		}
+		return
+	}
+	if got.Topic.Busy {
+		report.StillRunning++
+		return
+	}
+	if got.LatestTurn != nil && got.LatestTurn.Status != gatewayplugin.TopicTurnStatusRunning {
+		before := iv.ReminderCount
+		if err := m.handleInterventionTurnEndedLocked(ctx, iv.TopicID, *got.LatestTurn); err != nil {
+			report.Errors++
+			return
+		}
+		updated, _ := m.store.GetReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo)
+		if updated.State == store.InterventionFailed {
+			report.Failed++
+		} else if updated.ReminderCount > before {
+			report.Reminded++
+		} else {
+			report.StillRunning++
+		}
+		return
+	}
+	report.StillRunning++
 }
 
 func (m *Manager) buildBlockReport(ctx context.Context, iterID, taskID, latestReason string, findings []string, stuckOn, decisionNeeded string) BlockReport {

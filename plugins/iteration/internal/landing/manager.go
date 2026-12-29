@@ -8,19 +8,22 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/gitrecord"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
 const mergeWorktreePrefix = ".worktrees/iter-merge-"
+
+// postStarted is the status of a post command from before it runs until it has ended.
+const postStarted = "started"
 
 type Manager struct {
 	store         *store.Store
@@ -31,8 +34,8 @@ type Manager struct {
 	beforeAdvance func(ctx context.Context, run store.LandingRun) error
 	onLanded      func(ctx context.Context, run store.LandingRun)
 
-	locksMu   sync.Mutex
-	repoLocks map[string]*sync.Mutex
+	// locks queues landings by host, repository and target branch; other repositories do not wait.
+	locks keylock.Locks
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -43,7 +46,6 @@ func NewManager(deps Dependencies) *Manager {
 		worktrees:     deps.Worktree,
 		grants:        deps.Grants,
 		beforeAdvance: deps.BeforeAdvance,
-		repoLocks:     make(map[string]*sync.Mutex),
 	}
 }
 
@@ -53,17 +55,7 @@ func (m *Manager) SetOnLanded(fn func(ctx context.Context, run store.LandingRun)
 	m.onLanded = fn
 }
 
-func (m *Manager) lockRepo(repoKey string) func() {
-	m.locksMu.Lock()
-	mu, ok := m.repoLocks[repoKey]
-	if !ok {
-		mu = &sync.Mutex{}
-		m.repoLocks[repoKey] = mu
-	}
-	m.locksMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
-}
+func (m *Manager) lockRepo(repoKey string) func() { return m.locks.Lock(repoKey) }
 
 func (m *Manager) SetConfig(ctx context.Context, in Config) (Config, error) {
 	if strings.TrimSpace(in.IterationID) == "" {
@@ -168,12 +160,13 @@ func (h preAcceptHook) BeforeAccept(ctx context.Context, req acceptance.PreAccep
 		Actor:       req.Actor,
 	})
 	if err != nil {
+		cls := classifyErr(err)
 		return acceptance.PreAcceptResult{
 			Allowed:     false,
 			Reason:      "landing_error",
 			Detail:      err.Error(),
 			NeedsRework: res.NeedsRework,
-			Retryable:   res.Retryable,
+			Retryable:   res.Retryable || cls.SafeToRetry || cls.MustReconcile,
 		}, err
 	}
 	return acceptance.PreAcceptResult{
@@ -280,6 +273,16 @@ func (m *Manager) Land(ctx context.Context, in LandInput) (LandResult, error) {
 	repoKey := host + "\x00" + repoRoot + "\x00" + targetBranch
 	unlock := m.lockRepo(repoKey)
 	defer unlock()
+
+	// One that was cut off is brought to an end first: it may have reached the branch after all.
+	if prev, perr := m.store.GetLatestLandingRun(ctx, in.IterationID, in.TaskID, attemptNo); perr == nil &&
+		(!prev.State.IsTerminal() || prev.MergeWorktreeRel != "" && !prev.WorktreeCleaned) {
+		var rep RecoverReport
+		m.recoverOneLocked(ctx, prev, &rep)
+		if len(rep.Errors) > 0 {
+			return LandResult{}, errors.New(strings.Join(rep.Errors, "; "))
+		}
+	}
 
 	// Idempotency: if this exact (iteration, task, attempt, head) already landed, return immediately.
 	if prev, perr := m.store.GetLatestLandingRun(ctx, in.IterationID, in.TaskID, attemptNo); perr == nil {
@@ -682,49 +685,76 @@ func (m *Manager) finishAfterLanded(
 	run store.LandingRun,
 	cfg Config,
 ) (LandResult, error) {
-	// Run human-approved post-merge commands. Failures are recorded, NEVER rolled back.
+	// Run human-approved post-merge commands. Failures are recorded, NEVER rolled back. Each is written down before it
+	// runs: after a crash the ones that ran are not run again, and of the one that was running nobody knows the end.
 	var postResults []CommandResult
 	_ = json.Unmarshal([]byte(run.PostResultsJSON), &postResults)
-	if len(postResults) == 0 && len(cfg.PostCommands) > 0 {
-		for _, cmd := range cfg.PostCommands {
-			cmd = strings.TrimSpace(cmd)
-			if cmd == "" {
-				continue
-			}
-			receipt, err := m.ws.Exec(ctx, gatewayplugin.WorkspaceExecParams{
-				WorkspaceRef: opened.WorkspaceRef,
-				Host:         opened.Host,
-				Cwd:          ".",
-				Kind:         gatewayplugin.WorkspaceExecPost,
-				Command:      cmd,
-				GrantID:      run.GrantID,
-			})
-			cr := CommandResult{Kind: "post", Command: cmd}
-			if err != nil {
-				cr.Status = "error"
-				cr.Error = err.Error()
-			} else {
-				cr.Status = string(receipt.Status)
-				cr.ExitCode = receipt.ExitCode
-				cr.TimedOut = receipt.TimedOut
-				cr.Tail = trimOutput(receipt.Tail)
-				if receipt.TimedOut {
-					cr.Error = "command timed out"
-				} else if receipt.ExitCode == nil || *receipt.ExitCode != 0 {
-					cr.Error = fmt.Sprintf("exit code %v", exitCodeVal(receipt.ExitCode))
-				}
-			}
-			postResults = append(postResults, cr)
-			if cr.Error != "" {
-				m.emitLandingEvent(ctx, "landing.post_failed", run, map[string]any{
-					"command": cmd,
-					"error":   cr.Error,
-					"tail":    cr.Tail,
-				})
-			}
-		}
+	savePost := func() error {
 		postJSON, _ := json.Marshal(postResults)
 		run.PostResultsJSON = string(postJSON)
+		saved, err := m.store.UpdateLandingRun(ctx, run)
+		if err == nil {
+			run = saved
+		}
+		return err
+	}
+	if n := len(postResults); n > 0 && postResults[n-1].Status == postStarted {
+		postResults[n-1].Status = "error"
+		postResults[n-1].Error = "interrupted by a restart; not run again"
+		m.emitLandingEvent(ctx, "landing.post_failed", run, map[string]any{
+			"command": postResults[n-1].Command, "error": postResults[n-1].Error,
+		})
+	}
+	ran := len(postResults)
+	for _, cmd := range cfg.PostCommands {
+		if cmd = strings.TrimSpace(cmd); cmd == "" {
+			continue
+		}
+		if ran > 0 {
+			ran--
+			continue
+		}
+		postResults = append(postResults, CommandResult{Kind: "post", Command: cmd, Status: postStarted})
+		if err := savePost(); err != nil {
+			return LandResult{}, err
+		}
+		receipt, err := m.ws.Exec(ctx, gatewayplugin.WorkspaceExecParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+			Cwd:          ".",
+			Kind:         gatewayplugin.WorkspaceExecPost,
+			Command:      cmd,
+			GrantID:      run.GrantID,
+		})
+		if ctx.Err() != nil {
+			return LandResult{}, ctx.Err()
+		}
+		cr := CommandResult{Kind: "post", Command: cmd}
+		if err != nil {
+			cr.Status = "error"
+			cr.Error = err.Error()
+		} else {
+			cr.Status = string(receipt.Status)
+			cr.ExitCode = receipt.ExitCode
+			cr.TimedOut = receipt.TimedOut
+			cr.Tail = trimOutput(receipt.Tail)
+			if receipt.TimedOut {
+				cr.Error = "command timed out"
+			} else if receipt.ExitCode == nil || *receipt.ExitCode != 0 {
+				cr.Error = fmt.Sprintf("exit code %v", exitCodeVal(receipt.ExitCode))
+			}
+		}
+		postResults[len(postResults)-1] = cr
+		if err := savePost(); err != nil {
+			return LandResult{}, err
+		}
+		if cr.Error != "" {
+			m.emitLandingEvent(ctx, "landing.post_failed", run, map[string]any{
+				"command": cmd,
+				"error":   cr.Error,
+				"tail":    cr.Tail,
+			})
+		}
 	}
 
 	// Optional push to remote: NEVER done unless human explicitly approved PushEnabled.
@@ -732,6 +762,9 @@ func (m *Manager) finishAfterLanded(
 		remote := firstNonEmpty(cfg.PushRemote, "origin")
 		refspec := fmt.Sprintf("refs/heads/%s:refs/heads/%s", run.TargetRef, run.TargetRef)
 		run.PushAttempted = true
+		if err := savePost(); err != nil {
+			return LandResult{}, err
+		}
 		pushRes, pushErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 			WorkspaceRef: opened.WorkspaceRef,
 			Host:         opened.Host,
@@ -821,12 +854,25 @@ func (m *Manager) RecoverIteration(ctx context.Context, iterationID string) (Rec
 		if iterationID != "" && run.IterationID != iterationID {
 			continue
 		}
-		report.Checked++
-		unlock := m.lockRepo(run.RepoKey)
-		m.recoverOneLocked(ctx, run, &report)
-		unlock()
+		m.recoverOne(ctx, run, &report)
 	}
 	return report, nil
+}
+
+// recoverOne waits its turn in the repository's queue and then reads the run again: it may be one that is landing right
+// now in this very process, and was finished by the time the queue came to this.
+func (m *Manager) recoverOne(ctx context.Context, run store.LandingRun, report *RecoverReport) {
+	defer m.lockRepo(run.RepoKey)()
+	run, err := m.store.GetLandingRun(ctx, run.ID)
+	if err != nil {
+		report.Errors = append(report.Errors, err.Error())
+		return
+	}
+	if run.State.IsTerminal() && (run.MergeWorktreeRel == "" || run.WorktreeCleaned) {
+		return
+	}
+	report.Checked++
+	m.recoverOneLocked(ctx, run, report)
 }
 
 func (m *Manager) recoverOneLocked(ctx context.Context, run store.LandingRun, report *RecoverReport) {

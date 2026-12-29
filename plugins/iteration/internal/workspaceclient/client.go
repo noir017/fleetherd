@@ -2,6 +2,7 @@ package workspaceclient
 
 import (
 	"context"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 )
@@ -25,6 +26,17 @@ type FileOpsClient interface {
 	Mkdirp(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceMkdirpResult, error)
 	Rename(ctx context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error)
 	Remove(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error)
+}
+
+const (
+	// MaxGitTimeoutMs and MaxExecTimeoutMs are the most the gateway lets one git call and one command run.
+	MaxGitTimeoutMs  = 1_800_000
+	MaxExecTimeoutMs = 1_800_000
+)
+
+// CallTimeout waits a little longer for the answer than the work itself may take.
+func CallTimeout(workMs int) gatewayplugin.CallOptions {
+	return gatewayplugin.CallOptions{Timeout: time.Duration(workMs)*time.Millisecond + 30*time.Second}
 }
 
 type pluginAdapter struct {
@@ -57,7 +69,11 @@ func (a *pluginAdapter) ReadFile(ctx context.Context, params gatewayplugin.Works
 }
 
 func (a *pluginAdapter) Git(ctx context.Context, params gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error) {
-	return a.plugin.WorkspaceGit(ctx, params)
+	// A checkout of a big or git-lfs repository takes minutes; the defaults end it after 30 seconds.
+	if params.TimeoutMs == 0 {
+		params.TimeoutMs = MaxGitTimeoutMs
+	}
+	return a.plugin.WorkspaceGit(ctx, params, CallTimeout(params.TimeoutMs))
 }
 
 func (a *pluginAdapter) WriteFile(ctx context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error) {

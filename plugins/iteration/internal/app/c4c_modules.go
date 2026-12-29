@@ -4,16 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
 func init() {
@@ -80,65 +77,34 @@ func (a *App) AcceptanceManager() (*acceptance.Manager, error) {
 		Verification:   verifyMgr,
 		Artifacts:      artMgr,
 		WakeDownstream: a.wakeSchedulerAfterAccept,
-		OnDecision:     a.onAcceptanceDecisionForRework,
+		OnDecision:     a.onAcceptanceDecision,
 	})
 	return a.setService("c4c.accept", mgr).(*acceptance.Manager), nil
 }
 
-func (a *App) onVerificationPassedForAcceptance(ctx context.Context, ev verification.VerificationCompletedEvent) {
-	if ev.Outcome != store.VerificationPassed && ev.Outcome != store.VerificationWaived {
-		return
-	}
-	_, _ = a.LandingManager()
-	mgr, err := a.AcceptanceManager()
-	if err != nil {
-		return
-	}
-	res, err := mgr.HandleVerificationCompleted(ctx, ev)
-	if err != nil {
-		_, _ = fmt.Fprintf(a.logger, "[iteration] acceptance after verification (%s/%s#v%d) failed: %v\n",
-			ev.IterationID, ev.TaskID, ev.VerificationNo, err)
-		return
-	}
-	if res != nil && res.WaitingHuman {
-		a.wakeSchedulerAfterAccept(ctx, ev.IterationID, ev.TaskID, "task_waiting_human")
-	}
+// onAcceptanceDecision only has the task looked at; a rework that follows is read from the record. See SettleTask.
+func (a *App) onAcceptanceDecision(_ context.Context, ev acceptance.AcceptanceEvent) {
+	a.nudgeTask(ev.IterationID, ev.TaskID)
 }
 
-func (a *App) wakeSchedulerAfterAccept(ctx context.Context, iterationID, taskID, reason string) {
-	st, sErr := a.Store()
-	hasProfile := false
-	if sErr == nil {
-		if _, ok, pErr := st.GetRunProfile(ctx, iterationID); pErr == nil && ok {
-			hasProfile = true
-		}
+func (a *App) wakeSchedulerAfterAccept(ctx context.Context, iterationID, taskID, _ string) {
+	a.nudge(iterationID)
+	a.publishTaskChanged(ctx, "task.accepted", iterationID, taskID)
+}
+
+func (a *App) publishTaskChanged(ctx context.Context, reason, iterationID, taskID string) {
+	st, err := a.Store()
+	if err != nil {
+		return
 	}
-	if hasProfile {
-		if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
-			if _, err := rpMgr.Evaluate(ctx, iterationID, reason); err != nil {
-				_, _ = fmt.Fprintf(a.logger, "[iteration] runprofile evaluate after accept (%s/%s) failed: %v\n",
-					iterationID, taskID, err)
-			}
-		}
-	} else if schedMgr, err := a.SchedulerManager(); err == nil {
-		if _, err := schedMgr.Wake(ctx, scheduler.WakeRequest{
-			IterationID: iterationID,
-			Reason:      reason,
-		}); err != nil {
-			_, _ = fmt.Fprintf(a.logger, "[iteration] scheduler wake after accept (%s/%s) failed: %v\n",
-				iterationID, taskID, err)
-		}
-	}
-	if sErr == nil {
-		latestSeq, _ := st.LatestEventSeq(ctx)
-		_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
-			"reason":      "task.accepted",
-			"iterationId": iterationID,
-			"taskId":      taskID,
-			"revision":    a.viewHub().Revision(),
-			"latestSeq":   latestSeq,
-		})
-	}
+	latestSeq, _ := st.LatestEventSeq(ctx)
+	_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
+		"reason":      reason,
+		"iterationId": iterationID,
+		"taskId":      taskID,
+		"revision":    a.viewHub().Revision(),
+		"latestSeq":   latestSeq,
+	})
 }
 
 func (a *App) handleAcceptancePolicySet(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -94,7 +94,6 @@ func (a *App) CollabManager() (*collab.Manager, error) {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 	lcMgr, _ := a.LifecycleManager()
-	schedMgr, _ := a.SchedulerManager()
 
 	var grantReader collab.GrantReader
 	var eventBridge collab.ServiceEventBridge
@@ -109,7 +108,7 @@ func (a *App) CollabManager() (*collab.Manager, error) {
 	mgr := collab.NewManager(collab.Dependencies{
 		Store:     st,
 		Lifecycle: lcMgr,
-		Scheduler: schedMgr,
+		Scheduler: nudgeWaker{a},
 		Grants:    grantReader,
 		Events:    eventBridge,
 	})

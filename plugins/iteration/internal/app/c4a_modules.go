@@ -36,7 +36,7 @@ func registerC4aModules(r *Registry, a *App) {
 	r.Register("iteration.verification.freshness", a.handleVerificationFreshness)
 	r.Register("iteration.verification.invalidate", a.handleVerificationInvalidate)
 	r.Register("iteration.verification.reconcile", a.handleVerificationReconcile)
-	r.RegisterSessionAction(verification.SubmitVerificationActionID, a.handleC4aSessionCall)
+	r.RegisterSessionAction(verification.SubmitVerificationActionID, a.detachedAction(a.handleC4aSessionCall))
 	r.RegisterEventSource(
 		gatewayplugin.EventSourceGatewayTopics,
 		gatewayplugin.CapabilityEventsSubscribe,
@@ -121,15 +121,15 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 	return a.setService("c4a.verify", mgr).(*verification.Manager), nil
 }
 
+// onVerificationCompleted only has the task looked at: what follows a verdict (acceptance, landing, rework, recovery)
+// is read from the database by the coordinator's SettleTask, in the background.
 func (a *App) onVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) {
 	if (ev.Outcome == store.VerificationPassed || ev.Outcome == store.VerificationRejected) && ev.AgentID != "" {
 		if rMgr, rErr := a.RecoveryManager(); rErr == nil && rMgr != nil {
 			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
 		}
 	}
-	a.onVerificationFailedForRecovery(ctx, ev)
-	a.onVerificationPassedForAcceptance(ctx, ev)
-	a.onVerificationRejectedForRework(ctx, ev)
+	a.nudgeTask(ev.IterationID, ev.TaskID)
 }
 
 func (a *App) handleC4aSessionCall(ctx context.Context, req *gatewayplugin.SessionCallRequest) (any, error) {

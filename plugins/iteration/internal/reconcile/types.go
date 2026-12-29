@@ -54,6 +54,7 @@ type Dependencies struct {
 	Landing      LandingReconciler
 	Limits       LimitsReconciler
 	RunProfile   RunProfileReconciler
+	AskRecovery  AskRecovery
 	Now          func() time.Time
 }
 
