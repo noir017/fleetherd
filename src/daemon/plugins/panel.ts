@@ -526,6 +526,7 @@ export function buildGatewayPluginViewsPanel(
 ): GatewayPluginViewsPanel {
   const redact = options.redact ?? secrets.redact;
   const manager = supervisor.views();
+  const streams = supervisor.viewStreams();
 
   return {
     async open(input) {
@@ -564,6 +565,21 @@ export function buildGatewayPluginViewsPanel(
     },
     subscribeEvents(listener) {
       return manager.subscribeEvents(listener);
+    },
+    async openStream(input) {
+      const res = await streams.openStream(input);
+      if (res.ok) return res;
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code,
+        error: sanitizePanelText(res.error, undefined, redact),
+        ...(res.rpcCode !== undefined ? { rpcCode: res.rpcCode } : {}),
+        ...(res.data !== undefined ? { data: res.data } : {}),
+      };
+    },
+    attachStream(streamId, sessionKey, expectedMode) {
+      return streams.attachStream(streamId, sessionKey, expectedMode);
     },
   };
 }

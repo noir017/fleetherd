@@ -1,0 +1,15 @@
+cap events.subscribe
+cap grants.scope
+cap topics.manage
+cap triggers.manage
+cap ui.cards
+method iteration.lifecycle.confirm.cancel
+method iteration.lifecycle.confirm.request
+method iteration.lifecycle.delete
+method iteration.lifecycle.pause-immediate
+method iteration.lifecycle.pause-scheduling
+method iteration.lifecycle.resume
+method iteration.lifecycle.status
+method iteration.lifecycle.terminate
+source gateway.cards
+startup 215 c5b.lifecycle.reconcile

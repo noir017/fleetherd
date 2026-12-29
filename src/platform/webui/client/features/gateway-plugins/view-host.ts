@@ -23,6 +23,7 @@ import {
   resolveDocTheme,
   type PluginViewThemeSnapshot,
 } from './view-theme.js';
+import { PluginViewStreamBridge } from './view-streams.js';
 
 export type PluginViewHostState =
   | 'loading'
@@ -44,6 +45,9 @@ const VALID_INBOUND_MESSAGE_TYPES = new Set([
   'close',
   'openSettings',
   'exitFullscreen',
+  'streamOpen',
+  'streamSend',
+  'streamClose',
 ]);
 
 export type PluginViewOutboundMessage =
@@ -172,6 +176,7 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
   private readonly _disposables = new DisposableStore();
   private readonly _inFlight = new Map<string, AbortController>();
   private readonly _warnedUnknownTypes = new Set<string>();
+  private readonly _streams: PluginViewStreamBridge;
   private _iframe: HTMLIFrameElement | null = null;
   private _portalAttachment: PortalAttachment | null = null;
   private _port: MessagePort | null = null;
@@ -227,6 +232,9 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
       ),
     );
     this._wireEvents();
+    this._streams = new PluginViewStreamBridge(
+      (port, instance) => !this._disposed && this._port === port && this._instance === instance
+    );
     this._paintOverlay();
   }
 
@@ -548,6 +556,7 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
   }
 
   private _closeBridge(reason = 'closed'): void {
+    this._streams.closeAll();
     if (this._port) {
       const port = this._port;
       this._port = null;
@@ -613,6 +622,15 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
         return;
       case 'call':
         void this._handleCallMessage(port, instance, msg);
+        return;
+      case 'streamOpen':
+        void this._streams.handleOpen(port, instance, msg);
+        return;
+      case 'streamSend':
+        this._streams.handleSend(port, instance, msg);
+        return;
+      case 'streamClose':
+        this._streams.handleClose(msg);
         return;
     }
   }
