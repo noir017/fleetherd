@@ -17,7 +17,13 @@ import {
 import type { PlatformAdapter } from '../../platform/adapter.js';
 import type { ButtonInteraction, ConversationId, InboundMessage, TurnUsage } from '../../types.js';
 import { turnFailureReason } from '../agent.js';
-import type { ConversationRecord, ConversationStore, ManagedTopicRecord, ManagedTopicRole } from '../conversation-store.js';
+import type {
+  ConversationRecord,
+  ConversationStore,
+  ManagedTopicRecord,
+  ManagedTopicRole,
+  ManagedTopicVisibility,
+} from '../conversation-store.js';
 import type { TurnEnd } from '../turn-runner.js';
 import {
   defineCapabilityMethod,
@@ -53,6 +59,7 @@ export const TOPICS_METHODS = {
   pauseAll: 'topics.pause-all',
   resumeAll: 'topics.resume-all',
   reset: 'topics.reset',
+  setVisibility: 'topics.set-visibility',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -63,10 +70,12 @@ export const TOPIC_EVENT_TYPES = {
   closed: 'topic.closed',
   controlChanged: 'topic.control.changed',
   sessionReset: 'topic.session.reset',
+  visibilityChanged: 'topic.visibility.changed',
 } as const;
 
 export const PLUGIN_TOPIC_CONFIRM_PREFIX = 'ptp:' as const;
 export const DEFAULT_CONFIRM_TIMEOUT_MS = 60 * 60 * 1_000;
+export const DEFAULT_HUMAN_VISIBILITY_HOLD_MS = 10 * 60 * 1_000;
 const MAX_PENDING_INBOUND_PER_TOPIC = 100;
 const MAX_TURNS_PER_TOPIC = 50;
 const PROMPT_PREVIEW_CHARS = 400;
@@ -89,6 +98,7 @@ export interface PluginTopicSummary {
   readonly model?: string;
   readonly effort?: string;
   readonly pinned?: boolean;
+  readonly visibility: ManagedTopicVisibility;
   readonly busy: boolean;
   readonly controlStatus: ManagedTopicControlStatus;
   readonly pausedBy?: ManagedTopicControlActor;
@@ -228,6 +238,9 @@ export interface PluginTopicManagerDeps {
     opts?: { stopRunning?: boolean; stopBackground?: boolean; dropAll?: boolean }
   ) => { stopped: boolean; discarded: number; backgroundStopped: boolean };
   readonly hasActiveWork?: (key: ConversationId) => boolean;
+  readonly isWaitingForHuman?: (key: ConversationId) => boolean;
+  readonly isTopicFailed?: (key: ConversationId) => boolean;
+  readonly humanVisibilityHoldMs?: number;
   readonly replaceManagedSession?: (opts: {
     key: ConversationId;
     platform: string;
@@ -379,6 +392,14 @@ const ResetParamsSchema = z
   })
   .strict();
 
+const SetVisibilityParamsSchema = z
+  .object({
+    topicId: z.string().min(1).max(256),
+    visibility: z.enum(['visible', 'collapsed']),
+    reason: OptionalShortString,
+  })
+  .strict();
+
 function deny(message: string, data?: Record<string, unknown>): never {
   throw new PluginRpcError(PROTOCOL_ERROR_CODES.PERMISSION_DENIED, message, data);
 }
@@ -525,6 +546,7 @@ function formatConfirmCard(req: WorkSessionLaunchRequest): string {
 export class PluginTopicManager {
   private readonly clock: PluginTopicClock;
   private readonly confirmTimeoutMs: number;
+  private readonly humanVisibilityHoldMs: number;
   private readonly pendingInbounds = new Map<ConversationId, PendingInboundItem[]>();
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
@@ -537,6 +559,7 @@ export class PluginTopicManager {
   constructor(private readonly deps: PluginTopicManagerDeps) {
     this.clock = deps.clock ?? DEFAULT_CLOCK;
     this.confirmTimeoutMs = deps.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS;
+    this.humanVisibilityHoldMs = deps.humanVisibilityHoldMs ?? DEFAULT_HUMAN_VISIBILITY_HOLD_MS;
     this.pauseStore = new PluginPauseStore(deps.controlStateFile);
     this.registerEventSource();
     this.unsubGrantRevoked = deps.onGrantRevoked?.((grantId) => {
@@ -598,6 +621,7 @@ export class PluginTopicManager {
       ...(record.model ? { model: record.model } : {}),
       ...(record.effort ? { effort: record.effort } : {}),
       ...(managed.pinned ? { pinned: true } : {}),
+      visibility: managed.visibility ?? 'visible',
       busy: this.deps.isBusy?.(topicId) ?? this.activeTurnByTopic.has(topicId),
       controlStatus,
       ...(pausedBy ? { pausedBy } : {}),
@@ -1150,6 +1174,98 @@ export class PluginTopicManager {
     return { topicId: params.topicId, tools };
   }
 
+  /** Plugin RPC: hide/collapse or show an owned work-session topic in the sidebar. */
+  setTopicVisibility(
+    pluginId: string,
+    params: z.infer<typeof SetVisibilityParamsSchema>
+  ): Record<string, unknown> {
+    const { managed } = this.requireOwned(pluginId, params.topicId);
+    const prev: ManagedTopicVisibility = managed.visibility ?? 'visible';
+    if (params.visibility === 'collapsed') {
+      this.assertCanCollapseTopic(params.topicId, managed);
+    }
+    const changed = prev !== params.visibility;
+    if (changed) {
+      this.deps.store.setManagedVisibility(params.topicId, params.visibility);
+      const now = this.clock.now();
+      this.publishEvent(params.topicId, TOPIC_EVENT_TYPES.visibilityChanged, {
+        topicId: params.topicId,
+        visibility: params.visibility,
+        actor: 'plugin',
+        ...(params.reason ? { reason: params.reason } : {}),
+        at: now,
+      });
+      this.notifyControlListeners();
+    }
+    return {
+      topicId: params.topicId,
+      visibility: params.visibility,
+      changed,
+    };
+  }
+
+  /** Human entry: reveal a managed work session and protect it from immediate re-collapse. */
+  humanRevealTopic(
+    topicId: ConversationId,
+    reason: 'human_message' | 'human_opened'
+  ): { visibility: ManagedTopicVisibility; changed: boolean } {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed || record.managed.role !== 'work') {
+      return { visibility: record?.managed?.visibility ?? 'visible', changed: false };
+    }
+    const prev: ManagedTopicVisibility = record.managed.visibility ?? 'visible';
+    const now = this.clock.now();
+    this.deps.store.setManagedVisibility(topicId, 'visible', now);
+    const changed = prev !== 'visible';
+    if (changed) {
+      this.publishEvent(topicId, TOPIC_EVENT_TYPES.visibilityChanged, {
+        topicId,
+        visibility: 'visible',
+        actor: 'human',
+        reason,
+        at: now,
+      });
+      this.notifyControlListeners();
+    }
+    return { visibility: 'visible', changed };
+  }
+
+  private assertCanCollapseTopic(topicId: ConversationId, managed: ManagedTopicRecord): void {
+    if (managed.role !== 'work') {
+      deny('primary topics cannot be collapsed', { reason: 'primary_topic' });
+    }
+    const controlStatus = controlStatusOf(managed.control);
+    if (controlStatus === 'taken_over') {
+      deny('topic is taken over by a human', { reason: 'control_blocked', controlStatus });
+    }
+    if (controlStatus === 'paused') {
+      deny('topic is paused and waiting for a human', { reason: 'waiting_human', controlStatus });
+    }
+    if (this.deps.hasActiveWork?.(topicId) || this.deps.isBusy?.(topicId) || this.activeTurnByTopic.has(topicId)) {
+      deny('topic has active work and cannot be collapsed', { reason: 'topic_running' });
+    }
+    if (this.deps.isWaitingForHuman?.(topicId)) {
+      deny('topic is waiting for human input and cannot be collapsed', { reason: 'waiting_human' });
+    }
+    const latest = this.latestTurnFor(topicId);
+    if (latest?.status === 'failed' || this.deps.isTopicFailed?.(topicId)) {
+      deny('topic ended with an error and cannot be collapsed', { reason: 'topic_failed' });
+    }
+    if (managed.humanRevealedAt !== undefined && this.humanVisibilityHoldMs > 0) {
+      const elapsed = this.clock.now() - managed.humanRevealedAt;
+      if (elapsed >= 0 && elapsed < this.humanVisibilityHoldMs) {
+        deny('topic was recently opened or messaged by a human', {
+          reason: 'human_active',
+          retryAfterMs: this.humanVisibilityHoldMs - elapsed,
+        });
+      }
+    }
+  }
+
+  private notifyControlListeners(): void {
+    for (const listener of this.controlListeners) listener();
+  }
+
   private validateRequestedTools(pluginId: string, tools: readonly string[]): string[] {
     if (this.deps.validateTools) {
       const checked = this.deps.validateTools(pluginId, tools);
@@ -1543,6 +1659,10 @@ export class PluginTopicManager {
   interceptInbound(msg: InboundMessage): boolean {
     const topicId = this.deps.conversationKeyForMessage(msg);
     const managed = this.deps.store.managedOf(topicId);
+    if (managed?.role === 'work') {
+      this.humanRevealTopic(topicId, 'human_message');
+      return false;
+    }
     if (!managed || managed.role !== 'primary') return false;
     if (ignoresLateEvents(managed.control)) return false;
     if (!interceptsForPlugin(managed.control, this.pauseStore.get(managed.pluginId))) return false;
@@ -1600,6 +1720,9 @@ export class PluginTopicManager {
         startedAt: this.clock.now(),
       };
       this.recordTurn(topicId, active);
+    }
+    if (active.source === 'user' && record.managed.role === 'work') {
+      this.humanRevealTopic(topicId, 'human_message');
     }
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.turnStarted, {
       topicId,
@@ -1816,6 +1939,11 @@ export function createTopicsManageCapability(manager: PluginTopicManager): Plugi
         paramsSchema: ResetParamsSchema,
         sideEffect: true,
         handler: (params, ctx) => manager.resetTopic(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.setVisibility]: defineCapabilityMethod({
+        paramsSchema: SetVisibilityParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.setTopicVisibility(ctx.pluginId, params),
       }),
     },
   };

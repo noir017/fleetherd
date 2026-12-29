@@ -24,6 +24,7 @@ const (
 	MethodTopicsPauseAll  = "topics.pause-all"
 	MethodTopicsResumeAll = "topics.resume-all"
 	MethodTopicsReset     = "topics.reset"
+	MethodTopicsSetVisibility = "topics.set-visibility"
 
 	EventTopicInbound     = "topic.inbound"
 	EventTopicOpened      = "topic.opened"
@@ -32,6 +33,7 @@ const (
 	EventTopicClosed      = "topic.closed"
 	EventTopicControlChanged = "topic.control.changed"
 	EventTopicSessionReset   = "topic.session.reset"
+	EventTopicVisibilityChanged = "topic.visibility.changed"
 )
 
 // ManagedTopicRole distinguishes a plugin's primary topic from its work sessions.
@@ -69,6 +71,7 @@ type TopicSummary struct {
 	Effort        string           `json:"effort,omitempty"`
 	Tools         []string         `json:"tools,omitempty"`
 	Pinned        bool             `json:"pinned,omitempty"`
+	Visibility    TopicVisibility  `json:"visibility,omitempty"`
 	Busy          bool             `json:"busy"`
 	ControlStatus TopicControlStatus `json:"controlStatus,omitempty"`
 	PausedBy      TopicControlActor  `json:"pausedBy,omitempty"`
@@ -401,4 +404,38 @@ func (p *Plugin) ResumeAllTopics(ctx context.Context, params PauseAllTopicsParam
 // ResetTopicSession replaces the underlying harness session at a turn boundary while keeping topic identity.
 func (p *Plugin) ResetTopicSession(ctx context.Context, params ResetTopicSessionParams, opts ...CallOptions) (ResetTopicSessionResult, error) {
 	return callTopicRPC[ResetTopicSessionResult](p, ctx, MethodTopicsReset, params, opts...)
+}
+
+// TopicVisibility controls whether a managed work session is shown or collapsed in the sidebar.
+type TopicVisibility string
+
+const (
+	TopicVisibilityVisible   TopicVisibility = "visible"
+	TopicVisibilityCollapsed TopicVisibility = "collapsed"
+)
+
+type SetTopicVisibilityParams struct {
+	OperationID string          `json:"operationId"`
+	TopicID     string          `json:"topicId"`
+	Visibility  TopicVisibility `json:"visibility"`
+	Reason      string          `json:"reason,omitempty"`
+}
+
+type SetTopicVisibilityResult struct {
+	TopicID    string          `json:"topicId"`
+	Visibility TopicVisibility `json:"visibility"`
+	Changed    bool            `json:"changed"`
+}
+
+type TopicVisibilityChangedEvent struct {
+	TopicID    string            `json:"topicId"`
+	Visibility TopicVisibility   `json:"visibility"`
+	Actor      TopicControlActor `json:"actor"`
+	Reason     string            `json:"reason,omitempty"`
+	At         int64             `json:"at"`
+}
+
+// SetTopicVisibility hides (collapses) or restores an owned managed work session in the sidebar.
+func (p *Plugin) SetTopicVisibility(ctx context.Context, params SetTopicVisibilityParams, opts ...CallOptions) (SetTopicVisibilityResult, error) {
+	return callTopicRPC[SetTopicVisibilityResult](p, ctx, MethodTopicsSetVisibility, params, opts...)
 }

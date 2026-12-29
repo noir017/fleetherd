@@ -3,10 +3,12 @@ import type {
   GatewayPluginEntriesPanel,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
+  ManagedTopicVisibilityResult,
 } from '../workbench.js';
 import {
   GatewayPluginEntryActionRequestSchema,
   ManagedTopicControlRequestSchema,
+  ManagedTopicVisibilityRequestSchema,
   type parseBody,
 } from './protocol.js';
 
@@ -26,6 +28,7 @@ interface EntryRouteCtx {
     resolveTopicIdForConversation(conversation: string): string | undefined;
     conversationKeyForTopic(topicId: string): string;
     controlManagedTopic(topicId: string, action: ManagedTopicControlActionName): ManagedTopicControlResult;
+    revealManagedTopic(topicId: string): ManagedTopicVisibilityResult;
     readonly topics: { has(id: string): boolean };
   };
 }
@@ -123,9 +126,30 @@ export function gatewayPluginEntryRoutes(tools: GatewayPluginEntryRouteTools): G
     send(req, res, result.status, { ok: false, error: result.error });
   };
 
+  const managedVisibility: GatewayPluginEntryRoute['run'] = async ({ req, res, sessionKey }, ctx) => {
+    const body = await readBody(
+      req,
+      res,
+      ManagedTopicVisibilityRequestSchema,
+      false,
+      MAX_MANAGED_CONTROL_BODY_BYTES
+    );
+    if (!body) return;
+    if (!sessionKey) {
+      return send(req, res, 401, { ok: false, error: 'not signed in' });
+    }
+    if (!ctx.room.topics.has(body.topic)) {
+      return send(req, res, 404, { ok: false, error: 'Topic not found.' });
+    }
+    const result = ctx.room.revealManagedTopic(body.topic);
+    if (result.ok) return send(req, res, 200, result);
+    send(req, res, result.status, { ok: false, error: result.error });
+  };
+
   return [
     { method: 'GET', path: '/api/gateway-plugins/entries', run: list },
     { method: 'POST', path: '/api/gateway-plugins/entries/action', run: action },
     { method: 'POST', path: '/api/topics/managed-control', run: managedControl },
+    { method: 'POST', path: '/api/topics/managed-visibility', run: managedVisibility },
   ];
 }

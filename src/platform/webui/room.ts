@@ -112,6 +112,7 @@ import type {
   ManagedTopicMeta,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
+  ManagedTopicVisibilityResult,
   HistoryPanelHit,
   HistoryPanelPage,
   HistoryPanelRead,
@@ -725,6 +726,8 @@ export class WebRoom {
   private managedControl:
     | ((ref: ConversationRef, action: ManagedTopicControlActionName) => ManagedTopicControlResult)
     | null = null;
+  /** Human reveal handler when opening a plugin-managed work session. */
+  private managedReveal: ((ref: ConversationRef) => ManagedTopicVisibilityResult) | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
   private modelPicker: ModelPicker | null = null;
   /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
@@ -1410,6 +1413,10 @@ export class WebRoom {
     this.managedControl = control;
   }
 
+  useManagedTopicReveal(reveal: (ref: ConversationRef) => ManagedTopicVisibilityResult): void {
+    this.managedReveal = reveal;
+  }
+
   managedTopicsChanged(): void {
     if (this.clients.size > 0) this.announceTopics();
   }
@@ -1420,6 +1427,15 @@ export class WebRoom {
     }
     const result = this.managedControl(this.conversation(topicId), action);
     if (result.ok && this.clients.size > 0) this.announceTopics();
+    return result;
+  }
+
+  revealManagedTopic(topicId: string): ManagedTopicVisibilityResult {
+    if (!this.managedReveal) {
+      return { ok: false, status: 503, error: 'Managed topic visibility is not available.' };
+    }
+    const result = this.managedReveal(this.conversation(topicId));
+    if (result.ok && result.changed && this.clients.size > 0) this.announceTopics();
     return result;
   }
 

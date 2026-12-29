@@ -48,6 +48,10 @@ func (t c8cTopicsAdapter) CloseTopic(ctx context.Context, params gatewayplugin.C
 	return t.plug.CloseTopic(ctx, params)
 }
 
+func (t c8cTopicsAdapter) SetTopicVisibility(ctx context.Context, params gatewayplugin.SetTopicVisibilityParams) (gatewayplugin.SetTopicVisibilityResult, error) {
+	return t.plug.SetTopicVisibility(ctx, params)
+}
+
 type collapseSweeper struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -336,9 +340,8 @@ func (a *App) handleSessionCollapseList(ctx context.Context, raw json.RawMessage
 	return map[string]any{
 		"sessions": items,
 		"gatewaySidebar": map[string]any{
-			"supported":          false,
-			"missingGatewayRpc":  nongitlanding.MissingGatewaySidebarCollapseRPC,
-			"currentFallbackRpc": gatewayplugin.MethodTopicsClose,
+			"supported": true,
+			"rpc":       gatewayplugin.MethodTopicsSetVisibility,
 		},
 	}, nil
 }

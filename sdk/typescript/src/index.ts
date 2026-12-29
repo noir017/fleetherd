@@ -232,6 +232,7 @@ export {
   pauseAllTopics,
   resumeAllTopics,
   resetTopicSession,
+  setTopicVisibility,
   type CloseTopicParams,
   type CloseTopicResult,
   type EnsureTopicParams,
@@ -267,6 +268,10 @@ export {
   type PauseAllTopicsResult,
   type ResetTopicSessionParams,
   type ResetTopicSessionResult,
+  type TopicVisibility,
+  type SetTopicVisibilityParams,
+  type SetTopicVisibilityResult,
+  type TopicVisibilityChangedEvent,
 } from './topics.js';
 
 export {

@@ -779,4 +779,63 @@ describe('topics built-in plugin', () => {
     view.dispose();
     h.cleanup();
   });
+
+  it('renders an expandable collapsed work sessions section under the primary topic and lets users open them (G2)', async () => {
+    const primary = makeTopic({
+      id: 'm1',
+      title: 'Primary',
+      lastAt: 500,
+      live: true,
+      managed: { pluginId: 'demo', key: 'main', role: 'primary', pinned: true, pluginActive: true },
+    });
+    const visibleWork = makeTopic({
+      id: 'w-vis',
+      parent: 'm1',
+      title: 'Visible Work',
+      lastAt: 400,
+      managed: { pluginId: 'demo', key: 'w1', role: 'work', visibility: 'visible', pluginActive: true },
+    });
+    const collapsedWork = makeTopic({
+      id: 'w-col',
+      parent: 'm1',
+      title: 'Finished Collapsed Job',
+      lastAt: 300,
+      managed: { pluginId: 'demo', key: 'w2', role: 'work', visibility: 'collapsed', pluginActive: true },
+    });
+
+    const h = setupHarness([primary, visibleWork, collapsedWork], 'm1');
+
+    await h.manager.activate('topics');
+    const view = h.registry.getView('topics')!.component();
+    h.doc.getElementById('mount')!.appendChild(view.element);
+    view.init(undefined, makePanelInitCtx('topics'));
+
+    // Expand primary tree fold via UI chevron
+    const foldBtn = view.element.querySelector<HTMLElement>('[data-fold="m1"]');
+    expect(foldBtn).not.toBeNull();
+    foldBtn!.click();
+
+    // Visible work is shown, collapsed work is hidden behind the toggle button
+    expect(view.element.querySelector('[data-topic="w-vis"]')).not.toBeNull();
+    expect(view.element.querySelector('[data-topic="w-col"]')).toBeNull();
+    const toggle = view.element.querySelector<HTMLButtonElement>('[data-managed-collapsed-toggle="m1"]');
+    expect(toggle).not.toBeNull();
+    expect(toggle!.textContent).toContain('Collapsed (1)');
+    expect(toggle!.getAttribute('aria-expanded')).toBe('false');
+
+    // Expand collapsed section
+    toggle!.click();
+    const expandedToggle = view.element.querySelector<HTMLButtonElement>('[data-managed-collapsed-toggle="m1"]');
+    expect(expandedToggle!.getAttribute('aria-expanded')).toBe('true');
+    const collapsedRow = view.element.querySelector<HTMLElement>('[data-topic="w-col"]');
+    expect(collapsedRow).not.toBeNull();
+    expect(collapsedRow!.classList.contains('is-managed-collapsed')).toBe(true);
+
+    // Clicking the collapsed row opens it
+    collapsedRow!.click();
+    expect(h.openTopic).toHaveBeenCalledWith('w-col');
+
+    view.dispose();
+    h.cleanup();
+  });
 });

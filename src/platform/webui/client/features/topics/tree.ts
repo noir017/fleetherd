@@ -175,7 +175,9 @@ export function createTreeWalker(
     seen[t.id] = true;
     const ch = kids[t.id] ?? [];
     const hasIterFinished = !filtering && t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0;
-    const shut = (ch.length > 0 || hasIterFinished) && folded[t.id] !== false && !open[t.id];
+    const visibleCh = ch.filter((c) => !veiled.has(c.id));
+    const hasManagedCollapsed = !filtering && ch.some((c) => veiled.has(c.id) && isManagedCollapsed(c));
+    const shut = (visibleCh.length > 0 || hasIterFinished || hasManagedCollapsed) && folded[t.id] !== false && !open[t.id];
     rows.push({
       t,
       depth,
@@ -254,6 +256,11 @@ export function isDraftTopic(t: unknown): t is DraftTopic {
 /** A plugin-owned primary topic pinned to the top of the topic list (B04). */
 export function isPluginPinned(t: Topic): boolean {
   return Boolean(t.managed?.pinned && t.managed.role === 'primary' && !t.parent);
+}
+
+/** A plugin-owned work session collapsed out of the default sidebar list (still searchable and in history). */
+export function isManagedCollapsed(t: Topic): boolean {
+  return Boolean(t.managed && t.managed.role === 'work' && t.managed.visibility === 'collapsed');
 }
 
 /**
@@ -670,9 +677,29 @@ export function buildTopicRows(
   const olderIds = pinned.filter((t) => isOlderProposal(t, view.now)).map((t) => t.id);
   // A search shows what it found, and the topic the person is in is never hidden from them.
   const open = olderOpen || filtering;
-  const hidden = open ? [] : olderIds.filter((id) => id !== view.activeTopicId);
+  const collapsedManagedIds = filtering
+    ? []
+    : forest.visible.filter((t) => isManagedCollapsed(t) && t.id !== view.activeTopicId).map((t) => t.id);
+  let effectiveFolded = folded;
+  if (filtering && filterState?.q.trim()) {
+    const words = filterState.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matchedCollapsedParents: string[] = [];
+    for (const t of forest.visible) {
+      if (!isManagedCollapsed(t) || !t.parent) continue;
+      const hay = topicHay(t);
+      if (words.every((w) => hay.includes(w))) matchedCollapsedParents.push(t.parent);
+    }
+    if (matchedCollapsedParents.length) {
+      effectiveFolded = { ...folded };
+      for (const pid of matchedCollapsedParents) effectiveFolded[pid] = false;
+    }
+  }
+  const hidden = [
+    ...(open ? [] : olderIds.filter((id) => id !== view.activeTopicId)),
+    ...collapsedManagedIds,
+  ];
   const { forks, loose } = releaseForks(forest, [...pluginPinned, ...pinned], view);
-  const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden, filtering);
+  const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, effectiveFolded, hidden, filtering);
   for (const p of pluginPinned) walker.walk(p, 0);
   let older: OlderProposals | null = null;
   for (const p of pinned) {

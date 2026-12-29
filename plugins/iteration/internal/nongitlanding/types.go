@@ -30,6 +30,7 @@ var (
 type TopicsClient interface {
 	GetTopic(ctx context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error)
 	CloseTopic(ctx context.Context, params gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error)
+	SetTopicVisibility(ctx context.Context, params gatewayplugin.SetTopicVisibilityParams) (gatewayplugin.SetTopicVisibilityResult, error)
 }
 
 // Dependencies wires the non-git landing and work-session auto-collapse manager.

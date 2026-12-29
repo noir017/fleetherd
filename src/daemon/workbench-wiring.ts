@@ -154,12 +154,14 @@ function wireGatewayPlugins(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void 
       key: managed.key,
       role: managed.role,
       ...(managed.pinned ? { pinned: true } : {}),
+      visibility: managed.visibility ?? 'visible',
       pluginActive: deps.plugins?.isPluginReady(managed.pluginId) ?? false,
       controlStatus: controlStatusOf(managed.control),
       pausedAll: deps.plugins?.topics()?.isPluginPausedAll(managed.pluginId) ?? false,
     };
   });
   wb.useManagedTopicControl?.((ref, action) => applyManagedTopicControl(deps, ref, action));
+  wb.useManagedTopicReveal?.((ref) => applyManagedTopicReveal(deps, ref));
 }
 
 function applyManagedTopicControl(
@@ -192,6 +194,19 @@ function applyManagedTopicControl(
     const message = err instanceof Error ? err.message : 'Control action failed.';
     return { ok: false, status: 409, error: message };
   }
+}
+
+function applyManagedTopicReveal(
+  deps: WorkbenchWiringDeps,
+  ref: ConversationRef
+): { ok: true; visibility: 'visible' | 'collapsed'; changed: boolean } | { ok: false; status: number; error: string } {
+  const managed = deps.registry.managedForRef(ref);
+  if (!managed) return { ok: false, status: 404, error: 'Not a plugin-managed topic.' };
+  const topicsMgr = deps.plugins?.topics();
+  if (!topicsMgr) return { ok: false, status: 503, error: 'Plugin topics manager unavailable.' };
+  const topicId = conversationKey('per_thread', ref);
+  const res = topicsMgr.humanRevealTopic(topicId, 'human_opened');
+  return { ok: true, visibility: res.visibility, changed: res.changed };
 }
 
 /** Opt-in write panels: never injected while disabled (security invariants 9 & 10). */

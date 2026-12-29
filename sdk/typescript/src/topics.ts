@@ -16,6 +16,7 @@ export const TOPICS_METHODS = {
   pauseAll: 'topics.pause-all',
   resumeAll: 'topics.resume-all',
   reset: 'topics.reset',
+  setVisibility: 'topics.set-visibility',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -26,9 +27,11 @@ export const TOPIC_EVENT_TYPES = {
   closed: 'topic.closed',
   controlChanged: 'topic.control.changed',
   sessionReset: 'topic.session.reset',
+  visibilityChanged: 'topic.visibility.changed',
 } as const;
 
 export type ManagedTopicRole = 'primary' | 'work';
+export type TopicVisibility = 'visible' | 'collapsed';
 export type TopicTurnStatus = 'running' | 'done' | 'failed' | 'stopped';
 export type TopicTurnSource = 'user' | 'plugin';
 export type TopicControlStatus = 'active' | 'paused' | 'taken_over' | 'terminated';
@@ -51,6 +54,7 @@ export interface TopicSummary {
   readonly effort?: string;
   readonly tools?: readonly string[];
   readonly pinned?: boolean;
+  readonly visibility?: TopicVisibility;
   readonly busy: boolean;
   readonly controlStatus?: TopicControlStatus;
   readonly pausedBy?: TopicControlActor;
@@ -385,4 +389,33 @@ export function resetTopicSession(
   options?: RequestOptions
 ): Promise<ResetTopicSessionResult> {
   return caller.request<ResetTopicSessionResult>(TOPICS_METHODS.reset, toRecord(params), options);
+}
+
+export interface SetTopicVisibilityParams {
+  readonly operationId: string;
+  readonly topicId: string;
+  readonly visibility: TopicVisibility;
+  readonly reason?: string;
+}
+
+export interface SetTopicVisibilityResult {
+  readonly topicId: string;
+  readonly visibility: TopicVisibility;
+  readonly changed: boolean;
+}
+
+export interface TopicVisibilityChangedEvent {
+  readonly topicId: string;
+  readonly visibility: TopicVisibility;
+  readonly actor: TopicControlActor;
+  readonly reason?: string;
+  readonly at: number;
+}
+
+export function setTopicVisibility(
+  caller: TopicRpcCaller,
+  params: SetTopicVisibilityParams,
+  options?: RequestOptions
+): Promise<SetTopicVisibilityResult> {
+  return caller.request<SetTopicVisibilityResult>(TOPICS_METHODS.setVisibility, toRecord(params), options);
 }
