@@ -955,6 +955,7 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 		"humanConfirmMarked":  ovr.HumanDecision == store.TaskAcceptHumanRequire,
 		"humanConfirmReason":  ovr.HumanReason,
 		"canAccept":           canAccept,
+		"canAcceptAnyway":     it.Status != domain.IterationTerminated && (task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed) && task.CurrentAttempt > 0,
 		"canReject":           canReject,
 		"canMarkHumanConfirm": canMark,
 		"canReorder":          canReorder,
@@ -1003,9 +1004,10 @@ func (a *App) handleViewTaskAccept(ctx context.Context, req *gatewayplugin.ViewC
 		return nil, err
 	}
 	var in struct {
-		IterationID string `json:"iterationId"`
-		TaskID      string `json:"taskId"`
-		Reason      string `json:"reason,omitempty"`
+		IterationID          string `json:"iterationId"`
+		TaskID               string `json:"taskId"`
+		Reason               string `json:"reason,omitempty"`
+		OverrideVerification bool   `json:"overrideVerification,omitempty"`
 	}
 	if err := json.Unmarshal(req.Params, &in); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid ui.iteration.task.accept params", nil)
@@ -1015,10 +1017,11 @@ func (a *App) handleViewTaskAccept(ctx context.Context, req *gatewayplugin.ViewC
 		return nil, err
 	}
 	res, err := mgr.HumanAccept(ctx, acceptance.HumanAcceptRequest{
-		IterationID: strings.TrimSpace(in.IterationID),
-		TaskID:      strings.TrimSpace(in.TaskID),
-		Actor:       actor,
-		Reason:      strings.TrimSpace(in.Reason),
+		IterationID:          strings.TrimSpace(in.IterationID),
+		TaskID:               strings.TrimSpace(in.TaskID),
+		Actor:                actor,
+		Reason:               strings.TrimSpace(in.Reason),
+		OverrideVerification: in.OverrideVerification,
 	})
 	if err != nil {
 		return nil, mapC4cError(err)

@@ -219,6 +219,7 @@ export interface TaskDetailResponse {
   readonly humanConfirmMarked: boolean;
   readonly humanConfirmReason?: string;
   readonly canAccept: boolean;
+  readonly canAcceptAnyway?: boolean;
   readonly canReject: boolean;
   readonly canMarkHumanConfirm: boolean;
   readonly canReorder: boolean;

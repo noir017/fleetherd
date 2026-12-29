@@ -145,6 +145,7 @@ type HumanAcceptRequest struct {
 	TaskID               string   `json:"taskId"`
 	Actor                string   `json:"actor"`
 	Reason               string   `json:"reason,omitempty"`
+	OverrideVerification bool     `json:"overrideVerification,omitempty"`
 	ExpectedManifestHash string   `json:"expectedManifestHash,omitempty"`
 	ChangedFiles         []string `json:"changedFiles,omitempty"`
 	EventID              string   `json:"eventId,omitempty"`

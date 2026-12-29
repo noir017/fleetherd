@@ -56,6 +56,10 @@ registerMessages('board', {
     recheckHint: 'Upstream task {source} changed — recheck recommended.',
 
     actionAccept: 'Accept',
+    actionAcceptAnyway: 'Accept anyway',
+    actionConfirmAcceptAnyway: 'Confirm accept anyway',
+    acceptAnywayReasonPlaceholder: 'Explain why you accept this despite failed verification (required)…',
+    acceptAnywayReasonRequired: 'Please enter a reason before accepting anyway.',
     actionReject: 'Reject',
     actionConfirmReject: 'Confirm reject',
     actionCancel: 'Cancel',
@@ -239,6 +243,10 @@ registerMessages('board', {
     recheckHint: '上游任务 {source} 已重开，建议重新核对。',
 
     actionAccept: '通过',
+    actionAcceptAnyway: '照样收下',
+    actionConfirmAcceptAnyway: '确认照样收下',
+    acceptAnywayReasonPlaceholder: '说明为何在验收未过时仍收下（必填）…',
+    acceptAnywayReasonRequired: '照样收下前请先填写理由。',
     actionReject: '退回',
     actionConfirmReject: '确认退回',
     actionCancel: '取消',

@@ -36,6 +36,8 @@ export function openTaskDetailDialog(
 
   let showRejectBox = false;
   let rejectReason = '';
+  let showAcceptAnywayBox = false;
+  let acceptAnywayReason = '';
   let priorityDraft = '';
   let showSkipBox = false;
   let skipReason = '';
@@ -134,7 +136,7 @@ export function openTaskDetailDialog(
           ${actionErr ? ui.html`<p class="iter-error-inline">${actionErr}</p>` : ui.nothing}
         </div>
 
-        ${d.canAccept || d.canReject
+        ${d.canAccept || d.canAcceptAnyway || d.canReject
           ? ui.html`
               <div class="iter-detail-section">
                 <h4 class="iter-detail-sec-title">${t('board.detailWaitingDecision')}</h4>
@@ -170,6 +172,23 @@ export function openTaskDetailDialog(
                         </button>
                       `
                     : ui.nothing}
+                  ${d.canAcceptAnyway
+                    ? ui.html`
+                        <button
+                          type="button"
+                          class="fh-btn fh-btn--primary"
+                          data-testid="task-accept-anyway-btn"
+                          ?disabled=${busy}
+                          @click=${() => {
+                            showAcceptAnywayBox = !showAcceptAnywayBox;
+                            actionErr = null;
+                            renderBody();
+                          }}
+                        >
+                          ${t('board.actionAcceptAnyway')}
+                        </button>
+                      `
+                    : ui.nothing}
                   ${d.canReject
                     ? ui.html`
                         <button
@@ -187,6 +206,56 @@ export function openTaskDetailDialog(
                       `
                     : ui.nothing}
                 </div>
+                ${showAcceptAnywayBox
+                  ? ui.html`
+                      <div class="iter-reject-inline">
+                        <textarea
+                          .value=${acceptAnywayReason}
+                          placeholder=${t('board.acceptAnywayReasonPlaceholder')}
+                          @input=${(ev: Event) => {
+                            acceptAnywayReason = (ev.target as HTMLTextAreaElement).value;
+                          }}
+                        ></textarea>
+                        <div class="iter-detail-action-row">
+                          <button
+                            type="button"
+                            class="fh-btn fh-btn--primary"
+                            ?disabled=${busy}
+                            @click=${() => {
+                              if (!acceptAnywayReason.trim()) {
+                                actionErr = t('board.acceptAnywayReasonRequired');
+                                renderBody();
+                                return;
+                              }
+                              void runMutation(async () => {
+                                await sdk.call('ui.iteration.task.accept', {
+                                  iterationId,
+                                  taskId: task.id,
+                                  reason: acceptAnywayReason.trim(),
+                                  overrideVerification: true,
+                                });
+                                showAcceptAnywayBox = false;
+                                acceptAnywayReason = '';
+                              }, 'board.acceptSuccess');
+                            }}
+                          >
+                            ${t('board.actionConfirmAcceptAnyway')}
+                          </button>
+                          <button
+                            type="button"
+                            class="fh-btn fh-btn--ghost"
+                            ?disabled=${busy}
+                            @click=${() => {
+                              showAcceptAnywayBox = false;
+                              renderBody();
+                            }}
+                          >
+                            ${t('board.actionCancel')}
+                          </button>
+                        </div>
+                      </div>
+                    `
+                  : ui.nothing}
                 ${showRejectBox
                   ? ui.html`
                       <div class="iter-reject-inline">
