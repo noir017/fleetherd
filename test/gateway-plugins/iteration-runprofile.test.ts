@@ -320,6 +320,7 @@ describe('Iteration run profiles & stop conditions integration (C7b / I33)', () 
     // Insert a new task and notify new-task -> daemon wakes from sleep and dispatches D1.
     const db = new DatabaseSync(h.iterationDbPath);
     try {
+      db.exec('PRAGMA busy_timeout = 5000');
       const now = Date.now();
       db.prepare(
         `INSERT INTO tasks (
@@ -343,6 +344,19 @@ describe('Iteration run profiles & stop conditions integration (C7b / I33)', () 
     expect(wakeDec.allowed).toBe(true);
     expect(wakeDec.woken).toBe(true);
     expect(wakeDec.action).toBe('woken_from_sleep');
-    expect(wakeDec.dispatchedCount).toBe(1);
+
+    // Assert D1 was actually dispatched once (regardless of whether this call or a concurrent wake won the claim).
+    const d1Sessions = await waitFor(
+      async () => {
+        const execs = await h.callIteration<{
+          sessions?: ReadonlyArray<{ readonly taskId: string; readonly attemptNo: number }>;
+        }>('iteration.execution.list', { iterationId: daemonId });
+        const matches = (execs.sessions ?? []).filter((s) => s.taskId === 'D1');
+        return matches.length > 0 ? matches : undefined;
+      },
+      { timeoutMs: 10_000, intervalMs: 100, label: 'D1 dispatched after daemon wake' }
+    );
+    expect(d1Sessions).toHaveLength(1);
+    expect(d1Sessions[0]?.attemptNo).toBe(1);
   }, 60_000);
 });

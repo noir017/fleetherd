@@ -68,6 +68,7 @@ export const WORKSPACE_METHODS = {
 
 export const MAX_WORKSPACE_READ_BYTES = 512 * 1024;
 export const MAX_WORKSPACE_WRITE_BYTES = 512 * 1024;
+export const MAX_WORKSPACE_HASH_BYTES = 100 * 1024 * 1024;
 export const DEFAULT_EXEC_TIMEOUT_MS = 120_000;
 export const MAX_EXEC_TIMEOUT_MS = 1_800_000;
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
@@ -273,6 +274,7 @@ const readFileSchema = z
     workspaceRef: z.string().min(1),
     host: z.string().min(1).optional(),
     path: z.string().min(1),
+    offset: z.number().int().nonnegative().optional(),
     maxBytes: z.number().int().positive().max(MAX_WORKSPACE_READ_BYTES).optional(),
     encoding: z.enum(['utf8', 'base64']).optional(),
   })
@@ -632,7 +634,10 @@ export class PluginWorkspaceService {
     if (!st.exists || st.dir || !raw.includeSha256) {
       return st;
     }
-    const sha256 = await this.hashFile(ws, abs);
+    if (st.size !== undefined && st.size > MAX_WORKSPACE_HASH_BYTES) {
+      return st;
+    }
+    const sha256 = await this.hashFile(ws, abs, st.size ?? MAX_WORKSPACE_HASH_BYTES);
     return { ...st, sha256 };
   }
 
@@ -653,6 +658,9 @@ export class PluginWorkspaceService {
     content: string;
     encoding: 'utf8' | 'base64';
     size: number;
+    offset: number;
+    totalSize: number;
+    eof: boolean;
     mtimeMs: number;
     sha256: string;
   }> {
@@ -667,12 +675,28 @@ export class PluginWorkspaceService {
         { reason: 'not_found', path: raw.path }
       );
     }
-    const buf = await ws.readFile(abs, limit);
+    const totalSize = st.size ?? 0;
+    const offset = raw.offset ?? 0;
+    let buf: Buffer;
+    if (raw.offset === undefined) {
+      buf = await ws.readFile(abs, limit);
+    } else if (offset >= totalSize) {
+      buf = Buffer.alloc(0);
+    } else {
+      const parts: Buffer[] = [];
+      for await (const piece of ws.readPieces(abs, limit, offset)) {
+        parts.push(Buffer.isBuffer(piece) ? piece : Buffer.from(piece));
+      }
+      buf = Buffer.concat(parts);
+    }
     const encoding = raw.encoding ?? 'utf8';
     return {
       content: buf.toString(encoding),
       encoding,
       size: buf.length,
+      offset,
+      totalSize: raw.offset === undefined ? buf.length : totalSize,
+      eof: raw.offset === undefined ? true : offset + buf.length >= totalSize,
       mtimeMs: st.mtimeMs ?? 0,
       sha256: sha256Hex(buf),
     };
@@ -1177,9 +1201,9 @@ export class PluginWorkspaceService {
     return finalPath;
   }
 
-  private async hashFile(ws: Workspace, abs: string): Promise<string> {
+  private async hashFile(ws: Workspace, abs: string, maxBytes: number): Promise<string> {
     const hash = createHash('sha256');
-    for await (const chunk of ws.readPieces(abs, MAX_WORKSPACE_READ_BYTES)) {
+    for await (const chunk of ws.readPieces(abs, maxBytes)) {
       hash.update(chunk);
     }
     return hash.digest('hex');

@@ -256,7 +256,7 @@ export function createRecordingPlatform(platformId = 'web'): RecordingPlatform {
       return {
         address: {
           channel: ref.address.channel,
-          thread: `topic-${++threadSeq}`,
+          thread: `topic-${process.pid}-${++threadSeq}`,
         },
       };
     },
