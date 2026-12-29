@@ -39,7 +39,7 @@ type Dependencies struct {
 	// decision down. Without it the call carries the decision out itself.
 	Later    func(iterationID, taskID string)
 	Sessions *session.Opener // nil: one that needs no permission
-	// OnOpened is called when a session was bound, without the task's lock: the iteration may have been paused meanwhile.
+	// OnOpened is called when a session was bound: the iteration may have been paused while it was opened.
 	OnOpened func(ctx context.Context, iterationID string)
 	// OnAgentFailed hears of a failed turn of the main agent, so that one that is out of quota is left alone for a while.
 	OnAgentFailed func(ctx context.Context, agentID string, sig recovery.FailureSignal)
