@@ -174,8 +174,7 @@ export function createTreeWalker(
     if (seen[t.id]) return;
     seen[t.id] = true;
     const ch = kids[t.id] ?? [];
-    const hasIterFinished = !filtering && t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0;
-    const shut = (ch.length > 0 || hasIterFinished) && folded[t.id] !== false && !open[t.id];
+    const shut = hasFoldableChildren(t, ch, veiled, filtering) && folded[t.id] !== false && !open[t.id];
     rows.push({
       t,
       depth,
@@ -254,6 +253,11 @@ export function isDraftTopic(t: unknown): t is DraftTopic {
 /** A plugin-owned primary topic pinned to the top of the topic list (B04). */
 export function isPluginPinned(t: Topic): boolean {
   return Boolean(t.managed?.pinned && t.managed.role === 'primary' && !t.parent);
+}
+
+/** A plugin-owned work session collapsed out of the default sidebar list (still searchable and in history). */
+export function isManagedCollapsed(t: Topic): boolean {
+  return Boolean(t.managed && t.managed.role === 'work' && t.managed.visibility === 'collapsed');
 }
 
 /**
@@ -652,6 +656,31 @@ function bySection(roots: readonly Topic[], forks: TopicForest['forks'], view: L
   return placed.sort((a, b) => a.rank - b.rank || starredFirst(a.t, b.t) || b.at - a.at).map((p) => p.t);
 }
 
+function hasFoldableChildren(t: Topic, ch: readonly Topic[], veiled: ReadonlySet<string>, filtering: boolean): boolean {
+  if (ch.some((c) => !veiled.has(c.id))) return true;
+  if (filtering) return false;
+  if (t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0) return true;
+  return ch.some((c) => veiled.has(c.id) && isManagedCollapsed(c));
+}
+
+function unfoldMatchedCollapsedParents(
+  visible: readonly Topic[],
+  folded: Readonly<Record<string, boolean>>,
+  filterState: FilterBarState | null,
+  filtering: boolean,
+): Readonly<Record<string, boolean>> {
+  const q = filtering ? filterState?.q.trim() : '';
+  if (!q) return folded;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const parents = visible
+    .filter((t) => isManagedCollapsed(t) && t.parent && words.every((w) => topicHay(t).includes(w)))
+    .map((t) => t.parent!);
+  if (!parents.length) return folded;
+  const nextFolded: Record<string, boolean> = { ...folded };
+  for (const pid of parents) nextFolded[pid] = false;
+  return nextFolded;
+}
+
 export function buildTopicRows(
   forest: TopicForest,
   view: ListView,
@@ -670,9 +699,16 @@ export function buildTopicRows(
   const olderIds = pinned.filter((t) => isOlderProposal(t, view.now)).map((t) => t.id);
   // A search shows what it found, and the topic the person is in is never hidden from them.
   const open = olderOpen || filtering;
-  const hidden = open ? [] : olderIds.filter((id) => id !== view.activeTopicId);
+  const collapsedManagedIds = filtering
+    ? []
+    : forest.visible.filter((t) => isManagedCollapsed(t) && t.id !== view.activeTopicId).map((t) => t.id);
+  const effectiveFolded = unfoldMatchedCollapsedParents(forest.visible, folded, filterState, filtering);
+  const hidden = [
+    ...(open ? [] : olderIds.filter((id) => id !== view.activeTopicId)),
+    ...collapsedManagedIds,
+  ];
   const { forks, loose } = releaseForks(forest, [...pluginPinned, ...pinned], view);
-  const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden, filtering);
+  const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, effectiveFolded, hidden, filtering);
   for (const p of pluginPinned) walker.walk(p, 0);
   let older: OlderProposals | null = null;
   for (const p of pinned) {

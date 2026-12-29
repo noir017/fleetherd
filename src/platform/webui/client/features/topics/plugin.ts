@@ -48,6 +48,7 @@ import {
   buildTopicRows,
   countWaiting,
   isDraftTopic,
+  isManagedCollapsed,
   isOlderProposal,
   listSection,
   NEEDS_WHAT,
@@ -176,6 +177,7 @@ interface TopicsRuntime {
   view(): ListView;
   getFullForest(): TopicForest;
   olderOpen: boolean;
+  managedCollapsedOpen: Record<string, boolean>;
   readonly iterSubagents: IterateSubagentsStore;
   toggleFold(topicId: string): void;
   paintAll(): void;
@@ -397,6 +399,58 @@ function appendMainFinishedSubagents(
   return end;
 }
 
+function appendManagedCollapsedTopics(
+  rt: TopicsRuntime,
+  painted: ReturnType<typeof buildTopicRows>,
+  mainIdx: number,
+  pushTopicRow: (idx: number) => void,
+  items: RenderedTopicItem[],
+  allTopics: readonly Topic[],
+  ctx: Parameters<typeof wbTopicRowHtml>[2],
+  icons: TopicIcons,
+): number {
+  const row = painted.rows[mainIdx]!;
+  const t = row.t;
+  if (painted.filtering || t.managed?.role !== 'primary' || row.shut) return mainIdx;
+  const collapsed = allTopics
+    .filter((child) => child.parent === t.id && isManagedCollapsed(child) && child.id !== ctx.activeTopicId)
+    .sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
+  if (collapsed.length === 0) return mainIdx;
+  const { end } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);
+  const isOpen = Boolean(rt.managedCollapsedOpen[t.id]);
+  const count = collapsed.length;
+  const titleKey = isOpen ? 'topic.managedCollapsedHide' : 'topic.managedCollapsedShow';
+  const label = tr('topic.managedCollapsed', { count });
+  const depth = row.depth + 1;
+  items.push({
+    html:
+      `<button type="button" class="wb-iter-finished-toggle" data-managed-collapsed-toggle="${text(t.id)}"` +
+      ` style="--depth:${depth}" aria-expanded="${isOpen ? 'true' : 'false'}" title="${text(tr(titleKey, { count }))}">` +
+      `${isOpen ? icons.chevronDown : icons.chevronRight}<span>${text(label)}</span></button>`,
+  });
+  if (isOpen) {
+    for (const child of collapsed) {
+      items.push({
+        html: wbTopicRowHtml(
+          { t: child, depth, kids: 0, shut: false, under: '' },
+          {
+            attr: 'data-topic',
+            menu: 'topic',
+            cls: ' is-managed-collapsed',
+            tail: '',
+            attrs: '',
+            moreTitle: tr('topic.topicActions'),
+            needs: false,
+            scheduled: false,
+          },
+          ctx,
+        ),
+      });
+    }
+  }
+  return end;
+}
+
 function renderTopicRowsHtml(
   rt: TopicsRuntime,
   tab: TopicsPluginTab,
@@ -473,6 +527,7 @@ function renderTopicRowsHtml(
     if (row.depth === 0) head(listSection(t, view));
     pushTopicRow(i);
     i = appendMainFinishedSubagents(rt, painted, i, pushTopicRow, items, liveTopicIds, icons, view.now);
+    i = appendManagedCollapsedTopics(rt, painted, i, pushTopicRow, items, topics, ctx, icons);
   }
   olderAt(painted.rows.length);
   return {
@@ -713,7 +768,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       batchBarHost: this.batchBarHost,
       rowSelector: '[data-topic]',
       getRowId: (row) => row.getAttribute('data-topic'),
-      ignoreSelector: '[data-rm],[data-fold],[data-older],[data-filter-clear],[data-swipe-act],[data-iter-finished-toggle],[data-iter-finished-more],[data-iter-subagent]',
+      ignoreSelector: '[data-rm],[data-fold],[data-older],[data-filter-clear],[data-swipe-act],[data-iter-finished-toggle],[data-iter-finished-more],[data-iter-subagent],[data-managed-collapsed-toggle]',
       ctrlSelect: false,
       getBatchActions: (ids) => buildTopicsBatchActions(this.rt, ids, () => this.listNav.clearSelection()),
       onActivate: (id) => {
@@ -741,6 +796,16 @@ class TopicsViewPanel implements TopicsViewInstance {
       e.stopPropagation();
       this.rt.olderOpen = !this.rt.olderOpen;
       this.rt.paintAll();
+    }
+    const collapsedToggle = el.closest<HTMLElement>('[data-managed-collapsed-toggle]');
+    if (collapsedToggle) {
+      e.stopPropagation();
+      const parentId = collapsedToggle.getAttribute('data-managed-collapsed-toggle');
+      if (parentId) {
+        this.rt.managedCollapsedOpen[parentId] = !this.rt.managedCollapsedOpen[parentId];
+        this.rt.paintAll();
+      }
+      return;
     }
     this.handleIterSubagentClick(e, el);
   }
@@ -1292,6 +1357,7 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
         },
         getFullForest: () => buildTopicForest(rt.view()),
         olderOpen: false,
+        managedCollapsedOpen: {},
         iterSubagents: new IterateSubagentsStore(
           (path) => ctx.api.get(path),
           () => rt.paintAll(),

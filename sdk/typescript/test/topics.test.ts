@@ -15,6 +15,7 @@ import {
   openWorkSession,
   sendTopicMessage,
   setTopicTools,
+  setTopicVisibility,
   controlTopic,
   pauseAllTopics,
   resumeAllTopics,
@@ -149,5 +150,29 @@ test('topics-manage bound tools fixtures and setTopicTools wrapper', async () =>
   assert.deepEqual(
     calls.map((c) => c.method),
     [TOPICS_METHODS.open, TOPICS_METHODS.setTools]
+  );
+});
+
+test('topics-manage visibility fixtures and setTopicVisibility wrapper', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      if (method === TOPICS_METHODS.setVisibility) return fixture.setVisibilityResult as TResult;
+      throw new Error(`unexpected method: ${method}`);
+    },
+  };
+
+  const updated = await setTopicVisibility(
+    caller,
+    fixture.setVisibilityRequest as Parameters<typeof setTopicVisibility>[1]
+  );
+  assert.equal(updated.topicId, 'web:t:main:th-101');
+  assert.equal(updated.visibility, 'collapsed');
+  assert.equal(updated.changed, true);
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    [TOPICS_METHODS.setVisibility]
   );
 });

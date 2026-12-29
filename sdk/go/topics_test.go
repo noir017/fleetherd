@@ -330,3 +330,104 @@ func TestTopicsSetToolsFixtureAndRPC(t *testing.T) {
 		t.Fatalf("unexpected results: err=%v set=%+v cleared=%+v", gotErr, gotSet, gotCleared)
 	}
 }
+
+func TestTopicsSetVisibilityFixtureAndRPC(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		SetVisibilityRequest   SetTopicVisibilityParams   `json:"setVisibilityRequest"`
+		SetVisibilityResult    SetTopicVisibilityResult   `json:"setVisibilityResult"`
+		VisibilityChangedEvent TopicVisibilityChangedEvent `json:"visibilityChangedEvent"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal visibility fixture: %v", err)
+	}
+	if fix.SetVisibilityRequest.Visibility != TopicVisibilityCollapsed || fix.SetVisibilityResult.Visibility != TopicVisibilityCollapsed || !fix.SetVisibilityResult.Changed {
+		t.Fatalf("unexpected setVisibility fixture: req=%+v res=%+v", fix.SetVisibilityRequest, fix.SetVisibilityResult)
+	}
+	if fix.VisibilityChangedEvent.Visibility != TopicVisibilityVisible || fix.VisibilityChangedEvent.TopicID == "" {
+		t.Fatalf("unexpected visibilityChangedEvent fixture: %+v", fix.VisibilityChangedEvent)
+	}
+
+	inR, inW := io.Pipe()
+	out := newFrameCaptureWriter()
+	doneInit := make(chan struct{})
+	var gotRes SetTopicVisibilityResult
+	var gotErr error
+
+	p, err := NewPlugin(Options{
+		Reader:        inR,
+		Writer:        out,
+		PluginID:      "sample-plugin",
+		PluginVersion: "1.0.0",
+		Capabilities:  Capabilities{Required: []string{CapabilityTopicsManage}},
+		OnInitialized: func(ctx context.Context, plug *Plugin) {
+			defer close(doneInit)
+			gotRes, gotErr = plug.SetTopicVisibility(ctx, fix.SetVisibilityRequest)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewPlugin: %v", err)
+	}
+	runDone := make(chan RunResult, 1)
+	go func() { runDone <- p.Run() }()
+	writeLine := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = inW.Write(append(b, '\n'))
+	}
+	seen := 0
+	nextFrame := func() []byte {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			frames := out.snapshot()
+			if len(frames) > seen {
+				f := []byte(frames[seen])
+				seen++
+				return f
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for frame")
+		return nil
+	}
+
+	writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "init-1",
+		"method":  MethodInitialize,
+		"params": map[string]any{
+			"apiVersion":     APIVersion,
+			"gatewayVersion": "4.2.0",
+			"pluginId":       "sample-plugin",
+			"capabilities":   map[string]any{"available": []string{CapabilityTopicsManage}},
+		},
+	})
+	_ = nextFrame()
+	writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  MethodInitialized,
+		"params":  map[string]any{"grantedCapabilities": []string{CapabilityTopicsManage}},
+	})
+
+	reqFrame := nextFrame()
+	var req map[string]any
+	_ = json.Unmarshal(reqFrame, &req)
+	if req["method"] != MethodTopicsSetVisibility {
+		t.Fatalf("expected %s, got %v", MethodTopicsSetVisibility, req["method"])
+	}
+	writeLine(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": fix.SetVisibilityResult})
+
+	select {
+	case <-doneInit:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OnInitialized")
+	}
+	_ = inW.Close()
+	<-runDone
+	if gotErr != nil || gotRes.Visibility != TopicVisibilityCollapsed || !gotRes.Changed {
+		t.Fatalf("unexpected visibility result: err=%v res=%+v", gotErr, gotRes)
+	}
+}

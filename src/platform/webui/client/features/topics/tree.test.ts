@@ -722,4 +722,44 @@ describe('topics/tree', () => {
     const expanded = buildTopicRows(buildTopicForest(view), view, { m1: false }, null);
     expect(expanded.rows.map((r) => `${r.t.id}:${r.depth}`)).toEqual(['m1:0', 'w2:1', 'w1:1', 'n1:0', 's1:0', 'p1:0']);
   });
+
+  it('hides collapsed managed work sessions by default, reveals them on search or when active (G2)', () => {
+    const primary = makeTopic({
+      id: 'm1',
+      title: 'Primary',
+      lastAt: 100,
+      live: true,
+      managed: { pluginId: 'demo', key: 'main', role: 'primary', pinned: true, pluginActive: true },
+    });
+    const visibleWork = makeTopic({
+      id: 'w-vis',
+      parent: 'm1',
+      title: 'Visible Work',
+      lastAt: 300,
+      managed: { pluginId: 'demo', key: 'w1', role: 'work', visibility: 'visible', pluginActive: true },
+    });
+    const collapsedWork = makeTopic({
+      id: 'w-col',
+      parent: 'm1',
+      title: 'Collapsed Alpha Job',
+      lastAt: 200,
+      managed: { pluginId: 'demo', key: 'w2', role: 'work', visibility: 'collapsed', pluginActive: true },
+    });
+
+    const topics = [primary, visibleWork, collapsedWork];
+    const view = viewOf(topics, { activeTopicId: 'other' });
+
+    // Expanded primary without filter hides collapsed work session from default rows
+    const expanded = buildTopicRows(buildTopicForest(view), view, { m1: false }, null);
+    expect(expanded.rows.map((r) => r.t.id)).toEqual(['m1', 'w-vis']);
+
+    // Search/filter still finds collapsed work session
+    const searched = buildTopicRows(buildTopicForest(view), view, {}, { q: 'Alpha', sel: {}, sort: '', dir: '', open: false });
+    expect(searched.rows.map((r) => r.t.id)).toEqual(['m1', 'w-vis', 'w-col']);
+
+    // Active collapsed work session is shown immediately
+    const activeView = viewOf(topics, { activeTopicId: 'w-col' });
+    const activeRows = buildTopicRows(buildTopicForest(activeView), activeView, { m1: false }, null);
+    expect(activeRows.rows.map((r) => r.t.id)).toEqual(['m1', 'w-vis', 'w-col']);
+  });
 });

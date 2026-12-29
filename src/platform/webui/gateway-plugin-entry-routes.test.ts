@@ -188,4 +188,30 @@ describe('gateway-plugin-entry-routes', () => {
     });
     expect(badRes.status).toBe(400);
   });
+
+  it('POST /api/topics/managed-visibility reveals a collapsed managed work topic and validates payload (G2)', async () => {
+    const { room, baseUrl, headers } = await startTestServer();
+    const topic = room.createTopic('Work session');
+    const calls: string[] = [];
+    room.useManagedTopicReveal((ref) => {
+      if (ref.thread) calls.push(ref.thread);
+      return { ok: true, visibility: 'visible', changed: true };
+    });
+
+    const okRes = await fetch(`${baseUrl}/api/topics/managed-visibility`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ topic: topic.id, visibility: 'visible' }),
+    });
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({ ok: true, visibility: 'visible', changed: true });
+    expect(calls).toEqual([topic.id]);
+
+    const badRes = await fetch(`${baseUrl}/api/topics/managed-visibility`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ topic: topic.id, visibility: 'collapsed' }),
+    });
+    expect(badRes.status).toBe(400);
+  });
 });

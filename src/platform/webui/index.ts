@@ -1068,6 +1068,7 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
     gatewayPluginEntriesChanged: () => room.gatewayPluginEntriesChanged(),
     useManagedTopicLookup: (lookup) => room.useManagedTopicLookup(lookup),
     useManagedTopicControl: (control) => room.useManagedTopicControl(control),
+    useManagedTopicReveal: (reveal) => room.useManagedTopicReveal(reveal),
     managedTopicsChanged: () => room.managedTopicsChanged(),
     useSkillsPanel: (panel) => room.useSkillsPanel(panel),
     useReviewPanel: (panel) => room.useReviewPanel(panel),

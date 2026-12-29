@@ -151,9 +151,8 @@ func (m *Manager) SweepDueCollapses(ctx context.Context, iterationID string) (Co
 	defer m.mu.Unlock()
 
 	var res CollapseSweepResult
-	res.GatewaySidebar.Supported = false
-	res.GatewaySidebar.MissingGatewayRPC = MissingGatewaySidebarCollapseRPC
-	res.GatewaySidebar.CurrentFallbackRPC = gatewayplugin.MethodTopicsClose
+	res.GatewaySidebar.Supported = true
+	res.GatewaySidebar.CurrentFallbackRPC = gatewayplugin.MethodTopicsSetVisibility
 
 	now := m.now().UnixMilli()
 	due, err := m.store.ListDueSessionCollapses(ctx, now, strings.TrimSpace(iterationID))
@@ -242,6 +241,9 @@ func (m *Manager) evaluateExemptionLocked(
 			case gatewayplugin.TopicControlStatusPaused:
 				return store.SessionCollapseExemptWaitingHuman
 			}
+			if got.Topic.PendingPermission != nil {
+				return store.SessionCollapseExemptWaitingHuman
+			}
 		}
 	}
 	return ""
@@ -254,32 +256,46 @@ func (m *Manager) executeCollapseLocked(
 ) (store.SessionCollapseState, error) {
 	now := m.now().UnixMilli()
 	gwClosed := false
+	sidebarPending := false
 	if m.topics != nil && strings.TrimSpace(st.TopicID) != "" {
 		res, err := m.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{
 			OperationID: fmt.Sprintf("c8c-collapse-%s-%s-a%d", st.IterationID, st.TaskID, st.AttemptNo),
 			TopicID:     st.TopicID,
 		})
 		if err != nil {
-			// If the gateway denied close because a human took over, exempt and keep visible.
-			if strings.Contains(strings.ToLower(err.Error()), "taken over") ||
-				strings.Contains(strings.ToLower(err.Error()), "control_blocked") {
+			if reason := collapseExemptReasonFromError(err); reason != "" {
 				st.Status = store.SessionCollapseStatusExempt
-				st.ExemptReason = store.SessionCollapseExemptHumanTakenOver
+				st.ExemptReason = reason
 				st.UpdatedAt = now
 				return m.store.UpsertSessionCollapseState(ctx, st)
 			}
 			return store.SessionCollapseState{}, err
 		}
 		gwClosed = res.Closed
+		if _, verr := m.topics.SetTopicVisibility(ctx, gatewayplugin.SetTopicVisibilityParams{
+			OperationID: fmt.Sprintf("c8c-visibility-%s-%s-a%d", st.IterationID, st.TaskID, st.AttemptNo),
+			TopicID:     st.TopicID,
+			Visibility:  gatewayplugin.TopicVisibilityCollapsed,
+			Reason:      "completed work session",
+		}); verr != nil {
+			if reason := collapseExemptReasonFromError(verr); reason != "" {
+				st.Status = store.SessionCollapseStatusExempt
+				st.ExemptReason = reason
+				st.GatewayClosed = gwClosed
+				st.UpdatedAt = now
+				return m.store.UpsertSessionCollapseState(ctx, st)
+			}
+			return store.SessionCollapseState{}, verr
+		}
+	} else {
+		sidebarPending = true
 	}
 
 	st.Status = store.SessionCollapseStatusCollapsed
 	st.ExemptReason = ""
 	st.CollapsedAt = now
 	st.GatewayClosed = gwClosed
-	// Gateway currently exposes topics.close (releases live agent, preserves history) but does not yet
-	// expose a generic topics.set-visibility / sidebar-collapse RPC for plugin work sessions.
-	st.SidebarCollapsePendingGatewayAPI = true
+	st.SidebarCollapsePendingGatewayAPI = sidebarPending
 	st.UpdatedAt = now
 
 	saved, err := m.store.UpsertSessionCollapseState(ctx, st)
@@ -290,8 +306,8 @@ func (m *Manager) executeCollapseLocked(
 	payloadBytes, _ := json.Marshal(map[string]any{
 		"topicId":                          saved.TopicID,
 		"gatewayClosed":                    saved.GatewayClosed,
+		"sidebarCollapsed":                 !saved.SidebarCollapsePendingGatewayAPI,
 		"sidebarCollapsePendingGatewayApi": saved.SidebarCollapsePendingGatewayAPI,
-		"missingGatewayRpc":                MissingGatewaySidebarCollapseRPC,
 	})
 	_, _ = m.store.AppendEvent(ctx, domain.Event{
 		EventID:     fmt.Sprintf("ev-collapse-%s-%s-a%d-%d", saved.IterationID, saved.TaskID, saved.AttemptNo, now),
@@ -304,4 +320,25 @@ func (m *Manager) executeCollapseLocked(
 		CreatedAt:   now,
 	})
 	return saved, nil
+}
+
+func collapseExemptReasonFromError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "taken over"), strings.Contains(msg, "control_blocked"):
+		return store.SessionCollapseExemptHumanTakenOver
+	case strings.Contains(msg, "waiting_human"), strings.Contains(msg, "waiting for human"), strings.Contains(msg, "paused"):
+		return store.SessionCollapseExemptWaitingHuman
+	case strings.Contains(msg, "topic_failed"), strings.Contains(msg, "ended with an error"):
+		return store.SessionCollapseExemptAbnormal
+	case strings.Contains(msg, "topic_running"), strings.Contains(msg, "active work"):
+		return store.SessionCollapseExemptActive
+	case strings.Contains(msg, "human_active"), strings.Contains(msg, "recently opened"):
+		return "human_active"
+	default:
+		return ""
+	}
 }

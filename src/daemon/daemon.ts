@@ -372,6 +372,14 @@ export class Daemon {
                 replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
                 controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
                 isBusy: (key) => this.registry.isBusy(key),
+                isWaitingForHuman: (key) => this.menus.hasPendingWork(key),
+                isTopicFailed: (key) => {
+                  try {
+                    return this.history?.turnRecord(key, 'last')?.outcome === 'failed';
+                  } catch {
+                    return false;
+                  }
+                },
                 lastReplyFromHistory: (key) => {
                   const kept = this.registry.replyOf(key);
                   if (!kept) return undefined;

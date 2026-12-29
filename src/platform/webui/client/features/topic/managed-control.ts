@@ -126,4 +126,16 @@ export function registerManagedTopicControls(ctx: PluginContext, deps: ManagedTo
       },
     });
   }
+
+  let lastRevealedId = '';
+  ctx.events?.on('topic.active', (ev) => {
+    const topic = ev.topic;
+    if (!topic?.managed || topic.managed.role !== 'work') {
+      lastRevealedId = '';
+      return;
+    }
+    if (lastRevealedId === topic.id && topic.managed.visibility !== 'collapsed') return;
+    lastRevealedId = topic.id;
+    void ctx.api.post('/api/topics/managed-visibility', { topic: topic.id, visibility: 'visible' }).catch(() => {});
+  });
 }

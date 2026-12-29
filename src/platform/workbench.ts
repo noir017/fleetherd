@@ -64,6 +64,8 @@ export interface ManagedTopicMeta {
   readonly key: string;
   readonly role: 'primary' | 'work';
   readonly pinned?: boolean;
+  /** Sidebar visibility for managed work sessions (`visible` when omitted). */
+  readonly visibility?: 'visible' | 'collapsed';
   /** False when the owning plugin is disabled, stopped, or unavailable; the topic and its history remain readable. */
   readonly pluginActive: boolean;
   /** Per-topic control state from B17/B18 (`active` when omitted). */
@@ -86,6 +88,18 @@ export type ManagedTopicControlResult =
       readonly ok: true;
       readonly controlStatus: 'active' | 'paused' | 'taken_over' | 'terminated';
       readonly pausedAll: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly error: string;
+    };
+
+export type ManagedTopicVisibilityResult =
+  | {
+      readonly ok: true;
+      readonly visibility: 'visible' | 'collapsed';
+      readonly changed: boolean;
     }
   | {
       readonly ok: false;
@@ -1836,6 +1850,8 @@ export interface WorkbenchHost {
   useManagedTopicControl?: (
     control: (ref: ConversationRef, action: ManagedTopicControlActionName) => ManagedTopicControlResult
   ) => void;
+  /** Human reveal action when opening a managed work session (restores visibility and sets hold window). */
+  useManagedTopicReveal?: (reveal: (ref: ConversationRef) => ManagedTopicVisibilityResult) => void;
   /** Re-broadcast the topic list (e.g. after managed-topic control state changes). */
   managedTopicsChanged?: () => void;
 }

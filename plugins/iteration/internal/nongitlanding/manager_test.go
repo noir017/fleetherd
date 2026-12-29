@@ -215,10 +215,15 @@ type fakeTopics struct {
 	mu           sync.Mutex
 	controls     map[string]gatewayplugin.TopicControlStatus
 	closedTopics []string
+	collapsed    []string
+	visibilityErr map[string]error
 }
 
 func newFakeTopics() *fakeTopics {
-	return &fakeTopics{controls: make(map[string]gatewayplugin.TopicControlStatus)}
+	return &fakeTopics{
+		controls:      make(map[string]gatewayplugin.TopicControlStatus),
+		visibilityErr: make(map[string]error),
+	}
 }
 
 func (f *fakeTopics) GetTopic(_ context.Context, params gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
@@ -244,6 +249,22 @@ func (f *fakeTopics) CloseTopic(_ context.Context, params gatewayplugin.CloseTop
 	}
 	f.closedTopics = append(f.closedTopics, params.TopicID)
 	return gatewayplugin.CloseTopicResult{TopicID: params.TopicID, Closed: true}, nil
+}
+
+func (f *fakeTopics) SetTopicVisibility(_ context.Context, params gatewayplugin.SetTopicVisibilityParams) (gatewayplugin.SetTopicVisibilityResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.visibilityErr[params.TopicID]; err != nil {
+		return gatewayplugin.SetTopicVisibilityResult{}, err
+	}
+	if params.Visibility == gatewayplugin.TopicVisibilityCollapsed {
+		f.collapsed = append(f.collapsed, params.TopicID)
+	}
+	return gatewayplugin.SetTopicVisibilityResult{
+		TopicID:    params.TopicID,
+		Visibility: params.Visibility,
+		Changed:    true,
+	}, nil
 }
 
 type testHarness struct {
@@ -558,8 +579,11 @@ func TestIsolatedDirAcceptancePreservesCleansAndWakesDownstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stCollapse.Status != store.SessionCollapseStatusCollapsed || !stCollapse.GatewayClosed || !stCollapse.SidebarCollapsePendingGatewayAPI {
+	if stCollapse.Status != store.SessionCollapseStatusCollapsed || !stCollapse.GatewayClosed || stCollapse.SidebarCollapsePendingGatewayAPI {
 		t.Fatalf("unexpected collapse state: %+v", stCollapse)
+	}
+	if len(h.topics.collapsed) != 1 || h.topics.collapsed[0] != "topic-t1" {
+		t.Fatalf("expected topic-t1 collapsed via topics.set-visibility, got %v", h.topics.collapsed)
 	}
 	if _, err := h.st.GetAttemptSession(ctx, iterID, "T1", 1); err != nil {
 		t.Fatalf("history must remain queryable after collapse: %v", err)
@@ -764,6 +788,9 @@ func TestWorkSessionAutoCollapseDelayAndExemptions(t *testing.T) {
 	if len(sweepDue.Collapsed) != 1 || len(h.topics.closedTopics) != 1 || h.topics.closedTopics[0] != "topic-delay" {
 		t.Fatalf("expected topic-delay collapsed, got %+v closed=%v", sweepDue, h.topics.closedTopics)
 	}
+	if !sweepDue.GatewaySidebar.Supported || len(h.topics.collapsed) != 1 || h.topics.collapsed[0] != "topic-delay" {
+		t.Fatalf("expected topic-delay collapsed in sidebar, got %+v collapsed=%v", sweepDue.GatewaySidebar, h.topics.collapsed)
+	}
 
 	// 2. Mid-delay human takeover: pending -> human takes over before sweep -> exempted, NOT closed!
 	if _, _, err := h.st.CreateAttempt(ctx, domain.TaskAttempt{
@@ -810,6 +837,33 @@ func TestWorkSessionAutoCollapseDelayAndExemptions(t *testing.T) {
 	}
 	if stFail.Status != store.SessionCollapseStatusExempt || stFail.ExemptReason != store.SessionCollapseExemptAbnormal {
 		t.Fatalf("expected abnormal exemption, got %+v", stFail)
+	}
+
+	// 4. Gateway rejects collapse because human recently opened/messaged -> exempted, NOT collapsed.
+	if _, _, err := h.st.CreateAttempt(ctx, domain.TaskAttempt{
+		IterationID: iterID,
+		TaskID:      "T1",
+		Role:        domain.RoleWorker,
+		AgentID:     "codex",
+		Status:      domain.AttemptSucceeded,
+	}, "ev-att-4", "human:alice"); err != nil {
+		t.Fatal(err)
+	}
+	h.seedAttemptSession(t, iterID, "T1", 4, "topic-human-open", store.SessionStateSucceeded, "active")
+	h.topics.visibilityErr["topic-human-open"] = errors.New("topic was recently opened or messaged by a human (human_active)")
+	if _, err := h.mgr.ScheduleOrCollapseSession(ctx, iterID, "T1", 4, "human:alice"); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(61 * time.Second)
+	sweepHuman, err := h.mgr.SweepDueCollapses(ctx, iterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sweepHuman.Exempted) != 1 || sweepHuman.Exempted[0].ExemptReason != "human_active" {
+		t.Fatalf("expected human_active exemption, got %+v", sweepHuman)
+	}
+	if len(h.topics.collapsed) != 1 {
+		t.Fatalf("human-opened topic must not be collapsed, got %v", h.topics.collapsed)
 	}
 }
 
