@@ -81,6 +81,7 @@ func (a *App) ExecutionManager() (*execution.Manager, error) {
 		Memory:    memMgr,
 		Artifacts: artMgr,
 		Worktree:  wtMgr,
+		OnFinished: a.onExecutionAttemptFinished,
 	})
 	return a.exec, nil
 }

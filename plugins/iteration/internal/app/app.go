@@ -13,6 +13,7 @@ import (
 	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
@@ -42,6 +43,7 @@ type App struct {
 	topics   topicsclient.Client
 	plug     *gatewayplugin.Plugin
 	exec     *execution.Manager
+	sched    *scheduler.Manager
 	bgCancel context.CancelFunc
 	initE    error
 }
@@ -149,6 +151,7 @@ func (a *App) closeStorage() error {
 	a.store = nil
 	a.mem = nil
 	a.exec = nil
+	a.sched = nil
 	a.bgCancel = nil
 	a.mu.Unlock()
 	if cancel != nil {
@@ -246,6 +249,11 @@ func (a *App) startTopicLifecycleLoop(ctx context.Context, p *gatewayplugin.Plug
 	}
 	if _, err := mgr.Reconcile(ctx); err != nil && ctx.Err() == nil {
 		_, _ = fmt.Fprintf(a.logger, "[%s] startup reconcile failed: %v\n", version.PluginID, err)
+	}
+	if schedMgr, err := a.SchedulerManager(); err == nil {
+		if _, err := schedMgr.Recover(ctx); err != nil && ctx.Err() == nil {
+			_, _ = fmt.Fprintf(a.logger, "[%s] startup scheduler recover failed: %v\n", version.PluginID, err)
+		}
 	}
 }
 

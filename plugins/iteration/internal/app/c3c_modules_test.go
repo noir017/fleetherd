@@ -1,0 +1,195 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sync"
+	"testing"
+	"time"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
+
+type fakeC3cTopics struct {
+	mu     sync.Mutex
+	opened []gatewayplugin.OpenWorkSessionParams
+	seq    int
+}
+
+func (f *fakeC3cTopics) OpenWorkSession(_ context.Context, p gatewayplugin.OpenWorkSessionParams) (gatewayplugin.OpenWorkSessionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seq++
+	f.opened = append(f.opened, p)
+	return gatewayplugin.OpenWorkSessionResult{
+		Topic: gatewayplugin.TopicSummary{
+			TopicID: fmt.Sprintf("web:main/c3c-%d", f.seq),
+			Key:     p.Key,
+			AgentID: p.AgentID,
+		},
+		Turn:    json.RawMessage(fmt.Sprintf(`{"turnId":"turn-%d"}`, f.seq)),
+		Created: true,
+	}, nil
+}
+
+func (f *fakeC3cTopics) SendTopicMessage(_ context.Context, _ gatewayplugin.SendTopicMessageParams) (gatewayplugin.SendTopicMessageResult, error) {
+	return gatewayplugin.SendTopicMessageResult{}, nil
+}
+
+func (f *fakeC3cTopics) GetTopic(_ context.Context, p gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+	return gatewayplugin.GetTopicResult{
+		Topic: gatewayplugin.TopicSummary{TopicID: p.TopicID, ControlStatus: gatewayplugin.TopicControlStatusActive},
+		LatestTurn: &gatewayplugin.TopicTurnRecord{
+			TurnID: "turn-1",
+			Status: gatewayplugin.TopicTurnStatusRunning,
+		},
+	}, nil
+}
+
+func (f *fakeC3cTopics) ListTopics(_ context.Context, _ gatewayplugin.ListTopicsParams) (gatewayplugin.ListTopicsResult, error) {
+	return gatewayplugin.ListTopicsResult{}, nil
+}
+
+func (f *fakeC3cTopics) GetTopicTurn(_ context.Context, p gatewayplugin.GetTopicTurnParams) (gatewayplugin.GetTopicTurnResult, error) {
+	return gatewayplugin.GetTopicTurnResult{
+		Turn: &gatewayplugin.TopicTurnRecord{TurnID: p.TurnID, Status: gatewayplugin.TopicTurnStatusRunning},
+	}, nil
+}
+
+func (f *fakeC3cTopics) CloseTopic(_ context.Context, p gatewayplugin.CloseTopicParams) (gatewayplugin.CloseTopicResult, error) {
+	return gatewayplugin.CloseTopicResult{}, nil
+}
+
+func (f *fakeC3cTopics) SetTopicTools(_ context.Context, _ gatewayplugin.SetTopicToolsParams) (gatewayplugin.SetTopicToolsResult, error) {
+	return gatewayplugin.SetTopicToolsResult{}, nil
+}
+
+func (f *fakeC3cTopics) ControlTopic(_ context.Context, _ gatewayplugin.ControlTopicParams) (gatewayplugin.ControlTopicResult, error) {
+	return gatewayplugin.ControlTopicResult{}, nil
+}
+
+func (f *fakeC3cTopics) ResetTopicSession(_ context.Context, _ gatewayplugin.ResetTopicSessionParams) (gatewayplugin.ResetTopicSessionResult, error) {
+	return gatewayplugin.ResetTopicSessionResult{}, nil
+}
+
+func TestC3cEndToEndSubmitResultTriggersImmediateBackfill(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	a := New(Options{
+		Logger: io.Discard,
+		Now:    func() time.Time { return now },
+	})
+	if err := a.initStorage(ctx, t.TempDir()); err != nil {
+		t.Fatalf("initStorage: %v", err)
+	}
+	defer func() { _ = a.closeStorage() }()
+
+	topics := &fakeC3cTopics{}
+	a.mu.Lock()
+	a.topics = topics
+	a.mu.Unlock()
+
+	st, err := a.Store()
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	if _, err := st.CreateIteration(ctx, domain.Iteration{
+		ID:               "iter-e2e",
+		Title:            "E2E Queue",
+		Status:           domain.IterationRunning,
+		MaxConcurrency:   1,
+		VerificationMode: domain.VerifyNone,
+	}, "evt-iter", "human:tester"); err != nil {
+		t.Fatalf("create iteration: %v", err)
+	}
+	if err := st.SaveRoleCandidates(ctx, "iter-e2e", roles.Flatten(roles.Config{
+		Worker: []domain.RoleCandidate{{AgentID: "worker-a"}},
+	})); err != nil {
+		t.Fatalf("save roles: %v", err)
+	}
+	for _, tk := range []domain.Task{
+		{IterationID: "iter-e2e", ID: "T1", Title: "First", Priority: 10, Source: domain.SourceManual, Kind: domain.TaskKindComplete},
+		{IterationID: "iter-e2e", ID: "T2", Title: "Second", Priority: 5, Source: domain.SourceManual, Kind: domain.TaskKindComplete},
+	} {
+		if _, _, err := st.CreateTask(ctx, tk, "evt-"+tk.ID, "human:tester"); err != nil {
+			t.Fatalf("create task %s: %v", tk.ID, err)
+		}
+	}
+	pr := planreview.NewManager(st)
+	prop, err := pr.ProposeVersion(ctx, planreview.ProposeInput{IterationID: "iter-e2e", CreatedBy: "human:tester"})
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if _, err := pr.ApproveVersion(ctx, planreview.DecideInput{IterationID: "iter-e2e", VersionNo: prop.Version.VersionNo, HumanActor: "human:tester"}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	// Save dispatch config via RPC handler.
+	cfgRaw, _ := json.Marshal(store.DispatchConfig{
+		IterationID: "iter-e2e",
+		Host:        "local",
+		Cwd:         "/tmp/work",
+		GrantID:     "grant-1",
+		ScopeID:     "scope-1",
+	})
+	if _, err := a.handleSchedulerConfigSet(ctx, cfgRaw); err != nil {
+		t.Fatalf("config.set: %v", err)
+	}
+
+	// Wake via RPC -> dispatches T1 only (MaxConcurrency=1).
+	wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: "iter-e2e", Reason: "start"})
+	wakeAny, err := a.handleSchedulerWake(ctx, wakeRaw)
+	if err != nil {
+		t.Fatalf("wake: %v", err)
+	}
+	wakeRes := wakeAny.(scheduler.WakeResult)
+	if len(wakeRes.Dispatched) != 1 || wakeRes.Dispatched[0].Claim.TaskID != "T1" {
+		t.Fatalf("expected T1 dispatched, got %+v", wakeRes)
+	}
+	t1TopicID := wakeRes.Dispatched[0].TopicID
+
+	// Worker submits result for T1 via bound MCP session action -> must IMMEDIATELY dispatch T2!
+	submitParams, _ := json.Marshal(map[string]any{
+		"status":    "succeeded",
+		"summary":   "T1 done",
+		"receiptId": "rcpt-t1",
+	})
+	callRaw, _ := json.Marshal(gatewayplugin.SessionCallRequest{
+		Action: execution.SubmitResultActionID,
+		Params: submitParams,
+		Context: gatewayplugin.SessionActionContext{
+			Platform:     "web",
+			Conversation: t1TopicID,
+			Agent:        "worker-a",
+			Session:      "sess-1",
+			Turn:         1,
+		},
+	})
+	if _, err := a.handleSessionsCall(ctx, callRaw); err != nil {
+		t.Fatalf("submit_result: %v", err)
+	}
+
+	topics.mu.Lock()
+	openedCount := len(topics.opened)
+	topics.mu.Unlock()
+	if openedCount != 2 {
+		t.Fatalf("expected 2 work sessions opened (T1 + immediate backfill T2), got %d", openedCount)
+	}
+
+	t2, err := st.GetTask(ctx, "iter-e2e", "T2")
+	if err != nil {
+		t.Fatalf("get T2: %v", err)
+	}
+	if t2.Status != domain.TaskRunning {
+		t.Fatalf("expected T2 status running after T1 finished, got %s", t2.Status)
+	}
+}
