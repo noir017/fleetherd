@@ -1,0 +1,31 @@
+{
+  "assetRequest": {
+    "view": "dashboard",
+    "part": "html",
+    "offset": 0
+  },
+  "assetResponseChunk": {
+    "text": "<main id=\"app\">Loading...</main>",
+    "next": 32
+  },
+  "assetResponseFinal": {
+    "text": "<footer>v1</footer>"
+  },
+  "openRequest": {
+    "instance": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "view": "dashboard",
+    "params": {
+      "filter": "active"
+    },
+    "context": {
+      "operator": "owner",
+      "topic": "web:main/demo",
+      "view": "dashboard"
+    }
+  },
+  "closeNotification": {
+    "instance": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "view": "dashboard",
+    "reason": "closed"
+  }
+}

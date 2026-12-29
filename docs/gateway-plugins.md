@@ -222,3 +222,31 @@ plugins:
   - path: /opt/fleetherd-plugins/gateway-collab-typescript
     enabled: true
 ```
+
+## Isolated Plugin Views (`ui.views`)
+
+Plugins can declare sandboxed web views in `manifest.json` under `contributes.views` alongside the `ui.views` capability. Each view entry declares `{ "id", "title", "place" }`, where `place` is `"page"` (opened in a Web UI editor tab from the plugin management page) or `"topic"` (reserved for topic-attached views).
+
+```json
+{
+  "apiVersion": 1,
+  "id": "demo-views",
+  "name": "Demo Views",
+  "version": "1.0.0",
+  "entry": {
+    "runtime": "node",
+    "path": "index.mjs"
+  },
+  "capabilities": {
+    "required": ["ui.views"],
+    "optional": []
+  },
+  "contributes": {
+    "views": [
+      { "id": "dashboard", "title": "Dashboard", "place": "page" }
+    ]
+  }
+}
+```
+
+When a user opens a view, the gateway fetches `<view>/index.html`, `index.js`, and `index.css` from the plugin via `views.asset` (chunked at up to 256 KiB per reply, 5 MiB total), compiles a single self-contained HTML document with a strict `Content-Security-Policy` (`default-src 'none'`, SHA-256 `script-src`, `connect-src 'none'`, `sandbox allow-scripts allow-forms`), and serves it at `/plugin-view/<instance>` bound exclusively to the opening login session. Both the Go SDK (`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`) and TypeScript SDK (`serveViewsDir`) serve view directories with automatic UTF-8-safe chunking.

@@ -100,6 +100,7 @@ import type {
   FilesPanelWriteResult,
   FilesTarget,
   GatewayPluginsPanel,
+  GatewayPluginViewsPanel,
   HistoryPanel,
   InstructionsPanel,
   IterateMark,
@@ -703,6 +704,8 @@ export class WebRoom {
   private iteratePanel: IteratePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
+  /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
+  private gatewayPluginViewsPanel: GatewayPluginViewsPanel | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
   private modelPicker: ModelPicker | null = null;
   /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
@@ -1325,6 +1328,14 @@ export class WebRoom {
 
   gatewayPlugins(): GatewayPluginsPanel | null {
     return this.gatewayPluginsPanel;
+  }
+
+  useGatewayPluginViews(panel: GatewayPluginViewsPanel): void {
+    this.gatewayPluginViewsPanel = panel;
+  }
+
+  gatewayPluginViews(): GatewayPluginViewsPanel | null {
+    return this.gatewayPluginViewsPanel;
   }
 
   currentLocale(): Locale {

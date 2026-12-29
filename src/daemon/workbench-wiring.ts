@@ -27,7 +27,7 @@ import { standingInstructions } from './instructions.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
-import { buildGatewayPluginsPanel } from './plugins/panel.js';
+import { buildGatewayPluginsPanel, buildGatewayPluginViewsPanel } from './plugins/panel.js';
 import type { GatewayPluginSupervisor } from './plugins/supervisor.js';
 import type { ReviewService } from './review.js';
 import { remoteHosts } from './remote-hosts.js';
@@ -81,6 +81,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
   if (deps.plugins) {
     wb.useGatewayPlugins?.(buildGatewayPluginsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
+    wb.useGatewayPluginViews?.(buildGatewayPluginViewsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
     if (wb.gatewayPluginsChanged) {
       deps.plugins.subscribe(() => wb.gatewayPluginsChanged?.());
     }

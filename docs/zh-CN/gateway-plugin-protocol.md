@@ -377,3 +377,17 @@
   - 订阅方在配置中被关闭或移除 `uses` 声明时，其跨插件订阅立即全部清理。
 - **慢订阅方隔离**：`services.publish` 不等待任何订阅方确认；每个订阅方拥有独立有界队列，慢订阅方只触发自身的 `queue_overflow` 断档，不影响提供方或其他订阅方。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/services-events.json`](../../protocol/gateway-plugins/v1/payloads/services-events.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
+
+## 18. 隔离视图：`views.asset`、`views.open` 与 `views.close`
+
+获得 `ui.views` 能力的插件可在 `manifest.json` 的 `contributes.views` 中声明沙箱视图数组 `[{ id, title, place: "page" | "topic" }]`。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `views.asset` | 网关 → 插件 | `{ view, part: "html" \| "js" \| "css", offset }` | `{ text, next? }` |
+| `views.open` | 网关 → 插件 | `{ instance, view, params?, context: { operator, topic?, view } }` | `{ ok?: boolean }` |
+| `views.close` | 网关 → 插件（通知） | `{ instance, view, reason }` | — |
+
+- **资源拉取与校验**：`views.asset` 单片 UTF-8 字节上限为 `256 KiB`，单个视图的 `html + js + css` 总计上限为 `5 MiB`；末片省略 `next`，非末片 `next` 必须严格大于 `offset`。脚本中包含 `</script` 或样式中包含 `</style`（忽略大小写）会被拒绝。拼装后的文档会缓存，直到插件重启、停止、停用或版本变化时失效。
+- **会话绑定与隔离**：`POST /api/gateway-plugins/views/open` 生成 32 字节随机十六进制 `instance` 并绑定发起打开的登录会话。`GET /plugin-view/<instance>` 对未登录、其他会话、已登出或超过 10 分钟无心跳（`POST /api/gateway-plugins/views/heartbeat`）的实例一律返回与不存在完全相同的 `404`。响应头固定携带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与严格 CSP（`script-src 'sha256-...'` 或 `'none'`、`sandbox allow-scripts allow-forms`）。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/views.json`](../../protocol/gateway-plugins/v1/payloads/views.json)。

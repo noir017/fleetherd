@@ -22,7 +22,7 @@ import {
   type PluginLauncherTimeouts,
   type RunningGatewayPlugin,
 } from './launcher.js';
-import type { ValidatedGatewayPlugin } from './manifest.js';
+import type { GatewayPluginManifest, GatewayPluginView, ValidatedGatewayPlugin } from './manifest.js';
 import { PluginLogStore, type PluginLogEntry } from './plugin-logs.js';
 import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS } from './protocol.js';
 import {
@@ -39,6 +39,11 @@ import {
   type PluginRestartState,
 } from './restart.js';
 import { PluginRpcError } from './rpc.js';
+import {
+  PluginViewManager,
+  registerUiViewsCapability,
+  type PluginViewRuntime,
+} from './views.js';
 import {
   PluginServiceCaller,
   registerServicesCallCapability,
@@ -94,6 +99,7 @@ export interface GatewayPluginSnapshot {
     readonly required: readonly string[];
     readonly optional: readonly string[];
   };
+  readonly views?: readonly GatewayPluginView[];
   readonly failureCount?: number;
   readonly nextRetryAt?: number;
   readonly disabledReason?: string;
@@ -189,6 +195,7 @@ interface ActivePlugin {
     readonly required: readonly string[];
     readonly optional: readonly string[];
   };
+  readonly manifest: GatewayPluginManifest;
   readonly fingerprint: string;
   readonly proc: RunningGatewayPlugin;
   readonly generation: number;
@@ -430,6 +437,7 @@ export class GatewayPluginSupervisor {
   private readonly serviceCatalog: PluginServiceCatalog;
   private readonly serviceCaller: PluginServiceCaller;
   private readonly serviceEventManager: PluginServiceEvents;
+  private readonly viewManager: PluginViewManager;
   private readonly registry: PluginCapabilityRegistry;
 
   private readonly active = new Map<string, ActivePlugin>();
@@ -507,6 +515,11 @@ export class GatewayPluginSupervisor {
     this.serviceCatalog = services.catalog;
     this.serviceCaller = services.caller;
     this.serviceEventManager = services.events;
+    this.viewManager = new PluginViewManager({
+      getPlugin: (pluginId) => this.resolveViewRuntime(pluginId),
+      now: () => this.clock.now(),
+      onLog: (msg) => this.safeLog(msg),
+    });
     this.registry = this.initRegistry(options.registry);
   }
 
@@ -547,6 +560,7 @@ export class GatewayPluginSupervisor {
     registerServicesDiscoverCapability(registry, this.serviceCatalog);
     registerServicesCallCapability(registry, this.serviceCaller);
     registerServicesProvideCapability(registry, this.serviceEventManager);
+    registerUiViewsCapability(registry);
     return registry;
   }
 
@@ -584,6 +598,39 @@ export class GatewayPluginSupervisor {
 
   serviceEvents(): PluginServiceEvents {
     return this.serviceEventManager;
+  }
+
+  views(): PluginViewManager {
+    return this.viewManager;
+  }
+
+  private resolveViewRuntime(pluginId: string): PluginViewRuntime | undefined {
+    const active = this.active.get(pluginId);
+    if (active) {
+      return {
+        id: active.id,
+        state: active.state,
+        version: active.version,
+        generation: active.generation,
+        manifest: active.manifest,
+        capabilities: active.capabilities ?? [],
+        ...(active.proc.session ? { session: active.proc.session } : {}),
+      };
+    }
+    for (const entry of this.lastEntries) {
+      if (entry.status === 'enabled' && entry.plugin.id === pluginId) {
+        const term = this.terminal.get(pluginId);
+        return {
+          id: entry.plugin.id,
+          state: term?.state ?? (this.stopped ? 'stopped' : 'starting'),
+          version: entry.plugin.manifest.version,
+          generation: 0,
+          manifest: entry.plugin.manifest,
+          capabilities: [],
+        };
+      }
+    }
+    return undefined;
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -723,6 +770,7 @@ export class GatewayPluginSupervisor {
     if (this.active.size > 0) {
       await this.stopAllActive('gateway shutdown');
     }
+    this.viewManager.dispose();
     this.logStore.flush();
   }
 
@@ -972,6 +1020,7 @@ export class GatewayPluginSupervisor {
       entry.updatedAt = this.clock.now();
       this.emitChange(this.snapshotForActive(entry));
     }
+    this.viewManager.invalidatePlugin(entry.id, 'plugin_stopped');
     try {
       await entry.proc.stop(reason);
     } catch (err) {
@@ -1032,6 +1081,7 @@ export class GatewayPluginSupervisor {
       name: plugin.manifest.name,
       version: plugin.manifest.version,
       declaredCapabilities: declaredCapsOf(plugin),
+      manifest: plugin.manifest,
       fingerprint,
       proc,
       generation: runtime.generation,
@@ -1046,6 +1096,7 @@ export class GatewayPluginSupervisor {
         this.eventBus.detachSession(proc.session);
       }
       this.serviceEventManager.handleProviderUnavailable(plugin.id);
+      this.viewManager.invalidatePlugin(plugin.id, 'plugin_stopped');
     });
     this.emitChange(this.snapshotForActive(active));
 
@@ -1324,6 +1375,9 @@ export class GatewayPluginSupervisor {
       ...(active.proc.pid !== undefined ? { pid: active.proc.pid } : {}),
       ...(active.capabilities ? { capabilities: active.capabilities } : {}),
       declaredCapabilities: active.declaredCapabilities,
+      ...(active.manifest.contributes?.views?.length
+        ? { views: active.manifest.contributes.views }
+        : {}),
       failureCount,
       updatedAt: active.updatedAt,
     };
@@ -1362,6 +1416,9 @@ export class GatewayPluginSupervisor {
       version: decision.plugin.manifest.version,
       state: this.stopped ? 'stopped' : 'starting',
       declaredCapabilities: declaredCapsOf(decision.plugin),
+      ...(decision.plugin.manifest.contributes?.views?.length
+        ? { views: decision.plugin.manifest.contributes.views }
+        : {}),
       failureCount,
       updatedAt: this.lastUpdatedAt,
     };

@@ -1171,6 +1171,12 @@ export interface GatewayPluginCapabilitiesView {
   granted: string[];
 }
 
+export interface GatewayPluginViewSummary {
+  id: string;
+  title: string;
+  place: 'page' | 'topic';
+}
+
 export interface GatewayPluginListItem {
   id: string;
   /** Last path segment of the plugin directory only (never the full filesystem path). */
@@ -1182,6 +1188,7 @@ export interface GatewayPluginListItem {
   failureCount: number;
   nextRetryAt?: number;
   capabilities: GatewayPluginCapabilitiesView;
+  views?: GatewayPluginViewSummary[];
   hasSettings: boolean;
   /** True when the plugin was rejected or auto-disabled and requires operator attention. */
   needsAttention: boolean;
@@ -1426,6 +1433,45 @@ export interface GatewayPluginsPanel {
   logs(id: string, limit?: number): GatewayPluginLogsResult | undefined;
 }
 
+export interface GatewayPluginViewOpenInput {
+  plugin: string;
+  view: string;
+  sessionKey: string;
+  params?: Record<string, unknown>;
+  topic?: string;
+}
+
+export type GatewayPluginViewOpenResult =
+  | {
+      ok: true;
+      instance: string;
+      url: string;
+      plugin: string;
+      view: string;
+      title: string;
+      place: 'page' | 'topic';
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      error: string;
+    };
+
+export interface GatewayPluginViewDocument {
+  html: string;
+  csp: string;
+}
+
+/** Isolated Webview lifecycle and rendering panel for gateway plugins. */
+export interface GatewayPluginViewsPanel {
+  open(input: GatewayPluginViewOpenInput): Promise<GatewayPluginViewOpenResult>;
+  render(instance: string, sessionKey: string): GatewayPluginViewDocument | undefined;
+  heartbeat(instance: string, sessionKey: string): boolean;
+  close(instance: string, sessionKey: string, reason?: string): boolean;
+  closeForSession(sessionKey: string, reason?: string): number;
+}
+
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };
 export type WorkdirBrowseResult = { ok: true; screen: WorkdirScreen } | { ok: false; error: string };
 export type WorkdirCreateResult = { ok: true; path: string; screen: WorkdirScreen } | { ok: false; error: string };
@@ -1508,6 +1554,8 @@ export interface WorkbenchHost {
   useIteratePanel?: (panel: IteratePanel) => void;
   /** Gateway plugin status, logs, and settings panel (security invariant 12). */
   useGatewayPlugins?: (panel: GatewayPluginsPanel) => void;
+  /** Isolated Webview panel for gateway plugins. */
+  useGatewayPluginViews?: (panel: GatewayPluginViewsPanel) => void;
   /** A gateway plugin's state changed: notify open pages to re-fetch. */
   gatewayPluginsChanged?: () => void;
   useSkillsPanel: (panel: SkillsPanel) => void;

@@ -705,6 +705,53 @@ describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
     const helloDir = path.join(REPO_ROOT, 'examples', 'webui-plugin-hello');
     expect(loadSinglePlugin({ path: helloDir }).ok).toBe(true);
   });
+
+  it('validates contributes.views schema and duplicate view ids', () => {
+    const valid = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          views: [
+            { id: 'overview', title: 'Overview', place: 'page' },
+            { id: 'topic-notes', title: 'Topic Notes', place: 'topic' },
+          ],
+        },
+      })
+    );
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.manifest.contributes?.views).toHaveLength(2);
+    }
+
+    const dup = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          views: [
+            { id: 'overview', title: 'Overview', place: 'page' },
+            { id: 'overview', title: 'Duplicate', place: 'topic' },
+          ],
+        },
+      })
+    );
+    expect(dup.ok).toBe(false);
+
+    const badPlace = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          views: [{ id: 'overview', title: 'Overview', place: 'sidebar' }],
+        },
+      })
+    );
+    expect(badPlace.ok).toBe(false);
+
+    const badId = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          views: [{ id: '../escape', title: 'Bad', place: 'page' }],
+        },
+      })
+    );
+    expect(badId.ok).toBe(false);
+  });
 });
 
 describe('gateway plugin documentation examples', () => {

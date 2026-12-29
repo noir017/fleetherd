@@ -140,3 +140,21 @@ export {
   type ServiceSnapshotHandler,
   type ServiceSnapshotRequest,
 } from './service-events.js';
+
+export {
+  UI_VIEWS_CAPABILITY,
+  VIEW_ASSET_CHUNK_BYTES,
+  VIEWS_ASSET_METHOD,
+  VIEWS_CLOSE_METHOD,
+  VIEWS_OPEN_METHOD,
+  parseViewAssetRequest,
+  serveViewsDir,
+  sliceUtf8AssetChunk,
+  type ServeViewsOptions,
+  type ViewAssetPart,
+  type ViewAssetRequest,
+  type ViewAssetResponse,
+  type ViewCloseNotification,
+  type ViewContext,
+  type ViewOpenRequest,
+} from './views.js';

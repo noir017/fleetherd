@@ -222,3 +222,31 @@ plugins:
   - path: /opt/fleetherd-plugins/gateway-collab-typescript
     enabled: true
 ```
+
+## 隔离插件视图（`ui.views`）
+
+插件可在 `manifest.json` 中声明 `ui.views` 能力并在 `contributes.views` 下注册沙箱网页视图。每项视图包含 `{ "id", "title", "place" }`，其中 `place` 可为 `"page"`（在插件管理页中通过按钮以独立标签页打开）或 `"topic"`（供话题侧视图使用）。
+
+```json
+{
+  "apiVersion": 1,
+  "id": "demo-views",
+  "name": "Demo Views",
+  "version": "1.0.0",
+  "entry": {
+    "runtime": "node",
+    "path": "index.mjs"
+  },
+  "capabilities": {
+    "required": ["ui.views"],
+    "optional": []
+  },
+  "contributes": {
+    "views": [
+      { "id": "dashboard", "title": "Dashboard", "place": "page" }
+    ]
+  }
+}
+```
+
+用户打开视图时，网关通过 `views.asset` 分块拉取插件提供的 `html`/`js`/`css`（单片上限 256 KiB，总计上限 5 MiB），拼装为不发起任何子请求的单 HTML 文档，并下发严格的 `Content-Security-Policy`（`default-src 'none'`、按脚本内容计算的 `sha256` `script-src`、`connect-src 'none'`、`sandbox allow-scripts allow-forms`），通过 `/plugin-view/<instance>` 仅向发起打开的同一登录会话返回。Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`）与 TypeScript SDK（`serveViewsDir`）均提供目录/内嵌资源自动分块托管辅助方法。

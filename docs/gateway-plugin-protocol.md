@@ -658,3 +658,17 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/services-events.json`](../protocol/gateway-plugins/v1/payloads/services-events.json)
    provides canonical publish, authorize, snapshot, revoke, deliver, gap, ended, and denial payloads
    verified by the gateway, Go SDK, and TypeScript SDK.
+
+ ## 18. Isolated Views: `views.asset`, `views.open`, and `views.close`
+
+ Plugins granted the `ui.views` capability may declare sandboxed web views in `manifest.json` under `contributes.views: [{ id, title, place: "page" | "topic" }]`.
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `views.asset` | Gateway → Plugin | `{ view, part: "html" \| "js" \| "css", offset }` | `{ text, next? }` |
+ | `views.open` | Gateway → Plugin | `{ instance, view, params?, context: { operator, topic?, view } }` | `{ ok?: boolean }` |
+ | `views.close` | Gateway → Plugin (notification) | `{ instance, view, reason }` | — |
+
+ - **Asset loading and validation**: Each `views.asset` chunk MUST be at most `256 KiB` UTF-8; combined `html + js + css` per view MUST NOT exceed `5 MiB`. `next` is omitted on the final chunk and must strictly advance past `offset`. Scripts containing `</script` and styles containing `</style` (case-insensitive) are rejected before rendering. Assembled documents are cached until plugin restart, stop, disable, or version change.
+ - **Session binding and isolation**: `POST /api/gateway-plugins/views/open` mints a 32-byte random hex `instance` bound to the caller's login session. `GET /plugin-view/<instance>` returns `404` (identical to an unknown instance) for unauthenticated requests, other sessions, logged-out sessions, or expired instances (10 minutes without `POST /api/gateway-plugins/views/heartbeat`). Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a strict CSP with `script-src 'sha256-...'` (or `'none'`) and `sandbox allow-scripts allow-forms`.
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/views.json`](../protocol/gateway-plugins/v1/payloads/views.json).
