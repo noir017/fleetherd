@@ -1,0 +1,529 @@
+/**
+ * Iteration Gateway Plugin Integration Tests (T1).
+ *
+ * Runs the real fleetherd Daemon + compiled `plugins/iteration/bin/iteration` +
+ * real `fleetherd mcp` + scripted fake ACP agent in an isolated temp config dir.
+ *
+ * Prerequisites (build locally for host arch — never offload cross-arch):
+ *   OFFLOAD=0 node plugins/iteration/build.mjs --native
+ *
+ * Run locally (OFFLOAD=0 required so native binary arch matches):
+ *   OFFLOAD=0 npx vitest run test/gateway-plugins/iteration-integration.test.ts
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import {
+  assertBuiltIterationPlugin,
+  startIterationHarness,
+  type IterationTestHarness,
+} from './iteration-test-helpers.js';
+import { waitFor } from './plugin-test-helpers.js';
+
+interface AttemptSessionView {
+  readonly iterationId: string;
+  readonly taskId: string;
+  readonly attemptNo: number;
+  readonly topicId: string;
+  readonly topicKey: string;
+  readonly agentId: string;
+  readonly state: string;
+  readonly reminderCount: number;
+  readonly receiptId?: string;
+  readonly receiptSummary?: string;
+}
+
+interface StartAttemptView {
+  readonly session: AttemptSessionView;
+  readonly replayed: boolean;
+}
+
+interface ReconcileView {
+  readonly checked: number;
+  readonly reattached: number;
+  readonly reminded: number;
+  readonly finished: number;
+  readonly stillRunning: number;
+  readonly pausedOrTakenOver: number;
+  readonly errors: number;
+}
+
+const activeHarnesses = new Set<IterationTestHarness>();
+
+beforeAll(() => {
+  assertBuiltIterationPlugin();
+});
+
+afterEach(async () => {
+  for (const h of [...activeHarnesses]) {
+    activeHarnesses.delete(h);
+    await h.stop();
+  }
+});
+
+async function bootHarness(
+  opts?: Parameters<typeof startIterationHarness>[0]
+): Promise<IterationTestHarness> {
+  const h = await startIterationHarness(opts);
+  activeHarnesses.add(h);
+  return h;
+}
+
+describe('Iteration plugin end-to-end integration (T1)', () => {
+  it('runs two ordered tasks from import to result submission with 0 confirmation cards and survives plugin + gateway restarts without re-opening or re-dispatching', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a'],
+      initialScenario: {
+        rules: [
+          {
+            id: 't1-submit',
+            promptIncludes: 'Task: T1',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T1 produced baseline artifact',
+              writeFiles: {
+                'outputs/t1-report.txt': 'baseline-payload-from-T1\n',
+              },
+              artifacts: [
+                {
+                  kind: 'file',
+                  title: 'T1 Baseline Report',
+                  relPath: 'outputs/t1-report.txt',
+                },
+              ],
+              verifyToolsAfterSubmit: true,
+            },
+          },
+          {
+            id: 't2-submit',
+            promptIncludes: 'Task: T2',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T2 built on T1 artifact',
+              writeFiles: {
+                'outputs/t2-final.txt': 'final-payload-from-T2\n',
+              },
+              artifacts: [
+                {
+                  kind: 'file',
+                  title: 'T2 Final Output',
+                  relPath: 'outputs/t2-final.txt',
+                },
+              ],
+              verifyToolsAfterSubmit: true,
+            },
+          },
+        ],
+      },
+    });
+
+    const iterationId = 'iter-t1-ordered';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'Two ordered tasks integration',
+      direction: 'Run T1 then T2 with zero human clicks after startup approval',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Generate baseline report',
+          description: 'Produce outputs/t1-report.txt and submit result.',
+          acceptanceCriteria: 'outputs/t1-report.txt exists and receipt is submitted.',
+        },
+        {
+          id: 'T2',
+          title: 'Consume baseline report',
+          description: 'Read T1 output and produce outputs/t2-final.txt.',
+          acceptanceCriteria: 'outputs/t2-final.txt exists and receipt is submitted.',
+        },
+      ],
+      edges: [{ taskId: 'T2', dependsOnTaskId: 'T1' }],
+    });
+
+    // Propose & approve the imported plan (C3a) so version 1 is active.
+    const proposed = await h.callIteration<{ version: { versionNo: number }; requiresHuman: boolean }>(
+      'iteration.plan.propose',
+      {
+        iterationId,
+        createdBy: 'owner-1',
+        eventId: 'evt-plan-propose-1',
+      }
+    );
+    if (proposed.requiresHuman) {
+      await h.callIteration('iteration.plan.approve', {
+        iterationId,
+        versionNo: proposed.version.versionNo,
+        humanActor: 'owner-1',
+        eventId: 'evt-plan-approve-1',
+      });
+    }
+
+    // Real "human clicks once" startup authorization via grants.request -> sendButtons -> onButton.
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [h.workDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+    });
+    expect(grant.grantId).toBeTruthy();
+
+    // Everything after startup authorization must produce 0 confirmation cards.
+    const cardsAfterStartup = h.platform().cards.length;
+
+    // 1. Dispatch T1 and wait for its MCP submit_result receipt.
+    const startT1 = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+      iterationId,
+      taskId: 'T1',
+      agentId: 'worker-a',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+    });
+    expect(startT1.session.topicId).toBeTruthy();
+
+    const t1Done = await waitFor(
+      async () => {
+        const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T1',
+          attemptNo: startT1.session.attemptNo,
+        });
+        return s.state === 'succeeded' ? s : false;
+      },
+      {
+        timeoutMs: 20_000,
+        intervalMs: 100,
+        label: 'T1 attempt succeeded',
+        diagnose: () => JSON.stringify({ trace: h.readTrace(), cards: h.platform().cards }),
+      }
+    );
+    expect(t1Done.receiptId).toBeTruthy();
+    expect(t1Done.receiptSummary).toBe('T1 produced baseline artifact');
+    expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
+
+    // Verify B14 immediate tool revocation on T1.
+    const traceAfterT1 = h.readTrace();
+    const t1Listed = traceAfterT1.find((e) => e.event === 'mcp_tools_listed');
+    const t1After = traceAfterT1.find((e) => e.event === 'mcp_tools_after_submit');
+    expect(t1Listed?.toolNames).toContain('iteration_submit_result');
+    expect(t1After?.toolNames).not.toContain('iteration_submit_result');
+
+    // Verify C2 artifact was registered for T1.
+    const t1Artifacts = await h.callIteration<{ artifacts: Array<{ relPath?: string; title?: string }> }>(
+      'iteration.artifact.list',
+      { iterationId, taskId: 'T1' }
+    );
+    expect(t1Artifacts.artifacts).toHaveLength(1);
+    expect(t1Artifacts.artifacts[0]?.relPath).toBe('outputs/t1-report.txt');
+
+    // 2. Restart the iteration plugin mid-run: must not re-open or re-dispatch T1.
+    const { oldPid, newPid } = await h.restartPlugin();
+    expect(newPid).not.toBe(oldPid);
+
+    const recAfterPluginRestart = await h.callIteration<ReconcileView>('iteration.execution.reconcile', {});
+    expect(recAfterPluginRestart.errors).toBe(0);
+    expect(h.readTrace().filter((e) => e.event === 'session_new')).toHaveLength(1);
+    expect(h.readTrace().filter((e) => e.event === 'prompt_received')).toHaveLength(1);
+
+    // Mark T1 accepted (acceptance workflow lands in C4a/C4b) so C8b handoff exposes T1's outputs to T2.
+    h.setTaskStatus(iterationId, 'T1', 'accepted');
+    const handoffInputs = await h.callIteration<{ prerequisites: Array<{ taskId: string }> }>(
+      'iteration.handoff.inputs',
+      { iterationId, taskId: 'T2' }
+    );
+    expect(handoffInputs.prerequisites.map((p) => p.taskId)).toEqual(['T1']);
+
+    // 3. Dispatch T2 under the same startup grant: 0 confirmation cards, distinct session, receives T1 handoff.
+    const startT2 = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+      iterationId,
+      taskId: 'T2',
+      agentId: 'worker-a',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+    });
+    expect(startT2.session.topicId).toBeTruthy();
+    expect(startT2.session.topicId).not.toBe(startT1.session.topicId);
+
+    const t2Done = await waitFor(
+      async () => {
+        const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T2',
+          attemptNo: startT2.session.attemptNo,
+        });
+        return s.state === 'succeeded' ? s : false;
+      },
+      {
+        timeoutMs: 20_000,
+        intervalMs: 100,
+        label: 'T2 attempt succeeded',
+        diagnose: () => JSON.stringify({ trace: h.readTrace(), cards: h.platform().cards }),
+      }
+    );
+    expect(t2Done.receiptSummary).toBe('T2 built on T1 artifact');
+    expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
+
+    const traceAfterT2 = h.readTrace();
+    const prompts = traceAfterT2.filter((e) => e.event === 'prompt_received');
+    expect(traceAfterT2.filter((e) => e.event === 'session_new')).toHaveLength(2);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]?.prompt).toContain('T1 Baseline Report');
+    expect(prompts[1]?.prompt).toContain('outputs/t1-report.txt');
+
+    // 4. Restart the entire gateway: persisted grant stays valid, no re-open or re-dispatch.
+    await h.restartGateway();
+    const persistedGrant = h.daemon().gatewayPlugins().scopeGrants().getGrant('iteration', {
+      grantId: grant.grantId,
+    });
+    expect(persistedGrant.grant.grantId).toBe(grant.grantId);
+
+    const recAfterGatewayRestart = await h.callIteration<ReconcileView>('iteration.execution.reconcile', {});
+    expect(recAfterGatewayRestart.errors).toBe(0);
+
+    const allSessions = await h.callIteration<{ sessions: AttemptSessionView[] }>(
+      'iteration.execution.list',
+      { iterationId }
+    );
+    expect(allSessions.sessions).toHaveLength(2);
+    expect(allSessions.sessions.every((s) => s.state === 'succeeded')).toBe(true);
+    expect(h.readTrace().filter((e) => e.event === 'session_new')).toHaveLength(2);
+    expect(h.readTrace().filter((e) => e.event === 'prompt_received')).toHaveLength(2);
+    expect(h.platform().confirmationCards(0)).toHaveLength(0);
+  });
+
+  it('keeps an in-flight slow task running across plugin restart without duplicating sessions or dispatching twice', async () => {
+    const h = await bootHarness({ agents: ['worker-a'] });
+    const gateFile = path.join(h.rootDir, 'release-slow.gate');
+
+    h.setScenario({
+      rules: [
+        {
+          id: 'slow-then-submit',
+          promptIncludes: 'Task: T-SLOW',
+          action: {
+            type: 'slow',
+            waitForFile: gateFile,
+            partialText: 'Working slowly on T-SLOW...',
+            then: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'T-SLOW finished after plugin restart',
+            },
+          },
+        },
+      ],
+    });
+
+    const iterationId = 'iter-t1-slow';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'In-flight restart test',
+      tasks: [{ id: 'T-SLOW', title: 'Slow task surviving plugin restart' }],
+    });
+
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [h.workDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+    });
+    const cardsAfterStartup = h.platform().cards.length;
+
+    const started = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+      iterationId,
+      taskId: 'T-SLOW',
+      agentId: 'worker-a',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+    });
+
+    // Wait until the scripted agent has actually entered the slow wait.
+    await waitFor(
+      () => h.readTrace().some((e) => e.event === 'slow_waiting'),
+      { timeoutMs: 15_000, intervalMs: 50, label: 'T-SLOW entered slow_waiting' }
+    );
+
+    // Kill and auto-restart the iteration plugin while the agent turn is in flight.
+    const { oldPid, newPid } = await h.restartPlugin();
+    expect(newPid).not.toBe(oldPid);
+
+    const rec = await h.callIteration<ReconcileView>('iteration.execution.reconcile', {});
+    expect(rec.errors).toBe(0);
+    expect(rec.stillRunning).toBeGreaterThanOrEqual(1);
+    expect(h.readTrace().filter((e) => e.event === 'session_new')).toHaveLength(1);
+    expect(h.readTrace().filter((e) => e.event === 'prompt_received')).toHaveLength(1);
+
+    // Release the gate file so the original in-flight agent submits its receipt to the restarted plugin.
+    fs.writeFileSync(gateFile, 'go\n', 'utf8');
+
+    const finished = await waitFor(
+      async () => {
+        const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T-SLOW',
+          attemptNo: started.session.attemptNo,
+        });
+        return s.state === 'succeeded' ? s : false;
+      },
+      {
+        timeoutMs: 20_000,
+        intervalMs: 100,
+        label: 'T-SLOW completed after plugin restart',
+        diagnose: () => JSON.stringify({ trace: h.readTrace() }),
+      }
+    );
+
+    expect(finished.receiptSummary).toBe('T-SLOW finished after plugin restart');
+    expect(h.readTrace().filter((e) => e.event === 'session_new')).toHaveLength(1);
+    expect(h.readTrace().filter((e) => e.event === 'prompt_received')).toHaveLength(1);
+    expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
+  });
+
+  it('exercises no_submit reminder, out-of-scope refusal, error, quota_exhausted, and crash scripted modes', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a', 'worker-b'],
+      initialScenario: {
+        rules: [
+          {
+            id: 'remind-turn-1',
+            promptIncludes: 'Task: T-REMIND',
+            turn: 1,
+            action: { type: 'no_submit', text: 'Forgot to submit on turn 1' },
+          },
+          {
+            id: 'remind-turn-2',
+            turn: 2,
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'Submitted after reminder on turn 2',
+            },
+          },
+          {
+            id: 'err-mode',
+            promptIncludes: 'Task: T-ERR',
+            action: { type: 'error', message: 'synthetic tool runtime error' },
+          },
+          {
+            id: 'quota-mode',
+            promptIncludes: 'Task: T-QUOTA',
+            action: { type: 'quota_exhausted' },
+          },
+          {
+            id: 'crash-mode',
+            promptIncludes: 'Task: T-CRASH',
+            action: { type: 'crash', exitCode: 137, partialText: 'about to die...' },
+          },
+        ],
+      },
+    });
+
+    const iterationId = 'iter-t1-modes';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'Scripted failure & refusal modes',
+      tasks: [
+        { id: 'T-REMIND', title: 'Missing receipt then submit' },
+        { id: 'T-DENIED', title: 'Out-of-scope agent refusal' },
+        { id: 'T-ERR', title: 'Agent returns RPC error' },
+        { id: 'T-QUOTA', title: 'Agent reports quota exhausted' },
+        { id: 'T-CRASH', title: 'Agent crashes mid-turn' },
+      ],
+    });
+
+    // Only grant worker-a (NOT worker-b).
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [h.workDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+    });
+    const cardsAfterStartup = h.platform().cards.length;
+
+    // 1. no_submit on turn 1 -> automatic reminder -> submit_result on turn 2 (0 confirmation cards).
+    const startRemind = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+      iterationId,
+      taskId: 'T-REMIND',
+      agentId: 'worker-a',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+    });
+    const remindDone = await waitFor(
+      async () => {
+        const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T-REMIND',
+          attemptNo: startRemind.session.attemptNo,
+        });
+        return s.state === 'succeeded' ? s : false;
+      },
+      { timeoutMs: 20_000, intervalMs: 100, label: 'T-REMIND succeeded after reminder' }
+    );
+    expect(remindDone.reminderCount).toBe(1);
+    expect(remindDone.receiptSummary).toBe('Submitted after reminder on turn 2');
+    expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
+
+    // 2. Out-of-scope agent (worker-b) is NOT auto-approved: gateway posts a ptp: card; human cancels -> refused.
+    const deniedPromise = h.callIteration('iteration.execution.start', {
+      iterationId,
+      taskId: 'T-DENIED',
+      agentId: 'worker-b',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+    });
+    const cancelBtn = await waitFor(
+      () => {
+        for (const card of h.platform().cards.slice(cardsAfterStartup)) {
+          const btn = card.buttons.find((b) => b.id.startsWith('ptp:') && b.id.endsWith(':cancel'));
+          if (btn) return btn;
+        }
+        return false;
+      },
+      { timeoutMs: 5_000, intervalMs: 25, label: 'out-of-scope confirmation card for worker-b' }
+    );
+    h.platform().clickButton(cancelBtn.id, 'owner-1');
+    await expect(deniedPromise).rejects.toThrow(/cancel|declined|open work session/i);
+    expect(h.readTrace().filter((e) => e.agentId === 'worker-b')).toHaveLength(0);
+
+    // 3. error, quota_exhausted, and crash scripted modes all execute cleanly and record trace events.
+    for (const [taskId, expectedEvent] of [
+      ['T-ERR', 'prompt_error'],
+      ['T-QUOTA', 'quota_exhausted'],
+      ['T-CRASH', 'crashing'],
+    ] as const) {
+      await h.callIteration<StartAttemptView>('iteration.execution.start', {
+        iterationId,
+        taskId,
+        agentId: 'worker-a',
+        cwd: h.workDir,
+        grantId: grant.grantId,
+        scopeId: iterationId,
+        purpose: 'work',
+      });
+      await waitFor(
+        () => h.readTrace().some((e) => e.event === expectedEvent),
+        {
+          timeoutMs: 15_000,
+          intervalMs: 50,
+          label: `${taskId} emitted ${expectedEvent}`,
+          diagnose: () => JSON.stringify({ trace: h.readTrace() }),
+        }
+      );
+    }
+
+    const trace = h.readTrace();
+    expect(trace.some((e) => e.event === 'prompt_error' && e.message === 'synthetic tool runtime error')).toBe(true);
+    expect(trace.some((e) => e.event === 'quota_exhausted' && String(e.message).includes('429'))).toBe(true);
+    expect(trace.some((e) => e.event === 'crashing')).toBe(true);
+  });
+});
