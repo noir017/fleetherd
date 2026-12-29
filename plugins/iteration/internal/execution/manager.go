@@ -387,8 +387,8 @@ func (m *Manager) startAttemptLocked(
 		Host:          host,
 		Tools:         []string{SubmitResultToolName},
 	}
-	// Before the session itself: killed in between, a session on record without it could not be opened by anybody.
-	if err := m.sessions.Remember(ctx, req.IterationID, params); err != nil {
+	open, err := m.sessions.Prepare(ctx, req.IterationID, params)
+	if err != nil {
 		return nil, err
 	}
 
@@ -445,7 +445,7 @@ func (m *Manager) startAttemptLocked(
 		}
 	}
 
-	opened, openErr := m.sessions.Open(ctx, req.IterationID, params)
+	opened, openErr := open(ctx)
 	if errors.Is(openErr, session.ErrUnsure) {
 		if err := ctx.Err(); err != nil {
 			return nil, err

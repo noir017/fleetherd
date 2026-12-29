@@ -54,22 +54,39 @@ type Opened struct {
 // Open records params and asks the gateway for the session. On ErrUnsure the caller leaves its record as `opening`.
 // Asked for a key again, it finishes the first opening.
 func (o *Opener) Open(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) (Opened, error) {
-	first, err := o.remember(ctx, iterationID, p)
+	open, err := o.Prepare(ctx, iterationID, p)
 	if err != nil {
 		return Opened{}, err
 	}
-	if !first {
-		return o.Settle(ctx, p.Key)
+	return open(ctx)
+}
+
+// Prepare is the first half of Open, and open the other. Whoever puts the session on record itself does so between them:
+// killed after that, it would have a session that nobody knows how to open.
+func (o *Opener) Prepare(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) (open func(context.Context) (Opened, error), err error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
 	}
-	if !o.allowed(ctx, iterationID) {
-		return Opened{}, ErrNotAuthorized
+	first, err := o.store.SaveSessionOpening(ctx, store.SessionOpening{TopicKey: p.Key, IterationID: iterationID, ParamsJSON: string(raw)})
+	if err != nil {
+		return nil, err
 	}
-	// The permission p was made under may have been taken back, and given anew, since. Under one that is gone the
-	// gateway asks the person, and says nothing until they answer.
-	if _, p, err = o.load(ctx, p.Key); err != nil {
-		return Opened{}, err
-	}
-	return o.call(ctx, p)
+	return func(ctx context.Context) (Opened, error) {
+		if !first {
+			return o.Settle(ctx, p.Key)
+		}
+		if !o.allowed(ctx, iterationID) {
+			return Opened{}, ErrNotAuthorized
+		}
+		// The permission p was made under may have been taken back, and given anew, since. Under one that is gone the
+		// gateway asks the person, and says nothing until they answer.
+		_, p, err := o.load(ctx, p.Key)
+		if err != nil {
+			return Opened{}, err
+		}
+		return o.call(ctx, p)
+	}, nil
 }
 
 // openingTakes is longer than an opening that is being waited for: past it the gateway did not answer in time, and
@@ -78,20 +95,6 @@ const openingTakes = 45 * time.Second
 
 // Stuck reports whether a session on record since then without a topic is to be settled by the sweep.
 func Stuck(createdAt, nowMs int64) bool { return nowMs-createdAt >= openingTakes.Milliseconds() }
-
-// Remember records what a session is for without opening one: a rework that goes into an existing session.
-func (o *Opener) Remember(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) error {
-	_, err := o.remember(ctx, iterationID, p)
-	return err
-}
-
-func (o *Opener) remember(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) (first bool, err error) {
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return false, err
-	}
-	return o.store.SaveSessionOpening(ctx, store.SessionOpening{TopicKey: p.Key, IterationID: iterationID, ParamsJSON: string(raw)})
-}
 
 // Settle finishes an opening that was cut short: it takes up the session when the gateway has it, and has it in the right
 // place, else opens it.
