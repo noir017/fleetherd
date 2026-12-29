@@ -54,6 +54,7 @@ func registerModules(r *Registry, a *App) {
 	registerC6aModules(r, a)
 	registerC3cModules(r, a)
 	registerC4aModules(r, a)
+	registerC4bModules(r, a)
 	registerC4cModules(r, a)
 }
 

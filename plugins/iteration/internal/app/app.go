@@ -14,6 +14,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/gitrecord"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
@@ -47,6 +48,7 @@ type App struct {
 	exec     *execution.Manager
 	sched    *scheduler.Manager
 	verify   *verification.Manager
+	gitRec   *gitrecord.Manager
 	accept   *acceptance.Manager
 	bgCancel context.CancelFunc
 	initE    error
@@ -157,6 +159,7 @@ func (a *App) closeStorage() error {
 	a.exec = nil
 	a.sched = nil
 	a.verify = nil
+	a.gitRec = nil
 	a.accept = nil
 	a.bgCancel = nil
 	a.mu.Unlock()
