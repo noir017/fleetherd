@@ -384,13 +384,32 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		Tools:         []string{SubmitVerificationToolName},
 	})
 	if openErr != nil {
+		authErr := topicsclient.IsAuthorizationOrCardError(openErr)
+		failReason := "open_failed: " + openErr.Error()
+		if authErr {
+			failReason = "authorization_required: " + openErr.Error()
+		}
 		failedRun, transitioned, _ := m.store.FinishVerificationFailed(
 			ctx,
 			run.IterationID, run.TaskID, run.VerificationNo,
-			"open_failed: "+openErr.Error(),
+			failReason,
 			fmt.Sprintf("evt-verify-open-fail:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
 			actor,
 		)
+		if authErr {
+			if curTask, tErr := m.store.GetTask(ctx, run.IterationID, run.TaskID); tErr == nil {
+				_, _ = m.store.UpdateTaskStatus(
+					ctx,
+					run.IterationID, run.TaskID,
+					curTask.Version,
+					domain.TaskBlocked,
+					"waiting_human_authorization",
+					fmt.Sprintf("evt-verify-auth-block:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
+					actor,
+				)
+			}
+			return nil, fmt.Errorf("open verification session: %w", openErr)
+		}
 		if transitioned {
 			m.notifyCompleted(ctx, buildCompletedEvent(failedRun))
 		}

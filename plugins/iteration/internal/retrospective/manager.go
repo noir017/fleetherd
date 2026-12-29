@@ -374,11 +374,15 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 		}
 	}
 	grant := m.st.ResolveIterationGrant(ctx, req.IterationID, dispatchCfg.GrantID, dispatchCfg.ScopeID, purpose)
+	parentTopicID := dispatchCfg.ParentTopicID
+	if strings.TrimSpace(parentTopicID) == "" {
+		parentTopicID = grant.ParentTopicID
+	}
 	opened, openErr := m.topics.OpenWorkSession(ctx, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   opID,
 		Key:           topicKey,
 		AgentID:       sel.Candidate.AgentID,
-		ParentTopicID: dispatchCfg.ParentTopicID,
+		ParentTopicID: parentTopicID,
 		Platform:      dispatchCfg.Platform,
 		Channel:       dispatchCfg.Channel,
 		Title:         fmt.Sprintf("[Manager] Retrospective #%d", run.RunNo),

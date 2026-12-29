@@ -523,11 +523,15 @@ func (m *Manager) startManagerInterventionLocked(
 		purpose = DefaultManagerPurpose
 	}
 	grant := m.store.ResolveIterationGrant(ctx, it.ID, cfg.GrantID, cfg.ScopeID, purpose)
+	parentTopicID := cfg.ParentTopicID
+	if strings.TrimSpace(parentTopicID) == "" {
+		parentTopicID = grant.ParentTopicID
+	}
 	opened, openErr := m.topics.OpenWorkSession(ctx, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   opID,
 		Key:           topicKey,
 		AgentID:       sel.Candidate.AgentID,
-		ParentTopicID: cfg.ParentTopicID,
+		ParentTopicID: parentTopicID,
 		Platform:      cfg.Platform,
 		Channel:       cfg.Channel,
 		Title:         fmt.Sprintf("[Manager] Rework %s (#%d)", task.ID, iv.InterventionNo),

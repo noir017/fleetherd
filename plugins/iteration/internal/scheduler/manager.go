@@ -18,6 +18,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 // Manager implements I10: stable priority queue, atomic concurrency claiming,
@@ -377,7 +378,7 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 				GrantID:        resolvedGrant.GrantID,
 				ScopeID:        resolvedGrant.ScopeID,
 				Purpose:        resolvedGrant.Purpose,
-				ParentTopicID:  cfg.ParentTopicID,
+				ParentTopicID:  resolvedGrant.ParentTopicID,
 				Platform:       cfg.Platform,
 				Channel:        cfg.Channel,
 				OperationID:    item.claim.OperationID,
@@ -387,14 +388,22 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 			}
 			started, startErr := m.starter.StartAttempt(ctx, startReq)
 			if startErr != nil {
+				claimReason := "start_failed"
+				nextStatus := domain.TaskFailed
+				waitReason := "start_failed"
+				if topicsclient.IsAuthorizationOrCardError(startErr) {
+					claimReason = "authorization_required"
+					nextStatus = domain.TaskBlocked
+					waitReason = "waiting_human_authorization"
+				}
 				_, _, _ = m.store.ReleaseDispatchClaim(
 					ctx,
 					item.claim.ID,
 					store.ClaimStateFailed,
-					"start_failed",
+					claimReason,
 					startErr.Error(),
-					domain.TaskFailed,
-					"start_failed",
+					nextStatus,
+					waitReason,
 					fmt.Sprintf("evt-claim-fail:%s:%s:c%d", iterID, item.claim.TaskID, item.claim.ClaimNo),
 					actor,
 				)

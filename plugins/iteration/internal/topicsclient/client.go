@@ -2,6 +2,7 @@ package topicsclient
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -18,6 +19,36 @@ func TruncateTitle(s string) string {
 		return s
 	}
 	return strings.TrimSpace(string(runes[:MaxTitleRunes-1])) + "…"
+}
+
+// IsAuthorizationOrCardError reports whether err is a scope-grant, authorization,
+// or confirmation-card delivery failure rather than an agent runtime error.
+func IsAuthorizationOrCardError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rpcErr *gatewayplugin.RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == gatewayplugin.ErrCodePermissionDenied {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"failed to post confirmation card",
+		"confirmation card",
+		"no confirmation target",
+		"outside authorized",
+		"not covered by scope grant",
+		"scope grant",
+		"scope_grant",
+		"has been revoked",
+		"grant_revoked",
+		"scope_violation",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // Client abstracts gateway topics.manage RPC calls so execution logic is testable in isolation.

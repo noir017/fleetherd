@@ -1,9 +1,13 @@
 package topicsclient
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 )
 
 func TestTruncateTitle(t *testing.T) {
@@ -30,5 +34,20 @@ func TestTruncateTitle(t *testing.T) {
 	}
 	if !strings.HasSuffix(gotZH, "…") {
 		t.Fatalf("expected ellipsis suffix, got %q", gotZH)
+	}
+}
+
+func TestIsAuthorizationOrCardError(t *testing.T) {
+	if IsAuthorizationOrCardError(nil) {
+		t.Fatalf("nil should be false")
+	}
+	if IsAuthorizationOrCardError(errors.New("connection reset by peer")) {
+		t.Fatalf("network error should be false")
+	}
+	if !IsAuthorizationOrCardError(fmt.Errorf("open work session: %w", gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "denied", nil))) {
+		t.Fatalf("wrapped PERMISSION_DENIED should be true")
+	}
+	if !IsAuthorizationOrCardError(errors.New("open work session: failed to post confirmation card")) {
+		t.Fatalf("card delivery failure should be true")
 	}
 }
