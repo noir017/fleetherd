@@ -1,6 +1,8 @@
 import {
   buildD2aPayloadFragment,
   defaultD2aExtras,
+  detectBrowserTimezone,
+  epochMsToDeadlineLocal,
   renderD2aComposableGroups,
   renderD2aTemplatePanels,
   renderD2aWorkspaceSection,
@@ -8,6 +10,7 @@ import {
   type SchedulePreviewItem,
   type SourcesDraft,
   type StopDraft,
+  type TimeWindowDraft,
 } from '../core/d2a-create-helpers.js';
 import { registerTab } from '../core/registry.js';
 import { isZhLocale, withLocale } from '../core/i18n.js';
@@ -59,6 +62,8 @@ interface SettingsGetResponse {
   readonly sources: SourcesDraft;
   readonly stop: StopDraft;
   readonly timezone: string;
+  readonly windows?: readonly TimeWindowDraft[];
+  readonly deadlineAt?: number;
   readonly maxTasks: number;
   readonly managerDailyTokenLimit: number;
   readonly workerDailyTokenLimit: number;
@@ -609,10 +614,17 @@ registerTab({
           manager: [...res.roles.manager],
         };
         availableAgents = res.agents ?? [];
+        const activeTz = res.timezone || detectBrowserTimezone();
         extras = {
           sources: { ...res.sources },
           stop: { ...res.stop },
-          timezone: res.timezone || 'UTC',
+          timezone: activeTz,
+          windows: (res.windows ?? []).map((w) => ({
+            daysOfWeek: [...(w.daysOfWeek ?? [])],
+            start: w.start || '09:00',
+            end: w.end || '18:00',
+          })),
+          deadlineLocal: res.deadlineAt ? epochMsToDeadlineLocal(res.deadlineAt, activeTz) : '',
           maxTasks: res.maxTasks || 0,
           reviewerDailyTokenLimit: res.reviewerDailyTokenLimit || 0,
           workspaceAllowParallel: Boolean(res.workspaceAllowParallel),
@@ -623,7 +635,7 @@ registerTab({
             exprKind: r.at ? 'at' : 'cron',
             cron: r.cron || '',
             at: r.at || '',
-            tz: r.tz || res.timezone || 'UTC',
+            tz: r.tz || activeTz,
             overlapPolicy: r.overlapPolicy || 'skip',
             taskTitle: r.taskTitle || '',
             taskDescription: r.taskDescription || '',

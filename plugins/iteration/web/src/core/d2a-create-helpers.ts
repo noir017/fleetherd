@@ -51,6 +51,78 @@ export interface SchedulePreviewItem {
   readonly errorZh?: string;
 }
 
+export interface TimeWindowDraft {
+  daysOfWeek: number[];
+  start: string;
+  end: string;
+}
+
+export function detectBrowserTimezone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && tz.trim()) return tz.trim();
+  } catch {
+    // Fallback when Intl timezone is unavailable.
+  }
+  return 'UTC';
+}
+
+/**
+ * Converts a `YYYY-MM-DDTHH:mm` wall-clock string interpreted in `tz` into UTC epoch milliseconds.
+ */
+export function deadlineLocalToEpochMs(localStr: string, tz: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(localStr.trim());
+  if (!m) return 0;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(guessUtc));
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? '0');
+    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'), 0);
+    const offsetMs = asUtc - guessUtc;
+    return guessUtc - offsetMs;
+  } catch {
+    return guessUtc;
+  }
+}
+
+/**
+ * Formats UTC epoch milliseconds as `YYYY-MM-DDTHH:mm` wall-clock time in `tz`.
+ */
+export function epochMsToDeadlineLocal(epochMs: number, tz: string): string {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(epochMs));
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+    return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+  } catch {
+    const d = new Date(epochMs);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  }
+}
+
 export interface D2aTemplateMeta {
   readonly id: string;
   readonly enabled: boolean;
@@ -68,6 +140,8 @@ export interface D2aExtrasState {
   sources: SourcesDraft;
   stop: StopDraft;
   timezone: string;
+  windows: TimeWindowDraft[];
+  deadlineLocal: string;
   maxTasks: number;
   reviewerDailyTokenLimit: number;
   workspaceAllowParallel: boolean;
@@ -109,10 +183,14 @@ export function defaultStopForTemplate(tpl?: D2aTemplateMeta): StopDraft {
 export function defaultD2aExtras(tpl?: D2aTemplateMeta): D2aExtrasState {
   const sources = defaultSourcesForTemplate(tpl);
   const stop = defaultStopForTemplate(tpl);
+  const tplTz = tpl?.limits?.timezone?.trim();
+  const defaultTz = tplTz && tplTz !== 'UTC' ? tplTz : detectBrowserTimezone();
   return {
     sources,
     stop,
-    timezone: tpl?.limits?.timezone || 'UTC',
+    timezone: defaultTz,
+    windows: [],
+    deadlineLocal: '',
     maxTasks: tpl?.limits?.maxTasks ?? 0,
     reviewerDailyTokenLimit: 0,
     workspaceAllowParallel: false,
@@ -201,6 +279,7 @@ export function applyTemplateDefaultsToExtras(extras: D2aExtrasState, tpl: D2aTe
 }
 
 export function buildD2aPayloadFragment(extras: D2aExtrasState) {
+  const tz = extras.timezone.trim() || detectBrowserTimezone();
   return {
     sources: {
       ...extras.sources,
@@ -208,7 +287,15 @@ export function buildD2aPayloadFragment(extras: D2aExtrasState) {
       exploreForbiddenScopes: splitLines(extras.exploreForbiddenText),
     },
     stop: extras.stop,
-    timezone: extras.timezone || 'UTC',
+    timezone: tz,
+    windows: extras.windows
+      .filter((w) => w.start.trim() && w.end.trim())
+      .map((w) => ({
+        ...(w.daysOfWeek.length > 0 ? { daysOfWeek: [...w.daysOfWeek].sort((a, b) => a - b) } : {}),
+        start: w.start.trim(),
+        end: w.end.trim(),
+      })),
+    deadlineAt: deadlineLocalToEpochMs(extras.deadlineLocal, tz),
     maxTasks: extras.maxTasks,
     reviewerDailyTokenLimit: extras.reviewerDailyTokenLimit,
     workspaceAllowParallel: extras.workspaceAllowParallel,
@@ -218,7 +305,7 @@ export function buildD2aPayloadFragment(extras: D2aExtrasState) {
       mode: r.mode,
       cron: r.exprKind === 'cron' ? r.cron : '',
       at: r.exprKind === 'at' ? r.at : '',
-      tz: r.tz || extras.timezone || 'UTC',
+      tz: r.tz || tz,
       overlapPolicy: r.overlapPolicy,
       taskTitle: r.taskTitle,
       taskDescription: r.taskDescription,
@@ -852,6 +939,122 @@ export function renderD2aComposableGroups(opts: {
                 onMutate(false);
               }}
             />
+            <span class="d2a-note">
+              ${t('d2a.fieldTimezoneHint', { tz: extras.timezone.trim() || detectBrowserTimezone() })}
+            </span>
+          </label>
+          <div class="iter-field" data-field="work-windows">
+            <span class="iter-field-label">${t('d2a.fieldWorkWindows')}</span>
+            <span class="d2a-note">${t('d2a.fieldWorkWindowsHint')}</span>
+            ${extras.windows.map(
+              (win, wIdx) => html`
+                <div class="d2a-window-row" data-window-index=${wIdx} style="border:1px solid var(--fh-border);border-radius:8px;padding:8px;margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <input
+                      class="iter-input"
+                      type="time"
+                      name=${`windowStart_${wIdx}`}
+                      aria-label=${t('d2a.windowStart')}
+                      .value=${win.start}
+                      @input=${(e: Event) => {
+                        win.start = (e.target as HTMLInputElement).value;
+                        onMutate(false);
+                      }}
+                    />
+                    <span>–</span>
+                    <input
+                      class="iter-input"
+                      type="time"
+                      name=${`windowEnd_${wIdx}`}
+                      aria-label=${t('d2a.windowEnd')}
+                      .value=${win.end}
+                      @input=${(e: Event) => {
+                        win.end = (e.target as HTMLInputElement).value;
+                        onMutate(false);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      class="fh-btn fh-btn--ghost"
+                      @click=${() => {
+                        extras.windows.splice(wIdx, 1);
+                        onMutate(false);
+                      }}
+                    >
+                      ${t('d2a.scheduleRemoveBtn')}
+                    </button>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    ${[1, 2, 3, 4, 5, 6, 0].map((day) => {
+                      const checked = win.daysOfWeek.includes(day);
+                      return html`
+                        <label class="d2a-check-row" style="gap:4px;">
+                          <input
+                            type="checkbox"
+                            .checked=${checked}
+                            @change=${(e: Event) => {
+                              const on = (e.target as HTMLInputElement).checked;
+                              if (on && !win.daysOfWeek.includes(day)) {
+                                win.daysOfWeek = [...win.daysOfWeek, day].sort((a, b) => a - b);
+                              } else if (!on) {
+                                win.daysOfWeek = win.daysOfWeek.filter((d) => d !== day);
+                              }
+                              onMutate(false);
+                            }}
+                          />
+                          <span>${t(`d2a.weekday${day}`)}</span>
+                        </label>
+                      `;
+                    })}
+                  </div>
+                </div>
+              `,
+            )}
+            <div style="margin-top:6px;">
+              <button
+                type="button"
+                class="fh-btn fh-btn--ghost"
+                data-action="add-work-window"
+                @click=${() => {
+                  extras.windows.push({ daysOfWeek: [], start: '09:00', end: '18:00' });
+                  onMutate(false);
+                }}
+              >
+                + ${t('d2a.windowAddBtn')}
+              </button>
+            </div>
+          </div>
+          <label class="iter-field">
+            <span class="iter-field-label">${t('d2a.fieldDeadline')}</span>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input
+                class="iter-input"
+                type="datetime-local"
+                name="deadlineLocal"
+                .value=${extras.deadlineLocal}
+                @input=${(e: Event) => {
+                  extras.deadlineLocal = (e.target as HTMLInputElement).value;
+                  onMutate(false);
+                }}
+              />
+              ${extras.deadlineLocal
+                ? html`
+                    <button
+                      type="button"
+                      class="fh-btn fh-btn--ghost"
+                      @click=${() => {
+                        extras.deadlineLocal = '';
+                        onMutate(false);
+                      }}
+                    >
+                      ${t('d2a.deadlineClearBtn')}
+                    </button>
+                  `
+                : ''}
+            </div>
+            <span class="d2a-note">
+              ${t('d2a.fieldDeadlineHint', { tz: extras.timezone.trim() || detectBrowserTimezone() })}
+            </span>
           </label>
           <label class="iter-field">
             <span class="iter-field-label">${t('d2a.fieldMaxTasks')}</span>
