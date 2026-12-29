@@ -1498,8 +1498,10 @@ export class ConversationRegistry {
     model?: string;
     effort?: string;
     queue?: boolean;
-    /** Asked last thing before the message goes in: throws when the topic was closed since the send began. */
+    /** Throws when the topic was closed since the send began. */
     assertOpen?: () => void;
+    /** The same, asked last thing before the message goes in, which it then does under this id. */
+    goesIn?: (messageId: string) => void;
   }): Promise<'started' | 'joined' | 'queued'> {
     const def = findAgent(this.config, opts.agentId);
     if (!def) throw new Error(`no agent "${opts.agentId}" is configured`);
@@ -1513,7 +1515,7 @@ export class ConversationRegistry {
     if (opts.source === 'plugin') {
       return this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, `[plugin:${opts.pluginId}]`, {
         ...(opts.queue ? { queue: true } : {}),
-        onPosted: () => opts.assertOpen?.(),
+        onPosted: (messageId) => opts.goesIn?.(messageId),
         promptText: opts.text,
       });
     }
@@ -1536,9 +1538,15 @@ export class ConversationRegistry {
       timestamp: this.clock.now(),
       immediate: !opts.queue,
     };
+    opts.goesIn?.(msg.messageId);
     if (opts.queue) state.merger.queueBehind(msg);
     else void state.merger.ingest(msg);
     return !busy ? 'started' : joins ? 'joined' : 'queued';
+  }
+
+  /** The messages of a conversation that no turn has been given yet, by their ids. */
+  awaitingMessages(key: ConversationId): ReadonlySet<string> {
+    return new Set(this.conversations.get(key)?.merger.awaiting().map((m) => m.messageId));
   }
 
   /**

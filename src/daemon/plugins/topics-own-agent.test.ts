@@ -114,6 +114,8 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
     onTurnStarted: (id) => held.manager?.onTurnStarted(id),
     onTurnEnded: (id, end) => held.manager?.onTurnEnded(id, end),
     overIn: (id) => held.manager?.overIn(id),
+    onAnsweredApart: (id, messageIds) => held.manager?.onAnsweredApart(id, messageIds),
+    refusesAutomatedTurn: (id) => held.manager?.refusesAutomatedTurn(id),
   }, store);
   const manager = new PluginTopicManager({
     store,
@@ -126,6 +128,7 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
     openManagedTopic: (o) => registry.openManagedTopic(o),
     sendManagedMessage: (o) => registry.sendManagedMessage(o),
     closeManagedSession: (key) => registry.closeManagedSession(key),
+    awaitingMessages: (key) => registry.awaitingMessages(key),
     defectOf: (key) => registry.managedDefect(key),
     mendManagedTopic: (o) => registry.mendManagedTopic(o),
     stopManagedTopic: (key, o) => registry.stopManagedTopic(key, o),
@@ -146,8 +149,10 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
     return (r.topic as { topicId: ConversationId }).topicId;
   };
   const send = (topicId: ConversationId, text: string) => manager.dispatchMessage('p', topicId, { topicId, text });
+  const statusOf = (topicId: ConversationId, turnId: string): string =>
+    (manager.getTurn('p', { topicId, turnId }).turn as { status: string }).status;
   return {
-    cfg, said, registry, manager, store, sessions, versions, ran, asked, ended, posting, tree, work, open, send,
+    statusOf, cfg, said, registry, manager, store, sessions, versions, ran, asked, ended, posting, tree, work, open, send,
     close: (topicId: ConversationId) => manager.closeTopic('p', topicId),
     end: () => {
       manager.dispose();
@@ -279,8 +284,86 @@ describe("a plugin's topic is worked in by its own agent, in its own directory",
       else expect(r.ended.some((e) => e.turnId === turnId && (e.status === 'failed' || times === 1)), `${text} ended`).toBe(true);
       expect(times).toBeLessThanOrEqual(1);
     }
+    await wait(30);
+    for (const id of ids) {
+      const turns = (r.manager as unknown as { turnsByTopic: Map<string, Array<{ turnId: string; status: string }>> }).turnsByTopic.get(id)!;
+      expect(turns.filter((t) => t.status === 'running')).toEqual([]);
+    }
     expect(r.ran.length).toBeGreaterThan(20);
     expect(sent.filter((s) => s.turnId === undefined).length).toBeGreaterThan(5);
+  });
+
+  it('every message has the end of the turn it was in: its own, or the one it went into with others', async () => {
+    const r = start({ turnMs: 50 });
+    const id = await r.open('k');
+    const send = async (text: string): Promise<string> => ((await r.send(id, text)) as { turnId: string }).turnId;
+    const first = await send('first');
+    await wait(15);
+    const [second, third] = [await send('second'), await send('third')];
+    await wait(45);
+    expect(r.ended.map((e) => e.turnId)).toEqual([first]);
+    expect([first, second, third].map((t) => r.statusOf(id, t))).toEqual(['done', 'running', 'running']);
+    await wait(80);
+    expect(r.ran).toHaveLength(2);
+    expect(r.ended.map((e) => e.turnId)).toEqual([first, third]);
+    expect(r.statusOf(id, second)).toBe('done');
+  });
+
+  it('a message that joins the running turn ends with it', async () => {
+    const r = start({ turnMs: 60, steer: async () => 'joined' });
+    const id = await r.open('k');
+    const [a] = [(await r.send(id, 'going')) as { turnId: string }];
+    await wait(20);
+    const b = (await r.send(id, 'joins')) as { turnId: string; status: string };
+    expect(b.status).toBe('joined');
+    await wait(80);
+    expect(r.ran).toHaveLength(1);
+    expect([a.turnId, b.turnId].map((t) => r.statusOf(id, t))).toEqual(['done', 'done']);
+    expect(r.ended).toMatchObject([{ turnId: b.turnId, status: 'done' }]);
+  });
+
+  it('one the agent takes into a turn of its own making is not waited for', async () => {
+    const r = start({ turnMs: 60, steer: async () => 'detached' });
+    const id = await r.open('k');
+    const a = (await r.send(id, 'going')) as { turnId: string };
+    await wait(20);
+    const b = (await r.send(id, 'apart')) as { turnId: string };
+    await wait(10);
+    expect([a.turnId, b.turnId].map((t) => r.statusOf(id, t))).toEqual(['running', 'done']);
+    await wait(80);
+    expect(r.ended.map((e) => e.turnId)).toEqual([b.turnId, a.turnId]);
+  });
+
+  it('one still on its way when the turn before it ends keeps an end of its own', async () => {
+    const r = start({ turnMs: 30 });
+    const id = await r.open('k');
+    const a = (await r.send(id, 'going')) as { turnId: string };
+    await wait(10);
+    r.posting.until = wait(50);
+    const sent = r.send(id, 'slow');
+    await wait(40);
+    expect(r.ended.map((e) => e.turnId)).toEqual([a.turnId]);
+    const b = (await sent) as { turnId: string };
+    await wait(60);
+    expect(r.ended.map((e) => e.turnId)).toEqual([a.turnId, b.turnId]);
+  });
+
+  it('what a pause drops before a turn began for it is told of as stopped, and a topic that is over has nothing running', async () => {
+    const r = start({ mergeWindowMs: 40, turnMs: 40 });
+    const id = await r.open('k');
+    const a = (await r.send(id, 'waiting')) as { turnId: string };
+    r.manager.controlTopic('p', { topicId: id, action: 'pause' } as Parameters<typeof r.manager.controlTopic>[1]);
+    expect(r.ended).toMatchObject([{ turnId: a.turnId, status: 'stopped' }]);
+    r.manager.controlTopic('p', { topicId: id, action: 'resume' } as Parameters<typeof r.manager.controlTopic>[1]);
+    const b = (await r.send(id, 'again')) as { turnId: string };
+    r.manager.pauseAll('p', {} as Parameters<typeof r.manager.pauseAll>[1]);
+    expect(r.ended).toMatchObject([{ turnId: a.turnId }, { turnId: b.turnId, status: 'stopped' }]);
+    r.manager.resumeAll('p', {} as Parameters<typeof r.manager.resumeAll>[1]);
+    const c = (await r.send(id, 'last')) as { turnId: string };
+    r.manager.controlTopic('p', { topicId: id, action: 'terminate' } as Parameters<typeof r.manager.controlTopic>[1]);
+    expect(r.statusOf(id, c.turnId)).toBe('stopped');
+    await wait(60);
+    expect(r.ran).toEqual([]);
   });
 
   it('a topic the plugin gave another agent goes to that one, also for what a person writes there', async () => {

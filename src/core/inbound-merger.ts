@@ -315,6 +315,20 @@ export class InboundMerger {
   }
 
   /**
+   * What waits here for a turn of its own, or for the running one to take it. Not what a `/stop` kept, which waits for
+   * the person, nor what the running turn has.
+   */
+  awaiting(): InboundMessage[] {
+    return [
+      ...this.buffer,
+      ...this.pendingSteer,
+      ...this.queued,
+      ...(this.stopping ? [] : this.offeringMsgs),
+      ...this.solo.flatMap((s) => s.batch),
+    ];
+  }
+
+  /**
    * The next process's half of handOff. Solo turns go behind whatever is already queued here — the
    * turn a restart handed over runs first — and the person's messages wait for the running turn, or
    * start one after the merge window, as they would have.
