@@ -13,6 +13,7 @@ export interface MultiCandidateSetup {
   readonly isolated?: boolean; // each attempt in a directory of its own instead of a worktree
   readonly gitGrant?: {
     readonly targetBranches: readonly string[];
+    readonly branchPrefixes?: readonly string[];
     readonly allowPush: boolean;
     readonly allowCheckoutFastForward?: boolean;
   };
@@ -93,7 +94,12 @@ export async function setupIteration(
     agents: allAgents,
     purposes: ['work', 'review'],
     // Match D1b real startup grant (F5): clean checked-out main fast-forwards directly instead of falling back.
-    git: opts.gitGrant ?? { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
+    git: opts.gitGrant ?? {
+      targetBranches: ['main'],
+      branchPrefixes: ['iter/'],
+      allowPush: false,
+      allowCheckoutFastForward: true,
+    },
   });
 
   const cardsIndexAfterStartup = h.cards().length;

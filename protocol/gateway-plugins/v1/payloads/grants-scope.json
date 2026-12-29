@@ -19,6 +19,7 @@
         },
         "git": {
           "targetBranches": ["main"],
+          "branchPrefixes": ["iter/"],
           "allowCheckoutFastForward": true,
           "allowPush": false
         }
@@ -39,6 +40,7 @@
           },
           "git": {
             "targetBranches": ["main"],
+            "branchPrefixes": ["iter/"],
             "allowCheckoutFastForward": true
           },
           "approvedBy": "human",
@@ -67,6 +69,7 @@
           },
           "git": {
             "targetBranches": ["main"],
+            "branchPrefixes": ["iter/"],
             "allowCheckoutFastForward": true
           },
           "approvedBy": "human",
