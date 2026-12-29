@@ -1,0 +1,503 @@
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { inside } from '../file-reach.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PluginRpcError } from './rpc.js';
+
+export type WorkspaceScopeCommandKind = 'prepare' | 'check' | 'post';
+export type WorkspaceExecKind = WorkspaceScopeCommandKind | 'deploy';
+
+export interface WorkspaceScopeCommands {
+  readonly prepare?: readonly string[];
+  readonly check?: readonly string[];
+  readonly post?: readonly string[];
+}
+
+export interface WorkspaceScopeGrant {
+  readonly grantId: string;
+  readonly pluginId: string;
+  readonly scopeId?: string;
+  readonly host: string;
+  readonly roots: readonly string[];
+  readonly commandHashes: {
+    readonly prepare: readonly string[];
+    readonly check: readonly string[];
+    readonly post: readonly string[];
+  };
+  readonly approvedBy: 'human';
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly revokedAt?: number;
+}
+
+export interface WorkspaceDeployGrant {
+  readonly grantId: string;
+  readonly pluginId: string;
+  readonly host: string;
+  readonly root: string;
+  readonly commandHash: string;
+  readonly approvedBy: 'human';
+  readonly grantedAt: number;
+  readonly revokedAt?: number;
+}
+
+export interface WorkspaceScopeGrantInput {
+  readonly grantId?: string;
+  readonly pluginId: string;
+  readonly scopeId?: string;
+  readonly host: string;
+  readonly roots: readonly string[];
+  readonly commands?: WorkspaceScopeCommands;
+}
+
+export interface WorkspaceDeployGrantInput {
+  readonly grantId?: string;
+  readonly pluginId: string;
+  readonly host: string;
+  readonly root: string;
+  readonly command: string;
+}
+
+interface PersistedGrantsFile {
+  readonly version: 1;
+  readonly scopes: readonly WorkspaceScopeGrant[];
+  readonly deploys: readonly WorkspaceDeployGrant[];
+}
+
+export function hashWorkspaceCommand(command: string): string {
+  return createHash('sha256').update(command, 'utf8').digest('hex');
+}
+
+function hashList(commands: readonly string[] | undefined): readonly string[] {
+  if (!commands || commands.length === 0) return [];
+  return [...new Set(commands.map(hashWorkspaceCommand))];
+}
+
+function uniqueStrings(items: readonly string[]): readonly string[] {
+  return [...new Set(items.filter(Boolean))];
+}
+
+function coversRoot(targetRoot: string, grantRoots: readonly string[], P: typeof path.posix): boolean {
+  return grantRoots.some((r) => inside(targetRoot, r, P));
+}
+
+export class PluginWorkspaceGrantStore {
+  private readonly filePath: string;
+  private readonly clock: () => number;
+  private readonly scopes = new Map<string, WorkspaceScopeGrant>();
+  private readonly deploys = new Map<string, WorkspaceDeployGrant>();
+
+  constructor(opts: { readonly baseDir: string; readonly clock: () => number }) {
+    this.filePath = path.join(opts.baseDir, 'plugin-data', '_workspace', 'grants.json');
+    this.clock = opts.clock;
+    this.loadFromDisk();
+  }
+
+  approveScopeGrant(
+    input: WorkspaceScopeGrantInput,
+    normalizeRoot: (host: string, rawRoot: string) => string
+  ): WorkspaceScopeGrant {
+    const now = this.clock();
+    const grantId = input.grantId ?? `grant_${randomUUID()}`;
+    const existing = this.scopes.get(grantId);
+    const roots = uniqueStrings(input.roots.map((r) => normalizeRoot(input.host, r)));
+    if (roots.length === 0) {
+      throw new Error('approveScopeGrant requires at least one root');
+    }
+    const grant: WorkspaceScopeGrant = {
+      grantId,
+      pluginId: input.pluginId,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      host: input.host,
+      roots,
+      commandHashes: {
+        prepare: hashList(input.commands?.prepare),
+        check: hashList(input.commands?.check),
+        post: hashList(input.commands?.post),
+      },
+      approvedBy: 'human',
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    this.scopes.set(grantId, grant);
+    this.saveToDisk();
+    return grant;
+  }
+
+  /** Human editing commands in UI/config equals immediate approval without an extra prompt. */
+  updateScopeCommandsByHuman(
+    grantId: string,
+    commands: WorkspaceScopeCommands
+  ): WorkspaceScopeGrant {
+    const existing = this.scopes.get(grantId);
+    if (!existing) {
+      throw new Error(`workspace scope grant "${grantId}" not found`);
+    }
+    if (existing.revokedAt !== undefined) {
+      throw new Error(`workspace scope grant "${grantId}" has been revoked`);
+    }
+    const updated: WorkspaceScopeGrant = {
+      ...existing,
+      commandHashes: {
+        prepare:
+          commands.prepare !== undefined
+            ? hashList(commands.prepare)
+            : existing.commandHashes.prepare,
+        check:
+          commands.check !== undefined
+            ? hashList(commands.check)
+            : existing.commandHashes.check,
+        post:
+          commands.post !== undefined
+            ? hashList(commands.post)
+            : existing.commandHashes.post,
+      },
+      updatedAt: this.clock(),
+    };
+    this.scopes.set(grantId, updated);
+    this.saveToDisk();
+    return updated;
+  }
+
+  approveDeployGrant(
+    input: WorkspaceDeployGrantInput,
+    normalizeRoot: (host: string, rawRoot: string) => string
+  ): WorkspaceDeployGrant {
+    const grantId = input.grantId ?? `deploy_${randomUUID()}`;
+    const grant: WorkspaceDeployGrant = {
+      grantId,
+      pluginId: input.pluginId,
+      host: input.host,
+      root: normalizeRoot(input.host, input.root),
+      commandHash: hashWorkspaceCommand(input.command),
+      approvedBy: 'human',
+      grantedAt: this.clock(),
+    };
+    this.deploys.set(grantId, grant);
+    this.saveToDisk();
+    return grant;
+  }
+
+  revokeGrant(grantId: string): boolean {
+    const scope = this.scopes.get(grantId);
+    if (scope) {
+      if (scope.revokedAt === undefined) {
+        this.scopes.set(grantId, { ...scope, revokedAt: this.clock(), updatedAt: this.clock() });
+        this.saveToDisk();
+      }
+      return true;
+    }
+    const deploy = this.deploys.get(grantId);
+    if (deploy) {
+      if (deploy.revokedAt === undefined) {
+        this.deploys.set(grantId, { ...deploy, revokedAt: this.clock() });
+        this.saveToDisk();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  getScopeGrant(grantId: string): WorkspaceScopeGrant | undefined {
+    return this.scopes.get(grantId);
+  }
+
+  listScopeGrants(pluginId?: string): readonly WorkspaceScopeGrant[] {
+    const all = [...this.scopes.values()];
+    return pluginId ? all.filter((g) => g.pluginId === pluginId) : all;
+  }
+
+  addSingleCommandGrant(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly kind: WorkspaceExecKind;
+    readonly command: string;
+  }): { readonly commandHash: string; readonly grantedAt: number } {
+    if (input.kind === 'deploy') {
+      const g = this.approveDeployGrant(
+        { pluginId: input.pluginId, host: input.host, root: input.root, command: input.command },
+        (_h, r) => r
+      );
+      return { commandHash: g.commandHash, grantedAt: g.grantedAt };
+    }
+    const slotId = `single:${input.pluginId}:${input.host}:${input.root}`;
+    const existing = this.scopes.get(slotId);
+    const hash = hashWorkspaceCommand(input.command);
+    const now = this.clock();
+    const base =
+      existing && existing.revokedAt === undefined
+        ? existing.commandHashes
+        : { prepare: [], check: [], post: [] };
+    const nextKindList = uniqueStrings([...base[input.kind], hash]);
+    const grant: WorkspaceScopeGrant = {
+      grantId: slotId,
+      pluginId: input.pluginId,
+      host: input.host,
+      roots: [input.root],
+      commandHashes: {
+        ...base,
+        [input.kind]: nextKindList,
+      },
+      approvedBy: 'human',
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    this.scopes.set(slotId, grant);
+    this.saveToDisk();
+    return { commandHash: hash, grantedAt: now };
+  }
+
+  revokeMatchingCommands(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly kind?: WorkspaceExecKind;
+  }): void {
+    const now = this.clock();
+    let changed = false;
+    if (!input.kind || input.kind === 'deploy') {
+      changed = this.revokeMatchingDeploys(input.pluginId, input.host, input.root, now) || changed;
+    }
+    const scopeKinds = this.scopeKindsToRevoke(input.kind);
+    if (scopeKinds.length > 0) {
+      changed = this.revokeMatchingScopes(input.pluginId, input.host, input.root, scopeKinds, now) || changed;
+    }
+    if (changed) this.saveToDisk();
+  }
+
+  private scopeKindsToRevoke(kind: WorkspaceExecKind | undefined): readonly WorkspaceScopeCommandKind[] {
+    if (!kind) return ['prepare', 'check', 'post'];
+    return kind === 'deploy' ? [] : [kind];
+  }
+
+  private revokeMatchingDeploys(pluginId: string, host: string, root: string, now: number): boolean {
+    let changed = false;
+    for (const [id, d] of this.deploys) {
+      if (d.pluginId === pluginId && d.host === host && d.root === root && d.revokedAt === undefined) {
+        this.deploys.set(id, { ...d, revokedAt: now });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private revokeMatchingScopes(
+    pluginId: string,
+    host: string,
+    root: string,
+    scopeKinds: readonly WorkspaceScopeCommandKind[],
+    now: number
+  ): boolean {
+    let changed = false;
+    for (const [id, s] of this.scopes) {
+      if (s.pluginId !== pluginId || s.host !== host || !s.roots.includes(root)) continue;
+      const nextHashes = {
+        prepare: scopeKinds.includes('prepare') ? [] : s.commandHashes.prepare,
+        check: scopeKinds.includes('check') ? [] : s.commandHashes.check,
+        post: scopeKinds.includes('post') ? [] : s.commandHashes.post,
+      };
+      this.scopes.set(id, { ...s, commandHashes: nextHashes, updatedAt: now });
+      changed = true;
+    }
+    return changed;
+  }
+
+  assertScopeRootAllowed(
+    pluginId: string,
+    host: string,
+    root: string,
+    grantId: string | undefined,
+    P: typeof path.posix
+  ): void {
+    if (!grantId) return;
+    const grant = this.scopes.get(grantId);
+    if (!grant || grant.pluginId !== pluginId || grant.host !== host) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace grant "${grantId}" does not cover this plugin or host`,
+        { reason: 'grant_scope_mismatch', grantId, host, root, holdScope: 'task' }
+      );
+    }
+    if (grant.revokedAt !== undefined) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace grant "${grantId}" has been revoked`,
+        { reason: 'grant_revoked', grantId, holdScope: 'task' }
+      );
+    }
+    if (!coversRoot(root, grant.roots, P)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace root "${root}" is outside approved grant "${grantId}"`,
+        { reason: 'grant_scope_mismatch', grantId, host, root, holdScope: 'task' }
+      );
+    }
+  }
+
+  assertCommandAllowed(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly kind: WorkspaceExecKind;
+    readonly commandHash: string;
+    readonly grantId?: string;
+    readonly P: typeof path.posix;
+  }): void {
+    if (input.kind === 'deploy') {
+      this.assertDeployAllowed(input);
+      return;
+    }
+    if (input.grantId) {
+      this.assertCommandAgainstSpecificGrant({ ...input, kind: input.kind, grantId: input.grantId });
+      return;
+    }
+    this.assertCommandAgainstAnyScopeGrant({ ...input, kind: input.kind });
+  }
+
+  private assertDeployAllowed(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly commandHash: string;
+    readonly grantId?: string;
+    readonly P: typeof path.posix;
+  }): void {
+    let sawDifferentHash = false;
+    let sawRevoked = false;
+    for (const d of this.deploys.values()) {
+      if (d.pluginId !== input.pluginId || d.host !== input.host) continue;
+      if (input.grantId && d.grantId !== input.grantId) continue;
+      if (!inside(input.root, d.root, input.P)) continue;
+      if (d.revokedAt !== undefined) {
+        sawRevoked = true;
+        continue;
+      }
+      if (d.commandHash === input.commandHash) return;
+      sawDifferentHash = true;
+    }
+    if (sawDifferentHash) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'deploy command changed and requires re-approval',
+        { reason: 'command_changed_reapproval_required', kind: 'deploy', commandHash: input.commandHash, holdScope: 'task' }
+      );
+    }
+    if (sawRevoked) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'deploy authorization grant has been revoked',
+        { reason: 'grant_revoked', kind: 'deploy', commandHash: input.commandHash, holdScope: 'task' }
+      );
+    }
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      'deploy commands require a dedicated deploy authorization grant',
+      { reason: 'deploy_grant_required', kind: 'deploy', commandHash: input.commandHash, holdScope: 'task' }
+    );
+  }
+
+  private assertCommandAgainstSpecificGrant(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly kind: WorkspaceScopeCommandKind;
+    readonly commandHash: string;
+    readonly grantId: string;
+    readonly P: typeof path.posix;
+  }): void {
+    this.assertScopeRootAllowed(input.pluginId, input.host, input.root, input.grantId, input.P);
+    const grant = this.scopes.get(input.grantId)!;
+    const allowed = grant.commandHashes[input.kind];
+    if (allowed.includes(input.commandHash)) return;
+    if (allowed.length > 0) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `command changed for "${input.kind}" outside approved grant "${input.grantId}"`,
+        { reason: 'command_changed_reapproval_required', kind: input.kind, commandHash: input.commandHash, grantId: input.grantId, holdScope: 'task' }
+      );
+    }
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      `command is not authorized for "${input.kind}" in grant "${input.grantId}"`,
+      { reason: 'command_not_granted', kind: input.kind, commandHash: input.commandHash, grantId: input.grantId, holdScope: 'task' }
+    );
+  }
+
+  private assertCommandAgainstAnyScopeGrant(input: {
+    readonly pluginId: string;
+    readonly host: string;
+    readonly root: string;
+    readonly kind: WorkspaceScopeCommandKind;
+    readonly commandHash: string;
+    readonly P: typeof path.posix;
+  }): void {
+    let sawApprovedKind = false;
+    let sawRevoked = false;
+    for (const grant of this.scopes.values()) {
+      if (grant.pluginId !== input.pluginId || grant.host !== input.host) continue;
+      if (!coversRoot(input.root, grant.roots, input.P)) continue;
+      if (grant.revokedAt !== undefined) {
+        sawRevoked = true;
+        continue;
+      }
+      const allowed = grant.commandHashes[input.kind];
+      if (allowed.includes(input.commandHash)) return;
+      if (allowed.length > 0) sawApprovedKind = true;
+    }
+    if (sawApprovedKind) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `command changed for "${input.kind}" and requires re-approval`,
+        { reason: 'command_changed_reapproval_required', kind: input.kind, commandHash: input.commandHash, holdScope: 'task' }
+      );
+    }
+    if (sawRevoked) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `workspace grant for "${input.kind}" has been revoked`,
+        { reason: 'grant_revoked', kind: input.kind, commandHash: input.commandHash, holdScope: 'task' }
+      );
+    }
+    throw new PluginRpcError(
+      PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      `command is not authorized for "${input.kind}" in this workspace`,
+      { reason: 'command_not_granted', kind: input.kind, commandHash: input.commandHash, holdScope: 'task' }
+    );
+  }
+
+  private loadFromDisk(): void {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.filePath, 'utf8');
+    } catch {
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<PersistedGrantsFile>;
+      if (parsed.version !== 1) return;
+      for (const s of parsed.scopes ?? []) {
+        if (s?.grantId && s.pluginId && s.host) this.scopes.set(s.grantId, s);
+      }
+      for (const d of parsed.deploys ?? []) {
+        if (d?.grantId && d.pluginId && d.host) this.deploys.set(d.grantId, d);
+      }
+    } catch {
+      // Corrupt grant file fails closed (empty grants) rather than crashing daemon startup.
+    }
+  }
+
+  private saveToDisk(): void {
+    const dir = path.dirname(this.filePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const payload: PersistedGrantsFile = {
+      version: 1,
+      scopes: [...this.scopes.values()],
+      deploys: [...this.deploys.values()],
+    };
+    const tmp = `${this.filePath}.${randomUUID()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.filePath);
+  }
+}
