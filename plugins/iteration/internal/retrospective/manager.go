@@ -250,6 +250,14 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 		return m.recordSkipped(ctx, req.IterationID, triggerKey, triggerKind, "nothing_new", res)
 	}
 
+	if !isHuman {
+		if at, err := m.afterFailures(ctx, req.IterationID); err != nil {
+			return res, err
+		} else if now < at {
+			return m.recordSkipped(ctx, req.IterationID, triggerKey, triggerKind, "failed_recently", res)
+		}
+	}
+
 	// Enforce separate manager daily token cap (never blocks workers).
 	dayKey := m.dayKey(cfg.Timezone)
 	usedTokens, err := m.st.SumDailyUsage(ctx, req.IterationID, domain.UsageScopeManager, dayKey)
@@ -1418,6 +1426,33 @@ func (m *Manager) recordSkipped(
 		})
 	}
 	return res, nil
+}
+
+const (
+	failedRetroRest    = time.Hour
+	failedRetroRestMax = 8 * time.Hour
+)
+
+// afterFailures is when a retrospective may be tried again by itself: the reason for one that failed is still there on
+// the next sweep, and an agent that cannot do it would be asked all night.
+func (m *Manager) afterFailures(ctx context.Context, iterationID string) (int64, error) {
+	runs, err := m.st.ListRetrospectiveRuns(ctx, iterationID, 8)
+	if err != nil {
+		return 0, err
+	}
+	rest := time.Duration(0)
+	for _, r := range runs { // the latest first
+		if r.State != store.RetroRunFailed {
+			break
+		}
+		if rest = min(2*rest, failedRetroRestMax); rest == 0 {
+			rest = failedRetroRest
+		}
+	}
+	if rest == 0 {
+		return 0, nil
+	}
+	return max(runs[0].FinishedAt, runs[0].StartedAt) + rest.Milliseconds(), nil
 }
 
 func (m *Manager) listManagerCandidates(ctx context.Context, iterationID string) ([]domain.RoleCandidate, error) {

@@ -107,6 +107,12 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 			later(rec.NextRetryAt)
 			continue
 		}
+		if ending, err := m.stillEnding(ctx, rec); err != nil {
+			return nil, err
+		} else if ending {
+			res.StillWaiting = append(res.StillWaiting, rec.TaskID)
+			continue
+		}
 		if rec.Stage == store.RecoveryStageLand {
 			due = append(due, dueStart{rec: rec})
 			continue
@@ -252,6 +258,19 @@ func (m *Manager) atWork(ctx context.Context, key string) bool {
 	}
 	task, err := m.store.GetTask(ctx, iterID, taskID)
 	return err == nil && slices.Contains([]domain.TaskStatus{domain.TaskRunning, domain.TaskVerifying, domain.TaskBlocked}, task.Status)
+}
+
+// stillEnding reports whether the try that failed still holds its slot: what follows is on record before the slot is
+// given back. One started now would work in that slot, lose it to the end of the try before, and be started once more.
+func (m *Manager) stillEnding(ctx context.Context, rec store.TaskRecoveryRecord) (bool, error) {
+	if rec.Stage != store.RecoveryStageWork {
+		return false, nil
+	}
+	claim, err := m.store.GetActiveDispatchClaimByTask(ctx, rec.IterationID, rec.TaskID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && claim.AttemptNo > 0 && claim.AttemptNo <= rec.LastAttemptNo, err
 }
 
 // stillWanted reports whether the task is still where the failed stage left it. A person, a rework or a new attempt may
