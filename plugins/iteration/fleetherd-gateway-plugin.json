@@ -18,7 +18,8 @@
       "triggers.manage",
       "services.provide",
       "sessions.actions",
-      "events.subscribe"
+      "events.subscribe",
+      "operations.query"
     ]
   },
   "contributes": {

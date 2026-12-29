@@ -13,6 +13,7 @@ import (
 	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
@@ -42,6 +43,7 @@ type App struct {
 	topics   topicsclient.Client
 	plug     *gatewayplugin.Plugin
 	exec     *execution.Manager
+	recovery *recovery.Manager
 	bgCancel context.CancelFunc
 	initE    error
 }
@@ -149,6 +151,7 @@ func (a *App) closeStorage() error {
 	a.store = nil
 	a.mem = nil
 	a.exec = nil
+	a.recovery = nil
 	a.bgCancel = nil
 	a.mu.Unlock()
 	if cancel != nil {
@@ -186,6 +189,7 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 				gatewayplugin.CapabilityServicesProvide,
 				gatewayplugin.CapabilitySessionsActions,
 				gatewayplugin.CapabilityEventsSubscribe,
+				"operations.query",
 			},
 		},
 		Reader:   a.opts.Stdin,

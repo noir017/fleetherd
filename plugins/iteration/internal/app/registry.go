@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -51,6 +52,7 @@ func registerModules(r *Registry, a *App) {
 	registerC9bModules(r, a)
 	registerC3bModules(r, a)
 	registerC6aModules(r, a)
+	registerC5aModules(r, a)
 }
 
 func (a *App) handleSessionsCall(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -98,15 +100,24 @@ func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any
 			if ev.Type != gatewayplugin.TriggerEventFired {
 				continue
 			}
+			var data gatewayplugin.TriggerFiredEventData
+			if err := json.Unmarshal(ev.Data, &data); err != nil {
+				continue
+			}
+			if strings.HasPrefix(data.Key, "recovery:") {
+				recMgr, rErr := a.RecoveryManager()
+				if rErr == nil {
+					if _, hErr := recMgr.HandleTriggerFired(ctx, data); hErr == nil {
+						processed++
+					}
+				}
+				continue
+			}
 			if schedMgr == nil {
 				schedMgr, err = a.scheduleManager()
 				if err != nil {
 					return nil, err
 				}
-			}
-			var data gatewayplugin.TriggerFiredEventData
-			if err := json.Unmarshal(ev.Data, &data); err != nil {
-				continue
 			}
 			if _, err := schedMgr.HandleTriggerFired(ctx, data); err == nil {
 				processed++
