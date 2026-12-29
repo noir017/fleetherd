@@ -82,6 +82,9 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		Availability:           scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
 		OnTaskAttemptSucceeded: a.onTaskAttemptSucceeded,
 	})
+	if wm, wmErr := a.WorkspaceModeManager(); wmErr == nil {
+		mgr.RegisterGate(wm.BuildSharedDirGate())
+	}
 	return a.setService("c3c.sched", mgr).(*scheduler.Manager), nil
 }
 

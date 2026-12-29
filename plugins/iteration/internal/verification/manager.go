@@ -19,11 +19,18 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
+// WorkspaceContextProvider resolves the actual working directory and (for shared_dir)
+// baseline-vs-current file changes for clean reviewer sessions.
+type WorkspaceContextProvider interface {
+	ResolveVerificationContext(ctx context.Context, iterationID, taskID string, attemptNo int) (workDir string, changesSummary string, err error)
+}
+
 // Dependencies wires storage, gateway topics, artifact verification, and downstream hooks.
 type Dependencies struct {
 	Store       *store.Store
 	Topics      topicsclient.Client
 	Artifacts   *artifacts.Manager
+	Workspace   WorkspaceContextProvider
 	OnCompleted func(ctx context.Context, ev VerificationCompletedEvent)
 }
 
@@ -32,6 +39,7 @@ type Manager struct {
 	store       *store.Store
 	topics      topicsclient.Client
 	artifacts   *artifacts.Manager
+	workspace   WorkspaceContextProvider
 	onCompleted func(ctx context.Context, ev VerificationCompletedEvent)
 
 	mu      sync.Mutex
@@ -43,6 +51,7 @@ func NewManager(deps Dependencies) *Manager {
 		store:       deps.Store,
 		topics:      deps.Topics,
 		artifacts:   deps.Artifacts,
+		workspace:   deps.Workspace,
 		onCompleted: deps.OnCompleted,
 	}
 }
@@ -273,6 +282,17 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		nextVerNo = latest.VerificationNo + 1
 	}
 
+	effectiveCwd := strings.TrimSpace(req.Cwd)
+	workspaceChanges := ""
+	if m.workspace != nil {
+		if resolvedDir, changes, wsErr := m.workspace.ResolveVerificationContext(ctx, req.IterationID, req.TaskID, attemptNo); wsErr == nil {
+			if effectiveCwd == "" && strings.TrimSpace(resolvedDir) != "" {
+				effectiveCwd = strings.TrimSpace(resolvedDir)
+			}
+			workspaceChanges = changes
+		}
+	}
+
 	brief := BuildVerificationBrief(BriefInput{
 		IterationID:          it.ID,
 		IterationTitle:       it.Title,
@@ -285,7 +305,8 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		AcceptanceCriteria:   task.AcceptanceCriteria,
 		AttemptNo:            attemptNo,
 		VerificationNo:       nextVerNo,
-		WorkDir:              strings.TrimSpace(req.Cwd),
+		WorkDir:              effectiveCwd,
+		WorkspaceChanges:     workspaceChanges,
 		Artifacts:            snapshot,
 		ArtifactManifestHash: manifestHash,
 		VerdictToolName:      ExposedSubmitVerificationToolName,
@@ -304,7 +325,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		Model:                reviewer.Model,
 		Thinking:             reviewer.Thinking,
 		Host:                 host,
-		Cwd:                  strings.TrimSpace(req.Cwd),
+		Cwd:                  effectiveCwd,
 		GrantID:              strings.TrimSpace(req.GrantID),
 		ScopeID:              scopeID,
 		Purpose:              purpose,

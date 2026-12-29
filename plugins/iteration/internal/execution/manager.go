@@ -31,6 +31,7 @@ type Dependencies struct {
 	Memory     *itermemory.Manager
 	Artifacts  *artifacts.Manager
 	Worktree   *worktree.Manager
+	Workspace  WorkspacePreparer
 	OnFinished func(ctx context.Context, ev AttemptFinishedEvent)
 }
 
@@ -43,6 +44,7 @@ type Manager struct {
 	memory     *itermemory.Manager
 	artifacts  *artifacts.Manager
 	worktree   *worktree.Manager
+	workspace  WorkspacePreparer
 	onFinished func(ctx context.Context, ev AttemptFinishedEvent)
 
 	// mu serializes per-topic event/receipt/reconcile mutations inside this plugin process.
@@ -57,6 +59,7 @@ func NewManager(deps Dependencies) *Manager {
 		memory:     deps.Memory,
 		artifacts:  deps.Artifacts,
 		worktree:   deps.Worktree,
+		workspace:  deps.Workspace,
 		onFinished: deps.OnFinished,
 	}
 }
@@ -131,7 +134,31 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 
 	cwd := strings.TrimSpace(req.Cwd)
 	worktreeRel := ""
-	if req.UseWorktree {
+	workspaceNotice := ""
+	if m.workspace != nil {
+		prep, prepErr := m.workspace.PrepareAttemptWorkspace(ctx, PrepareWorkspaceInput{
+			IterationID: req.IterationID,
+			TaskID:      req.TaskID,
+			AttemptNo:   attempt.AttemptNo,
+			Host:        host,
+			Cwd:         cwd,
+			RepoRoot:    strings.TrimSpace(req.RepoRoot),
+			BaseRef:     strings.TrimSpace(req.BaseRef),
+			UseWorktree: req.UseWorktree,
+			GrantID:     strings.TrimSpace(req.GrantID),
+			Actor:       actor,
+		})
+		if prepErr != nil {
+			return nil, fmt.Errorf("prepare workspace: %w", prepErr)
+		}
+		if prep != nil {
+			if strings.TrimSpace(prep.Cwd) != "" {
+				cwd = strings.TrimSpace(prep.Cwd)
+			}
+			worktreeRel = prep.WorktreeRel
+			workspaceNotice = prep.PromptNotice
+		}
+	} else if req.UseWorktree {
 		if m.worktree == nil {
 			return nil, fmt.Errorf("%w: worktree manager is unavailable", ErrInvalidInput)
 		}
@@ -198,6 +225,7 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		AcceptanceCriteria: task.AcceptanceCriteria,
 		AttemptNo:          attempt.AttemptNo,
 		WorkDir:            cwd,
+		WorkspaceNotice:    workspaceNotice,
 		PrereqBlock:        prereqBlock,
 		MemoryBlock:        memoryBlock,
 		ResultToolName:     ExposedSubmitResultToolName,
