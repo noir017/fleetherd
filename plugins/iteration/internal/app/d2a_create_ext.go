@@ -476,21 +476,27 @@ func d2aEvaluateCreateDraft(in d2aCreateDraftInput, now time.Time) d2aPreviewRes
 		VerificationMode: verifyMode,
 		NeedsManager:     mgrReq.Required,
 	}); err != nil {
+		addedRoleIssue := false
 		if len(roleCfg.Worker) == 0 {
+			addedRoleIssue = true
 			issues = append(issues, d1bValidationIssue{
 				Field:     "roles.worker",
 				Code:      "worker_required",
 				Message:   "Select at least one worker agent.",
 				MessageZh: "请至少选择 1 个干活的智能体。",
 			})
-		} else if verifyMode != domain.VerifyNone && len(roleCfg.Reviewer) == 0 {
+		}
+		if verifyMode != domain.VerifyNone && len(roleCfg.Reviewer) == 0 {
+			addedRoleIssue = true
 			issues = append(issues, d1bValidationIssue{
 				Field:     "roles.reviewer",
 				Code:      "reviewer_required",
 				Message:   "Select at least one reviewer agent, or switch verification to None.",
 				MessageZh: "当前需要验收，请至少选择 1 个验收智能体，或把验收方式改为「不验」。",
 			})
-		} else if mgrReq.Required && len(roleCfg.Manager) == 0 {
+		}
+		if mgrReq.Required && len(roleCfg.Manager) == 0 {
+			addedRoleIssue = true
 			enReasons := d2aManagerReasonsEn(mgrReq.Reasons)
 			zhReasons := d2aManagerReasonsZh(mgrReq.Reasons)
 			issues = append(issues, d1bValidationIssue{
@@ -499,7 +505,8 @@ func d2aEvaluateCreateDraft(in d2aCreateDraftInput, now time.Time) d2aPreviewRes
 				Message:   fmt.Sprintf("Select a manager agent before starting (required by: %s).", strings.Join(enReasons, ", ")),
 				MessageZh: fmt.Sprintf("当前开启的功能需要主智能体（%s），请先选择至少 1 个主智能体再启动。", strings.Join(zhReasons, "、")),
 			})
-		} else {
+		}
+		if !addedRoleIssue {
 			issues = append(issues, d1bValidationIssue{
 				Field:     "roles",
 				Code:      "roles_invalid",
