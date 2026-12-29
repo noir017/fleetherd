@@ -385,7 +385,7 @@ registerListAction({
     return {
       id: 'new-iteration',
       label: ctx.t('create.newButton'),
-      icon: 'plus',
+      icon: ctx.ui.icon('plus'),
       variant: 'primary',
       onClick: () => ctx.navigate({ page: 'create' }),
     };
@@ -398,6 +398,8 @@ registerPage({
   async mount(ctx: PageContext): Promise<PageHandle> {
     let currentCtx = ctx;
     let disposed = false;
+    const root = document.createElement('div');
+    ctx.container.replaceChildren(root);
 
     const loaded = loadDraft();
     let draft: CreateDraft = loaded.draft;
@@ -1145,7 +1147,7 @@ registerPage({
             </section>
           </div>
         `,
-        currentCtx.container,
+        root,
       );
     };
 
