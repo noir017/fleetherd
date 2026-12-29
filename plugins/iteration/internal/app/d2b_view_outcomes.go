@@ -932,7 +932,7 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 		} else if isDir {
 			return buildDirectoryPreviewResponse(art, host, targetRel, subPath, entries), nil
 		}
-		snap, snapErr := artifacts.OpenGitSnapshot(ctx, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
+		snap, snapErr := artifacts.OpenGitSnapshot(ctx, st, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
 		if snapErr != nil {
 			return map[string]any{
 				"refId":    art.RefID,
@@ -1519,7 +1519,7 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 	readPath := targetRel
 	if art.LandedCommit != "" {
 		var snapErr error
-		snap, snapErr = artifacts.OpenGitSnapshot(ctx, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
+		snap, snapErr = artifacts.OpenGitSnapshot(ctx, st, ws, opened.WorkspaceRef, host, grantID, art.LandedCommit)
 		if snapErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("artifact_missing: %v", snapErr), nil)
 		}

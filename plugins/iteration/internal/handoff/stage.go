@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	// DefaultStageMaxFileBytes is the single-file staging cap (2 MiB). Larger files are listed in MANIFEST.md with a readable path.
-	DefaultStageMaxFileBytes = 2 * 1024 * 1024
+	// DefaultStageMaxFileBytes is the single-file staging cap: what can be copied at all. Larger files are listed in
+	// MANIFEST.md with a readable path.
+	DefaultStageMaxFileBytes = workspaceclient.MaxFileBytes
 	// DefaultStageMaxTotalBytes is the total staged bytes cap per task attempt (10 MiB).
 	DefaultStageMaxTotalBytes = 10 * 1024 * 1024
 	maxStageDirEntries        = 2000
@@ -55,7 +56,7 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 	}
 	workDir := strings.TrimSpace(req.WorkDir)
 	maxFileBytes := req.MaxFileBytes
-	if maxFileBytes <= 0 {
+	if maxFileBytes <= 0 || maxFileBytes > workspaceclient.MaxFileBytes {
 		maxFileBytes = DefaultStageMaxFileBytes
 	}
 	maxTotalBytes := req.MaxTotalBytes
@@ -202,13 +203,16 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 				Host:         openedDst.Host,
 				Path:         depDir,
 			}); mkErr == nil {
-				_, _ = fc.WriteFile(ctx, gatewayplugin.WorkspaceWriteFileParams{
+				if _, wErr := fc.WriteFile(ctx, gatewayplugin.WorkspaceWriteFileParams{
 					WorkspaceRef: openedDst.WorkspaceRef,
 					Host:         openedDst.Host,
 					Path:         manifestRel,
 					Content:      strings.Join(manifestLines, "\n") + "\n",
 					Encoding:     "utf8",
-				})
+					Expect:       gatewayplugin.WorkspaceWriteExpect{Force: true},
+				}); wErr != nil {
+					out.Warnings = append(out.Warnings, fmt.Sprintf("stage %s: %v", manifestRel, wErr))
+				}
 			}
 			stagedAny = true
 		}
@@ -308,7 +312,7 @@ func (m *Manager) stageSingleFile(
 
 	readPath := art.RelPath
 	if art.LandedCommit != "" {
-		snap, sErr := artifacts.OpenGitSnapshot(ctx, m.ws, openedSrc.WorkspaceRef, openedSrc.Host, grantID, art.LandedCommit)
+		snap, sErr := artifacts.OpenGitSnapshot(ctx, m.store, m.ws, openedSrc.WorkspaceRef, openedSrc.Host, grantID, art.LandedCommit)
 		if sErr != nil {
 			return 0, false, 0, sErr
 		}
@@ -336,16 +340,12 @@ func (m *Manager) stageSingleFile(
 		WorkspaceRef: openedSrc.WorkspaceRef,
 		Host:         openedSrc.Host,
 		Path:         readPath,
-		MaxBytes:     int(maxFileBytes) + 1,
+		MaxBytes:     int(maxFileBytes),
 		Encoding:     "base64",
 	})
 	if err != nil {
 		return 0, false, sizeBytes, err
 	}
-	if rf.Size > maxFileBytes {
-		return 0, true, sizeBytes, nil
-	}
-
 	if err := writeStagedFile(ctx, fc, openedDst, dstRel, rf); err != nil {
 		return 0, false, sizeBytes, err
 	}
@@ -369,7 +369,7 @@ func (m *Manager) stageDirectory(
 
 	srcRoot := art.RelPath
 	if art.LandedCommit != "" {
-		snap, sErr := artifacts.OpenGitSnapshot(ctx, m.ws, openedSrc.WorkspaceRef, openedSrc.Host, grantID, art.LandedCommit)
+		snap, sErr := artifacts.OpenGitSnapshot(ctx, m.store, m.ws, openedSrc.WorkspaceRef, openedSrc.Host, grantID, art.LandedCommit)
 		if sErr != nil {
 			return 0, 0, nil, sErr
 		}
@@ -400,10 +400,10 @@ func (m *Manager) stageDirectory(
 			WorkspaceRef: openedSrc.WorkspaceRef,
 			Host:         openedSrc.Host,
 			Path:         srcPath,
-			MaxBytes:     int(maxFileBytes) + 1,
+			MaxBytes:     int(maxFileBytes),
 			Encoding:     "base64",
 		})
-		if rErr != nil || rf.Size > maxFileBytes {
+		if rErr != nil {
 			oversizedFiles = append(oversizedFiles, fmt.Sprintf("%s (%d bytes)", path.Join(art.RelPath, sub), sz))
 			continue
 		}
@@ -445,6 +445,7 @@ func writeStagedFile(
 		Path:         dstRel,
 		Content:      content,
 		Encoding:     enc,
+		Expect:       gatewayplugin.WorkspaceWriteExpect{Force: true},
 	})
 	return err
 }

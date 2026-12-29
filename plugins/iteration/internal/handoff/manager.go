@@ -615,7 +615,7 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 
 		readPath := art.RelPath
 		if art.LandedCommit != "" {
-			snap, err := artifacts.OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
+			snap, err := artifacts.OpenGitSnapshot(ctx, m.store, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
 			if err != nil {
 				return ReadArtifactResult{}, fmt.Errorf("%w: %w: %v", ErrStaleHandoff, ErrArtifactMissing, err)
 			}
@@ -681,7 +681,7 @@ func (m *Manager) ReadArtifact(ctx context.Context, req ReadArtifactRequest) (Re
 		targetRel := path.Join(art.RelPath, sub)
 		readPath := targetRel
 		if art.LandedCommit != "" {
-			snap, err := artifacts.OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
+			snap, err := artifacts.OpenGitSnapshot(ctx, m.store, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
 			if err != nil {
 				return ReadArtifactResult{}, fmt.Errorf("%w: %w: %v", ErrStaleHandoff, ErrArtifactMissing, err)
 			}

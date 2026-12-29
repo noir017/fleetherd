@@ -515,12 +515,8 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
     // Mark I1 and I2 accepted and wake downstream I3: I3 receives prereq refs by refId.
     h.setTaskStatus(iterationId, 'I1', 'accepted');
     h.setTaskStatus(iterationId, 'I2', 'accepted');
-    const wakeDownstream = await h.callIteration<WakeResultView>('iteration.scheduler.wake', {
-      iterationId,
-      reason: 'prereqs_accepted',
-    });
-    expect(wakeDownstream.dispatched).toHaveLength(1);
-    expect(wakeDownstream.dispatched?.[0]?.claim.taskId).toBe('I3');
+    // The plugin's own sweep may get there first.
+    await h.callIteration('iteration.scheduler.wake', { iterationId, reason: 'prereqs_accepted' });
 
     await waitFor(
       async () => {
@@ -646,6 +642,8 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
   });
 
   it('I27 C8c non-git isolated_dir: accepting N1 preserves deliverables, cleans temp dir, and auto-dispatches downstream N2 to completion', async () => {
+    const outline = '# Outline\nSection A\n';
+    const model = 'm'.repeat(600 * 1024); // more than the gateway reads or writes at once
     const h = await bootHarness({
       agents: ['worker-a'],
       initialScenario: {
@@ -657,8 +655,11 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
               type: 'submit_result',
               status: 'succeeded',
               summary: 'N1 drafted outline',
-              writeFiles: { 'outputs/outline.md': '# Outline\nSection A\n' },
-              artifacts: [{ kind: 'file', title: 'Outline', relPath: 'outputs/outline.md' }],
+              writeFiles: { 'outputs/outline.md': outline, 'outputs/model.txt': model },
+              artifacts: [
+                { kind: 'file', title: 'Outline', relPath: 'outputs/outline.md' },
+                { kind: 'file', title: 'Model', relPath: 'outputs/model.txt' },
+              ],
             },
           },
           {
@@ -668,7 +669,7 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
               type: 'submit_result',
               status: 'succeeded',
               summary: 'N2 wrote chapter from N1 outline',
-              writeFiles: { 'outputs/chapter.md': '# Chapter 1\nBuilt from N1 outline\n' },
+              copyFiles: { 'outputs/chapter.md': '.fleetherd-iter/inputs/N1/outputs/outline.md' },
               artifacts: [{ kind: 'file', title: 'Chapter 1', relPath: 'outputs/chapter.md' }],
             },
           },
@@ -723,7 +724,11 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
 
     const ws1 = await h.callIteration<WorkspaceRecordView>('iteration.workspace.get', { iterationId, taskId: 'N1', attemptNo: 1 });
     const n1Arts = await h.callIteration<{ artifacts: readonly ArtifactRecordView[] }>('iteration.artifact.list', { iterationId, taskId: 'N1' });
-    expect(n1Arts.artifacts).toHaveLength(1);
+    expect(n1Arts.artifacts).toHaveLength(2);
+
+    // Access taken back and given again in between: the directory was prepared under the grant that is gone.
+    expect(h.daemon().gatewayPlugins()!.scopeGrants().revokeByHuman(grant.grantId)).toBe(true);
+    await h.approveScopeGrantByClick({ scopeId: iterationId, roots: [h.workDir], agents: ['worker-a'], purposes: ['work'] });
 
     // Human accepts N1 -> C8c preserves deliverable, cleans temp dir, and auto-wakes N2 (no manual wake).
     const accepted = await h.callIteration<{ record: { status: string }; wokeScheduler?: boolean }>('iteration.acceptance.human.accept', {
@@ -738,13 +743,14 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
 
     const landingRun = await h.callIteration<NonGitLandingRunView>('iteration.nongit.landing.get', { iterationId, taskId: 'N1', attemptNo: 1 });
     expect(landingRun.status).toBe('landed');
-    expect(landingRun.preservedCount).toBe(1);
+    expect(landingRun.preservedCount).toBe(2);
     expect(landingRun.cleanedIsolated).toBe(true);
     expect(fs.existsSync(ws1.workDirAbs)).toBe(false);
 
-    const n1Verified = await h.callIteration<ArtifactVerifyView>('iteration.artifact.verify', { iterationId, refId: n1Arts.artifacts[0]?.refId });
-    expect(n1Verified.status).toBe('verified');
-    expect(n1Verified.needsRepair).toBe(false);
+    for (const { refId } of n1Arts.artifacts) {
+      const verified = await h.callIteration<ArtifactVerifyView>('iteration.artifact.verify', { iterationId, refId });
+      expect(verified).toMatchObject({ status: 'verified', needsRepair: false });
+    }
 
     // Downstream N2 auto-dispatches and produces its own deliverable in a separate isolated dir.
     await waitForTaskSucceeded(h, iterationId, 'N2', 'N2 auto-dispatched and succeeded after N1 accept');
@@ -754,11 +760,16 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
     const n2Prompt = h.readTrace().find(
       (e) => e.event === 'prompt_received' && String(e.prompt ?? '').includes('Task: N2')
     );
-    expect(String(n2Prompt?.prompt ?? '')).toContain(n1Arts.artifacts[0]?.refId ?? '');
+    const brief = String(n2Prompt?.prompt ?? '');
+    for (const { refId } of n1Arts.artifacts) expect(brief).toContain(refId);
+    const kept = /\S+\/outputs\/model\.txt/.exec(brief.replaceAll(/[`'"()=,]/g, ' '))?.[0] ?? '';
+    expect(fs.readFileSync(kept, 'utf8').length).toBe(model.length);
 
     const n2Arts = await h.callIteration<{ artifacts: readonly ArtifactRecordView[] }>('iteration.artifact.list', { iterationId, taskId: 'N2' });
     expect(n2Arts.artifacts).toHaveLength(1);
     const n2Verified = await h.callIteration<ArtifactVerifyView>('iteration.artifact.verify', { iterationId, refId: n2Arts.artifacts[0]?.refId });
     expect(n2Verified.status).toBe('verified');
+    const chapter = path.join(ws2.workDirAbs, 'outputs/chapter.md');
+    expect(fs.readFileSync(chapter, 'utf8')).toBe(outline);
   });
 });

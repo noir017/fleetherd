@@ -105,7 +105,8 @@ func (s *Store) ResolveIterationGrant(
 }
 
 // SyncIterationGrantID writes an approved startup scope grant ID back across all
-// iteration config tables that exist for iterationID (dispatch, manager, landing).
+// iteration config tables that exist for iterationID (dispatch, manager, landing), and
+// into what it has under way: a directory or a landing is still to be opened with it.
 func (s *Store) SyncIterationGrantID(ctx context.Context, iterationID, grantID, scopeID string) error {
 	iterID := strings.TrimSpace(iterationID)
 	gid := strings.TrimSpace(grantID)
@@ -134,6 +135,14 @@ func (s *Store) SyncIterationGrantID(ctx context.Context, iterationID, grantID, 
 			{
 				sql:  `UPDATE landing_configs SET grant_id = ?, updated_at = ? WHERE iteration_id = ?`,
 				args: []any{gid, now, iterID},
+			},
+			{
+				sql:  `UPDATE task_workspaces SET grant_id = ? WHERE iteration_id = ?`,
+				args: []any{gid, iterID},
+			},
+			{
+				sql:  `UPDATE landing_runs SET grant_id = ? WHERE iteration_id = ?`,
+				args: []any{gid, iterID},
 			},
 		} {
 			res, err := tx.ExecContext(ctx, q.sql, q.args...)

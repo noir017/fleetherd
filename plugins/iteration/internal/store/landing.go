@@ -367,6 +367,29 @@ func (s *Store) ListLandingRuns(ctx context.Context, iterationID, taskID string,
 	return out, rows.Err()
 }
 
+// LandedRepo is a repository something was landed in.
+type LandedRepo struct{ Host, Root string }
+
+// ListLandedRepos lists the repositories landings since then were about.
+func (s *Store) ListLandedRepos(ctx context.Context, sinceMs int64) ([]LandedRepo, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT CASE WHEN host = '' THEN 'local' ELSE host END, repo_root
+		FROM landing_runs WHERE updated_at >= ? AND repo_root <> '' ORDER BY 1, 2`, sinceMs)
+	if err != nil {
+		return nil, fmt.Errorf("list landed repositories: %w", err)
+	}
+	defer rows.Close()
+	var out []LandedRepo
+	for rows.Next() {
+		var r LandedRepo
+		if err := rows.Scan(&r.Host, &r.Root); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ListIncompleteLandingRuns returns runs that were interrupted before reaching a terminal state
 // or still have an uncleaned merge worktree on disk.
 func (s *Store) ListIncompleteLandingRuns(ctx context.Context) ([]LandingRun, error) {

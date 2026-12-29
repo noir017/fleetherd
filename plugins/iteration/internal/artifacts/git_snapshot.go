@@ -3,7 +3,9 @@ package artifacts
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -17,7 +19,19 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
-const readWorktreePrefix = ".worktrees/iter-read-"
+const (
+	readWorktreeDir    = ".worktrees"
+	readWorktreePrefix = "iter-read-"
+)
+
+// startedAt tells the snapshots of this process from those a process before it left behind.
+var startedAt = time.Now()
+
+// snapshotOwner is the part of a snapshot's name that says whose it is: another gateway may work in the same repository.
+func snapshotOwner(st *store.Store) string {
+	sum := sha256.Sum256([]byte(st.DataDir()))
+	return hex.EncodeToString(sum[:4])
+}
 
 // GitSnapshot is a temporary detached git worktree inside a repository workspace
 // used to stat, hash, preview, or stream arbitrary (including large/binary) files
@@ -32,9 +46,11 @@ type GitSnapshot struct {
 }
 
 // OpenGitSnapshot checks out commitSHA into a unique temporary detached worktree
-// under .worktrees/iter-read-<hex>. Caller must call Close when finished.
+// under .worktrees/iter-read-<owner>-<ms>-<hex>. Caller must call Close when finished; DropStaleSnapshots
+// removes those that never were.
 func OpenGitSnapshot(
 	ctx context.Context,
+	st *store.Store,
 	ws workspaceclient.Client,
 	workspaceRef, host, grantID, commitSHA string,
 ) (*GitSnapshot, error) {
@@ -42,11 +58,11 @@ func OpenGitSnapshot(
 	if commitSHA == "" {
 		return nil, fmt.Errorf("%w: landed commit is required", ErrInvalidArtifact)
 	}
-	var buf [8]byte
+	var buf [4]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		return nil, fmt.Errorf("generate snapshot id: %w", err)
 	}
-	wtRel := readWorktreePrefix + hex.EncodeToString(buf[:])
+	wtRel := path.Join(readWorktreeDir, fmt.Sprintf("%s%s-%d-%s", readWorktreePrefix, snapshotOwner(st), time.Now().UnixMilli(), hex.EncodeToString(buf[:])))
 	res, err := ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 		WorkspaceRef: workspaceRef,
 		Host:         host,
@@ -101,6 +117,48 @@ func (s *GitSnapshot) Close(ctx context.Context) {
 		GrantID:      s.grantID,
 		Args:         []string{"worktree", "prune"},
 	})
+}
+
+// DropStaleSnapshots removes the snapshots a process before this one had open when it was killed, in every repository
+// something has landed in lately.
+func (m *Manager) DropStaleSnapshots(ctx context.Context) error {
+	repos, err := m.store.ListLandedRepos(ctx, startedAt.AddDate(0, 0, -7).UnixMilli())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, repo := range repos {
+		if err := m.dropStaleSnapshotsIn(ctx, repo); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", repo.Root, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) dropStaleSnapshotsIn(ctx context.Context, repo store.LandedRepo) error {
+	opened, cleanup, err := m.openWorkspace(ctx, repo.Host, repo.Root)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	st, err := m.ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host, Path: readWorktreeDir})
+	if err != nil || !st.Exists {
+		return err
+	}
+	listed, err := m.ws.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host, Path: readWorktreeDir})
+	if err != nil {
+		return err
+	}
+	mine := readWorktreePrefix + snapshotOwner(m.store) + "-"
+	for _, e := range listed.Entries {
+		rest, ok := strings.CutPrefix(e.Name, mine)
+		at, _, _ := strings.Cut(rest, "-")
+		if ms, err := strconv.ParseInt(at, 10, 64); !ok || err != nil || ms >= startedAt.UnixMilli() {
+			continue
+		}
+		(&GitSnapshot{ws: m.ws, workspaceRef: opened.WorkspaceRef, host: opened.Host, worktreeRel: path.Join(readWorktreeDir, e.Name)}).Close(ctx)
+	}
+	return nil
 }
 
 // ResolveGitObject resolves <commitSHA>:<relPath> (or <commitSHA> when relPath is empty)
@@ -311,7 +369,7 @@ func (m *Manager) inspectGitBackedArtifact(ctx context.Context, art store.TaskAr
 			return store.ArtifactStatusVerified, "", nil
 		}
 		// Fallback when LandedObjectID is unset: verify exact SHA-256 via detached snapshot.
-		snap, err := OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
+		snap, err := OpenGitSnapshot(ctx, m.store, m.ws, opened.WorkspaceRef, opened.Host, "", art.LandedCommit)
 		if err != nil {
 			return store.ArtifactStatusMissing, fmt.Sprintf("open git snapshot: %v", err), nil
 		}
@@ -578,7 +636,7 @@ func (m *Manager) tryRepointArtifactInRepo(
 			}
 			snap, exists := snapshots[commit]
 			if !exists {
-				snap, err = OpenGitSnapshot(ctx, m.ws, opened.WorkspaceRef, opened.Host, grantID, commit)
+				snap, err = OpenGitSnapshot(ctx, m.store, m.ws, opened.WorkspaceRef, opened.Host, grantID, commit)
 				if err != nil {
 					continue
 				}

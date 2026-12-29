@@ -76,26 +76,28 @@ func EnsureGitInfoExclude(
 	}
 
 	existing := ""
+	expect := gatewayplugin.WorkspaceWriteExpect{Missing: true}
 	excludeStat, statErr := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{
 		WorkspaceRef: opened.WorkspaceRef,
 		Host:         opened.Host,
 		Path:         ".git/info/exclude",
 	})
 	if statErr == nil && excludeStat.Exists && (excludeStat.Dir == nil || !*excludeStat.Dir) {
-		if rf, rErr := fc.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
+		rf, err := fc.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
 			WorkspaceRef: opened.WorkspaceRef,
 			Host:         opened.Host,
 			Path:         ".git/info/exclude",
-			MaxBytes:     256 * 1024,
-			Encoding:     "utf8",
-		}); rErr == nil {
-			existing = rf.Content
-			if rf.Encoding == "base64" {
-				if raw, decErr := base64.StdEncoding.DecodeString(rf.Content); decErr == nil {
-					existing = string(raw)
-				}
-			}
+			Encoding:     "base64",
+		})
+		if err != nil {
+			return err
 		}
+		raw, err := base64.StdEncoding.DecodeString(rf.Content)
+		if err != nil {
+			return err
+		}
+		existing = string(raw)
+		expect = gatewayplugin.WorkspaceWriteExpect{SHA256: rf.SHA256}
 	}
 
 	lines := make(map[string]struct{})
@@ -133,6 +135,7 @@ func EnsureGitInfoExclude(
 		Path:         ".git/info/exclude",
 		Content:      b.String(),
 		Encoding:     "utf8",
+		Expect:       expect,
 	})
 	return err
 }

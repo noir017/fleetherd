@@ -102,6 +102,9 @@ func (a *App) recoverLandings() {
 		_, err = mgr.Recover(ctx)
 		a.logSweepError("landings", err)
 		a.reclaimLanded()
+		if arts, err := a.artifactManager(); err == nil {
+			a.logSweepError("snapshots", arts.DropStaleSnapshots(ctx))
+		}
 	})
 }
 

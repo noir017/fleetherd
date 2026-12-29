@@ -13,6 +13,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
@@ -25,6 +26,9 @@ func newLocalFileOpsWorkspace() *localFileOpsWorkspace {
 }
 
 func (c *localFileOpsWorkspace) WriteFile(_ context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error) {
+	if err := workspaceclient.CheckWrite(params); err != nil {
+		return gatewayplugin.WorkspaceWriteFileResult{}, err
+	}
 	abs := filepath.Join(c.roots[params.WorkspaceRef], filepath.FromSlash(params.Path))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return gatewayplugin.WorkspaceWriteFileResult{}, err

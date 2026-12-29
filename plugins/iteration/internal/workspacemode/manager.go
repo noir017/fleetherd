@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path"
 	"path/filepath"
 	"strings"
@@ -387,14 +388,17 @@ func (m *Manager) prepareIsolatedDir(
 	}); err != nil {
 		return nil, fmt.Errorf("mkdirp isolated_dir %q: %w", workDirRel, err)
 	}
-	restored := 0
+	restored, tooLarge := 0, []string(nil)
 	if before != nil && !kept {
-		if restored, err = m.restoreDeliverables(ctx, fc, *before, opened.WorkspaceRef, workDirRel, strings.TrimSpace(in.GrantID)); err != nil {
+		if restored, tooLarge, err = m.restoreDeliverables(ctx, fc, *before, opened, workDirRel); err != nil {
 			return nil, err
 		}
 	}
 
 	resolvedBase := store.NormalizeWorkspaceRoot(opened.Root)
+	if err := worktree.EnsureGitInfoExclude(ctx, m.ws, opened.Host, resolvedBase, in.GrantID, worktree.DefaultGitExcludePatterns...); err != nil {
+		log.Printf("[iteration] keep %s out of git status: %v", isolatedRootRel, err)
+	}
 	var workDirAbs string
 	if opened.Host == "local" {
 		workDirAbs = store.NormalizeWorkspaceRoot(filepath.Join(resolvedBase, filepath.FromSlash(workDirRel)))
@@ -411,6 +415,9 @@ func (m *Manager) prepareIsolatedDir(
 		notice += fmt.Sprintf(" It is the directory of attempt #%d, with everything that was left in it: look at what is there and go on from it.", before.AttemptNo)
 	case before != nil:
 		notice += fmt.Sprintf(" It is new: the directory of attempt #%d is gone. %d of the deliverables that were kept from it are in here again.", before.AttemptNo, restored)
+		if len(tooLarge) > 0 {
+			notice += fmt.Sprintf(" Too large to be copied, read them where they are kept: %s.", strings.Join(tooLarge, ", "))
+		}
 	}
 
 	saved, err := m.store.UpsertTaskWorkspace(ctx, store.TaskWorkspace{

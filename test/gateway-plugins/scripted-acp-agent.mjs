@@ -439,6 +439,10 @@ async function executeAction(msgId, sessionId, session, turn, action, cancelStat
 
   if (type === 'submit_result') {
     writeWorkspaceFiles(session.cwd, action.writeFiles);
+    for (const [to, from] of Object.entries(action.copyFiles ?? {})) {
+      fs.mkdirSync(path.dirname(path.resolve(session.cwd, to)), { recursive: true });
+      fs.copyFileSync(path.resolve(session.cwd, from), path.resolve(session.cwd, to));
+    }
     if (action.gitCommitMessage) {
       commitWorkspaceChanges(session.cwd, String(action.gitCommitMessage));
     }

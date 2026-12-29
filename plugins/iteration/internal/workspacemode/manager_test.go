@@ -20,6 +20,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
 // localFileOpsClient implements workspaceclient.FileOpsClient against real local temp directories.
@@ -138,6 +139,9 @@ func (c *localFileOpsClient) ReadFile(_ context.Context, params gatewayplugin.Wo
 	if err != nil {
 		return gatewayplugin.WorkspaceReadFileResult{}, err
 	}
+	if err := workspaceclient.CheckRead(params, len(raw)); err != nil {
+		return gatewayplugin.WorkspaceReadFileResult{}, err
+	}
 	info, err := os.Stat(p)
 	if err != nil {
 		return gatewayplugin.WorkspaceReadFileResult{}, err
@@ -161,6 +165,9 @@ func (c *localFileOpsClient) ReadFile(_ context.Context, params gatewayplugin.Wo
 }
 
 func (c *localFileOpsClient) WriteFile(_ context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error) {
+	if err := workspaceclient.CheckWrite(params); err != nil {
+		return gatewayplugin.WorkspaceWriteFileResult{}, err
+	}
 	p, err := c.resolve(params.WorkspaceRef, params.Path)
 	if err != nil {
 		return gatewayplugin.WorkspaceWriteFileResult{}, err

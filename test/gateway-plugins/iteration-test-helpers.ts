@@ -77,6 +77,8 @@ export type ScriptedAction =
       readonly errorMessage?: string;
       readonly receiptId?: string;
       readonly writeFiles?: Readonly<Record<string, string>>;
+      /** New file by the one it is a copy of, both from the working directory. */
+      readonly copyFiles?: Readonly<Record<string, string>>;
       readonly gitCommitMessage?: string;
       readonly toolName?: string;
       readonly toolArgs?: Readonly<Record<string, unknown>>;
