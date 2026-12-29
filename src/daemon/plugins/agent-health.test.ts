@@ -163,6 +163,7 @@ describe('PluginAgentHealthService & agents.health capability (G1)', () => {
     // local-a: no quota reading yet -> quotaStatus: 'unknown', never fabricated as 0 or 1.
     expect(byId.get('local-a')).toEqual({
       agentId: 'local-a',
+      host: 'local',
       hostStatus: 'local',
       hostOnline: true,
       availability: 'available',
@@ -175,6 +176,7 @@ describe('PluginAgentHealthService & agents.health capability (G1)', () => {
     const remoteARecord = byId.get('remote-a');
     expect(remoteARecord).toEqual({
       agentId: 'remote-a',
+      host: 'node-a',
       hostStatus: 'online',
       hostOnline: true,
       availability: 'unavailable',
@@ -192,6 +194,7 @@ describe('PluginAgentHealthService & agents.health capability (G1)', () => {
     // remote-b: host offline -> unavailable with host_offline.
     expect(byId.get('remote-b')).toEqual({
       agentId: 'remote-b',
+      host: 'node-b',
       hostStatus: 'offline',
       hostOnline: false,
       availability: 'unavailable',
@@ -204,6 +207,7 @@ describe('PluginAgentHealthService & agents.health capability (G1)', () => {
     // remote-c: unconfigured host -> hostStatus unknown, availability unknown, no booleans guessed.
     expect(byId.get('remote-c')).toEqual({
       agentId: 'remote-c',
+      host: 'node-missing',
       hostStatus: 'unknown',
       availability: 'unknown',
       coolingDown: false,

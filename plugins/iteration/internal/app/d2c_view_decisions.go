@@ -41,6 +41,7 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
+	allItems = append(allItems, a.listGrantReauthDecisions(ctx, st, strings.TrimSpace(p.IterationID))...)
 
 	countsByKind := map[string]int{
 		"all":          len(allItems),
@@ -50,6 +51,7 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 		"blocked":      0,
 		"suggestion":   0,
 		"landing_hold": 0,
+		"grant_reauth": 0,
 	}
 	iterSeen := make(map[string]string)
 	for _, it := range allItems {

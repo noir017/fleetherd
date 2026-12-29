@@ -70,7 +70,7 @@ registerMessages('board', {
 
     limitWaitingGrantTitle: 'Waiting for authorization',
     limitWaitingGrantBody: 'No active startup authorization yet. Waiting for authorization before dispatching tasks.',
-    limitWaitingGrantRevokedBody: 'Startup authorization was revoked. Running tasks will finish normally, and no new tasks will start until re-authorized.',
+    limitWaitingGrantRevokedBody: 'Startup authorization was revoked. Running tasks will finish normally; click "Re-authorize startup scope" in the Authorization tab or Needs Decision to resume.',
     limitResumeGrant: 'Tasks will start automatically once authorized.',
     limitPausedSchedulingTitle: 'Scheduling paused',
     limitPausedSchedulingBody: 'No new tasks will start. Running tasks will finish normally.',
@@ -246,7 +246,7 @@ registerMessages('board', {
 
     limitWaitingGrantTitle: '等待授权',
     limitWaitingGrantBody: '尚未完成启动授权，当前暂不派发任务，授权后会自动开始。',
-    limitWaitingGrantRevokedBody: '启动授权已收回。正在做的任务会继续完成，重新授权前不会派发新任务。',
+    limitWaitingGrantRevokedBody: '启动授权已收回。正在做的任务会继续完成，可在「授权」页或「等我定」点击「重新启动授权」恢复。',
     limitResumeGrant: '完成授权后会自动开始派发。',
     limitPausedSchedulingTitle: '已暂停调度',
     limitPausedSchedulingBody: '不再派发新任务，正在运行的任务会继续做完。',

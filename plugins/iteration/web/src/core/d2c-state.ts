@@ -139,7 +139,8 @@ export type DecisionKind =
   | 'permission'
   | 'blocked'
   | 'suggestion'
-  | 'landing_hold';
+  | 'landing_hold'
+  | 'grant_reauth';
 
 export interface PendingDecisionItem {
   readonly id: string;
@@ -184,6 +185,7 @@ export const DECISION_KINDS: readonly ('all' | DecisionKind)[] = [
   'blocked',
   'suggestion',
   'landing_hold',
+  'grant_reauth',
 ];
 
 export const COLLAB_LEVELS: readonly CollabLevel[] = ['observe', 'assist', 'manage', 'none'];

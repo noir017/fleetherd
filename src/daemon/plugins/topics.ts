@@ -265,7 +265,7 @@ export interface PluginTopicManagerDeps {
   readonly isPluginReady: (pluginId: string) => boolean;
   readonly platforms: ReadonlyMap<string, PlatformAdapter>;
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
-  readonly defaultPlatform?: () => { platform: string; channel: string } | undefined;
+  readonly defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   readonly conversationKeyForMessage: (msg: InboundMessage) => ConversationId;
   readonly openManagedTopic: (opts: {
     platform: string;
@@ -761,7 +761,12 @@ export class PluginTopicManager {
     platform?: string;
     channel?: string;
     parentRecord?: ConversationRecord;
-  }): { platform: string; channel: string; under?: ConversationAddress } {
+  }): {
+    platform: string;
+    channel: string;
+    under?: ConversationAddress;
+    confirmAddress?: ConversationAddress;
+  } {
     if (opts.parentRecord?.lane) {
       const parentLane = opts.parentRecord.lane;
       return {
@@ -779,9 +784,13 @@ export class PluginTopicManager {
     if (!fallback) {
       invalidParams('platform and channel are required when no default platform is configured');
     }
+    const channel = opts.channel ?? fallback.channel;
+    const confirmAddress: ConversationAddress =
+      !opts.channel && fallback.thread ? { channel, thread: fallback.thread } : { channel };
     return {
       platform: opts.platform ?? fallback.platform,
-      channel: opts.channel ?? fallback.channel,
+      channel,
+      confirmAddress,
     };
   }
 
@@ -911,7 +920,7 @@ export class PluginTopicManager {
     const authVia = await this.authorizeWorkSession(
       authReq,
       target.platform,
-      target.under ?? { channel: target.channel }
+      target.under ?? target.confirmAddress ?? { channel: target.channel }
     );
 
     const managed: ManagedTopicRecord = {

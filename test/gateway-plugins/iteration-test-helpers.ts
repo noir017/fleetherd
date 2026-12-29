@@ -408,7 +408,7 @@ function initGitRepo(workDir: string): void {
   const git = (args: string[]): void => {
     execFileSync('git', args, { cwd: workDir, stdio: 'ignore' });
   };
-  git(['init', '-q']);
+  git(['init', '-q', '-b', 'main']);
   git(['add', '-A']);
   git(['-c', 'user.name=iter-it', '-c', 'user.email=iter-it@example.test', 'commit', '-qm', 'init']);
 }

@@ -29,6 +29,7 @@ import {
   normalizeGitBranchName,
   normalizeShortGitBranchName,
   normalizeGitRemoteName,
+  resolveLocalExistingRealpath,
   type WorkspaceDeployGrant,
   type WorkspaceDeployGrantInput,
   type WorkspaceExecKind,
@@ -481,22 +482,6 @@ function hasWriteExpectation(expect: z.infer<typeof writeExpectSchema>): boolean
     expect.missing === true ||
     expect.force === true
   );
-}
-
-function resolveLocalExistingRealpath(abs: string): string {
-  let cursor = abs;
-  const suffix: string[] = [];
-  for (;;) {
-    try {
-      const real = fs.realpathSync(cursor);
-      return suffix.length === 0 ? real : path.join(real, ...suffix.reverse());
-    } catch {
-      const parent = path.dirname(cursor);
-      if (parent === cursor) return abs;
-      suffix.push(path.basename(cursor));
-      cursor = parent;
-    }
-  }
 }
 
 export class PluginWorkspaceService {
@@ -984,11 +969,38 @@ export class PluginWorkspaceService {
     }
     await this.validateGitArgs(handle, ws, cwd, raw.args, effectiveGrantId);
 
-    const argv = ['git', '-c', 'core.hooksPath=/dev/null', ...raw.args];
     const runEnv =
       handle.host === 'local'
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
+    const extraGitArgs: string[] = [];
+    const subcommand = raw.args[0];
+    if (
+      subcommand === 'merge' ||
+      subcommand === 'commit' ||
+      subcommand === 'cherry-pick' ||
+      subcommand === 'revert'
+    ) {
+      const [nameRes, emailRes] = await Promise.all([
+        ws.run(['git', 'config', '--get', 'user.name'], {
+          cwd,
+          timeoutMs: 5000,
+          ...(runEnv ? { env: runEnv } : {}),
+        }),
+        ws.run(['git', 'config', '--get', 'user.email'], {
+          cwd,
+          timeoutMs: 5000,
+          ...(runEnv ? { env: runEnv } : {}),
+        }),
+      ]);
+      if (nameRes.code !== 0 || !nameRes.output.toString('utf8').trim()) {
+        extraGitArgs.push('-c', 'user.name=fleetherd');
+      }
+      if (emailRes.code !== 0 || !emailRes.output.toString('utf8').trim()) {
+        extraGitArgs.push('-c', 'user.email=fleetherd@local');
+      }
+    }
+    const argv = ['git', '-c', 'core.hooksPath=/dev/null', ...extraGitArgs, ...raw.args];
     const res = await ws.run(argv, {
       cwd,
       timeoutMs: raw.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
@@ -1078,11 +1090,7 @@ export class PluginWorkspaceService {
     if (host === 'local') {
       const expanded = expandHome(rawRoot, os.homedir(), P);
       const resolved = P.resolve(expanded);
-      try {
-        return tidyPath(fs.realpathSync(resolved), P);
-      } catch {
-        return tidyPath(resolved, P);
-      }
+      return tidyPath(resolveLocalExistingRealpath(resolved), P);
     }
     return tidyPath(rawRoot, P);
   }

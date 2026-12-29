@@ -317,9 +317,16 @@ export class Daemon {
       const allow = this.config.access.allowFrom;
       return allow.length === 0 || allow.includes(`${platform}:${userId}`);
     };
-    const defaultPlatform = (): { platform: string; channel: string } | undefined => {
+    const defaultPlatform = (): { platform: string; channel: string; thread?: string } | undefined => {
       for (const [id, adapter] of this.platforms) {
-        if (adapter.capabilities.thread) return { platform: id, channel: 'main' };
+        if (adapter.capabilities.thread) {
+          const def = adapter.topics?.defaultAddress?.();
+          return {
+            platform: id,
+            channel: def?.channel ?? 'main',
+            ...(def?.thread ? { thread: def.thread } : {}),
+          };
+        }
       }
       return undefined;
     };

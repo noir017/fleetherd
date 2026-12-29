@@ -51,6 +51,8 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
         branch: item.fallbackBranch || '',
         dir: item.blockingDir || '',
       });
+    case 'grant_reauth':
+      return t('dec.oneLine.grant_reauth');
   }
 }
 
@@ -362,6 +364,26 @@ registerPage({
                 })()}
             >
               ${t('dec.action.mergeFallback')}
+            </button>
+            <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+              ${t('dec.action.openIteration')}
+            </button>
+          `;
+
+        case 'grant_reauth':
+          return ui.html`
+            <button
+              type="button"
+              class="fh-btn fh-btn--primary"
+              data-testid="reauthorize-grant-btn"
+              @click=${() =>
+                void runAction(async () => {
+                  await sdk.call('ui.iteration.grants.reauthorize', {
+                    iterationId: item.iterationId,
+                  });
+                })}
+            >
+              ${t('dec.action.reauthorizeGrant')}
             </button>
             <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
               ${t('dec.action.openIteration')}

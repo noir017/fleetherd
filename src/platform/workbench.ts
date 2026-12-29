@@ -1723,6 +1723,8 @@ export interface TopicTree {
   hasThread: (address: ConversationAddress) => boolean;
   /** What the person sees the lane called, where the daemon has no title of its own for it. */
   titleOf?: (address: ConversationAddress) => string | undefined;
+  /** Default addressable lane (channel + thread) for system/confirmation cards when no topic is specified. */
+  defaultAddress?: () => ConversationAddress | undefined;
   /** Deletes the lane as its × does. Only for a person's own "delete" of what opened it. */
   removeThread?: (address: ConversationAddress) => boolean;
   /** Takes a lane off the list that the daemon opened and is done with. False while a page may have it open, or it is starred: ask again later. */

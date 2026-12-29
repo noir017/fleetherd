@@ -1122,6 +1122,109 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     expect(tail.eof).toBe(true);
   });
 
+  it('falls back to a fixed committer identity for git merge when unconfigured, and preserves user config when set', async () => {
+    const baseDir = makeTempDir('ws-git-id-base-');
+    const allowedRoot = makeTempDir('ws-git-id-root-');
+    const emptyHome = makeTempDir('ws-git-id-home-');
+    const repoDir = path.join(allowedRoot, 'repo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const gitWithId = (args: string[], cwd = repoDir) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Init', '-c', 'user.email=init@example.test', ...args],
+        { cwd, encoding: 'utf8' }
+      ).trim();
+
+    gitWithId(['init', '-b', 'main']);
+    fs.writeFileSync(path.join(repoDir, 'base.txt'), 'base\n');
+    gitWithId(['add', '.']);
+    gitWithId(['commit', '-m', 'init']);
+    const baseSha = gitWithId(['rev-parse', 'HEAD']);
+
+    // Create two divergent branches to force real merge commits.
+    gitWithId(['checkout', '-b', 'feat-a', baseSha]);
+    fs.writeFileSync(path.join(repoDir, 'a.txt'), 'a\n');
+    gitWithId(['add', '.']);
+    gitWithId(['commit', '-m', 'feat-a']);
+    const featASha = gitWithId(['rev-parse', 'HEAD']);
+
+    gitWithId(['checkout', '-b', 'feat-b', baseSha]);
+    fs.writeFileSync(path.join(repoDir, 'b.txt'), 'b\n');
+    gitWithId(['add', '.']);
+    gitWithId(['commit', '-m', 'feat-b']);
+    const featBSha = gitWithId(['rev-parse', 'HEAD']);
+
+    gitWithId(['checkout', 'main']);
+
+    const service = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [allowedRoot] },
+    });
+    const grant = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'iter-git-id',
+      host: 'local',
+      roots: [repoDir],
+      git: { targetBranches: ['main'] },
+    });
+    const opened = await service.open('iteration', { host: 'local', root: repoDir, grantId: grant.grantId });
+
+    const origHome = process.env.HOME;
+    const origGlobal = process.env.GIT_CONFIG_GLOBAL;
+    const origNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+    try {
+      process.env.HOME = emptyHome;
+      process.env.GIT_CONFIG_GLOBAL = path.join(emptyHome, '.gitconfig');
+      process.env.GIT_CONFIG_NOSYSTEM = '1';
+
+      // Case 1: No user.name/user.email configured -> falls back to fleetherd <fleetherd@local>.
+      const wt1 = '.worktrees/m-fallback';
+      const add1 = await service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        cwd: '.',
+        args: ['worktree', 'add', '--detach', wt1, baseSha],
+      });
+      expect(add1.exitCode).toBe(0);
+
+      const merge1 = await service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        cwd: wt1,
+        args: ['merge', '--no-ff', '-m', 'merge feat-a', featASha],
+      });
+      expect(merge1.exitCode).toBe(0);
+      const committer1 = gitWithId(['log', '-1', '--format=%cn <%ce>'], path.join(repoDir, wt1));
+      expect(committer1).toBe('fleetherd <fleetherd@local>');
+
+      // Case 2: User identity configured in repo -> preserved, not overwritten by fallback.
+      gitWithId(['config', 'user.name', 'Alice Person']);
+      gitWithId(['config', 'user.email', 'alice@example.test']);
+
+      const wt2 = '.worktrees/m-user';
+      const add2 = await service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        cwd: '.',
+        args: ['worktree', 'add', '--detach', wt2, baseSha],
+      });
+      expect(add2.exitCode).toBe(0);
+
+      const merge2 = await service.git('iteration', {
+        workspaceRef: opened.workspaceRef,
+        cwd: wt2,
+        args: ['merge', '--no-ff', '-m', 'merge feat-b', featBSha],
+      });
+      expect(merge2.exitCode).toBe(0);
+      const committer2 = gitWithId(['log', '-1', '--format=%cn <%ce>'], path.join(repoDir, wt2));
+      expect(committer2).toBe('Alice Person <alice@example.test>');
+    } finally {
+      if (origHome === undefined) delete process.env.HOME;
+      else process.env.HOME = origHome;
+      if (origGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = origGlobal;
+      if (origNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+      else process.env.GIT_CONFIG_NOSYSTEM = origNoSystem;
+    }
+  });
+
   it('enforces grant-scoped branch and ref authorization across branch, worktree, symbolic-ref, merge, update-ref, push, tag, and bypasses (F7)', async () => {
     const { baseDir, allowedRoot } = setupLocal();
     const bareRemote = path.join(baseDir, 'f7-remote.git');

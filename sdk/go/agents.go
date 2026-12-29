@@ -68,6 +68,7 @@ type AgentQuotaPool struct {
 // AgentHealthRecord is a read-only snapshot of an agent's host reachability, availability, cooldown, and quota.
 type AgentHealthRecord struct {
 	AgentID            string                   `json:"agentId"`
+	Host               string                   `json:"host,omitempty"`
 	HostStatus         AgentHostStatus          `json:"hostStatus"`
 	HostOnline         *bool                    `json:"hostOnline,omitempty"`
 	Availability       AgentAvailabilityStatus  `json:"availability"`

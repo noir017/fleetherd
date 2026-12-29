@@ -14,6 +14,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 func init() {
@@ -86,6 +87,7 @@ type pluginRetroTopicsAdapter struct {
 }
 
 func (c *pluginRetroTopicsAdapter) OpenWorkSession(ctx context.Context, params gatewayplugin.OpenWorkSessionParams) (gatewayplugin.OpenWorkSessionResult, error) {
+	params.Title = topicsclient.TruncateTitle(params.Title)
 	return c.p.OpenWorkSession(ctx, params)
 }
 

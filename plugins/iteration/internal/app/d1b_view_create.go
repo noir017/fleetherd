@@ -23,6 +23,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/ingest"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -206,6 +207,7 @@ type d1bTemplateOption struct {
 
 type d1bAgentOption struct {
 	AgentID            string                               `json:"agentId"`
+	Host               string                               `json:"host,omitempty"`
 	HostStatus         gatewayplugin.AgentHostStatus        `json:"hostStatus"`
 	Availability       gatewayplugin.AgentAvailabilityStatus `json:"availability"`
 	UnavailableReasons []gatewayplugin.AgentUnavailableReason `json:"unavailableReasons,omitempty"`
@@ -368,6 +370,7 @@ func mapAgentHealthOptions(recs []gatewayplugin.AgentHealthRecord) []d1bAgentOpt
 		}
 		out = append(out, d1bAgentOption{
 			AgentID:            r.AgentID,
+			Host:               r.Host,
 			HostStatus:         r.HostStatus,
 			Availability:       r.Availability,
 			UnavailableReasons: r.UnavailableReasons,
@@ -379,6 +382,7 @@ func mapAgentHealthOptions(recs []gatewayplugin.AgentHealthRecord) []d1bAgentOpt
 }
 
 func (a *App) requestStartupScopeGrant(ctx context.Context, params gatewayplugin.RequestScopeGrantParams) (gatewayplugin.RequestScopeGrantResult, error) {
+	params.Title = topicsclient.TruncateTitle(params.Title)
 	if fnAny, ok := a.service(d1bScopeGrantOverrideKey); ok {
 		if fn, ok := fnAny.(d1bScopeGrantFn); ok && fn != nil {
 			return fn(ctx, params)
@@ -458,6 +462,7 @@ func (a *App) handleViewCreatePreview(ctx context.Context, req *gatewayplugin.Vi
 		}
 	}
 	res := d2aEvaluateCreateDraft(in, time.Now())
+	a.applyCreatePreflight(ctx, &res)
 	a.populateCheckoutPreview(ctx, &res.Summary)
 	return res, nil
 }
@@ -511,13 +516,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		Purposes:      preview.Summary.Purposes,
 		ApprovalToken: strings.TrimSpace(req.Context.ApprovalToken),
 	}
-	if len(preview.Summary.Commands.Prepare) > 0 || len(preview.Summary.Commands.Check) > 0 || len(preview.Summary.Commands.Post) > 0 {
-		grantParams.Commands = &gatewayplugin.ScopeGrantCommands{
-			Prepare: preview.Summary.Commands.Prepare,
-			Check:   preview.Summary.Commands.Check,
-			Post:    preview.Summary.Commands.Post,
-		}
-	}
+	grantParams.Commands = buildScopeGrantCommands(preview.Summary.Commands)
 	grantParams.Git = buildStartupGitGrant(preview.Summary, iterID)
 
 	grantRes, err := a.requestStartupScopeGrant(ctx, grantParams)
@@ -661,6 +660,9 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 	}
 	if _, err := schedMgr.SaveDispatchConfig(ctx, dispatchCfg); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("save dispatch config: %v", err), nil)
+	}
+	if err := persistLandingConfigFromSummary(ctx, a, iterID, grantRes.Grant.GrantID, preview.Summary); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 
 	curIter, err := st.GetIteration(ctx, iterID)

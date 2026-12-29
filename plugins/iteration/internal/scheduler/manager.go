@@ -16,6 +16,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 // Manager implements I10: stable priority queue, atomic concurrency claiming,
@@ -357,7 +358,7 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 				GrantID:        resolvedGrant.GrantID,
 				ScopeID:        resolvedGrant.ScopeID,
 				Purpose:        resolvedGrant.Purpose,
-				ParentTopicID:  cfg.ParentTopicID,
+				ParentTopicID:  resolvedGrant.ParentTopicID,
 				Platform:       cfg.Platform,
 				Channel:        cfg.Channel,
 				OperationID:    item.claim.OperationID,
@@ -367,15 +368,24 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 			}
 			started, startErr := m.starter.StartAttempt(ctx, startReq)
 			if startErr != nil {
-				// No attempt was used up (no permission, no gateway): the task goes back to where it was.
+				// No attempt was used up (no permission, no gateway): non-auth failures return to queued;
+				// authorization/confirmation-card errors route the task to human decisions.
+				claimReason := "start_failed"
+				nextStatus := domain.TaskQueued
+				waitReason := ""
+				if topicsclient.IsAuthorizationOrCardError(startErr) {
+					claimReason = "authorization_required"
+					nextStatus = domain.TaskBlocked
+					waitReason = "waiting_human_authorization"
+				}
 				_, _, _ = m.store.ReleaseDispatchClaim(
 					ctx,
 					item.claim.ID,
 					store.ClaimStateFailed,
-					"start_failed",
+					claimReason,
 					startErr.Error(),
-					domain.TaskQueued,
-					"",
+					nextStatus,
+					waitReason,
 					fmt.Sprintf("evt-claim-fail:%s:%s:c%d", iterID, item.claim.TaskID, item.claim.ClaimNo),
 					actor,
 				)

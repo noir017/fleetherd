@@ -90,6 +90,11 @@ func (s *Store) ResolveIterationGrant(
 			}
 		}
 	}
+	if res.ParentTopicID == "" {
+		if sess, err := s.GetManagerSession(ctx, iterID); err == nil && strings.TrimSpace(sess.TopicID) != "" {
+			res.ParentTopicID = strings.TrimSpace(sess.TopicID)
+		}
+	}
 	if res.GrantID != "" && res.ScopeID == "" {
 		res.ScopeID = iterID
 	}

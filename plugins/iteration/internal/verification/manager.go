@@ -403,7 +403,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		}, nil
 	}
 
-	title := fmt.Sprintf("[Verify %s] %s (#%d)", task.ID, task.Title, run.VerificationNo)
+	title := topicsclient.TruncateTitle(fmt.Sprintf("[Verify %s] %s (#%d)", task.ID, task.Title, run.VerificationNo))
 	opened, openErr := m.sessions.Open(ctx, run.IterationID, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   openOpID,
 		Key:           run.TopicKey,
@@ -446,10 +446,29 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 }
 
 func (m *Manager) failOpening(ctx context.Context, run store.VerificationRun, openErr error, actor string) error {
+	authErr := topicsclient.IsAuthorizationOrCardError(openErr)
+	failReason := "open_failed: " + openErr.Error()
+	if authErr {
+		failReason = "authorization_required: " + openErr.Error()
+	}
 	failed, transitioned, err := m.store.FinishVerificationFailed(
-		ctx, run.IterationID, run.TaskID, run.VerificationNo, "open_failed: "+openErr.Error(),
+		ctx, run.IterationID, run.TaskID, run.VerificationNo, failReason,
 		fmt.Sprintf("evt-verify-open-fail:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo), actor,
 	)
+	if authErr {
+		if curTask, tErr := m.store.GetTask(ctx, run.IterationID, run.TaskID); tErr == nil {
+			_, _ = m.store.UpdateTaskStatus(
+				ctx,
+				run.IterationID, run.TaskID,
+				curTask.Version,
+				domain.TaskBlocked,
+				"waiting_human_authorization",
+				fmt.Sprintf("evt-verify-auth-block:%s:%s:v%d", run.IterationID, run.TaskID, run.VerificationNo),
+				actor,
+			)
+		}
+		return err
+	}
 	if err == nil && transitioned {
 		m.notifyCompleted(ctx, buildCompletedEvent(failed))
 	}
