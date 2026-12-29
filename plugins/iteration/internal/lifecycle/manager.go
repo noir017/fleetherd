@@ -207,8 +207,18 @@ func (m *Manager) listManagedSessions(ctx context.Context, iterationID string) (
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]struct{}, len(attempts)+len(verifs))
-	out := make([]managedSessionRef, 0, len(attempts)+len(verifs))
+	allReworkIvs, err := m.store.ListActiveReworkInterventions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var reworkIvs []store.ReworkIntervention
+	for _, iv := range allReworkIvs {
+		if iv.IterationID == iterationID {
+			reworkIvs = append(reworkIvs, iv)
+		}
+	}
+	seen := make(map[string]struct{}, len(attempts)+len(verifs)+len(reworkIvs))
+	out := make([]managedSessionRef, 0, len(attempts)+len(verifs)+len(reworkIvs))
 	for _, a := range attempts {
 		if a.TopicID == "" {
 			continue
@@ -243,6 +253,21 @@ func (m *Manager) listManagedSessions(ctx context.Context, iterationID string) (
 			VerificationNo: v.VerificationNo,
 			Cwd:            v.Cwd,
 			LocalControl:   v.ControlStatus,
+		})
+	}
+	for _, iv := range reworkIvs {
+		if iv.TopicID == "" {
+			continue
+		}
+		if _, dup := seen[iv.TopicID]; dup {
+			continue
+		}
+		seen[iv.TopicID] = struct{}{}
+		out = append(out, managedSessionRef{
+			TopicID:   iv.TopicID,
+			Kind:      store.PauseSessionReworkManager,
+			TaskID:    iv.TaskID,
+			AttemptNo: iv.InterventionNo,
 		})
 	}
 	return out, nil
@@ -711,6 +736,12 @@ func (m *Manager) isLocalSessionTerminalOrSubmitted(ctx context.Context, ps stor
 			return true
 		}
 		return run.Outcome.IsTerminal() || run.VerdictID != ""
+	case store.PauseSessionReworkManager:
+		iv, err := m.store.GetReworkIntervention(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo)
+		if err != nil {
+			return true
+		}
+		return iv.State.IsTerminal() || iv.DecisionID != ""
 	default:
 		return false
 	}
@@ -726,6 +757,8 @@ func buildResumeContinuePrompt(ps store.IterationPauseSession) string {
 	}
 	if ps.SessionKind == store.PauseSessionVerification {
 		b.WriteString("\nWhen verification is complete, submit your verdict using the bound verification tool.")
+	} else if ps.SessionKind == store.PauseSessionReworkManager {
+		b.WriteString("\nWhen finished, submit your intervention decision using the bound submit_rework_intervention tool.")
 	} else {
 		b.WriteString("\nWhen finished, submit your structured result using the bound submit_result tool.")
 	}
@@ -981,6 +1014,29 @@ func (m *Manager) executeTerminateLocked(
 					VerificationNo: v.VerificationNo,
 					LocalControl:   v.ControlStatus,
 				})
+			}
+		}
+	}
+
+	if allIvs, ivErr := m.store.ListActiveReworkInterventions(ctx); ivErr == nil {
+		for _, iv := range allIvs {
+			if iv.IterationID != iterID {
+				continue
+			}
+				_, _ = m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", "iteration_terminated", 0, 0, 0)
+			if iv.PlannerSessionID != "" && iv.PlannerLeaseToken != "" {
+				_, _ = m.store.ReleasePlannerLease(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
+			}
+			if iv.TopicID != "" {
+				if _, ok := seenTopic[iv.TopicID]; !ok {
+					seenTopic[iv.TopicID] = struct{}{}
+					topicsToStop = append(topicsToStop, managedSessionRef{
+						TopicID:   iv.TopicID,
+						Kind:      store.PauseSessionReworkManager,
+						TaskID:    iv.TaskID,
+						AttemptNo: iv.InterventionNo,
+					})
+				}
 			}
 		}
 	}
@@ -1384,6 +1440,31 @@ func (m *Manager) ReconcileStartup(ctx context.Context) (*StartupReconcileReport
 			}
 		}
 		unlock()
+	}
+
+	// Also finish any incomplete immediate pause (e.g. plugin crashed mid-PauseImmediate).
+	pausedIDs, pErr := m.store.ListIterationIDsByStatus(ctx, domain.IterationPausedImmediate)
+	if pErr == nil {
+		for _, iterID := range pausedIDs {
+			unlock := m.lockIteration(iterID)
+			rec, ok, rErr := m.store.GetActivePauseRecord(ctx, iterID)
+			if rErr == nil && ok {
+				existing, _ := m.store.ListPauseSessions(ctx, rec.PauseID)
+				recorded := make(map[string]struct{}, len(existing))
+				for _, ps := range existing {
+					recorded[ps.TopicID] = struct{}{}
+				}
+				if refs, lErr := m.listManagedSessions(ctx, iterID); lErr == nil {
+					for _, ref := range refs {
+						if _, already := recorded[ref.TopicID]; already {
+							continue
+						}
+							_, _, _ = m.pauseOneSession(ctx, iterID, rec.PauseID, ref, "system:reconcile", "reconciled on startup")
+					}
+				}
+			}
+			unlock()
+		}
 	}
 	return report, nil
 }
