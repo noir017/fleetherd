@@ -1477,14 +1477,12 @@ func (m *Manager) handleInterventionTurnEndedLocked(ctx context.Context, topicID
 			ScopeID:     grant.ScopeID,
 			Purpose:     grant.Purpose,
 		})
-		if topicsclient.IsClosedMeanwhile(sendErr) || topicsclient.IsBroken(sendErr) {
-			return m.redeliverLocked(ctx, iv)
-		}
 		if topicsclient.IsUnsure(sendErr) || ctx.Err() != nil {
 			return nil // the same reminder is sent again under the same operation id
 		}
 		if sendErr != nil {
-			return m.failInterventionLocked(ctx, iv, "manager_reminder_failed: "+sendErr.Error())
+			// Under this operation id the gateway repeats its refusal for days. The brief has a new one each time.
+			return m.redeliverLocked(ctx, iv)
 		}
 		if turn.TurnID != "" && sent.TurnID == turn.TurnID {
 			// Sent before the plugin went away and could write it down: the turn that has ended is the answer to it.

@@ -191,9 +191,9 @@ func (o *Opener) RedeliverWithin(ctx context.Context, key, topicID, why string, 
 		case topicsclient.IsBroken(err):
 			out, err := o.mend(ctx, rec, p, gatewayplugin.TopicSummary{TopicID: topicID})
 			return out.TurnID, err
-		case topicsclient.IsClosedMeanwhile(err) && !again:
+		case topicsclient.NotDelivered(err) && !again:
 			continue
-		case topicsclient.IsUnsure(err), topicsclient.IsClosedMeanwhile(err), ctx.Err() != nil:
+		case topicsclient.IsUnsure(err), topicsclient.NotDelivered(err), ctx.Err() != nil:
 			return "", fmt.Errorf("%w: %v", ErrUnsure, err)
 		}
 		return "", err
@@ -242,7 +242,7 @@ func (o *Opener) load(ctx context.Context, key string) (store.SessionOpening, ga
 func (o *Opener) call(ctx context.Context, p gatewayplugin.OpenWorkSessionParams) (Opened, error) {
 	res, err := o.topics.OpenWorkSession(ctx, p)
 	if err != nil {
-		if ctx.Err() != nil || topicsclient.IsUnsure(err) {
+		if ctx.Err() != nil || topicsclient.IsUnsure(err) || overtaken(err) {
 			return Opened{}, fmt.Errorf("%w: %w", ErrUnsure, err)
 		}
 		return Opened{}, err
@@ -257,11 +257,17 @@ func (o *Opener) call(ctx context.Context, p gatewayplugin.OpenWorkSessionParams
 	return out, nil
 }
 
-// spent reports whether an operation id can never succeed again: its call died with the gateway that ran it, or the
-// params are no longer the same.
+// spent reports whether an operation id can never succeed again: its call died with the gateway that ran it, the params
+// are no longer the same, or another call overtook it.
 func spent(err error) bool {
 	var rpc *gatewayplugin.RPCError
-	return errors.As(err, &rpc) && (rpc.Code == gatewayplugin.ErrCodeOutcomeUnknown || topicsclient.Reason(err) == "operation_conflict")
+	return errors.As(err, &rpc) && (rpc.Code == gatewayplugin.ErrCodeOutcomeUnknown || topicsclient.Reason(err) == "operation_conflict") || overtaken(err)
+}
+
+// overtaken reports whether an opening came to nothing because of something else that happened: the topic was closed on
+// the way, or opened, or asked about, once more, or the gateway went down. That is no refusal.
+func overtaken(err error) bool {
+	return topicsclient.NotDelivered(err) || topicsclient.Reason(err) == "confirmation_withdrawn"
 }
 
 func (o *Opener) allowed(ctx context.Context, iterationID string) bool {

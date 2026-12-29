@@ -162,6 +162,25 @@ func TestARefusalIsNotUnsure(t *testing.T) {
 	}
 }
 
+// An opening that another call overtook came to nothing, and its operation id is used up. It is asked for anew.
+func TestAnOpeningThatWasOvertakenIsAskedForAnew(t *testing.T) {
+	for reason, refuse := range map[string]error{
+		"closed":     gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "denied", json.RawMessage(`{"reason":"topic_closed"}`)),
+		"withdrawn":  gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, "denied", json.RawMessage(`{"reason":"confirmation_withdrawn"}`)),
+		"going down": gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "the gateway is restarting", nil),
+	} {
+		ctx, _, g, o := setup(t)
+		g.refuse = refuse
+		if _, err := o.Open(ctx, "it", brief); !errors.Is(err, ErrUnsure) {
+			t.Fatalf("%s: %v", reason, err)
+		}
+		g.refuse = nil
+		if got, err := o.Settle(ctx, "k"); err != nil || got.TopicID != "topic-k" || !slices.Equal(g.opens, []string{"op", "op:o2"}) {
+			t.Fatalf("%s: %+v %v %v", reason, got, err, g.opens)
+		}
+	}
+}
+
 func TestTheBriefIsSentWholeUnderThePermissionOfNow(t *testing.T) {
 	ctx, st, g, o := setup(t)
 	if _, err := o.Open(ctx, "it", brief); err != nil {

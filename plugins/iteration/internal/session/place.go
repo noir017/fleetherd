@@ -40,7 +40,11 @@ const movedNote = "The gateway was restarted while this session was being opened
 // putRight stops a session that is in the wrong place, moves it to the right one, and gives it its tools and its brief there. Cut off in
 // between it is done again; nothing goes on in the wrong place meanwhile.
 func (o *Opener) putRight(ctx context.Context, rec store.SessionOpening, p gatewayplugin.OpenWorkSessionParams, top gatewayplugin.TopicSummary) (Opened, error) {
-	op := fmt.Sprintf("%s:place%d", p.OperationID, rec.Briefs)
+	n, err := o.store.CountSessionOpen(ctx, rec.TopicKey) // each time it is tried it has operation ids of its own
+	if err != nil {
+		return Opened{}, err
+	}
+	op := fmt.Sprintf("%s:place%d", p.OperationID, n)
 	if _, err := o.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{OperationID: op + ":close", TopicID: top.TopicID}); err != nil {
 		return Opened{}, fmt.Errorf("%w: stop the session in %q: %v", ErrUnsure, top.Cwd, err)
 	}

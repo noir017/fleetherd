@@ -133,11 +133,13 @@ func TestLateNewsOfTheAttemptBeforeIsNotOfTheRework(t *testing.T) {
 	l.wantDone()
 }
 
-// A session is closed while its agent is at it, or while a reminder is on its way to it. That is no failure of the agent:
+var errGoingDown = gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "the gateway is restarting; send it again in a minute", nil)
+
+// A session is closed while its agent is at it, or while a reminder is on its way to it, or the gateway goes down then. That is no failure of the agent:
 // it is told its job again, with the tools that the closing took away.
 func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 	for _, who := range []string{"w", "r", "b"} {
-		for _, when := range []string{"at work", "as it is reminded"} {
+		for _, when := range []string{"at work", "as it is reminded", "as the gateway goes down"} {
 			t.Run(who+" "+when, func(t *testing.T) {
 				l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
 				defer l.end()
@@ -151,8 +153,11 @@ func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 					l.g.fault = func(call string, after bool) error {
 						if call == "send" && once {
 							once = false
-							top.sum.Tools = nil
-							return denied("topic_closed")
+							if when == "as it is reminded" {
+								top.sum.Tools = nil
+								return denied("topic_closed")
+							}
+							return errGoingDown
 						}
 						return nil
 					}

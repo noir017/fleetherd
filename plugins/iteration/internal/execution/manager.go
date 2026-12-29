@@ -938,7 +938,8 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 		ScopeID:     grant.ScopeID,
 		Purpose:     grant.Purpose,
 	})
-	if topicsclient.IsClosedMeanwhile(err) || topicsclient.IsBroken(err) {
+	if err != nil && !topicsclient.IsUnsure(err) && ctx.Err() == nil {
+		// Under this operation id the gateway repeats its refusal for days. The brief has a new one each time.
 		return m.redeliverLocked(ctx, sess, cutOffNote)
 	}
 	if err != nil {

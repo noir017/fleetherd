@@ -791,7 +791,7 @@ func (m *Manager) resumeOneSession(
 			ScopeID:     grant.ScopeID,
 			Purpose:     grant.Purpose,
 		}); err != nil {
-			if !topicsclient.IsUnsure(err) && !topicsclient.IsClosedMeanwhile(err) && !topicsclient.IsBroken(err) {
+			if !topicsclient.IsUnsure(err) && !topicsclient.NotDelivered(err) && !topicsclient.IsBroken(err) {
 				return SessionOutcome{}, resumed, false, fmt.Errorf("send resume continuation to %s: %w", ps.TopicID, err)
 			}
 			if err := m.owesBrief(ctx, ps); err != nil {

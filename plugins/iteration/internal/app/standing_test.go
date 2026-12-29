@@ -21,6 +21,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
@@ -36,6 +37,7 @@ type gate struct {
 	revoked bool
 	paused  bool // everything, by the person
 	closed  map[string]int
+	refused map[string]error // an answer is kept by operation id, a refusal too
 	// windsDown: a turn that is paused goes on for a moment, until end is called.
 	windsDown bool
 	// fault is asked before (after=false) and after each call that changes something.
@@ -50,7 +52,7 @@ type gateTopic struct {
 }
 
 func newGate(now func() time.Time) *gate {
-	return &gate{now: now, topics: map[string]*gateTopic{}, byKey: map[string]string{}, ops: map[string]gatewayplugin.SendTopicMessageResult{}, closed: map[string]int{}, fault: func(string, bool) error { return nil }}
+	return &gate{now: now, topics: map[string]*gateTopic{}, byKey: map[string]string{}, ops: map[string]gatewayplugin.SendTopicMessageResult{}, closed: map[string]int{}, refused: map[string]error{}, fault: func(string, bool) error { return nil }}
 }
 
 func (g *gate) ms() int64 { return g.now().UnixMilli() }
@@ -108,7 +110,13 @@ func (g *gate) OpenWorkSession(_ context.Context, p gatewayplugin.OpenWorkSessio
 }
 
 func (g *gate) SendTopicMessage(_ context.Context, p gatewayplugin.SendTopicMessageParams) (gatewayplugin.SendTopicMessageResult, error) {
+	if err, ok := g.refused[p.OperationID]; ok {
+		return gatewayplugin.SendTopicMessageResult{}, err
+	}
 	if err := g.fault("send", false); err != nil {
+		if !topicsclient.IsUnsure(err) {
+			g.refused[p.OperationID] = err
+		}
 		return gatewayplugin.SendTopicMessageResult{}, err
 	}
 	if res, ok := g.ops[p.OperationID]; ok {
@@ -532,7 +540,7 @@ func (l *life) something() {
 		l.note("%s has no quota until %s", agent, l.out[agent].Format("15:04"))
 	default:
 		n := l.rnd.Intn(3)
-		what := []error{denied("topic_closed"), context.DeadlineExceeded, errors.New("rpc error -32000: something is wrong"), gatewayplugin.NewRPCError(gatewayplugin.ErrCodeConnectionClosed, "Connection closed", nil)}[l.rnd.Intn(4)]
+		what := []error{denied("topic_closed"), errGoingDown, context.DeadlineExceeded, errors.New("rpc error -32000: something is wrong"), gatewayplugin.NewRPCError(gatewayplugin.ErrCodeConnectionClosed, "Connection closed", nil)}[l.rnd.Intn(5)]
 		l.note("call %d fails: %v", n, what)
 		l.g.fault = func(string, bool) error {
 			if n--; n == -1 {

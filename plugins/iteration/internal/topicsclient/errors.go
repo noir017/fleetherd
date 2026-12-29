@@ -26,9 +26,15 @@ func Reason(err error) string {
 // A gateway that did not answer has not said so.
 func IsNoSuchTopic(err error) bool { return Reason(err) == "not_topic_owner" }
 
-// IsClosedMeanwhile reports whether a message met the closing of its topic: nothing of it has arrived, and sent again,
-// under an operation id of its own, it will.
-func IsClosedMeanwhile(err error) bool { return Reason(err) == "topic_closed" }
+// gatewayRestarting is what a gateway on its way down answers (src/daemon/conversation.ts, plugins/topics.ts).
+const gatewayRestarting = "the gateway is restarting"
+
+// NotDelivered reports whether a message, or an opening, came to nothing through no fault of its own: its topic was closed
+// just then, or the gateway was on its way down. Sent again it arrives, but under an operation id of its own: under the old
+// one the gateway repeats this answer for days.
+func NotDelivered(err error) bool {
+	return err != nil && (Reason(err) == "topic_closed" || strings.Contains(err.Error(), gatewayRestarting))
+}
 
 // IsBroken reports whether the gateway has the topic, but not who is to work in it or where. Opened again under its key it
 // is whole (session.Opener.Settle).
