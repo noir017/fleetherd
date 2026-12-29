@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { secretEnvNames, setSecretEnvNames } from '../../config/env-expand.js';
 import type { RemoteHost } from '../../remote/host.js';
-import { localWorkspace, WorkspaceConflictError, type Workspace } from '../workspace.js';
+import { localWorkspace, WorkspaceConflictError, type Workspace, type WorkspaceRunResult } from '../workspace.js';
 import { createPluginCapabilityRegistry } from './capabilities.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
@@ -30,6 +30,13 @@ function initGitRepo(dir: string): void {
   fs.writeFileSync(path.join(dir, 'README.md'), 'hello\n', 'utf8');
   execFileSync('git', ['add', 'README.md'], { cwd: dir, stdio: 'ignore' });
   execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+}
+
+/** A host without links, asked where paths lead (`placesOf`): each to itself. */
+function placesWithoutLinks(argv: readonly string[]): WorkspaceRunResult | undefined {
+  if (argv[3] !== 'fleetherd' || !['follow', 'entry'].includes(argv[4] ?? '')) return undefined;
+  const output = Buffer.from(argv.slice(5).map((p) => `${p}\0none\x000\0`).join(''));
+  return { code: 0, output, stderr: '', truncated: false, timedOut: false };
 }
 
 function expectRpcError(
@@ -226,6 +233,8 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       host: 'build-box',
       root: '/srv/project',
       run: async (argv) => {
+        const places = placesWithoutLinks(argv);
+        if (places) return places;
         if (argv[0] === 'sh' && argv[1] === '-c' && argv[2]?.includes('pwd -P')) {
           const target = argv[4] ?? '';
           if (target === '/srv/project' || target === '/srv/project/app') {
@@ -527,6 +536,8 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       host: 'build-box',
       root: '/srv/app',
       run: async (argv) => {
+        const places = placesWithoutLinks(argv);
+        if (places) return places;
         if (argv[0] === 'sh' && argv[4] === '/srv/app') {
           return { code: 0, output: Buffer.from('/srv/app\n'), stderr: '', truncated: false, timedOut: false };
         }
