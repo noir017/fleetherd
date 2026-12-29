@@ -6,7 +6,8 @@
     "agentId": "assistant-a",
     "platform": "web",
     "channel": "main",
-    "title": "Workspace Assistant"
+    "title": "Workspace Assistant",
+    "pinned": true
   },
   "ensureResult": {
     "topic": {
@@ -19,6 +20,7 @@
       "channel": "main",
       "thread": "th-100",
       "title": "[assistant-a] Workspace Assistant",
+      "pinned": true,
       "busy": false,
       "createdAt": 1700000000000
     },

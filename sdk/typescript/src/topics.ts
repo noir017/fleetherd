@@ -48,6 +48,7 @@ export interface TopicSummary {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly pinned?: boolean;
   readonly busy: boolean;
   readonly controlStatus?: TopicControlStatus;
   readonly pausedBy?: TopicControlActor;
@@ -96,6 +97,7 @@ export interface EnsureTopicParams {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly pinned?: boolean;
 }
 
 export interface EnsureTopicResult {

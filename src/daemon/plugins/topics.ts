@@ -87,6 +87,7 @@ export interface PluginTopicSummary {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly pinned?: boolean;
   readonly busy: boolean;
   readonly controlStatus: ManagedTopicControlStatus;
   readonly pausedBy?: ManagedTopicControlActor;
@@ -241,6 +242,7 @@ const EnsureParamsSchema = z
     cwd: z.string().min(1).max(1024).optional(),
     model: OptionalShortString,
     effort: OptionalShortString,
+    pinned: z.boolean().optional(),
   })
   .strict();
 
@@ -491,6 +493,7 @@ export class PluginTopicManager {
       ...(record.cwd ? { cwd: record.cwd } : {}),
       ...(record.model ? { model: record.model } : {}),
       ...(record.effort ? { effort: record.effort } : {}),
+      ...(managed.pinned ? { pinned: true } : {}),
       busy: this.deps.isBusy?.(topicId) ?? this.activeTurnByTopic.has(topicId),
       controlStatus,
       ...(pausedBy ? { pausedBy } : {}),
@@ -548,18 +551,51 @@ export class PluginTopicManager {
   ): Promise<Record<string, unknown>> {
     const existing = this.deps.store.findManaged(pluginId, params.key);
     if (existing) {
-      if (existing.record.managed?.role !== 'primary') {
-        invalidParams(`key "${params.key}" is already bound to a work session`);
-      }
-      if (ignoresLateEvents(existing.record.managed.control)) {
-        deny('topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
-      }
-      if (existing.record.agent !== params.agentId) {
-        this.deps.store.bind(existing.conversationId, params.agentId);
-      }
-      const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
-      return { topic: this.describeTopic(existing.conversationId, updated), created: false };
+      return this.updateExistingPrimaryTopic(existing, params);
     }
+
+    return this.createPrimaryTopic(pluginId, params);
+  }
+
+  private updateExistingPrimaryTopic(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    params: z.infer<typeof EnsureParamsSchema>
+  ): Record<string, unknown> {
+    const cur = existing.record.managed;
+    if (cur?.role !== 'primary') {
+      invalidParams(`key "${params.key}" is already bound to a work session`);
+    }
+    if (ignoresLateEvents(cur.control)) {
+      deny('topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
+    }
+    const desiredPinned = params.pinned ?? cur.pinned;
+    if (Boolean(desiredPinned) !== Boolean(cur.pinned)) {
+      const nextManaged: ManagedTopicRecord = {
+        pluginId: cur.pluginId,
+        key: cur.key,
+        role: cur.role,
+        ...(cur.parentTopicId ? { parentTopicId: cur.parentTopicId } : {}),
+        ...(desiredPinned ? { pinned: true } : {}),
+        createdAt: cur.createdAt,
+      };
+      this.deps.store.setManaged(existing.conversationId, params.agentId, nextManaged, existing.record.lane);
+      const lane = existing.record.lane;
+      if (lane) {
+        this.deps.platforms
+          .get(lane.platform)
+          ?.workbench?.refreshWorkdir({ channel: lane.channel, ...(lane.thread ? { thread: lane.thread } : {}) });
+      }
+    } else if (existing.record.agent !== params.agentId) {
+      this.deps.store.bind(existing.conversationId, params.agentId);
+    }
+    const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
+    return { topic: this.describeTopic(existing.conversationId, updated), created: false };
+  }
+
+  private async createPrimaryTopic(
+    pluginId: string,
+    params: z.infer<typeof EnsureParamsSchema>
+  ): Promise<Record<string, unknown>> {
 
     const target = this.resolveTargetLane({
       ...(params.platform ? { platform: params.platform } : {}),
@@ -569,6 +605,7 @@ export class PluginTopicManager {
       pluginId,
       key: params.key,
       role: 'primary',
+      ...(params.pinned ? { pinned: true } : {}),
       createdAt: this.clock.now(),
     };
     const opened = await this.openTopicOnRegistry({

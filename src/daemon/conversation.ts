@@ -760,6 +760,11 @@ export class ConversationRegistry {
     };
   }
 
+  /** Gateway-plugin ownership metadata for the conversation at `ref`, if any. */
+  managedForRef(ref: ConversationRef): ManagedTopicRecord | undefined {
+    return this.store?.managedOf(this.idForRef(ref));
+  }
+
   /** Which agents a new topic could still be given; closed once its agent has a session, or with one agent. */
   agentCatalogForRef(ref: ConversationRef): AgentCatalog | undefined {
     if (this.config.agents.length < 2) return undefined;

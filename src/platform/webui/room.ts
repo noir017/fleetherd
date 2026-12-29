@@ -104,6 +104,7 @@ import type {
   InstructionsPanel,
   IterateMark,
   IteratePanel,
+  ManagedTopicMeta,
   HistoryPanelHit,
   HistoryPanelPage,
   HistoryPanelRead,
@@ -703,6 +704,8 @@ export class WebRoom {
   private iteratePanel: IteratePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
+  /** Gateway-plugin ownership & pin metadata — see `useManagedTopicLookup`. */
+  private managedLookup: ((ref: ConversationRef) => ManagedTopicMeta | undefined) | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
   private modelPicker: ModelPicker | null = null;
   /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
@@ -955,6 +958,7 @@ export class WebRoom {
       this.liveOf(topicId) ||
       Boolean(this.terminal?.has(topicId)) ||
       this.scheduledOf(topicId) ||
+      this.isManagedPinnedOrPrimary(topicId) ||
       // Its agent's background work would go on with nowhere to report.
       liveTasksOf(room) > 0
     );
@@ -1037,7 +1041,8 @@ export class WebRoom {
   clearTopics(): Topic {
     const held = (id: string): boolean => {
       const mark = this.iterateMark(id);
-      return mark !== undefined && mark.state !== 'over';
+      if (mark !== undefined && mark.state !== 'over') return true;
+      return this.isManagedPinnedOrPrimary(id);
     };
     // The rooms as well as the list: a room is made on demand, so one can outlive its topic's row.
     for (const id of new Set([...this.rooms.keys(), ...this.topics.list().map((t) => t.id)])) {
@@ -1337,6 +1342,28 @@ export class WebRoom {
     const ev: WebEvent = { t: 'gateway-plugins-changed' };
     const data = JSON.stringify(ev);
     for (const client of this.clients) this.deliver(client, ev, undefined, data);
+    if (this.managedLookup) this.announceTopics();
+  }
+
+  /** Accept the daemon's lookup for plugin-managed topic metadata (B04). */
+  useManagedTopicLookup(lookup: (ref: ConversationRef) => ManagedTopicMeta | undefined): void {
+    this.managedLookup = lookup;
+    if (this.clients.size > 0) this.announceTopics();
+  }
+
+  private managedOf(topicId: string): ManagedTopicMeta | undefined {
+    if (!this.managedLookup) return undefined;
+    try {
+      return this.managedLookup(this.conversation(topicId));
+    } catch (e) {
+      console.warn('[webui] could not resolve managed topic metadata:', e instanceof Error ? e.message : e);
+      return undefined;
+    }
+  }
+
+  private isManagedPinnedOrPrimary(topicId: string): boolean {
+    const managed = this.managedOf(topicId);
+    return Boolean(managed && (managed.pinned || managed.role === 'primary'));
   }
 
   private iterateMark(topicId: string): IterateMark | undefined {
@@ -2270,6 +2297,7 @@ export class WebRoom {
       const asking = this.awaitingQuestion(room);
       const bg = liveTasksOf(room);
       const mark = this.iterateMark(t.id);
+      const managed = this.managedOf(t.id);
       return {
         ...t,
         // The event id a page compares its cached copy against. Built from the same number and in
@@ -2288,6 +2316,7 @@ export class WebRoom {
         ...this.standing(topic, room, asking, bg, mark),
         ...work,
         ...(mark ? { iterate: mark } : {}),
+        ...(managed ? { managed } : {}),
       };
     });
   }
