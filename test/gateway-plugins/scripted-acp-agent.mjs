@@ -352,17 +352,20 @@ async function executeAction(msgId, sessionId, session, turn, action, cancelStat
       commitWorkspaceChanges(session.cwd, String(action.gitCommitMessage));
     }
     const toolName = String(action.toolName || 'iteration_submit_result');
-    const toolArgs = {
-      status: String(action.status || 'succeeded'),
-      summary: String(action.summary || 'Task completed by scripted agent.'),
-      ...(action.artifacts !== undefined
-        ? { artifactsJson: JSON.stringify(action.artifacts) }
-        : action.artifactsJson !== undefined
-          ? { artifactsJson: String(action.artifactsJson) }
-          : {}),
-      ...(action.errorMessage !== undefined ? { errorMessage: String(action.errorMessage) } : {}),
-      ...(action.receiptId !== undefined ? { receiptId: String(action.receiptId) } : {}),
-    };
+    const toolArgs =
+      action.toolArgs && typeof action.toolArgs === 'object'
+        ? action.toolArgs
+        : {
+            status: String(action.status || 'succeeded'),
+            summary: String(action.summary || 'Task completed by scripted agent.'),
+            ...(action.artifacts !== undefined
+              ? { artifactsJson: JSON.stringify(action.artifacts) }
+              : action.artifactsJson !== undefined
+                ? { artifactsJson: String(action.artifactsJson) }
+                : {}),
+            ...(action.errorMessage !== undefined ? { errorMessage: String(action.errorMessage) } : {}),
+            ...(action.receiptId !== undefined ? { receiptId: String(action.receiptId) } : {}),
+          };
 
     try {
       const mcpOutcome = await runMcpSession(session, async ({ request, source }) => {

@@ -431,19 +431,25 @@ func (m *Manager) HandleSubmitRetrospective(
 	rawParams json.RawMessage,
 	sessCtx gatewayplugin.SessionActionContext,
 ) (SubmitRetrospectiveResult, error) {
-	topicID := strings.TrimSpace(sessCtx.Topic)
-	if topicID == "" {
-		topicID = strings.TrimSpace(sessCtx.Conversation)
-	}
-	if topicID == "" {
-		return SubmitRetrospectiveResult{}, ErrSessionNotBound
-	}
-	run, err := m.st.GetRetrospectiveRunByTopicID(ctx, topicID)
-	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return SubmitRetrospectiveResult{}, ErrSessionNotBound
+	var run store.RetrospectiveRun
+	var err error
+	candidates := []string{strings.TrimSpace(sessCtx.Conversation), strings.TrimSpace(sessCtx.Topic)}
+	found := false
+	for _, cand := range candidates {
+		if cand == "" {
+			continue
 		}
-		return SubmitRetrospectiveResult{}, err
+		run, err = m.st.GetRetrospectiveRunByTopicID(ctx, cand)
+		if err == nil {
+			found = true
+			break
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			return SubmitRetrospectiveResult{}, err
+		}
+	}
+	if !found {
+		return SubmitRetrospectiveResult{}, ErrSessionNotBound
 	}
 
 	unlock := m.lockIteration(run.IterationID)

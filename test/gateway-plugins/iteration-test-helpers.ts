@@ -78,6 +78,7 @@ export type ScriptedAction =
       readonly writeFiles?: Readonly<Record<string, string>>;
       readonly gitCommitMessage?: string;
       readonly toolName?: string;
+      readonly toolArgs?: Readonly<Record<string, unknown>>;
       readonly verifyToolsAfterSubmit?: boolean;
       readonly text?: string;
     }
