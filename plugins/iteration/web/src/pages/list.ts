@@ -34,7 +34,7 @@ registerPage({
   id: 'list',
   order: 10,
   mount(ctx: PageContext): PageHandle {
-    let currentCtx = ctx;
+    const currentCtx = ctx;
     let items: readonly IterationSummary[] = [];
     let loading = true;
     let loadError: string | null = null;

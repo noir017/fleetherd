@@ -28,7 +28,7 @@ const npmIn = (cwd, args) =>
   execFileSync(npmBin, args, {
     cwd,
     stdio: 'inherit',
-    env: process.env,
+    env: { ...process.env, OFFLOAD: '0' },
   });
 
 function ensureWebAssets({ runTests = false } = {}) {
