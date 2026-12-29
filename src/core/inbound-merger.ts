@@ -423,6 +423,51 @@ export class InboundMerger {
   }
 
   /**
+   * Drop pending/queued/buffered/held/solo messages matching `predicate` without touching others.
+   * Used when pausing, taking over, or terminating a managed topic so queued automated work never runs.
+   */
+  discardMatching(predicate: (msg: InboundMessage) => boolean): number {
+    let removed = 0;
+    const filterList = (list: InboundMessage[]): InboundMessage[] => {
+      const kept: InboundMessage[] = [];
+      for (const msg of list) {
+        if (predicate(msg)) removed++;
+        else kept.push(msg);
+      }
+      return kept;
+    };
+
+    const hadPending = this.pendingSteer.length + this.queued.length;
+    this.held = filterList(this.held);
+    this.pendingSteer = filterList(this.pendingSteer);
+    this.queued = filterList(this.queued);
+    this.buffer = filterList(this.buffer);
+
+    if (this.pendingSteer.length === 0) this.clearSteerTimer();
+
+    const keptSolo: typeof this.solo = [];
+    for (const entry of this.solo) {
+      const keptBatch = filterList(entry.batch);
+      if (keptBatch.length === 0) {
+        entry.settle('refused');
+      } else {
+        keptSolo.push({ batch: keptBatch, settle: entry.settle });
+      }
+    }
+    this.solo = keptSolo;
+
+    if (this.phase === 'collecting' && this.buffer.length === 0) {
+      this.collectTimer?.();
+      this.collectTimer = null;
+      this.toIdle();
+    }
+    if (this.pendingSteer.length + this.queued.length !== hadPending) {
+      this.emitPending();
+    }
+    return removed;
+  }
+
+  /**
    * Run one message as a turn of its own, WITHOUT interrupting anything — for input nobody typed
    * (a scheduled task firing). Resolves when that turn has ended, with how it ended.
    *

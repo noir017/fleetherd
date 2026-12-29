@@ -23,6 +23,14 @@ type topicsFixture struct {
 	InboundEvent  TopicInboundMessage    `json:"inboundEvent"`
 	CloseRequest  CloseTopicParams       `json:"closeRequest"`
 	CloseResult   CloseTopicResult       `json:"closeResult"`
+	ControlRequest   ControlTopicParams      `json:"controlRequest"`
+	ControlResult    ControlTopicResult      `json:"controlResult"`
+	PauseAllRequest  PauseAllTopicsParams    `json:"pauseAllRequest"`
+	PauseAllResult   PauseAllTopicsResult    `json:"pauseAllResult"`
+	ResumeAllRequest PauseAllTopicsParams    `json:"resumeAllRequest"`
+	ResumeAllResult  PauseAllTopicsResult    `json:"resumeAllResult"`
+	ResetRequest     ResetTopicSessionParams `json:"resetRequest"`
+	ResetResult      ResetTopicSessionResult `json:"resetResult"`
 }
 
 func TestTopicsManageFixtureAndRPCs(t *testing.T) {
@@ -51,6 +59,10 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 	var gotOpen OpenWorkSessionResult
 	var gotTurn GetTopicTurnResult
 	var gotClose CloseTopicResult
+	var gotControl ControlTopicResult
+	var gotPauseAll PauseAllTopicsResult
+	var gotResumeAll PauseAllTopicsResult
+	var gotReset ResetTopicSessionResult
 	var gotErr error
 
 	p, err := NewPlugin(Options{
@@ -70,6 +82,22 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 				return
 			}
 			gotClose, gotErr = plug.CloseTopic(ctx, fix.CloseRequest)
+			if gotErr != nil {
+				return
+			}
+			gotControl, gotErr = plug.ControlTopic(ctx, fix.ControlRequest)
+			if gotErr != nil {
+				return
+			}
+			gotPauseAll, gotErr = plug.PauseAllTopics(ctx, fix.PauseAllRequest)
+			if gotErr != nil {
+				return
+			}
+			gotResumeAll, gotErr = plug.ResumeAllTopics(ctx, fix.ResumeAllRequest)
+			if gotErr != nil {
+				return
+			}
+			gotReset, gotErr = plug.ResetTopicSession(ctx, fix.ResetRequest)
 		},
 	})
 	if err != nil {
@@ -139,6 +167,10 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 	replyNext(MethodTopicsOpen, fix.OpenResult)
 	replyNext(MethodTopicsGetTurn, GetTopicTurnResult{Turn: &fix.TurnDone})
 	replyNext(MethodTopicsClose, fix.CloseResult)
+	replyNext(MethodTopicsControl, fix.ControlResult)
+	replyNext(MethodTopicsPauseAll, fix.PauseAllResult)
+	replyNext(MethodTopicsResumeAll, fix.ResumeAllResult)
+	replyNext(MethodTopicsReset, fix.ResetResult)
 
 	select {
 	case <-doneInit:
@@ -159,5 +191,14 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 	}
 	if !gotClose.Closed {
 		t.Fatalf("expected closed=true")
+	}
+	if gotControl.Topic.ControlStatus != TopicControlStatusPaused || !gotControl.Changed {
+		t.Fatalf("unexpected gotControl: %+v", gotControl)
+	}
+	if !gotPauseAll.PausedAll || gotResumeAll.PausedAll {
+		t.Fatalf("unexpected pauseAll/resumeAll: %+v / %+v", gotPauseAll, gotResumeAll)
+	}
+	if gotReset.Generation != 1 || gotReset.SessionID != "sess-new-001" {
+		t.Fatalf("unexpected gotReset: %+v", gotReset)
 	}
 }
