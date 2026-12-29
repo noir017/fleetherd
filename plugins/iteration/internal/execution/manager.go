@@ -369,6 +369,29 @@ func (m *Manager) startAttemptLocked(
 	topicKey := TopicKeyForAttempt(req.IterationID, req.TaskID, attempt.AttemptNo)
 	openOpID := openOperationID(req.IterationID, req.TaskID, attempt.AttemptNo)
 
+	params := gatewayplugin.OpenWorkSessionParams{
+		OperationID:   openOpID,
+		Key:           topicKey,
+		AgentID:       attempt.AgentID,
+		ParentTopicID: strings.TrimSpace(req.ParentTopicID),
+		Platform:      strings.TrimSpace(req.Platform),
+		Channel:       strings.TrimSpace(req.Channel),
+		Title:         topicsclient.TruncateTitle(fmt.Sprintf("Work %s · %s (#%d)", task.ID, task.Title, attempt.AttemptNo)),
+		Cwd:           cwd,
+		Model:         attempt.Model,
+		Effort:        attempt.Thinking,
+		Prompt:        brief.Text,
+		GrantID:       strings.TrimSpace(req.GrantID),
+		ScopeID:       strings.TrimSpace(req.ScopeID),
+		Purpose:       purpose,
+		Host:          host,
+		Tools:         []string{SubmitResultToolName},
+	}
+	// Before the session itself: killed in between, a session on record without it could not be opened by anybody.
+	if err := m.sessions.Remember(ctx, req.IterationID, params); err != nil {
+		return nil, err
+	}
+
 	// Write-ahead intent so a crash between topics.open and BindAttemptSessionTopic recovers cleanly without re-opening.
 	sess, existed, err := m.store.CreateAttemptSession(ctx, store.AttemptSession{
 		IterationID:     req.IterationID,
@@ -405,24 +428,6 @@ func (m *Manager) startAttemptLocked(
 		}, nil
 	}
 
-	params := gatewayplugin.OpenWorkSessionParams{
-		OperationID:   sess.OpenOperationID,
-		Key:           topicKey,
-		AgentID:       attempt.AgentID,
-		ParentTopicID: strings.TrimSpace(req.ParentTopicID),
-		Platform:      strings.TrimSpace(req.Platform),
-		Channel:       strings.TrimSpace(req.Channel),
-		Title:         topicsclient.TruncateTitle(fmt.Sprintf("Work %s · %s (#%d)", task.ID, task.Title, attempt.AttemptNo)),
-		Cwd:           cwd,
-		Model:         attempt.Model,
-		Effort:        attempt.Thinking,
-		Prompt:        brief.Text,
-		GrantID:       strings.TrimSpace(req.GrantID),
-		ScopeID:       strings.TrimSpace(req.ScopeID),
-		Purpose:       purpose,
-		Host:          host,
-		Tools:         []string{SubmitResultToolName},
-	}
 	out := &StartAttemptResult{
 		Session:         sess,
 		PromptTruncated: brief.Truncated,
@@ -1489,9 +1494,6 @@ func (m *Manager) tryReuseWorkerTopic(
 	}
 	// Bound before it is sent: a session that is ours and idle gets its brief (Reconcile), one nobody knows of would
 	// have a second agent opened beside it.
-	if err := m.sessions.Remember(ctx, req.IterationID, params); err != nil {
-		return store.AttemptSession{}, false, err
-	}
 	bind := func(turnID, eventID string) (store.AttemptSession, error) {
 		return m.store.BindAttemptSessionTopic(ctx, req.IterationID, req.TaskID, attempt.AttemptNo, topicID, turnID, eventID, actor)
 	}

@@ -795,7 +795,7 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 	ctx := context.Background()
 	st, topics, _, _, mgr, _ := setupTestEnv(t)
 
-	// Case 1: an opening of before session_openings, of which nobody knows what it was for -> fails instead of hanging.
+	// Case 1: an opening of which nobody knows what it was for -> put aside instead of hanging, and nobody has failed.
 	if _, _, err := st.CreateVerificationRun(ctx, store.VerificationRun{
 		IterationID:     "iter-1",
 		TaskID:          "T1",
@@ -819,8 +819,8 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 		t.Fatalf("expected interrupted open finished, got %+v", rep1)
 	}
 	r1, err := mgr.GetRun(ctx, "iter-1", "T1", 1)
-	if err != nil || r1.Outcome != store.VerificationFailed || !strings.HasPrefix(r1.OutcomeReason, "open_failed") {
-		t.Fatalf("expected failed/open_failed, got (%s, %s) err=%v", r1.Outcome, r1.OutcomeReason, err)
+	if err != nil || r1.Outcome != store.VerificationInvalidated || r1.OutcomeReason != "never_opened" {
+		t.Fatalf("expected invalidated/never_opened, got (%s, %s) err=%v", r1.Outcome, r1.OutcomeReason, err)
 	}
 
 	// Case 2: gateway SIGKILL cleared in-memory turn while topic is idle -> reminds reviewer instead of hanging.

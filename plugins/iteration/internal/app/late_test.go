@@ -589,3 +589,49 @@ func TestAnAgentThatStartsWhenThePermissionGoesIsToldLater(t *testing.T) {
 		})
 	}
 }
+
+// The plugin is killed right after it has put a review on record, and before what it is to be opened with. Nobody has been
+// asked for anything: it is begun again, and no reviewer is thought the worse of.
+func TestAReviewThatWasNeverAskedForIsBegunAgain(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+	defer l.end()
+	top := l.until("r")
+	delete(l.g.topics, top.sum.TopicID)
+	delete(l.g.byKey, top.sum.Key)
+	for _, q := range []string{`UPDATE verification_runs SET outcome = 'opening', topic_id = '', last_turn_id = ''`, `DELETE FROM session_openings WHERE topic_key LIKE '%:v1'`} {
+		if err := l.store().WithTx(l.ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(l.ctx, q); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.now = l.now.Add(time.Minute)
+	l.reboot()
+	l.quietly(30 * time.Second)
+	if r := l.running(); len(r) != 1 || r[0].sum.AgentID != "r1" {
+		l.fail("%d at work, want r1", len(r))
+	}
+	health, err := l.store().ListAgentHealth(l.ctx)
+	if err != nil || slices.ContainsFunc(health, func(h store.AgentHealthRecord) bool { return h.FailedJob != "" || h.FailureCategory != "" }) {
+		l.fail("counted against somebody: %+v %v", health, err)
+	}
+	l.wantNobodyAsked()
+	l.wantDone()
+}
+
+// Killed between the two, a session that is on record without what it is to be opened with could only be given up on.
+func TestWhatASessionIsOpenedWithIsWrittenDownFirst(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a")
+	defer l.end()
+	exec := func(q string) {
+		t.Helper()
+		if err := l.store().WithTx(l.ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(l.ctx, q); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TRIGGER gone BEFORE INSERT ON attempt_sessions BEGIN SELECT RAISE(ABORT, 'the plugin is killed here'); END`)
+	l.sweep()
+	exec(`DROP TRIGGER gone`)
+	if _, err := l.store().GetSessionOpening(l.ctx, "iter:it:task:T1:a1"); err != nil {
+		t.Fatalf("the session came first: %v", err)
+	}
+	l.wantDone()
+}

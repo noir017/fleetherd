@@ -976,6 +976,15 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 		case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
 			report.StillRunning++
 			return
+		case errors.Is(err, domain.ErrNotFound):
+			// The plugin went away before it had written down what to open it with, so the gateway was never asked and no
+			// reviewer has failed. Put aside, it is begun again (reconcile.SettleTask).
+			if _, _, err := m.store.InvalidateVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo, "never_opened", "system:reconcile"); err != nil {
+				report.Errors++
+				return
+			}
+			report.Finished++
+			return
 		case err != nil:
 			if m.failOpening(ctx, run, err, "system:reconcile") != nil {
 				report.Errors++
