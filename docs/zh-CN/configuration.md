@@ -82,8 +82,10 @@ workdir:                      # 可选；目录选择菜单（/cd、/new）
 见[网页端](web-ui.md)，`title:` 见[话题命名](topic-names.md)，`voice:` 见[语音消息](voice.md)，`hosts:` 和
 `agents[].host` 见[远程主机](remote-hosts.md)，`agents[].hooks` 见
 [智能体](agents.md#启动前钩子)，`review:` 和 `skills:` 见[技能](skills.md)，`delegation:` 见
-[子代理](sub-agents.md)，`iterate:` 见[迭代](iterations.md)，`mcp:` 见[外部调用方](external-mcp.md)，`plugins:`（默认关闭，本版尚不启动）见[网关插件](gateway-plugins.md)。
+[子代理](sub-agents.md)，`iterate:` 见[迭代](iterations.md)，`mcp:` 见[外部调用方](external-mcp.md)，`plugins:`（默认关闭）见[网关插件](gateway-plugins.md)。
 其中几项也能在聊天里直接改、不用重启——见[在聊天里改配置](settings.md)。
+
+网关插件的运行参数独立保存在 `<配置目录>/plugin-settings.json`（`0600`），通过网页端「网关插件」管理页修改，不写回 `config.yaml`。秘密项只保存 `{ "$env": "VAR" }` 引用（实际值从 `<配置目录>/.env` 或守护进程环境读取，不落盘明文）。插件连续失败或遇到不可重试错误被自动停用后，排除原因并执行 `/reload`（或发 `SIGHUP`）即可清零计数并重新启动。
 
 ## 守护进程运行时改配置
 

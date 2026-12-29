@@ -38,3 +38,9 @@ jobs:
           name: coverage
           path: coverage/
           if-no-files-found: ignore
+      - name: Test gateway plugin Go SDK and examples
+        run: npm run test:sdk-go
+      - name: Test gateway plugin TypeScript SDK and examples
+        run: npm run test:sdk-ts
+      - name: Test gateway plugin integration
+        run: npm run test:plugins

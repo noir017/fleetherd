@@ -1,9 +1,8 @@
 # AGENTS.md
 
-Rules for coding agents working in this repository: what every change needs. The details live in the
-documents named here, and the table below says when to open which. `CLAUDE.md` is a symlink to this
-file. Keep it under 20 KB (`src/docs.test.ts` fails above that): codex cuts project instructions at
-32 KiB without a word, and a `connect` agent gets only a note when the file is larger.
+Rules for coding agents here; details live in the linked docs (see table). `CLAUDE.md` symlinks
+here. Stay under 20 KB (`src/docs.test.ts`): codex truncates at 32 KiB and `connect` agents get only
+a note above it.
 
 `README*.md` and `docs/` are for users; each page has its translation at the same name under
 `docs/zh-CN/`, and a user-visible change updates both. For contributors: this file, the module
@@ -24,14 +23,12 @@ READMEs, and
 
 ## What this project is
 
-A gateway daemon that connects chat platforms (eight over Satori, plus a browser UI it serves
-itself) to local coding agents (`HARNESSES` in `src/config/schema.ts`), on the operator's machine or
-on hosts it reaches over ssh. A person messages the bot, the agent runs, and its answer streams back
-into one live-edited message.
+Gateway daemon connecting chat platforms (eight via Satori plus a built-in web UI) to coding agents
+(`HARNESSES` in `src/config/schema.ts`) locally or over ssh, streaming replies into live-edited
+messages.
 
-Node ≥ 22, TypeScript ESM (`module: NodeNext`), strict with `noUncheckedIndexedAccess`; `remote/` is
-Go. Not on npm: a release is a GitHub Release with a tarball. The project was `agent-anywhere` until
-2.0.0 and `talkcode` until 3.0.0; older CHANGELOG entries use those names.
+Node ≥ 22, strict TS ESM (`NodeNext`, `noUncheckedIndexedAccess`); `remote/` is Go. Released as
+GitHub tarballs (not npm). Formerly `agent-anywhere` (<2.0.0) and `talkcode` (<3.0.0).
 
 ## Module map
 
@@ -66,11 +63,9 @@ import, the design is wrong: move the pure part down, or inject it.
 
 ## Conventions
 
-**Comments are minimal.** Default to none. One to three lines only where "simplifying" the code
-would silently break something: an upstream bug or protocol quirk (name the source and date, add a
-contract test), a security boundary, a contract between files. Rationale, investigations and
-measurements go into the commit message; a rule that comes out of them goes into the module README,
-one paragraph.
+**Comments are minimal.** Default none; 1–3 lines only for silent-breakage guards (upstream
+bug/quirk with source, date, and contract test; security boundary; cross-file contract). Put
+rationale/measurements in commit messages and resulting rules in the module README (one paragraph).
 
 **Single sources of truth.** Extend the source, never a copy:
 - `ipc/commands.ts` `REVERSE_COMMANDS`: CLI, help pages, native and external tools, remote
@@ -85,18 +80,15 @@ one paragraph.
 **Degrade explicitly.** A missing platform capability falls back to the closest sensible behaviour
 or throws a sentence written for the user. Truncated and dropped items are logged, never silent.
 
-**Nothing of the gateway's in the agent's prompt.** An agent reads what the person sent and nothing
-the gateway wrote about itself: no preamble, no reminder, no instructions. What it can do here
-reaches it through its harness: three native tools over MCP, and a skill. The exceptions (sub-agent
-update cards, the failed-turn message, `--forward`, the review loop, a waking bash task,
-cross-session messages, a `connect` agent's project context, an iteration's messages to its three
-agents, how things stand before the first words in its main topic once that was cleared) were each decided with the operator and are listed with their labels in
-`src/daemon/README.md`. A new one is the operator's decision, not yours.
+**Nothing of the gateway's in the agent's prompt.** Agents read only user text—no gateway preamble,
+reminders, or instructions; capabilities arrive via harness MCP tools and a skill. Operator-approved
+exceptions (sub-agent update cards, failed-turn notice, `--forward`, review loop, waking bash task,
+cross-session messages, `connect` project context, iteration agent messages, post-clear main-topic
+status) are listed in `src/daemon/README.md`; adding one requires operator approval.
 
-**Compaction is the harness's.** When, whether and how a context is compacted is decided by the
-harness and its adapter. The gateway shows what they report and nothing more: it never triggers a
-compaction, times one, or configures it. agy's `contextBudget` is older than this rule and its only
-exception.
+**Compaction is the harness's.** The harness and adapter decide when/whether/how to compact; the
+gateway only displays what they report and never triggers, times, or configures it (sole legacy
+exception: agy's `contextBudget`).
 
 **Best-effort side effects don't break turns.** Reactions, headers, receipts and menu edits are
 `void`-and-`catch`: logged, and the turn goes on.
@@ -222,14 +214,21 @@ files named here (under `src/`, except `remote/*.go`).
     there (`COORDINATION_WRITE_ACTIONS`). Do not give an untrusted caller a tool that writes, sends
     into a running turn, or starts anything without the card; do not let the entrance share a
     credential or a port with the web UI.
-12. **Web UI plugins** (`platform/webui/plugins/`) run as the gateway's own code with no sandbox, so
-    they are off by default, `doctor` lists each with a warning, and only `config.yaml` can install
-    or enable one: no route, reverse command, MCP tool, skill or page control. A plugin directory
-    inside `files.roots` or an agent's working directory is refused, symlinks included. What a
-    plugin sends into a topic carries a visible `[plugin:<id>]`. Files and routes sit behind the
-    login and same-origin checks, files are served from the manifest's list only, and
-    `/api/plugins/` is matched last. Do not add an in-UI installer, relax the directory or manifest
-    checks, or strip the prefix.
+12. **Web UI & gateway plugins** (`platform/webui/plugins/`, `daemon/plugins/`) are unsandboxed and
+    off by default; `doctor` warns on each, and only `config.yaml` can install/enable one (no route,
+    reverse command, MCP tool, skill, or UI control). Directories inside `files.roots` or any
+    agent's `cwd`/home are refused (symlinks included), re-checked on every `/reload` and restart
+    (stopping newly enclosed plugins). Web UI plugins prefix topic sends with `[plugin:<id>]`, serve
+    manifest-listed files behind login/same-origin checks, and match `/api/plugins/` last. Gateway
+    plugins run as separate OS-account child processes with an allowlisted minimal env (no proxy
+    vars, `NODE_OPTIONS`, `${VAR}` secrets, or session tokens); identity comes only from the
+    connection (gateway mints `context`, ignores self-reported `pluginId`, rewrites provider
+    transport error codes); `capabilities.available` and inter-plugin calls/subscriptions follow
+    manifest `uses` while providers enforce per-resource auth (gateway stores no grants); data lives
+    in `<configDir>/plugin-data/<id>/{kv,files,log,operations}/` (`0700`/`0600`, no symlinks) and
+    settings in `<configDir>/plugin-settings.json` (`0600`), storing secrets only as `{"$env":...}`
+    refs (no plaintext write/echo, resolved values redacted); Web UI exposes only 4 read/settings
+    routes under `/api/gateway-plugins*` before `/api/plugins/`.
 
 A change that touches one of these needs a test that fails when the rule is broken.
 
@@ -255,16 +254,15 @@ A change that touches one of these needs a test that fails when the rule is brok
 
 ## Shipping
 
-**Do not stop at "the change is written".** Once it is done and verified, carry it as far as you can
-reach, and say where you stopped.
+**Do not stop at "the change is written".** Carry verified work as far as you can and state where
+you stopped.
 
 - Docs- and tests-only changes: commit and push, no release.
 - A code change takes a new version number, in three steps, each once the one before it is green:
   1. `npm run release -- X.Y.Z --push`
   2. in the `uniagent` repository, `gh workflow run bump-fleetherd.yml -f version=X.Y.Z`
   3. on the gateway host, `fleetherd update`, exactly as it is
-- Read [docs/releasing.md](docs/releasing.md) before step 1. Step 3 restarts the gateway that serves
-  your own conversation. Never `--force`, and never `uniagent update`, unless the operator asks.
-- Verify before releasing; after step 3, check `fleetherd status` and the `[handover]` lines, and
-  report the version, what you saw, and a CI / E2E line: green, or red in which test. Red leaves
-  `:latest` at the previous version, and steps 2 and 3 wait.
+- Read [docs/releasing.md](docs/releasing.md) before step 1. Step 3 restarts this conversation's
+  gateway. Never `--force` or `uniagent update` unless asked.
+- Verify before releasing; after step 3, check `fleetherd status` and `[handover]` lines, reporting
+  the version, observations, and CI/E2E status (red holds `:latest` and blocks steps 2–3).

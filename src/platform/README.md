@@ -51,7 +51,7 @@ files and the alternative was a second copy of that path, and two limits from `p
 | File | Role |
 |---|---|
 | `adapter.ts` | `PlatformAdapter` + `PlatformCapabilities` — what `daemon/` sees |
-| `workbench.ts` | Optional workbench capability sub-interfaces (`TopicTree`, `TopicPresence`, `WorkbenchHost`) and panel DTOs |
+| `workbench.ts` | Optional workbench capability sub-interfaces (`TopicTree`, `TopicPresence`, `WorkbenchHost`, `GatewayPluginsPanel` with `list`/`detail`/`updateSettings`/`logs`) and panel DTOs |
 | `profile.ts` | `PlatformProfile` — the seam every platform implements |
 | `satori-core.ts` | Generic assembly of an adapter from a profile + one instance |
 | `satori-file-url.ts` | Repairs an upstream `http.file()` collision that broke every Telegram download |

@@ -87,8 +87,10 @@ UI's `terminal:` and `sso:` in [Web UI](web-ui.md), `title:` in [Topic names](to
 `voice:` in [Voice messages](voice.md), `hosts:` with `agents[].host` in
 [Remote hosts](remote-hosts.md), `agents[].hooks` in [Agents](agents.md#pre-launch-hook),
 `review:` and `skills:` in [Skills](skills.md), `delegation:` in
-[Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), `mcp:` in [Callers from outside](external-mcp.md), and `plugins:` (default off; not started yet in this version) in [Gateway plugins](gateway-plugins.md). A handful of fields can also be changed from chat, without a
+[Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), `mcp:` in [Callers from outside](external-mcp.md), and `plugins:` (default off) in [Gateway plugins](gateway-plugins.md). A handful of fields can also be changed from chat, without a
 restart — see [Settings from chat](settings.md).
+
+Gateway plugin runtime settings are stored separately from `config.yaml` in `<configDir>/plugin-settings.json` (`0600`) and edited from the Web UI's Gateway Plugins page. Secret settings store only `{ "$env": "VAR" }` references (resolved from `<configDir>/.env` or the daemon environment, never plaintext). When a plugin is auto-disabled after repeated crashes or a non-retryable failure, fix the cause and run `/reload` (or `SIGHUP`) to reset its failure count and start it again.
 
 ## Changing it while the daemon runs
 

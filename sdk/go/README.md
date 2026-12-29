@@ -2,7 +2,7 @@
 
 Zero-dependency Go SDK for the Fleetherd Gateway Plugin v1 wire protocol (`apiVersion: 1`, NDJSON over `stdin`/`stdout`). Requires Go 1.22 or later and compiles cleanly with `CGO_ENABLED=0` for `linux/amd64` and `linux/arm64`.
 
-> **Status:** The gateway does not launch external plugins yet. This SDK implements the plugin side of the [v1 wire protocol](../../docs/gateway-plugin-protocol.md) and is verified against the shared fixtures in [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md).
+> **Status:** The gateway launches enabled local plugins listed under `plugins:` in `config.yaml` over the [v1 wire protocol](../../docs/gateway-plugin-protocol.md). This SDK implements the plugin side (including `DataDir`, `ListServices`, `CallService`/`HandleServiceAction`, and inter-plugin event publish/authorize/snapshot/revoke/subscribe) and is verified against [`protocol/gateway-plugins/v1/`](../../protocol/gateway-plugins/v1/README.md). See [`examples/gateway-go/`](../../examples/gateway-go/README.md) and `examples/gateway-collab-go/`.
 
 ## Importing the SDK
 
