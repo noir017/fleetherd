@@ -9,8 +9,6 @@
  * that has a repository of its own in it is one of 3.117.0 or before.
  */
 
-import { OPEN_UP } from './remove-tree.js';
-
 export type CopyName = 'main' | 'merge' | 'work' | 'check';
 
 /** The directory of a copy, beside the repository. Each line of jobs has a `work` and a `check`, the first by the plain name. */
@@ -115,16 +113,15 @@ for p in "$1"/*.old-* "$1"/*.part; do if [ -e "$p" ] || [ -L "$p" ]; then printf
 `;
 
 /**
- * `empty DIR KEEP`: deletes all there is in a directory but KEEP, from inside it: swapped for a link meanwhile, it is
- * still the one that is emptied. What is a link by now is not gone into.
+ * What an agent ran can leave directories nobody may write in (Go's module cache is one), and neither
+ * rm nor git gets past those. Directories only: a copy's object files are hard links to the project's own.
  */
-const EMPTIED = `
-empty() (
-  up=$(cd -P "\${1%/*}" && pwd -P) && cd -P "$1" && [ "$(pwd -P)" = "$up/\${1##*/}" ] || exit 1
-  bad=0
-  for p in ./* ./.[!.]* ./..?*; do [ "$p" = "./$2" ] || rm -rf "$p" 2>/dev/null || bad=1; done
-  exit $bad
-)
+const OPEN_UP = `
+open_up() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 0
+  find "$1" -type d \\( ! -perm -500 -exec chmod u+rwx {} \\; -o ! -perm -700 -exec chmod u+rwx {} + \\) 2>/dev/null
+  return 0
+}
 `;
 
 /** `aside PATH`: a name of its own for what is there, in the same directory, where nothing in it is needed to move it. */
@@ -142,7 +139,6 @@ aside() {
  */
 export const CLEAR = `${OPEN_UP}${ASIDE}
 for p; do
-  [ ! -L "\${p%/*}" ] || { printf '%s\\n' "\${p%/*} is a link" >&2; exit 1; }
   there "$p" || continue
   open_up "$p"; rm -rf "$p" 2>/dev/null
   there "$p" || continue
@@ -348,13 +344,13 @@ exit 0
  * for whoever sits in it, unless something in it cannot be deleted: then it is put aside, and that name is printed.
  * What was fetched of submodules is kept.
  */
-export const TAKE = `${OWN}${OPEN_UP}${EMPTIED}${ASIDE}
-[ ! -L "$1" ] || { printf '%s\\n' "$1 is a link" >&2; exit 1; }
+export const TAKE = `${OWN}${OPEN_UP}${ASIDE}
 copy=$1/$2; tree=$1/repo.git/worktrees/fleetherd-$2; logs=$1/repo.git/logs
 if there "$copy"; then
   rest=1
   if [ -d "$copy" ] && [ ! -L "$copy" ]; then
-    open_up "$copy"; empty "$copy" && rest=
+    open_up "$copy"; rest=
+    for p in "$copy"/* "$copy"/.[!.]* "$copy"/..?*; do rm -rf "$p" 2>/dev/null || rest=1; done
   fi
   [ -z "$rest" ] || { aside "$copy" && printf '%s\\n' "$copy.old-$n"; } || exit 1
 fi
@@ -398,8 +394,7 @@ g update-ref "$b" "$2" 2>/dev/null || { rm -f "$r/$b" 2>/dev/null; g update-ref 
 /** Behind GUARD in a copy: deletes what git ignores there, its dependencies above all. The code stays, and what nobody committed. */
 export const LEAVE = `${OPEN_UP}
 open_up "$GIT_WORK_TREE"
-# Not \`git clean\`, which goes by path: a directory swapped for a link while it runs would be emptied behind it.
-cd "$GIT_WORK_TREE" && git -c core.fsmonitor=false ls-files -z -o -i --exclude-standard --directory | xargs -0 rm -rf --
+git -c core.fsmonitor=false clean -q -ffdX
 `;
 
 /** `HOME COPY`: what git keeps of a copy goes from the repository, before the copy itself: its line is one there is no more. What was committed in it stays on record. */
@@ -412,9 +407,11 @@ rm -rf "$tree" || exit 1
 `;
 
 /** Behind GUARD in a copy: deletes all there is in it but its place in the repository. */
-export const EMPTY = `${OPEN_UP}${EMPTIED}
+export const EMPTY = `${OPEN_UP}
 open_up "$GIT_WORK_TREE"
-empty "$GIT_WORK_TREE" .git
+for p in "$GIT_WORK_TREE"/* "$GIT_WORK_TREE"/.[!.]* "$GIT_WORK_TREE"/..?*; do
+  [ "$p" = "$GIT_WORK_TREE/.git" ] || rm -rf "$p" || exit 1
+done
 `;
 
 /**
@@ -422,7 +419,6 @@ empty "$GIT_WORK_TREE" .git
  * a copy would empty the person's. What tools keep in there is about the person's own files, and is left out.
  */
 export const COPY_DEPS = `
-[ ! -L "$TO" ] || exit 0 # The commit's own: what it leads to is somebody else's.
 mkdir -p "$TO" || exit 1
 set --
 for e in "$FROM"/* "$FROM"/.[!.]*; do
