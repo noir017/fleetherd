@@ -20,6 +20,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 )
 
 type Manager struct {
@@ -2121,18 +2122,39 @@ func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) er
 func (m *Manager) reconcileSession(ctx context.Context, sess store.ManagerSession, report *ReconcileReport) {
 	report.Checked++
 	if sess.TopicID == "" {
-		report.StillRunning++
+		if m.releaseLostTurn(ctx, sess.IterationID, sess.ActiveTurnID) != nil {
+			report.Errors++
+			return
+		}
+		report.Finalized++
 		return
 	}
 	got, gErr := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID})
+	if topicsclient.IsNoSuchTopic(gErr) {
+		if m.releaseLostTurn(ctx, sess.IterationID, sess.ActiveTurnID) != nil {
+			report.Errors++
+			return
+		}
+		report.Finalized++
+		return
+	}
 	if gErr != nil {
 		report.Errors++
 		return
 	}
-	if got.Topic.Busy || got.LatestTurn == nil || got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning {
+	if got.Topic.Busy || (got.LatestTurn != nil && got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning) {
 		report.StillRunning++
 		// Its lease lasts as long as its turn: with the lease gone a second turn would be started beside it.
 		m.keepLease(ctx, sess)
+		return
+	}
+	// After a gateway restart the topic is idle and LatestTurn is nil (or an older/history turn).
+	if got.LatestTurn == nil || got.LatestTurn.TurnID != sess.ActiveTurnID {
+		if m.releaseLostTurn(ctx, sess.IterationID, sess.ActiveTurnID) != nil {
+			report.Errors++
+			return
+		}
+		report.Finalized++
 		return
 	}
 	turn := *got.LatestTurn
@@ -2145,6 +2167,33 @@ func (m *Manager) reconcileSession(ctx context.Context, sess store.ManagerSessio
 		return
 	}
 	report.Finalized++
+}
+
+func (m *Manager) releaseLostTurn(ctx context.Context, iterationID, activeTurnID string) error {
+	unlock := m.lockIteration(iterationID)
+	defer unlock()
+	sess, err := m.st.GetManagerSession(ctx, iterationID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sess.ActiveTurnID == "" || (activeTurnID != "" && sess.ActiveTurnID != activeTurnID) {
+		return nil
+	}
+	if sess.ActiveLeaseToken != "" {
+		leaseStatus, _ := m.st.GetPlannerLease(ctx, sess.IterationID)
+		if leaseStatus.SessionID != "" && leaseStatus.Token == sess.ActiveLeaseToken {
+			_, _ = m.st.ReleasePlannerLease(ctx, sess.IterationID, leaseStatus.SessionID, sess.ActiveLeaseToken)
+		}
+	}
+	sess.ActiveTurnID = ""
+	sess.ActiveRunKind = ""
+	sess.ActiveLeaseToken = ""
+	sess.ActiveFingerprint = ""
+	_, err = m.st.SaveManagerSession(ctx, sess)
+	return err
 }
 
 func (m *Manager) keepLease(ctx context.Context, sess store.ManagerSession) {
