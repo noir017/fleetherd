@@ -82,6 +82,8 @@ export interface PluginEventSourceSpec {
   readonly canReceive?: (pluginId: string, event: PluginEvent) => boolean;
   /** When true, each object gets an independent cursor sequence and ring buffer. */
   readonly perObjectCursor?: boolean;
+  /** Optional hook notified asynchronously after a plugin registers a new subscription on this source. */
+  readonly onSubscribed?: (pluginId: string) => void;
 }
 
 export interface PluginServiceEventBridge {
@@ -235,6 +237,7 @@ interface RegisteredSource {
   ) => unknown | Promise<unknown>;
   readonly canReceive: ((pluginId: string, event: PluginEvent) => boolean) | undefined;
   readonly perObjectCursor: boolean;
+  readonly onSubscribed: ((pluginId: string) => void) | undefined;
   readonly bufferSize: number;
   readonly buffer: EventRingBuffer;
   readonly objectStreams: Map<string, EventStreamState>;
@@ -433,6 +436,7 @@ export class PluginEventBus {
       snapshot: spec.snapshot,
       canReceive: spec.canReceive,
       perObjectCursor: spec.perObjectCursor === true,
+      onSubscribed: spec.onSubscribed,
       bufferSize,
       buffer: new EventRingBuffer(bufferSize),
       objectStreams: new Map(),
@@ -462,6 +466,17 @@ export class PluginEventBus {
 
   hasSource(name: string): boolean {
     return this.sources.has(name);
+  }
+
+  hasSubscriber(sourceName: string, pluginId: string): boolean {
+    const src = this.sources.get(sourceName);
+    if (!src) return false;
+    for (const sub of src.subscribers) {
+      if (!sub.removed && !sub.pluginState.closed && sub.pluginState.session.pluginId === pluginId) {
+        return true;
+      }
+    }
+    return false;
   }
 
   listSources(): readonly string[] {
@@ -568,6 +583,20 @@ export class PluginEventBus {
 
     if (params.after !== undefined) {
       this.applyResumeCursor(src, sub, params.after);
+    }
+
+    if (src.onSubscribed) {
+      const notify = src.onSubscribed;
+      const pluginId = session.pluginId;
+      queueMicrotask(() => {
+        try {
+          notify(pluginId);
+        } catch (err) {
+          this.safeLog(
+            `[events] onSubscribed hook failed for ${src.name}/${pluginId}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      });
     }
 
     return {

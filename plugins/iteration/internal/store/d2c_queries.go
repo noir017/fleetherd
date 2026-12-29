@@ -564,7 +564,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		       pv.created_by, pv.created_at
 		FROM plan_versions pv
 		JOIN iterations i ON i.id = pv.iteration_id
-		WHERE pv.status = 'pending_review' AND i.status NOT IN ('terminated')`+planIterFilter+`
+		WHERE pv.status = 'pending_approval' AND i.status NOT IN ('terminated')`+planIterFilter+`
 		ORDER BY pv.created_at DESC`, planArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query pending plans: %w", err)

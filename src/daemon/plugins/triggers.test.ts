@@ -413,6 +413,8 @@ describe('PluginTriggerManager (C07)', () => {
       clock,
       defaultTz: 'UTC',
     });
+    const { session } = makeFakeSession('p1');
+    await eventBus.subscribe(session, { source: TRIGGERS_EVENT_SOURCE });
 
     manager.start();
     expect(clock.activeTimerCount).toBe(0);
@@ -439,5 +441,90 @@ describe('PluginTriggerManager (C07)', () => {
     expect(clock.activeTimerCount).toBe(1);
     manager.stop();
     expect(clock.activeTimerCount).toBe(0);
+  });
+
+  it('holds catch-up slot until plugin subscribes to gateway.triggers after restart, then fires once', async () => {
+    const dir = makeTempDir();
+    const clock1 = new FakeClock('2027-01-05T00:50:00.000Z');
+    const bus1 = new PluginEventBus({ clock: clock1 });
+    const mgr1 = new PluginTriggerManager({
+      baseDir: dir,
+      eventBus: bus1,
+      isPluginEnabled: () => true,
+      isPluginReady: () => true,
+      clock: clock1,
+      defaultTz: 'UTC',
+    });
+    mgr1.start();
+    mgr1.upsertTrigger('p1', { key: 'hourly', cron: '0 * * * *', tz: 'UTC' });
+    mgr1.stop();
+
+    // Gateway restarts at 04:05 after crossing 01:00..04:00; handshake completes BEFORE subscribe.
+    const clock2 = new FakeClock('2027-01-05T04:05:00.000Z');
+    const bus2 = new PluginEventBus({ clock: clock2 });
+    const mgr2 = new PluginTriggerManager({
+      baseDir: dir,
+      eventBus: bus2,
+      isPluginEnabled: () => true,
+      isPluginReady: () => true,
+      clock: clock2,
+      defaultTz: 'UTC',
+    });
+    mgr2.start();
+    mgr2.onPluginReady('p1');
+    await flushMicrotasks();
+    // Must NOT drop or burn the catch-up slot before p1 subscribes.
+    expect(mgr2.getTrigger('p1', { key: 'hourly' }).fireCount).toBe(0);
+
+    const { session, delivered } = makeFakeSession('p1');
+    await bus2.subscribe(session, { source: TRIGGERS_EVENT_SOURCE });
+    await flushMicrotasks();
+
+    expect(delivered).toHaveLength(1);
+    const ev = delivered[0]!.data as PluginTriggerFiredEventData;
+    expect(ev.plannedAt).toBe('2027-01-05T04:00:00.000Z');
+    expect(ev.lateMs).toBe(5 * 60_000);
+    expect(mgr2.getTrigger('p1', { key: 'hourly' }).fireCount).toBe(1);
+    mgr2.stop();
+  });
+
+  it('catches up a daily cron several hours late when graceMs is defaulted', async () => {
+    const dir = makeTempDir();
+    const clock1 = new FakeClock('2027-01-06T00:50:00.000Z');
+    const bus1 = new PluginEventBus({ clock: clock1 });
+    const mgr1 = new PluginTriggerManager({
+      baseDir: dir,
+      eventBus: bus1,
+      isPluginEnabled: () => true,
+      isPluginReady: () => true,
+      clock: clock1,
+      defaultTz: 'UTC',
+    });
+    mgr1.start();
+    const created = mgr1.upsertTrigger('p1', { key: 'daily', cron: '0 1 * * *', tz: 'UTC' });
+    expect(created.trigger.graceMs).toBe(24 * 60 * 60_000);
+    mgr1.stop();
+
+    // Gateway was down across 01:00 and comes back at 09:00 (8h late).
+    const clock2 = new FakeClock('2027-01-06T09:00:00.000Z');
+    const bus2 = new PluginEventBus({ clock: clock2 });
+    const mgr2 = new PluginTriggerManager({
+      baseDir: dir,
+      eventBus: bus2,
+      isPluginEnabled: () => true,
+      isPluginReady: () => true,
+      clock: clock2,
+      defaultTz: 'UTC',
+    });
+    const { session, delivered } = makeFakeSession('p1');
+    mgr2.start();
+    await bus2.subscribe(session, { source: TRIGGERS_EVENT_SOURCE });
+    await flushMicrotasks();
+
+    expect(delivered).toHaveLength(1);
+    const ev = delivered[0]!.data as PluginTriggerFiredEventData;
+    expect(ev.plannedAt).toBe('2027-01-06T01:00:00.000Z');
+    expect(ev.lateMs).toBe(8 * 60 * 60_000);
+    mgr2.stop();
   });
 });

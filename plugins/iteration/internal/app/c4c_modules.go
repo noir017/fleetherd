@@ -12,6 +12,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -125,10 +126,16 @@ func (a *App) acceptByHuman(ctx context.Context, reqs []acceptance.HumanAcceptRe
 
 // onAcceptanceDecision only has the task looked at; a rework that follows is read from the record. See SettleTask.
 func (a *App) onAcceptanceDecision(_ context.Context, ev acceptance.AcceptanceEvent) {
+	if ev.Status == store.AcceptanceStatusRejected || ev.Status == store.AcceptanceStatusLandingFailed {
+		a.triggerRetrospectiveEvaluate(ev.IterationID, retrospective.ReasonAnomalyBurst)
+	}
 	a.nudgeTask(ev.IterationID, ev.TaskID)
 }
 
-func (a *App) wakeSchedulerAfterAccept(ctx context.Context, iterationID, taskID, _ string) {
+func (a *App) wakeSchedulerAfterAccept(ctx context.Context, iterationID, taskID, reason string) {
+	if reason != "task_waiting_human" {
+		a.triggerRetrospectiveEvaluate(iterationID, retrospective.ReasonCompletedCount)
+	}
 	a.nudge(iterationID)
 	a.publishTaskChanged(ctx, "task.accepted", iterationID, taskID)
 }
@@ -242,6 +249,7 @@ func (a *App) handleAcceptanceEscalate(ctx context.Context, raw json.RawMessage)
 	if err != nil {
 		return nil, mapC4cError(err)
 	}
+	a.triggerRetrospectiveEvaluate(in.IterationID, retrospective.ReasonAnomalyBurst)
 	return res, nil
 }
 

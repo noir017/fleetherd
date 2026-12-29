@@ -55,7 +55,7 @@ type ManagerConfig struct {
 func DefaultManagerConfig(iterationID string) ManagerConfig {
 	return ManagerConfig{
 		IterationID:              iterationID,
-		Purpose:                  "manager",
+		Purpose:                  domain.PurposeManager,
 		GoalEnabled:              true,
 		ExploreEnabled:           false,
 		ExploreMinReadyTasks:     DefaultExploreMinReadyTasks,

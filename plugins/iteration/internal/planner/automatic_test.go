@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -97,5 +98,132 @@ func TestSweepKeepsTheLeaseOfARunningTurn(t *testing.T) {
 		if res, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it"}); err != nil || res.Invoked {
 			t.Fatalf("a second turn after %d s: %+v, %v", 15*(i+1), res, err)
 		}
+	}
+}
+
+type customGetTopic struct {
+	*fakeTopics
+	get func(context.Context, gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error)
+}
+
+func (c customGetTopic) GetTopic(ctx context.Context, p gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+	return c.get(ctx, p)
+}
+
+// After a gateway restart the topic is idle with no in-memory turn: reconcile must release the lease
+// instead of keeping it alive forever, so the main agent can be called again.
+func TestReconcileReleasesLeaseAfterGatewayRestart(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.seedIteration(t, "it", "keep moving")
+	env.mgr.topics = customGetTopic{
+		fakeTopics: env.topics,
+		get: func(context.Context, gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+			return gatewayplugin.GetTopicResult{
+				Topic:      gatewayplugin.TopicSummary{TopicID: env.topics.topicID, Busy: false},
+				LatestTurn: nil,
+			}, nil
+		},
+	}
+
+	first, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it"})
+	if err != nil || !first.Invoked {
+		t.Fatalf("first TriggerPlan: %+v, %v", first, err)
+	}
+	// Before reconcile, the active turn holds the lease.
+	if dup, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it"}); err != nil || dup.Invoked {
+		t.Fatalf("expected active turn to block before reconcile, got %+v, %v", dup, err)
+	}
+
+	if err := env.mgr.ReconcileIteration(ctx, "it"); err != nil {
+		t.Fatalf("ReconcileIteration: %v", err)
+	}
+	sess, err := env.st.GetManagerSession(ctx, "it")
+	if err != nil {
+		t.Fatalf("GetManagerSession: %v", err)
+	}
+	if sess.ActiveTurnID != "" || sess.ActiveLeaseToken != "" {
+		t.Fatalf("expected active turn & lease cleared, got turn=%q lease=%q", sess.ActiveTurnID, sess.ActiveLeaseToken)
+	}
+	if lease, err := env.st.GetPlannerLease(ctx, "it"); err != nil || lease.Active {
+		t.Fatalf("expected planner lease released, got active=%v err=%v", lease.Active, err)
+	}
+
+	// Manager can now be invoked again.
+	second, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it", Force: true})
+	if err != nil || !second.Invoked {
+		t.Fatalf("second TriggerPlan after restart reconcile: %+v, %v", second, err)
+	}
+}
+
+// After a gateway restart GetTopic may report only a history turn from an earlier reply;
+// because its TurnID does not match ActiveTurnID and the topic is idle, reconcile must release the lease.
+func TestReconcileReleasesLeaseOnStaleHistoryTurn(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.seedIteration(t, "it", "keep moving")
+	env.mgr.topics = customGetTopic{
+		fakeTopics: env.topics,
+		get: func(context.Context, gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+			return gatewayplugin.GetTopicResult{
+				Topic: gatewayplugin.TopicSummary{TopicID: env.topics.topicID, Busy: false},
+				LatestTurn: &gatewayplugin.TopicTurnRecord{
+					TopicID: env.topics.topicID,
+					TurnID:  "history-0",
+					Status:  gatewayplugin.TopicTurnStatusDone,
+				},
+			}, nil
+		},
+	}
+
+	if first, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it"}); err != nil || !first.Invoked {
+		t.Fatalf("first TriggerPlan: %+v, %v", first, err)
+	}
+	if err := env.mgr.ReconcileIteration(ctx, "it"); err != nil {
+		t.Fatalf("ReconcileIteration: %v", err)
+	}
+	if lease, err := env.st.GetPlannerLease(ctx, "it"); err != nil || lease.Active {
+		t.Fatalf("expected planner lease released, got active=%v err=%v", lease.Active, err)
+	}
+	if second, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it", Force: true}); err != nil || !second.Invoked {
+		t.Fatalf("second TriggerPlan: %+v, %v", second, err)
+	}
+}
+
+// If the manager topic disappeared from the gateway, reconcile must release the lease and clear TopicID
+// so the next invocation opens a fresh primary topic.
+func TestReconcileReleasesLeaseWhenTopicGone(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.seedIteration(t, "it", "keep moving")
+	env.mgr.topics = customGetTopic{
+		fakeTopics: env.topics,
+		get: func(context.Context, gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+			return gatewayplugin.GetTopicResult{}, gatewayplugin.NewRPCError(
+				gatewayplugin.ErrCodePermissionDenied,
+				"not topic owner",
+				json.RawMessage(`{"reason":"not_topic_owner"}`),
+			)
+		},
+	}
+
+	if first, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it"}); err != nil || !first.Invoked {
+		t.Fatalf("first TriggerPlan: %+v, %v", first, err)
+	}
+	if err := env.mgr.ReconcileIteration(ctx, "it"); err != nil {
+		t.Fatalf("ReconcileIteration: %v", err)
+	}
+	sess, err := env.st.GetManagerSession(ctx, "it")
+	if err != nil {
+		t.Fatalf("GetManagerSession: %v", err)
+	}
+	if sess.ActiveTurnID != "" || sess.ActiveLeaseToken != "" {
+		t.Fatalf("expected activeTurnId and lease cleared, got turn=%q lease=%q", sess.ActiveTurnID, sess.ActiveLeaseToken)
+	}
+	if lease, err := env.st.GetPlannerLease(ctx, "it"); err != nil || lease.Active {
+		t.Fatalf("expected planner lease released, got active=%v err=%v", lease.Active, err)
+	}
+	if second, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "it", Force: true}); err != nil || !second.Invoked {
+		t.Fatalf("second TriggerPlan: %+v, %v", second, err)
 	}
 }
