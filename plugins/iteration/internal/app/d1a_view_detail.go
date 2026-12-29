@@ -36,7 +36,7 @@ func (a *App) handleViewIterationHeader(ctx context.Context, req *gatewayplugin.
 	if in.IterationID == "" {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId is required", nil)
 	}
-	dayKey := st.TodayDayKey()
+	dayKey, tz := a.iterationDayKey(ctx, st, in.IterationID)
 	summary, err := st.GetIterationSummary(ctx, in.IterationID, dayKey)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -50,6 +50,7 @@ func (a *App) handleViewIterationHeader(ctx context.Context, req *gatewayplugin.
 	}
 	return map[string]any{
 		"iteration": summary,
+		"timezone":  tz,
 		"revision":  a.viewHub().Revision(),
 		"latestSeq": latestSeq,
 	}, nil

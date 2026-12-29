@@ -421,6 +421,7 @@ func (a *App) handleViewCreateMeta(ctx context.Context, req *gatewayplugin.ViewC
 		"agentsAvailable": agentsAvailable,
 		"templates":       templates,
 		"draft":           savedDraft,
+		"options":         canonicalOptionValues(),
 		"defaults": map[string]any{
 			"template":               d1bTemplateChecklist,
 			"host":                   "local",

@@ -56,6 +56,28 @@ function reasonLabelKey(code: string): string {
   }
 }
 
+function formatReasonDetail(detail: string | undefined, t: TabContext['t']): string {
+  const raw = (detail ?? '').trim();
+  if (!raw) return '';
+  const low = raw.toLowerCase();
+  if (low === 'goal_check_on_drain:task_accepted' || low.startsWith('goal_check_on_drain:')) {
+    return t('d2a.detailGoalCheckOnDrain');
+  }
+  if (low.startsWith('explore_on_drain') || low === 'explore_queue_drained') {
+    return t('d2a.detailExploreOnDrain');
+  }
+  if (low === 'initial_decompose' || low === 'startup_decompose' || low === 'initial goal breakdown') {
+    return t('d2a.detailInitialDecompose');
+  }
+  if (low === 'verify completion evidence') {
+    return t('d2a.detailVerifyCompletion');
+  }
+  if (/^[a-z0-9_:-]+$/.test(low) && (low.includes('_') || low.includes(':'))) {
+    return '';
+  }
+  return raw;
+}
+
 function formatInvocationTime(ms: number): string {
   if (!ms) return '';
   const d = new Date(ms);
@@ -168,7 +190,10 @@ registerTab({
                         <li class="d2a-inv-item">
                           <div>
                             ${renderTag({ label: t(reasonLabelKey(inv.reasonCode)), tone: 'accent' })}
-                            ${inv.reasonDetail ? html` <span>${inv.reasonDetail}</span>` : ''}
+                            ${(() => {
+                              const label = formatReasonDetail(inv.reasonDetail, t);
+                              return label ? html` <span>${label}</span>` : '';
+                            })()}
                           </div>
                           <span class="d2a-inv-time">${formatInvocationTime(inv.invokedAt)}</span>
                         </li>

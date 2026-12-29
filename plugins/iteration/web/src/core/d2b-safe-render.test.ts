@@ -46,3 +46,26 @@ test('d2b safe-render formats byte sizes and classifies diff lines', () => {
     ['meta', 'hunk', 'del', 'add', 'ctx'],
   );
 });
+
+test('d2b safe-render parses GFM pipe tables safely', () => {
+  const md = [
+    'Intro paragraph',
+    '| Name | Status | Note |',
+    '| --- | :---: | ---: |',
+    '| **T1** | `done` | <script>x</script> |',
+    '| T2 | queued | [doc](https://example.com) |',
+  ].join('\n');
+  const blocks = parseMarkdownBlocks(md);
+  assert.deepEqual(
+    blocks.map((b) => b.kind),
+    ['paragraph', 'table'],
+  );
+  const tbl = blocks[1];
+  assert.ok(tbl && tbl.kind === 'table');
+  assert.equal(tbl.headers.length, 3);
+  assert.equal(tbl.rows.length, 2);
+  assert.equal(tbl.rows[0]?.[0]?.[0]?.kind, 'strong');
+  assert.equal(tbl.rows[0]?.[1]?.[0]?.kind, 'code');
+  assert.equal(tbl.rows[0]?.[2]?.[0]?.kind, 'text');
+  assert.equal(tbl.rows[1]?.[2]?.[0]?.kind, 'link');
+});

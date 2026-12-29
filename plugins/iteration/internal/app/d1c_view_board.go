@@ -504,7 +504,7 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "iterationId is required", nil)
 	}
 
-	dayKey := st.TodayDayKey()
+	dayKey, _ := a.iterationDayKey(ctx, st, in.IterationID)
 	summary, err := st.GetIterationSummary(ctx, in.IterationID, dayKey)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {

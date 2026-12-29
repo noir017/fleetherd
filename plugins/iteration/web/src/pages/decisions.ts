@@ -31,6 +31,39 @@ registerListAction({
   }),
 });
 
+function localizeDecisionReason(raw: string | undefined, item: PendingDecisionItem, t: PageContext['t']): string {
+  const text = (raw ?? '').trim();
+  if (!text) return '';
+  const low = text.toLowerCase();
+  if (item.kind === 'landing_hold') {
+    if (low.includes('overlap') || low.includes('uncommitted') || low.includes('dirty') || item.blockingReason === 'overlapping_local_changes' || item.blockingReason === 'untracked_overlap') {
+      return t('dec.reason.overlappingChanges');
+    }
+    if (low.includes('in progress') || low.includes('rebase') || low.includes('merge') || item.blockingReason === 'git_in_progress') {
+      return t('dec.reason.gitInProgress');
+    }
+  }
+  if (low.includes('all_confirm') || low.includes('every task') || low.includes('human confirmation for all')) {
+    return t('dec.reason.allConfirm');
+  }
+  if (low === 'waiting_human_acceptance' || low === 'pending_accept') {
+    return t('dec.reason.waitingHumanAccept');
+  }
+  if (low.includes('human_confirm_marked') || low.includes('marked for human')) {
+    return t('dec.reason.humanMarked');
+  }
+  if (low.includes('rework_exhausted') || low.includes('rework attempts exhausted')) {
+    return t('dec.reason.reworkExhausted');
+  }
+  if (low.includes('manager_escalat') || low.includes('escalated')) {
+    return t('dec.reason.managerEscalated');
+  }
+  if (low.includes('no_available_worker') || low.includes('no_available_reviewer') || low.includes('no available')) {
+    return t('dec.reason.noAvailableAgent');
+  }
+  return text;
+}
+
 function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
   switch (item.kind) {
     case 'plan_review':
@@ -492,9 +525,11 @@ registerPage({
                             </div>
                             <p class="d2c-card-body"><strong>${oneLinePrompt(item, t)}</strong></p>
                             ${item.summary && item.kind !== 'suggestion'
-                              ? ui.html`<p class="d2c-section-sub">${item.summary}</p>`
+                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.summary, item, t)}</p>`
                               : ui.nothing}
-                            ${item.detail ? ui.html`<p class="d2c-section-sub">${item.detail}</p>` : ui.nothing}
+                            ${item.detail
+                              ? ui.html`<p class="d2c-section-sub">${localizeDecisionReason(item.detail, item, t)}</p>`
+                              : ui.nothing}
                             ${item.kind === 'landing_hold' && item.reasons && item.reasons.length > 0
                               ? ui.html`<p class="d2c-section-sub">${item.reasons.join(', ')}</p>`
                               : ui.nothing}

@@ -12,7 +12,9 @@ export function openCodeDiffDialog(ctx: TabContext, taskId: string, taskTitle: s
   ctx.ui.openDialog({
     title: `${ctx.t('outcomes.diffTitle')} · ${taskTitle}`,
     body: hostEl,
+    showCancel: false,
     confirmLabel: ctx.t('outcomes.close'),
+    onConfirm: () => true,
     onClose: () => {
       closed = true;
     },

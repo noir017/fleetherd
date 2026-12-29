@@ -243,7 +243,17 @@ registerTab({
             </div>
             <div class="d2c-kv-item">
               <span class="d2c-kv-label">${t('grants.purposes')}</span>
-              <span class="d2c-kv-val">${g.purposes.length > 0 ? g.purposes.join(', ') : t('grants.none')}</span>
+              <span class="d2c-kv-val">${
+                g.purposes.length > 0
+                  ? g.purposes
+                      .map((p) => {
+                        const k = `grants.purpose.${p.trim().toLowerCase()}`;
+                        const tr = t(k);
+                        return tr === k ? p : tr;
+                      })
+                      .join(t('grants.purpose.sep'))
+                  : t('grants.none')
+              }</span>
             </div>
             <div class="d2c-kv-item">
               <span class="d2c-kv-label">${t('grants.commands')}</span>

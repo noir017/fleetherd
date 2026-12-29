@@ -1,4 +1,12 @@
 import { isZhLocale, withLocale } from '../core/i18n.js';
+import {
+  acceptanceLabelKey,
+  normalizeAcceptanceMode,
+  OPTION_VALUES,
+  planReviewLabelKey,
+  verificationLabelKey,
+  workspaceModeLabelKey,
+} from '../core/options.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 import {
@@ -220,6 +228,7 @@ export function loadDraft(storage: StorageLike | null = getBrowserStorage()): {
     const merged: CreateDraft = {
       ...base,
       ...parsed,
+      acceptanceMode: normalizeAcceptanceMode(parsed.acceptanceMode),
       roles: {
         worker: Array.isArray(parsed.roles?.worker) ? parsed.roles.worker.filter((x) => Boolean(x?.agentId)) : [],
         reviewer: Array.isArray(parsed.roles?.reviewer) ? parsed.roles.reviewer.filter((x) => Boolean(x?.agentId)) : [],
@@ -347,42 +356,6 @@ function roleLabelKey(role: string): string {
       return 'create.roleManager';
     default:
       return role;
-  }
-}
-
-function workspaceModeLabelKey(mode: string): string {
-  switch (mode) {
-    case 'shared':
-      return 'create.wsShared';
-    case 'isolated':
-      return 'create.wsIsolated';
-    case 'worktree':
-    default:
-      return 'create.wsWorktree';
-  }
-}
-
-function verificationLabelKey(mode: string): string {
-  switch (mode) {
-    case 'on_demand':
-      return 'create.verifyOnDemand';
-    case 'none':
-      return 'create.verifyNone';
-    case 'all':
-    default:
-      return 'create.verifyAll';
-  }
-}
-
-function acceptanceLabelKey(mode: string): string {
-  switch (mode) {
-    case 'all':
-      return 'create.acceptAll';
-    case 'auto':
-      return 'create.acceptAuto';
-    case 'on_demand':
-    default:
-      return 'create.acceptOnDemand';
   }
 }
 
@@ -849,70 +822,6 @@ registerPage({
                 : ''}
             </section>
 
-            ${renderD2aWorkspaceSection({
-              ui: currentCtx.ui,
-              t,
-              workspaceMode: draft.workspaceMode,
-              targetBranch: draft.targetBranch,
-              extras,
-              onChangeMode: (m) => {
-                draft.workspaceMode = m;
-                if (m === 'shared' && !extras.workspaceAllowParallel) draft.maxConcurrency = 1;
-                renderView();
-                persistAndSchedulePreview(true);
-              },
-              onChangeBranch: (b) => {
-                draft.targetBranch = b;
-                persistAndSchedulePreview(false);
-              },
-              onMutate: (imm) => {
-                renderView();
-                persistAndSchedulePreview(Boolean(imm));
-              },
-            })}
-
-            ${renderD2aTemplatePanels({
-              ui: currentCtx.ui,
-              t,
-              locale: currentCtx.locale,
-              direction: draft.direction,
-              extras,
-              schedulePreviews,
-              onDirectionChange: (v) => {
-                draft.direction = v;
-                persistAndSchedulePreview(false);
-              },
-              cb: {
-                onMutate: (imm) => {
-                  renderView();
-                  persistAndSchedulePreview(Boolean(imm));
-                },
-                onPreviewSchedule: (idx) => {
-                  void previewScheduleRule(idx);
-                },
-              },
-            })}
-
-            ${renderD2aComposableGroups({
-              ui: currentCtx.ui,
-              t,
-              extras,
-              workerDailyTokenLimit: draft.workerDailyTokenLimit,
-              managerDailyTokenLimit: draft.managerDailyTokenLimit,
-              onWorkerLimitChange: (v) => {
-                draft.workerDailyTokenLimit = v;
-                persistAndSchedulePreview(false);
-              },
-              onManagerLimitChange: (v) => {
-                draft.managerDailyTokenLimit = v;
-                persistAndSchedulePreview(false);
-              },
-              onMutate: (imm) => {
-                renderView();
-                persistAndSchedulePreview(Boolean(imm));
-              },
-            })}
-
             <section class="fh-card iter-create-section">
               <h2 class="iter-create-section-title">${t('create.sectionBasics')}</h2>
               <div class="iter-form-grid">
@@ -941,21 +850,6 @@ registerPage({
                     .value=${draft.directory}
                     @input=${(e: Event) => {
                       draft.directory = (e.target as HTMLInputElement).value;
-                      persistAndSchedulePreview(false);
-                    }}
-                  />
-                </label>
-
-                <label class="iter-field">
-                  <span class="iter-field-label">${t('create.fieldBranch')}</span>
-                  <input
-                    class="iter-input"
-                    type="text"
-                    name="targetBranch"
-                    placeholder=${t('create.placeholderBranch')}
-                    .value=${draft.targetBranch}
-                    @input=${(e: Event) => {
-                      draft.targetBranch = (e.target as HTMLInputElement).value;
                       persistAndSchedulePreview(false);
                     }}
                   />
@@ -1045,6 +939,70 @@ registerPage({
               </div>
             </section>
 
+            ${renderD2aTemplatePanels({
+              ui: currentCtx.ui,
+              t,
+              locale: currentCtx.locale,
+              direction: draft.direction,
+              extras,
+              schedulePreviews,
+              onDirectionChange: (v) => {
+                draft.direction = v;
+                persistAndSchedulePreview(false);
+              },
+              cb: {
+                onMutate: (imm) => {
+                  renderView();
+                  persistAndSchedulePreview(Boolean(imm));
+                },
+                onPreviewSchedule: (idx) => {
+                  void previewScheduleRule(idx);
+                },
+              },
+            })}
+
+            ${renderD2aWorkspaceSection({
+              ui: currentCtx.ui,
+              t,
+              workspaceMode: draft.workspaceMode,
+              targetBranch: draft.targetBranch,
+              extras,
+              onChangeMode: (m) => {
+                draft.workspaceMode = m;
+                if (m === 'shared' && !extras.workspaceAllowParallel) draft.maxConcurrency = 1;
+                renderView();
+                persistAndSchedulePreview(true);
+              },
+              onChangeBranch: (b) => {
+                draft.targetBranch = b;
+                persistAndSchedulePreview(false);
+              },
+              onMutate: (imm) => {
+                renderView();
+                persistAndSchedulePreview(Boolean(imm));
+              },
+            })}
+
+            ${renderD2aComposableGroups({
+              ui: currentCtx.ui,
+              t,
+              extras,
+              workerDailyTokenLimit: draft.workerDailyTokenLimit,
+              managerDailyTokenLimit: draft.managerDailyTokenLimit,
+              onWorkerLimitChange: (v) => {
+                draft.workerDailyTokenLimit = v;
+                persistAndSchedulePreview(false);
+              },
+              onManagerLimitChange: (v) => {
+                draft.managerDailyTokenLimit = v;
+                persistAndSchedulePreview(false);
+              },
+              onMutate: (imm) => {
+                renderView();
+                persistAndSchedulePreview(Boolean(imm));
+              },
+            })}
+
             <section class="fh-card iter-create-section">
               <h2 class="iter-create-section-title">${t('create.sectionRoles')}</h2>
               <p class="iter-create-hint">${t('create.rolesHint')}</p>
@@ -1100,9 +1058,9 @@ registerPage({
                       persistAndSchedulePreview(true);
                     }}
                   >
-                    <option value="all">${t('create.verifyAll')}</option>
-                    <option value="on_demand">${t('create.verifyOnDemand')}</option>
-                    <option value="none">${t('create.verifyNone')}</option>
+                    ${OPTION_VALUES.verificationMode.map(
+                      (v) => html`<option value=${v}>${t(verificationLabelKey(v))}</option>`,
+                    )}
                   </select>
                 </label>
 
@@ -1117,9 +1075,9 @@ registerPage({
                       persistAndSchedulePreview(true);
                     }}
                   >
-                    <option value="on_demand">${t('create.acceptOnDemand')}</option>
-                    <option value="all">${t('create.acceptAll')}</option>
-                    <option value="auto">${t('create.acceptAuto')}</option>
+                    ${OPTION_VALUES.acceptanceMode.map(
+                      (v) => html`<option value=${v}>${t(acceptanceLabelKey(v))}</option>`,
+                    )}
                   </select>
                 </label>
               </div>
@@ -1127,23 +1085,6 @@ registerPage({
               <details class="iter-advanced">
                 <summary>${t('create.advancedToggle')}</summary>
                 <div class="iter-advanced-body">
-                  <label class="iter-field">
-                    <span class="iter-field-label">${t('create.fieldWorkspaceMode')}</span>
-                    <select
-                      class="iter-select"
-                      name="workspaceMode"
-                      .value=${draft.workspaceMode}
-                      @change=${(e: Event) => {
-                        draft.workspaceMode = (e.target as HTMLSelectElement).value;
-                        persistAndSchedulePreview(true);
-                      }}
-                    >
-                      <option value="worktree">${t('create.wsWorktree')}</option>
-                      <option value="shared">${t('create.wsShared')}</option>
-                      <option value="isolated">${t('create.wsIsolated')}</option>
-                    </select>
-                  </label>
-
                   <label class="iter-field">
                     <span class="iter-field-label">${t('create.fieldPlanReview')}</span>
                     <select
@@ -1155,44 +1096,10 @@ registerPage({
                         persistAndSchedulePreview(true);
                       }}
                     >
-                      <option value="first_review">${t('create.planFirstReview')}</option>
-                      <option value="every_change">${t('create.planEveryChange')}</option>
-                      <option value="auto">${t('create.planAuto')}</option>
+                      ${OPTION_VALUES.planReviewMode.map(
+                        (v) => html`<option value=${v}>${t(planReviewLabelKey(v))}</option>`,
+                      )}
                     </select>
-                  </label>
-
-                  <label class="iter-field">
-                    <span class="iter-field-label">${t('create.fieldWorkerLimit')}</span>
-                    <input
-                      class="iter-input"
-                      type="number"
-                      name="workerDailyTokenLimit"
-                      min="0"
-                      step="1000"
-                      .value=${String(draft.workerDailyTokenLimit)}
-                      @input=${(e: Event) => {
-                        const n = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                        draft.workerDailyTokenLimit = Number.isFinite(n) && n >= 0 ? n : 0;
-                        persistAndSchedulePreview(false);
-                      }}
-                    />
-                  </label>
-
-                  <label class="iter-field">
-                    <span class="iter-field-label">${t('create.fieldManagerLimit')}</span>
-                    <input
-                      class="iter-input"
-                      type="number"
-                      name="managerDailyTokenLimit"
-                      min="0"
-                      step="1000"
-                      .value=${String(draft.managerDailyTokenLimit)}
-                      @input=${(e: Event) => {
-                        const n = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                        draft.managerDailyTokenLimit = Number.isFinite(n) && n >= 0 ? n : 0;
-                        persistAndSchedulePreview(false);
-                      }}
-                    />
                   </label>
 
                   <label class="iter-field iter-field--full">
@@ -1260,7 +1167,9 @@ registerPage({
                   <span class="iter-summary-label">${t('create.summaryWorkspace')}</span>
                   <span class="iter-summary-val iter-summary-mono">
                     ${summary?.directory || t('create.summaryNone')}
-                    ${summary?.targetBranch ? ` · ${summary.targetBranch}` : ''}
+                    ${summary?.workspaceMode === 'worktree' && summary?.targetBranch
+                      ? ` · ${summary.targetBranch}`
+                      : ''}
                     ${summary?.workspaceMode ? ` (${t(workspaceModeLabelKey(summary.workspaceMode))})` : ''}
                   </span>
                 </div>
@@ -1293,6 +1202,10 @@ registerPage({
                       val: formatLimit(summary?.workerDailyTokenLimit ?? draft.workerDailyTokenLimit),
                     })}
                     ·
+                    ${t('create.summaryReviewerLimitVal', {
+                      val: formatLimit(extras.reviewerDailyTokenLimit),
+                    })}
+                    ·
                     ${t('create.summaryManagerLimitVal', {
                       val: formatLimit(summary?.managerDailyTokenLimit ?? draft.managerDailyTokenLimit),
                     })}
@@ -1306,6 +1219,13 @@ registerPage({
                     ·
                     ${t(acceptanceLabelKey(summary?.acceptanceMode ?? draft.acceptanceMode))}
                     · ×${summary?.maxConcurrency ?? draft.maxConcurrency}
+                    ${(summary?.acceptanceMode ?? draft.acceptanceMode) === 'all_auto' &&
+                    (summary?.workspaceMode ?? draft.workspaceMode) === 'worktree' &&
+                    (summary?.targetBranch || draft.targetBranch)
+                      ? ` · ${t('create.summaryAutoMergeNote', {
+                          branch: summary?.targetBranch || draft.targetBranch,
+                        })}`
+                      : ''}
                   </span>
                 </div>
               </div>
@@ -1334,7 +1254,11 @@ registerPage({
 
               <div class="iter-start-bar">
                 <span class="iter-create-hint">
-                  ${summary ? t('create.parseSummary', { tasks: summary.taskCount, edges: summary.edgeCount }) : ''}
+                  ${summary
+                    ? summary.taskCount === 0 && draft.template !== 'checklist'
+                      ? t('create.startTasksGeneratedHint')
+                      : t('create.parseSummary', { tasks: summary.taskCount, edges: summary.edgeCount })
+                    : ''}
                 </span>
                 <button
                   type="button"

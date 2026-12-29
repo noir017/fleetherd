@@ -731,7 +731,8 @@ registerTab({
       const fitNow = (): void => {
         const vw = viewport.clientWidth || 640;
         const vh = viewport.clientHeight || 420;
-        transform = fitTransform(layout.width, layout.height, vw, vh);
+        const minReadable = vw <= 520 ? 0.72 : 0.65;
+        transform = fitTransform(layout.width, layout.height, vw, vh, minReadable);
         applyWorldTransform();
       };
 

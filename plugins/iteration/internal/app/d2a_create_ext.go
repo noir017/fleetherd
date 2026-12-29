@@ -76,6 +76,8 @@ type d2aPreviewResult struct {
 	Sources                  runprofile.SourcesConfig      `json:"sources"`
 	Stop                     runprofile.StopConfig         `json:"stop"`
 	Timezone                 string                        `json:"timezone"`
+	Windows                  []limits.TimeWindow           `json:"windows,omitempty"`
+	DeadlineAt               int64                         `json:"deadlineAt,omitempty"`
 	MaxTasks                 int                           `json:"maxTasks"`
 	ReviewerDailyTokenLimit  int64                         `json:"reviewerDailyTokenLimit"`
 	WorkspaceAllowParallel   bool                          `json:"workspaceAllowParallel"`
@@ -557,6 +559,8 @@ func d2aEvaluateCreateDraft(in d2aCreateDraftInput, now time.Time) d2aPreviewRes
 		Sources:                  src,
 		Stop:                     stopCfg,
 		Timezone:                 tz,
+		Windows:                  in.Windows,
+		DeadlineAt:               in.DeadlineAt,
 		MaxTasks:                 in.MaxTasks,
 		ReviewerDailyTokenLimit:  in.ReviewerDailyTokenLimit,
 		WorkspaceAllowParallel:   wsMode == d1bWorkspaceShared && in.WorkspaceAllowParallel,

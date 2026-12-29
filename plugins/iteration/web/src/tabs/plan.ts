@@ -863,7 +863,11 @@ registerTab({
                       <p class="d1d-section-label">${t('plan.decidedByLabel')}</p>
                       <div>${formatActor(sum.decidedBy, t)}</div>
                       ${sum.decisionNote
-                        ? ui.html`<div class="d1d-banner-sub">${t('plan.decisionNoteLabel')}: ${sum.decisionNote}</div>`
+                        ? ui.html`<div class="d1d-banner-sub">${t('plan.decisionNoteLabel')}: ${
+                            sum.decisionNote.trim().toLowerCase() === 'approved via startup preview'
+                              ? t('hist.token.approved_startup')
+                              : sum.decisionNote
+                          }</div>`
                         : ui.nothing}
                     </div>
                   `

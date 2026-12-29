@@ -224,13 +224,17 @@ export function fitTransform(
   layoutHeight: number,
   viewportWidth: number,
   viewportHeight: number,
+  minReadableScale = 0,
 ): ViewportTransform {
   if (layoutWidth <= 0 || layoutHeight <= 0 || viewportWidth <= 0 || viewportHeight <= 0) {
     return { x: 0, y: 0, scale: 1 };
   }
-  const scale = clampScale(Math.min(1, viewportWidth / layoutWidth, viewportHeight / layoutHeight));
-  const x = Math.round((viewportWidth - layoutWidth * scale) / 2);
-  const y = Math.round((viewportHeight - layoutHeight * scale) / 2);
+  const rawFit = Math.min(1, viewportWidth / layoutWidth, viewportHeight / layoutHeight);
+  const scale = clampScale(Math.max(minReadableScale, rawFit));
+  const scaledW = layoutWidth * scale;
+  const scaledH = layoutHeight * scale;
+  const x = scaledW > viewportWidth ? 0 : Math.round((viewportWidth - scaledW) / 2);
+  const y = scaledH > viewportHeight ? 0 : Math.round((viewportHeight - scaledH) / 2);
   return { x, y, scale };
 }
 

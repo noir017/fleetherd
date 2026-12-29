@@ -1,0 +1,11 @@
+{
+  "acceptanceMode": ["on_demand", "all_confirm", "auto"],
+  "verificationMode": ["all", "on_demand", "none"],
+  "planReviewMode": ["first_review", "every_change", "auto"],
+  "workspaceMode": ["worktree", "shared", "isolated"],
+  "afterStopPolicy": ["reject", "queue_pending", "reopen"],
+  "scheduleMode": ["enqueue_task", "wake_iteration"],
+  "scheduleKind": ["cron", "at"],
+  "scheduleOverlap": ["skip", "coalesce"],
+  "template": ["checklist", "goal", "daemon", "explore"]
+}
