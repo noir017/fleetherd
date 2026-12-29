@@ -163,5 +163,8 @@ program
 
 program.parseAsync(process.argv).catch((e) => {
   printError(e);
-  process.exitCode = 1;
+  const code = e && typeof e === 'object' && 'exitCode' in e && typeof (e as { exitCode: unknown }).exitCode === 'number'
+    ? (e as { exitCode: number }).exitCode
+    : 1;
+  process.exitCode = code;
 });

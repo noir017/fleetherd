@@ -401,6 +401,7 @@ export class Daemon {
         selector: Parameters<DaemonMenus['onEffortMenuRequest']>[3]
       ) => this.menus.onEffortMenuRequest(id, agentId, msg, selector),
       onModelSet: (id: ConversationId) => this.schedules?.notePersonModel(id),
+      onConversationEnded: (id: ConversationId) => this.plugins.notifyConversationEnded(id, 'ended'),
       onSettingMenuRequest: (
         id: ConversationId,
         msg: InboundMessage,
@@ -532,6 +533,7 @@ export class Daemon {
       voice: this.voice,
       schedules: this.schedules,
       iterates: this.iterates,
+      plugins: this.plugins,
       delegation: this.delegation,
       crossSessionGuard: this.crossSessionGuard,
       externalTopics: this.externalTopics,

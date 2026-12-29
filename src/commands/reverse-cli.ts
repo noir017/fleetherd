@@ -1,5 +1,5 @@
 import { Option, type Command } from 'commander';
-import { CHANNEL_OPTION, channelOptionOf, type ReverseCommandSpec, type StdinTarget } from '../ipc/commands.js';
+import { CHANNEL_OPTION, channelOptionOf, CliExitError, type ReverseCommandSpec, type StdinTarget } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { envOf } from '../legacy-name.js';
 
@@ -26,14 +26,19 @@ function matchStdinTargets(
   });
 }
 
-async function readProcessStdin(): Promise<string> {
+function stdinError(message: string, exitCode?: number): Error {
+  return exitCode !== undefined ? new CliExitError(exitCode, message) : new Error(message);
+}
+
+async function readProcessStdin(maxBytes = MAX_STDIN_BYTES, exitCode?: number): Promise<string> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of process.stdin) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     total += buf.length;
-    if (total > MAX_STDIN_BYTES) {
-      throw new Error(`stdin exceeds the ${MAX_STDIN_BYTES / (1024 * 1024)} MiB limit`);
+    if (total > maxBytes) {
+      const limitLabel = maxBytes >= 1024 * 1024 ? `${maxBytes / (1024 * 1024)} MiB` : `${maxBytes} bytes`;
+      throw stdinError(`stdin exceeds the ${limitLabel} limit`, exitCode);
     }
     chunks.push(buf);
   }
@@ -52,13 +57,21 @@ async function resolveStdin(
   }
   const target = matched[0]!;
   const label = target.kind === 'positional' ? target.label : target.flag;
+  const limit = target.maxBytes ?? MAX_STDIN_BYTES;
   const isTTY = stdin ? Boolean(stdin.isTTY) : Boolean(process.stdin.isTTY) || envOf('STDIN_TTY') === '1';
   if (isTTY) {
-    throw new Error(`cannot read ${label} from stdin ("-"): stdin is a terminal; pipe input or use a heredoc (<<'EOF')`);
+    throw stdinError(
+      `cannot read ${label} from stdin ("-"): stdin is a terminal; pipe input or use a heredoc (<<'EOF')`,
+      target.oversizeExitCode
+    );
   }
-  const content = await (stdin ? stdin.read() : readProcessStdin());
+  const content = await (stdin ? stdin.read() : readProcessStdin(limit, target.oversizeExitCode));
+  if (Buffer.byteLength(content, 'utf8') > limit) {
+    const limitLabel = limit >= 1024 * 1024 ? `${limit / (1024 * 1024)} MiB` : `${limit} bytes`;
+    throw stdinError(`stdin exceeds the ${limitLabel} limit`, target.oversizeExitCode);
+  }
   if (content.trim().length === 0) {
-    throw new Error(`cannot read ${label} from stdin ("-"): stdin is empty`);
+    throw stdinError(`cannot read ${label} from stdin ("-"): stdin is empty`, target.oversizeExitCode);
   }
   if (target.kind === 'positional') {
     const next = [...positionals];

@@ -67,6 +67,12 @@ import {
   type ServiceRevokeResult,
   type ServiceSnapshotHandler,
 } from './service-events.js';
+import {
+  SESSIONS_CALL_METHOD,
+  parseSessionCallRequest,
+  type SessionActionHandler,
+  type SessionActionHandlerContext,
+} from './session-actions.js';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const PROTOCOL_NAMESPACE_PREFIX = 'protocol.';
@@ -327,6 +333,7 @@ export class Plugin {
   private readonly optionalCapabilities: readonly string[];
   private readonly handlers = new Map<string, RequestHandler>();
   private readonly serviceActions = new Map<string, ServiceActionHandler>();
+  private readonly sessionActions = new Map<string, SessionActionHandler>();
   private readonly serviceAuthorizers = new Map<string, ServiceAuthorizeHandler>();
   private readonly serviceSnapshots = new Map<string, ServiceSnapshotHandler>();
   private readonly eventSubs = new Map<string, ManagedServiceEventSubscription>();
@@ -464,6 +471,23 @@ export class Plugin {
       throw new TypeError(`handler for "${method}" must be a function`);
     }
     this.handlers.set(method, handler);
+    return this;
+  }
+
+  /** Registers a handler for a declared session action on `sessions.call`. */
+  handleSessionAction(action: string, handler: SessionActionHandler): this {
+    if (typeof action !== 'string' || action.length === 0) {
+      throw new TypeError('action must be a non-empty string');
+    }
+    if (typeof handler !== 'function') {
+      throw new TypeError(`handler for session action "${action}" must be a function`);
+    }
+    this.sessionActions.set(action, handler);
+    if (!this.handlers.has(SESSIONS_CALL_METHOD)) {
+      this.handlers.set(SESSIONS_CALL_METHOD, (rawParams, reqCtx) =>
+        this.dispatchSessionCall(rawParams, reqCtx)
+      );
+    }
     return this;
   }
 
@@ -750,6 +774,26 @@ export class Plugin {
     }
     await sub.handleDeliver(parsed);
     return {};
+  }
+
+  private dispatchSessionCall(
+    rawParams: Record<string, unknown>,
+    reqCtx: RequestContext
+  ): unknown | Promise<unknown> {
+    const parsed = parseSessionCallRequest(rawParams);
+    const handler = this.sessionActions.get(parsed.action);
+    if (!handler) {
+      throw new ProtocolError(
+        ERROR_CODES.METHOD_NOT_FOUND,
+        `session action not found: ${parsed.action}`
+      );
+    }
+    const actionCtx: SessionActionHandlerContext = {
+      ...parsed.context,
+      action: parsed.action,
+      signal: reqCtx.signal,
+    };
+    return handler(parsed.params, actionCtx);
   }
 
   private dispatchServiceInvoke(
