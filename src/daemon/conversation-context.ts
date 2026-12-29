@@ -120,6 +120,8 @@ export interface ConversationHooks {
   onEffortMenuRequest?(id: ConversationId, agentId: string, msg: InboundMessage, selector: EffortSelector): void;
   /** A person's `/model` took: a daily task's topic stops applying its own model (survives a restart). */
   onModelSet?(id: ConversationId): void;
+  /** Fired after `/new` resets a conversation so plugins tracking per-conversation resources can clean up. */
+  onConversationEnded?(id: ConversationId): void;
   onReloadRequest?(): Promise<string>;
   onSettingMenuRequest?(
     id: ConversationId,
@@ -190,6 +192,10 @@ export interface ConversationHooks {
   onTurnStarted?(id: ConversationId): void;
   /** A turn finished (done, failed, or stopped) on this conversation. */
   onTurnEnded?(id: ConversationId, end: TurnEnd): void;
+  /** Why automated (non-human) turns/steers/continues must not execute here (B18); undefined when allowed. */
+  refusesAutomatedTurn?(id: ConversationId): string | undefined;
+  /** True when automatic idle session reclaim must stay off (e.g. human takeover, B17/B18). */
+  keepsFromReclaim?(id: ConversationId): boolean;
 }
 
 /**

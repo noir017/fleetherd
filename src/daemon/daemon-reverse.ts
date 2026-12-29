@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginCallResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -26,6 +26,7 @@ import { skillHarnessOf } from './managed-skills.js';
 import { addPod, gatewayKeyLine, removePod } from './pod-admin.js';
 import { leaveMesh } from './pod-peers.js';
 import { remoteHosts } from './remote-hosts.js';
+import type { SessionActionContext } from './plugins/session-actions.js';
 import type { ScheduleService } from './schedule-service.js';
 import type { LibraryAsker } from './skill-library.js';
 import {
@@ -91,6 +92,9 @@ export type SessionsQuery = Extract<IpcAction, { kind: keyof typeof SESSIONS_QUE
 type SessionsAction = SessionsQuery | Extract<IpcAction, { kind: 'sessions-send' }>;
 const isSessionsAction = (a: IpcAction): a is SessionsAction => a.kind in SESSIONS_QUERY_KINDS || a.kind === 'sessions-send';
 
+type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' }>;
+const isPluginAction = (a: IpcAction): a is PluginAction => a.kind === 'plugin-call' || a.kind === 'plugin-tools';
+
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
 type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
 /** Commands about the asking conversation's own part in something: its sub-agents, or an iteration. */
@@ -139,6 +143,7 @@ export type ReverseDeps = Pick<
   | 'crossSessionGuard'
   | 'externalTopics'
   | 'iterates'
+  | 'plugins'
   | 'skillsRepo'
   | 'skillLibrary'
   | 'askButtons'
@@ -174,6 +179,9 @@ export class DaemonReverse {
     action: IpcAction,
     target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress; hosted?: boolean }
   ): Promise<unknown> {
+    if (isPluginAction(action)) {
+      throw new Error(`${action.kind} is only available to agent sessions driven by the gateway, not external MCP callers`);
+    }
     this.setResolved(target.conversationId, target.platformId, !target.hosted);
     return this.handleReverse(action, target.address);
   }
@@ -257,6 +265,7 @@ export class DaemonReverse {
     if (isOwnAction(action)) return this.dispatchOwn(action, source);
     if (isSessionsAction(action)) return this.dispatchSessions(action, source);
     if (isGatewayQuery(action)) return this.handleGatewayQuery(action, address);
+    if (isPluginAction(action)) return this.dispatchPlugin(action, source, signal);
     this.assertAgentMayWrite(platformId, address, action);
     switch (action.kind) {
       case 'send-message':
@@ -289,15 +298,86 @@ export class DaemonReverse {
       case 'create-thread':
         return this.createThread(platform, address, action);
       case 'ask':
-        if (!platform.capabilities.buttons) {
-          throw new Error('unsupported operation: this platform does not support interactive buttons (ask)');
-        }
         return this.handleAsk(platform, action, address, conversation, signal);
       default: {
         const _exhaustive: never = action;
         throw new Error(`unknown reverse command: ${JSON.stringify(_exhaustive)}`);
       }
     }
+  }
+
+  private async dispatchPlugin(
+    action: PluginAction,
+    source: {
+      conversationId: ConversationId | undefined;
+      platformId: string;
+      adapter: PlatformAdapter;
+      address: ConversationAddress;
+      external: boolean;
+    },
+    signal?: AbortSignal
+  ): Promise<PluginCallResult | PluginToolsResult> {
+    if (action.kind === 'plugin-tools') {
+      return this.handlePluginTools(source.conversationId, source.external);
+    }
+    return this.handlePluginCall(
+      action,
+      source.conversationId,
+      source.platformId,
+      source.adapter,
+      source.address,
+      source.external,
+      signal
+    );
+  }
+
+  private handlePluginTools(
+    conversation: ConversationId | undefined,
+    external: boolean
+  ): PluginToolsResult {
+    if (external || !conversation) {
+      throw new Error('plugin-tools requires an active gateway agent session');
+    }
+    const plugins = this.ctx.plugins;
+    if (!plugins) return { tools: [] };
+    return { tools: plugins.listMcpTools() };
+  }
+
+  private async handlePluginCall(
+    action: Extract<IpcAction, { kind: 'plugin-call' }>,
+    conversation: ConversationId | undefined,
+    platformId: string,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    external: boolean,
+    signal?: AbortSignal
+  ): Promise<PluginCallResult> {
+    if (external || !conversation) {
+      throw new Error('plugin-call requires an active gateway agent session');
+    }
+    const plugins = this.ctx.plugins;
+    if (!plugins) {
+      return { ok: false, code: 'plugin_unavailable', error: `plugin "${action.plugin}" is not enabled` };
+    }
+    const agent = this.ctx.registry.boundAgentOf(conversation) ?? this.ctx.config.routing.default;
+    const host = remoteHosts.hostFor(findAgent(this.ctx.config, agent))?.id;
+    const cwd = this.ctx.registry.workdirOf(conversation, agent);
+    const context: SessionActionContext = {
+      conversation,
+      platform: platformId,
+      agent,
+      ...(platform.platformType === 'webui' && address.thread ? { topic: address.thread } : {}),
+      ...(host ? { host } : {}),
+      ...(cwd ? { cwd } : {}),
+    };
+    return plugins.callSessionAction({
+      pluginId: action.plugin,
+      action: action.action,
+      ...(action.params !== undefined ? { params: action.params } : {}),
+      context,
+      ...(action.timeoutMs !== undefined ? { timeoutMs: action.timeoutMs } : {}),
+      ...(signal ? { signal } : {}),
+    });
   }
 
   private async createThread(
@@ -644,6 +724,9 @@ export class DaemonReverse {
     conversationId: ConversationId | undefined,
     signal?: AbortSignal
   ): Promise<{ chosen: string | null }> {
+    if (!platform.capabilities.buttons) {
+      throw new Error('unsupported operation: this platform does not support interactive buttons (ask)');
+    }
     const labels = action.options;
     // Protocol options has no min(1); fast-path empty options instead of posting a buttonless message until timeout.
     if (labels.length === 0) {

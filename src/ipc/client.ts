@@ -1,6 +1,14 @@
 import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
-import { ASK_CLIENT_TIMEOUT_MARGIN_MS, DEFAULT_ASK_TIMEOUT_MS, type IpcAction, type IpcRequest, type IpcResponse } from './protocol.js';
+import {
+  ASK_CLIENT_TIMEOUT_MARGIN_MS,
+  DEFAULT_ASK_TIMEOUT_MS,
+  PLUGIN_CALL_CLIENT_TIMEOUT_MARGIN_MS,
+  PLUGIN_CALL_DEFAULT_TIMEOUT_MS,
+  type IpcAction,
+  type IpcRequest,
+  type IpcResponse,
+} from './protocol.js';
 import { envOf } from '../legacy-name.js';
 
 /**
@@ -64,6 +72,9 @@ const SKILLS_WRITES: ReadonlySet<string> = new Set([
  */
 export function clientTimeoutFor(action: IpcAction): number | undefined {
   if (action.kind === 'ask') return (action.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS) + ASK_CLIENT_TIMEOUT_MARGIN_MS;
+  if (action.kind === 'plugin-call') {
+    return (action.timeoutMs ?? PLUGIN_CALL_DEFAULT_TIMEOUT_MS) + PLUGIN_CALL_CLIENT_TIMEOUT_MARGIN_MS;
+  }
   // These may block waiting for a human confirmation card (same timeout as `ask`).
   if (CONFIRMED_ACTIONS.has(action.kind) || (action.kind === 'iterate-hand-in' && action.id !== undefined)) {
     return DEFAULT_ASK_TIMEOUT_MS + ASK_CLIENT_TIMEOUT_MARGIN_MS;

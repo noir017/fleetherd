@@ -10,6 +10,6 @@
   "activation": ["onStartup"],
   "capabilities": {
     "required": [],
-    "optional": []
+    "optional": ["workspace.files", "workspace.exec"]
   }
 }

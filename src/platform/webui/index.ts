@@ -250,7 +250,7 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
   const topicOf = makeTopicOf(room, instance);
   const topicTree = buildTopicTree(room);
   const presence = buildTopicPresence(room, topicOf);
-  const workbench = buildWorkbenchHost(room);
+  const workbench = buildWorkbenchHost(room, instance.id);
   return {
     ...describe(instance),
     topics: topicTree,
@@ -987,7 +987,7 @@ function buildTopicPresence(room: WebRoom, topicOf: TopicResolver): TopicPresenc
   };
 }
 
-function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
+function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
   return {
     useWorkdirLookup: (lookup) => room.useWorkdirLookup(lookup),
     refreshWorkdir: (address) => {
@@ -997,6 +997,14 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useGitPanel: (panel) => room.useGitPanel(panel),
     useScheduleLookup: (lookup) => room.useScheduleLookup(lookup),
     useQuietGone: (gone) => room.useQuietGone(gone),
+    useTopicDeleted: (deleted) => {
+      room.onRoomEvent('topic', (data) => {
+        const rec = data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined;
+        if (rec?.action === 'deleted' && typeof rec.topicId === 'string') {
+          deleted({ platform: instanceId, channel: CHANNEL, thread: rec.topicId, kind: 'direct', user: '' });
+        }
+      });
+    },
     useSchedulePanel: (panel) => room.useSchedulePanel(panel),
     useIteratePanel: (panel) => room.useIteratePanel(panel),
     useGatewayPlugins: (panel) => room.useGatewayPlugins(panel),

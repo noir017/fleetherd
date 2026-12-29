@@ -19,12 +19,18 @@ const (
 	MethodTopicsList    = "topics.list"
 	MethodTopicsGetTurn = "topics.turn"
 	MethodTopicsClose   = "topics.close"
+	MethodTopicsControl   = "topics.control"
+	MethodTopicsPauseAll  = "topics.pause-all"
+	MethodTopicsResumeAll = "topics.resume-all"
+	MethodTopicsReset     = "topics.reset"
 
 	EventTopicInbound     = "topic.inbound"
 	EventTopicOpened      = "topic.opened"
 	EventTopicTurnStarted = "topic.turn.started"
 	EventTopicTurnEnded   = "topic.turn.ended"
 	EventTopicClosed      = "topic.closed"
+	EventTopicControlChanged = "topic.control.changed"
+	EventTopicSessionReset   = "topic.session.reset"
 )
 
 // ManagedTopicRole distinguishes a plugin's primary topic from its work sessions.
@@ -62,6 +68,10 @@ type TopicSummary struct {
 	Effort        string           `json:"effort,omitempty"`
 	Pinned        bool             `json:"pinned,omitempty"`
 	Busy          bool             `json:"busy"`
+	ControlStatus TopicControlStatus `json:"controlStatus,omitempty"`
+	PausedBy      TopicControlActor  `json:"pausedBy,omitempty"`
+	PausedAll     bool               `json:"pausedAll,omitempty"`
+	Generation    int                `json:"generation,omitempty"`
 	CreatedAt     int64            `json:"createdAt"`
 }
 
@@ -240,4 +250,100 @@ func (p *Plugin) GetTopicTurn(ctx context.Context, params GetTopicTurnParams, op
 // CloseTopic releases runtime resources of an owned work session while preserving history.
 func (p *Plugin) CloseTopic(ctx context.Context, params CloseTopicParams, opts ...CallOptions) (CloseTopicResult, error) {
 	return callTopicRPC[CloseTopicResult](p, ctx, MethodTopicsClose, params, opts...)
+}
+
+// TopicControlStatus describes the per-session control state of a managed topic.
+type TopicControlStatus string
+
+const (
+	TopicControlStatusActive     TopicControlStatus = "active"
+	TopicControlStatusPaused     TopicControlStatus = "paused"
+	TopicControlStatusTakenOver  TopicControlStatus = "taken_over"
+	TopicControlStatusTerminated TopicControlStatus = "terminated"
+)
+
+// TopicControlAction identifies a control transition requested on a managed topic.
+type TopicControlAction string
+
+const (
+	TopicControlActionPause     TopicControlAction = "pause"
+	TopicControlActionResume    TopicControlAction = "resume"
+	TopicControlActionTakeover  TopicControlAction = "takeover"
+	TopicControlActionHandback  TopicControlAction = "handback"
+	TopicControlActionTerminate TopicControlAction = "terminate"
+)
+
+// TopicControlActor distinguishes human actions from plugin actions.
+type TopicControlActor string
+
+const (
+	TopicControlActorHuman  TopicControlActor = "human"
+	TopicControlActorPlugin TopicControlActor = "plugin"
+)
+
+type ControlTopicParams struct {
+	OperationID string             `json:"operationId"`
+	TopicID     string             `json:"topicId"`
+	Action      TopicControlAction `json:"action"`
+	Reason      string             `json:"reason,omitempty"`
+}
+
+type ControlTopicResult struct {
+	Topic             TopicSummary `json:"topic"`
+	Changed           bool         `json:"changed"`
+	Stopped           bool         `json:"stopped"`
+	Discarded         int          `json:"discarded"`
+	BackgroundStopped bool         `json:"backgroundStopped"`
+}
+
+type PauseAllTopicsParams struct {
+	OperationID string `json:"operationId"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+type PauseAllTopicsResult struct {
+	PluginID          string            `json:"pluginId"`
+	PausedAll         bool              `json:"pausedAll"`
+	PausedBy          TopicControlActor `json:"pausedBy,omitempty"`
+	Changed           bool              `json:"changed"`
+	AffectedTopics    int               `json:"affectedTopics"`
+	StoppedTopics     int               `json:"stoppedTopics"`
+	DiscardedQueued   int               `json:"discardedQueued"`
+	BackgroundStopped int               `json:"backgroundStopped"`
+}
+
+type ResetTopicSessionParams struct {
+	OperationID string `json:"operationId"`
+	TopicID     string `json:"topicId"`
+	AgentID     string `json:"agentId,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+type ResetTopicSessionResult struct {
+	Topic      TopicSummary `json:"topic"`
+	Generation int          `json:"generation"`
+	SessionID  string       `json:"sessionId,omitempty"`
+}
+
+// ControlTopic applies a control transition (pause, resume, terminate) to an owned managed topic.
+func (p *Plugin) ControlTopic(ctx context.Context, params ControlTopicParams, opts ...CallOptions) (ControlTopicResult, error) {
+	return callTopicRPC[ControlTopicResult](p, ctx, MethodTopicsControl, params, opts...)
+}
+
+// PauseAllTopics pauses all automated execution across topics owned by this plugin.
+func (p *Plugin) PauseAllTopics(ctx context.Context, params PauseAllTopicsParams, opts ...CallOptions) (PauseAllTopicsResult, error) {
+	return callTopicRPC[PauseAllTopicsResult](p, ctx, MethodTopicsPauseAll, params, opts...)
+}
+
+// ResumeAllTopics lifts plugin-wide pause without overriding per-topic paused/taken_over/terminated states.
+func (p *Plugin) ResumeAllTopics(ctx context.Context, params PauseAllTopicsParams, opts ...CallOptions) (PauseAllTopicsResult, error) {
+	return callTopicRPC[PauseAllTopicsResult](p, ctx, MethodTopicsResumeAll, params, opts...)
+}
+
+// ResetTopicSession replaces the underlying harness session at a turn boundary while keeping topic identity.
+func (p *Plugin) ResetTopicSession(ctx context.Context, params ResetTopicSessionParams, opts ...CallOptions) (ResetTopicSessionResult, error) {
+	return callTopicRPC[ResetTopicSessionResult](p, ctx, MethodTopicsReset, params, opts...)
 }

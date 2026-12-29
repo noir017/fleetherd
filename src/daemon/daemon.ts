@@ -281,6 +281,10 @@ export class Daemon {
                 openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
                 sendManagedMessage: (opts) => this.registry.sendManagedMessage(opts),
                 closeManagedSession: (key) => this.registry.closeManagedSession(key),
+                stopManagedTopic: (key, opts) => this.registry.stopManagedTopic(key, opts),
+                hasActiveWork: (key) => this.registry.hasManagedActiveWork(key),
+                replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
+                controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
                 isBusy: (key) => this.registry.isBusy(key),
                 lastReplyFromHistory: (key) => {
                   const kept = this.registry.replyOf(key);
@@ -397,6 +401,7 @@ export class Daemon {
         selector: Parameters<DaemonMenus['onEffortMenuRequest']>[3]
       ) => this.menus.onEffortMenuRequest(id, agentId, msg, selector),
       onModelSet: (id: ConversationId) => this.schedules?.notePersonModel(id),
+      onConversationEnded: (id: ConversationId) => this.plugins.notifyConversationEnded(id, 'ended'),
       onSettingMenuRequest: (
         id: ConversationId,
         msg: InboundMessage,
@@ -453,7 +458,9 @@ export class Daemon {
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
       onTurnOutput: (id: ConversationId) => this.iterates?.output(id),
       keepsName: (id: ConversationId) => this.iterates?.roleOf(id) !== undefined,
-      overIn: (id: ConversationId) => this.iterates?.overIn(id),
+      overIn: (id: ConversationId) => this.iterates?.overIn(id) ?? this.plugins.topics()?.overIn(id),
+      refusesAutomatedTurn: (id: ConversationId) => this.plugins.topics()?.refusesAutomatedTurn(id),
+      keepsFromReclaim: (id: ConversationId) => this.plugins.topics()?.keepsFromReclaim(id) ?? false,
       onWroteInOver: (id: ConversationId, words: Parameters<Delegation['personWrote']>[1]) => this.iterates?.wroteInOver(id, words),
     };
   }
@@ -526,6 +533,7 @@ export class Daemon {
       voice: this.voice,
       schedules: this.schedules,
       iterates: this.iterates,
+      plugins: this.plugins,
       delegation: this.delegation,
       crossSessionGuard: this.crossSessionGuard,
       externalTopics: this.externalTopics,

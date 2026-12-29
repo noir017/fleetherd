@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { InboundMessage, IterateTyped } from '../types.js';
+import type { PluginMcpToolDescriptor } from './plugin-tool-schema.js';
 
 /**
  * IPC protocol for reverse commands (daemon <-> short-lived CLI process, unix
@@ -99,6 +100,42 @@ export interface SkillReplacement {
 
 /** How many replacements one `skills patch --replace` may carry; the CLI refuses more in words. */
 export const SKILL_REPLACE_MAX = 50;
+
+/** Max JSON payload size (bytes) for `fleetherd plugin-call` params and stdin. */
+export const PLUGIN_CALL_MAX_PARAMS_BYTES = 64 * 1024;
+
+/** Default timeout (ms) for a session-authenticated plugin action call. */
+export const PLUGIN_CALL_DEFAULT_TIMEOUT_MS = 5_000;
+
+/** Upper bound (ms) for a single plugin action call timeout. */
+export const PLUGIN_CALL_MAX_TIMEOUT_MS = 30_000;
+
+/** Client IPC headroom on top of the daemon's plugin-call timeout so the daemon cancels first (5s + 0.8s < 6s). */
+export const PLUGIN_CALL_CLIENT_TIMEOUT_MARGIN_MS = 800;
+
+export type PluginCallErrorCode =
+  | 'invalid_params'
+  | 'plugin_unavailable'
+  | 'action_not_found'
+  | 'plugin_rejected'
+  | 'timeout';
+
+/** Distinct process exit codes for `fleetherd plugin-call` so wrapper scripts can branch without parsing stderr. */
+export const PLUGIN_CALL_EXIT_CODES: Readonly<Record<PluginCallErrorCode, number>> = {
+  invalid_params: 2,
+  plugin_unavailable: 3,
+  action_not_found: 4,
+  plugin_rejected: 5,
+  timeout: 6,
+};
+
+export type PluginCallResult =
+  | { ok: true; result: unknown }
+  | { ok: false; code: PluginCallErrorCode; error: string; rpcCode?: number };
+
+export interface PluginToolsResult {
+  tools: PluginMcpToolDescriptor[];
+}
 
 /**
  * Zod schema per action kind. Each arm maps one-to-one to the IpcAction union below;
@@ -552,6 +589,20 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
         .refine((s) => s.trim().length > 0, 'text must not be blank'),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('plugin-call'),
+      plugin: z.string().min(1).max(64),
+      action: z.string().min(1).max(128),
+      params: z.record(z.string(), z.unknown()).optional(),
+      timeoutMs: z.number().int().positive().max(PLUGIN_CALL_MAX_TIMEOUT_MS).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('plugin-tools'),
+    })
+    .strict(),
 ]);
 
 const IpcRequestSchema = z
@@ -731,7 +782,9 @@ export type IpcAction =
       limit?: number;
     }
   | { kind: 'sessions-list'; days?: number; limit?: number; before?: number }
-  | { kind: 'sessions-send'; session: string; text: string };
+  | { kind: 'sessions-send'; session: string; text: string }
+  | { kind: 'plugin-call'; plugin: string; action: string; params?: Record<string, unknown>; timeoutMs?: number }
+  | { kind: 'plugin-tools' };
 
 // Compile-time alignment: the zod-inferred type must equal the hand-written union;
 // if either side drifts, this type errors.

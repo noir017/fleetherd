@@ -154,6 +154,7 @@ type Plugin struct {
 	grantedSet         map[string]bool
 	handlers           map[string]Handler
 	serviceActions     map[string]ServiceActionHandler
+	sessionActions     map[string]SessionActionHandler
 	serviceAuthorizers map[string]ServiceAuthorizeHandler
 	serviceSnapshots   map[string]ServiceSnapshotHandler
 	eventSubs          map[string]*ServiceEventSubscription
@@ -225,6 +226,7 @@ func NewPlugin(opts Options) (*Plugin, error) {
 		shutdownGraceTimeout: DefaultShutdownGraceTimeout,
 		handlers:             make(map[string]Handler),
 		serviceActions:       make(map[string]ServiceActionHandler),
+		sessionActions:       make(map[string]SessionActionHandler),
 		serviceAuthorizers:   make(map[string]ServiceAuthorizeHandler),
 		serviceSnapshots:     make(map[string]ServiceSnapshotHandler),
 		eventSubs:            make(map[string]*ServiceEventSubscription),
