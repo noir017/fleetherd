@@ -14,6 +14,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -97,6 +98,11 @@ func (a *App) triggerAutoWake(iterationID, reason string) {
 	}
 	if _, err := a.TopicsClient(); err != nil {
 		return
+	}
+	if st, err := a.Store(); err == nil {
+		if rec, ok, rerr := st.GetRunProfile(context.Background(), iterID); rerr == nil && ok && rec.RuntimeState == string(runprofile.StateSleeping) {
+			return
+		}
 	}
 	run := func(ctx context.Context) {
 		mgr, err := a.SchedulerManager()

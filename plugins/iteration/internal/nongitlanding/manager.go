@@ -108,6 +108,10 @@ func (m *Manager) beforeAccept(ctx context.Context, req acceptance.PreAcceptRequ
 	if attemptNo <= 0 {
 		return acceptance.PreAcceptResult{Allowed: true}, nil
 	}
+	if _, wtErr := m.store.GetWorktreeByAttempt(ctx, req.IterationID, req.Task.ID, attemptNo); wtErr == nil {
+		// Git worktree tasks are landed by C4d (I26).
+		return acceptance.PreAcceptResult{Allowed: true}, nil
+	}
 
 	wsRec, err := m.store.GetTaskWorkspace(ctx, req.IterationID, req.Task.ID, attemptNo)
 	if errors.Is(err, domain.ErrNotFound) {

@@ -221,6 +221,14 @@ func (m *Manager) Prepare(ctx context.Context, in PrepareInput) (*PrepareResult,
 		mode = policy.Mode
 	} else if in.UseWorktree {
 		mode = store.WorkspaceModeGitWorktree
+	} else if wt, wtErr := m.store.GetWorktreeByAttempt(ctx, in.IterationID, in.TaskID, in.AttemptNo); wtErr == nil {
+		mode = store.WorkspaceModeGitWorktree
+		if strings.TrimSpace(in.RepoRoot) == "" && strings.TrimSpace(wt.RepoRoot) != "" {
+			in.RepoRoot = wt.RepoRoot
+		}
+		if strings.TrimSpace(in.Host) == "" && strings.TrimSpace(wt.Host) != "" {
+			in.Host = wt.Host
+		}
 	}
 
 	host := firstNonEmpty(in.Host, policy.Host, "local")

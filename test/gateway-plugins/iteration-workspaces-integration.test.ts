@@ -75,6 +75,13 @@ interface ArtifactRecordView {
   readonly digest: string;
 }
 
+interface NonGitLandingRunView {
+  readonly status: string;
+  readonly preservedCount: number;
+  readonly preservedDirRel?: string;
+  readonly cleanedIsolated: boolean;
+}
+
 const activeHarnesses = new Set<IterationTestHarness>();
 
 beforeAll(() => {
@@ -125,6 +132,25 @@ async function approvePlan(h: IterationTestHarness, iterationId: string): Promis
       eventId: `evt-approve-${iterationId}`,
     });
   }
+}
+
+async function waitForTaskSucceeded(
+  h: IterationTestHarness,
+  iterationId: string,
+  taskId: string,
+  label: string
+): Promise<AttemptSessionView> {
+  return waitFor(
+    async () => {
+      const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+        iterationId,
+        taskId,
+        attemptNo: 1,
+      }).catch(() => undefined);
+      return s?.state === 'succeeded' ? s : false;
+    },
+    { timeoutMs: 25_000, intervalMs: 100, label }
+  );
 }
 
 describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () => {
@@ -418,7 +444,19 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
         }).catch(() => undefined);
         return s1?.state === 'succeeded' && s2?.state === 'succeeded';
       },
-      { timeoutMs: 25_000, intervalMs: 100, label: 'I1 and I2 succeeded in parallel isolated dirs' }
+      {
+        timeoutMs: 25_000,
+        intervalMs: 100,
+        label: 'I1 and I2 succeeded in parallel isolated dirs',
+        diagnose: async () => {
+          const [st, ex, pol] = await Promise.all([
+            h.callIteration('iteration.scheduler.status', { iterationId }).catch((e) => String(e)),
+            h.callIteration('iteration.execution.list', { iterationId }).catch((e) => String(e)),
+            h.callIteration('iteration.workspace.policy.get', { iterationId }).catch((e) => String(e)),
+          ]);
+          return JSON.stringify({ st, ex, pol });
+        },
+      }
     );
 
     const ws1 = await h.callIteration<WorkspaceRecordView>('iteration.workspace.get', {
@@ -605,5 +643,122 @@ describe('Iteration plugin workspace modes integration (C8a — I17 & I18)', () 
       { timeoutMs: 25_000, intervalMs: 100, label: 'R1 and R2 auto-dispatched and succeeded after approvePlan' }
     );
     expect(h.platform().cards.length).toBe(cardsAfterGrant);
+  });
+
+  it('I27 C8c non-git isolated_dir: accepting N1 preserves deliverables, cleans temp dir, and auto-dispatches downstream N2 to completion', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a'],
+      initialScenario: {
+        rules: [
+          {
+            id: 'n1-submit',
+            promptIncludes: 'Task: N1',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'N1 drafted outline',
+              writeFiles: { 'outputs/outline.md': '# Outline\nSection A\n' },
+              artifacts: [{ kind: 'file', title: 'Outline', relPath: 'outputs/outline.md' }],
+            },
+          },
+          {
+            id: 'n2-submit',
+            promptIncludes: 'Task: N2',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'N2 wrote chapter from N1 outline',
+              writeFiles: { 'outputs/chapter.md': '# Chapter 1\nBuilt from N1 outline\n' },
+              artifacts: [{ kind: 'file', title: 'Chapter 1', relPath: 'outputs/chapter.md' }],
+            },
+          },
+        ],
+      },
+    });
+
+    // Genuine non-git directory (no .git).
+    fs.rmSync(path.join(h.workDir, '.git'), { recursive: true, force: true });
+
+    const iterationId = 'iter-c8c-nongit-chain';
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'Non-git isolated chain (C8c)',
+      direction: 'Accept N1 in isolated_dir and auto-dispatch N2 to produce downstream output',
+      maxConcurrency: 2,
+      tasks: [
+        { id: 'N1', title: 'Draft outline', description: 'Produce outputs/outline.md' },
+        { id: 'N2', title: 'Write chapter', description: 'Use N1 outline to produce outputs/chapter.md' },
+      ],
+      edges: [{ taskId: 'N2', dependsOnTaskId: 'N1' }],
+    });
+    seedWorkerRole(h.iterationDbPath, iterationId, 'worker-a');
+
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [h.workDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+    });
+    await h.callIteration('iteration.workspace.policy.set', { iterationId, mode: 'isolated_dir', host: 'local', baseRoot: h.workDir, actor: 'human:owner-1' });
+    await h.callIteration('iteration.verification.policy.set', { iterationId, mode: 'none', actor: 'human:owner-1', eventId: 'evt-c8c-vpol' });
+    await h.callIteration('iteration.acceptance.policy.set', { iterationId, mode: 'all_confirm', actor: 'human:owner-1', eventId: 'evt-c8c-apol' });
+    await h.callIteration('iteration.scheduler.config.set', { iterationId, host: 'local', cwd: h.workDir, grantId: grant.grantId, scopeId: iterationId, purpose: 'work', approvedAgents: ['worker-a'] });
+    await approvePlan(h, iterationId);
+
+    // N1 auto-dispatches and succeeds; N2 stays blocked until N1 is accepted.
+    await waitForTaskSucceeded(h, iterationId, 'N1', 'N1 succeeded in isolated_dir');
+    await h.callIteration('iteration.verification.start', { iterationId, taskId: 'N1' });
+    await waitFor(
+      async () => {
+        const rec = await h.callIteration<{ status: string }>('iteration.acceptance.get', {
+          iterationId,
+          taskId: 'N1',
+        }).catch(() => undefined);
+        return rec?.status === 'pending_human' ? rec : false;
+      },
+      { timeoutMs: 15_000, intervalMs: 100, label: 'N1 entered pending_human' }
+    );
+    const beforeAccept = await h.callIteration<{ sessions?: readonly AttemptSessionView[] }>('iteration.execution.list', { iterationId });
+    expect(beforeAccept.sessions?.some((s) => s.taskId === 'N2')).toBe(false);
+
+    const ws1 = await h.callIteration<WorkspaceRecordView>('iteration.workspace.get', { iterationId, taskId: 'N1', attemptNo: 1 });
+    const n1Arts = await h.callIteration<{ artifacts: readonly ArtifactRecordView[] }>('iteration.artifact.list', { iterationId, taskId: 'N1' });
+    expect(n1Arts.artifacts).toHaveLength(1);
+
+    // Human accepts N1 -> C8c preserves deliverable, cleans temp dir, and auto-wakes N2 (no manual wake).
+    const accepted = await h.callIteration<{ record: { status: string }; wokeScheduler?: boolean }>('iteration.acceptance.human.accept', {
+      iterationId,
+      taskId: 'N1',
+      actor: 'human:owner-1',
+      reason: 'outline approved',
+      eventId: 'evt-c8c-accept-n1',
+    });
+    expect(accepted.record.status).toBe('accepted');
+    expect(accepted.wokeScheduler).toBe(true);
+
+    const landingRun = await h.callIteration<NonGitLandingRunView>('iteration.nongit.landing.get', { iterationId, taskId: 'N1', attemptNo: 1 });
+    expect(landingRun.status).toBe('landed');
+    expect(landingRun.preservedCount).toBe(1);
+    expect(landingRun.cleanedIsolated).toBe(true);
+    expect(fs.existsSync(ws1.workDirAbs)).toBe(false);
+
+    const n1Verified = await h.callIteration<ArtifactVerifyView>('iteration.artifact.verify', { iterationId, refId: n1Arts.artifacts[0]?.refId });
+    expect(n1Verified.status).toBe('verified');
+    expect(n1Verified.needsRepair).toBe(false);
+
+    // Downstream N2 auto-dispatches and produces its own deliverable in a separate isolated dir.
+    await waitForTaskSucceeded(h, iterationId, 'N2', 'N2 auto-dispatched and succeeded after N1 accept');
+    const ws2 = await h.callIteration<WorkspaceRecordView>('iteration.workspace.get', { iterationId, taskId: 'N2', attemptNo: 1 });
+    expect(ws2.workDirAbs).not.toBe(ws1.workDirAbs);
+
+    const n2Prompt = h.readTrace().find(
+      (e) => e.event === 'prompt_received' && String(e.prompt ?? '').includes('Task: N2')
+    );
+    expect(String(n2Prompt?.prompt ?? '')).toContain(n1Arts.artifacts[0]?.refId ?? '');
+
+    const n2Arts = await h.callIteration<{ artifacts: readonly ArtifactRecordView[] }>('iteration.artifact.list', { iterationId, taskId: 'N2' });
+    expect(n2Arts.artifacts).toHaveLength(1);
+    const n2Verified = await h.callIteration<ArtifactVerifyView>('iteration.artifact.verify', { iterationId, refId: n2Arts.artifacts[0]?.refId });
+    expect(n2Verified.status).toBe('verified');
   });
 });
