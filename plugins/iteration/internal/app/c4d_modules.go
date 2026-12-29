@@ -104,6 +104,8 @@ func (a *App) LandingManager() (*landing.Manager, error) {
 		GitRecord: gitMgr,
 		Worktree:  wtMgr,
 		Grants:    grantsReader,
+
+		ReclaimLater: true,
 	})
 	stored := a.setService("c4d.landing", mgr).(*landing.Manager)
 	a.attachLandingPreAcceptHook(stored)

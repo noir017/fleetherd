@@ -803,6 +803,18 @@ func (m *Manager) HandleSubmitIntervention(
 	rawParams json.RawMessage,
 	sessionCtx gatewayplugin.SessionActionContext,
 ) (*SubmitInterventionResponse, error) {
+	resp, err := m.submitIntervention(ctx, rawParams, sessionCtx)
+	if err == nil && m.later != nil && !resp.Deduplicated {
+		m.later(resp.IterationID, resp.TaskID)
+	}
+	return resp, err
+}
+
+func (m *Manager) submitIntervention(
+	ctx context.Context,
+	rawParams json.RawMessage,
+	sessionCtx gatewayplugin.SessionActionContext,
+) (*SubmitInterventionResponse, error) {
 	topicID := strings.TrimSpace(sessionCtx.Conversation)
 	defer m.lockTopic(ctx, topicID)()
 	if topicID == "" {
@@ -984,7 +996,6 @@ func (m *Manager) HandleSubmitIntervention(
 	}
 
 	if m.later != nil {
-		m.later(iv.IterationID, iv.TaskID)
 		return resp, nil
 	}
 	return resp, m.applyInterventionLocked(ctx, iv, action, targetCandidate, subtasks, p, cfg, workers, approved, resp)

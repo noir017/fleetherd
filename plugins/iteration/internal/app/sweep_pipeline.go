@@ -10,6 +10,10 @@ import (
 func init() {
 	registerSweep("r1.sessions", OrderSweepLease, sweepSessions)
 	registerSweep("r1.pipeline", OrderSweepPipeline, sweepPipeline)
+	registerSweep("r1.reclaim", OrderSweepPipeline+50, func(_ context.Context, a *App, _ domain.Iteration) error {
+		a.reclaimLanded()
+		return nil
+	})
 }
 
 // sweepSessions asks the gateway about the sessions on record as running: an end that was announced while the plugin
@@ -91,5 +95,14 @@ func (a *App) recoverLandings() {
 		}
 		_, err = mgr.Recover(ctx)
 		a.logSweepError("landings", err)
+		a.reclaimLanded()
+	})
+}
+
+func (a *App) reclaimLanded() {
+	a.background().do("reclaim", func(ctx context.Context) {
+		if mgr, err := a.LandingManager(); err == nil {
+			a.logSweepError("reclaim", mgr.ReclaimLanded(ctx))
+		}
 	})
 }
