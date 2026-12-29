@@ -538,9 +538,9 @@ export interface FleetherdUI {
   readonly createActionBar: (opts: UiActionBarOptions, doc?: Document) => UiActionBarController;
   readonly renderActionBar: (opts: UiActionBarOptions) => UiTemplate;
   readonly formatBadgeCount: (count: number, max?: number) => string;
-  readonly mountBadge: (opts: UiBadgeOptions, doc?: Document) => { readonly el: HTMLElement; update(opts: UiBadgeOptions): void } & UiDisposable;
-  readonly mountStatusDot: (opts: UiStatusDotOptions, doc?: Document) => { readonly el: HTMLElement; update(opts: UiStatusDotOptions): void } & UiDisposable;
-  readonly mountTag: (opts: UiTagOptions, doc?: Document) => { readonly el: HTMLElement; update(opts: UiTagOptions): void } & UiDisposable;
+  readonly mountBadge: (container: HTMLElement, opts: UiBadgeOptions) => void;
+  readonly mountStatusDot: (container: HTMLElement, opts: UiStatusDotOptions) => void;
+  readonly mountTag: (container: HTMLElement, opts: UiTagOptions) => void;
   readonly renderBadge: (opts: UiBadgeOptions) => UiTemplate;
   readonly renderStatusDot: (opts: UiStatusDotOptions) => UiTemplate;
   readonly renderTag: (opts: UiTagOptions) => UiTemplate;

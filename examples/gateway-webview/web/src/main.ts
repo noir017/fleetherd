@@ -228,14 +228,9 @@ async function main(): Promise<void> {
   let toastOnPush = false;
   let formDensity = 'comfortable';
 
-  const statusDot = ui.mountStatusDot({ status: 'live', pulsing: true, label: 'live' });
-  statusDotSlot.appendChild(statusDot.el);
-
-  const openBadge = ui.mountBadge({ count: 0, tone: 'accent' });
-  openBadgeSlot.appendChild(openBadge.el);
-
-  const metaTag = ui.mountTag({ label: `${themeName} · ${locale}`, tone: 'neutral' });
-  metaTagSlot.appendChild(metaTag.el);
+  ui.mountStatusDot(statusDotSlot, { status: 'live', pulsing: true, label: 'live' });
+  ui.mountBadge(openBadgeSlot, { count: 0, tone: 'accent' });
+  ui.mountTag(metaTagSlot, { label: `${themeName} · ${locale}`, tone: 'neutral' });
 
   const menu = ui.createMenu({ align: 'end' });
 
@@ -635,7 +630,7 @@ async function main(): Promise<void> {
     const doneCount = items.filter((item) => item.done).length;
     const openCount = items.length - doneCount;
     progressValueEl.textContent = `${doneCount} / ${items.length}`;
-    openBadge.update({ count: openCount, tone: openCount > 0 ? 'accent' : 'ok' });
+    ui.mountBadge(openBadgeSlot, { count: openCount, tone: openCount > 0 ? 'accent' : 'ok' });
 
     const filtered = getFilteredItems();
     filterBar.setCounts(filtered.length, items.length);
@@ -698,7 +693,7 @@ async function main(): Promise<void> {
     tickHintEl.textContent = lastTickAt ? c.tickAt(lastTickAt) : c.tickWaiting;
     progressLabelEl.textContent = c.progressLabel;
     visHintEl.textContent = visible ? c.visible : c.hidden;
-    metaTag.update({ label: `${themeName} · ${locale}`, tone: 'neutral' });
+    ui.mountTag(metaTagSlot, { label: `${themeName} · ${locale}`, tone: 'neutral' });
     actionBar.update(buildActionItems());
     tabs.update({
       items: [
@@ -778,7 +773,7 @@ async function main(): Promise<void> {
   });
 
   sdk.onClose(() => {
-    statusDot.update({ status: 'err', pulsing: false, label: 'closed' });
+    ui.mountStatusDot(statusDotSlot, { status: 'err', pulsing: false, label: 'closed' });
     notice.update({ tone: 'err', message: pickCopy(locale).closed, role: 'alert' });
   });
 
