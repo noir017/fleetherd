@@ -380,6 +380,7 @@ export interface IterationTestHarness {
       readonly targetBranches?: readonly string[];
       readonly allowPush?: boolean;
       readonly pushRemotes?: readonly string[];
+      readonly allowCheckoutFastForward?: boolean;
     };
     readonly userId?: string;
   }): Promise<PublicScopeGrant>;
@@ -711,6 +712,9 @@ export async function startIterationHarness(
                 ...(params.git.targetBranches ? { targetBranches: [...params.git.targetBranches] } : {}),
                 ...(params.git.allowPush !== undefined ? { allowPush: params.git.allowPush } : {}),
                 ...(params.git.pushRemotes ? { pushRemotes: [...params.git.pushRemotes] } : {}),
+                ...(params.git.allowCheckoutFastForward !== undefined
+                  ? { allowCheckoutFastForward: params.git.allowCheckoutFastForward }
+                  : {}),
               },
             }
           : {}),
