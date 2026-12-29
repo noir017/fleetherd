@@ -99,15 +99,33 @@ func (a *App) acceptByHuman(ctx context.Context, reqs []acceptance.HumanAcceptRe
 	if err != nil {
 		return nil, err
 	}
-	var mu sync.Mutex
 	done := make([]humanAcceptDone, len(reqs))
+	var pending []int
+	// Record every human accept intent upfront before running any landing hook,
+	// so closing the page or restarting mid-landing never loses the decision.
+	for i, req := range reqs {
+		existing, needsLand, rErr := mgr.RecordHumanAccept(ctx, req)
+		if rErr != nil {
+			done[i] = humanAcceptDone{err: rErr}
+			continue
+		}
+		if !needsLand {
+			done[i] = humanAcceptDone{res: existing}
+			continue
+		}
+		pending = append(pending, i)
+	}
+	if len(pending) == 0 {
+		return done, nil
+	}
+	var mu sync.Mutex
 	wait, cancel := context.WithTimeout(ctx, landingPatience)
 	defer cancel()
 	_, _ = detached(wait, a, func(ctx context.Context) (struct{}, error) {
-		for i, req := range reqs {
-			res, err := mgr.HumanAccept(ctx, req)
+		for _, idx := range pending {
+			res, err := mgr.HumanAccept(ctx, reqs[idx])
 			mu.Lock()
-			done[i] = humanAcceptDone{res, err}
+			done[idx] = humanAcceptDone{res, err}
 			mu.Unlock()
 		}
 		return struct{}{}, nil
@@ -115,9 +133,9 @@ func (a *App) acceptByHuman(ctx context.Context, reqs []acceptance.HumanAcceptRe
 	mu.Lock()
 	defer mu.Unlock()
 	out := append([]humanAcceptDone(nil), done...)
-	for i := range out {
-		if out[i].res == nil && out[i].err == nil {
-			out[i].res = &acceptance.ProcessResult{Landing: true}
+	for _, idx := range pending {
+		if out[idx].res == nil && out[idx].err == nil {
+			out[idx].res = &acceptance.ProcessResult{Landing: true}
 		}
 	}
 	return out, nil
@@ -310,15 +328,14 @@ func (a *App) handleAcceptanceHumanAccept(ctx context.Context, raw json.RawMessa
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid human accept params", nil)
 	}
-	mgr, err := a.AcceptanceManager()
+	done, err := a.acceptByHuman(ctx, []acceptance.HumanAcceptRequest{in})
 	if err != nil {
 		return nil, err
 	}
-	res, err := mgr.HumanAccept(ctx, in)
-	if err != nil {
-		return nil, mapC4cError(err)
+	if done[0].err != nil {
+		return nil, mapC4cError(done[0].err)
 	}
-	return res, nil
+	return done[0].res, nil
 }
 
 func (a *App) handleAcceptanceHumanReject(ctx context.Context, raw json.RawMessage) (any, error) {

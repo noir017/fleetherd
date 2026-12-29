@@ -587,6 +587,75 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 
 // HumanAccept explicitly accepts a task on behalf of a human actor, bound strictly to the current artifact version.
 // Runs PreAcceptHooks (I26/I27) before committing; only on success marks accepted and wakes downstream.
+// RecordHumanAccept validates and persists the human accept intent without running the landing hook.
+// Returns (existingResult, false, nil) if already accepted, or (nil, true, nil) when recorded for background landing.
+func (m *Manager) RecordHumanAccept(ctx context.Context, req HumanAcceptRequest) (*ProcessResult, bool, error) {
+	req.IterationID = strings.TrimSpace(req.IterationID)
+	req.TaskID = strings.TrimSpace(req.TaskID)
+	req.Actor = strings.TrimSpace(req.Actor)
+	if req.IterationID == "" || req.TaskID == "" {
+		return nil, false, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
+	}
+	if !isHumanActor(req.Actor) {
+		return nil, false, fmt.Errorf("%w: only a human may accept a task waiting for human confirmation", ErrHumanActorRequired)
+	}
+
+	fresh, err := m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
+	if err != nil {
+		return nil, false, err
+	}
+
+	defer m.lockTask(req.IterationID, req.TaskID)()
+
+	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
+	if err != nil {
+		return nil, false, err
+	}
+	if task.Status == domain.TaskAccepted {
+		if latest, lerr := m.store.GetLatestAcceptanceRecord(ctx, req.IterationID, req.TaskID); lerr == nil && latest.Status == store.AcceptanceStatusAccepted {
+			return &ProcessResult{Record: latest, Task: task, Accepted: true}, false, nil
+		}
+	}
+	if task.Status != domain.TaskPendingAccept {
+		return nil, false, fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+	}
+	attemptNo := task.CurrentAttempt
+	if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
+		attemptNo = fresh.Run.AttemptNo
+	}
+	_, _, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck || fresh.ArtifactsChecked)
+	if err != nil {
+		if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
+			_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), req.Actor)
+		}
+		return nil, false, err
+	}
+	if fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
+		return nil, false, fmt.Errorf("%w: artifacts changed after verification (verified=%s current=%s)",
+			ErrStaleAcceptance, shortHash(fresh.VerifiedManifestHash), shortHash(manifestHash))
+	}
+	if exp := strings.TrimSpace(req.ExpectedManifestHash); exp != "" && exp != manifestHash {
+		_, _ = m.store.RecordStaleWriteRejection(ctx, store.StaleWriteRejection{
+			IterationID: req.IterationID,
+			TaskID:      req.TaskID,
+			Kind:        "stale_acceptance_decision",
+			SourceRef:   "manifest:" + shortHash(exp),
+			ExpectedRef: "manifest:" + shortHash(manifestHash),
+			Reason:      fmt.Sprintf("approval bound to manifest %s does not match current %s", shortHash(exp), shortHash(manifestHash)),
+			Actor:       req.Actor,
+		})
+		return nil, false, fmt.Errorf("%w: approval bound to manifest %s does not match current %s",
+			ErrStaleAcceptance, shortHash(exp), shortHash(manifestHash))
+	}
+	if err := m.store.PutHumanAccept(ctx, store.HumanAccept{
+		IterationID: req.IterationID, TaskID: req.TaskID, AttemptNo: attemptNo,
+		ManifestHash: manifestHash, Actor: req.Actor, Reason: strings.TrimSpace(req.Reason),
+	}); err != nil {
+		return nil, false, err
+	}
+	return nil, true, nil
+}
+
 func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*ProcessResult, error) {
 	req.IterationID = strings.TrimSpace(req.IterationID)
 	req.TaskID = strings.TrimSpace(req.TaskID)
