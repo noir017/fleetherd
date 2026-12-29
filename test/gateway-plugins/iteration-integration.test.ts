@@ -755,4 +755,208 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
       : [];
     expect(leftoverMerge).toEqual([]);
   }, 60_000);
+
+  it('C7c (I36): permission card yields slot so other task finishes, survives plugin restart without re-asking, and resumes on human approval', async () => {
+    const iterationId = 'iter-c7c-perm-e2e';
+    const h = await bootHarness({
+      agents: ['worker-a'],
+      agentPermissions: 'ask',
+      initialScenario: {
+        rules: [
+          {
+            id: 't1-needs-permission',
+            promptIncludes: 'Task: T1',
+            once: true,
+            action: {
+              type: 'request_permission',
+              title: 'Run deployment script',
+              kind: 'execute',
+              rawInput: { command: 'deploy.sh --token=sk-c7c-secret-99999' },
+              onAllow: {
+                type: 'submit_result',
+                summary: 'T1 completed after human permission approval.',
+              },
+            },
+          },
+          {
+            id: 't2-auto-allowed',
+            promptIncludes: 'Task: T2',
+            action: {
+              type: 'submit_result',
+              summary: 'T2 completed while T1 waited on human permission.',
+            },
+          },
+        ],
+      },
+    });
+
+    h.seedIterationAndTasks({
+      iterationId,
+      title: 'C7c permission card E2E',
+      status: 'running',
+      maxConcurrency: 1,
+      roleCandidates: [{ role: 'worker', agentId: 'worker-a' }],
+      tasks: [
+        { id: 'T1', title: 'Task T1 needs permission', priority: 10, status: 'queued' },
+        { id: 'T2', title: 'Task T2 runs in yielded slot', priority: 5, status: 'queued' },
+      ],
+    });
+
+    // Approve plan and ONE startup scope grant (which must NOT bypass tool permissions).
+    const proposed = await h.callIteration<{
+      requiresHuman: boolean;
+      version: { versionNo: number };
+    }>('iteration.plan.propose', {
+      iterationId,
+      createdBy: 'owner-1',
+      eventId: 'evt-c7c-propose',
+    });
+    if (proposed.requiresHuman) {
+      await h.callIteration('iteration.plan.approve', {
+        iterationId,
+        versionNo: proposed.version.versionNo,
+        humanActor: 'owner-1',
+        eventId: 'evt-c7c-approve',
+      });
+    }
+
+    const grant = await h.approveScopeGrantByClick({
+      scopeId: iterationId,
+      roots: [h.workDir],
+      agents: ['worker-a'],
+      purposes: ['work'],
+    });
+    const cardsAfterStartup = h.platform().cards.length;
+
+    await h.callIteration('iteration.verification.policy.set', {
+      iterationId,
+      mode: 'none',
+      actor: 'human:owner-1',
+      eventId: 'evt-c7c-vpol',
+    });
+    await h.callIteration('iteration.scheduler.config.set', {
+      iterationId,
+      host: 'local',
+      cwd: h.workDir,
+      grantId: grant.grantId,
+      scopeId: iterationId,
+      purpose: 'work',
+      approvedAgents: ['worker-a'],
+      hasApprovedAgents: true,
+    });
+
+    // Kick off scheduler: maxConcurrency=1 dispatches T1 first.
+    await h.callIteration('iteration.scheduler.wake', {
+      iterationId,
+      reason: 'start-c7c',
+    });
+
+    // 1. T1 triggers the gateway permission card (scope grant does NOT bypass it).
+    const permCard = await waitFor(
+      () => {
+        const found = h
+          .platform()
+          .cards.slice(cardsAfterStartup)
+          .find((c) => c.buttons.some((b) => b.label === 'Allow once'));
+        return found ?? false;
+      },
+      {
+        timeoutMs: 15_000,
+        intervalMs: 50,
+        label: 'T1 gateway permission card posted',
+        diagnose: () => JSON.stringify({ trace: h.readTrace(), cards: h.platform().cards }),
+      }
+    );
+
+    // 2. While T1 is blocked on permission, its concurrency slot is yielded so T2 is dispatched and finishes.
+    await waitFor(
+      async () => {
+        try {
+          const s2 = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+            iterationId,
+            taskId: 'T2',
+            attemptNo: 1,
+          });
+          return s2.state === 'succeeded' ? s2 : false;
+        } catch {
+          return false;
+        }
+      },
+      {
+        timeoutMs: 20_000,
+        intervalMs: 100,
+        label: 'T2 dispatched into yielded slot and succeeded',
+        diagnose: async () =>
+          JSON.stringify({
+            trace: h.readTrace(),
+            cards: h.platform().cards,
+            waits: await h.callIteration('iteration.permissions.list', { iterationId }),
+            sched: await h.callIteration('iteration.scheduler.status', { iterationId }),
+          }),
+      }
+    );
+
+    // Verify T1 is recorded as waiting and carries no raw secret from rawInput.
+    const waitingList = await h.callIteration<{
+      permissions: Array<{
+        requestId: string;
+        taskId: string;
+        status: string;
+        summary: string;
+        reworkExempt: boolean;
+        noFailover: boolean;
+      }>;
+    }>('iteration.permissions.list', { iterationId, status: 'waiting' });
+    expect(waitingList.permissions).toHaveLength(1);
+    expect(waitingList.permissions[0]?.taskId).toBe('T1');
+    expect(waitingList.permissions[0]?.summary).not.toContain('sk-c7c-secret-99999');
+
+    // 3. Restart the iteration plugin while T1 is still waiting on the permission card.
+    await h.restartPlugin();
+    const cardsAfterRestart = h.platform().cards.slice(cardsAfterStartup);
+    // Still exactly 1 permission card (no re-asking after restart, and 0 cards for T2).
+    expect(cardsAfterRestart.filter((c) => c.buttons.some((b) => b.label === 'Allow once'))).toHaveLength(1);
+
+    // Reconcile recognizes the still-pending wait without re-asking.
+    const postRestartWaits = await h.callIteration<{
+      permissions: Array<{ taskId: string; status: string }>;
+    }>('iteration.permissions.list', { iterationId, status: 'waiting' });
+    expect(postRestartWaits.permissions).toHaveLength(1);
+    expect(postRestartWaits.permissions[0]?.taskId).toBe('T1');
+
+    // 4. Human clicks Allow once on T1's permission card -> T1 automatically resumes and finishes.
+    const allowBtn = permCard.buttons.find((b) => b.label === 'Allow once');
+    expect(allowBtn).toBeDefined();
+    h.platform().clickButton(allowBtn!.id, 'owner-1', permCard.address);
+
+    await waitFor(
+      async () => {
+        const s1 = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
+          iterationId,
+          taskId: 'T1',
+          attemptNo: 1,
+        });
+        return s1.state === 'succeeded' ? s1 : false;
+      },
+      {
+        timeoutMs: 20_000,
+        intervalMs: 100,
+        label: 'T1 resumed after human approval and succeeded',
+        diagnose: () => JSON.stringify({ trace: h.readTrace(), cards: h.platform().cards }),
+      }
+    );
+
+    const allWaits = await h.callIteration<{
+      permissions: Array<{
+        taskId: string;
+        status: string;
+        reworkExempt: boolean;
+        noFailover: boolean;
+      }>;
+    }>('iteration.permissions.list', { iterationId });
+    expect(allWaits.permissions).toHaveLength(1);
+    expect(allWaits.permissions[0]?.status).toBe('approved');
+    expect(allWaits.permissions[0]?.reworkExempt).toBe(true);
+    expect(allWaits.permissions[0]?.noFailover).toBe(true);
+  }, 60_000);
 });
