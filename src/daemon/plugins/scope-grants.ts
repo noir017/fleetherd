@@ -21,7 +21,11 @@ import type {
   WorkspaceScopeGrant,
   WorkspaceScopeGrantInput,
 } from './workspace-grants.js';
-import { normalizeGitBranchName, normalizeGitRemoteName } from './workspace-grants.js';
+import {
+  normalizeGitBranchName,
+  normalizeGitBranchPrefix,
+  normalizeGitRemoteName,
+} from './workspace-grants.js';
 import type { PluginWorkspaceService } from './workspace.js';
 
 export const GRANTS_SCOPE_CAPABILITY = 'grants.scope' as const;
@@ -120,6 +124,7 @@ const RequestGrantParamsSchema = z
     git: z
       .object({
         targetBranches: z.array(z.string().min(1).max(256)).max(16).optional(),
+        branchPrefixes: z.array(z.string().min(1).max(200)).max(16).optional(),
         allowCheckoutFastForward: z.boolean().optional(),
         allowPush: z.boolean().optional(),
         pushRemotes: z.array(NonEmptyShort).max(8).optional(),
@@ -177,6 +182,7 @@ export function toPublicScopeGrant(grant: WorkspaceScopeGrant): PublicScopeGrant
       ? {
           git: {
             targetBranches: [...grant.git.targetBranches],
+            ...(grant.git.branchPrefixes?.length ? { branchPrefixes: [...grant.git.branchPrefixes] } : {}),
             ...(grant.git.allowCheckoutFastForward ? { allowCheckoutFastForward: true } : {}),
             ...(grant.git.allowPush ? { allowPush: true } : {}),
             ...(grant.git.pushRemotes?.length ? { pushRemotes: [...grant.git.pushRemotes] } : {}),
@@ -216,6 +222,9 @@ function formatGrantCard(pluginId: string, params: z.infer<typeof RequestGrantPa
   pushListLine(lines, 'Post commands', cmds?.post, ' ; ');
   if (params.git?.targetBranches?.length) {
     pushListLine(lines, 'Git target branches', params.git.targetBranches);
+  }
+  if (params.git?.branchPrefixes?.length) {
+    pushListLine(lines, 'Git branch prefixes', params.git.branchPrefixes);
   }
   if (params.git?.allowCheckoutFastForward) {
     lines.push('• Git checkout update: fast-forward checked-out target branch (preserves uncommitted changes)');
@@ -338,6 +347,12 @@ export class PluginScopeGrantManager {
         invalidParams(`invalid git target branch "${b}"`);
       }
     }
+    const prefixes = git.branchPrefixes ?? [];
+    for (const p of prefixes) {
+      if (!normalizeGitBranchPrefix(p)) {
+        invalidParams(`invalid git branch prefix "${p}"`);
+      }
+    }
     if (git.allowPush && branches.length === 0) {
       invalidParams('git allowPush requires at least one targetBranch');
     }
@@ -349,8 +364,8 @@ export class PluginScopeGrantManager {
         invalidParams(`invalid git remote "${r}"`);
       }
     }
-    if (branches.length > 0 && !hasRoots) {
-      invalidParams('git targetBranches requires at least one root');
+    if ((branches.length > 0 || prefixes.length > 0) && !hasRoots) {
+      invalidParams('git targetBranches or branchPrefixes requires at least one root');
     }
   }
 

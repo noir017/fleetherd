@@ -16,6 +16,7 @@ export interface WorkspaceScopeCommands {
 
 export interface WorkspaceScopeGitGrant {
   readonly targetBranches: readonly string[];
+  readonly branchPrefixes?: readonly string[];
   readonly allowCheckoutFastForward?: boolean;
   readonly allowPush?: boolean;
   readonly pushRemotes?: readonly string[];
@@ -23,6 +24,7 @@ export interface WorkspaceScopeGitGrant {
 
 export interface WorkspaceScopeGitGrantInput {
   readonly targetBranches?: readonly string[];
+  readonly branchPrefixes?: readonly string[];
   readonly allowCheckoutFastForward?: boolean;
   readonly allowPush?: boolean;
   readonly pushRemotes?: readonly string[];
@@ -129,7 +131,7 @@ export function normalizeGitBranchName(raw: string): string | null {
   const trimmed = raw.trim();
   const stripped = trimmed.startsWith('refs/heads/') ? trimmed.slice('refs/heads/'.length) : trimmed;
   if (!stripped || stripped.length > 256) return null;
-  if (stripped === 'HEAD' || stripped.startsWith('refs/')) return null;
+  if (/^head$/i.test(stripped) || /^refs\//i.test(stripped)) return null;
   if (stripped.startsWith('/') || stripped.endsWith('/') || stripped.startsWith('-') || stripped.startsWith('.')) {
     return null;
   }
@@ -139,6 +141,24 @@ export function normalizeGitBranchName(raw: string): string | null {
   if (stripped.includes('//') || stripped.includes('/.') || FORBIDDEN_GIT_REF_CHARS_RE.test(stripped)) {
     return null;
   }
+  if (stripped.split('/').some((seg) => !seg || seg.endsWith('.lock'))) {
+    return null;
+  }
+  return stripped;
+}
+
+export function normalizeShortGitBranchName(raw: string): string | null {
+  if (raw !== raw.trim()) return null;
+  if (/^refs\//i.test(raw)) return null;
+  return normalizeGitBranchName(raw);
+}
+
+export function normalizeGitBranchPrefix(raw: string): string | null {
+  const trimmed = raw.trim();
+  const stripped = trimmed.startsWith('refs/heads/') ? trimmed.slice('refs/heads/'.length) : trimmed;
+  if (!stripped || stripped.length > 200) return null;
+  if (!stripped.endsWith('/') && !stripped.endsWith('-')) return null;
+  if (!normalizeShortGitBranchName(`${stripped}x`)) return null;
   return stripped;
 }
 
@@ -167,6 +187,7 @@ function normalizeGitNameList(
 function normalizeScopeGitGrant(input: WorkspaceScopeGitGrantInput | undefined): WorkspaceScopeGitGrant | undefined {
   if (!input) return undefined;
   const branches = normalizeGitNameList(input.targetBranches, normalizeGitBranchName, 'target branch');
+  const branchPrefixes = normalizeGitNameList(input.branchPrefixes, normalizeGitBranchPrefix, 'branch prefix');
   const allowPush = input.allowPush === true;
   if (allowPush && branches.length === 0) {
     throw new Error('git allowPush requires at least one targetBranch');
@@ -176,9 +197,18 @@ function normalizeScopeGitGrant(input: WorkspaceScopeGitGrantInput | undefined):
     throw new Error('git allowCheckoutFastForward requires at least one targetBranch');
   }
   const remotes = normalizeGitNameList(input.pushRemotes, normalizeGitRemoteName, 'remote');
-  if (branches.length === 0 && !allowPush && !allowCheckoutFastForward && remotes.length === 0) return undefined;
+  if (
+    branches.length === 0 &&
+    branchPrefixes.length === 0 &&
+    !allowPush &&
+    !allowCheckoutFastForward &&
+    remotes.length === 0
+  ) {
+    return undefined;
+  }
   return {
     targetBranches: branches,
+    ...(branchPrefixes.length > 0 ? { branchPrefixes } : {}),
     ...(allowCheckoutFastForward ? { allowCheckoutFastForward: true } : {}),
     ...(allowPush ? { allowPush: true } : {}),
     ...(remotes.length > 0 ? { pushRemotes: remotes } : {}),
@@ -552,6 +582,8 @@ export class PluginWorkspaceGrantStore {
     readonly root: string;
     readonly grantId?: string;
     readonly targetBranch?: string;
+    readonly allowBranchPrefix?: boolean;
+    readonly requireBranchPrefixOnly?: boolean;
     readonly requireCheckoutFastForward?: boolean;
     readonly requirePush?: boolean;
     readonly remote?: string;
@@ -570,13 +602,19 @@ export class PluginWorkspaceGrantStore {
     grant: WorkspaceScopeGrant,
     input: {
       readonly targetBranch?: string;
+      readonly allowBranchPrefix?: boolean;
+      readonly requireBranchPrefixOnly?: boolean;
       readonly requireCheckoutFastForward?: boolean;
       readonly requirePush?: boolean;
       readonly remote?: string;
     }
   ): void {
     const git = grant.git;
-    if (!git || git.targetBranches.length === 0) {
+    const hasPrefixes = (git?.branchPrefixes?.length ?? 0) > 0;
+    const allowsAnyBranch =
+      Boolean(git) &&
+      (git!.targetBranches.length > 0 || ((input.allowBranchPrefix || input.requireBranchPrefixOnly) && hasPrefixes));
+    if (!git || !allowsAnyBranch) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
         `git write is not authorized in grant "${grant.grantId}"`,
@@ -585,7 +623,14 @@ export class PluginWorkspaceGrantStore {
     }
     if (input.targetBranch !== undefined) {
       const branch = normalizeGitBranchName(input.targetBranch);
-      if (!branch || !git.targetBranches.includes(branch)) {
+      const matchesExact = Boolean(branch && git.targetBranches.includes(branch));
+      const matchesPrefix = Boolean(
+        branch &&
+          (input.allowBranchPrefix || input.requireBranchPrefixOnly) &&
+          git.branchPrefixes?.some((prefix) => branch.startsWith(prefix) && branch.length > prefix.length)
+      );
+      const permitted = input.requireBranchPrefixOnly ? matchesPrefix : matchesExact || matchesPrefix;
+      if (!permitted) {
         throw new PluginRpcError(
           PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
           `git target branch "${input.targetBranch}" is not authorized in grant "${grant.grantId}"`,
@@ -625,6 +670,8 @@ export class PluginWorkspaceGrantStore {
     readonly host: string;
     readonly root: string;
     readonly targetBranch?: string;
+    readonly allowBranchPrefix?: boolean;
+    readonly requireBranchPrefixOnly?: boolean;
     readonly requireCheckoutFastForward?: boolean;
     readonly requirePush?: boolean;
     readonly remote?: string;
