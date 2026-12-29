@@ -37,6 +37,12 @@ type Manager struct {
 	mu          sync.Mutex
 	nlEvaluator NaturalLanguageRuleEvaluator
 	hooks       []PreAcceptHook
+	listeners   []decisionListener
+}
+
+type decisionListener struct {
+	name string
+	fn   func(ctx context.Context, ev AcceptanceEvent)
 }
 
 func NewManager(deps Dependencies) *Manager {
@@ -76,6 +82,23 @@ func (m *Manager) UnregisterPreAcceptHook(name string) {
 			return
 		}
 	}
+}
+
+// RegisterDecisionListener registers or replaces (by name) an acceptance decision listener (I27/I30 seam).
+func (m *Manager) RegisterDecisionListener(name string, fn func(ctx context.Context, ev AcceptanceEvent)) {
+	name = strings.TrimSpace(name)
+	if name == "" || fn == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, existing := range m.listeners {
+		if existing.name == name {
+			m.listeners[i].fn = fn
+			return
+		}
+	}
+	m.listeners = append(m.listeners, decisionListener{name: name, fn: fn})
 }
 
 // SetNLEvaluator sets or clears the optional natural-language rule evaluator.
@@ -301,6 +324,9 @@ func (m *Manager) processTaskWithFresh(ctx context.Context, req ProcessRequest, 
 		}
 		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
 		if err != nil {
+			if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
+				_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), "system:acceptance")
+			}
 			return err
 		}
 		if fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
@@ -536,6 +562,9 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		}
 		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck)
 		if err != nil {
+			if errors.Is(err, ErrArtifactNotVerified) && m.verify != nil {
+				_, _ = m.verify.InvalidateForRework(ctx, req.IterationID, req.TaskID, err.Error(), req.Actor)
+			}
 			return err
 		}
 		if fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
@@ -1105,6 +1134,14 @@ func (m *Manager) runPreAcceptHooksLocked(ctx context.Context, req PreAcceptRequ
 func (m *Manager) notifyDecision(ctx context.Context, ev AcceptanceEvent) {
 	if m.onDecision != nil {
 		m.onDecision(ctx, ev)
+	}
+	m.mu.Lock()
+	listeners := append([]decisionListener(nil), m.listeners...)
+	m.mu.Unlock()
+	for _, l := range listeners {
+		if l.fn != nil {
+			l.fn(ctx, ev)
+		}
 	}
 }
 
