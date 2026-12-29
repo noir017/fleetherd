@@ -1337,13 +1337,15 @@ func (m *Manager) GetLatestReport(ctx context.Context, iterationID string) (*sto
 
 // --- Internal helpers ---
 
-func (m *Manager) anomalySince(state store.RetrospectiveState, cfg store.RetrospectiveConfig) int64 {
-	now := m.st.NowMs()
-	win := cfg.AnomalyWindowMs
-	if win <= 0 {
-		win = store.DefaultRetroAnomalyWindowMs
+func anomalyWindow(cfg store.RetrospectiveConfig) int64 {
+	if cfg.AnomalyWindowMs > 0 {
+		return cfg.AnomalyWindowMs
 	}
-	since := now - win
+	return store.DefaultRetroAnomalyWindowMs
+}
+
+func (m *Manager) anomalySince(state store.RetrospectiveState, cfg store.RetrospectiveConfig) int64 {
+	since := m.st.NowMs() - anomalyWindow(cfg)
 	if since < 0 {
 		since = 0
 	}
@@ -1378,7 +1380,9 @@ func (m *Manager) collectSatisfiedReasons(
 				reasons = append(reasons, ReasonInterval)
 			}
 		}
-		if cfg.AnomalyThreshold > 0 && stats.AnomalyCount >= cfg.AnomalyThreshold {
+		// Once per window: one job that fails all the way through its reworks is not worth looking back at twice.
+		if cfg.AnomalyThreshold > 0 && stats.AnomalyCount >= cfg.AnomalyThreshold &&
+			(state.LastAnomalyRetroAt == 0 || now-state.LastAnomalyRetroAt >= anomalyWindow(cfg)) {
 			reasons = append(reasons, ReasonAnomalyBurst)
 		}
 	}
