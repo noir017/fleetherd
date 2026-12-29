@@ -8,7 +8,9 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 const (
@@ -22,6 +24,9 @@ const (
 	CodeManagerTokenLimit   = "manager_daily_token_limit"
 	CodeQuotaExhausted      = "quota_exhausted"
 	CodeQuotaBelowThreshold = "quota_below_threshold"
+	CodeHostOffline         = "host_offline"
+	CodeAgentCooldown       = "agent_cooldown"
+	CodeAgentUnavailable    = "agent_unavailable"
 
 	UsageStatusNone    = "none"
 	UsageStatusKnown   = "known"
@@ -88,15 +93,17 @@ type DailyUsageReport struct {
 // AgentQuotaSnapshot describes one candidate agent's evaluated quota status.
 // Unknown quota is explicitly marked QuotaStatus="unknown" and MinRemaining=nil (never 0).
 type AgentQuotaSnapshot struct {
-	AgentID      string                         `json:"agentId"`
-	QuotaStatus  gatewayplugin.AgentQuotaStatus `json:"quotaStatus"`
-	MinRemaining *float64                       `json:"minRemaining,omitempty"`
-	Threshold    float64                        `json:"threshold,omitempty"`
-	Protected    bool                           `json:"protected"`
-	Exhausted    bool                           `json:"exhausted"`
-	ResetsAt     *int64                         `json:"resetsAt,omitempty"`
-	Pools        []gatewayplugin.AgentQuotaPool `json:"pools,omitempty"`
-	Note         string                         `json:"note,omitempty"`
+	AgentID      string                                `json:"agentId"`
+	HostStatus   gatewayplugin.AgentHostStatus         `json:"hostStatus,omitempty"`
+	Availability gatewayplugin.AgentAvailabilityStatus `json:"availability,omitempty"`
+	QuotaStatus  gatewayplugin.AgentQuotaStatus        `json:"quotaStatus"`
+	MinRemaining *float64                              `json:"minRemaining,omitempty"`
+	Threshold    float64                               `json:"threshold,omitempty"`
+	Protected    bool                                  `json:"protected"`
+	Exhausted    bool                                  `json:"exhausted"`
+	ResetsAt     *int64                                `json:"resetsAt,omitempty"`
+	Pools        []gatewayplugin.AgentQuotaPool        `json:"pools,omitempty"`
+	Note         string                                `json:"note,omitempty"`
 }
 
 // Status summarizes the current I31/I32 evaluation for an iteration at a point in time.
@@ -171,4 +178,10 @@ type TriggerScheduler interface {
 // Waker resumes scheduling for an iteration when a time window, daily cycle, or quota resets.
 type Waker interface {
 	Wake(ctx context.Context, req scheduler.WakeRequest) (scheduler.WakeResult, error)
+}
+
+// RecoveryHooks bridges gateway.agents health events to C5a recovery without waiting for low-frequency ticks.
+type RecoveryHooks interface {
+	RecordAgentHealth(ctx context.Context, obs recovery.HealthObservation) (store.AgentHealthRecord, error)
+	TickRecovery(ctx context.Context, iterationID string, approvedAgents map[string]struct{}) (*recovery.RecoveryTickResult, error)
 }

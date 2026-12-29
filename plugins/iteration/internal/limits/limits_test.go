@@ -12,6 +12,8 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -693,5 +695,165 @@ func TestPerAgentQuotaProtectionFallbackAndUnknown(t *testing.T) {
 	}
 	if len(starter.started) != 2 || starter.started[1].AgentID != "agent-a" {
 		t.Fatalf("expected agent-a selected after quota recovery, started=%+v", starter.started)
+	}
+}
+
+type fakeRecoveryHooks struct {
+	mu       sync.Mutex
+	recorded []recovery.HealthObservation
+	ticked   []string
+	approved []map[string]struct{}
+}
+
+func (f *fakeRecoveryHooks) RecordAgentHealth(_ context.Context, obs recovery.HealthObservation) (store.AgentHealthRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recorded = append(f.recorded, obs)
+	return store.AgentHealthRecord{AgentID: obs.AgentID, Status: string(obs.Status)}, nil
+}
+
+func (f *fakeRecoveryHooks) TickRecovery(_ context.Context, iterationID string, approvedAgents map[string]struct{}) (*recovery.RecoveryTickResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ticked = append(f.ticked, iterationID)
+	cp := make(map[string]struct{}, len(approvedAgents))
+	for k := range approvedAgents {
+		cp[k] = struct{}{}
+	}
+	f.approved = append(f.approved, cp)
+	return &recovery.RecoveryTickResult{}, nil
+}
+
+func TestMaxTasksEnforcedWithinSingleMultiSlotBatch(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	_, st, _, schedMgr, limMgr, _, _, starter := setupTestEnv(t, start)
+	// MaxConcurrency=3 > MaxTasks=2 with 4 ready tasks: a single Wake batch must dispatch at most 2.
+	seedRunningIteration(t, ctx, st, "iter-batch-cap", 3, []string{"w1", "w2", "w3"}, []string{"t1", "t2", "t3", "t4"})
+
+	if _, err := limMgr.SetConfig(ctx, Config{
+		IterationID: "iter-batch-cap",
+		Timezone:    "UTC",
+		MaxTasks:    2,
+	}); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+
+	res, err := schedMgr.Wake(ctx, scheduler.WakeRequest{IterationID: "iter-batch-cap", Reason: "multi-slot"})
+	if err != nil {
+		t.Fatalf("Wake: %v", err)
+	}
+	if len(res.Dispatched) != 2 || len(starter.started) != 2 {
+		t.Fatalf("expected exactly 2 dispatched under MaxTasks=2 with MaxConcurrency=3, got dispatched=%d started=%d", len(res.Dispatched), len(starter.started))
+	}
+	if len(res.Blocked) == 0 || res.Blocked[0].Code != CodeTaskLimitReached {
+		t.Fatalf("expected remaining tasks blocked with task_limit_reached, got %+v", res.Blocked)
+	}
+}
+
+func TestHealthProbeHostOfflineAndEventImmediateRecovery(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	_, st, clk, schedMgr, _, health, triggers, starter := setupTestEnv(t, start)
+	recHooks := &fakeRecoveryHooks{}
+	limMgr := NewManager(Dependencies{
+		Store:    st,
+		Health:   health,
+		Triggers: triggers,
+		Waker:    schedMgr,
+		Recovery: recHooks,
+		Now:      clk.Now,
+	})
+	schedMgr = scheduler.NewManager(scheduler.Dependencies{
+		Store:      st,
+		PlanReview: planreview.NewManager(st),
+		Starter:    starter,
+	})
+	limMgr.waker = schedMgr
+	schedMgr.RegisterGate(limMgr.DispatchGate())
+
+	seedRunningIteration(t, ctx, st, "iter-health", 1, []string{"agent-offline", "agent-low", "agent-unknown"}, []string{"t1", "t2"})
+	if _, err := limMgr.SetConfig(ctx, Config{
+		IterationID:       "iter-health",
+		Timezone:          "UTC",
+		MinQuotaRemaining: 0.15,
+	}); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+
+	health.Set(gatewayplugin.AgentHealthRecord{
+		AgentID:      "agent-offline",
+		HostStatus:   gatewayplugin.AgentHostStatusOffline,
+		Availability: gatewayplugin.AgentAvailabilityUnavailable,
+		QuotaStatus:  gatewayplugin.AgentQuotaStatusUnknown,
+	})
+	health.Set(gatewayplugin.AgentHealthRecord{
+		AgentID:      "agent-low",
+		HostStatus:   gatewayplugin.AgentHostStatusOnline,
+		Availability: gatewayplugin.AgentAvailabilityAvailable,
+		QuotaStatus:  gatewayplugin.AgentQuotaStatusKnown,
+		Quota:        []gatewayplugin.AgentQuotaPool{{ID: "p1", Remaining: 0.08}},
+	})
+	health.Set(gatewayplugin.AgentHealthRecord{
+		AgentID:      "agent-unknown",
+		HostStatus:   gatewayplugin.AgentHostStatusUnknown,
+		Availability: gatewayplugin.AgentAvailabilityUnknown,
+		QuotaStatus:  gatewayplugin.AgentQuotaStatusUnknown,
+	})
+
+	// 1. CheckAgent implements recovery.HealthProbe: offline and low-quota are unavailable; unknown is available.
+	obsOff, okOff, err := limMgr.CheckAgent(ctx, "agent-offline")
+	if err != nil || !okOff || obsOff.Status != string(roles.AgentUnavailable) {
+		t.Fatalf("expected agent-offline unavailable, got obs=%+v ok=%v err=%v", obsOff, okOff, err)
+	}
+	obsLow, okLow, err := limMgr.CheckAgent(ctx, "agent-low")
+	if err != nil || !okLow || obsLow.Status != string(roles.AgentQuotaExhausted) {
+		t.Fatalf("expected agent-low quota_exhausted, got obs=%+v ok=%v err=%v", obsLow, okLow, err)
+	}
+	obsUnk, okUnk, err := limMgr.CheckAgent(ctx, "agent-unknown")
+	if err != nil || !okUnk || obsUnk.Status != string(roles.AgentAvailable) {
+		t.Fatalf("expected agent-unknown treated as available, got obs=%+v ok=%v err=%v", obsUnk, okUnk, err)
+	}
+
+	// 2. DispatchGate skips offline and low-quota candidates and dispatches directly to unknown candidate.
+	wakeRes, err := schedMgr.Wake(ctx, scheduler.WakeRequest{IterationID: "iter-health", Reason: "proactive-fallback"})
+	if err != nil || len(wakeRes.Dispatched) != 1 || wakeRes.Dispatched[0].Claim.AgentID != "agent-unknown" {
+		t.Fatalf("expected fallback to agent-unknown, got %+v err=%v", wakeRes, err)
+	}
+
+	// Release t1 so t2 can be dispatched immediately upon recovery event.
+	if _, _, err := st.ReleaseDispatchClaim(ctx, wakeRes.Dispatched[0].Claim.ID, store.ClaimStateReleased, "done", "", domain.TaskAccepted, "", "ev-rel-h1", "test"); err != nil {
+		t.Fatalf("ReleaseDispatchClaim: %v", err)
+	}
+
+	// 3. gateway.agents availability_changed recovery event immediately updates C5a health, ticks recovery, and wakes scheduler.
+	recovered := gatewayplugin.AgentHealthRecord{
+		AgentID:      "agent-offline",
+		HostStatus:   gatewayplugin.AgentHostStatusOnline,
+		Availability: gatewayplugin.AgentAvailabilityAvailable,
+		QuotaStatus:  gatewayplugin.AgentQuotaStatusUnknown,
+	}
+	health.Set(recovered)
+	evData, _ := json.Marshal(gatewayplugin.AgentAvailabilityChangedEventData{
+		AgentID:              "agent-offline",
+		PreviousAvailability: gatewayplugin.AgentAvailabilityUnavailable,
+		Agent:                recovered,
+	})
+	handled, err := limMgr.HandleAgentHealthEvent(ctx, gatewayplugin.PluginEvent{
+		Source: gatewayplugin.EventSourceGatewayAgents,
+		Type:   gatewayplugin.EventAgentAvailabilityChanged,
+		Data:   evData,
+	})
+	if err != nil || !handled {
+		t.Fatalf("HandleAgentHealthEvent recovery: handled=%v err=%v", handled, err)
+	}
+	if len(recHooks.recorded) != 1 || recHooks.recorded[0].Status != string(roles.AgentAvailable) {
+		t.Fatalf("expected C5a RecordAgentHealth(available), got %+v", recHooks.recorded)
+	}
+	if len(recHooks.ticked) != 1 || recHooks.ticked[0] != "iter-health" {
+		t.Fatalf("expected immediate C5a TickRecovery for iter-health, got %+v", recHooks.ticked)
+	}
+	if len(starter.started) != 2 || starter.started[1].AgentID != "agent-offline" {
+		t.Fatalf("expected immediate dispatch to recovered agent-offline, started=%+v", starter.started)
 	}
 }

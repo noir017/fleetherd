@@ -12,6 +12,8 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -22,6 +24,7 @@ type Dependencies struct {
 	Health   HealthProvider
 	Triggers TriggerScheduler
 	Waker    Waker
+	Recovery RecoveryHooks
 	Now      func() time.Time
 }
 
@@ -32,6 +35,7 @@ type Manager struct {
 	health   HealthProvider
 	triggers TriggerScheduler
 	waker    Waker
+	recovery RecoveryHooks
 	nowFn    func() time.Time
 
 	cacheMu     sync.RWMutex
@@ -53,6 +57,7 @@ func NewManager(deps Dependencies) *Manager {
 		health:      deps.Health,
 		triggers:    deps.Triggers,
 		waker:       deps.Waker,
+		recovery:    deps.Recovery,
 		nowFn:       nowFn,
 		healthCache: make(map[string]gatewayplugin.AgentHealthRecord),
 	}
@@ -597,8 +602,26 @@ func (m *Manager) checkDispatchGate(ctx context.Context, gctx scheduler.Dispatch
 	if gctx.Task != nil && gctx.Candidate != nil {
 		return m.checkCandidateQuota(ctx, cfg, gctx.Candidate.AgentID, now)
 	}
-	// Task-scope check: nothing extra beyond iteration-scope checks.
+	// Task-scope check: enforce maxTasks within a multi-slot Wake batch.
 	if gctx.Task != nil {
+		if cfg.MaxTasks > 0 {
+			usedTasks, err := m.store.CountIterationUsedTasks(ctx, gctx.Iteration.ID)
+			if err != nil {
+				return scheduler.GateDecision{}, err
+			}
+			activeClaims, err := m.store.ListActiveDispatchClaims(ctx, gctx.Iteration.ID)
+			if err != nil {
+				return scheduler.GateDecision{}, err
+			}
+			plannedInBatch := gctx.ActiveClaims - len(activeClaims)
+			if plannedInBatch < 0 {
+				plannedInBatch = 0
+			}
+			if usedTasks+plannedInBatch >= cfg.MaxTasks {
+				reason := fmt.Sprintf("iteration task limit reached (%d/%d)", usedTasks+plannedInBatch, cfg.MaxTasks)
+				return scheduler.DenyIteration(CodeTaskLimitReached, reason), nil
+			}
+		}
 		return scheduler.AllowDecision(), nil
 	}
 
@@ -640,22 +663,75 @@ func (m *Manager) checkCandidateQuota(ctx context.Context, cfg Config, agentID s
 	rec := m.fetchAgentHealth(ctx, agentID)
 	threshold := cfg.ThresholdForAgent(agentID)
 	nowMs := now.UnixMilli()
-	snap := EvaluateAgentQuota(agentID, rec, threshold, nowMs)
-
-	if !snap.Protected && !snap.Exhausted {
+	obs, denyCode, snap := EvaluateAgentHealth(agentID, rec, threshold, nowMs)
+	if obs.Available || denyCode == "" {
 		return scheduler.AllowDecision(), nil
 	}
 
-	code := CodeQuotaBelowThreshold
-	if snap.Exhausted {
-		code = CodeQuotaExhausted
+	if denyCode == CodeQuotaExhausted || denyCode == CodeQuotaBelowThreshold {
+		m.recordQuotaProtectedEvent(ctx, cfg.IterationID, snap, denyCode, nowMs)
 	}
-	m.recordQuotaProtectedEvent(ctx, cfg.IterationID, snap, code, nowMs)
 
-	if snap.ResetsAt != nil && *snap.ResetsAt > nowMs && (cfg.DeadlineAt == 0 || *snap.ResetsAt < cfg.DeadlineAt) {
-		_ = m.armOrCancelResumeTrigger(ctx, cfg.IterationID, *snap.ResetsAt, code)
+	resumeAt := obs.CooldownUntil
+	if snap.ResetsAt != nil && *snap.ResetsAt > nowMs && (resumeAt == 0 || *snap.ResetsAt < resumeAt) {
+		resumeAt = *snap.ResetsAt
 	}
-	return scheduler.DenyCandidate(code, snap.Note), nil
+	if resumeAt > nowMs && (cfg.DeadlineAt == 0 || resumeAt < cfg.DeadlineAt) {
+		_ = m.armOrCancelResumeTrigger(ctx, cfg.IterationID, resumeAt, denyCode)
+	}
+	reason := obs.Reason
+	if reason == "" {
+		reason = denyCode
+	}
+	return scheduler.DenyCandidate(denyCode, reason), nil
+}
+
+// CheckAgent implements recovery.HealthProbe using G1 agents.health and cached gateway.agents events.
+// Unknown readings are treated as available; low quota or offline hosts mark the candidate unavailable
+// so failover switches to the next priority candidate proactively.
+func (m *Manager) CheckAgent(ctx context.Context, agentID string) (recovery.HealthObservation, bool, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return recovery.HealthObservation{
+			AgentID:   agentID,
+			Available: true,
+			Status:    string(roles.AgentAvailable),
+			Reason:    "unknown_treated_as_available",
+		}, false, nil
+	}
+	rec := m.fetchAgentHealth(ctx, agentID)
+	if rec == nil && m.health == nil {
+		return recovery.HealthObservation{
+			AgentID:   agentID,
+			Available: true,
+			Status:    string(roles.AgentAvailable),
+			Reason:    "unknown_treated_as_available",
+		}, false, nil
+	}
+	threshold := m.strictestThresholdForAgent(ctx, agentID)
+	obs, _, _ := EvaluateAgentHealth(agentID, rec, threshold, m.now().UnixMilli())
+	return obs, true, nil
+}
+
+func (m *Manager) strictestThresholdForAgent(ctx context.Context, agentID string) float64 {
+	if m.store == nil {
+		return 0
+	}
+	ids, err := m.store.ListRunningIterationIDs(ctx)
+	if err != nil {
+		return 0
+	}
+	var maxThreshold float64
+	for _, iterID := range ids {
+		cfg, err := m.GetConfig(ctx, iterID)
+		if err != nil {
+			continue
+		}
+		if t := cfg.ThresholdForAgent(agentID); t > maxThreshold {
+			maxThreshold = t
+		}
+	}
+	return maxThreshold
 }
 
 func (m *Manager) fetchAgentHealth(ctx context.Context, agentID string) *gatewayplugin.AgentHealthRecord {
@@ -778,17 +854,57 @@ func (m *Manager) HandleAgentHealthEvent(ctx context.Context, ev gatewayplugin.P
 	m.healthCache[rec.AgentID] = rec
 	m.cacheMu.Unlock()
 
-	// If the agent is available (not exhausted), wake running iterations that may have been waiting.
-	if m.waker != nil && rec.Availability != gatewayplugin.AgentAvailabilityUnavailable {
-		ids, err := m.store.ListRunningIterationIDs(ctx)
-		if err == nil {
-			for _, iterID := range ids {
-				_, _ = m.waker.Wake(ctx, scheduler.WakeRequest{
-					IterationID: iterID,
-					Reason:      "agent_quota_updated:" + rec.AgentID,
-					Actor:       "plugin:iteration",
-				})
+	nowMs := m.now().UnixMilli()
+	baseObs, _, _ := EvaluateAgentHealth(rec.AgentID, &rec, 0, nowMs)
+
+	if !baseObs.Available {
+		if m.recovery != nil {
+			_, _ = m.recovery.RecordAgentHealth(ctx, baseObs)
+		}
+		return true, nil
+	}
+
+	// Agent is available (or unknown, which is treated as available): clear local cooldown and
+	// immediately resume waiting recovery tasks and queued scheduler tasks without waiting for low-frequency ticks.
+	if m.recovery != nil {
+		_, _ = m.recovery.RecordAgentHealth(ctx, recovery.HealthObservation{
+			AgentID:   rec.AgentID,
+			Available: true,
+			Status:    string(roles.AgentAvailable),
+			Reason:    "gateway_event_recovered",
+		})
+	}
+
+	ids, err := m.store.ListRunningIterationIDs(ctx)
+	if err != nil {
+		return true, nil
+	}
+	for _, iterID := range ids {
+		cfg, cfgErr := m.GetConfig(ctx, iterID)
+		if cfgErr == nil {
+			iterObs, _, _ := EvaluateAgentHealth(rec.AgentID, &rec, cfg.ThresholdForAgent(rec.AgentID), nowMs)
+			if !iterObs.Available {
+				continue
 			}
+		}
+		if m.recovery != nil {
+			var approved map[string]struct{}
+			if dcfg, ok, dErr := m.store.GetDispatchConfig(ctx, iterID); dErr == nil && ok && dcfg.HasApprovedAgents {
+				approved = make(map[string]struct{}, len(dcfg.ApprovedAgents))
+				for _, a := range dcfg.ApprovedAgents {
+					if trimmed := strings.TrimSpace(a); trimmed != "" {
+						approved[trimmed] = struct{}{}
+					}
+				}
+			}
+			_, _ = m.recovery.TickRecovery(ctx, iterID, approved)
+		}
+		if m.waker != nil {
+			_, _ = m.waker.Wake(ctx, scheduler.WakeRequest{
+				IterationID: iterID,
+				Reason:      "agent_health_recovered:" + rec.AgentID,
+				Actor:       "plugin:iteration",
+			})
 		}
 	}
 	return true, nil

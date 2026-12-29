@@ -12,7 +12,9 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 func init() {
@@ -114,6 +116,38 @@ func (w *appSchedulerWaker) Wake(ctx context.Context, req scheduler.WakeRequest)
 	return schedMgr.Wake(ctx, req)
 }
 
+type appRecoveryHooks struct {
+	app *App
+}
+
+func (h *appRecoveryHooks) RecordAgentHealth(ctx context.Context, obs recovery.HealthObservation) (store.AgentHealthRecord, error) {
+	recMgr, err := h.app.RecoveryManager()
+	if err != nil {
+		return store.AgentHealthRecord{}, err
+	}
+	return recMgr.RecordAgentHealth(ctx, obs)
+}
+
+func (h *appRecoveryHooks) TickRecovery(ctx context.Context, iterationID string, approvedAgents map[string]struct{}) (*recovery.RecoveryTickResult, error) {
+	recMgr, err := h.app.RecoveryManager()
+	if err != nil {
+		return nil, err
+	}
+	return recMgr.TickRecovery(ctx, iterationID, approvedAgents)
+}
+
+type appLimitsHealthProbe struct {
+	app *App
+}
+
+func (p *appLimitsHealthProbe) CheckAgent(ctx context.Context, agentID string) (recovery.HealthObservation, bool, error) {
+	limMgr, err := p.app.LimitsManager()
+	if err != nil {
+		return recovery.HealthObservation{}, false, nil
+	}
+	return limMgr.CheckAgent(ctx, agentID)
+}
+
 // LimitsManager returns the singleton limits.Manager wired to this App's store, gateway health,
 // trigger scheduler, and scheduler waker, and ensures its DispatchGate is registered.
 func (a *App) LimitsManager() (*limits.Manager, error) {
@@ -129,6 +163,7 @@ func (a *App) LimitsManager() (*limits.Manager, error) {
 		Health:   &pluginHealthProvider{app: a},
 		Triggers: &pluginLimitsTriggerScheduler{app: a},
 		Waker:    &appSchedulerWaker{app: a},
+		Recovery: &appRecoveryHooks{app: a},
 		Now:      a.opts.Now,
 	})
 	stored := a.setService("c7a.limits", mgr).(*limits.Manager)
