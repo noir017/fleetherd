@@ -248,6 +248,45 @@ describe('PluginViewStreamManager (R12)', () => {
     expect(rig.streams.activeCount()).toBe(0);
   });
 
+  it('buffers bounded client frames sent before plugin connects to dataSocket and flushes them on connect', async () => {
+    let channelToken = '';
+    let socketPathRef = '';
+    const rig = await setupRig({
+      onStream: (params, socketPath) => {
+        channelToken = String(params.channel);
+        socketPathRef = socketPath;
+        return { ok: true };
+      },
+    });
+
+    const res = await rig.streams.openStream({
+      instance: rig.instance,
+      sessionKey: 'cookie:user-a',
+      purpose: 'early-upload',
+      mode: 'duplex',
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const att = rig.streams.attachStream(res.streamId, 'cookie:user-a', 'duplex');
+    expect(att).toBeDefined();
+    // Send before plugin dials dataSocket
+    expect(att!.sendFrame(Buffer.from('early-chunk-1'))).toBe(true);
+    expect(att!.sendFrame(Buffer.from('early-chunk-2'))).toBe(true);
+
+    const pluginSock = await dialRawDataChannel(socketPathRef, channelToken);
+    const receivedByPlugin: Buffer[] = [];
+    const pluginDecoder = new LengthPrefixedFrameDecoder(1024 * 1024);
+    pluginSock.on('data', (chunk) => {
+      for (const f of pluginDecoder.push(chunk)) receivedByPlugin.push(f);
+    });
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(receivedByPlugin.map((b) => b.toString('utf8'))).toEqual(['early-chunk-1', 'early-chunk-2']);
+    expect(att!.stats().framesToPlugin).toBe(2);
+    att!.close('done');
+  });
+
   it('enforces foreign-session refusal, single-use attach, mode mismatch, and expiry', async () => {
     const rig = await setupRig({
       attachTtlMs: 500,

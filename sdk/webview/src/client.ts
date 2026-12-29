@@ -310,7 +310,34 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
         closeListeners: new Set(),
       };
       this._streams.set(handle.id, handle);
-      const client = this;
+      const isClosed = (): boolean => handle.closed || this._closed;
+      const sendFrame = (data: ArrayBuffer | Uint8Array): void => {
+        if (handle.closed || this._closed || !this._port) {
+          throw new WebviewBridgeError('closed', 'Stream is closed.');
+        }
+        let buf: ArrayBuffer;
+        if (data instanceof ArrayBuffer) {
+          buf = data;
+        } else if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) {
+          buf = data.buffer as ArrayBuffer;
+        } else {
+          buf = data.slice().buffer as ArrayBuffer;
+        }
+        if (buf.byteLength > handle.maxFrameBytes) {
+          throw new WebviewBridgeError(
+            'invalid_request',
+            `Frame exceeds maxFrameBytes (${buf.byteLength} > ${handle.maxFrameBytes}).`,
+          );
+        }
+        this._port.postMessage({ type: 'streamSend', streamId: handle.id, data: buf }, [buf]);
+      };
+      const closeStream = (reason = 'closed'): void => {
+        if (handle.closed) return;
+        handle.closed = true;
+        this._streams.delete(handle.id);
+        this._safePost({ type: 'streamClose', streamId: handle.id, reason });
+        for (const cb of [...handle.closeListeners]) cb(reason);
+      };
       return {
         get id() {
           return handle.id;
@@ -322,27 +349,10 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
           return handle.maxFrameBytes;
         },
         get closed() {
-          return handle.closed || client._closed;
+          return isClosed();
         },
         send(data: ArrayBuffer | Uint8Array): void {
-          if (handle.closed || client._closed || !client._port) {
-            throw new WebviewBridgeError('closed', 'Stream is closed.');
-          }
-          let buf: ArrayBuffer;
-          if (data instanceof ArrayBuffer) {
-            buf = data;
-          } else if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) {
-            buf = data.buffer as ArrayBuffer;
-          } else {
-            buf = data.slice().buffer as ArrayBuffer;
-          }
-          if (buf.byteLength > handle.maxFrameBytes) {
-            throw new WebviewBridgeError(
-              'invalid_request',
-              `Frame exceeds maxFrameBytes (${buf.byteLength} > ${handle.maxFrameBytes}).`,
-            );
-          }
-          client._port.postMessage({ type: 'streamSend', streamId: handle.id, data: buf }, [buf]);
+          sendFrame(data);
         },
         onData(handler: (data: Uint8Array) => void): Unsubscribe {
           handle.dataListeners.add(handler);
@@ -357,11 +367,7 @@ class BridgeClient<M extends WebviewMethodMap, E extends WebviewEventMap> implem
           };
         },
         close(reason = 'closed'): void {
-          if (handle.closed) return;
-          handle.closed = true;
-          client._streams.delete(handle.id);
-          client._safePost({ type: 'streamClose', streamId: handle.id, reason });
-          for (const cb of [...handle.closeListeners]) cb(reason);
+          closeStream(reason);
         },
       };
     });

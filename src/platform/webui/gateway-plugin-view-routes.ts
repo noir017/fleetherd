@@ -180,6 +180,17 @@ export function gatewayPluginViewRoutes(tools: GatewayPluginViewRouteTools): Gat
     }
   };
 
+  return [
+    { method: 'POST', path: '/api/gateway-plugins/views/open', run: open },
+    { method: 'POST', path: '/api/gateway-plugins/views/close', run: close },
+    { method: 'POST', path: '/api/gateway-plugins/views/heartbeat', run: heartbeat },
+    { method: 'POST', path: '/api/gateway-plugins/views/call', run: call },
+    ...gatewayPluginViewStreamRoutes(tools),
+  ];
+}
+
+function gatewayPluginViewStreamRoutes(tools: GatewayPluginViewRouteTools): GatewayPluginViewRoute[] {
+  const { send, readBody } = tools;
   const openStream: GatewayPluginViewRoute['run'] = async ({ req, res, sessionKey }, ctx) => {
     const body = await readBody(
       req,
@@ -236,10 +247,6 @@ export function gatewayPluginViewRoutes(tools: GatewayPluginViewRouteTools): Gat
   };
 
   return [
-    { method: 'POST', path: '/api/gateway-plugins/views/open', run: open },
-    { method: 'POST', path: '/api/gateway-plugins/views/close', run: close },
-    { method: 'POST', path: '/api/gateway-plugins/views/heartbeat', run: heartbeat },
-    { method: 'POST', path: '/api/gateway-plugins/views/call', run: call },
     { method: 'POST', path: '/api/gateway-plugins/views/stream', run: openStream },
     { method: 'GET', path: PLUGIN_VIEW_STREAM_PATH_PREFIX, prefix: true, run: downloadStream },
   ];

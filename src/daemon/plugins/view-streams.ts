@@ -302,6 +302,8 @@ class StreamSessionRecord implements ViewStreamAttachment {
   private endHandler: (() => void) | undefined;
   private closeHandler: ((reason: string, error?: boolean) => void) | undefined;
   private readyWaiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+  private pendingToPlugin: Buffer[] = [];
+  private pendingToPluginBytes = 0;
 
   private bytesFromPlugin = 0;
   private bytesToPlugin = 0;
@@ -392,6 +394,15 @@ class StreamSessionRecord implements ViewStreamAttachment {
       // Pause until the browser attaches so we do not drop frames or grow unbounded memory.
       socket.pause();
     }
+    if (this.pendingToPlugin.length > 0 && !this._closed && !socket.destroyed) {
+      const queued = this.pendingToPlugin;
+      this.pendingToPlugin = [];
+      this.pendingToPluginBytes = 0;
+      for (const framed of queued) {
+        if (this._closed || socket.destroyed) break;
+        socket.write(framed);
+      }
+    }
     this.flushReadyWaiters();
     if (this.attached && this.frameHandler) {
       this.startReadingPlugin();
@@ -446,7 +457,7 @@ class StreamSessionRecord implements ViewStreamAttachment {
   }
 
   sendFrame(payload: Uint8Array): boolean {
-    if (this._closed || !this.pluginSocket || this.pluginSocket.destroyed) return false;
+    if (this._closed) return false;
     if (payload.byteLength > this.maxFrameBytes) {
       this.close('client_frame_too_large', true);
       return false;
@@ -455,6 +466,19 @@ class StreamSessionRecord implements ViewStreamAttachment {
       this.close('client_size_limit_exceeded', true);
       return false;
     }
+    if (!this.pluginSocket) {
+      const framed = encodeLengthPrefixedFrame(payload, this.maxFrameBytes);
+      if (this.pendingToPluginBytes + framed.length > this.maxBufferBytes) {
+        this.close('plugin_slow_consumer', true);
+        return false;
+      }
+      this.pendingToPlugin.push(framed);
+      this.pendingToPluginBytes += framed.length;
+      this.bytesToPlugin += payload.byteLength;
+      this.framesToPlugin += 1;
+      return true;
+    }
+    if (this.pluginSocket.destroyed) return false;
     if (this.pluginSocket.writableLength + payload.byteLength + 4 > this.maxBufferBytes) {
       this.close('plugin_slow_consumer', true);
       return false;
@@ -495,6 +519,8 @@ class StreamSessionRecord implements ViewStreamAttachment {
     this.clearAttachTimer();
     this.issuedChannel?.revoke();
     this.issuedChannel = undefined;
+    this.pendingToPlugin = [];
+    this.pendingToPluginBytes = 0;
     const sock = this.pluginSocket;
     this.pluginSocket = undefined;
     if (sock && !sock.destroyed) {
@@ -604,39 +630,9 @@ export class PluginViewStreamManager {
   }
 
   async openStream(input: ViewStreamOpenInput): Promise<ViewStreamOpenResult> {
-    if (!VIEW_STREAM_PURPOSE_RE.test(input.purpose)) {
-      return { ok: false, status: 400, code: 'invalid_request', error: 'Invalid stream purpose.' };
-    }
-    const mode: ViewStreamMode = input.mode ?? 'duplex';
-    if (mode !== 'duplex' && mode !== 'download') {
-      return { ok: false, status: 400, code: 'invalid_request', error: 'Invalid stream mode.' };
-    }
-    const dropPolicy: ViewStreamDropPolicy =
-      mode === 'download' ? 'none' : (input.dropPolicy ?? 'none');
-
-    const resolved = this.views.resolveValidInstance(input.instance, input.sessionKey);
-    if (!resolved) {
-      return { ok: false, status: 404, code: 'not_found', error: 'View instance not found.' };
-    }
-    if (!resolved.runtime.session) {
-      return { ok: false, status: 503, code: 'plugin_not_running', error: 'Plugin is not running.' };
-    }
-    if (this.countForInstance(resolved.instance) >= this.maxStreamsPerInstance) {
-      return {
-        ok: false,
-        status: 429,
-        code: 'too_many_streams',
-        error: `Too many active streams for view instance (max ${this.maxStreamsPerInstance}).`,
-      };
-    }
-    if (this.countForPlugin(resolved.pluginId) >= this.maxStreamsPerPlugin) {
-      return {
-        ok: false,
-        status: 429,
-        code: 'too_many_streams',
-        error: `Too many active streams for plugin (max ${this.maxStreamsPerPlugin}).`,
-      };
-    }
+    const checked = this.validateOpenStream(input);
+    if (!checked.ok) return checked.error;
+    const { mode, dropPolicy, resolved, session } = checked;
 
     await this.dataChannels.ensurePluginSocket(resolved.pluginId);
     const streamId = crypto.randomBytes(32).toString('hex');
@@ -678,7 +674,7 @@ export class PluginViewStreamManager {
     };
 
     try {
-      const rpcResult = await resolved.runtime.session.request(
+      const rpcResult = await session.request(
         VIEWS_STREAM_METHOD,
         {
           instance: resolved.instance,
@@ -777,6 +773,59 @@ export class PluginViewStreamManager {
       if (rec.instance === instance) n += 1;
     }
     return n;
+  }
+
+  private validateOpenStream(
+    input: ViewStreamOpenInput
+  ):
+    | {
+        ok: true;
+        mode: ViewStreamMode;
+        dropPolicy: ViewStreamDropPolicy;
+        resolved: NonNullable<ReturnType<PluginViewManager['resolveValidInstance']>>;
+        session: NonNullable<
+          NonNullable<ReturnType<PluginViewManager['resolveValidInstance']>>['runtime']['session']
+        >;
+      }
+    | { ok: false; error: Extract<ViewStreamOpenResult, { ok: false }> } {
+    if (!VIEW_STREAM_PURPOSE_RE.test(input.purpose)) {
+      return { ok: false, error: { ok: false, status: 400, code: 'invalid_request', error: 'Invalid stream purpose.' } };
+    }
+    const mode: ViewStreamMode = input.mode ?? 'duplex';
+    if (mode !== 'duplex' && mode !== 'download') {
+      return { ok: false, error: { ok: false, status: 400, code: 'invalid_request', error: 'Invalid stream mode.' } };
+    }
+    const resolved = this.views.resolveValidInstance(input.instance, input.sessionKey);
+    if (!resolved) {
+      return { ok: false, error: { ok: false, status: 404, code: 'not_found', error: 'View instance not found.' } };
+    }
+    if (!resolved.runtime.session) {
+      return { ok: false, error: { ok: false, status: 503, code: 'plugin_not_running', error: 'Plugin is not running.' } };
+    }
+    if (this.countForInstance(resolved.instance) >= this.maxStreamsPerInstance) {
+      return {
+        ok: false,
+        error: {
+          ok: false,
+          status: 429,
+          code: 'too_many_streams',
+          error: `Too many active streams for view instance (max ${this.maxStreamsPerInstance}).`,
+        },
+      };
+    }
+    if (this.countForPlugin(resolved.pluginId) >= this.maxStreamsPerPlugin) {
+      return {
+        ok: false,
+        error: {
+          ok: false,
+          status: 429,
+          code: 'too_many_streams',
+          error: `Too many active streams for plugin (max ${this.maxStreamsPerPlugin}).`,
+        },
+      };
+    }
+    const dropPolicy: ViewStreamDropPolicy = mode === 'download' ? 'none' : (input.dropPolicy ?? 'none');
+    return { ok: true, mode, dropPolicy, resolved, session: resolved.runtime.session };
   }
 
   private countForPlugin(pluginId: string): number {

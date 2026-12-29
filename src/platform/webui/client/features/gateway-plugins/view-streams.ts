@@ -87,6 +87,40 @@ function triggerBrowserDownload(url: string, filename?: string): void {
   }
 }
 
+function parseOpenRequest(
+  instance: string,
+  msg: Record<string, unknown>
+): { mode: 'duplex' | 'download'; payload: Record<string, unknown> } | null {
+  const purpose = typeof msg.purpose === 'string' ? msg.purpose : '';
+  const mode =
+    msg.mode === 'download' ? 'download' : msg.mode === undefined || msg.mode === 'duplex' ? 'duplex' : '';
+  if (!purpose || !mode) return null;
+  const payload: Record<string, unknown> = { instance, purpose, mode };
+  if (msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params)) {
+    payload.params = msg.params;
+  }
+  if (typeof msg.maxBytes === 'number' && Number.isFinite(msg.maxBytes) && msg.maxBytes > 0) {
+    payload.maxBytes = Math.floor(msg.maxBytes);
+  }
+  if (msg.dropPolicy === 'none' || msg.dropPolicy === 'drop-oldest') {
+    payload.dropPolicy = msg.dropPolicy;
+  }
+  return { mode, payload };
+}
+
+function formatOpenError(status: number, body: StreamOpenApiResponse | null): Extract<
+  PluginViewStreamOutboundMessage,
+  { type: 'streamOpenResult'; ok: false }
+>['error'] {
+  return {
+    code: typeof body?.code === 'string' ? body.code : 'stream_error',
+    status,
+    message: typeof body?.error === 'string' && body.error ? body.error : `HTTP ${status}`,
+    ...(typeof body?.rpcCode === 'number' ? { rpcCode: body.rpcCode } : {}),
+    ...(body?.data !== undefined ? { data: body.data } : {}),
+  };
+}
+
 export class PluginViewStreamBridge {
   private readonly isActivePort: (port: MessagePort, instance: string) => boolean;
   private readonly pendingOpens = new Set<AbortController>();
@@ -99,9 +133,8 @@ export class PluginViewStreamBridge {
   async handleOpen(port: MessagePort, instance: string, msg: Record<string, unknown>): Promise<void> {
     if (!isCallId(msg.id)) return;
     const id = msg.id;
-    const purpose = typeof msg.purpose === 'string' ? msg.purpose : '';
-    const mode = msg.mode === 'download' ? 'download' : msg.mode === undefined || msg.mode === 'duplex' ? 'duplex' : '';
-    if (!purpose || !mode) {
+    const parsed = parseOpenRequest(instance, msg);
+    if (!parsed) {
       this._post(port, instance, {
         type: 'streamOpenResult',
         id,
@@ -110,17 +143,7 @@ export class PluginViewStreamBridge {
       });
       return;
     }
-
-    const payload: Record<string, unknown> = { instance, purpose, mode };
-    if (msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params)) {
-      payload.params = msg.params;
-    }
-    if (typeof msg.maxBytes === 'number' && Number.isFinite(msg.maxBytes) && msg.maxBytes > 0) {
-      payload.maxBytes = Math.floor(msg.maxBytes);
-    }
-    if (msg.dropPolicy === 'none' || msg.dropPolicy === 'drop-oldest') {
-      payload.dropPolicy = msg.dropPolicy;
-    }
+    const { mode, payload } = parsed;
 
     const ac = new AbortController();
     this.pendingOpens.add(ac);
@@ -132,51 +155,9 @@ export class PluginViewStreamBridge {
         body: JSON.stringify(payload),
         signal: ac.signal,
       });
-      let body: StreamOpenApiResponse | null = null;
-      try {
-        body = (await res.json()) as StreamOpenApiResponse;
-      } catch {
-        body = null;
-      }
+      const body = await res.json().then((v) => v as StreamOpenApiResponse).catch(() => null);
       if (ac.signal.aborted || !this.isActivePort(port, instance)) return;
-      if (!res.ok || !body?.ok || !body.streamId || !body.url) {
-        this._post(port, instance, {
-          type: 'streamOpenResult',
-          id,
-          ok: false,
-          error: {
-            code: typeof body?.code === 'string' ? body.code : 'stream_error',
-            status: res.status,
-            message: typeof body?.error === 'string' && body.error ? body.error : `HTTP ${res.status}`,
-            ...(typeof body?.rpcCode === 'number' ? { rpcCode: body.rpcCode } : {}),
-            ...(body?.data !== undefined ? { data: body.data } : {}),
-          },
-        });
-        return;
-      }
-
-      const maxFrameBytes = body.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
-      if (mode === 'download') {
-        triggerBrowserDownload(body.url, body.filename);
-        this._post(port, instance, {
-          type: 'streamOpenResult',
-          id,
-          ok: true,
-          streamId: body.streamId,
-          mode: 'download',
-          ...(body.maxBytes !== undefined ? { maxBytes: body.maxBytes } : {}),
-          maxFrameBytes,
-          ...(body.filename !== undefined ? { filename: body.filename } : {}),
-        });
-        return;
-      }
-
-      this._attachWebSocket(port, instance, id, {
-        streamId: body.streamId,
-        url: body.url,
-        ...(body.maxBytes !== undefined ? { maxBytes: body.maxBytes } : {}),
-        maxFrameBytes,
-      });
+      this._finishOpen(port, instance, id, mode, res, body);
     } catch (err) {
       if (ac.signal.aborted || !this.isActivePort(port, instance)) return;
       this._post(port, instance, {
@@ -191,6 +172,48 @@ export class PluginViewStreamBridge {
     } finally {
       this.pendingOpens.delete(ac);
     }
+  }
+
+  private _finishOpen(
+    port: MessagePort,
+    instance: string,
+    id: string | number,
+    mode: 'duplex' | 'download',
+    res: Response,
+    body: StreamOpenApiResponse | null
+  ): void {
+    if (!res.ok || !body?.ok || !body.streamId || !body.url) {
+      this._post(port, instance, {
+        type: 'streamOpenResult',
+        id,
+        ok: false,
+        error: formatOpenError(res.status, body),
+      });
+      return;
+    }
+
+    const maxFrameBytes = body.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
+    if (mode === 'download') {
+      triggerBrowserDownload(body.url, body.filename);
+      this._post(port, instance, {
+        type: 'streamOpenResult',
+        id,
+        ok: true,
+        streamId: body.streamId,
+        mode: 'download',
+        ...(body.maxBytes !== undefined ? { maxBytes: body.maxBytes } : {}),
+        maxFrameBytes,
+        ...(body.filename !== undefined ? { filename: body.filename } : {}),
+      });
+      return;
+    }
+
+    this._attachWebSocket(port, instance, id, {
+      streamId: body.streamId,
+      url: body.url,
+      ...(body.maxBytes !== undefined ? { maxBytes: body.maxBytes } : {}),
+      maxFrameBytes,
+    });
   }
 
   handleSend(port: MessagePort, instance: string, msg: Record<string, unknown>): void {
