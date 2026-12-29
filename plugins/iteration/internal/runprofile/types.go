@@ -82,6 +82,10 @@ const (
 	StopReasonExploreExhausted = "explore_exhausted"
 	StopReasonDeadlineReached  = "deadline_reached"
 	StopReasonTaskLimitReached = "task_limit_reached"
+	StopReasonOutsideTimeWindow = "outside_time_window"
+	StopReasonDailyTokenLimit  = "daily_token_limit"
+	StopReasonWaitingHuman     = "waiting_human"
+	StopReasonWaitingDependency = "waiting_dependency"
 )
 
 // SourcesConfig is the first composable group: where tasks come from.
@@ -195,17 +199,22 @@ type CompletionSummary struct {
 	ID                      int64                  `json:"id,omitempty"`
 	IterationID             string                 `json:"iterationId"`
 	Active                  bool                   `json:"active"`
+	ReportKey               string                 `json:"reportKey,omitempty"`
 	StopReason              string                 `json:"stopReason"`
 	StopDetail              string                 `json:"stopDetail,omitempty"`
 	CompletedAt             int64                  `json:"completedAt"`
 	SucceededCount          int                    `json:"succeededCount"`
 	SucceededTaskIDs        []string               `json:"succeededTaskIds,omitempty"`
+	PendingAcceptCount      int                    `json:"pendingAcceptCount"`
+	BlockedCount            int                    `json:"blockedCount"`
 	FailedCount             int                    `json:"failedCount"`
 	FailedTasks             []TaskOutcomeItem      `json:"failedTasks,omitempty"`
 	WaitingHumanCount       int                    `json:"waitingHumanCount"`
 	WaitingHumanTasks       []TaskOutcomeItem      `json:"waitingHumanTasks,omitempty"`
 	SkippedOrCancelledCount int                    `json:"skippedOrCancelledCount"`
 	TotalTasks              int                    `json:"totalTasks"`
+	NextWakeAt              int64                  `json:"nextWakeAt,omitempty"`
+	NextStep                string                 `json:"nextStep,omitempty"`
 	Usage                   CompletionUsageSummary `json:"usage"`
 	OnNewTaskAfterStop      NewTaskAfterStopPolicy `json:"onNewTaskAfterStop"`
 	SummaryText             string                 `json:"summaryText"`
@@ -225,6 +234,8 @@ type EvaluateResult struct {
 	Completed         bool                   `json:"completed"`
 	AlreadyCompleted  bool                   `json:"alreadyCompleted,omitempty"`
 	Summary           *CompletionSummary     `json:"summary,omitempty"`
+	Report            *CompletionSummary     `json:"report,omitempty"`
+	ReportAlreadySent bool                   `json:"reportAlreadySent,omitempty"`
 }
 
 type NewTaskArrivedRequest struct {

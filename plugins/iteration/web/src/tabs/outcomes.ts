@@ -215,22 +215,25 @@ function renderCompletionSummary(ctx: TabContext, summary: OutcomesCompletionSum
           <span class="iter-out-stat-val">${summary.succeededCount}</span>
         </div>
         <div class="iter-out-stat">
+          <span class="iter-out-stat-label">${ctx.t('outcomes.summaryPendingAccept')}</span>
+          <span class="iter-out-stat-val">${summary.pendingAcceptCount ?? 0}</span>
+        </div>
+        <div class="iter-out-stat">
+          <span class="iter-out-stat-label">${ctx.t('outcomes.summaryBlocked')}</span>
+          <span class="iter-out-stat-val">${summary.blockedCount ?? summary.failedCount}</span>
+        </div>
+        <div class="iter-out-stat">
           <span class="iter-out-stat-label">${ctx.t('outcomes.summaryWaiting')}</span>
           <span class="iter-out-stat-val">${summary.waitingHumanCount}</span>
-        </div>
-        <div class="iter-out-stat">
-          <span class="iter-out-stat-label">${ctx.t('outcomes.summaryFailed')}</span>
-          <span class="iter-out-stat-val">${summary.failedCount}</span>
-        </div>
-        <div class="iter-out-stat">
-          <span class="iter-out-stat-label">${ctx.t('outcomes.summarySkipped')}</span>
-          <span class="iter-out-stat-val">${summary.skippedOrCancelledCount}</span>
         </div>
         <div class="iter-out-stat">
           <span class="iter-out-stat-label">${ctx.t('outcomes.summaryTokens')}</span>
           <span class="iter-out-stat-val">${summary.totalTokens.toLocaleString()}</span>
         </div>
       </div>
+      ${summary.nextStep
+        ? ctx.ui.html`<p class="iter-out-muted">${ctx.t('outcomes.summaryNextStep', { next: summary.nextStep })}</p>`
+        : ctx.ui.nothing}
       ${summary.unknownTurnCount > 0
         ? ctx.ui.html`<p class="iter-out-muted">${ctx.t('outcomes.summaryUnknownTurns', { count: summary.unknownTurnCount })}</p>`
         : ctx.ui.nothing}

@@ -22,10 +22,15 @@ export interface OutcomesCompletionSummary {
   readonly stopReason: string;
   readonly stopDetail?: string;
   readonly succeededCount: number;
+  readonly pendingAcceptCount?: number;
+  readonly blockedCount?: number;
   readonly failedCount: number;
   readonly waitingHumanCount: number;
   readonly skippedOrCancelledCount: number;
   readonly totalTasks: number;
+  readonly nextWakeAt?: number;
+  readonly nextStep?: string;
+  readonly waitingHumanItems?: readonly string[];
   readonly totalTokens: number;
   readonly managerTokens: number;
   readonly workerTokens: number;
