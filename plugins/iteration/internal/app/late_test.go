@@ -12,6 +12,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -376,6 +377,61 @@ func TestWhatWasLostIsWorkedOutAnew(t *testing.T) {
 	}
 	if n := strings.Count(l.caught(), "\n") + 1; n != 1 || !strings.Contains(l.caught(), "put it from running() to queued") {
 		l.fail("the net: %s", l.caught())
+	}
+	l.wantNobodyAsked()
+	l.log.Reset()
+	l.wantDone()
+}
+
+// A review that was turned down waits for a worker, and they all rest. That is something to wait for, not a job left lying.
+func TestAReworkWaitsForWorkersWhoRest(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+	defer l.end()
+	top := l.until("r")
+	mgr, err := l.a.RecoveryManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"w1", "w2"} {
+		if _, _, err := mgr.NoteAgentFailed(l.ctx, recovery.AgentFailure{AgentID: w, Job: "it/T9", Signal: recovery.FailureSignal{ErrorMessage: "fetch failed"}, Out: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.finishAs(top, "reject")
+	for range 40 {
+		l.deliver()
+		l.sweep()
+		l.now = l.now.Add(15 * time.Second)
+	}
+	if len(l.running()) != 0 || l.caught() != "" {
+		l.fail("%d at work while everybody rests; the net: %s", len(l.running()), l.caught())
+	}
+	l.wantNobodyAsked()
+	l.now = l.now.Add(time.Hour)
+	l.wantDone()
+}
+
+// On record a review is paused; the gateway let it go on long ago, and its turn has ended. What is on record may have been
+// told late: the gateway is asked, and the review is not taken for one that waits for the person.
+func TestAPauseThatIsOnlyOnRecordHoldsUpNothing(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+	defer l.end()
+	top := l.until("r")
+	l.g.end(top, gatewayplugin.TopicTurnStatusFailed, "limit", "usage limit")
+	l.g.events = nil
+	if err := l.store().WithTx(l.ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(l.ctx, `UPDATE verification_runs SET outcome='paused', control_status='paused'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		l.deliver()
+		l.sweep()
+		for _, r := range l.running() {
+			l.finish(r, true)
+		}
+		l.now = l.now.Add(15 * time.Second)
 	}
 	l.wantNobodyAsked()
 	l.log.Reset()

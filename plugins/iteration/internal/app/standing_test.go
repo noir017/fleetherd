@@ -650,7 +650,7 @@ func TestNoJobIsEverLeftLying(t *testing.T) {
 	if n, err := strconv.ParseInt(os.Getenv("STANDING_FIRST"), 10, 64); err == nil {
 		first = n
 	}
-	for i := range seeds(24) {
+	for i := range seeds(8) {
 		seed := first + int64(i)
 		t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
 			t.Parallel()

@@ -282,7 +282,7 @@ func (r *round) task(ctx context.Context, t domain.Task) (w waitsFor, whole bool
 			}
 		}
 	case domain.TaskVerifying:
-		if len(r.runs) >= r.it.MaxConcurrency {
+		if len(r.runs) >= r.it.MaxConcurrency && r.runs[t.ID].TaskID == "" {
 			return waitsFor{Kind: waitJob, Detail: "every reviewer's slot is taken"}, false, nil
 		}
 		w, err := r.agents(ctx, t.ID, domain.RoleReviewer)

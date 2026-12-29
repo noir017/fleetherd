@@ -114,3 +114,20 @@ func TestWithEverybodyRestingTheFirstToBeDueIsTried(t *testing.T) {
 		t.Fatalf("nobody is well, x may be tried, and %s is asked", got)
 	}
 }
+
+// "I could not do it" is an answer, but no job done: it does not count against an agent, and clears nothing either.
+func TestOnlyAJobDoneClearsWhatWasCounted(t *testing.T) {
+	n := newNight(t, out, time.Second, "T1", "T2", "T3")
+	n.once("T1", "x")
+	n.sig = FailureSignal{ReportedByAgent: true, ErrorMessage: "I could not do it"}
+	n.escalates = true
+	n.once("T2", "x")
+	if n.rest() != 0 {
+		t.Fatalf("it rests for %s over an answer", n.rest())
+	}
+	n.sig = out
+	n.once("T3", "x")
+	if n.rest() != time.Hour {
+		t.Fatalf("it rests for %s, want an hour", n.rest())
+	}
+}

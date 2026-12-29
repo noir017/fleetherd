@@ -98,9 +98,11 @@ func (o *Opener) remember(ctx context.Context, iterationID string, p gatewayplug
 func (o *Opener) Settle(ctx context.Context, key string) (Opened, error) {
 	got, err := o.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{Key: key})
 	if err == nil {
-		if rec, p, err := o.load(ctx, key); err != nil {
+		rec, p, err := o.load(ctx, key)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return Opened{}, err
-		} else if !inPlace(got.Topic, p) {
+		}
+		if err == nil && !inPlace(got.Topic, p) { // without a record, from an older version, nothing is known against it
 			return o.putRight(ctx, rec, p, got.Topic)
 		}
 		out := Opened{TopicID: got.Topic.TopicID}

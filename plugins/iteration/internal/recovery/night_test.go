@@ -15,20 +15,21 @@ import (
 // night is an iteration whose agents x and y are out until `back`. The gateway, as with most agents, can only say that it
 // knows nothing against them.
 type night struct {
-	t      *testing.T
-	st     *store.Store
-	mgr    *Manager
-	now    time.Time
-	sig    FailureSignal
-	back   time.Time
-	lasts  time.Duration // a try before it fails
-	lanes  int
-	well   string // an agent that does its jobs all the while, each in job
-	job    time.Duration
-	opened map[string]int
-	asked  []string // "task agent", in order
-	going  map[string]nightTry
-	done   map[string]time.Time
+	t         *testing.T
+	st        *store.Store
+	mgr       *Manager
+	now       time.Time
+	sig       FailureSignal
+	back      time.Time
+	lasts     time.Duration // a try before it fails
+	lanes     int
+	escalates bool   // a job may go to the main agent or the person
+	well      string // an agent that does its jobs all the while, each in job
+	job       time.Duration
+	opened    map[string]int
+	asked     []string // "task agent", in order
+	going     map[string]nightTry
+	done      map[string]time.Time
 }
 
 type nightTry struct {
@@ -49,6 +50,9 @@ func (n *night) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult
 }
 
 func (n *night) Escalate(_ context.Context, e Escalation) (EscalationResult, error) {
+	if n.escalates {
+		return EscalationResult{}, nil
+	}
 	n.t.Errorf("%s was handed to the %s at %s: %s", e.TaskID, e.To, n.now.Format("15:04"), e.Reason)
 	return EscalationResult{}, nil
 }
