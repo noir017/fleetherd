@@ -42,6 +42,7 @@ async function createHarness(nowStart = 1_700_000_000_000) {
       isBusy: () => true,
       clock: {
         now: () => now,
+        schedule: () => () => {},
       },
     }
   );
