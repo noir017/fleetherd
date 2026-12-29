@@ -676,7 +676,8 @@ func (m *Manager) handleTopicTurnEnded(ctx context.Context, payload json.RawMess
 	}
 
 	// Update turn counter & release planner lease if this is the active turn.
-	if sess.ActiveTurnID == "" || sess.ActiveTurnID == turn.TurnID {
+	// Require exact ActiveTurnID match so replayed topic.turn.ended events never double-count TurnCount.
+	if sess.ActiveTurnID != "" && sess.ActiveTurnID == turn.TurnID {
 		sess.TurnCount++
 		if turn.Status == gatewayplugin.TopicTurnStatusDone && sess.ActiveFingerprint != "" {
 			if it, itErr := m.st.GetIteration(ctx, sess.IterationID); itErr == nil {
@@ -2031,4 +2032,52 @@ func computeBackoffInterval(baseMs, maxMs int64, mult, consecutiveEmpty int) int
 		return maxMs
 	}
 	return interval
+}
+
+// ReconcileReport summarizes active manager sessions reconciled after restart or event gap.
+type ReconcileReport struct {
+	Checked      int `json:"checked"`
+	Finalized    int `json:"finalized"`
+	StillRunning int `json:"stillRunning"`
+	Errors       int `json:"errors"`
+}
+
+// Reconcile inspects manager sessions that still record an active turn after restart or event gap.
+// If the gateway reports that the turn already ended, it finalizes usage and releases the planner lease idempotently.
+func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
+	var report ReconcileReport
+	if m.topics == nil {
+		return report, nil
+	}
+	sessions, err := m.st.ListActiveManagerSessions(ctx)
+	if err != nil {
+		return report, err
+	}
+	for _, sess := range sessions {
+		report.Checked++
+		if sess.TopicID == "" {
+			report.StillRunning++
+			continue
+		}
+		got, gErr := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID})
+		if gErr != nil {
+			report.Errors++
+			continue
+		}
+		if got.Topic.Busy || got.LatestTurn == nil || got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning {
+			report.StillRunning++
+			continue
+		}
+		turn := *got.LatestTurn
+		if turn.TopicID == "" {
+			turn.TopicID = sess.TopicID
+		}
+		raw, _ := json.Marshal(turn)
+		if _, hErr := m.handleTopicTurnEnded(ctx, raw); hErr != nil {
+			report.Errors++
+			continue
+		}
+		report.Finalized++
+	}
+	return report, nil
 }

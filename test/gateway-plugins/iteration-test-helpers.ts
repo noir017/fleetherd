@@ -24,6 +24,7 @@ import {
   killPidsBestEffort,
   waitFor,
 } from './plugin-test-helpers.js';
+import { ensureIterationPlugin } from './ensure-artifacts.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const ITERATION_PLUGIN_DIR = path.join(REPO_ROOT, 'plugins', 'iteration');
@@ -52,19 +53,9 @@ function openSqlite(dbPath: string): SqliteDatabase {
   return new mod.DatabaseSync(dbPath);
 }
 
-/** Fail loudly when plugins/iteration/bin/iteration has not been built for this host arch. */
+/** Ensure plugins/iteration/bin/iteration is built for the current host arch and up to date. */
 export function assertBuiltIterationPlugin(): void {
-  if (!fs.existsSync(ITERATION_PLUGIN_BIN)) {
-    throw new Error(
-      [
-        `Iteration plugin binary is missing: ${ITERATION_PLUGIN_BIN}`,
-        'Build it locally before running integration tests (never offload cross-arch):',
-        '  OFFLOAD=0 node plugins/iteration/build.mjs --native',
-        'Then run:',
-        '  OFFLOAD=0 npx vitest run test/gateway-plugins/iteration-integration.test.ts',
-      ].join('\n')
-    );
-  }
+  ensureIterationPlugin();
 }
 
 export interface ScriptedArtifactSpec {
