@@ -250,12 +250,12 @@ async function main(): Promise<void> {
           placeholder: c.dialogTitlePlaceholder,
           onInput: (val) => {
             draftTitle = val;
-            dlg.setError(null);
           },
         }),
       }),
       onConfirm: async () => {
-        const trimmed = draftTitle.trim();
+        const inputEl = document.getElementById('dlg-task-title') as HTMLInputElement | null;
+        const trimmed = (inputEl ? inputEl.value : draftTitle).trim();
         if (!trimmed) {
           dlg.setError(c.dialogEmptyErr);
           return false;
