@@ -149,7 +149,7 @@ func (m *Manager) Capture(ctx context.Context, in CaptureInput) (Record, error) 
 		baseRef     = strings.TrimSpace(in.BaseRef)
 		baseCommit  = strings.TrimSpace(in.BaseCommit)
 	)
-	if wt, wtErr := m.store.GetWorktreeByAttempt(ctx, iterID, taskID, in.AttemptNo); wtErr == nil {
+	if wt, wtErr := m.store.GetWorktreeForAttemptOrLatest(ctx, iterID, taskID, in.AttemptNo); wtErr == nil {
 		worktreeID = wt.ID
 		if host == "" {
 			host = wt.Host

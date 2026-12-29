@@ -285,6 +285,20 @@ func (c *Coordinator) stitchIterationLocked(ctx context.Context, iterID string, 
 	}
 	cfg, _, _ := c.store.GetDispatchConfig(ctx, iterID)
 
+	// 0. Reconcile interrupted landing runs BEFORE stitching acceptance so leftover
+	// merge worktrees are cleaned and already-landed commits are confirmed first.
+	if c.landing != nil {
+		lStats, lErr := c.landing.ReconcileLanding(ctx, iterID)
+		if lErr != nil {
+			rep.Errors++
+		} else {
+			rep.Landing.Checked += lStats.Checked
+			rep.Landing.Resumed += lStats.Resumed
+			rep.Landing.Finished += lStats.Finished
+			rep.Landing.Errors += lStats.Errors
+		}
+	}
+
 	for _, task := range tasks {
 		if task.Status == domain.TaskAccepted || task.Status == domain.TaskCancelled || task.Status == domain.TaskBlocked {
 			continue
@@ -319,19 +333,6 @@ func (c *Coordinator) stitchIterationLocked(ctx context.Context, iterID string, 
 		// 4. Task stuck in `pending_accept` without an acceptance record for the current attempt.
 		if curTask.Status == domain.TaskPendingAccept && latestSess.State == store.SessionStateSucceeded && c.acceptance != nil {
 			c.stitchMissingAcceptance(ctx, iterID, curTask, latestSess, rep)
-		}
-	}
-
-	// 5. Reserved C4d landing reconciliation seam.
-	if c.landing != nil {
-		lStats, lErr := c.landing.ReconcileLanding(ctx, iterID)
-		if lErr != nil {
-			rep.Errors++
-		} else {
-			rep.Landing.Checked += lStats.Checked
-			rep.Landing.Resumed += lStats.Resumed
-			rep.Landing.Finished += lStats.Finished
-			rep.Landing.Errors += lStats.Errors
 		}
 	}
 }

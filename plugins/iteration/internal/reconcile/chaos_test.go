@@ -951,3 +951,92 @@ func TestC5cReworkRespectsC5bPauseAndC6bManagerDailyCap(t *testing.T) {
 		t.Fatalf("expected ActionBlockedHuman when manager daily cap reached (0 opens), got res=%+v opens=%d err=%v", res2, gw.openCalls, err)
 	}
 }
+
+type confirmLandingReconciler struct {
+	st     *store.Store
+	iterID string
+	taskID string
+	calls  int
+}
+
+func (r *confirmLandingReconciler) Name() string { return "confirm.landing" }
+
+func (r *confirmLandingReconciler) ReconcileLanding(ctx context.Context, iterID string) (reconcile.LandingReconcileStats, error) {
+	if iterID != r.iterID {
+		return reconcile.LandingReconcileStats{}, nil
+	}
+	r.calls++
+	task, err := r.st.GetTask(ctx, r.iterID, r.taskID)
+	if err != nil {
+		return reconcile.LandingReconcileStats{}, err
+	}
+	if _, err := r.st.UpdateTaskStatus(ctx, r.iterID, r.taskID, task.Version, domain.TaskAccepted, "", "evt-landing-confirmed", "system:landing-reconcile"); err != nil {
+		return reconcile.LandingReconcileStats{}, err
+	}
+	return reconcile.LandingReconcileStats{Checked: 1, Finished: 1}, nil
+}
+
+func TestReconcileLandingRunsBeforeStitchMissingAcceptance(t *testing.T) {
+	ctx := context.Background()
+	nowFn := func() time.Time { return time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC) }
+	gw := newChaosGateway()
+	node := newChaosNode(t, t.TempDir(), gw, nowFn)
+	defer node.close()
+
+	const iterID = "iter-land-order"
+	if _, err := node.st.CreateIteration(ctx, domain.Iteration{
+		ID:               iterID,
+		Title:            "Landing Order Test",
+		Status:           domain.IterationRunning,
+		VerificationMode: domain.VerifyNone,
+		MaxConcurrency:   1,
+	}, "evt-iter", "human"); err != nil {
+		t.Fatalf("CreateIteration: %v", err)
+	}
+	if _, _, err := node.st.CreateTask(ctx, domain.Task{
+		IterationID:    iterID,
+		ID:             "T1",
+		Title:          "Already Landed Task",
+		Kind:           domain.TaskKindComplete,
+		Source:         domain.SourceManual,
+		Status:         domain.TaskPendingAccept,
+		CurrentAttempt: 1,
+	}, "evt-t1", "human"); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if _, _, err := node.st.CreateAttempt(ctx, domain.TaskAttempt{
+		IterationID: iterID,
+		TaskID:      "T1",
+		Role:        domain.RoleWorker,
+		AgentID:     "worker-a",
+		OperationID: "op-t1",
+	}, "evt-att", "plugin:iteration"); err != nil {
+		t.Fatalf("CreateAttempt: %v", err)
+	}
+	if _, _, err := node.st.CreateAttemptSession(ctx, store.AttemptSession{
+		IterationID:     iterID,
+		TaskID:          "T1",
+		AttemptNo:       1,
+		TopicID:         "web:main/t1",
+		TopicKey:        "iter:t1:a1",
+		AgentID:         "worker-a",
+		OpenOperationID: "open-t1",
+		State:           store.SessionStateSucceeded,
+	}); err != nil {
+		t.Fatalf("CreateAttemptSession: %v", err)
+	}
+
+	lr := &confirmLandingReconciler{st: node.st, iterID: iterID, taskID: "T1"}
+	node.coord.SetLandingReconciler(lr)
+
+	rep, err := node.coord.ReconcileAll(ctx, "startup", "after_kill")
+	if err != nil {
+		t.Fatalf("ReconcileAll: %v", err)
+	}
+	if lr.calls != 1 {
+		t.Fatalf("expected ReconcileLanding called once, got %d", lr.calls)
+	}
+	if rep.AcceptancesProcessed != 0 {
+		t.Fatalf("expected 0 stitched acceptances after landing confirmed task accepted, got %d", rep.AcceptancesProcessed)
+	}
+}
