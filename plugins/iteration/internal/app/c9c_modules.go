@@ -40,7 +40,7 @@ func registerC9cModules(r *Registry, a *App) {
 	r.Register("iteration.retrospective.status", a.handleRetrospectiveStatus)
 	r.Register("iteration.retrospective.trigger", a.handleRetrospectiveTrigger)
 
-	r.RegisterSessionAction(retrospective.ActionSubmitRetrospective, a.handleC9cSubmitRetrospective)
+	r.RegisterSessionAction(retrospective.ActionSubmitRetrospective, a.detachedAction(a.handleC9cSubmitRetrospective))
 
 	r.RegisterEventSource(
 		gatewayplugin.EventSourceGatewayTopics,
@@ -128,17 +128,13 @@ func (a *App) RetrospectiveManager() (*retrospective.Manager, error) {
 	if p := a.Plugin(); p != nil {
 		topicsClient = &pluginRetroTopicsAdapter{p: p}
 	}
-	var schedWaker retrospective.SchedulerWaker
-	if sm, smErr := a.SchedulerManager(); smErr == nil && sm != nil {
-		schedWaker = sm
-	}
 	mgr := retrospective.NewManager(retrospective.Dependencies{
 		Store:        st,
 		PlanReview:   planreview.NewManager(st),
 		Memory:       memMgr,
 		Topics:       topicsClient,
 		Triggers:     &pluginRetroTriggersAdapter{app: a},
-		Scheduler:    schedWaker,
+		Scheduler:    nudgeWaker{a},
 		Availability: retrospective.AvailabilityFunc(a.agentAvailabilityStates),
 	})
 	return a.setService("c9c.retrospective", mgr).(*retrospective.Manager), nil
@@ -178,17 +174,7 @@ func (a *App) triggerRetrospectiveEvaluate(iterationID, triggerKind string) {
 	if iterID == "" || a.Plugin() == nil {
 		return
 	}
-	runner := a.autoWakeRunner()
-	runner.mu.Lock()
-	if runner.closed {
-		runner.mu.Unlock()
-		return
-	}
-	baseCtx := runner.ctx
-	runner.wg.Add(1)
-	runner.mu.Unlock()
-	go func() {
-		defer runner.wg.Done()
+	a.background().do("retrospective:"+iterID+":"+triggerKind, func(baseCtx context.Context) {
 		evalCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
 		defer cancel()
 		mgr, err := a.RetrospectiveManager()
@@ -201,7 +187,7 @@ func (a *App) triggerRetrospectiveEvaluate(iterationID, triggerKind string) {
 		}); err != nil && evalCtx.Err() == nil {
 			_, _ = fmt.Fprintf(a.logger, "[iteration] retrospective evaluate (%s, kind=%s) failed: %v\n", iterID, triggerKind, err)
 		}
-	}()
+	})
 }
 
 func (a *App) handleC9cTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {

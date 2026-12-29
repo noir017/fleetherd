@@ -113,6 +113,14 @@ type TaskAcceptanceOverride struct {
 	NLRuleManifestHash          string                      `json:"nlRuleManifestHash,omitempty"`
 }
 
+// LandingNext says what follows a failed landing. Empty: nothing by itself, a person or a new grant is needed.
+type LandingNext string
+
+const (
+	LandingNextRework LandingNext = "rework"
+	LandingNextRetry  LandingNext = "retry"
+)
+
 type AcceptanceRecord struct {
 	IterationID          string              `json:"iterationId"`
 	TaskID               string              `json:"taskId"`
@@ -132,6 +140,7 @@ type AcceptanceRecord struct {
 	ChangedFilesJSON     string              `json:"changedFilesJson"`
 	LandingStatus        string              `json:"landingStatus,omitempty"`
 	LandingDetail        string              `json:"landingDetail,omitempty"`
+	LandingNext          LandingNext         `json:"landingNext,omitempty"`
 	InvalidatedReason    string              `json:"invalidatedReason,omitempty"`
 	InvalidatedBy        string              `json:"invalidatedBy,omitempty"`
 	InvalidatedAt        int64               `json:"invalidatedAt,omitempty"`
@@ -589,18 +598,22 @@ func (s *Store) CreateAcceptanceRecord(
 				iteration_id, task_id, acceptance_no, attempt_no, verification_no, verification_outcome,
 				policy_mode, status, decision_source, decided_by, decided_at, reason,
 				triggers_json, artifact_manifest_hash, artifact_snapshot_json, changed_files_json,
-				landing_status, landing_detail, invalidated_reason, invalidated_by, invalidated_at,
+				landing_status, landing_detail, landing_next, invalidated_reason, invalidated_by, invalidated_at,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			rec.IterationID, rec.TaskID, rec.AcceptanceNo, rec.AttemptNo, rec.VerificationNo, string(rec.VerificationOutcome),
 			string(rec.PolicyMode), string(rec.Status), rec.DecisionSource, rec.DecidedBy, rec.DecidedAt, rec.Reason,
 			rec.TriggersJSON, rec.ArtifactManifestHash, rec.ArtifactSnapshotJSON, rec.ChangedFilesJSON,
-			rec.LandingStatus, rec.LandingDetail, rec.InvalidatedReason, rec.InvalidatedBy, rec.InvalidatedAt,
+			rec.LandingStatus, rec.LandingDetail, string(rec.LandingNext), rec.InvalidatedReason, rec.InvalidatedBy, rec.InvalidatedAt,
 			rec.CreatedAt, rec.UpdatedAt,
 		)
 		if err != nil {
 			return fmt.Errorf("insert acceptance_record: %w", err)
+		}
+		// Whatever the record says, it answers a person's pending "accept".
+		if _, err := tx.ExecContext(ctx, `DELETE FROM human_accepts WHERE iteration_id = ? AND task_id = ?`, rec.IterationID, rec.TaskID); err != nil {
+			return fmt.Errorf("clear human accept: %w", err)
 		}
 
 		if taskUpd.Apply {
@@ -620,6 +633,15 @@ func (s *Store) CreateAcceptanceRecord(
 			`, string(taskUpd.Status), taskUpd.WaitReason, recheckInt, taskUpd.RecheckReason, now, rec.IterationID, rec.TaskID)
 			if err != nil {
 				return fmt.Errorf("update task for acceptance: %w", err)
+			}
+			if taskUpd.Status == domain.TaskAccepted {
+				// Tasks that have not begun yet were held back only because this one was being done over.
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE tasks SET needs_recheck = 0, recheck_reason = '', version = version + 1, updated_at = ?
+					WHERE iteration_id = ? AND recheck_source_task_id = ? AND needs_recheck = 1 AND status = ? AND current_attempt = 0
+				`, now, rec.IterationID, rec.TaskID, string(domain.TaskQueued)); err != nil {
+					return fmt.Errorf("release downstream recheck: %w", err)
+				}
 			}
 			task, err = getTaskQuery(ctx, tx, rec.IterationID, rec.TaskID)
 			if err != nil {
@@ -673,7 +695,7 @@ func scanAcceptanceRecord(row interface{ Scan(dest ...any) error }) (AcceptanceR
 		&rec.IterationID, &rec.TaskID, &rec.AcceptanceNo, &rec.AttemptNo, &rec.VerificationNo, &vOutcome,
 		&mode, &status, &rec.DecisionSource, &rec.DecidedBy, &rec.DecidedAt, &rec.Reason,
 		&rec.TriggersJSON, &rec.ArtifactManifestHash, &rec.ArtifactSnapshotJSON, &rec.ChangedFilesJSON,
-		&rec.LandingStatus, &rec.LandingDetail, &rec.InvalidatedReason, &rec.InvalidatedBy, &rec.InvalidatedAt,
+		&rec.LandingStatus, &rec.LandingDetail, &rec.LandingNext, &rec.InvalidatedReason, &rec.InvalidatedBy, &rec.InvalidatedAt,
 		&rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if err != nil {
@@ -689,7 +711,7 @@ const acceptanceRecordSelectColumns = `
 	iteration_id, task_id, acceptance_no, attempt_no, verification_no, verification_outcome,
 	policy_mode, status, decision_source, decided_by, decided_at, reason,
 	triggers_json, artifact_manifest_hash, artifact_snapshot_json, changed_files_json,
-	landing_status, landing_detail, invalidated_reason, invalidated_by, invalidated_at,
+	landing_status, landing_detail, landing_next, invalidated_reason, invalidated_by, invalidated_at,
 	created_at, updated_at
 `
 
@@ -783,7 +805,7 @@ func (s *Store) InvalidateAcceptanceRecord(
 		if err != nil {
 			return fmt.Errorf("read acceptance_record for invalidation: %w", err)
 		}
-		if rec.Status != AcceptanceStatusAccepted && rec.Status != AcceptanceStatusPendingHuman {
+		if rec.Status != AcceptanceStatusAccepted && rec.Status != AcceptanceStatusPendingHuman && rec.Status != AcceptanceStatusLandingFailed {
 			updated = rec
 			return nil
 		}

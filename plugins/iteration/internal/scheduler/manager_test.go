@@ -451,13 +451,13 @@ func TestSingleActivePlannerLeaseAndExpiryTakeover(t *testing.T) {
 		t.Fatalf("expected ErrPlannerLeaseHeld for B, got %v", err)
 	}
 
-	// Scheduler Wake respects active planner lease and does not dispatch.
+	// Handing out ready tasks does not wait for whoever is planning.
 	res, err := sched.Wake(ctx, scheduler.WakeRequest{IterationID: "iter-1"})
 	if err != nil {
 		t.Fatalf("wake while lease held: %v", err)
 	}
-	if res.LeaseHeldBy != "planner-A" || len(res.Dispatched) != 0 {
-		t.Fatalf("expected wake skipped with LeaseHeldBy=planner-A, got %+v", res)
+	if len(res.Dispatched) != 1 {
+		t.Fatalf("expected T1 dispatched while planner-A holds its lease, got %+v", res)
 	}
 
 	// Wrong token cannot renew or release.
@@ -486,16 +486,6 @@ func TestSingleActivePlannerLeaseAndExpiryTakeover(t *testing.T) {
 	}
 	if !leaseB.TakenOver || leaseB.PreviousSessionID != "planner-A" {
 		t.Fatalf("expected TakenOver=true previous=planner-A, got %+v", leaseB)
-	}
-
-	// Simulate planner-B also dying -> Wake automatically takes over and dispatches T1!
-	clk.Advance(11 * time.Second)
-	res2, err := sched.Wake(ctx, scheduler.WakeRequest{IterationID: "iter-1"})
-	if err != nil {
-		t.Fatalf("wake after expiry: %v", err)
-	}
-	if len(res2.Dispatched) != 1 || res2.Dispatched[0].Claim.TaskID != "T1" {
-		t.Fatalf("expected T1 dispatched after lease expiry, got %+v", res2)
 	}
 }
 
@@ -700,8 +690,8 @@ func TestStartFailureFreesSlotAndDispatchesNextTask(t *testing.T) {
 		t.Fatalf("expected T2 immediately dispatched into freed slot, got %+v", res.Dispatched)
 	}
 	t1, _ := st.GetTask(ctx, "iter-1", "T1")
-	if t1.Status != domain.TaskFailed {
-		t.Fatalf("expected T1 marked failed, got %s", t1.Status)
+	if t1.Status != domain.TaskQueued {
+		t.Fatalf("no attempt was used up: expected T1 back in the queue, got %s", t1.Status)
 	}
 }
 

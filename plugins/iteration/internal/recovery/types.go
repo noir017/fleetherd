@@ -16,16 +16,23 @@ var (
 	ErrInvalidInput = errors.New("recovery: invalid input")
 )
 
-// FailureClass categorizes a failure so recovery picks retry, reconciliation, failover, or stop.
+// FailureClass is what kind of trouble a failure is; next.go says what follows each.
 type FailureClass string
 
 const (
 	ClassTransient        FailureClass = "transient"
-	ClassUnknownOutcome   FailureClass = "unknown_outcome"
+	ClassAgentError       FailureClass = "agent_error"
+	ClassSessionBroken    FailureClass = "session_broken"
+	ClassNoResult         FailureClass = "no_result"
+	ClassTaskFailed       FailureClass = "task_failed"
 	ClassAgentQuota       FailureClass = "agent_quota"
 	ClassAgentUnavailable FailureClass = "agent_unavailable"
-	ClassPermanent        FailureClass = "permanent"
+	ClassAgentSignedOut   FailureClass = "agent_signed_out"
+	ClassNotAuthorized    FailureClass = "not_authorized"
+	ClassEnvironment      FailureClass = "environment"
+	ClassPermission       FailureClass = "permission"
 	ClassCancelled        FailureClass = "cancelled"
+	ClassUnknownOutcome   FailureClass = "unknown_outcome"
 )
 
 // ExternalEffectRisk describes whether the interrupted step could have already produced
@@ -42,13 +49,18 @@ const (
 type FailureSignal struct {
 	TurnFailureReason       string             `json:"turnFailureReason,omitempty"`
 	ErrorMessage            string             `json:"errorMessage,omitempty"`
-	RPCCode                 int                `json:"rpcCode,omitempty"`
+	RPCCode                 int                `json:"rpcCode,omitempty"` // read from ErrorMessage when 0
 	OperationID             string             `json:"operationId,omitempty"`
 	DisconnectedAfterSubmit bool               `json:"disconnectedAfterSubmit,omitempty"`
 	ExternalEffectRisk      ExternalEffectRisk `json:"externalEffectRisk,omitempty"`
 	ActionKind              string             `json:"actionKind,omitempty"`
 	ResetsAtMs              int64              `json:"resetsAtMs,omitempty"`
 	RetryAfterMs            int64              `json:"retryAfterMs,omitempty"`
+
+	ReportedByAgent bool `json:"reportedByAgent,omitempty"` // ErrorMessage is the agent's own account of the job
+	NoResult        bool `json:"noResult,omitempty"`        // it ended without handing anything in, reminders included
+	NotAuthorized   bool `json:"notAuthorized,omitempty"`   // the iteration has no permission at the moment
+	Retryable       bool `json:"retryable,omitempty"`       // whoever reports it knows that trying again may help
 }
 
 // Classification is the deterministic output of Classify.
@@ -61,21 +73,18 @@ type Classification struct {
 	RetryAfterMs  int64        `json:"retryAfterMs,omitempty"`
 }
 
-// Policy bounds retry counts, backoff intervals, cooldowns, and low-frequency recovery checks.
+// Policy holds the waiting times. How often something is tried is in next.go.
 type Policy struct {
-	MaxTransientRetries        int
 	InitialBackoff             time.Duration
 	MaxBackoff                 time.Duration
 	QuotaCooldownDefault       time.Duration
 	UnavailableCooldownDefault time.Duration
 	RecoveryCheckIntervals     []time.Duration
-	MaxHandoffsPerTask         int
 }
 
 // DefaultPolicy returns bounded, non-tight-polling defaults for I28/I29.
 func DefaultPolicy() Policy {
 	return Policy{
-		MaxTransientRetries:        3,
 		InitialBackoff:             30 * time.Second,
 		MaxBackoff:                 15 * time.Minute,
 		QuotaCooldownDefault:       15 * time.Minute,
@@ -86,15 +95,11 @@ func DefaultPolicy() Policy {
 			30 * time.Minute,
 			60 * time.Minute,
 		},
-		MaxHandoffsPerTask: 5,
 	}
 }
 
 func (p Policy) normalized() Policy {
 	def := DefaultPolicy()
-	if p.MaxTransientRetries <= 0 {
-		p.MaxTransientRetries = def.MaxTransientRetries
-	}
 	if p.InitialBackoff <= 0 {
 		p.InitialBackoff = def.InitialBackoff
 	}
@@ -109,9 +114,6 @@ func (p Policy) normalized() Policy {
 	}
 	if len(p.RecoveryCheckIntervals) == 0 {
 		p.RecoveryCheckIntervals = def.RecoveryCheckIntervals
-	}
-	if p.MaxHandoffsPerTask <= 0 {
-		p.MaxHandoffsPerTask = def.MaxHandoffsPerTask
 	}
 	return p
 }
@@ -160,14 +162,15 @@ type TriggerScheduler interface {
 	ScheduleAt(ctx context.Context, key string, at time.Time, payload map[string]any) error
 }
 
-// DispatchRequest carries everything needed to launch a retry, handoff, or recovery resume.
+// DispatchRequest asks for one stage of a job to be done again.
 type DispatchRequest struct {
 	IterationID     string               `json:"iterationId"`
 	TaskID          string               `json:"taskId"`
-	Candidate       domain.RoleCandidate `json:"candidate"`
+	Stage           store.RecoveryStage  `json:"stage"`
+	Candidate       domain.RoleCandidate `json:"candidate"` // empty for RecoveryStageLand
 	PreservedCwd    string               `json:"preservedCwd,omitempty"`
 	WorktreeRelPath string               `json:"worktreeRelPath,omitempty"`
-	OperationID     string               `json:"operationId"`
+	OperationID     string               `json:"operationId"` // the same for the same step, however often it is asked for
 	HandoffBrief    string               `json:"handoffBrief,omitempty"`
 	ResumeReason    string               `json:"resumeReason"`
 }
@@ -179,9 +182,37 @@ type DispatchResult struct {
 	Replayed  bool   `json:"replayed,omitempty"`
 }
 
-// Dispatcher launches a task attempt on behalf of recovery (retry, failover, or resume).
+// ErrNotNow: nothing was started and nothing went wrong (no free slot, no permission, the gateway is going away). Asked
+// again later. An Escalator says it too.
+var ErrNotNow = errors.New("recovery: cannot be started right now")
+
+// Dispatcher does one stage of a job again. It is called without recovery's lock held. A try that ended at once is still
+// a try: its failure comes back through HandleFailure. An error means that there was none.
 type Dispatcher interface {
 	Dispatch(ctx context.Context, req DispatchRequest) (DispatchResult, error)
+}
+
+// Escalation is a failure that recovery hands on: to rework, the manager agent or the person.
+type Escalation struct {
+	IterationID string
+	TaskID      string
+	Stage       store.RecoveryStage
+	AttemptNo   int
+	To          Last // LastRework, LastManager or LastPerson
+	Class       FailureClass
+	Code        string // wait_reason of the task when it ends with the person
+	Reason      string // one sentence for whoever gets it
+	Detail      string // the error as it was reported
+}
+
+// EscalationResult says what became of it. KeepSlot: a worker is at it again, in the slot the task held.
+type EscalationResult struct {
+	KeepSlot bool
+}
+
+// Escalator takes an Escalation; the same one twice has one effect. It is called without recovery's lock held.
+type Escalator interface {
+	Escalate(ctx context.Context, e Escalation) (EscalationResult, error)
 }
 
 // SiteSnapshot captures preserved workspace, git, artifact, and prior-attempt state for a successor.
@@ -228,6 +259,7 @@ type HandleFailureRequest struct {
 	AttemptNo      int                 `json:"attemptNo"`
 	AgentID        string              `json:"agentId"`
 	Role           domain.RoleName     `json:"role,omitempty"`
+	Stage          store.RecoveryStage `json:"stage,omitempty"` // from Role when empty
 	TopicID        string              `json:"topicId,omitempty"`
 	Host           string              `json:"host,omitempty"`
 	Cwd            string              `json:"cwd,omitempty"`
@@ -244,6 +276,7 @@ type HandleFailureResult struct {
 	Reconcile      *ReconcileResult         `json:"reconcile,omitempty"`
 	NextCandidate  *domain.RoleCandidate    `json:"nextCandidate,omitempty"`
 	Dispatched     *DispatchResult          `json:"dispatched,omitempty"`
+	KeepSlot       bool                     `json:"keepSlot"` // the job goes on in the slot it holds; otherwise the slot is free
 	HandoffBrief   string                   `json:"handoffBrief,omitempty"`
 	SiteSnapshot   *SiteSnapshot            `json:"siteSnapshot,omitempty"`
 	NextRetryAt    int64                    `json:"nextRetryAt,omitempty"`
@@ -278,10 +311,10 @@ func (c *PluginOperationsClient) GetOperation(ctx context.Context, operationID s
 		return OperationRecord{}, err
 	}
 	var wire struct {
-		Status  string          `json:"status"`
-		Method  string          `json:"method"`
-		Result  json.RawMessage `json:"result"`
-		Error   *struct {
+		Status string          `json:"status"`
+		Method string          `json:"method"`
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}

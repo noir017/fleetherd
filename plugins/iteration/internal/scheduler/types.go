@@ -41,16 +41,19 @@ func (f AgentAvailabilityFunc) AgentStates(ctx context.Context, iterationID stri
 
 // Dependencies wires required and optional collaborators into Manager.
 type Dependencies struct {
-	Store            *store.Store
-	PlanReview       *planreview.Manager
-	Starter          AttemptStarter
-	Availability     AgentAvailabilityProvider
-	PlannerSessionID string
-	LeaseTTL         time.Duration
+	Store        *store.Store
+	PlanReview   *planreview.Manager
+	Starter      AttemptStarter
+	Availability AgentAvailabilityProvider
+	LeaseTTL     time.Duration
 	// OnTaskAttemptSucceeded optionally chooses the next TaskStatus and waitReason
 	// when an execution attempt finishes with SessionStateSucceeded.
 	// If nil or returning "", defaults to TaskVerifying (or TaskPendingAccept when VerificationMode == VerifyNone).
 	OnTaskAttemptSucceeded func(ctx context.Context, it domain.Iteration, ev execution.AttemptFinishedEvent) (domain.TaskStatus, string)
+	// KeepFailedClaims leaves the slot of an attempt that failed while nobody ran to whoever asks recovery about it.
+	KeepFailedClaims bool
+	// OnEnded is called for an attempt that had ended by the time its slot was marked as used by it: it did not start.
+	OnEnded func(iterationID, taskID string)
 }
 
 // WakeRequest asks the scheduler to evaluate ready tasks and fill available concurrency slots.
@@ -92,7 +95,6 @@ type FailedStartItem struct {
 type WakeResult struct {
 	IterationID    string            `json:"iterationId"`
 	Reason         string            `json:"reason,omitempty"`
-	LeaseHeldBy    string            `json:"leaseHeldBy,omitempty"`
 	MaxConcurrency int               `json:"maxConcurrency"`
 	ActiveBefore   int               `json:"activeBefore"`
 	ActiveAfter    int               `json:"activeAfter"`

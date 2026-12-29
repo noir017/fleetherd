@@ -18,6 +18,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
@@ -33,6 +34,8 @@ type Manager struct {
 	landing   MergeWorktreeCleaner
 	memory    MemoryPurger
 	scheduler SchedulerWaker
+	brief     func(ctx context.Context, topicKey string) string
+	allowed   func(ctx context.Context, iterationID string) bool
 	now       func() time.Time
 
 	locksMu sync.Mutex
@@ -44,7 +47,16 @@ func NewManager(deps Dependencies) *Manager {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	brief, allowed := deps.Brief, deps.Authorized
+	if brief == nil {
+		brief = func(context.Context, string) string { return "" }
+	}
+	if allowed == nil {
+		allowed = func(context.Context, string) bool { return true }
+	}
 	return &Manager{
+		brief:     brief,
+		allowed:   allowed,
 		store:     deps.Store,
 		topics:    deps.Topics,
 		triggers:  deps.Triggers,
@@ -371,6 +383,42 @@ func (m *Manager) PauseImmediate(ctx context.Context, req PauseRequest) (*Lifecy
 		res.Sessions = append(res.Sessions, outcome)
 	}
 	return res, nil
+}
+
+// PauseLate pauses the sessions that were still being opened when the iteration was paused at once. Called after every
+// opening; it does nothing unless the iteration is paused that way.
+func (m *Manager) PauseLate(ctx context.Context, iterationID string) error {
+	it, err := m.store.GetIteration(ctx, iterationID)
+	if err != nil || it.Status != domain.IterationPausedImmediate {
+		return err
+	}
+	unlock := m.lockIteration(iterationID)
+	defer unlock()
+	rec, ok, err := m.store.GetActivePauseRecord(ctx, iterationID)
+	if err != nil || !ok || rec.Mode != domain.IterationPausedImmediate {
+		return err
+	}
+	seen, err := m.store.ListPauseSessions(ctx, rec.PauseID)
+	if err != nil {
+		return err
+	}
+	known := make(map[string]bool, len(seen))
+	for _, s := range seen {
+		known[s.TopicID] = true
+	}
+	refs, err := m.listManagedSessions(ctx, iterationID)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if known[ref.TopicID] {
+			continue
+		}
+		if _, _, err := m.pauseOneSession(ctx, rec.PauseID, iterationID, ref, rec.Actor, rec.Reason); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *Manager) pauseOneSession(
@@ -708,6 +756,13 @@ func (m *Manager) resumeOneSession(
 	// send a single idempotent continuation prompt into the SAME topic (never opening a new session).
 	continued := false
 	needsContinue := m.topics != nil && (!hasLive || !topicRes.Topic.Busy)
+	if needsContinue && !m.allowed(ctx, ps.IterationID) {
+		// Sending without permission would put a card up. The session is told once there is one again.
+		needsContinue = false
+		if err := m.owesBrief(ctx, ps); err != nil {
+			return SessionOutcome{}, resumed, false, err
+		}
+	}
 	if needsContinue {
 		contOpID := fmt.Sprintf("op-iter-continue:%s:%s", ps.PauseID, ps.TopicID)
 		purpose := "work"
@@ -721,12 +776,17 @@ func (m *Manager) resumeOneSession(
 		if _, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 			OperationID: contOpID,
 			TopicID:     ps.TopicID,
-			Text:        buildResumeContinuePrompt(ps),
+			Text:        m.continuePrompt(ctx, ps),
 			GrantID:     grant.GrantID,
 			ScopeID:     grant.ScopeID,
 			Purpose:     grant.Purpose,
 		}); err != nil {
-			return SessionOutcome{}, resumed, false, fmt.Errorf("send resume continuation to %s: %w", ps.TopicID, err)
+			if !topicsclient.IsUnsure(err) {
+				return SessionOutcome{}, resumed, false, fmt.Errorf("send resume continuation to %s: %w", ps.TopicID, err)
+			}
+			if err := m.owesBrief(ctx, ps); err != nil {
+				return SessionOutcome{}, resumed, false, err
+			}
 		}
 		continued = true
 		ps.ContinueOperationID = contOpID
@@ -771,7 +831,20 @@ func (m *Manager) isLocalSessionTerminalOrSubmitted(ctx context.Context, ps stor
 	}
 }
 
-func buildResumeContinuePrompt(ps store.IterationPauseSession) string {
+// owesBrief has the session's next reconcile send its brief: no turn is on record as given to it.
+func (m *Manager) owesBrief(ctx context.Context, ps store.IterationPauseSession) error {
+	switch ps.SessionKind {
+	case store.PauseSessionExecution:
+		return m.store.ForgetAttemptTurn(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo)
+	case store.PauseSessionVerification:
+		return m.store.ForgetVerificationTurn(ctx, ps.IterationID, ps.TaskID, ps.VerificationNo)
+	}
+	return nil
+}
+
+// continuePrompt is what a session hears after an immediate pause. It has the whole brief in it: a session paused in
+// its first moments never got it, and nobody can tell how much one that was cut off still knows.
+func (m *Manager) continuePrompt(ctx context.Context, ps store.IterationPauseSession) string {
 	var b strings.Builder
 	b.WriteString("Iteration has resumed after an immediate pause. ")
 	b.WriteString("First inspect the preserved workspace and existing files/progress, then continue from where you stopped without redoing already completed work.")
@@ -779,12 +852,27 @@ func buildResumeContinuePrompt(ps store.IterationPauseSession) string {
 		b.WriteString("\nWorkspace: ")
 		b.WriteString(ps.Cwd)
 	}
-	if ps.SessionKind == store.PauseSessionVerification {
+	key := ""
+	switch ps.SessionKind {
+	case store.PauseSessionVerification:
 		b.WriteString("\nWhen verification is complete, submit your verdict using the bound verification tool.")
-	} else if ps.SessionKind == store.PauseSessionReworkManager {
+		if run, err := m.store.GetVerificationRun(ctx, ps.IterationID, ps.TaskID, ps.VerificationNo); err == nil {
+			key = run.TopicKey
+		}
+	case store.PauseSessionReworkManager:
 		b.WriteString("\nWhen finished, submit your intervention decision using the bound submit_rework_intervention tool.")
-	} else {
+		if iv, err := m.store.GetReworkIntervention(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo); err == nil {
+			key = iv.TopicKey
+		}
+	default:
 		b.WriteString("\nWhen finished, submit your structured result using the bound submit_result tool.")
+		if sess, err := m.store.GetAttemptSession(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo); err == nil {
+			key = sess.TopicKey
+		}
+	}
+	if brief := m.brief(ctx, key); brief != "" {
+		b.WriteString("\n\nThis is what you were asked to do:\n\n")
+		b.WriteString(brief)
 	}
 	return b.String()
 }
@@ -1047,7 +1135,7 @@ func (m *Manager) executeTerminateLocked(
 			if iv.IterationID != iterID {
 				continue
 			}
-				_, _ = m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", "iteration_terminated", 0, 0, 0)
+			_, _ = m.store.FinishReworkIntervention(ctx, iv.IterationID, iv.TaskID, iv.InterventionNo, store.InterventionFailed, "", "", "{}", "iteration_terminated", 0, 0, 0)
 			if iv.PlannerSessionID != "" && iv.PlannerLeaseToken != "" {
 				_, _ = m.store.ReleasePlannerLease(ctx, iv.IterationID, iv.PlannerSessionID, iv.PlannerLeaseToken)
 			}
@@ -1489,7 +1577,7 @@ func (m *Manager) ReconcileStartup(ctx context.Context) (*StartupReconcileReport
 						if _, already := recorded[ref.TopicID]; already {
 							continue
 						}
-							_, _, _ = m.pauseOneSession(ctx, iterID, rec.PauseID, ref, "system:reconcile", "reconciled on startup")
+						_, _, _ = m.pauseOneSession(ctx, iterID, rec.PauseID, ref, "system:reconcile", "reconciled on startup")
 					}
 				}
 			}

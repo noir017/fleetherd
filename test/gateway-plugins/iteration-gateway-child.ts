@@ -23,6 +23,7 @@ interface BootConfig {
   readonly traceFile: string;
   readonly stateFile: string;
   readonly agents: readonly string[];
+  readonly agentPermissions?: 'full' | 'edits' | 'ask' | 'plan';
   readonly allowFrom: readonly string[];
 }
 
@@ -60,6 +61,7 @@ function buildConfig(boot: BootConfig, port: number): Config {
     command: process.execPath,
     args: [SCRIPTED_ACP_AGENT_SCRIPT],
     cwd: boot.workDir,
+    ...(boot.agentPermissions ? { permissions: boot.agentPermissions } : {}),
     env: {
       SCRIPTED_AGENT_ID: id,
       SCRIPTED_SCENARIO_FILE: boot.scenarioFile,

@@ -32,15 +32,6 @@ func registerC7bModules(r *Registry, a *App) {
 	r.Register("iteration.profile.status", a.handleProfileStatus)
 	r.Register("iteration.profile.summary", a.handleProfileSummary)
 
-	r.RegisterStartup("c7b.runprofile.reconcile", OrderStartupRecover+20, a.startupC7bRunProfile)
-}
-
-func (a *App) startupC7bRunProfile(ctx context.Context, _ *gatewayplugin.Plugin) error {
-	mgr, err := a.RunProfileManager()
-	if err != nil {
-		return err
-	}
-	return mgr.ReconcileStartup(ctx)
 }
 
 type appPlannerCaller struct {
@@ -116,6 +107,7 @@ func (a *App) RunProfileManager() (*runprofile.Manager, error) {
 		Triggers:    &pluginLimitsTriggerScheduler{app: a},
 		OnCompleted: a.onIterationCompleted,
 		OnReport:    a.onIterationWrapUpReport,
+		Settled:     a.taskSettled,
 		Now:         a.opts.Now,
 	})
 	return a.setService("c7b.runprofile", mgr).(*runprofile.Manager), nil

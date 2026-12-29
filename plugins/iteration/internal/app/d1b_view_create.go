@@ -24,7 +24,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -677,15 +676,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		retroMgr.EnsureIntervalScheduled(ctx, iterID)
 	}
 
-	dispatchedCount := 0
-	wakeRes, wakeErr := schedMgr.Wake(ctx, scheduler.WakeRequest{
-		IterationID: iterID,
-		Reason:      "iteration_started",
-		Actor:       actor,
-	})
-	if wakeErr == nil {
-		dispatchedCount = len(wakeRes.Dispatched)
-	}
+	a.nudge(iterID)
 
 	latestSeq, _ := st.LatestEventSeq(ctx)
 	a.createDraftStore().Clear(actor)
@@ -701,7 +692,6 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		"grantId":         grantRes.Grant.GrantID,
 		"status":          string(updated.Status),
 		"taskCount":       preview.Summary.TaskCount,
-		"dispatchedCount": dispatchedCount,
 		"revision":        a.viewHub().Revision(),
 		"latestSeq":       latestSeq,
 	}, nil

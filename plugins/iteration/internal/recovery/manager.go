@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
@@ -27,12 +26,15 @@ type Dependencies struct {
 	Health     HealthProbe
 	Triggers   TriggerScheduler
 	Dispatcher Dispatcher
+	Escalator  Escalator
+	// Authorized reports whether the iteration has the person's permission to work; nil means it always has.
+	Authorized func(ctx context.Context, iterationID string) bool
 	Policy     Policy
 	Now        func() time.Time
 }
 
-// Manager implements I28 (failure classification, bounded backoff, unknown-outcome reconciliation)
-// and I29 (site-preserving candidate failover, all-unavailable waiting, low-frequency recovery).
+// Manager decides what follows a failure (next.go has the table) and does it when its time comes. What it decided is in
+// task_recovery_states before anything is started, so TickRecovery can take every step again after a crash.
 type Manager struct {
 	store      *store.Store
 	topics     topicsclient.Client
@@ -41,16 +43,23 @@ type Manager struct {
 	health     HealthProbe
 	triggers   TriggerScheduler
 	dispatcher Dispatcher
+	escalator  Escalator
+	authorized func(ctx context.Context, iterationID string) bool
 	policy     Policy
 	now        func() time.Time
 
-	mu sync.Mutex
+	mu       sync.Mutex
+	starting map[string]struct{} // tasks being started by a live call
 }
 
 func NewManager(deps Dependencies) *Manager {
 	nowFn := deps.Now
 	if nowFn == nil {
 		nowFn = time.Now
+	}
+	authorized := deps.Authorized
+	if authorized == nil {
+		authorized = func(context.Context, string) bool { return true }
 	}
 	return &Manager{
 		store:      deps.Store,
@@ -60,8 +69,11 @@ func NewManager(deps Dependencies) *Manager {
 		health:     deps.Health,
 		triggers:   deps.Triggers,
 		dispatcher: deps.Dispatcher,
+		escalator:  deps.Escalator,
+		authorized: authorized,
 		policy:     deps.Policy.normalized(),
 		now:        nowFn,
+		starting:   map[string]struct{}{},
 	}
 }
 
@@ -72,899 +84,600 @@ func (m *Manager) SetHealthProbe(probe HealthProbe) {
 	m.health = probe
 }
 
-// HandleFailure classifies a failure signal, reconciles unknown outcomes, schedules bounded
-// backoff for transient faults, or preserves site and fails over to the next priority candidate.
-func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (*HandleFailureResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// decision is what HandleFailure settled on, and what is to be done about it once the lock is released.
+type decision struct {
+	res      *HandleFailureResult
+	start    *domain.RoleCandidate
+	escalate *Escalation
+}
 
+// HandleFailure settles what follows a failure, writes it down, and starts it when it is due at once. Told of the same
+// failure again it gives the same answer and starts nothing twice.
+func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (*HandleFailureResult, error) {
 	if strings.TrimSpace(req.IterationID) == "" || strings.TrimSpace(req.TaskID) == "" {
 		return nil, fmt.Errorf("%w: iterationId and taskId are required", ErrInvalidInput)
 	}
 	if req.Role == "" {
 		req.Role = domain.RoleWorker
 	}
+	if req.Stage == "" {
+		req.Stage = store.RecoveryStageWork
+		if req.Role == domain.RoleReviewer {
+			req.Stage = store.RecoveryStageReview
+		}
+	}
 	if req.Actor == "" {
 		req.Actor = "recovery"
 	}
-	if it, itErr := m.store.GetIteration(ctx, req.IterationID); itErr != nil {
-		return nil, itErr
-	} else if it.Status == domain.IterationTerminated {
-		return &HandleFailureResult{
-			Action:     "ignored_terminated",
-			TaskStatus: domain.TaskCancelled,
-		}, nil
-	}
 
-	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
-	if err != nil {
-		return nil, err
-	}
-	prevRec, err := m.loadOrInitTaskRecovery(ctx, req.IterationID, req.TaskID)
-	if err != nil {
-		return nil, err
-	}
-
-	cls := Classify(req.Signal)
-	out := &HandleFailureResult{
-		Classification: cls,
-		TaskStatus:     task.Status,
-	}
-
-	switch cls.Class {
-	case ClassCancelled:
-		prevRec.State = store.RecoveryStateNormal
-		prevRec.LastAttemptNo = req.AttemptNo
-		prevRec.LastAgentID = req.AgentID
-		prevRec.FailureClass = string(cls.Class)
-		prevRec.FailureReason = cls.Reason
-		prevRec.LastError = req.Signal.ErrorMessage
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
+	// Everything that asks the gateway comes first; the decision itself only reads and writes the store.
+	cls := classifyAt(req.Signal, m.now())
+	var looked *ReconcileResult
+	if cls.Class == ClassUnknownOutcome {
+		r, err := m.ReconcileUnknownOutcome(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		out.Action = "cancelled"
-		out.Recovery = saved
-		return out, nil
-
-	case ClassUnknownOutcome:
-		return m.handleUnknownOutcomeLocked(ctx, task, prevRec, req, cls)
-
-	case ClassTransient:
-		return m.handleTransientLocked(ctx, task, prevRec, req, cls)
-
-	case ClassAgentQuota, ClassAgentUnavailable:
-		return m.handleAgentFailoverLocked(ctx, task, prevRec, req, cls)
-
-	default:
-		// Permanent/logic failure: record classification cleanly; I30 handles rework/escalation.
-		prevRec.State = store.RecoveryStateNormal
-		prevRec.LastAttemptNo = req.AttemptNo
-		prevRec.LastAgentID = req.AgentID
-		prevRec.FailureClass = string(cls.Class)
-		prevRec.FailureReason = cls.Reason
-		prevRec.LastError = req.Signal.ErrorMessage
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-		if err != nil {
-			return nil, err
-		}
-		out.Action = "permanent_failure"
-		out.Recovery = saved
-		return out, nil
+		looked = &r
 	}
+	outOfScope := cls.Class == ClassNotAuthorized && !req.Signal.NotAuthorized && m.authorized(ctx, req.IterationID)
+	var snap SiteSnapshot
+	if req.Stage == store.RecoveryStageWork {
+		snap = m.InspectSite(ctx, req)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	d, err := m.decideLocked(ctx, req, cls, looked, outOfScope, snap)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return m.carryOut(ctx, req, d)
 }
 
-func (m *Manager) handleUnknownOutcomeLocked(
-	ctx context.Context,
-	task domain.Task,
-	prevRec store.TaskRecoveryRecord,
-	req HandleFailureRequest,
-	cls Classification,
-) (*HandleFailureResult, error) {
-	recRes, err := m.ReconcileUnknownOutcome(ctx, req)
+func (m *Manager) decideLocked(
+	ctx context.Context, req HandleFailureRequest, cls Classification, looked *ReconcileResult, outOfScope bool, snap SiteSnapshot,
+) (decision, error) {
+	it, err := m.store.GetIteration(ctx, req.IterationID)
 	if err != nil {
-		return nil, err
+		return decision{}, err
+	}
+	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
+	if err != nil {
+		return decision{}, err
+	}
+	rec, err := m.loadOrInitTaskRecovery(ctx, req.IterationID, req.TaskID)
+	if err != nil {
+		return decision{}, err
+	}
+	res := &HandleFailureResult{Classification: cls, Reconcile: looked, TaskStatus: task.Status, Recovery: rec}
+	if it.Status == domain.IterationTerminated {
+		res.Action, res.TaskStatus = "ignored_terminated", domain.TaskCancelled
+		return decision{res: res}, nil
+	}
+	if over(task, req) {
+		res.Action = "ignored_superseded"
+		return decision{res: res}, nil
+	}
+	if d, ok := m.decidedLocked(rec, req, res); ok {
+		return d, nil
 	}
 
-	prevRec.LastAttemptNo = req.AttemptNo
-	prevRec.LastAgentID = req.AgentID
-	prevRec.FailureClass = string(cls.Class)
-	prevRec.FailureReason = cls.Reason
-	prevRec.LastError = req.Signal.ErrorMessage
-	prevRec.ExternalEffectRisk = int(req.Signal.ExternalEffectRisk)
-	prevRec.OperationID = req.Signal.OperationID
-
-	out := &HandleFailureResult{
-		Classification: cls,
-		Reconcile:      &recRes,
-		TaskStatus:     task.Status,
+	if !continues(rec, req) {
+		rec.RetryCount, rec.HandoffCount, rec.TriedAgentsJSON = 0, 0, "[]"
+	}
+	rec.Stage = req.Stage
+	if req.AttemptNo > 0 {
+		rec.LastAttemptNo = req.AttemptNo
+	}
+	rec.LastAgentID = req.AgentID
+	rec.LastError = req.Signal.ErrorMessage
+	rec.OperationID = req.Signal.OperationID
+	rec.ExternalEffectRisk = int(req.Signal.ExternalEffectRisk)
+	rec.FailureClass, rec.FailureReason = string(cls.Class), cls.Reason
+	rec.NextRetryAt, rec.ResumeToken = 0, ""
+	if req.Stage == store.RecoveryStageWork {
+		applySnapshotToRecord(&rec, snap)
+		res.SiteSnapshot = &snap
 	}
 
-	switch recRes.Verdict {
-	case VerdictSucceeded:
-		prevRec.State = store.RecoveryStateNormal
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-		if err != nil {
-			return nil, err
+	class := cls.Class
+	if looked != nil {
+		done, err := m.settleUnknownLocked(ctx, task, &rec, req, *looked, res)
+		if err != nil || done {
+			return decision{res: res}, err
 		}
-		_, _ = m.store.RecordRecoveryAudit(ctx, store.RecoveryAuditEntry{
-			ID:          fmt.Sprintf("reconcile-ok:%s:%s:a%d:%s", req.IterationID, req.TaskID, req.AttemptNo, req.Signal.OperationID),
-			IterationID: req.IterationID,
-			TaskID:      req.TaskID,
-			AttemptNo:   req.AttemptNo,
-			Action:      "reconcile_succeeded",
-			FromAgentID: req.AgentID,
-			DetailJSON:  mustJSON(recRes),
-		})
-		out.Action = "reconciled_succeeded"
-		out.Recovery = saved
-		return out, nil
+		class = ClassTransient // looked into: it did not happen, so it is done again
+	}
+	plan := PlanFor(req.Stage, class)
+	code := ""
+	if outOfScope {
+		plan.Last, code = LastPerson, "waiting_human_out_of_scope"
+	}
 
-	case VerdictStillRunning:
-		prevRec.State = store.RecoveryStateReconciling
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-		if err != nil {
-			return nil, err
-		}
-		out.Action = "still_running"
-		out.Recovery = saved
-		return out, nil
+	if rec.RetryCount < plan.Retries {
+		return m.retryLocked(ctx, task, rec, req, plan, cls, res)
+	}
+	return m.nextLocked(ctx, task, rec, req, plan, cls, code, res)
+}
 
-	case VerdictNeedsHuman:
-		prevRec.State = store.RecoveryStateWaitingHumanReconcile
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-		if err != nil {
-			return nil, err
-		}
-		waitReason := "unknown_external_outcome_needs_human"
-		if task.Status != domain.TaskBlocked || task.WaitReason != waitReason {
-			updated, uErr := m.store.UpdateTaskStatus(
-				ctx, req.IterationID, req.TaskID, task.Version,
-				domain.TaskBlocked, waitReason,
-				fmt.Sprintf("evt-reconcile-human:%s:%s:a%d:%d", req.IterationID, req.TaskID, req.AttemptNo, saved.Version),
-				req.Actor,
-			)
-			if uErr == nil {
-				out.TaskStatus = updated.Status
-			}
-		} else {
-			out.TaskStatus = domain.TaskBlocked
-		}
-		_, _ = m.store.RecordRecoveryAudit(ctx, store.RecoveryAuditEntry{
-			ID:          fmt.Sprintf("reconcile-human:%s:%s:a%d:%d", req.IterationID, req.TaskID, req.AttemptNo, saved.Version),
-			IterationID: req.IterationID,
-			TaskID:      req.TaskID,
-			AttemptNo:   req.AttemptNo,
-			Action:      "reconcile_escalated",
-			FromAgentID: req.AgentID,
-			DetailJSON:  mustJSON(recRes),
-		})
-		out.Action = "escalated_human_reconcile"
-		out.Recovery = saved
-		return out, nil
+// over reports whether the failed try no longer matters to the task.
+func over(task domain.Task, req HandleFailureRequest) bool {
+	switch task.Status {
+	case domain.TaskAccepted, domain.TaskCancelled, domain.TaskSkipped:
+		return true
+	}
+	return req.Stage == store.RecoveryStageWork && req.AttemptNo > 0 && task.CurrentAttempt > req.AttemptNo
+}
 
+// continues reports whether this failure is of the try that recovery itself started, so that the counts go on.
+func continues(rec store.TaskRecoveryRecord, req HandleFailureRequest) bool {
+	if rec.Stage != req.Stage || rec.State != store.RecoveryStateResumed && !rec.State.Waits() {
+		return false
+	}
+	return req.AttemptNo == 0 || rec.LastAttemptNo == 0 || req.AttemptNo == rec.LastAttemptNo+1
+}
+
+// decidedLocked answers for a failure that has been settled before. What was settled and not yet done is done now.
+func (m *Manager) decidedLocked(rec store.TaskRecoveryRecord, req HandleFailureRequest, res *HandleFailureResult) (decision, bool) {
+	if req.AttemptNo == 0 || rec.Stage != req.Stage || rec.LastAttemptNo != req.AttemptNo {
+		return decision{}, false
+	}
+	res.NextRetryAt = rec.NextRetryAt
+	switch rec.State {
+	case store.RecoveryStateResumed:
+		res.Action, res.KeepSlot = "already_resumed", true
+	case store.RecoveryStateBackoffWaiting, store.RecoveryStateWaitingCandidates, store.RecoveryStateWaitingAuthorization:
+		res.Action = "already_" + string(rec.State)
+	case store.RecoveryStateHandoffPending:
+		res.Action = "handoff"
+		return decision{res: res, start: &domain.RoleCandidate{}}, true
+	case store.RecoveryStateWaitingHumanReconcile:
+		res.Action = "escalated_human_reconcile"
+	case store.RecoveryStateExhausted:
+		e := m.escalation(rec, PlanFor(rec.Stage, FailureClass(rec.FailureClass)).Last, "")
+		res.Action = "escalated_" + string(e.To)
+		return decision{res: res, escalate: &e}, true
 	default:
-		// VerdictNotCommitted: safe to schedule bounded backoff retry for non-irreversible work.
-		if !recRes.SafeToRetry {
-			prevRec.State = store.RecoveryStateWaitingHumanReconcile
-			saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
+		return decision{}, false
+	}
+	return decision{res: res}, true
+}
+
+// retryLocked plans another try with the same agent.
+func (m *Manager) retryLocked(
+	ctx context.Context, task domain.Task, rec store.TaskRecoveryRecord, req HandleFailureRequest, plan Plan, cls Classification, res *HandleFailureResult,
+) (decision, error) {
+	rec.RetryCount++
+	rec.MaxRetries = plan.Retries
+	at := m.now()
+	if !plan.Soon {
+		at = at.Add(ComputeBackoff(m.policy, rec.RetryCount, cls.RetryAfterMs))
+	}
+	rec.State, rec.NextRetryAt = store.RecoveryStateBackoffWaiting, at.UnixMilli()
+	saved, err := m.store.UpsertTaskRecovery(ctx, rec)
+	if err != nil {
+		return decision{}, err
+	}
+	res.Action, res.Recovery, res.NextRetryAt = "scheduled_backoff_retry", saved, saved.NextRetryAt
+	res.TaskStatus = m.waitLocked(ctx, task, saved, fmt.Sprintf("transient_backoff_retry_%d", saved.RetryCount), req.Actor)
+	m.auditLocked(ctx, saved, "schedule_retry", "", map[string]any{
+		"class": cls.Class, "retryCount": saved.RetryCount, "maxRetries": plan.Retries, "nextRetryAt": saved.NextRetryAt,
+	})
+	if plan.Soon {
+		return decision{res: res, start: &domain.RoleCandidate{}}, nil
+	}
+	m.scheduleTriggerBestEffort(ctx, fmt.Sprintf("recovery:retry:%s:%s", req.IterationID, req.TaskID), at, map[string]any{
+		"kind": "retry", "iterationId": req.IterationID, "taskId": req.TaskID,
+	})
+	return decision{res: res}, nil
+}
+
+// nextLocked hands the job to the next candidate, or, with nobody left, to where the plan ends.
+func (m *Manager) nextLocked(
+	ctx context.Context, task domain.Task, rec store.TaskRecoveryRecord, req HandleFailureRequest, plan Plan, cls Classification, code string, res *HandleFailureResult,
+) (decision, error) {
+	if plan.Benched {
+		if err := m.benchLocked(ctx, req.AgentID, cls, req.Signal.ErrorMessage); err != nil {
+			return decision{}, err
+		}
+	}
+	candidates, err := m.candidatesForStage(ctx, req.IterationID, req.Stage)
+	if err != nil {
+		return decision{}, err
+	}
+	if plan.Handover {
+		tried := append(triedAgents(rec), req.AgentID)
+		rec.RetryCount, rec.TriedAgentsJSON = 0, mustJSON(tried)
+		cand, ok, err := m.pickLocked(ctx, req.IterationID, candidates, "", tried, req.ApprovedAgents)
+		if err != nil {
+			return decision{}, err
+		}
+		if ok {
+			rec.HandoffCount++
+			rec.State, rec.NextRetryAt = store.RecoveryStateHandoffPending, m.now().UnixMilli()
+			saved, err := m.store.UpsertTaskRecovery(ctx, rec)
+			if err != nil {
+				return decision{}, err
+			}
+			res.Action, res.Recovery, res.NextCandidate = "handoff", saved, &cand
+			res.TaskStatus = m.waitLocked(ctx, task, saved, "handover", req.Actor)
+			m.auditLocked(ctx, saved, "handoff", cand.AgentID, map[string]any{
+				"class": cls.Class, "reason": cls.Reason, "cwd": saved.PreservedCwd, "handoffCount": saved.HandoffCount,
+			})
+			return decision{res: res, start: &cand}, nil
+		}
+	}
+
+	switch plan.Last {
+	case LastWait:
+		at := m.earliestCandidateCheckMs(ctx, candidates)
+		rec.TriedAgentsJSON = "[]"
+		rec.State, rec.NextRetryAt = store.RecoveryStateWaitingCandidates, at
+		saved, err := m.store.UpsertTaskRecovery(ctx, rec)
+		if err != nil {
+			return decision{}, err
+		}
+		res.Action, res.Recovery, res.NextCheckAt = "waiting_all_candidates_unavailable", saved, at
+		if plan.Tell {
+			res.TaskStatus = m.setTaskLocked(ctx, task, domain.TaskBlocked, "waiting_human_agent_sign_in", saved, req.Actor)
+		} else {
+			res.TaskStatus = m.waitLocked(ctx, task, saved, "all_candidates_unavailable", req.Actor)
+		}
+		m.auditLocked(ctx, saved, "wait_all_unavailable", "", map[string]any{"class": cls.Class, "nextCheckAt": at})
+		m.scheduleTriggerBestEffort(ctx, "recovery:check:"+req.IterationID, time.UnixMilli(at), map[string]any{
+			"kind": "recovery_check", "iterationId": req.IterationID,
+		})
+		return decision{res: res}, nil
+
+	case LastPermission:
+		rec.State = store.RecoveryStateWaitingAuthorization
+		saved, err := m.store.UpsertTaskRecovery(ctx, rec)
+		if err != nil {
+			return decision{}, err
+		}
+		res.Action, res.Recovery = "waiting_authorization", saved
+		res.TaskStatus = m.waitLocked(ctx, task, saved, "waiting_authorization", req.Actor)
+		return decision{res: res}, nil
+	}
+
+	rec.State = store.RecoveryStateExhausted
+	saved, err := m.store.UpsertTaskRecovery(ctx, rec)
+	if err != nil {
+		return decision{}, err
+	}
+	e := m.escalation(saved, plan.Last, code)
+	res.Action, res.Recovery = "escalated_"+string(e.To), saved
+	m.auditLocked(ctx, saved, "escalate", "", map[string]any{"to": e.To, "class": cls.Class, "code": e.Code})
+	return decision{res: res, escalate: &e}, nil
+}
+
+// carryOut does what was decided, without the lock: both the dispatcher and the escalator come back to this manager.
+func (m *Manager) carryOut(ctx context.Context, req HandleFailureRequest, d decision) (*HandleFailureResult, error) {
+	switch {
+	case d.start != nil:
+		cand := *d.start
+		if cand.AgentID == "" {
+			rec := d.res.Recovery
+			c, ok, err := m.pick(ctx, rec, req.ApprovedAgents)
 			if err != nil {
 				return nil, err
 			}
-			out.Action = "escalated_human_reconcile"
-			out.Recovery = saved
-			return out, nil
-		}
-		res, err := m.handleTransientLocked(ctx, task, prevRec, req, Classification{
-			Class:        ClassTransient,
-			Reason:       "reconciled_not_committed",
-			SafeToRetry:  true,
-			RetryAfterMs: req.Signal.RetryAfterMs,
-		})
-		if err != nil {
-			return nil, err
-		}
-		res.Classification = cls
-		res.Reconcile = &recRes
-		return res, nil
-	}
-}
-
-func (m *Manager) handleTransientLocked(
-	ctx context.Context,
-	task domain.Task,
-	prevRec store.TaskRecoveryRecord,
-	req HandleFailureRequest,
-	cls Classification,
-) (*HandleFailureResult, error) {
-	maxRetries := prevRec.MaxRetries
-	if maxRetries <= 0 {
-		maxRetries = m.policy.MaxTransientRetries
-	}
-	prevRec.MaxRetries = maxRetries
-	prevRec.LastAttemptNo = req.AttemptNo
-	prevRec.LastAgentID = req.AgentID
-	prevRec.FailureClass = string(cls.Class)
-	prevRec.FailureReason = cls.Reason
-	prevRec.LastError = req.Signal.ErrorMessage
-	prevRec.OperationID = req.Signal.OperationID
-
-	snap := m.InspectSite(ctx, req)
-	applySnapshotToRecord(&prevRec, snap)
-
-	out := &HandleFailureResult{
-		Classification: cls,
-		SiteSnapshot:   &snap,
-		TaskStatus:     task.Status,
-	}
-
-	if prevRec.RetryCount >= maxRetries {
-		// When multiple candidates exist for this role, bounded transient retries
-		// escalate to agent failover instead of permanently failing the task.
-		if candidates, cErr := m.candidatesForRole(ctx, req.IterationID, req.Role); cErr == nil && len(candidates) > 1 {
-			prevRec.RetryCount = 0
-			return m.handleAgentFailoverLocked(ctx, task, prevRec, req, Classification{
-				Class:  ClassAgentUnavailable,
-				Reason: "transient_retries_exhausted:" + cls.Reason,
-			})
-		}
-		prevRec.State = store.RecoveryStateExhausted
-		prevRec.NextRetryAt = 0
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-		if err != nil {
-			return nil, err
-		}
-		if task.Status != domain.TaskFailed {
-			if updated, uErr := m.store.UpdateTaskStatus(
-				ctx, req.IterationID, req.TaskID, task.Version,
-				domain.TaskFailed, "transient_retries_exhausted",
-				fmt.Sprintf("evt-retry-exhausted:%s:%s:a%d:%d", req.IterationID, req.TaskID, req.AttemptNo, saved.Version),
-				req.Actor,
-			); uErr == nil {
-				out.TaskStatus = updated.Status
-			}
-		}
-		out.Action = "retry_exhausted"
-		out.Recovery = saved
-		return out, nil
-	}
-
-	prevRec.RetryCount++
-	delay := ComputeBackoff(m.policy, prevRec.RetryCount, cls.RetryAfterMs)
-	nextAt := m.now().Add(delay)
-	prevRec.State = store.RecoveryStateBackoffWaiting
-	prevRec.NextRetryAt = nextAt.UnixMilli()
-	saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-	if err != nil {
-		return nil, err
-	}
-
-	waitStatus := domain.TaskQueued
-	if req.Role == domain.RoleReviewer && task.Status == domain.TaskVerifying {
-		waitStatus = domain.TaskVerifying
-	}
-	if task.Status != waitStatus {
-		if updated, uErr := m.store.UpdateTaskStatus(
-			ctx, req.IterationID, req.TaskID, task.Version,
-			waitStatus, fmt.Sprintf("transient_backoff_retry_%d", prevRec.RetryCount),
-			fmt.Sprintf("evt-backoff:%s:%s:a%d:r%d", req.IterationID, req.TaskID, req.AttemptNo, prevRec.RetryCount),
-			req.Actor,
-		); uErr == nil {
-			out.TaskStatus = updated.Status
-		}
-	}
-
-	_, _ = m.store.RecordRecoveryAudit(ctx, store.RecoveryAuditEntry{
-		ID:          fmt.Sprintf("backoff:%s:%s:a%d:r%d", req.IterationID, req.TaskID, req.AttemptNo, prevRec.RetryCount),
-		IterationID: req.IterationID,
-		TaskID:      req.TaskID,
-		AttemptNo:   req.AttemptNo,
-		Action:      "schedule_retry",
-		FromAgentID: req.AgentID,
-		DetailJSON:  mustJSON(map[string]any{"retryCount": prevRec.RetryCount, "maxRetries": maxRetries, "nextRetryAt": prevRec.NextRetryAt}),
-	})
-
-	m.scheduleTriggerBestEffort(ctx, fmt.Sprintf("recovery:retry:%s:%s", req.IterationID, req.TaskID), nextAt, map[string]any{
-		"kind":        "retry",
-		"iterationId": req.IterationID,
-		"taskId":      req.TaskID,
-	})
-
-	out.Action = "scheduled_backoff_retry"
-	out.NextRetryAt = prevRec.NextRetryAt
-	out.Recovery = saved
-	return out, nil
-}
-
-func (m *Manager) handleAgentFailoverLocked(
-	ctx context.Context,
-	task domain.Task,
-	prevRec store.TaskRecoveryRecord,
-	req HandleFailureRequest,
-	cls Classification,
-) (*HandleFailureResult, error) {
-	now := m.now()
-	nowMs := now.UnixMilli()
-
-	// 1. Persist failed agent's cooldown/unavailable state.
-	agentStatus := string(roles.AgentUnavailable)
-	cooldown := m.policy.UnavailableCooldownDefault
-	if cls.Class == ClassAgentQuota {
-		agentStatus = string(roles.AgentQuotaExhausted)
-		cooldown = m.policy.QuotaCooldownDefault
-	}
-	coolUntilMs := now.Add(cooldown).UnixMilli()
-	if cls.ResetsAtMs > nowMs {
-		coolUntilMs = cls.ResetsAtMs
-	} else if cls.RetryAfterMs > 0 {
-		coolUntilMs = nowMs + cls.RetryAfterMs
-	}
-	firstCheckAt := now.Add(NextCheckInterval(m.policy, 0)).UnixMilli()
-	if coolUntilMs > firstCheckAt {
-		firstCheckAt = coolUntilMs
-	}
-
-	if req.AgentID != "" {
-		_, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{
-			AgentID:             req.AgentID,
-			Status:              agentStatus,
-			Reason:              cls.Reason,
-			FailureCategory:     string(cls.Class),
-			LastError:           req.Signal.ErrorMessage,
-			CooldownUntil:       coolUntilMs,
-			NextCheckAt:         firstCheckAt,
-			CheckCount:          0,
-			ProbeInFlightTaskID: "",
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// 2. Preserve site and inspect actual workspace/git/artifact progress.
-	snap := m.InspectSite(ctx, req)
-	applySnapshotToRecord(&prevRec, snap)
-	prevRec.LastAttemptNo = req.AttemptNo
-	prevRec.LastAgentID = req.AgentID
-	prevRec.FailureClass = string(cls.Class)
-	prevRec.FailureReason = cls.Reason
-	prevRec.LastError = req.Signal.ErrorMessage
-
-	out := &HandleFailureResult{
-		Classification: cls,
-		SiteSnapshot:   &snap,
-		TaskStatus:     task.Status,
-	}
-
-	// 3. Enforce handoff cap to avoid infinite ping-pong across broken agents.
-	if prevRec.HandoffCount >= m.policy.MaxHandoffsPerTask {
-		prevRec.State = store.RecoveryStateExhausted
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-		if err != nil {
-			return nil, err
-		}
-		out.Action = "handoff_limit_reached"
-		out.Recovery = saved
-		return out, nil
-	}
-
-	// 4. Select next priority candidate using C1 pure-priority rules.
-	candidates, err := m.candidatesForRole(ctx, req.IterationID, req.Role)
-	if err != nil {
-		return nil, err
-	}
-	healthMap, err := m.loadAvailabilityMap(ctx)
-	if err != nil {
-		return nil, err
-	}
-	m.enrichAvailabilityWithProbe(ctx, candidates, healthMap)
-
-	sel, selErr := roles.SelectCandidate(candidates, healthMap, req.ApprovedAgents)
-	if selErr != nil {
-		// All candidates unavailable -> wait automatically with low-frequency recovery check (no human click).
-		nextCheckMs := m.earliestCandidateCheckMs(ctx, candidates, firstCheckAt)
-		prevRec.State = store.RecoveryStateWaitingCandidates
-		prevRec.NextRetryAt = nextCheckMs
-		prevRec.ResumeToken = fmt.Sprintf("res:%s:%s:a%d:v%d", req.IterationID, req.TaskID, req.AttemptNo, prevRec.Version+1)
-		saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-		if err != nil {
-			return nil, err
-		}
-		waitStatus := domain.TaskQueued
-		if req.Role == domain.RoleReviewer && task.Status == domain.TaskVerifying {
-			waitStatus = domain.TaskVerifying
-		}
-		if task.Status != waitStatus || task.WaitReason != "all_candidates_unavailable" {
-			if updated, uErr := m.store.UpdateTaskStatus(
-				ctx, req.IterationID, req.TaskID, task.Version,
-				waitStatus, "all_candidates_unavailable",
-				fmt.Sprintf("evt-wait-cands:%s:%s:a%d:%d", req.IterationID, req.TaskID, req.AttemptNo, saved.Version),
-				req.Actor,
-			); uErr == nil {
-				out.TaskStatus = updated.Status
-			}
-		}
-		_, _ = m.store.RecordRecoveryAudit(ctx, store.RecoveryAuditEntry{
-			ID:          fmt.Sprintf("wait-cands:%s:%s:a%d:%d", req.IterationID, req.TaskID, req.AttemptNo, saved.Version),
-			IterationID: req.IterationID,
-			TaskID:      req.TaskID,
-			AttemptNo:   req.AttemptNo,
-			Action:      "wait_all_unavailable",
-			FromAgentID: req.AgentID,
-			DetailJSON:  mustJSON(map[string]any{"skipped": sel.Skipped, "nextCheckAt": nextCheckMs}),
-		})
-		m.scheduleTriggerBestEffort(ctx, fmt.Sprintf("recovery:check:%s", req.IterationID), time.UnixMilli(nextCheckMs), map[string]any{
-			"kind":        "recovery_check",
-			"iterationId": req.IterationID,
-		})
-		out.Action = "waiting_all_candidates_unavailable"
-		out.NextCheckAt = nextCheckMs
-		out.Recovery = saved
-		return out, nil
-	}
-
-	// 5. Next candidate found -> build handoff brief and hand off while preserving site.
-	brief := FormatHandoffBrief(snap, req.AgentID, sel.Candidate.AgentID, cls.Reason)
-	prevRec.HandoffCount++
-	prevRec.State = store.RecoveryStateHandoffPending
-	prevRec.NextRetryAt = 0
-	saved, err := m.store.UpsertTaskRecovery(ctx, prevRec)
-	if err != nil {
-		return nil, err
-	}
-
-	_, _ = m.store.RecordRecoveryAudit(ctx, store.RecoveryAuditEntry{
-		ID:          fmt.Sprintf("handoff:%s:%s:a%d:h%d", req.IterationID, req.TaskID, req.AttemptNo, prevRec.HandoffCount),
-		IterationID: req.IterationID,
-		TaskID:      req.TaskID,
-		AttemptNo:   req.AttemptNo,
-		Action:      "handoff",
-		FromAgentID: req.AgentID,
-		ToAgentID:   sel.Candidate.AgentID,
-		DetailJSON:  mustJSON(map[string]any{"reason": cls.Reason, "cwd": snap.Cwd, "gitHead": snap.GitHead}),
-	})
-
-	cand := sel.Candidate
-	out.Action = "handoff"
-	out.NextCandidate = &cand
-	out.HandoffBrief = brief
-	out.Recovery = saved
-
-	if m.dispatcher != nil {
-		dispRes, dispErr := m.dispatcher.Dispatch(ctx, DispatchRequest{
-			IterationID:     req.IterationID,
-			TaskID:          req.TaskID,
-			Candidate:       cand,
-			PreservedCwd:    snap.Cwd,
-			WorktreeRelPath: snap.WorktreeRelPath,
-			OperationID:     fmt.Sprintf("iter-handoff:%s:%s:a%d:h%d", req.IterationID, req.TaskID, req.AttemptNo, prevRec.HandoffCount),
-			HandoffBrief:    brief,
-			ResumeReason:    fmt.Sprintf("handoff_from_%s:%s", req.AgentID, cls.Reason),
-		})
-		if dispErr != nil {
-			return nil, dispErr
-		}
-		out.Dispatched = &dispRes
-		saved.State = store.RecoveryStateResumed
-		saved, _ = m.store.UpsertTaskRecovery(ctx, saved)
-		out.Recovery = saved
-	}
-	return out, nil
-}
-
-// TickRecovery executes due backoff retries, probes unavailable agents at low frequency,
-// and automatically resumes waiting tasks AT MOST ONCE when a candidate recovers.
-func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approvedAgents map[string]struct{}) (*RecoveryTickResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if strings.TrimSpace(iterationID) == "" {
-		return nil, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
-	}
-	if it, itErr := m.store.GetIteration(ctx, iterationID); itErr != nil {
-		if errors.Is(itErr, domain.ErrNotFound) {
-			return &RecoveryTickResult{}, nil
-		}
-		return nil, itErr
-	} else if it.Status != domain.IterationRunning {
-		return &RecoveryTickResult{}, nil
-	}
-	now := m.now()
-	nowMs := now.UnixMilli()
-	res := &RecoveryTickResult{}
-
-	candidates, err := m.candidatesForRole(ctx, iterationID, domain.RoleWorker)
-	if err != nil {
-		return nil, err
-	}
-	reviewerCandidates, _ := m.candidatesForRole(ctx, iterationID, domain.RoleReviewer)
-	allCandidates := make([]domain.RoleCandidate, 0, len(candidates)+len(reviewerCandidates))
-	seenCand := make(map[string]struct{}, len(candidates)+len(reviewerCandidates))
-	for _, c := range candidates {
-		if _, ok := seenCand[c.AgentID]; !ok {
-			seenCand[c.AgentID] = struct{}{}
-			allCandidates = append(allCandidates, c)
-		}
-	}
-	for _, c := range reviewerCandidates {
-		if _, ok := seenCand[c.AgentID]; !ok {
-			seenCand[c.AgentID] = struct{}{}
-			allCandidates = append(allCandidates, c)
-		}
-	}
-
-	// 1. Check unavailable agents whose cooldown or check interval has elapsed.
-	var earliestFutureCheck int64
-	probedUnavailable := make(map[string]bool)
-	for _, c := range allCandidates {
-		h, err := m.store.GetAgentHealth(ctx, c.AgentID)
-		if err != nil {
-			continue
-		}
-		if h.Status == string(roles.AgentAvailable) {
-			continue
-		}
-		due := (h.NextCheckAt > 0 && h.NextCheckAt <= nowMs) || (h.CooldownUntil > 0 && h.CooldownUntil <= nowMs)
-		if !due {
-			if earliestFutureCheck == 0 || (h.NextCheckAt > 0 && h.NextCheckAt < earliestFutureCheck) {
-				earliestFutureCheck = h.NextCheckAt
-			}
-			continue
-		}
-
-		// Prefer read-only health probe when wired (seam for future gateway agents.health).
-		if m.health != nil {
-			res.ProbeChecksRun++
-			obs, known, pErr := m.health.CheckAgent(ctx, c.AgentID)
-			if pErr == nil && known && obs.Available {
-				_, _ = m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{
-					AgentID:             c.AgentID,
-					Status:              string(roles.AgentAvailable),
-					Reason:              "probe_recovered",
-					CooldownUntil:       0,
-					NextCheckAt:         0,
-					CheckCount:          0,
-					ProbeInFlightTaskID: "",
-				})
-				res.RecoveredAgents = append(res.RecoveredAgents, c.AgentID)
-				continue
-			}
-			if pErr == nil && known && !obs.Available {
-				// Definitively unavailable according to live probe -> advance backoff interval.
-				probedUnavailable[c.AgentID] = true
-				nextCount := h.CheckCount + 1
-				nextCheck := now.Add(NextCheckInterval(m.policy, nextCount)).UnixMilli()
-				if obs.CooldownUntil > nextCheck {
-					nextCheck = obs.CooldownUntil
-				}
-				h.CheckCount = nextCount
-				h.NextCheckAt = nextCheck
-				if obs.Reason != "" {
-					h.Reason = obs.Reason
-				}
-				_, _ = m.store.UpsertAgentHealth(ctx, h)
-				if earliestFutureCheck == 0 || nextCheck < earliestFutureCheck {
-					earliestFutureCheck = nextCheck
-				}
-			}
-		}
-	}
-
-	// 2. Dispatch due transient backoff retries (per-task isolated; one failure does not stop others).
-	backoffList, err := m.store.ListTaskRecoveriesByState(ctx, iterationID, store.RecoveryStateBackoffWaiting)
-	if err != nil {
-		return nil, err
-	}
-	healthMap, err := m.loadAvailabilityMap(ctx)
-	if err != nil {
-		return nil, err
-	}
-	m.enrichAvailabilityWithProbe(ctx, allCandidates, healthMap)
-
-	candidatesForTask := func(taskID string) []domain.RoleCandidate {
-		if task, tErr := m.store.GetTask(ctx, iterationID, taskID); tErr == nil && task.Status == domain.TaskVerifying && len(reviewerCandidates) > 0 {
-			return reviewerCandidates
-		}
-		return candidates
-	}
-
-	for _, rec := range backoffList {
-		if rec.NextRetryAt > nowMs {
-			if earliestFutureCheck == 0 || rec.NextRetryAt < earliestFutureCheck {
-				earliestFutureCheck = rec.NextRetryAt
-			}
-			continue
-		}
-		taskCands := candidatesForTask(rec.TaskID)
-		sel, selErr := roles.SelectCandidate(taskCands, healthMap, approvedAgents)
-		if selErr != nil {
-			res.StillWaiting = append(res.StillWaiting, rec.TaskID)
-			continue
-		}
-		claimed, cErr := m.store.ClaimTaskRecoveryDispatch(
-			ctx, iterationID, rec.TaskID,
-			store.RecoveryStateBackoffWaiting, "", store.RecoveryStateResumed,
-		)
-		if cErr != nil || !claimed {
-			continue
-		}
-		if m.dispatcher != nil {
-			if _, dErr := m.dispatcher.Dispatch(ctx, DispatchRequest{
-				IterationID:     iterationID,
-				TaskID:          rec.TaskID,
-				Candidate:       sel.Candidate,
-				PreservedCwd:    rec.PreservedCwd,
-				WorktreeRelPath: rec.PreservedWorktreeRel,
-				OperationID:     fmt.Sprintf("iter-retry:%s:%s:a%d:r%d", iterationID, rec.TaskID, rec.LastAttemptNo, rec.RetryCount),
-				ResumeReason:    fmt.Sprintf("transient_retry_%d", rec.RetryCount),
-			}); dErr != nil {
-				res.DispatchFailures++
-				continue
-			}
-		}
-		res.RetriedTasks = append(res.RetriedTasks, rec.TaskID)
-	}
-
-	// 3. Resume tasks waiting for all-candidates-unavailable (strictly AT MOST ONCE via atomic ResumeToken claim).
-	waitingList, err := m.store.ListTaskRecoveriesByState(ctx, iterationID, store.RecoveryStateWaitingCandidates)
-	if err != nil {
-		return nil, err
-	}
-	for _, rec := range waitingList {
-		taskCands := candidatesForTask(rec.TaskID)
-		sel, selErr := roles.SelectCandidate(taskCands, healthMap, approvedAgents)
-		var chosen domain.RoleCandidate
-		usedCanary := false
-
-		if selErr == nil {
-			chosen = sel.Candidate
-		} else {
-			// Allow at most ONE canary task per cooldown-expired agent when either no probe is wired
-			// or the probe returned no definitive unavailability for that candidate.
-			canaryPool := make([]domain.RoleCandidate, 0, len(taskCands))
-			for _, c := range taskCands {
-				if !probedUnavailable[c.AgentID] {
-					canaryPool = append(canaryPool, c)
-				}
-			}
-			if len(canaryPool) == 0 {
-				res.StillWaiting = append(res.StillWaiting, rec.TaskID)
-				continue
-			}
-			cand, ok := m.tryClaimCanaryCandidate(ctx, canaryPool, approvedAgents, rec.TaskID, nowMs)
 			if !ok {
-				res.StillWaiting = append(res.StillWaiting, rec.TaskID)
-				continue
+				return d.res, nil // the agents are out: the tick asks again
 			}
-			chosen = cand
-			usedCanary = true
-			res.RecoveredAgents = append(res.RecoveredAgents, cand.AgentID)
+			cand = c
 		}
-
-		claimed, cErr := m.store.ClaimTaskRecoveryDispatch(
-			ctx, iterationID, rec.TaskID,
-			store.RecoveryStateWaitingCandidates, rec.ResumeToken, store.RecoveryStateResumed,
-		)
-		if cErr != nil || !claimed {
-			continue
+		started, after, err := m.start(ctx, d.res.Recovery, cand)
+		switch {
+		case errors.Is(err, ErrNotNow):
+			return d.res, nil
+		case err != nil:
+			return nil, err
+		case after != nil: // it did not start, and that was settled in turn
+			return after, nil
 		}
-
-		var snap SiteSnapshot
-		_ = json.Unmarshal([]byte(rec.SiteSnapshotJSON), &snap)
-		brief := FormatHandoffBrief(snap, rec.LastAgentID, chosen.AgentID, "candidate_recovered")
-
-		if m.dispatcher != nil {
-			if _, dErr := m.dispatcher.Dispatch(ctx, DispatchRequest{
-				IterationID:     iterationID,
-				TaskID:          rec.TaskID,
-				Candidate:       chosen,
-				PreservedCwd:    rec.PreservedCwd,
-				WorktreeRelPath: rec.PreservedWorktreeRel,
-				OperationID:     fmt.Sprintf("iter-resume:%s:%s:%s", iterationID, rec.TaskID, rec.ResumeToken),
-				HandoffBrief:    brief,
-				ResumeReason:    "candidate_recovered",
-			}); dErr != nil {
-				res.DispatchFailures++
-				continue
-			}
+		d.res.Dispatched, d.res.KeepSlot = started, d.res.Recovery.Stage == store.RecoveryStageWork
+		d.res.TaskStatus = domain.TaskRunning
+		if d.res.Recovery.Stage == store.RecoveryStageReview {
+			d.res.TaskStatus = domain.TaskVerifying
 		}
+		d.res.HandoffBrief = m.handoffBrief(d.res.Recovery, cand.AgentID)
+		d.res.Recovery.State = store.RecoveryStateResumed
 
-		_, _ = m.store.RecordRecoveryAudit(ctx, store.RecoveryAuditEntry{
-			ID:          fmt.Sprintf("resume:%s:%s:%s", iterationID, rec.TaskID, rec.ResumeToken),
-			IterationID: iterationID,
-			TaskID:      rec.TaskID,
-			AttemptNo:   rec.LastAttemptNo,
-			Action:      "resume_dispatched",
-			FromAgentID: rec.LastAgentID,
-			ToAgentID:   chosen.AgentID,
-			DetailJSON:  mustJSON(map[string]any{"canary": usedCanary, "resumeToken": rec.ResumeToken}),
-		})
-		res.ResumedTasks = append(res.ResumedTasks, rec.TaskID)
+	case d.escalate != nil:
+		out, err := m.escalate(ctx, *d.escalate)
+		if errors.Is(err, ErrNotNow) {
+			return d.res, nil // still `exhausted`: whoever finds the task failed asks again
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.res.KeepSlot = out.KeepSlot
+		if task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID); err == nil {
+			d.res.TaskStatus = task.Status
+		}
 	}
-
-	if len(res.StillWaiting) > 0 && earliestFutureCheck > nowMs {
-		res.NextCheckAt = earliestFutureCheck
-		m.scheduleTriggerBestEffort(ctx, fmt.Sprintf("recovery:check:%s", iterationID), time.UnixMilli(earliestFutureCheck), map[string]any{
-			"kind":        "recovery_check",
-			"iterationId": iterationID,
-		})
-	}
-	return res, nil
+	return d.res, nil
 }
 
-// RecordAgentHealth updates an agent's persisted availability state (from external/gateway signals).
-func (m *Manager) RecordAgentHealth(ctx context.Context, obs HealthObservation) (store.AgentHealthRecord, error) {
+// start does rec's stage again with cand. after is set when that failed at once and was settled as a failure of its own.
+func (m *Manager) start(ctx context.Context, rec store.TaskRecoveryRecord, cand domain.RoleCandidate) (started *DispatchResult, after *HandleFailureResult, err error) {
+	if m.dispatcher == nil {
+		return nil, nil, ErrNotNow
+	}
+	key := rec.IterationID + "/" + rec.TaskID
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	_, busy := m.starting[key]
+	if !busy {
+		m.starting[key] = struct{}{}
+	}
+	m.mu.Unlock()
+	if busy {
+		return nil, nil, ErrNotNow
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.starting, key)
+		m.mu.Unlock()
+	}()
 
-	if strings.TrimSpace(obs.AgentID) == "" {
-		return store.AgentHealthRecord{}, fmt.Errorf("%w: agentId is required", ErrInvalidInput)
-	}
-	status := obs.Status
-	if obs.Available {
-		status = string(roles.AgentAvailable)
-	} else if status == "" {
-		status = string(roles.AgentUnavailable)
-	}
-	rec := store.AgentHealthRecord{
-		AgentID:       obs.AgentID,
-		Status:        status,
-		Reason:        obs.Reason,
-		CooldownUntil: obs.CooldownUntil,
-	}
-	if !obs.Available {
-		now := m.now()
-		if rec.CooldownUntil <= now.UnixMilli() {
-			rec.CooldownUntil = now.Add(m.policy.UnavailableCooldownDefault).UnixMilli()
-		}
-		rec.NextCheckAt = rec.CooldownUntil
-	}
-	return m.store.UpsertAgentHealth(ctx, rec)
-}
-
-// RecordAgentSuccess marks an agent available and clears any active canary probe lock.
-func (m *Manager) RecordAgentSuccess(ctx context.Context, agentID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if strings.TrimSpace(agentID) == "" {
-		return nil
-	}
-	_, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{
-		AgentID:             agentID,
-		Status:              string(roles.AgentAvailable),
-		Reason:              "turn_succeeded",
-		CooldownUntil:       0,
-		NextCheckAt:         0,
-		CheckCount:          0,
-		ProbeInFlightTaskID: "",
+	out, dErr := m.dispatcher.Dispatch(ctx, DispatchRequest{
+		IterationID:     rec.IterationID,
+		TaskID:          rec.TaskID,
+		Stage:           rec.Stage,
+		Candidate:       cand,
+		PreservedCwd:    rec.PreservedCwd,
+		WorktreeRelPath: rec.PreservedWorktreeRel,
+		OperationID: fmt.Sprintf("iter-next:%s:%s:%s:%d.%d.%d",
+			rec.IterationID, rec.TaskID, rec.Stage, rec.LastAttemptNo, rec.HandoffCount, rec.RetryCount),
+		HandoffBrief: m.handoffBrief(rec, cand.AgentID),
+		ResumeReason: resumeReason(rec, cand.AgentID),
 	})
-	return err
+	if dErr != nil {
+		if errors.Is(dErr, ErrNotNow) || ctx.Err() != nil {
+			return nil, nil, ErrNotNow
+		}
+		m.mu.Lock()
+		delete(m.starting, key)
+		m.mu.Unlock()
+		after, err := m.HandleFailure(ctx, HandleFailureRequest{
+			IterationID: rec.IterationID, TaskID: rec.TaskID, AgentID: cand.AgentID, Stage: rec.Stage,
+			Role: roleOf(rec.Stage), Signal: SignalFromError(dErr), Actor: "recovery",
+		})
+		return nil, after, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// The new try may have ended already; then the record is about that one.
+	if cur, gErr := m.store.GetTaskRecovery(ctx, rec.IterationID, rec.TaskID); gErr == nil && cur.Version == rec.Version {
+		cur.State, cur.NextRetryAt, cur.ResumeToken = store.RecoveryStateResumed, 0, ""
+		if cur, err = m.store.UpsertTaskRecovery(ctx, cur); err != nil {
+			return nil, nil, err
+		}
+		m.auditLocked(ctx, cur, "resume_dispatched", cand.AgentID, map[string]any{"from": rec.State, "attemptNo": out.AttemptNo})
+	}
+	return &out, nil, nil
 }
 
-// HandleTriggerFired routes gateway trigger.fired events with key prefix "recovery:" to TickRecovery.
-func (m *Manager) HandleTriggerFired(ctx context.Context, data gatewayplugin.TriggerFiredEventData) (*RecoveryTickResult, error) {
-	iterID, _ := data.Payload["iterationId"].(string)
-	if strings.TrimSpace(iterID) == "" {
-		return nil, fmt.Errorf("%w: recovery trigger missing iterationId", ErrInvalidInput)
+func (m *Manager) escalate(ctx context.Context, e Escalation) (EscalationResult, error) {
+	if m.escalator != nil {
+		return m.escalator.Escalate(ctx, e)
 	}
-	return m.TickRecovery(ctx, iterID, nil)
+	// No rework wired: the person is all there is.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	task, err := m.store.GetTask(ctx, e.IterationID, e.TaskID)
+	if err != nil {
+		return EscalationResult{}, err
+	}
+	rec, err := m.store.GetTaskRecovery(ctx, e.IterationID, e.TaskID)
+	if err != nil {
+		return EscalationResult{}, err
+	}
+	m.setTaskLocked(ctx, task, domain.TaskBlocked, e.Code, rec, "recovery")
+	return EscalationResult{}, nil
+}
+
+func (m *Manager) escalation(rec store.TaskRecoveryRecord, to Last, code string) Escalation {
+	class := FailureClass(rec.FailureClass)
+	e := Escalation{
+		IterationID: rec.IterationID, TaskID: rec.TaskID, Stage: rec.Stage, AttemptNo: rec.LastAttemptNo,
+		To: to, Class: class, Code: code, Detail: rec.LastError,
+	}
+	if e.Code == "" {
+		e.Code = "waiting_human_failed"
+		switch {
+		case class == ClassEnvironment:
+			e.Code = "waiting_human_environment"
+		case class == ClassPermission && rec.Stage != store.RecoveryStageLand:
+			e.Code = rec.FailureReason
+		case rec.Stage == store.RecoveryStageReview && class == ClassCancelled:
+			e.Code = "waiting_human_review_stopped"
+		case rec.Stage == store.RecoveryStageReview:
+			e.Code = "waiting_human_review_failed"
+		case rec.Stage == store.RecoveryStageLand:
+			e.Code = "waiting_human_landing_failed"
+		}
+	}
+	e.Reason = reasonInWords(e)
+	return e
+}
+
+func reasonInWords(e Escalation) string {
+	what := map[store.RecoveryStage]string{
+		store.RecoveryStageWork: "The work", store.RecoveryStageReview: "The verification", store.RecoveryStageLand: "The merge",
+	}[e.Stage]
+	why := map[FailureClass]string{
+		ClassTransient:      "keeps failing on the network or a service",
+		ClassAgentError:     "keeps ending in an error, with every agent that may do it",
+		ClassSessionBroken:  "cannot go on in a session, not in a new one either",
+		ClassNoResult:       "ended without anything being handed in, reminders included",
+		ClassTaskFailed:     "was reported as not possible by the agent itself",
+		ClassEnvironment:    "cannot go on until something on the machine is put right; no agent can do that",
+		ClassPermission:     "needs something that was not allowed",
+		ClassCancelled:      "was stopped",
+		ClassNotAuthorized:  "needs something outside what this iteration was allowed",
+		ClassUnknownOutcome: "may or may not have had an effect outside",
+	}[e.Class]
+	if why == "" {
+		why = "failed"
+	}
+	s := what + " " + why + "."
+	if d := strings.TrimSpace(e.Detail); d != "" {
+		s += " " + d
+	}
+	return s
+}
+
+// settleUnknownLocked writes down what looking into an uncertain step found. done is false when it did not happen and
+// may be done again.
+func (m *Manager) settleUnknownLocked(
+	ctx context.Context, task domain.Task, rec *store.TaskRecoveryRecord, req HandleFailureRequest, looked ReconcileResult, res *HandleFailureResult,
+) (done bool, err error) {
+	action := ""
+	switch {
+	case looked.Verdict == VerdictSucceeded:
+		rec.State, res.Action, action = store.RecoveryStateNormal, "reconciled_succeeded", "reconcile_succeeded"
+	case looked.Verdict == VerdictStillRunning:
+		rec.State, res.Action = store.RecoveryStateReconciling, "still_running"
+	case looked.Verdict == VerdictNeedsHuman || !looked.SafeToRetry:
+		rec.State, res.Action, action = store.RecoveryStateWaitingHumanReconcile, "escalated_human_reconcile", "reconcile_escalated"
+	default:
+		return false, nil
+	}
+	saved, err := m.store.UpsertTaskRecovery(ctx, *rec)
+	if err != nil {
+		return false, err
+	}
+	res.Recovery = saved
+	if saved.State == store.RecoveryStateWaitingHumanReconcile {
+		res.TaskStatus = m.setTaskLocked(ctx, task, domain.TaskBlocked, "unknown_external_outcome_needs_human", saved, req.Actor)
+	}
+	if action != "" {
+		m.auditLocked(ctx, saved, action, "", looked)
+	}
+	return true, nil
+}
+
+// waitLocked puts the task where it waits for its stage to be done again. What was already done of the job stays.
+func (m *Manager) waitLocked(ctx context.Context, task domain.Task, rec store.TaskRecoveryRecord, reason, actor string) domain.TaskStatus {
+	status := domain.TaskQueued
+	switch rec.Stage {
+	case store.RecoveryStageReview:
+		status = domain.TaskVerifying
+	case store.RecoveryStageLand:
+		status = domain.TaskPendingAccept
+	}
+	return m.setTaskLocked(ctx, task, status, reason, rec, actor)
+}
+
+func (m *Manager) setTaskLocked(ctx context.Context, task domain.Task, status domain.TaskStatus, reason string, rec store.TaskRecoveryRecord, actor string) domain.TaskStatus {
+	if task.Status == status && task.WaitReason == reason {
+		return status
+	}
+	updated, err := m.store.UpdateTaskStatus(ctx, task.IterationID, task.ID, task.Version, status, reason,
+		fmt.Sprintf("evt-recovery:%s:%s:%s:%d", task.IterationID, task.ID, reason, rec.Version), actor)
+	if err != nil {
+		return task.Status
+	}
+	return updated.Status
+}
+
+func (m *Manager) auditLocked(ctx context.Context, rec store.TaskRecoveryRecord, action, to string, detail any) {
+	_, _ = m.store.RecordRecoveryAudit(ctx, store.RecoveryAuditEntry{
+		ID:          fmt.Sprintf("%s:%s:%s:%s%d:v%d", action, rec.IterationID, rec.TaskID, rec.Stage, rec.LastAttemptNo, rec.Version),
+		IterationID: rec.IterationID,
+		TaskID:      rec.TaskID,
+		AttemptNo:   rec.LastAttemptNo,
+		Action:      action,
+		FromAgentID: rec.LastAgentID,
+		ToAgentID:   to,
+		DetailJSON:  mustJSON(detail),
+	})
+}
+
+// PersonGoesOn drops what recovery had planned for a task, because the person has it done again. Agents that rest are
+// asked again at once: the person may just have signed one in. Only a quota comes back by itself. reviewOnly says that the work itself is done and
+// only its verification failed.
+func (m *Manager) PersonGoesOn(ctx context.Context, iterationID, taskID string) (reviewOnly bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, err := m.store.GetTaskRecovery(ctx, iterationID, taskID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	reviewOnly = rec.Stage == store.RecoveryStageReview && (rec.State == store.RecoveryStateExhausted || rec.State.Waits())
+	all, err := m.store.ListAgentHealth(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, h := range all {
+		if h.Status == string(roles.AgentUnavailable) {
+			if _, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{AgentID: h.AgentID, Status: string(roles.AgentAvailable), Reason: "asked_again_by_person"}); err != nil {
+				return false, err
+			}
+		}
+	}
+	rec.State, rec.NextRetryAt, rec.ResumeToken = store.RecoveryStateNormal, 0, ""
+	rec.RetryCount, rec.HandoffCount, rec.TriedAgentsJSON = 0, 0, "[]"
+	_, err = m.store.UpsertTaskRecovery(ctx, rec)
+	return reviewOnly, err
+}
+
+func (m *Manager) handoffBrief(rec store.TaskRecoveryRecord, to string) string {
+	if rec.Stage != store.RecoveryStageWork {
+		return ""
+	}
+	var snap SiteSnapshot
+	_ = json.Unmarshal([]byte(rec.SiteSnapshotJSON), &snap)
+	return FormatHandoffBrief(snap, rec.LastAgentID, to, rec.FailureReason)
+}
+
+func resumeReason(rec store.TaskRecoveryRecord, to string) string {
+	switch {
+	case rec.State == store.RecoveryStateWaitingAuthorization:
+		return "authorized_again"
+	case to != rec.LastAgentID:
+		return fmt.Sprintf("handoff_from_%s:%s", rec.LastAgentID, rec.FailureReason)
+	case rec.State == store.RecoveryStateWaitingCandidates:
+		return "candidate_recovered"
+	}
+	return fmt.Sprintf("retry_%d:%s", rec.RetryCount, rec.FailureReason)
 }
 
 func (m *Manager) loadOrInitTaskRecovery(ctx context.Context, iterationID, taskID string) (store.TaskRecoveryRecord, error) {
 	rec, err := m.store.GetTaskRecovery(ctx, iterationID, taskID)
-	if err == nil {
-		return rec, nil
+	if errors.Is(err, domain.ErrNotFound) {
+		return store.TaskRecoveryRecord{IterationID: iterationID, TaskID: taskID, State: store.RecoveryStateNormal}, nil
 	}
-	if !errors.Is(err, domain.ErrNotFound) {
-		return store.TaskRecoveryRecord{}, err
-	}
-	return store.TaskRecoveryRecord{
-		IterationID: iterationID,
-		TaskID:      taskID,
-		State:       store.RecoveryStateNormal,
-		MaxRetries:  m.policy.MaxTransientRetries,
-	}, nil
-}
-
-func (m *Manager) candidatesForRole(ctx context.Context, iterationID string, role domain.RoleName) ([]domain.RoleCandidate, error) {
-	all, err := m.store.ListRoleCandidates(ctx, iterationID)
-	if err != nil {
-		return nil, err
-	}
-	var out []domain.RoleCandidate
-	for _, c := range all {
-		if c.Role == role {
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
-func (m *Manager) loadAvailabilityMap(ctx context.Context) (map[string]roles.AgentAvailability, error) {
-	list, err := m.store.ListAgentHealth(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]roles.AgentAvailability, len(list))
-	for _, h := range list {
-		out[h.AgentID] = roles.AgentAvailability{
-			Status: roles.AgentStatus(h.Status),
-			Reason: h.Reason,
-		}
-	}
-	return out, nil
-}
-
-// enrichAvailabilityWithProbe proactively checks candidates via HealthProbe so offline hosts
-// or low-quota agents are skipped before handoff or resume; unknown readings stay available.
-func (m *Manager) enrichAvailabilityWithProbe(
-	ctx context.Context,
-	candidates []domain.RoleCandidate,
-	healthMap map[string]roles.AgentAvailability,
-) {
-	if m.health == nil {
-		return
-	}
-	for _, c := range candidates {
-		if cur, ok := healthMap[c.AgentID]; ok && (cur.Status == roles.AgentUnavailable || cur.Status == roles.AgentQuotaExhausted) {
-			continue
-		}
-		obs, known, err := m.health.CheckAgent(ctx, c.AgentID)
-		if err != nil || !known || obs.Available {
-			continue
-		}
-		st := roles.AgentStatus(obs.Status)
-		if st == "" || st == roles.AgentAvailable {
-			st = roles.AgentUnavailable
-		}
-		healthMap[c.AgentID] = roles.AgentAvailability{
-			Status: st,
-			Reason: obs.Reason,
-		}
-	}
-}
-
-func (m *Manager) earliestCandidateCheckMs(ctx context.Context, candidates []domain.RoleCandidate, fallbackMs int64) int64 {
-	best := fallbackMs
-	for _, c := range candidates {
-		h, err := m.store.GetAgentHealth(ctx, c.AgentID)
-		if err != nil {
-			continue
-		}
-		if h.NextCheckAt > 0 && (best == 0 || h.NextCheckAt < best) {
-			best = h.NextCheckAt
-		}
-	}
-	return best
-}
-
-func (m *Manager) tryClaimCanaryCandidate(
-	ctx context.Context,
-	candidates []domain.RoleCandidate,
-	approvedAgents map[string]struct{},
-	taskID string,
-	nowMs int64,
-) (domain.RoleCandidate, bool) {
-	for _, c := range candidates {
-		if approvedAgents != nil {
-			if _, ok := approvedAgents[c.AgentID]; !ok {
-				continue
-			}
-		}
-		claimed, err := m.store.ClaimAgentProbeLock(ctx, c.AgentID, taskID, nowMs)
-		if err == nil && claimed {
-			return c, true
-		}
-	}
-	return domain.RoleCandidate{}, false
+	return rec, err
 }
 
 func (m *Manager) scheduleTriggerBestEffort(ctx context.Context, key string, at time.Time, payload map[string]any) {
-	if m.triggers == nil {
-		return
+	if m.triggers != nil {
+		_ = m.triggers.ScheduleAt(ctx, key, at, payload)
 	}
-	_ = m.triggers.ScheduleAt(ctx, key, at, payload)
+}
+
+func roleOf(stage store.RecoveryStage) domain.RoleName {
+	if stage == store.RecoveryStageReview {
+		return domain.RoleReviewer
+	}
+	return domain.RoleWorker
+}
+
+func triedAgents(rec store.TaskRecoveryRecord) []string {
+	var out []string
+	_ = json.Unmarshal([]byte(rec.TriedAgentsJSON), &out)
+	return slices.DeleteFunc(out, func(s string) bool { return s == "" })
 }
 
 func applySnapshotToRecord(rec *store.TaskRecoveryRecord, snap SiteSnapshot) {

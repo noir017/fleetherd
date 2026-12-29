@@ -105,8 +105,9 @@ func (a *App) LifecycleManager() (*lifecycle.Manager, error) {
 	if memMgr, mErr := a.MemoryManager(); mErr == nil {
 		deps.Memory = memMgr
 	}
-	if schedMgr, sErr := a.SchedulerManager(); sErr == nil {
-		deps.Scheduler = schedMgr
+	deps.Scheduler = nudgeWaker{a}
+	if opener, oErr := a.SessionOpener(); oErr == nil {
+		deps.Brief, deps.Authorized = opener.Brief, opener.Allowed
 	}
 	mgr := lifecycle.NewManager(deps)
 	stored := a.setService("c5b.lifecycle", mgr).(*lifecycle.Manager)
