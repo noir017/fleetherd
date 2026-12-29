@@ -492,55 +492,48 @@ func extractManagerReason(pm map[string]any) string {
 	return ""
 }
 
-// ListRetrospectiveReports reads retrospective reports from C9c's retrospective_runs table if it exists.
+// ListRetrospectiveReports reads retrospective reports via C9c's store.ListRetrospectiveRuns.
 func (s *Store) ListRetrospectiveReports(ctx context.Context, iterationID string, limit int) ([]RetrospectiveReportRow, error) {
-	var tableName string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'retrospective_runs'`).Scan(&tableName)
-	if errors.Is(err, sql.ErrNoRows) {
-		return []RetrospectiveReportRow{}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("check retrospective_runs table: %w", err)
-	}
-
 	if limit <= 0 {
 		limit = 50
 	}
 	if limit > 200 {
 		limit = 200
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT iteration_id, run_no, state, trigger_reasons_json, agent_id, model,
-		       topic_id, report_markdown, report_json, plan_version_no, plan_status,
-		       escalation_reasons_json, error_message, input_tokens, output_tokens,
-		       total_tokens, started_at, finished_at
-		FROM retrospective_runs
-		WHERE iteration_id = ?
-		ORDER BY run_no DESC
-		LIMIT ?`, iterationID, limit)
+	runs, err := s.ListRetrospectiveRuns(ctx, iterationID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list retrospective runs: %w", err)
 	}
-	defer rows.Close()
 
-	out := make([]RetrospectiveReportRow, 0)
-	for rows.Next() {
-		var r RetrospectiveReportRow
-		var triggerJSON, escJSON string
-		if err := rows.Scan(
-			&r.IterationID, &r.RunNo, &r.State, &triggerJSON, &r.AgentID, &r.Model,
-			&r.TopicID, &r.ReportMarkdown, &r.ReportJSON, &r.PlanVersionNo, &r.PlanStatus,
-			&escJSON, &r.ErrorMessage, &r.InputTokens, &r.OutputTokens,
-			&r.TotalTokens, &r.StartedAt, &r.FinishedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan retrospective run: %w", err)
+	out := make([]RetrospectiveReportRow, 0, len(runs))
+	for _, run := range runs {
+		row := RetrospectiveReportRow{
+			IterationID:    run.IterationID,
+			RunNo:          run.RunNo,
+			State:          string(run.State),
+			AgentID:        run.AgentID,
+			Model:          run.Model,
+			TopicID:        run.TopicID,
+			ReportMarkdown: run.ReportMarkdown,
+			ReportJSON:     run.ReportJSON,
+			PlanVersionNo:  run.PlanVersionNo,
+			PlanStatus:     run.PlanStatus,
+			ErrorMessage:   run.ErrorMessage,
+			InputTokens:    run.InputTokens,
+			OutputTokens:   run.OutputTokens,
+			TotalTokens:    run.TotalTokens,
+			StartedAt:      run.StartedAt,
+			FinishedAt:     run.FinishedAt,
 		}
-		_ = json.Unmarshal([]byte(triggerJSON), &r.TriggerReasons)
-		_ = json.Unmarshal([]byte(escJSON), &r.EscalationReasons)
-		out = append(out, r)
+		if run.TriggerReasonsJSON != "" {
+			_ = json.Unmarshal([]byte(run.TriggerReasonsJSON), &row.TriggerReasons)
+		}
+		if run.EscalationReasonsJSON != "" {
+			_ = json.Unmarshal([]byte(run.EscalationReasonsJSON), &row.EscalationReasons)
+		}
+		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ListPendingDecisions aggregates all items waiting for human decisions across all non-terminated iterations.

@@ -260,17 +260,48 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
         1550,
         nowMs - 60_000,
       );
+      db.prepare(
+        `INSERT INTO retrospective_runs (
+           iteration_id, run_no, operation_id, state, trigger_reasons_json,
+           topic_id, agent_id, model, report_json, report_markdown,
+           plan_status, input_tokens, output_tokens, total_tokens, started_at, finished_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        'iter-hist-1',
+        1,
+        'op-retro-e2e-1',
+        'completed',
+        JSON.stringify(['completed_count', 'human']),
+        'web:main/topic-retro-1',
+        'manager',
+        'mock-model',
+        JSON.stringify({ summary: 'Completed API work smoothly' }),
+        '### 做成什么\n- 完成核心接口\n\n### 下一步\n- 推进集成测试',
+        'none',
+        1100,
+        550,
+        1650,
+        nowMs - 30_000,
+        nowMs - 10_000,
+      );
     } finally {
       db.close();
     }
 
     const { callView } = await openIterationsView(h);
 
-    // History timeline & manager calls
+    // History timeline, manager calls & C9c retrospective reports
     const hist = await callView<{
       events: Array<{ kind: string; taskId: string; actor: string; topicId?: string }>;
       managerCalls: Array<{ reason: string; totalTokens: number }>;
-      retrospectives: unknown[];
+      retrospectives: Array<{
+        runNo: number;
+        state: string;
+        topicId?: string;
+        triggerReasons: string[];
+        reportMarkdown: string;
+        totalTokens: number;
+      }>;
     }>('ui.iteration.history.list', {
       iterationId: 'iter-hist-1',
       taskId: 'T1',
@@ -280,7 +311,12 @@ describe('Iteration D2c memory, history, grants, and decisions inbox', () => {
     expect(hist.events[0]?.topicId).toBe('web:main/topic-t1');
     expect(hist.managerCalls.length).toBe(1);
     expect(hist.managerCalls[0]?.totalTokens).toBe(1550);
-    expect(Array.isArray(hist.retrospectives)).toBe(true);
+    expect(hist.retrospectives.length).toBe(1);
+    expect(hist.retrospectives[0]?.runNo).toBe(1);
+    expect(hist.retrospectives[0]?.topicId).toBe('web:main/topic-retro-1');
+    expect(hist.retrospectives[0]?.triggerReasons).toEqual(['completed_count', 'human']);
+    expect(hist.retrospectives[0]?.reportMarkdown).toContain('完成核心接口');
+    expect(hist.retrospectives[0]?.totalTokens).toBe(1650);
 
     // Grants: startup scope grant visible, then revocable
     const grantsBefore = await callView<{

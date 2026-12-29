@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -240,7 +241,33 @@ func TestD2cHistoryAndOptionalRetrospective(t *testing.T) {
 		t.Fatalf("AppendEvent: %v", err)
 	}
 
-	// Without retrospective_runs table, history still succeeds with empty retrospectives.
+	// Seed a real C9c retrospective run and verify history reads it directly.
+	createdRun, _, err := st.CreateRetrospectiveRun(ctx, store.RetrospectiveRun{
+		IterationID:        "iter-hist",
+		OperationID:        "op-retro-1",
+		State:              store.RetroRunRunning,
+		TriggerReasonsJSON: `["completed_count","human"]`,
+		TopicID:            "web:main/retro001",
+		AgentID:            "claude",
+		Model:              "claude-sonnet",
+		StartedAt:          now + 2000,
+	})
+	if err != nil {
+		t.Fatalf("CreateRetrospectiveRun: %v", err)
+	}
+	if _, err := st.CompleteRetrospectiveRun(ctx, store.CompleteRetrospectiveInput{
+		IterationID:    "iter-hist",
+		RunNo:          createdRun.RunNo,
+		ReportMarkdown: "### 做成什么\n- 完成 API 构建\n\n### 下一步\n- 补齐集成测试",
+		ReportJSON:     `{"summary":"API 已完成"}`,
+		PlanStatus:     "none",
+		InputTokens:    1200,
+		OutputTokens:   450,
+		TotalTokens:    1650,
+	}); err != nil {
+		t.Fatalf("CompleteRetrospectiveRun: %v", err)
+	}
+
 	res, err := a.handleUIIterationHistoryList(ctx, humanViewReq("ui.iteration.history.list", map[string]any{
 		"iterationId": "iter-hist",
 		"taskId":      "T-1",
@@ -254,8 +281,14 @@ func TestD2cHistoryAndOptionalRetrospective(t *testing.T) {
 		t.Fatalf("expected event with topicId web:main/work0001, got %+v", evs)
 	}
 	retros := m["retrospectives"].([]store.RetrospectiveReportRow)
-	if len(retros) != 0 {
-		t.Fatalf("expected 0 retrospectives before C9c table exists, got %d", len(retros))
+	if len(retros) != 1 {
+		t.Fatalf("expected 1 retrospective report from C9c store, got %d", len(retros))
+	}
+	if retros[0].RunNo != createdRun.RunNo || retros[0].TopicID != "web:main/retro001" || retros[0].TotalTokens != 1650 || len(retros[0].TriggerReasons) != 2 {
+		t.Fatalf("unexpected retrospective report row: %+v", retros[0])
+	}
+	if !strings.Contains(retros[0].ReportMarkdown, "完成 API 构建") {
+		t.Fatalf("expected reportMarkdown content, got %q", retros[0].ReportMarkdown)
 	}
 }
 
