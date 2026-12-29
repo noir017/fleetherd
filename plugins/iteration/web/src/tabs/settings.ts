@@ -11,7 +11,13 @@ import {
 } from '../core/d2a-create-helpers.js';
 import { registerTab } from '../core/registry.js';
 import { isZhLocale, withLocale } from '../core/i18n.js';
-import { OPTION_VALUES, planReviewLabelKey } from '../core/options.js';
+import {
+  acceptanceLabelKey,
+  normalizeAcceptanceMode,
+  OPTION_VALUES,
+  planReviewLabelKey,
+  verificationLabelKey,
+} from '../core/options.js';
 import type { TabContext, TabHandle } from '../core/types.js';
 
 interface RoleCandidate {
@@ -33,6 +39,18 @@ interface SettingsGetResponse {
   readonly verificationMode: string;
   readonly acceptanceMode: string;
   readonly planReviewMode: string;
+  readonly commands?: {
+    readonly prepare?: readonly string[];
+    readonly check?: readonly string[];
+    readonly post?: readonly string[];
+  };
+  readonly scopeBaseline?: {
+    readonly commands?: {
+      readonly prepare?: readonly string[];
+      readonly check?: readonly string[];
+      readonly post?: readonly string[];
+    };
+  };
   readonly roles: {
     readonly worker: readonly RoleCandidate[];
     readonly reviewer: readonly RoleCandidate[];
@@ -109,6 +127,9 @@ registerTab({
     let verificationMode = 'all';
     let acceptanceMode = 'on_demand';
     let planReviewMode = 'first_review';
+    let prepareCommandsText = '';
+    let checkCommandsText = '';
+    let postCommandsText = '';
     let workerDailyTokenLimit = 0;
     let managerDailyTokenLimit = 0;
     let roles: { worker: RoleCandidate[]; reviewer: RoleCandidate[]; manager: RoleCandidate[] } = {
@@ -126,6 +147,12 @@ registerTab({
     root.className = 'd2a-settings-stack';
     ctx.container.replaceChildren(root);
 
+    const splitCmdLines = (raw: string): string[] =>
+      raw
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
     const buildPayload = () => ({
       iterationId: currentCtx.iterationId,
       template,
@@ -139,6 +166,11 @@ registerTab({
       verificationMode,
       acceptanceMode,
       planReviewMode,
+      commands: {
+        prepare: splitCmdLines(prepareCommandsText),
+        check: splitCmdLines(checkCommandsText),
+        post: splitCmdLines(postCommandsText),
+      },
       roles,
       workerDailyTokenLimit,
       managerDailyTokenLimit,
@@ -337,6 +369,40 @@ registerTab({
                 />
               </label>
               <label class="iter-field">
+                <span class="iter-field-label">${t('create.fieldVerification')}</span>
+                <select
+                  class="iter-select"
+                  name="verificationMode"
+                  data-testid="settings-verification-mode"
+                  .value=${verificationMode}
+                  @change=${(e: Event) => {
+                    verificationMode = (e.target as HTMLSelectElement).value;
+                    schedulePreview(true);
+                  }}
+                >
+                  ${OPTION_VALUES.verificationMode.map(
+                    (v) => html`<option value=${v}>${t(verificationLabelKey(v))}</option>`,
+                  )}
+                </select>
+              </label>
+              <label class="iter-field">
+                <span class="iter-field-label">${t('create.fieldAcceptance')}</span>
+                <select
+                  class="iter-select"
+                  name="acceptanceMode"
+                  data-testid="settings-acceptance-mode"
+                  .value=${acceptanceMode}
+                  @change=${(e: Event) => {
+                    acceptanceMode = (e.target as HTMLSelectElement).value;
+                    schedulePreview(true);
+                  }}
+                >
+                  ${OPTION_VALUES.acceptanceMode.map(
+                    (v) => html`<option value=${v}>${t(acceptanceLabelKey(v))}</option>`,
+                  )}
+                </select>
+              </label>
+              <label class="iter-field">
                 <span class="iter-field-label">${t('create.fieldPlanReview')}</span>
                 <select
                   class="iter-select"
@@ -419,6 +485,55 @@ registerTab({
           })}
 
           <section class="fh-card iter-create-section">
+            <h3 class="iter-create-section-title">${t('d2a.settingsCommandsTitle')}</h3>
+            <p class="d2a-field-hint">${t('d2a.settingsCommandsReauthNote')}</p>
+            <div class="iter-field-grid">
+              <label class="iter-field iter-field--full">
+                <span class="iter-field-label">${t('create.fieldPrepareCmds')}</span>
+                <textarea
+                  class="iter-textarea iter-textarea--compact"
+                  name="prepareCommands"
+                  data-testid="settings-prepare-commands"
+                  placeholder=${t('create.placeholderCmds')}
+                  .value=${prepareCommandsText}
+                  @input=${(e: Event) => {
+                    prepareCommandsText = (e.target as HTMLTextAreaElement).value;
+                    schedulePreview(false);
+                  }}
+                ></textarea>
+              </label>
+              <label class="iter-field iter-field--full">
+                <span class="iter-field-label">${t('create.fieldCheckCmds')}</span>
+                <textarea
+                  class="iter-textarea iter-textarea--compact"
+                  name="checkCommands"
+                  data-testid="settings-check-commands"
+                  placeholder=${t('create.placeholderCmds')}
+                  .value=${checkCommandsText}
+                  @input=${(e: Event) => {
+                    checkCommandsText = (e.target as HTMLTextAreaElement).value;
+                    schedulePreview(false);
+                  }}
+                ></textarea>
+              </label>
+              <label class="iter-field iter-field--full">
+                <span class="iter-field-label">${t('create.fieldPostCmds')}</span>
+                <textarea
+                  class="iter-textarea iter-textarea--compact"
+                  name="postCommands"
+                  data-testid="settings-post-commands"
+                  placeholder=${t('create.placeholderCmds')}
+                  .value=${postCommandsText}
+                  @input=${(e: Event) => {
+                    postCommandsText = (e.target as HTMLTextAreaElement).value;
+                    schedulePreview(false);
+                  }}
+                ></textarea>
+              </label>
+            </div>
+          </section>
+
+          <section class="fh-card iter-create-section">
             <h3 class="iter-create-section-title">${t('create.sectionRoles')}</h3>
             <div class="d2a-composable-grid">
               ${renderRoleList('worker', 'create.roleWorker')}
@@ -480,8 +595,12 @@ registerTab({
         targetBranch = res.targetBranch || 'main';
         maxConcurrency = res.maxConcurrency || 2;
         verificationMode = res.verificationMode || 'all';
-        acceptanceMode = res.acceptanceMode || 'on_demand';
+        acceptanceMode = normalizeAcceptanceMode(res.acceptanceMode);
         planReviewMode = res.planReviewMode || 'first_review';
+        const cmds = res.commands ?? res.scopeBaseline?.commands;
+        prepareCommandsText = (cmds?.prepare ?? []).join('\n');
+        checkCommandsText = (cmds?.check ?? []).join('\n');
+        postCommandsText = (cmds?.post ?? []).join('\n');
         workerDailyTokenLimit = res.workerDailyTokenLimit || 0;
         managerDailyTokenLimit = res.managerDailyTokenLimit || 0;
         roles = {
