@@ -1,6 +1,10 @@
 package recovery
 
-import "github.com/noir017/fleetherd/plugins/iteration/internal/store"
+import (
+	"sort"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
 
 // Last is where a failure ends up when nobody is left to try again.
 type Last string
@@ -79,4 +83,14 @@ func PlanFor(stage store.RecoveryStage, class FailureClass) Plan {
 		}
 	}
 	return p
+}
+
+// AllFailureClasses returns every FailureClass defined in the plans table, sorted by name.
+func AllFailureClasses() []FailureClass {
+	out := make([]FailureClass, 0, len(plans))
+	for class := range plans {
+		out = append(out, class)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }

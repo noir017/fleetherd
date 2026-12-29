@@ -60,6 +60,11 @@ type WorktreeReclaimer interface {
 	Reclaim(ctx context.Context, in worktree.ReclaimInput) (store.TaskWorktree, error)
 }
 
+// MergeWorktreeCleaner abstracts C4d temporary merge worktree cleanup on terminate/delete.
+type MergeWorktreeCleaner interface {
+	CleanupIterationMergeWorktrees(ctx context.Context, iterationID string) int
+}
+
 // MemoryPurger abstracts C9b iteration memory purging on delete.
 type MemoryPurger interface {
 	PurgeIteration(ctx context.Context, req itermemory.PurgeIterationRequest) (*memory.PurgeSpaceResult, error)
@@ -77,6 +82,7 @@ type Dependencies struct {
 	Grants    GrantsClient
 	Cards     CardsClient
 	Worktrees WorktreeReclaimer
+	Landing   MergeWorktreeCleaner
 	Memory    MemoryPurger
 	Scheduler SchedulerWaker
 	// Brief returns what the session under a topic key was asked to do, "" when that is not known.

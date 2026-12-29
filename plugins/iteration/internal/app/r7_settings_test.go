@@ -110,6 +110,11 @@ func TestR7PostStartSettingsVerifyAcceptAndCommands(t *testing.T) {
 	// 2. Change commands -> requires re-authorization and passes new commands in grant.
 	saveCmds, _ := json.Marshal(d2aSettingsUpdateInput{
 		IterationID: iterID,
+		ExplicitCommands: &d1bCommandsInput{
+			Prepare: []string{"npm ci"},
+			Check:   []string{"npm test"},
+			Post:    []string{"echo merged"},
+		},
 		d2aCreateDraftInput: d2aCreateDraftInput{
 			d1bCreateDraftInput: d1bCreateDraftInput{
 				Template:         "checklist",
@@ -122,11 +127,6 @@ func TestR7PostStartSettingsVerifyAcceptAndCommands(t *testing.T) {
 				VerificationMode: "none",
 				AcceptanceMode:   "all_confirm",
 				PlanReviewMode:   "first_review",
-				Commands: d1bCommandsInput{
-					Prepare: []string{"npm ci"},
-					Check:   []string{"npm test"},
-					Post:    []string{"echo merged"},
-				},
 				Roles: d1bRolesInput{
 					Worker:   []d1bRoleCandidateInput{{AgentID: "worker-a"}},
 					Reviewer: []d1bRoleCandidateInput{{AgentID: "reviewer-a"}},

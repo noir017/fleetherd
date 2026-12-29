@@ -673,28 +673,7 @@ func (m *Manager) executeLandingLocked(
 		// never touch user's files; fall back to separate iteration branch.
 		reInsp, _ := m.inspectCheckoutForMerge(ctx, opened, wt, baseTarget, mergedSHA, run.GrantID)
 		if reInsp.CanFastForward {
-			if files := parseOverwriteFilesFromStderr(ffRes.Stderr); len(files) > 0 {
-				reInsp = checkoutInspection{
-					CanFastForward: false,
-					CheckoutDir:    wt.AbsPath,
-					CheckoutRel:    wt.RelPath,
-					Reason:         BlockingReasonOverlapFiles,
-					BlockingFiles:  files,
-					Detail:         formatOverlapDetail(wt.AbsPath, files),
-				}
-			} else {
-				errDetail := trimOutput(ffRes.Stderr + "\n" + ffRes.Stdout)
-				if ffErr != nil {
-					errDetail = ffErr.Error()
-				}
-				reInsp = checkoutInspection{
-					CanFastForward: false,
-					CheckoutDir:    wt.AbsPath,
-					CheckoutRel:    wt.RelPath,
-					Reason:         BlockingReasonCheckoutFFDenied,
-					Detail:         errDetail,
-				}
-			}
+			reInsp = classifyCheckoutFFFailure(wt, baseTarget, latestTarget, ffErr, ffRes.Stderr, ffRes.Stdout)
 		}
 		return m.landOnFallbackBranchLocked(ctx, opened, run, cfg, reInsp, mergedSHA, activeHold)
 	}
@@ -908,6 +887,62 @@ func (m *Manager) RecoverIteration(ctx context.Context, iterationID string) (Rec
 		m.recoverOne(ctx, run, &report)
 	}
 	return report, nil
+}
+
+// CleanupIterationMergeWorktrees waits for any in-flight landing on the iteration's repo
+// and removes any uncleaned temporary merge worktrees before lifecycle revokes the scope grant.
+func (m *Manager) CleanupIterationMergeWorktrees(ctx context.Context, iterationID string) int {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" || m.ws == nil {
+		return 0
+	}
+	runs, err := m.store.ListLandingRuns(ctx, iterID, "", 200)
+	if err != nil || len(runs) == 0 {
+		return 0
+	}
+	cleaned := 0
+	seenRepos := make(map[string]struct{})
+	for _, run := range runs {
+		if run.RepoKey != "" {
+			if _, ok := seenRepos[run.RepoKey]; !ok {
+				seenRepos[run.RepoKey] = struct{}{}
+				unlock := m.lockRepo(run.RepoKey)
+				cleaned += m.cleanupIterationRunsLocked(ctx, iterID, run.RepoKey)
+				unlock()
+			}
+		}
+	}
+	return cleaned
+}
+
+func (m *Manager) cleanupIterationRunsLocked(ctx context.Context, iterID, repoKey string) int {
+	runs, err := m.store.ListLandingRuns(ctx, iterID, "", 200)
+	if err != nil {
+		return 0
+	}
+	cleaned := 0
+	for _, run := range runs {
+		if run.RepoKey != repoKey || run.MergeWorktreeRel == "" || run.WorktreeCleaned {
+			continue
+		}
+		opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
+			Host:    run.Host,
+			Root:    run.RepoRoot,
+			GrantID: run.GrantID,
+		})
+		if err != nil {
+			continue
+		}
+		m.cleanupMergeWorktree(ctx, opened, run.MergeWorktreeRel, run.GrantID)
+		_, _ = m.ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+		})
+		run.WorktreeCleaned = true
+		_, _ = m.store.UpdateLandingRun(ctx, run)
+		cleaned++
+	}
+	return cleaned
 }
 
 // recoverOne waits its turn in the repository's queue and then reads the run again: it may be one that is landing right

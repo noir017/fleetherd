@@ -70,10 +70,15 @@ type outcomesCompletionSummary struct {
 	StopReason              string `json:"stopReason"`
 	StopDetail              string `json:"stopDetail,omitempty"`
 	SucceededCount          int    `json:"succeededCount"`
+	PendingAcceptCount      int    `json:"pendingAcceptCount"`
+	BlockedCount            int    `json:"blockedCount"`
 	FailedCount             int    `json:"failedCount"`
 	WaitingHumanCount       int    `json:"waitingHumanCount"`
 	SkippedOrCancelledCount int    `json:"skippedOrCancelledCount"`
 	TotalTasks              int    `json:"totalTasks"`
+	NextWakeAt              int64  `json:"nextWakeAt,omitempty"`
+	NextStep                string `json:"nextStep,omitempty"`
+	WaitingHumanItems       []string `json:"waitingHumanItems,omitempty"`
 	TotalTokens             int64  `json:"totalTokens"`
 	ManagerTokens           int64  `json:"managerTokens"`
 	WorkerTokens            int64  `json:"workerTokens"`
@@ -335,7 +340,7 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 }
 
 func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomesCompletionSummary {
-	return &outcomesCompletionSummary{
+	out := &outcomesCompletionSummary{
 		ID:                      rec.ID,
 		Active:                  rec.Active,
 		StopReason:              rec.StopReason,
@@ -354,6 +359,34 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 		SummaryText:             rec.SummaryText,
 		CompletedAt:             rec.CompletedAt,
 	}
+	if strings.TrimSpace(rec.PayloadJSON) != "" && strings.TrimSpace(rec.PayloadJSON) != "{}" {
+		var extra struct {
+			PendingAcceptCount int    `json:"pendingAcceptCount"`
+			BlockedCount       int    `json:"blockedCount"`
+			NextWakeAt         int64  `json:"nextWakeAt"`
+			NextStep           string `json:"nextStep"`
+			WaitingHumanTasks  []struct {
+				TaskID string `json:"taskId"`
+				Title  string `json:"title"`
+			} `json:"waitingHumanTasks"`
+		}
+		if json.Unmarshal([]byte(rec.PayloadJSON), &extra) == nil {
+			out.PendingAcceptCount = extra.PendingAcceptCount
+			out.BlockedCount = extra.BlockedCount
+			out.NextWakeAt = extra.NextWakeAt
+			out.NextStep = extra.NextStep
+			for _, item := range extra.WaitingHumanTasks {
+				label := strings.TrimSpace(item.Title)
+				if label == "" {
+					label = item.TaskID
+				}
+				if label != "" {
+					out.WaitingHumanItems = append(out.WaitingHumanItems, label)
+				}
+			}
+		}
+	}
+	return out
 }
 
 func outcomesTaskSortRank(t outcomesTaskItem) int {

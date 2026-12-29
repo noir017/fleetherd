@@ -39,11 +39,6 @@ interface SettingsGetResponse {
   readonly workspaceAckConflictRisk: boolean;
   readonly targetBranch: string;
   readonly maxConcurrency: number;
-  readonly commands?: {
-    readonly prepare?: readonly string[];
-    readonly check?: readonly string[];
-    readonly post?: readonly string[];
-  };
   readonly verificationMode: string;
   readonly acceptanceMode: string;
   readonly planReviewMode: string;
@@ -51,13 +46,6 @@ interface SettingsGetResponse {
     readonly prepare?: readonly string[];
     readonly check?: readonly string[];
     readonly post?: readonly string[];
-  };
-  readonly scopeBaseline?: {
-    readonly commands?: {
-      readonly prepare?: readonly string[];
-      readonly check?: readonly string[];
-      readonly post?: readonly string[];
-    };
   };
   readonly roles: {
     readonly worker: readonly RoleCandidate[];
@@ -134,11 +122,6 @@ registerTab({
     let workspaceMode = 'worktree';
     let targetBranch = 'main';
     let maxConcurrency = 2;
-    let commands: { prepare: string[]; check: string[]; post: string[] } = {
-      prepare: [],
-      check: [],
-      post: [],
-    };
     let verificationMode = 'all';
     let acceptanceMode = 'on_demand';
     let planReviewMode = 'first_review';
@@ -178,7 +161,6 @@ registerTab({
       workspaceMode,
       targetBranch,
       maxConcurrency,
-      commands,
       verificationMode,
       acceptanceMode,
       planReviewMode,
@@ -615,15 +597,10 @@ registerTab({
         workspaceMode = res.workspaceMode || 'worktree';
         targetBranch = res.targetBranch || 'main';
         maxConcurrency = res.maxConcurrency || 2;
-        commands = {
-          prepare: [...(res.commands?.prepare ?? [])],
-          check: [...(res.commands?.check ?? [])],
-          post: [...(res.commands?.post ?? [])],
-        };
         verificationMode = res.verificationMode || 'all';
         acceptanceMode = normalizeAcceptanceMode(res.acceptanceMode);
         planReviewMode = res.planReviewMode || 'first_review';
-        const cmds = res.commands ?? res.scopeBaseline?.commands;
+        const cmds = res.commands;
         prepareCommandsText = (cmds?.prepare ?? []).join('\n');
         checkCommandsText = (cmds?.check ?? []).join('\n');
         postCommandsText = (cmds?.post ?? []).join('\n');

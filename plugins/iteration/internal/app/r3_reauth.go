@@ -82,20 +82,7 @@ func (a *App) buildReauthorizeGrantParams(
 		)
 	}
 
-	purposes := []string{"work"}
-	if hasReviewer || it.VerificationMode != domain.VerifyNone {
-		purposes = append(purposes, "verify")
-	}
-	if hasManager {
-		purposes = append(purposes, "plan", "retrospect")
-	} else if rpMgr, rpErr := a.RunProfileManager(); rpErr == nil {
-		if prof, pErr := rpMgr.GetProfile(ctx, iterID); pErr == nil {
-			if prof.Sources.GoalDecompose || prof.Sources.Explore || prof.Stop.WhenGoalAchieved {
-				purposes = append(purposes, "plan", "retrospect")
-			}
-		}
-	}
-	purposes = sortedUnique(purposes)
+	purposes := domain.StartupGrantPurposes(hasReviewer || it.VerificationMode != domain.VerifyNone, hasManager)
 
 	cmds := loadLandingCommands(ctx, st, iterID)
 	summary := d1bPreviewSummary{
@@ -173,58 +160,45 @@ func (a *App) recoverTasksAfterGrantApproved(ctx context.Context, iterID, actor 
 	return recovered
 }
 
+// listGrantReauthDecisions lists the iterations nothing can start in because their
+// startup authorization is missing or was taken back. Summary is the denial code.
 func (a *App) listGrantReauthDecisions(ctx context.Context, st *store.Store, filterIterID string) []store.PendingDecisionRow {
-	var iters []domain.Iteration
-	if filterIterID != "" {
-		it, err := st.GetIteration(ctx, filterIterID)
-		if err != nil {
-			return nil
-		}
-		iters = []domain.Iteration{it}
-	} else {
-		if list, err := st.ListRunningIterations(ctx); err == nil {
-			iters = append(iters, list...)
-		}
-		for _, status := range []domain.IterationStatus{domain.IterationPausedScheduling, domain.IterationPausedImmediate} {
-			if ids, err := st.ListIterationIDsByStatus(ctx, status); err == nil {
-				for _, id := range ids {
-					if it, gErr := st.GetIteration(ctx, id); gErr == nil {
-						iters = append(iters, it)
-					}
-				}
-			}
-		}
+	if a.scopeGrantsLister() == nil && a.scopeGrantGetter() == nil {
+		return nil
 	}
 	var out []store.PendingDecisionRow
-	for _, it := range iters {
-		if it.Status != domain.IterationRunning &&
-			it.Status != domain.IterationPausedScheduling &&
-			it.Status != domain.IterationPausedImmediate {
+	for _, status := range []domain.IterationStatus{
+		domain.IterationRunning,
+		domain.IterationPausedScheduling,
+		domain.IterationPausedImmediate,
+	} {
+		ids, err := st.ListIterationIDsByStatus(ctx, status)
+		if err != nil {
 			continue
 		}
-		_, denyCode, hasGrant := a.checkIterationScopeGrant(ctx, st, it.ID)
-		if hasGrant {
-			continue
-		}
-		if denyCode != "scope_grant_revoked" {
-			if _, hasDC, dcErr := st.GetDispatchConfig(ctx, it.ID); dcErr != nil || !hasDC {
+		for _, id := range ids {
+			if filterIterID != "" && id != filterIterID {
 				continue
 			}
+			it, err := st.GetIteration(ctx, id)
+			if err != nil {
+				continue
+			}
+			_, denyCode, ok := a.checkIterationScopeGrant(ctx, st, id)
+			if ok {
+				continue
+			}
+			out = append(out, store.PendingDecisionRow{
+				ID:             "grant-reauth:" + id,
+				Kind:           "grant_reauth",
+				IterationID:    id,
+				IterationTitle: it.Title,
+				Summary:        denyCode,
+				CanInline:      true,
+				TargetTab:      "grants",
+				CreatedAt:      it.UpdatedAt,
+			})
 		}
-		summary := "Startup authorization was revoked"
-		if denyCode != "scope_grant_revoked" {
-			summary = "Startup authorization is missing"
-		}
-		out = append(out, store.PendingDecisionRow{
-			ID:             "grant-reauth:" + it.ID,
-			Kind:           "grant_reauth",
-			IterationID:    it.ID,
-			IterationTitle: it.Title,
-			Summary:        summary,
-			CanInline:      true,
-			TargetTab:      "grants",
-			CreatedAt:      it.UpdatedAt,
-		})
 	}
 	return out
 }

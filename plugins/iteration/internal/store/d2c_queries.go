@@ -553,7 +553,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 	items := make([]PendingDecisionRow, 0)
 
 	// 1. Plan versions pending human review.
-	planArgs := []any{}
+	planArgs := []any{string(PlanVersionPendingApproval)}
 	planIterFilter := ""
 	if strings.TrimSpace(filterIterationID) != "" {
 		planIterFilter = " AND pv.iteration_id = ?"
@@ -564,11 +564,12 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		       pv.created_by, pv.created_at
 		FROM plan_versions pv
 		JOIN iterations i ON i.id = pv.iteration_id
-		WHERE pv.status = 'pending_approval' AND i.status NOT IN ('terminated')`+planIterFilter+`
+		WHERE pv.status = ? AND i.status NOT IN ('terminated')`+planIterFilter+`
 		ORDER BY pv.created_at DESC`, planArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query pending plans: %w", err)
 	}
+	pendingPlanIters := make(map[string]struct{})
 	for pRows.Next() {
 		var iterID, iterTitle, planFingerprint, direction, reasonsJSON, createdBy string
 		var versionNo int
@@ -579,6 +580,7 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		}
 		var reasons []string
 		_ = json.Unmarshal([]byte(reasonsJSON), &reasons)
+		pendingPlanIters[iterID] = struct{}{}
 		items = append(items, PendingDecisionRow{
 			ID:              fmt.Sprintf("plan:%s:%d", iterID, versionNo),
 			Kind:            "plan_review",
@@ -595,6 +597,52 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		})
 	}
 	_ = pRows.Close()
+
+	// Fallback: tasks in pending_approval whose iteration has no pending plan_version row
+	// (e.g. a new task queued after goal completion waiting for human approval).
+	tpaArgs := []any{string(domain.TaskPendingApproval)}
+	tpaIterFilter := ""
+	if strings.TrimSpace(filterIterationID) != "" {
+		tpaIterFilter = " AND t.iteration_id = ?"
+		tpaArgs = append(tpaArgs, strings.TrimSpace(filterIterationID))
+	}
+	tpaRows, err := s.db.QueryContext(ctx, `
+		SELECT t.iteration_id, i.title, t.id, t.title, t.wait_reason, t.updated_at
+		FROM tasks t
+		JOIN iterations i ON i.id = t.iteration_id
+		WHERE t.status = ? AND i.status NOT IN ('terminated')`+tpaIterFilter+`
+		ORDER BY t.updated_at DESC`, tpaArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("query pending_approval tasks: %w", err)
+	}
+	for tpaRows.Next() {
+		var iterID, iterTitle, taskID, taskTitle, waitReason string
+		var updatedAt int64
+		if err := tpaRows.Scan(&iterID, &iterTitle, &taskID, &taskTitle, &waitReason, &updatedAt); err != nil {
+			_ = tpaRows.Close()
+			return nil, err
+		}
+		if _, covered := pendingPlanIters[iterID]; covered {
+			continue
+		}
+		summary := strings.TrimSpace(waitReason)
+		if summary == "" {
+			summary = string(domain.TaskPendingApproval)
+		}
+		items = append(items, PendingDecisionRow{
+			ID:             fmt.Sprintf("plan_task:%s:%s", iterID, taskID),
+			Kind:           "plan_review",
+			IterationID:    iterID,
+			IterationTitle: iterTitle,
+			TaskID:         taskID,
+			TaskTitle:      taskTitle,
+			Summary:        summary,
+			CanInline:      false,
+			TargetTab:      "plan",
+			CreatedAt:      updatedAt,
+		})
+	}
+	_ = tpaRows.Close()
 
 	// 2. Results waiting human acceptance (latest acceptance record per task is waiting_human).
 	accArgs := []any{}
@@ -615,7 +663,11 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		        AND latest.max_no = ar.acceptance_no
 		JOIN iterations i ON i.id = ar.iteration_id
 		JOIN tasks t ON t.iteration_id = ar.iteration_id AND t.id = ar.task_id
-		WHERE ar.status = 'waiting_human' AND i.status NOT IN ('terminated')`+accIterFilter+`
+		WHERE ar.status = 'waiting_human' AND i.status NOT IN ('terminated')
+		  AND NOT EXISTS (
+		      SELECT 1 FROM human_accepts ha
+		      WHERE ha.iteration_id = ar.iteration_id AND ha.task_id = ar.task_id
+		  )`+accIterFilter+`
 		ORDER BY ar.updated_at DESC`, accArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query pending acceptances: %w", err)
@@ -648,30 +700,46 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 	_ = aRows.Close()
 
 	// Fallback: tasks marked pending_accept without an explicit waiting_human acceptance_record.
-	paArgs := []any{}
+	paArgs := []any{string(domain.TaskPendingAccept)}
 	paIterFilter := ""
 	if strings.TrimSpace(filterIterationID) != "" {
 		paIterFilter = " AND t.iteration_id = ?"
 		paArgs = append(paArgs, strings.TrimSpace(filterIterationID))
 	}
 	paRows, err := s.db.QueryContext(ctx, `
-		SELECT t.iteration_id, i.title, t.id, t.title, t.wait_reason, t.updated_at
+		SELECT t.iteration_id, i.title, t.id, t.title, t.wait_reason, t.updated_at,
+		       COALESCE((
+		           SELECT ar.reason FROM acceptance_records ar
+		           WHERE ar.iteration_id = t.iteration_id AND ar.task_id = t.id
+		           ORDER BY ar.acceptance_no DESC LIMIT 1
+		       ), '')
 		FROM tasks t
 		JOIN iterations i ON i.id = t.iteration_id
-		WHERE t.status = 'pending_accept' AND i.status NOT IN ('terminated')`+paIterFilter+`
+		WHERE t.status = ? AND i.status NOT IN ('terminated')
+		  AND NOT EXISTS (
+		      SELECT 1 FROM human_accepts ha
+		      WHERE ha.iteration_id = t.iteration_id AND ha.task_id = t.id
+		  )`+paIterFilter+`
 		ORDER BY t.updated_at DESC`, paArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query pending_accept tasks: %w", err)
 	}
 	for paRows.Next() {
-		var iterID, iterTitle, taskID, taskTitle, waitReason string
+		var iterID, iterTitle, taskID, taskTitle, waitReason, latestReason string
 		var updatedAt int64
-		if err := paRows.Scan(&iterID, &iterTitle, &taskID, &taskTitle, &waitReason, &updatedAt); err != nil {
+		if err := paRows.Scan(&iterID, &iterTitle, &taskID, &taskTitle, &waitReason, &updatedAt, &latestReason); err != nil {
 			_ = paRows.Close()
 			return nil, err
 		}
 		if _, exists := acceptTaskKeys[iterID+":"+taskID]; exists {
 			continue
+		}
+		summary := strings.TrimSpace(latestReason)
+		detail := ""
+		if summary == "" {
+			summary = strings.TrimSpace(waitReason)
+		} else if wr := strings.TrimSpace(waitReason); wr != "" && wr != summary {
+			detail = wr
 		}
 		items = append(items, PendingDecisionRow{
 			ID:             fmt.Sprintf("accept:%s:%s", iterID, taskID),
@@ -680,7 +748,8 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 			IterationTitle: iterTitle,
 			TaskID:         taskID,
 			TaskTitle:      taskTitle,
-			Summary:        waitReason,
+			Summary:        summary,
+			Detail:         detail,
 			CanInline:      true,
 			TargetTab:      "board",
 			CreatedAt:      updatedAt,
@@ -733,31 +802,78 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 	}
 	_ = pwRows.Close()
 
-	// 4. Blocked / stuck tasks (excluding tasks already represented by an active permission wait).
-	blkArgs := []any{}
+	// 4. Blocked, failed, or reopened tasks (excluding tasks already represented by an active permission wait).
+	blkArgs := []any{
+		string(domain.TaskBlocked),
+		string(domain.TaskFailed),
+		string(domain.TaskReopened),
+	}
 	blkIterFilter := ""
 	if strings.TrimSpace(filterIterationID) != "" {
 		blkIterFilter = " AND t.iteration_id = ?"
 		blkArgs = append(blkArgs, strings.TrimSpace(filterIterationID))
 	}
 	bRows, err := s.db.QueryContext(ctx, `
-		SELECT t.iteration_id, i.title, t.id, t.title, t.wait_reason, t.updated_at
+		SELECT t.iteration_id, i.title, t.id, t.title, t.status, t.wait_reason, t.updated_at,
+		       COALESCE((
+		           SELECT a.error_message FROM task_attempts a
+		           WHERE a.iteration_id = t.iteration_id AND a.task_id = t.id
+		           ORDER BY a.attempt_no DESC LIMIT 1
+		       ), ''),
+		       COALESCE(rs.block_report_json, '')
 		FROM tasks t
 		JOIN iterations i ON i.id = t.iteration_id
-		WHERE t.status = 'blocked' AND i.status NOT IN ('terminated')`+blkIterFilter+`
+		LEFT JOIN task_rework_states rs ON rs.iteration_id = t.iteration_id AND rs.task_id = t.id
+		WHERE t.status IN (?, ?, ?) AND i.status NOT IN ('terminated')
+		  AND NOT EXISTS (
+		      SELECT 1 FROM human_accepts ha
+		      WHERE ha.iteration_id = t.iteration_id AND ha.task_id = t.id
+		  )`+blkIterFilter+`
 		ORDER BY t.updated_at DESC`, blkArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query blocked tasks: %w", err)
 	}
 	for bRows.Next() {
-		var iterID, iterTitle, taskID, taskTitle, waitReason string
+		var iterID, iterTitle, taskID, taskTitle, taskStatus, waitReason, lastErr, blockReportJSON string
 		var updatedAt int64
-		if err := bRows.Scan(&iterID, &iterTitle, &taskID, &taskTitle, &waitReason, &updatedAt); err != nil {
+		if err := bRows.Scan(&iterID, &iterTitle, &taskID, &taskTitle, &taskStatus, &waitReason, &updatedAt, &lastErr, &blockReportJSON); err != nil {
 			_ = bRows.Close()
 			return nil, err
 		}
 		if _, hasPerm := permTaskKeys[iterID+":"+taskID]; hasPerm {
 			continue
+		}
+		var br struct {
+			Reason         string `json:"reason"`
+			StuckOn        string `json:"stuckOn"`
+			DecisionNeeded string `json:"decisionNeeded"`
+		}
+		if strings.TrimSpace(blockReportJSON) != "" {
+			_ = json.Unmarshal([]byte(blockReportJSON), &br)
+		}
+		summary := strings.TrimSpace(br.Reason)
+		if summary == "" {
+			summary = strings.TrimSpace(br.StuckOn)
+		}
+		if summary == "" {
+			summary = strings.TrimSpace(waitReason)
+		}
+		if summary == "" {
+			summary = strings.TrimSpace(lastErr)
+		}
+		if summary == "" {
+			summary = taskStatus
+		}
+		detailParts := make([]string, 0, 2)
+		if stuck := strings.TrimSpace(br.StuckOn); stuck != "" && stuck != summary {
+			detailParts = append(detailParts, stuck)
+		}
+		if dec := strings.TrimSpace(br.DecisionNeeded); dec != "" && dec != summary {
+			detailParts = append(detailParts, dec)
+		}
+		detail := strings.Join(detailParts, " · ")
+		if detail == "" && strings.TrimSpace(lastErr) != "" && strings.TrimSpace(lastErr) != summary {
+			detail = strings.TrimSpace(lastErr)
 		}
 		items = append(items, PendingDecisionRow{
 			ID:             fmt.Sprintf("blocked:%s:%s", iterID, taskID),
@@ -766,7 +882,8 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 			IterationTitle: iterTitle,
 			TaskID:         taskID,
 			TaskTitle:      taskTitle,
-			Summary:        waitReason,
+			Summary:        summary,
+			Detail:         detail,
 			CanInline:      true,
 			TargetTab:      "board",
 			CreatedAt:      updatedAt,

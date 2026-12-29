@@ -31,6 +31,9 @@ export interface BoardLimitNotice {
     | 'waiting_for_grant'
     | 'paused_scheduling'
     | 'paused_immediate'
+    | 'outside_time_window'
+    | 'deadline_reached'
+    | 'max_tasks_reached'
     | 'schedule_window'
     | 'daily_token_limit'
     | 'agent_quota'
@@ -216,6 +219,7 @@ export interface TaskDetailResponse {
   readonly humanConfirmMarked: boolean;
   readonly humanConfirmReason?: string;
   readonly canAccept: boolean;
+  readonly canAcceptAnyway?: boolean;
   readonly canReject: boolean;
   readonly canMarkHumanConfirm: boolean;
   readonly canReorder: boolean;

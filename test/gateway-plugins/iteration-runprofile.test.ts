@@ -265,7 +265,7 @@ describe('Iteration run profiles & stop conditions integration (C7b / I33)', () 
     expect(evalDone.iterationStatus).toBe('completed');
     expect(evalDone.summary?.stopReason).toBe('queue_drained');
     expect(evalDone.summary?.succeededCount).toBe(1);
-    expect(evalDone.summary?.summaryText).toContain('做成 1 件');
+    expect(evalDone.summary?.summaryText).toContain('已收 1 件');
 
     // New task after checklist stop is rejected.
     const afterStop = await h.callIteration<NewTaskDecisionView>('iteration.profile.new-task', {

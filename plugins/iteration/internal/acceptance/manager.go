@@ -598,9 +598,32 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		return nil, fmt.Errorf("%w: only a human may accept a task waiting for human confirmation", ErrHumanActorRequired)
 	}
 
-	fresh, err := m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
+	initialTask, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
 	if err != nil {
 		return nil, err
+	}
+	isOverride := req.OverrideVerification || initialTask.Status == domain.TaskBlocked || initialTask.Status == domain.TaskFailed
+
+	var fresh verification.FreshnessResult
+	if isOverride {
+		if strings.TrimSpace(req.Reason) == "" {
+			return nil, fmt.Errorf("%w: reason is required to override verification and accept anyway", ErrReasonRequired)
+		}
+		if initialTask.CurrentAttempt <= 0 {
+			return nil, fmt.Errorf("%w: task %s has no completed attempt to accept", ErrTaskNotReadyForAccept, initialTask.ID)
+		}
+		if run, rErr := m.store.GetLatestVerificationRun(ctx, req.IterationID, req.TaskID); rErr == nil {
+			runCopy := run
+			fresh = verification.FreshnessResult{
+				Outcome: run.Outcome,
+				Run:     &runCopy,
+			}
+		}
+	} else {
+		fresh, err = m.ensureFreshVerification(ctx, req.IterationID, req.TaskID, req.SkipArtifactRecheck)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var eventToEmit *AcceptanceEvent
@@ -621,8 +644,14 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 				return nil
 			}
 		}
-		if task.Status != domain.TaskPendingAccept {
-			return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+		if isOverride {
+			if task.Status != domain.TaskPendingAccept && task.Status != domain.TaskBlocked && task.Status != domain.TaskFailed {
+				return fmt.Errorf("%w: task %s status is %s, cannot override accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+			}
+		} else {
+			if task.Status != domain.TaskPendingAccept {
+				return fmt.Errorf("%w: task %s status is %s, want pending_accept", ErrTaskNotReadyForAccept, task.ID, task.Status)
+			}
 		}
 		policy, err := m.store.GetAcceptancePolicy(ctx, req.IterationID)
 		if err != nil {
@@ -630,7 +659,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		}
 
 		attemptNo := task.CurrentAttempt
-		if fresh.Run != nil && fresh.Run.AttemptNo > 0 {
+		if !isOverride && fresh.Run != nil && fresh.Run.AttemptNo > 0 {
 			attemptNo = fresh.Run.AttemptNo
 		}
 		snapshot, snapshotJSON, manifestHash, err := m.buildVerifiedArtifactsLocked(ctx, req.IterationID, req.TaskID, attemptNo, req.SkipArtifactRecheck || fresh.ArtifactsChecked)
@@ -640,7 +669,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 			}
 			return err
 		}
-		if fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
+		if !isOverride && fresh.VerifiedManifestHash != "" && manifestHash != fresh.VerifiedManifestHash {
 			return fmt.Errorf("%w: artifacts changed after verification (verified=%s current=%s)",
 				ErrStaleAcceptance, shortHash(fresh.VerifiedManifestHash), shortHash(manifestHash))
 		}
@@ -665,6 +694,11 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 		changedFiles := collectChangedFiles(snapshot, req.ChangedFiles)
 		changedJSON, _ := json.Marshal(changedFiles)
 
+		decisionSource := "human_accept"
+		if isOverride {
+			decisionSource = "human_override_accept"
+		}
+
 		// From here on it may take minutes. Kept until a record answers it, so that a restart does not ask again.
 		if err := m.store.PutHumanAccept(ctx, store.HumanAccept{
 			IterationID: req.IterationID, TaskID: req.TaskID, AttemptNo: attemptNo,
@@ -679,7 +713,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 			VerificationNo:       verificationNo,
 			VerificationOutcome:  fresh.Outcome,
 			PolicyMode:           policy.Mode,
-			DecisionSource:       "human_accept",
+			DecisionSource:       decisionSource,
 			Actor:                req.Actor,
 			ArtifactManifestHash: manifestHash,
 			Artifacts:            snapshot,
@@ -790,7 +824,7 @@ func (m *Manager) HumanAccept(ctx context.Context, req HumanAcceptRequest) (*Pro
 			VerificationOutcome:  fresh.Outcome,
 			PolicyMode:           policy.Mode,
 			Status:               store.AcceptanceStatusAccepted,
-			DecisionSource:       "human_accept",
+			DecisionSource:       decisionSource,
 			DecidedBy:            req.Actor,
 			Reason:               strings.TrimSpace(req.Reason),
 			TriggersJSON:         "[]",

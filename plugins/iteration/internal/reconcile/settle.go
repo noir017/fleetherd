@@ -274,6 +274,9 @@ func (c *Coordinator) nextStep(ctx context.Context, s taskState) (step, error) {
 		!s.told(rec, store.RecoveryStageWork, s.session.AttemptNo) {
 		return stepFinish, nil // nothing stays failed without somebody having decided about it
 	}
+	if s.accept.Actor != "" && (s.task.Status == domain.TaskBlocked || s.task.Status == domain.TaskFailed) {
+		return stepHumanAccept, nil
+	}
 	if s.session.State != store.SessionStateSucceeded || rec.State.Waits() {
 		return stepNone, nil
 	}
@@ -398,9 +401,11 @@ func (c *Coordinator) take(ctx context.Context, s taskState) error {
 		_, err := c.acceptance.ProcessTask(ctx, acceptance.ProcessRequest{IterationID: s.task.IterationID, TaskID: s.task.ID})
 		return landingIsOnRecord(err)
 	case stepHumanAccept:
+		override := s.task.Status == domain.TaskBlocked || s.task.Status == domain.TaskFailed
 		_, err := c.acceptance.HumanAccept(ctx, acceptance.HumanAcceptRequest{
 			IterationID: s.task.IterationID, TaskID: s.task.ID, Actor: s.accept.Actor, Reason: s.accept.Reason,
 			ExpectedManifestHash: s.accept.ManifestHash,
+			OverrideVerification: override,
 		})
 		if errors.Is(err, acceptance.ErrStaleAcceptance) {
 			// Accepted was another version than the one there is now: that one has to be asked about again.

@@ -106,30 +106,22 @@ func (a *App) RunProfileManager() (*runprofile.Manager, error) {
 		Planner:     &appPlannerCaller{app: a},
 		Triggers:    &pluginLimitsTriggerScheduler{app: a},
 		OnCompleted: a.onIterationCompleted,
+		OnReport:    a.onIterationWrapUpReport,
 		Settled:     a.taskSettled,
 		Now:         a.opts.Now,
 	})
 	return a.setService("c7b.runprofile", mgr).(*runprofile.Manager), nil
 }
 
-func humanStopReasonZh(reason string) string {
-	switch strings.TrimSpace(reason) {
-	case runprofile.StopReasonQueueDrained:
-		return "队列任务已全部完成"
-	case runprofile.StopReasonGoalAchieved:
-		return "已达成目标"
-	case runprofile.StopReasonExploreExhausted:
-		return "探索未发现更多可做事项"
-	case runprofile.StopReasonDeadlineReached:
-		return "已到截止时间"
-	case runprofile.StopReasonTaskLimitReached:
-		return "已达任务数上限"
-	default:
-		return "迭代已结束"
-	}
+func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
+	a.postIterationReport(ctx, it, summary, true)
 }
 
-func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
+func (a *App) onIterationWrapUpReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
+	a.postIterationReport(ctx, it, summary, false)
+}
+
+func (a *App) postIterationReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary, completed bool) {
 	st, err := a.Store()
 	if err != nil {
 		return
@@ -148,28 +140,54 @@ func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, sum
 		if title == "" {
 			title = it.ID
 		}
+		opKey := "iter-completed:" + it.ID
+		cardTitle := fmt.Sprintf("迭代已完成：%s", title)
+		tone := gatewayplugin.CardToneSuccess
+		if !completed {
+			key := strings.TrimSpace(summary.ReportKey)
+			if key == "" {
+				key = it.ID + ":" + summary.StopReason
+			}
+			opKey = "iter-report:" + key
+			cardTitle = fmt.Sprintf("迭代阶段汇报：%s", title)
+			tone = gatewayplugin.CardToneInfo
+			if summary.WaitingHumanCount > 0 || summary.BlockedCount > 0 {
+				tone = gatewayplugin.CardToneWarning
+			}
+		}
+		rows := []gatewayplugin.CardRow{
+			{Label: "进展", Value: fmt.Sprintf("已收 %d / 待收 %d / 受阻 %d（共 %d）", summary.SucceededCount, summary.PendingAcceptCount, summary.BlockedCount, summary.TotalTasks)},
+			{Label: "原因", Value: runprofile.StopReasonLabel(summary.StopReason)},
+			{Label: "用量", Value: fmt.Sprintf("%d tokens", summary.Usage.TotalTokens)},
+		}
+		if summary.WaitingHumanCount > 0 {
+			rows = append(rows, gatewayplugin.CardRow{Label: "待你定", Value: fmt.Sprintf("%d 项", summary.WaitingHumanCount)})
+		}
+		if strings.TrimSpace(summary.NextStep) != "" {
+			rows = append(rows, gatewayplugin.CardRow{Label: "下一步", Value: summary.NextStep})
+		}
 		for _, topicID := range candidates {
 			_, postErr := p.PostCard(ctx, gatewayplugin.PostCardParams{
-				OperationID: "op-iter-completed:" + it.ID,
+				OperationID: "op-" + opKey,
 				TopicID:     topicID,
-				CardKey:     "iter-completed:" + it.ID,
-				Title:       fmt.Sprintf("迭代已完成：%s", title),
+				CardKey:     opKey,
+				Title:       cardTitle,
 				Body:        summary.SummaryText,
-				Tone:        gatewayplugin.CardToneSuccess,
-				Rows: []gatewayplugin.CardRow{
-					{Label: "迭代", Value: title},
-					{Label: "结束原因", Value: humanStopReasonZh(summary.StopReason)},
-					{Label: "已完成", Value: fmt.Sprintf("%d / %d", summary.SucceededCount, summary.TotalTasks)},
-				},
+				Tone:        tone,
+				Rows:        rows,
 			})
 			if postErr == nil {
 				break
 			}
 		}
 	}
+	reason := "iteration.completed"
+	if !completed {
+		reason = "iteration.wrap_up_report"
+	}
 	latestSeq, _ := st.LatestEventSeq(ctx)
 	_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
-		"reason":      "iteration.completed",
+		"reason":      reason,
 		"iterationId": it.ID,
 		"stopReason":  summary.StopReason,
 		"revision":    a.viewHub().Revision(),

@@ -74,18 +74,31 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
       return t('dec.oneLine.permission');
     case 'blocked':
       return t('dec.oneLine.blocked', { task: item.taskTitle || item.taskId || '' });
+    case 'grant_reauth':
+      return item.summary === 'scope_grant_revoked'
+        ? t('dec.oneLine.grant_revoked')
+        : t('dec.oneLine.grant_missing');
     case 'suggestion':
       return t('dec.oneLine.suggestion', {
         plugin: item.callerPluginId || '',
         title: item.summary || '',
       });
     case 'landing_hold':
+      if (item.blockingReason === 'target_branch_busy') {
+        return t('dec.oneLine.landing_hold_busy', {
+          branch: item.fallbackBranch || '',
+        });
+      }
+      if (item.blockingReason === 'checkout_ff_not_granted') {
+        return t('dec.oneLine.landing_hold_not_granted', {
+          branch: item.fallbackBranch || '',
+          dir: item.blockingDir || '',
+        });
+      }
       return t('dec.oneLine.landing_hold', {
         branch: item.fallbackBranch || '',
         dir: item.blockingDir || '',
       });
-    case 'grant_reauth':
-      return t('dec.oneLine.grant_reauth');
   }
 }
 
@@ -370,12 +383,15 @@ registerPage({
                         merged?: boolean;
                         stillBlocked?: boolean;
                         needsRework?: boolean;
+                        reason?: string;
                         detail?: string;
                       };
                     };
                     const r = res?.result;
                     if (r?.merged) {
                       currentCtx.ui.showToast(t('dec.landingMergedToast'), { tone: 'ok' });
+                    } else if (r?.reason === 'in_progress') {
+                      currentCtx.ui.showToast(t('dec.landingInProgressToast'), { tone: 'info' });
                     } else if (r?.needsRework) {
                       currentCtx.ui.showToast(
                         t('dec.landingConflictToast', { detail: r.detail || '' }),

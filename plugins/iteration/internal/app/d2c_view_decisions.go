@@ -37,11 +37,10 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 
-	allItems, err := st.ListPendingDecisions(ctx, strings.TrimSpace(p.IterationID))
+	allItems, err := a.listPendingDecisions(ctx, st, strings.TrimSpace(p.IterationID))
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
-	allItems = append(allItems, a.listGrantReauthDecisions(ctx, st, strings.TrimSpace(p.IterationID))...)
 
 	countsByKind := map[string]int{
 		"all":          len(allItems),
@@ -92,6 +91,23 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 		"revision":     a.viewHub().Revision(),
 		"latestSeq":    a.d2cLatestEventSeq(ctx),
 	}, nil
+}
+
+// listPendingDecisions merges store-level pending decisions with runtime grant checks
+// so iterations stopped for missing or revoked authorization also appear in "waiting for me".
+// The list and the sidebar badge both read it.
+func (a *App) listPendingDecisions(ctx context.Context, st *store.Store, filterIterationID string) ([]store.PendingDecisionRow, error) {
+	items, err := st.ListPendingDecisions(ctx, filterIterationID)
+	if err != nil {
+		return nil, err
+	}
+	items = append(items, a.listGrantReauthDecisions(ctx, st, strings.TrimSpace(filterIterationID))...)
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j].CreatedAt > items[j-1].CreatedAt; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+	return items, nil
 }
 
 func (a *App) handleUIDecisionsSuggestionDecide(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {

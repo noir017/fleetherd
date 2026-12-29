@@ -1,6 +1,7 @@
 package collab
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -543,7 +544,9 @@ func unmarshalParams(raw json.RawMessage, dst any) error {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return nil
 	}
-	if err := json.Unmarshal(raw, dst); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 	return nil

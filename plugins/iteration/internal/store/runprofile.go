@@ -343,6 +343,83 @@ func (s *Store) SaveCompletionSummaryAndComplete(
 	return out, alreadyCompleted, err
 }
 
+// SaveWrapUpSummary persists a non-terminal wrap-up/morning report (e.g. time window ended or
+// stuck waiting on human) without transitioning the iteration to completed. Deduplicates by
+// reportKey stored in payload_json so repeated Evaluate passes do not insert or notify twice.
+func (s *Store) SaveWrapUpSummary(
+	ctx context.Context,
+	rec CompletionSummaryRecord,
+	reportKey string,
+) (CompletionSummaryRecord, bool, error) {
+	iterID := strings.TrimSpace(rec.IterationID)
+	if iterID == "" {
+		return CompletionSummaryRecord{}, false, fmt.Errorf("%w: iteration_id is required", domain.ErrInvalidInput)
+	}
+	now := rec.CompletedAt
+	if now == 0 {
+		now = s.NowMs()
+		rec.CompletedAt = now
+	}
+	if strings.TrimSpace(rec.PayloadJSON) == "" {
+		rec.PayloadJSON = "{}"
+	}
+	var out CompletionSummaryRecord
+	var alreadyRecorded bool
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if existing, ok, err := getActiveCompletionSummaryTx(ctx, tx, iterID); err != nil {
+			return err
+		} else if ok && reportKey != "" {
+			var meta struct {
+				ReportKey string `json:"reportKey"`
+			}
+			if json.Unmarshal([]byte(existing.PayloadJSON), &meta) == nil && meta.ReportKey == reportKey {
+				out = existing
+				alreadyRecorded = true
+				return nil
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE iteration_completion_summaries SET active = 0 WHERE iteration_id = ? AND active = 1
+		`, iterID); err != nil {
+			return fmt.Errorf("deactivate prior wrap-up summaries: %w", err)
+		}
+		ins, err := tx.ExecContext(ctx, `
+			INSERT INTO iteration_completion_summaries (
+				iteration_id, active, stop_reason, stop_detail,
+				succeeded_count, failed_count, waiting_human_count, skipped_or_cancelled_count,
+				total_tasks, total_tokens, manager_tokens, worker_tokens, reviewer_tokens,
+				unknown_turn_count, on_new_task_after_stop, summary_text, payload_json, completed_at
+			) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`,
+			iterID,
+			rec.StopReason,
+			rec.StopDetail,
+			rec.SucceededCount,
+			rec.FailedCount,
+			rec.WaitingHumanCount,
+			rec.SkippedOrCancelledCount,
+			rec.TotalTasks,
+			rec.TotalTokens,
+			rec.ManagerTokens,
+			rec.WorkerTokens,
+			rec.ReviewerTokens,
+			rec.UnknownTurnCount,
+			rec.OnNewTaskAfterStop,
+			rec.SummaryText,
+			rec.PayloadJSON,
+			now,
+		)
+		if err != nil {
+			return fmt.Errorf("insert wrap-up summary: %w", err)
+		}
+		rec.ID, _ = ins.LastInsertId()
+		rec.Active = true
+		out = rec
+		return nil
+	})
+	return out, alreadyRecorded, err
+}
+
 func (s *Store) GetActiveCompletionSummary(ctx context.Context, iterationID string) (CompletionSummaryRecord, bool, error) {
 	iterID := strings.TrimSpace(iterationID)
 	if iterID == "" {
