@@ -220,6 +220,18 @@ function renderPreviewBody(
     </div>`;
   }
   if (data.tooLarge) {
+    if (data.maxDownloadBytes && (data.sizeBytes ?? 0) > data.maxDownloadBytes) {
+      const isRemote = Boolean(data.host && data.host !== 'local');
+      return ctx.ui.html`<p class="iter-out-muted">${ctx.t(
+        isRemote ? 'outcomes.previewDownloadTooLargeRemote' : 'outcomes.previewDownloadTooLarge',
+        {
+          size: formatBytes(data.sizeBytes),
+          limit: formatBytes(data.maxDownloadBytes),
+          dir: data.workspaceRoot || data.relPath || '-',
+          host: data.host || '',
+        },
+      )}</p>`;
+    }
     return ctx.ui.html`<p class="iter-out-muted">${ctx.t('outcomes.previewTooLarge', {
       size: formatBytes(data.sizeBytes),
       limit: formatBytes(data.maxPreviewBytes || data.maxDownloadBytes),

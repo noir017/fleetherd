@@ -103,16 +103,20 @@ type WorkspaceReadFileParams struct {
 	WorkspaceRef string `json:"workspaceRef"`
 	Host         string `json:"host,omitempty"`
 	Path         string `json:"path"`
+	Offset       *int64 `json:"offset,omitempty"`
 	MaxBytes     int    `json:"maxBytes,omitempty"`
 	Encoding     string `json:"encoding,omitempty"`
 }
 
 type WorkspaceReadFileResult struct {
-	Content  string  `json:"content"`
-	Encoding string  `json:"encoding"`
-	Size     int64   `json:"size"`
-	MtimeMs  float64 `json:"mtimeMs"`
-	SHA256   string  `json:"sha256"`
+	Content   string  `json:"content"`
+	Encoding  string  `json:"encoding"`
+	Size      int64   `json:"size"`
+	Offset    int64   `json:"offset,omitempty"`
+	TotalSize int64   `json:"totalSize,omitempty"`
+	EOF       bool    `json:"eof,omitempty"`
+	MtimeMs   float64 `json:"mtimeMs"`
+	SHA256    string  `json:"sha256"`
 }
 
 type WorkspaceWriteExpect struct {

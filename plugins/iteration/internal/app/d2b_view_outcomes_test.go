@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"strings"
 	"testing"
 
@@ -102,21 +104,37 @@ func (f *d2bFakeWS) ReadFile(_ context.Context, p gatewayplugin.WorkspaceReadFil
 	if !exists || entry.dir {
 		return gatewayplugin.WorkspaceReadFileResult{}, errors.New("file not found")
 	}
-	sum := sha256.Sum256(entry.data)
+	slice := entry.data
+	var offset int64
+	if p.Offset != nil {
+		offset = *p.Offset
+		if offset >= int64(len(entry.data)) {
+			slice = nil
+		} else {
+			slice = entry.data[offset:]
+		}
+	}
+	if p.MaxBytes > 0 && len(slice) > p.MaxBytes {
+		slice = slice[:p.MaxBytes]
+	}
+	sum := sha256.Sum256(slice)
 	hash := hex.EncodeToString(sum[:])
 	enc := p.Encoding
 	if enc == "" {
 		enc = "utf8"
 	}
-	content := string(entry.data)
+	content := string(slice)
 	if enc == "base64" {
-		content = base64.StdEncoding.EncodeToString(entry.data)
+		content = base64.StdEncoding.EncodeToString(slice)
 	}
 	return gatewayplugin.WorkspaceReadFileResult{
-		Content:  content,
-		Encoding: enc,
-		Size:     int64(len(entry.data)),
-		SHA256:   hash,
+		Content:   content,
+		Encoding:  enc,
+		Size:      int64(len(slice)),
+		Offset:    offset,
+		TotalSize: int64(len(entry.data)),
+		EOF:       offset+int64(len(slice)) >= int64(len(entry.data)),
+		SHA256:    hash,
 	}, nil
 }
 
@@ -706,5 +724,70 @@ func TestD2bBatchAcceptAndDiff(t *testing.T) {
 	})
 	if int(batchRes["acceptedCount"].(float64)) != 2 || int(batchRes["failedCount"].(float64)) != 0 {
 		t.Fatalf("expected 2 accepted / 0 failed, got %#v", batchRes)
+	}
+}
+
+func TestD2bChunkedStreamIntegrityAndLimit(t *testing.T) {
+	ws := newD2bFakeWS()
+	// 700 KiB payload (> 512 KiB single-frame limit, requires multiple 256 KiB read chunks).
+	payload := make([]byte, 700*1024)
+	for i := range payload {
+		payload[i] = byte((i*17 + 3) & 0xff)
+	}
+	digest := ws.putFile("remote-box", "/srv/work", "bundle.bin", payload)
+	opened, err := ws.Open(context.Background(), gatewayplugin.WorkspaceOpenParams{Host: "remote-box", Root: "/srv/work"})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+
+	// 1. Clean multi-chunk stream succeeds and reproduces exact SHA-256.
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	writerConn := gatewayplugin.NewViewStreamConn(c1, d2bStreamChunkBytes)
+	readerConn := gatewayplugin.NewViewStreamConn(c2, d2bStreamChunkBytes)
+
+	readDone := make(chan string, 1)
+	go func() {
+		h := sha256.New()
+		for {
+			frame, rerr := readerConn.ReadFrame()
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			if rerr != nil {
+				readDone <- "err:" + rerr.Error()
+				return
+			}
+			_, _ = h.Write(frame)
+		}
+		readDone <- hex.EncodeToString(h.Sum(nil))
+	}()
+
+	if err := streamArtifactChunks(
+		context.Background(), ws, opened.WorkspaceRef, "remote-box", "bundle.bin",
+		int64(len(payload)), digest, false, 0, writerConn,
+	); err != nil {
+		t.Fatalf("streamArtifactChunks: %v", err)
+	}
+	_ = writerConn.Close()
+	if got := <-readDone; got != digest {
+		t.Fatalf("streamed sha256 mismatch: got %s want %s", got, digest)
+	}
+
+	// 2. Mid-stream modification triggers integrity failure with clear message.
+	mutated := append([]byte(nil), payload...)
+	mutated[len(mutated)-1] ^= 0xff
+	ws.putFile("remote-box", "/srv/work", "bundle.bin", mutated)
+	p1, p2 := net.Pipe()
+	defer p1.Close()
+	defer p2.Close()
+	go func() { _, _ = io.Copy(io.Discard, p2) }()
+	err = streamArtifactChunks(
+		context.Background(), ws, opened.WorkspaceRef, "remote-box", "bundle.bin",
+		int64(len(payload)), digest, false, 0, gatewayplugin.NewViewStreamConn(p1, d2bStreamChunkBytes),
+	)
+	if err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+		t.Fatalf("expected mid-stream sha256 mismatch error, got %v", err)
 	}
 }

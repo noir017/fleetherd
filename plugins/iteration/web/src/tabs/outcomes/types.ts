@@ -207,6 +207,7 @@ export interface OutcomesPreviewResponse {
   readonly kind: string;
   readonly previewKind?: ArtifactPreviewKind;
   readonly host?: string;
+  readonly workspaceRoot?: string;
   readonly relPath?: string;
   readonly subPath?: string;
   readonly filename?: string;

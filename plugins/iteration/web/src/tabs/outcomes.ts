@@ -365,7 +365,17 @@ function renderArtifactRow(ctx: TabContext, art: OutcomesArtifactItem): unknown 
           ${art.kind === 'git_commit' && art.commitSha ? ctx.ui.html`<span class="iter-out-mono">${shortHash(art.commitSha)}</span>` : ctx.ui.nothing}
           ${art.isRemote && art.host ? ctx.ui.html`<span class="iter-out-pill iter-out-pill--info">${ctx.t('outcomes.remoteHost', { host: art.host })}</span>` : ctx.ui.nothing}
           ${art.tooLargeForPreview ? ctx.ui.html`<span>${ctx.t('outcomes.largePreviewHint', { limit: formatBytes(art.maxPreviewBytes) })}</span>` : ctx.ui.nothing}
-          ${art.tooLargeForDownload ? ctx.ui.html`<span>${ctx.t('outcomes.largeDownloadHint', { limit: formatBytes(art.maxDownloadBytes) })}</span>` : ctx.ui.nothing}
+          ${art.tooLargeForDownload
+            ? ctx.ui.html`<span>${ctx.t(
+                art.isRemote && art.host ? 'outcomes.largeDownloadHintRemote' : 'outcomes.largeDownloadHint',
+                {
+                  size: formatBytes(art.sizeBytes),
+                  limit: formatBytes(art.maxDownloadBytes),
+                  dir: art.workspaceRoot || art.relPath || '-',
+                  host: art.host || '',
+                },
+              )}</span>`
+            : ctx.ui.nothing}
           ${isBroken ? ctx.ui.html`<span class="iter-out-pill iter-out-pill--err">${art.status === 'missing' ? ctx.t('outcomes.artifactMissing') : ctx.t('outcomes.artifactStale')}</span>` : ctx.ui.nothing}
         </div>
       </div>

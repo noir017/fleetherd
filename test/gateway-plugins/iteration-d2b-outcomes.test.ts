@@ -111,6 +111,14 @@ describe('Iteration D2b outcomes view RPCs and views.stream artifact transfer', 
     fs.writeFileSync(pngPath, pngBytes);
     const pngDigest = sha256Hex(pngBytes);
 
+    // 6 MiB binary artifact (> 5 MiB) to verify chunked streaming download without 512 KiB cap
+    const bigBytes = Buffer.alloc(6 * 1024 * 1024);
+    for (let i = 0; i < bigBytes.length; i += 1) {
+      bigBytes[i] = (i * 29 + 11) & 0xff;
+    }
+    fs.writeFileSync(path.join(h.workDir, 'big-bundle.bin'), bigBytes);
+    const bigDigest = sha256Hex(bigBytes);
+
     const outDir = path.join(h.workDir, 'bundle');
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, 'notes.txt'), 'bundle notes\n', 'utf8');
@@ -165,6 +173,7 @@ describe('Iteration D2b outcomes view RPCs and views.stream artifact transfer', 
       );
       insertArt.run('art-md', 'iter-d2b-1', 'T1', 'file', 'Report', h.workDir, 'report.md', '', '', mdDigest, Buffer.byteLength(mdContent), now, 0, now, now, now);
       insertArt.run('art-png', 'iter-d2b-1', 'T1', 'file', 'Chart', h.workDir, 'chart.png', '', '', pngDigest, pngBytes.length, now, 0, now, now, now);
+      insertArt.run('art-big', 'iter-d2b-1', 'T1', 'file', 'Large bundle', h.workDir, 'big-bundle.bin', '', '', bigDigest, bigBytes.length, now, 0, now, now, now);
       insertArt.run('art-dir', 'iter-d2b-1', 'T1', 'directory', 'Bundle', h.workDir, 'bundle', '', '', '', 0, now, 1, now, now, now);
       insertArt.run('art-link', 'iter-d2b-1', 'T2', 'link', 'External doc', '', '', '', 'https://example.com/spec', '', 0, now, 0, now, now, now);
       insertArt.run('art-stale', 'iter-d2b-1', 'T3', 'file', 'Changed report', h.workDir, 'report.md', '', '', mdDigest, Buffer.byteLength(mdContent), now, 0, now, now, now);
@@ -322,6 +331,37 @@ describe('Iteration D2b outcomes view RPCs and views.stream artifact transfer', 
       });
     });
     expect(downloaded.toString('utf8')).toBe(mdContent);
+
+    // 4b. views.stream 6 MiB artifact downloads in chunks with exact byte & SHA-256 match
+    const bigOpen = await streams.openStream({
+      instance: opened.instance,
+      sessionKey,
+      purpose: 'artifact-download',
+      mode: 'download',
+      params: { iterationId: 'iter-d2b-1', refId: 'art-big' },
+    });
+    expect(bigOpen.ok).toBe(true);
+    if (!bigOpen.ok) throw new Error('expected bigOpen.ok');
+    expect(bigOpen.filename).toBe('big-bundle.bin');
+
+    const bigAtt = streams.attachStream(bigOpen.streamId, sessionKey, 'download');
+    expect(bigAtt).toBeDefined();
+    const bigHash = await new Promise<{ bytes: number; sha256: string }>((resolve, reject) => {
+      const hasher = crypto.createHash('sha256');
+      let bytes = 0;
+      const timer = setTimeout(() => reject(new Error('6 MiB download stream timed out')), 30_000);
+      bigAtt!.onFrame((frame) => {
+        hasher.update(frame);
+        bytes += frame.length;
+      });
+      bigAtt!.onClose((_reason, isErr) => {
+        clearTimeout(timer);
+        if (isErr) reject(new Error(`6 MiB stream closed with error: ${_reason}`));
+        else resolve({ bytes, sha256: hasher.digest('hex') });
+      });
+    });
+    expect(bigHash.bytes).toBe(bigBytes.length);
+    expect(bigHash.sha256).toBe(bigDigest);
 
     // 5. Modify file on disk -> expired/stale download MUST be rejected
     fs.writeFileSync(mdPath, '# Tampered after delivery\n', 'utf8');

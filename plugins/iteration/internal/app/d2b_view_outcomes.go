@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path"
 	"sort"
 	"strings"
@@ -17,15 +20,17 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
 const (
 	d2bMaxPreviewTextBytes  = 256 * 1024
 	d2bMaxPreviewImageBytes = 512 * 1024
-	d2bMaxDownloadBytes     = 512 * 1024
+	d2bMaxDownloadBytes     = 50 * 1024 * 1024
 	d2bMaxDiffBytes         = 256 * 1024
+	d2bReadChunkBytes       = 256 * 1024
 	d2bStreamChunkBytes     = 64 * 1024
-	d2bStreamWriteTimeout   = 60 * time.Second
+	d2bStreamWriteTimeout   = 5 * time.Minute
 )
 
 func init() {
@@ -937,6 +942,7 @@ func (a *App) handleViewOutcomesPreview(ctx context.Context, req *gatewayplugin.
 		"kind":             store.ArtifactKindFile,
 		"previewKind":      previewKind,
 		"host":             host,
+		"workspaceRoot":    art.WorkspaceRoot,
 		"relPath":          targetRel,
 		"subPath":          subPath,
 		"filename":         path.Base(targetRel),
@@ -1347,8 +1353,11 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("open artifact workspace: %v", err), nil)
 	}
+	keepOpen := false
 	defer func() {
-		_, _ = ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: opened.WorkspaceRef, Host: host})
+		if !keepOpen {
+			_, _ = ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: opened.WorkspaceRef, Host: host})
+		}
 	}()
 
 	targetRel := art.RelPath
@@ -1371,30 +1380,51 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "artifact_stale: file changed after delivery", nil)
 	}
 	if stat.Size != nil && *stat.Size > d2bMaxDownloadBytes {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "artifact_too_large: file exceeds 512 KiB download limit", nil)
+		sizeBytes := *stat.Size
+		loc := art.WorkspaceRoot
+		if host != "" && host != "local" {
+			loc = fmt.Sprintf("%s:%s", host, art.WorkspaceRoot)
+		}
+		errData, _ := json.Marshal(map[string]any{
+			"reason":           "artifact_too_large",
+			"sizeBytes":        sizeBytes,
+			"maxDownloadBytes": d2bMaxDownloadBytes,
+			"host":             host,
+			"workspaceRoot":    art.WorkspaceRoot,
+			"relPath":          targetRel,
+		})
+		return nil, gatewayplugin.NewRPCError(
+			gatewayplugin.ErrCodeInvalidParams,
+			fmt.Sprintf("artifact_too_large: file is %d bytes (limit %d bytes); fetch it directly from %s (%s)", sizeBytes, d2bMaxDownloadBytes, loc, targetRel),
+			errData,
+		)
 	}
 
-	readRes, err := ws.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
-		WorkspaceRef: opened.WorkspaceRef,
-		Host:         host,
-		Path:         targetRel,
-		MaxBytes:     d2bMaxDownloadBytes,
-		Encoding:     "base64",
-	})
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("read artifact file: %v", err), nil)
+	var expectedSize int64
+	if stat.Size != nil {
+		expectedSize = *stat.Size
 	}
-	if subPath == "" && art.Kind == store.ArtifactKindFile && art.Digest != "" && readRes.SHA256 != "" && readRes.SHA256 != art.Digest {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "artifact_stale: file changed after delivery", nil)
+	expectedSHA256 := stat.SHA256
+	if subPath == "" && art.Kind == store.ArtifactKindFile && art.Digest != "" {
+		expectedSHA256 = art.Digest
 	}
-	data, err := base64.StdEncoding.DecodeString(readRes.Content)
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "decode artifact bytes", nil)
+	var expectedMtimeMs float64
+	hasExpectedMtime := false
+	if stat.MtimeMs != nil {
+		expectedMtimeMs = *stat.MtimeMs
+		hasExpectedMtime = true
 	}
 
 	if p := a.Plugin(); p != nil {
+		keepOpen = true
 		channel := req.Channel
-		go func(payload []byte) {
+		wsRef := opened.WorkspaceRef
+		go func() {
+			defer func() {
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer closeCancel()
+				_, _ = ws.Close(closeCtx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: wsRef, Host: host})
+			}()
 			streamCtx, cancel := context.WithTimeout(context.Background(), d2bStreamWriteTimeout)
 			defer cancel()
 			conn, dialErr := p.DialViewStream(streamCtx, channel, d2bStreamChunkBytes)
@@ -1402,17 +1432,18 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 				return
 			}
 			defer conn.Close()
-			for offset := 0; offset < len(payload); offset += d2bStreamChunkBytes {
-				end := offset + d2bStreamChunkBytes
-				if end > len(payload) {
-					end = len(payload)
-				}
-				if writeErr := conn.WriteFrame(payload[offset:end]); writeErr != nil {
-					return
-				}
+
+			streamErr := streamArtifactChunks(
+				streamCtx, ws, wsRef, host, targetRel,
+				expectedSize, expectedSHA256, hasExpectedMtime, expectedMtimeMs, conn,
+			)
+			if streamErr != nil {
+				log.Printf("[iteration] artifact download aborted ref=%s host=%s path=%s: %v", refID, host, targetRel, streamErr)
+				_ = conn.Abort()
+				return
 			}
 			_ = conn.CloseWrite()
-		}(data)
+		}()
 	}
 
 	filename := path.Base(targetRel)
@@ -1423,6 +1454,74 @@ func (a *App) handleViewsStream(ctx context.Context, raw json.RawMessage) (any, 
 		OK:          true,
 		Filename:    filename,
 		ContentType: previewMimeType(targetRel),
-		MaxBytes:    int64(len(data)),
+		MaxBytes:    expectedSize,
 	}, nil
+}
+
+func streamArtifactChunks(
+	ctx context.Context,
+	ws workspaceclient.Client,
+	wsRef, host, targetRel string,
+	expectedSize int64,
+	expectedSHA256 string,
+	hasExpectedMtime bool,
+	expectedMtimeMs float64,
+	conn *gatewayplugin.ViewStreamConn,
+) error {
+	hasher := sha256.New()
+	var offset int64
+	for offset < expectedSize {
+		remaining := expectedSize - offset
+		want := int64(d2bReadChunkBytes)
+		if remaining < want {
+			want = remaining
+		}
+		curOffset := offset
+		readRes, err := ws.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
+			WorkspaceRef: wsRef,
+			Host:         host,
+			Path:         targetRel,
+			Offset:       &curOffset,
+			MaxBytes:     int(want),
+			Encoding:     "base64",
+		})
+		if err != nil {
+			return fmt.Errorf("read chunk at offset %d: %w", curOffset, err)
+		}
+		if hasExpectedMtime && readRes.MtimeMs != 0 && readRes.MtimeMs != expectedMtimeMs {
+			return fmt.Errorf("artifact changed mid-stream (mtime changed at offset %d)", curOffset)
+		}
+		if readRes.TotalSize > 0 && readRes.TotalSize != expectedSize {
+			return fmt.Errorf("artifact changed mid-stream (size changed from %d to %d)", expectedSize, readRes.TotalSize)
+		}
+		chunk, err := base64.StdEncoding.DecodeString(readRes.Content)
+		if err != nil {
+			return fmt.Errorf("decode chunk at offset %d: %w", curOffset, err)
+		}
+		if len(chunk) == 0 {
+			return fmt.Errorf("artifact changed mid-stream (unexpected EOF at %d/%d bytes)", curOffset, expectedSize)
+		}
+		if int64(len(chunk)) > remaining {
+			return fmt.Errorf("artifact changed mid-stream (read exceeded expected size %d)", expectedSize)
+		}
+		_, _ = hasher.Write(chunk)
+		for pos := 0; pos < len(chunk); pos += d2bStreamChunkBytes {
+			end := pos + d2bStreamChunkBytes
+			if end > len(chunk) {
+				end = len(chunk)
+			}
+			if writeErr := conn.WriteFrame(chunk[pos:end]); writeErr != nil {
+				return fmt.Errorf("write stream frame: %w", writeErr)
+			}
+		}
+		offset += int64(len(chunk))
+	}
+	if offset != expectedSize {
+		return fmt.Errorf("artifact changed mid-stream (sent %d of %d bytes)", offset, expectedSize)
+	}
+	actualSHA256 := hex.EncodeToString(hasher.Sum(nil))
+	if expectedSHA256 != "" && actualSHA256 != expectedSHA256 {
+		return fmt.Errorf("artifact changed mid-stream (sha256 mismatch: expected %s, got %s)", expectedSHA256, actualSHA256)
+	}
+	return nil
 }

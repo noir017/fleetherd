@@ -142,6 +142,17 @@ func (c *ViewStreamConn) CloseWrite() error {
 	return nil
 }
 
+// Abort signals an abnormal stream termination (e.g., mid-stream integrity failure) by writing a
+// deliberately truncated frame header before closing, so the gateway destroys the downstream response.
+func (c *ViewStreamConn) Abort() error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	var partial [4]byte
+	binary.BigEndian.PutUint32(partial[:], 1)
+	_ = writeAll(c.conn, partial[:])
+	return c.conn.Close()
+}
+
 // Close closes the underlying data channel connection.
 func (c *ViewStreamConn) Close() error {
 	return c.conn.Close()
