@@ -138,6 +138,8 @@ export interface PluginWorkspaceServiceOptions {
   readonly remoteHostFor?: (host: string) => RemoteHost | undefined;
   readonly allowedRoots?: Readonly<Record<string, readonly string[]>>;
   readonly redact?: (text: string) => string;
+  /** A plugin deleted the work tree at `root` (a git worktree, or a repository taken apart file by file). */
+  readonly onTreeRemoved?: (ws: Workspace, root: string) => void;
   readonly clock?: () => number;
   readonly runLocalBash?: typeof runBashCommand;
   readonly runRemoteBash?: typeof runRemoteBashCommand;
@@ -373,6 +375,7 @@ export class PluginWorkspaceService {
   private readonly remoteHostFor: (host: string) => RemoteHost | undefined;
   private readonly extraAllowedRoots: Readonly<Record<string, readonly string[]>>;
   private readonly redact: (text: string) => string;
+  private readonly onTreeRemoved: (ws: Workspace, root: string) => void;
   private readonly clock: () => number;
   private readonly runLocalBash: typeof runBashCommand;
   private readonly runRemoteBash: typeof runRemoteBashCommand;
@@ -386,6 +389,7 @@ export class PluginWorkspaceService {
   constructor(options: PluginWorkspaceServiceOptions) {
     this.baseDir = options.baseDir;
     this.getConfig = options.getConfig ?? (() => undefined);
+    this.onTreeRemoved = options.onTreeRemoved ?? (() => {});
     this.getHosts = options.getHosts ?? (() => []);
     this.workspaceFor = options.workspaceFor ?? workspaceOn;
     this.remoteHostFor = options.remoteHostFor ?? ((id) => remoteHosts.get(id));
@@ -703,7 +707,10 @@ export class PluginWorkspaceService {
   ): Promise<{ removed: boolean; notEmpty?: boolean }> {
     const { handle, ws } = await this.resolveActiveWorkspace(pluginId, raw.workspaceRef, raw.host);
     const abs = this.resolveScopedPath(handle, ws, raw.path, { allowRoot: false });
-    return ws.remove(abs, handle.root);
+    const res = await ws.remove(abs, handle.root);
+    const P = sep(ws);
+    if (res.removed && P.basename(abs) === '.git') this.onTreeRemoved(ws, P.dirname(abs));
+    return res;
   }
 
   async exec(
@@ -854,39 +861,14 @@ export class PluginWorkspaceService {
       handle.host === 'local'
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
         : undefined;
-    const extraGitArgs: string[] = [];
-    const subcommand = raw.args[0];
-    if (
-      subcommand === 'merge' ||
-      subcommand === 'commit' ||
-      subcommand === 'cherry-pick' ||
-      subcommand === 'revert'
-    ) {
-      const [nameRes, emailRes] = await Promise.all([
-        ws.run(['git', 'config', '--get', 'user.name'], {
-          cwd,
-          timeoutMs: 5000,
-          ...(runEnv ? { env: runEnv } : {}),
-        }),
-        ws.run(['git', 'config', '--get', 'user.email'], {
-          cwd,
-          timeoutMs: 5000,
-          ...(runEnv ? { env: runEnv } : {}),
-        }),
-      ]);
-      if (nameRes.code !== 0 || !nameRes.output.toString('utf8').trim()) {
-        extraGitArgs.push('-c', 'user.name=fleetherd');
-      }
-      if (emailRes.code !== 0 || !emailRes.output.toString('utf8').trim()) {
-        extraGitArgs.push('-c', 'user.email=fleetherd@local');
-      }
-    }
-    const argv = ['git', ...gitPreamble(raw.args[0]!), ...extraGitArgs, ...gitArgs];
+    const identity = raw.args[0] === 'merge' ? await this.identityArgs(ws, cwd, runEnv) : [];
+    const argv = ['git', ...gitPreamble(raw.args[0]!), ...identity, ...gitArgs];
     const res = await ws.run(argv, {
       cwd,
       timeoutMs: raw.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
       ...(runEnv ? { env: runEnv } : {}),
     });
+    if (res.code === 0 && gitArgs[0] === 'worktree' && gitArgs[1] === 'remove') this.onTreeRemoved(ws, gitArgs.at(-1)!);
     return {
       exitCode: res.code,
       stdout: this.redact(res.output.toString('utf8')),
@@ -895,6 +877,17 @@ export class PluginWorkspaceService {
       timedOut: res.timedOut,
       ...(res.spawnError ? { spawnError: this.redact(res.spawnError) } : {}),
     };
+  }
+
+  /** Who a merge commit is by where the machine's git has nobody set. */
+  private async identityArgs(ws: Workspace, cwd: string, env: Record<string, string> | undefined): Promise<string[]> {
+    const ask = (key: string) => ws.run(['git', 'config', '--get', key], { cwd, timeoutMs: 5000, ...(env ? { env } : {}) });
+    const [name, email] = await Promise.all([ask('user.name'), ask('user.email')]);
+    const unset = (r: Awaited<ReturnType<typeof ask>>): boolean => r.code !== 0 || !r.output.toString('utf8').trim();
+    return [
+      ...(unset(name) ? ['-c', 'user.name=fleetherd'] : []),
+      ...(unset(email) ? ['-c', 'user.email=fleetherd@local'] : []),
+    ];
   }
 
   private assertHostConfigured(host: string): void {

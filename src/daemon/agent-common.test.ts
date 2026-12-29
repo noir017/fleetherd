@@ -164,7 +164,8 @@ describe('the directory a session starts in', () => {
     expect(sessionDirectory(def, 'k', kept(gone, false))).toEqual({ cwd: root, owned: false });
     expect(() => sessionDirectory(def, 'k', kept(gone, true))).toThrow(/workspace root does not exist: .*fh-no-such-directory/);
     expect(sessionDirectory(def, 'k', kept(root, true))).toEqual({ cwd: root, owned: true });
-    expect(sessionDirectory(def, 'k', kept(undefined, true))).toEqual({ cwd: root, owned: false });
+    expect(() => sessionDirectory(def, 'k', kept(undefined, true))).toThrow(/no directory on record/);
+    expect(sessionDirectory(def, 'k', kept(undefined, false))).toEqual({ cwd: root, owned: false });
   });
 
   it('on a host likewise, where only the spawn can tell', async () => {

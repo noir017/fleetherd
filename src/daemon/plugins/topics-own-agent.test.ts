@@ -9,6 +9,7 @@ import type { ConversationId, InboundMessage, MessageRef } from '../../types.js'
 import type { AgentFactory, AgentSession, RunTurnInput } from '../agent.js';
 import { ConversationRegistry } from '../conversation.js';
 import { ConversationStore, type ConversationRecord } from '../conversation-store.js';
+import { SCHEDULED_SENDER } from '../turn-senders.js';
 import { PluginEventBus } from './events.js';
 import { PluginRpcError } from './rpc.js';
 import { PluginTopicManager, TOPIC_EVENT_TYPES, TOPICS_EVENT_SOURCE } from './topics.js';
@@ -125,6 +126,8 @@ function rig(dir: string, opts: { mergeWindowMs?: number; turnMs?: number; steer
     openManagedTopic: (o) => registry.openManagedTopic(o),
     sendManagedMessage: (o) => registry.sendManagedMessage(o),
     closeManagedSession: (key) => registry.closeManagedSession(key),
+    defectOf: (key) => registry.managedDefect(key),
+    mendManagedTopic: (o) => registry.mendManagedTopic(o),
     stopManagedTopic: (key, o) => registry.stopManagedTopic(key, o),
     replaceManagedSession: (o) => registry.replaceManagedSession(o),
     isBusy: (key) => registry.isBusy(key),
@@ -316,6 +319,51 @@ describe("a plugin's topic is worked in by its own agent, in its own directory",
     expect([...r.asked]).toEqual([]);
     expect(r.said.filter((t) => t.includes('no longer configured'))).toHaveLength(2);
     expect(r.store.boundAgent(id)).toBe('worker');
+  });
+
+  it('one without a directory on record, as an older gateway killed at the wrong moment left it, is broken until it is opened again', async () => {
+    const r = start();
+    const id = await r.open('k', { title: 'Job' });
+    await r.send(id, 'under a wrong roof');
+    await wait(20);
+    r.ran.length = 0;
+    r.store.setConversationCwd(id, 'worker', undefined);
+    const lane = r.store.recordOf(id)!.lane!;
+    const from = (user: string, content: string): InboundMessage => ({
+      conversation: { platform: 'web', channel: lane.channel, thread: lane.thread, kind: 'direct', user },
+      messageId: 'x', content, timestamp: Date.now(),
+    });
+
+    expect(r.manager.getTopic('p', { key: 'k' }).topic).toMatchObject({ topicId: id, broken: 'no_directory' });
+    expect(r.manager.listTopics('p', {})).toMatchObject([{ broken: 'no_directory' }]);
+    await expect(r.send(id, 'go on')).rejects.toSatisfy((e) => (e as PluginRpcError).data?.['reason' as never] === 'topic_broken');
+    r.registry.route(from('me', 'hello'));
+    r.close(id);
+    r.registry.restoreInbox([{ conversationId: id, agentId: 'worker', input: { held: [], queued: [from('delegated', 'carried over')], solo: [[from(SCHEDULED_SENDER, 'too')]] } }]);
+    await wait(40);
+    expect(r.ran).toEqual([]);
+    expect(r.said.filter((t) => t.startsWith('Not sent'))).toHaveLength(1);
+
+    const again = await r.manager.openWorkSession('p', { key: 'k', agentId: 'worker', cwd: r.tree, prompt: 'the brief' } as Parameters<typeof r.manager.openWorkSession>[1]);
+    expect(again).toMatchObject({ created: true, topic: { topicId: id, cwd: r.tree } });
+    expect(again.topic).not.toHaveProperty('broken');
+    await wait(40);
+    expect(r.ran).toMatchObject([{ agent: 'worker', text: 'the brief', cwd: r.tree }]);
+    expect(r.store.recordOf(id)?.title).toContain('Job');
+  });
+
+  it('a broken one that cannot be made whole stays broken, and a main topic is made whole by ensuring it', async () => {
+    const r = start();
+    const params = { key: 'main', agentId: 'worker', cwd: r.tree } as Parameters<typeof r.manager.ensureTopic>[1];
+    const id = ((await r.manager.ensureTopic('p', params)).topic as { topicId: ConversationId }).topicId;
+    r.store.setConversationCwd(id, 'worker', undefined);
+    await expect(r.manager.ensureTopic('p', { ...params, cwd: path.join(r.work, 'missing') })).rejects.toThrow(/no directory/);
+    expect(r.registry.managedDefect(id)).toBe('no_directory');
+    expect((await r.manager.ensureTopic('p', params)).topic).toMatchObject({ topicId: id, cwd: r.tree });
+    expect(r.registry.managedDefect(id)).toBeUndefined();
+    r.cfg.agents.splice(r.cfg.agents.findIndex((a) => a.id === 'worker'), 1);
+    expect(r.registry.managedDefect(id)).toBe('no_agent');
+    expect((await r.manager.ensureTopic('p', { ...params, agentId: 'other' })).topic).toMatchObject({ topicId: id, agentId: 'other' });
   });
 
   it('its agent, directory, model and name reach the disk together', async () => {

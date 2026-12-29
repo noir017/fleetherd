@@ -105,6 +105,12 @@ export interface ManagedTopicRecord {
   readonly humanRevealedAt?: number;
 }
 
+/**
+ * What a plugin's topic lacks to be worked in: a directory on its record, or an agent that is still configured. Neither
+ * is made up for with the gateway's defaults, so nobody works there until the plugin opens it again under its key.
+ */
+export type ManagedTopicDefect = 'no_directory' | 'no_agent';
+
 export interface ConversationRecord {
   /** The agent currently bound to this conversation. */
   agent: string;

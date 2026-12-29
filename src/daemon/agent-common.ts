@@ -275,13 +275,14 @@ export function sessionDirectory(
   store?: { conversationCwd(key: string): string | undefined; managedOf?: (key: string) => unknown }
 ): { cwd: string; owned: boolean } {
   const cwd = resolveConversationCwd(def, conversationId, store);
-  const given = store?.managedOf?.(conversationId) ? store.conversationCwd(conversationId) : undefined;
-  if (given !== undefined && given !== cwd) throw directoryGone(given);
-  return { cwd, owned: given !== undefined };
+  if (!store?.managedOf?.(conversationId)) return { cwd, owned: false };
+  const given = store.conversationCwd(conversationId);
+  if (given !== cwd) throw directoryGone(given);
+  return { cwd, owned: true };
 }
 
-const directoryGone = (dir: string): TurnFailure =>
-  new TurnFailure(`the workspace root does not exist: ${dir}, which this topic was opened in, is gone`, 'startup');
+const directoryGone = (dir: string | undefined): TurnFailure =>
+  new TurnFailure(`the workspace root does not exist: ${dir === undefined ? 'this topic has no directory on record' : `${dir}, which this topic was opened in, is gone`}`, 'startup');
 
 /**
  * Everything a remote spawn needs before the process can start: the host reached (or the reason it

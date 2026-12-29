@@ -293,6 +293,15 @@ export class ConversationTurns {
     return false;
   }
 
+  /** Whatever starts a turn, a message kept over a restart too: nobody works in a plugin's topic without its directory or its agent. */
+  private cannotWork(id: ConversationId, batch: readonly InboundMessage[]): boolean {
+    if (!this.ctx.managedDefect(id)) return false;
+    const last = batch.filter((m) => !GATEWAY_SENDERS.has(m.conversation.user)).at(-1);
+    if (last) this.ctx.tellDefect(id, last.conversation.platform, { channel: last.conversation.channel, ...(last.conversation.thread ? { thread: last.conversation.thread } : {}) });
+    else console.log(`[conversation] ${id}: no turn for ${batch.length} message(s): ${this.ctx.managedDefect(id)}`);
+    return true;
+  }
+
   /** A plugin's topic is worked in by the agent on its record, which the plugin may have changed since the last turn. */
   private followRecord(id: ConversationId): void {
     const { store } = this.ctx;
@@ -318,7 +327,7 @@ export class ConversationTurns {
         // Resolved at call time: a shared-scope conversation's platform may change after the merger is built.
         addReaction: (ref, emoji) => this.adapterFor(conversationId).addReaction(ref, emoji),
         runTurn: async (batch, signal) => {
-          if (this.closedInputs.has(merger) || this.refusesTurn(conversationId, batch)) return 'refused';
+          if (this.closedInputs.has(merger) || this.refusesTurn(conversationId, batch) || this.cannotWork(conversationId, batch)) return 'refused';
           const effective = this.filterAutomatedBatch(conversationId, batch);
           if (effective.length === 0) return 'refused';
           this.followRecord(conversationId);

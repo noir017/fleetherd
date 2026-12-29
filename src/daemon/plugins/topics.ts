@@ -28,6 +28,7 @@ import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js'
 import type {
   ConversationRecord,
   ConversationStore,
+  ManagedTopicDefect,
   ManagedTopicRecord,
   ManagedTopicRole,
   ManagedTopicVisibility,
@@ -159,6 +160,8 @@ export interface PluginTopicSummary {
   readonly pinned?: boolean;
   readonly visibility: ManagedTopicVisibility;
   readonly busy: boolean;
+  /** Nobody works there: `topics.open` or `topics.ensure` under its key makes it whole, in its place. */
+  readonly broken?: ManagedTopicDefect;
   readonly controlStatus: ManagedTopicControlStatus;
   readonly pausedBy?: ManagedTopicControlActor;
   readonly pausedAll: boolean;
@@ -293,6 +296,18 @@ export interface PluginTopicManagerDeps {
     queue?: boolean;
     assertOpen?: () => void;
   }) => Promise<'started' | 'joined' | 'queued'>;
+  /** Why a topic cannot be worked in (ConversationRegistry.managedDefect). */
+  readonly defectOf?: (key: ConversationId) => ManagedTopicDefect | undefined;
+  readonly mendManagedTopic?: (opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    agentId: string;
+    managed: ManagedTopicRecord;
+    cwd?: string;
+    model?: string;
+    effort?: string;
+  }) => Promise<void>;
   /** `undelivered`: a message waited there, and no turn had begun for it, so no turn's end told of it. */
   readonly closeManagedSession: (key: ConversationId) => { undelivered: boolean } | void;
   readonly stopManagedTopic?: (
@@ -696,6 +711,10 @@ export class PluginTopicManager {
     this.humanVisibilityHoldMs = deps.humanVisibilityHoldMs ?? DEFAULT_HUMAN_VISIBILITY_HOLD_MS;
     this.pauseStore = new PluginPauseStore(deps.controlStateFile);
     this.registerEventSource();
+    for (const { conversationId, record } of deps.store.listManaged()) {
+      const defect = deps.defectOf?.(conversationId);
+      if (defect) console.warn(`[topics] ${conversationId}: nobody works in this topic of "${record.managed?.pluginId}" until it opens it again: ${defect}`);
+    }
     this.unsubGrantRevoked = deps.onGrantRevoked?.((grantId) => {
       this.cancelPendingForGrant(grantId);
     });
@@ -742,8 +761,10 @@ export class PluginTopicManager {
     const controlStatus = controlStatusOf(managed.control);
     const pausedBy = controlStatus === 'paused' ? managed.control?.pausedBy : undefined;
     const pendingPermission = this.pendingPermissionByTopic.get(topicId);
+    const broken = this.deps.defectOf?.(topicId);
     return {
       topicId,
+      ...(broken ? { broken } : {}),
       key: managed.key,
       role: managed.role,
       pluginId: managed.pluginId,
@@ -818,7 +839,10 @@ export class PluginTopicManager {
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
     if (existing) {
-      return this.updateExistingPrimaryTopic(existing, params, validatedTools);
+      const updated = this.updateExistingPrimaryTopic(existing, params, validatedTools);
+      if (!this.deps.defectOf?.(existing.conversationId)) return updated;
+      await this.mendTopic(existing, params, this.deps.store.managedOf(existing.conversationId)!);
+      return { topic: this.describeTopic(existing.conversationId, this.deps.store.recordOf(existing.conversationId)!), created: false };
     }
 
     return this.createPrimaryTopic(pluginId, params, validatedTools);
@@ -906,25 +930,16 @@ export class PluginTopicManager {
     const validatedTools =
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
+    const broken = existing !== undefined && this.deps.defectOf?.(existing.conversationId) !== undefined;
     if (existing) {
-      return this.existingWorkSessionResult(existing, params.key);
+      const found = this.existingWorkSessionResult(existing, params.key);
+      if (!broken) return found;
     }
     if (this.pauseStore.isPaused(pluginId)) {
       deny('plugin automation is paused', { reason: 'control_blocked', pausedAll: true });
     }
 
-    let parentRecord: ConversationRecord | undefined;
-    if (params.parentTopicId) {
-      parentRecord = this.requireOwned(pluginId, params.parentTopicId).record;
-      // Single-session pause/takeover on the primary topic affects only that topic;
-      // only a terminated parent (or plugin-wide pauseAll above) blocks new work sessions.
-      if (ignoresLateEvents(parentRecord.managed?.control)) {
-        deny('parent topic is terminated', {
-          reason: 'control_blocked',
-          controlStatus: 'terminated',
-        });
-      }
-    }
+    const parentRecord = params.parentTopicId ? this.openParent(pluginId, params.parentTopicId) : undefined;
 
     const target = this.resolveTargetLane({
       ...(params.platform ? { platform: params.platform } : {}),
@@ -948,9 +963,7 @@ export class PluginTopicManager {
       createdAt: this.clock.now(),
       ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
     };
-    const opened = await this.openTopicOnRegistry(
-      buildOpenTopicRequest(target, params, managed)
-    );
+    const opened = await this.openOrMend(existing, buildOpenTopicRequest(target, params, managed));
     // An earlier call may still be asking about it, under a permission that has since been taken back and given anew.
     this.settleConfirmations('withdrawn', (p) => p.pluginId === pluginId && p.key === params.key);
     const record = this.deps.store.recordOf(opened.key)!;
@@ -963,6 +976,50 @@ export class PluginTopicManager {
     }
     this.publishEvent(opened.key, TOPIC_EVENT_TYPES.opened, { topic: summary });
     return { topic: summary, created: true };
+  }
+
+  private openOrMend(
+    broken: { conversationId: ConversationId; record: ConversationRecord } | undefined,
+    request: Parameters<PluginTopicManagerDeps['openManagedTopic']>[0]
+  ): Promise<{ key: ConversationId }> {
+    return broken ? this.mendTopic(broken, request, request.managed) : this.openTopicOnRegistry(request);
+  }
+
+  private openParent(pluginId: string, topicId: ConversationId): ConversationRecord {
+    const { record } = this.requireOwned(pluginId, topicId);
+    // Single-session pause/takeover on the primary topic affects only that topic;
+    // only a terminated parent (or plugin-wide pauseAll above) blocks new work sessions.
+    if (ignoresLateEvents(record.managed?.control)) {
+      deny('parent topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
+    }
+    return record;
+  }
+
+  /** A topic whose record is not whole becomes what is asked for now, in its place. What went on there before does not count for it. */
+  private async mendTopic(
+    { conversationId: key, record }: { conversationId: ConversationId; record: ConversationRecord },
+    params: { agentId: string; cwd?: string; model?: string; effort?: string },
+    managed: ManagedTopicRecord
+  ): Promise<{ key: ConversationId }> {
+    if (!record.lane || !this.deps.mendManagedTopic) invalidParams('managed topic has no persisted platform lane');
+    this.turnsByTopic.delete(key);
+    this.activeTurnByTopic.delete(key);
+    try {
+      await this.deps.mendManagedTopic({
+        key,
+        platform: record.lane.platform,
+        address: laneToAddress(record.lane),
+        agentId: params.agentId,
+        managed,
+        ...(params.cwd ? { cwd: params.cwd } : {}),
+        ...(params.model ? { model: params.model } : {}),
+        ...(params.effort ? { effort: params.effort } : {}),
+      });
+    } catch (err) {
+      invalidParams(err instanceof Error ? err.message : String(err));
+    }
+    console.log(`[topics] ${key}: made whole again for "${params.agentId}"`);
+    return { key };
   }
 
   private existingWorkSessionResult(
@@ -1151,6 +1208,8 @@ export class PluginTopicManager {
     const { source, sender, text, messageId, inboundItem } = resolved;
 
     const targetAgentId = params.agentId ?? record.agent;
+    const broken = this.deps.defectOf?.(topicId);
+    if (broken) deny(`nobody works in this topic (${broken}); open it again under its key "${managed.key}"`, { reason: 'topic_broken', broken });
     const address = laneToAddress(record.lane);
     await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
     assertOpen();

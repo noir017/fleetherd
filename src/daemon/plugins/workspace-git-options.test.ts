@@ -274,3 +274,18 @@ describe('git commands put together at random', () => {
     120_000
   );
 });
+
+it('says which work tree a plugin deleted, by git or file by file, and says nothing when it did not', async () => {
+  const ws = repo(tmp('gone'));
+  const gone: string[] = [];
+  const service = new PluginWorkspaceService({ baseDir: tmp('base'), allowedRoots: { local: [ws] }, onTreeRemoved: (_ws, root) => gone.push(root) });
+  const { workspaceRef } = await service.open('p', { host: 'local', root: ws });
+  git(ws, 'worktree', 'add', '-q', '--detach', '.worktrees/a');
+  await service.git('p', { workspaceRef, args: ['worktree', 'remove', '.worktrees/none'] });
+  await service.git('p', { workspaceRef, args: ['worktree', 'remove', '--force', '.worktrees/a'] });
+  fs.mkdirSync(path.join(ws, 'own/.git'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'own/x'), '');
+  await service.remove('p', { workspaceRef, path: 'own/x' });
+  await service.remove('p', { workspaceRef, path: 'own/.git' });
+  expect(gone).toEqual([path.join(ws, '.worktrees/a'), path.join(ws, 'own')]);
+});
