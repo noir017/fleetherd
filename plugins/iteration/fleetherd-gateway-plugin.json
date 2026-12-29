@@ -11,6 +11,7 @@
   "capabilities": {
     "required": [],
     "optional": [
+      "agents.health",
       "workspace.files",
       "workspace.exec",
       "topics.manage",

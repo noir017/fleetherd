@@ -1,0 +1,6 @@
+viewmethod ui.create.meta
+viewmethod ui.create.parseChecklist
+viewmethod ui.create.preview
+viewmethod ui.create.start
+cap agents.health
+cap grants.scope
