@@ -79,6 +79,7 @@ func (f *failing) night(hours int, end func(p gatewayplugin.OpenWorkSessionParam
 			f.ended++
 			turn.TopicID, turn.TurnID, turn.EndedAt = "web:main/c3c-"+itoa(f.ended), "turn-"+itoa(f.ended), f.now.UnixMilli()
 			data, _ := json.Marshal(turn)
+			turnEnded(f.a, data)
 			ev := gatewayplugin.PluginEvent{Source: gatewayplugin.EventSourceGatewayTopics, Type: gatewayplugin.EventTopicTurnEnded, Object: turn.TopicID, Data: data}
 			exec, _ := f.a.ExecutionManager()
 			verify, _ := f.a.VerificationManager()

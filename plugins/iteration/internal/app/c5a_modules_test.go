@@ -309,6 +309,7 @@ func TestC5aVerificationFailureUsesSameClassificationAndFailover(t *testing.T) {
 		FailureReason: "limit",
 		Error:         "quota exceeded",
 	})
+	turnEnded(a, turnData)
 	if err := vMgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
 		ID:     "ev-vfail-1",
 		Source: gatewayplugin.EventSourceGatewayTopics,

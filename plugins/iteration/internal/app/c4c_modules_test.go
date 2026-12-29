@@ -416,6 +416,7 @@ func TestC5aHandoffVerificationAcceptanceAndC3cDownstreamDispatch(t *testing.T) 
 	if err != nil {
 		t.Fatalf("VerificationManager: %v", err)
 	}
+	turnEnded(a, turnFailData)
 	if err := vMgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
 		ID:     "ev-rv1-fail",
 		Source: gatewayplugin.EventSourceGatewayTopics,

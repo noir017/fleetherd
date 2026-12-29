@@ -23,6 +23,20 @@ type fakeC3cTopics struct {
 	mu     sync.Mutex
 	opened []gatewayplugin.OpenWorkSessionParams
 	seq    int
+	ended  map[string]gatewayplugin.TopicTurnRecord // the last turn of a topic, once it is over
+}
+
+// turnEnded has a's gateway show that a turn has ended, as it does before it tells of it.
+func turnEnded(a *App, data []byte) {
+	var turn gatewayplugin.TopicTurnRecord
+	_ = json.Unmarshal(data, &turn)
+	f := a.topics.(*fakeC3cTopics)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ended == nil {
+		f.ended = map[string]gatewayplugin.TopicTurnRecord{}
+	}
+	f.ended[turn.TopicID] = turn
 }
 
 func (f *fakeC3cTopics) OpenWorkSession(_ context.Context, p gatewayplugin.OpenWorkSessionParams) (gatewayplugin.OpenWorkSessionResult, error) {
@@ -46,6 +60,11 @@ func (f *fakeC3cTopics) SendTopicMessage(_ context.Context, _ gatewayplugin.Send
 }
 
 func (f *fakeC3cTopics) GetTopic(_ context.Context, p gatewayplugin.GetTopicParams) (gatewayplugin.GetTopicResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if turn, ok := f.ended[p.TopicID]; ok {
+		return gatewayplugin.GetTopicResult{Topic: gatewayplugin.TopicSummary{TopicID: p.TopicID, ControlStatus: gatewayplugin.TopicControlStatusActive}, LatestTurn: &turn}, nil
+	}
 	return gatewayplugin.GetTopicResult{
 		Topic: gatewayplugin.TopicSummary{TopicID: p.TopicID, ControlStatus: gatewayplugin.TopicControlStatusActive},
 		LatestTurn: &gatewayplugin.TopicTurnRecord{

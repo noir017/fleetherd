@@ -126,6 +126,14 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 						},
 						"created": true,
 					}
+				case gatewayplugin.MethodTopicsGet:
+					gwMu.Lock()
+					status := map[bool]string{false: "done", true: "running"}[len(sendCalls) > 0]
+					gwMu.Unlock()
+					result = map[string]any{
+						"topic":      map[string]any{"topicId": "web:main/topic-1", "controlStatus": "active"},
+						"latestTurn": map[string]any{"turnId": "turn-1", "topicId": "web:main/topic-1", "status": status},
+					}
 				case gatewayplugin.MethodTopicsSend:
 					gwMu.Lock()
 					sendCalls = append(sendCalls, params)
