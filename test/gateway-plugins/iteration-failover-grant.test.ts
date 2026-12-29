@@ -74,6 +74,7 @@ interface MultiCandidateSetup {
   readonly maxConcurrency?: number;
   readonly gitGrant?: {
     readonly targetBranches: readonly string[];
+    readonly branchPrefixes?: readonly string[];
     readonly allowPush: boolean;
     readonly allowCheckoutFastForward?: boolean;
   };
@@ -154,7 +155,12 @@ async function setupIteration(
     agents: allAgents,
     purposes: ['work', 'review'],
     // Match D1b real startup grant (F5): clean checked-out main fast-forwards directly instead of falling back.
-    git: opts.gitGrant ?? { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
+    git: opts.gitGrant ?? {
+      targetBranches: ['main'],
+      branchPrefixes: ['iter/'],
+      allowPush: false,
+      allowCheckoutFastForward: true,
+    },
   });
 
   const cardsIndexAfterStartup = h.cards().length;
@@ -876,7 +882,12 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
       reviewers: ['reviewer-a'],
       maxConcurrency: 1,
       // Pre-F5 style grant: only authorizes target branch 'main' (no iteration/* fallback branch).
-      gitGrant: { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
+      gitGrant: {
+        targetBranches: ['main'],
+        branchPrefixes: ['iter/'],
+        allowPush: false,
+        allowCheckoutFastForward: true,
+      },
     });
 
     // T1 hits overlap & unauthorized fallback -> enters waiting_human (NOT failed_error);

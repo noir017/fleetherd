@@ -905,6 +905,7 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
       },
       git: {
         targetBranches: ['main'],
+        branchPrefixes: ['iter/'],
         allowCheckoutFastForward: true,
       },
     });
