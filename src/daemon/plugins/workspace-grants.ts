@@ -150,7 +150,7 @@ export function normalizeGitRemoteName(raw: string): string | null {
 
 function normalizeGitNameList(
   rawList: readonly string[] | undefined,
-  normalize: (raw: string) => string | undefined,
+  normalize: (raw: string) => string | null,
   label: string
 ): string[] {
   const out: string[] = [];
