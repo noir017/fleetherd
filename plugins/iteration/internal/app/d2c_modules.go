@@ -55,6 +55,7 @@ type BadgeSyncHub struct {
 	timer      *time.Timer
 	stopped    bool
 	lastCount  int
+	lastLocale string
 	hasSynced  bool
 	retryCount int
 }
@@ -112,9 +113,16 @@ func (h *BadgeSyncHub) SyncNow(ctx context.Context) (int, error) {
 	if caller == nil {
 		return count, nil
 	}
+	locale := h.app.UILocale()
+	title := ""
+	if locale == "zh-CN" {
+		title = "迭代"
+	} else if locale == "en" {
+		title = "Iterations"
+	}
 
 	h.mu.Lock()
-	if h.hasSynced && h.lastCount == count {
+	if h.hasSynced && h.lastCount == count && h.lastLocale == locale {
 		h.mu.Unlock()
 		return count, nil
 	}
@@ -129,6 +137,7 @@ func (h *BadgeSyncHub) SyncNow(ctx context.Context) (int, error) {
 			{
 				ID:      d2cSidebarEntryID,
 				Visible: true,
+				Title:   title,
 				Badge:   badge,
 			},
 		},
@@ -138,6 +147,7 @@ func (h *BadgeSyncHub) SyncNow(ctx context.Context) (int, error) {
 	}
 	h.mu.Lock()
 	h.lastCount = count
+	h.lastLocale = locale
 	h.hasSynced = true
 	h.retryCount = 0
 	h.mu.Unlock()

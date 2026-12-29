@@ -87,6 +87,7 @@ func (a *App) PlannerManager() (*planner.Manager, error) {
 		Topics:       topicsClient,
 		Scheduler:    nudgeWaker{a},
 		Availability: scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
+		Locale:       a.UILocale,
 	})
 	return a.setService("c6b.planner", mgr).(*planner.Manager), nil
 }

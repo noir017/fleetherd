@@ -16,6 +16,7 @@ registerMessages('shell', {
     statusTerminated: 'Terminated',
     usageManager: 'Mgr {value}',
     usageWorker: 'Exec {value}',
+    usageReviewer: 'Review {value}',
     tokensUnit: '{count} tokens',
   },
   'zh-CN': {
@@ -33,6 +34,7 @@ registerMessages('shell', {
     statusTerminated: '已终止',
     usageManager: '主 {value}',
     usageWorker: '执行 {value}',
+    usageReviewer: '验收 {value}',
     tokensUnit: '{count} tokens',
   },
 });

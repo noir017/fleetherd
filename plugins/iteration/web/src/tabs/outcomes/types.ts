@@ -1,4 +1,5 @@
 import type { LandingHold } from '../../core/landing-hold.js';
+import type { PendingDecisionItem } from '../../core/d2c-state.js';
 
 export interface OutcomesIterationMeta {
   readonly id: string;
@@ -173,6 +174,10 @@ export interface OutcomesTaskItem {
   readonly recheckReason?: string;
   readonly deliveryState: 'undelivered' | 'delivered' | 'pending_accept' | 'accepted' | 'rejected' | 'failed';
   readonly deliverySummary?: string;
+  readonly waitingForHuman?: boolean;
+  readonly waitReason?: string;
+  readonly waitDetail?: string;
+  readonly canReopen?: boolean;
   readonly artifacts: readonly OutcomesArtifactItem[];
   readonly codeDelivery?: OutcomesCodeDelivery;
   readonly nonGitDelivery?: OutcomesNonGitDelivery;
@@ -201,6 +206,7 @@ export interface OutcomesResponse {
   readonly iteration: OutcomesIterationMeta;
   readonly landingHold?: LandingHold | null;
   readonly completionSummary?: OutcomesCompletionSummary | null;
+  readonly waitingDecisions?: readonly PendingDecisionItem[];
   readonly counts: OutcomesCounts;
   readonly batchAcceptable: readonly OutcomesBatchItem[];
   readonly tasks: readonly OutcomesTaskItem[];

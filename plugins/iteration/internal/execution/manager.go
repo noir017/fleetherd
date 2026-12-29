@@ -329,6 +329,11 @@ func (m *Manager) startAttemptLocked(
 		}
 	}
 
+	humanHint, err := m.store.GetTaskHumanHint(ctx, req.IterationID, req.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
 	brief := BuildTaskBrief(BriefInput{
 		IterationID:        it.ID,
 		IterationTitle:     it.Title,
@@ -344,6 +349,7 @@ func (m *Manager) startAttemptLocked(
 		PrereqBlock:        prereqBlock,
 		MemoryBlock:        memoryBlock,
 		ExtraBrief:         req.ExtraBrief,
+		HumanHint:          humanHint,
 		ResultToolName:     ExposedSubmitResultToolName,
 		MaxRunes:           req.MaxPromptRunes,
 	})

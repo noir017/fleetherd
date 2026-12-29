@@ -38,12 +38,12 @@ func HeldSentence(sum CompletionSummary, english bool) string {
 
 // AsOfNow is a summary that was written down earlier with what is held now: the branch may have been merged back since.
 func AsOfNow(rec store.CompletionSummaryRecord, held *store.HeldWork) (store.CompletionSummaryRecord, *CompletionSummary) {
-	sum := decodeCompletionSummary(rec)
+	sum := DecodeSummary(rec)
 	if sum.FallbackBranch == "" && held == nil {
 		return rec, sum
 	}
 	sum.setHeld(held)
-	sum.SummaryText = HeldSentence(*sum, false) + formatSummaryText(*sum)
+	sum.SummaryText = formatSummaryText(*sum)
 	payload, _ := json.Marshal(sum)
 	rec.WaitingHumanCount, rec.SummaryText, rec.PayloadJSON = sum.WaitingHumanCount, sum.SummaryText, string(payload)
 	return rec, sum

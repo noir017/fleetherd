@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 // BriefInput provides the clean, isolated inputs for a verification reviewer session.
@@ -18,6 +20,7 @@ type BriefInput struct {
 	TaskDescription      string
 	RawRequest           string
 	AcceptanceCriteria   string
+	HumanHint            string
 	AttemptNo            int
 	VerificationNo       int
 	WorkDir              string
@@ -104,6 +107,9 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 	}
 	if s := strings.TrimSpace(in.RecheckNote); s != "" {
 		sections = append(sections, briefSection{name: "recheck", heading: "## Why This Is Verified Again", body: s, trimOrder: 5})
+	}
+	if s := strings.TrimSpace(in.HumanHint); s != "" {
+		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s, trimOrder: 6})
 	}
 	if s := strings.TrimSpace(in.WorkspaceChanges); s != "" {
 		sections = append(sections, briefSection{name: "workspace_changes", heading: "## Shared-Directory File Changes", body: s, trimOrder: 4})

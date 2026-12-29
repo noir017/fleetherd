@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -122,117 +120,11 @@ func (a *App) RunProfileManager() (*runprofile.Manager, error) {
 }
 
 func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
-	a.postIterationReport(ctx, it, summary, true)
+	a.announceStop(ctx, it, summary, "iteration.completed")
 }
 
 func (a *App) onIterationWrapUpReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
-	a.postIterationReport(ctx, it, summary, false)
-}
-
-// reportMergedBack corrects the report of an iteration that was done before all of it was in the target branch.
-func (a *App) reportMergedBack(ctx context.Context, iterationID string) {
-	st, err := a.Store()
-	if err != nil {
-		return
-	}
-	it, err := st.GetIteration(ctx, iterationID)
-	if err != nil || it.Status != domain.IterationCompleted {
-		return
-	}
-	if rec, ok, err := st.GetActiveCompletionSummary(ctx, iterationID); err == nil && ok {
-		_, sum := runprofile.AsOfNow(rec, nil)
-		a.postReport(ctx, it, *sum, true, fmt.Sprintf(":back:%d", sum.CompletedAt))
-	}
-}
-
-func (a *App) postIterationReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary, completed bool) {
-	again := ""
-	if summary.FallbackBranch != "" {
-		again = fmt.Sprintf(":held:%d", summary.CompletedAt)
-	}
-	a.postReport(ctx, it, summary, completed, again)
-}
-
-// postReport puts the report into the main topic. again tells one operation from another when the same card says
-// something else now.
-func (a *App) postReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary, completed bool, again string) {
-	st, err := a.Store()
-	if err != nil {
-		return
-	}
-	if p := a.Plugin(); p != nil && p.HasCapability(gatewayplugin.CapabilityUiCards) {
-		candidates := make([]string, 0, 2)
-		if mainTopic := st.GetIterationMainTopicID(ctx, it.ID); mainTopic != "" {
-			candidates = append(candidates, mainTopic)
-		}
-		if attemptTopic := st.GetIterationLatestAttemptTopicID(ctx, it.ID); attemptTopic != "" {
-			if len(candidates) == 0 || candidates[0] != attemptTopic {
-				candidates = append(candidates, attemptTopic)
-			}
-		}
-		title := strings.TrimSpace(it.Title)
-		if title == "" {
-			title = it.ID
-		}
-		opKey := "iter-completed:" + it.ID
-		cardTitle := fmt.Sprintf("迭代已完成：%s", title)
-		tone := gatewayplugin.CardToneSuccess
-		if !completed {
-			key := strings.TrimSpace(summary.ReportKey)
-			if key == "" {
-				key = it.ID + ":" + summary.StopReason
-			}
-			opKey = "iter-report:" + key
-			cardTitle = fmt.Sprintf("迭代阶段汇报：%s", title)
-			tone = gatewayplugin.CardToneInfo
-			if summary.WaitingHumanCount > 0 || summary.BlockedCount > 0 {
-				tone = gatewayplugin.CardToneWarning
-			}
-		}
-		if summary.FallbackBranch != "" {
-			tone = gatewayplugin.CardToneWarning
-		}
-		rows := []gatewayplugin.CardRow{
-			{Label: "进展", Value: fmt.Sprintf("已收 %d / 待收 %d / 受阻 %d（共 %d）", summary.SucceededCount, summary.PendingAcceptCount, summary.BlockedCount, summary.TotalTasks)},
-			{Label: "原因", Value: runprofile.StopReasonLabel(summary.StopReason)},
-			{Label: "用量", Value: fmt.Sprintf("%d tokens", summary.Usage.TotalTokens)},
-		}
-		if summary.WaitingHumanCount > 0 {
-			rows = append(rows, gatewayplugin.CardRow{Label: "待你定", Value: fmt.Sprintf("%d 项", summary.WaitingHumanCount)})
-		}
-		if strings.TrimSpace(summary.NextStep) != "" {
-			rows = append(rows, gatewayplugin.CardRow{Label: "下一步", Value: summary.NextStep})
-		}
-		for _, topicID := range candidates {
-			_, postErr := p.PostCard(ctx, gatewayplugin.PostCardParams{
-				OperationID: "op-" + opKey + again,
-				TopicID:     topicID,
-				CardKey:     opKey,
-				Title:       cardTitle,
-				Body:        summary.SummaryText,
-				Tone:        tone,
-				Rows:        rows,
-			})
-			if postErr == nil {
-				break
-			}
-		}
-	}
-	reason := "iteration.completed"
-	if !completed {
-		reason = "iteration.wrap_up_report"
-	}
-	latestSeq, _ := st.LatestEventSeq(ctx)
-	_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
-		"reason":      reason,
-		"iterationId": it.ID,
-		"stopReason":  summary.StopReason,
-		"revision":    a.viewHub().Revision(),
-		"latestSeq":   latestSeq,
-	})
-	if cm, cmErr := a.CollabManager(); cmErr == nil && cm != nil {
-		_, _ = cm.EvaluateEvents(ctx, it.ID)
-	}
+	a.announceStop(ctx, it, summary, "iteration.wrap_up_report")
 }
 
 func mapC7bError(err error) error {

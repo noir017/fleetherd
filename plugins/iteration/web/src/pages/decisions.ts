@@ -8,7 +8,8 @@ import {
 import { ensureD2cStyles } from '../core/d2c-styles.js';
 import { withLocale } from '../core/i18n.js';
 import { landingHoldText } from '../core/landing-hold.js';
-import { waitReasonText } from '../core/wait-reason.js';
+import { askRejectReason, askReopenHint } from '../core/ask-text.js';
+import { dedupeWaitReasons } from '../core/wait-reason.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 
@@ -34,27 +35,17 @@ registerListAction({
 });
 
 /** What is known about it under the headline, each thing once. */
-function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
-  const lines: string[] = [];
-  const say = (raw: string | undefined): void => {
-    const text = waitReasonText(raw, t);
-    if (text && !lines.includes(text)) lines.push(text);
-  };
+export function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
   switch (item.kind) {
     case 'grant_reauth':
-      break;
+      return [];
     case 'landing_hold':
-      if (item.blockingReason === 'check_failed') say(item.detail);
-      break;
+      return item.blockingReason === 'check_failed' ? dedupeWaitReasons([item.detail], t) : [];
     case 'suggestion':
-      say(item.detail);
-      break;
+      return dedupeWaitReasons([item.detail], t);
     default:
-      say(item.waitCode);
-      say(item.summary);
-      if (!item.waitCode) say(item.detail);
+      return dedupeWaitReasons([item.waitCode, item.summary, item.detail], t);
   }
-  return lines;
 }
 
 /** A task somebody else brought after the iteration was done, held for the person's yes. */
@@ -62,7 +53,7 @@ function isArrival(item: PendingDecisionItem): boolean {
   return item.kind === 'plan_review' && item.summary === 'waiting_human_arrived_after_stop';
 }
 
-function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
+export function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
   switch (item.kind) {
     case 'plan_review':
       if (isArrival(item)) return t('dec.oneLine.arrival', { task: item.taskTitle || item.taskId || '' });
@@ -94,47 +85,6 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
         t,
       );
   }
-}
-
-function askReasonDialog(ctx: PageContext): Promise<string | null> {
-  return new Promise((resolve) => {
-    const { ui, t } = ctx;
-    let reason = '';
-    const bodyHost = document.createElement('div');
-    let settled = false;
-    const dlg = ui.openDialog({
-      title: t('dec.rejectReasonTitle'),
-      body: bodyHost,
-      confirmLabel: t('mem.save'),
-      cancelLabel: t('mem.cancel'),
-      onConfirm: () => {
-        if (!reason.trim()) {
-          dlg.setError(t('dec.rejectReasonRequired'));
-          return false;
-        }
-        settled = true;
-        resolve(reason.trim());
-        return true;
-      },
-      onClose: () => {
-        if (!settled) resolve(null);
-      },
-    });
-    ui.render(
-      ui.html`
-        <div class="d2c-form">
-          <textarea
-            class="d2c-textarea"
-            placeholder=${t('dec.rejectReasonPlaceholder')}
-            @input=${(e: Event) => {
-              reason = (e.target as HTMLTextAreaElement).value;
-            }}
-          ></textarea>
-        </div>
-      `,
-      bodyHost,
-    );
-  });
 }
 
 registerPage({
@@ -243,7 +193,7 @@ registerPage({
               type="button"
               class="fh-btn fh-btn--danger"
               @click=${async () => {
-                const reason = await askReasonDialog(currentCtx);
+                const reason = await askRejectReason(currentCtx);
                 if (!reason) return;
                 await runAction(async () => {
                   await sdk.call('ui.iteration.plan.reject', {
@@ -281,7 +231,7 @@ registerPage({
               type="button"
               class="fh-btn fh-btn--danger"
               @click=${async () => {
-                const reason = await askReasonDialog(currentCtx);
+                const reason = await askRejectReason(currentCtx);
                 if (!reason) return;
                 await runAction(async () => {
                   await sdk.call('ui.iteration.task.reject', {
@@ -322,13 +272,17 @@ registerPage({
             <button
               type="button"
               class="fh-btn fh-btn--primary"
-              @click=${() =>
-                void runAction(async () => {
+              @click=${async () => {
+                const hint = await askReopenHint(currentCtx, item.taskTitle || item.taskId || '');
+                if (hint === null) return;
+                await runAction(async () => {
                   await sdk.call('ui.iteration.task.reopen', {
                     iterationId: item.iterationId,
                     taskId: item.taskId,
+                    reason: hint,
                   });
-                })}
+                });
+              }}
             >
               ${t('dec.action.retryTask')}
             </button>

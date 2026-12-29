@@ -280,8 +280,8 @@ func (s *Store) SaveCompletionSummaryAndComplete(
 				iteration_id, active, stop_reason, stop_detail,
 				succeeded_count, failed_count, waiting_human_count, skipped_or_cancelled_count,
 				total_tasks, total_tokens, manager_tokens, worker_tokens, reviewer_tokens,
-				unknown_turn_count, on_new_task_after_stop, summary_text, payload_json, completed_at
-			) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				unknown_turn_count, on_new_task_after_stop, summary_text, payload_json, completed_at, card_state
+			) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owed')
 		`,
 			iterID,
 			rec.StopReason,
@@ -383,6 +383,10 @@ func (s *Store) SaveWrapUpSummary(
 				return nil
 			}
 		}
+		card, err := reportCardDueTx(ctx, tx, iterID, rec.StopReason)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE iteration_completion_summaries SET active = 0 WHERE iteration_id = ? AND active = 1
 		`, iterID); err != nil {
@@ -393,8 +397,8 @@ func (s *Store) SaveWrapUpSummary(
 				iteration_id, active, stop_reason, stop_detail,
 				succeeded_count, failed_count, waiting_human_count, skipped_or_cancelled_count,
 				total_tasks, total_tokens, manager_tokens, worker_tokens, reviewer_tokens,
-				unknown_turn_count, on_new_task_after_stop, summary_text, payload_json, completed_at
-			) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				unknown_turn_count, on_new_task_after_stop, summary_text, payload_json, completed_at, card_state
+			) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			iterID,
 			rec.StopReason,
@@ -413,6 +417,7 @@ func (s *Store) SaveWrapUpSummary(
 			rec.SummaryText,
 			rec.PayloadJSON,
 			now,
+			card,
 		)
 		if err != nil {
 			return fmt.Errorf("insert wrap-up summary: %w", err)

@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -89,6 +90,8 @@ type Dependencies struct {
 	Brief func(ctx context.Context, topicKey string) string
 	// Authorized reports whether the iteration has the person's permission to work; nil means it always has.
 	Authorized func(ctx context.Context, iterationID string) bool
+	Locale     func() string
+	Logger     io.Writer
 	Now        func() time.Time
 }
 

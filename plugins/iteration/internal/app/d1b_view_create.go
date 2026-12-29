@@ -737,7 +737,7 @@ func (a *App) ensureIterationPrimaryTopic(ctx context.Context, iterID, title, cw
 		Key:         planner.PrimaryTopicKey(iterID),
 		Role:        gatewayplugin.ManagedTopicRolePrimary,
 		AgentID:     agentID,
-		Title:       fmt.Sprintf("Iteration: %s", strings.TrimSpace(title)),
+		Title:       a.formatPrimaryTopicTitle(title),
 		Cwd:         strings.TrimSpace(cwd),
 		Model:       model,
 		Effort:      effort,

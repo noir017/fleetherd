@@ -115,6 +115,10 @@ registerTab({
     let saving = false;
     let errMsg: string | null = null;
     let disposed = false;
+    let editSeq = 0;
+    const markEdited = (): void => {
+      editSeq += 1;
+    };
 
     let template = 'checklist';
     let title = '';
@@ -147,6 +151,8 @@ registerTab({
 
     const root = document.createElement('div');
     root.className = 'd2a-settings-stack';
+    root.addEventListener('input', markEdited);
+    root.addEventListener('change', markEdited);
     ctx.container.replaceChildren(root);
 
     const splitCmdLines = (raw: string): string[] =>
@@ -193,6 +199,7 @@ registerTab({
     };
 
     const schedulePreview = (immediate = false): void => {
+      markEdited();
       if (previewTimer) clearTimeout(previewTimer);
       if (immediate) {
         void runPreview();
@@ -226,6 +233,7 @@ registerTab({
       if (saving) return;
       saving = true;
       errMsg = null;
+      const seqAtSave = editSeq;
       renderView();
       try {
         const res = (await currentCtx.sdk.call('ui.d2a.settings.save', buildPayload())) as {
@@ -248,7 +256,11 @@ registerTab({
             { tone: 'ok' },
           );
         }
-        await load();
+        if (editSeq === seqAtSave) {
+          await load();
+        } else {
+          void runPreview();
+        }
       } catch (err) {
         if (disposed) return;
         errMsg = err instanceof Error ? err.message : String(err);
@@ -619,12 +631,18 @@ registerTab({
     const load = async (): Promise<void> => {
       loading = true;
       errMsg = null;
+      const seqAtLoad = editSeq;
       renderView();
       try {
         const res = (await currentCtx.sdk.call('ui.d2a.settings.get', {
           iterationId: currentCtx.iterationId,
         })) as SettingsGetResponse;
         if (disposed) return;
+        if (editSeq !== seqAtLoad) {
+          loading = false;
+          renderView();
+          return;
+        }
         template = res.template || 'checklist';
         title = res.title;
         direction = res.direction;
@@ -704,6 +722,8 @@ registerTab({
       dispose() {
         disposed = true;
         if (previewTimer) clearTimeout(previewTimer);
+        root.removeEventListener('input', markEdited);
+        root.removeEventListener('change', markEdited);
       },
     };
   },

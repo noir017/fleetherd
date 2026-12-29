@@ -109,6 +109,11 @@ export interface ScopeGrantView {
     readonly check?: readonly string[];
     readonly post?: readonly string[];
   };
+  readonly commandHashes?: {
+    readonly prepare?: readonly string[];
+    readonly check?: readonly string[];
+    readonly post?: readonly string[];
+  };
   readonly git?: {
     readonly targetBranches?: readonly string[];
     readonly allowPush?: boolean;
@@ -353,6 +358,18 @@ export function summarizeScopeCommands(grant: ScopeGrantView): string[] {
   if (grant.commands?.prepare) out.push(...grant.commands.prepare);
   if (grant.commands?.check) out.push(...grant.commands.check);
   if (grant.commands?.post) out.push(...grant.commands.post);
+  if (out.length === 0 && grant.commandHashes) {
+    const hashes = [
+      ...(grant.commandHashes.prepare ?? []),
+      ...(grant.commandHashes.check ?? []),
+      ...(grant.commandHashes.post ?? []),
+    ];
+    for (const h of hashes) {
+      const trimmed = h.trim();
+      if (!trimmed) continue;
+      out.push(`hash:${trimmed.slice(0, 8)}`);
+    }
+  }
   return out;
 }
 

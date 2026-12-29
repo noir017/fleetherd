@@ -8,11 +8,12 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 )
 
-// IterationUsageSummary holds today's token usage split between manager and worker/reviewer scopes.
+// IterationUsageSummary holds today's token usage split across manager, worker, and reviewer scopes.
 type IterationUsageSummary struct {
 	DayKey            string `json:"dayKey"`
 	ManagerTokens     int64  `json:"managerTokens"`
 	WorkerTokens      int64  `json:"workerTokens"`
+	ReviewerTokens    int64  `json:"reviewerTokens"`
 	TotalTokens       int64  `json:"totalTokens"`
 	ManagerDailyLimit int64  `json:"managerDailyLimit"`
 	WorkerDailyLimit  int64  `json:"workerDailyLimit"`
@@ -49,8 +50,9 @@ type taskCounts struct {
 }
 
 type usageTotals struct {
-	manager int64
-	worker  int64
+	manager  int64
+	worker   int64
+	reviewer int64
 }
 
 // ListIterationSummaries returns all iterations with server-computed task counts and daily usage.
@@ -165,7 +167,8 @@ func applySummaryMetrics(item *IterationSummary, c taskCounts, u usageTotals) {
 	item.TotalCount = c.total
 	item.TodayUsage.ManagerTokens = u.manager
 	item.TodayUsage.WorkerTokens = u.worker
-	item.TodayUsage.TotalTokens = u.manager + u.worker
+	item.TodayUsage.ReviewerTokens = u.reviewer
+	item.TodayUsage.TotalTokens = u.manager + u.worker + u.reviewer
 }
 
 func (s *Store) queryTaskCounts(ctx context.Context, iterationID string) (map[string]taskCounts, error) {
@@ -269,9 +272,12 @@ func (s *Store) queryDailyUsageByIteration(ctx context.Context, iterationID, day
 			return nil, fmt.Errorf("scan daily usage: %w", err)
 		}
 		u := out[iterID]
-		if domain.UsageScope(scope) == domain.UsageScopeManager {
+		switch domain.UsageScope(scope) {
+		case domain.UsageScopeManager:
 			u.manager += total
-		} else {
+		case domain.UsageScopeReviewer:
+			u.reviewer += total
+		default:
 			u.worker += total
 		}
 		out[iterID] = u

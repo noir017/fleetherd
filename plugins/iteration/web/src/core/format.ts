@@ -59,5 +59,9 @@ export function formatUsageBreakdown(
       : formatTokens(usage.workerTokens);
     parts.push(t('shell.usageWorker', { value: val }));
   }
+  const reviewerTokens = usage.reviewerTokens ?? 0;
+  if (reviewerTokens > 0) {
+    parts.push(t('shell.usageReviewer', { value: formatTokens(reviewerTokens) }));
+  }
   return parts.join(' · ');
 }

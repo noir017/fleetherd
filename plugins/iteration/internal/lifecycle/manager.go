@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +37,8 @@ type Manager struct {
 	scheduler SchedulerWaker
 	brief     func(ctx context.Context, topicKey string) string
 	allowed   func(ctx context.Context, iterationID string) bool
+	locale    func() string
+	logger    io.Writer
 	now       func() time.Time
 
 	locksMu sync.Mutex
@@ -53,9 +57,15 @@ func NewManager(deps Dependencies) *Manager {
 	if allowed == nil {
 		allowed = func(context.Context, string) bool { return true }
 	}
+	logger := deps.Logger
+	if logger == nil {
+		logger = os.Stderr
+	}
 	return &Manager{
 		brief:     brief,
 		allowed:   allowed,
+		locale:    deps.Locale,
+		logger:    logger,
 		store:     deps.Store,
 		topics:    deps.Topics,
 		triggers:  deps.Triggers,
@@ -942,10 +952,41 @@ func (m *Manager) RequestConfirmation(ctx context.Context, req ConfirmRequest) (
 
 	cardPosted := false
 	if m.cards != nil && strings.TrimSpace(req.TopicID) != "" {
+		zh := m.locale != nil && m.locale() == "zh-CN"
 		title := fmt.Sprintf("Confirm %s iteration %s", req.Action, iterID)
 		body := "Terminating stops all active sessions, queued tasks, and scheduled triggers, reclaims managed worktrees, and preserves results and records."
+		rows := []gatewayplugin.CardRow{
+			{Label: "Iteration", Value: iterID},
+			{Label: "Action", Value: string(req.Action)},
+			{Label: "Current Status", Value: string(it.Status)},
+		}
+		actions := []gatewayplugin.CardAction{
+			{ID: "confirm", Label: "Confirm " + string(req.Action), Style: gatewayplugin.CardActionDanger},
+			{ID: "cancel", Label: "Cancel", Style: gatewayplugin.CardActionSecondary},
+		}
 		if req.Action == store.ConfirmActionDelete {
 			body = "Deleting first terminates the iteration, then purges its long-term memory and removes the iteration record. This cannot be undone."
+		}
+		if zh {
+			actionZh := "终止"
+			if req.Action == store.ConfirmActionDelete {
+				actionZh = "删除"
+			}
+			title = fmt.Sprintf("确认%s迭代 %s", actionZh, iterID)
+			if req.Action == store.ConfirmActionDelete {
+				body = "删除会先终止迭代，再清理它的长期记忆并移除迭代记录，操作不可撤销。"
+			} else {
+				body = "终止会停止所有运行中的会话、排队任务和定时触发器，回收托管工作树，并保留成果与记录。"
+			}
+			rows = []gatewayplugin.CardRow{
+				{Label: "迭代", Value: iterID},
+				{Label: "操作", Value: actionZh},
+				{Label: "当前状态", Value: string(it.Status)},
+			}
+			actions = []gatewayplugin.CardAction{
+				{ID: "confirm", Label: "确认" + actionZh, Style: gatewayplugin.CardActionDanger},
+				{ID: "cancel", Label: "取消", Style: gatewayplugin.CardActionSecondary},
+			}
 		}
 		cardRes, cardErr := m.cards.PostCard(ctx, gatewayplugin.PostCardParams{
 			OperationID: "op-card:" + confirmID,
@@ -954,20 +995,15 @@ func (m *Manager) RequestConfirmation(ctx context.Context, req ConfirmRequest) (
 			Title:       title,
 			Body:        body,
 			Tone:        gatewayplugin.CardToneDanger,
-			Rows: []gatewayplugin.CardRow{
-				{Label: "Iteration", Value: iterID},
-				{Label: "Action", Value: string(req.Action)},
-				{Label: "Current Status", Value: string(it.Status)},
-			},
-			Actions: []gatewayplugin.CardAction{
-				{ID: "confirm", Label: "Confirm " + string(req.Action), Style: gatewayplugin.CardActionDanger},
-				{ID: "cancel", Label: "Cancel", Style: gatewayplugin.CardActionSecondary},
-			},
+			Rows:        rows,
+			Actions:     actions,
 		})
 		if cardErr == nil && cardRes.Card.CardID != "" {
 			cardPosted = true
 			c.CardID = cardRes.Card.CardID
 			_ = m.store.UpdateConfirmationCardID(ctx, confirmID, cardRes.Card.CardID)
+		} else if cardErr != nil {
+			fmt.Fprintf(m.logger, "[iteration] post confirmation card failed (iteration=%s topic=%s cardKey=iter-confirm:%s): %v\n", iterID, strings.TrimSpace(req.TopicID), confirmID, cardErr)
 		}
 	}
 
