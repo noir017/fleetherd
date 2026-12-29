@@ -2,10 +2,10 @@ package workspacemode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
-	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -13,13 +13,18 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
-// carrier copies files from one opened directory to another. What is over workspaceclient.MaxFileBytes cannot be
-// written there and goes to large. A file that is only at its destination was brought there before.
+// carrier copies files from one directory of a workspace to another. What is over workspaceclient.MaxFileBytes cannot be
+// written there and goes to large. A file that is only at its destination was brought there before. Links are followed
+// where they are read, as far as within goes, and never where anything is written.
 type carrier struct {
 	fc       workspaceclient.FileOpsClient
 	src, dst gatewayplugin.WorkspaceOpenResult
-	large    func(srcRel, dstRel string) error
+	within   string
+	large    func(srcReal, dstRel string) error
 }
+
+// maxKeptEntries is more than an artifact may have in it, directories included.
+const maxKeptEntries = 20000
 
 func (c carrier) artifact(ctx context.Context, kind, srcRel, dstRel, digest string) error {
 	if kind == store.ArtifactKindDirectory {
@@ -32,28 +37,15 @@ func (c carrier) dir(ctx context.Context, srcRel, dstRel string) error {
 	if err := c.mkdirp(ctx, dstRel); err != nil {
 		return err
 	}
-	listed, err := c.fc.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{WorkspaceRef: c.src.WorkspaceRef, Host: c.src.Host, Path: srcRel})
-	if err != nil {
-		return fmt.Errorf("list dir %q: %w", srcRel, err)
-	}
-	for _, e := range listed.Entries {
-		from, to := path.Join(srcRel, e.Name), path.Join(dstRel, e.Name)
-		if e.Dir {
-			err = c.dir(ctx, from, to)
-		} else {
-			err = c.file(ctx, from, to, "")
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return tampered(workspaceclient.Walk(ctx, c.fc, c.src, srcRel, workspaceclient.WalkOptions{Within: c.within, Limit: maxKeptEntries}, func(rel, real string) error {
+		return c.file(ctx, real, path.Join(dstRel, rel), "")
+	}))
 }
 
 func (c carrier) file(ctx context.Context, srcRel, dstRel, digest string) error {
-	st, err := c.stat(ctx, c.src, srcRel, false)
+	st, real, err := workspaceclient.StatReal(ctx, c.fc, c.src, srcRel, c.within)
 	if err != nil {
-		return err
+		return tampered(err)
 	}
 	if !st.Exists {
 		return c.same(ctx, c.dst, dstRel, digest)
@@ -64,13 +56,13 @@ func (c carrier) file(ctx context.Context, srcRel, dstRel, digest string) error 
 		}
 	}
 	if st.Size != nil && *st.Size > workspaceclient.MaxFileBytes {
-		if err := c.same(ctx, c.src, srcRel, digest); err != nil {
+		if err := c.same(ctx, c.src, real, digest); err != nil {
 			return err
 		}
-		return c.large(srcRel, dstRel)
+		return c.large(real, dstRel)
 	}
 	read, err := c.fc.ReadFile(ctx, gatewayplugin.WorkspaceReadFileParams{
-		WorkspaceRef: c.src.WorkspaceRef, Host: c.src.Host, Path: srcRel, Encoding: "base64",
+		WorkspaceRef: c.src.WorkspaceRef, Host: c.src.Host, Path: real, Encoding: "base64",
 	})
 	if err != nil {
 		return fmt.Errorf("read %q: %w", srcRel, err)
@@ -80,12 +72,20 @@ func (c carrier) file(ctx context.Context, srcRel, dstRel, digest string) error 
 	}
 	if _, err := c.fc.WriteFile(ctx, gatewayplugin.WorkspaceWriteFileParams{
 		WorkspaceRef: c.dst.WorkspaceRef, Host: c.dst.Host, Path: dstRel,
-		Content: read.Content, Encoding: "base64",
+		Content: read.Content, Encoding: "base64", NoLinks: true,
 		Expect: gatewayplugin.WorkspaceWriteExpect{Force: true},
 	}); err != nil {
 		return fmt.Errorf("write %q: %w", dstRel, err)
 	}
 	return nil
+}
+
+// tampered says so of a link that leads out of where the work was done: none did when it was handed in.
+func tampered(err error) error {
+	if errors.Is(err, workspaceclient.ErrLeadsOut) {
+		return fmt.Errorf("%w: %w", ErrDeliverableTampered, err)
+	}
+	return err
 }
 
 // same makes sure a file is there and is what was handed in. The gateway gives no digest of a very large one.
@@ -112,15 +112,15 @@ func (c carrier) stat(ctx context.Context, in gatewayplugin.WorkspaceOpenResult,
 }
 
 func (c carrier) mkdirp(ctx context.Context, rel string) error {
-	if _, err := c.fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: c.dst.WorkspaceRef, Host: c.dst.Host, Path: rel}); err != nil {
+	if _, err := c.fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: c.dst.WorkspaceRef, Host: c.dst.Host, Path: rel, NoLinks: true}); err != nil {
 		return fmt.Errorf("mkdirp %q: %w", rel, err)
 	}
 	return nil
 }
 
 // keepDeliverables brings what an attempt handed in to keptRel, and says where each piece is now. Files too large to be
-// copied are moved there out of the task's own directory, which is about to go, once everything else has been copied;
-// outside of it they stay where they are.
+// written there get a second name there when they are in the task's own directory, which is about to go; outside of it
+// they stay where they are. Nothing is moved.
 func (m *Manager) keepDeliverables(
 	ctx context.Context, fc workspaceclient.FileOpsClient, ws store.TaskWorkspace, base gatewayplugin.WorkspaceOpenResult, keptRel string, arts []store.TaskArtifact,
 ) ([]PreservedArtifact, error) {
@@ -128,8 +128,6 @@ func (m *Manager) keepDeliverables(
 	slices.SortStableFunc(arts, func(a, b store.TaskArtifact) int {
 		return rank(a) - rank(b)
 	})
-	type move struct{ from, to string }
-	var moves []move
 	var kept []PreservedArtifact
 	for _, art := range arts {
 		root := store.NormalizeWorkspaceRoot(art.WorkspaceRoot)
@@ -140,7 +138,7 @@ func (m *Manager) keepDeliverables(
 			RefID: art.RefID, Kind: art.Kind, Title: art.Title, Digest: art.Digest, SizeBytes: art.SizeBytes, FileCount: art.FileCount,
 			OrigWorkspace: root, OrigRelPath: art.RelPath, PreservedRelPath: art.RelPath,
 		}
-		if _, done := relWithin(path.Join(base.Root, keptRel), root); done { // by a try before this one, that was cut off
+		if _, done := workspaceclient.RelWithin(path.Join(base.Root, keptRel), root); done { // by a try before this one, that was cut off
 			out.OrigWorkspace, out.PreservedRoot = ws.WorkDirAbs, root
 			kept = append(kept, out)
 			continue
@@ -154,8 +152,10 @@ func (m *Manager) keepDeliverables(
 		artRel := path.Join(keptRel, art.RefID)
 		out.PreservedRoot = path.Join(base.Root, artRel)
 		c := carrier{fc: fc, src: base, dst: base}
-		srcRel, inBase := relWithin(base.Root, path.Join(root, art.RelPath))
-		if !inBase {
+		srcRel, inBase := workspaceclient.RelWithin(base.Root, path.Join(root, art.RelPath))
+		if inBase {
+			c.within, _ = workspaceclient.RelWithin(base.Root, root)
+		} else {
 			opened, err := fc.Open(ctx, gatewayplugin.WorkspaceOpenParams{Host: ws.Host, Root: root, GrantID: ws.GrantID})
 			if err != nil {
 				return nil, fmt.Errorf("open source workspace: %w", err)
@@ -165,15 +165,15 @@ func (m *Manager) keepDeliverables(
 			}()
 			c.src, srcRel = opened, art.RelPath
 		}
-		_, own := relWithin(ws.WorkDirRel, srcRel)
-		own = own && inBase
 		var stays bool
 		c.large = func(from, to string) error {
-			if !own {
+			if _, own := workspaceclient.RelWithin(ws.WorkDirRel, from); !own || !inBase {
 				stays = true
 				return nil
 			}
-			moves = append(moves, move{from, to})
+			if _, err := fc.LinkFile(ctx, gatewayplugin.WorkspaceLinkFileParams{WorkspaceRef: base.WorkspaceRef, Host: base.Host, From: from, To: to}); err != nil {
+				return fmt.Errorf("keep %q as %q: %w", from, to, err)
+			}
 			return nil
 		}
 		if err := c.artifact(ctx, art.Kind, srcRel, path.Join(artRel, art.RelPath), art.Digest); err != nil {
@@ -183,11 +183,6 @@ func (m *Manager) keepDeliverables(
 			out.PreservedRoot = root
 		}
 		kept = append(kept, out)
-	}
-	for _, mv := range moves {
-		if _, err := fc.Rename(ctx, gatewayplugin.WorkspaceRenameParams{WorkspaceRef: base.WorkspaceRef, Host: base.Host, From: mv.from, To: mv.to}); err != nil {
-			return nil, fmt.Errorf("move %q to %q: %w", mv.from, mv.to, err)
-		}
 	}
 	return kept, nil
 }
@@ -204,18 +199,6 @@ func holds(k PreservedArtifact, root string, art store.TaskArtifact) bool {
 	if k.OrigWorkspace != root {
 		return false
 	}
-	rel, inside := relWithin(path.Clean(k.OrigRelPath), path.Clean(art.RelPath))
+	rel, inside := workspaceclient.RelWithin(path.Clean(k.OrigRelPath), path.Clean(art.RelPath))
 	return inside && (rel == "." && k.Digest == art.Digest || rel != "." && k.Kind == store.ArtifactKindDirectory)
-}
-
-// relWithin returns where p lies in dir, "." for dir itself; false when it is outside.
-func relWithin(dir, p string) (string, bool) {
-	dir, p = path.Clean(dir), path.Clean(p)
-	if dir == p {
-		return ".", true
-	}
-	if dir == "." && !path.IsAbs(p) && p != ".." && !strings.HasPrefix(p, "../") {
-		return p, true
-	}
-	return strings.CutPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }

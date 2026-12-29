@@ -21,6 +21,8 @@ const (
 	MethodWorkspaceMkdirp      = "workspace.mkdirp"
 	MethodWorkspaceRename      = "workspace.rename"
 	MethodWorkspaceRemove      = "workspace.remove"
+	MethodWorkspaceRemoveTree  = "workspace.remove-tree"
+	MethodWorkspaceLinkFile    = "workspace.link-file"
 	MethodWorkspaceExec        = "workspace.exec"
 	MethodWorkspaceExecCancel  = "workspace.exec.cancel"
 	MethodWorkspaceExecReceipt = "workspace.exec.receipt"
@@ -82,6 +84,8 @@ type WorkspaceStatResult struct {
 	MtimeMs *float64 `json:"mtimeMs,omitempty"`
 	Mode    *int     `json:"mode,omitempty"`
 	SHA256  string   `json:"sha256,omitempty"`
+	// LeadsTo is set when the path goes through a link: where that leads, from the root of the workspace.
+	LeadsTo string `json:"leadsTo,omitempty"`
 }
 
 type WorkspaceListDirParams struct {
@@ -92,7 +96,9 @@ type WorkspaceListDirParams struct {
 
 type WorkspaceDirEntry struct {
 	Name string `json:"name"`
-	Dir  bool   `json:"dir"`
+	// Dir is also set for a link to a directory.
+	Dir  bool `json:"dir"`
+	Link bool `json:"link,omitempty"`
 }
 
 type WorkspaceListDirResult struct {
@@ -134,6 +140,8 @@ type WorkspaceWriteFileParams struct {
 	Content      string               `json:"content"`
 	Encoding     string               `json:"encoding,omitempty"`
 	Expect       WorkspaceWriteExpect `json:"expect"`
+	// NoLinks refuses the write when there is a link on the way.
+	NoLinks bool `json:"noLinks,omitempty"`
 }
 
 type WorkspaceWriteFileResult struct {
@@ -146,6 +154,11 @@ type WorkspacePathParams struct {
 	WorkspaceRef string `json:"workspaceRef"`
 	Host         string `json:"host,omitempty"`
 	Path         string `json:"path"`
+	// NoLinks, for WorkspaceMkdirp alone, refuses when there is a link on the way.
+	NoLinks bool `json:"noLinks,omitempty"`
+	// Own, for WorkspaceMkdirp alone, makes the directory, when it is not there yet, one that WorkspaceRemoveTree
+	// deletes whatever comes to be in it, git repositories included. It implies NoLinks.
+	Own bool `json:"own,omitempty"`
 }
 
 type WorkspaceMkdirpResult struct {
@@ -159,6 +172,18 @@ type WorkspaceRenameParams struct {
 	To           string `json:"to"`
 }
 
+// WorkspaceLinkFileParams names a file at From, which is to be at To as well.
+type WorkspaceLinkFileParams struct {
+	WorkspaceRef string `json:"workspaceRef"`
+	Host         string `json:"host,omitempty"`
+	From         string `json:"from"`
+	To           string `json:"to"`
+}
+
+type WorkspaceLinkFileResult struct {
+	Linked bool `json:"linked"`
+}
+
 type WorkspaceRenameResult struct {
 	Renamed bool `json:"renamed"`
 }
@@ -166,6 +191,14 @@ type WorkspaceRenameResult struct {
 type WorkspaceRemoveResult struct {
 	Removed  bool `json:"removed"`
 	NotEmpty bool `json:"notEmpty,omitempty"`
+}
+
+type WorkspaceRemoveTreeResult struct {
+	Removed bool `json:"removed"`
+	Files   int  `json:"files"`
+	Dirs    int  `json:"dirs"`
+	// Left names some of what could not be deleted.
+	Left string `json:"left,omitempty"`
 }
 
 type WorkspaceExecParams struct {
@@ -281,6 +314,18 @@ func (p *Plugin) WorkspaceRename(ctx context.Context, params WorkspaceRenamePara
 
 func (p *Plugin) WorkspaceRemove(ctx context.Context, params WorkspacePathParams, opts ...CallOptions) (WorkspaceRemoveResult, error) {
 	return callWorkspaceJSON[WorkspaceRemoveResult](p, ctx, MethodWorkspaceRemove, params, opts...)
+}
+
+// WorkspaceRemoveTree deletes a file, or a directory with all that is in it. It follows no link: one in there, or in its
+// place, is deleted as the link it is. A directory with a git repository in it has to have been made with Own.
+func (p *Plugin) WorkspaceRemoveTree(ctx context.Context, params WorkspacePathParams, opts ...CallOptions) (WorkspaceRemoveTreeResult, error) {
+	return callWorkspaceJSON[WorkspaceRemoveTreeResult](p, ctx, MethodWorkspaceRemoveTree, params, opts...)
+}
+
+// WorkspaceLinkFile gives a file of any size a second place in the workspace: as another name for it where the file
+// system has that, else as a copy. No link is followed on either way, and a file already at To is replaced.
+func (p *Plugin) WorkspaceLinkFile(ctx context.Context, params WorkspaceLinkFileParams, opts ...CallOptions) (WorkspaceLinkFileResult, error) {
+	return callWorkspaceJSON[WorkspaceLinkFileResult](p, ctx, MethodWorkspaceLinkFile, params, opts...)
 }
 
 func (p *Plugin) WorkspaceExec(ctx context.Context, params WorkspaceExecParams, opts ...CallOptions) (WorkspaceExecReceipt, error) {

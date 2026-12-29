@@ -94,7 +94,12 @@ func (c *localFileOpsClient) Stat(_ context.Context, params gatewayplugin.Worksp
 	isDir := info.IsDir()
 	size := info.Size()
 	mtime := float64(info.ModTime().UnixMilli())
+	leadsTo, err := workspaceclient.LocalLeadsTo(c.refs[params.WorkspaceRef], params.Path)
+	if err != nil {
+		return gatewayplugin.WorkspaceStatResult{}, err
+	}
 	res := gatewayplugin.WorkspaceStatResult{
+		LeadsTo: leadsTo,
 		Exists:  true,
 		Dir:     &isDir,
 		Size:    &size,
@@ -122,10 +127,11 @@ func (c *localFileOpsClient) ListDir(_ context.Context, params gatewayplugin.Wor
 	}
 	out := make([]gatewayplugin.WorkspaceDirEntry, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, gatewayplugin.WorkspaceDirEntry{
-			Name: e.Name(),
-			Dir:  e.IsDir(),
-		})
+		st, err := os.Stat(filepath.Join(p, e.Name()))
+		if err != nil {
+			continue // a link to nothing, as the gateway has it
+		}
+		out = append(out, gatewayplugin.WorkspaceDirEntry{Name: e.Name(), Dir: st.IsDir(), Link: e.Type()&os.ModeSymlink != 0})
 	}
 	return gatewayplugin.WorkspaceListDirResult{Entries: out}, nil
 }
@@ -165,6 +171,11 @@ func (c *localFileOpsClient) ReadFile(_ context.Context, params gatewayplugin.Wo
 }
 
 func (c *localFileOpsClient) WriteFile(_ context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error) {
+	if params.NoLinks {
+		if err := workspaceclient.LocalNoLinks(c.refs[params.WorkspaceRef], params.Path); err != nil {
+			return gatewayplugin.WorkspaceWriteFileResult{}, err
+		}
+	}
 	if err := workspaceclient.CheckWrite(params); err != nil {
 		return gatewayplugin.WorkspaceWriteFileResult{}, err
 	}
@@ -201,6 +212,11 @@ func (c *localFileOpsClient) WriteFile(_ context.Context, params gatewayplugin.W
 }
 
 func (c *localFileOpsClient) Mkdirp(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceMkdirpResult, error) {
+	if params.NoLinks || params.Own {
+		if err := workspaceclient.LocalNoLinks(c.refs[params.WorkspaceRef], params.Path); err != nil {
+			return gatewayplugin.WorkspaceMkdirpResult{}, err
+		}
+	}
 	p, err := c.resolve(params.WorkspaceRef, params.Path)
 	if err != nil {
 		return gatewayplugin.WorkspaceMkdirpResult{}, err
@@ -211,46 +227,12 @@ func (c *localFileOpsClient) Mkdirp(_ context.Context, params gatewayplugin.Work
 	return gatewayplugin.WorkspaceMkdirpResult{Created: true}, nil
 }
 
-func (c *localFileOpsClient) Rename(_ context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error) {
-	from, err := c.resolve(params.WorkspaceRef, params.From)
-	if err != nil {
-		return gatewayplugin.WorkspaceRenameResult{}, err
-	}
-	to, err := c.resolve(params.WorkspaceRef, params.To)
-	if err != nil {
-		return gatewayplugin.WorkspaceRenameResult{}, err
-	}
-	if err := os.Rename(from, to); err != nil {
-		return gatewayplugin.WorkspaceRenameResult{}, err
-	}
-	return gatewayplugin.WorkspaceRenameResult{Renamed: true}, nil
+func (c *localFileOpsClient) RemoveTree(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveTreeResult, error) {
+	return workspaceclient.LocalRemoveTree(c.refs[params.WorkspaceRef], params)
 }
 
-func (c *localFileOpsClient) Remove(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error) {
-	p, err := c.resolve(params.WorkspaceRef, params.Path)
-	if err != nil {
-		return gatewayplugin.WorkspaceRemoveResult{}, err
-	}
-	info, err := os.Stat(p)
-	if errors.Is(err, os.ErrNotExist) {
-		return gatewayplugin.WorkspaceRemoveResult{Removed: false}, nil
-	}
-	if err != nil {
-		return gatewayplugin.WorkspaceRemoveResult{}, err
-	}
-	if info.IsDir() {
-		entries, err := os.ReadDir(p)
-		if err != nil {
-			return gatewayplugin.WorkspaceRemoveResult{}, err
-		}
-		if len(entries) > 0 {
-			return gatewayplugin.WorkspaceRemoveResult{Removed: false, NotEmpty: true}, nil
-		}
-	}
-	if err := os.Remove(p); err != nil {
-		return gatewayplugin.WorkspaceRemoveResult{}, err
-	}
-	return gatewayplugin.WorkspaceRemoveResult{Removed: true}, nil
+func (c *localFileOpsClient) LinkFile(_ context.Context, params gatewayplugin.WorkspaceLinkFileParams) (gatewayplugin.WorkspaceLinkFileResult, error) {
+	return workspaceclient.LocalLinkFile(c.refs[params.WorkspaceRef], params)
 }
 
 func (c *localFileOpsClient) Git(_ context.Context, _ gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error) {

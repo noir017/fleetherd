@@ -184,30 +184,12 @@ func (c *localFileOps) Mkdirp(_ context.Context, params gatewayplugin.WorkspaceP
 	return gatewayplugin.WorkspaceMkdirpResult{Created: true}, nil
 }
 
-func (c *localFileOps) Remove(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error) {
-	p, err := c.resolve(params.WorkspaceRef, params.Path)
-	if err != nil {
-		return gatewayplugin.WorkspaceRemoveResult{}, err
-	}
-	if err := os.RemoveAll(p); err != nil {
-		return gatewayplugin.WorkspaceRemoveResult{}, err
-	}
-	return gatewayplugin.WorkspaceRemoveResult{Removed: true}, nil
+func (c *localFileOps) RemoveTree(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveTreeResult, error) {
+	return workspaceclient.LocalRemoveTree(c.refs[params.WorkspaceRef], params)
 }
 
-func (c *localFileOps) Rename(_ context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error) {
-	from, err := c.resolve(params.WorkspaceRef, params.From)
-	if err != nil {
-		return gatewayplugin.WorkspaceRenameResult{}, err
-	}
-	to, err := c.resolve(params.WorkspaceRef, params.To)
-	if err != nil {
-		return gatewayplugin.WorkspaceRenameResult{}, err
-	}
-	if err := os.Rename(from, to); err != nil {
-		return gatewayplugin.WorkspaceRenameResult{}, err
-	}
-	return gatewayplugin.WorkspaceRenameResult{Renamed: true}, nil
+func (c *localFileOps) LinkFile(_ context.Context, params gatewayplugin.WorkspaceLinkFileParams) (gatewayplugin.WorkspaceLinkFileResult, error) {
+	return workspaceclient.LocalLinkFile(c.refs[params.WorkspaceRef], params)
 }
 
 func (c *localFileOps) Git(_ context.Context, _ gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error) {

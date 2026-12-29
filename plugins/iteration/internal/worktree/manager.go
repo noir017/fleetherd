@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -94,7 +93,7 @@ func (m *Manager) Create(ctx context.Context, in CreateInput) (store.TaskWorktre
 	leftover := false
 	if existing, err := m.store.GetWorktreeByAttempt(ctx, in.IterationID, in.TaskID, in.AttemptNo); err == nil {
 		if existing.Status == store.WorktreeStatusActive {
-			// Not made anew under the same name: removing it would follow the link.
+			// Nor is it made anew under the same name: what is there may be all that is left of the work.
 			if ok, err := m.InPlace(ctx, existing); err != nil {
 				return store.TaskWorktree{}, err
 			} else if !ok {
@@ -225,7 +224,7 @@ func (m *Manager) InPlace(ctx context.Context, wt store.TaskWorktree) (bool, err
 	}
 	// Refused, it leads out of the repository; git names the directory it is really in.
 	return err == nil && res.ExitCode != nil && *res.ExitCode == 0 &&
-		strings.HasSuffix(filepath.ToSlash(strings.TrimSpace(res.Stdout)), "/"+filepath.ToSlash(wt.WorktreeRel)), nil
+		strings.HasSuffix(strings.TrimSpace(res.Stdout), "/"+wt.WorktreeRel), nil
 }
 
 // removeWorktreeDir removes a worktree of ours; the second --force is for one git had not finished making.
@@ -279,17 +278,12 @@ func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorkt
 		Host:         opened.Host,
 		Path:         wt.WorktreeRel,
 	})
-	if err != nil {
+	// A link in its place that leads out of the project: the gateway deletes it as the link it is.
+	swapped := topicsclient.Reason(err) == "path_outside_workspace"
+	if err != nil && !swapped {
 		return store.TaskWorktree{}, fmt.Errorf("stat worktree: %w", err)
 	}
-	if st.Exists {
-		if wt.Host == "local" {
-			wtAbs := wt.WorktreeAbs
-			if strings.TrimSpace(wtAbs) == "" {
-				wtAbs = filepath.Join(wt.RepoRoot, filepath.FromSlash(wt.WorktreeRel))
-			}
-			MakeLocalTreeWritable(filepath.Join(wtAbs, StagedInputsRel))
-		}
+	if st.Exists || swapped {
 		if err := m.removeWorktreeDir(ctx, opened, wt.WorktreeRel); err != nil {
 			return store.TaskWorktree{}, err
 		}

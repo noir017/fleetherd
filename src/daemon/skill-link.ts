@@ -8,7 +8,7 @@ import { HARNESS_PROFILES, SKILL_READERS } from './harness/index.js';
 import type { SkillHome } from './harness/profile.js';
 import type { AgentProvision, HostFiles } from './provision.js';
 import { selfInvocation } from './reverse-cli-shim.js';
-import { syncSkillCopy } from './skill-copy.js';
+import { inTheWay, syncSkillCopy } from './skill-copy.js';
 import { LEGACY_SKILL_LINK, envOf, isUnderEitherName } from '../legacy-name.js';
 
 /**
@@ -305,9 +305,22 @@ export async function placeTree(
   mode: number,
   opts: { atomic?: boolean } = {}
 ): Promise<void> {
+  await clearWay(host, target, files);
   for (const [rel, data] of files) await host.writeFile(`${target}/${rel}`, data, mode, opts);
   for (const rel of await host.listFiles(target)) {
     if (!files.has(rel)) await host.removePath(`${target}/${rel}`, target);
+  }
+}
+
+/** Removes the links a host has in a copy where `files` has directories: what is written there would be written behind them. */
+export async function clearWay(
+  host: HostFiles,
+  target: string,
+  files: ReadonlyMap<string, Uint8Array>,
+  limit: <T>(call: () => Promise<T>) => Promise<T> = (call) => call()
+): Promise<void> {
+  for (const rel of await limit(() => host.listFiles(target))) {
+    if (inTheWay(rel, files)) await limit(() => host.removePath(`${target}/${rel}`, target));
   }
 }
 

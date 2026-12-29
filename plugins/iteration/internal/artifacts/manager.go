@@ -359,49 +359,31 @@ func (m *Manager) computeDirectoryDigest(
 
 	var lines []string
 	var totalBytes int64
-	var walk func(cur string) error
-	walk = func(cur string) error {
-		listed, err := m.ws.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{
-			WorkspaceRef: opened.WorkspaceRef,
-			Host:         opened.Host,
-			Path:         cur,
+	err = workspaceclient.Walk(ctx, m.ws, opened, dirRel, workspaceclient.WalkOptions{Limit: 10 * maxDirectoryWalkEntries}, func(rel, real string) error {
+		if len(lines) >= maxDirectoryWalkEntries {
+			return workspaceclient.ErrTooMany
+		}
+		fst, err := m.ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{
+			WorkspaceRef:  opened.WorkspaceRef,
+			Host:          opened.Host,
+			Path:          real,
+			IncludeSHA256: true,
 		})
 		if err != nil {
 			return err
 		}
-		entries := append([]gatewayplugin.WorkspaceDirEntry(nil), listed.Entries...)
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-		for _, entry := range entries {
-			if len(lines) >= maxDirectoryWalkEntries {
-				return fmt.Errorf("%w: directory exceeds %d entries", ErrInvalidArtifact, maxDirectoryWalkEntries)
-			}
-			child := path.Join(cur, entry.Name)
-			if entry.Dir {
-				if err := walk(child); err != nil {
-					return err
-				}
-				continue
-			}
-			fst, err := m.ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{
-				WorkspaceRef:  opened.WorkspaceRef,
-				Host:          opened.Host,
-				Path:          child,
-				IncludeSHA256: true,
-			})
-			if err != nil {
-				return err
-			}
-			var sz int64
-			if fst.Size != nil {
-				sz = *fst.Size
-			}
-			totalBytes += sz
-			relChild := strings.TrimPrefix(child, dirRel+"/")
-			lines = append(lines, fmt.Sprintf("%s:%d:%s", relChild, sz, fst.SHA256))
+		var sz int64
+		if fst.Size != nil {
+			sz = *fst.Size
 		}
+		totalBytes += sz
+		lines = append(lines, fmt.Sprintf("%s:%d:%s", rel, sz, fst.SHA256))
 		return nil
+	})
+	if errors.Is(err, workspaceclient.ErrTooMany) {
+		return "", 0, 0, false, fmt.Errorf("%w: directory exceeds %d entries", ErrInvalidArtifact, maxDirectoryWalkEntries)
 	}
-	if err := walk(dirRel); err != nil {
+	if err != nil {
 		return "", 0, 0, false, err
 	}
 	sort.Strings(lines)

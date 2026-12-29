@@ -19,15 +19,15 @@ import (
 
 var errCut = errors.New("the plugin was killed here")
 
-// cutClient stops at the n-th rename, after it was made: as if the plugin had been killed there.
+// cutClient stops at the n-th file it links, after it was made: as if the plugin had been killed there.
 type cutClient struct {
 	*localFileOpsClient
 	at    int
 	grant string // the only one it opens anything with, when set
 }
 
-func (c *cutClient) Rename(ctx context.Context, p gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error) {
-	res, err := c.localFileOpsClient.Rename(ctx, p)
+func (c *cutClient) LinkFile(ctx context.Context, p gatewayplugin.WorkspaceLinkFileParams) (gatewayplugin.WorkspaceLinkFileResult, error) {
+	res, err := c.localFileOpsClient.LinkFile(ctx, p)
 	if c.at--; err == nil && c.at == 0 {
 		return res, errCut
 	}
