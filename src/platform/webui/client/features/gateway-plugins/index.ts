@@ -1,4 +1,5 @@
 export { createGatewayPluginsPlugin } from './plugin.js';
+export { GatewayPluginEntriesController, truncateEntryText } from './entries-controller.js';
 export { GatewayPluginsShellState } from './shell-state.js';
 export { GatewayPluginsStore } from './store.js';
 export {

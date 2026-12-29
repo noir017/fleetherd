@@ -419,3 +419,18 @@
   - `duplex` 模式（实时画面、预览、分块上传）下，WebUI 宿主经同源 WebSocket 连接 `/api/gateway-plugins/views/stream/<streamId>`（严格 `Origin` 校验 `403`、登录校验 `401`、未知/跨会话/过期/重放统一 `404`），并通过 `MessageChannel` 零拷贝转发 `ArrayBuffer`（`streamOpen`、`streamSend`、`streamClose`、`streamOpenResult`、`streamData`）。慢消费者按 `dropPolicy: "drop-oldest"` 丢弃旧帧或在 `4 MiB` 缓冲上限处断开，绝不阻塞控制通道 `views.call`。
   - `download` 模式下，`GET /api/gateway-plugins/views/stream/<streamId>` 将插件帧流式输出为 `Content-Type: application/octet-stream`、`Content-Disposition: attachment`（已清洗文件名）、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`，边传边查 `maxBytes`（默认 `100 MiB`，硬上限 `256 MiB`），中途超限或断开时销毁响应使浏览器感知未完成并可重新发起下载。
   - 共用样例数据：[`protocol/gateway-plugins/v1/payloads/views-stream.json`](../../protocol/gateway-plugins/v1/payloads/views-stream.json)。
+
+## 20. 声明式网页入口与托管话题控制：`ui.set-entries` 与 `ui.action`
+
+获得 `ui.entries` 能力的插件可在 `manifest.json` 的 `contributes.entries` 中声明入口数组 `[{ id, where, title, icon, show, view?, action? }]`（`where` 为 `"activity" | "topic-tool" | "topic-menu" | "message-menu"`；`show` 为 `"always" | "set"`；`view` 与 `action` 互斥；`icon` 须匹配 `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`）。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `ui.set-entries` | 插件 → 网关 | `{ conversation?, items: [{ id, visible, title?, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
+| `ui.action` | 网关 → 插件 | `{ entry, action, context: { operator, actor, pluginId, conversation?, topic?, message? } }` | `{ message?, openView?: { view, topic?, params? } }` |
+
+- **作用域与整包替换**：`ui.set-entries` 对目标作用域做全量替换（省略 `conversation` 为 `"global"`，否则仅作用于该 `conversation`）。会话级更新要求插件拥有该托管话题或已在该会话中获得会话动作授权。
+- **动作调用与 `openView` 校验**：`POST /api/gateway-plugins/entries/action` 携带网关签发的 `context` 转发到 `ui.action`。若插件返回 `openView`，其中 `openView.view` 必须是同一插件已声明的视图。
+- **HTTP 路由与 SSE**：`GET /api/gateway-plugins/entries` 返回所有运行中插件解析后的入口；入口变更通过 WebUI SSE 推送 `gateway-plugin-entries-changed`。插件停止、崩溃、停用或会话结束时自动清空对应状态。
+- **托管话题人工控制**：`POST /api/topics/managed-control` 接收 `{ topic, action }`（`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`），执行 B17/B18 人高于插件的状态机约束（`pause-all`/`resume-all` 仅限主话题），插件离线时同样可用，成功后立即重播话题列表。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/entries.json`](../../protocol/gateway-plugins/v1/payloads/entries.json)，由网关、Go SDK（`sdk/go/entries.go`）与 TypeScript SDK（`sdk/typescript/src/entries.ts`）共同校验。

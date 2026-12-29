@@ -23,6 +23,10 @@ export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SERVICE_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const VIEW_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const VIEW_PLACES = ['page', 'topic'] as const;
+export const ENTRY_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
+export const ENTRY_WHERES = ['activity', 'topic-tool', 'topic-menu', 'message-menu'] as const;
+export const ENTRY_SHOW_MODES = ['always', 'set'] as const;
+export const ENTRY_ICON_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 export const SESSION_ACTION_ID_RE = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
@@ -478,6 +482,31 @@ export const GatewayPluginViewSchema = z
   })
   .strict();
 
+export const GatewayPluginEntrySchema = z
+  .object({
+    id: z.string().regex(ENTRY_ID_RE, 'entry id must be lowercase dot-separated segments'),
+    where: z.enum(ENTRY_WHERES),
+    title: z.string().trim().min(1).max(80),
+    icon: z
+      .string()
+      .regex(ENTRY_ICON_NAME_RE, 'icon must be a plain built-in icon name (no SVG, URL, or HTML)'),
+    show: z.enum(ENTRY_SHOW_MODES),
+    view: z.string().regex(VIEW_ID_RE, 'view id must be lowercase dot-separated segments').optional(),
+    action: z.string().regex(ENTRY_ID_RE, 'action id must be lowercase dot-separated segments').optional(),
+  })
+  .strict()
+  .superRefine((entry, ctx) => {
+    const hasView = entry.view !== undefined;
+    const hasAction = entry.action !== undefined;
+    if (hasView === hasAction) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [hasView ? 'action' : 'view'],
+        message: 'entry must specify exactly one of "view" or "action"',
+      });
+    }
+  });
+
 const ServiceIdSchema = z
   .string()
   .regex(SERVICE_ID_RE, 'must be lowercase dot-separated segments without whitespace');
@@ -740,6 +769,10 @@ const ContributesSchema = z
       .array(GatewayPluginViewSchema)
       .superRefine((items, ctx) => checkUniqueIds(items, 'view id', ctx))
       .optional(),
+    entries: z
+      .array(GatewayPluginEntrySchema)
+      .superRefine((items, ctx) => checkUniqueIds(items, 'entry id', ctx))
+      .optional(),
     sessionActions: z
       .array(GatewayPluginSessionActionSchema)
       .superRefine((items, ctx) => checkUniqueIds(items, 'session action id', ctx))
@@ -761,17 +794,32 @@ const ContributesSchema = z
   })
   .strict()
   .superRefine((contributes, ctx) => {
-    if (!contributes.tools || contributes.tools.length === 0) return;
-    const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
-    for (let i = 0; i < contributes.tools.length; i++) {
-      const tool = contributes.tools[i]!;
-      if (!declaredActions.has(tool.action)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['tools', i, 'action'],
-          message: `tool "${tool.name}" references undeclared session action "${tool.action}"`,
-        });
-        return;
+    if (contributes.tools && contributes.tools.length > 0) {
+      const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
+      for (let i = 0; i < contributes.tools.length; i++) {
+        const tool = contributes.tools[i]!;
+        if (!declaredActions.has(tool.action)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tools', i, 'action'],
+            message: `tool "${tool.name}" references undeclared session action "${tool.action}"`,
+          });
+          return;
+        }
+      }
+    }
+    if (contributes.entries && contributes.entries.length > 0) {
+      const declaredViews = new Set((contributes.views ?? []).map((v) => v.id));
+      for (let i = 0; i < contributes.entries.length; i++) {
+        const entry = contributes.entries[i]!;
+        if (entry.view !== undefined && !declaredViews.has(entry.view)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['entries', i, 'view'],
+            message: `entry "${entry.id}" references undeclared view "${entry.view}"`,
+          });
+          return;
+        }
       }
     }
   });
@@ -815,6 +863,9 @@ export type GatewayPluginListField = z.infer<typeof GatewayPluginListFieldSchema
 export type GatewayPluginListSetting = z.infer<typeof ListSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
 export type GatewayPluginView = z.infer<typeof GatewayPluginViewSchema>;
+export type GatewayPluginEntry = z.infer<typeof GatewayPluginEntrySchema>;
+export type GatewayPluginEntryWhere = (typeof ENTRY_WHERES)[number];
+export type GatewayPluginEntryShow = (typeof ENTRY_SHOW_MODES)[number];
 export type GatewayPluginSessionAction = z.infer<typeof GatewayPluginSessionActionSchema>;
 export type GatewayPluginTool = z.infer<typeof GatewayPluginToolSchema>;
 export type GatewayPluginServiceAction = z.infer<typeof GatewayPluginServiceActionSchema>;

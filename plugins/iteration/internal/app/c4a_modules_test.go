@@ -237,6 +237,11 @@ func TestC3cC4aVerificationAndSchedulingFlow(t *testing.T) {
 	if _, err := handlers["iteration.scheduler.config.set"](ctx, cfgRaw); err != nil {
 		t.Fatalf("config.set: %v", err)
 	}
+	if _, err := handlers["iteration.acceptance.policy.set"](ctx, json.RawMessage(`{
+		"iterationId":"iter-c3c-c4a","mode":"all_confirm","actor":"human:tester"
+	}`)); err != nil {
+		t.Fatalf("acceptance.policy.set: %v", err)
+	}
 
 	// 1. Initial wake claims T1 only (MaxConcurrency=1).
 	wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: iterID, Reason: "start"})

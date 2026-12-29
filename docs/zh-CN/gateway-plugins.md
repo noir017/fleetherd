@@ -309,3 +309,54 @@ plugins:
 ```
 
 如需将 `examples/gateway-webview/` 整个目录复制到仓库外独立编译，只需把 `go.mod` 里的 `replace github.com/noir017/fleetherd/sdk/go` 和 `web/package.json` 里的 `"fleetherd-webview-sdk"` 指向本地 `fleetherd/sdk/go` 与 `fleetherd/sdk/webview` 路径，按第 2、3 步编译后在 `config.yaml` 的 `gatewayPlugins.plugins` 中启用，即可在插件管理页打开 **Live Task Board**。
+
+## 声明式网页入口（`ui.entries`）
+
+获得 `ui.entries` 能力的插件可在 `manifest.json` 的 `contributes.entries` 中声明网页入口，无需编写自定义前端代码即可接入工作台：
+
+```json
+{
+  "id": "demo-entries",
+  "name": "Demo Entries Plugin",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": { "runtime": "node", "path": "index.mjs" },
+  "capabilities": {
+    "required": ["ui.views", "ui.entries"],
+    "optional": []
+  },
+  "contributes": {
+    "views": [
+      { "id": "dashboard", "title": "Dashboard", "place": "page" },
+      { "id": "browser-pane", "title": "Browser", "place": "topic" }
+    ],
+    "entries": [
+      { "id": "board", "where": "activity", "title": "Board", "icon": "browser", "show": "always", "view": "dashboard" },
+      { "id": "browser-open", "where": "topic-tool", "title": "Browser", "icon": "browser", "show": "set", "view": "browser-pane" },
+      { "id": "topic-sync", "where": "topic-menu", "title": "Sync Topic", "icon": "refresh", "show": "always", "action": "sync" },
+      { "id": "msg-inspect", "where": "message-menu", "title": "Inspect", "icon": "search", "show": "always", "action": "inspect" }
+    ]
+  }
+}
+```
+
+- **四种入口位置（`where`）**：
+  - `activity`：左侧活动栏（排在内置项之后，顺序 `>= 100`）。
+  - `topic-tool`：话题工具栏（桌面端显示在标签栏右侧，移动端显示在话题顶栏，窄屏超出时自动收进 `...` 菜单）。
+  - `topic-menu`：话题行右键菜单。
+  - `message-menu`：消息右键菜单。
+- **图标、标题与显示控制**：
+  - `icon` 必须是内置图标名（纯标识符，拒绝 SVG、URL 或 HTML）；未知图标会自动回退为 `plug`，并在插件详情页给出提示。
+  - `title` 始终按纯文本截断渲染，不解析 HTML。
+  - `show: "always"` 在插件运行期间常显；`show: "set"` 默认隐藏，直到插件调用 `ui.set-entries` 按全局或单会话显式打开，并可附带数字角标或 `"dot"` 圆点角标。
+  - 每个入口在 `view`（打开已声明的 `contributes.views` 视图）与 `action`（触发插件 `ui.action` 回调）之间二选一。
+- **生命周期**：插件停止、崩溃、停用或会话结束时，动态入口状态会自动清理；点击已失效的菜单项会弹出明确提示。未启用任何声明 `entries` 的插件时，主页不会发起 `/api/gateway-plugins/entries` 请求。
+
+## 插件托管话题的工具栏控制按钮
+
+插件创建并托管的话题会在话题工具栏（桌面端标签栏右侧、移动端话题顶栏及溢出菜单）直接提供人工控制按钮：
+
+- **单话题控制**：**暂停**、**恢复**、**接管**、**交还**、**终止**。
+- **插件级控制（仅主话题）**：**全部暂停** / **全部恢复**。
+- **按状态显示**：仅显示当前控制状态（`active` / `paused` / `taken_over` / `terminated`）及全局 `pausedAll` 状态下可点击的按钮；话题处于 `terminated` 终态时不显示任何控制按钮。
+- **确认与离线可用**：点击**终止**前会弹出一次确认框，其余按钮点击后立即调用 `POST /api/topics/managed-control` 生效。即使所属插件已停用或停止，这些按钮仍可正常操作；普通话题的工具栏不受影响。

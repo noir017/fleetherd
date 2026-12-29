@@ -1,0 +1,10 @@
+method iteration.scheduler.config.get
+method iteration.scheduler.config.set
+method iteration.scheduler.lease.acquire
+method iteration.scheduler.lease.get
+method iteration.scheduler.lease.release
+method iteration.scheduler.lease.renew
+method iteration.scheduler.recover
+method iteration.scheduler.status
+method iteration.scheduler.wake
+startup 300 c3c.scheduler.recover

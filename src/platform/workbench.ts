@@ -66,7 +66,32 @@ export interface ManagedTopicMeta {
   readonly pinned?: boolean;
   /** False when the owning plugin is disabled, stopped, or unavailable; the topic and its history remain readable. */
   readonly pluginActive: boolean;
+  /** Per-topic control state from B17/B18 (`active` when omitted). */
+  readonly controlStatus?: 'active' | 'paused' | 'taken_over' | 'terminated';
+  /** True when plugin-wide `pause-all` is active for `pluginId`. */
+  readonly pausedAll?: boolean;
 }
+
+export type ManagedTopicControlActionName =
+  | 'pause'
+  | 'resume'
+  | 'takeover'
+  | 'handback'
+  | 'terminate'
+  | 'pause-all'
+  | 'resume-all';
+
+export type ManagedTopicControlResult =
+  | {
+      readonly ok: true;
+      readonly controlStatus: 'active' | 'paused' | 'taken_over' | 'terminated';
+      readonly pausedAll: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly error: string;
+    };
 
 /** One scheduled task DTO for the web UI side panel (`daemon/schedule-panel.ts`). */
 export type SchedulePanelRunStatus = 'ok' | 'failed' | 'refused' | 'interrupted' | 'skipped' | 'missed';
@@ -1187,6 +1212,22 @@ export interface GatewayPluginViewSummary {
   place: 'page' | 'topic';
 }
 
+export type GatewayPluginEntryWhere = 'activity' | 'topic-tool' | 'topic-menu' | 'message-menu';
+export type GatewayPluginEntryShow = 'always' | 'set';
+export type GatewayPluginEntryBadge = number | 'dot' | null;
+
+export interface GatewayPluginEntrySummary {
+  id: string;
+  where: GatewayPluginEntryWhere;
+  title: string;
+  icon: string;
+  resolvedIcon: string;
+  iconFallback: boolean;
+  show: GatewayPluginEntryShow;
+  view?: string;
+  action?: string;
+}
+
 export interface GatewayPluginListItem {
   id: string;
   /** Last path segment of the plugin directory only (never the full filesystem path). */
@@ -1199,6 +1240,7 @@ export interface GatewayPluginListItem {
   nextRetryAt?: number;
   capabilities: GatewayPluginCapabilitiesView;
   views?: readonly GatewayPluginViewSummary[];
+  entries?: readonly GatewayPluginEntrySummary[];
   hasSettings: boolean;
   /** True when the plugin was rejected or auto-disabled and requires operator attention. */
   needsAttention: boolean;
@@ -1595,6 +1637,61 @@ export interface GatewayPluginViewsPanel {
   ): GatewayPluginViewStreamAttachment | undefined;
 }
 
+export interface GatewayPluginResolvedEntryTopicState {
+  readonly visible: boolean;
+  readonly title?: string;
+  readonly badge?: GatewayPluginEntryBadge;
+}
+
+export interface GatewayPluginResolvedEntry {
+  readonly pluginId: string;
+  readonly id: string;
+  readonly where: GatewayPluginEntryWhere;
+  readonly title: string;
+  readonly icon: string;
+  readonly show: GatewayPluginEntryShow;
+  readonly visible: boolean;
+  readonly badge: GatewayPluginEntryBadge;
+  readonly view?: string;
+  readonly action?: string;
+  readonly topics?: Readonly<Record<string, GatewayPluginResolvedEntryTopicState>>;
+}
+
+export interface GatewayPluginEntryActionInput {
+  readonly plugin: string;
+  readonly entry: string;
+  readonly topic?: string;
+  readonly conversation?: string;
+  readonly message?: string;
+  readonly signal?: AbortSignal;
+}
+
+export type GatewayPluginEntryActionResult =
+  | {
+      readonly ok: true;
+      readonly message?: string;
+      readonly openView?: {
+        readonly plugin: string;
+        readonly view: string;
+        readonly title: string;
+        readonly topic?: string;
+        readonly params?: Record<string, unknown>;
+      };
+    }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly code: string;
+      readonly error: string;
+    };
+
+/** Declarative WebUI entries (`ui.entries`) panel for gateway plugins (R01-1). */
+export interface GatewayPluginEntriesPanel {
+  hasDeclaredEntries(): boolean;
+  list(resolveTopicId?: (conversation: string) => string | undefined): GatewayPluginResolvedEntry[];
+  invokeAction(input: GatewayPluginEntryActionInput): Promise<GatewayPluginEntryActionResult>;
+}
+
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };
 export type WorkdirBrowseResult = { ok: true; screen: WorkdirScreen } | { ok: false; error: string };
 export type WorkdirCreateResult = { ok: true; path: string; screen: WorkdirScreen } | { ok: false; error: string };
@@ -1731,4 +1828,14 @@ export interface WorkbenchHost {
   rewindTopic?: (address: ConversationAddress, turn: number, text: string) => boolean;
   /** Gateway-plugin ownership & pin metadata for a topic (`ConversationStore.managedOf`). */
   useManagedTopicLookup?: (lookup: (ref: ConversationRef) => ManagedTopicMeta | undefined) => void;
+  /** Declarative WebUI entries panel for gateway plugins (R01-1). */
+  useGatewayPluginEntries?: (panel: GatewayPluginEntriesPanel) => void;
+  /** Gateway plugin entries changed (plugin lifecycle or ui.set-entries): notify open pages. */
+  gatewayPluginEntriesChanged?: () => void;
+  /** Human control action on a plugin-managed topic (works even when the plugin is offline). */
+  useManagedTopicControl?: (
+    control: (ref: ConversationRef, action: ManagedTopicControlActionName) => ManagedTopicControlResult
+  ) => void;
+  /** Re-broadcast the topic list (e.g. after managed-topic control state changes). */
+  managedTopicsChanged?: () => void;
 }

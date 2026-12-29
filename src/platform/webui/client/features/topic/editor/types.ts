@@ -18,6 +18,7 @@ export interface TopicEditorToolDescriptor {
   readonly icon: string;
   readonly active?: boolean;
   readonly badge?: number | string | null;
+  readonly danger?: boolean;
 }
 
 /** The right side's toggle as the phone's topic header shows it. */

@@ -714,3 +714,18 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    - In `duplex` mode (live frames, previews, chunked uploads), the WebUI host opens a same-origin WebSocket to `/api/gateway-plugins/views/stream/<streamId>` (strict `Origin` check `403`, session auth `401`, uniform `404` on unknown/foreign/expired/replayed stream) and relays `ArrayBuffer` frames over `MessageChannel` (`streamOpen`, `streamSend`, `streamClose`, `streamOpenResult`, `streamData`). Slow consumers either drop older frames (`dropPolicy: "drop-oldest"`) or hit the `4 MiB` buffer cap (`slow_consumer`) without ever blocking control `views.call` RPCs.
    - In `download` mode, `GET /api/gateway-plugins/views/stream/<streamId>` streams framed plugin bytes directly as `Content-Type: application/octet-stream`, `Content-Disposition: attachment` (sanitized filename), `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store`, enforcing `maxBytes` (default `100 MiB`, ceiling `256 MiB`) on the fly and destroying the HTTP response on mid-stream error/oversize so the browser marks the download incomplete and can retry with a new stream.
    - Shared fixture: [`protocol/gateway-plugins/v1/payloads/views-stream.json`](../protocol/gateway-plugins/v1/payloads/views-stream.json).
+
+ ## 20. Declarative WebUI Entries and Managed-Topic Controls: `ui.set-entries` and `ui.action`
+
+ Plugins granted the `ui.entries` capability declare static entry descriptors in `manifest.json` under `contributes.entries: [{ id, where, title, icon, show, view?, action? }]` (`where`: `"activity" | "topic-tool" | "topic-menu" | "message-menu"`; `show`: `"always" | "set"`; `view` and `action` are mutually exclusive; `icon` must match `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`).
+
+ | Method | Direction | Request `params` | Response `result` |
+ | --- | --- | --- | --- |
+ | `ui.set-entries` | Plugin → Gateway | `{ conversation?, items: [{ id, visible, title?, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
+ | `ui.action` | Gateway → Plugin | `{ entry, action, context: { operator, actor, pluginId, conversation?, topic?, message? } }` | `{ message?, openView?: { view, topic?, params? } }` |
+
+ - **Scope and replacement**: `ui.set-entries` replaces the entire dynamic entry set for the specified scope (`"global"` when `conversation` is omitted, or that specific `conversation`). Conversation-scoped updates require the plugin to own the managed topic or have prior session-action authorization for that conversation.
+ - **Action invocation and `openView` validation**: `POST /api/gateway-plugins/entries/action` forwards to `ui.action` with gateway-minted `context`. If the plugin returns `openView`, `openView.view` must be declared in that plugin's `contributes.views`.
+ - **HTTP routes and SSE**: `GET /api/gateway-plugins/entries` returns resolved entries across running plugins; changes broadcast `gateway-plugin-entries-changed` over WebUI SSE. Entries clear automatically when a plugin stops, crashes, or is disabled, or when a conversation ends.
+ - **Managed-topic human controls**: `POST /api/topics/managed-control` accepts `{ topic, action }` (`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`), enforces B17/B18 human-over-plugin transition rules (`pause-all`/`resume-all` on `primary` topics only), works even when the owning plugin is offline, and re-broadcasts the updated topic list.
+ - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/entries.json`](../protocol/gateway-plugins/v1/payloads/entries.json) is verified by the gateway, Go SDK (`sdk/go/entries.go`), and TypeScript SDK (`sdk/typescript/src/entries.ts`).

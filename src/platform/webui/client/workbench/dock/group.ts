@@ -118,7 +118,9 @@ export function pickAdjacentTabId(panels: readonly string[], removedIndex: numbe
 }
 
 function actionsKey(actions: readonly PanelHeaderAction[]): string {
-  return JSON.stringify(actions.map((a) => [a.id, a.title, a.icon, a.active ?? null, a.badge ?? null]));
+  return JSON.stringify(
+    actions.map((a) => [a.id, a.title, a.icon, a.active ?? null, a.badge ?? null, a.danger ?? false]),
+  );
 }
 
 function defaultResolveIcon(name: string): string {
@@ -782,7 +784,7 @@ export class EditorGroup implements Disposable {
     for (const action of panel.actions) {
       const btn = this._doc.createElement('button');
       btn.type = 'button';
-      btn.className = `wb-icon-btn wb-group-action${action.active ? ' is-active' : ''}`;
+      btn.className = `wb-icon-btn wb-group-action${action.active ? ' is-active' : ''}${action.danger ? ' is-danger' : ''}`;
       btn.dataset.actionId = action.id;
       btn.dataset.dndIgnore = '1';
       btn.title = action.title;
@@ -943,8 +945,13 @@ export class EditorGroup implements Disposable {
 
   private _createBadge(count: number | string): HTMLSpanElement {
     const badge = this._doc.createElement('span');
+    if (count === 'dot') {
+      badge.className = 'wb-badge wb-badge-dot';
+      badge.textContent = '';
+      return badge;
+    }
     badge.className = 'wb-badge';
-    badge.textContent = String(count);
+    badge.textContent = typeof count === 'number' && count > 99 ? '99+' : String(count);
     return badge;
   }
 
