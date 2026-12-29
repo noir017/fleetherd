@@ -18,6 +18,26 @@ import (
 
 func init() {
 	registerModule("c9c", registerC9cModules)
+	registerSweep("c9c.retrospective", OrderSweepDispatch+50, sweepRetrospective)
+}
+
+func sweepRetrospective(ctx context.Context, a *App, it domain.Iteration) error {
+	if _, err := a.TopicsClient(); err != nil {
+		return nil
+	}
+	mgr, err := a.RetrospectiveManager()
+	if err != nil {
+		return err
+	}
+	cfg, _, err := mgr.GetConfig(ctx, it.ID)
+	if err != nil || !cfg.Enabled {
+		return err
+	}
+	_, err = mgr.Evaluate(ctx, retrospective.TriggerRequest{
+		IterationID: it.ID,
+		TriggerKind: "auto",
+	})
+	return err
 }
 
 func registerC9cModules(r *Registry, a *App) {
@@ -174,8 +194,8 @@ func (a *App) triggerRetrospectiveEvaluate(iterationID, triggerKind string) {
 	if iterID == "" || a.Plugin() == nil {
 		return
 	}
-	a.background().do("retrospective:"+iterID+":"+triggerKind, func(baseCtx context.Context) {
-		evalCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+	a.background().do("retro:"+iterID, func(ctx context.Context) {
+		evalCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		mgr, err := a.RetrospectiveManager()
 		if err != nil {

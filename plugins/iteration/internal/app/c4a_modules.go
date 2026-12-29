@@ -9,6 +9,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/retrospective"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
@@ -133,6 +134,9 @@ func (a *App) onVerificationCompleted(ctx context.Context, ev verification.Verif
 		if rMgr, rErr := a.RecoveryManager(); rErr == nil && rMgr != nil {
 			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
 		}
+	}
+	if ev.Outcome == store.VerificationRejected {
+		a.triggerRetrospectiveEvaluate(ev.IterationID, retrospective.ReasonAnomalyBurst)
 	}
 	a.nudgeTask(ev.IterationID, ev.TaskID)
 }

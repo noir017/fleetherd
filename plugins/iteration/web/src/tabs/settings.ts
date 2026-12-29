@@ -201,7 +201,7 @@ registerTab({
         if (disposed) return;
         currentCtx.recordCursor(res.revision, res.latestSeq);
         if (res.warnings && res.warnings.length > 0) {
-          currentCtx.ui.showToast(res.warnings.join('；'), { tone: 'warn' });
+          currentCtx.ui.showToast(res.warnings.join('; '), { tone: 'warn' });
         } else {
           currentCtx.ui.showToast(
             res.reauthorized ? currentCtx.t('d2a.settingsReauthorized') : currentCtx.t('d2a.settingsSaved'),

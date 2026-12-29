@@ -12,7 +12,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/collab"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
 )
 
@@ -68,37 +67,11 @@ func (a *App) handleC6aTriggerEvent(ctx context.Context, ev gatewayplugin.Plugin
 	if err != nil {
 		return false, err
 	}
-	res, err := schedMgr.HandleTriggerFired(ctx, data)
-	if err != nil {
+	if _, err := schedMgr.HandleTriggerFired(ctx, data); err != nil {
 		return false, nil
 	}
-	a.afterScheduleTriggerFired(ctx, res)
 	a.nudgeAll() // whatever it brought, a sleeping iteration included
 	return true, nil
-}
-
-func (a *App) afterScheduleTriggerFired(ctx context.Context, res sources.TriggerFireResult) {
-	if res.IterationID == "" || res.Deduplicated || res.SkippedInactive || res.SkippedOverlap || res.Coalesced {
-		return
-	}
-	if res.Outcome == "enqueued" || res.Woken {
-		taskID := ""
-		if res.Task != nil {
-			taskID = res.Task.ID
-		}
-		if profMgr, err := a.RunProfileManager(); err == nil {
-			_, _ = profMgr.HandleNewTaskArrived(ctx, runprofile.NewTaskArrivedRequest{
-				IterationID: res.IterationID,
-				Source:      domain.SourceSchedule,
-				TaskID:      taskID,
-				Actor:       sources.ScheduleOriginator(res.RuleID),
-				Reason:      "schedule_trigger:" + res.RuleID,
-			})
-		}
-	}
-	if res.Dispatchable || res.Woken {
-		a.triggerAutoWake(res.IterationID, "schedule_trigger")
-	}
 }
 
 func mapC6aError(err error) error {
@@ -270,7 +243,9 @@ func (a *App) handleScheduleFire(ctx context.Context, raw json.RawMessage) (any,
 	if err != nil {
 		return nil, mapC6aError(err)
 	}
-	a.afterScheduleTriggerFired(ctx, res)
+	if res.IterationID != "" {
+		a.nudge(res.IterationID)
+	}
 	return res, nil
 }
 

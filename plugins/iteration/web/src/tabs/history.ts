@@ -236,14 +236,14 @@ registerTab({
         const skipReason = res.result?.skipReason ?? '';
         if (action === 'opened') {
           currentCtx.ui.showToast(
-            currentCtx.locale === 'zh-CN' ? '已启动复盘' : 'Retrospective started',
+            currentCtx.t('hist.retroStarted'),
             { tone: 'ok' },
           );
         } else {
           currentCtx.ui.showToast(
-            currentCtx.locale === 'zh-CN'
-              ? `复盘未启动：${skipReason || action || '无新变化'}`
-              : `Retrospective skipped: ${skipReason || action || 'nothing new'}`,
+            currentCtx.t('hist.retroSkipped', {
+              reason: skipReason || action || currentCtx.t('hist.retroNothingNew'),
+            }),
             { tone: 'warn' },
           );
         }
@@ -269,7 +269,7 @@ registerTab({
             ?disabled=${triggeringRetro}
             @click=${() => void triggerRetro()}
           >
-            ${locale === 'zh-CN' ? (triggeringRetro ? '触发中…' : '立即复盘') : triggeringRetro ? 'Starting…' : 'Run retrospective'}
+            ${triggeringRetro ? t('hist.retroTriggering') : t('hist.retroTrigger')}
           </button>
         </div>
       `;
