@@ -36,21 +36,15 @@ async function createHarness(nowStart = 1_700_000_000_000) {
       configDir: dir,
       knownAgents: () => new Set(['worker-a']),
       resolvePlatform: () => undefined,
-      defaultPlatform: () => ({ platformId: 'web', channel: 'main' }),
+      defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
       dispatchPrompt: async () => {},
       closeManagedSession: () => {},
       isBusy: () => true,
       clock: {
         now: () => now,
-        setTimeout: (fn, ms) => {
-          const t = setTimeout(fn, ms);
-          return () => clearTimeout(t);
-        },
       },
-    },
-    { confirmTimeoutMs: 5_000 }
+    }
   );
-  manager.registerEventSource();
   capabilities.register(createTopicsManageCapability(manager));
 
   const topicId = 'web:t:main:th-perm-work' as ConversationId;
