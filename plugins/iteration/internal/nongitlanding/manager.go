@@ -112,6 +112,17 @@ func (m *Manager) beforeAccept(ctx context.Context, req acceptance.PreAcceptRequ
 		// Git worktree tasks are landed by C4d (I26).
 		return acceptance.PreAcceptResult{Allowed: true}, nil
 	}
+	if _, grErr := m.store.GetTaskGitRecord(ctx, req.IterationID, req.Task.ID, attemptNo); grErr == nil {
+		// Git worktree tasks (including rework attempts whose reused worktree was just reclaimed by C4d) are landed by C4d (I26).
+		return acceptance.PreAcceptResult{Allowed: true}, nil
+	}
+	if runs, rErr := m.store.ListLandingRuns(ctx, req.IterationID, req.Task.ID, 20); rErr == nil {
+		for _, r := range runs {
+			if r.AttemptNo == attemptNo && r.State == store.LandingStateLanded {
+				return acceptance.PreAcceptResult{Allowed: true}, nil
+			}
+		}
+	}
 
 	wsRec, err := m.store.GetTaskWorkspace(ctx, req.IterationID, req.Task.ID, attemptNo)
 	if errors.Is(err, domain.ErrNotFound) {

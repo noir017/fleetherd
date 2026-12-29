@@ -17,6 +17,8 @@ func TestWorkspaceProtocolPayloads(t *testing.T) {
 		OpenResult       WorkspaceOpenResult      `json:"openResult"`
 		StatRequest      WorkspaceStatParams      `json:"statRequest"`
 		StatResult       WorkspaceStatResult      `json:"statResult"`
+		ReadFileRequest  WorkspaceReadFileParams  `json:"readFileRequest"`
+		ReadFileResult   WorkspaceReadFileResult  `json:"readFileResult"`
 		WriteFileRequest WorkspaceWriteFileParams `json:"writeFileRequest"`
 		WriteFileResult  WorkspaceWriteFileResult `json:"writeFileResult"`
 	}
@@ -25,6 +27,9 @@ func TestWorkspaceProtocolPayloads(t *testing.T) {
 	}
 	if wf.OpenResult.WorkspaceRef == "" || !wf.StatResult.Exists || wf.WriteFileResult.SHA256 == "" {
 		t.Fatalf("unexpected decoded workspace-files payload: %+v", wf)
+	}
+	if wf.ReadFileRequest.Offset == nil || *wf.ReadFileRequest.Offset != 262144 || !wf.ReadFileResult.EOF || wf.ReadFileResult.TotalSize != 262149 {
+		t.Fatalf("unexpected decoded readFile payload: %+v", wf)
 	}
 
 	execFixture, err := os.ReadFile(filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "workspace-exec.json"))

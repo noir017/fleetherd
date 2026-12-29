@@ -65,8 +65,7 @@ function assertMatchesBaseline(
 }
 
 describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', () => {
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('baseline (no kill): 3-task checklist (B->A, C independent) lands cleanly with 0 extra cards', async () => {
+  it('baseline (no kill): 3-task checklist (B->A, C independent) lands cleanly with 0 extra cards', async () => {
     const h = await bootCrashHarness();
     const { cardsIndexAfterStartup } = await h.setupThreeTaskIteration({
       iterationId: 't3-baseline',
@@ -90,8 +89,7 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
     baselineMetrics = m;
   }, 60_000);
 
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 1 (around dispatch): SIGKILL plugin right after initial dispatch recovers without human touch', async () => {
+  it('moment 1 (around dispatch): SIGKILL plugin right after initial dispatch recovers without human touch', async () => {
     const h = await bootCrashHarness();
     const gateA = path.join(h.rootDir, 'gate-m1-a.go');
     const startedA = path.join(h.rootDir, 'started-m1-a.flag');
@@ -116,6 +114,25 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
                 writeFiles: { 'a.txt': 'task A output\n' },
                 gitCommitMessage: 'feat(A): add a.txt',
                 artifacts: [{ kind: 'file', title: 'a.txt', relPath: 'a.txt' }],
+              },
+            },
+          },
+          {
+            id: 'm1-worker-C-slow',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: C',
+            once: true,
+            action: {
+              type: 'slow',
+              waitForFile: gateA,
+              partialText: 'Task C dispatched...',
+              then: {
+                type: 'submit_result',
+                status: 'succeeded',
+                summary: 'Implemented task C',
+                writeFiles: { 'c.txt': 'task C output\n' },
+                gitCommitMessage: 'feat(C): add c.txt',
+                artifacts: [{ kind: 'file', title: 'c.txt', relPath: 'c.txt' }],
               },
             },
           },
@@ -145,8 +162,7 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
     assertMatchesBaseline(m, baselineMetrics!);
   }, 60_000);
 
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 2 (agent executing): SIGKILL gateway while worker-a is mid-turn recovers without human touch', async () => {
+  it('moment 2 (agent executing): SIGKILL gateway while worker-a is mid-turn recovers without human touch', async () => {
     const h = await bootCrashHarness();
     const gateA = path.join(h.rootDir, 'gate-m2-a.go');
     const startedA = path.join(h.rootDir, 'started-m2-a.flag');
@@ -171,6 +187,25 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
                 writeFiles: { 'a.txt': 'task A output\n' },
                 gitCommitMessage: 'feat(A): add a.txt',
                 artifacts: [{ kind: 'file', title: 'a.txt', relPath: 'a.txt' }],
+              },
+            },
+          },
+          {
+            id: 'm2-worker-C-slow',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: C',
+            once: true,
+            action: {
+              type: 'slow',
+              waitForFile: gateA,
+              partialText: 'Working on task C...',
+              then: {
+                type: 'submit_result',
+                status: 'succeeded',
+                summary: 'Implemented task C',
+                writeFiles: { 'c.txt': 'task C output\n' },
+                gitCommitMessage: 'feat(C): add c.txt',
+                artifacts: [{ kind: 'file', title: 'c.txt', relPath: 'c.txt' }],
               },
             },
           },
@@ -204,8 +239,8 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
     });
 
     // SIGKILL the real gateway process while worker-a is mid-turn.
-    fs.writeFileSync(gateA, 'go\n', 'utf8');
     await h.killGatewayAndRestart();
+    fs.writeFileSync(gateA, 'go\n', 'utf8');
 
     await h.waitForAllAccepted('t3-m2-executing');
     const m = h.collectMetrics('t3-m2-executing', cardsIndexAfterStartup);
@@ -213,8 +248,7 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
     assertMatchesBaseline(m, baselineMetrics!);
   }, 60_000);
 
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 3 (submitted result, before verification): SIGKILL both plugin and gateway recovers cleanly', async () => {
+  it('moment 3 (submitted result, before verification): SIGKILL both plugin and gateway recovers cleanly', async () => {
     const h = await bootCrashHarness();
     const gateReviewOpen = path.join(h.rootDir, 'gate-m3-review-open.go');
     const reviewOpening = path.join(h.rootDir, 'opening-m3-review.flag');
@@ -258,8 +292,7 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
     assertMatchesBaseline(m, baselineMetrics!);
   }, 60_000);
 
-  // T3 part 2: deferred to dedicated crash-recovery pass (not yet verified green end-to-end).
-  it.skip('moment 4 (during verification): SIGKILL plugin while reviewer-a is verifying recovers cleanly', async () => {
+  it('moment 4 (during verification): SIGKILL plugin while reviewer-a is verifying recovers cleanly', async () => {
     const h = await bootCrashHarness();
     const gateReview = path.join(h.rootDir, 'gate-m4-review.go');
     const reviewStarted = path.join(h.rootDir, 'started-m4-review.flag');
@@ -291,13 +324,32 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
               },
             },
           },
+          {
+            id: 'm4-worker-C-slow',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: C',
+            once: true,
+            action: {
+              type: 'slow',
+              waitForFile: gateReview,
+              partialText: 'Working on task C while A verifies...',
+              then: {
+                type: 'submit_result',
+                status: 'succeeded',
+                summary: 'Implemented task C',
+                writeFiles: { 'c.txt': 'task C output\n' },
+                gitCommitMessage: 'feat(C): add c.txt',
+                artifacts: [{ kind: 'file', title: 'c.txt', relPath: 'c.txt' }],
+              },
+            },
+          },
         ],
       })
     );
 
     const { cardsIndexAfterStartup } = await h.setupThreeTaskIteration({
       iterationId: 't3-m4-verifying',
-      maxConcurrency: 2,
+      maxConcurrency: 1,
     });
 
     await waitFor(() => fs.existsSync(reviewStarted), {

@@ -85,6 +85,7 @@ export interface WorkspaceReadFileParams {
   readonly workspaceRef: string;
   readonly host?: string;
   readonly path: string;
+  readonly offset?: number;
   readonly maxBytes?: number;
   readonly encoding?: 'utf8' | 'base64';
 }
@@ -93,6 +94,9 @@ export interface WorkspaceReadFileResult {
   readonly content: string;
   readonly encoding: 'utf8' | 'base64';
   readonly size: number;
+  readonly offset?: number;
+  readonly totalSize?: number;
+  readonly eof?: boolean;
   readonly mtimeMs: number;
   readonly sha256: string;
 }

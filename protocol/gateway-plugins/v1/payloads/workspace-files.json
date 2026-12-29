@@ -23,6 +23,24 @@
     "mode": 420,
     "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   },
+  "readFileRequest": {
+    "workspaceRef": "ws_example_01",
+    "host": "local",
+    "path": "artifacts/report.bin",
+    "offset": 262144,
+    "maxBytes": 262144,
+    "encoding": "base64"
+  },
+  "readFileResult": {
+    "content": "aGVsbG8=",
+    "encoding": "base64",
+    "size": 5,
+    "offset": 262144,
+    "totalSize": 262149,
+    "eof": true,
+    "mtimeMs": 1700000000000,
+    "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+  },
   "writeFileRequest": {
     "workspaceRef": "ws_example_01",
     "host": "local",

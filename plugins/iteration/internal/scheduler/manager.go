@@ -276,21 +276,6 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 		}
 	}
 
-	cfg, _, err := m.store.GetDispatchConfig(ctx, iterID)
-	if err != nil {
-		return result, err
-	}
-
-	var approvedAgents map[string]struct{}
-	if cfg.HasApprovedAgents {
-		approvedAgents = make(map[string]struct{}, len(cfg.ApprovedAgents))
-		for _, a := range cfg.ApprovedAgents {
-			if trimmed := strings.TrimSpace(a); trimmed != "" {
-				approvedAgents[trimmed] = struct{}{}
-			}
-		}
-	}
-
 	actor := strings.TrimSpace(req.Actor)
 	if actor == "" {
 		actor = "plugin:iteration"
@@ -332,6 +317,22 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 		availSlots := it.MaxConcurrency - len(activeClaims)
 		if availSlots <= 0 {
 			return result, nil
+		}
+
+		// Read DispatchConfig after evalGates so a config saved concurrently while
+		// gates were running (e.g. dispatch_config gate) is never missed by StartAttempt.
+		cfg, _, err := m.store.GetDispatchConfig(ctx, iterID)
+		if err != nil {
+			return result, err
+		}
+		var approvedAgents map[string]struct{}
+		if cfg.HasApprovedAgents {
+			approvedAgents = make(map[string]struct{}, len(cfg.ApprovedAgents))
+			for _, a := range cfg.ApprovedAgents {
+				if trimmed := strings.TrimSpace(a); trimmed != "" {
+					approvedAgents[trimmed] = struct{}{}
+				}
+			}
 		}
 
 		// 2. Load runtime agent availability (optional provider) and augment with active session counts.
