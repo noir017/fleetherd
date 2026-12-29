@@ -14,6 +14,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
 func registerC3cModules(r *Registry, a *App) {
@@ -73,11 +74,32 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, ErrStoreNotReady.Error(), nil)
 	}
 	a.sched = scheduler.NewManager(scheduler.Dependencies{
-		Store:      a.store,
-		PlanReview: planreview.NewManager(a.store),
-		Starter:    execMgr,
+		Store:                  a.store,
+		PlanReview:             planreview.NewManager(a.store),
+		Starter:                execMgr,
+		Availability:           scheduler.AgentAvailabilityFunc(a.agentAvailabilityStates),
+		OnTaskAttemptSucceeded: a.onTaskAttemptSucceeded,
 	})
 	return a.sched, nil
+}
+
+func (a *App) onTaskAttemptSucceeded(ctx context.Context, _ domain.Iteration, ev execution.AttemptFinishedEvent) (domain.TaskStatus, string) {
+	vMgr, err := a.VerificationManager()
+	if err != nil {
+		return "", ""
+	}
+	eval, err := vMgr.EvaluateTaskPolicy(ctx, ev.IterationID, ev.TaskID)
+	if err != nil {
+		return "", ""
+	}
+	switch eval.Action {
+	case verification.ActionWaive:
+		return domain.TaskPendingAccept, "verification_waived"
+	case verification.ActionPendingManager:
+		return domain.TaskVerifying, "pending_verification_decision"
+	default:
+		return domain.TaskVerifying, ""
+	}
 }
 
 func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.AttemptFinishedEvent) {

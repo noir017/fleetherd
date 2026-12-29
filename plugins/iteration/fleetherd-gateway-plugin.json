@@ -31,6 +31,10 @@
       {
         "id": "worker.submit_result",
         "title": "Submit iteration task attempt result"
+      },
+      {
+        "id": "reviewer.submit_verdict",
+        "title": "Submit iteration verification verdict"
       }
     ],
     "tools": [
@@ -65,6 +69,48 @@
             }
           },
           "required": ["status", "summary"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "submit_verification",
+        "description": "Submit the structured verification verdict for the current iteration task. Passing verdicts require verifiable evidence.",
+        "action": "reviewer.submit_verdict",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "description": "Verification decision: pass or reject.",
+              "enum": ["pass", "reject"]
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise explanation of the verification decision."
+            },
+            "evidenceJson": {
+              "type": "string",
+              "description": "JSON array of verifiable evidence items (required when verdict is pass): [{\"kind\":\"command|test_result|artifact_check|file_excerpt|link\",\"command|artifactRef|location|linkUrl\":\"...\",\"exitCode\":0,\"summary\":\"...\"}]."
+            },
+            "findingsJson": {
+              "type": "string",
+              "description": "Optional JSON array of defect strings when verdict is reject."
+            },
+            "requestHumanAccept": {
+              "type": "boolean",
+              "description": "Optional flag recommending human confirmation during acceptance."
+            },
+            "humanAcceptReason": {
+              "type": "string",
+              "description": "Optional reason when requestHumanAccept is true."
+            },
+            "verdictId": {
+              "type": "string",
+              "description": "Optional idempotency key for this verdict submission."
+            }
+          },
+          "required": ["verdict", "summary"],
           "additionalProperties": false
         }
       }

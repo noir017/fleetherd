@@ -315,10 +315,14 @@ func (m *Manager) handleTransientLocked(
 		return nil, err
 	}
 
-	if task.Status != domain.TaskQueued {
+	waitStatus := domain.TaskQueued
+	if req.Role == domain.RoleReviewer && task.Status == domain.TaskVerifying {
+		waitStatus = domain.TaskVerifying
+	}
+	if task.Status != waitStatus {
 		if updated, uErr := m.store.UpdateTaskStatus(
 			ctx, req.IterationID, req.TaskID, task.Version,
-			domain.TaskQueued, fmt.Sprintf("transient_backoff_retry_%d", prevRec.RetryCount),
+			waitStatus, fmt.Sprintf("transient_backoff_retry_%d", prevRec.RetryCount),
 			fmt.Sprintf("evt-backoff:%s:%s:a%d:r%d", req.IterationID, req.TaskID, req.AttemptNo, prevRec.RetryCount),
 			req.Actor,
 		); uErr == nil {
@@ -441,10 +445,14 @@ func (m *Manager) handleAgentFailoverLocked(
 		if err != nil {
 			return nil, err
 		}
-		if task.Status != domain.TaskQueued || task.WaitReason != "all_candidates_unavailable" {
+		waitStatus := domain.TaskQueued
+		if req.Role == domain.RoleReviewer && task.Status == domain.TaskVerifying {
+			waitStatus = domain.TaskVerifying
+		}
+		if task.Status != waitStatus || task.WaitReason != "all_candidates_unavailable" {
 			if updated, uErr := m.store.UpdateTaskStatus(
 				ctx, req.IterationID, req.TaskID, task.Version,
-				domain.TaskQueued, "all_candidates_unavailable",
+				waitStatus, "all_candidates_unavailable",
 				fmt.Sprintf("evt-wait-cands:%s:%s:a%d:%d", req.IterationID, req.TaskID, req.AttemptNo, saved.Version),
 				req.Actor,
 			); uErr == nil {

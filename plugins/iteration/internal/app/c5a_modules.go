@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -12,7 +13,9 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
 
 func registerC5aModules(r *Registry, a *App) {
@@ -58,6 +61,33 @@ type executionDispatcher struct {
 }
 
 func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.DispatchRequest) (recovery.DispatchResult, error) {
+	if req.Candidate.Role == domain.RoleReviewer {
+		vMgr, err := d.app.VerificationManager()
+		if err != nil {
+			return recovery.DispatchResult{}, err
+		}
+		res, err := vMgr.StartVerification(ctx, verification.StartVerificationRequest{
+			IterationID: req.IterationID,
+			TaskID:      req.TaskID,
+			AgentID:     req.Candidate.AgentID,
+			Model:       req.Candidate.Model,
+			Thinking:    req.Candidate.Thinking,
+			Cwd:         req.PreservedCwd,
+			OperationID: req.OperationID,
+			Actor:       "recovery",
+		})
+		if err != nil {
+			return recovery.DispatchResult{}, err
+		}
+		if res.Run == nil {
+			return recovery.DispatchResult{Replayed: res.Replayed}, nil
+		}
+		return recovery.DispatchResult{
+			AttemptNo: res.Run.VerificationNo,
+			TopicID:   res.Run.TopicID,
+			Replayed:  res.Replayed,
+		}, nil
+	}
 	execMgr, err := d.app.ExecutionManager()
 	if err != nil {
 		return recovery.DispatchResult{}, err
@@ -80,11 +110,98 @@ func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.Dispatc
 	if err != nil {
 		return recovery.DispatchResult{}, err
 	}
+	if st, stErr := d.app.Store(); stErr == nil {
+		_, _ = st.SyncDispatchClaimForRecovery(ctx, store.RecoveryClaimSyncInput{
+			IterationID: req.IterationID,
+			TaskID:      req.TaskID,
+			AgentID:     req.Candidate.AgentID,
+			Model:       req.Candidate.Model,
+			Thinking:    req.Candidate.Thinking,
+			AttemptNo:   res.Session.AttemptNo,
+			TopicID:     res.Session.TopicID,
+			OperationID: req.OperationID,
+			Actor:       "recovery",
+		})
+	}
 	return recovery.DispatchResult{
 		AttemptNo: res.Session.AttemptNo,
 		TopicID:   res.Session.TopicID,
 		Replayed:  res.Replayed,
 	}, nil
+}
+
+func (a *App) agentAvailabilityStates(ctx context.Context, _ string) (map[string]roles.AgentAvailability, error) {
+	st, err := a.Store()
+	if err != nil {
+		return nil, err
+	}
+	records, err := st.ListAgentHealth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nowMs := time.Now().UnixMilli()
+	if a.opts.Now != nil {
+		nowMs = a.opts.Now().UnixMilli()
+	}
+	out := make(map[string]roles.AgentAvailability, len(records))
+	for _, rec := range records {
+		if rec.CooldownUntil > 0 && rec.CooldownUntil <= nowMs {
+			continue
+		}
+		status := roles.AgentStatus(rec.Status)
+		switch status {
+		case roles.AgentQuotaExhausted, roles.AgentUnavailable, roles.AgentBusy:
+			out[rec.AgentID] = roles.AgentAvailability{
+				Status: status,
+				Reason: rec.Reason,
+			}
+		}
+	}
+	return out, nil
+}
+
+func failureSignalFromVerification(ev verification.VerificationCompletedEvent) recovery.FailureSignal {
+	reason := strings.TrimSpace(ev.TurnFailureReason)
+	outcome := strings.TrimSpace(ev.OutcomeReason)
+	if reason == "" {
+		switch outcome {
+		case "terminated_by_human", "turn_stopped":
+			reason = "stopped"
+		case "limit", "startup", "preLaunch", "prelaunch", "access", "connection", "service", "hung", "provider", "restart":
+			reason = outcome
+		default:
+			if strings.HasPrefix(outcome, "open_failed:") {
+				reason = "preLaunch"
+			}
+		}
+	}
+	return recovery.FailureSignal{
+		TurnFailureReason: reason,
+		ErrorMessage:      outcome,
+	}
+}
+
+func (a *App) onVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) {
+	if ev.Outcome != store.VerificationFailed {
+		return
+	}
+	mgr, err := a.RecoveryManager()
+	if err != nil {
+		return
+	}
+	if _, err := mgr.HandleFailure(ctx, recovery.HandleFailureRequest{
+		IterationID: ev.IterationID,
+		TaskID:      ev.TaskID,
+		AttemptNo:   ev.VerificationNo,
+		AgentID:     ev.AgentID,
+		Role:        domain.RoleReviewer,
+		TopicID:     ev.TopicID,
+		Signal:      failureSignalFromVerification(ev),
+		Actor:       "verification",
+	}); err != nil {
+		_, _ = fmt.Fprintf(a.logger, "[iteration] recovery for failed verification (%s/%s#v%d) failed: %v\n",
+			ev.IterationID, ev.TaskID, ev.VerificationNo, err)
+	}
 }
 
 // RecoveryManager returns the singleton recovery.Manager wired to App stores and gateway clients.
