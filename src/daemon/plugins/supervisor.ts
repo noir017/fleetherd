@@ -46,6 +46,7 @@ import {
   registerUiViewsCapability,
   type PluginViewRuntime,
 } from './views.js';
+import { PluginViewStreamManager } from './view-streams.js';
 import {
   PluginServiceCaller,
   registerServicesCallCapability,
@@ -504,6 +505,7 @@ export class GatewayPluginSupervisor {
   private readonly serviceCaller: PluginServiceCaller;
   private readonly serviceEventManager: PluginServiceEvents;
   private readonly viewManager: PluginViewManager;
+  private readonly viewStreamManager: PluginViewStreamManager;
   private readonly sessionActionsManager: PluginSessionActions;
   private readonly workspaceService: PluginWorkspaceService;
   private readonly scopeGrantManager: PluginScopeGrantManager;
@@ -606,6 +608,12 @@ export class GatewayPluginSupervisor {
         clock: this.clock,
         onLog: (msg) => this.safeLog(msg),
       });
+    this.viewStreamManager = new PluginViewStreamManager({
+      views: this.viewManager,
+      dataChannels: this.dataChannelServer,
+      now: () => this.clock.now(),
+      onLog: (msg) => this.safeLog(msg),
+    });
     this.hostForwardManager =
       options.hostForwards ??
       new PluginHostForwardManager({
@@ -783,6 +791,10 @@ export class GatewayPluginSupervisor {
 
   views(): PluginViewManager {
     return this.viewManager;
+  }
+
+  viewStreams(): PluginViewStreamManager {
+    return this.viewStreamManager;
   }
 
   private resolveViewRuntime(pluginId: string): PluginViewRuntime | undefined {
@@ -977,6 +989,7 @@ export class GatewayPluginSupervisor {
     this.scopeGrantManager.dispose();
     this.triggerManager.stop();
     this.hostForwardManager.closeAll('gateway_shutdown');
+    this.viewStreamManager.dispose();
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {
       this.logStore.flush();
@@ -998,6 +1011,7 @@ export class GatewayPluginSupervisor {
       await this.stopAllActive('gateway shutdown');
     }
     this.hostForwardManager.closeAll('gateway_shutdown');
+    this.viewStreamManager.dispose();
     await this.dataChannelServer.closeAll();
     this.viewManager.dispose();
     this.logStore.flush();

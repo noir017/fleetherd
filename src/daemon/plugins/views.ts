@@ -167,6 +167,25 @@ export interface ViewInstanceSnapshot {
   readonly lastSeenAt: number;
 }
 
+export interface ResolvedViewInstance {
+  readonly instance: string;
+  readonly pluginId: string;
+  readonly viewId: string;
+  readonly sessionKey: string;
+  readonly topic?: string;
+  readonly pluginGeneration: number;
+  readonly runtime: PluginViewRuntime;
+}
+
+export interface ViewInstanceRemovedInfo {
+  readonly instance: string;
+  readonly pluginId: string;
+  readonly sessionKey: string;
+  readonly reason: string;
+}
+
+export type ViewInstanceRemovedListener = (info: ViewInstanceRemovedInfo) => void;
+
 interface CachedViewDocument {
   readonly version: string;
   readonly generation: number;
@@ -319,6 +338,7 @@ export class PluginViewManager {
   private readonly cache = new Map<string, CachedViewDocument>();
   private readonly instances = new Map<string, ViewInstanceRecord>();
   private readonly eventListeners = new Set<ViewEventListener>();
+  private readonly removedListeners = new Set<ViewInstanceRemovedListener>();
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: PluginViewManagerOptions) {
@@ -342,16 +362,41 @@ export class PluginViewManager {
     }
     for (const rec of this.instances.values()) {
       abortInstanceCalls(rec, 'view manager disposed');
+      this.notifyInstanceRemoved(rec, 'disposed');
     }
     this.instances.clear();
     this.cache.clear();
     this.eventListeners.clear();
+    this.removedListeners.clear();
   }
 
   subscribeEvents(listener: ViewEventListener): () => void {
     this.eventListeners.add(listener);
     return () => {
       this.eventListeners.delete(listener);
+    };
+  }
+
+  onInstanceRemoved(listener: ViewInstanceRemovedListener): () => void {
+    this.removedListeners.add(listener);
+    return () => {
+      this.removedListeners.delete(listener);
+    };
+  }
+
+  resolveValidInstance(instance: string, sessionKey: string): ResolvedViewInstance | undefined {
+    const rec = this.getValidInstance(instance, sessionKey);
+    if (!rec) return undefined;
+    const runtime = this.getPlugin(rec.pluginId);
+    if (!runtime) return undefined;
+    return {
+      instance: rec.instance,
+      pluginId: rec.pluginId,
+      viewId: rec.viewId,
+      sessionKey: rec.sessionKey,
+      ...(rec.topic !== undefined ? { topic: rec.topic } : {}),
+      pluginGeneration: rec.pluginGeneration,
+      runtime,
     };
   }
 
@@ -718,6 +763,7 @@ export class PluginViewManager {
     if (!rec || !sameSessionKey(rec.sessionKey, sessionKey)) return false;
     this.instances.delete(instance);
     abortInstanceCalls(rec, `view closed (${reason})`);
+    this.notifyInstanceRemoved(rec, reason);
     const runtime = this.getPlugin(rec.pluginId);
     if (runtime?.session && runtime.generation === rec.pluginGeneration) {
       this.notifyClose(runtime.session, rec.instance, rec.viewId, reason);
@@ -731,6 +777,7 @@ export class PluginViewManager {
       if (!sameSessionKey(rec.sessionKey, sessionKey)) continue;
       this.instances.delete(id);
       abortInstanceCalls(rec, `session closed (${reason})`);
+      this.notifyInstanceRemoved(rec, reason);
       closed += 1;
       const runtime = this.getPlugin(rec.pluginId);
       if (runtime?.session && runtime.generation === rec.pluginGeneration) {
@@ -750,6 +797,7 @@ export class PluginViewManager {
       if (rec.pluginId !== pluginId) continue;
       this.instances.delete(id);
       abortInstanceCalls(rec, `plugin invalidated (${reason})`);
+      this.notifyInstanceRemoved(rec, reason);
       closed += 1;
       if (runtime?.session && runtime.generation === rec.pluginGeneration) {
         this.notifyClose(runtime.session, rec.instance, rec.viewId, reason);
@@ -765,6 +813,7 @@ export class PluginViewManager {
       if (now - rec.lastSeenAt <= this.heartbeatTimeoutMs) continue;
       this.instances.delete(id);
       abortInstanceCalls(rec, 'view expired');
+      this.notifyInstanceRemoved(rec, 'expired');
       expired += 1;
       const runtime = this.getPlugin(rec.pluginId);
       if (runtime?.session && runtime.generation === rec.pluginGeneration) {
@@ -801,6 +850,7 @@ export class PluginViewManager {
     if (this.now() - rec.lastSeenAt > this.heartbeatTimeoutMs) {
       this.instances.delete(instance);
       abortInstanceCalls(rec, 'view expired');
+      this.notifyInstanceRemoved(rec, 'expired');
       const rt = this.getPlugin(rec.pluginId);
       if (rt?.session && rt.generation === rec.pluginGeneration) {
         this.notifyClose(rt.session, rec.instance, rec.viewId, 'expired');
@@ -813,6 +863,23 @@ export class PluginViewManager {
       return undefined;
     }
     return rec;
+  }
+
+  private notifyInstanceRemoved(rec: ViewInstanceRecord, reason: string): void {
+    for (const listener of this.removedListeners) {
+      try {
+        listener({
+          instance: rec.instance,
+          pluginId: rec.pluginId,
+          sessionKey: rec.sessionKey,
+          reason,
+        });
+      } catch (err) {
+        this.onLog?.(
+          `[plugins] view removed listener error: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
   }
 
   private async loadDocument(

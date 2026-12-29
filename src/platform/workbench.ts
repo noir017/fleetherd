@@ -1520,6 +1520,64 @@ export interface GatewayPluginViewEvent {
   data?: unknown;
 }
 
+export type GatewayPluginViewStreamMode = 'duplex' | 'download';
+export type GatewayPluginViewStreamDropPolicy = 'none' | 'drop-oldest';
+
+export interface GatewayPluginViewStreamOpenInput {
+  instance: string;
+  sessionKey: string;
+  purpose: string;
+  mode?: GatewayPluginViewStreamMode;
+  params?: Record<string, unknown>;
+  maxBytes?: number;
+  dropPolicy?: GatewayPluginViewStreamDropPolicy;
+  signal?: AbortSignal;
+}
+
+export type GatewayPluginViewStreamOpenResult =
+  | {
+      ok: true;
+      streamId: string;
+      url: string;
+      mode: GatewayPluginViewStreamMode;
+      expiresAt: number;
+      maxBytes?: number;
+      maxFrameBytes: number;
+      dropPolicy: GatewayPluginViewStreamDropPolicy;
+      filename?: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      error: string;
+      rpcCode?: number;
+      data?: unknown;
+    };
+
+export interface GatewayPluginViewStreamAttachment {
+  readonly streamId: string;
+  readonly pluginId: string;
+  readonly viewId: string;
+  readonly instance: string;
+  readonly mode: GatewayPluginViewStreamMode;
+  readonly purpose: string;
+  readonly maxBytes: number | undefined;
+  readonly maxFrameBytes: number;
+  readonly dropPolicy: GatewayPluginViewStreamDropPolicy;
+  readonly filename: string;
+  readonly closed: boolean;
+  waitReady(timeoutMs?: number): Promise<void>;
+  onFrame(handler: (frame: Buffer) => void): void;
+  onEnd(handler: () => void): void;
+  onClose(handler: (reason: string, error?: boolean) => void): void;
+  sendFrame(payload: Uint8Array): boolean;
+  pausePlugin(): void;
+  resumePlugin(): void;
+  recordDroppedFrame(): void;
+  close(reason: string, isError?: boolean): void;
+}
+
 /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
 export interface GatewayPluginViewsPanel {
   open(input: GatewayPluginViewOpenInput): Promise<GatewayPluginViewOpenResult>;
@@ -1529,6 +1587,12 @@ export interface GatewayPluginViewsPanel {
   closeForSession(sessionKey: string, reason?: string): number;
   call(input: GatewayPluginViewCallInput): Promise<GatewayPluginViewCallResult>;
   subscribeEvents(listener: (event: GatewayPluginViewEvent) => void): () => void;
+  openStream?(input: GatewayPluginViewStreamOpenInput): Promise<GatewayPluginViewStreamOpenResult>;
+  attachStream?(
+    streamId: string,
+    sessionKey: string,
+    expectedMode: GatewayPluginViewStreamMode
+  ): GatewayPluginViewStreamAttachment | undefined;
 }
 
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };
