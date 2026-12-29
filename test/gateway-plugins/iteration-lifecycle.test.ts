@@ -10,11 +10,9 @@
  *    never revives on restart)
  * 4. delete (confirmation gate, purges iteration memory via C9b, records tombstone)
  *
- * Prerequisites (build locally for host arch — never offload cross-arch):
- *   OFFLOAD=0 node plugins/iteration/build.mjs --native
- *
- * Run locally:
- *   OFFLOAD=0 npx vitest run test/gateway-plugins/iteration-lifecycle.test.ts
+ * Run directly on either local or remote offload hosts (builds the native binary
+ * on demand when missing, stale, or compiled for another architecture):
+ *   npx vitest run test/gateway-plugins/iteration-lifecycle.test.ts
  */
 import fs from 'node:fs';
 import path from 'node:path';

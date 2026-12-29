@@ -4,11 +4,9 @@
  * Runs the real fleetherd Daemon + compiled `plugins/iteration/bin/iteration` +
  * real `fleetherd mcp` + scripted fake ACP agent in an isolated temp config dir.
  *
- * Prerequisites (build locally for host arch — never offload cross-arch):
- *   OFFLOAD=0 node plugins/iteration/build.mjs --native
- *
- * Run locally (OFFLOAD=0 required so native binary arch matches):
- *   OFFLOAD=0 npx vitest run test/gateway-plugins/iteration-integration.test.ts
+ * Run directly on either local or remote offload hosts (builds the native binary
+ * on demand when missing, stale, or compiled for another architecture):
+ *   npx vitest run test/gateway-plugins/iteration-integration.test.ts
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -204,9 +202,16 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
     expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
 
     // Verify B14 immediate tool revocation on T1.
-    const traceAfterT1 = h.readTrace();
-    const t1Listed = traceAfterT1.find((e) => e.event === 'mcp_tools_listed');
-    const t1After = traceAfterT1.find((e) => e.event === 'mcp_tools_after_submit');
+    const t1After = await waitFor(
+      () => h.readTrace().find((e) => e.event === 'mcp_tools_after_submit') ?? false,
+      {
+        timeoutMs: 10_000,
+        intervalMs: 50,
+        label: 'T1 mcp_tools_after_submit trace',
+        diagnose: () => JSON.stringify({ trace: h.readTrace() }),
+      }
+    );
+    const t1Listed = h.readTrace().find((e) => e.event === 'mcp_tools_listed');
     expect(t1Listed?.toolNames).toContain('iteration_submit_result');
     expect(t1After?.toolNames).not.toContain('iteration_submit_result');
 
