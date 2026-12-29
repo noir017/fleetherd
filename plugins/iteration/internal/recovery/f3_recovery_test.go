@@ -2,7 +2,6 @@ package recovery
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,15 +14,6 @@ type unknownHealthProbe struct{}
 
 func (unknownHealthProbe) CheckAgent(_ context.Context, _ string) (HealthObservation, bool, error) {
 	return HealthObservation{}, false, nil
-}
-
-type stubDispatcher struct {
-	dispatched []DispatchRequest
-}
-
-func (d *stubDispatcher) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
-	d.dispatched = append(d.dispatched, req)
-	return DispatchResult{AttemptNo: len(d.dispatched) + 1, TopicID: "topic-" + req.Candidate.AgentID}, nil
 }
 
 func TestClassifyProcessCrashAndQuotaExhausted(t *testing.T) {
@@ -43,42 +33,18 @@ func TestClassifyProcessCrashAndQuotaExhausted(t *testing.T) {
 
 func TestTransientRetriesExhaustedEscalatesToFailoverWhenMultipleCandidates(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "rec.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
+	st, _ := openTestStore(t)
+	seedIterationAndTasks(t, st, "iter-f3", "T1")
+	seedWorkerCandidates(t, st, "iter-f3", "worker-a", "worker-b")
 
-	if _, err := st.CreateIteration(ctx, domain.Iteration{
-		ID:     "iter-f3",
-		Title:  "F3",
-		Status: domain.IterationRunning,
-	}, "evt-create", "test"); err != nil {
-		t.Fatalf("create iter: %v", err)
-	}
-	if _, err := st.ReplaceRoleCandidates(ctx, "iter-f3", []domain.RoleCandidate{
-		{IterationID: "iter-f3", Role: domain.RoleWorker, Priority: 1, AgentID: "worker-a"},
-		{IterationID: "iter-f3", Role: domain.RoleWorker, Priority: 2, AgentID: "worker-b"},
-	}, "evt-roles", "test"); err != nil {
-		t.Fatalf("roles: %v", err)
-	}
-	if _, err := st.CreateTask(ctx, domain.Task{
-		ID:          "T1",
-		IterationID: "iter-f3",
-		Title:       "T1",
-		Status:      domain.TaskRunning,
-	}, "evt-task", "test"); err != nil {
-		t.Fatalf("task: %v", err)
-	}
-
-	disp := &stubDispatcher{}
+	disp := &fakeDispatcher{}
 	now := time.Unix(1_700_000_000, 0)
 	policy := DefaultPolicy()
 	policy.MaxTransientRetries = 2
 	mgr := NewManager(Dependencies{
 		Store:      st,
 		Dispatcher: disp,
-		Policy:     &policy,
+		Policy:     policy,
 		Now:        func() time.Time { return now },
 	})
 
@@ -95,8 +61,8 @@ func TestTransientRetriesExhaustedEscalatesToFailoverWhenMultipleCandidates(t *t
 		if err != nil {
 			t.Fatalf("retry %d: %v", i, err)
 		}
-		if res.Action != "schedule_retry" {
-			t.Fatalf("retry %d: expected schedule_retry, got %s", i, res.Action)
+		if res.Action != "scheduled_backoff_retry" {
+			t.Fatalf("retry %d: expected scheduled_backoff_retry, got %s", i, res.Action)
 		}
 	}
 
@@ -116,42 +82,19 @@ func TestTransientRetriesExhaustedEscalatesToFailoverWhenMultipleCandidates(t *t
 	if res.Action != "handoff" || res.NextCandidate == nil || res.NextCandidate.AgentID != "worker-b" {
 		t.Fatalf("expected handoff to worker-b, got %+v", res)
 	}
-	if len(disp.dispatched) != 1 || disp.dispatched[0].Candidate.AgentID != "worker-b" {
-		t.Fatalf("expected dispatch to worker-b, got %+v", disp.dispatched)
+	if len(disp.requests) != 1 || disp.requests[0].Candidate.AgentID != "worker-b" {
+		t.Fatalf("expected dispatch to worker-b, got %+v", disp.requests)
 	}
 }
 
 func TestTickRecoveryAllowsCanaryWhenHealthProbeUnknown(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "canary.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	if _, err := st.CreateIteration(ctx, domain.Iteration{
-		ID:     "iter-c",
-		Title:  "Canary",
-		Status: domain.IterationRunning,
-	}, "evt-create", "test"); err != nil {
-		t.Fatalf("create iter: %v", err)
-	}
-	if _, err := st.ReplaceRoleCandidates(ctx, "iter-c", []domain.RoleCandidate{
-		{IterationID: "iter-c", Role: domain.RoleWorker, Priority: 1, AgentID: "worker-a"},
-	}, "evt-roles", "test"); err != nil {
-		t.Fatalf("roles: %v", err)
-	}
-	if _, err := st.CreateTask(ctx, domain.Task{
-		ID:          "T1",
-		IterationID: "iter-c",
-		Title:       "T1",
-		Status:      domain.TaskQueued,
-	}, "evt-task", "test"); err != nil {
-		t.Fatalf("task: %v", err)
-	}
+	st, _ := openTestStore(t)
+	seedIterationAndTasks(t, st, "iter-c", "T1")
+	seedWorkerCandidates(t, st, "iter-c", "worker-a")
 
 	now := time.Unix(1_700_000_000, 0)
-	disp := &stubDispatcher{}
+	disp := &fakeDispatcher{}
 	mgr := NewManager(Dependencies{
 		Store:      st,
 		Health:     unknownHealthProbe{},
@@ -174,13 +117,15 @@ func TestTickRecoveryAllowsCanaryWhenHealthProbeUnknown(t *testing.T) {
 	}
 
 	// Expire cooldown and tick with unknownHealthProbe -> must dispatch canary.
-	_, _ = st.UpsertAgentHealth(ctx, store.AgentHealthRecord{
+	if _, err := st.UpsertAgentHealth(ctx, store.AgentHealthRecord{
 		AgentID:       "worker-a",
 		Status:        string(roles.AgentQuotaExhausted),
 		Reason:        "quota_exhausted",
 		CooldownUntil: now.Add(-time.Second).UnixMilli(),
 		NextCheckAt:   now.Add(-time.Second).UnixMilli(),
-	})
+	}); err != nil {
+		t.Fatalf("upsert agent health: %v", err)
+	}
 
 	tickRes, err := mgr.TickRecovery(ctx, "iter-c", nil)
 	if err != nil {
