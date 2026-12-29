@@ -64,6 +64,10 @@
       {
         "id": "manager.submit_intervention",
         "title": "Submit iteration manager rework intervention decision"
+      },
+      {
+        "id": "manager.submit_retrospective",
+        "title": "Submit iteration manager periodic retrospective report, memory updates, and plan adjustments"
       }
     ],
     "tools": [
@@ -322,6 +326,62 @@
             "action",
             "summary"
           ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "submit_retrospective",
+        "description": "Submit the periodic retrospective concise report, provenance-backed memory updates, repeated rework analyses, and plan adjustments.",
+        "action": "manager.submit_retrospective",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "string",
+              "description": "1-2 sentence headline summary of the retrospective."
+            },
+            "accomplishedJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing what was accomplished."
+            },
+            "blockersJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing current blockers."
+            },
+            "decisionsJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing decisions needed from the human."
+            },
+            "nextStepsJson": {
+              "type": "string",
+              "description": "JSON array of concise strings describing immediate next steps."
+            },
+            "memoryUpdatesJson": {
+              "type": "string",
+              "description": "Optional JSON array of memory updates: [{\"key\":\"...\",\"category\":\"experience|rejection|constraint|decision|open_issue\",\"title\":\"...\",\"content\":\"...\",\"sourceRef\":\"...\",\"sourceNote\":\"...\",\"action\":\"put|archive\"}]."
+            },
+            "reworkAnalysesJson": {
+              "type": "string",
+              "description": "Optional JSON array explaining repeated rework causes: [{\"taskId\":\"...\",\"reworkCount\":2,\"rootCause\":\"...\",\"recommendation\":\"...\"}]."
+            },
+            "planChangesJson": {
+              "type": "string",
+              "description": "Optional JSON object of plan adjustments routed through plan review: {\"summary\":\"...\",\"direction\":\"...\",\"mergeDuplicates\":[...],\"dropObsolete\":[...],\"reprioritize\":[...],\"addTasks\":[...],\"updateEdges\":[...]}."
+            },
+            "inputTokens": {
+              "type": "integer",
+              "description": "Optional input token count attributed to manager usage."
+            },
+            "outputTokens": {
+              "type": "integer",
+              "description": "Optional output token count attributed to manager usage."
+            },
+            "totalTokens": {
+              "type": "integer",
+              "description": "Optional total token count attributed to manager usage."
+            }
+          },
           "additionalProperties": false
         }
       }

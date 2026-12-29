@@ -64,6 +64,12 @@ type AvailabilityProvider interface {
 	States(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error)
 }
 
+type AvailabilityFunc func(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error)
+
+func (f AvailabilityFunc) States(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error) {
+	return f(ctx, iterationID)
+}
+
 type Dependencies struct {
 	Store        *store.Store
 	PlanReview   *planreview.Manager
