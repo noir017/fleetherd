@@ -89,6 +89,10 @@ import {
   registerWorkspaceExecCapability,
   registerWorkspaceFilesCapability,
 } from './workspace.js';
+import {
+  PluginScopeGrantManager,
+  registerGrantsScopeCapability,
+} from './scope-grants.js';
 
 export type GatewayPluginState =
   | 'starting'
@@ -155,10 +159,16 @@ export interface GatewayPluginSupervisorOptions {
   readonly serviceEvents?: PluginServiceEvents;
   readonly sessionActions?: PluginSessionActions;
   readonly workspaceService?: PluginWorkspaceService;
+  readonly scopeGrants?: PluginScopeGrantManager;
+  readonly createScopeGrants?: (ctx: {
+    readonly workspace: PluginWorkspaceService;
+    readonly eventBus: PluginEventBus;
+  }) => PluginScopeGrantManager;
   readonly topics?: PluginTopicManager;
   readonly createTopics?: (ctx: {
     readonly eventBus: PluginEventBus;
     readonly isPluginReady: (pluginId: string) => boolean;
+    readonly scopeGrants: PluginScopeGrantManager;
   }) => PluginTopicManager;
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
@@ -457,6 +467,7 @@ export class GatewayPluginSupervisor {
   private readonly serviceEventManager: PluginServiceEvents;
   private readonly sessionActionsManager: PluginSessionActions;
   private readonly workspaceService: PluginWorkspaceService;
+  private readonly scopeGrantManager: PluginScopeGrantManager;
   private readonly topicManager: PluginTopicManager | undefined;
   private readonly registry: PluginCapabilityRegistry;
 
@@ -531,13 +542,14 @@ export class GatewayPluginSupervisor {
         deliverChanged: (pluginId, params, timeoutMs) =>
           this.deliverSettingsChanged(pluginId, params, timeoutMs),
       });
+    this.workspaceService = this.initWorkspaceService(options);
+    this.scopeGrantManager = this.initScopeGrants(options);
     const services = this.initServiceSubsystems(options);
     this.serviceCatalog = services.catalog;
     this.serviceCaller = services.caller;
     this.serviceEventManager = services.events;
     this.sessionActionsManager = services.sessionActions;
     this.topicManager = services.topics;
-    this.workspaceService = this.initWorkspaceService(options);
     this.registry = this.initRegistry(options.registry);
   }
 
@@ -579,8 +591,30 @@ export class GatewayPluginSupervisor {
       options.createTopics?.({
         eventBus: this.eventBus,
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+        scopeGrants: this.scopeGrantManager,
       });
     return { catalog, caller, events, sessionActions, topics };
+  }
+
+  private initScopeGrants(options: GatewayPluginSupervisorOptions): PluginScopeGrantManager {
+    return (
+      options.scopeGrants ??
+      options.createScopeGrants?.({
+        workspace: this.workspaceService,
+        eventBus: this.eventBus,
+      }) ??
+      new PluginScopeGrantManager({
+        workspace: this.workspaceService,
+        eventBus: this.eventBus,
+        clock: {
+          now: () => this.clock.now(),
+          schedule: (fn, ms) => {
+            const timer = this.clock.setTimeout(fn, ms);
+            return () => this.clock.clearTimeout(timer);
+          },
+        },
+      })
+    );
   }
 
   private initWorkspaceService(options: GatewayPluginSupervisorOptions): PluginWorkspaceService {
@@ -608,6 +642,7 @@ export class GatewayPluginSupervisor {
     registerSessionsActionsCapability(registry);
     registerWorkspaceFilesCapability(registry, this.workspaceService);
     registerWorkspaceExecCapability(registry, this.workspaceService);
+    registerGrantsScopeCapability(registry, this.scopeGrantManager);
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
     }
@@ -676,6 +711,10 @@ export class GatewayPluginSupervisor {
 
   workspace(): PluginWorkspaceService {
     return this.workspaceService;
+  }
+
+  scopeGrants(): PluginScopeGrantManager {
+    return this.scopeGrantManager;
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -796,6 +835,7 @@ export class GatewayPluginSupervisor {
     this.pendingDesired = undefined;
     this.cancelAllRetryTimers();
     this.topicManager?.dispose();
+    this.scopeGrantManager.dispose();
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {
       this.logStore.flush();

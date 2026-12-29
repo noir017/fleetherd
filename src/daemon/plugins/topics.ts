@@ -102,11 +102,15 @@ export interface WorkSessionLaunchRequest {
   readonly title?: string;
   readonly parentTopicId?: string;
   readonly prompt?: string;
+  readonly grantId?: string;
+  readonly scopeId?: string;
+  readonly purpose?: string;
+  readonly host?: string;
 }
 
 export type WorkSessionAuthorization =
   | { readonly decision: 'allow' }
-  | { readonly decision: 'confirm' }
+  | { readonly decision: 'confirm'; readonly fallbackReason?: string }
   | { readonly decision: 'deny'; readonly reason: string };
 
 export type WorkSessionAuthorizer = (
@@ -166,6 +170,7 @@ export interface PluginTopicManagerDeps {
     key: ConversationId
   ) => { text: string; outcome?: PluginTurnStatus; turnSeq?: number; at?: number } | undefined;
   readonly authorizer?: WorkSessionAuthorizer;
+  readonly onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
   readonly clock?: PluginTopicClock;
   readonly confirmTimeoutMs?: number;
   readonly onLog?: (message: string) => void;
@@ -174,6 +179,7 @@ export interface PluginTopicManagerDeps {
 interface PendingConfirmation {
   readonly confirmId: string;
   readonly platform: string;
+  readonly grantId?: string;
   readonly resolve: (approved: boolean) => void;
   readonly cancelTimer: () => void;
   settled: boolean;
@@ -209,6 +215,10 @@ const OpenParamsSchema = z
     model: OptionalShortString,
     effort: OptionalShortString,
     prompt: z.string().min(1).max(65_536).optional(),
+    grantId: z.string().min(1).max(128).optional(),
+    scopeId: z.string().min(1).max(128).optional(),
+    purpose: z.string().min(1).max(128).optional(),
+    host: z.string().min(1).max(128).optional(),
   })
   .strict();
 
@@ -221,6 +231,9 @@ const SendParamsSchema = z
     model: OptionalShortString,
     effort: OptionalShortString,
     queue: z.boolean().optional(),
+    grantId: z.string().min(1).max(128).optional(),
+    scopeId: z.string().min(1).max(128).optional(),
+    purpose: z.string().min(1).max(128).optional(),
   })
   .strict();
 
@@ -262,6 +275,21 @@ function invalidParams(message: string, data?: Record<string, unknown>): never {
   throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, message, data);
 }
 
+function pickGrantMeta(
+  params: Pick<z.infer<typeof OpenParamsSchema>, 'grantId' | 'scopeId' | 'purpose' | 'host'>
+): Partial<Pick<ManagedTopicRecord, 'grantId' | 'scopeId' | 'purpose' | 'host'>> {
+  return {
+    ...(params.grantId ? { grantId: params.grantId } : {}),
+    ...(params.scopeId ? { scopeId: params.scopeId } : {}),
+    ...(params.purpose ? { purpose: params.purpose } : {}),
+    ...(params.host ? { host: params.host } : {}),
+  };
+}
+
+function laneToAddress(lane: NonNullable<ConversationRecord['lane']>): ConversationAddress {
+  return lane.thread ? { channel: lane.channel, thread: lane.thread } : { channel: lane.channel };
+}
+
 function buildWorkSessionAuthRequest(
   pluginId: string,
   params: z.infer<typeof OpenParamsSchema>
@@ -276,6 +304,10 @@ function buildWorkSessionAuthRequest(
     ...(params.title ? { title: params.title } : {}),
     ...(params.parentTopicId ? { parentTopicId: params.parentTopicId } : {}),
     ...(params.prompt ? { prompt: params.prompt } : {}),
+    ...(params.grantId ? { grantId: params.grantId } : {}),
+    ...(params.scopeId ? { scopeId: params.scopeId } : {}),
+    ...(params.purpose ? { purpose: params.purpose } : {}),
+    ...(params.host ? { host: params.host } : {}),
   };
 }
 
@@ -356,12 +388,16 @@ export class PluginTopicManager {
   private readonly turnsByTopic = new Map<ConversationId, PluginTurnRecord[]>();
   private readonly activeTurnByTopic = new Map<ConversationId, PluginTurnRecord>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
+  private readonly unsubGrantRevoked: (() => void) | undefined;
   private eventSourceRegistered = false;
 
   constructor(private readonly deps: PluginTopicManagerDeps) {
     this.clock = deps.clock ?? DEFAULT_CLOCK;
     this.confirmTimeoutMs = deps.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS;
     this.registerEventSource();
+    this.unsubGrantRevoked = deps.onGrantRevoked?.((grantId) => {
+      this.cancelPendingForGrant(grantId);
+    });
   }
 
   private registerEventSource(): void {
@@ -532,8 +568,9 @@ export class PluginTopicManager {
       ...(parentRecord ? { parentRecord } : {}),
     });
 
-    await this.authorizeWorkSession(
-      buildWorkSessionAuthRequest(pluginId, params),
+    const authReq = buildWorkSessionAuthRequest(pluginId, params);
+    const authVia = await this.authorizeWorkSession(
+      authReq,
       target.platform,
       target.under ?? { channel: target.channel }
     );
@@ -543,6 +580,7 @@ export class PluginTopicManager {
       key: params.key,
       role: 'work',
       ...(params.parentTopicId ? { parentTopicId: params.parentTopicId } : {}),
+      ...(authVia === 'grant' ? pickGrantMeta(params) : {}),
       createdAt: this.clock.now(),
     };
     const opened = await this.openTopicOnRegistry(
@@ -553,11 +591,16 @@ export class PluginTopicManager {
     this.publishEvent(opened.key, TOPIC_EVENT_TYPES.opened, { topic: summary });
 
     if (params.prompt) {
-      const sent = await this.dispatchMessage(pluginId, opened.key, {
-        topicId: opened.key,
-        text: params.prompt,
-        agentId: params.agentId,
-      });
+      const sent = await this.dispatchMessage(
+        pluginId,
+        opened.key,
+        {
+          topicId: opened.key,
+          text: params.prompt,
+          agentId: params.agentId,
+        },
+        { alreadyAuthorized: authVia === 'confirmed' }
+      );
       return { topic: summary, created: true, turn: sent };
     }
     return { topic: summary, created: true };
@@ -579,15 +622,16 @@ export class PluginTopicManager {
     req: WorkSessionLaunchRequest,
     confirmPlatform: string,
     confirmAddress: ConversationAddress
-  ): Promise<void> {
+  ): Promise<'grant' | 'confirmed'> {
     const auth: WorkSessionAuthorization = this.deps.authorizer
       ? await this.deps.authorizer(req)
       : { decision: 'confirm' };
-    if (auth.decision === 'allow') return;
+    if (auth.decision === 'allow') return 'grant';
     if (auth.decision === 'deny') {
       deny(auth.reason || 'work session launch denied', { reason: 'launch_denied' });
     }
     await this.requestHumanConfirmation(req, confirmPlatform, confirmAddress);
+    return 'confirmed';
   }
 
   private async requestHumanConfirmation(
@@ -628,6 +672,7 @@ export class PluginTopicManager {
       this.confirmations.set(confirmId, {
         confirmId,
         platform: platformId,
+        ...(req.grantId ? { grantId: req.grantId } : {}),
         cancelTimer,
         settled: false,
         resolve: (approved) => resolve(approved ? 'approved' : 'declined'),
@@ -681,9 +726,10 @@ export class PluginTopicManager {
   async dispatchMessage(
     pluginId: string,
     topicId: ConversationId,
-    params: z.infer<typeof SendParamsSchema>
+    params: z.infer<typeof SendParamsSchema>,
+    opts?: { readonly alreadyAuthorized?: boolean }
   ): Promise<Record<string, unknown>> {
-    const { record } = this.requireOwned(pluginId, topicId);
+    const { record, managed } = this.requireOwned(pluginId, topicId);
     if (!record.lane) invalidParams('managed topic has no persisted platform lane');
 
     let source: PluginTurnSource = 'plugin';
@@ -716,9 +762,8 @@ export class PluginTopicManager {
     }
 
     const targetAgentId = params.agentId ?? record.agent;
-    const address: ConversationAddress = record.lane.thread
-      ? { channel: record.lane.channel, thread: record.lane.thread }
-      : { channel: record.lane.channel };
+    const address = laneToAddress(record.lane);
+    await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
 
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
     const turnRecord: PluginTurnRecord = {
@@ -967,6 +1012,7 @@ export class PluginTopicManager {
 
   /** Cancel any in-flight confirmation timers on daemon shutdown. */
   dispose(): void {
+    this.unsubGrantRevoked?.();
     for (const pending of this.confirmations.values()) {
       if (!pending.settled) {
         pending.settled = true;
@@ -975,6 +1021,47 @@ export class PluginTopicManager {
       }
     }
     this.confirmations.clear();
+  }
+
+  private async maybeAuthorizeWorkSend(
+    alreadyAuthorized: boolean | undefined,
+    pluginId: string,
+    record: ConversationRecord,
+    managed: ManagedTopicRecord,
+    params: z.infer<typeof SendParamsSchema>,
+    targetAgentId: string,
+    text: string,
+    address: ConversationAddress
+  ): Promise<void> {
+    if (alreadyAuthorized || managed.role !== 'work') return;
+    const grantId = params.grantId ?? managed.grantId;
+    if (!grantId && params.scopeId === undefined && params.purpose === undefined) return;
+    const scopeId = params.scopeId ?? managed.scopeId;
+    const purpose = params.purpose ?? managed.purpose;
+    const req: WorkSessionLaunchRequest = {
+      pluginId,
+      key: managed.key,
+      agentId: targetAgentId,
+      ...(record.cwd ? { cwd: record.cwd } : {}),
+      ...(managed.parentTopicId ? { parentTopicId: managed.parentTopicId } : {}),
+      ...(grantId ? { grantId } : {}),
+      ...(scopeId ? { scopeId } : {}),
+      ...(purpose ? { purpose } : {}),
+      ...(managed.host ? { host: managed.host } : {}),
+      prompt: text,
+    };
+    await this.authorizeWorkSession(req, record.lane!.platform, address);
+  }
+
+  private cancelPendingForGrant(grantId: string): void {
+    for (const [id, pending] of this.confirmations) {
+      if (pending.grantId === grantId && !pending.settled) {
+        pending.settled = true;
+        pending.cancelTimer();
+        this.confirmations.delete(id);
+        pending.resolve(false);
+      }
+    }
   }
 }
 

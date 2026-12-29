@@ -222,3 +222,25 @@ export {
   type TopicTurnSource,
   type TopicTurnStatus,
 } from './topics.js';
+
+export {
+  GRANTS_EVENT_SOURCE,
+  GRANTS_METHODS,
+  GRANTS_SCOPE_CAPABILITY,
+  GRANT_EVENT_TYPES,
+  getScopeGrant,
+  listScopeGrants,
+  requestScopeGrant,
+  revokeScopeGrant,
+  type GetScopeGrantParams,
+  type GetScopeGrantResult,
+  type GrantRpcCaller,
+  type ListScopeGrantsParams,
+  type ListScopeGrantsResult,
+  type RequestScopeGrantParams,
+  type RequestScopeGrantResult,
+  type RevokeScopeGrantParams,
+  type RevokeScopeGrantResult,
+  type ScopeGrant,
+  type ScopeGrantCommands,
+} from './grants.js';

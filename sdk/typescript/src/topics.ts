@@ -102,6 +102,10 @@ export interface OpenWorkSessionParams {
   readonly model?: string;
   readonly effort?: string;
   readonly prompt?: string;
+  readonly grantId?: string;
+  readonly scopeId?: string;
+  readonly purpose?: string;
+  readonly host?: string;
 }
 
 export interface SendTopicMessageResult {
@@ -128,6 +132,9 @@ export interface SendTopicMessageParams {
   readonly model?: string;
   readonly effort?: string;
   readonly queue?: boolean;
+  readonly grantId?: string;
+  readonly scopeId?: string;
+  readonly purpose?: string;
 }
 
 export interface GetTopicParams {

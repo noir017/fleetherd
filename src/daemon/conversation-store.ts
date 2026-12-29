@@ -87,6 +87,10 @@ export interface ManagedTopicRecord {
   readonly key: string;
   readonly role: ManagedTopicRole;
   readonly parentTopicId?: string;
+  readonly grantId?: string;
+  readonly scopeId?: string;
+  readonly purpose?: string;
+  readonly host?: string;
   readonly createdAt: number;
 }
 
@@ -598,6 +602,10 @@ function toRecord(v: unknown): ConversationRecord | null {
   };
 }
 
+function optStr(v: unknown): string | undefined {
+  return typeof v === 'string' && v ? v : undefined;
+}
+
 function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (!v || typeof v !== 'object') return {};
   const o = v as {
@@ -605,18 +613,31 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     key?: unknown;
     role?: unknown;
     parentTopicId?: unknown;
+    grantId?: unknown;
+    scopeId?: unknown;
+    purpose?: unknown;
+    host?: unknown;
     createdAt?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
   if (typeof o.key !== 'string' || !o.key) return {};
   if (o.role !== 'primary' && o.role !== 'work') return {};
   if (typeof o.createdAt !== 'number' || !Number.isFinite(o.createdAt)) return {};
+  const parentTopicId = optStr(o.parentTopicId);
+  const grantId = optStr(o.grantId);
+  const scopeId = optStr(o.scopeId);
+  const purpose = optStr(o.purpose);
+  const host = optStr(o.host);
   return {
     managed: {
       pluginId: o.pluginId,
       key: o.key,
       role: o.role,
-      ...(typeof o.parentTopicId === 'string' && o.parentTopicId ? { parentTopicId: o.parentTopicId } : {}),
+      ...(parentTopicId ? { parentTopicId } : {}),
+      ...(grantId ? { grantId } : {}),
+      ...(scopeId ? { scopeId } : {}),
+      ...(purpose ? { purpose } : {}),
+      ...(host ? { host } : {}),
       createdAt: o.createdAt,
     },
   };

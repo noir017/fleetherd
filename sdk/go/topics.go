@@ -125,6 +125,10 @@ type OpenWorkSessionParams struct {
 	Model         string `json:"model,omitempty"`
 	Effort        string `json:"effort,omitempty"`
 	Prompt        string `json:"prompt,omitempty"`
+	GrantID       string `json:"grantId,omitempty"`
+	ScopeID       string `json:"scopeId,omitempty"`
+	Purpose       string `json:"purpose,omitempty"`
+	Host          string `json:"host,omitempty"`
 }
 
 type SendTopicMessageResult struct {
@@ -151,6 +155,9 @@ type SendTopicMessageParams struct {
 	Model       string `json:"model,omitempty"`
 	Effort      string `json:"effort,omitempty"`
 	Queue       bool   `json:"queue,omitempty"`
+	GrantID     string `json:"grantId,omitempty"`
+	ScopeID     string `json:"scopeId,omitempty"`
+	Purpose     string `json:"purpose,omitempty"`
 }
 
 type GetTopicParams struct {
