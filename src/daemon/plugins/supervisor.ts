@@ -114,8 +114,10 @@ import {
   registerStorageKvCapability,
 } from './storage.js';
 import {
+  pluginConfigKey,
   resolveTrustedGatewayPlugins,
   type GatewayPluginDecision,
+  type ResolveTrustedPluginsOptions,
 } from './trusted.js';
 import {
   PluginWorkspaceService,
@@ -155,7 +157,8 @@ export type GatewayPluginState =
 
 export interface GatewayPluginSnapshot {
   readonly id?: string;
-  readonly path: string;
+  readonly path?: string;
+  readonly configId?: string;
   readonly state: GatewayPluginState;
   readonly name?: string;
   readonly version?: string;
@@ -181,7 +184,8 @@ export type GatewayPluginStateListener = (
 
 export interface RejectedPluginNotice {
   readonly id?: string;
-  readonly path: string;
+  readonly path?: string;
+  readonly configId?: string;
   readonly reason: string;
 }
 
@@ -199,6 +203,9 @@ export type GatewayPluginSupervisorConfig = Pick<Config, 'agents' | 'platforms' 
 export interface GatewayPluginSupervisorOptions {
   readonly gatewayVersion?: string;
   readonly homeDir?: string;
+  readonly bundledDir?: string;
+  readonly sourceDir?: string;
+  readonly arch?: string;
   readonly configDir?: string;
   readonly registry?: PluginCapabilityRegistry;
   readonly kvStore?: PluginKvStore;
@@ -215,6 +222,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly createScopeGrants?: (ctx: {
     readonly workspace: PluginWorkspaceService;
     readonly eventBus: PluginEventBus;
+    readonly consumeViewApprovalToken: (pluginId: string, token: string) => boolean;
   }) => PluginScopeGrantManager;
   readonly topics?: PluginTopicManager;
   readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
@@ -260,7 +268,9 @@ export interface GatewayPluginSupervisorOptions {
 }
 
 interface DesiredStartable {
-  readonly configPath: string;
+  readonly configKey: string;
+  readonly configPath?: string;
+  readonly configId?: string;
   readonly plugin: ValidatedGatewayPlugin;
   readonly fingerprint: string;
 }
@@ -274,7 +284,9 @@ interface DesiredState {
 
 interface PluginRuntime {
   readonly id: string;
-  configPath: string;
+  configKey: string;
+  configPath?: string;
+  configId?: string;
   name: string;
   version: string;
   declaredCapabilities: {
@@ -288,7 +300,8 @@ interface PluginRuntime {
 
 interface ActivePlugin {
   readonly id: string;
-  readonly path: string;
+  readonly path?: string;
+  readonly configId?: string;
   readonly name: string;
   readonly version: string;
   readonly declaredCapabilities: {
@@ -346,6 +359,16 @@ function pluginFingerprint(plugin: ValidatedGatewayPlugin): string {
     entryFileFingerprint(plugin.entryPath),
     canonicalJson(plugin.manifest),
   ]);
+}
+
+function snapshotSourceFields(src: { readonly path?: string; readonly configId?: string }): {
+  readonly path?: string;
+  readonly configId?: string;
+} {
+  return {
+    ...(src.path !== undefined ? { path: src.path } : {}),
+    ...(src.configId !== undefined ? { configId: src.configId } : {}),
+  };
 }
 
 function declaredCapsOf(plugin: ValidatedGatewayPlugin): {
@@ -764,10 +787,12 @@ export class GatewayPluginSupervisor {
       options.createScopeGrants?.({
         workspace: this.workspaceService,
         eventBus: this.eventBus,
+        consumeViewApprovalToken: (pluginId, token) => this.viewManager.consumeApprovalToken(pluginId, token),
       }) ??
       new PluginScopeGrantManager({
         workspace: this.workspaceService,
         eventBus: this.eventBus,
+        consumeViewApprovalToken: (pluginId, token) => this.viewManager.consumeApprovalToken(pluginId, token),
         clock: {
           now: () => this.clock.now(),
           schedule: (fn, ms) => {
@@ -1061,6 +1086,16 @@ export class GatewayPluginSupervisor {
     });
   }
 
+  private resolveOptions(): ResolveTrustedPluginsOptions {
+    return {
+      ...(this.options.homeDir ? { homeDir: this.options.homeDir } : {}),
+      ...(this.options.bundledDir ? { bundledDir: this.options.bundledDir } : {}),
+      ...(this.options.sourceDir ? { sourceDir: this.options.sourceDir } : {}),
+      ...(this.options.platform ? { platform: this.options.platform } : {}),
+      ...(this.options.arch ? { arch: this.options.arch } : {}),
+    };
+  }
+
   configure(config: GatewayPluginSupervisorConfig): PluginReconcilePlan {
     if (this.stopped) return EMPTY_PLAN;
 
@@ -1082,7 +1117,7 @@ export class GatewayPluginSupervisor {
     const resolved = resolveTrustedGatewayPlugins(
       config,
       this.gatewayVersion,
-      this.options.homeDir ? { homeDir: this.options.homeDir } : {}
+      this.resolveOptions()
     );
     const desired = this.buildDesired(resolved.entries);
     for (const item of desired.startable) {
@@ -1102,24 +1137,29 @@ export class GatewayPluginSupervisor {
     this.syncServiceCatalog(desired);
     this.triggerManager.start();
 
-    for (const rej of plan.rejected) {
-      const target = rej.id ? `${rej.id} (${rej.path})` : rej.path;
-      this.safeLog(`[plugins] rejected ${target}: ${rej.reason}`);
-      this.emitChange({
-        ...(rej.id ? { id: rej.id } : {}),
-        path: rej.path,
-        state: 'rejected',
-        reason: rej.reason,
-        failureCount: 0,
-        updatedAt: this.lastUpdatedAt,
-      });
-    }
+    this.emitRejectedNotices(plan.rejected);
 
     this.pendingDesired = desired;
     if (!this.reconcileRunning) {
       void this.drainReconcile();
     }
     return plan;
+  }
+
+  private emitRejectedNotices(rejected: readonly RejectedPluginNotice[]): void {
+    for (const rej of rejected) {
+      const label = rej.path ?? (rej.configId ? `id:${rej.configId}` : '');
+      const target = rej.id && rej.id !== rej.configId ? `${rej.id} (${label})` : label;
+      this.safeLog(`[plugins] rejected ${target}: ${rej.reason}`);
+      this.emitChange({
+        ...(rej.id ? { id: rej.id } : {}),
+        ...snapshotSourceFields(rej),
+        state: 'rejected',
+        reason: rej.reason,
+        failureCount: 0,
+        updatedAt: this.lastUpdatedAt,
+      });
+    }
   }
 
   private retireRemovedPluginCards(prevPlanned: ReadonlySet<string>): void {
@@ -1217,14 +1257,18 @@ export class GatewayPluginSupervisor {
       const isUnchangedRunning =
         running !== undefined && running.state !== 'stopping' && running.fingerprint === target.fingerprint;
       if (isUnchangedRunning) {
+        runtime.configKey = target.configKey;
         runtime.configPath = target.configPath;
+        runtime.configId = target.configId;
         continue;
       }
       // Reloading a disabled, failed/backing-off, or changed plugin cancels pending retries and resets counters.
       this.cancelRetryTimer(runtime);
       runtime.generation += 1;
       runtime.restartState = resetPluginRestartState();
+      runtime.configKey = target.configKey;
       runtime.configPath = target.configPath;
+      runtime.configId = target.configId;
       runtime.name = target.plugin.manifest.name;
       runtime.version = target.plugin.manifest.version;
       runtime.declaredCapabilities = declaredCapsOf(target.plugin);
@@ -1235,7 +1279,9 @@ export class GatewayPluginSupervisor {
   private ensureRuntime(item: DesiredStartable): PluginRuntime {
     const existing = this.runtimes.get(item.plugin.id);
     if (existing) {
+      existing.configKey = item.configKey;
       existing.configPath = item.configPath;
+      existing.configId = item.configId;
       existing.name = item.plugin.manifest.name;
       existing.version = item.plugin.manifest.version;
       existing.declaredCapabilities = declaredCapsOf(item.plugin);
@@ -1243,7 +1289,9 @@ export class GatewayPluginSupervisor {
     }
     const created: PluginRuntime = {
       id: item.plugin.id,
+      configKey: item.configKey,
       configPath: item.configPath,
+      configId: item.configId,
       name: item.plugin.manifest.name,
       version: item.plugin.manifest.version,
       declaredCapabilities: declaredCapsOf(item.plugin),
@@ -1263,7 +1311,9 @@ export class GatewayPluginSupervisor {
     for (const decision of entries) {
       if (decision.status === 'enabled') {
         const item: DesiredStartable = {
-          configPath: decision.entry.path,
+          configKey: pluginConfigKey(decision.entry),
+          ...(decision.entry.path !== undefined ? { configPath: decision.entry.path } : {}),
+          ...(decision.entry.id !== undefined ? { configId: decision.entry.id } : {}),
           plugin: decision.plugin,
           fingerprint: pluginFingerprint(decision.plugin),
         };
@@ -1288,7 +1338,8 @@ export class GatewayPluginSupervisor {
       if (decision.status === 'rejected') {
         rejected.push({
           ...(decision.pluginId ? { id: decision.pluginId } : {}),
-          path: decision.entry.path,
+          ...(decision.entry.path !== undefined ? { path: decision.entry.path } : {}),
+          ...(decision.entry.id !== undefined ? { configId: decision.entry.id } : {}),
           reason: decision.reason,
         });
       }
@@ -1429,7 +1480,7 @@ export class GatewayPluginSupervisor {
   }
 
   private startPlugin(item: DesiredStartable, runtime: PluginRuntime): void {
-    const { plugin, configPath, fingerprint } = item;
+    const { plugin, configPath, configId, fingerprint } = item;
     this.terminal.delete(plugin.id);
 
     let dataDir: string;
@@ -1476,7 +1527,8 @@ export class GatewayPluginSupervisor {
     const proc = this.launchFn(plugin, launchOpts);
     const active: ActivePlugin = {
       id: plugin.id,
-      path: configPath,
+      ...(configPath !== undefined ? { path: configPath } : {}),
+      ...(configId !== undefined ? { configId } : {}),
       name: plugin.manifest.name,
       version: plugin.manifest.version,
       declaredCapabilities: declaredCapsOf(plugin),
@@ -1602,10 +1654,11 @@ export class GatewayPluginSupervisor {
     }
 
     const updatedAt = this.clock.now();
+    const sourceFields = snapshotSourceFields(active);
     if (this.stopped) {
       const snap: GatewayPluginSnapshot = {
         id: active.id,
-        path: active.path,
+        ...sourceFields,
         name: active.name,
         version: active.version,
         state: 'stopped',
@@ -1623,7 +1676,7 @@ export class GatewayPluginSupervisor {
       if (exitInfo.stoppedByGateway) {
         this.emitChange({
           id: active.id,
-          path: active.path,
+          ...sourceFields,
           name: active.name,
           version: active.version,
           state: 'stopped',
@@ -1653,7 +1706,7 @@ export class GatewayPluginSupervisor {
     if (decision.action === 'none') {
       this.emitChange({
         id: active.id,
-        path: active.path,
+        ...sourceFields,
         name: active.name,
         version: active.version,
         state: 'stopped',
@@ -1674,7 +1727,7 @@ export class GatewayPluginSupervisor {
     );
     const snap: GatewayPluginSnapshot = {
       id: active.id,
-      path: active.path,
+      ...sourceFields,
       name: active.name,
       version: active.version,
       state: 'failed',
@@ -1710,9 +1763,9 @@ export class GatewayPluginSupervisor {
     const resolved = resolveTrustedGatewayPlugins(
       this.lastConfig,
       this.gatewayVersion,
-      this.options.homeDir ? { homeDir: this.options.homeDir } : {}
+      this.resolveOptions()
     );
-    const decision = resolved.entries.find((e) => e.entry.path === runtime.configPath);
+    const decision = resolved.entries.find((e) => pluginConfigKey(e.entry) === runtime.configKey);
     if (!decision || decision.status === 'disabled') return;
 
     const now = this.clock.now();
@@ -1736,7 +1789,9 @@ export class GatewayPluginSupervisor {
     }
 
     const item: DesiredStartable = {
-      configPath: decision.entry.path,
+      configKey: pluginConfigKey(decision.entry),
+      ...(decision.entry.path !== undefined ? { configPath: decision.entry.path } : {}),
+      ...(decision.entry.id !== undefined ? { configId: decision.entry.id } : {}),
       plugin: decision.plugin,
       fingerprint: pluginFingerprint(decision.plugin),
     };
@@ -1761,7 +1816,8 @@ export class GatewayPluginSupervisor {
     this.cancelRetryTimer(runtime);
     const snap: GatewayPluginSnapshot = {
       id: runtime.id,
-      path: runtime.configPath,
+      ...(runtime.configPath !== undefined ? { path: runtime.configPath } : {}),
+      ...(runtime.configId !== undefined ? { configId: runtime.configId } : {}),
       name: runtime.name,
       version: runtime.version,
       state: 'disabled',
@@ -1780,7 +1836,8 @@ export class GatewayPluginSupervisor {
     const failureCount = this.runtimes.get(active.id)?.restartState.consecutiveFailures ?? 0;
     return {
       id: active.id,
-      path: active.path,
+      ...(active.path !== undefined ? { path: active.path } : {}),
+      ...(active.configId !== undefined ? { configId: active.configId } : {}),
       name: active.name,
       version: active.version,
       state: active.state,
@@ -1799,9 +1856,13 @@ export class GatewayPluginSupervisor {
   }
 
   private snapshotForEntry(decision: GatewayPluginDecision): GatewayPluginSnapshot {
+    const sourceFields = {
+      ...(decision.entry.path !== undefined ? { path: decision.entry.path } : {}),
+      ...(decision.entry.id !== undefined ? { configId: decision.entry.id } : {}),
+    };
     if (decision.status === 'disabled') {
       return {
-        path: decision.entry.path,
+        ...sourceFields,
         state: 'disabled',
         failureCount: 0,
         updatedAt: this.lastUpdatedAt,
@@ -1810,7 +1871,7 @@ export class GatewayPluginSupervisor {
     if (decision.status === 'rejected') {
       return {
         ...(decision.pluginId ? { id: decision.pluginId } : {}),
-        path: decision.entry.path,
+        ...sourceFields,
         state: 'rejected',
         reason: decision.reason,
         failureCount: 0,
@@ -1826,7 +1887,7 @@ export class GatewayPluginSupervisor {
     const failureCount = this.runtimes.get(id)?.restartState.consecutiveFailures ?? 0;
     return {
       id,
-      path: decision.entry.path,
+      ...sourceFields,
       name: decision.plugin.manifest.name,
       version: decision.plugin.manifest.version,
       state: this.stopped ? 'stopped' : 'starting',

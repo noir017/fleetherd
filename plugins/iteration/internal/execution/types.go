@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"errors"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -29,6 +30,33 @@ var (
 	ErrSessionClosed     = errors.New("execution: attempt session is closed or controlled by a human")
 	ErrTopicsUnavailable = errors.New("execution: gateway topics client is unavailable")
 )
+
+// PrepareWorkspaceInput supplies attempt metadata to a unified workspace preparer
+// covering shared_dir (I17), isolated_dir (I18), and git_worktree (I19).
+type PrepareWorkspaceInput struct {
+	IterationID string
+	TaskID      string
+	AttemptNo   int
+	Host        string
+	Cwd         string
+	RepoRoot    string
+	BaseRef     string
+	UseWorktree bool
+	GrantID     string
+	Actor       string
+}
+
+// PreparedWorkspace describes the allocated directory and prompt guidance for one attempt.
+type PreparedWorkspace struct {
+	Cwd          string
+	WorktreeRel  string
+	PromptNotice string
+}
+
+// WorkspacePreparer prepares the working directory for a task attempt before opening a session.
+type WorkspacePreparer interface {
+	PrepareAttemptWorkspace(ctx context.Context, req PrepareWorkspaceInput) (*PreparedWorkspace, error)
+}
 
 // StartAttemptRequest launches one isolated work session for a single task attempt.
 // Queue/concurrency selection (I10) and retry/failover selection (I28/I29) sit above this entry point.

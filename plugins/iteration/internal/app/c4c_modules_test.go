@@ -310,14 +310,9 @@ func TestC5aHandoffVerificationAcceptanceAndC3cDownstreamDispatch(t *testing.T) 
 		t.Fatalf("scheduler config.set: %v", err)
 	}
 
-	// 1. C3c dispatches T1 -> attempt #1 on worker-a.
-	wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: iterID, Reason: "initial"})
-	wakeOut, err := handlers["iteration.scheduler.wake"](ctx, wakeRaw)
-	if err != nil {
-		t.Fatalf("initial wake: %v", err)
-	}
-	if len(wakeOut.(scheduler.WakeResult).Dispatched) != 1 {
-		t.Fatalf("expected T1 dispatched, got %+v", wakeOut)
+	// 1. config.set auto-wakes and dispatches T1 -> attempt #1 on worker-a.
+	if sess, err := st.GetAttemptSession(ctx, iterID, "T1", 1); err != nil || sess.TopicID == "" {
+		t.Fatalf("expected T1 auto-dispatched after config.set, got sess=%+v err=%v", sess, err)
 	}
 	if _, err := st.InsertArtifact(ctx, store.TaskArtifact{
 		RefID:       "art-attempt-1",

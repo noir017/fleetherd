@@ -1,0 +1,6 @@
+viewmethod ui.iteration.dag.get
+viewmethod ui.iteration.dag.update
+viewmethod ui.iteration.plan.approve
+viewmethod ui.iteration.plan.edit_approve
+viewmethod ui.iteration.plan.get
+viewmethod ui.iteration.plan.reject

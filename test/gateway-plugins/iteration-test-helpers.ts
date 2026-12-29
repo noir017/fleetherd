@@ -128,6 +128,16 @@ export type ScriptedAction =
       readonly delayMs?: number;
       readonly exitCode?: number;
       readonly partialText?: string;
+    }
+  | {
+      readonly type: 'request_permission';
+      readonly toolCallId?: string;
+      readonly title?: string;
+      readonly kind?: string;
+      readonly command?: string;
+      readonly rawInput?: Record<string, unknown>;
+      readonly onAllow?: ScriptedAction;
+      readonly onDeny?: ScriptedAction;
     };
 
 export interface ScriptedRule {
@@ -333,6 +343,7 @@ export interface StartIterationHarnessOptions {
   readonly agents?: readonly string[];
   readonly initialScenario?: ScriptedScenario;
   readonly allowFrom?: readonly string[];
+  readonly agentPermissions?: 'full' | 'edits' | 'ask' | 'plan';
 }
 
 export interface IterationTestHarness {
@@ -379,6 +390,7 @@ export interface IterationTestHarness {
     readonly maxConcurrency?: number;
     readonly tasks: readonly SeedTaskInput[];
     readonly edges?: readonly SeedEdgeInput[];
+    readonly roleCandidates?: readonly { readonly role: string; readonly agentId: string }[];
   }): void;
   setTaskStatus(iterationId: string, taskId: string, status: string): void;
   pluginPid(): number | undefined;
@@ -461,6 +473,7 @@ function buildDaemonConfig(opts: {
   readonly traceFile: string;
   readonly stateFile: string;
   readonly port: number;
+  readonly agentPermissions?: 'full' | 'edits' | 'ask' | 'plan';
 }): Config {
   const agentDefs = opts.agents.map((id) => ({
     id,
@@ -468,6 +481,7 @@ function buildDaemonConfig(opts: {
     command: process.execPath,
     args: [SCRIPTED_ACP_AGENT_SCRIPT],
     cwd: opts.workDir,
+    ...(opts.agentPermissions ? { permissions: opts.agentPermissions } : {}),
     env: {
       SCRIPTED_AGENT_ID: id,
       SCRIPTED_SCENARIO_FILE: opts.scenarioFile,
@@ -575,6 +589,7 @@ export async function startIterationHarness(
       traceFile,
       stateFile,
       port,
+      ...(opts.agentPermissions ? { agentPermissions: opts.agentPermissions } : {}),
     });
     const store = new ConversationStore(conversationsPath);
     const factory = createAcpAgentFactory(cfg, socketPath, store, { provisions: [] });
@@ -777,6 +792,15 @@ export async function startIterationHarness(
           for (const edge of input.edges) {
             insertEdge.run(input.iterationId, edge.taskId, edge.dependsOnTaskId, now);
           }
+        }
+        if (input.roleCandidates && input.roleCandidates.length > 0) {
+          const insertRole = db.prepare(
+            `INSERT INTO iteration_roles (iteration_id, role, ordinal, agent_id, model, thinking)
+             VALUES (?, ?, ?, ?, '', '')`
+          );
+          input.roleCandidates.forEach((rc, idx) => {
+            insertRole.run(input.iterationId, rc.role, idx, rc.agentId);
+          });
         }
       } finally {
         db.close();

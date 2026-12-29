@@ -133,7 +133,18 @@ func TestC3cEndToEndSubmitResultTriggersImmediateBackfill(t *testing.T) {
 		t.Fatalf("approve: %v", err)
 	}
 
-	// Save dispatch config via RPC handler.
+	// Before config.set, Wake must block with dispatch_config_missing and open 0 topics.
+	preWakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: "iter-e2e", Reason: "before_config"})
+	preWakeAny, err := a.handleSchedulerWake(ctx, preWakeRaw)
+	if err != nil {
+		t.Fatalf("pre-config wake: %v", err)
+	}
+	preWake := preWakeAny.(scheduler.WakeResult)
+	if len(preWake.Dispatched) != 0 || len(preWake.Blocked) == 0 || preWake.Blocked[0].Code != "dispatch_config_missing" {
+		t.Fatalf("expected dispatch_config_missing before config.set, got %+v", preWake)
+	}
+
+	// Save dispatch config via RPC handler -> auto-wakes and dispatches T1 immediately (MaxConcurrency=1).
 	cfgRaw, _ := json.Marshal(store.DispatchConfig{
 		IterationID: "iter-e2e",
 		Host:        "local",
@@ -145,17 +156,22 @@ func TestC3cEndToEndSubmitResultTriggersImmediateBackfill(t *testing.T) {
 		t.Fatalf("config.set: %v", err)
 	}
 
-	// Wake via RPC -> dispatches T1 only (MaxConcurrency=1).
+	t1Sess, err := st.GetAttemptSession(ctx, "iter-e2e", "T1", 1)
+	if err != nil || t1Sess.TopicID == "" {
+		t.Fatalf("expected T1 auto-dispatched after config.set, got sess=%+v err=%v", t1Sess, err)
+	}
+	t1TopicID := t1Sess.TopicID
+
+	// Subsequent manual Wake while T1 holds the single slot is a clean no-op.
 	wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: "iter-e2e", Reason: "start"})
 	wakeAny, err := a.handleSchedulerWake(ctx, wakeRaw)
 	if err != nil {
 		t.Fatalf("wake: %v", err)
 	}
 	wakeRes := wakeAny.(scheduler.WakeResult)
-	if len(wakeRes.Dispatched) != 1 || wakeRes.Dispatched[0].Claim.TaskID != "T1" {
-		t.Fatalf("expected T1 dispatched, got %+v", wakeRes)
+	if wakeRes.ActiveBefore != 1 || len(wakeRes.Dispatched) != 0 {
+		t.Fatalf("expected T1 already active and 0 extra dispatches, got %+v", wakeRes)
 	}
-	t1TopicID := wakeRes.Dispatched[0].TopicID
 
 	// Worker submits result for T1 via bound MCP session action -> must IMMEDIATELY dispatch T2!
 	submitParams, _ := json.Marshal(map[string]any{

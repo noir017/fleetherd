@@ -361,6 +361,7 @@ func (a *App) handleManagerLimitSet(ctx context.Context, raw json.RawMessage) (a
 	if err != nil {
 		return nil, mapC6bError(err)
 	}
+	a.triggerAutoWake(it.ID, "manager_limit_set")
 	return it, nil
 }
 

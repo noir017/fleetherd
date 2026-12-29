@@ -112,6 +112,16 @@ func (a *App) wakeSchedulerAfterAccept(ctx context.Context, iterationID, taskID,
 		_, _ = fmt.Fprintf(a.logger, "[iteration] scheduler wake after accept (%s/%s) failed: %v\n",
 			iterationID, taskID, err)
 	}
+	if st, sErr := a.Store(); sErr == nil {
+		latestSeq, _ := st.LatestEventSeq(ctx)
+		_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
+			"reason":      "task.accepted",
+			"iterationId": iterationID,
+			"taskId":      taskID,
+			"revision":    a.viewHub().Revision(),
+			"latestSeq":   latestSeq,
+		})
+	}
 }
 
 func (a *App) handleAcceptancePolicySet(ctx context.Context, raw json.RawMessage) (any, error) {

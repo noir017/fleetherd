@@ -81,10 +81,12 @@ test.describe('The chosen cell of a segmented control', () => {
       for (const [i, { theme, accent }] of THEMES.entries()) {
         await setTheme(page, theme);
         const cell = page.locator(`[data-it-effort] [data-seg-value="${['low', 'high'][i]}"]`);
-        await cell.tap();
-        await expect(cell).toHaveAttribute('aria-checked', 'true');
-        // The pointer stays where the finger was.
-        await expect.poll(() => isUnderPointer(cell)).toBe(true);
+        await expect(async () => {
+          await cell.tap();
+          await expect(cell).toHaveAttribute('aria-checked', 'true');
+          // The pointer stays where the finger was; retry the tap if a layout shift dropped :hover.
+          expect(await isUnderPointer(cell)).toBe(true);
+        }).toPass({ timeout: 10_000 });
         await looks(cell, accent, WHITE);
       }
     } finally {

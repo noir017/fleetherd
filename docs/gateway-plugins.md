@@ -10,11 +10,16 @@ Gateway plugins are **off by default**. They live in the top-level `plugins:` li
 
 ```yaml
 plugins:
+  # Bundled official plugin enabled by id (ships inside dist/gateway-plugins/<id>/linux-<arch>/)
+  - id: iteration
+    enabled: true
+  # Local / third-party plugin enabled by directory path
   - path: /opt/fleetherd-plugins/demo
     enabled: true
 ```
 
-- **Enable**: add an entry with `path` and boolean `enabled: true` directly in `config.yaml`, then run `/reload` (or `fleetherd reload`). String values such as `"true"` or `${VAR}`, or misspelled keys such as `enable`, fail config validation.
+- **Two ways to reference a plugin (`id` or `path`)**: each entry must set **either** `id` (a bundled official plugin shipped with `fleetherd`, resolved from `dist/gateway-plugins/<id>/linux-<amd64|arm64>/` for the current machine's architecture) **or** `path` (a local plugin directory). Setting both or neither fails config validation. Bundled plugins go through the exact same forbidden-directory, manifest, version, and duplicate-ID checks as `path` entries, and the manifest's `id` must match the configured `id`.
+- **Enable**: add an entry with `id` or `path` and boolean `enabled: true` directly in `config.yaml`, then run `/reload` (or `fleetherd reload`). String values such as `"true"` or `${VAR}`, or misspelled keys such as `enable`, fail config validation.
 - **Disable**: set `enabled: false`, omit `enabled` (defaults to `false`), or remove the entry, then reload. Disabled entries are skipped without reading the directory or claiming a plugin `id`.
 - **Only `config.yaml` may configure or enable plugins**: `/setting plugins` is refused, and no web route, reverse command, or MCP tool can install or enable plugins.
 - **Forbidden directories**: enabled plugins placed inside any Web UI instance's `files.roots`, any local agent's `cwd`, or `~/.fleetherd/agents/<id>` (including via symlinks) are rejected. A bad or incompatible entry is rejected with a reason and does not block other plugins or gateway startup.

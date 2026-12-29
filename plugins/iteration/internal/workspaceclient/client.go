@@ -17,6 +17,16 @@ type Client interface {
 	Git(ctx context.Context, params gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error)
 }
 
+// FileOpsClient extends Client with mutating workspace.files operations (mkdirp, write, rename, remove).
+// Existing read/git-only mocks continue implementing Client without breaking.
+type FileOpsClient interface {
+	Client
+	WriteFile(ctx context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error)
+	Mkdirp(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceMkdirpResult, error)
+	Rename(ctx context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error)
+	Remove(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error)
+}
+
 type pluginAdapter struct {
 	plugin *gatewayplugin.Plugin
 }
@@ -48,4 +58,20 @@ func (a *pluginAdapter) ReadFile(ctx context.Context, params gatewayplugin.Works
 
 func (a *pluginAdapter) Git(ctx context.Context, params gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error) {
 	return a.plugin.WorkspaceGit(ctx, params)
+}
+
+func (a *pluginAdapter) WriteFile(ctx context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error) {
+	return a.plugin.WorkspaceWriteFile(ctx, params)
+}
+
+func (a *pluginAdapter) Mkdirp(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceMkdirpResult, error) {
+	return a.plugin.WorkspaceMkdirp(ctx, params)
+}
+
+func (a *pluginAdapter) Rename(ctx context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error) {
+	return a.plugin.WorkspaceRename(ctx, params)
+}
+
+func (a *pluginAdapter) Remove(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error) {
+	return a.plugin.WorkspaceRemove(ctx, params)
 }

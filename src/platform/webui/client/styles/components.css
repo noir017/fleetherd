@@ -457,7 +457,7 @@
   white-space: nowrap;
 }
 
-.fh-seg-item:hover:not(:disabled) {
+.fh-seg-item:hover:not(:disabled, .is-active) {
   color: var(--fh-fg-hi);
 }
 

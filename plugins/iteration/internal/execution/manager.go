@@ -31,6 +31,7 @@ type Dependencies struct {
 	Memory     *itermemory.Manager
 	Artifacts  *artifacts.Manager
 	Worktree   *worktree.Manager
+	Workspace  WorkspacePreparer
 	OnFinished func(ctx context.Context, ev AttemptFinishedEvent)
 }
 
@@ -43,6 +44,7 @@ type Manager struct {
 	memory     *itermemory.Manager
 	artifacts  *artifacts.Manager
 	worktree   *worktree.Manager
+	workspace  WorkspacePreparer
 	onFinished func(ctx context.Context, ev AttemptFinishedEvent)
 
 	// mu serializes per-topic event/receipt/reconcile mutations inside this plugin process.
@@ -57,6 +59,7 @@ func NewManager(deps Dependencies) *Manager {
 		memory:     deps.Memory,
 		artifacts:  deps.Artifacts,
 		worktree:   deps.Worktree,
+		workspace:  deps.Workspace,
 		onFinished: deps.OnFinished,
 	}
 }
@@ -131,7 +134,31 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 
 	cwd := strings.TrimSpace(req.Cwd)
 	worktreeRel := ""
-	if req.UseWorktree {
+	workspaceNotice := ""
+	if m.workspace != nil {
+		prep, prepErr := m.workspace.PrepareAttemptWorkspace(ctx, PrepareWorkspaceInput{
+			IterationID: req.IterationID,
+			TaskID:      req.TaskID,
+			AttemptNo:   attempt.AttemptNo,
+			Host:        host,
+			Cwd:         cwd,
+			RepoRoot:    strings.TrimSpace(req.RepoRoot),
+			BaseRef:     strings.TrimSpace(req.BaseRef),
+			UseWorktree: req.UseWorktree,
+			GrantID:     strings.TrimSpace(req.GrantID),
+			Actor:       actor,
+		})
+		if prepErr != nil {
+			return nil, fmt.Errorf("prepare workspace: %w", prepErr)
+		}
+		if prep != nil {
+			if strings.TrimSpace(prep.Cwd) != "" {
+				cwd = strings.TrimSpace(prep.Cwd)
+			}
+			worktreeRel = prep.WorktreeRel
+			workspaceNotice = prep.PromptNotice
+		}
+	} else if req.UseWorktree {
 		if m.worktree == nil {
 			return nil, fmt.Errorf("%w: worktree manager is unavailable", ErrInvalidInput)
 		}
@@ -198,6 +225,7 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		AcceptanceCriteria: task.AcceptanceCriteria,
 		AttemptNo:          attempt.AttemptNo,
 		WorkDir:            cwd,
+		WorkspaceNotice:    workspaceNotice,
 		PrereqBlock:        prereqBlock,
 		MemoryBlock:        memoryBlock,
 		ExtraBrief:         req.ExtraBrief,
@@ -565,6 +593,42 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return nil
 	}
 
+	// If this attempt had a blocking permission outcome (denied/timeout/unavailable/interrupted),
+	// finish cleanly without sending a missing-receipt reminder (never re-ask the same permission).
+	if perm, hasBlocking, pErr := m.store.GetLatestBlockingPermissionForAttempt(
+		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
+	); pErr == nil && hasBlocking {
+		reason := "permission_" + string(perm.Status)
+		msg := perm.RetryGuidance
+		if msg == "" {
+			msg = perm.Summary
+		}
+		updated, changed, fErr := m.store.FinishAttemptSession(
+			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
+			store.SessionStateStopped, domain.AttemptCancelled,
+			reason, msg,
+			fmt.Sprintf("evt-turn-perm:%s:%s:a%d:%s", sess.IterationID, sess.TaskID, sess.AttemptNo, turn.TurnID),
+			"gateway",
+		)
+		if fErr != nil {
+			return fErr
+		}
+		m.revokeBoundToolsBestEffort(ctx, updated)
+		if changed {
+			m.notifyFinished(ctx, AttemptFinishedEvent{
+				IterationID:   updated.IterationID,
+				TaskID:        updated.TaskID,
+				AttemptNo:     updated.AttemptNo,
+				TopicID:       updated.TopicID,
+				AgentID:       updated.AgentID,
+				State:         updated.State,
+				OutcomeReason: updated.OutcomeReason,
+				ErrorMessage:  msg,
+			})
+		}
+		return nil
+	}
+
 	switch turn.Status {
 	case gatewayplugin.TopicTurnStatusDone:
 		return m.handleMissingReceiptLocked(ctx, sess, turn.TurnID)
@@ -880,6 +944,10 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	}
 	if sess.State == store.SessionStatePaused || sess.State == store.SessionStateTakenOver {
 		report.PausedOrTakenOver++
+		return nil
+	}
+	if topicRes.Topic.PendingPermission != nil {
+		report.StillRunning++
 		return nil
 	}
 
