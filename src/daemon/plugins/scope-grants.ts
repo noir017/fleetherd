@@ -21,7 +21,11 @@ import type {
   WorkspaceScopeGrant,
   WorkspaceScopeGrantInput,
 } from './workspace-grants.js';
-import { normalizeGitBranchName, normalizeGitRemoteName } from './workspace-grants.js';
+import {
+  normalizeGitBranchName,
+  normalizeGitRemoteName,
+  resolveLocalExistingRealpath,
+} from './workspace-grants.js';
 import type { PluginWorkspaceService } from './workspace.js';
 
 export const GRANTS_SCOPE_CAPABILITY = 'grants.scope' as const;
@@ -81,7 +85,7 @@ export interface PluginScopeGrantManagerDeps {
   readonly platforms?: ReadonlyMap<string, PlatformAdapter>;
   readonly store?: ConversationStore;
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
-  readonly defaultPlatform?: () => { platform: string; channel: string } | undefined;
+  readonly defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   readonly consumeViewApprovalToken?: (pluginId: string, token: string) => boolean;
   readonly clock?: PluginScopeGrantClock;
   readonly confirmTimeoutMs?: number;
@@ -228,7 +232,9 @@ function formatGrantCard(pluginId: string, params: z.infer<typeof RequestGrantPa
 }
 
 function normalizeCheckPath(host: string, rawPath: string): string {
-  return host === 'local' ? path.resolve(rawPath) : path.posix.normalize(rawPath);
+  return host === 'local'
+    ? resolveLocalExistingRealpath(path.resolve(rawPath))
+    : path.posix.normalize(rawPath);
 }
 
 export class PluginScopeGrantManager {
@@ -308,9 +314,11 @@ export class PluginScopeGrantManager {
         reason: 'confirmation_unavailable',
       });
     }
+    const channel = params.channel ?? fallback.channel;
+    const thread = !params.channel && fallback.thread ? fallback.thread : undefined;
     return {
       platform: params.platform ?? fallback.platform,
-      address: { channel: params.channel ?? fallback.channel },
+      address: thread ? { channel, thread } : { channel },
     };
   }
 

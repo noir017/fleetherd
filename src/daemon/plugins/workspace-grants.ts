@@ -185,8 +185,33 @@ function normalizeScopeGitGrant(input: WorkspaceScopeGitGrantInput | undefined):
   };
 }
 
-function coversRoot(targetRoot: string, grantRoots: readonly string[], P: typeof path.posix): boolean {
-  return grantRoots.some((r) => inside(targetRoot, r, P));
+export function resolveLocalExistingRealpath(abs: string): string {
+  let cursor = abs;
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      const real = fs.realpathSync(cursor);
+      return suffix.length === 0 ? real : path.join(real, ...suffix.reverse());
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return abs;
+      suffix.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+function coversRoot(
+  targetRoot: string,
+  grantRoots: readonly string[],
+  P: typeof path.posix,
+  host?: string
+): boolean {
+  const target = host === 'local' ? resolveLocalExistingRealpath(path.resolve(targetRoot)) : targetRoot;
+  return grantRoots.some((r) => {
+    const root = host === 'local' ? resolveLocalExistingRealpath(path.resolve(r)) : r;
+    return inside(target, root, P);
+  });
 }
 
 export class PluginWorkspaceGrantStore {
@@ -387,7 +412,7 @@ export class PluginWorkspaceGrantStore {
           message: `host "${reqHost}" does not match scope grant "${input.grantId}"`,
         };
       }
-      if (grant.roots.length === 0 || !coversRoot(input.cwd, grant.roots, input.P)) {
+      if (grant.roots.length === 0 || !coversRoot(input.cwd, grant.roots, input.P, reqHost)) {
         return {
           ok: false,
           reason: 'cwd_out_of_scope',
@@ -517,7 +542,7 @@ export class PluginWorkspaceGrantStore {
         { reason: 'grant_revoked', grantId, holdScope: 'task' }
       );
     }
-    if (!coversRoot(root, grant.roots, P)) {
+    if (!coversRoot(root, grant.roots, P, host)) {
       throw new PluginRpcError(
         PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
         `workspace root "${root}" is outside approved grant "${grantId}"`,
@@ -634,7 +659,7 @@ export class PluginWorkspaceGrantStore {
     let lastErr: PluginRpcError | undefined;
     for (const grant of this.scopes.values()) {
       if (grant.pluginId !== input.pluginId || grant.host !== input.host) continue;
-      if (!coversRoot(input.root, grant.roots, input.P)) continue;
+      if (!coversRoot(input.root, grant.roots, input.P, input.host)) continue;
       if (grant.revokedAt !== undefined) {
         sawRevoked = true;
         continue;
@@ -742,7 +767,7 @@ export class PluginWorkspaceGrantStore {
     let sawRevoked = false;
     for (const grant of this.scopes.values()) {
       if (grant.pluginId !== input.pluginId || grant.host !== input.host) continue;
-      if (!coversRoot(input.root, grant.roots, input.P)) continue;
+      if (!coversRoot(input.root, grant.roots, input.P, input.host)) continue;
       if (grant.revokedAt !== undefined) {
         sawRevoked = true;
         continue;

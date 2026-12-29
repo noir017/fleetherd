@@ -28,6 +28,7 @@ import {
   hashWorkspaceCommand,
   normalizeGitBranchName,
   normalizeGitRemoteName,
+  resolveLocalExistingRealpath,
   type WorkspaceDeployGrant,
   type WorkspaceDeployGrantInput,
   type WorkspaceExecKind,
@@ -422,22 +423,6 @@ function hasWriteExpectation(expect: z.infer<typeof writeExpectSchema>): boolean
     expect.missing === true ||
     expect.force === true
   );
-}
-
-function resolveLocalExistingRealpath(abs: string): string {
-  let cursor = abs;
-  const suffix: string[] = [];
-  for (;;) {
-    try {
-      const real = fs.realpathSync(cursor);
-      return suffix.length === 0 ? real : path.join(real, ...suffix.reverse());
-    } catch {
-      const parent = path.dirname(cursor);
-      if (parent === cursor) return abs;
-      suffix.push(path.basename(cursor));
-      cursor = parent;
-    }
-  }
 }
 
 export class PluginWorkspaceService {
@@ -1019,11 +1004,7 @@ export class PluginWorkspaceService {
     if (host === 'local') {
       const expanded = expandHome(rawRoot, os.homedir(), P);
       const resolved = P.resolve(expanded);
-      try {
-        return tidyPath(fs.realpathSync(resolved), P);
-      } catch {
-        return tidyPath(resolved, P);
-      }
+      return tidyPath(resolveLocalExistingRealpath(resolved), P);
     }
     return tidyPath(rawRoot, P);
   }

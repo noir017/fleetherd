@@ -1009,6 +1009,7 @@ function buildTopicTree(room: WebRoom): TopicTree {
         : [],
     hasThread: (address) => hasTopic(room.topics, address),
     titleOf: (address) => (hasTopic(room.topics, address) && room.topics.get(address.thread!)?.title) || undefined,
+    defaultAddress: () => ({ channel: CHANNEL, thread: room.defaultTopicId() }),
     removeThread: (address) => hasTopic(room.topics, address) && room.deleteTopic(address.thread!),
     retireThread: (address) => hasTopic(room.topics, address) && room.retireTopic(address.thread!),
     forkThread: async (source, opts) => {

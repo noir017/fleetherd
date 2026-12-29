@@ -112,6 +112,7 @@ function makeHarness(
     ) => { ok: true; tools: string[] } | { ok: false; error: string };
     onSend?: (sendOpts: Record<string, unknown>) => void;
     consumeViewApprovalToken?: (pluginId: string, token: string) => boolean;
+    defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   } = {}
 ) {
   const clock = opts.clock ?? makeFakeClock();
@@ -145,7 +146,7 @@ function makeHarness(
     store,
     clock,
     isUserAllowed: (_platform, userId) => userId === 'owner-1',
-    defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+    defaultPlatform: opts.defaultPlatform ?? (() => ({ platform: 'web', channel: 'main' })),
     ...(opts.consumeViewApprovalToken ? { consumeViewApprovalToken: opts.consumeViewApprovalToken } : {}),
   });
 
@@ -159,7 +160,7 @@ function makeHarness(
     authorizer: scopeGrants.createWorkSessionAuthorizer(),
     onGrantRevoked: (listener) => scopeGrants.grantStore().onRevoke((g) => listener(g.grantId)),
     isUserAllowed: (_platform, userId) => userId === 'owner-1',
-    defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+    defaultPlatform: opts.defaultPlatform ?? (() => ({ platform: 'web', channel: 'main' })),
     conversationKeyForMessage: (msg) =>
       `web:t:${msg.conversation.channel}:${msg.conversation.thread ?? 'root'}`,
     openManagedTopic: async (openOpts) => {
@@ -424,6 +425,13 @@ describe('I07 unified startup scope grants', () => {
         params: { key: 'k6', agentId: 'coder-a', cwd: otherDir, grantId: grant.grantId, scopeId: 'scope-1', purpose: 'execute' },
       },
     ];
+    const escapeLink = path.join(repoRoot, 'link-outside');
+    fs.symlinkSync(otherDir, escapeLink);
+    cases.push({
+      name: 'symlink inside approved root pointing outside',
+      pluginId: 'alpha',
+      params: { key: 'k7', agentId: 'coder-a', cwd: escapeLink, grantId: grant.grantId, scopeId: 'scope-1', purpose: 'execute' },
+    });
 
     for (let i = 0; i < cases.length; i++) {
       const c = cases[i]!;
@@ -975,5 +983,44 @@ describe('I07 unified startup scope grants', () => {
     });
     h2.topics.dispose();
     h2.scopeGrants.dispose();
+  });
+
+  it('routes confirmation cards to defaultPlatform thread when no parent topic is given', async () => {
+    const { baseDir, repoRoot } = mkDirs();
+    const h = makeHarness(baseDir, repoRoot, {
+      defaultPlatform: () => ({ platform: 'web', channel: 'main', thread: 'default-topic' }),
+    });
+
+    const pGrant = h.call(
+      'alpha',
+      GRANTS_METHODS.request,
+      { scopeId: 's-default', roots: [repoRoot], agents: ['coder-a'], purposes: ['execute'] },
+      'op-default-grant'
+    );
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(1));
+    expect(h.fake.cards[0]!.address).toEqual({ channel: 'main', thread: 'default-topic' });
+    const cancelGrant = h.fake.cards[0]!.buttons.find((b) => b.id.endsWith(':deny'))!;
+    h.scopeGrants.onButton(makeButtonClick(cancelGrant.id, 'owner-1'));
+    await expect(pGrant).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+    });
+
+    const pTopic = h.call(
+      'alpha',
+      TOPICS_METHODS.open,
+      { key: 'k-default', agentId: 'coder-a', cwd: repoRoot, prompt: 'hello', purpose: 'execute' },
+      'op-default-topic'
+    );
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(2));
+    expect(h.fake.cards[1]!.address).toEqual({ channel: 'main', thread: 'default-topic' });
+    const cancelTopic = h.fake.cards[1]!.buttons.find((b) => b.id.endsWith(':cancel'))!;
+    h.topics.onButton(makeButtonClick(cancelTopic.id, 'owner-1'));
+    await expect(pTopic).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'confirmation_declined' },
+    });
+
+    h.topics.dispose();
+    h.scopeGrants.dispose();
   });
 });
