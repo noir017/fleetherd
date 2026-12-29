@@ -12,7 +12,9 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 	"github.com/noir017/fleetherd/sdk/go/memory"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
@@ -37,6 +39,9 @@ type App struct {
 	store *store.Store
 	mem   *memory.Store
 	ws    workspaceclient.Client
+	topics topicsclient.Client
+	exec  *execution.Manager
+	bgCancel context.CancelFunc
 	initE error
 }
 
@@ -87,6 +92,16 @@ func (a *App) WorkspaceClient() (workspaceclient.Client, error) {
 	return a.ws, nil
 }
 
+// TopicsClient returns the gateway managed-topics client once initialized.
+func (a *App) TopicsClient() (topicsclient.Client, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.topics == nil {
+		return nil, ErrStoreNotReady
+	}
+	return a.topics, nil
+}
+
 func (a *App) initStorage(ctx context.Context, dataDir string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -122,9 +137,15 @@ func (a *App) closeStorage() error {
 	a.mu.Lock()
 	st := a.store
 	mem := a.mem
+	cancel := a.bgCancel
 	a.store = nil
 	a.mem = nil
+	a.exec = nil
+	a.bgCancel = nil
 	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	var firstErr error
 	if mem != nil {
 		if err := mem.Close(); err != nil && firstErr == nil {
@@ -154,6 +175,7 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
 			a.mu.Lock()
 			a.ws = workspaceclient.NewPluginClient(p)
+			a.topics = topicsclient.NewPluginClient(p)
 			a.mu.Unlock()
 			dataDir := a.opts.DataDirOverride
 			if dataDir == "" {
@@ -166,12 +188,37 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 			}
 			if err := a.initStorage(ctx, dataDir); err != nil {
 				_, _ = fmt.Fprintf(a.logger, "[%s] failed to open isolated store: %v\n", version.PluginID, err)
+				return
+			}
+			if p.HasCapability(gatewayplugin.CapabilityEventsSubscribe) && p.HasCapability(gatewayplugin.CapabilityTopicsManage) {
+				bgCtx, cancel := context.WithCancel(context.Background())
+				a.mu.Lock()
+				a.bgCancel = cancel
+				a.mu.Unlock()
+				go a.startTopicLifecycleLoop(bgCtx, p)
 			}
 		},
 		OnShutdown: func(_ context.Context) error {
 			return a.closeStorage()
 		},
 	}
+}
+
+func (a *App) startTopicLifecycleLoop(ctx context.Context, p *gatewayplugin.Plugin) {
+if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
+	"source": gatewayplugin.EventSourceGatewayTopics,
+}); err != nil {
+	if ctx.Err() == nil {
+		_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.EventSourceGatewayTopics, err)
+	}
+}
+mgr, err := a.ExecutionManager()
+if err != nil {
+	return
+}
+if _, err := mgr.Reconcile(ctx); err != nil && ctx.Err() == nil {
+	_, _ = fmt.Fprintf(a.logger, "[%s] startup reconcile failed: %v\n", version.PluginID, err)
+}
 }
 
 // RunStdio runs the iteration plugin over stdin/stdout and returns the process exit code.

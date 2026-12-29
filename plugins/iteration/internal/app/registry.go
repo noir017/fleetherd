@@ -45,6 +45,7 @@ func registerModules(r *Registry, a *App) {
 	registerC3aModules(r, a)
 	registerC8bModules(r, a)
 	registerC9bModules(r, a)
+	registerC3bModules(r, a)
 }
 
 func (a *App) handleInfo(ctx context.Context, _ json.RawMessage) (any, error) {

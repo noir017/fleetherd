@@ -10,6 +10,57 @@
   "activation": ["onStartup"],
   "capabilities": {
     "required": [],
-    "optional": ["workspace.files", "workspace.exec"]
+    "optional": [
+      "workspace.files",
+      "workspace.exec",
+      "topics.manage",
+      "grants.scope",
+      "sessions.actions",
+      "events.subscribe"
+    ]
+  },
+  "contributes": {
+    "sessionActions": [
+      {
+        "id": "worker.submit_result",
+        "title": "Submit iteration task attempt result"
+      }
+    ],
+    "tools": [
+      {
+        "name": "submit_result",
+        "description": "Submit the structured completion or failure receipt for the current iteration task attempt.",
+        "action": "worker.submit_result",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "description": "Outcome of the task attempt: succeeded or failed.",
+              "enum": ["succeeded", "failed"]
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of what was completed or why the attempt failed."
+            },
+            "artifactsJson": {
+              "type": "string",
+              "description": "Optional JSON array string of produced artifacts: [{\"kind\":\"file|diff|commit|link|note\",\"title\":\"...\",\"relPath|commitSha|linkUrl\":\"...\"}]."
+            },
+            "errorMessage": {
+              "type": "string",
+              "description": "Optional error details when status is failed."
+            },
+            "receiptId": {
+              "type": "string",
+              "description": "Optional idempotency key for this receipt submission."
+            }
+          },
+          "required": ["status", "summary"],
+          "additionalProperties": false
+        }
+      }
+    ]
   }
 }
