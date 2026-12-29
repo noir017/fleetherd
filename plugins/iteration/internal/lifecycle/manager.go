@@ -708,10 +708,21 @@ func (m *Manager) resumeOneSession(
 	needsContinue := m.topics != nil && (!hasLive || !topicRes.Topic.Busy)
 	if needsContinue {
 		contOpID := fmt.Sprintf("op-iter-continue:%s:%s", ps.PauseID, ps.TopicID)
+		purpose := "work"
+		switch ps.SessionKind {
+		case store.PauseSessionVerification:
+			purpose = "review"
+		case store.PauseSessionReworkManager:
+			purpose = "plan"
+		}
+		grant := m.store.ResolveIterationGrant(ctx, ps.IterationID, "", "", purpose)
 		if _, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 			OperationID: contOpID,
 			TopicID:     ps.TopicID,
 			Text:        buildResumeContinuePrompt(ps),
+			GrantID:     grant.GrantID,
+			ScopeID:     grant.ScopeID,
+			Purpose:     grant.Purpose,
 		}); err != nil {
 			return SessionOutcome{}, resumed, false, fmt.Errorf("send resume continuation to %s: %w", ps.TopicID, err)
 		}

@@ -457,6 +457,7 @@ func (m *Manager) invokeManagerLocked(
 		Rehydrated:         rehydrated,
 	})
 
+	grant := m.st.ResolveIterationGrant(ctx, req.IterationID, cfg.GrantID, cfg.ScopeID, cfg.Purpose)
 	sendParams := gatewayplugin.SendTopicMessageParams{
 		OperationID: fmt.Sprintf("manager-turn:%s:%s:%d", req.IterationID, runKind, m.st.NowMs()),
 		TopicID:     sess.TopicID,
@@ -464,9 +465,9 @@ func (m *Manager) invokeManagerLocked(
 		AgentID:     sess.AgentID,
 		Model:       sess.Model,
 		Effort:      sess.Thinking,
-		GrantID:     cfg.GrantID,
-		ScopeID:     cfg.ScopeID,
-		Purpose:     cfg.Purpose,
+		GrantID:     grant.GrantID,
+		ScopeID:     grant.ScopeID,
+		Purpose:     grant.Purpose,
 	}
 	if inbound != nil {
 		sendParams.InboundID = inbound.InboundID

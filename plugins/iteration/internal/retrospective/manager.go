@@ -373,7 +373,7 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 			purpose = store.DefaultRetroPurpose
 		}
 	}
-
+	grant := m.st.ResolveIterationGrant(ctx, req.IterationID, dispatchCfg.GrantID, dispatchCfg.ScopeID, purpose)
 	opened, openErr := m.topics.OpenWorkSession(ctx, gatewayplugin.OpenWorkSessionParams{
 		OperationID:   opID,
 		Key:           topicKey,
@@ -386,9 +386,9 @@ func (m *Manager) evaluateOrTriggerLocked(ctx context.Context, req TriggerReques
 		Model:         sel.Candidate.Model,
 		Effort:        sel.Candidate.Thinking,
 		Prompt:        brief,
-		GrantID:       dispatchCfg.GrantID,
-		ScopeID:       dispatchCfg.ScopeID,
-		Purpose:       purpose,
+		GrantID:       grant.GrantID,
+		ScopeID:       grant.ScopeID,
+		Purpose:       grant.Purpose,
 		Host:          dispatchCfg.Host,
 		Tools:         []string{ToolSubmitRetrospective},
 	})

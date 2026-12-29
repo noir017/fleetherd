@@ -100,20 +100,55 @@ type executionDispatcher struct {
 }
 
 func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.DispatchRequest) (recovery.DispatchResult, error) {
+	st, _ := d.app.Store()
+	var cfg store.DispatchConfig
+	if st != nil {
+		cfg, _, _ = st.GetDispatchConfig(ctx, req.IterationID)
+	}
 	if req.Candidate.Role == domain.RoleReviewer {
 		vMgr, err := d.app.VerificationManager()
 		if err != nil {
 			return recovery.DispatchResult{}, err
 		}
+		grant := st.ResolveIterationGrant(ctx, req.IterationID, cfg.GrantID, cfg.ScopeID, verification.DefaultVerificationPurpose)
+		attemptNo := 0
+		cwd := strings.TrimSpace(req.PreservedCwd)
+		host := grant.Host
+		if st != nil {
+			if task, tErr := st.GetTask(ctx, req.IterationID, req.TaskID); tErr == nil && task.CurrentAttempt > 0 {
+				attemptNo = task.CurrentAttempt
+			}
+			if attemptNo > 0 {
+				if sess, sErr := st.GetAttemptSession(ctx, req.IterationID, req.TaskID, attemptNo); sErr == nil {
+					if cwd == "" {
+						cwd = strings.TrimSpace(sess.Cwd)
+					}
+					if strings.TrimSpace(sess.Host) != "" {
+						host = strings.TrimSpace(sess.Host)
+					}
+				}
+			}
+		}
+		if cwd == "" {
+			cwd = grant.Cwd
+		}
 		res, err := vMgr.StartVerification(ctx, verification.StartVerificationRequest{
-			IterationID: req.IterationID,
-			TaskID:      req.TaskID,
-			AgentID:     req.Candidate.AgentID,
-			Model:       req.Candidate.Model,
-			Thinking:    req.Candidate.Thinking,
-			Cwd:         req.PreservedCwd,
-			OperationID: req.OperationID,
-			Actor:       "recovery",
+			IterationID:   req.IterationID,
+			TaskID:        req.TaskID,
+			AttemptNo:     attemptNo,
+			AgentID:       req.Candidate.AgentID,
+			Model:         req.Candidate.Model,
+			Thinking:      req.Candidate.Thinking,
+			Host:          host,
+			Cwd:           cwd,
+			GrantID:       grant.GrantID,
+			ScopeID:       grant.ScopeID,
+			Purpose:       grant.Purpose,
+			ParentTopicID: grant.ParentTopicID,
+			Platform:      grant.Platform,
+			Channel:       grant.Channel,
+			OperationID:   req.OperationID,
+			Actor:         "recovery",
 		})
 		if err != nil {
 			return recovery.DispatchResult{}, err
@@ -131,20 +166,48 @@ func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.Dispatc
 	if err != nil {
 		return recovery.DispatchResult{}, err
 	}
-	purpose := req.ResumeReason
-	if req.HandoffBrief != "" {
-		purpose = req.ResumeReason + "\n\n" + req.HandoffBrief
+	grant := st.ResolveIterationGrant(ctx, req.IterationID, cfg.GrantID, cfg.ScopeID, "work")
+	if grant.Purpose == "" {
+		grant.Purpose = "work"
+	}
+	extraBrief := strings.TrimSpace(req.HandoffBrief)
+	if reason := strings.TrimSpace(req.ResumeReason); reason != "" {
+		if extraBrief != "" {
+			extraBrief = "Recovery reason: " + reason + "\n\n" + extraBrief
+		} else {
+			extraBrief = "Recovery reason: " + reason
+		}
+	}
+	cwd := strings.TrimSpace(req.PreservedCwd)
+	useWorktree := cfg.UseWorktree
+	if cwd != "" {
+		// Reuse the preserved site directly instead of creating a fresh worktree.
+		useWorktree = false
+	} else {
+		cwd = grant.Cwd
 	}
 	res, err := execMgr.StartAttempt(ctx, execution.StartAttemptRequest{
-		IterationID: req.IterationID,
-		TaskID:      req.TaskID,
-		AgentID:     req.Candidate.AgentID,
-		Model:       req.Candidate.Model,
-		Thinking:    req.Candidate.Thinking,
-		Cwd:         req.PreservedCwd,
-		OperationID: req.OperationID,
-		Purpose:     purpose,
-		Actor:       "recovery",
+		IterationID:    req.IterationID,
+		TaskID:         req.TaskID,
+		AgentID:        req.Candidate.AgentID,
+		Model:          req.Candidate.Model,
+		Thinking:       req.Candidate.Thinking,
+		Host:           grant.Host,
+		Cwd:            cwd,
+		RepoRoot:       cfg.RepoRoot,
+		BaseRef:        cfg.BaseRef,
+		UseWorktree:    useWorktree,
+		GrantID:        grant.GrantID,
+		ScopeID:        grant.ScopeID,
+		Purpose:        grant.Purpose,
+		ParentTopicID:  grant.ParentTopicID,
+		Platform:       grant.Platform,
+		Channel:        grant.Channel,
+		ExtraBrief:     extraBrief,
+		MaxReminders:   cfg.MaxReminders,
+		MaxPromptRunes: cfg.MaxPromptRunes,
+		OperationID:    req.OperationID,
+		Actor:          "recovery",
 	})
 	if err != nil {
 		return recovery.DispatchResult{}, err
