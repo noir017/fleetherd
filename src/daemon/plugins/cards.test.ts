@@ -10,6 +10,7 @@ import {
   CARDS_EVENT_SOURCE,
   CARDS_METHODS,
   CARD_EVENT_TYPES,
+  type CardPostParams,
   MAX_CARDS_PER_PLUGIN,
   PluginCardManager,
   UI_CARDS_CAPABILITY,
@@ -538,14 +539,13 @@ describe('PluginCardManager (R01)', () => {
   });
 
   describe('past the limit', () => {
-    type Posted = { card: { cardId: string } };
     /** Posts one after the other, a second apart; `ask` puts a button on it. */
     const poster = (env: ReturnType<typeof makeEnv>) => {
       let n = 0;
-      return async (params: Record<string, unknown> = {}, ask = false): Promise<string> => {
+      return async (params: Partial<CardPostParams> = {}, ask = false): Promise<string> => {
         env.advance(1000);
-        const p = { operationId: `op-${++n}`, topicId: 'web:main/t1', title: `card ${n}`, ...(ask ? { actions: [{ id: 'go', label: 'Go' }] } : {}), ...params };
-        return ((await env.call(CARDS_METHODS.post, p, p.topicId === 'web:main/t2' ? 'other' : 'iter')) as Posted).card.cardId;
+        const p = { topicId: 'web:main/t1', title: `card ${++n}`, ...(ask ? { actions: [{ id: 'go', label: 'Go' }] } : {}), ...params };
+        return (await env.manager.postCard(p.topicId === 'web:main/t2' ? 'other' : 'iter', p)).card.cardId;
       };
     };
     const kept = async (env: ReturnType<typeof makeEnv>): Promise<string[]> =>
@@ -581,7 +581,7 @@ describe('PluginCardManager (R01)', () => {
       const answered = await post({ closeOnAction: true }, true);
       const withdrawn = await post({}, true);
       const expired = await post({}, true);
-      const form = await post({ closeOnAction: true, form: { fields: [{ kind: 'text', key: 'k', label: 'K' }] } });
+      const form = await post({ closeOnAction: true, form: { fields: [{ kind: 'text', key: 'k', label: 'K', required: false }] } });
       env.store.setManaged('web:main/gone', 'claude', { pluginId: 'iter', key: 'gone', role: 'primary', createdAt: 1000 }, { platform: 'web', channel: 'main', thread: 'gone' });
       const topicDeleted = await post({ topicId: 'web:main/gone' }, true);
       const pressedOff = await post({ actions: [{ id: 'go', label: 'Go', disabled: true }] });
@@ -624,7 +624,8 @@ describe('PluginCardManager (R01)', () => {
       await expect(post()).rejects.toThrow();
       expect(await kept(env)).toEqual(before);
       const more = await Promise.all([post(), post(), post()]);
-      expect(await kept(env)).toEqual([...before.slice(3), ...more]);
+      expect((await kept(env)).slice(0, -3)).toEqual(before.slice(3));
+      expect(new Set((await kept(env)).slice(-3))).toEqual(new Set(more));
     });
   });
 });

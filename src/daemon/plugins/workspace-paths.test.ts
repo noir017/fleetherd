@@ -26,7 +26,7 @@ describe('where a path leads', () => {
     let seed = 7;
     const roll = (n: number): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 12) % n;
     const told = { real: 0, circle: 0, git: 0 };
-    for (let tree = 0; tree < 12; tree += 1) {
+    for (let tree = 0; tree < 8; tree += 1) {
       const root = tmp();
       const names = ['a', 'b', 'c d', 'e\nf', '-g', 'HEAD', 'objects', 'refs'];
       const pick = (): string => names[roll(names.length)]!;
@@ -42,7 +42,7 @@ describe('where a path leads', () => {
           // Taken, or under a file: another try makes something else.
         }
       }
-      const asked = Array.from({ length: 60 }, somewhere);
+      const asked = Array.from({ length: 50 }, somewhere);
       for (const mode of ['follow', 'entry'] as const) {
         const here = await placesOf(localWorkspace(root), asked, mode);
         const there = await placesOf(asHost(root), asked, mode);

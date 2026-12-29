@@ -7,6 +7,7 @@ import { REVERSE_COMMANDS } from '../../ipc/commands.js';
 import type { ButtonSpec, PlatformAdapter } from '../../platform/adapter.js';
 import type { ButtonInteraction, ConversationId, MessageRef } from '../../types.js';
 import { ConversationStore } from '../conversation-store.js';
+import { localWorkspace } from '../workspace.js';
 import { createPluginCapabilityRegistry } from './capabilities.js';
 import { PluginEventBus } from './events.js';
 import { PluginOperationLedger } from './operations.js';
@@ -104,6 +105,8 @@ function makeHarness(
   baseDir: string,
   repoRoot: string,
   opts: {
+    /** A machine the project is on instead: this one, asked the way a host is. */
+    host?: string;
     buttons?: boolean;
     clock?: ReturnType<typeof makeFakeClock>;
     validateTools?: (
@@ -128,7 +131,10 @@ function makeHarness(
 
   const workspace = new PluginWorkspaceService({
     baseDir,
-    allowedRoots: { local: [repoRoot] },
+    allowedRoots: { [opts.host ?? 'local']: [repoRoot] },
+    ...(opts.host
+      ? { getHosts: () => [opts.host!], workspaceFor: (h, root) => (h === opts.host ? { ...localWorkspace(root), host: h } : undefined) }
+      : {}),
     clock: () => clock.now(),
     runLocalBash: vi.fn(async () => ({
       exitCode: 0,
@@ -1064,5 +1070,32 @@ describe('I07 unified startup scope grants', () => {
 
     h.topics.dispose();
     h.scopeGrants.dispose();
+  });
+
+  it.each(['local', 'h1'])('directories are compared as they are once links are followed (%s)', async (host) => {
+    const { baseDir, repoRoot } = mkDirs();
+    const outside = path.join(baseDir, 'outside');
+    const byLink = path.join(baseDir, 'by-link');
+    fs.mkdirSync(outside);
+    fs.symlinkSync(repoRoot, byLink);
+    fs.symlinkSync(outside, path.join(repoRoot, 'out'));
+    const h = makeHarness(baseDir, repoRoot, { host, consumeViewApprovalToken: () => true });
+    const { grant } = (await h.call(
+      'alpha',
+      GRANTS_METHODS.request,
+      { scopeId: 's', title: 's', host, roots: [byLink], agents: ['coder-a'], purposes: ['execute'], approvalToken: 'valid-view-token-123456' },
+      'op-g'
+    )) as { grant: { grantId: string } };
+    const open = (key: string, cwd: string): Promise<unknown> =>
+      h.call('alpha', TOPICS_METHODS.open, { key, agentId: 'coder-a', cwd, host, prompt: 'go', grantId: grant.grantId, scopeId: 's', purpose: 'execute' }, `op-${key}`);
+    await open('k1', byLink);
+    await open('k2', path.join(repoRoot, '.worktrees'));
+    expect(h.fake.cards).toHaveLength(0);
+    const refused = open('k3', path.join(byLink, 'out')).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(1));
+    expect(h.sendCalls).toHaveLength(2);
+    h.topics.dispose();
+    h.scopeGrants.dispose();
+    await refused;
   });
 });
