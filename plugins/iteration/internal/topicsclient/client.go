@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -134,6 +135,60 @@ func EndedTurn(ev gatewayplugin.PluginEvent) (gatewayplugin.TopicTurnRecord, boo
 		turn.TopicID = strings.TrimSpace(ev.Object)
 	}
 	return turn, turn.TopicID != ""
+}
+
+// ControlOf is who may act in a topic now. "Pause all" is kept beside a topic's own state; to whoever works in the topic
+// it is a pause like any other.
+func ControlOf(t gatewayplugin.TopicSummary) gatewayplugin.TopicControlStatus {
+	return controlOf(t.ControlStatus, t.PausedAll)
+}
+
+func controlOf(status gatewayplugin.TopicControlStatus, pausedAll bool) gatewayplugin.TopicControlStatus {
+	if status == "" {
+		status = gatewayplugin.TopicControlStatusActive
+	}
+	if pausedAll && status == gatewayplugin.TopicControlStatusActive {
+		return gatewayplugin.TopicControlStatusPaused
+	}
+	return status
+}
+
+// Idle says that a message sent into the topic now begins a turn of its own: nobody holds the topic, and no turn, not even
+// one that was stopped and is still winding down, is going.
+func Idle(got gatewayplugin.GetTopicResult) bool {
+	return ControlOf(got.Topic) == gatewayplugin.TopicControlStatusActive && !got.Topic.Busy && got.Topic.PendingPermission == nil &&
+		(got.LatestTurn == nil || got.LatestTurn.Status != gatewayplugin.TopicTurnStatusRunning)
+}
+
+// ControlChange is what a topic.control.changed event says.
+type ControlChange struct {
+	TopicID string
+	Status  gatewayplugin.TopicControlStatus // as ControlOf has it
+	Actor   string
+	Reason  string
+}
+
+// ByPlugin says that this plugin asked for the change itself, and has dealt with what follows from it.
+func (c ControlChange) ByPlugin() bool {
+	return c.Actor == string(gatewayplugin.TopicControlActorPlugin)
+}
+
+// ChangedControl reads a topic.control.changed event.
+func ChangedControl(ev gatewayplugin.PluginEvent) (ControlChange, error) {
+	var data struct {
+		TopicID       string                           `json:"topicId"`
+		Actor         string                           `json:"actor"`
+		ControlStatus gatewayplugin.TopicControlStatus `json:"controlStatus"`
+		PausedAll     bool                             `json:"pausedAll"`
+		Reason        string                           `json:"reason"`
+	}
+	if err := json.Unmarshal(ev.Data, &data); err != nil {
+		return ControlChange{}, fmt.Errorf("decode %s: %w", ev.Type, err)
+	}
+	if data.TopicID = strings.TrimSpace(data.TopicID); data.TopicID == "" {
+		data.TopicID = strings.TrimSpace(ev.Object)
+	}
+	return ControlChange{TopicID: data.TopicID, Status: controlOf(data.ControlStatus, data.PausedAll), Actor: data.Actor, Reason: data.Reason}, nil
 }
 
 type counting struct {

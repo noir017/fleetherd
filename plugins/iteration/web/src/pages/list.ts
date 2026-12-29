@@ -1,6 +1,7 @@
 import type { UiActionBarController, UiFilterBarController, UiFilterBarState } from 'fleetherd-webview-sdk';
 import { formatTokens, formatUsageBreakdown, statusDotTone, statusTagTone } from '../core/format.js';
 import { withLocale } from '../core/i18n.js';
+import { heldTag } from '../core/landing-hold.js';
 import { listListActions, registerPage } from '../core/registry.js';
 import type { IterationStatus, IterationSummary, PageContext, PageHandle } from '../core/types.js';
 
@@ -191,10 +192,13 @@ registerPage({
                 <span class="iter-card-name">${item.title}</span>
                 <span class="iter-card-id">${item.id}</span>
               </div>
-              ${ui.renderTag({
-                label: t(statusLabelKey(item.status)),
-                tone: statusTagTone(item.status),
-              })}
+              <span class="iter-status-tags">
+                ${ui.renderTag({
+                  label: t(statusLabelKey(item.status)),
+                  tone: statusTagTone(item.status),
+                })}
+                ${item.landingHold ? ui.renderTag({ label: heldTag(item.landingHold, t), tone: 'warn' }) : ui.nothing}
+              </span>
             </div>
             ${item.direction ? ui.html`<p class="iter-card-direction">${item.direction}</p>` : ui.nothing}
             <div class="iter-metrics-grid">

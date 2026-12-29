@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
@@ -259,6 +260,13 @@ func (m *Manager) captureSnapshotFromDBTx(
 	if err != nil {
 		return PlanSnapshot{}, err
 	}
+	// What somebody brought after the stop is not planned until the person lets it in.
+	held := map[string]bool{}
+	for _, t := range tasks {
+		held[t.ID] = t.Status == domain.TaskPendingApproval && t.WaitReason == store.WaitArrivedAfterStop
+	}
+	tasks = slices.DeleteFunc(tasks, func(t domain.Task) bool { return held[t.ID] })
+	edges = slices.DeleteFunc(edges, func(e domain.TaskEdge) bool { return held[e.TaskID] || held[e.DependsOnTaskID] })
 	snap := PlanSnapshot{
 		Direction: it.Direction,
 		Tasks:     make([]TaskSnapshot, len(tasks)),

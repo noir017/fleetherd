@@ -228,6 +228,7 @@ type CompletionSummary struct {
 	OnNewTaskAfterStop      NewTaskAfterStopPolicy `json:"onNewTaskAfterStop"`
 	FallbackBranch          string                 `json:"fallbackBranch,omitempty"`
 	FallbackTargetRef       string                 `json:"fallbackTargetRef,omitempty"`
+	FallbackTaskIDs         []string               `json:"fallbackTaskIds,omitempty"` // done, but not in the target branch yet
 	SummaryText             string                 `json:"summaryText"`
 }
 
@@ -255,6 +256,8 @@ type NewTaskArrivedRequest struct {
 	TaskID      string            `json:"taskId,omitempty"`
 	Actor       string            `json:"actor,omitempty"`
 	Reason      string            `json:"reason,omitempty"`
+	// ByPerson says that the person brought it: it is done, whatever the setting, which is for what others bring.
+	ByPerson bool `json:"-"`
 }
 
 // NewTaskDecision reports how the iteration responded to a new task arriving while sleeping or after stop.

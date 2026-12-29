@@ -302,6 +302,9 @@ func (m *Manager) Land(ctx context.Context, in LandInput) (LandResult, error) {
 	unlock := m.lockRepo(repoKey)
 	defer unlock()
 
+	if err := m.undoLeftLocked(ctx, repoKey, cfg.GrantID); errors.Is(err, errCheckoutBusy) {
+		return LandResult{}, err
+	}
 	// One that was cut off is brought to an end first: it may have reached the branch after all.
 	if prev, perr := m.store.GetLatestLandingRun(ctx, in.IterationID, in.TaskID, attemptNo); perr == nil &&
 		(!prev.State.IsTerminal() || prev.MergeWorktreeRel != "" && !prev.WorktreeCleaned) {
@@ -309,6 +312,13 @@ func (m *Manager) Land(ctx context.Context, in LandInput) (LandResult, error) {
 		m.recoverOneLocked(ctx, prev, &rep)
 		if len(rep.Errors) > 0 {
 			return LandResult{}, errors.New(strings.Join(rep.Errors, "; "))
+		}
+	}
+
+	// While it queued, the person may have given a new permission and the one from before been taken back.
+	if in.GrantID == "" {
+		if now, err := m.resolveEffectiveConfig(ctx, in.IterationID, in.TaskID, attemptNo, ""); err == nil {
+			cfg.GrantID = now.GrantID
 		}
 	}
 
@@ -639,13 +649,10 @@ func (m *Manager) executeLandingLocked(
 			}
 		}
 
-		ffRes, ffErr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
-			WorkspaceRef: opened.WorkspaceRef,
-			Host:         opened.Host,
-			Cwd:          insp.CheckoutRel,
-			GrantID:      run.GrantID,
-			Args:         []string{"merge", "--ff-only", mergedSHA},
-		})
+		ffRes, ffErr := m.fastForward(ctx, opened, store.CheckoutUndo{
+			RepoKey: run.RepoKey, MergedCommit: mergedSHA, IterationID: run.IterationID,
+			Host: run.Host, RepoRoot: run.RepoRoot, CheckoutDir: insp.CheckoutRel,
+		}, run.TargetRef, run.GrantID)
 		m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
 		run.WorktreeCleaned = true
 
@@ -662,15 +669,18 @@ func (m *Manager) executeLandingLocked(
 			return m.finishAfterLanded(ctx, opened, run, cfg)
 		}
 
+		// Another git at work in the checkout for a moment, or nobody knows: there is nothing for a person to clear.
+		if errors.Is(ffErr, errCheckoutBusy) {
+			return m.failRunError(ctx, run, "checkout_busy", ffErr)
+		}
+		if ffErr != nil && !isPermissionDeniedErr(ffErr) {
+			return m.failRunError(ctx, run, "git_merge_rpc_error", ffErr)
+		}
+
 		// Check whether targetRef moved concurrently (human committed on targetBranch): retry from latest.
 		latestTarget, _ := m.resolveRefCommit(ctx, opened, fullRef, run.GrantID)
 		if latestTarget != "" && latestTarget != baseTarget && attempt < maxRetries {
 			continue
-		}
-
-		// Another git at work in the checkout for a moment: nothing was touched, and there is nothing for a person to clear.
-		if busy := errors.New(trimOutput(ffRes.Stderr)); ffErr == nil && classifyErr(busy).Class == recovery.ClassTransient {
-			return m.failRunError(ctx, run, "checkout_busy", busy)
 		}
 
 		// TOCTOU block (overlap/operation started between check and merge --ff-only, or ff denied):
@@ -880,6 +890,9 @@ func (m *Manager) RecoverIteration(ctx context.Context, iterationID string) (Rec
 	if m.ws == nil {
 		return report, nil
 	}
+	if err := m.undoLeft(ctx, iterationID); err != nil {
+		report.Errors = append(report.Errors, err.Error())
+	}
 	runs, err := m.store.ListIncompleteLandingRuns(ctx)
 	if err != nil {
 		return report, err
@@ -900,6 +913,7 @@ func (m *Manager) CleanupIterationMergeWorktrees(ctx context.Context, iterationI
 	if iterID == "" || m.ws == nil {
 		return 0
 	}
+	_ = m.undoLeft(ctx, iterID)
 	runs, err := m.store.ListLandingRuns(ctx, iterID, "", 200)
 	if err != nil || len(runs) == 0 {
 		return 0

@@ -48,9 +48,15 @@ export function whyLines(item: PendingDecisionItem, t: PageContext['t']): readon
   }
 }
 
+/** A task somebody else brought after the iteration was done, held for the person's yes. */
+function isArrival(item: PendingDecisionItem): boolean {
+  return item.kind === 'plan_review' && item.summary === 'waiting_human_arrived_after_stop';
+}
+
 export function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
   switch (item.kind) {
     case 'plan_review':
+      if (isArrival(item)) return t('dec.oneLine.arrival', { task: item.taskTitle || item.taskId || '' });
       return t('dec.oneLine.plan_review', { ver: item.versionNo ?? 1 });
     case 'acceptance':
       return t('dec.oneLine.acceptance', { task: item.taskTitle || item.taskId || '' });
@@ -74,6 +80,7 @@ export function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): s
           targetRef: item.targetRef || '',
           dir: item.blockingDir,
           reason: item.blockingReason || '',
+          taskIds: item.taskIds,
         },
         t,
       );
@@ -124,10 +131,10 @@ registerPage({
       }
     };
 
-    const runAction = async (fn: () => Promise<void>): Promise<void> => {
+    const runAction = async (fn: () => Promise<void | string>): Promise<void> => {
       try {
-        await fn();
-        currentCtx.ui.showToast(currentCtx.t('dec.doneToast'), { tone: 'ok' });
+        const but = await fn();
+        currentCtx.ui.showToast(but || currentCtx.t('dec.doneToast'), { tone: but ? 'warn' : 'ok' });
         void load();
       } catch (err) {
         currentCtx.ui.showToast(err instanceof Error ? err.message : String(err), { tone: 'err' });
@@ -145,6 +152,28 @@ registerPage({
 
       switch (item.kind) {
         case 'plan_review':
+          if (isArrival(item)) {
+            const decide = (decision: 'accepted' | 'dismissed') => () =>
+              void runAction(async () => {
+                const res = (await sdk.call('ui.decisions.task.decide', {
+                  iterationId: item.iterationId,
+                  taskId: item.taskId,
+                  decision,
+                })) as { needsReauth?: boolean };
+                return res.needsReauth ? t('board.addTasksNeedsReauth', { count: '1' }) : undefined;
+              });
+            return ui.html`
+              <button type="button" class="fh-btn fh-btn--primary" data-testid="arrival-take" @click=${decide('accepted')}>
+                ${t('dec.action.takeArrival')}
+              </button>
+              <button type="button" class="fh-btn fh-btn--secondary" data-testid="arrival-leave" @click=${decide('dismissed')}>
+                ${t('dec.action.leaveArrival')}
+              </button>
+              <button type="button" class="fh-btn fh-btn--ghost" @click=${jump}>
+                ${t('dec.action.openIteration')}
+              </button>
+            `;
+          }
           return ui.html`
             <button
               type="button"
@@ -468,7 +497,7 @@ registerPage({
                             <div class="d2c-card-head">
                               <div class="d2c-card-title-row">
                                 ${ui.renderTag({
-                                  label: t(`dec.kind.${item.kind}`),
+                                  label: t(isArrival(item) ? 'dec.kind.arrival' : `dec.kind.${item.kind}`),
                                   tone:
                                     item.kind === 'permission' ||
                                     item.kind === 'blocked' ||

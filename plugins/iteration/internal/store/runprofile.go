@@ -42,6 +42,7 @@ type CompletionSummaryRecord struct {
 	OnNewTaskAfterStop      string `json:"onNewTaskAfterStop"`
 	SummaryText             string `json:"summaryText"`
 	PayloadJSON             string `json:"payloadJson"`
+	PlanFingerprint         string `json:"-"` // of the plan that was found to be done; "" when nobody looked
 	CompletedAt             int64  `json:"completedAt"`
 }
 
@@ -246,6 +247,10 @@ func (s *Store) SaveCompletionSummaryAndComplete(
 		}
 		if it.Status != domain.IterationRunning {
 			return fmt.Errorf("%w: cannot complete iteration %s in status %s", domain.ErrInvalidInput, iterID, it.Status)
+		}
+		// A task that came while the summary was being made would be left in a finished iteration.
+		if rec.PlanFingerprint != "" && it.PlanFingerprint != rec.PlanFingerprint {
+			return fmt.Errorf("%w: iteration %s has changed since it was found to be done", domain.ErrVersionConflict, iterID)
 		}
 
 		res, err := tx.ExecContext(ctx, `
@@ -531,66 +536,67 @@ func (s *Store) ReopenCompletedIteration(ctx context.Context, iterationID, actor
 	if strings.TrimSpace(actor) == "" {
 		actor = "plugin:iteration"
 	}
-	now := s.NowMs()
 	var updated domain.Iteration
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		it, err := s.GetIterationTx(ctx, tx, iterID)
-		if err != nil {
-			return err
-		}
-		if it.Status == domain.IterationRunning {
-			updated = it
-			return nil
-		}
-		if it.Status != domain.IterationCompleted {
-			return fmt.Errorf("%w: cannot reopen iteration %s in status %s", domain.ErrInvalidInput, iterID, it.Status)
-		}
-		res, err := tx.ExecContext(ctx, `
-			UPDATE iterations
-			SET status = ?, version = version + 1, updated_at = ?
-			WHERE id = ? AND version = ?
-		`, string(domain.IterationRunning), now, iterID, it.Version)
-		if err != nil {
-			return fmt.Errorf("reopen iteration: %w", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return domain.ErrVersionConflict
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE iteration_completion_summaries SET active = 0 WHERE iteration_id = ? AND active = 1
-		`, iterID); err != nil {
-			return fmt.Errorf("deactivate completion summary on reopen: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE iteration_run_profiles
-			SET runtime_state = 'active', wait_reason = '', sleeping_since = 0, last_evaluated_at = ?, updated_at = ?
-			WHERE iteration_id = ?
-		`, now, now, iterID); err != nil {
-			return fmt.Errorf("update profile on reopen: %w", err)
-		}
-		payload, _ := json.Marshal(map[string]any{"reason": reason})
-		if _, err := s.AppendEventTx(ctx, tx, domain.Event{
-			EventID:     fmt.Sprintf("ev-reopen:%s:%d", iterID, now),
-			IterationID: iterID,
-			Kind:        "runprofile.reopened_on_new_task",
-			Actor:       actor,
-			PayloadJSON: string(payload),
-			CreatedAt:   now,
-		}); err != nil {
-			return err
-		}
-		got, err := s.GetIterationTx(ctx, tx, iterID)
-		if err != nil {
-			return err
-		}
-		updated = got
-		return nil
+		var err error
+		updated, err = s.ReopenCompletedIterationTx(ctx, tx, iterID, actor, reason)
+		return err
 	})
 	return updated, err
+}
+
+// ReopenCompletedIterationTx does so inside tx. One that is running already is left as it is.
+func (s *Store) ReopenCompletedIterationTx(ctx context.Context, tx *sql.Tx, iterID, actor, reason string) (domain.Iteration, error) {
+	now := s.NowMs()
+	it, err := s.GetIterationTx(ctx, tx, iterID)
+	if err != nil {
+		return domain.Iteration{}, err
+	}
+	if it.Status == domain.IterationRunning {
+		return it, nil
+	}
+	if it.Status != domain.IterationCompleted {
+		return domain.Iteration{}, fmt.Errorf("%w: cannot reopen iteration %s in status %s", domain.ErrInvalidInput, iterID, it.Status)
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE iterations
+		SET status = ?, version = version + 1, updated_at = ?
+		WHERE id = ? AND version = ?
+	`, string(domain.IterationRunning), now, iterID, it.Version)
+	if err != nil {
+		return domain.Iteration{}, fmt.Errorf("reopen iteration: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return domain.Iteration{}, err
+	}
+	if n == 0 {
+		return domain.Iteration{}, domain.ErrVersionConflict
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE iteration_completion_summaries SET active = 0 WHERE iteration_id = ? AND active = 1
+	`, iterID); err != nil {
+		return domain.Iteration{}, fmt.Errorf("deactivate completion summary on reopen: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE iteration_run_profiles
+		SET runtime_state = 'active', wait_reason = '', sleeping_since = 0, last_evaluated_at = ?, updated_at = ?
+		WHERE iteration_id = ?
+	`, now, now, iterID); err != nil {
+		return domain.Iteration{}, fmt.Errorf("update profile on reopen: %w", err)
+	}
+	payload, _ := json.Marshal(map[string]any{"reason": reason})
+	if _, err := s.AppendEventTx(ctx, tx, domain.Event{
+		EventID:     fmt.Sprintf("ev-reopen:%s:%d", iterID, now),
+		IterationID: iterID,
+		Kind:        "runprofile.reopened_on_new_task",
+		Actor:       actor,
+		PayloadJSON: string(payload),
+		CreatedAt:   now,
+	}); err != nil {
+		return domain.Iteration{}, err
+	}
+	return s.GetIterationTx(ctx, tx, iterID)
 }
 
 // SummarizeTotalUsage sums cumulative token usage across all days for an iteration by scope,

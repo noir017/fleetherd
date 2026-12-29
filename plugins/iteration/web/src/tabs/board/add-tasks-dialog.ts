@@ -23,8 +23,21 @@ interface AddTasksResponse {
   readonly taskIds: readonly string[];
   readonly planVersionNo: number;
   readonly requiresHuman: boolean;
+  readonly iterationStatus?: string;
+  readonly needsReauth?: boolean;
   readonly revision: number;
   readonly latestSeq: number;
+}
+
+/** What becomes of the tasks: "added" alone is said only when they are going to be done. */
+export function addedTasksNotice(res: Pick<AddTasksResponse, 'requiresHuman' | 'needsReauth' | 'iterationStatus'>): {
+  readonly key: string;
+  readonly tone: 'ok' | 'warn';
+} {
+  if (res.needsReauth) return { key: 'board.addTasksNeedsReauth', tone: 'warn' };
+  if (res.requiresHuman) return { key: 'board.addTasksPendingApproval', tone: 'warn' };
+  if (res.iterationStatus?.startsWith('paused')) return { key: 'board.addTasksPaused', tone: 'warn' };
+  return { key: 'board.addTasksSuccess', tone: 'ok' };
 }
 
 export function openAddTasksDialog(
@@ -86,12 +99,8 @@ export function openAddTasksDialog(
       })) as AddTasksResponse;
       if (closed) return;
       ctx.recordCursor(res.revision, res.latestSeq);
-      ui.showToast(
-        res.requiresHuman
-          ? t('board.addTasksPendingApproval', { count: String(res.addedCount) })
-          : t('board.addTasksSuccess', { count: String(res.addedCount) }),
-        { tone: 'ok' },
-      );
+      const said = addedTasksNotice(res);
+      ui.showToast(t(said.key, { count: String(res.addedCount) }), { tone: said.tone });
       closeModal();
       await onAdded();
     } catch (err) {

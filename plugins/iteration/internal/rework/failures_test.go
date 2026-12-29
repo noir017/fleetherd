@@ -218,6 +218,24 @@ func TestAFailedTurnOfTheMainAgentIsNotItsAnswer(t *testing.T) {
 			t.Fatalf("restarted: %d sent", len(env.topics.sendCalls))
 		}
 	})
+	t.Run("paused or taken over by the person, and given back", func(t *testing.T) {
+		for _, held := range []string{`"controlStatus":"paused"`, `"controlStatus":"taken_over"`, `"controlStatus":"active","pausedAll":true`} {
+			env, topic, ended := start(t)
+			tell := func(what string) {
+				t.Helper()
+				if err := env.mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{Type: gatewayplugin.EventTopicControlChanged, Object: topic, Data: []byte(`{"actor":"human",` + what + `}`)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tell(held)
+			ended(gatewayplugin.TopicTurnStatusStopped, "", "")
+			tell(`"controlStatus":"active"`)
+			delete(env.topics.latestTurns, topic) // its new turn
+			if w := env.task(t, "T1").WaitReason; w != "manager_intervention_active" || len(env.topics.sendCalls) != 1 {
+				t.Fatalf("%s: %s, %d sent", held, w, len(env.topics.sendCalls))
+			}
+		}
+	})
 	t.Run("stopped by the person", func(t *testing.T) {
 		env, _, ended := start(t)
 		ended(gatewayplugin.TopicTurnStatusStopped, "", "")

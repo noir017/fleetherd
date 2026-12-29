@@ -109,6 +109,9 @@ type StartVerificationRequest struct {
 	MaxReminders   *int     `json:"maxReminders,omitempty"`
 	MaxPromptRunes int      `json:"maxPromptRunes,omitempty"`
 	Actor          string   `json:"actor,omitempty"`
+	// RecheckNote is for a result that was accepted before and is looked at again: why, and what is new. What was handed
+	// in is not compared with what is there now: it has landed, and others have built on it since.
+	RecheckNote string `json:"-"`
 	// SkipArtifactRecheck skips live workspace stat/git checks when no workspace client is configured in unit tests.
 	SkipArtifactRecheck bool `json:"skipArtifactRecheck,omitempty"`
 }

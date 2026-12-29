@@ -423,6 +423,7 @@ func (m *ScheduleManager) HandleTriggerFired(ctx context.Context, ev gatewayplug
 		res           TriggerFireResult
 		needsPlanSync bool
 		createdTask   domain.Task
+		arrival       arrived
 		rule          store.ScheduleRuleRecord
 	)
 
@@ -469,7 +470,13 @@ func (m *ScheduleManager) HandleTriggerFired(ctx context.Context, ev gatewayplug
 		untrustedData := extractUntrustedPayload(ev.Payload)
 		untrustedIsolated := len(untrustedData) > 0
 
-		if !rule.Enabled || !isIterationAcceptingSchedule(it.Status) {
+		status, waitReason, revives, err := m.st.ArrivalTx(ctx, tx, rule.IterationID)
+		takes := err == nil && (isIterationAcceptingSchedule(it.Status) || it.Status == domain.IterationCompleted && ScheduleMode(rule.Mode) != ScheduleModeWakeIteration)
+		if err != nil && !errors.Is(err, store.ErrNotTakingTasks) {
+			return err
+		}
+		arrival = arrived{held: waitReason != "", revives: revives}
+		if !rule.Enabled || !takes {
 			detail := "rule_disabled"
 			if rule.Enabled {
 				detail = "iteration_status_" + string(it.Status)
@@ -647,7 +654,8 @@ func (m *ScheduleManager) HandleTriggerFired(ctx context.Context, ev gatewayplug
 			Originator:         originator,
 			DedupKey:           dedupKey,
 			Priority:           rule.TaskPriority,
-			Status:             domain.TaskQueued,
+			Status:             status,
+			WaitReason:         waitReason,
 		}, fmt.Sprintf("sched-task:%s:%s:%s", rule.IterationID, rule.ID, slotKey), originator)
 		if err != nil {
 			return err
@@ -704,16 +712,16 @@ func (m *ScheduleManager) HandleTriggerFired(ctx context.Context, ev gatewayplug
 		if err != nil {
 			return TriggerFireResult{}, err
 		}
-		_ = m.st.UpdateScheduleOccurrencePlan(ctx, rule.IterationID, rule.ID, slotKey, propRes.Version.VersionNo, propRes.RequiresHuman)
-		canDispatch, _, err := m.pm.CanDispatchTask(ctx, rule.IterationID, createdTask.ID)
+		_ = m.st.UpdateScheduleOccurrencePlan(ctx, rule.IterationID, rule.ID, slotKey, propRes.Version.VersionNo, propRes.RequiresHuman || arrival.held)
+		canDispatch, err := arrival.goOn(ctx, m.st, m.pm, createdTask, ScheduleOriginator(rule.ID))
 		if err != nil {
 			return TriggerFireResult{}, err
 		}
 		res.PlanVersionNo = propRes.Version.VersionNo
-		res.RequiresHuman = propRes.RequiresHuman
+		res.RequiresHuman = propRes.RequiresHuman || arrival.held
 		res.Dispatchable = canDispatch
 		res.Occurrence.PlanVersionNo = propRes.Version.VersionNo
-		res.Occurrence.RequiresHuman = propRes.RequiresHuman
+		res.Occurrence.RequiresHuman = res.RequiresHuman
 	} else if res.Task != nil && m.pm != nil {
 		canDispatch, _, err := m.pm.CanDispatchTask(ctx, rule.IterationID, res.Task.ID)
 		if err == nil {

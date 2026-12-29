@@ -778,6 +778,9 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 		return MergeFallbackResult{Merged: true, TargetRef: hold.TargetRef}, nil
 	}
 
+	if err := m.undoLeftLocked(ctx, repoKey, cfg.GrantID); errors.Is(err, errCheckoutBusy) {
+		return MergeFallbackResult{}, err
+	}
 	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
 		Host:    hold.Host,
 		Root:    hold.RepoRoot,
@@ -914,14 +917,15 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 			if !insp.CanFastForward {
 				blockedInsp = &insp
 			} else {
-				ffRes, ferr := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
-					WorkspaceRef: opened.WorkspaceRef,
-					Host:         opened.Host,
-					Cwd:          insp.CheckoutRel,
-					GrantID:      cfg.GrantID,
-					Args:         []string{"merge", "--ff-only", mergedSHA},
-				})
+				ffRes, ferr := m.fastForward(ctx, opened, store.CheckoutUndo{
+					RepoKey: repoKey, MergedCommit: mergedSHA, IterationID: iterID,
+					Host: hold.Host, RepoRoot: hold.RepoRoot, CheckoutDir: insp.CheckoutRel,
+				}, hold.TargetRef, cfg.GrantID)
 				advErr, advExit, advStderr = ferr, ffRes.ExitCode, ffRes.Stderr
+				if advErr != nil && !isPermissionDeniedErr(advErr) {
+					m.cleanupMergeWorktree(ctx, opened, mergeRel, cfg.GrantID)
+					return MergeFallbackResult{}, advErr
+				}
 				if advErr != nil || advExit == nil || *advExit != 0 {
 					latestTarget, _ := m.resolveRefCommit(ctx, opened, fullTarget, cfg.GrantID)
 					if latestTarget != "" && latestTarget != baseTarget && attempt < maxRetries {

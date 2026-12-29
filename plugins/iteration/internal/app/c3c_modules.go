@@ -187,9 +187,13 @@ func (a *App) checkIterationScopeGrant(ctx context.Context, st *store.Store, ite
 		}); lErr == nil {
 			var latestActive string
 			hasRevoked := false
+			agents := a.agentsInUse(ctx, st, iterID)
 			for _, g := range lRes.Grants {
 				if g.RevokedAt == 0 && strings.TrimSpace(g.GrantID) != "" {
-					latestActive = strings.TrimSpace(g.GrantID)
+					// One from before the agents were changed would have the gateway ask about every session.
+					if coversAgents(g.Agents, agents) {
+						latestActive = strings.TrimSpace(g.GrantID)
+					}
 				} else if g.RevokedAt > 0 {
 					hasRevoked = true
 				}
@@ -393,6 +397,12 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 				return scheduler.DenyIteration("scope_grant_revoked", "startup scope authorization was revoked; waiting for re-authorization"), nil
 			}
 			return scheduler.DenyIteration("scope_grant_missing", "waiting for startup scope authorization"), nil
+		}
+		if a.pausedAll(ctx) {
+			return scheduler.DenyIteration("paused_all", "everything is paused from the main topic"), nil
+		}
+		if a.leavesDirectory(ctx, st, gctx.Iteration.ID) {
+			return scheduler.DenyIteration("changing_directory", "what was begun in the directory before is being put back into the queue"), nil
 		}
 		return scheduler.AllowDecision(), nil
 	}))

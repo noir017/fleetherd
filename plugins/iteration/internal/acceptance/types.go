@@ -17,6 +17,7 @@ var (
 	ErrStaleAcceptance       = errors.New("acceptance: artifacts or attempt changed; old acceptance or approval is invalid")
 	ErrArtifactNotVerified   = errors.New("acceptance: one or more artifacts are missing or modified")
 	ErrLandingFailed         = errors.New("acceptance: pre-accept check or landing failed")
+	ErrIterationTerminated   = errors.New("the iteration is terminated: nothing of it is accepted or done over any more")
 	ErrTaskNotReadyForAccept = errors.New("acceptance: task is not ready for acceptance")
 )
 

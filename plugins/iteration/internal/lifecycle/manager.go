@@ -20,7 +20,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
@@ -224,6 +223,7 @@ func (m *Manager) PauseScheduling(ctx context.Context, req PauseRequest) (*Lifec
 
 type managedSessionRef struct {
 	TopicID         string
+	TopicKey        string
 	Kind            store.PauseSessionKind
 	TaskID          string
 	AttemptNo       int
@@ -264,6 +264,7 @@ func (m *Manager) listManagedSessions(ctx context.Context, iterationID string) (
 		seen[a.TopicID] = struct{}{}
 		out = append(out, managedSessionRef{
 			TopicID:         a.TopicID,
+			TopicKey:        a.TopicKey,
 			Kind:            store.PauseSessionExecution,
 			TaskID:          a.TaskID,
 			AttemptNo:       a.AttemptNo,
@@ -282,6 +283,7 @@ func (m *Manager) listManagedSessions(ctx context.Context, iterationID string) (
 		seen[v.TopicID] = struct{}{}
 		out = append(out, managedSessionRef{
 			TopicID:        v.TopicID,
+			TopicKey:       v.TopicKey,
 			Kind:           store.PauseSessionVerification,
 			TaskID:         v.TaskID,
 			AttemptNo:      v.AttemptNo,
@@ -300,6 +302,7 @@ func (m *Manager) listManagedSessions(ctx context.Context, iterationID string) (
 		seen[iv.TopicID] = struct{}{}
 		out = append(out, managedSessionRef{
 			TopicID:   iv.TopicID,
+			TopicKey:  iv.TopicKey,
 			Kind:      store.PauseSessionReworkManager,
 			TaskID:    iv.TaskID,
 			AttemptNo: iv.InterventionNo,
@@ -505,6 +508,11 @@ func (m *Manager) pauseOneSession(
 		}, false, nil
 	}
 
+	// Before its turn is stopped: however soon the end of that turn is heard, and whatever happens until the resume, it is
+	// known to be the pause's doing.
+	if err := m.store.OweSessionBrief(ctx, ref.TopicKey); err != nil {
+		return SessionOutcome{}, false, err
+	}
 	pauseOpID := fmt.Sprintf("op-iter-pause:%s:%s", pauseID, ref.TopicID)
 	if m.topics != nil {
 		if _, err := m.topics.ControlTopic(ctx, gatewayplugin.ControlTopicParams{
@@ -764,16 +772,10 @@ func (m *Manager) resumeOneSession(
 
 	// 4. If the interrupted turn is no longer busy and no receipt/verdict was submitted yet,
 	// send a single idempotent continuation prompt into the SAME topic (never opening a new session).
+	// Where that cannot be done now, the session is still owed its brief, and its next reconcile sends it: the stopped turn
+	// is winding down, the permission is gone (sending would put a card up), or everything is paused by the main topic.
 	continued := false
-	needsContinue := m.topics != nil && (!hasLive || !topicRes.Topic.Busy)
-	if needsContinue && !m.allowed(ctx, ps.IterationID) {
-		// Sending without permission would put a card up. The session is told once there is one again.
-		needsContinue = false
-		if err := m.owesBrief(ctx, ps); err != nil {
-			return SessionOutcome{}, resumed, false, err
-		}
-	}
-	if needsContinue {
+	if m.topics != nil && (!hasLive || !topicRes.Topic.Busy && !topicRes.Topic.PausedAll) && m.allowed(ctx, ps.IterationID) {
 		contOpID := fmt.Sprintf("op-iter-continue:%s:%s", ps.PauseID, ps.TopicID)
 		purpose := "work"
 		switch ps.SessionKind {
@@ -783,26 +785,25 @@ func (m *Manager) resumeOneSession(
 			purpose = "plan"
 		}
 		grant := m.store.ResolveIterationGrant(ctx, ps.IterationID, "", "", purpose)
-		if _, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
+		sent, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 			OperationID: contOpID,
 			TopicID:     ps.TopicID,
 			Text:        m.continuePrompt(ctx, ps),
 			GrantID:     grant.GrantID,
 			ScopeID:     grant.ScopeID,
 			Purpose:     grant.Purpose,
-		}); err != nil {
-			if !topicsclient.IsUnsure(err) {
-				return SessionOutcome{}, resumed, false, fmt.Errorf("send resume continuation to %s: %w", ps.TopicID, err)
+		})
+		if err == nil {
+			if err := m.heard(ctx, ps, sent.TurnID); err != nil {
+				return SessionOutcome{}, resumed, true, err
 			}
-			if err := m.owesBrief(ctx, ps); err != nil {
-				return SessionOutcome{}, resumed, false, err
-			}
+			continued = true
+			ps.ContinueOperationID = contOpID
 		}
-		continued = true
-		ps.ContinueOperationID = contOpID
+	}
+	ps.ResumeAction = store.ResumeActionResumed
+	if continued {
 		ps.ResumeAction = store.ResumeActionResumedAndContinued
-	} else {
-		ps.ResumeAction = store.ResumeActionResumed
 	}
 
 	if _, err := m.store.UpsertPauseSession(ctx, ps); err != nil {
@@ -841,15 +842,37 @@ func (m *Manager) isLocalSessionTerminalOrSubmitted(ctx context.Context, ps stor
 	}
 }
 
-// owesBrief has the session's next reconcile send its brief: no turn is on record as given to it.
-func (m *Manager) owesBrief(ctx context.Context, ps store.IterationPauseSession) error {
+// heard puts down that the session has its brief again, and the turn it got it in.
+func (m *Manager) heard(ctx context.Context, ps store.IterationPauseSession, turnID string) error {
+	if err := m.store.PaySessionBrief(ctx, m.topicKey(ctx, ps)); err != nil {
+		return err
+	}
+	var err error
 	switch ps.SessionKind {
 	case store.PauseSessionExecution:
-		return m.store.ForgetAttemptTurn(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo)
+		_, err = m.store.BindAttemptSessionTopic(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo, ps.TopicID, turnID, "", "system:lifecycle")
 	case store.PauseSessionVerification:
-		return m.store.ForgetVerificationTurn(ctx, ps.IterationID, ps.TaskID, ps.VerificationNo)
+		_, err = m.store.BindVerificationTopic(ctx, ps.IterationID, ps.TaskID, ps.VerificationNo, ps.TopicID, turnID, "", "system:lifecycle")
 	}
-	return nil
+	return err
+}
+
+func (m *Manager) topicKey(ctx context.Context, ps store.IterationPauseSession) string {
+	switch ps.SessionKind {
+	case store.PauseSessionVerification:
+		if run, err := m.store.GetVerificationRun(ctx, ps.IterationID, ps.TaskID, ps.VerificationNo); err == nil {
+			return run.TopicKey
+		}
+	case store.PauseSessionReworkManager:
+		if iv, err := m.store.GetReworkIntervention(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo); err == nil {
+			return iv.TopicKey
+		}
+	default:
+		if sess, err := m.store.GetAttemptSession(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo); err == nil {
+			return sess.TopicKey
+		}
+	}
+	return ""
 }
 
 // continuePrompt is what a session hears after an immediate pause. It has the whole brief in it: a session paused in
@@ -862,25 +885,15 @@ func (m *Manager) continuePrompt(ctx context.Context, ps store.IterationPauseSes
 		b.WriteString("\nWorkspace: ")
 		b.WriteString(ps.Cwd)
 	}
-	key := ""
 	switch ps.SessionKind {
 	case store.PauseSessionVerification:
 		b.WriteString("\nWhen verification is complete, submit your verdict using the bound verification tool.")
-		if run, err := m.store.GetVerificationRun(ctx, ps.IterationID, ps.TaskID, ps.VerificationNo); err == nil {
-			key = run.TopicKey
-		}
 	case store.PauseSessionReworkManager:
 		b.WriteString("\nWhen finished, submit your intervention decision using the bound submit_rework_intervention tool.")
-		if iv, err := m.store.GetReworkIntervention(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo); err == nil {
-			key = iv.TopicKey
-		}
 	default:
 		b.WriteString("\nWhen finished, submit your structured result using the bound submit_result tool.")
-		if sess, err := m.store.GetAttemptSession(ctx, ps.IterationID, ps.TaskID, ps.AttemptNo); err == nil {
-			key = sess.TopicKey
-		}
 	}
-	if brief := m.brief(ctx, key); brief != "" {
+	if brief := m.brief(ctx, m.topicKey(ctx, ps)); brief != "" {
 		b.WriteString("\n\nThis is what you were asked to do:\n\n")
 		b.WriteString(brief)
 	}
@@ -1613,7 +1626,7 @@ func (m *Manager) ReconcileStartup(ctx context.Context) (*StartupReconcileReport
 						if _, already := recorded[ref.TopicID]; already {
 							continue
 						}
-						_, _, _ = m.pauseOneSession(ctx, iterID, rec.PauseID, ref, "system:reconcile", "reconciled on startup")
+						_, _, _ = m.pauseOneSession(ctx, rec.PauseID, iterID, ref, "system:reconcile", "reconciled on startup")
 					}
 				}
 			}
