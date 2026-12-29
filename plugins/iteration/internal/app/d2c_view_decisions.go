@@ -110,7 +110,7 @@ func (a *App) listPendingDecisions(ctx context.Context, st *store.Store, filterI
 	items := rows[:0]
 	quiet := st.NowMs() - quietTooLong.Milliseconds()
 	for _, r := range rows {
-		if r.TaskID != "" && r.WaitCode != waitStuck && r.CreatedAt > quiet && (r.Kind == "acceptance" || r.Kind == "blocked") {
+		if r.TaskID != "" && !strings.HasPrefix(r.WaitCode, stuckPrefix) && r.CreatedAt > quiet && (r.Kind == "acceptance" || r.Kind == "blocked") {
 			if settled, err := a.taskSettled(ctx, r.IterationID, r.TaskID); err == nil && !settled {
 				continue
 			}

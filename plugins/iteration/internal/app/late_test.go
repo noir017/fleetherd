@@ -74,23 +74,26 @@ func TestLateNewsIsNotTakenForWhatGoesOnNow(t *testing.T) {
 			l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
 			defer l.end()
 			top := l.until(who)
-			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "") // it forgot to hand anything in
-			ended := l.g.events[len(l.g.events)-1]
-			l.deliver()
-			l.sweep()
-			if top.said != 2 || !top.sum.Busy {
-				l.fail("it was told %d things and busy is %v, want one reminder", top.said, top.sum.Busy)
+			var ended []gatewayplugin.PluginEvent
+			for n := range 2 { // it forgets to hand anything in, twice
+				l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+				ended = append(ended, l.g.events[len(l.g.events)-1])
+				l.deliver()
+				l.sweep()
+				if top.said != n+2 || !top.sum.Busy {
+					l.fail("it was told %d things and busy is %v, want reminder %d", top.said, top.sum.Busy, n+1)
+				}
 			}
 			turn := top.turn.TurnID
 			for range 3 {
 				l.g.tell(gatewayplugin.EventTopicClosed, top.sum.TopicID, map[string]string{"topicId": top.sum.TopicID})
-				l.g.events = append(l.g.events, ended)
+				l.g.events = append(l.g.events, ended...)
 				l.deliver()
 				l.now = l.now.Add(15 * time.Second)
 				l.sweep()
 			}
-			if top.said != 2 || top.turn.TurnID != turn || len(l.running()) != 1 {
-				l.fail("late news: told %d things, in turn %s, %d at work; want 2, %s, 1", top.said, top.turn.TurnID, len(l.running()), turn)
+			if top.said != 3 || top.turn.TurnID != turn || len(l.running()) != 1 {
+				l.fail("late news: told %d things, in turn %s, %d at work; want 3, %s, 1", top.said, top.turn.TurnID, len(l.running()), turn)
 			}
 			if who != "b" { // a task the main agent looks at is listed as such
 				l.wantNobodyAsked()
@@ -98,6 +101,35 @@ func TestLateNewsIsNotTakenForWhatGoesOnNow(t *testing.T) {
 			l.wantDone()
 		})
 	}
+}
+
+// A rework goes on in the session of the attempt before. What is told late about that attempt's turn, or of its closing, is
+// not about the rework.
+func TestLateNewsOfTheAttemptBeforeIsNotOfTheRework(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+	defer l.end()
+	top := l.until("w")
+	l.finish(top, true)
+	old := l.g.events
+	l.g.events = nil
+	l.finishAs(l.until("r"), "reject")
+	again := l.until("w")
+	if again != top || l.tasks()[0].CurrentAttempt != 2 {
+		l.fail("the rework is attempt #%d in %s", l.tasks()[0].CurrentAttempt, again.sum.Key)
+	}
+	said, turn := top.said, top.turn.TurnID
+	for range 3 {
+		l.g.tell(gatewayplugin.EventTopicClosed, top.sum.TopicID, map[string]string{"topicId": top.sum.TopicID})
+		l.g.events = append(l.g.events, old...)
+		l.deliver()
+		l.now = l.now.Add(15 * time.Second)
+		l.sweep()
+	}
+	if top.said != said || top.turn.TurnID != turn || len(l.running()) != 1 {
+		l.fail("told %d things, in turn %s, %d at work; want %d, %s, 1", top.said, top.turn.TurnID, len(l.running()), said, turn)
+	}
+	l.wantNobodyAsked()
+	l.wantDone()
 }
 
 // The plugin is killed right after a reminder has gone out, and the turn it began is over, with nothing handed in, by the
@@ -137,21 +169,23 @@ func TestAReminderSentAsThePluginDiedIsCounted(t *testing.T) {
 	}
 }
 
-// Pausing at once stops the turn. Whenever the plugin comes to hear of that, or if it never does, after the person has
-// let the iteration go on it is the pause that stopped it, not the person, and the work is taken up again.
+// Pausing at once stops the turn. Whenever the plugin comes to hear of that, or if it never does, once the person has let
+// the iteration go on it is the pause that stopped it, not the person, and the work is taken up again.
 func TestATurnStoppedByAPauseIsTakenUpAgain(t *testing.T) {
 	for _, who := range []string{"w", "r"} {
-		for _, how := range []string{"in order", "late", "killed"} {
+		for _, how := range []string{"in order", "late", "winding down", "winding down, plugin killed", "killed in the resume"} {
 			t.Run(who+" "+how, func(t *testing.T) {
 				l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
 				defer l.end()
 				top := l.until(who)
 				l.now = l.now.Add(5 * time.Second)
+				slow := strings.HasPrefix(how, "winding down")
+				l.g.windsDown = slow
 				if err := l.view("ui.iteration.lifecycle.pause-immediate", map[string]any{"iterationId": "it"}); err != nil {
 					t.Fatal(err)
 				}
-				if top.sum.Busy {
-					l.fail("the pause did not stop the turn")
+				if top.sum.Busy != slow {
+					l.fail("busy is %v after the pause", top.sum.Busy)
 				}
 				l.now = l.now.Add(3 * time.Second)
 				told := l.g.events
@@ -159,23 +193,32 @@ func TestATurnStoppedByAPauseIsTakenUpAgain(t *testing.T) {
 					l.deliver()
 				}
 				l.g.events = nil
-				if how == "killed" { // while it lets the sessions go on
+				resume := func() {
+					defer func() { _ = recover() }()
+					_ = l.view("ui.iteration.lifecycle.resume", map[string]any{"iterationId": "it"})
+				}
+				if how == "killed in the resume" {
 					l.g.fault = func(call string, _ bool) error {
 						if call == "send" {
-							l.kill()
-							return context.Canceled
+							panic("killed")
 						}
 						return nil
 					}
-				}
-				_ = l.view("ui.iteration.lifecycle.resume", map[string]any{"iterationId": "it"})
-				if how == "killed" {
+					resume()
 					l.g.fault = func(string, bool) error { return nil }
 					l.now = l.now.Add(3 * time.Second)
 					l.reboot()
 				}
+				resume()
+				l.now = l.now.Add(time.Second)
 				if how == "late" {
 					l.g.events = append(l.g.events, told...)
+				}
+				if slow {
+					l.g.end(top, gatewayplugin.TopicTurnStatusStopped, "", "")
+				}
+				if how == "winding down, plugin killed" {
+					l.reboot()
 				}
 				for range 4 {
 					l.deliver()
@@ -266,7 +309,7 @@ func (l *life) stuck() (store.PendingDecisionRow, time.Duration) {
 		if err != nil {
 			l.t.Fatal(err)
 		}
-		if i := slices.IndexFunc(rows, func(r store.PendingDecisionRow) bool { return r.WaitCode == waitStuck }); i >= 0 {
+		if i := slices.IndexFunc(rows, func(r store.PendingDecisionRow) bool { return strings.HasPrefix(r.WaitCode, stuckPrefix) }); i >= 0 {
 			return rows[i], l.now.Sub(start)
 		}
 		l.now = l.now.Add(15 * time.Second)
@@ -282,7 +325,7 @@ func TestWhatNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	defer l.end()
 	l.gateKeeper().RegisterGate(noEntry("T2"))
 	row, after := l.stuck()
-	if row.TaskID != "T2" || after < 4*time.Minute || after > 5*time.Minute {
+	if row.TaskID != "T2" || row.WaitCode != "waiting_human_stuck_start" || after < 4*time.Minute || after > 5*time.Minute {
 		l.fail("after %s: %+v", after, row)
 	}
 	if got := l.states(); got[0] != "T1 accepted()" || got[2] != "T3 accepted()" {
@@ -304,7 +347,7 @@ func TestAnIterationNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	defer l.end()
 	l.gateKeeper().RegisterGate(noEntry(""))
 	row, after := l.stuck()
-	if row.TaskID != "" || row.IterationID != "it" || !strings.Contains(row.Detail, "no_entry") || after < 4*time.Minute || after > 5*time.Minute {
+	if row.TaskID != "" || row.WaitCode != stuckIteration || row.IterationID != "it" || !strings.Contains(row.Detail, "no_entry") || after < 4*time.Minute || after > 5*time.Minute {
 		l.fail("after %s: %+v", after, row)
 	}
 	l.gateKeeper().UnregisterGate("no_entry")

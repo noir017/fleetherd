@@ -32,8 +32,23 @@ import (
 // It is a net under everything else, not a way to get things done: what lands in it is a defect, and is logged as one.
 const standingPatience = 2 * time.Minute
 
-// waitStuck is the wait_reason of a job the net has put before the person.
-const waitStuck = "waiting_human_stuck"
+// The wait_reasons of what the net has put before the person. They say what it was at; the page has words for each.
+const (
+	stuckPrefix    = "waiting_human_stuck_"
+	stuckIteration = "waiting_human_stuck_iteration"
+)
+
+func stuckAt(t domain.Task) string {
+	switch t.Status {
+	case domain.TaskQueued, domain.TaskReopened:
+		return "waiting_human_stuck_start"
+	case domain.TaskVerifying:
+		return "waiting_human_stuck_review"
+	case domain.TaskPendingAccept:
+		return "waiting_human_stuck_accept"
+	}
+	return "waiting_human_stuck_work"
+}
 
 func init() {
 	registerSweep("w1.standing", OrderSweepDispatch+90, sweepStanding)
@@ -140,7 +155,7 @@ func over(t domain.Task) bool {
 // person returns what the person is asked about a task; "" is the iteration as a whole.
 func (r *round) person(taskID string) (waitsFor, bool) {
 	for _, p := range r.persons {
-		if p.TaskID == taskID && p.Kind != "landing_hold" && p.Kind != "suggestion" && !(taskID == "" && p.WaitCode == waitStuck) {
+		if p.TaskID == taskID && p.Kind != "landing_hold" && p.Kind != "suggestion" && !(taskID == "" && p.WaitCode == stuckIteration) {
 			return waitsFor{Kind: waitPerson, Detail: p.Kind + ": " + p.Summary}, true
 		}
 	}
@@ -549,7 +564,7 @@ func sweepStanding(ctx context.Context, a *App, it domain.Iteration) error {
 		w.mu.Lock()
 		w.raised[key] = store.PendingDecisionRow{
 			ID: "stuck:" + it.ID, Kind: "blocked", IterationID: it.ID, IterationTitle: it.Title, TargetTab: "board",
-			Summary: waitStuck, WaitCode: waitStuck, Detail: strings.TrimSpace(stuck.Detail), CreatedAt: st.NowMs(),
+			Summary: stuckIteration, WaitCode: stuckIteration, Detail: strings.TrimSpace(stuck.Detail), CreatedAt: st.NowMs(),
 		}
 		w.mu.Unlock()
 		a.viewHub().NotifyStoreChange()
@@ -589,7 +604,7 @@ func (a *App) nobodySeesTo(ctx context.Context, st *store.Store, r *round, t dom
 		DecisionNeeded: "Have it done again, or skip it. The other tasks go on.",
 	})
 	_, err = st.UpdateTaskReworkDirective(ctx, r.it.ID, t.ID, store.ReworkStateBlockedHuman, "", "", "", "", string(rep),
-		domain.TaskBlocked, waitStuck, "task.stuck", fmt.Sprintf("evt-stuck:%s:%s:%d", r.it.ID, t.ID, st.NowMs()), "plugin:iteration")
+		domain.TaskBlocked, stuckAt(t), "task.stuck", fmt.Sprintf("evt-stuck:%s:%s:%d", r.it.ID, t.ID, st.NowMs()), "plugin:iteration")
 	return err
 }
 

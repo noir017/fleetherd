@@ -66,6 +66,7 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
     case 'permission':
       return t('dec.oneLine.permission');
     case 'blocked':
+      if (!item.taskId) return t('dec.oneLine.blocked_iteration');
       return t('dec.oneLine.blocked', { task: item.taskTitle || item.taskId || '' });
     case 'grant_reauth':
       return item.summary === 'scope_grant_revoked'
@@ -289,6 +290,13 @@ registerPage({
           `;
 
         case 'blocked':
+          if (!item.taskId) {
+            return ui.html`
+              <button type="button" class="fh-btn fh-btn--primary" @click=${jump}>
+                ${t('dec.action.openIteration')}
+              </button>
+            `;
+          }
           return ui.html`
             <button
               type="button"

@@ -36,6 +36,8 @@ type gate struct {
 	revoked bool
 	paused  bool // everything, by the person
 	closed  map[string]int
+	// windsDown: a turn that is paused goes on for a moment, until end is called.
+	windsDown bool
 	// fault is asked before (after=false) and after each call that changes something.
 	fault func(call string, after bool) error
 }
@@ -183,7 +185,9 @@ func (g *gate) control(t *gateTopic, action, actor string) {
 	switch action {
 	case "pause":
 		t.sum.ControlStatus, t.sum.PausedBy = gatewayplugin.TopicControlStatusPaused, gatewayplugin.TopicControlActor(actor)
-		g.end(t, gatewayplugin.TopicTurnStatusStopped, "", "")
+		if !g.windsDown {
+			g.end(t, gatewayplugin.TopicTurnStatusStopped, "", "")
+		}
 	case "resume":
 		t.sum.ControlStatus, t.sum.PausedBy = gatewayplugin.TopicControlStatusActive, ""
 	case "terminate":
