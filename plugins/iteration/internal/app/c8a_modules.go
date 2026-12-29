@@ -34,17 +34,6 @@ func registerC8aModules(r *Registry, a *App) {
 	r.Register("iteration.workspace.preserve", a.handleWorkspacePreserve)
 	r.Register("iteration.workspace.cleanup", a.handleWorkspaceCleanup)
 	r.Register("iteration.workspace.reconcile", a.handleWorkspaceReconcile)
-	r.RegisterStartup("c8a.workspace.reconcile", OrderStartupReconcile+30, func(ctx context.Context, p *gatewayplugin.Plugin) error {
-		if !p.HasCapability(gatewayplugin.CapabilityWorkspaceFiles) {
-			return nil
-		}
-		mgr, err := a.WorkspaceModeManager()
-		if err != nil {
-			return err
-		}
-		_, err = mgr.Reconcile(ctx)
-		return err
-	})
 }
 
 func mapC8aError(err error) error {

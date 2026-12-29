@@ -377,6 +377,16 @@ func (m *Manager) computeDirectoryDigest(
 	return sha256String(strings.Join(lines, "\n")), len(lines), totalBytes, true, nil
 }
 
+// unavailable tells a workspace that is gone from one nobody could reach just now: only the first is about the artifact.
+func unavailable(err error) (string, string, error) {
+	var rpc *gatewayplugin.RPCError
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &rpc) &&
+		(rpc.Code == gatewayplugin.ErrCodeConnectionClosed || rpc.Code == gatewayplugin.ErrCodeRequestCancelled || rpc.Code == gatewayplugin.ErrCodeRequestTimeout) {
+		return "", "", err
+	}
+	return store.ArtifactStatusMissing, fmt.Sprintf("workspace unavailable: %v", err), nil
+}
+
 func (m *Manager) inspectArtifact(ctx context.Context, art store.TaskArtifact) (string, string, error) {
 	switch art.Kind {
 	case store.ArtifactKindLink:
@@ -393,7 +403,7 @@ func (m *Manager) inspectArtifact(ctx context.Context, art store.TaskArtifact) (
 	case store.ArtifactKindFile:
 		opened, cleanup, err := m.openWorkspace(ctx, art.Host, art.WorkspaceRoot)
 		if err != nil {
-			return store.ArtifactStatusMissing, fmt.Sprintf("workspace unavailable: %v", err), nil
+			return unavailable(err)
 		}
 		defer cleanup()
 		st, err := m.ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{
@@ -416,7 +426,7 @@ func (m *Manager) inspectArtifact(ctx context.Context, art store.TaskArtifact) (
 	case store.ArtifactKindDirectory:
 		opened, cleanup, err := m.openWorkspace(ctx, art.Host, art.WorkspaceRoot)
 		if err != nil {
-			return store.ArtifactStatusMissing, fmt.Sprintf("workspace unavailable: %v", err), nil
+			return unavailable(err)
 		}
 		defer cleanup()
 		digest, _, _, exists, err := m.computeDirectoryDigest(ctx, opened, art.RelPath)
@@ -434,7 +444,7 @@ func (m *Manager) inspectArtifact(ctx context.Context, art store.TaskArtifact) (
 	case store.ArtifactKindGitCommit:
 		opened, cleanup, err := m.openWorkspace(ctx, art.Host, art.WorkspaceRoot)
 		if err != nil {
-			return store.ArtifactStatusMissing, fmt.Sprintf("workspace unavailable: %v", err), nil
+			return unavailable(err)
 		}
 		defer cleanup()
 		res, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -26,6 +27,7 @@ type realWorkspaceClient struct {
 	mu      sync.Mutex
 	nextRef int
 	handles map[string]string
+	onGit   func(gatewayplugin.WorkspaceGitParams)
 }
 
 func newRealWorkspaceClient() *realWorkspaceClient {
@@ -96,6 +98,12 @@ func (c *realWorkspaceClient) Git(ctx context.Context, params gatewayplugin.Work
 	root, err := c.rootOf(params.WorkspaceRef)
 	if err != nil {
 		return gatewayplugin.WorkspaceGitResult{}, err
+	}
+	c.mu.Lock()
+	onGit := c.onGit
+	c.mu.Unlock()
+	if onGit != nil {
+		onGit(params)
 	}
 	cwd := root
 	if params.Cwd != "" && params.Cwd != "." {
@@ -694,5 +702,72 @@ func TestLandingReworkAttemptReusesAttempt1WorktreeAndReclaimsIt(t *testing.T) {
 	}
 	if wtAfter.Status != store.WorktreeStatusReclaimed {
 		t.Fatalf("expected attempt 1 worktree reclaimed after attempt 2 landed, got %s", wtAfter.Status)
+	}
+}
+
+// What is looked at before a merge is the task's own worktree: one that waits for its turn has that behind it already.
+func TestLandingChecksItsOwnWorktreeWhileAnotherLands(t *testing.T) {
+	ctx := context.Background()
+	for _, forbidDrift := range []bool{false, true} {
+		t.Run(fmt.Sprintf("forbidDrift=%v", forbidDrift), func(t *testing.T) {
+			repo, st, ws, wtMgr, gitMgr := setupTestRepoAndStore(t)
+			landing, goOn := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			mgr := NewManager(Dependencies{Store: st, Workspace: ws, GitRecord: gitMgr, Worktree: wtMgr,
+				BeforeAdvance: func(_ context.Context, run store.LandingRun) error {
+					once.Do(func() { close(landing); <-goOn })
+					return nil
+				}})
+			if _, err := mgr.SetConfig(ctx, Config{IterationID: "iter-1", Host: "local", RepoRoot: repo, TargetRef: "main"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := gitMgr.SetScopePolicy(ctx, gitrecord.ScopePolicy{IterationID: "iter-1", ForbidBaselineDrift: forbidDrift}); err != nil {
+				t.Fatal(err)
+			}
+			createTaskWithCommit(t, st, wtMgr, repo, "T1", "t1.txt", "one\n")
+			wt2 := createTaskWithCommit(t, st, wtMgr, repo, "T2", "t2.txt", "two\n")
+			land := func(id string) (chan LandResult, chan error) {
+				res, errs := make(chan LandResult, 1), make(chan error, 1)
+				go func() {
+					r, err := mgr.Land(ctx, LandInput{IterationID: "iter-1", TaskID: id, AttemptNo: 1})
+					res <- r
+					errs <- err
+				}()
+				return res, errs
+			}
+			res1, err1 := land("T1")
+			<-landing
+			looked := make(chan struct{})
+			var lookedOnce sync.Once
+			ws.mu.Lock()
+			ws.onGit = func(p gatewayplugin.WorkspaceGitParams) {
+				if p.Cwd == wt2.WorktreeRel && p.Args[0] == "status" {
+					lookedOnce.Do(func() { close(looked) })
+				}
+			}
+			ws.mu.Unlock()
+			res2, err2 := land("T2")
+			if !forbidDrift {
+				select {
+				case <-looked:
+				case <-time.After(20 * time.Second):
+					t.Fatal("T2 was not looked at while T1 was landing")
+				}
+			}
+			close(goOn)
+			if r, err := <-res1, <-err1; err != nil || !r.Landed {
+				t.Fatalf("T1: %+v %v", r, err)
+			}
+			r, err := <-res2, <-err2
+			if err != nil {
+				t.Fatal(err)
+			}
+			if forbidDrift && (r.Landed || !strings.Contains(r.Detail, "baseline")) {
+				t.Fatalf("T1 moved the branch while T2 waited, and T2 landed on it all the same: %+v", r)
+			}
+			if !forbidDrift && !r.Landed {
+				t.Fatalf("T2: %+v", r)
+			}
+		})
 	}
 }

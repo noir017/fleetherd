@@ -174,3 +174,34 @@ func scanWorktree(sc rowScanner) (TaskWorktree, error) {
 	}
 	return wt, nil
 }
+
+// ListReclaimableWorktrees returns the worktrees, of any iteration, whose task has been landed and accepted since.
+func (s *Store) ListReclaimableWorktrees(ctx context.Context) ([]TaskWorktree, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT w.id, w.iteration_id, w.task_id, w.attempt_no, w.host, w.repo_root,
+		       w.worktree_rel, w.worktree_abs, w.branch, w.base_ref, w.base_commit,
+		       w.status, w.created_at, w.updated_at, w.reclaimed_at
+		FROM task_worktrees w
+		JOIN tasks t ON t.iteration_id = w.iteration_id AND t.id = w.task_id AND t.status = 'accepted'
+		LEFT JOIN landing_configs c ON c.iteration_id = w.iteration_id
+		WHERE w.status = ? AND COALESCE(c.reclaim_task_worktree, 1) = 1
+		  AND EXISTS (
+		    SELECT 1 FROM landing_runs l
+		    WHERE l.iteration_id = w.iteration_id AND l.task_id = w.task_id AND l.state = 'landed' AND l.attempt_no >= w.attempt_no
+		  )
+		ORDER BY w.created_at ASC, w.id ASC
+	`, WorktreeStatusActive)
+	if err != nil {
+		return nil, fmt.Errorf("list reclaimable worktrees: %w", err)
+	}
+	defer rows.Close()
+	var out []TaskWorktree
+	for rows.Next() {
+		wt, err := scanWorktree(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, wt)
+	}
+	return out, rows.Err()
+}

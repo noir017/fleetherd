@@ -18,6 +18,8 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/handoff"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/session"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
@@ -25,13 +27,16 @@ import (
 
 // Dependencies wires optional and required collaborators into Manager.
 type Dependencies struct {
-	Store      *store.Store
-	Topics     topicsclient.Client
-	Handoff    *handoff.Manager
-	Memory     *itermemory.Manager
-	Artifacts  *artifacts.Manager
-	Worktree   *worktree.Manager
-	Workspace  WorkspacePreparer
+	Store     *store.Store
+	Topics    topicsclient.Client
+	Handoff   *handoff.Manager
+	Memory    *itermemory.Manager
+	Artifacts *artifacts.Manager
+	Worktree  *worktree.Manager
+	Workspace WorkspacePreparer
+	Sessions  *session.Opener
+	// OnOpened is told of every session that has just been opened, before its agent can have got far.
+	OnOpened   func(ctx context.Context, iterationID string)
 	OnFinished func(ctx context.Context, ev AttemptFinishedEvent)
 }
 
@@ -45,14 +50,38 @@ type Manager struct {
 	artifacts  *artifacts.Manager
 	worktree   *worktree.Manager
 	workspace  WorkspacePreparer
+	sessions   *session.Opener
+	onOpened   func(ctx context.Context, iterationID string)
 	onFinished func(ctx context.Context, ev AttemptFinishedEvent)
 
-	// mu serializes per-topic event/receipt/reconcile mutations inside this plugin process.
-	mu sync.Mutex
+	// locks serializes what happens to one task: its receipts, its topic's events, reconciling it.
+	locks keylock.Locks
+
+	pendingMu sync.Mutex
+	pending   []AttemptFinishedEvent
+}
+
+func (m *Manager) lockTask(iterationID, taskID string) func() {
+	return m.locks.Lock(iterationID + "/" + taskID)
+}
+
+// lockTopic locks the task the topic works for. A topic that belongs to no attempt needs no lock.
+func (m *Manager) lockTopic(ctx context.Context, topicID string) func() {
+	sess, err := m.store.GetAttemptSessionByTopicID(ctx, strings.TrimSpace(topicID))
+	if err != nil {
+		return func() {}
+	}
+	return m.lockTask(sess.IterationID, sess.TaskID)
 }
 
 func NewManager(deps Dependencies) *Manager {
+	sessions := deps.Sessions
+	if sessions == nil {
+		sessions = session.NewOpener(deps.Store, deps.Topics, nil)
+	}
 	return &Manager{
+		sessions:   sessions,
+		onOpened:   deps.OnOpened,
 		store:      deps.Store,
 		topics:     deps.Topics,
 		handoff:    deps.Handoff,
@@ -69,13 +98,20 @@ func TopicKeyForAttempt(iterationID, taskID string, attemptNo int) string {
 	return fmt.Sprintf("iter:%s:task:%s:a%d", iterationID, taskID, attemptNo)
 }
 
-// StartAttempt opens an isolated work session for one task attempt and dispatches its assembled brief.
+// StartAttempt opens an isolated work session for one task attempt and dispatches its assembled brief. When the gateway
+// goes away in the middle, the session is returned as `opening`, and Reconcile finishes it. When the attempt cannot be
+// started, the session is returned as `failed`: what follows is the same as for one that failed later on.
 func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*StartAttemptResult, error) {
 	if m.topics == nil {
 		return nil, ErrTopicsUnavailable
 	}
 	if strings.TrimSpace(req.IterationID) == "" || strings.TrimSpace(req.TaskID) == "" || strings.TrimSpace(req.AgentID) == "" {
 		return nil, fmt.Errorf("%w: iterationId, taskId, and agentId are required", ErrInvalidInput)
+	}
+	// Held while the session opens: until it is bound, neither a reconcile nor its own agent can make sense of it.
+	defer m.lockTask(req.IterationID, req.TaskID)()
+	if !m.sessions.Allowed(ctx, req.IterationID) {
+		return nil, session.ErrNotAuthorized
 	}
 	it, err := m.store.GetIteration(ctx, req.IterationID)
 	if err != nil {
@@ -150,6 +186,54 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		}
 	}
 
+	res, err := m.startAttemptLocked(ctx, req, it, task, attempt, host, purpose, maxReminders, actor)
+	if err != nil {
+		// Cut off is not failed: with its context gone nothing is written, and the same operation id takes it up again.
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		sess, fErr := m.failStartLocked(ctx, req, attempt, host, maxReminders, err)
+		if fErr != nil {
+			return nil, errors.Join(err, fErr)
+		}
+		return &StartAttemptResult{Session: sess}, nil
+	}
+	return res, nil
+}
+
+// failStartLocked writes down an attempt that ended before it had a session.
+func (m *Manager) failStartLocked(ctx context.Context, req StartAttemptRequest, attempt domain.TaskAttempt, host string, maxReminders int, startErr error) (store.AttemptSession, error) {
+	sess, _, err := m.store.CreateAttemptSession(ctx, store.AttemptSession{
+		IterationID:     req.IterationID,
+		TaskID:          req.TaskID,
+		AttemptNo:       attempt.AttemptNo,
+		TopicKey:        TopicKeyForAttempt(req.IterationID, req.TaskID, attempt.AttemptNo),
+		AgentID:         attempt.AgentID,
+		Model:           attempt.Model,
+		Thinking:        attempt.Thinking,
+		Host:            host,
+		OpenOperationID: openOperationID(req.IterationID, req.TaskID, attempt.AttemptNo),
+		State:           store.SessionStateOpening,
+		MaxReminders:    maxReminders,
+	})
+	if err != nil {
+		return sess, err
+	}
+	// OnFinished is not told: whoever asked for the start may hold locks, and sees it in the result.
+	sess, _, err = m.store.FinishAttemptSession(
+		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, store.SessionStateFailed, domain.AttemptFailed, "start_failed", startErr.Error(),
+		fmt.Sprintf("evt-start-failed:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo), "plugin:iteration",
+	)
+	return sess, err
+}
+
+func openOperationID(iterationID, taskID string, attemptNo int) string {
+	return fmt.Sprintf("iter-open:%s:%s:a%d", iterationID, taskID, attemptNo)
+}
+
+func (m *Manager) startAttemptLocked(
+	ctx context.Context, req StartAttemptRequest, it domain.Iteration, task domain.Task, attempt domain.TaskAttempt, host, purpose string, maxReminders int, actor string,
+) (*StartAttemptResult, error) {
 	cwd := strings.TrimSpace(req.Cwd)
 	worktreeRel := ""
 	workspaceNotice := ""
@@ -252,7 +336,7 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 	})
 
 	topicKey := TopicKeyForAttempt(req.IterationID, req.TaskID, attempt.AttemptNo)
-	openOpID := fmt.Sprintf("iter-open:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo)
+	openOpID := openOperationID(req.IterationID, req.TaskID, attempt.AttemptNo)
 
 	// Write-ahead intent so a crash between topics.open and BindAttemptSessionTopic recovers cleanly without re-opening.
 	sess, existed, err := m.store.CreateAttemptSession(ctx, store.AttemptSession{
@@ -290,28 +374,14 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		}, nil
 	}
 
-	if reuseID := strings.TrimSpace(req.ReuseTopicID); reuseID != "" {
-		if reused, ok := m.tryReuseWorkerTopic(ctx, reuseID, req, attempt, brief, purpose, actor); ok {
-			return &StartAttemptResult{
-				Session:         reused,
-				Replayed:        false,
-				ReusedSession:   true,
-				PromptTruncated: brief.Truncated,
-				PromptRunes:     brief.Runes,
-				WorktreePath:    worktreeRel,
-			}, nil
-		}
-	}
-
-	title := fmt.Sprintf("[%s] %s (#%d)", task.ID, task.Title, attempt.AttemptNo)
-	opened, openErr := m.topics.OpenWorkSession(ctx, gatewayplugin.OpenWorkSessionParams{
-		OperationID:   openOpID,
+	params := gatewayplugin.OpenWorkSessionParams{
+		OperationID:   sess.OpenOperationID,
 		Key:           topicKey,
 		AgentID:       attempt.AgentID,
 		ParentTopicID: strings.TrimSpace(req.ParentTopicID),
 		Platform:      strings.TrimSpace(req.Platform),
 		Channel:       strings.TrimSpace(req.Channel),
-		Title:         title,
+		Title:         fmt.Sprintf("[%s] %s (#%d)", task.ID, task.Title, attempt.AttemptNo),
 		Cwd:           cwd,
 		Model:         attempt.Model,
 		Effort:        attempt.Thinking,
@@ -321,38 +391,52 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		Purpose:       purpose,
 		Host:          host,
 		Tools:         []string{SubmitResultToolName},
-	})
-	if openErr != nil {
-		_, _, _ = m.store.FinishAttemptSession(
-			ctx,
-			req.IterationID, req.TaskID, attempt.AttemptNo,
-			store.SessionStateFailed, domain.AttemptFailed,
-			"open_failed", openErr.Error(),
-			fmt.Sprintf("evt-open-fail:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
-			actor,
-		)
-		return nil, fmt.Errorf("open work session: %w", openErr)
 	}
-
-	turnID := extractTurnID(opened.Turn)
-	bound, bindErr := m.store.BindAttemptSessionTopic(
-		ctx,
-		req.IterationID, req.TaskID, attempt.AttemptNo,
-		opened.Topic.TopicID, turnID,
-		fmt.Sprintf("evt-open:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
-		actor,
-	)
-	if bindErr != nil {
-		return nil, bindErr
-	}
-
-	return &StartAttemptResult{
-		Session:         bound,
-		Replayed:        !opened.Created,
+	out := &StartAttemptResult{
+		Session:         sess,
 		PromptTruncated: brief.Truncated,
 		PromptRunes:     brief.Runes,
 		WorktreePath:    worktreeRel,
-	}, nil
+	}
+	if reuseID := strings.TrimSpace(req.ReuseTopicID); reuseID != "" {
+		reused, ok, err := m.tryReuseWorkerTopic(ctx, reuseID, req, attempt, params, actor)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out.Session, out.ReusedSession = reused, true
+			return out, nil
+		}
+	}
+
+	opened, openErr := m.sessions.Open(ctx, req.IterationID, params)
+	if errors.Is(openErr, session.ErrUnsure) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return out, nil // still `opening`
+	}
+	if openErr != nil {
+		return nil, fmt.Errorf("open work session: %w", openErr)
+	}
+	bound, err := m.bindOpened(ctx, sess, opened, actor)
+	if err != nil {
+		return nil, err
+	}
+	out.Session, out.Replayed = bound, !opened.Created
+	return out, nil
+}
+
+func (m *Manager) bindOpened(ctx context.Context, sess store.AttemptSession, opened session.Opened, actor string) (store.AttemptSession, error) {
+	bound, err := m.store.BindAttemptSessionTopic(
+		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, opened.TopicID, opened.TurnID,
+		fmt.Sprintf("evt-open:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo), actor,
+	)
+	if err != nil || m.onOpened == nil {
+		return bound, err
+	}
+	m.onOpened(ctx, sess.IterationID)
+	return m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
 }
 
 // HandleSubmitResult processes the bound `submit_result` session action using gateway-verified identity.
@@ -361,10 +445,9 @@ func (m *Manager) HandleSubmitResult(
 	rawParams json.RawMessage,
 	sessionCtx gatewayplugin.SessionActionContext,
 ) (*SubmitResultResponse, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	defer m.flushFinished(ctx)
 	topicID := strings.TrimSpace(sessionCtx.Conversation)
+	defer m.lockTopic(ctx, topicID)()
 	if topicID == "" {
 		return nil, ErrSessionNotBound
 	}
@@ -532,9 +615,7 @@ func (m *Manager) HandleSubmitResult(
 
 // HandleTopicEvent correlates gateway.topics lifecycle events with the matching task attempt.
 func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	defer m.flushFinished(ctx)
 	if ev.Source != "" && ev.Source != gatewayplugin.EventSourceGatewayTopics {
 		return nil
 	}
@@ -549,6 +630,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleTurnEndedLocked(ctx, topicID, turn)
 
 	case gatewayplugin.EventTopicControlChanged:
@@ -566,6 +648,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleControlChangedLocked(ctx, topicID, payload.ControlStatus, payload.Actor, payload.Reason)
 
 	case gatewayplugin.EventTopicClosed:
@@ -577,6 +660,7 @@ func (m *Manager) HandleTopicEvent(ctx context.Context, ev gatewayplugin.PluginE
 		if topicID == "" {
 			topicID = ev.Object
 		}
+		defer m.lockTopic(ctx, topicID)()
 		return m.handleTopicClosedLocked(ctx, topicID)
 
 	default:
@@ -652,12 +736,19 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return m.handleMissingReceiptLocked(ctx, sess, turn.TurnID)
 
 	case gatewayplugin.TopicTurnStatusFailed:
+		if strings.TrimSpace(turn.FailureReason) == "restart" {
+			return m.redeliverLocked(ctx, sess, cutOffNote)
+		}
 		errMsg := strings.TrimSpace(turn.Error)
 		if errMsg == "" {
 			errMsg = strings.TrimSpace(turn.FailureReason)
 		}
 		if errMsg == "" {
 			errMsg = "work session turn failed"
+		}
+		// Written first: whoever decides what comes next reads it from the session, perhaps after a restart.
+		if fErr := m.store.SetAttemptTurnFailure(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, strings.TrimSpace(turn.FailureReason)); fErr != nil {
+			return fErr
 		}
 		updated, changed, fErr := m.store.FinishAttemptSession(
 			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
@@ -686,6 +777,10 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		return nil
 
 	case gatewayplugin.TopicTurnStatusStopped:
+		// Stopped by the pause of the whole iteration, which may be heard of before the pause is on record here.
+		if it, iErr := m.store.GetIteration(ctx, sess.IterationID); iErr != nil || it.Status == domain.IterationPausedImmediate {
+			return iErr
+		}
 		updated, changed, fErr := m.store.FinishAttemptSession(
 			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
 			store.SessionStateStopped, domain.AttemptCancelled,
@@ -755,7 +850,18 @@ func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.Att
 		"Reminder %d/%d: your turn ended without submitting a result receipt. Please call `%s` with `summary` and optional `artifactsJson` now so this task attempt can be recorded.",
 		nextReminder, sess.MaxReminders, ExposedSubmitResultToolName,
 	)
-	grant := m.store.ResolveIterationGrant(ctx, sess.IterationID, sess.GrantID, sess.ScopeID, sess.Purpose)
+	// The last one has the whole brief with it, for a session that no longer knows what it was asked.
+	if brief := m.sessions.Brief(ctx, sess.TopicKey); nextReminder == sess.MaxReminders && brief != "" {
+		reminderText += "\n\nThis is what you were asked to do:\n\n" + brief
+	}
+	if !m.sessions.Allowed(ctx, sess.IterationID) {
+		return nil // Reconcile finds the turn that ended once the permission is back
+	}
+	// The permission of now, which may not be the one the session was opened under.
+	grant := m.store.ResolveIterationGrant(ctx, sess.IterationID, "", sess.ScopeID, sess.Purpose)
+	if grant.GrantID == "" {
+		grant.GrantID, grant.ScopeID = sess.GrantID, sess.ScopeID
+	}
 	if grant.Purpose == "" {
 		grant.Purpose = "work"
 	}
@@ -876,11 +982,9 @@ func (m *Manager) handleTopicClosedLocked(ctx context.Context, topicID string) e
 }
 
 // Reconcile inspects all non-terminal attempt sessions against the live gateway after a plugin or gateway restart.
-// It never re-opens or re-dispatches an already created session.
+// A session that never came to be is opened; one that is there is never opened a second time.
 func (m *Manager) Reconcile(ctx context.Context) (*ReconcileReport, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	defer m.flushFinished(ctx)
 	if m.topics == nil {
 		return nil, ErrTopicsUnavailable
 	}
@@ -891,63 +995,79 @@ func (m *Manager) Reconcile(ctx context.Context) (*ReconcileReport, error) {
 	report := &ReconcileReport{}
 	for _, sess := range active {
 		report.Checked++
-		if err := m.reconcileOneLocked(ctx, sess, report); err != nil {
+		unlock := m.lockTask(sess.IterationID, sess.TaskID)
+		// It may have been opened, or have ended, while this waited for the lock.
+		cur, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
+		if err == nil && !cur.State.IsTerminal() {
+			err = m.reconcileOneLocked(ctx, cur, report)
+		}
+		if err != nil {
 			report.Errors++
 		}
+		unlock()
 	}
 	return report, nil
 }
 
-func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSession, report *ReconcileReport) error {
-	var topicRes gatewayplugin.GetTopicResult
-	var err error
-	if sess.TopicID == "" {
-		topicRes, err = m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{Key: sess.TopicKey})
+// ReconcileIteration does the same for one iteration while the plugin runs. A session that is only just being opened is
+// left to whoever opens it.
+func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) error {
+	defer m.flushFinished(ctx)
+	if m.topics == nil {
+		return nil
+	}
+	active, err := m.store.ListActiveAttemptSessions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sess := range active {
+		if sess.IterationID != iterationID || sess.TopicID == "" {
+			continue
+		}
+		unlock := m.lockTask(sess.IterationID, sess.TaskID)
+		cur, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
+		if err == nil && !cur.State.IsTerminal() {
+			err = m.reconcileOneLocked(ctx, cur, &ReconcileReport{})
+		}
+		unlock()
 		if err != nil {
-			// Ambiguous crash before topic creation: mark failed rather than blindly re-opening.
-			updated, changed, fErr := m.store.FinishAttemptSession(
-				ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
-				store.SessionStateFailed, domain.AttemptFailed,
-				"open_interrupted", "plugin restarted before work session topic was confirmed",
-				fmt.Sprintf("evt-reconcile-open-lost:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
-				"plugin:iteration",
-			)
-			if fErr != nil {
-				return fErr
-			}
-			if changed {
-				report.Finished++
-				m.notifyFinished(ctx, AttemptFinishedEvent{
-					IterationID:   updated.IterationID,
-					TaskID:        updated.TaskID,
-					AttemptNo:     updated.AttemptNo,
-					AgentID:       updated.AgentID,
-					State:         updated.State,
-					OutcomeReason: updated.OutcomeReason,
-					ErrorMessage:  "plugin restarted before work session topic was confirmed",
-				})
-			}
+			errs = append(errs, fmt.Errorf("session of %s/%s: %w", sess.IterationID, sess.TaskID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSession, report *ReconcileReport) error {
+	it, err := m.store.GetIteration(ctx, sess.IterationID)
+	if err != nil {
+		return err
+	}
+	running := it.Status == domain.IterationRunning
+	if sess.TopicID == "" {
+		if !running {
+			report.PausedOrTakenOver++
 			return nil
 		}
-		latestTurnID := ""
-		if topicRes.LatestTurn != nil {
-			latestTurnID = topicRes.LatestTurn.TurnID
+		opened, err := m.sessions.Settle(ctx, sess.TopicKey)
+		switch {
+		case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
+			report.StillRunning++
+			return nil
+		case err != nil:
+			return m.failLocked(ctx, sess, "open_failed", err.Error(), report)
 		}
-		sess, err = m.store.BindAttemptSessionTopic(
-			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
-			topicRes.Topic.TopicID, latestTurnID,
-			fmt.Sprintf("evt-reattach:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
-			"plugin:iteration",
-		)
-		if err != nil {
+		if sess, err = m.bindOpened(ctx, sess, opened, "plugin:iteration"); err != nil {
 			return err
 		}
 		report.Reattached++
-	} else {
-		topicRes, err = m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID})
-		if err != nil {
-			return err
-		}
+	}
+	topicRes, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: sess.TopicID})
+	if topicsclient.IsNoSuchTopic(err) {
+		return m.failLocked(ctx, sess, "session_lost", "the work session is gone from the gateway", report)
+	}
+	if err != nil {
+		return err
 	}
 
 	ctrl := topicRes.Topic.ControlStatus
@@ -979,27 +1099,25 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 		return nil
 	}
 
-	var turn gatewayplugin.TopicTurnRecord
-	if topicRes.LatestTurn != nil {
-		turn = *topicRes.LatestTurn
-	} else if sess.LastTurnID != "" {
-		if it, iErr := m.store.GetIteration(ctx, sess.IterationID); iErr == nil && it.Status != domain.IterationRunning {
-			report.PausedOrTakenOver++
-			return nil
+	if !running {
+		report.PausedOrTakenOver++
+		return nil
+	}
+	turn := topicRes.LatestTurn
+	heard, err := m.heardLocked(ctx, sess, turn)
+	if err != nil {
+		return err
+	}
+	if !heard {
+		if err := m.redeliverLocked(ctx, sess, cutOffNote); err != nil {
+			return err
 		}
-		turn = gatewayplugin.TopicTurnRecord{
-			TurnID:  sess.LastTurnID + ":restarted",
-			TopicID: sess.TopicID,
-			AgentID: sess.AgentID,
-			Status:  gatewayplugin.TopicTurnStatusDone,
-		}
-	} else {
-		report.StillRunning++
+		report.Reminded++
 		return nil
 	}
 
 	beforeReminders := sess.ReminderCount
-	if err := m.handleTurnEndedLocked(ctx, sess.TopicID, turn); err != nil {
+	if err := m.handleTurnEndedLocked(ctx, sess.TopicID, *turn); err != nil {
 		return err
 	}
 	after, err := m.store.GetAttemptSession(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo)
@@ -1013,6 +1131,58 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	} else {
 		report.StillRunning++
 	}
+	return nil
+}
+
+const cutOffNote = "The gateway was restarted and cut this session off, or this never reached you. " +
+	"Below is the whole task again. Look at the working directory first: keep what is already done, and go on from there. " +
+	"A permission you were waiting for has to be asked for again."
+
+// heardLocked reports whether turn is one this session was given and the gateway saw the end of. The gateway keeps turns
+// in memory: after it was restarted it knows none, or only the last reply in its history.
+func (m *Manager) heardLocked(ctx context.Context, sess store.AttemptSession, turn *gatewayplugin.TopicTurnRecord) (bool, error) {
+	if turn == nil || sess.LastTurnID == "" || strings.HasPrefix(turn.TurnID, "history-") {
+		return false, nil
+	}
+	prior, err := m.store.IsTurnFromPriorAttempt(ctx, sess.TopicID, sess.AttemptNo, turn.TurnID)
+	return !prior, err
+}
+
+// redeliverLocked gives an idle session its whole brief again. It is not a reminder: the agent has done nothing wrong.
+func (m *Manager) redeliverLocked(ctx context.Context, sess store.AttemptSession, why string) error {
+	turnID, err := m.sessions.Redeliver(ctx, sess.TopicKey, sess.TopicID, why)
+	switch {
+	case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
+		return nil // looked at again by the next Reconcile
+	case errors.Is(err, session.ErrTooOften), errors.Is(err, domain.ErrNotFound):
+		return m.failLocked(ctx, sess, "turn_failed", err.Error(), &ReconcileReport{})
+	case err != nil:
+		return fmt.Errorf("send the brief again: %w", err)
+	}
+	_, err = m.store.BindAttemptSessionTopic(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, sess.TopicID, turnID, "", "plugin:iteration")
+	return err
+}
+
+func (m *Manager) failLocked(ctx context.Context, sess store.AttemptSession, outcome, errMsg string, report *ReconcileReport) error {
+	updated, changed, err := m.store.FinishAttemptSession(
+		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
+		store.SessionStateFailed, domain.AttemptFailed, outcome, errMsg,
+		fmt.Sprintf("evt-%s:%s:%s:a%d", outcome, sess.IterationID, sess.TaskID, sess.AttemptNo), "plugin:iteration",
+	)
+	if err != nil || !changed {
+		return err
+	}
+	report.Finished++
+	m.notifyFinished(ctx, AttemptFinishedEvent{
+		IterationID:   updated.IterationID,
+		TaskID:        updated.TaskID,
+		AttemptNo:     updated.AttemptNo,
+		TopicID:       updated.TopicID,
+		AgentID:       updated.AgentID,
+		State:         updated.State,
+		OutcomeReason: updated.OutcomeReason,
+		ErrorMessage:  errMsg,
+	})
 	return nil
 }
 
@@ -1042,8 +1212,22 @@ func (m *Manager) revokeBoundToolsBestEffort(ctx context.Context, sess store.Att
 	})
 }
 
-func (m *Manager) notifyFinished(ctx context.Context, ev AttemptFinishedEvent) {
-	if m.onFinished != nil {
+func (m *Manager) notifyFinished(_ context.Context, ev AttemptFinishedEvent) {
+	if m.onFinished == nil {
+		return
+	}
+	m.pendingMu.Lock()
+	m.pending = append(m.pending, ev)
+	m.pendingMu.Unlock()
+}
+
+// flushFinished tells what finished once the task's lock is gone.
+func (m *Manager) flushFinished(ctx context.Context) {
+	m.pendingMu.Lock()
+	events := m.pending
+	m.pending = nil
+	m.pendingMu.Unlock()
+	for _, ev := range events {
 		m.onFinished(ctx, ev)
 	}
 }
@@ -1114,19 +1298,6 @@ func receiptFingerprint(status, summary, errMsg string, arts []SubmitArtifactInp
 	return hex.EncodeToString(sum[:])
 }
 
-func extractTurnID(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var obj struct {
-		TurnID string `json:"turnId"`
-	}
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(obj.TurnID)
-}
-
 func receiptStatusOf(state store.AttemptSessionState) string {
 	if state == store.SessionStateFailed {
 		return "failed"
@@ -1134,37 +1305,46 @@ func receiptStatusOf(state store.AttemptSessionState) string {
 	return "succeeded"
 }
 
+// tryReuseWorkerTopic goes on in the session of an earlier attempt when it is still usable. ok is false when a new one
+// has to be opened.
 func (m *Manager) tryReuseWorkerTopic(
 	ctx context.Context,
 	topicID string,
 	req StartAttemptRequest,
 	attempt domain.TaskAttempt,
-	brief BuiltPrompt,
-	purpose, actor string,
-) (store.AttemptSession, bool) {
+	params gatewayplugin.OpenWorkSessionParams,
+	actor string,
+) (sess store.AttemptSession, ok bool, err error) {
 	got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: topicID})
-	if err != nil || strings.TrimSpace(got.Topic.TopicID) == "" {
-		return store.AttemptSession{}, false
-	}
-	if strings.TrimSpace(got.Topic.AgentID) != attempt.AgentID {
-		return store.AttemptSession{}, false
-	}
-	if got.Topic.PausedAll {
-		return store.AttemptSession{}, false
-	}
-	if got.Topic.ControlStatus != "" && got.Topic.ControlStatus != gatewayplugin.TopicControlStatusActive {
-		return store.AttemptSession{}, false
+	if err != nil || strings.TrimSpace(got.Topic.TopicID) == "" ||
+		strings.TrimSpace(got.Topic.AgentID) != attempt.AgentID ||
+		got.Topic.PausedAll ||
+		// A session stays in the directory it was started in.
+		got.Topic.Cwd != "" && params.Cwd != "" && path.Clean(got.Topic.Cwd) != path.Clean(params.Cwd) ||
+		got.Topic.ControlStatus != "" && got.Topic.ControlStatus != gatewayplugin.TopicControlStatusActive {
+		return store.AttemptSession{}, false, ctx.Err()
 	}
 	if _, err := m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
 		OperationID: fmt.Sprintf("iter-rework-tools:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
 		TopicID:     topicID,
 		Tools:       []string{SubmitResultToolName},
 	}); err != nil {
-		return store.AttemptSession{}, false
+		return store.AttemptSession{}, false, ctx.Err()
 	}
 	text := strings.TrimSpace(req.ExtraBrief)
 	if text == "" {
-		text = brief.Text
+		text = params.Prompt
+	}
+	// Bound before it is sent: a session that is ours and idle gets its brief (Reconcile), one nobody knows of would
+	// have a second agent opened beside it.
+	if err := m.sessions.Remember(ctx, req.IterationID, params); err != nil {
+		return store.AttemptSession{}, false, err
+	}
+	bind := func(turnID, eventID string) (store.AttemptSession, error) {
+		return m.store.BindAttemptSessionTopic(ctx, req.IterationID, req.TaskID, attempt.AttemptNo, topicID, turnID, eventID, actor)
+	}
+	if sess, err = bind("", ""); err != nil {
+		return store.AttemptSession{}, false, err
 	}
 	sent, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
 		OperationID: fmt.Sprintf("iter-rework-send:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
@@ -1173,24 +1353,18 @@ func (m *Manager) tryReuseWorkerTopic(
 		AgentID:     attempt.AgentID,
 		Model:       attempt.Model,
 		Effort:      attempt.Thinking,
-		GrantID:     strings.TrimSpace(req.GrantID),
-		ScopeID:     strings.TrimSpace(req.ScopeID),
-		Purpose:     purpose,
+		GrantID:     params.GrantID,
+		ScopeID:     params.ScopeID,
+		Purpose:     params.Purpose,
 	})
-	if err != nil {
-		return store.AttemptSession{}, false
+	if topicsclient.IsUnsure(err) {
+		return sess, true, ctx.Err()
 	}
-	bound, err := m.store.BindAttemptSessionTopic(
-		ctx,
-		req.IterationID, req.TaskID, attempt.AttemptNo,
-		topicID, strings.TrimSpace(sent.TurnID),
-		fmt.Sprintf("evt-rework-reuse:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo),
-		actor,
-	)
 	if err != nil {
-		return store.AttemptSession{}, false
+		return store.AttemptSession{}, false, ctx.Err()
 	}
-	return bound, true
+	sess, err = bind(strings.TrimSpace(sent.TurnID), fmt.Sprintf("evt-rework-reuse:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo))
+	return sess, err == nil, err
 }
 
 func decodeStringSlice(raw string) []string {

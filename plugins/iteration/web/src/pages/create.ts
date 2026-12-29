@@ -151,7 +151,6 @@ export interface CreateStartResponse {
   readonly grantId: string;
   readonly status: string;
   readonly taskCount: number;
-  readonly dispatchedCount: number;
   readonly revision: number;
   readonly latestSeq: number;
 }

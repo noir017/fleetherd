@@ -205,7 +205,7 @@ func TestClassifyAndBoundedBackoff(t *testing.T) {
 		{"quota_limit", FailureSignal{TurnFailureReason: "limit", ErrorMessage: "429 Too Many Requests"}, ClassAgentQuota},
 		{"agent_unavailable", FailureSignal{TurnFailureReason: "startup", ErrorMessage: "host offline"}, ClassAgentUnavailable},
 		{"transient_timeout", FailureSignal{TurnFailureReason: "service", ErrorMessage: "503 Service Unavailable"}, ClassTransient},
-		{"permanent", FailureSignal{TurnFailureReason: "request", ErrorMessage: "syntax error"}, ClassPermanent},
+		{"request_refused", FailureSignal{TurnFailureReason: "request", ErrorMessage: "syntax error"}, ClassSessionBroken},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,11 +216,7 @@ func TestClassifyAndBoundedBackoff(t *testing.T) {
 		})
 	}
 
-	p := Policy{
-		MaxTransientRetries: 3,
-		InitialBackoff:      10 * time.Second,
-		MaxBackoff:          25 * time.Second,
-	}
+	p := Policy{InitialBackoff: 10 * time.Second, MaxBackoff: 25 * time.Second}
 	if d := ComputeBackoff(p, 1, 0); d != 10*time.Second {
 		t.Fatalf("attempt 1 backoff = %v, want 10s", d)
 	}
@@ -248,12 +244,8 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 		Store:      st,
 		Triggers:   tr,
 		Dispatcher: disp,
-		Policy: Policy{
-			MaxTransientRetries: 2,
-			InitialBackoff:      30 * time.Second,
-			MaxBackoff:          45 * time.Second,
-		},
-		Now: func() time.Time { return now },
+		Policy:     Policy{InitialBackoff: 30 * time.Second, MaxBackoff: 45 * time.Second},
+		Now:        func() time.Time { return now },
 	})
 
 	// Retry 1 -> 30s backoff
@@ -280,16 +272,18 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 		t.Fatalf("unexpected retry 2: %+v", r2)
 	}
 
-	// Retry 3 exceeds MaxTransientRetries=2 -> exhausted & task-a failed
-	r3, err := mgr.HandleFailure(ctx, HandleFailureRequest{
-		IterationID: "iter-1", TaskID: "task-a", AttemptNo: 3, AgentID: "agent-1",
-		Signal: FailureSignal{TurnFailureReason: "service", ErrorMessage: "504 gateway timeout"},
-	})
-	if err != nil {
-		t.Fatalf("retry 3: %v", err)
-	}
-	if r3.Action != "retry_exhausted" || r3.TaskStatus != domain.TaskFailed {
-		t.Fatalf("expected retry_exhausted + failed, got %+v", r3)
+	// The retries used up and nobody to hand it to: it waits for the agent, however long the network stays away.
+	for no := 3; no <= 4; no++ {
+		r3, err := mgr.HandleFailure(ctx, HandleFailureRequest{
+			IterationID: "iter-1", TaskID: "task-a", AttemptNo: no, AgentID: "agent-1",
+			Signal: FailureSignal{TurnFailureReason: "service", ErrorMessage: "504 gateway timeout"},
+		})
+		if err != nil {
+			t.Fatalf("failure %d: %v", no, err)
+		}
+		if want := map[int]string{3: "scheduled_backoff_retry", 4: "waiting_all_candidates_unavailable"}[no]; r3.Action != want || r3.TaskStatus != domain.TaskQueued {
+			t.Fatalf("failure %d: want %s + queued, got %+v", no, want, r3)
+		}
 	}
 
 	// Independent task-b is completely unaffected and can still schedule and dispatch its retry
@@ -300,13 +294,18 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 	if err != nil || rb.Action != "scheduled_backoff_retry" {
 		t.Fatalf("task-b should be isolated from task-a exhaustion: err=%v res=%+v", err, rb)
 	}
+	// agent-1 rests for 5 minutes after task-a; task-b's retry, due long before, is made as soon as that is over.
 	now = now.Add(35 * time.Second)
+	if early, err := mgr.TickRecovery(ctx, "iter-1", nil); err != nil || len(early.RetriedTasks) != 0 {
+		t.Fatalf("tick while the agent rests: %+v %v", early, err)
+	}
+	now = now.Add(5 * time.Minute)
 	tick, err := mgr.TickRecovery(ctx, "iter-1", nil)
 	if err != nil {
 		t.Fatalf("tick recovery: %v", err)
 	}
-	if len(tick.RetriedTasks) != 1 || tick.RetriedTasks[0] != "task-b" {
-		t.Fatalf("expected only task-b retried, got %+v", tick)
+	if len(tick.RetriedTasks) != 1 || tick.RetriedTasks[0] != "task-b" || len(tick.ResumedTasks) != 1 {
+		t.Fatalf("expected task-b retried and task-a resumed, got %+v", tick)
 	}
 }
 

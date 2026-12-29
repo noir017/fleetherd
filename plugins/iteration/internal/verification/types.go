@@ -37,7 +37,11 @@ var (
 	ErrAgentMismatch             = errors.New("verification: verified agent does not match bound reviewer")
 	ErrSessionClosed             = errors.New("verification: verification session is closed or controlled by a human")
 	ErrTopicsUnavailable         = errors.New("verification: gateway topics client is unavailable")
-	ErrNoReviewerAvailable       = errors.New("verification: no reviewer candidate available")
+	// ErrNoReviewerAvailable: those there are rest; ErrNoReviewer: there is none that may do it.
+	ErrNoReviewerAvailable = errors.New("verification: no reviewer candidate available")
+	ErrNoReviewer          = errors.New("verification: no approved reviewer is configured")
+	// ErrNoSlot means as many reviewers are at work as the person allows. The task stays in verifying and is asked for again.
+	ErrNoSlot = errors.New("verification: no free reviewer slot")
 )
 
 type PolicyAction string
@@ -86,25 +90,25 @@ type EvidenceItem struct {
 
 // StartVerificationRequest triggers I23 policy evaluation and, if required, I24 clean verification session launch.
 type StartVerificationRequest struct {
-	IterationID    string              `json:"iterationId"`
-	TaskID         string              `json:"taskId"`
-	AttemptNo      int                 `json:"attemptNo,omitempty"`
-	AgentID        string              `json:"agentId,omitempty"`
-	Model          string              `json:"model,omitempty"`
-	Thinking       string              `json:"thinking,omitempty"`
-	ApprovedAgents []string            `json:"approvedAgents,omitempty"`
-	Host           string              `json:"host,omitempty"`
-	Cwd            string              `json:"cwd,omitempty"`
-	GrantID        string              `json:"grantId,omitempty"`
-	ScopeID        string              `json:"scopeId,omitempty"`
-	Purpose        string              `json:"purpose,omitempty"`
-	ParentTopicID  string              `json:"parentTopicId,omitempty"`
-	Platform       string              `json:"platform,omitempty"`
-	Channel        string              `json:"channel,omitempty"`
-	OperationID    string              `json:"operationId,omitempty"`
-	MaxReminders   *int                `json:"maxReminders,omitempty"`
-	MaxPromptRunes int                 `json:"maxPromptRunes,omitempty"`
-	Actor          string              `json:"actor,omitempty"`
+	IterationID    string   `json:"iterationId"`
+	TaskID         string   `json:"taskId"`
+	AttemptNo      int      `json:"attemptNo,omitempty"`
+	AgentID        string   `json:"agentId,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Thinking       string   `json:"thinking,omitempty"`
+	ApprovedAgents []string `json:"approvedAgents,omitempty"`
+	Host           string   `json:"host,omitempty"`
+	Cwd            string   `json:"cwd,omitempty"`
+	GrantID        string   `json:"grantId,omitempty"`
+	ScopeID        string   `json:"scopeId,omitempty"`
+	Purpose        string   `json:"purpose,omitempty"`
+	ParentTopicID  string   `json:"parentTopicId,omitempty"`
+	Platform       string   `json:"platform,omitempty"`
+	Channel        string   `json:"channel,omitempty"`
+	OperationID    string   `json:"operationId,omitempty"`
+	MaxReminders   *int     `json:"maxReminders,omitempty"`
+	MaxPromptRunes int      `json:"maxPromptRunes,omitempty"`
+	Actor          string   `json:"actor,omitempty"`
 	// SkipArtifactRecheck skips live workspace stat/git checks when no workspace client is configured in unit tests.
 	SkipArtifactRecheck bool `json:"skipArtifactRecheck,omitempty"`
 }
@@ -145,6 +149,8 @@ type FreshnessResult struct {
 	CurrentManifestHash  string                    `json:"currentManifestHash,omitempty"`
 	VerifiedManifestHash string                    `json:"verifiedManifestHash,omitempty"`
 	Run                  *store.VerificationRun    `json:"run,omitempty"`
+	// ArtifactsChecked says every artifact was compared with what is on disk for this very answer.
+	ArtifactsChecked bool `json:"-"`
 }
 
 // VerificationCompletedEvent notifies downstream consumers (I25 acceptance, I30 rework).

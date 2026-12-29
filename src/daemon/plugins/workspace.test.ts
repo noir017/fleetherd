@@ -124,6 +124,46 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     });
   });
 
+  it('asks git where a repository begins only for a directory that no allowed one contains', async () => {
+    const baseDir = makeTempDir('fl-ws-auth-base-');
+    const repo = makeTempDir('fl-ws-auth-repo-');
+    const other = makeTempDir('fl-ws-auth-other-');
+    dirs.push(baseDir, repo, other);
+    initGitRepo(repo);
+    const app = path.join(repo, 'app');
+    fs.mkdirSync(app);
+    fs.mkdirSync(path.join(repo, 'lib'));
+
+    const asked: string[] = [];
+    const service = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [other, app, app] },
+      workspaceFor: (_host, root) => {
+        const ws = localWorkspace(root);
+        return {
+          ...ws,
+          run: (argv, opts) => {
+            if (argv.includes('--show-toplevel')) asked.push(argv[2] ?? '');
+            return ws.run(argv, opts);
+          },
+        };
+      },
+    });
+
+    const inside = await service.open('plugin-a', { host: 'local', root: app });
+    await service.stat('plugin-a', { workspaceRef: inside.workspaceRef, path: '.' });
+    expect(asked).toEqual([]);
+
+    // The repository around an allowed directory is allowed as before; what is outside it is not.
+    const lib = await service.open('plugin-a', { host: 'local', root: path.join(repo, 'lib') });
+    expect(lib.root).toBe(fs.realpathSync(path.join(repo, 'lib')));
+    expect(asked).toEqual([fs.realpathSync(other), fs.realpathSync(app)]);
+    await expect(service.open('plugin-a', { host: 'local', root: baseDir })).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'unauthorized_root');
+      return true;
+    });
+  });
+
   it('supports version-checked writes and rejects stale versions (I15)', async () => {
     const { allowedRoot, service } = setupLocal();
     const { workspaceRef } = await service.open('plugin-a', { host: 'local', root: allowedRoot });
