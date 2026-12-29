@@ -10,6 +10,43 @@
   "activation": ["onStartup"],
   "capabilities": {
     "required": [],
-    "optional": ["workspace.files", "workspace.exec"]
+    "optional": [
+      "workspace.files",
+      "workspace.exec",
+      "triggers.manage",
+      "events.subscribe",
+      "services.provide",
+      "sessions.actions"
+    ]
+  },
+  "contributes": {
+    "sessionActions": [
+      {
+        "id": "tasks.submit",
+        "title": "Submit external task to an iteration"
+      }
+    ]
+  },
+  "services": {
+    "provides": [
+      {
+        "id": "iteration.tasks",
+        "version": "1.0.0",
+        "title": "Iteration Task Delivery",
+        "actions": [
+          {
+            "id": "submit",
+            "title": "Submit external task",
+            "effect": true
+          }
+        ],
+        "events": [
+          {
+            "id": "task.submitted",
+            "title": "External task submitted"
+          }
+        ]
+      }
+    ]
   }
 }
