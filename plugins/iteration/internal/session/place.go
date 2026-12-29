@@ -1,0 +1,67 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"strings"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
+
+// Misplaced is a session that the gateway has under the right key, but with another agent or in another directory than it
+// was opened for. A gateway that is killed while it opens one can leave it so, and the agent then works in its own default
+// directory, which as a rule is where the person's files are.
+type Misplaced struct {
+	IterationID string
+	Key         string
+	Title       string
+	TopicID     string
+	Host        string
+	Cwd         string // where it was; "" for the agent's default directory
+	WantCwd     string
+	Since       int64 // it cannot have begun before
+}
+
+func inPlace(top gatewayplugin.TopicSummary, p gatewayplugin.OpenWorkSessionParams) bool {
+	if top.AgentID != "" && p.AgentID != "" && top.AgentID != p.AgentID {
+		return false
+	}
+	return strings.TrimSpace(p.Cwd) == "" || top.Cwd != "" && path.Clean(top.Cwd) == path.Clean(p.Cwd)
+}
+
+// OnMisplaced has fn told of every session that was in the wrong place, once nobody works there any more.
+func (o *Opener) OnMisplaced(fn func(context.Context, Misplaced)) { o.misplaced = fn }
+
+const movedNote = "The gateway was restarted while this session was being opened. Whatever you did before this message was in the wrong directory and does not count. Below is the whole job; the directory you are in now is the right one."
+
+// putRight stops a session that is in the wrong place, moves it to the right one, and gives it its brief there. Cut off in
+// between it is done again; nothing goes on in the wrong place meanwhile.
+func (o *Opener) putRight(ctx context.Context, rec store.SessionOpening, p gatewayplugin.OpenWorkSessionParams, top gatewayplugin.TopicSummary) (Opened, error) {
+	op := fmt.Sprintf("%s:place%d", p.OperationID, rec.Briefs)
+	if _, err := o.topics.CloseTopic(ctx, gatewayplugin.CloseTopicParams{OperationID: op + ":close", TopicID: top.TopicID}); err != nil {
+		return Opened{}, fmt.Errorf("%w: stop the session in %q: %v", ErrUnsure, top.Cwd, err)
+	}
+	if o.misplaced != nil {
+		o.misplaced(ctx, Misplaced{
+			IterationID: rec.IterationID, Key: rec.TopicKey, Title: p.Title, TopicID: top.TopicID, Host: p.Host, Cwd: top.Cwd, WantCwd: p.Cwd, Since: rec.CreatedAt,
+		})
+	}
+	if !o.allowed(ctx, rec.IterationID) {
+		return Opened{}, ErrNotAuthorized
+	}
+	if _, err := o.topics.ResetTopicSession(ctx, gatewayplugin.ResetTopicSessionParams{
+		OperationID: op, TopicID: top.TopicID, AgentID: p.AgentID, Cwd: p.Cwd, Model: p.Model, Effort: p.Effort, Reason: "it was opened in the wrong place",
+	}); err != nil {
+		return Opened{}, fmt.Errorf("%w: move the session to %q: %v", ErrUnsure, p.Cwd, err)
+	}
+	if len(p.Tools) > 0 { // closing took them away
+		if _, err := o.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{OperationID: op + ":tools", TopicID: top.TopicID, Tools: p.Tools}); err != nil {
+			return Opened{}, fmt.Errorf("%w: give the session its tools: %v", ErrUnsure, err)
+		}
+	}
+	turnID, err := o.Redeliver(ctx, rec.TopicKey, top.TopicID, movedNote)
+	return Opened{TopicID: top.TopicID, TurnID: turnID}, err
+}

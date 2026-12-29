@@ -43,7 +43,9 @@ func (a *App) SessionOpener() (*session.Opener, error) {
 		return nil, err
 	}
 	topics, _ := a.TopicsClient()
-	return a.setService("r2.opener", session.NewOpener(st, topics, a.iterationAuthorized)).(*session.Opener), nil
+	opener := session.NewOpener(st, topics, a.iterationAuthorized)
+	opener.OnMisplaced(a.onMisplaced)
+	return a.setService("r2.opener", opener).(*session.Opener), nil
 }
 
 func (a *App) iterationAuthorized(ctx context.Context, iterationID string) bool {

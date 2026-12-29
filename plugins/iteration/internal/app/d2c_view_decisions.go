@@ -53,6 +53,7 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 		"blocked":      0,
 		"suggestion":   0,
 		"landing_hold": 0,
+		"stray_files":  0,
 		"grant_reauth": 0,
 	}
 	iterSeen := make(map[string]string)

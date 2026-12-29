@@ -155,7 +155,7 @@ func over(t domain.Task) bool {
 // person returns what the person is asked about a task; "" is the iteration as a whole.
 func (r *round) person(taskID string) (waitsFor, bool) {
 	for _, p := range r.persons {
-		if p.TaskID == taskID && p.Kind != "landing_hold" && p.Kind != "suggestion" && !(taskID == "" && p.WaitCode == stuckIteration) {
+		if p.TaskID == taskID && p.Kind != "landing_hold" && p.Kind != "suggestion" && p.Kind != "stray_files" && !(taskID == "" && p.WaitCode == stuckIteration) {
 			return waitsFor{Kind: waitPerson, Detail: p.Kind + ": " + p.Summary}, true
 		}
 	}

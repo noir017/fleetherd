@@ -980,6 +980,12 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 	}
 	_ = hRows.Close()
 
+	stray, err := s.listStrayFiles(ctx, strings.TrimSpace(filterIterationID))
+	if err != nil {
+		return nil, err
+	}
+	items = append(items, stray...)
+
 	// Sort newest first across all kinds.
 	for i := 1; i < len(items); i++ {
 		for j := i; j > 0 && items[j].CreatedAt > items[j-1].CreatedAt; j-- {

@@ -36,6 +36,7 @@ type Opener struct {
 	store      *store.Store
 	topics     topicsclient.Client
 	authorized func(ctx context.Context, iterationID string) bool
+	misplaced  func(context.Context, Misplaced)
 }
 
 // NewOpener returns an Opener. authorized may be nil when nothing has to be asked.
@@ -92,10 +93,16 @@ func (o *Opener) remember(ctx context.Context, iterationID string, p gatewayplug
 	return o.store.SaveSessionOpening(ctx, store.SessionOpening{TopicKey: p.Key, IterationID: iterationID, ParamsJSON: string(raw)})
 }
 
-// Settle finishes an opening that was cut short: it takes up the session when the gateway has it, else opens it.
+// Settle finishes an opening that was cut short: it takes up the session when the gateway has it, and has it in the right
+// place, else opens it.
 func (o *Opener) Settle(ctx context.Context, key string) (Opened, error) {
 	got, err := o.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{Key: key})
 	if err == nil {
+		if rec, p, err := o.load(ctx, key); err != nil {
+			return Opened{}, err
+		} else if !inPlace(got.Topic, p) {
+			return o.putRight(ctx, rec, p, got.Topic)
+		}
 		out := Opened{TopicID: got.Topic.TopicID}
 		if got.LatestTurn != nil {
 			out.TurnID = got.LatestTurn.TurnID

@@ -17,6 +17,7 @@ type SessionOpening struct {
 	ParamsJSON  string
 	Opens       int // calls of topics.open so far; each after the first has an operation id of its own
 	Briefs      int // times the brief was sent again
+	CreatedAt   int64
 }
 
 // SaveSessionOpening records an opening before the gateway is asked. The first one under a key stays; saved says whether
@@ -41,8 +42,8 @@ func (s *Store) SaveSessionOpening(ctx context.Context, o SessionOpening) (saved
 func (s *Store) GetSessionOpening(ctx context.Context, topicKey string) (SessionOpening, error) {
 	o := SessionOpening{TopicKey: topicKey}
 	err := s.db.QueryRowContext(ctx, `
-		SELECT iteration_id, params_json, opens, briefs FROM session_openings WHERE topic_key = ?
-	`, topicKey).Scan(&o.IterationID, &o.ParamsJSON, &o.Opens, &o.Briefs)
+		SELECT iteration_id, params_json, opens, briefs, created_at FROM session_openings WHERE topic_key = ?
+	`, topicKey).Scan(&o.IterationID, &o.ParamsJSON, &o.Opens, &o.Briefs, &o.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SessionOpening{}, fmt.Errorf("%w: session opening %q", domain.ErrNotFound, topicKey)
 	}
