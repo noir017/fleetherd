@@ -97,7 +97,7 @@ func EnsureGitInfoExclude(
 			return err
 		}
 		existing = string(raw)
-		expect = gatewayplugin.WorkspaceWriteExpect{SHA256: rf.SHA256}
+		expect = gatewayplugin.WorkspaceWriteExpect{Size: &rf.Size, MtimeMs: &rf.MtimeMs, SHA256: rf.SHA256}
 	}
 
 	lines := make(map[string]struct{})

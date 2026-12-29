@@ -28,6 +28,9 @@ func CheckWrite(p gatewayplugin.WorkspaceWriteFileParams) error {
 	if p.Expect == (gatewayplugin.WorkspaceWriteExpect{}) {
 		return errors.New("writeFile requires an explicit version expectation (mtimeMs, size, sha256, missing, or force)")
 	}
+	if e := p.Expect; !e.Force && !e.Missing && (e.Size == nil || e.MtimeMs == nil) {
+		return fmt.Errorf("%s changed since it was read", p.Path) // whatever the digest says
+	}
 	n := len(p.Content)
 	if p.Encoding == "base64" {
 		n = n / 4 * 3
