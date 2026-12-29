@@ -330,7 +330,7 @@ async function main(): Promise<void> {
     const c = pickCopy(locale);
     const ok = await ui.openConfirmDialog({
       title: c.confirmResetTitle,
-      message: c.confirmResetMsg,
+      body: c.confirmResetMsg,
     });
     if (!ok) return;
     quickFilter = 'all';
@@ -404,16 +404,16 @@ async function main(): Promise<void> {
         id: 'status',
         label: pickCopy(locale).statusGroup,
         options: [
-          { id: 'open', label: pickCopy(locale).open },
-          { id: 'done', label: pickCopy(locale).done },
+          { value: 'open', label: pickCopy(locale).open },
+          { value: 'done', label: pickCopy(locale).done },
         ],
       },
     ],
     sort: {
-      defaultId: 'id',
+      value: 'id',
       options: [
-        { id: 'id', label: pickCopy(locale).sortId },
-        { id: 'title', label: pickCopy(locale).sortTitle },
+        { value: 'id', label: pickCopy(locale).sortId },
+        { value: 'title', label: pickCopy(locale).sortTitle },
       ],
     },
     onChange: () => {
@@ -495,7 +495,7 @@ async function main(): Promise<void> {
   const getFilteredItems = (): BoardItem[] => {
     const st = filterBar.state();
     const q = st.q.trim().toLowerCase();
-    const statusSet = new Set(st.filters.status ?? []);
+    const statusSet = new Set(st.sel.status ?? []);
     const out = items.filter((item) => {
       if (quickFilter === 'open' && item.done) return false;
       if (quickFilter === 'done' && !item.done) return false;
@@ -703,7 +703,17 @@ async function main(): Promise<void> {
       ],
       activeId: activeTab,
     });
-    filterBar.refreshI18n(c.searchPlaceholder);
+    filterBar.setGroups([
+      {
+        id: 'status',
+        label: c.statusGroup,
+        options: [
+          { value: 'open', label: c.open },
+          { value: 'done', label: c.done },
+        ],
+      },
+    ]);
+    filterBar.refreshI18n(c.searchPlaceholder, { id: c.sortId, title: c.sortTitle });
   };
 
   const renderAll = (): void => {

@@ -175,8 +175,8 @@
 .fh-tag--neutral { background: var(--fh-btn2); color: var(--fh-fg-dim); }
 .fh-tag--accent { background: var(--fh-toggle); color: var(--fh-fg-hi); }
 .fh-tag--ok { background: var(--fh-ok-bg); color: var(--fh-ok); }
-.fh-tag--warn { background: var(--fh-warn-bg, rgba(251, 191, 36, 0.12)); color: var(--fh-warn); }
-.fh-tag--err { background: var(--fh-err-bg, rgba(248, 113, 113, 0.12)); color: var(--fh-err); }
+.fh-tag--warn { background: var(--fh-warn-bg); color: var(--fh-warn); }
+.fh-tag--err { background: var(--fh-err-bg); color: var(--fh-err); }
 
 .fh-tag--hc-claude { background: var(--fh-hc-claude-bg); color: var(--fh-hc-claude); }
 .fh-tag--hc-codex { background: var(--fh-hc-codex-bg); color: var(--fh-hc-codex); }
@@ -195,7 +195,7 @@
 }
 
 .fh-dot--ok { background: var(--fh-ok); }
-.fh-dot--live { background: var(--fh-dot-live, #2b6a8f); }
+.fh-dot--live { background: var(--fh-dot-live); }
 .fh-dot--warn { background: var(--fh-warn); }
 .fh-dot--err { background: var(--fh-err); }
 .fh-dot--idle { background: var(--fh-idle); }
@@ -1071,7 +1071,7 @@ fh-dropdown[aria-expanded="true"] {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: var(--fh-scrim-strong, rgba(0, 0, 0, 0.6));
+  background: var(--fh-scrim-strong);
 }
 
 .fh-dialog {
@@ -1140,7 +1140,7 @@ fh-dropdown[aria-expanded="true"] {
   align-items: flex-start;
   justify-content: center;
   padding: 52px 16px 16px;
-  background: var(--fh-scrim, rgba(0, 0, 0, 0.5));
+  background: var(--fh-scrim);
 }
 
 .fh-qp {
@@ -1548,7 +1548,7 @@ fh-dropdown[aria-expanded="true"] {
   transform: translateY(-50%);
   border-radius: 50%;
   background: var(--fh-accent);
-  box-shadow: 0 4px 14px var(--fh-shadow, rgba(0, 0, 0, 0.5));
+  box-shadow: 0 4px 14px var(--fh-shadow);
   color: var(--fh-on-accent);
   font-size: var(--fh-fs-xl);
   font-weight: 600;
@@ -1571,7 +1571,7 @@ fh-dropdown[aria-expanded="true"] {
   position: fixed;
   inset: 0;
   z-index: 1320;
-  background: var(--fh-scrim, rgba(0, 0, 0, 0.5));
+  background: var(--fh-scrim);
 }
 
 /* What a sheet asks before it goes comes after it in the page, and on top of it. */
@@ -1955,7 +1955,7 @@ html[data-theme="light"] .fh-mgroup {
   background: var(--fh-bg-widget);
   color: var(--fh-fg-hi);
   border: 1px solid var(--fh-line);
-  box-shadow: 0 6px 18px var(--fh-shadow, rgba(0, 0, 0, 0.5));
+  box-shadow: 0 6px 18px var(--fh-shadow);
   font-size: var(--fh-fs-sm);
   line-height: 1.4;
 }

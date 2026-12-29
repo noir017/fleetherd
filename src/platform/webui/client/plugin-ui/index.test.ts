@@ -68,8 +68,8 @@ describe('plugin-ui runtime', () => {
             id: 'status',
             label: 'Status',
             options: [
-              { id: 'open', label: 'Open' },
-              { id: 'done', label: 'Done' },
+              { value: 'open', label: 'Open' },
+              { value: 'done', label: 'Done' },
             ],
           },
         ],

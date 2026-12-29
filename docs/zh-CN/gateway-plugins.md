@@ -254,7 +254,6 @@ plugins:
   },
   "contributes": {
     "views": [
-      { "id": "dashboard", "title": "Dashboard", "place": "page" }
       { "id": "dashboard", "title": "Dashboard", "place": "page", "ui": 1 }
     ]
   }

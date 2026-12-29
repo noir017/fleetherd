@@ -607,7 +607,7 @@ export class GatewayPluginSupervisor {
     this.serviceEventManager = services.events;
     this.viewManager = new PluginViewManager({
       getPlugin: (pluginId) => this.resolveViewRuntime(pluginId),
-      ...(options.getViewUiAssets ? { getUiAssets: options.getViewUiAssets } : {}),
+      getUiAssets: options.getViewUiAssets,
       now: () => this.clock.now(),
       onLog: (msg) => this.safeLog(msg),
     });

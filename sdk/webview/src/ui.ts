@@ -88,13 +88,7 @@ export interface UiDialogOptions {
   readonly onClose?: (confirmed: boolean) => void;
 }
 
-export interface UiConfirmDialogOptions {
-  readonly title: string;
-  readonly message: string | UiTemplate;
-  readonly confirmLabel?: string;
-  readonly cancelLabel?: string;
-  readonly danger?: boolean;
-}
+export type UiConfirmDialogOptions = Omit<UiDialogOptions, 'onClose'>;
 
 export interface UiDialogController extends UiDisposable {
   readonly el: HTMLElement;
@@ -113,29 +107,32 @@ export interface UiDropdownItem {
 }
 
 export interface UiFilterBarOption {
-  readonly id: string;
+  readonly value: string;
   readonly label: string;
+  readonly short?: string;
+  readonly icon?: UiIconInput;
   readonly count?: number;
 }
 
 export interface UiFilterBarGroup {
   readonly id: string;
   readonly label: string;
+  readonly pinned?: boolean;
   readonly options: readonly UiFilterBarOption[];
-  readonly multi?: boolean;
 }
 
 export interface UiFilterBarSortOption {
-  readonly id: string;
+  readonly value: string;
   readonly label: string;
 }
 
 export interface UiFilterBarState {
   readonly q: string;
-  readonly filters: Readonly<Record<string, readonly string[]>>;
+  readonly sel: Readonly<Record<string, readonly string[] | undefined>>;
   readonly sort: string;
-  readonly dir: 'asc' | 'desc';
-  readonly groupBy: string;
+  readonly dir: 'asc' | 'desc' | '';
+  readonly groupBy?: string;
+  readonly open: boolean;
 }
 
 export interface UiFilterBarOptions {
@@ -143,17 +140,18 @@ export interface UiFilterBarOptions {
   readonly placeholder?: string;
   readonly groups?: readonly UiFilterBarGroup[];
   readonly sort?: {
-    readonly defaultId: string;
-    readonly defaultDir?: 'asc' | 'desc';
+    readonly value?: string;
+    readonly dir?: 'asc' | 'desc';
     readonly options: readonly UiFilterBarSortOption[];
   } | null;
   readonly groupBy?: {
-    readonly label?: string;
-    readonly defaultId: string;
+    readonly label: string;
+    readonly value?: string;
     readonly options: readonly UiFilterBarSortOption[];
   } | null;
   readonly storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void } | null;
   readonly onChange?: (state: UiFilterBarState) => void;
+  readonly onPersist?: (state: UiFilterBarState) => void;
   readonly className?: string;
 }
 
@@ -164,7 +162,11 @@ export interface UiFilterBarController extends UiDisposable {
   setGroups(groups: readonly UiFilterBarGroup[] | null): void;
   setCounts(shown: number, total: number): void;
   clear(): void;
-  refreshI18n(placeholder?: string): void;
+  refreshI18n(
+    placeholder?: string,
+    sortOptions?: readonly UiFilterBarSortOption[] | Readonly<Record<string, string>>,
+    groupBy?: { label?: string; options?: readonly UiFilterBarSortOption[] | Readonly<Record<string, string>> },
+  ): void;
 }
 
 export interface UiFieldRowOptions {
@@ -183,7 +185,7 @@ export interface UiTextInputOptions {
   readonly id?: string;
   readonly name?: string;
   readonly value: string;
-  readonly type?: 'text' | 'password' | 'search' | 'url' | 'number' | 'email';
+  readonly type?: 'text' | 'password' | 'search' | 'url' | 'number';
   readonly placeholder?: string;
   readonly disabled?: boolean;
   readonly readonly?: boolean;
@@ -210,7 +212,7 @@ export interface UiSelectOptions {
   readonly disabled?: boolean;
   readonly ariaLabel?: string;
   readonly className?: string;
-  readonly onChange?: (value: string, ev: Event) => void;
+  readonly onChange: (value: string, ev: Event) => void;
 }
 
 export interface UiSwitchOptions {
@@ -220,7 +222,7 @@ export interface UiSwitchOptions {
   readonly disabled?: boolean;
   readonly ariaLabel?: string;
   readonly className?: string;
-  readonly onChange?: (checked: boolean, ev: Event) => void;
+  readonly onChange: (checked: boolean) => void;
 }
 
 export interface UiRadioOption {
@@ -235,7 +237,7 @@ export interface UiRadioGroupOptions {
   readonly value: string;
   readonly options: readonly UiRadioOption[];
   readonly disabled?: boolean;
-  readonly onChange?: (value: string) => void;
+  readonly onChange: (value: string) => void;
 }
 
 export interface UiSegmentedOption {

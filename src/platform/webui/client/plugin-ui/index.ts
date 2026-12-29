@@ -127,7 +127,7 @@ export interface PluginUiRuntime {
   readonly showToast: (message: string, opts?: ToastOptions) => ReturnType<typeof showToast>;
 
   readonly fuzzyMatch: typeof fuzzyMatch;
-  readonly openQuickPick: (opts: QuickPickOptions) => ReturnType<typeof openQuickPick>;
+  readonly openQuickPick: <T = unknown>(opts: QuickPickOptions<T>) => ReturnType<typeof openQuickPick<T>>;
   readonly openBottomSheet: (opts: BottomSheetOptions) => ReturnType<typeof openBottomSheet>;
   readonly createSplitter: typeof createSplitter;
   readonly createSegmented: typeof createSegmented;
@@ -217,7 +217,7 @@ export function createPluginUiRuntime(
     showToast: (message: string, opts?: ToastOptions) => showToast(message, opts, doc),
 
     fuzzyMatch,
-    openQuickPick: (opts: QuickPickOptions) => openQuickPick({ overlays, doc, ...opts }),
+    openQuickPick: <T = unknown>(opts: QuickPickOptions<T>) => openQuickPick<T>({ overlays, doc, ...opts }),
     openBottomSheet: (opts: BottomSheetOptions) => openBottomSheet({ overlays, doc, ...opts }),
     createSplitter,
     createSegmented,

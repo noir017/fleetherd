@@ -254,7 +254,6 @@ An optional positive integer `"ui"` (currently `1`) opts the view into the gatew
   },
   "contributes": {
     "views": [
-      { "id": "dashboard", "title": "Dashboard", "place": "page" }
       { "id": "dashboard", "title": "Dashboard", "place": "page", "ui": 1 }
     ]
   }
