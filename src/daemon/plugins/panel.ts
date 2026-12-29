@@ -6,6 +6,8 @@ import { tPlugins } from '../../core/i18n/plugins.js';
 import type {
   GatewayPluginDetail,
   GatewayPluginListItem,
+  GatewayPluginListFieldView,
+  GatewayPluginListRowView,
   GatewayPluginLogsResult,
   GatewayPluginServicesView,
   GatewayPluginSettingItem,
@@ -15,10 +17,12 @@ import type {
   GatewayPluginsPanel,
 } from '../../platform/workbench.js';
 import { PLUGIN_LOG_MAX_LINES, redactPluginLog } from './plugin-logs.js';
-import type {
-  PluginSettingViewItem,
-  PluginSettingsUpdateResult,
-  PluginSettingsView,
+import {
+  MAX_LIST_SETTING_ITEMS,
+  type PluginSettingListRowView,
+  type PluginSettingViewItem,
+  type PluginSettingsUpdateResult,
+  type PluginSettingsView,
 } from './settings.js';
 import type { PluginServicesView } from './services.js';
 import type { GatewayPluginSnapshot, GatewayPluginSupervisor } from './supervisor.js';
@@ -93,6 +97,53 @@ function toSettingItem(
       : {}),
   };
 
+  if (decl.type === 'list') {
+    const fields: GatewayPluginListFieldView[] = decl.fields.map((f) => ({
+      key: f.key,
+      title: f.title,
+      ...(f.description !== undefined ? { description: f.description } : {}),
+      type: f.type,
+      ...(f.required !== undefined ? { required: f.required } : {}),
+      ...(f.secret !== undefined ? { secret: f.secret } : {}),
+      ...('default' in f && f.default !== undefined ? { default: f.default } : {}),
+      ...('enum' in f && f.enum !== undefined ? { enum: [...f.enum] } : {}),
+      ...('min' in f && f.min !== undefined ? { min: f.min } : {}),
+      ...('max' in f && f.max !== undefined ? { max: f.max } : {}),
+    }));
+    const items: GatewayPluginListRowView[] = (item.listItems ?? []).map(
+      (row: PluginSettingListRowView): GatewayPluginListRowView => ({
+        values: { ...row.values },
+        secrets: Object.fromEntries(
+          Object.entries(row.secrets).map(([k, cell]) => [
+            k,
+            {
+              secretState: cell.secretState,
+              ...(cell.envVar !== undefined ? { envVar: cell.envVar } : {}),
+            },
+          ])
+        ),
+        ...(row.issues && row.issues.length > 0
+          ? {
+              issues: row.issues.map((iss) => ({
+                ...(iss.field !== undefined ? { field: iss.field } : {}),
+                kind: iss.kind,
+                message: sanitizePanelText(iss.message, undefined, redact),
+              })),
+            }
+          : {}),
+      })
+    );
+    return {
+      ...base,
+      secret: false,
+      itemTitle: decl.itemTitle,
+      keyField: decl.keyField,
+      fields,
+      maxItems: MAX_LIST_SETTING_ITEMS,
+      items,
+    };
+  }
+
   if (item.secret) {
     return {
       ...base,
@@ -124,6 +175,7 @@ function toSettingsView(
       name: g.name,
       items: g.items.map((item) => toSettingItem(item, redact)),
     })),
+    hosts: [...view.hosts],
   };
 }
 

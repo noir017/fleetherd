@@ -1,6 +1,7 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import type {
   GatewayPluginDetail,
+  GatewayPluginListFieldView,
   GatewayPluginListItem,
   GatewayPluginLogEntry,
   GatewayPluginServicesView,
@@ -378,6 +379,38 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     this._paint();
   }
 
+  private _handleListAdd(item: Parameters<SettingsDraftModel['addListRow']>[0]): void {
+    if (!this._model) return;
+    this._model.addListRow(item);
+    this._updateTitle();
+    this._paint();
+  }
+
+  private _handleListRemove(item: Parameters<SettingsDraftModel['removeListRow']>[0], rowId: string): void {
+    if (!this._model) return;
+    this._model.removeListRow(item, rowId);
+    this._updateTitle();
+    this._paint();
+  }
+
+  private _handleListToggle(item: Parameters<SettingsDraftModel['toggleListRow']>[0], rowId: string): void {
+    if (!this._model) return;
+    this._model.toggleListRow(item, rowId);
+    this._paint();
+  }
+
+  private _handleListFieldInput(
+    item: Parameters<SettingsDraftModel['updateListRowField']>[0],
+    rowId: string,
+    field: GatewayPluginListFieldView,
+    val: SettingDraftValue,
+  ): void {
+    if (!this._model) return;
+    this._model.updateListRowField(item, rowId, field, val);
+    this._updateTitle();
+    this._paint();
+  }
+
   private _handleDiscard(): void {
     if (!this._model) return;
     this._model.discard();
@@ -492,6 +525,10 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
         ${renderSettingsSection(this._pluginId, this._model, this._saving, {
           onInput: (item, val) => this._handleInput(item, val),
           onRestoreDefault: (item) => this._handleRestoreDefault(item),
+          onListAdd: (item) => this._handleListAdd(item),
+          onListRemove: (item, rowId) => this._handleListRemove(item, rowId),
+          onListToggle: (item, rowId) => this._handleListToggle(item, rowId),
+          onListFieldInput: (item, rowId, field, val) => this._handleListFieldInput(item, rowId, field, val),
           onSave: () => void this._handleSave(),
           onDiscard: () => this._handleDiscard(),
           onUseCurrent: () => this._handleUseCurrent(),

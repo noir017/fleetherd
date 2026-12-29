@@ -7,6 +7,7 @@ import { parseConfig, type Config } from '../../config/schema.js';
 import {
   DEFAULT_SETTING_GROUP,
   GATEWAY_PLUGIN_MANIFEST_FILENAME,
+  parseGatewayPluginManifest,
   type GatewayPluginManifest,
 } from './manifest.js';
 import {
@@ -817,5 +818,158 @@ describe('GatewayPluginSupervisor A14 live settings integration', () => {
 
     const doctorResult = checkGatewayPlugins(cfg, 'en', '4.2.0');
     expect(doctorResult.detail).toContain(reloadReason!);
+  });
+
+  it('validates, persists, resolves secrets/hosts, and handles upgrades for list settings', async () => {
+    const baseDir = makeTempDir('list-settings-');
+    const redactor = new SecretTable();
+    const secretVal = 'Bearer super-secret-browser-token-999';
+    let configuredHosts: string[] = ['worker-a', 'worker-b'];
+    const env: NodeJS.ProcessEnv = { MAIN_AUTH: secretVal };
+    const delivered: Array<{ revision: number; values: Record<string, unknown> }> = [];
+
+    const listManifest = parseGatewayPluginManifest({
+      id: 'browser-bridge',
+      name: 'Browser Bridge',
+      version: '1.0.0',
+      apiVersion: 1,
+      entry: { runtime: 'node', path: 'index.mjs' },
+      contributes: {
+        settings: [
+          {
+            key: 'connections',
+            title: 'Connections',
+            type: 'list',
+            itemTitle: 'Connection',
+            keyField: 'name',
+            fields: [
+              { key: 'name', title: 'Alias', type: 'string', required: true },
+              { key: 'url', title: 'URL', type: 'string', required: true },
+              { key: 'host', title: 'Host', type: 'host' },
+              { key: 'auth', title: 'Auth', type: 'string', secret: true },
+              { key: 'timeout', title: 'Timeout', type: 'integer', default: 30, min: 5, max: 300 },
+            ],
+          },
+        ],
+      },
+    });
+    if (!listManifest.ok) throw new Error(listManifest.error);
+
+    const store = new PluginSettingsStore({
+      baseDir,
+      getEnv: () => env,
+      getHosts: () => configuredHosts,
+      redact: redactor.redact,
+      addSecret: (v) => redactor.add([v]),
+      deliverChanged: async (_id, params) => {
+        delivered.push(params);
+        return { outcome: 'applied' };
+      },
+    });
+    store.registerManifest('browser-bridge', listManifest.manifest);
+
+    // 1. Valid save with 2 items (local + remote host, set + unset secret)
+    const okRes = await store.update('browser-bridge', {
+      revision: 0,
+      set: {
+        connections: [
+          { name: 'local', url: 'http://127.0.0.1:9222', auth: { $env: 'MAIN_AUTH' }, timeout: 45 },
+          { name: 'remote', url: 'http://127.0.0.1:9223', host: 'worker-a', auth: { $env: 'MISSING_AUTH' } },
+        ],
+      },
+    });
+    expect(okRes.ok).toBe(true);
+    expect(delivered).toHaveLength(1);
+    const sent = delivered[0]!.values.connections as Array<Record<string, unknown>>;
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual({ name: 'local', url: 'http://127.0.0.1:9222', auth: secretVal, timeout: 45 });
+    expect(sent[1]).toEqual({ name: 'remote', url: 'http://127.0.0.1:9223', host: 'worker-a', timeout: 30 });
+    expect('auth' in sent[1]!).toBe(false);
+
+    // Secret value is added to redactor and absent from disk and view
+    expect(redactor.redact(`leak ${secretVal}`)).not.toContain(secretVal);
+    const fileBefore = fs.readFileSync(store.path, 'utf8');
+    expect(fileBefore).not.toContain(secretVal);
+    const view1 = store.view('browser-bridge')!;
+    expect(JSON.stringify(view1)).not.toContain(secretVal);
+    expect(view1.hosts).toEqual(['worker-a', 'worker-b']);
+    expect(view1.items[0]!.listItems?.[1]!.secrets.auth).toEqual({
+      secretState: 'missing_env',
+      envVar: 'MISSING_AUTH',
+    });
+
+    // 2. Reject duplicate key, missing required, unknown host, plaintext secret, bad type -> file untouched
+    const badRes = await store.update('browser-bridge', {
+      revision: 1,
+      set: {
+        connections: [
+          { name: 'dup', url: 'http://127.0.0.1:9222', host: 'ghost-host', auth: 'plaintext-secret', timeout: 1 },
+          { name: 'dup' },
+        ],
+      },
+    });
+    expect(badRes.ok).toBe(false);
+    if (!badRes.ok && badRes.code === 'validation_failed') {
+      const errKeys = badRes.errors.map((e) => e.key);
+      expect(errKeys).toContain('connections[0].host');
+      expect(errKeys).toContain('connections[0].auth');
+      expect(errKeys).toContain('connections[0].timeout');
+      expect(errKeys).toContain('connections[1].name');
+      expect(errKeys).toContain('connections[1].url');
+      expect(badRes.message).not.toContain('plaintext-secret');
+    }
+    expect(fs.readFileSync(store.path, 'utf8')).toBe(fileBefore);
+
+    // 3. Reject > 50 items
+    const tooMany = Array.from({ length: 51 }, (_, i) => ({
+      name: `c-${i}`,
+      url: `http://127.0.0.1:${9000 + i}`,
+    }));
+    const capRes = await store.update('browser-bridge', { revision: 1, set: { connections: tooMany } });
+    expect(capRes.ok).toBe(false);
+    expect(fs.readFileSync(store.path, 'utf8')).toBe(fileBefore);
+
+    // 4. Host removed from config.yaml -> value preserved, flagged in view
+    configuredHosts = ['worker-b'];
+    const viewAfterHostRemoved = store.view('browser-bridge')!;
+    expect(viewAfterHostRemoved.hosts).toEqual(['worker-b']);
+    const remoteRow = viewAfterHostRemoved.items[0]!.listItems?.[1];
+    expect(remoteRow).toBeDefined();
+    if (!remoteRow) throw new Error('expected remote row');
+    expect(remoteRow.values.host).toBe('worker-a');
+    expect(remoteRow.issues?.some((i) => i.field === 'host' && i.kind === 'missing_host')).toBe(true);
+    expect(fs.readFileSync(store.path, 'utf8')).toBe(fileBefore);
+
+    // 5. Manifest upgrade renames `url` -> `endpoint` (required) -> view still opens, old file intact
+    const upgraded = parseGatewayPluginManifest({
+      id: 'browser-bridge',
+      name: 'Browser Bridge',
+      version: '2.0.0',
+      apiVersion: 1,
+      entry: { runtime: 'node', path: 'index.mjs' },
+      contributes: {
+        settings: [
+          {
+            key: 'connections',
+            title: 'Connections',
+            type: 'list',
+            itemTitle: 'Connection',
+            keyField: 'name',
+            fields: [
+              { key: 'name', title: 'Alias', type: 'string', required: true },
+              { key: 'endpoint', title: 'Endpoint', type: 'string', required: true },
+              { key: 'host', title: 'Host', type: 'host' },
+            ],
+          },
+        ],
+      },
+    });
+    if (!upgraded.ok) throw new Error(upgraded.error);
+    store.registerManifest('browser-bridge', upgraded.manifest);
+    const upgradedView = store.view('browser-bridge')!;
+    expect(upgradedView.items[0]!.invalidStored).toBe(true);
+    expect(upgradedView.items[0]!.listItems?.[0]!.issues?.some((i) => i.kind === 'unknown_field' && i.field === 'url')).toBe(true);
+    expect(upgradedView.items[0]!.listItems?.[0]!.issues?.some((i) => i.kind === 'missing_required' && i.field === 'endpoint')).toBe(true);
+    expect(fs.readFileSync(store.path, 'utf8')).toBe(fileBefore);
   });
 });

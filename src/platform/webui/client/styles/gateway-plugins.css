@@ -384,6 +384,143 @@
   line-height: 1.4;
 }
 
+/* List setting editor */
+
+.fh-gwp-list-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fh-gwp-list-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fh-gwp-list-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.fh-gwp-list-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.fh-gwp-list-count {
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-fg-dim);
+  font-family: var(--fh-font-mono);
+}
+
+.fh-gwp-list-empty {
+  padding: 12px;
+  border: 1px dashed var(--fh-line);
+  border-radius: var(--fh-radius-ctrl);
+  font-size: var(--fh-fs-sm);
+  color: var(--fh-fg-dim);
+}
+
+.fh-gwp-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fh-gwp-list-row {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--fh-line);
+  border-radius: var(--fh-radius-ctrl);
+  background: var(--fh-bg);
+  min-width: 0;
+}
+
+.fh-gwp-list-row.has-error {
+  border-color: var(--fh-err);
+}
+
+.fh-gwp-list-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.fh-gwp-list-row-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.fh-gwp-list-row-title {
+  font-weight: 600;
+  color: var(--fh-fg-hi);
+  overflow-wrap: anywhere;
+}
+
+.fh-gwp-list-row-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fh-gwp-list-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.fh-gwp-list-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--fh-line);
+  min-width: 0;
+}
+
+.fh-gwp-list-field {
+  min-width: 0;
+}
+
+.fh-gwp-list-field .fh-input,
+.fh-gwp-list-field .fh-select {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.fh-gwp-list-unknown-note {
+  padding: 8px 10px;
+  border-radius: var(--fh-radius-ctrl);
+  background: var(--fh-bg-widget);
+  border: 1px solid var(--fh-line);
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-warn);
+  line-height: 1.4;
+}
+
 .fh-gwp-conflict-body p {
   margin: 0 0 8px;
 }
@@ -499,5 +636,16 @@
 
   .fh-gwp-reset-btn {
     align-self: flex-start;
+  }
+
+  .fh-gwp-list-head,
+  .fh-gwp-list-row-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fh-gwp-list-toolbar,
+  .fh-gwp-list-row-actions {
+    justify-content: flex-start;
   }
 }

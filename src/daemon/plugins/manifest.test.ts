@@ -395,6 +395,137 @@ describe('parseGatewayPluginManifest', () => {
     );
     expect(extraKey.ok).toBe(false);
   });
+
+  it('accepts valid list settings and rejects nested lists or invalid keyField declarations', () => {
+    const valid = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'connections',
+              title: 'Connections',
+              type: 'list',
+              itemTitle: 'Connection',
+              keyField: 'name',
+              fields: [
+                { key: 'name', title: 'Alias', type: 'string', required: true },
+                { key: 'url', title: 'URL', type: 'string', required: true },
+                { key: 'host', title: 'Host', type: 'host' },
+                { key: 'auth', title: 'Auth', type: 'string', secret: true },
+                { key: 'retries', title: 'Retries', type: 'integer', default: 2, min: 0, max: 10 },
+                { key: 'weight', title: 'Weight', type: 'number', default: 1.5, min: 0.5, max: 5 },
+                { key: 'enabled', title: 'Enabled', type: 'boolean', default: true },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(valid.ok).toBe(true);
+
+    const nestedList = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'outer',
+              title: 'Outer',
+              type: 'list',
+              itemTitle: 'Item',
+              keyField: 'name',
+              fields: [
+                { key: 'name', title: 'Name', type: 'string', required: true },
+                {
+                  key: 'inner',
+                  title: 'Inner',
+                  type: 'list',
+                  itemTitle: 'Sub',
+                  keyField: 'id',
+                  fields: [{ key: 'id', title: 'ID', type: 'string', required: true }],
+                },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(nestedList.ok).toBe(false);
+
+    const missingKeyField = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'connections',
+              title: 'Connections',
+              type: 'list',
+              itemTitle: 'Connection',
+              keyField: 'missing',
+              fields: [{ key: 'name', title: 'Alias', type: 'string', required: true }],
+            },
+          ],
+        },
+      })
+    );
+    expect(missingKeyField.ok).toBe(false);
+
+    const secretKeyField = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'connections',
+              title: 'Connections',
+              type: 'list',
+              itemTitle: 'Connection',
+              keyField: 'name',
+              fields: [{ key: 'name', title: 'Alias', type: 'string', secret: true, required: true }],
+            },
+          ],
+        },
+      })
+    );
+    expect(secretKeyField.ok).toBe(false);
+
+    const optionalKeyField = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'connections',
+              title: 'Connections',
+              type: 'list',
+              itemTitle: 'Connection',
+              keyField: 'name',
+              fields: [{ key: 'name', title: 'Alias', type: 'string', required: false }],
+            },
+          ],
+        },
+      })
+    );
+    expect(optionalKeyField.ok).toBe(false);
+
+    const secretHost = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'connections',
+              title: 'Connections',
+              type: 'list',
+              itemTitle: 'Connection',
+              keyField: 'name',
+              fields: [
+                { key: 'name', title: 'Alias', type: 'string', required: true },
+                { key: 'host', title: 'Host', type: 'host', secret: true },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(secretHost.ok).toBe(false);
+  });
 });
 
 describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {

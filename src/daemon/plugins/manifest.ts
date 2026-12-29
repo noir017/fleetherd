@@ -194,7 +194,7 @@ const CapabilitiesSchema = z
     }
   });
 
-const SettingBaseFields = {
+const SettingBaseCommonFields = {
   key: z.string().regex(SETTING_KEY_RE, 'setting key must match /^[a-z][a-z0-9._-]{0,63}$/'),
   title: z.string().min(1),
   description: z.string().min(1).optional(),
@@ -204,6 +204,18 @@ const SettingBaseFields = {
     .min(1, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`)
     .max(SETTING_GROUP_MAX_LENGTH, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`)
     .optional(),
+};
+
+const SettingBaseFields = {
+  ...SettingBaseCommonFields,
+  secret: z.boolean().optional(),
+};
+
+const ListFieldBaseFields = {
+  key: z.string().regex(SETTING_KEY_RE, 'field key must match /^[a-z][a-z0-9._-]{0,63}$/'),
+  title: z.string().min(1),
+  description: z.string().min(1).optional(),
+  required: z.boolean().optional(),
   secret: z.boolean().optional(),
 };
 
@@ -305,11 +317,141 @@ const BooleanSettingSchema = z
   })
   .strict();
 
+function validateStringEnumDefault(
+  s: { default?: string; enum?: string[] },
+  ctx: z.RefinementCtx
+): void {
+  if (!s.enum) return;
+  const dup = hasDuplicateValues(s.enum);
+  if (dup !== undefined) {
+    ctx.addIssue({ code: 'custom', path: ['enum'], message: `duplicate enum value "${dup}"` });
+    return;
+  }
+  if (s.default !== undefined && !s.enum.includes(s.default)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['default'],
+      message: `default value "${s.default}" is not in enum`,
+    });
+  }
+}
+
+const StringListFieldSchema = z
+  .object({
+    ...ListFieldBaseFields,
+    type: z.literal('string'),
+    default: z.string().optional(),
+    enum: z.array(z.string()).min(1).optional(),
+  })
+  .strict()
+  .superRefine(validateStringEnumDefault);
+
+const NumberListFieldSchema = z
+  .object({
+    ...ListFieldBaseFields,
+    type: z.literal('number'),
+    default: z.number().finite().optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    enum: z.array(z.number().finite()).min(1).optional(),
+  })
+  .strict()
+  .superRefine(validateNumericSetting);
+
+const IntegerListFieldSchema = z
+  .object({
+    ...ListFieldBaseFields,
+    type: z.literal('integer'),
+    default: z.number().int().optional(),
+    min: z.number().int().optional(),
+    max: z.number().int().optional(),
+    enum: z.array(z.number().int()).min(1).optional(),
+  })
+  .strict()
+  .superRefine(validateNumericSetting);
+
+const BooleanListFieldSchema = z
+  .object({
+    ...ListFieldBaseFields,
+    type: z.literal('boolean'),
+    default: z.boolean().optional(),
+  })
+  .strict();
+
+const HostListFieldSchema = z
+  .object({
+    ...ListFieldBaseFields,
+    type: z.literal('host'),
+    default: z.string().optional(),
+  })
+  .strict()
+  .superRefine((f, ctx) => {
+    if (f.secret) {
+      ctx.addIssue({ code: 'custom', path: ['secret'], message: 'host field cannot be secret' });
+    }
+  });
+
+export const GatewayPluginListFieldSchema = z.discriminatedUnion('type', [
+  StringListFieldSchema,
+  NumberListFieldSchema,
+  IntegerListFieldSchema,
+  BooleanListFieldSchema,
+  HostListFieldSchema,
+]);
+
+const ListSettingSchema = z
+  .object({
+    ...SettingBaseCommonFields,
+    type: z.literal('list'),
+    itemTitle: z.string().min(1),
+    keyField: z.string().regex(SETTING_KEY_RE, 'keyField must match /^[a-z][a-z0-9._-]{0,63}$/'),
+    fields: z.array(GatewayPluginListFieldSchema).min(1),
+  })
+  .strict()
+  .superRefine((s, ctx) => {
+    const seen = new Set<string>();
+    let keyFieldIdx = -1;
+    for (let i = 0; i < s.fields.length; i++) {
+      const field = s.fields[i]!;
+      if (seen.has(field.key)) {
+        ctx.addIssue({ code: 'custom', path: ['fields', i, 'key'], message: `duplicate field key "${field.key}"` });
+        return;
+      }
+      seen.add(field.key);
+      if (field.key === s.keyField) keyFieldIdx = i;
+    }
+    if (keyFieldIdx === -1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['keyField'],
+        message: `keyField "${s.keyField}" is not declared in fields`,
+      });
+      return;
+    }
+    const keyDecl = s.fields[keyFieldIdx]!;
+    if (keyDecl.type !== 'string') {
+      ctx.addIssue({ code: 'custom', path: ['keyField'], message: 'keyField must reference a string field' });
+      return;
+    }
+    if (keyDecl.secret) {
+      ctx.addIssue({ code: 'custom', path: ['keyField'], message: 'keyField cannot reference a secret field' });
+      return;
+    }
+    if (keyDecl.required === false) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['fields', keyFieldIdx, 'required'],
+        message: 'keyField field must be required',
+      });
+    }
+  });
+
 export const GatewayPluginSettingSchema = z.discriminatedUnion('type', [
   StringSettingSchema,
   NumberSettingSchema,
   IntegerSettingSchema,
   BooleanSettingSchema,
+  ListSettingSchema,
 ]);
 
 export const GatewayPluginCommandSchema = z
@@ -484,6 +626,8 @@ export const GatewayPluginManifestSchema = z
 
 export type GatewayPluginManifest = z.infer<typeof GatewayPluginManifestSchema>;
 export type GatewayPluginSetting = z.infer<typeof GatewayPluginSettingSchema>;
+export type GatewayPluginListField = z.infer<typeof GatewayPluginListFieldSchema>;
+export type GatewayPluginListSetting = z.infer<typeof ListSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
 export type GatewayPluginServiceAction = z.infer<typeof GatewayPluginServiceActionSchema>;
 export type GatewayPluginServiceEvent = z.infer<typeof GatewayPluginServiceEventSchema>;

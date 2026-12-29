@@ -962,6 +962,7 @@ export class Daemon {
       agents: this.config.agents,
       plugins: this.config.plugins,
       platforms: mergePluginCheckPlatforms(this.config.platforms, next.platforms),
+      hosts: this.config.hosts,
     });
     remoteHosts.configure(this.config, this.socketPath);
     this.availability.configure(this.config.hosts ?? {});

@@ -1190,12 +1190,55 @@ export interface GatewayPluginListItem {
 
 export type GatewayPluginSecretState = 'unset' | 'missing_env' | 'set';
 
+export type GatewayPluginListFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'host';
+
+export interface GatewayPluginListFieldView {
+  key: string;
+  title: string;
+  description?: string;
+  type: GatewayPluginListFieldType;
+  required?: boolean;
+  secret?: boolean;
+  default?: string | number | boolean;
+  enum?: Array<string | number>;
+  min?: number;
+  max?: number;
+}
+
+export interface GatewayPluginListSecretCell {
+  secretState: GatewayPluginSecretState;
+  envVar?: string;
+}
+
+export type GatewayPluginListItemIssueKind =
+  | 'missing_host'
+  | 'missing_env'
+  | 'invalid_value'
+  | 'unknown_field'
+  | 'missing_required'
+  | 'duplicate_key';
+
+export interface GatewayPluginListItemIssue {
+  field?: string;
+  kind: GatewayPluginListItemIssueKind;
+  message: string;
+}
+
+export interface GatewayPluginListRowView {
+  /** Non-secret field values for this list item (never contains resolved secret values). */
+  values: Record<string, string | number | boolean>;
+  /** Secret field states keyed by field key (never contains resolved secret values). */
+  secrets: Record<string, GatewayPluginListSecretCell>;
+  /** Field- or row-level diagnostics for stored values (missing host, missing env, invalid/unknown fields). */
+  issues?: GatewayPluginListItemIssue[];
+}
+
 export interface GatewayPluginSettingItem {
   key: string;
   title: string;
   description?: string;
   group: string;
-  type: 'string' | 'number' | 'integer' | 'boolean';
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'list';
   secret: boolean;
   isDefault: boolean;
   /** Present only for non-secret settings; never populated when `secret` is true. */
@@ -1205,6 +1248,12 @@ export interface GatewayPluginSettingItem {
   enum?: Array<string | number>;
   min?: number;
   max?: number;
+  /** Present only when `type === 'list'`. */
+  itemTitle?: string;
+  keyField?: string;
+  fields?: GatewayPluginListFieldView[];
+  maxItems?: number;
+  items?: GatewayPluginListRowView[];
   /** Present only for secret settings: true when the referenced env var is non-empty. */
   secretSet?: boolean;
   /** Present only for secret settings. */
@@ -1223,6 +1272,8 @@ export interface GatewayPluginSettingGroup {
 export interface GatewayPluginSettingsView {
   revision: number;
   groups: GatewayPluginSettingGroup[];
+  /** Configured host identifiers from `config.yaml` `hosts:` for `host` fields. */
+  hosts?: string[];
 }
 
 export type GatewayPluginServiceDiagnosticKind =

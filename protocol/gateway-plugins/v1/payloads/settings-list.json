@@ -1,0 +1,96 @@
+{
+  "manifestSetting": {
+    "key": "connections",
+    "title": "Browser Connections",
+    "description": "Remote or local browser endpoints managed by the plugin.",
+    "type": "list",
+    "itemTitle": "Connection",
+    "keyField": "name",
+    "fields": [
+      {
+        "key": "name",
+        "title": "Alias",
+        "type": "string",
+        "required": true
+      },
+      {
+        "key": "url",
+        "title": "Endpoint URL",
+        "type": "string",
+        "required": true
+      },
+      {
+        "key": "host",
+        "title": "Host",
+        "type": "host"
+      },
+      {
+        "key": "authHeader",
+        "title": "Authorization Header",
+        "type": "string",
+        "secret": true
+      },
+      {
+        "key": "timeoutSec",
+        "title": "Timeout (sec)",
+        "type": "integer",
+        "default": 30,
+        "min": 5,
+        "max": 300
+      },
+      {
+        "key": "headless",
+        "title": "Headless",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "storedValue": [
+    {
+      "name": "local-chrome",
+      "url": "http://127.0.0.1:9222",
+      "authHeader": { "$env": "BROWSER_LOCAL_AUTH" },
+      "timeoutSec": 45,
+      "headless": true
+    },
+    {
+      "name": "worker-browser",
+      "url": "http://127.0.0.1:9223",
+      "host": "worker-a",
+      "authHeader": { "$env": "BROWSER_UNSET_AUTH" }
+    }
+  ],
+  "initializeConfig": {
+    "connections": [
+      {
+        "name": "local-chrome",
+        "url": "http://127.0.0.1:9222",
+        "authHeader": "Bearer demo-local-token",
+        "timeoutSec": 45,
+        "headless": true
+      },
+      {
+        "name": "worker-browser",
+        "url": "http://127.0.0.1:9223",
+        "host": "worker-a",
+        "timeoutSec": 30,
+        "headless": true
+      }
+    ]
+  },
+  "settingsChangedParams": {
+    "revision": 2,
+    "values": {
+      "connections": [
+        {
+          "name": "worker-browser",
+          "url": "http://127.0.0.1:9333",
+          "host": "worker-a",
+          "timeoutSec": 60,
+          "headless": false
+        }
+      ]
+    }
+  }
+}

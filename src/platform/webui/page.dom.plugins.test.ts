@@ -712,4 +712,137 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     expect(editor.textContent).toContain('metrics.sink requires ^2.0.0');
     h.dispose();
   });
+
+  it('edits list settings (add/edit/delete, host select, missing host warning, row-tracked validation errors)', async () => {
+    const plugin = sampleListItem({ id: 'browser-bridge', name: 'Browser Bridge' });
+    const makeSettings = (revision: number, items: GatewayPluginSettingsView['groups'][0]['items'][0]['items']): GatewayPluginSettingsView => ({
+      revision,
+      hosts: ['worker-a', 'worker-b'],
+      groups: [
+        {
+          name: '基础设置',
+          items: [
+            {
+              key: 'connections',
+              title: 'Connections',
+              group: '基础设置',
+              type: 'list',
+              secret: false,
+              isDefault: !items || items.length === 0,
+              itemTitle: 'Connection',
+              keyField: 'name',
+              maxItems: 50,
+              fields: [
+                { key: 'name', title: 'Alias', type: 'string', required: true },
+                { key: 'url', title: 'Endpoint URL', type: 'string', required: true },
+                { key: 'host', title: 'Host', type: 'host' },
+                { key: 'auth', title: 'Auth Header', type: 'string', secret: true },
+              ],
+              items: items ?? [],
+            },
+          ],
+        },
+      ],
+    });
+
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([
+        [
+          'browser-bridge',
+          {
+            plugin,
+            settings: makeSettings(1, [
+              {
+                values: { name: 'legacy', url: 'http://127.0.0.1:9220', host: 'gone-host' },
+                secrets: { auth: { secretState: 'missing_env', envVar: 'OLD_TOKEN' } },
+                issues: [
+                  { field: 'host', kind: 'missing_host', message: 'host "gone-host" is no longer in config.yaml' },
+                  { field: 'oldKey', kind: 'unknown_field', message: 'unknown stored field "oldKey"' },
+                ],
+              },
+            ]),
+          },
+        ],
+      ]),
+      logs: new Map(),
+      postHandler: async () => ({
+        status: 422,
+        body: {
+          ok: false,
+          code: 'validation_failed',
+          revision: 1,
+          errors: [{ key: 'connections[1].url', error: 'required field is missing' }],
+          error: 'Validation failed',
+        },
+      }),
+      postCalls: [],
+    };
+
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    expect(editor.textContent).toContain('legacy');
+    expect(editor.textContent).toContain('Removed host: gone-host');
+    expect(editor.textContent).toContain('Unset: Auth Header');
+
+    // Add a second connection (row index 1) and fill only name so validation fails on connections[1].url
+    editor.querySelector<HTMLButtonElement>('[data-list-add="connections"]')!.click();
+    await flush();
+    const rowsAfterAdd = editor.querySelectorAll<HTMLElement>('.fh-gwp-list-row');
+    expect(rowsAfterAdd).toHaveLength(2);
+    const secondRowId = rowsAfterAdd[1]!.dataset.listRowId!;
+    const secondNameInput = rowsAfterAdd[1]!.querySelector<HTMLInputElement>('input[name="name"]')!;
+    secondNameInput.value = 'second-conn';
+    secondNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    // Trigger save -> server returns error on connections[1].url
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+    const secondRowEl = editor.querySelector<HTMLElement>(`[data-list-row-id="${secondRowId}"]`)!;
+    expect(secondRowEl.classList.contains('has-error')).toBe(true);
+    expect(secondRowEl.textContent).toContain('required field is missing');
+
+    // Delete row 0 (legacy) -> secondRow shifts to index 0, but error MUST stay attached to secondRow!
+    const firstRowId = rowsAfterAdd[0]!.dataset.listRowId!;
+    editor.querySelector<HTMLButtonElement>(`[data-list-remove="${firstRowId}"]`)!.click();
+    await flush();
+    const remainingRows = editor.querySelectorAll<HTMLElement>('.fh-gwp-list-row');
+    expect(remainingRows).toHaveLength(1);
+    expect(remainingRows[0]!.dataset.listRowId).toBe(secondRowId);
+    expect(remainingRows[0]!.classList.contains('has-error')).toBe(true);
+    expect(remainingRows[0]!.textContent).toContain('required field is missing');
+
+    // Fix url, save succeeds with expected array payload
+    const urlInput = remainingRows[0]!.querySelector<HTMLInputElement>('input[name="url"]')!;
+    urlInput.value = 'http://127.0.0.1:9229';
+    urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    backend.postHandler = async () => ({
+      status: 200,
+      body: {
+        ok: true,
+        status: 'applied',
+        revision: 2,
+        message: 'Saved and applied.',
+        settings: makeSettings(2, [
+          { values: { name: 'second-conn', url: 'http://127.0.0.1:9229' }, secrets: {} },
+        ]),
+      },
+    });
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+
+    const lastPost = backend.postCalls[backend.postCalls.length - 1] as { set?: Record<string, unknown> };
+    expect(lastPost.set?.connections).toEqual([{ name: 'second-conn', url: 'http://127.0.0.1:9229' }]);
+    expect(editor.textContent).toContain('Saved and applied.');
+    h.dispose();
+  });
 });
