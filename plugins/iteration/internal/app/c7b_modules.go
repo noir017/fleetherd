@@ -212,6 +212,7 @@ func (a *App) handleProfileApplyPreset(ctx context.Context, raw json.RawMessage)
 	if err != nil {
 		return nil, mapC7bError(err)
 	}
+	a.triggerAutoWake(profile.IterationID, "profile_preset_applied")
 	return map[string]any{
 		"profile":            profile,
 		"managerRequirement": runprofile.ComputeManagerRequirement(profile),
@@ -231,6 +232,7 @@ func (a *App) handleProfileSet(ctx context.Context, raw json.RawMessage) (any, e
 	if err != nil {
 		return nil, mapC7bError(err)
 	}
+	a.triggerAutoWake(profile.IterationID, "profile_updated")
 	return map[string]any{
 		"profile":            profile,
 		"managerRequirement": runprofile.ComputeManagerRequirement(profile),

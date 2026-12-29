@@ -194,6 +194,7 @@ func (a *App) handleViewPlanApprove(ctx context.Context, req *gatewayplugin.View
 	if pm, pmErr := a.PlannerManager(); pmErr == nil && pm != nil {
 		_, _ = pm.ApplyApprovedPlan(ctx, in.IterationID, actor)
 	}
+	a.triggerAutoWake(in.IterationID, "plan_approved")
 	return a.buildPlanView(ctx, in.IterationID, in.VersionNo)
 }
 
@@ -374,6 +375,7 @@ func (a *App) handleViewPlanEditApprove(ctx context.Context, req *gatewayplugin.
 	if pm, pmErr := a.PlannerManager(); pmErr == nil && pm != nil {
 		_, _ = pm.ApplyApprovedPlan(ctx, in.IterationID, actor)
 	}
+	a.triggerAutoWake(in.IterationID, "plan_edit_approved")
 	return a.buildPlanView(ctx, in.IterationID, newVersionNo)
 }
 

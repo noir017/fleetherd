@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -96,4 +97,121 @@ func (s *Store) ResolveIterationGrant(
 		res.Host = "local"
 	}
 	return res
+}
+
+// SyncIterationGrantID writes an approved startup scope grant ID back across all
+// iteration config tables that exist for iterationID (dispatch, manager, landing).
+func (s *Store) SyncIterationGrantID(ctx context.Context, iterationID, grantID, scopeID string) error {
+	iterID := strings.TrimSpace(iterationID)
+	gid := strings.TrimSpace(grantID)
+	if s == nil || iterID == "" || gid == "" {
+		return nil
+	}
+	sid := strings.TrimSpace(scopeID)
+	if sid == "" {
+		sid = iterID
+	}
+	now := s.NowMs()
+	var changed int64
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{
+				sql:  `UPDATE iteration_dispatch_configs SET grant_id = ?, scope_id = CASE WHEN scope_id = '' THEN ? ELSE scope_id END, updated_at = ? WHERE iteration_id = ?`,
+				args: []any{gid, sid, now, iterID},
+			},
+			{
+				sql:  `UPDATE iteration_manager_configs SET grant_id = ?, scope_id = CASE WHEN scope_id = '' THEN ? ELSE scope_id END, updated_at = ? WHERE iteration_id = ?`,
+				args: []any{gid, sid, now, iterID},
+			},
+			{
+				sql:  `UPDATE landing_configs SET grant_id = ?, updated_at = ? WHERE iteration_id = ?`,
+				args: []any{gid, now, iterID},
+			},
+		} {
+			res, err := tx.ExecContext(ctx, q.sql, q.args...)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				changed += n
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if changed > 0 {
+		s.notifyChange()
+	}
+	return nil
+}
+
+// ClearIterationGrantID removes a revoked startup scope grant ID from all iteration
+// config tables. When revokedGrantID is non-empty, only rows matching that grant ID
+// are cleared so an out-of-order revoke for an older grant never wipes a newer grant.
+// Returns the affected iteration IDs.
+func (s *Store) ClearIterationGrantID(ctx context.Context, iterationID, revokedGrantID string) ([]string, error) {
+	iterID := strings.TrimSpace(iterationID)
+	gid := strings.TrimSpace(revokedGrantID)
+	if s == nil || (iterID == "" && gid == "") {
+		return nil, nil
+	}
+	now := s.NowMs()
+	affectedSet := make(map[string]struct{})
+	var changed int64
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if iterID != "" {
+			for _, tbl := range []string{"iteration_dispatch_configs", "iteration_manager_configs", "landing_configs"} {
+				res, err := tx.ExecContext(
+					ctx,
+					`UPDATE `+tbl+` SET grant_id = '', updated_at = ? WHERE iteration_id = ? AND grant_id <> '' AND (? = '' OR grant_id = ?)`,
+					now, iterID, gid, gid,
+				)
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n > 0 {
+					changed += n
+					affectedSet[iterID] = struct{}{}
+				}
+			}
+			return nil
+		}
+		for _, tbl := range []string{"iteration_dispatch_configs", "iteration_manager_configs", "landing_configs"} {
+			rows, err := tx.QueryContext(ctx, `SELECT iteration_id FROM `+tbl+` WHERE grant_id = ?`, gid)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err == nil && strings.TrimSpace(id) != "" {
+					affectedSet[strings.TrimSpace(id)] = struct{}{}
+				}
+			}
+			_ = rows.Close()
+			res, err := tx.ExecContext(ctx, `UPDATE `+tbl+` SET grant_id = '', updated_at = ? WHERE grant_id = ?`, now, gid)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				changed += n
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if changed > 0 {
+		s.notifyChange()
+	}
+	out := make([]string, 0, len(affectedSet))
+	for id := range affectedSet {
+		out = append(out, id)
+	}
+	return out, nil
 }
