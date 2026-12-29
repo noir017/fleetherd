@@ -32,10 +32,14 @@ function makeManifest(id = 'stream-demo'): GatewayPluginManifest {
   };
 }
 
-function dialRawDataChannel(socketPath: string, channel: string): Promise<net.Socket> {
+function dialRawDataChannel(
+  socketPath: string,
+  channel: string,
+  onTrailing?: (chunk: Buffer) => void
+): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(socketPath);
-    let buf = '';
+    let buf: Buffer = Buffer.alloc(0);
     const onError = (err: Error) => {
       sock.destroy();
       reject(err);
@@ -45,17 +49,21 @@ function dialRawDataChannel(socketPath: string, channel: string): Promise<net.So
       sock.write(`${JSON.stringify({ channel })}\n`);
     });
     const onData = (chunk: Buffer) => {
-      buf += chunk.toString('utf8');
-      const nl = buf.indexOf('\n');
+      buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
+      const nl = buf.indexOf(0x0a);
       if (nl === -1) return;
       sock.off('data', onData);
       sock.off('error', onError);
       sock.on('error', () => {});
-      const ack = JSON.parse(buf.slice(0, nl)) as { ok: boolean; error?: string };
+      const ack = JSON.parse(buf.subarray(0, nl).toString('utf8')) as { ok: boolean; error?: string };
       if (!ack.ok) {
         sock.destroy();
         reject(new Error(`handshake failed: ${ack.error ?? 'unknown'}`));
         return;
+      }
+      const trailing = buf.subarray(nl + 1);
+      if (trailing.length > 0 && onTrailing) {
+        onTrailing(trailing);
       }
       resolve(sock);
     };
@@ -274,12 +282,13 @@ describe('PluginViewStreamManager (R12)', () => {
     expect(att!.sendFrame(Buffer.from('early-chunk-1'))).toBe(true);
     expect(att!.sendFrame(Buffer.from('early-chunk-2'))).toBe(true);
 
-    const pluginSock = await dialRawDataChannel(socketPathRef, channelToken);
     const receivedByPlugin: Buffer[] = [];
     const pluginDecoder = new LengthPrefixedFrameDecoder(1024 * 1024);
-    pluginSock.on('data', (chunk) => {
+    const feed = (chunk: Buffer) => {
       for (const f of pluginDecoder.push(chunk)) receivedByPlugin.push(f);
-    });
+    };
+    const pluginSock = await dialRawDataChannel(socketPathRef, channelToken, feed);
+    pluginSock.on('data', feed);
 
     await new Promise((r) => setTimeout(r, 80));
     expect(receivedByPlugin.map((b) => b.toString('utf8'))).toEqual(['early-chunk-1', 'early-chunk-2']);
