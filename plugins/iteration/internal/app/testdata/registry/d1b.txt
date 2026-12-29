@@ -1,3 +1,5 @@
+viewmethod ui.create.draft.clear
+viewmethod ui.create.draft.save
 viewmethod ui.create.meta
 viewmethod ui.create.parseChecklist
 viewmethod ui.create.preview

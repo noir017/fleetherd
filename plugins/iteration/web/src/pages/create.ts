@@ -50,6 +50,7 @@ export interface CreateMetaResponse {
   readonly agents: readonly CreateMetaAgent[];
   readonly agentsAvailable: boolean;
   readonly templates: readonly CreateTemplateOption[];
+  readonly draft?: Partial<CreateDraft> | null;
   readonly defaults?: Partial<{
     template: string;
     host: string;
@@ -432,11 +433,21 @@ registerPage({
         clearTimeout(previewTimer);
         previewTimer = null;
       }
+      const saveRemoteDraft = () => {
+        if (disposed) return;
+        if (isDraftNonEmpty(draft)) {
+          void currentCtx.sdk.call('ui.create.draft.save', draft).catch(() => {});
+        } else {
+          void currentCtx.sdk.call('ui.create.draft.clear').catch(() => {});
+        }
+      };
       if (immediate) {
+        saveRemoteDraft();
         void runPreview();
       } else {
         previewTimer = setTimeout(() => {
           previewTimer = null;
+          saveRemoteDraft();
           void runPreview();
         }, 180);
       }
@@ -459,6 +470,23 @@ registerPage({
         const res = (await currentCtx.sdk.call('ui.create.meta')) as CreateMetaResponse;
         if (disposed) return;
         meta = res;
+        if (!restoredBanner && !isDraftNonEmpty(draft) && res.draft && typeof res.draft === 'object') {
+          const merged: CreateDraft = {
+            ...defaultDraft(),
+            ...res.draft,
+            roles: {
+              worker: Array.isArray(res.draft.roles?.worker) ? res.draft.roles.worker : [],
+              reviewer: Array.isArray(res.draft.roles?.reviewer) ? res.draft.roles.reviewer : [],
+              manager: Array.isArray(res.draft.roles?.manager) ? res.draft.roles.manager : [],
+            },
+          };
+          if (isDraftNonEmpty(merged)) {
+            draft = merged;
+            restoredBanner = true;
+            saveDraft(draft);
+            void runPreview();
+          }
+        }
         currentCtx.recordCursor(res.revision, res.latestSeq);
         renderView();
       } catch {
@@ -488,6 +516,7 @@ registerPage({
 
     const resetForm = () => {
       clearDraft();
+      void currentCtx.sdk.call('ui.create.draft.clear').catch(() => {});
       draft = defaultDraft();
       restoredBanner = false;
       submitError = '';

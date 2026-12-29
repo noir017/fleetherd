@@ -434,3 +434,65 @@ func TestViewCreateStartAtomicityAndFullPersistence(t *testing.T) {
 		t.Fatalf("unexpected checklist run profile: %+v", rp)
 	}
 }
+
+func TestViewCreateDraftSaveRestoreAndClear(t *testing.T) {
+	_, reg := newTestViewApp(t)
+	ctx := d1bHumanCtx("")
+
+	if _, err := callView(t, reg, gatewayplugin.ViewCallRequest{
+		Instance: "inst-d",
+		View:     IterationsViewID,
+		Method:   "ui.create.draft.save",
+		Params:   json.RawMessage(`{"title":"Halfway Draft","checklistText":"T1: Step 1"}`),
+		Context:  ctx,
+	}); err != nil {
+		t.Fatalf("draft.save: %v", err)
+	}
+
+	metaRes, err := callView(t, reg, gatewayplugin.ViewCallRequest{
+		Instance: "inst-d",
+		View:     IterationsViewID,
+		Method:   "ui.create.meta",
+		Context:  ctx,
+	})
+	if err != nil {
+		t.Fatalf("ui.create.meta: %v", err)
+	}
+	b, _ := json.Marshal(metaRes)
+	var metaOut struct {
+		Draft struct {
+			Title         string `json:"title"`
+			ChecklistText string `json:"checklistText"`
+		} `json:"draft"`
+	}
+	if err := json.Unmarshal(b, &metaOut); err != nil {
+		t.Fatalf("unmarshal meta: %v", err)
+	}
+	if metaOut.Draft.Title != "Halfway Draft" || metaOut.Draft.ChecklistText != "T1: Step 1" {
+		t.Fatalf("expected restored draft in meta, got %+v", metaOut.Draft)
+	}
+
+	if _, err := callView(t, reg, gatewayplugin.ViewCallRequest{
+		Instance: "inst-d",
+		View:     IterationsViewID,
+		Method:   "ui.create.draft.clear",
+		Context:  ctx,
+	}); err != nil {
+		t.Fatalf("draft.clear: %v", err)
+	}
+
+	metaRes2, _ := callView(t, reg, gatewayplugin.ViewCallRequest{
+		Instance: "inst-d",
+		View:     IterationsViewID,
+		Method:   "ui.create.meta",
+		Context:  ctx,
+	})
+	b2, _ := json.Marshal(metaRes2)
+	var metaOut2 struct {
+		Draft json.RawMessage `json:"draft"`
+	}
+	_ = json.Unmarshal(b2, &metaOut2)
+	if string(metaOut2.Draft) != "null" && len(metaOut2.Draft) > 0 {
+		t.Fatalf("expected cleared draft to be null, got %s", string(metaOut2.Draft))
+	}
+}

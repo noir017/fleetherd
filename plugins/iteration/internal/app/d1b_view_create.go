@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -36,6 +39,8 @@ const (
 
 	d1bAgentsHealthOverrideKey = "d1b.agents_health_fn"
 	d1bScopeGrantOverrideKey   = "d1b.scope_grant_fn"
+	d1bDraftStoreServiceKey    = "d1b.draft_store"
+	d1bMaxDraftPayloadBytes    = 64 * 1024
 )
 
 type d1bAgentsHealthFn func(ctx context.Context) ([]gatewayplugin.AgentHealthRecord, bool, error)
@@ -50,10 +55,146 @@ func registerD1bCreate(r *Registry, a *App) {
 		gatewayplugin.CapabilityAgentsHealth,
 		gatewayplugin.CapabilityGrantsScope,
 	)
+	r.RegisterViewMethod("ui.create.draft.clear", a.handleViewCreateDraftClear)
+	r.RegisterViewMethod("ui.create.draft.save", a.handleViewCreateDraftSave)
 	r.RegisterViewMethod("ui.create.meta", a.handleViewCreateMeta)
 	r.RegisterViewMethod("ui.create.parseChecklist", a.handleViewCreateParseChecklist)
 	r.RegisterViewMethod("ui.create.preview", a.handleViewCreatePreview)
 	r.RegisterViewMethod("ui.create.start", a.handleViewCreateStart)
+}
+
+type d1bDraftStore struct {
+	mu      sync.Mutex
+	path    string
+	loaded  bool
+	entries map[string]json.RawMessage
+}
+
+func (a *App) createDraftStore() *d1bDraftStore {
+	if v, ok := a.service(d1bDraftStoreServiceKey); ok {
+		if ds, ok := v.(*d1bDraftStore); ok && ds != nil {
+			return ds
+		}
+	}
+	var filePath string
+	dataDir := strings.TrimSpace(a.opts.DataDirOverride)
+	if dataDir == "" {
+		if p := a.Plugin(); p != nil {
+			if d, ok := p.DataDir(); ok {
+				dataDir = strings.TrimSpace(d)
+			}
+		}
+	}
+	if dataDir != "" {
+		filePath = filepath.Join(dataDir, "kv", "d1b-create-drafts.json")
+	}
+	ds := &d1bDraftStore{
+		path:    filePath,
+		entries: make(map[string]json.RawMessage),
+	}
+	a.setService(d1bDraftStoreServiceKey, ds)
+	return ds
+}
+
+func (d *d1bDraftStore) ensureLoadedLocked() {
+	if d.loaded {
+		return
+	}
+	d.loaded = true
+	if d.path == "" {
+		return
+	}
+	raw, err := os.ReadFile(d.path)
+	if err != nil {
+		return
+	}
+	var parsed map[string]json.RawMessage
+	if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
+		d.entries = parsed
+	}
+}
+
+func (d *d1bDraftStore) flushLocked() {
+	if d.path == "" {
+		return
+	}
+	dir := filepath.Dir(d.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	b, err := json.Marshal(d.entries)
+	if err != nil {
+		return
+	}
+	tmp := d.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, d.path)
+}
+
+func (d *d1bDraftStore) Get(actor string) json.RawMessage {
+	if actor == "" {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ensureLoadedLocked()
+	raw, ok := d.entries[actor]
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	out := make(json.RawMessage, len(raw))
+	copy(out, raw)
+	return out
+}
+
+func (d *d1bDraftStore) Save(actor string, payload json.RawMessage) {
+	if actor == "" || len(payload) == 0 {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ensureLoadedLocked()
+	cp := make(json.RawMessage, len(payload))
+	copy(cp, payload)
+	d.entries[actor] = cp
+	d.flushLocked()
+}
+
+func (d *d1bDraftStore) Clear(actor string) {
+	if actor == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ensureLoadedLocked()
+	if _, ok := d.entries[actor]; !ok {
+		return
+	}
+	delete(d.entries, actor)
+	d.flushLocked()
+}
+
+func (a *App) handleViewCreateDraftSave(_ context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
+	actor, err := RequireHumanViewActor(req)
+	if err != nil {
+		return nil, err
+	}
+	if len(req.Params) == 0 || len(req.Params) > d1bMaxDraftPayloadBytes || !json.Valid(req.Params) {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid draft payload", nil)
+	}
+	a.createDraftStore().Save(actor, req.Params)
+	return map[string]any{"saved": true}, nil
+}
+
+func (a *App) handleViewCreateDraftClear(_ context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
+	actor, err := RequireHumanViewActor(req)
+	if err != nil {
+		return nil, err
+	}
+	a.createDraftStore().Clear(actor)
+	return map[string]any{"cleared": true}, nil
 }
 
 type d1bTemplateOption struct {
@@ -251,10 +392,16 @@ func (a *App) requestStartupScopeGrant(ctx context.Context, params gatewayplugin
 	return p.RequestScopeGrant(ctx, params)
 }
 
-func (a *App) handleViewCreateMeta(ctx context.Context, _ *gatewayplugin.ViewCallRequest) (any, error) {
+func (a *App) handleViewCreateMeta(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
 	st, err := a.Store()
 	if err != nil {
 		return nil, err
+	}
+	var savedDraft json.RawMessage
+	if req != nil {
+		if actor, aErr := RequireHumanViewActor(req); aErr == nil {
+			savedDraft = a.createDraftStore().Get(actor)
+		}
 	}
 	agents, agentsAvailable := a.fetchAvailableAgents(ctx)
 	latestSeq, err := st.LatestEventSeq(ctx)
@@ -276,6 +423,7 @@ func (a *App) handleViewCreateMeta(ctx context.Context, _ *gatewayplugin.ViewCal
 		"agents":          agents,
 		"agentsAvailable": agentsAvailable,
 		"templates":       templates,
+		"draft":           savedDraft,
 		"defaults": map[string]any{
 			"template":               d1bTemplateChecklist,
 			"host":                   "local",
@@ -540,6 +688,7 @@ func (a *App) handleViewCreateStart(ctx context.Context, req *gatewayplugin.View
 	}
 
 	latestSeq, _ := st.LatestEventSeq(ctx)
+	a.createDraftStore().Clear(actor)
 	_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
 		"reason":      "iteration.started",
 		"iterationId": iterID,
