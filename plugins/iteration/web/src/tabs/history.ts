@@ -216,10 +216,66 @@ registerTab({
       `;
     };
 
+    let triggeringRetro = false;
+
+    const triggerRetro = async (): Promise<void> => {
+      if (triggeringRetro || !currentCtx.iterationId) return;
+      triggeringRetro = true;
+      render();
+      try {
+        const res = (await currentCtx.sdk.call('ui.iteration.retrospective.trigger', {
+          iterationId: currentCtx.iterationId,
+        })) as {
+          readonly result?: { readonly action?: string; readonly skipReason?: string };
+          readonly revision: number;
+          readonly latestSeq: number;
+        };
+        if (disposed) return;
+        currentCtx.recordCursor(res.revision, res.latestSeq);
+        const action = res.result?.action ?? '';
+        const skipReason = res.result?.skipReason ?? '';
+        if (action === 'opened') {
+          currentCtx.ui.showToast(
+            currentCtx.t('hist.retroStarted'),
+            { tone: 'ok' },
+          );
+        } else {
+          currentCtx.ui.showToast(
+            currentCtx.t('hist.retroSkipped', {
+              reason: skipReason || action || currentCtx.t('hist.retroNothingNew'),
+            }),
+            { tone: 'warn' },
+          );
+        }
+        await load();
+      } catch (err) {
+        if (!disposed) {
+          currentCtx.ui.showToast(err instanceof Error ? err.message : String(err), { tone: 'err' });
+        }
+      } finally {
+        triggeringRetro = false;
+        if (!disposed) render();
+      }
+    };
+
     const renderRetro = () => {
       const { ui, t, locale, sdk } = currentCtx;
+      const triggerBar = ui.html`
+        <div class="d2c-actions" style="margin-bottom:8px;">
+          <button
+            type="button"
+            class="fh-btn fh-btn--primary"
+            data-testid="d2c-retro-trigger"
+            ?disabled=${triggeringRetro}
+            @click=${() => void triggerRetro()}
+          >
+            ${triggeringRetro ? t('hist.retroTriggering') : t('hist.retroTrigger')}
+          </button>
+        </div>
+      `;
       if (retrospectives.length === 0) {
         return ui.html`
+          ${triggerBar}
           <div class="fh-card d2c-card">
             <strong>${t('hist.emptyRetro')}</strong>
             <p class="d2c-section-sub">${t('hist.emptyRetroBody')}</p>
@@ -227,6 +283,7 @@ registerTab({
         `;
       }
       return ui.html`
+        ${triggerBar}
         <div class="d2c-list">
           ${retrospectives.map(
             (rp) => ui.html`

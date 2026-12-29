@@ -655,7 +655,7 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		UseWorktree:       preview.Summary.WorkspaceMode == d1bWorkspaceWorktree,
 		GrantID:           grantRes.Grant.GrantID,
 		ScopeID:           iterID,
-		Purpose:           "work",
+		Purpose:           domain.PurposeWork,
 		ApprovedAgents:    agentIDs,
 		HasApprovedAgents: true,
 	}
@@ -672,6 +672,9 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("mark iteration running: %v", err), nil)
 	}
 	a.replayPendingGrantEvent(ctx, iterID, false)
+	if retroMgr, rErr := a.RetrospectiveManager(); rErr == nil {
+		retroMgr.EnsureIntervalScheduled(ctx, iterID)
+	}
 
 	a.nudge(iterID)
 
@@ -1286,13 +1289,7 @@ func evaluateCreateDraft(in d1bCreateDraftInput) d1bPreviewResult {
 	}
 
 	authorizedAgents := collectAuthorizedAgents(roleCfg)
-	purposes := []string{"work"}
-	if verifyMode != domain.VerifyNone {
-		purposes = append(purposes, "review")
-	}
-	if len(roleCfg.Manager) > 0 {
-		purposes = append(purposes, "plan")
-	}
+	purposes := domain.StartupGrantPurposes(verifyMode != domain.VerifyNone, len(roleCfg.Manager) > 0)
 
 	summary := d1bPreviewSummary{
 		Title:                  title,

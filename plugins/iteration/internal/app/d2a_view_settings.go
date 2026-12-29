@@ -426,7 +426,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 			mcfg.GrantID = grantID
 		}
 		mcfg.ScopeID = iterID
-		mcfg.Purpose = "plan"
+		mcfg.Purpose = domain.PurposeManager
 		mcfg.GoalEnabled = preview.Sources.GoalDecompose || preview.Stop.WhenGoalAchieved
 		mcfg.GoalCriteria = preview.Sources.GoalCriteria
 		mcfg.ExploreEnabled = preview.Sources.Explore
@@ -540,6 +540,9 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		"latestSeq":   latestSeq,
 	})
 	a.triggerAutoWake(iterID, "settings_saved")
+	if retroMgr, rErr := a.RetrospectiveManager(); rErr == nil {
+		retroMgr.EnsureIntervalScheduled(ctx, iterID)
+	}
 
 	changedFields := []string{}
 	if preview.BaselineImpact != nil {
@@ -551,6 +554,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		"reauthorized":  reauthNeeded,
 		"changedFields": changedFields,
 		"grantId":       grantID,
+		"warnings":      preview.Warnings,
 		"revision":      a.viewHub().Revision(),
 		"latestSeq":     latestSeq,
 	}, nil

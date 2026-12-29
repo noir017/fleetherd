@@ -194,15 +194,20 @@ registerTab({
         const res = (await currentCtx.sdk.call('ui.d2a.settings.save', buildPayload())) as {
           readonly saved: boolean;
           readonly reauthorized: boolean;
+          readonly warnings?: readonly string[];
           readonly revision: number;
           readonly latestSeq: number;
         };
         if (disposed) return;
         currentCtx.recordCursor(res.revision, res.latestSeq);
-        currentCtx.ui.showToast(
-          res.reauthorized ? currentCtx.t('d2a.settingsReauthorized') : currentCtx.t('d2a.settingsSaved'),
-          { tone: 'ok' },
-        );
+        if (res.warnings && res.warnings.length > 0) {
+          currentCtx.ui.showToast(res.warnings.join('; '), { tone: 'warn' });
+        } else {
+          currentCtx.ui.showToast(
+            res.reauthorized ? currentCtx.t('d2a.settingsReauthorized') : currentCtx.t('d2a.settingsSaved'),
+            { tone: 'ok' },
+          );
+        }
         await load();
       } catch (err) {
         if (disposed) return;

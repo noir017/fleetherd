@@ -243,6 +243,9 @@ func (a *App) handleScheduleFire(ctx context.Context, raw json.RawMessage) (any,
 	if err != nil {
 		return nil, mapC6aError(err)
 	}
+	if res.IterationID != "" {
+		a.nudge(res.IterationID)
+	}
 	return res, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -17,6 +18,26 @@ import (
 
 func init() {
 	registerModule("c9c", registerC9cModules)
+	registerSweep("c9c.retrospective", OrderSweepDispatch+50, sweepRetrospective)
+}
+
+func sweepRetrospective(ctx context.Context, a *App, it domain.Iteration) error {
+	if _, err := a.TopicsClient(); err != nil {
+		return nil
+	}
+	mgr, err := a.RetrospectiveManager()
+	if err != nil {
+		return err
+	}
+	cfg, _, err := mgr.GetConfig(ctx, it.ID)
+	if err != nil || !cfg.Enabled {
+		return err
+	}
+	_, err = mgr.Evaluate(ctx, retrospective.TriggerRequest{
+		IterationID: it.ID,
+		TriggerKind: "auto",
+	})
+	return err
 }
 
 func registerC9cModules(r *Registry, a *App) {
@@ -164,6 +185,29 @@ func (a *App) reconcileC9c(ctx context.Context) error {
 	}
 	_, err = mgr.Reconcile(ctx)
 	return err
+}
+
+// triggerRetrospectiveEvaluate asynchronously evaluates retrospective triggers (completed_count,
+// anomaly_burst) without blocking the caller's RPC or event handler.
+func (a *App) triggerRetrospectiveEvaluate(iterationID, triggerKind string) {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" || a.Plugin() == nil {
+		return
+	}
+	a.background().do("retro:"+iterID, func(ctx context.Context) {
+		evalCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		mgr, err := a.RetrospectiveManager()
+		if err != nil {
+			return
+		}
+		if _, err := mgr.Evaluate(evalCtx, retrospective.TriggerRequest{
+			IterationID: iterID,
+			TriggerKind: triggerKind,
+		}); err != nil && evalCtx.Err() == nil {
+			_, _ = fmt.Fprintf(a.logger, "[iteration] retrospective evaluate (%s, kind=%s) failed: %v\n", iterID, triggerKind, err)
+		}
+	})
 }
 
 func (a *App) handleC9cTopicEvent(ctx context.Context, ev gatewayplugin.PluginEvent) (bool, error) {
