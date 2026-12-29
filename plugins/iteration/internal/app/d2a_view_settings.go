@@ -22,6 +22,7 @@ import (
 type d2aSettingsUpdateInput struct {
 	IterationID string `json:"iterationId"`
 	d2aCreateDraftInput
+	ExplicitCommands *d1bCommandsInput `json:"commands,omitempty"`
 }
 
 type d2aUsageScopeView struct {
@@ -89,6 +90,7 @@ func (a *App) buildScopeBaseline(ctx context.Context, st *store.Store, iterID st
 			base.Agents = sortedUnique(ids)
 		}
 	}
+	base.Commands = loadLandingCommands(ctx, st, iterID)
 	return base
 }
 
@@ -229,6 +231,7 @@ func (a *App) handleViewD2aSettingsGet(ctx context.Context, req *gatewayplugin.V
 		"workspaceAckConflictRisk": wsAckRisk,
 		"targetBranch":             targetBranch,
 		"grantId":                  grantID,
+		"commands":                 baseline.Commands,
 		"maxConcurrency":           it.MaxConcurrency,
 		"verificationMode":         string(it.VerificationMode),
 		"acceptanceMode":           acceptMode,
@@ -270,6 +273,11 @@ func (a *App) evaluateSettingsUpdate(ctx context.Context, st *store.Store, in d2
 
 	baseline := a.buildScopeBaseline(ctx, st, iterID)
 	draft := in.d2aCreateDraftInput
+	if in.ExplicitCommands != nil {
+		draft.Commands = *in.ExplicitCommands
+	} else {
+		draft.Commands = baseline.Commands
+	}
 	draft.PreviousScope = &baseline
 	// For an already-created iteration, existing tasks live in the DB rather than checklistText.
 	if strings.TrimSpace(draft.ChecklistText) == "" {
@@ -348,13 +356,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 			Purposes:      preview.Summary.Purposes,
 			ApprovalToken: strings.TrimSpace(req.Context.ApprovalToken),
 		}
-		if len(preview.Summary.Commands.Prepare) > 0 || len(preview.Summary.Commands.Check) > 0 || len(preview.Summary.Commands.Post) > 0 {
-			grantParams.Commands = &gatewayplugin.ScopeGrantCommands{
-				Prepare: preview.Summary.Commands.Prepare,
-				Check:   preview.Summary.Commands.Check,
-				Post:    preview.Summary.Commands.Post,
-			}
-		}
+		grantParams.Commands = buildScopeGrantCommands(preview.Summary.Commands)
 		grantParams.Git = buildStartupGitGrant(preview.Summary, iterID)
 		grantRes, gErr := a.requestStartupScopeGrant(ctx, grantParams)
 		if gErr != nil {
@@ -481,6 +483,9 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		dc.ApprovedAgents = agentIDs
 		dc.HasApprovedAgents = true
 		_, _ = schedMgr.SaveDispatchConfig(ctx, dc)
+	}
+	if err := persistLandingConfigFromSummary(ctx, a, iterID, grantID, preview.Summary); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 	}
 	if grantID != "" {
 		_ = st.SyncIterationGrantID(ctx, iterID, grantID, iterID)

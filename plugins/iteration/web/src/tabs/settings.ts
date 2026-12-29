@@ -29,6 +29,11 @@ interface SettingsGetResponse {
   readonly workspaceAckConflictRisk: boolean;
   readonly targetBranch: string;
   readonly maxConcurrency: number;
+  readonly commands?: {
+    readonly prepare?: readonly string[];
+    readonly check?: readonly string[];
+    readonly post?: readonly string[];
+  };
   readonly verificationMode: string;
   readonly acceptanceMode: string;
   readonly planReviewMode: string;
@@ -105,6 +110,11 @@ registerTab({
     let workspaceMode = 'worktree';
     let targetBranch = 'main';
     let maxConcurrency = 2;
+    let commands: { prepare: string[]; check: string[]; post: string[] } = {
+      prepare: [],
+      check: [],
+      post: [],
+    };
     let verificationMode = 'all';
     let acceptanceMode = 'on_demand';
     let planReviewMode = 'first_review';
@@ -135,6 +145,7 @@ registerTab({
       workspaceMode,
       targetBranch,
       maxConcurrency,
+      commands,
       verificationMode,
       acceptanceMode,
       planReviewMode,
@@ -478,6 +489,11 @@ registerTab({
         workspaceMode = res.workspaceMode || 'worktree';
         targetBranch = res.targetBranch || 'main';
         maxConcurrency = res.maxConcurrency || 2;
+        commands = {
+          prepare: [...(res.commands?.prepare ?? [])],
+          check: [...(res.commands?.check ?? [])],
+          post: [...(res.commands?.post ?? [])],
+        };
         verificationMode = res.verificationMode || 'all';
         acceptanceMode = res.acceptanceMode || 'on_demand';
         planReviewMode = res.planReviewMode || 'first_review';
