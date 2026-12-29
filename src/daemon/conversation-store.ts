@@ -85,6 +85,7 @@ function writeOnExit(store: ConversationStore): void {
 
 /** One conversation's persisted state. */
 export type ManagedTopicRole = 'primary' | 'work';
+export type ManagedTopicVisibility = 'visible' | 'collapsed';
 
 /** Ownership metadata for a conversation managed by a gateway plugin (B02). */
 export interface ManagedTopicRecord {
@@ -100,6 +101,8 @@ export interface ManagedTopicRecord {
   readonly createdAt: number;
   readonly tools?: readonly string[];
   readonly control?: ManagedTopicControlState;
+  readonly visibility?: ManagedTopicVisibility;
+  readonly humanRevealedAt?: number;
 }
 
 export interface ConversationRecord {
@@ -534,6 +537,24 @@ export class ConversationStore {
     return true;
   }
 
+  /** Persist a managed topic's sidebar visibility and optional human-reveal timestamp. */
+  setManagedVisibility(
+    key: string,
+    visibility: ManagedTopicVisibility,
+    humanRevealedAt?: number
+  ): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed) return false;
+    const next: ManagedTopicRecord = {
+      ...existing.managed,
+      visibility,
+      ...(humanRevealedAt !== undefined ? { humanRevealedAt } : {}),
+    };
+    existing.managed = next;
+    this.write();
+    return true;
+  }
+
   /** Restore agent binding, session ids, generation, cwd, and choices after a failed session replacement. */
   restoreSessionBinding(
     key: string,
@@ -669,6 +690,20 @@ function optStr(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 
+function managedVisibilityFields(
+  visibilityRaw: unknown,
+  humanRevealedAtRaw: unknown
+): Pick<ManagedTopicRecord, 'visibility' | 'humanRevealedAt'> {
+  const visibility: ManagedTopicVisibility | undefined =
+    visibilityRaw === 'visible' || visibilityRaw === 'collapsed' ? visibilityRaw : undefined;
+  const humanRevealedAt =
+    typeof humanRevealedAtRaw === 'number' && Number.isFinite(humanRevealedAtRaw) ? humanRevealedAtRaw : undefined;
+  return {
+    ...(visibility !== undefined ? { visibility } : {}),
+    ...(humanRevealedAt !== undefined ? { humanRevealedAt } : {}),
+  };
+}
+
 function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (!v || typeof v !== 'object') return {};
   const o = v as {
@@ -684,6 +719,8 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     createdAt?: unknown;
     tools?: unknown;
     control?: unknown;
+    visibility?: unknown;
+    humanRevealedAt?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
   if (typeof o.key !== 'string' || !o.key) return {};
@@ -701,6 +738,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       createdAt: o.createdAt,
       ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),
+      ...managedVisibilityFields(o.visibility, o.humanRevealedAt),
     },
   };
 }

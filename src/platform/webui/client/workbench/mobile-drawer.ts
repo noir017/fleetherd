@@ -67,7 +67,8 @@ export class MobileDrawerController implements Disposable {
   syncDrawerHistory(anyOpen: boolean): void {
     const win = this._opts.win;
     if (!win?.history) return;
-    if (this._opts.isMobile() && anyOpen) {
+    const isMobile = this._opts.isMobile();
+    if (isMobile && anyOpen) {
       if (!this._historyPushed) {
         const cur = win.history.state && typeof win.history.state === 'object' ? win.history.state : {};
         win.history.pushState({ ...(cur as Record<string, unknown>), wbDrawer: true }, '');
@@ -78,6 +79,13 @@ export class MobileDrawerController implements Disposable {
     if (!anyOpen && this._historyPushed) {
       this._historyPushed = false;
       if (isDrawerHistoryState(win.history.state)) {
+        if (!isMobile) {
+          // Leaving mobile during resize must not trigger async history.back(): Chromium can abort
+          // an immediate reload() while that same-document traversal is in flight.
+          const { wbDrawer: _drop, ...rest } = win.history.state as Record<string, unknown>;
+          win.history.replaceState(rest, '');
+          return;
+        }
         this._ignoringPopstate = true;
         win.history.back();
       }

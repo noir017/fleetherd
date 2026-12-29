@@ -312,6 +312,8 @@
 .wb-iter-role.is-reviewer{color:var(--fh-accent);border-color:color-mix(in srgb,var(--fh-accent) 40%,transparent)}
 .wb-iter-finished-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg)}
 .wb-iter-finished-age{flex:none;margin-left:auto;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.topic-item.is-managed-collapsed{opacity:.78}
+.topic-item.is-managed-collapsed:hover{opacity:1}
 .wb-topic-swipe-wrap{position:relative;flex:none}
 .wb-topic-swipe-actions{display:none}
 

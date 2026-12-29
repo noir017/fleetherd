@@ -844,6 +844,14 @@ export const ManagedTopicControlRequestSchema = z
   .strict();
 export type ManagedTopicControlRequest = z.infer<typeof ManagedTopicControlRequestSchema>;
 
+export const ManagedTopicVisibilityRequestSchema = z
+  .object({
+    topic: z.string().min(1).max(64),
+    visibility: z.literal('visible'),
+  })
+  .strict();
+export type ManagedTopicVisibilityRequest = z.infer<typeof ManagedTopicVisibilityRequestSchema>;
+
 /**
  * Validate one inbound body against a schema.
  *

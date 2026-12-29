@@ -22,12 +22,23 @@
       "topics.manage",
       "triggers.manage",
       "ui.cards",
+      "ui.entries",
       "ui.views",
       "workspace.exec",
       "workspace.files"
     ]
   },
   "contributes": {
+    "entries": [
+      {
+        "id": "iterations-nav",
+        "where": "activity",
+        "title": "Iterations",
+        "icon": "iterate",
+        "show": "always",
+        "view": "iterations"
+      }
+    ],
     "views": [
       {
         "id": "iterations",
