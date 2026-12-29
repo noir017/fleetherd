@@ -143,6 +143,10 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 				prefer = "" // everybody had it, and it has waited: from the first again
 			}
 			cand, ok, err = m.pickLocked(ctx, rec, candidates, prefer, triedAgents(rec), approved)
+			if err == nil && !ok {
+				// Whoever has not had it rests. One who has, and is well by now, is better than waiting for that.
+				cand, ok, err = m.firstLocked(ctx, rec, candidates, down, approved)
+			}
 		}
 		if err != nil {
 			return nil, err

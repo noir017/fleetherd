@@ -185,3 +185,31 @@ func TestAJobNobodyGotDoneWaitsByItself(t *testing.T) {
 		})
 	}
 }
+
+// T1 went from x to y, and is to be tried by y again when y goes to rest over another job. By then x is well: T1 goes back
+// to x at its time, and does not wait hours for y.
+func TestAJobDoesNotWaitForARestingAgentWhileAnotherIsWell(t *testing.T) {
+	ctx := context.Background()
+	n := newNight(t, FailureSignal{TurnFailureReason: "hung"}, time.Second, "T1", "T2")
+	n.begin("T1", "x")
+	for n.going["T1"].agent == "x" || n.running() > 0 {
+		n.now = n.now.Add(31 * time.Second)
+		n.end(ctx, "T1")
+		if n.going["T1"].agent == "y" && n.running() == 0 {
+			break // y has failed once with it, and is to try it again in half a minute
+		}
+		if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := n.mgr.RecordAgentSuccess(ctx, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := n.mgr.NoteAgentFailed(ctx, AgentFailure{AgentID: "y", Job: "it/T2", Signal: out, Out: true}); err != nil {
+		t.Fatal(err)
+	}
+	n.now = n.now.Add(time.Minute)
+	if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil || n.running() != 1 || n.going["T1"].agent != "x" {
+		t.Fatalf("%v, %d at work, %v", n.asked, n.running(), err)
+	}
+}
