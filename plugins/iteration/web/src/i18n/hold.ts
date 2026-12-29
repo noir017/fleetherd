@@ -4,6 +4,9 @@ registerMessages('hold', {
   en: {
     'title': 'Waiting on a separate branch',
     'text': 'The code is on {branch} for now, not in {target} yet: {why}',
+    'textCount': '{count} finished task(s) are on their own branch {branch}, not in {target} yet: {why}',
+    'tag': '{count} not in {target} yet',
+    'tagSome': 'not all in {target} yet',
     'files': 'Files: {files}',
     'reason.overlap_files': '{dir} has uncommitted changes to the same files. Commit, stash or move them and it is merged back by itself.',
     'reason.operation_in_progress': 'a merge or rebase is under way in {dir}. Once it is finished, this is merged back by itself.',
@@ -18,6 +21,9 @@ registerMessages('hold', {
   'zh-CN': {
     'title': '代码暂落在单独分支',
     'text': '代码暂时落在 {branch}，还没进 {target}：{why}',
+    'textCount': '有 {count} 件在单独分支 {branch}，还没进 {target}：{why}',
+    'tag': '{count} 件还没进 {target}',
+    'tagSome': '还没全进 {target}',
     'files': '涉及文件：{files}',
     'reason.overlap_files': '{dir} 里有没提交的改动，和新代码改了同样的文件。提交、暂存或移走后会自动合回。',
     'reason.operation_in_progress': '{dir} 里正在合并或变基，结束后会自动合回。',

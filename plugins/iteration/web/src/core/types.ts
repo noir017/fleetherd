@@ -1,3 +1,4 @@
+import type { HeldWork } from './landing-hold.js';
 import type { FleetherdUI, UiActionItem, WebviewClient } from 'fleetherd-webview-sdk';
 
 export type IterationStatus =
@@ -31,6 +32,8 @@ export interface IterationSummary {
   readonly doneCount: number;
   readonly failedCount: number;
   readonly totalCount: number;
+  /** Done, but on a branch of its own: the target branch does not have it yet. */
+  readonly landingHold?: HeldWork;
   readonly todayUsage: IterationUsageSummary;
   readonly createdAt: number;
   readonly updatedAt: number;

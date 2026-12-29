@@ -373,7 +373,7 @@ func (a *App) computeBoardLimits(
 	}
 
 	if hold, held, err := st.GetActiveLandingFallbackHold(ctx, summary.ID); err == nil && held && summary.Status != domain.IterationTerminated {
-		notices = append(notices, boardLimitNotice{Kind: "landing_hold", Hold: landingHoldFrom(hold)})
+		notices = append(notices, boardLimitNotice{Kind: "landing_hold", Hold: landingHoldFrom(ctx, st, hold)})
 	}
 
 	nextDayUTC := func(dayKey string) int64 {

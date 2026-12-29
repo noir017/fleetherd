@@ -40,6 +40,10 @@ export interface OutcomesCompletionSummary {
   readonly unknownTurnCount: number;
   readonly onNewTaskAfterStop?: string;
   readonly summaryText: string;
+  /** Done, but on a branch of its own: the target branch does not have these yet. Gone once it is merged back. */
+  readonly fallbackBranch?: string;
+  readonly fallbackTargetRef?: string;
+  readonly fallbackTaskIds?: readonly string[];
   readonly completedAt: number;
 }
 

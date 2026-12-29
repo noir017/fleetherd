@@ -19,6 +19,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
@@ -88,7 +89,10 @@ type outcomesCompletionSummary struct {
 	SummaryText             string   `json:"summaryText"`
 	CompletedAt             int64    `json:"completedAt"`
 
-	held int // 1 when WaitingHumanCount has work in it that waited on a branch of its own
+	// Done, but on a branch of its own: the target branch does not have these yet. Empty once it is merged back.
+	FallbackBranch    string   `json:"fallbackBranch,omitempty"`
+	FallbackTargetRef string   `json:"fallbackTargetRef,omitempty"`
+	FallbackTaskIDs   []string `json:"fallbackTaskIds,omitempty"`
 }
 
 type outcomesArtifactItem struct {
@@ -262,11 +266,17 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 		artifactsByTask[art.TaskID] = append(artifactsByTask[art.TaskID], art)
 	}
 
+	held, err := st.HeldWork(ctx, iterID)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+	}
 	var completionSummary *outcomesCompletionSummary
 	if rec, ok, sumErr := st.GetActiveCompletionSummary(ctx, iterID); sumErr == nil && ok {
+		rec, _ = runprofile.AsOfNow(rec, held[iterID])
 		completionSummary = buildOutcomesCompletionSummary(rec)
 	} else if recs, listErr := st.ListCompletionSummaries(ctx, iterID); listErr == nil && len(recs) > 0 {
-		completionSummary = buildOutcomesCompletionSummary(recs[0])
+		rec, _ := runprofile.AsOfNow(recs[0], held[iterID])
+		completionSummary = buildOutcomesCompletionSummary(rec)
 	}
 
 	counts := outcomesCounts{
@@ -274,9 +284,6 @@ func (a *App) handleViewIterationOutcomes(ctx context.Context, req *gatewayplugi
 		ArtifactCount: len(allArtifacts),
 	}
 	hold := activeLandingHold(ctx, st, iterID)
-	if completionSummary != nil && hold == nil {
-		completionSummary.WaitingHumanCount -= completionSummary.held // merged back since it was written
-	}
 	taskViews := make([]outcomesTaskItem, 0, len(tasks))
 	batchItems := make([]outcomesBatchItem, 0)
 
@@ -369,11 +376,13 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 	}
 	if strings.TrimSpace(rec.PayloadJSON) != "" && strings.TrimSpace(rec.PayloadJSON) != "{}" {
 		var extra struct {
-			PendingAcceptCount int    `json:"pendingAcceptCount"`
-			BlockedCount       int    `json:"blockedCount"`
-			NextWakeAt         int64  `json:"nextWakeAt"`
-			NextStep           string `json:"nextStep"`
-			FallbackBranch     string `json:"fallbackBranch"`
+			PendingAcceptCount int      `json:"pendingAcceptCount"`
+			BlockedCount       int      `json:"blockedCount"`
+			NextWakeAt         int64    `json:"nextWakeAt"`
+			NextStep           string   `json:"nextStep"`
+			FallbackBranch     string   `json:"fallbackBranch"`
+			FallbackTargetRef  string   `json:"fallbackTargetRef"`
+			FallbackTaskIDs    []string `json:"fallbackTaskIds"`
 			WaitingHumanTasks  []struct {
 				TaskID string `json:"taskId"`
 				Title  string `json:"title"`
@@ -384,9 +393,7 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 			out.BlockedCount = extra.BlockedCount
 			out.NextWakeAt = extra.NextWakeAt
 			out.NextStep = extra.NextStep
-			if extra.FallbackBranch != "" {
-				out.held = 1
-			}
+			out.FallbackBranch, out.FallbackTargetRef, out.FallbackTaskIDs = extra.FallbackBranch, extra.FallbackTargetRef, extra.FallbackTaskIDs
 			for _, item := range extra.WaitingHumanTasks {
 				label := strings.TrimSpace(item.Title)
 				if label == "" {

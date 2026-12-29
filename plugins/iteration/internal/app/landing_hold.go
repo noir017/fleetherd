@@ -15,17 +15,21 @@ type landingHoldView struct {
 	Dir       string   `json:"dir,omitempty"`
 	Reason    string   `json:"reason"`
 	Files     []string `json:"files,omitempty"`
+	TaskIDs   []string `json:"taskIds"`
 }
 
-func landingHoldFrom(h store.LandingFallbackHold) *landingHoldView {
-	v := &landingHoldView{Branch: h.FallbackBranch, TargetRef: h.TargetRef, Dir: h.BlockingDir, Reason: h.BlockingReason}
+func landingHoldFrom(ctx context.Context, st *store.Store, h store.LandingFallbackHold) *landingHoldView {
+	v := &landingHoldView{Branch: h.FallbackBranch, TargetRef: h.TargetRef, Dir: h.BlockingDir, Reason: h.BlockingReason, TaskIDs: []string{}}
 	_ = json.Unmarshal([]byte(h.BlockingFilesJSON), &v.Files)
+	if ids, err := st.HeldTasks(ctx, h); err == nil && ids != nil {
+		v.TaskIDs = ids
+	}
 	return v
 }
 
 func activeLandingHold(ctx context.Context, st *store.Store, iterationID string) *landingHoldView {
 	if h, ok, err := st.GetActiveLandingFallbackHold(ctx, iterationID); err == nil && ok {
-		return landingHoldFrom(h)
+		return landingHoldFrom(ctx, st, h)
 	}
 	return nil
 }

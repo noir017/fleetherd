@@ -129,7 +129,33 @@ func (a *App) onIterationWrapUpReport(ctx context.Context, it domain.Iteration, 
 	a.postIterationReport(ctx, it, summary, false)
 }
 
+// reportMergedBack corrects the report of an iteration that was done before all of it was in the target branch.
+func (a *App) reportMergedBack(ctx context.Context, iterationID string) {
+	st, err := a.Store()
+	if err != nil {
+		return
+	}
+	it, err := st.GetIteration(ctx, iterationID)
+	if err != nil || it.Status != domain.IterationCompleted {
+		return
+	}
+	if rec, ok, err := st.GetActiveCompletionSummary(ctx, iterationID); err == nil && ok {
+		_, sum := runprofile.AsOfNow(rec, nil)
+		a.postReport(ctx, it, *sum, true, fmt.Sprintf(":back:%d", sum.CompletedAt))
+	}
+}
+
 func (a *App) postIterationReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary, completed bool) {
+	again := ""
+	if summary.FallbackBranch != "" {
+		again = fmt.Sprintf(":held:%d", summary.CompletedAt)
+	}
+	a.postReport(ctx, it, summary, completed, again)
+}
+
+// postReport puts the report into the main topic. again tells one operation from another when the same card says
+// something else now.
+func (a *App) postReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary, completed bool, again string) {
 	st, err := a.Store()
 	if err != nil {
 		return
@@ -163,6 +189,9 @@ func (a *App) postIterationReport(ctx context.Context, it domain.Iteration, summ
 				tone = gatewayplugin.CardToneWarning
 			}
 		}
+		if summary.FallbackBranch != "" {
+			tone = gatewayplugin.CardToneWarning
+		}
 		rows := []gatewayplugin.CardRow{
 			{Label: "进展", Value: fmt.Sprintf("已收 %d / 待收 %d / 受阻 %d（共 %d）", summary.SucceededCount, summary.PendingAcceptCount, summary.BlockedCount, summary.TotalTasks)},
 			{Label: "原因", Value: runprofile.StopReasonLabel(summary.StopReason)},
@@ -176,7 +205,7 @@ func (a *App) postIterationReport(ctx context.Context, it domain.Iteration, summ
 		}
 		for _, topicID := range candidates {
 			_, postErr := p.PostCard(ctx, gatewayplugin.PostCardParams{
-				OperationID: "op-" + opKey,
+				OperationID: "op-" + opKey + again,
 				TopicID:     topicID,
 				CardKey:     opKey,
 				Title:       cardTitle,

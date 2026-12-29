@@ -101,6 +101,8 @@ type PendingDecisionRow struct {
 	TargetRef       string `json:"targetRef,omitempty"`
 	BlockingDir     string `json:"blockingDir,omitempty"`
 	BlockingReason  string `json:"blockingReason,omitempty"`
+	// TaskIDs are the tasks a landing_hold is about.
+	TaskIDs []string `json:"taskIds,omitempty"`
 	Summary         string `json:"summary"`
 	// WaitCode is the task\'s wait reason as recorded: a code the page has its own words for, or empty.
 	WaitCode  string   `json:"waitCode,omitempty"`
@@ -980,6 +982,15 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		})
 	}
 	_ = hRows.Close()
+	held, err := s.HeldWork(ctx, strings.TrimSpace(filterIterationID))
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		if h := held[items[i].IterationID]; h != nil && items[i].Kind == "landing_hold" {
+			items[i].TaskIDs = h.TaskIDs
+		}
+	}
 
 	// Sort newest first across all kinds.
 	for i := 1; i < len(items); i++ {

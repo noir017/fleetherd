@@ -49,6 +49,11 @@ func (a *App) handleViewIterationHeader(ctx context.Context, req *gatewayplugin.
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what waits for you", nil)
 	}
 	summary.WaitingHumanCount = len(waiting[in.IterationID])
+	held, err := st.HeldWork(ctx, in.IterationID)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what is not in the target branch", nil)
+	}
+	summary.LandingHold = held[in.IterationID]
 	latestSeq, err := st.LatestEventSeq(ctx)
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to read event cursor", nil)

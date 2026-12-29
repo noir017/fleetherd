@@ -991,7 +991,7 @@ func (m *Manager) completeIterationLocked(
 	if err != nil {
 		return EvaluateResult{}, err
 	}
-	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.fallbackHold(ctx, it.ID), stopReason, stopDetail, 0, nowMs)
+	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, 0, nowMs)
 	payloadBytes, _ := json.Marshal(summary)
 
 	savedRec, alreadyCompleted, err := m.store.SaveCompletionSummaryAndComplete(ctx, store.CompletionSummaryRecord{
@@ -1049,7 +1049,7 @@ func (m *Manager) attachWrapUpReportLocked(
 	if err != nil {
 		return
 	}
-	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.fallbackHold(ctx, it.ID), stopReason, stopDetail, nextWakeAt, nowMs)
+	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, nextWakeAt, nowMs)
 	payloadBytes, _ := json.Marshal(summary)
 	savedRec, alreadyRecorded, err := m.store.SaveWrapUpSummary(ctx, store.CompletionSummaryRecord{
 		IterationID:             it.ID,
@@ -1077,10 +1077,10 @@ func (m *Manager) attachWrapUpReportLocked(
 	res.ReportAlreadySent = alreadyRecorded
 }
 
-// fallbackHold is empty unless what was landed waits on a branch of its own.
-func (m *Manager) fallbackHold(ctx context.Context, iterationID string) store.LandingFallbackHold {
-	hold, _, _ := m.store.GetActiveLandingFallbackHold(ctx, iterationID)
-	return hold
+// held is nil unless what was landed waits on a branch of its own.
+func (m *Manager) held(ctx context.Context, iterationID string) *store.HeldWork {
+	all, _ := m.store.HeldWork(ctx, iterationID)
+	return all[iterationID]
 }
 
 type taskClassification struct {
@@ -1246,7 +1246,7 @@ func buildCompletionSummary(
 	profile RunProfile,
 	tasks []domain.Task,
 	usage store.TotalUsageSummary,
-	hold store.LandingFallbackHold,
+	held *store.HeldWork,
 	stopReason string,
 	stopDetail string,
 	nextWakeAt int64,
@@ -1306,14 +1306,11 @@ func buildCompletionSummary(
 		}
 	}
 
-	if hold.FallbackBranch != "" {
-		sum.FallbackBranch, sum.FallbackTargetRef = hold.FallbackBranch, hold.TargetRef
-		sum.WaitingHumanCount++
-	}
+	sum.setHeld(held)
 
 	sum.NextStep = formatNextStep(sum, profile)
 	sum.ReportKey = buildReportKey(iterID, sum)
-	sum.SummaryText = formatSummaryText(sum)
+	sum.SummaryText = HeldSentence(sum, false) + formatSummaryText(sum)
 	return sum
 }
 
@@ -1447,9 +1444,6 @@ func formatSummaryText(sum CompletionSummary) string {
 	)
 	if sum.Usage.UnknownTurnCount > 0 {
 		parts = append(parts, fmt.Sprintf("另有 %d 轮用量未知", sum.Usage.UnknownTurnCount))
-	}
-	if sum.FallbackBranch != "" {
-		parts = append(parts, fmt.Sprintf("代码暂时落在 %s，还没进 %s；你的目录腾出来后会自动合回", sum.FallbackBranch, sum.FallbackTargetRef))
 	}
 	return strings.Join(parts, "；") + "。"
 }

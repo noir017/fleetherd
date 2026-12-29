@@ -219,6 +219,7 @@ type CompletionSummary struct {
 	OnNewTaskAfterStop      NewTaskAfterStopPolicy `json:"onNewTaskAfterStop"`
 	FallbackBranch          string                 `json:"fallbackBranch,omitempty"`
 	FallbackTargetRef       string                 `json:"fallbackTargetRef,omitempty"`
+	FallbackTaskIDs         []string               `json:"fallbackTaskIds,omitempty"` // done, but not in the target branch yet
 	SummaryText             string                 `json:"summaryText"`
 }
 

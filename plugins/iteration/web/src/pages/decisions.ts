@@ -89,6 +89,7 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
           targetRef: item.targetRef || '',
           dir: item.blockingDir,
           reason: item.blockingReason || '',
+          taskIds: item.taskIds,
         },
         t,
       );

@@ -95,8 +95,10 @@ func TestALockedBranchLeavesThePersonsDirectoryAsItWas(t *testing.T) {
 					ws.before(set, "merge", "--ff-only")
 				} else {
 					set()
+					ws.before(func() { t.Error("the directory is touched although it is locked") }, "merge", "--ff-only")
 				}
 				res := land()
+				ws.before(nil)
 				if res.Landed || !res.Retryable || res.NeedsRework || res.WaitingHuman {
 					t.Fatalf("want it tried again by itself, got %+v", res)
 				}

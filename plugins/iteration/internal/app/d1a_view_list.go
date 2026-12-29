@@ -28,8 +28,13 @@ func (a *App) handleViewIterationsList(ctx context.Context, _ *gatewayplugin.Vie
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what waits for you", nil)
 	}
+	held, err := st.HeldWork(ctx, "")
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to list what is not in the target branch", nil)
+	}
 	for i := range items {
 		items[i].WaitingHumanCount = len(waiting[items[i].ID])
+		items[i].LandingHold = held[items[i].ID]
 	}
 	latestSeq, err := st.LatestEventSeq(ctx)
 	if err != nil {
