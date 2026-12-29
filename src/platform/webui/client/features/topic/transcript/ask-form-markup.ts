@@ -57,16 +57,28 @@ function fieldHtml(f: ElicitField, i: number): string {
   return `<div class="ask-fd"><label class="ask-l">${named(f)}</label>${described(f.description)}${control}${error}</div>`;
 }
 
+export function renderFormFieldsHtml(
+  fields: readonly ElicitField[],
+  submitLabel: string,
+  cancelLabel: string,
+  attrs?: { readonly submitBtnId?: string; readonly cancelBtnId?: string },
+): string {
+  const dataAttrs =
+    (attrs?.submitBtnId ? ` data-submit-btn="${text(attrs.submitBtnId)}"` : '') +
+    (attrs?.cancelBtnId ? ` data-cancel-btn="${text(attrs.cancelBtnId)}"` : '');
+  return (
+    `<form class="ask-form" novalidate autocomplete="off"${dataAttrs}>${fields.map(fieldHtml).join('')}` +
+    `<div class="ask-os row"><button type="submit" class="ask-o allow"><span class="ask-l">${text(submitLabel)}</span></button>` +
+    `<button type="button" class="ask-o" data-form-cancel><span class="ask-l">${text(cancelLabel)}</span></button></div>` +
+    '<div class="ask-fe ask-fail" role="alert" hidden></div></form>'
+  );
+}
+
 /** Null when the message does not carry its two buttons: the caller draws a plain menu instead. */
 export function askFormHtml(m: TranscriptMessage, ask: AskCard): string | null {
   const [submit, cancel] = m.buttons ?? [];
   if (!submit || !cancel || !ask.fields) return null;
-  return (
-    `<form class="ask-form" novalidate autocomplete="off">${ask.fields.map(fieldHtml).join('')}` +
-    `<div class="ask-os row"><button type="submit" class="ask-o allow"><span class="ask-l">${text(submit.label)}</span></button>` +
-    `<button type="button" class="ask-o" data-form-cancel><span class="ask-l">${text(cancel.label)}</span></button></div>` +
-    '<div class="ask-fe ask-fail" role="alert" hidden></div></form>'
-  );
+  return renderFormFieldsHtml(ask.fields, submit.label ?? '', cancel.label ?? '');
 }
 
 function shownValue(f: ElicitField, value: FormValues[string]): string {
@@ -96,16 +108,23 @@ export function leftInFormHtml(fields: readonly ElicitField[], raw: readonly Raw
   return rows.length ? `${valuesHtml(rows)}<div class="ask-f">${text(tr('msg.askFormLeft'))}</div>` : '';
 }
 
-/** A form nobody can fill in any more: what it was sent with, or what it asked for. */
-export function settledFormHtml(ask: AskCard, answered: boolean): string {
-  const fields = ask.fields ?? [];
+export function renderSettledFormHtml(
+  fields: readonly ElicitField[],
+  submitted: FormValues | undefined,
+  answered: boolean,
+): string {
   if (!answered) {
     return `<div class="ask-os">${fields.map((f) => `<div class="ask-o"><span class="ask-ot"><span class="ask-l">${text(f.label)}</span>${described(f.description)}</span></div>`).join('')}</div>`;
   }
-  const sent = new Map(Object.entries(ask.submitted ?? {}));
+  const sent = new Map(Object.entries(submitted ?? {}));
   const rows = fields.flatMap((f): Array<[string, string]> => {
     const value = sent.get(f.key);
     return value === undefined ? [] : [[f.label, shownValue(f, value)]];
   });
   return rows.length ? valuesHtml(rows) : '';
+}
+
+/** A form nobody can fill in any more: what it was sent with, or what it asked for. */
+export function settledFormHtml(ask: AskCard, answered: boolean): string {
+  return renderSettledFormHtml(ask.fields ?? [], ask.submitted, answered);
 }

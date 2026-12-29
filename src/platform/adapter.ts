@@ -6,6 +6,7 @@ import type {
   CommandInteraction,
   InboundMessage,
   MessageRef,
+  PluginCard,
   ScheduleCard,
   SettingsScreen,
   SlashCommandSpec,
@@ -279,6 +280,8 @@ export interface SendOptions {
   schedule?: ScheduleCard;
   /** The question this message is, as data (AskCard); a platform that does not draw it shows the text. */
   ask?: AskCard;
+  /** A declarative plugin card (PluginCard); a platform that does not draw it shows the fallback text. */
+  pluginCard?: PluginCard;
   /** When false, typing in the topic does not answer or clear this button message (button-only confirmation/form/permission). */
   acceptsText?: boolean;
   /**

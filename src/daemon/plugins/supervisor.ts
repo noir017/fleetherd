@@ -61,6 +61,10 @@ import {
   registerTopicsManageCapability,
 } from './topics.js';
 import {
+  type PluginCardManager,
+  registerUiCardsCapability,
+} from './cards.js';
+import {
   PluginServiceEvents,
   registerServicesProvideCapability,
 } from './service-events.js';
@@ -204,6 +208,13 @@ export interface GatewayPluginSupervisorOptions {
       tools: readonly string[]
     ) => { ok: true; tools: string[] } | { ok: false; error: string };
   }) => PluginTopicManager;
+  readonly cards?: PluginCardManager;
+  readonly createCards?: (ctx: {
+    readonly eventBus: PluginEventBus;
+    readonly isPluginEnabled: (pluginId: string) => boolean;
+    readonly isPluginReady: (pluginId: string) => boolean;
+    readonly pluginDisplayName: (pluginId: string) => string | undefined;
+  }) => PluginCardManager;
   readonly triggers?: PluginTriggerManager;
   readonly dataChannels?: PluginDataChannelServer;
   readonly hostForwards?: PluginHostForwardManager;
@@ -510,6 +521,7 @@ export class GatewayPluginSupervisor {
   private readonly workspaceService: PluginWorkspaceService;
   private readonly scopeGrantManager: PluginScopeGrantManager;
   private readonly topicManager: PluginTopicManager | undefined;
+  private readonly cardManager: PluginCardManager | undefined;
   private readonly triggerManager: PluginTriggerManager;
   private readonly dataChannelServer: PluginDataChannelServer;
   private readonly hostForwardManager: PluginHostForwardManager;
@@ -600,6 +612,7 @@ export class GatewayPluginSupervisor {
     });
     this.sessionActionsManager = services.sessionActions;
     this.topicManager = services.topics;
+    this.cardManager = services.cards;
     this.triggerManager = this.initTriggerManager(options.triggers);
     this.dataChannelServer =
       options.dataChannels ??
@@ -650,6 +663,7 @@ export class GatewayPluginSupervisor {
     events: PluginServiceEvents;
     sessionActions: PluginSessionActions;
     topics: PluginTopicManager | undefined;
+    cards: PluginCardManager | undefined;
   } {
     const catalog = options.serviceCatalog ?? new PluginServiceCatalog();
     catalog.attachEventBus(this.eventBus);
@@ -686,7 +700,15 @@ export class GatewayPluginSupervisor {
         scopeGrants: this.scopeGrantManager,
         validateTools: (pluginId, tools) => sessionActions.validateDeclaredTools(pluginId, tools),
       });
-    return { catalog, caller, events, sessionActions, topics };
+    const cards =
+      options.cards ??
+      options.createCards?.({
+        eventBus: this.eventBus,
+        isPluginEnabled: (pluginId) => this.plannedFingerprints.has(pluginId),
+        isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+        pluginDisplayName: (pluginId) => this.active.get(pluginId)?.manifest.name,
+      });
+    return { catalog, caller, events, sessionActions, topics, cards };
   }
 
   private initScopeGrants(options: GatewayPluginSupervisorOptions): PluginScopeGrantManager {
@@ -740,6 +762,9 @@ export class GatewayPluginSupervisor {
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
     }
+    if (this.cardManager) {
+      registerUiCardsCapability(registry, this.cardManager);
+    }
     registerTriggersManageCapability(registry, this.triggerManager);
     this.hostForwardManager.registerOn(registry);
     return registry;
@@ -775,6 +800,10 @@ export class GatewayPluginSupervisor {
 
   topics(): PluginTopicManager | undefined {
     return this.topicManager;
+  }
+
+  cards(): PluginCardManager | undefined {
+    return this.cardManager;
   }
 
   triggers(): PluginTriggerManager {
@@ -953,10 +982,12 @@ export class GatewayPluginSupervisor {
     this.prepareRuntimesForConfigure(desired);
     this.lastEntries = desired.entries;
     this.lastUpdatedAt = this.clock.now();
+    const prevPlanned = new Set(this.plannedFingerprints.keys());
     this.plannedFingerprints.clear();
     for (const item of desired.startable) {
       this.plannedFingerprints.set(item.plugin.id, item.fingerprint);
     }
+    this.retireRemovedPluginCards(prevPlanned);
     this.syncServiceCatalog(desired);
     this.triggerManager.start();
 
@@ -978,6 +1009,15 @@ export class GatewayPluginSupervisor {
       void this.drainReconcile();
     }
     return plan;
+  }
+
+  private retireRemovedPluginCards(prevPlanned: ReadonlySet<string>): void {
+    if (!this.cardManager) return;
+    for (const removedId of prevPlanned) {
+      if (!this.plannedFingerprints.has(removedId)) {
+        void this.cardManager.onPluginDisabled(removedId);
+      }
+    }
   }
 
   stop(): Promise<void> {
