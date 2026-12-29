@@ -230,6 +230,8 @@ func (s *Store) GetAttemptSessionByTopicID(ctx context.Context, topicID string) 
 		SELECT `+attemptSessionColumns+`
 		FROM attempt_sessions
 		WHERE topic_id = ?
+		ORDER BY attempt_no DESC
+		LIMIT 1
 	`, topicID)
 	sess, err := scanAttemptSession(row)
 	if errors.Is(err, sql.ErrNoRows) {

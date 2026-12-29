@@ -62,6 +62,14 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 		"iteration.recovery.health.record",
 		"iteration.recovery.reconcile",
 		"iteration.recovery.tick",
+		"iteration.rework.get",
+		"iteration.rework.handle",
+		"iteration.rework.interventions.list",
+		"iteration.rework.override.set",
+		"iteration.rework.policy.get",
+		"iteration.rework.policy.set",
+		"iteration.rework.reconcile",
+		"iteration.rework.triggers.list",
 		"iteration.schedule.delete",
 		"iteration.schedule.fire",
 		"iteration.schedule.get",
@@ -101,6 +109,7 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 	}
 
 	wantActions := []string{
+		"manager.submit_intervention",
 		"reviewer.submit_verdict",
 		"tasks.submit",
 		"worker.submit_result",
@@ -143,6 +152,7 @@ func TestRegistryLifecycleExplicitOrdering(t *testing.T) {
 		"core.subscribe-events",
 		"c3b.execution.reconcile",
 		"c4a.verification.reconcile",
+		"c5c.rework.reconcile",
 		"c3c.scheduler.recover",
 	}
 	gotStartups := make([]string, len(startups))

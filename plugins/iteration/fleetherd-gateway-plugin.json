@@ -35,6 +35,10 @@
       {
         "id": "reviewer.submit_verdict",
         "title": "Submit iteration verification verdict"
+      },
+      {
+        "id": "manager.submit_intervention",
+        "title": "Submit iteration manager rework intervention decision"
       }
     ],
     "tools": [
@@ -111,6 +115,76 @@
             }
           },
           "required": ["verdict", "summary"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "submit_rework_intervention",
+        "description": "Submit the manager intervention decision after automatic rework attempts are exhausted: reassign, split, change_approach, or escalate.",
+        "action": "manager.submit_intervention",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "Intervention action: reassign, split, change_approach, or escalate.",
+              "enum": ["reassign", "split", "change_approach", "escalate"]
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise explanation of the manager decision."
+            },
+            "targetAgentId": {
+              "type": "string",
+              "description": "Approved worker agent ID when action is reassign."
+            },
+            "targetModel": {
+              "type": "string",
+              "description": "Optional model override when action is reassign."
+            },
+            "targetThinking": {
+              "type": "string",
+              "description": "Optional thinking override when action is reassign."
+            },
+            "approach": {
+              "type": "string",
+              "description": "Revised approach or guidance when action is change_approach or reassign."
+            },
+            "subtasksJson": {
+              "type": "string",
+              "description": "JSON array of subtasks when action is split: [{\"id\":\"...\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"dependsOn\":[\"...\"]}]."
+            },
+            "cannotSolveReason": {
+              "type": "string",
+              "description": "Why the task cannot be solved automatically when action is escalate."
+            },
+            "triedSummary": {
+              "type": "string",
+              "description": "Summary of what has been tried when action is escalate."
+            },
+            "humanDecisionNeeded": {
+              "type": "string",
+              "description": "Specific decision required from the human when action is escalate."
+            },
+            "decisionId": {
+              "type": "string",
+              "description": "Optional idempotency key for this intervention decision."
+            },
+            "inputTokens": {
+              "type": "integer",
+              "description": "Optional input token count attributed to manager usage."
+            },
+            "outputTokens": {
+              "type": "integer",
+              "description": "Optional output token count attributed to manager usage."
+            },
+            "totalTokens": {
+              "type": "integer",
+              "description": "Optional total token count attributed to manager usage."
+            }
+          },
+          "required": ["action", "summary"],
           "additionalProperties": false
         }
       }
