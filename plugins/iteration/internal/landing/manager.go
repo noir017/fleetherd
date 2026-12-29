@@ -808,6 +808,62 @@ func (m *Manager) RecoverIteration(ctx context.Context, iterationID string) (Rec
 	return report, nil
 }
 
+// CleanupIterationMergeWorktrees waits for any in-flight landing on the iteration's repo
+// and removes any uncleaned temporary merge worktrees before lifecycle revokes the scope grant.
+func (m *Manager) CleanupIterationMergeWorktrees(ctx context.Context, iterationID string) int {
+	iterID := strings.TrimSpace(iterationID)
+	if iterID == "" || m.ws == nil {
+		return 0
+	}
+	runs, err := m.store.ListLandingRuns(ctx, iterID, "")
+	if err != nil || len(runs) == 0 {
+		return 0
+	}
+	cleaned := 0
+	seenRepos := make(map[string]struct{})
+	for _, run := range runs {
+		if run.RepoKey != "" {
+			if _, ok := seenRepos[run.RepoKey]; !ok {
+				seenRepos[run.RepoKey] = struct{}{}
+				unlock := m.lockRepo(run.RepoKey)
+				cleaned += m.cleanupIterationRunsLocked(ctx, iterID, run.RepoKey)
+				unlock()
+			}
+		}
+	}
+	return cleaned
+}
+
+func (m *Manager) cleanupIterationRunsLocked(ctx context.Context, iterID, repoKey string) int {
+	runs, err := m.store.ListLandingRuns(ctx, iterID, "")
+	if err != nil {
+		return 0
+	}
+	cleaned := 0
+	for _, run := range runs {
+		if run.RepoKey != repoKey || run.MergeWorktreeRel == "" || run.WorktreeCleaned {
+			continue
+		}
+		opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
+			Host:    run.Host,
+			Root:    run.RepoRoot,
+			GrantID: run.GrantID,
+		})
+		if err != nil {
+			continue
+		}
+		m.cleanupMergeWorktree(ctx, opened, run.MergeWorktreeRel, run.GrantID)
+		_, _ = m.ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{
+			WorkspaceRef: opened.WorkspaceRef,
+			Host:         opened.Host,
+		})
+		run.WorktreeCleaned = true
+		_, _ = m.store.UpdateLandingRun(ctx, run)
+		cleaned++
+	}
+	return cleaned
+}
+
 func (m *Manager) recoverOneLocked(ctx context.Context, run store.LandingRun, report *RecoverReport) {
 	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{
 		Host:    run.Host,

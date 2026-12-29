@@ -30,6 +30,7 @@ type Manager struct {
 	grants    GrantsClient
 	cards     CardsClient
 	worktrees WorktreeReclaimer
+	landing   MergeWorktreeCleaner
 	memory    MemoryPurger
 	scheduler SchedulerWaker
 	now       func() time.Time
@@ -50,6 +51,7 @@ func NewManager(deps Dependencies) *Manager {
 		grants:    deps.Grants,
 		cards:     deps.Cards,
 		worktrees: deps.Worktrees,
+		landing:   deps.Landing,
 		memory:    deps.Memory,
 		scheduler: deps.Scheduler,
 		now:       nowFn,
@@ -1180,6 +1182,12 @@ func (m *Manager) executeTerminateLocked(
 				}
 			}
 		}
+	}
+
+	// 5b. Clean up any temporary landing merge worktrees (and serialize with in-flight merge)
+	// BEFORE revoking workspace scope grant.
+	if m.landing != nil {
+		effects.WorktreesReclaimed += m.landing.CleanupIterationMergeWorktrees(ctx, iterID)
 	}
 
 	// 6. Revoke startup scope grant after worktrees have been reclaimed.

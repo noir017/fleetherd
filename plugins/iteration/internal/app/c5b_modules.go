@@ -99,6 +99,9 @@ func (a *App) LifecycleManager() (*lifecycle.Manager, error) {
 	if wtMgr, wErr := a.worktreeManager(); wErr == nil {
 		deps.Worktrees = wtMgr
 	}
+	if landMgr, lErr := a.LandingManager(); lErr == nil {
+		deps.Landing = landMgr
+	}
 	if memMgr, mErr := a.MemoryManager(); mErr == nil {
 		deps.Memory = memMgr
 	}
