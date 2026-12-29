@@ -11,6 +11,7 @@
   "capabilities": {
     "required": [],
     "optional": [
+      "agents.health",
       "events.subscribe",
       "grants.scope",
       "operations.query",
