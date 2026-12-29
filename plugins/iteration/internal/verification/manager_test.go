@@ -414,6 +414,10 @@ func TestI24_CleanSessionAndEvidenceValidation(t *testing.T) {
 		t.Fatalf("set policy: %v", err)
 	}
 
+	if err := st.SetTaskHumanHint(ctx, "iter-1", "T1", "twenty words, not ten"); err != nil {
+		t.Fatal(err)
+	}
+
 	startRes, err := mgr.StartVerification(ctx, StartVerificationRequest{
 		IterationID:    "iter-1",
 		TaskID:         "T1",
@@ -448,6 +452,7 @@ func TestI24_CleanSessionAndEvidenceValidation(t *testing.T) {
 		"All outputs must be valid JSON",
 		"Write output.txt with valid JSON report.",
 		"output.txt exists and passes schema check.",
+		"twenty words, not ten", // judged by what the person said last
 		art.RefID,
 		"output.txt",
 		ExposedSubmitVerificationToolName,

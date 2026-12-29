@@ -281,8 +281,43 @@ func computeWaitingInfo(
 	case domain.TaskReopened:
 		kind = "reopened"
 		summary = strings.TrimSpace(task.WaitReason)
+	case domain.TaskBlocked, domain.TaskFailed:
+		kind = "blocked"
+		summary = strings.TrimSpace(task.WaitReason)
 	}
 	return kind, summary, triggers
+}
+
+func formatBlockReportDetail(blockReportJSON, skipSummary string) string {
+	if strings.TrimSpace(blockReportJSON) == "" {
+		return ""
+	}
+	var br struct {
+		Reason         string `json:"reason"`
+		StuckOn        string `json:"stuckOn"`
+		DecisionNeeded string `json:"decisionNeeded"`
+	}
+	if err := json.Unmarshal([]byte(blockReportJSON), &br); err != nil {
+		return ""
+	}
+	skip := strings.TrimSpace(skipSummary)
+	parts := make([]string, 0, 3)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || s == skip {
+			return
+		}
+		for _, p := range parts {
+			if p == s {
+				return
+			}
+		}
+		parts = append(parts, s)
+	}
+	add(br.Reason)
+	add(br.StuckOn)
+	add(br.DecisionNeeded)
+	return strings.Join(parts, " · ")
 }
 
 func parseStringArrayJSON(raw string) []string {
@@ -425,11 +460,12 @@ func (a *App) computeBoardLimits(
 		nextMidnightMs = nextDayUTC(summary.TodayUsage.DayKey)
 	}
 
-	if summary.TodayUsage.WorkerDailyLimit > 0 && summary.TodayUsage.WorkerTokens >= summary.TodayUsage.WorkerDailyLimit {
+	execTokens := summary.TodayUsage.WorkerTokens + summary.TodayUsage.ReviewerTokens
+	if summary.TodayUsage.WorkerDailyLimit > 0 && execTokens >= summary.TodayUsage.WorkerDailyLimit {
 		notices = append(notices, boardLimitNotice{
 			Kind:     "daily_token_limit",
 			Scope:    "worker",
-			Used:     summary.TodayUsage.WorkerTokens,
+			Used:     execTokens,
 			Limit:    summary.TodayUsage.WorkerDailyLimit,
 			ResumeAt: nextMidnightMs,
 		})
@@ -967,6 +1003,17 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 	}
 	waits := waiting.task(in.IterationID, in.TaskID)
 	wKind, wSummary, wTriggers := computeWaitingInfo(task, latestAccBrief, ovr, waits)
+	wDetail := ""
+	if task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed {
+		if rs, rErr := st.GetTaskReworkState(ctx, in.IterationID, in.TaskID); rErr == nil {
+			wDetail = formatBlockReportDetail(rs.BlockReportJSON, wSummary)
+		}
+		if wDetail == "" && len(attempts) > 0 {
+			if lastErr := strings.TrimSpace(attempts[len(attempts)-1].ErrorMessage); lastErr != "" && lastErr != wSummary {
+				wDetail = lastErr
+			}
+		}
+	}
 
 	var affectedDownstream []string
 	if edges, eErr := st.ListEdges(ctx, in.IterationID); eErr == nil {
@@ -992,6 +1039,7 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 		"canReopen":           canReopen,
 		"waitingKind":         wKind,
 		"waitingSummary":      wSummary,
+		"waitingDetail":       wDetail,
 		"waitingTriggers":     wTriggers,
 		"attempts":            attempts,
 		"reworkReasons":       reworkReasons,
@@ -1321,8 +1369,19 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		ver = in.ExpectedVersion
 	}
 	reason := strings.TrimSpace(in.Reason)
+	unsay := func() {}
 	if reason == "" {
 		reason = "reopened by operator"
+	} else {
+		// Before the task is free again: the scheduler may hand it out at once, and its brief has to say this.
+		before, hErr := st.GetTaskHumanHint(ctx, in.IterationID, in.TaskID)
+		if hErr == nil {
+			hErr = st.SetTaskHumanHint(ctx, in.IterationID, in.TaskID, reason)
+		}
+		if hErr != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("keep what was said: %v", hErr), nil)
+		}
+		unsay = func() { _ = st.SetTaskHumanHint(ctx, in.IterationID, in.TaskID, before) }
 	}
 	eventID := fmt.Sprintf("ui-reopen:%s:%s:%d", in.IterationID, in.TaskID, st.NowMs())
 
@@ -1331,6 +1390,7 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 	if cur.Status == domain.TaskAccepted {
 		res, rErr := dag.ReopenTask(ctx, st, in.IterationID, in.TaskID, ver, reason, eventID, actor)
 		if rErr != nil {
+			unsay()
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, rErr.Error(), nil)
 		}
 		updated = res.Task
@@ -1341,6 +1401,7 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 			// Work that is done and could only not be verified is not done over.
 			reviewOnly, fErr := rMgr.PersonGoesOn(ctx, in.IterationID, in.TaskID)
 			if fErr != nil {
+				unsay()
 				return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fErr.Error(), nil)
 			}
 			if cur.Status == domain.TaskBlocked && (reviewOnly || cur.WaitReason == reconcile.WaitNoReviewer) {
@@ -1350,6 +1411,7 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		var uErr error
 		updated, uErr = st.UpdateTaskStatus(ctx, in.IterationID, in.TaskID, ver, next, "", eventID, actor)
 		if uErr != nil {
+			unsay()
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, uErr.Error(), nil)
 		}
 	}

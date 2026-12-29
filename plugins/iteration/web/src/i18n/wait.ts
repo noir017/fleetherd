@@ -1,8 +1,14 @@
 import { registerMessages } from '../core/i18n.js';
 
-// By the code the plugin records. A code that is missing here is shown as it is: wait-reason.test.ts looks for that.
+// Canonical map of Go-side reason codes to human-readable text.
+// wait-reason.test.ts verifies every Go reason code has both en and zh-CN entries.
 registerMessages('wait', {
   en: {
+    'sep': '; ',
+    'withDetail': '{label}: {detail}',
+    'unknown': 'Waiting for your decision.',
+
+    // Waiting-for-human & escalation codes
     'waiting_human_failed': 'It was tried several times and did not work out. Open it again or skip it.',
     'waiting_human_environment': 'Something on the machine or in the repository is in the way. Put it right, then open it again.',
     'waiting_human_out_of_scope': 'It changed files outside the allowed scope. Widen the scope, then open it again.',
@@ -25,8 +31,82 @@ registerMessages('wait', {
     'waiting_human_stuck_iteration': 'Nothing is going on and nothing is due. The board shows what is left.',
     'waiting_human_authorization': 'It is not covered by the startup authorization. Re-authorize to go on.',
     'unknown_external_outcome_needs_human': 'It may or may not have had an effect outside. Look into it before it is done again.',
+
+    // Acceptance confirmation trigger & wait codes
+    'policy_all_confirm': 'Acceptance mode requires your confirmation for every task.',
+    'human_marked': 'Marked for your manual confirmation.',
+    'path_requires_human': 'Changed files in a path that requires your confirmation.',
+    'path_outside_auto_accept': 'Changed files outside the auto-accept path scope.',
+    'kind_requires_human': 'Output type requires your confirmation.',
+    'nl_rule_matched': 'Matched your confirmation rule.',
+    'nl_rule_uncertain': 'Could not confirm your rule did not match, so it waits for you.',
+    'reviewer_escalated': 'The reviewer asked for your confirmation.',
+    'manager_escalated': 'The main agent asked for your confirmation.',
+    'awaiting_human_accept': 'Waiting for you to accept or send back the result.',
+    'landing_failed': 'Could not merge the result into the target branch.',
+    'landing_waiting_human': 'Waiting for you to handle the merge.',
+    'rejected_by_human': 'Sent back by you.',
+
+    // Permission wait codes
+    'waiting_permission': 'Waiting for you to approve a tool permission request.',
+    'permission_denied': 'A tool permission request was denied.',
+    'permission_timeout': 'A tool permission request timed out.',
+    'permission_unavailable': 'Could not reach anyone to approve a tool permission request.',
+    'permission_cancelled': 'A tool permission request was cancelled.',
+    'permission_interrupted': 'A tool permission request was interrupted.',
+
+    // Execution, verification & session outcome codes
+    'turn_stopped': 'The work turn was stopped.',
+    'topic_closed': 'The work session was closed.',
+    'terminated_by_human': 'Stopped by you.',
+    'human_terminated': 'Stopped by you.',
+    'worker_reported_failure': 'The worker reported a failure.',
+    'missing_receipt_exhausted': 'The worker finished without handing in a result.',
+    'missing_verdict_exhausted': 'The reviewer finished without giving a verdict.',
+    'verification_rejected': 'Review did not pass.',
+    'verdict_rejected': 'Review did not pass.',
+    'verdict_passed': 'Review passed.',
+    'receipt_submitted': 'Work result submitted.',
+    'pending_verification_decision': 'Waiting for the review result.',
+    'manager_intervention_active': 'The main agent is looking into it.',
+    'no_available_worker': 'No worker agent is currently available.',
+    'no_available_reviewer': 'No reviewer agent is currently available.',
+    'scope_grant_revoked': 'Startup authorization was taken back.',
+    'no_approved_plan': 'The plan has not been approved yet.',
+    'scope_grant_missing': 'No startup authorization yet.',
+
+    // Limits & run-profile stop/wait codes
+    'outside_time_window': 'Outside the allowed working hours.',
+    'deadline_reached': 'Reached the deadline.',
+    'task_limit_reached': 'Reached the task limit.',
+    'daily_token_limit': 'Reached today\'s token limit.',
+    'manager_daily_token_limit': 'The main agent reached today\'s token limit.',
+    'quota_exhausted': 'Agent quota is exhausted.',
+    'quota_below_threshold': 'Agent quota is below the reserve threshold.',
+    'host_offline': 'The agent host is offline.',
+    'agent_cooldown': 'The agent is cooling down after a failure.',
+    'agent_unavailable': 'No agent is currently available.',
+    'queue_drained': 'All tasks are finished.',
+    'goal_achieved': 'The goal has been achieved.',
+    'explore_exhausted': 'No more tasks were found to explore.',
+    'waiting_human': 'Waiting for your decision.',
+    'waiting_dependency': 'Waiting on upstream tasks.',
+    'explore_backoff': 'Waiting before exploring again.',
+    'idle_waiting_for_tasks': 'Idle, waiting for new tasks.',
+    'paused_by_human': 'Paused by you.',
+
+    // Fallback task status codes
+    'pending_accept': 'Waiting for you to accept or send back the result.',
+    'pending_approval': 'Waiting for you to approve the plan.',
+    'blocked': 'Stuck and waiting for your decision.',
+    'failed': 'Failed and waiting for your decision.',
   },
   'zh-CN': {
+    'sep': '；',
+    'withDetail': '{label}：{detail}',
+    'unknown': '需要你查看并决定下一步。',
+
+    // Waiting-for-human & escalation codes
     'waiting_human_failed': '试了几次都没做成，重开或者跳过。',
     'waiting_human_environment': '机器或仓库的环境有问题，修好后重开。',
     'waiting_human_out_of_scope': '改动超出了允许的范围，放宽范围后重开。',
@@ -49,5 +129,74 @@ registerMessages('wait', {
     'waiting_human_stuck_iteration': '没有谁在做事，也没有到点要做的事。打开看板看看还剩什么。',
     'waiting_human_authorization': '不在启动授权的范围里，重新授权后继续。',
     'unknown_external_outcome_needs_human': '不确定它对外面有没有产生影响，先查清楚再决定要不要重做。',
+
+    // Acceptance confirmation trigger & wait codes
+    'policy_all_confirm': '当前接收方式为「逐件人工接收」，需要你确认后才收下。',
+    'human_marked': '已标记为需要你人工确认。',
+    'path_requires_human': '改动了需要人工确认的文件路径。',
+    'path_outside_auto_accept': '改动超出了自动接收的路径范围。',
+    'kind_requires_human': '产物类型需要你人工确认。',
+    'nl_rule_matched': '触发了你设的人工确认规则。',
+    'nl_rule_uncertain': '无法确定是否触发了你的确认规则，先等你确认。',
+    'reviewer_escalated': '验收者请你人工确认。',
+    'manager_escalated': '主智能体请你人工确认。',
+    'awaiting_human_accept': '等待你确认收下或退回。',
+    'landing_failed': '没能合进目标分支。',
+    'landing_waiting_human': '等待你处理合并。',
+    'rejected_by_human': '已被你退回。',
+
+    // Permission wait codes
+    'waiting_permission': '正在等你批准工具权限请求。',
+    'permission_denied': '工具权限请求已被拒绝。',
+    'permission_timeout': '工具权限请求超时未回应。',
+    'permission_unavailable': '没有可响应的工具权限审批人。',
+    'permission_cancelled': '工具权限请求已取消。',
+    'permission_interrupted': '工具权限请求被中断。',
+
+    // Execution, verification & session outcome codes
+    'turn_stopped': '工作回合被停下了。',
+    'topic_closed': '工作会话已关闭。',
+    'terminated_by_human': '已被你终止。',
+    'human_terminated': '已被你终止。',
+    'worker_reported_failure': '执行者汇报任务失败。',
+    'missing_receipt_exhausted': '执行者结束时没有交出结果。',
+    'missing_verdict_exhausted': '验收者结束时没有给出结论。',
+    'verification_rejected': '验收未通过。',
+    'verdict_rejected': '验收未通过。',
+    'verdict_passed': '验收已通过。',
+    'receipt_submitted': '执行结果已提交。',
+    'pending_verification_decision': '正在等待验收结论。',
+    'manager_intervention_active': '主智能体正在处理。',
+    'no_available_worker': '当前没有可用的执行者。',
+    'no_available_reviewer': '当前没有可用的验收者。',
+    'scope_grant_revoked': '启动授权已收回。',
+    'no_approved_plan': '计划还没批准。',
+    'scope_grant_missing': '尚未完成启动授权。',
+
+    // Limits & run-profile stop/wait codes
+    'outside_time_window': '当前不在允许的工作时段内。',
+    'deadline_reached': '已到截止时间。',
+    'task_limit_reached': '已到任务数量上限。',
+    'daily_token_limit': '已到今日用量上限。',
+    'manager_daily_token_limit': '主智能体已到今日用量上限。',
+    'quota_exhausted': '智能体额度已用完。',
+    'quota_below_threshold': '智能体剩余额度低于保留阈值。',
+    'host_offline': '智能体所在主机离线。',
+    'agent_cooldown': '智能体出错冷却中。',
+    'agent_unavailable': '当前没有可用的智能体。',
+    'queue_drained': '所有任务已做完。',
+    'goal_achieved': '目标已达成。',
+    'explore_exhausted': '没有探索出更多可做的任务。',
+    'waiting_human': '正在等你决定。',
+    'waiting_dependency': '正在等前置任务完成。',
+    'explore_backoff': '等待下一轮探索。',
+    'idle_waiting_for_tasks': '空闲，等待新任务。',
+    'paused_by_human': '已被你暂停。',
+
+    // Fallback task status codes
+    'pending_accept': '等待你确认收下或退回。',
+    'pending_approval': '等待你批准计划。',
+    'blocked': '任务受阻，需要你决定下一步。',
+    'failed': '任务失败，需要你决定下一步。',
   },
 });

@@ -30,6 +30,7 @@ type Manager struct {
 	topics TopicsClient
 	sched  SchedulerWaker
 	avail  scheduler.AgentAvailabilityProvider
+	locale func() string
 
 	mu      sync.Mutex
 	iterMus map[string]*sync.Mutex
@@ -47,6 +48,7 @@ func NewManager(deps Dependencies) *Manager {
 		topics:  deps.Topics,
 		sched:   deps.Scheduler,
 		avail:   deps.Availability,
+		locale:  deps.Locale,
 		iterMus: make(map[string]*sync.Mutex),
 	}
 }
@@ -160,6 +162,10 @@ func (m *Manager) ensurePrimaryTopicLocked(ctx context.Context, req EnsureTopicR
 		cwd = cfg.Cwd
 	}
 
+	topicTitle := fmt.Sprintf("Iteration: %s", it.Title)
+	if m.locale != nil && m.locale() == "zh-CN" {
+		topicTitle = fmt.Sprintf("迭代：%s", it.Title)
+	}
 	topicKey := PrimaryTopicKey(req.IterationID)
 	ensured, err := m.topics.EnsureTopic(ctx, gatewayplugin.EnsureTopicParams{
 		OperationID: "manager-ensure:" + req.IterationID,
@@ -168,7 +174,7 @@ func (m *Manager) ensurePrimaryTopicLocked(ctx context.Context, req EnsureTopicR
 		AgentID:     sel.Candidate.AgentID,
 		Platform:    platform,
 		Channel:     channel,
-		Title:       topicsclient.TruncateTitle(fmt.Sprintf("Iteration: %s", it.Title)),
+		Title:       topicsclient.TruncateTitle(topicTitle),
 		Cwd:         cwd,
 		Model:       sel.Candidate.Model,
 		Effort:      sel.Candidate.Thinking,

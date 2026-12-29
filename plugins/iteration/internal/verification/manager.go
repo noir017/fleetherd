@@ -357,6 +357,11 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		}
 	}
 
+	humanHint, err := m.store.GetTaskHumanHint(ctx, it.ID, task.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	brief := BuildVerificationBrief(BriefInput{
 		IterationID:          it.ID,
 		IterationTitle:       it.Title,
@@ -367,6 +372,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		TaskDescription:      task.Description,
 		RawRequest:           task.RawRequest,
 		AcceptanceCriteria:   task.AcceptanceCriteria,
+		HumanHint:            humanHint,
 		AttemptNo:            attemptNo,
 		VerificationNo:       nextVerNo,
 		WorkDir:              effectiveCwd,

@@ -103,8 +103,13 @@ export async function mountShell(opts: ShellMountOptions): Promise<void> {
     }
   };
 
+  const syncLocaleToBackend = (nextLocale: string): void => {
+    void sdk.call('ui.sync', { locale: nextLocale }).catch(() => {});
+  };
+
   sdk.onLocaleChange((nextLocale) => {
     locale = nextLocale;
+    syncLocaleToBackend(nextLocale);
     if (syncErrorVisible) {
       showSyncError();
     }
@@ -116,6 +121,7 @@ export async function mountShell(opts: ShellMountOptions): Promise<void> {
     pushHub.dispose();
   });
 
+  syncLocaleToBackend(locale);
   await renderRoute();
 }
 

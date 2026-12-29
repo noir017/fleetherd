@@ -88,6 +88,8 @@ const BOARD_CSS = `
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .iter-chip {
@@ -261,6 +263,8 @@ const BOARD_CSS = `
   word-break: break-word;
 }
 
+.iter-task-card .fh-tag,
+.iter-chip-row .fh-tag,
 .iter-task-waiting-box .fh-tag,
 .iter-detail-body .fh-tag {
   max-width: 100%;
@@ -268,6 +272,7 @@ const BOARD_CSS = `
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
+  text-align: left;
 }
 
 .iter-task-meta {

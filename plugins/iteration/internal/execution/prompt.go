@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 // BriefInput provides the structured sections assembled into a worker task brief.
@@ -22,6 +24,7 @@ type BriefInput struct {
 	PrereqBlock        string
 	MemoryBlock        string
 	ExtraBrief         string
+	HumanHint          string
 	ResultToolName     string
 	MaxRunes           int
 }
@@ -101,6 +104,9 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 	}
 	if s := strings.TrimSpace(in.MemoryBlock); s != "" {
 		sections = append(sections, briefSection{name: "memory", heading: "## Iteration Memory", body: s, trimOrder: 1})
+	}
+	if s := strings.TrimSpace(in.HumanHint); s != "" {
+		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s, trimOrder: 6})
 	}
 	if s := strings.TrimSpace(in.ExtraBrief); s != "" {
 		sections = append(sections, briefSection{name: "rework", heading: "## Rework Feedback & Guidance", body: s, trimOrder: 6})

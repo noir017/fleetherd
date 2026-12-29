@@ -390,7 +390,7 @@ func TestAnIterationNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	defer l.end()
 	l.gateKeeper().RegisterGate(noEntry(""))
 	row, after := l.stuck()
-	if row.TaskID != "" || row.WaitCode != stuckIteration || row.IterationID != "it" || !strings.Contains(row.Detail, "no_entry") || after < 4*time.Minute || after > 5*time.Minute {
+	if row.TaskID != "" || row.WaitCode != stuckIteration || row.IterationID != "it" || !strings.Contains(l.caught(), "no_entry") || after < 4*time.Minute || after > 5*time.Minute {
 		l.fail("after %s: %+v", after, row)
 	}
 	l.gateKeeper().UnregisterGate("no_entry")

@@ -98,7 +98,7 @@ export interface BoardTaskCard {
   readonly needsRecheck?: boolean;
   readonly recheckReason?: string;
   readonly recheckSourceTaskId?: string;
-  readonly waitingKind?: 'accept' | 'landing' | 'plan_approval' | 'reopened' | string;
+  readonly waitingKind?: 'accept' | 'landing' | 'plan_approval' | 'reopened' | 'blocked' | string;
   readonly waitingSummary?: string;
   readonly waitingTriggers?: readonly ConfirmationTrigger[];
   readonly humanConfirmMarked?: boolean;
@@ -230,6 +230,7 @@ export interface TaskDetailResponse {
   readonly canReopen: boolean;
   readonly waitingKind?: string;
   readonly waitingSummary?: string;
+  readonly waitingDetail?: string;
   readonly waitingTriggers?: readonly ConfirmationTrigger[];
   readonly attempts: readonly TaskAttemptView[];
   readonly reworkReasons: readonly ReworkReasonView[];

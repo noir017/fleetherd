@@ -2,13 +2,13 @@ import {
   normalizePriority,
   type TaskDetailResponse,
 } from '../../core/board-state.js';
-import { waitReasonText } from '../../core/wait-reason.js';
+import { dedupeWaitReasons } from '../../core/wait-reason.js';
 import type { PageContext } from '../../core/types.js';
 import {
+  extraTriggerLabels,
   roleLabel,
   taskStatusLabel,
   taskStatusTone,
-  triggerLabel,
   verifyOutcomeLabel,
   verifyOutcomeTone,
   waitingKindLabel,
@@ -106,6 +106,8 @@ export function openTaskDetailDialog(
     const d = detail;
     const task = d.task;
     const downstream = d.affectedDownstream ?? [];
+    const waitingLines = dedupeWaitReasons([d.waitingSummary, d.waitingDetail], t);
+    const waitingTags = extraTriggerLabels(d.waitingTriggers, '', t).filter((label) => !waitingLines.includes(label));
 
     ui.render(
       ui.html`
@@ -138,19 +140,21 @@ export function openTaskDetailDialog(
           ${actionErr ? ui.html`<p class="iter-error-inline">${actionErr}</p>` : ui.nothing}
         </div>
 
-        ${d.canAccept || d.canAcceptAnyway || d.canReject
+        ${d.canAccept || d.canAcceptAnyway || d.canReject || d.waitingKind === 'blocked'
           ? ui.html`
               <div class="iter-detail-section">
                 <h4 class="iter-detail-sec-title">${t('board.detailWaitingDecision')}</h4>
                 <div class="iter-task-waiting-box">
-                  <div><strong>${waitingKindLabel(d.waitingKind, t)}</strong></div>
-                  ${d.waitingSummary ? ui.html`<div>${waitReasonText(d.waitingSummary, t)}</div>` : ui.nothing}
-                  ${d.waitingTriggers && d.waitingTriggers.length > 0
+                  ${waitingKindLabel(d.waitingKind, t)
+                    ? ui.html`<div><strong>${waitingKindLabel(d.waitingKind, t)}</strong></div>`
+                    : ui.nothing}
+                  ${waitingLines.map(
+                    (line) => ui.html`<div data-testid="task-waiting-line">${line}</div>`,
+                  )}
+                  ${waitingTags.length > 0
                     ? ui.html`
                         <div class="iter-chip-row" style="margin-top:6px">
-                          ${d.waitingTriggers.map((tr) =>
-                            ui.renderTag({ label: triggerLabel(tr, t), tone: 'warn' }),
-                          )}
+                          ${waitingTags.map((label) => ui.renderTag({ label, tone: 'warn' }))}
                         </div>
                       `
                     : ui.nothing}
@@ -354,7 +358,7 @@ export function openTaskDetailDialog(
                       ? ui.html`<p class="iter-detail-text">${att.summary}</p>`
                       : ui.nothing}
                     ${att.errorMessage
-                      ? ui.html`<p class="iter-error-inline">${att.errorMessage}</p>`
+                      ? ui.html`<p class="iter-error-inline">${dedupeWaitReasons([att.errorMessage], t).join(' ')}</p>`
                       : ui.nothing}
                   </div>
                 `,
@@ -368,7 +372,7 @@ export function openTaskDetailDialog(
                 ${d.reworkReasons.map(
                   (rw) => ui.html`
                     <div class="iter-detail-item">
-                      <p class="iter-detail-text">${rw.reason}</p>
+                      <p class="iter-detail-text">${dedupeWaitReasons([rw.reason], t).join(' ')}</p>
                       <span class="iter-detail-muted">
                         ${rw.attemptNo ? t('board.badgeAttempt', { n: rw.attemptNo }) : ''}
                         ${rw.actor ? ` · ${rw.actor}` : ''}

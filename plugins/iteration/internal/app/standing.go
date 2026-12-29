@@ -575,7 +575,7 @@ func sweepStanding(ctx context.Context, a *App, it domain.Iteration) error {
 		w.mu.Lock()
 		w.raised[key] = store.PendingDecisionRow{
 			ID: "stuck:" + it.ID, Kind: "blocked", IterationID: it.ID, IterationTitle: it.Title, TargetTab: "board",
-			Summary: stuckIteration, WaitCode: stuckIteration, Detail: strings.TrimSpace(stuck.Detail), CreatedAt: st.NowMs(),
+			Summary: stuckIteration, WaitCode: stuckIteration, CreatedAt: st.NowMs(),
 		}
 		w.mu.Unlock()
 		a.viewHub().NotifyStoreChange()
