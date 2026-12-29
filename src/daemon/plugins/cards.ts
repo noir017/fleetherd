@@ -471,6 +471,80 @@ function applyOptionalPatch<T>(
   return patch === null ? undefined : patch;
 }
 
+function buildUpsertParams(cardId: string, params: CardPostParams): CardUpdateParams {
+  return {
+    cardId,
+    title: params.title,
+    subtitle: params.subtitle ?? null,
+    body: params.body ?? null,
+    icon: params.icon ?? null,
+    ...(params.tone ? { tone: params.tone } : {}),
+    badge: params.badge ?? null,
+    rows: params.rows ?? null,
+    actions: params.actions ?? null,
+    form: params.form ?? null,
+    statusText: params.statusText ?? null,
+    ...(params.closeOnAction !== undefined ? { closeOnAction: params.closeOnAction } : {}),
+  };
+}
+
+function buildNewCard(cardId: string, pluginId: string, pluginName: string | undefined, params: CardPostParams): PluginCard {
+  const card: PluginCard = { cardId, pluginId, title: params.title, state: 'open', version: 1 };
+  if (pluginName) card.pluginName = pluginName;
+  if (params.subtitle !== undefined) card.subtitle = params.subtitle;
+  if (params.body !== undefined) card.body = params.body;
+  if (params.icon !== undefined) card.icon = params.icon as PluginCardIcon;
+  if (params.tone !== undefined) card.tone = params.tone as PluginCardTone;
+  if (params.badge !== undefined) card.badge = params.badge;
+  if (params.rows?.length) card.rows = mapRows(params.rows);
+  if (params.actions?.length) card.actions = mapActions(params.actions);
+  if (params.form) card.form = buildCardForm(params.form);
+  if (params.statusText !== undefined) card.statusText = params.statusText;
+  return card;
+}
+
+function mergeCardForm(prevForm: PluginCardForm | undefined, params: CardUpdateParams): PluginCardForm | undefined {
+  const base = params.form === undefined ? prevForm : params.form === null ? undefined : buildCardForm(params.form);
+  if (!base) return undefined;
+  const problem = applyOptionalPatch(base.problem, params.problem);
+  const submitted = applyOptionalPatch(base.submitted, params.submitted);
+  return {
+    ...base,
+    ...(problem !== undefined ? { problem } : {}),
+    ...(submitted !== undefined ? { submitted } : {}),
+  };
+}
+
+function mergeCardUpdate(prev: PluginCard, params: CardUpdateParams): PluginCard {
+  const next: PluginCard = {
+    cardId: prev.cardId,
+    pluginId: prev.pluginId,
+    title: params.title ?? prev.title,
+    state: params.state ?? prev.state,
+    version: prev.version + 1,
+  };
+  if (prev.pluginName) next.pluginName = prev.pluginName;
+  const subtitle = applyOptionalPatch(prev.subtitle, params.subtitle);
+  const body = applyOptionalPatch(prev.body, params.body);
+  const icon = applyOptionalPatch(prev.icon, params.icon);
+  const badge = applyOptionalPatch(prev.badge, params.badge);
+  const rows = applyOptionalPatch(prev.rows, params.rows ? mapRows(params.rows) : params.rows);
+  const actions = applyOptionalPatch(prev.actions, params.actions ? mapActions(params.actions) : params.actions);
+  const statusText = applyOptionalPatch(prev.statusText, params.statusText);
+  const tone = params.tone ?? prev.tone;
+  const form = mergeCardForm(prev.form, params);
+  if (subtitle !== undefined) next.subtitle = subtitle;
+  if (body !== undefined) next.body = body;
+  if (icon !== undefined) next.icon = icon;
+  if (tone !== undefined) next.tone = tone;
+  if (badge !== undefined) next.badge = badge;
+  if (rows?.length) next.rows = rows;
+  if (actions?.length) next.actions = actions;
+  if (form) next.form = form;
+  if (statusText !== undefined) next.statusText = statusText;
+  return next;
+}
+
 export class PluginCardManager {
   private readonly records = new Map<string, StoredPluginCard>();
   private readonly now: () => number;
@@ -606,20 +680,7 @@ export class PluginCardManager {
     if (params.cardKey) {
       const existing = this.findOpenByKey(pluginId, params.topicId, params.cardKey);
       if (existing) {
-        return this.updateCard(pluginId, {
-          cardId: existing.cardId,
-          title: params.title,
-          subtitle: params.subtitle ?? null,
-          body: params.body ?? null,
-          icon: params.icon ?? null,
-          ...(params.tone ? { tone: params.tone } : {}),
-          badge: params.badge ?? null,
-          rows: params.rows ?? null,
-          actions: params.actions ?? null,
-          form: params.form ?? null,
-          statusText: params.statusText ?? null,
-          ...(params.closeOnAction !== undefined ? { closeOnAction: params.closeOnAction } : {}),
-        });
+        return this.updateCard(pluginId, buildUpsertParams(existing.cardId, params));
       }
     }
 
@@ -632,24 +693,7 @@ export class PluginCardManager {
 
     const cardId = `crd_${randomBytes(8).toString('hex')}`;
     const now = this.now();
-    const pluginName = this.deps.pluginDisplayName?.(pluginId);
-    const card: PluginCard = {
-      cardId,
-      pluginId,
-      ...(pluginName ? { pluginName } : {}),
-      title: params.title,
-      ...(params.subtitle !== undefined ? { subtitle: params.subtitle } : {}),
-      ...(params.body !== undefined ? { body: params.body } : {}),
-      ...(params.icon !== undefined ? { icon: params.icon as PluginCardIcon } : {}),
-      ...(params.tone !== undefined ? { tone: params.tone as PluginCardTone } : {}),
-      ...(params.badge !== undefined ? { badge: params.badge } : {}),
-      ...(params.rows?.length ? { rows: mapRows(params.rows) } : {}),
-      ...(params.actions?.length ? { actions: mapActions(params.actions) } : {}),
-      ...(params.form ? { form: buildCardForm(params.form) } : {}),
-      ...(params.statusText !== undefined ? { statusText: params.statusText } : {}),
-      state: 'open',
-      version: 1,
-    };
+    const card = buildNewCard(cardId, pluginId, this.deps.pluginDisplayName?.(pluginId), params);
 
     const buttons = buildButtonsForCard(card);
     const fallback = formatFallbackText(card);
@@ -680,52 +724,7 @@ export class PluginCardManager {
 
   async updateCard(pluginId: string, params: CardUpdateParams): Promise<{ card: PluginCardSummary }> {
     const existing = this.requireOwnedCard(pluginId, params.cardId);
-    const prev = existing.card;
-    const nextFormBase =
-      params.form === undefined
-        ? prev.form
-        : params.form === null
-          ? undefined
-          : buildCardForm(params.form);
-    const nextForm: PluginCardForm | undefined = nextFormBase
-      ? {
-          ...nextFormBase,
-          ...(applyOptionalPatch(nextFormBase.problem, params.problem) !== undefined
-            ? { problem: applyOptionalPatch(nextFormBase.problem, params.problem) }
-            : {}),
-          ...(applyOptionalPatch(nextFormBase.submitted, params.submitted) !== undefined
-            ? { submitted: applyOptionalPatch(nextFormBase.submitted, params.submitted) }
-            : {}),
-        }
-      : undefined;
-
-    const subtitle = applyOptionalPatch(prev.subtitle, params.subtitle);
-    const body = applyOptionalPatch(prev.body, params.body);
-    const icon = applyOptionalPatch(prev.icon, params.icon);
-    const badge = applyOptionalPatch(prev.badge, params.badge);
-    const rows = applyOptionalPatch(prev.rows, params.rows ? mapRows(params.rows) : params.rows);
-    const actions = applyOptionalPatch(prev.actions, params.actions ? mapActions(params.actions) : params.actions);
-    const statusText = applyOptionalPatch(prev.statusText, params.statusText);
-    const tone = params.tone ?? prev.tone;
-
-    const nextCard: PluginCard = {
-      cardId: prev.cardId,
-      pluginId: prev.pluginId,
-      ...(prev.pluginName ? { pluginName: prev.pluginName } : {}),
-      title: params.title ?? prev.title,
-      ...(subtitle !== undefined ? { subtitle } : {}),
-      ...(body !== undefined ? { body } : {}),
-      ...(icon !== undefined ? { icon } : {}),
-      ...(tone !== undefined ? { tone } : {}),
-      ...(badge !== undefined ? { badge } : {}),
-      ...(rows?.length ? { rows } : {}),
-      ...(actions?.length ? { actions } : {}),
-      ...(nextForm ? { form: nextForm } : {}),
-      ...(statusText !== undefined ? { statusText } : {}),
-      state: params.state ?? prev.state,
-      version: prev.version + 1,
-    };
-
+    const nextCard = mergeCardUpdate(existing.card, params);
     const updated: StoredPluginCard = {
       ...existing,
       card: nextCard,

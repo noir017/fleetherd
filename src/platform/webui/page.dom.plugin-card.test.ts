@@ -52,20 +52,20 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
     ];
     await h.emit(sync(T, [cardMsg('m1', card, buttons)], [T]));
 
-    const el = h.doc.querySelector<HTMLElement>('#log .pcard');
+    const el = h.doc.querySelector<HTMLElement>('#log .pcard')!;
     expect(el).not.toBeNull();
-    expect(el?.dataset.cardId).toBe('crd_1');
-    expect(el?.dataset.pluginId).toBe('iter');
-    expect(el?.dataset.tone).toBe('warning');
-    expect(el?.dataset.st).toBe('open');
-    expect(el?.querySelector('.pcard-ic svg')).not.toBeNull();
-    expect(el?.querySelector('.pcard-title')?.textContent).toBe('Approve deployment?');
-    expect(el?.querySelector('.pcard-sub')?.textContent).toBe('Staging -> Production');
-    expect(el?.querySelector('.pcard-src')?.textContent).toBe('Iteration');
-    expect(el?.querySelector('.pcard-badge')?.textContent).toBe('Needs decision');
-    expect(el?.querySelector('.pcard-body')?.innerHTML).toContain('<strong>v2.1.0</strong>');
-    expect(el?.querySelector('.pcard-rk')?.textContent).toBe('Target');
-    expect(el?.querySelector('.pcard-rv')?.textContent).toBe('prod-us-east');
+    expect(el.dataset.cardId).toBe('crd_1');
+    expect(el.dataset.pluginId).toBe('iter');
+    expect(el.dataset.tone).toBe('warning');
+    expect(el.dataset.st).toBe('open');
+    expect(el.querySelector('.pcard-ic svg')).not.toBeNull();
+    expect(el.querySelector('.pcard-title')!.textContent).toBe('Approve deployment?');
+    expect(el.querySelector('.pcard-sub')!.textContent).toBe('Staging -> Production');
+    expect(el.querySelector('.pcard-src')!.textContent).toBe('Iteration');
+    expect(el.querySelector('.pcard-badge')!.textContent).toBe('Needs decision');
+    expect(el.querySelector('.pcard-body')!.innerHTML).toContain('<strong>v2.1.0</strong>');
+    expect(el.querySelector('.pcard-rk')!.textContent).toBe('Target');
+    expect(el.querySelector('.pcard-rv')!.textContent).toBe('prod-us-east');
 
     await h.click('#log .pcard-btn[data-btn="pcd:crd_1:btn:approve"]');
     expect(h.calls.find((c) => c.path === 'api/click')?.body).toEqual({

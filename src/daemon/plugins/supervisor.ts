@@ -925,11 +925,7 @@ export class GatewayPluginSupervisor {
     for (const item of desired.startable) {
       this.plannedFingerprints.set(item.plugin.id, item.fingerprint);
     }
-    for (const removedId of prevPlanned) {
-      if (!this.plannedFingerprints.has(removedId)) {
-        void this.cardManager?.onPluginDisabled(removedId);
-      }
-    }
+    this.retireRemovedPluginCards(prevPlanned);
     this.syncServiceCatalog(desired);
     this.triggerManager.start();
 
@@ -951,6 +947,15 @@ export class GatewayPluginSupervisor {
       void this.drainReconcile();
     }
     return plan;
+  }
+
+  private retireRemovedPluginCards(prevPlanned: ReadonlySet<string>): void {
+    if (!this.cardManager) return;
+    for (const removedId of prevPlanned) {
+      if (!this.plannedFingerprints.has(removedId)) {
+        void this.cardManager.onPluginDisabled(removedId);
+      }
+    }
   }
 
   stop(): Promise<void> {

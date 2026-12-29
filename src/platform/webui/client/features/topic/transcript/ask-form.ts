@@ -192,16 +192,7 @@ class AskFormsImpl implements AskForms {
     const d = this._deps.drafts.get(id);
     if (!d) return;
     if (m.pluginCard) {
-      if (m.pluginCard.state !== 'open') {
-        this._deps.drafts.delete(id);
-      } else if (!m.buttons?.length) {
-        d.orphan = true;
-        d.sending = undefined;
-      } else if (d.sending?.taken) {
-        this._release(id, d, d.sending);
-      } else if (d.sending) {
-        d.sending.redrawn = true;
-      }
+      this._paintedPluginCard(id, d, m);
       return;
     }
     if (m.ask?.state === 'withdrawn') {
@@ -209,6 +200,19 @@ class AskFormsImpl implements AskForms {
     } else if (m.ask?.state !== 'open') {
       this._deps.drafts.delete(id);
     } else if (hist || !m.buttons?.length) {
+      d.orphan = true;
+      d.sending = undefined;
+    } else if (d.sending?.taken) {
+      this._release(id, d, d.sending);
+    } else if (d.sending) {
+      d.sending.redrawn = true;
+    }
+  }
+
+  private _paintedPluginCard(id: string, d: AskFormDraft, m: TranscriptMessage): void {
+    if (m.pluginCard?.state !== 'open') {
+      this._deps.drafts.delete(id);
+    } else if (!m.buttons?.length) {
       d.orphan = true;
       d.sending = undefined;
     } else if (d.sending?.taken) {
