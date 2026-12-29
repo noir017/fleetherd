@@ -68,6 +68,7 @@ func (a *App) handlePlanPolicySet(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, mapC3aError(err)
 	}
+	a.triggerAutoWake(in.IterationID, "plan_policy_set")
 	return res, nil
 }
 
@@ -102,6 +103,9 @@ func (a *App) handlePlanPropose(ctx context.Context, raw json.RawMessage) (any, 
 	if err != nil {
 		return nil, mapC3aError(err)
 	}
+	if !res.RequiresHuman {
+		a.triggerAutoWake(in.IterationID, "plan_auto_approved")
+	}
 	return res, nil
 }
 
@@ -118,6 +122,7 @@ func (a *App) handlePlanApprove(ctx context.Context, raw json.RawMessage) (any, 
 	if err != nil {
 		return nil, mapC3aError(err)
 	}
+	a.triggerAutoWake(in.IterationID, "plan_approved")
 	return res, nil
 }
 

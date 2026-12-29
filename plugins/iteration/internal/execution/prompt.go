@@ -18,6 +18,7 @@ type BriefInput struct {
 	AcceptanceCriteria string
 	AttemptNo          int
 	WorkDir            string
+	WorkspaceNotice    string
 	PrereqBlock        string
 	MemoryBlock        string
 	ExtraBrief         string
@@ -90,6 +91,9 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 	}
 	if s := strings.TrimSpace(in.AcceptanceCriteria); s != "" {
 		sections = append(sections, briefSection{name: "acceptance_criteria", heading: "## Acceptance Criteria", body: s, trimOrder: 5})
+	}
+	if s := strings.TrimSpace(in.WorkspaceNotice); s != "" {
+		sections = append(sections, briefSection{name: "workspace_rules", heading: "## Workspace Rules", body: s, trimOrder: 5})
 	}
 	if s := strings.TrimSpace(in.PrereqBlock); s != "" {
 		sections = append(sections, briefSection{name: "prerequisites", heading: "## Prerequisite Outputs", body: s, trimOrder: 2})

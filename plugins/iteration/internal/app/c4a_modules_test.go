@@ -243,17 +243,13 @@ func TestC3cC4aVerificationAndSchedulingFlow(t *testing.T) {
 		t.Fatalf("acceptance.policy.set: %v", err)
 	}
 
-	// 1. Initial wake claims T1 only (MaxConcurrency=1).
+	// 1. config.set auto-wakes and claims T1 only (MaxConcurrency=1).
 	wakeRaw, _ := json.Marshal(scheduler.WakeRequest{IterationID: iterID, Reason: "start"})
-	wakeAny, err := handlers["iteration.scheduler.wake"](ctx, wakeRaw)
-	if err != nil {
-		t.Fatalf("wake 1: %v", err)
+	t1Sess, err := st.GetAttemptSession(ctx, iterID, "T1", 1)
+	if err != nil || t1Sess.TopicID == "" {
+		t.Fatalf("expected T1 auto-dispatched, got sess=%+v err=%v", t1Sess, err)
 	}
-	wake1 := wakeAny.(scheduler.WakeResult)
-	if len(wake1.Dispatched) != 1 || wake1.Dispatched[0].Claim.TaskID != "T1" {
-		t.Fatalf("expected T1 dispatched, got %+v", wake1)
-	}
-	t1TopicID := wake1.Dispatched[0].TopicID
+	t1TopicID := t1Sess.TopicID
 
 	// 2. Worker finishes T1 -> T1 enters verifying; per C3c, its worker concurrency slot is released
 	// and T2 is immediately backfilled into the freed slot.

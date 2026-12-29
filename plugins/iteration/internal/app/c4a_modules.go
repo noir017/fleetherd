@@ -115,6 +115,7 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 		Store:       st,
 		Topics:      topics,
 		Artifacts:   artMgr,
+		Workspace:   a.verificationWorkspaceAdapter(),
 		OnCompleted: a.onVerificationCompleted,
 	})
 	return a.setService("c4a.verify", mgr).(*verification.Manager), nil

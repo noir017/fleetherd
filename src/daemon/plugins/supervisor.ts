@@ -222,6 +222,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly createScopeGrants?: (ctx: {
     readonly workspace: PluginWorkspaceService;
     readonly eventBus: PluginEventBus;
+    readonly consumeViewApprovalToken: (pluginId: string, token: string) => boolean;
   }) => PluginScopeGrantManager;
   readonly topics?: PluginTopicManager;
   readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
@@ -786,10 +787,12 @@ export class GatewayPluginSupervisor {
       options.createScopeGrants?.({
         workspace: this.workspaceService,
         eventBus: this.eventBus,
+        consumeViewApprovalToken: (pluginId, token) => this.viewManager.consumeApprovalToken(pluginId, token),
       }) ??
       new PluginScopeGrantManager({
         workspace: this.workspaceService,
         eventBus: this.eventBus,
+        consumeViewApprovalToken: (pluginId, token) => this.viewManager.consumeApprovalToken(pluginId, token),
         clock: {
           now: () => this.clock.now(),
           schedule: (fn, ms) => {

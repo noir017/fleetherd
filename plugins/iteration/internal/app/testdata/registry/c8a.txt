@@ -1,0 +1,14 @@
+cap workspace.exec
+cap workspace.files
+method iteration.workspace.cleanup
+method iteration.workspace.diff
+method iteration.workspace.get
+method iteration.workspace.list
+method iteration.workspace.owner
+method iteration.workspace.policy.get
+method iteration.workspace.policy.set
+method iteration.workspace.prepare
+method iteration.workspace.preserve
+method iteration.workspace.reconcile
+method iteration.workspace.rejection-notice
+startup 230 c8a.workspace.reconcile

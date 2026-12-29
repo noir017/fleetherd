@@ -60,6 +60,8 @@ type ViewContext struct {
 	PluginID string `json:"pluginId,omitempty"`
 	Topic    string `json:"topic,omitempty"`
 	View     string `json:"view"`
+	// ApprovalToken is a gateway-minted single-use token scoped to an in-flight human views.call.
+	ApprovalToken string `json:"approvalToken,omitempty"`
 }
 
 // ViewOpenRequest is the payload sent by the gateway for views.open.

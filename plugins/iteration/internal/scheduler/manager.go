@@ -790,14 +790,17 @@ func (m *Manager) HandleAttemptFinished(ctx context.Context, ev execution.Attemp
 			return WakeResult{}, relErr
 		}
 	} else if errors.Is(err, domain.ErrNotFound) {
-		// Rework and direct attempts may run without a scheduler dispatch claim; still transition
-		// a running task for the latest attempt so verification/acceptance can proceed cleanly.
+		// Rework, direct attempts, or attempts whose claim was yielded while waiting on a
+		// human permission card may finish without an active dispatch claim; still transition
+		// the task for the latest attempt so verification/acceptance or blocked state proceeds cleanly.
 		if ev.AttemptNo > 0 {
 			if latestNo, lErr := m.store.GetLatestAttemptNo(ctx, ev.IterationID, ev.TaskID); lErr == nil && latestNo > ev.AttemptNo {
 				return WakeResult{IterationID: ev.IterationID, Reason: "stale_attempt_ignored"}, nil
 			}
 		}
-		if task, tErr := m.store.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil && task.Status == domain.TaskRunning {
+		if task, tErr := m.store.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil &&
+			(task.Status == domain.TaskRunning ||
+				(task.Status == domain.TaskBlocked && strings.HasPrefix(task.WaitReason, "waiting_permission"))) {
 			if _, uErr := m.store.UpdateTaskStatus(
 				ctx,
 				ev.IterationID,
@@ -891,6 +894,27 @@ func (m *Manager) Recover(ctx context.Context) (RecoverReport, error) {
 }
 
 func (m *Manager) reconcileClaim(ctx context.Context, claim store.DispatchClaim, report *RecoverReport) error {
+	unlock := m.lockIteration(claim.IterationID)
+	defer unlock()
+
+	// Re-read active claims under the iteration lock so an in-flight Wake/StartAttempt
+	// claim is never mistaken for a pre-crash leftover.
+	active, err := m.store.ListActiveDispatchClaims(ctx, claim.IterationID)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, c := range active {
+		if c.ID == claim.ID {
+			claim = c
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil
+	}
+
 	if claim.State == store.ClaimStateClaimed {
 		att, err := m.store.FindAttemptByOperationID(ctx, claim.OperationID)
 		if errors.Is(err, domain.ErrNotFound) {

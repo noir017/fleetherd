@@ -111,6 +111,7 @@ function makeHarness(
       tools: readonly string[]
     ) => { ok: true; tools: string[] } | { ok: false; error: string };
     onSend?: (sendOpts: Record<string, unknown>) => void;
+    consumeViewApprovalToken?: (pluginId: string, token: string) => boolean;
   } = {}
 ) {
   const clock = opts.clock ?? makeFakeClock();
@@ -145,6 +146,7 @@ function makeHarness(
     clock,
     isUserAllowed: (_platform, userId) => userId === 'owner-1',
     defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+    ...(opts.consumeViewApprovalToken ? { consumeViewApprovalToken: opts.consumeViewApprovalToken } : {}),
   });
 
   const topics = new PluginTopicManager({
@@ -793,6 +795,99 @@ describe('I07 unified startup scope grants', () => {
 
     h.topics.dispose();
     h.scopeGrants.dispose();
+  });
+
+  it('approves startup scope grant with 0 cards via single-use view approval token and rejects forged or replayed tokens', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-scope-view-base-'));
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-scope-view-tok-'));
+    const tokens = new Map<string, string>([['valid-view-token-123456', 'alpha']]);
+    const h = makeHarness(baseDir, workDir, {
+      consumeViewApprovalToken: (pluginId, token) => {
+        if (tokens.get(token) !== pluginId) return false;
+        tokens.delete(token);
+        return true;
+      },
+    });
+
+    // Forged token fails with PERMISSION_DENIED and creates 0 grants, 0 cards.
+    await expect(
+      h.call(
+        'alpha',
+        GRANTS_METHODS.request,
+        {
+          scopeId: 'iter-view-1',
+          roots: [workDir],
+          agents: ['coder-a'],
+          purposes: ['work'],
+          approvalToken: 'forged-token-00000000',
+        },
+        'op-view-forged'
+      )
+    ).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'invalid_approval_token' },
+    });
+    expect(h.fake.cards).toHaveLength(0);
+    expect(h.scopeGrants.listGrants('alpha', {})).toHaveLength(0);
+
+    // Wrong plugin cannot consume another plugin's token.
+    await expect(
+      h.call(
+        'beta',
+        GRANTS_METHODS.request,
+        {
+          scopeId: 'iter-view-1',
+          roots: [workDir],
+          agents: ['coder-a'],
+          purposes: ['work'],
+          approvalToken: 'valid-view-token-123456',
+        },
+        'op-view-wrong-plugin'
+      )
+    ).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'invalid_approval_token' },
+    });
+
+    // Valid token for 'alpha' approves immediately with 0 confirmation cards.
+    const granted = (await h.call(
+      'alpha',
+      GRANTS_METHODS.request,
+      {
+        scopeId: 'iter-view-1',
+        roots: [workDir],
+        agents: ['coder-a'],
+        purposes: ['work'],
+        approvalToken: 'valid-view-token-123456',
+      },
+      'op-view-ok'
+    )) as { grant: { grantId: string; approvedBy: string } };
+    expect(granted.grant.approvedBy).toBe('human');
+    expect(h.fake.cards).toHaveLength(0);
+
+    // Replaying the consumed token is rejected.
+    await expect(
+      h.call(
+        'alpha',
+        GRANTS_METHODS.request,
+        {
+          scopeId: 'iter-view-2',
+          roots: [workDir],
+          agents: ['coder-a'],
+          purposes: ['work'],
+          approvalToken: 'valid-view-token-123456',
+        },
+        'op-view-replay'
+      )
+    ).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+      data: { reason: 'invalid_approval_token' },
+    });
+
+    h.topics.dispose();
+    h.scopeGrants.dispose();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+    fs.rmSync(workDir, { recursive: true, force: true });
   });
 
   it('persists git targetBranches and allowPush in startup scope grants and displays them on the approval card (I26)', async () => {
