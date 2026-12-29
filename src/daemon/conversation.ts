@@ -1211,6 +1211,14 @@ export class ConversationRegistry {
     return this.turns.outcomes.coolingDown(agentId);
   }
 
+  cooldownUntil(agentId: string): number | undefined {
+    return this.turns.outcomes.cooldownUntil(agentId);
+  }
+
+  quotaReadout(): QuotaReadout | undefined {
+    return this.agents.quota;
+  }
+
   activityOf(id: ConversationId): TopicActivity | undefined {
     return this.turns.outcomes.activityOf(id);
   }

@@ -327,6 +327,12 @@ export class Daemon {
       gatewayVersion: packageVersion(),
       configDir: configDir(),
       getRemoteHost: (id) => remoteHosts.get(id),
+      agentHealthDeps: {
+        getQuota: () => this.registry.quotaReadout(),
+        isHostOffline: (hostId) => this.availability.offline().has(hostId),
+        isCoolingDown: (agentId) => this.registry.coolingDown(agentId),
+        getCooldownUntil: (agentId) => this.registry.cooldownUntil(agentId),
+      },
       createScopeGrants: ({ workspace, eventBus }) =>
         new PluginScopeGrantManager({
           workspace,
@@ -490,12 +496,16 @@ export class Daemon {
         // An iteration's main agent hears of it in its next round, not on a sub-agent card.
         if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
       },
-      onTurnUsage: (id: ConversationId, used: TurnUsage) => this.iterates?.used(id, used),
+      onTurnUsage: (id: ConversationId, used: TurnUsage) => {
+        this.iterates?.used(id, used);
+        this.plugins.topics()?.onTurnUsage(id, used);
+      },
       onTurnStarted: (id: ConversationId) => this.plugins.topics()?.onTurnStarted(id),
       onTurnEnded: (id: ConversationId, end: TurnEnd) => this.plugins.topics()?.onTurnEnded(id, end),
       stopSubAgents: (id: ConversationId) => this.delegation.stopOpened(id),
       hasActiveSubAgents: (id: ConversationId) => this.delegation.hasActiveSubAgents(id),
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
+      onCooldownChange: (agentId: string) => this.plugins.agentHealth().notifyCooldownChanged(agentId),
       onTurnOutput: (id: ConversationId) => this.iterates?.output(id),
       keepsName: (id: ConversationId) => this.iterates?.roleOf(id) !== undefined,
       overIn: (id: ConversationId) => this.iterates?.overIn(id) ?? this.plugins.topics()?.overIn(id),
@@ -718,6 +728,7 @@ export class Daemon {
       console.log(`[remote] offline: ${names.size > 0 ? [...names].join(', ') : 'none'}`);
     }
     this.offlineNames = names;
+    this.plugins.agentHealth().notifyHostAvailabilityChanged();
     for (const [id, adapter] of this.platforms) {
       try {
         adapter.presence?.setOfflineMachines(machines);

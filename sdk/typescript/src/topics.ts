@@ -73,6 +73,27 @@ export interface TopicInboundMessage {
   readonly source: 'user';
 }
 
+export interface TopicTurnTokenCount {
+  readonly total: number;
+  readonly input: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number;
+}
+
+export interface TopicTurnMoney {
+  readonly amount: number;
+  readonly currency: string;
+}
+
+export interface TopicTurnUsage {
+  readonly tokens?: TopicTurnTokenCount;
+  readonly tokensShort?: boolean;
+  readonly sessionCost?: TopicTurnMoney;
+  readonly subagents: number;
+  readonly unseen?: number;
+}
+
 export interface TopicTurnRecord {
   readonly turnId: string;
   readonly topicId: string;
@@ -86,6 +107,7 @@ export interface TopicTurnRecord {
   readonly failureReason?: string;
   readonly refused?: string;
   readonly turnSeq?: number;
+  readonly usage?: TopicTurnUsage;
 }
 
 export interface EnsureTopicParams {

@@ -255,6 +255,9 @@ export {
   type TopicTurnRecord,
   type TopicTurnSource,
   type TopicTurnStatus,
+  type TopicTurnTokenCount,
+  type TopicTurnMoney,
+  type TopicTurnUsage,
   type TopicControlStatus,
   type TopicControlAction,
   type TopicControlActor,
@@ -376,3 +379,22 @@ export {
   type PostCardResult,
   type UpdateCardParams,
 } from './cards.js';
+
+export {
+  AGENTS_EVENT_SOURCE,
+  AGENTS_HEALTH_CAPABILITY,
+  AGENTS_HEALTH_METHODS,
+  AGENT_EVENT_TYPES,
+  getAgentsHealth,
+  type AgentAvailabilityChangedEventData,
+  type AgentAvailabilityStatus,
+  type AgentHealthRecord,
+  type AgentHealthRpcCaller,
+  type AgentHostStatus,
+  type AgentQuotaChangedEventData,
+  type AgentQuotaPool,
+  type AgentQuotaStatus,
+  type AgentUnavailableReason,
+  type GetAgentsHealthParams,
+  type GetAgentsHealthResult,
+} from './agents.js';
