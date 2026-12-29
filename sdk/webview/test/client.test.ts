@@ -322,6 +322,78 @@ describe('sdk/webview connect & bridge', () => {
     hp2.close();
   });
 
+  it('opens duplex binary streams, exchanges frames, triggers file downloads, and closes on dispose', async () => {
+    const h = createFakeHarness();
+    const p = connect({ targetWindow: h.win, rootDocument: h.doc });
+    const { hostPort } = h.sendInit();
+    const sdk = await p;
+
+    const receivedByHost: Array<{ msg: unknown }> = [];
+    hostPort.onmessage = (ev) => {
+      const msg = ev.data as Record<string, unknown>;
+      receivedByHost.push({ msg });
+      if (msg.type === 'streamOpen' && msg.mode === 'duplex') {
+        hostPort.postMessage({
+          type: 'streamOpenResult',
+          id: msg.id,
+          ok: true,
+          streamId: 'a'.repeat(64),
+          mode: 'duplex',
+          maxFrameBytes: 128,
+        });
+      } else if (msg.type === 'streamOpen' && msg.mode === 'download') {
+        hostPort.postMessage({
+          type: 'streamOpenResult',
+          id: msg.id,
+          ok: true,
+          streamId: 'b'.repeat(64),
+          mode: 'download',
+          filename: 'artifact.bin',
+          maxBytes: 1024,
+          maxFrameBytes: 128,
+        });
+      }
+    };
+
+    const stream = await sdk.openStream('frames', { dropPolicy: 'drop-oldest' });
+    assert.equal(stream.id, 'a'.repeat(64));
+    assert.equal(stream.maxFrameBytes, 128);
+
+    const chunks: Uint8Array[] = [];
+    const closes: string[] = [];
+    stream.onData((b) => chunks.push(b));
+    stream.onClose((r) => closes.push(r));
+
+    // Oversized send throws synchronously
+    assert.throws(
+      () => stream.send(new Uint8Array(200)),
+      (err: unknown) => err instanceof WebviewBridgeError && err.code === 'invalid_request',
+    );
+
+    // Valid send reaches host
+    stream.send(new Uint8Array([1, 2, 3]));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(receivedByHost.some((r) => (r.msg as { type?: string }).type === 'streamSend'));
+
+    // Incoming data from host
+    const incoming = new Uint8Array([9, 8, 7]).buffer;
+    hostPort.postMessage({ type: 'streamData', streamId: stream.id, data: incoming }, [incoming]);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(chunks.length, 1);
+    assert.deepEqual([...chunks[0]!], [9, 8, 7]);
+
+    // Download request
+    const dl = await sdk.downloadFile('artifact-download', { params: { id: '1' } });
+    assert.equal(dl.streamId, 'b'.repeat(64));
+    assert.equal(dl.filename, 'artifact.bin');
+
+    // Dispose closes open streams
+    sdk.dispose();
+    assert.equal(stream.closed, true);
+    assert.deepEqual(closes, ['disposed']);
+    hostPort.close();
+  });
+
   it('accesses gateway UI via getUI/requireUI and syncs locale on init and locale change', async () => {
     const h = createFakeHarness();
     assert.equal(getUI(h.win), null);

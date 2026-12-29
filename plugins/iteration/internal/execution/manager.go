@@ -340,6 +340,9 @@ func (m *Manager) HandleSubmitResult(
 	if sess.State == store.SessionStateTakenOver || sess.State == store.SessionStateStopped {
 		return nil, fmt.Errorf("%w: state=%s", ErrSessionClosed, sess.State)
 	}
+	if it, itErr := m.store.GetIteration(ctx, sess.IterationID); itErr != nil || it.Status == domain.IterationTerminated {
+		return nil, fmt.Errorf("%w: iteration terminated", ErrSessionClosed)
+	}
 
 	fp := receiptFingerprint(parsed.Status, parsed.Summary, parsed.Error, parsed.Artifacts)
 	receiptKey := strings.TrimSpace(parsed.ReceiptID)

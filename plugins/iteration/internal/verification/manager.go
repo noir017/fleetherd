@@ -433,6 +433,9 @@ func (m *Manager) HandleSubmitVerdict(
 	if run.Outcome == store.VerificationTakenOver || run.Outcome == store.VerificationFailed {
 		return nil, fmt.Errorf("%w: outcome=%s", ErrSessionClosed, run.Outcome)
 	}
+	if it, itErr := m.store.GetIteration(ctx, run.IterationID); itErr != nil || it.Status == domain.IterationTerminated {
+		return nil, fmt.Errorf("%w: iteration terminated", ErrStaleVerification)
+	}
 
 	snapshot := decodeArtifactSnapshot(run.ArtifactSnapshotJSON)
 	if err := ValidateEvidence(parsed.Verdict, parsed.Evidence, snapshot); err != nil {
