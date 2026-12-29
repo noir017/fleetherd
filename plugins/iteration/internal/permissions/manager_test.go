@@ -345,7 +345,7 @@ func TestPermissionDeniedAndTimeoutDoNotRemindReworkOrFailoverAndRequireHumanRet
 		TurnFailureReason: WaitReasonPermissionTimeout,
 		ErrorMessage:      "No one answered this permission request within 10 minutes, so it was declined automatically.",
 	})
-	if cls.Class != recovery.ClassPermanent || cls.SafeToRetry {
+	if cls.Class != recovery.ClassPermission || cls.SafeToRetry {
 		t.Fatalf("expected permission_timeout classified as non-retryable permanent (no failover), got %+v", cls)
 	}
 

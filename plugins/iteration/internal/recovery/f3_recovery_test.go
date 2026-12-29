@@ -18,12 +18,12 @@ func (unknownHealthProbe) CheckAgent(_ context.Context, _ string) (HealthObserva
 
 func TestClassifyProcessCrashAndQuotaExhausted(t *testing.T) {
 	cls := Classify(FailureSignal{ErrorMessage: "worker process exited with code 137 (SIGKILL)"})
-	if cls.Class != ClassTransient {
-		t.Fatalf("expected ClassTransient for exit 137 crash, got %+v", cls)
+	if cls.Class != ClassAgentError {
+		t.Fatalf("expected ClassAgentError for exit 137 crash, got %+v", cls)
 	}
 	cls2 := Classify(FailureSignal{ErrorMessage: "ACP connection closed"})
-	if cls2.Class != ClassTransient {
-		t.Fatalf("expected ClassTransient for connection closed, got %+v", cls2)
+	if cls2.Class != ClassAgentError {
+		t.Fatalf("expected ClassAgentError for connection closed, got %+v", cls2)
 	}
 	cls3 := Classify(FailureSignal{ErrorMessage: "429 quota_exhausted"})
 	if cls3.Class != ClassAgentQuota {
@@ -39,16 +39,13 @@ func TestTransientRetriesExhaustedEscalatesToFailoverWhenMultipleCandidates(t *t
 
 	disp := &fakeDispatcher{}
 	now := time.Unix(1_700_000_000, 0)
-	policy := DefaultPolicy()
-	policy.MaxTransientRetries = 2
 	mgr := NewManager(Dependencies{
 		Store:      st,
 		Dispatcher: disp,
-		Policy:     policy,
 		Now:        func() time.Time { return now },
 	})
 
-	for i := 1; i <= 2; i++ {
+	for i := 1; i <= 3; i++ {
 		res, err := mgr.HandleFailure(ctx, HandleFailureRequest{
 			IterationID: "iter-f3",
 			TaskID:      "T1",
@@ -66,11 +63,11 @@ func TestTransientRetriesExhaustedEscalatesToFailoverWhenMultipleCandidates(t *t
 		}
 	}
 
-	// 3rd crash exhausts bounded retries and must hand off to worker-b.
+	// The 4th crash uses the retries up and hands the job to worker-b.
 	res, err := mgr.HandleFailure(ctx, HandleFailureRequest{
 		IterationID: "iter-f3",
 		TaskID:      "T1",
-		AttemptNo:   3,
+		AttemptNo:   4,
 		AgentID:     "worker-a",
 		Role:        domain.RoleWorker,
 		Signal:      FailureSignal{ErrorMessage: "process exited with code 137"},

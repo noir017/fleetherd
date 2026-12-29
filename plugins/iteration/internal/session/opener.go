@@ -1,0 +1,233 @@
+// Package session opens the gateway sessions of workers, reviewers and the manager agent in a way that a crash at any
+// moment leaves something that can be finished: a session that never came to be is opened again, one that is there is
+// taken up, and one that did not get its brief, or was cut off in the middle, gets the whole brief again.
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
+)
+
+var (
+	// ErrUnsure means the call was cut off and what it did is not known. Nothing may be recorded as failed; Settle asks again.
+	ErrUnsure = errors.New("session: the gateway did not say whether this happened")
+	// ErrNotAuthorized means the person's permission for the iteration is gone. Nothing was asked of the gateway, which
+	// would have put up a card.
+	ErrNotAuthorized = errors.New("session: the iteration has no permission to work at the moment")
+	// ErrTooOften means that a session was cut off again and again after getting its brief.
+	ErrTooOften = errors.New("session: cut off too many times")
+)
+
+// maxBriefs bounds how often one session gets its brief again: a turn that brings the gateway down does it every time.
+const maxBriefs = 8
+
+// Opener opens sessions and sends briefs. One per process: it knows which openings are still under way here.
+type Opener struct {
+	store      *store.Store
+	topics     topicsclient.Client
+	authorized func(ctx context.Context, iterationID string) bool
+
+	mu      sync.Mutex
+	opening map[string]struct{}
+}
+
+// NewOpener returns an Opener. authorized may be nil when nothing has to be asked.
+func NewOpener(st *store.Store, topics topicsclient.Client, authorized func(ctx context.Context, iterationID string) bool) *Opener {
+	return &Opener{store: st, topics: topics, authorized: authorized, opening: map[string]struct{}{}}
+}
+
+// Opened is a session the gateway has.
+type Opened struct {
+	TopicID string
+	TurnID  string // of the brief, when the gateway told
+	Created bool
+}
+
+// Open records params and asks the gateway for the session. On ErrUnsure the caller leaves its record as `opening`.
+func (o *Opener) Open(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) (Opened, error) {
+	if !o.begin(p.Key) {
+		return Opened{}, ErrUnsure
+	}
+	defer o.end(p.Key)
+	if err := o.Remember(ctx, iterationID, p); err != nil {
+		return Opened{}, err
+	}
+	if !o.allowed(ctx, iterationID) {
+		return Opened{}, ErrNotAuthorized
+	}
+	return o.call(ctx, p)
+}
+
+// Remember records what a session is for without opening one: a rework that goes into an existing session.
+func (o *Opener) Remember(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return o.store.SaveSessionOpening(ctx, store.SessionOpening{TopicKey: p.Key, IterationID: iterationID, ParamsJSON: string(raw)})
+}
+
+// Settle finishes an opening that was cut short: it takes up the session when the gateway has it, else opens it.
+func (o *Opener) Settle(ctx context.Context, key string) (Opened, error) {
+	if !o.begin(key) {
+		return Opened{}, ErrUnsure
+	}
+	defer o.end(key)
+
+	got, err := o.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{Key: key})
+	if err == nil {
+		out := Opened{TopicID: got.Topic.TopicID}
+		if got.LatestTurn != nil {
+			out.TurnID = got.LatestTurn.TurnID
+		}
+		return out, nil
+	}
+	if !topicsclient.IsNoSuchTopic(err) {
+		return Opened{}, fmt.Errorf("%w: %v", ErrUnsure, err)
+	}
+	rec, p, err := o.load(ctx, key)
+	if err != nil {
+		return Opened{}, err
+	}
+	if !o.allowed(ctx, rec.IterationID) {
+		return Opened{}, ErrNotAuthorized
+	}
+	if rec.Opens > 1 {
+		p.OperationID = fmt.Sprintf("%s:o%d", p.OperationID, rec.Opens)
+	}
+	// A gateway that never went away may still be at it: the same operation id joins that call.
+	out, err := o.call(ctx, p)
+	if err == nil || !spent(err) {
+		return out, err
+	}
+	n, err := o.store.CountSessionOpen(ctx, key)
+	if err != nil {
+		return Opened{}, err
+	}
+	_, fresh, err := o.load(ctx, key)
+	if err != nil {
+		return Opened{}, err
+	}
+	fresh.OperationID = fmt.Sprintf("%s:o%d", fresh.OperationID, n)
+	return o.call(ctx, fresh)
+}
+
+// Redeliver sends the session under key its whole brief again, after a line saying why. The brief stands on its own, so
+// it does not matter how much of it the agent still knows.
+func (o *Opener) Redeliver(ctx context.Context, key, topicID, why string) (turnID string, err error) {
+	rec, p, err := o.load(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if !o.allowed(ctx, rec.IterationID) {
+		return "", ErrNotAuthorized
+	}
+	n, err := o.store.CountSessionBrief(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if n > maxBriefs {
+		return "", ErrTooOften
+	}
+	sent, err := o.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
+		OperationID: fmt.Sprintf("%s:b%d", p.OperationID, n),
+		TopicID:     topicID,
+		Text:        strings.TrimSpace(why) + "\n\n" + p.Prompt,
+		AgentID:     p.AgentID,
+		Model:       p.Model,
+		Effort:      p.Effort,
+		GrantID:     p.GrantID,
+		ScopeID:     p.ScopeID,
+		Purpose:     p.Purpose,
+	})
+	if err != nil {
+		if topicsclient.IsUnsure(err) || ctx.Err() != nil {
+			return "", fmt.Errorf("%w: %v", ErrUnsure, err)
+		}
+		return "", err
+	}
+	return sent.TurnID, nil
+}
+
+// Brief returns the brief recorded under key, or "".
+func (o *Opener) Brief(ctx context.Context, key string) string {
+	_, p, err := o.load(ctx, key)
+	if err != nil {
+		return ""
+	}
+	return p.Prompt
+}
+
+// Allowed reports whether the iteration has the person's permission to work.
+func (o *Opener) Allowed(ctx context.Context, iterationID string) bool { return o.allowed(ctx, iterationID) }
+
+// load returns the opening under key with the permission the iteration has now, which may not be the one it was made under.
+func (o *Opener) load(ctx context.Context, key string) (store.SessionOpening, gatewayplugin.OpenWorkSessionParams, error) {
+	var p gatewayplugin.OpenWorkSessionParams
+	rec, err := o.store.GetSessionOpening(ctx, key)
+	if err != nil {
+		return rec, p, err
+	}
+	if err := json.Unmarshal([]byte(rec.ParamsJSON), &p); err != nil {
+		return rec, p, fmt.Errorf("%w: session opening %q: %v", domain.ErrInvalidInput, key, err)
+	}
+	if grant := o.store.ResolveIterationGrant(ctx, rec.IterationID, "", p.ScopeID, p.Purpose); grant.GrantID != "" {
+		p.GrantID, p.ScopeID = grant.GrantID, grant.ScopeID
+	}
+	return rec, p, nil
+}
+
+func (o *Opener) call(ctx context.Context, p gatewayplugin.OpenWorkSessionParams) (Opened, error) {
+	res, err := o.topics.OpenWorkSession(ctx, p)
+	if err != nil {
+		if ctx.Err() != nil || topicsclient.IsUnsure(err) {
+			return Opened{}, fmt.Errorf("%w: %w", ErrUnsure, err)
+		}
+		return Opened{}, err
+	}
+	out := Opened{TopicID: res.Topic.TopicID, Created: res.Created}
+	var turn struct {
+		TurnID string `json:"turnId"`
+	}
+	if len(res.Turn) > 0 && json.Unmarshal(res.Turn, &turn) == nil {
+		out.TurnID = strings.TrimSpace(turn.TurnID)
+	}
+	return out, nil
+}
+
+// spent reports whether an operation id can never succeed again: its call died with the gateway that ran it, or the
+// params are no longer the same.
+func spent(err error) bool {
+	var rpc *gatewayplugin.RPCError
+	return errors.As(err, &rpc) && (rpc.Code == gatewayplugin.ErrCodeOutcomeUnknown || topicsclient.Reason(err) == "operation_conflict")
+}
+
+func (o *Opener) allowed(ctx context.Context, iterationID string) bool {
+	return o.authorized == nil || o.authorized(ctx, iterationID)
+}
+
+func (o *Opener) begin(key string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, busy := o.opening[key]; busy {
+		return false
+	}
+	o.opening[key] = struct{}{}
+	return true
+}
+
+func (o *Opener) end(key string) {
+	o.mu.Lock()
+	delete(o.opening, key)
+	o.mu.Unlock()
+}
