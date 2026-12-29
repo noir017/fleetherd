@@ -107,7 +107,7 @@ describe('gateway-plugin-entry-routes', () => {
           action: 'run',
           badge: 2,
           topics: {
-            [resolveTopicId(convKey) ?? convKey]: { visible: true, badge: 2 },
+            [resolveTopicId?.(convKey) ?? convKey]: { visible: true, badge: 2 },
           },
         },
       ],

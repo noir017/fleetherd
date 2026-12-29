@@ -9,6 +9,8 @@ import { ScheduleRefusalError } from '../core/schedule.js';
 import type { HistoryStore } from '../history/store.js';
 import type {
   HistoryPanel,
+  ManagedTopicControlActionName,
+  ManagedTopicControlResult,
   ReviewPanel,
   SchedulePanel,
   SchedulePanelDetailResult,
@@ -91,61 +93,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     if (conv) deps.plugins?.notifyConversationEnded(conv.key, 'deleted');
   });
   if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
-  if (deps.plugins) {
-    wb.useGatewayPlugins?.(buildGatewayPluginsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
-    wb.useGatewayPluginViews?.(buildGatewayPluginViewsPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
-    wb.useGatewayPluginEntries?.(buildGatewayPluginEntriesPanel(deps.plugins, { locale: () => localeOf(deps.config()) }));
-    if (wb.gatewayPluginsChanged) {
-      deps.plugins.subscribe(() => wb.gatewayPluginsChanged?.());
-    }
-    if (wb.gatewayPluginEntriesChanged) {
-      deps.plugins.subscribeEntries(() => wb.gatewayPluginEntriesChanged?.());
-    }
-    const topicsMgr = deps.plugins.topics();
-    if (topicsMgr && wb.managedTopicsChanged) {
-      topicsMgr.subscribeControlChange(() => wb.managedTopicsChanged?.());
-    }
-  }
-  wb.useManagedTopicLookup?.((ref) => {
-    const managed = deps.registry.managedForRef(ref);
-    if (!managed) return undefined;
-    return {
-      pluginId: managed.pluginId,
-      key: managed.key,
-      role: managed.role,
-      ...(managed.pinned ? { pinned: true } : {}),
-      pluginActive: deps.plugins?.isPluginReady(managed.pluginId) ?? false,
-      controlStatus: controlStatusOf(managed.control),
-      pausedAll: deps.plugins?.topics()?.isPluginPausedAll(managed.pluginId) ?? false,
-    };
-  });
-  wb.useManagedTopicControl?.((ref, action) => {
-    const managed = deps.registry.managedForRef(ref);
-    if (!managed) return { ok: false, status: 404, error: 'Not a plugin-managed topic.' };
-    const topicsMgr = deps.plugins?.topics();
-    if (!topicsMgr) return { ok: false, status: 503, error: 'Plugin topics manager unavailable.' };
-    const topicId = conversationKey('per_thread', ref);
-    try {
-      if (action === 'pause-all' || action === 'resume-all') {
-        if (managed.role !== 'primary') {
-          return { ok: false, status: 400, error: 'Pause all is only available on the primary topic.' };
-        }
-        if (action === 'pause-all') topicsMgr.humanPauseAll(managed.pluginId);
-        else topicsMgr.humanResumeAll(managed.pluginId);
-      } else {
-        topicsMgr.humanControlTopic(topicId, action);
-      }
-      const latest = deps.registry.managedForRef(ref);
-      return {
-        ok: true,
-        controlStatus: controlStatusOf(latest?.control),
-        pausedAll: topicsMgr.isPluginPausedAll(managed.pluginId),
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Control action failed.';
-      return { ok: false, status: 409, error: message };
-    }
-  });
+  wireGatewayPlugins(wb, deps);
 
   const schedulePanel = buildSchedulePanel(deps);
   if (schedulePanel) wb.useSchedulePanel(schedulePanel);
@@ -185,6 +133,65 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     transcribe: (bytes, mime) => deps.voice.transcribeBuffer(bytes, mime),
   });
   wireWritingPanels(wb, deps);
+}
+
+function wireGatewayPlugins(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void {
+  if (deps.plugins) {
+    const locale = () => localeOf(deps.config());
+    wb.useGatewayPlugins?.(buildGatewayPluginsPanel(deps.plugins, { locale }));
+    wb.useGatewayPluginViews?.(buildGatewayPluginViewsPanel(deps.plugins, { locale }));
+    wb.useGatewayPluginEntries?.(buildGatewayPluginEntriesPanel(deps.plugins, { locale }));
+    if (wb.gatewayPluginsChanged) deps.plugins.subscribe(() => wb.gatewayPluginsChanged?.());
+    if (wb.gatewayPluginEntriesChanged) deps.plugins.subscribeEntries(() => wb.gatewayPluginEntriesChanged?.());
+    const topicsMgr = deps.plugins.topics();
+    if (topicsMgr && wb.managedTopicsChanged) topicsMgr.subscribeControlChange(() => wb.managedTopicsChanged?.());
+  }
+  wb.useManagedTopicLookup?.((ref) => {
+    const managed = deps.registry.managedForRef(ref);
+    if (!managed) return undefined;
+    return {
+      pluginId: managed.pluginId,
+      key: managed.key,
+      role: managed.role,
+      ...(managed.pinned ? { pinned: true } : {}),
+      pluginActive: deps.plugins?.isPluginReady(managed.pluginId) ?? false,
+      controlStatus: controlStatusOf(managed.control),
+      pausedAll: deps.plugins?.topics()?.isPluginPausedAll(managed.pluginId) ?? false,
+    };
+  });
+  wb.useManagedTopicControl?.((ref, action) => applyManagedTopicControl(deps, ref, action));
+}
+
+function applyManagedTopicControl(
+  deps: WorkbenchWiringDeps,
+  ref: ConversationRef,
+  action: ManagedTopicControlActionName
+): ManagedTopicControlResult {
+  const managed = deps.registry.managedForRef(ref);
+  if (!managed) return { ok: false, status: 404, error: 'Not a plugin-managed topic.' };
+  const topicsMgr = deps.plugins?.topics();
+  if (!topicsMgr) return { ok: false, status: 503, error: 'Plugin topics manager unavailable.' };
+  const topicId = conversationKey('per_thread', ref);
+  try {
+    if (action === 'pause-all' || action === 'resume-all') {
+      if (managed.role !== 'primary') {
+        return { ok: false, status: 400, error: 'Pause all is only available on the primary topic.' };
+      }
+      if (action === 'pause-all') topicsMgr.humanPauseAll(managed.pluginId);
+      else topicsMgr.humanResumeAll(managed.pluginId);
+    } else {
+      topicsMgr.humanControlTopic(topicId, action);
+    }
+    const latest = deps.registry.managedForRef(ref);
+    return {
+      ok: true,
+      controlStatus: controlStatusOf(latest?.control),
+      pausedAll: topicsMgr.isPluginPausedAll(managed.pluginId),
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Control action failed.';
+    return { ok: false, status: 409, error: message };
+  }
 }
 
 /** Opt-in write panels: never injected while disabled (security invariants 9 & 10). */

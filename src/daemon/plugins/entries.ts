@@ -231,8 +231,25 @@ export class PluginEntryManager {
     if (!plugin || plugin.state !== 'running') {
       throw new PluginRpcError(PROTOCOL_ERROR_CODES.CONNECTION_CLOSED, 'plugin is not running');
     }
-    const declared = new Map((plugin.manifest.contributes?.entries ?? []).map((e) => [e.id, e]));
-    for (const item of parsed.data.items) {
+    this.assertDeclaredEntryIds(plugin, parsed.data.items);
+    const { conversation, items } = parsed.data;
+    if (conversation !== undefined && !this.canAccessConversation(pluginId, conversation)) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `conversation "${conversation}" has not been granted to plugin "${pluginId}"`
+      );
+    }
+    this.replaceDynamicScope(pluginId, conversation ?? GLOBAL_SCOPE, items);
+    this.opts.onChange?.();
+    return { ok: true, scope: conversation ?? 'global', count: items.length };
+  }
+
+  private assertDeclaredEntryIds(
+    plugin: PluginEntryRuntime,
+    items: ReadonlyArray<z.infer<typeof SetEntriesParamsSchema>['items'][number]>
+  ): void {
+    const declared = new Set((plugin.manifest.contributes?.entries ?? []).map((e) => e.id));
+    for (const item of items) {
       if (!declared.has(item.id)) {
         throw new PluginRpcError(
           PROTOCOL_ERROR_CODES.INVALID_PARAMS,
@@ -240,38 +257,33 @@ export class PluginEntryManager {
         );
       }
     }
+  }
 
-    const conversation = parsed.data.conversation;
-    if (conversation !== undefined && !this.canAccessConversation(pluginId, conversation)) {
-      throw new PluginRpcError(
-        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
-        `conversation "${conversation}" has not been granted to plugin "${pluginId}"`
-      );
+  private replaceDynamicScope(
+    pluginId: string,
+    scopeKey: string,
+    items: ReadonlyArray<z.infer<typeof SetEntriesParamsSchema>['items'][number]>
+  ): void {
+    if (items.length === 0) {
+      const existing = this.dynamic.get(pluginId);
+      existing?.delete(scopeKey);
+      if (existing && existing.size === 0) this.dynamic.delete(pluginId);
+      return;
     }
-
-    const scopeKey = conversation ?? GLOBAL_SCOPE;
     let pluginScopes = this.dynamic.get(pluginId);
     if (!pluginScopes) {
       pluginScopes = new Map();
       this.dynamic.set(pluginId, pluginScopes);
     }
-    if (parsed.data.items.length === 0) {
-      pluginScopes.delete(scopeKey);
-      if (pluginScopes.size === 0) this.dynamic.delete(pluginId);
-    } else {
-      const nextScope = new Map<string, DynamicEntryState>();
-      for (const item of parsed.data.items) {
-        nextScope.set(item.id, {
-          visible: item.visible,
-          ...(item.title !== undefined ? { title: item.title } : {}),
-          ...(item.badge !== undefined ? { badge: item.badge } : {}),
-        });
-      }
-      pluginScopes.set(scopeKey, nextScope);
+    const nextScope = new Map<string, DynamicEntryState>();
+    for (const item of items) {
+      nextScope.set(item.id, {
+        visible: item.visible,
+        ...(item.title !== undefined ? { title: item.title } : {}),
+        ...(item.badge !== undefined ? { badge: item.badge } : {}),
+      });
     }
-
-    this.opts.onChange?.();
-    return { ok: true, scope: conversation ?? 'global', count: parsed.data.items.length };
+    pluginScopes.set(scopeKey, nextScope);
   }
 
   clearPlugin(pluginId: string): void {
@@ -308,48 +320,58 @@ export class PluginEntryManager {
       if (!declared || declared.length === 0) continue;
       const scopes = this.dynamic.get(plugin.id);
       const globalMap = scopes?.get(GLOBAL_SCOPE);
-
       for (const decl of declared) {
-        const globalDyn = globalMap?.get(decl.id);
-        const visible = globalDyn ? globalDyn.visible : decl.show === 'always';
-        const title = globalDyn?.title ?? decl.title;
-        const badge = normalizeBadge(globalDyn?.badge);
-        const { resolved: icon } = resolveEntryIcon(decl.icon);
-
-        const topics: Record<string, ResolvedEntryTopicState> = {};
-        let hasTopics = false;
-        if (scopes) {
-          for (const [scopeKey, entryMap] of scopes) {
-            if (scopeKey === GLOBAL_SCOPE) continue;
-            const dyn = entryMap.get(decl.id);
-            if (!dyn) continue;
-            const topicId = resolveTopicId ? resolveTopicId(scopeKey) : scopeKey;
-            if (!topicId) continue;
-            topics[topicId] = {
-              visible: dyn.visible,
-              ...(dyn.title !== undefined ? { title: dyn.title } : {}),
-              ...(dyn.badge !== undefined ? { badge: normalizeBadge(dyn.badge) } : {}),
-            };
-            hasTopics = true;
-          }
-        }
-
-        out.push({
-          pluginId: plugin.id,
-          id: decl.id,
-          where: decl.where,
-          title,
-          icon,
-          show: decl.show,
-          visible,
-          badge,
-          ...(decl.view !== undefined ? { view: decl.view } : {}),
-          ...(decl.action !== undefined ? { action: decl.action } : {}),
-          ...(hasTopics ? { topics } : {}),
-        });
+        out.push(this.resolveDeclaredEntry(plugin.id, decl, globalMap?.get(decl.id), scopes, resolveTopicId));
       }
     }
     return out;
+  }
+
+  private resolveDeclaredEntry(
+    pluginId: string,
+    decl: GatewayPluginEntry,
+    globalDyn: DynamicEntryState | undefined,
+    scopes: Map<string, Map<string, DynamicEntryState>> | undefined,
+    resolveTopicId?: (conversation: string) => string | undefined
+  ): ResolvedPluginEntry {
+    const topics = this.collectTopicStates(decl.id, scopes, resolveTopicId);
+    return {
+      pluginId,
+      id: decl.id,
+      where: decl.where,
+      title: globalDyn?.title ?? decl.title,
+      icon: resolveEntryIcon(decl.icon).resolved,
+      show: decl.show,
+      visible: globalDyn ? globalDyn.visible : decl.show === 'always',
+      badge: normalizeBadge(globalDyn?.badge),
+      ...(decl.view !== undefined ? { view: decl.view } : {}),
+      ...(decl.action !== undefined ? { action: decl.action } : {}),
+      ...(topics ? { topics } : {}),
+    };
+  }
+
+  private collectTopicStates(
+    entryId: string,
+    scopes: Map<string, Map<string, DynamicEntryState>> | undefined,
+    resolveTopicId?: (conversation: string) => string | undefined
+  ): Record<string, ResolvedEntryTopicState> | undefined {
+    if (!scopes) return undefined;
+    const topics: Record<string, ResolvedEntryTopicState> = {};
+    let hasTopics = false;
+    for (const [scopeKey, entryMap] of scopes) {
+      if (scopeKey === GLOBAL_SCOPE) continue;
+      const dyn = entryMap.get(entryId);
+      if (!dyn) continue;
+      const topicId = resolveTopicId ? resolveTopicId(scopeKey) : scopeKey;
+      if (!topicId) continue;
+      topics[topicId] = {
+        visible: dyn.visible,
+        ...(dyn.title !== undefined ? { title: dyn.title } : {}),
+        ...(dyn.badge !== undefined ? { badge: normalizeBadge(dyn.badge) } : {}),
+      };
+      hasTopics = true;
+    }
+    return hasTopics ? topics : undefined;
   }
 
   isEntryVisible(pluginId: string, entryId: string, conversation?: string): boolean {

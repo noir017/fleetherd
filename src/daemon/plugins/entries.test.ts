@@ -9,7 +9,8 @@ import {
   type PluginEntryRuntime,
 } from './entries.js';
 import { GatewayPluginManifestSchema, type GatewayPluginManifest } from './manifest.js';
-import { PluginRpcError, PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PluginRpcError } from './rpc.js';
 import type { PluginSession } from './session.js';
 
 function baseManifest(

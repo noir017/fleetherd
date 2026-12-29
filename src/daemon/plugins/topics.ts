@@ -1054,18 +1054,7 @@ export class PluginTopicManager {
       this.deps.store.setManagedControl(topicId, next.state);
     }
 
-    let stopInfo = { stopped: false, discarded: 0, backgroundStopped: false };
-    if (action === 'pause' || action === 'takeover') {
-      this.pendingInbounds.delete(topicId);
-      stopInfo = this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true }) ?? stopInfo;
-    } else if (action === 'terminate') {
-      this.pendingInbounds.delete(topicId);
-      this.activeTurnByTopic.delete(topicId);
-      stopInfo =
-        this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? stopInfo;
-      this.deps.closeManagedSession(topicId);
-    }
-
+    const stopInfo = this.stopForTopicControl(topicId, action);
     const updated = this.deps.store.recordOf(topicId) ?? record;
     const summary = this.describeTopic(topicId, updated);
     if (next.changed) {
@@ -1087,6 +1076,26 @@ export class PluginTopicManager {
       discarded: stopInfo.discarded,
       backgroundStopped: stopInfo.backgroundStopped,
     };
+  }
+
+  private stopForTopicControl(
+    topicId: ConversationId,
+    action: ManagedTopicControlAction
+  ): { stopped: boolean; discarded: number; backgroundStopped: boolean } {
+    const empty = { stopped: false, discarded: 0, backgroundStopped: false };
+    if (action === 'pause' || action === 'takeover') {
+      this.pendingInbounds.delete(topicId);
+      return this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true }) ?? empty;
+    }
+    if (action === 'terminate') {
+      this.pendingInbounds.delete(topicId);
+      this.activeTurnByTopic.delete(topicId);
+      const info =
+        this.deps.stopManagedTopic?.(topicId, { stopRunning: true, stopBackground: true, dropAll: true }) ?? empty;
+      this.deps.closeManagedSession(topicId);
+      return info;
+    }
+    return empty;
   }
 
   /** Plugin RPC: pause all automated execution for this plugin (B18). */
