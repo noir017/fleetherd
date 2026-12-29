@@ -1368,10 +1368,20 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 	if in.ExpectedVersion > 0 {
 		ver = in.ExpectedVersion
 	}
-	rawHint := strings.TrimSpace(in.Reason)
-	reason := rawHint
+	reason := strings.TrimSpace(in.Reason)
+	unsay := func() {}
 	if reason == "" {
 		reason = "reopened by operator"
+	} else {
+		// Before the task is free again: the scheduler may hand it out at once, and its brief has to say this.
+		before, hErr := st.GetTaskHumanHint(ctx, in.IterationID, in.TaskID)
+		if hErr == nil {
+			hErr = st.SetTaskHumanHint(ctx, in.IterationID, in.TaskID, reason)
+		}
+		if hErr != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("keep what was said: %v", hErr), nil)
+		}
+		unsay = func() { _ = st.SetTaskHumanHint(ctx, in.IterationID, in.TaskID, before) }
 	}
 	eventID := fmt.Sprintf("ui-reopen:%s:%s:%d", in.IterationID, in.TaskID, st.NowMs())
 
@@ -1380,6 +1390,7 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 	if cur.Status == domain.TaskAccepted {
 		res, rErr := dag.ReopenTask(ctx, st, in.IterationID, in.TaskID, ver, reason, eventID, actor)
 		if rErr != nil {
+			unsay()
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, rErr.Error(), nil)
 		}
 		updated = res.Task
@@ -1390,6 +1401,7 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 			// Work that is done and could only not be verified is not done over.
 			reviewOnly, fErr := rMgr.PersonGoesOn(ctx, in.IterationID, in.TaskID)
 			if fErr != nil {
+				unsay()
 				return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fErr.Error(), nil)
 			}
 			if cur.Status == domain.TaskBlocked && (reviewOnly || cur.WaitReason == reconcile.WaitNoReviewer) {
@@ -1399,14 +1411,8 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		var uErr error
 		updated, uErr = st.UpdateTaskStatus(ctx, in.IterationID, in.TaskID, ver, next, "", eventID, actor)
 		if uErr != nil {
+			unsay()
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, uErr.Error(), nil)
-		}
-	}
-	if updated.Status == domain.TaskQueued || updated.Status == domain.TaskReopened {
-		if rawHint != "" {
-			_ = st.SetTaskHumanHint(ctx, in.IterationID, in.TaskID, rawHint)
-		} else {
-			_ = st.ClearTaskHumanHint(ctx, in.IterationID, in.TaskID)
 		}
 	}
 	if it.Status == domain.IterationCompleted {

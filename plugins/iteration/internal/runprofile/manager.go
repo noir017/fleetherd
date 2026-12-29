@@ -2,11 +2,10 @@ package runprofile
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -461,7 +460,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		res.Completed = true
 		res.AlreadyCompleted = true
 		if sumRec, ok, sErr := m.store.GetActiveCompletionSummary(ctx, iterID); sErr == nil && ok {
-			res.Summary = decodeCompletionSummary(sumRec)
+			res.Summary = DecodeSummary(sumRec)
 		}
 		return res, nil
 	}
@@ -935,7 +934,7 @@ func (m *Manager) Status(ctx context.Context, iterationID string) (StatusSnapsho
 		}
 	}
 	if sumRec, ok, sErr := m.store.GetActiveCompletionSummary(ctx, iterID); sErr == nil && ok {
-		snap.ActiveSummary = decodeCompletionSummary(sumRec)
+		snap.ActiveSummary = DecodeSummary(sumRec)
 	}
 	return snap, nil
 }
@@ -953,7 +952,7 @@ func (m *Manager) GetSummaries(ctx context.Context, iterationID string) (*Comple
 	var active *CompletionSummary
 	out := make([]CompletionSummary, 0, len(recs))
 	for _, r := range recs {
-		s := decodeCompletionSummary(r)
+		s := DecodeSummary(r)
 		if s == nil {
 			continue
 		}
@@ -1027,7 +1026,7 @@ func (m *Manager) completeIterationLocked(
 		_ = m.triggers.CancelResume(ctx, limits.ResumeTriggerPrefix+it.ID)
 	}
 
-	finalSum := decodeCompletionSummary(savedRec)
+	finalSum := DecodeSummary(savedRec)
 	return EvaluateResult{
 		IterationID:      it.ID,
 		IterationStatus:  domain.IterationCompleted,
@@ -1050,6 +1049,9 @@ func (m *Manager) attachWrapUpReportLocked(
 	nextWakeAt int64,
 	nowMs int64,
 ) {
+	if stopReason == StopReasonOutsideTimeWindow && !begun(tasks) || stopReason == codeSharedDirBusy {
+		return // its hours have not come yet, or another job is in the directory for a while: nothing has stopped
+	}
 	usageSum, err := m.store.SummarizeTotalUsage(ctx, it.ID)
 	if err != nil {
 		return
@@ -1078,8 +1080,14 @@ func (m *Manager) attachWrapUpReportLocked(
 	if err != nil {
 		return
 	}
-	res.Report = decodeCompletionSummary(savedRec)
+	res.Report = DecodeSummary(savedRec)
 	res.ReportAlreadySent = alreadyRecorded
+}
+
+func begun(tasks []domain.Task) bool {
+	return slices.ContainsFunc(tasks, func(t domain.Task) bool {
+		return t.CurrentAttempt > 0 || t.Status != domain.TaskQueued && t.Status != domain.TaskPendingApproval
+	})
 }
 
 // fallbackHold is empty unless what was landed waits on a branch of its own.
@@ -1286,10 +1294,11 @@ func buildCompletionSummary(
 			sum.FailedCount++
 			sum.BlockedCount++
 			sum.FailedTasks = append(sum.FailedTasks, TaskOutcomeItem{
-				TaskID: t.ID,
-				Title:  t.Title,
-				Status: t.Status,
-				Reason: t.WaitReason,
+				TaskID:    t.ID,
+				Title:     t.Title,
+				Status:    t.Status,
+				Reason:    t.WaitReason,
+				AttemptNo: t.CurrentAttempt,
 			})
 		case domain.TaskBlocked, domain.TaskPendingApproval, domain.TaskPendingAccept:
 			sum.WaitingHumanCount++
@@ -1300,10 +1309,11 @@ func buildCompletionSummary(
 				sum.BlockedCount++
 			}
 			sum.WaitingHumanTasks = append(sum.WaitingHumanTasks, TaskOutcomeItem{
-				TaskID: t.ID,
-				Title:  t.Title,
-				Status: t.Status,
-				Reason: t.WaitReason,
+				TaskID:    t.ID,
+				Title:     t.Title,
+				Status:    t.Status,
+				Reason:    t.WaitReason,
+				AttemptNo: t.CurrentAttempt,
 			})
 		case domain.TaskSkipped, domain.TaskCancelled:
 			sum.SkippedOrCancelledCount++
@@ -1321,19 +1331,21 @@ func buildCompletionSummary(
 	return sum
 }
 
+// buildReportKey is what makes a stop another one than the last that was recorded.
 func buildReportKey(iterID string, sum CompletionSummary) string {
 	var parts []string
 	parts = append(parts, iterID, sum.StopReason)
-	if sum.NextWakeAt > 0 {
+	// Another evening is another stop. When an agent is tried next moves with every try, and says nothing new.
+	if sum.StopReason == StopReasonOutsideTimeWindow || sum.StopReason == StopReasonDailyTokenLimit {
 		parts = append(parts, fmt.Sprintf("wake=%d", sum.NextWakeAt))
 	}
 	parts = append(parts, fmt.Sprintf("ok=%d:pa=%d:blk=%d:wait=%d", sum.SucceededCount, sum.PendingAcceptCount, sum.BlockedCount, sum.WaitingHumanCount))
 	var waitIDs []string
 	for _, item := range sum.WaitingHumanTasks {
-		waitIDs = append(waitIDs, item.TaskID+":"+string(item.Status))
+		waitIDs = append(waitIDs, fmt.Sprintf("%s#%d:%s", item.TaskID, item.AttemptNo, item.Status))
 	}
 	for _, item := range sum.FailedTasks {
-		waitIDs = append(waitIDs, item.TaskID+":"+string(item.Status))
+		waitIDs = append(waitIDs, fmt.Sprintf("%s#%d:%s", item.TaskID, item.AttemptNo, item.Status))
 	}
 	sort.Strings(waitIDs)
 	if len(waitIDs) > 0 {
@@ -1342,26 +1354,7 @@ func buildReportKey(iterID string, sum CompletionSummary) string {
 	if sum.FallbackBranch != "" {
 		parts = append(parts, "held")
 	}
-	digest := sha256.Sum256([]byte(strings.Join(parts, "|")))
-	return fmt.Sprintf("%s:%s:%s", sanitizeCardKeyPart(iterID, 32), sanitizeCardKeyPart(sum.StopReason, 32), hex.EncodeToString(digest[:16]))
-}
-
-func sanitizeCardKeyPart(raw string, maxLen int) string {
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(raw) {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('-')
-		}
-		if b.Len() >= maxLen {
-			break
-		}
-	}
-	if b.Len() == 0 {
-		return "x"
-	}
-	return b.String()
+	return strings.Join(parts, "|")
 }
 
 func isEnLocale(locale string) bool {
@@ -1403,6 +1396,16 @@ func FormatNextStepLocale(sum CompletionSummary, profile RunProfile, locale stri
 		}
 	}
 	switch {
+	case sum.StopReason == StopReasonGrantRevoked, sum.StopReason == StopReasonGrantMissing:
+		if en {
+			return "Goes on by itself once you authorize it again"
+		}
+		return "你重新授权后自动继续"
+	case sum.StopReason == StopReasonNoApprovedPlan:
+		if en {
+			return "Goes on by itself once you approve the plan"
+		}
+		return "你批准计划后自动继续"
 	case sum.StopReason == StopReasonWaitingHuman, sum.StopReason == StopReasonWaitingDependency:
 		if en {
 			return "Continues once you handle the pending items"
@@ -1424,6 +1427,15 @@ func FormatNextStepLocale(sum CompletionSummary, profile RunProfile, locale stri
 	default:
 		return ""
 	}
+}
+
+// StoppedForPerson says whether the iteration goes on only after the person has done something.
+func StoppedForPerson(code string) bool {
+	switch code {
+	case StopReasonWaitingHuman, StopReasonGrantRevoked, StopReasonGrantMissing, StopReasonNoApprovedPlan:
+		return true
+	}
+	return false
 }
 
 // StopReasonLabel is how a stop or limit code reads to the person.
@@ -1457,6 +1469,14 @@ func StopReasonLabelLocale(code, locale string) string {
 			return "Agent quota exhausted; waiting for recovery"
 		case limits.CodeHostOffline, limits.CodeAgentUnavailable:
 			return "Agent unavailable; waiting for recovery"
+		case StopReasonGrantRevoked:
+			return "The startup authorization was taken back"
+		case StopReasonGrantMissing:
+			return "Not authorized to start yet"
+		case StopReasonNoWorker:
+			return "No worker agent is available"
+		case StopReasonNoApprovedPlan:
+			return "The plan has not been approved yet"
 		default:
 			return "No runnable tasks right now"
 		}
@@ -1484,6 +1504,14 @@ func StopReasonLabelLocale(code, locale string) string {
 		return "智能体额度用完，等待恢复"
 	case limits.CodeHostOffline, limits.CodeAgentUnavailable:
 		return "智能体暂不可用，等待恢复"
+	case StopReasonGrantRevoked:
+		return "启动授权已收回"
+	case StopReasonGrantMissing:
+		return "还没有启动授权"
+	case StopReasonNoWorker:
+		return "没有可用的执行者"
+	case StopReasonNoApprovedPlan:
+		return "计划还没批准"
 	default:
 		return "暂无可执行任务"
 	}
@@ -1584,7 +1612,8 @@ func FormatSummaryTextLocale(sum CompletionSummary, locale string) string {
 	return strings.Join(parts, "；") + "。"
 }
 
-func decodeCompletionSummary(rec store.CompletionSummaryRecord) *CompletionSummary {
+// DecodeSummary is the summary as it was recorded.
+func DecodeSummary(rec store.CompletionSummaryRecord) *CompletionSummary {
 	var sum CompletionSummary
 	if strings.TrimSpace(rec.PayloadJSON) != "" && strings.TrimSpace(rec.PayloadJSON) != "{}" {
 		_ = json.Unmarshal([]byte(rec.PayloadJSON), &sum)

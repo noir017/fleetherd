@@ -1,7 +1,8 @@
 import { formatShortTime, type PendingDecisionItem } from '../core/d2c-state.js';
 import { landingHoldText, type LandingHold } from '../core/landing-hold.js';
-import { askReopenHintDialog } from '../core/reopen-dialog.js';
-import { waitReasonText } from '../core/wait-reason.js';
+import { askRejectReason, askReopenHint } from '../core/ask-text.js';
+import { dedupeWaitReasons, waitReasonText } from '../core/wait-reason.js';
+import { oneLinePrompt, whyLines } from '../pages/decisions.js';
 import { registerTab } from '../core/registry.js';
 import type { TabContext } from '../core/types.js';
 import { openCodeDiffDialog } from './outcomes/diff-dialog.js';
@@ -61,8 +62,10 @@ registerTab({
           ${data.completionSummary
             ? renderCompletionSummary(ctx, data.completionSummary, data.waitingDecisions ?? [], {
                 busyTaskId,
-                onAcceptTask: (taskId) => void handleAcceptById(taskId),
-                onReopenTask: (taskId, title) => void handleReopenById(taskId, title),
+                onAcceptTask: (taskId) => void accept(taskId),
+                onRejectTask: (taskId) =>
+                  void askRejectReason(ctx).then((reason) => (reason ? reject(taskId, reason) : undefined)),
+                onReopenTask: (taskId, title) => void reopen(taskId, title),
                 onGoDecisions: () => ctx.navigate({ page: 'decisions' }),
               })
             : ctx.ui.nothing}
@@ -81,7 +84,7 @@ registerTab({
                       rejecting: rejectOpen.has(task.taskId),
                       rejectText: rejectDraft.get(task.taskId) ?? '',
                       rejectErr: rejectError.get(task.taskId) ?? '',
-                      onAccept: () => void handleSingleAccept(task),
+                      onAccept: () => void accept(task.taskId),
                       onToggleReject: (open) => {
                         if (open) rejectOpen.add(task.taskId);
                         else rejectOpen.delete(task.taskId);
@@ -96,7 +99,7 @@ registerTab({
                         }
                       },
                       onConfirmReject: () => void handleSingleReject(task),
-                      onReopen: () => void handleReopenById(task.taskId, task.title),
+                      onReopen: () => void reopen(task.taskId, task.title),
                       onGoDecisions: () => ctx.navigate({ page: 'decisions' }),
                     }),
                   )}
@@ -124,49 +127,29 @@ registerTab({
       }
     };
 
-    const handleSingleAccept = async (task: OutcomesTaskItem): Promise<void> => {
-      await handleAcceptById(task.taskId);
-    };
-
-    const handleAcceptById = async (taskId: string): Promise<void> => {
+    const act = async (taskId: string, method: string, done: string, reason?: string): Promise<string> => {
       busyTaskId = taskId;
       render();
       try {
-        await ctx.sdk.call('ui.iteration.task.accept', {
-          iterationId: ctx.iterationId,
-          taskId,
-        });
-        ctx.ui.showToast(ctx.t('outcomes.acceptDone'), { tone: 'ok' });
+        await ctx.sdk.call(method, { iterationId: ctx.iterationId, taskId, ...(reason ? { reason } : {}) });
+        ctx.ui.showToast(ctx.t(done), { tone: 'ok' });
         await load();
+        return '';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         ctx.ui.showToast(msg, { tone: 'err' });
+        return msg;
       } finally {
         busyTaskId = '';
         render();
       }
     };
-
-    const handleReopenById = async (taskId: string, title?: string): Promise<void> => {
-      const hint = await askReopenHintDialog(ctx, title || taskId);
-      if (hint === null) return;
-      busyTaskId = taskId;
-      render();
-      try {
-        await ctx.sdk.call('ui.iteration.task.reopen', {
-          iterationId: ctx.iterationId,
-          taskId,
-          ...(hint ? { reason: hint } : {}),
-        });
-        ctx.ui.showToast(ctx.t('outcomes.reopenDone'), { tone: 'ok' });
-        await load();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        ctx.ui.showToast(msg, { tone: 'err' });
-      } finally {
-        busyTaskId = '';
-        render();
-      }
+    const accept = (taskId: string): Promise<string> => act(taskId, 'ui.iteration.task.accept', 'outcomes.acceptDone');
+    const reject = (taskId: string, reason: string): Promise<string> =>
+      act(taskId, 'ui.iteration.task.reject', 'outcomes.rejectDone', reason);
+    const reopen = async (taskId: string, title: string): Promise<void> => {
+      const hint = await askReopenHint(ctx, title);
+      if (hint !== null) await act(taskId, 'ui.iteration.task.reopen', 'outcomes.reopenDone', hint);
     };
 
     const handleSingleReject = async (task: OutcomesTaskItem): Promise<void> => {
@@ -176,26 +159,15 @@ registerTab({
         render();
         return;
       }
-      busyTaskId = task.taskId;
-      render();
-      try {
-        await ctx.sdk.call('ui.iteration.task.reject', {
-          iterationId: ctx.iterationId,
-          taskId: task.taskId,
-          reason,
-        });
+      const failed = await reject(task.taskId, reason);
+      if (failed) {
+        rejectError.set(task.taskId, failed);
+      } else {
         rejectOpen.delete(task.taskId);
         rejectDraft.delete(task.taskId);
         rejectError.delete(task.taskId);
-        ctx.ui.showToast(ctx.t('outcomes.rejectDone'), { tone: 'ok' });
-        await load();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        rejectError.set(task.taskId, msg);
-      } finally {
-        busyTaskId = '';
-        render();
       }
+      render();
     };
 
     const unsub = ctx.onPush(() => {
@@ -236,9 +208,7 @@ function filterTasks(tasks: readonly OutcomesTaskItem[], filter: OutcomesFilter)
 }
 
 function stopReasonLabel(ctx: TabContext, reason: string): string {
-  const key = `outcomes.stopReason.${reason}`;
-  const val = ctx.t(key);
-  return val === key ? ctx.t('outcomes.stopReason.default') : val;
+  return waitReasonText(reason, ctx.t).replace(/[\u3002.]$/, '');
 }
 
 function renderLandingHold(ctx: TabContext, hold: LandingHold): unknown {
@@ -269,20 +239,9 @@ function nextStepLabel(ctx: TabContext, summary: OutcomesCompletionSummary): str
 interface SummaryWaitingCallbacks {
   busyTaskId: string;
   onAcceptTask: (taskId: string) => void;
-  onReopenTask: (taskId: string, title?: string) => void;
+  onRejectTask: (taskId: string) => void;
+  onReopenTask: (taskId: string, title: string) => void;
   onGoDecisions: () => void;
-}
-
-function waitingItemReason(ctx: TabContext, item: PendingDecisionItem): string {
-  const parts: string[] = [];
-  const add = (raw?: string): void => {
-    const text = waitReasonText(raw, ctx.t);
-    if (text && !parts.includes(text)) parts.push(text);
-  };
-  add(item.waitCode);
-  add(item.summary);
-  add(item.detail);
-  return parts.join(' · ');
 }
 
 function renderCompletionSummary(
@@ -335,18 +294,23 @@ function renderCompletionSummary(
               <span class="iter-out-sec-title">${ctx.t('outcomes.waitingListTitle')}</span>
               ${waitingDecisions.map((wd) => {
                 const label = wd.taskTitle || wd.taskId || wd.iterationTitle || wd.id;
-                const reason = waitingItemReason(ctx, wd);
+                const why = whyLines(wd, ctx.t);
                 const busy = Boolean(wd.taskId && cb.busyTaskId === wd.taskId);
                 return ctx.ui.html`
                   <div class="iter-out-waiting-row" data-waiting-id=${wd.id}>
                     <div class="iter-out-waiting-info">
                       <span class="iter-out-waiting-name">${label}</span>
-                      ${reason ? ctx.ui.html`<span class="iter-out-waiting-reason">${reason}</span>` : ctx.ui.nothing}
+                      ${(why.length > 0 ? why : [oneLinePrompt(wd, ctx.t)]).map(
+                        (line) => ctx.ui.html`<span class="iter-out-waiting-reason">${line}</span>`,
+                      )}
                     </div>
                     <div class="iter-out-waiting-actions">
                       ${wd.kind === 'acceptance' && wd.taskId
                         ? ctx.ui.html`<button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => cb.onAcceptTask(wd.taskId!)}>
                             ${ctx.t('outcomes.accept')}
+                          </button>
+                          <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => cb.onRejectTask(wd.taskId!)}>
+                            ${ctx.t('outcomes.reject')}
                           </button>`
                         : ctx.ui.nothing}
                       ${wd.kind === 'blocked' && wd.taskId
@@ -498,10 +462,9 @@ function renderTaskOutcomeCard(ctx: TabContext, task: OutcomesTaskItem, cb: Task
       ${isWaitingBlocked
         ? ctx.ui.html`
             <div class="iter-out-wait-box" data-testid="outcomes-task-wait-box">
-              ${task.waitReason ? ctx.ui.html`<span class="iter-out-waiting-name">${waitReasonText(task.waitReason, ctx.t)}</span>` : ctx.ui.nothing}
-              ${task.waitDetail && task.waitDetail !== waitReasonText(task.waitReason, ctx.t)
-                ? ctx.ui.html`<span class="iter-out-waiting-reason">${task.waitDetail}</span>`
-                : ctx.ui.nothing}
+              ${dedupeWaitReasons([task.waitReason, task.waitDetail], ctx.t).map(
+                (line) => ctx.ui.html`<span class="iter-out-waiting-reason">${line}</span>`,
+              )}
               <div class="iter-out-btn-row">
                 ${task.canReopen
                   ? ctx.ui.html`<button type="button" class="fh-btn fh-btn--primary" ?disabled=${cb.busy} @click=${cb.onReopen}>

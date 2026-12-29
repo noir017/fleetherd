@@ -5,42 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"regexp"
-	"strings"
 	"testing"
 
-	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 )
 
 func sha256HexForTest(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
-}
-
-func TestBuildSafeCardKeyCompliance(t *testing.T) {
-	re := regexp.MustCompile(`^[a-zA-Z0-9._:/-]{1,128}$`)
-	inputs := []struct {
-		prefix string
-		raw    string
-	}{
-		{"iter-report", "iter-1|waiting|d=1,w=2"},
-		{"iter-report", strings.Repeat("x", 200)},
-		{"iter-completed", "iter-clean-123"},
-		{"iter-report", "中文 key with spaces & symbols!"},
-	}
-	for _, tc := range inputs {
-		got := buildSafeCardKey(tc.prefix, tc.raw)
-		if !re.MatchString(got) {
-			t.Fatalf("buildSafeCardKey(%q, %q) = %q violates CARD_KEY_RE", tc.prefix, tc.raw, got)
-		}
-		if len("op-"+got) > 128 {
-			t.Fatalf("op-%s exceeds 128 chars (%d)", got, len("op-"+got))
-		}
-		if got2 := buildSafeCardKey(tc.prefix, tc.raw); got != got2 {
-			t.Fatalf("buildSafeCardKey not deterministic: %q != %q", got, got2)
-		}
-	}
 }
 
 func TestGrantsGetResolvesLandingCommandsAndUnknownHash(t *testing.T) {

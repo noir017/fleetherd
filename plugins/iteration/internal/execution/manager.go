@@ -329,18 +329,9 @@ func (m *Manager) startAttemptLocked(
 		}
 	}
 
-	humanHint := ""
-	if h, hErr := m.store.GetTaskHumanHint(ctx, req.IterationID, req.TaskID); hErr == nil {
-		humanHint = strings.TrimSpace(h)
-	}
-	extraBrief := strings.TrimSpace(req.ExtraBrief)
-	if humanHint != "" {
-		hintBlock := "Human guidance for this attempt:\n" + humanHint
-		if extraBrief != "" {
-			extraBrief = hintBlock + "\n\n" + extraBrief
-		} else {
-			extraBrief = hintBlock
-		}
+	humanHint, err := m.store.GetTaskHumanHint(ctx, req.IterationID, req.TaskID)
+	if err != nil {
+		return nil, err
 	}
 
 	brief := BuildTaskBrief(BriefInput{
@@ -357,7 +348,8 @@ func (m *Manager) startAttemptLocked(
 		WorkspaceNotice:    workspaceNotice,
 		PrereqBlock:        prereqBlock,
 		MemoryBlock:        memoryBlock,
-		ExtraBrief:         extraBrief,
+		ExtraBrief:         req.ExtraBrief,
+		HumanHint:          humanHint,
 		ResultToolName:     ExposedSubmitResultToolName,
 		MaxRunes:           req.MaxPromptRunes,
 	})
@@ -399,9 +391,6 @@ func (m *Manager) startAttemptLocked(
 			PromptRunes:     sess.PromptRunes,
 			WorktreePath:    sess.WorktreeRelPath,
 		}, nil
-	}
-	if humanHint != "" && !existed {
-		_ = m.store.ClearTaskHumanHint(ctx, req.IterationID, req.TaskID)
 	}
 
 	params := gatewayplugin.OpenWorkSessionParams{

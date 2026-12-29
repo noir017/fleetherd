@@ -67,6 +67,7 @@ registerMessages('wait', {
     'no_available_worker': 'No worker agent is currently available.',
     'no_available_reviewer': 'No reviewer agent is currently available.',
     'scope_grant_revoked': 'Startup authorization was taken back.',
+    'no_approved_plan': 'The plan has not been approved yet.',
     'scope_grant_missing': 'No startup authorization yet.',
 
     // Limits & run-profile stop/wait codes
@@ -159,6 +160,7 @@ registerMessages('wait', {
     'no_available_worker': '当前没有可用的执行者。',
     'no_available_reviewer': '当前没有可用的验收者。',
     'scope_grant_revoked': '启动授权已收回。',
+    'no_approved_plan': '计划还没批准。',
     'scope_grant_missing': '尚未完成启动授权。',
 
     // Limits & run-profile stop/wait codes

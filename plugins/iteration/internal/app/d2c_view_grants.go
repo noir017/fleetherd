@@ -57,20 +57,20 @@ func (a *App) scopeGrantRevoker() d2cScopeGrantRevoker {
 }
 
 type uiScopeGrantView struct {
-	GrantID       string                             `json:"grantId"`
-	ScopeID       string                             `json:"scopeId,omitempty"`
-	Host          string                             `json:"host"`
-	Roots         []string                           `json:"roots"`
-	Agents        []string                           `json:"agents"`
-	Purposes      []string                           `json:"purposes"`
-	Commands      store.ScopeCommandMetadata         `json:"commands"`
+	GrantID       string                                `json:"grantId"`
+	ScopeID       string                                `json:"scopeId,omitempty"`
+	Host          string                                `json:"host"`
+	Roots         []string                              `json:"roots"`
+	Agents        []string                              `json:"agents"`
+	Purposes      []string                              `json:"purposes"`
+	Commands      store.ScopeCommandMetadata            `json:"commands"`
 	CommandHashes gatewayplugin.ScopeGrantCommandHashes `json:"commandHashes"`
-	Git           *gatewayplugin.ScopeGrantGit       `json:"git,omitempty"`
-	ApprovedBy    string                             `json:"approvedBy"`
-	CreatedAt     int64                              `json:"createdAt"`
-	UpdatedAt     int64                              `json:"updatedAt"`
-	RevokedAt     int64                              `json:"revokedAt,omitempty"`
-	Active        bool                               `json:"active"`
+	Git           *gatewayplugin.ScopeGrantGit          `json:"git,omitempty"`
+	ApprovedBy    string                                `json:"approvedBy"`
+	CreatedAt     int64                                 `json:"createdAt"`
+	UpdatedAt     int64                                 `json:"updatedAt"`
+	RevokedAt     int64                                 `json:"revokedAt,omitempty"`
+	Active        bool                                  `json:"active"`
 }
 
 func (a *App) handleUIIterationGrantsGet(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
@@ -148,13 +148,13 @@ func (a *App) handleUIIterationGrantsGet(ctx context.Context, req *gatewayplugin
 	}
 
 	return map[string]any{
-		"iterationId":         iterID,
-		"scopeAvailable":      scopeAvailable,
-		"scopeGrants":         scopeGrants,
-		"collabGrants":        collabGrants,
-		"defaultCollabLevel":  "assist",
-		"revision":            a.viewHub().Revision(),
-		"latestSeq":           a.d2cLatestEventSeq(ctx),
+		"iterationId":        iterID,
+		"scopeAvailable":     scopeAvailable,
+		"scopeGrants":        scopeGrants,
+		"collabGrants":       collabGrants,
+		"defaultCollabLevel": "assist",
+		"revision":           a.viewHub().Revision(),
+		"latestSeq":          a.d2cLatestEventSeq(ctx),
 	}, nil
 }
 

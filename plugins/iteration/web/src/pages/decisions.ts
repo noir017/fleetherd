@@ -8,8 +8,8 @@ import {
 import { ensureD2cStyles } from '../core/d2c-styles.js';
 import { withLocale } from '../core/i18n.js';
 import { landingHoldText } from '../core/landing-hold.js';
-import { waitReasonText } from '../core/wait-reason.js';
-import { askReopenHintDialog } from '../core/reopen-dialog.js';
+import { askRejectReason, askReopenHint } from '../core/ask-text.js';
+import { dedupeWaitReasons } from '../core/wait-reason.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 
@@ -36,29 +36,19 @@ registerListAction({
 
 /** What is known about it under the headline, each thing once. */
 export function whyLines(item: PendingDecisionItem, t: PageContext['t']): readonly string[] {
-  const lines: string[] = [];
-  const say = (raw: string | undefined): void => {
-    const text = waitReasonText(raw, t);
-    if (text && !lines.includes(text)) lines.push(text);
-  };
   switch (item.kind) {
     case 'grant_reauth':
-      break;
+      return [];
     case 'landing_hold':
-      if (item.blockingReason === 'check_failed') say(item.detail);
-      break;
+      return item.blockingReason === 'check_failed' ? dedupeWaitReasons([item.detail], t) : [];
     case 'suggestion':
-      say(item.detail);
-      break;
+      return dedupeWaitReasons([item.detail], t);
     default:
-      say(item.waitCode);
-      say(item.summary);
-      say(item.detail);
+      return dedupeWaitReasons([item.waitCode, item.summary, item.detail], t);
   }
-  return lines;
 }
 
-function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
+export function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
   switch (item.kind) {
     case 'plan_review':
       return t('dec.oneLine.plan_review', { ver: item.versionNo ?? 1 });
@@ -88,47 +78,6 @@ function oneLinePrompt(item: PendingDecisionItem, t: PageContext['t']): string {
         t,
       );
   }
-}
-
-function askReasonDialog(ctx: PageContext): Promise<string | null> {
-  return new Promise((resolve) => {
-    const { ui, t } = ctx;
-    let reason = '';
-    const bodyHost = document.createElement('div');
-    let settled = false;
-    const dlg = ui.openDialog({
-      title: t('dec.rejectReasonTitle'),
-      body: bodyHost,
-      confirmLabel: t('mem.save'),
-      cancelLabel: t('mem.cancel'),
-      onConfirm: () => {
-        if (!reason.trim()) {
-          dlg.setError(t('dec.rejectReasonRequired'));
-          return false;
-        }
-        settled = true;
-        resolve(reason.trim());
-        return true;
-      },
-      onClose: () => {
-        if (!settled) resolve(null);
-      },
-    });
-    ui.render(
-      ui.html`
-        <div class="d2c-form">
-          <textarea
-            class="d2c-textarea"
-            placeholder=${t('dec.rejectReasonPlaceholder')}
-            @input=${(e: Event) => {
-              reason = (e.target as HTMLTextAreaElement).value;
-            }}
-          ></textarea>
-        </div>
-      `,
-      bodyHost,
-    );
-  });
 }
 
 registerPage({
@@ -215,7 +164,7 @@ registerPage({
               type="button"
               class="fh-btn fh-btn--danger"
               @click=${async () => {
-                const reason = await askReasonDialog(currentCtx);
+                const reason = await askRejectReason(currentCtx);
                 if (!reason) return;
                 await runAction(async () => {
                   await sdk.call('ui.iteration.plan.reject', {
@@ -253,7 +202,7 @@ registerPage({
               type="button"
               class="fh-btn fh-btn--danger"
               @click=${async () => {
-                const reason = await askReasonDialog(currentCtx);
+                const reason = await askRejectReason(currentCtx);
                 if (!reason) return;
                 await runAction(async () => {
                   await sdk.call('ui.iteration.task.reject', {
@@ -294,15 +243,14 @@ registerPage({
             <button
               type="button"
               class="fh-btn fh-btn--primary"
-              @click=${() => {
-                void askReopenHintDialog(ctx, item.taskTitle || item.taskId).then((hint) => {
-                  if (hint === null) return;
-                  void runAction(async () => {
-                    await sdk.call('ui.iteration.task.reopen', {
-                      iterationId: item.iterationId,
-                      taskId: item.taskId,
-                      ...(hint ? { reason: hint } : {}),
-                    });
+              @click=${async () => {
+                const hint = await askReopenHint(currentCtx, item.taskTitle || item.taskId || '');
+                if (hint === null) return;
+                await runAction(async () => {
+                  await sdk.call('ui.iteration.task.reopen', {
+                    iterationId: item.iterationId,
+                    taskId: item.taskId,
+                    reason: hint,
                   });
                 });
               }}

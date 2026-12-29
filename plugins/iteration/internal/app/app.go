@@ -124,26 +124,34 @@ func NormalizeUILocale(raw string) string {
 	return "en"
 }
 
-// UILocale returns the last reported UI locale ("zh-CN", "en", or "" if unset).
+const uiLocaleSetting = "ui.locale"
+
+// UILocale returns the language of the page the person last had open ("zh-CN" or "en"), or "" when there was none.
 func (a *App) UILocale() string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	if a.uiLocale == "" && a.store != nil {
+		saved, _ := a.store.PluginSetting(context.Background(), uiLocaleSetting)
+		return NormalizeUILocale(saved)
+	}
 	return a.uiLocale
 }
 
 // SetUILocale updates the remembered UI locale and refreshes dynamic sidebar entry titles.
 func (a *App) SetUILocale(raw string) {
 	norm := NormalizeUILocale(raw)
-	if norm == "" {
+	if norm == "" || norm == a.UILocale() {
 		return
 	}
 	a.mu.Lock()
-	changed := a.uiLocale != norm
 	a.uiLocale = norm
+	st := a.store
 	a.mu.Unlock()
-	if changed {
-		a.badgeHub().scheduleSync()
+	if st != nil {
+		// Kept, because most cards are written while no page is open, and after a restart nothing else says it.
+		a.logSweepError("save ui locale", st.SetPluginSetting(context.Background(), uiLocaleSetting, norm))
 	}
+	a.badgeHub().scheduleSync()
 }
 
 func (a *App) formatPrimaryTopicTitle(title string) string {

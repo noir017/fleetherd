@@ -215,4 +215,13 @@ func TestW4BlockedTaskDetailAndReopenHint(t *testing.T) {
 	if hint != "Choose Option B and keep backward compat" {
 		t.Fatalf("expected saved human hint, got %q", hint)
 	}
+	// Refused: what was said before stays.
+	if _, err := a.handleViewTaskReopen(ctx, humanViewReq("ui.iteration.task.reopen", map[string]any{
+		"iterationId": iterID, "taskId": task.ID, "reason": "something else",
+	})); err == nil {
+		t.Fatal("a queued task cannot be reopened")
+	}
+	if hint, _ := st.GetTaskHumanHint(ctx, iterID, task.ID); hint != "Choose Option B and keep backward compat" {
+		t.Fatalf("a refused reopening changed what was said to %q", hint)
+	}
 }

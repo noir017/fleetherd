@@ -86,6 +86,13 @@ const (
 	StopReasonDailyTokenLimit   = "daily_token_limit"
 	StopReasonWaitingHuman      = "waiting_human"
 	StopReasonWaitingDependency = "waiting_dependency"
+
+	// What the dispatch gates answer when nothing of the iteration can start.
+	StopReasonGrantRevoked   = "scope_grant_revoked"
+	StopReasonGrantMissing   = "scope_grant_missing"
+	StopReasonNoWorker       = "no_available_worker"
+	StopReasonNoApprovedPlan = "no_approved_plan"
+	codeSharedDirBusy        = "shared_dir_serial_busy"
 )
 
 // SourcesConfig is the first composable group: where tasks come from.
@@ -182,6 +189,8 @@ type TaskOutcomeItem struct {
 	Title  string            `json:"title"`
 	Status domain.TaskStatus `json:"status"`
 	Reason string            `json:"reason,omitempty"`
+
+	AttemptNo int `json:"attemptNo,omitempty"`
 }
 
 // CompletionUsageSummary summarizes cumulative token spend at completion.

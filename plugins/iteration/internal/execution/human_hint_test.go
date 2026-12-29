@@ -9,7 +9,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 )
 
-func TestStartAttemptInjectsAndClearsHumanHint(t *testing.T) {
+func TestEveryAttemptIsToldWhatThePersonSaid(t *testing.T) {
 	ctx := context.Background()
 	st, _, topics, mgr, _ := openTestEnv(t)
 	seedIterationAndTasks(t, st, "iter-hint", domain.Task{
@@ -41,11 +41,13 @@ func TestStartAttemptInjectsAndClearsHumanHint(t *testing.T) {
 		t.Fatalf("expected prompt to contain human hint %q, got:\n%s", wantHint, topics.openCalls[0].Prompt)
 	}
 
-	remaining, err := st.GetTaskHumanHint(ctx, "iter-hint", "t-hint")
-	if err != nil {
-		t.Fatalf("GetTaskHumanHint: %v", err)
+	// The next attempt, whatever became of this one, still hears it.
+	if _, err := mgr.StartAttempt(ctx, execution.StartAttemptRequest{
+		IterationID: "iter-hint", TaskID: "t-hint", AgentID: "worker-1", Cwd: t.TempDir(),
+	}); err != nil {
+		t.Fatalf("StartAttempt 2: %v", err)
 	}
-	if remaining != "" {
-		t.Fatalf("expected one-shot human hint to be cleared after attempt start, got %q", remaining)
+	if n := len(topics.openCalls); n != 2 || !strings.Contains(topics.openCalls[1].Prompt, wantHint) {
+		t.Fatalf("expected the second attempt to be told as well, got %d open calls", n)
 	}
 }

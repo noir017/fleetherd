@@ -1,4 +1,4 @@
--- 0160_task_human_hints.sql: one-shot human guidance attached when reopening a task.
+-- 0160_task_human_hints.sql: what a person said when they reopened a task.
 CREATE TABLE IF NOT EXISTS task_human_hints (
     iteration_id TEXT NOT NULL,
     task_id      TEXT NOT NULL,

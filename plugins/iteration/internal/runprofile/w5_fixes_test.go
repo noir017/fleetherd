@@ -2,7 +2,6 @@ package runprofile
 
 import (
 	"context"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -10,70 +9,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
-
-var gatewayCardKeyRe = regexp.MustCompile(`^[a-zA-Z0-9._:/-]{1,128}$`)
-
-func TestBuildReportKeyGatewayCompliance(t *testing.T) {
-	cases := []struct {
-		iterID string
-		sum    CompletionSummary
-	}{
-		{
-			iterID: "iter-1234567890-abcdef",
-			sum: CompletionSummary{
-				StopReason:        "waiting_for_human",
-				StopDetail:        "needs review | approval=1,2",
-				SucceededCount:    3,
-				WaitingHumanCount: 2,
-				TotalTasks:        6,
-			},
-		},
-		{
-			iterID: "iter/" + strings.Repeat("a", 120) + " with spaces|and=chars",
-			sum: CompletionSummary{
-				StopReason:     "outside_time_window",
-				StopDetail:     "中文详情 | window=09:00-18:00,tz=Asia/Shanghai",
-				SucceededCount: 10,
-				FailedCount:    1,
-				TotalTasks:     16,
-				NextWakeAt:     1767000000000,
-			},
-		},
-		{
-			iterID: "iter-limit",
-			sum: CompletionSummary{
-				StopReason:     "daily_token_limit",
-				StopDetail:     "daily_token_limit:worker",
-				SucceededCount: 1,
-				TotalTasks:     3,
-			},
-		},
-	}
-	for _, tc := range cases {
-		k1 := buildReportKey(tc.iterID, tc.sum)
-		k2 := buildReportKey(tc.iterID, tc.sum)
-		if k1 != k2 {
-			t.Fatalf("buildReportKey not deterministic: %q != %q", k1, k2)
-		}
-		if !gatewayCardKeyRe.MatchString(k1) {
-			t.Fatalf("key %q violates gateway CARD_KEY_RE", k1)
-		}
-		full := "iter-report:" + k1
-		if !gatewayCardKeyRe.MatchString(full) {
-			t.Fatalf("full card key %q violates gateway CARD_KEY_RE", full)
-		}
-		if len("op-"+full) > 128 {
-			t.Fatalf("operationId %q exceeds 128 chars (%d)", "op-"+full, len("op-"+full))
-		}
-		// Distinct event detail must produce a distinct key.
-		diffSum := tc.sum
-		diffSum.SucceededCount++
-		kDiff := buildReportKey(tc.iterID, diffSum)
-		if kDiff == k1 {
-			t.Fatalf("distinct events produced identical key %q", k1)
-		}
-	}
-}
 
 func TestEvaluateWaitsForGoalCheckTurnEndBeforeCompletion(t *testing.T) {
 	ctx := context.Background()

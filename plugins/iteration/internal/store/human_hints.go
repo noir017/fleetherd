@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+// HumanHintHeading is what the briefs of the worker and the reviewer call it.
+const HumanHintHeading = "## What The Person Said When Reopening This Task (it goes before the rest where they differ)"
+
+// SetTaskHumanHint keeps what a person said when they reopened a task. It holds for every attempt from then on, until
+// they say something else: an attempt that fails to open, or is sent back, does not use it up.
 func (s *Store) SetTaskHumanHint(ctx context.Context, iterationID, taskID, hint string) error {
 	hint = strings.TrimSpace(hint)
 	if hint == "" {
@@ -23,6 +28,7 @@ func (s *Store) SetTaskHumanHint(ctx context.Context, iterationID, taskID, hint 
 	return err
 }
 
+// GetTaskHumanHint returns what the person said last, or "".
 func (s *Store) GetTaskHumanHint(ctx context.Context, iterationID, taskID string) (string, error) {
 	var hint string
 	err := s.db.QueryRowContext(ctx, `
@@ -39,6 +45,7 @@ func (s *Store) GetTaskHumanHint(ctx context.Context, iterationID, taskID string
 	return strings.TrimSpace(hint), nil
 }
 
+// ClearTaskHumanHint forgets it.
 func (s *Store) ClearTaskHumanHint(ctx context.Context, iterationID, taskID string) error {
 	_, err := s.db.ExecContext(ctx, `
 		DELETE FROM task_human_hints

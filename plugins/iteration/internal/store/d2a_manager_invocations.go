@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 )
@@ -55,29 +56,45 @@ func (s *Store) RecordManagerInvocation(ctx context.Context, rec ManagerInvocati
 	return rec, nil
 }
 
-func (s *Store) ListManagerInvocations(ctx context.Context, iterationID, dayKey string, limit int) ([]ManagerInvocationRecord, int, error) {
+// managerInvocations is every time the main agent was called: turns in the main topic are logged when they are sent, a
+// retrospective and a look at a job that is stuck are sessions of their own and on record there.
+const managerInvocations = `
+	SELECT id, iteration_id, day_key, run_kind, reason_code, reason_detail, turn_id, topic_id, invoked_at
+	FROM manager_invocation_logs
+	WHERE iteration_id = ?1 AND (?2 = '' OR day_key = ?2)
+	UNION ALL
+	SELECT -2 * run_no, iteration_id, ?2, 'retrospective', 'retrospective', '', turn_id, topic_id, started_at
+	FROM retrospective_runs
+	WHERE iteration_id = ?1 AND topic_id <> '' AND (?2 = '' OR started_at >= ?3 AND started_at < ?4)
+	UNION ALL
+	SELECT -2 * rowid - 1, iteration_id, ?2, 'intervene', 'intervene', task_id, '', topic_id, created_at
+	FROM rework_interventions
+	WHERE iteration_id = ?1 AND topic_id <> '' AND (?2 = '' OR created_at >= ?3 AND created_at < ?4)
+`
+
+// ListManagerInvocations returns the calls of one day in the time zone the day is reckoned in, newest first, and how
+// many there were. An empty dayKey is every day.
+func (s *Store) ListManagerInvocations(ctx context.Context, iterationID, dayKey string, loc *time.Location, limit int) ([]ManagerInvocationRecord, int, error) {
 	iterationID = strings.TrimSpace(iterationID)
 	dayKey = strings.TrimSpace(dayKey)
 	if limit <= 0 {
 		limit = 50
 	}
-	var total int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM manager_invocation_logs
-		WHERE iteration_id = ? AND (? = '' OR day_key = ?)
-	`, iterationID, dayKey, dayKey).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count manager_invocation_logs: %w", err)
+	var from, to int64
+	if dayKey != "" {
+		day, err := time.ParseInLocation("2006-01-02", dayKey, loc)
+		if err != nil {
+			return nil, 0, fmt.Errorf("day key: %w", err)
+		}
+		from, to = day.UnixMilli(), day.AddDate(0, 0, 1).UnixMilli()
 	}
-
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, iteration_id, day_key, run_kind, reason_code, reason_detail, turn_id, topic_id, invoked_at
-		FROM manager_invocation_logs
-		WHERE iteration_id = ? AND (? = '' OR day_key = ?)
-		ORDER BY invoked_at DESC, id DESC
-		LIMIT ?
-	`, iterationID, dayKey, dayKey, limit)
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (`+managerInvocations+`)`, iterationID, dayKey, from, to).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count manager invocations: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, managerInvocations+` ORDER BY invoked_at DESC, id DESC LIMIT ?5`, iterationID, dayKey, from, to, limit)
 	if err != nil {
-		return nil, 0, fmt.Errorf("list manager_invocation_logs: %w", err)
+		return nil, 0, fmt.Errorf("list manager invocations: %w", err)
 	}
 	defer rows.Close()
 

@@ -2,13 +2,8 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"regexp"
-	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -125,144 +120,11 @@ func (a *App) RunProfileManager() (*runprofile.Manager, error) {
 }
 
 func (a *App) onIterationCompleted(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
-	a.postIterationReport(ctx, it, summary, true)
+	a.announceStop(ctx, it, summary, "iteration.completed")
 }
 
 func (a *App) onIterationWrapUpReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary) {
-	a.postIterationReport(ctx, it, summary, false)
-}
-
-var gatewayCardKeyRe = regexp.MustCompile(`^[a-zA-Z0-9._:/-]{1,128}$`)
-
-// buildSafeCardKey produces a deterministic card key that satisfies the gateway's
-// CARD_KEY_RE (^[a-zA-Z0-9._:/-]{1,128}$) and leaves room for the "op-" OperationID prefix.
-func buildSafeCardKey(prefix, rawKey string) string {
-	const maxCardKeyLen = 124
-	candidate := prefix + strings.TrimSpace(rawKey)
-	if len(candidate) <= maxCardKeyLen && gatewayCardKeyRe.MatchString(candidate) {
-		return candidate
-	}
-	digest := sha256.Sum256([]byte(candidate))
-	safePrefix := prefix
-	if !gatewayCardKeyRe.MatchString(safePrefix) {
-		safePrefix = "iter:"
-	}
-	return safePrefix + hex.EncodeToString(digest[:16])
-}
-
-func (a *App) postIterationReport(ctx context.Context, it domain.Iteration, summary runprofile.CompletionSummary, completed bool) {
-	st, err := a.Store()
-	if err != nil {
-		return
-	}
-	if p := a.Plugin(); p != nil && p.HasCapability(gatewayplugin.CapabilityUiCards) {
-		candidates := make([]string, 0, 2)
-		if mainTopic := st.GetIterationMainTopicID(ctx, it.ID); mainTopic != "" {
-			candidates = append(candidates, mainTopic)
-		}
-		if attemptTopic := st.GetIterationLatestAttemptTopicID(ctx, it.ID); attemptTopic != "" {
-			if len(candidates) == 0 || candidates[0] != attemptTopic {
-				candidates = append(candidates, attemptTopic)
-			}
-		}
-		locale := a.UILocale()
-		en := locale == "en"
-		cardSummary := summary
-		if en {
-			var profile runprofile.RunProfile
-			if mgr, mgrErr := a.RunProfileManager(); mgrErr == nil {
-				if got, pErr := mgr.GetProfile(ctx, it.ID); pErr == nil {
-					profile = got
-				}
-			}
-			cardSummary.NextStep = runprofile.FormatNextStepLocale(cardSummary, profile, locale)
-			cardSummary.SummaryText = runprofile.FormatSummaryTextLocale(cardSummary, locale)
-		}
-		title := strings.TrimSpace(it.Title)
-		if title == "" {
-			title = it.ID
-		}
-		opKey := buildSafeCardKey("iter-completed:", it.ID)
-		cardTitle := fmt.Sprintf("迭代已完成：%s", title)
-		if en {
-			cardTitle = fmt.Sprintf("Iteration completed: %s", title)
-		}
-		tone := gatewayplugin.CardToneSuccess
-		if !completed {
-			key := strings.TrimSpace(cardSummary.ReportKey)
-			if key == "" {
-				key = it.ID + ":" + cardSummary.StopReason
-			}
-			opKey = buildSafeCardKey("iter-report:", key)
-			cardTitle = fmt.Sprintf("迭代阶段汇报：%s", title)
-			if en {
-				cardTitle = fmt.Sprintf("Iteration update: %s", title)
-			}
-			tone = gatewayplugin.CardToneInfo
-			if cardSummary.WaitingHumanCount > 0 || cardSummary.BlockedCount > 0 {
-				tone = gatewayplugin.CardToneWarning
-			}
-		}
-		var rows []gatewayplugin.CardRow
-		if en {
-			rows = []gatewayplugin.CardRow{
-				{Label: "Progress", Value: fmt.Sprintf("%d accepted / %d awaiting acceptance / %d blocked (%d total)", cardSummary.SucceededCount, cardSummary.PendingAcceptCount, cardSummary.BlockedCount, cardSummary.TotalTasks)},
-				{Label: "Reason", Value: runprofile.StopReasonLabelLocale(cardSummary.StopReason, locale)},
-				{Label: "Usage", Value: fmt.Sprintf("%d tokens", cardSummary.Usage.TotalTokens)},
-			}
-			if cardSummary.WaitingHumanCount > 0 {
-				rows = append(rows, gatewayplugin.CardRow{Label: "Needs you", Value: fmt.Sprintf("%d item(s)", cardSummary.WaitingHumanCount)})
-			}
-			if strings.TrimSpace(cardSummary.NextStep) != "" {
-				rows = append(rows, gatewayplugin.CardRow{Label: "Next step", Value: cardSummary.NextStep})
-			}
-		} else {
-			rows = []gatewayplugin.CardRow{
-				{Label: "进展", Value: fmt.Sprintf("已收 %d / 待收 %d / 受阻 %d（共 %d）", cardSummary.SucceededCount, cardSummary.PendingAcceptCount, cardSummary.BlockedCount, cardSummary.TotalTasks)},
-				{Label: "原因", Value: runprofile.StopReasonLabelLocale(cardSummary.StopReason, "zh-CN")},
-				{Label: "用量", Value: fmt.Sprintf("%d tokens", cardSummary.Usage.TotalTokens)},
-			}
-			if cardSummary.WaitingHumanCount > 0 {
-				rows = append(rows, gatewayplugin.CardRow{Label: "待你定", Value: fmt.Sprintf("%d 项", cardSummary.WaitingHumanCount)})
-			}
-			if strings.TrimSpace(cardSummary.NextStep) != "" {
-				rows = append(rows, gatewayplugin.CardRow{Label: "下一步", Value: cardSummary.NextStep})
-			}
-		}
-		if len(candidates) == 0 {
-			fmt.Fprintf(a.logger, "[iteration] post report card skipped (iteration=%s cardKey=%s): no target topic\n", it.ID, opKey)
-		}
-		for _, topicID := range candidates {
-			_, postErr := p.PostCard(ctx, gatewayplugin.PostCardParams{
-				OperationID: "op-" + opKey,
-				TopicID:     topicID,
-				CardKey:     opKey,
-				Title:       cardTitle,
-				Body:        cardSummary.SummaryText,
-				Tone:        tone,
-				Rows:        rows,
-			})
-			if postErr == nil {
-				break
-			}
-			fmt.Fprintf(a.logger, "[iteration] post report card failed (iteration=%s topic=%s cardKey=%s): %v\n", it.ID, topicID, opKey, postErr)
-		}
-	}
-	reason := "iteration.completed"
-	if !completed {
-		reason = "iteration.wrap_up_report"
-	}
-	latestSeq, _ := st.LatestEventSeq(ctx)
-	_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
-		"reason":      reason,
-		"iterationId": it.ID,
-		"stopReason":  summary.StopReason,
-		"revision":    a.viewHub().Revision(),
-		"latestSeq":   latestSeq,
-	})
-	if cm, cmErr := a.CollabManager(); cmErr == nil && cm != nil {
-		_, _ = cm.EvaluateEvents(ctx, it.ID)
-	}
+	a.announceStop(ctx, it, summary, "iteration.wrap_up_report")
 }
 
 func mapC7bError(err error) error {
