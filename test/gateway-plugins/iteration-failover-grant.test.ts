@@ -412,6 +412,10 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
     expect(task?.['status']).toBe('accepted');
     expect(Number(task?.['rework_count'] ?? 0)).toBe(0);
 
+    await waitFor(
+      () => h.readTrace().some((e) => e.agentId === 'reviewer-b' && e.event === 'submit_verification_done'),
+      { timeoutMs: 5_000, intervalMs: 50, label: 'reviewer-b submit_verification_done trace' }
+    );
     const trace = h.readTrace();
     expect(trace.some((e) => e.agentId === 'reviewer-a' && e.event === 'quota_exhausted')).toBe(true);
     expect(trace.some((e) => e.agentId === 'reviewer-b' && e.event === 'submit_verification_done')).toBe(true);
@@ -645,5 +649,142 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
 
     await h.waitForAllAccepted('f3-sigkill-redispatch', ['K1', 'K2'], 15_000);
     expect(h.confirmationCards(cardsIndexAfterStartup)).toHaveLength(0);
+  }, 90_000);
+
+  it('checklist stays running while a task waits for recovery and auto-completes once last task finishes after failover', async () => {
+    const h = await bootHarness({
+      agents: ['worker-a', 'worker-b', 'reviewer-a'],
+      initialScenario: {
+        rules: [
+          {
+            id: 'worker-a-t1-ok',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: T1',
+            action: {
+              type: 'submit_result',
+              status: 'succeeded',
+              summary: 'worker-a completed T1',
+              writeFiles: { 't1-f4.txt': 't1 ok\n' },
+              gitCommitMessage: 'feat(T1): add t1-f4.txt',
+              artifacts: [{ kind: 'file', title: 't1-f4.txt', relPath: 't1-f4.txt' }],
+            },
+          },
+          {
+            id: 'worker-a-t2-429',
+            agentId: 'worker-a',
+            promptIncludes: 'Task: T2',
+            action: {
+              type: 'quota_exhausted',
+              message: '429 quota_exhausted on worker-a',
+            },
+          },
+          {
+            id: 'worker-b-t2-429-initially',
+            agentId: 'worker-b',
+            promptIncludes: 'Task: T2',
+            action: {
+              type: 'quota_exhausted',
+              message: '429 quota_exhausted on worker-b',
+            },
+          },
+          {
+            id: 'reviewer-pass-all',
+            agentId: 'reviewer-a',
+            action: {
+              type: 'submit_verification',
+              verdict: 'pass',
+              summary: 'verified',
+              evidence: [{ kind: 'command', command: 'git status --short', exitCode: 0, summary: 'ok' }],
+            },
+          },
+        ],
+      },
+    });
+
+    const { cardsIndexAfterStartup } = await setupIteration(h, {
+      iterationId: 'f3-f4-recovery-stop',
+      tasks: [
+        { id: 'T1', title: 'Create t1-f4.txt', description: 'Create t1-f4.txt and commit it.' },
+        { id: 'T2', title: 'Create t2-f4.txt', description: 'Create t2-f4.txt and commit it.' },
+      ],
+      workers: ['worker-a', 'worker-b'],
+      reviewers: ['reviewer-a'],
+      maxConcurrency: 2,
+    });
+
+    // Wait for T1 to be accepted AND T2 to enter waiting_candidates (both workers hit 429 on T2).
+    await waitFor(
+      () => {
+        const t1 = h.getTaskStatus('f3-f4-recovery-stop', 'T1');
+        const rec = getRecoveryRow(h.iterationDbPath, 'f3-f4-recovery-stop', 'T2');
+        return t1 === 'accepted' && rec?.['state'] === 'waiting_candidates';
+      },
+      { timeoutMs: 30_000, intervalMs: 150, label: 'T1 accepted while T2 waiting_candidates' }
+    );
+
+    // Explicitly evaluate run profile as well: iteration must remain running, never falsely completed.
+    const evalWhileWaiting = await h.callIteration<{ iterationStatus: string; completed: boolean }>(
+      'iteration.profile.evaluate',
+      { iterationId: 'f3-f4-recovery-stop', reason: 'check_waiting_recovery' }
+    );
+    expect(evalWhileWaiting.completed).toBe(false);
+    expect(evalWhileWaiting.iterationStatus).toBe('running');
+
+    // Now worker-b recovers: switch scenario so worker-b succeeds on T2, expire cooldown, and tick recovery.
+    h.setScenario({
+      rules: [
+        {
+          id: 'worker-b-t2-ok',
+          agentId: 'worker-b',
+          promptIncludes: 'Task: T2',
+          action: {
+            type: 'submit_result',
+            status: 'succeeded',
+            summary: 'worker-b completed T2 after failover recovery',
+            writeFiles: { 't2-f4.txt': 't2 from worker-b\n' },
+            gitCommitMessage: 'feat(T2): add t2-f4.txt via worker-b',
+            artifacts: [{ kind: 'file', title: 't2-f4.txt', relPath: 't2-f4.txt' }],
+          },
+        },
+        {
+          id: 'reviewer-pass-all',
+          agentId: 'reviewer-a',
+          action: {
+            type: 'submit_verification',
+            verdict: 'pass',
+            summary: 'T2 verified',
+            evidence: [{ kind: 'command', command: 'git status --short', exitCode: 0, summary: 'ok' }],
+          },
+        },
+      ],
+    });
+    await h.callIteration('iteration.recovery.health.record', {
+      agentId: 'worker-b',
+      status: 'available',
+      reason: 'quota_recovered',
+    });
+
+    await h.waitForAllAccepted('f3-f4-recovery-stop', ['T1', 'T2'], 30_000);
+
+    // Checklist iteration must auto-complete once T2 finishes after failover.
+    await waitFor(
+      () => {
+        const db = openSqlite(h.iterationDbPath);
+        try {
+          const row = db
+            .prepare(`SELECT status FROM iterations WHERE id = ?`)
+            .get('f3-f4-recovery-stop') as { status?: string } | undefined;
+          return row?.status === 'completed';
+        } finally {
+          db.close();
+        }
+      },
+      { timeoutMs: 15_000, intervalMs: 150, label: 'iteration auto-completed after failover task T2 accepted' }
+    );
+
+    expect(h.confirmationCards(cardsIndexAfterStartup)).toHaveLength(0);
+    const t2 = getTaskRow(h.iterationDbPath, 'f3-f4-recovery-stop', 'T2');
+    expect(t2?.['status']).toBe('accepted');
+    expect(Number(t2?.['rework_count'] ?? 0)).toBe(0);
   }, 90_000);
 });
