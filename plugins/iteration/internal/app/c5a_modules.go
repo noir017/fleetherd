@@ -220,7 +220,7 @@ func failureSignalFromVerification(ev verification.VerificationCompletedEvent) r
 	}
 }
 
-func (a *App) onVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) {
+func (a *App) onVerificationFailedForRecovery(ctx context.Context, ev verification.VerificationCompletedEvent) {
 	if ev.Outcome != store.VerificationFailed {
 		return
 	}

@@ -1,0 +1,18 @@
+cap events.subscribe
+cap grants.scope
+cap sessions.actions
+cap topics.manage
+method iteration.verification.evaluate
+method iteration.verification.freshness
+method iteration.verification.get
+method iteration.verification.invalidate
+method iteration.verification.list
+method iteration.verification.override.human
+method iteration.verification.override.manager
+method iteration.verification.policy.get
+method iteration.verification.policy.set
+method iteration.verification.reconcile
+method iteration.verification.start
+action reviewer.submit_verdict
+source gateway.topics
+startup 210 c4a.verification.reconcile
