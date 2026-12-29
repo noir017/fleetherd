@@ -158,7 +158,7 @@ describe('iteration periodic retrospective (C9c / I39)', () => {
       scopeId: `iter:${iterId}`,
       roots: [h.workDir],
       agents: ['manager-agent', 'worker-agent'],
-      purposes: ['work', 'manager'],
+      purposes: ['work', 'plan'],
     });
     await h.callIteration('iteration.scheduler.config.set', {
       iterationId: iterId,
