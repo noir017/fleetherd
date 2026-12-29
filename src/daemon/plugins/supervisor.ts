@@ -760,6 +760,7 @@ export class GatewayPluginSupervisor {
       new PluginScopeGrantManager({
         workspace: this.workspaceService,
         eventBus: this.eventBus,
+        consumeViewApprovalToken: (pluginId, token) => this.viewManager.consumeApprovalToken(pluginId, token),
         clock: {
           now: () => this.clock.now(),
           schedule: (fn, ms) => {

@@ -24,29 +24,38 @@ const go = (args, env = {}) =>
     env: { ...process.env, CGO_ENABLED: '0', ...env },
   });
 
+const nodeIn = (cwd, args) =>
+  execFileSync(process.execPath, args, {
+    cwd,
+    stdio: 'inherit',
+  });
+
 const npmIn = (cwd, args) =>
   execFileSync(npmBin, args, {
     cwd,
     stdio: 'inherit',
-    env: { ...process.env, OFFLOAD: '0' },
   });
+
+function tscBin(cwd) {
+  return path.join(cwd, 'node_modules', 'typescript', 'bin', 'tsc');
+}
 
 function ensureWebAssets({ runTests = false } = {}) {
   if (!fs.existsSync(path.join(sdkWebviewDir, 'dist', 'index.js'))) {
     if (!fs.existsSync(path.join(sdkWebviewDir, 'node_modules'))) {
       npmIn(sdkWebviewDir, ['ci', '--no-audit', '--no-fund']);
     }
-    npmIn(sdkWebviewDir, ['run', 'build']);
+    nodeIn(sdkWebviewDir, [tscBin(sdkWebviewDir), '-p', 'tsconfig.build.json']);
   }
   if (!fs.existsSync(path.join(webDir, 'node_modules'))) {
     const hasLock = fs.existsSync(path.join(webDir, 'package-lock.json'));
     npmIn(webDir, [hasLock ? 'ci' : 'install', '--no-audit', '--no-fund']);
   }
-  npmIn(webDir, ['run', 'typecheck']);
+  nodeIn(webDir, [tscBin(webDir), '-p', 'tsconfig.json', '--noEmit']);
   if (runTests) {
     npmIn(webDir, ['test']);
   }
-  npmIn(webDir, ['run', 'build']);
+  nodeIn(webDir, [path.join(webDir, 'build.mjs')]);
 }
 
 try {

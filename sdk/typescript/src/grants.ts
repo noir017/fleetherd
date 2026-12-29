@@ -53,6 +53,7 @@ export interface RequestScopeGrantParams {
   readonly parentTopicId?: string;
   readonly platform?: string;
   readonly channel?: string;
+  readonly approvalToken?: string;
 }
 
 export interface RequestScopeGrantResult {

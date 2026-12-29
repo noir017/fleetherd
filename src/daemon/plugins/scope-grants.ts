@@ -79,6 +79,7 @@ export interface PluginScopeGrantManagerDeps {
   readonly store?: ConversationStore;
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
   readonly defaultPlatform?: () => { platform: string; channel: string } | undefined;
+  readonly consumeViewApprovalToken?: (pluginId: string, token: string) => boolean;
   readonly clock?: PluginScopeGrantClock;
   readonly confirmTimeoutMs?: number;
 }
@@ -116,6 +117,7 @@ const RequestGrantParamsSchema = z
     parentTopicId: z.string().min(1).max(256).optional(),
     platform: NonEmptyShort.optional(),
     channel: NonEmptyShort.optional(),
+    approvalToken: z.string().min(16).max(128).optional(),
   })
   .strict();
 
@@ -296,6 +298,22 @@ export class PluginScopeGrantManager {
     params: z.infer<typeof RequestGrantParamsSchema>
   ): Promise<{ readonly grant: PublicScopeGrant }> {
     this.validateRequestScope(params);
+    if (params.approvalToken !== undefined) {
+      const verified = this.deps.consumeViewApprovalToken?.(pluginId, params.approvalToken) ?? false;
+      if (!verified) {
+        deny('invalid or expired view approval token', { reason: 'invalid_approval_token' });
+      }
+      const grant = this.approveByHuman({
+        pluginId,
+        scopeId: params.scopeId,
+        host: params.host ?? 'local',
+        ...(params.roots ? { roots: params.roots } : {}),
+        ...(params.agents ? { agents: params.agents } : {}),
+        ...(params.purposes ? { purposes: params.purposes } : {}),
+        ...(params.commands ? { commands: params.commands } : {}),
+      });
+      return { grant: toPublicScopeGrant(grant) };
+    }
     const target = this.resolveTarget(pluginId, params);
     const adapter = this.deps.platforms?.get(target.platform);
     if (!adapter?.capabilities.buttons) {

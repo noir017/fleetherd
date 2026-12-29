@@ -61,6 +61,7 @@ type RequestScopeGrantParams struct {
 	ParentTopicID string              `json:"parentTopicId,omitempty"`
 	Platform      string              `json:"platform,omitempty"`
 	Channel       string              `json:"channel,omitempty"`
+	ApprovalToken string              `json:"approvalToken,omitempty"`
 }
 
 type RequestScopeGrantResult struct {

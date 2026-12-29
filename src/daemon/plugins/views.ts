@@ -372,6 +372,7 @@ export class PluginViewManager {
   private readonly cache = new Map<string, CachedViewDocument>();
   private readonly instances = new Map<string, ViewInstanceRecord>();
   private readonly eventListeners = new Set<ViewEventListener>();
+  private readonly activeApprovalTokens = new Map<string, { readonly pluginId: string; readonly instance: string }>();
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: PluginViewManagerOptions) {
@@ -396,6 +397,7 @@ export class PluginViewManager {
       clearInterval(this.sweepTimer);
       this.sweepTimer = undefined;
     }
+    this.activeApprovalTokens.clear();
     for (const rec of this.instances.values()) {
       abortInstanceCalls(rec, 'view manager disposed');
     }
@@ -603,12 +605,14 @@ export class PluginViewManager {
         error: `Too many in-flight view calls (max ${MAX_VIEW_IN_FLIGHT_CALLS}).`,
       };
     }
+    const approvalToken = crypto.randomUUID();
     const context: Record<string, unknown> = {
       operator: 'owner',
       actor: 'operator',
       pluginId: rec.pluginId,
       view: rec.viewId,
       viewId: rec.viewId,
+      approvalToken,
       ...(rec.topic !== undefined ? { topic: rec.topic } : {}),
     };
     const rpcParams: Record<string, unknown> = {
@@ -631,7 +635,20 @@ export class PluginViewManager {
         ? Math.max(1, Math.min(MAX_VIEW_CALL_TIMEOUT_MS, Math.floor(input.timeoutMs)))
         : DEFAULT_VIEW_CALL_TIMEOUT_MS;
 
-    return this.executeViewCall(runtime.session, rec, input.method, rpcParams, timeoutMs, input.signal);
+    this.activeApprovalTokens.set(approvalToken, { pluginId: rec.pluginId, instance: rec.instance });
+    try {
+      return await this.executeViewCall(runtime.session, rec, input.method, rpcParams, timeoutMs, input.signal);
+    } finally {
+      this.activeApprovalTokens.delete(approvalToken);
+    }
+  }
+
+  /** Atomically verifies and consumes a single-use human approval token minted for an in-flight views.call. */
+  consumeApprovalToken(pluginId: string, token: string): boolean {
+    const entry = this.activeApprovalTokens.get(token);
+    if (!entry || entry.pluginId !== pluginId) return false;
+    this.activeApprovalTokens.delete(token);
+    return true;
   }
 
   private async executeViewCall(
