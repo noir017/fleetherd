@@ -551,6 +551,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		"reauthorized":  reauthNeeded,
 		"changedFields": changedFields,
 		"grantId":       grantID,
+		"warnings":      preview.Warnings,
 		"revision":      a.viewHub().Revision(),
 		"latestSeq":     latestSeq,
 	}, nil

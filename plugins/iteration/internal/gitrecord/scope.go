@@ -5,6 +5,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 )
 
 // NormalizeRepoPath converts a repository-relative path to canonical slash-separated form
@@ -68,44 +70,7 @@ func NormalizeScopePatterns(patterns []string) ([]string, error) {
 // MatchScopePattern matches a repo-relative file path against a normalized glob/prefix pattern.
 // Supports exact paths, directory prefixes (trailing "/" normalized to "/**"), "*", "?", and "**".
 func MatchScopePattern(pattern, filePath string) bool {
-	p := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(pattern), "\\", "/"), "./")
-	f := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(filePath), "\\", "/"), "./")
-	if p == "" || f == "" {
-		return false
-	}
-	if p == "**" || p == "*" && !strings.Contains(f, "/") {
-		return true
-	}
-	if strings.HasSuffix(p, "/") {
-		p += "**"
-	}
-	patSegs := strings.Split(p, "/")
-	fileSegs := strings.Split(f, "/")
-	return matchSegments(patSegs, fileSegs)
-}
-
-func matchSegments(pat, segs []string) bool {
-	if len(pat) == 0 {
-		return len(segs) == 0
-	}
-	if pat[0] == "**" {
-		// "**" matches zero or more path segments.
-		if matchSegments(pat[1:], segs) {
-			return true
-		}
-		if len(segs) > 0 {
-			return matchSegments(pat, segs[1:])
-		}
-		return false
-	}
-	if len(segs) == 0 {
-		return false
-	}
-	ok, err := path.Match(pat[0], segs[0])
-	if err != nil || !ok {
-		return false
-	}
-	return matchSegments(pat[1:], segs[1:])
+	return domain.MatchScopePath(pattern, filePath)
 }
 
 // EvaluateScope returns sorted unique paths from changedPaths that violate allowed/denied rules.

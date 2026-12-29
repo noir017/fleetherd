@@ -1980,6 +1980,11 @@ func isOutOfScope(cand ExploreCandidateInput, allowed, forbidden []string) bool 
 			targets = append(targets, s)
 		}
 	}
+	for _, t := range targets {
+		if _, ok := domain.NormalizeScopePath(t); !ok {
+			return true
+		}
+	}
 	for _, f := range forbidden {
 		f = strings.TrimSpace(f)
 		if f == "" {
@@ -2013,12 +2018,7 @@ func isOutOfScope(cand ExploreCandidateInput, allowed, forbidden []string) bool 
 }
 
 func matchesScope(target, rule string) bool {
-	if rule == "" {
-		return false
-	}
-	tl := strings.ToLower(strings.TrimSuffix(target, "/"))
-	rl := strings.ToLower(strings.TrimSuffix(rule, "/"))
-	return tl == rl || strings.HasPrefix(tl, rl+"/")
+	return domain.MatchScopePath(rule, target)
 }
 
 func computeBackoffInterval(baseMs, maxMs int64, mult, consecutiveEmpty int) int64 {
