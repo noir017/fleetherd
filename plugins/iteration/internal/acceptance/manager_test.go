@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/artifacts"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -507,5 +508,89 @@ func TestPreAcceptLandingHookSeam(t *testing.T) {
 	}
 	if !resOK.Accepted || resOK.Task.Status != domain.TaskAccepted || resOK.Record.LandingStatus != "succeeded" || len(*wakes) != 1 {
 		t.Fatalf("expected accepted + landing succeeded + wake, got %+v wakes=%v", resOK, *wakes)
+	}
+}
+
+func TestProcessTaskSkipsArtifactRecheckWhenAlreadyLanded(t *testing.T) {
+	ctx := context.Background()
+	st, vMgr, _, wakes, _, _ := openTestEnv(t)
+
+	// Wire an artifacts.Manager without a workspace client so any live recheck fails.
+	artMgr := artifacts.NewManager(st, nil)
+	aMgr := NewManager(Dependencies{
+		Store:        st,
+		Verification: vMgr,
+		Artifacts:    artMgr,
+		WakeDownstream: func(_ context.Context, iterID, taskID, reason string) {
+			*wakes = append(*wakes, iterID+"/"+taskID+":"+reason)
+		},
+	})
+
+	iterID := "iter-landed-skip"
+	seedIterAndTask(t, st, iterID, "T1", domain.VerifyAll)
+	art := seedArtifact(t, st, iterID, "T1", "art-landed-1", store.ArtifactKindFile, "a.txt", "sha256:landed")
+	_, _, hash := verification.BuildArtifactSnapshot([]store.TaskArtifact{art})
+	seedPassedVerification(t, st, iterID, "T1", false, "")
+	if _, err := aMgr.SetPolicy(ctx, store.AcceptancePolicy{
+		IterationID: iterID,
+		Mode:        store.AcceptanceAuto,
+	}, "human:owner", ""); err != nil {
+		t.Fatalf("SetPolicy: %v", err)
+	}
+
+	// Without a landed run, ProcessTask rechecks the artifact and fails because the workspace is unavailable.
+	if _, err := aMgr.ProcessTask(ctx, ProcessRequest{
+		IterationID:         iterID,
+		TaskID:              "T1",
+		SkipArtifactRecheck: false,
+	}); !errors.Is(err, ErrArtifactNotVerified) {
+		t.Fatalf("expected ErrArtifactNotVerified before landing, got %v", err)
+	}
+
+	// Re-seed fresh passed verification and pending_accept, now with a landed run for attempt 1.
+	if _, _, err := st.CreateVerificationRun(ctx, store.VerificationRun{
+		IterationID:          iterID,
+		TaskID:               "T1",
+		AttemptNo:            1,
+		VerificationNo:       2,
+		PolicyMode:           domain.VerifyAll,
+		DecisionSource:       "policy",
+		TopicKey:             "iter:verify:landed-skip-2",
+		OpenOperationID:      "op-landed-skip-v2",
+		Outcome:              store.VerificationPassed,
+		ArtifactManifestHash: hash,
+	}, "evt-v-landed-skip-2", "system"); err != nil {
+		t.Fatalf("CreateVerificationRun #2: %v", err)
+	}
+	curTask, err := st.GetTask(ctx, iterID, "T1")
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if _, err := st.UpdateTaskStatus(ctx, iterID, "T1", curTask.Version, domain.TaskPendingAccept, "", "evt-reset-pa", "system"); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+	if _, err := st.CreateLandingRun(ctx, store.LandingRun{
+		ID:           "land-skip-1",
+		IterationID:  iterID,
+		TaskID:       "T1",
+		AttemptNo:    1,
+		State:        store.LandingStateLanded,
+		TargetRef:    "main",
+		LandedCommit: "deadbeef",
+	}); err != nil {
+		t.Fatalf("CreateLandingRun: %v", err)
+	}
+
+	// Already landed: buildVerifiedArtifactsLocked must skip recheck and accept cleanly.
+	res, err := aMgr.ProcessTask(ctx, ProcessRequest{
+		IterationID:         iterID,
+		TaskID:              "T1",
+		SkipArtifactRecheck: false,
+	})
+	if err != nil {
+		t.Fatalf("ProcessTask after landing: %v", err)
+	}
+	if !res.Accepted || res.Task.Status != domain.TaskAccepted || len(*wakes) != 1 {
+		t.Fatalf("expected accepted + downstream wake without recheck, got %+v wakes=%v", res, *wakes)
 	}
 }

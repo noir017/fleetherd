@@ -846,4 +846,47 @@ func TestPreAcceptHookSkipsReworkAttemptReusingGitWorktree(t *testing.T) {
 	if !res.Allowed || res.NeedsRework {
 		t.Fatalf("expected rework attempt reusing git worktree to pass through nongitlanding, got %+v", res)
 	}
+
+	// Even after C4d's hook runs first, lands attempt 2, and reclaims attempt 1's worktree
+	// (leaving a shared_dir TaskWorkspace row whose directory no longer exists), nongitlanding
+	// must still pass through without flagging tamper or triggering rework.
+	if _, err := h.st.MarkWorktreeReclaimed(ctx, "wt-rw-1"); err != nil {
+		t.Fatalf("MarkWorktreeReclaimed: %v", err)
+	}
+	if _, err := h.st.CreateLandingRun(ctx, store.LandingRun{
+		ID:           "land-rw-2",
+		IterationID:  iterID,
+		TaskID:       "T1",
+		AttemptNo:    2,
+		State:        store.LandingStateLanded,
+		TargetRef:    "main",
+		LandedCommit: "cafebabe",
+	}); err != nil {
+		t.Fatalf("CreateLandingRun: %v", err)
+	}
+	if _, err := h.st.UpsertTaskWorkspace(ctx, store.TaskWorkspace{
+		ID:          "ws-rw-2",
+		IterationID: iterID,
+		TaskID:      "T1",
+		AttemptNo:   2,
+		Mode:        store.WorkspaceModeSharedDir,
+		Host:        "local",
+		BaseRoot:    h.baseDir,
+		WorkDirAbs:  h.baseDir + "/.worktrees/iter-rw-T1-a1",
+		Status:      store.TaskWorkspaceStatusActive,
+	}); err != nil {
+		t.Fatalf("UpsertTaskWorkspace: %v", err)
+	}
+	resAfterReclaim, err := h.mgr.beforeAccept(ctx, acceptance.PreAcceptRequest{
+		IterationID: iterID,
+		Task:        domain.Task{ID: "T1", IterationID: iterID, CurrentAttempt: 2},
+		AttemptNo:   2,
+		Actor:       "system:acceptance",
+	})
+	if err != nil {
+		t.Fatalf("PreAccept after reclaim: %v", err)
+	}
+	if !resAfterReclaim.Allowed || resAfterReclaim.NeedsRework {
+		t.Fatalf("expected already-landed rework attempt after worktree reclaim to pass through nongitlanding, got %+v", resAfterReclaim)
+	}
 }
