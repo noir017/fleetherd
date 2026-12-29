@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -294,23 +295,23 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 	if err != nil || rb.Action != "waiting_all_candidates_unavailable" || rb.TaskStatus != domain.TaskQueued {
 		t.Fatalf("task-b should be isolated from task-a exhaustion: err=%v res=%+v", err, rb)
 	}
-	// agent-1 rests for 5 minutes after task-a; task-b's retry, due long before, is made as soon as that is over.
+	// Two jobs in a row have failed with agent-1, so it rests for an hour, and both wait for that.
 	now = now.Add(35 * time.Second)
 	if early, err := mgr.TickRecovery(ctx, "iter-1", nil); err != nil || len(early.RetriedTasks) != 0 {
 		t.Fatalf("tick while the agent rests: %+v %v", early, err)
 	}
-	now = now.Add(5 * time.Minute)
+	now = now.Add(time.Hour)
 	tick, err := mgr.TickRecovery(ctx, "iter-1", nil)
 	if err != nil {
 		t.Fatalf("tick recovery: %v", err)
 	}
-	if len(tick.ResumedTasks) != 1 || len(tick.StillWaiting) != 1 {
+	if len(tick.ResumedTasks)+len(tick.RetriedTasks) != 1 || len(tick.StillWaiting) != 1 {
 		t.Fatalf("one of them finds out whether the agent is back, the other waits for that; got %+v", tick)
 	}
 	if err := mgr.RecordAgentSuccess(ctx, "agent-1"); err != nil {
 		t.Fatal(err)
 	}
-	if after, err := mgr.TickRecovery(ctx, "iter-1", nil); err != nil || len(after.ResumedTasks) != 1 || after.ResumedTasks[0] != tick.StillWaiting[0] {
+	if after, err := mgr.TickRecovery(ctx, "iter-1", nil); err != nil || !slices.Equal(append(after.ResumedTasks, after.RetriedTasks...), tick.StillWaiting) {
 		t.Fatalf("it is back, and %s goes on at once; got %+v, %v", tick.StillWaiting[0], after, err)
 	}
 }
@@ -502,7 +503,6 @@ func TestAllCandidatesUnavailableWaitLowFrequencyAndResumeOnceAfterRestart(t *te
 	tr := &fakeTriggers{}
 	disp := &fakeDispatcher{}
 	policy := Policy{
-		QuotaCooldownDefault: 5 * time.Minute,
 		RecoveryCheckIntervals: []time.Duration{
 			5 * time.Minute,
 			15 * time.Minute,
@@ -542,7 +542,7 @@ func TestAllCandidatesUnavailableWaitLowFrequencyAndResumeOnceAfterRestart(t *te
 		t.Fatalf("early tick must not tight-poll or dispatch: %+v", tickEarly)
 	}
 
-	// Due tick (+5m): probes agent-a, still unavailable -> backs off next check to +15m
+	// Due tick (+5m): probes agent-a, the gateway says it is still out -> asked again in 5m, which costs nothing
 	now = now.Add(4 * time.Minute)
 	tickStillDown, err := mgr.TickRecovery(ctx, "iter-4", nil)
 	if err != nil {
@@ -552,8 +552,8 @@ func TestAllCandidatesUnavailableWaitLowFrequencyAndResumeOnceAfterRestart(t *te
 		t.Fatalf("expected 1 probe and 0 resumes, got %+v", tickStillDown)
 	}
 	ha, _ := st.GetAgentHealth(ctx, "agent-a")
-	if ha.NextCheckAt != now.Add(15*time.Minute).UnixMilli() {
-		t.Fatalf("expected low-frequency backoff to +15m, got %v", time.UnixMilli(ha.NextCheckAt))
+	if ha.NextCheckAt != now.Add(5*time.Minute).UnixMilli() {
+		t.Fatalf("expected the next question in 5m, got %v", time.UnixMilli(ha.NextCheckAt))
 	}
 
 	// Simulate plugin restart by reopening SQLite store, then agent-a recovers at +15m
@@ -608,7 +608,7 @@ func TestCanaryRecoveryWithoutHealthProbePreventsStampede(t *testing.T) {
 		Store:      st,
 		Health:     nil, // no read-only gateway probe -> single-task canary mode
 		Dispatcher: disp,
-		Policy:     Policy{QuotaCooldownDefault: 5 * time.Minute},
+		Policy:     Policy{RecoveryCheckIntervals: []time.Duration{5 * time.Minute, 15 * time.Minute}},
 		Now:        func() time.Time { return now },
 	})
 
@@ -669,7 +669,7 @@ func TestFailoverProactivelySkipsOfflineAndLowQuotaCandidatesViaProbe(t *testing
 		Store:      st,
 		Health:     probe,
 		Dispatcher: disp,
-		Policy:     Policy{QuotaCooldownDefault: 5 * time.Minute},
+		Policy:     Policy{RecoveryCheckIntervals: []time.Duration{5 * time.Minute, 15 * time.Minute}},
 		Now:        func() time.Time { return now },
 	})
 

@@ -80,7 +80,7 @@ func (m *Manager) WhyNot(ctx context.Context, iterationID, taskID string) (*Bloc
 			states[c.AgentID] = roles.AgentAvailability{Status: roles.AgentUnavailable, Reason: b.Code}
 		}
 	}
-	sel, err := roles.SelectCandidate(workers, states, approved)
+	sel, err := roles.SelectOrTry(workers, states, approved)
 	if err == nil {
 		return nil, nil
 	}

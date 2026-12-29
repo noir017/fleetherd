@@ -697,7 +697,7 @@ func (m *Manager) selectCandidateWithGates(
 	}
 
 	for {
-		sel, err := roles.SelectCandidate(workerCandidates, states, approvedAgents)
+		sel, err := roles.SelectOrTry(workerCandidates, states, approvedAgents)
 		id := sel.Candidate.AgentID
 		if err != nil || !states[id].Trial || m.trial == nil {
 			return sel, blocked, err

@@ -56,8 +56,13 @@ type AgentHealthRecord struct {
 	NextCheckAt         int64  `json:"nextCheckAt,omitempty"`
 	CheckCount          int    `json:"checkCount,omitempty"`
 	ProbeInFlightTaskID string `json:"probeInFlightTaskId,omitempty"`
+	FailedJob           string `json:"failedJob,omitempty"` // the one job that failed with it since it last did one, ManyJobs for several
+	FailedAt            int64  `json:"failedAt,omitempty"`
 	UpdatedAt           int64  `json:"updatedAt"`
 }
+
+// ManyJobs stands in FailedJob for more than one.
+const ManyJobs = "*"
 
 // TaskRecoveryRecord persists per-task backoff, unknown-outcome reconciliation, and handoff state.
 type TaskRecoveryRecord struct {
@@ -115,8 +120,8 @@ func (s *Store) UpsertAgentHealth(ctx context.Context, rec AgentHealthRecord) (A
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO agent_health (
 			agent_id, status, reason, failure_category, last_error,
-			cooldown_until, next_check_at, check_count, probe_in_flight_task_id, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			cooldown_until, next_check_at, check_count, probe_in_flight_task_id, failed_job, failed_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(agent_id) DO UPDATE SET
 			status = excluded.status,
 			reason = excluded.reason,
@@ -126,10 +131,12 @@ func (s *Store) UpsertAgentHealth(ctx context.Context, rec AgentHealthRecord) (A
 			next_check_at = excluded.next_check_at,
 			check_count = excluded.check_count,
 			probe_in_flight_task_id = excluded.probe_in_flight_task_id,
+			failed_job = excluded.failed_job,
+			failed_at = excluded.failed_at,
 			updated_at = excluded.updated_at
 	`,
 		rec.AgentID, rec.Status, rec.Reason, rec.FailureCategory, rec.LastError,
-		rec.CooldownUntil, rec.NextCheckAt, rec.CheckCount, rec.ProbeInFlightTaskID, rec.UpdatedAt,
+		rec.CooldownUntil, rec.NextCheckAt, rec.CheckCount, rec.ProbeInFlightTaskID, rec.FailedJob, rec.FailedAt, rec.UpdatedAt,
 	)
 	if err != nil {
 		return AgentHealthRecord{}, fmt.Errorf("upsert agent_health: %w", err)
@@ -141,14 +148,14 @@ func (s *Store) UpsertAgentHealth(ctx context.Context, rec AgentHealthRecord) (A
 func (s *Store) GetAgentHealth(ctx context.Context, agentID string) (AgentHealthRecord, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT agent_id, status, reason, failure_category, last_error,
-		       cooldown_until, next_check_at, check_count, probe_in_flight_task_id, updated_at
+		       cooldown_until, next_check_at, check_count, probe_in_flight_task_id, failed_job, failed_at, updated_at
 		FROM agent_health
 		WHERE agent_id = ?
 	`, agentID)
 	var rec AgentHealthRecord
 	if err := row.Scan(
 		&rec.AgentID, &rec.Status, &rec.Reason, &rec.FailureCategory, &rec.LastError,
-		&rec.CooldownUntil, &rec.NextCheckAt, &rec.CheckCount, &rec.ProbeInFlightTaskID, &rec.UpdatedAt,
+		&rec.CooldownUntil, &rec.NextCheckAt, &rec.CheckCount, &rec.ProbeInFlightTaskID, &rec.FailedJob, &rec.FailedAt, &rec.UpdatedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return AgentHealthRecord{}, domain.ErrNotFound
@@ -162,7 +169,7 @@ func (s *Store) GetAgentHealth(ctx context.Context, agentID string) (AgentHealth
 func (s *Store) ListAgentHealth(ctx context.Context) ([]AgentHealthRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT agent_id, status, reason, failure_category, last_error,
-		       cooldown_until, next_check_at, check_count, probe_in_flight_task_id, updated_at
+		       cooldown_until, next_check_at, check_count, probe_in_flight_task_id, failed_job, failed_at, updated_at
 		FROM agent_health
 		ORDER BY agent_id ASC
 	`)
@@ -176,7 +183,7 @@ func (s *Store) ListAgentHealth(ctx context.Context) ([]AgentHealthRecord, error
 		var rec AgentHealthRecord
 		if err := rows.Scan(
 			&rec.AgentID, &rec.Status, &rec.Reason, &rec.FailureCategory, &rec.LastError,
-			&rec.CooldownUntil, &rec.NextCheckAt, &rec.CheckCount, &rec.ProbeInFlightTaskID, &rec.UpdatedAt,
+			&rec.CooldownUntil, &rec.NextCheckAt, &rec.CheckCount, &rec.ProbeInFlightTaskID, &rec.FailedJob, &rec.FailedAt, &rec.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan agent_health: %w", err)
 		}
@@ -185,8 +192,8 @@ func (s *Store) ListAgentHealth(ctx context.Context) ([]AgentHealthRecord, error
 	return out, rows.Err()
 }
 
-// ClaimAgentProbeLock atomically claims the single-task canary probe lock for an agent
-// whose cooldown has elapsed. Returns true only if this caller acquired the lock.
+// ClaimAgentProbeLock gives one job the trial of an agent that rests and may be tried by now: its rest is over, or the
+// time has come at which it is tried when nobody else is there. True only for the caller that got it.
 func (s *Store) ClaimAgentProbeLock(ctx context.Context, agentID, taskID string, nowMs int64) (bool, error) {
 	if strings.TrimSpace(agentID) == "" || strings.TrimSpace(taskID) == "" {
 		return false, fmt.Errorf("%w: agentId and taskId are required", domain.ErrInvalidInput)
@@ -197,8 +204,8 @@ func (s *Store) ClaimAgentProbeLock(ctx context.Context, agentID, taskID string,
 		WHERE agent_id = ?
 		  AND status <> 'available'
 		  AND probe_in_flight_task_id = ''
-		  AND cooldown_until <= ?
-	`, taskID, nowMs, agentID, nowMs)
+		  AND (cooldown_until <= ? OR next_check_at BETWEEN 1 AND ?)
+	`, taskID, nowMs, agentID, nowMs, nowMs)
 	if err != nil {
 		return false, fmt.Errorf("claim agent probe lock: %w", err)
 	}

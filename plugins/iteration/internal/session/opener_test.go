@@ -180,14 +180,14 @@ func TestTheBriefIsSentWholeUnderThePermissionOfNow(t *testing.T) {
 
 	// Each under an operation id of its own, and not for ever.
 	var last error
-	for range maxBriefs {
+	for range MaxBriefs {
 		_, last = o.Redeliver(ctx, "k", "topic-k", "Cut off.")
 	}
 	ids := map[string]bool{}
 	for _, s := range g.sent {
 		ids[s.OperationID] = true
 	}
-	if !errors.Is(last, ErrTooOften) || len(g.sent) != maxBriefs || len(ids) != maxBriefs {
+	if !errors.Is(last, ErrTooOften) || len(g.sent) != MaxBriefs || len(ids) != MaxBriefs {
 		t.Fatalf("%d sent under %d ids, then %v", len(g.sent), len(ids), last)
 	}
 }

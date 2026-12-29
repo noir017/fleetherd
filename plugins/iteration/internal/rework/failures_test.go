@@ -2,7 +2,9 @@ package rework
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -190,9 +192,10 @@ func TestAFailedTurnOfTheMainAgentIsNotItsAnswer(t *testing.T) {
 		env, _, ended := start(t)
 		out := map[string]roles.AgentAvailability{}
 		env.mgr.availability = AvailabilityFunc(func(context.Context, string) (map[string]roles.AgentAvailability, error) { return out, nil })
-		env.mgr.onAgentFailed = func(_ context.Context, id string, _ recovery.FailureSignal) {
-			out[id] = roles.AgentAvailability{Status: roles.AgentQuotaExhausted}
-		}
+		care := &fakeCare{failed: func(f recovery.AgentFailure) {
+			out[f.AgentID] = roles.AgentAvailability{Status: roles.AgentQuotaExhausted}
+		}}
+		env.mgr.agents = func() AgentCare { return care }
 		ended(gatewayplugin.TopicTurnStatusFailed, "limit", "session limit")
 		for range 5 {
 			env.reconcile(t)
@@ -227,3 +230,92 @@ func TestAFailedTurnOfTheMainAgentIsNotItsAnswer(t *testing.T) {
 		}
 	})
 }
+
+// The main agent crashes like the workers do. That is not its answer, and nothing for the person: it is asked again, about
+// once an hour, and when it is back it decides. With the workers well, it is the question it does not survive.
+func TestTheMainAgentWaitsAlongWithTheWorkers(t *testing.T) {
+	ctx := context.Background()
+	for _, workersOut := range []bool{true, false} {
+		t.Run(fmt.Sprintf("workers out: %v", workersOut), func(t *testing.T) {
+			env := newTestEnv(t, true)
+			care := recovery.NewManager(recovery.Dependencies{Store: env.st, Now: func() time.Time { return env.now }})
+			env.mgr.agents = func() AgentCare { return care }
+			env.mgr.availability = AvailabilityFunc(func(ctx context.Context, _ string) (map[string]roles.AgentAvailability, error) {
+				return care.AgentStates(ctx)
+			})
+			crash := recovery.FailureSignal{ErrorMessage: "process exited with code 1"}
+			env.seedTaskWithAttempt(t, "T1")
+			if workersOut {
+				for _, id := range []string{"worker-a", "worker-b"} {
+					if _, _, err := care.NoteAgentFailed(ctx, recovery.AgentFailure{AgentID: id, Job: "iter-1/T1", Signal: crash}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			in := failedWork
+			in.To = recovery.LastManager
+			res, err := env.mgr.HandleTrigger(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turns := 0
+			end := func() { // as long as nobody has asked it anew, the last turn stays the last
+				if turns > len(env.topics.sendCalls) {
+					return
+				}
+				turns++
+				env.topics.latestTurns[res.TopicID] = &gatewayplugin.TopicTurnRecord{
+					TurnID: strings.Repeat("t", turns), Status: gatewayplugin.TopicTurnStatusFailed, Error: crash.ErrorMessage,
+					StartedAt: env.now.Add(-time.Second).UnixMilli(), EndedAt: env.now.UnixMilli(),
+				}
+			}
+			for range 8 * 60 {
+				end()
+				env.reconcile(t)
+				env.now = env.now.Add(time.Minute)
+			}
+			reason := env.task(t, "T1").WaitReason
+			if !workersOut {
+				if reason != "waiting_human_manager_failed" || turns != maxManagerTries+1 {
+					t.Fatalf("after %d tries: %s", turns, reason)
+				}
+				return
+			}
+			if reason != "manager_intervention_active" || turns < 9 || turns > 13 {
+				t.Fatalf("after eight hours and %d tries: %s", turns, reason)
+			}
+			for wait := 0; wait < 61 && len(env.topics.sendCalls) < turns; wait++ { // it is back
+				env.reconcile(t)
+				env.now = env.now.Add(time.Minute)
+			}
+			if len(env.topics.sendCalls) != turns {
+				h, _ := env.st.GetAgentHealth(ctx, "manager-1")
+				t.Fatalf("it was not asked again within the hour: %d turns, %d asked, %+v, now %d", turns, len(env.topics.sendCalls), h, env.now.UnixMilli())
+			}
+			if _, err := env.mgr.HandleSubmitIntervention(ctx, json.RawMessage(`{"action":"change_approach","summary":"again","approach":"another way"}`),
+				gatewayplugin.SessionActionContext{Conversation: res.TopicID, Agent: "manager-1"}); err != nil {
+				t.Fatal(err)
+			}
+			if h, _ := env.st.GetAgentHealth(ctx, "manager-1"); h.Status != "available" || h.FailedJob != "" {
+				t.Fatalf("it has decided, and still counts as out: %+v", h)
+			}
+		})
+	}
+}
+
+type fakeCare struct {
+	failed func(recovery.AgentFailure)
+	last   int64
+}
+
+func (c *fakeCare) Trial(context.Context, string, string, string) (bool, error) { return true, nil }
+func (c *fakeCare) NoteAgentFailed(_ context.Context, f recovery.AgentFailure) (bool, bool, error) {
+	if f.Ended <= c.last {
+		return false, true, nil
+	}
+	c.last = f.Ended
+	c.failed(f)
+	return true, true, nil
+}
+func (c *fakeCare) RecordAgentSuccess(context.Context, string) error  { return nil }
+func (c *fakeCare) NobodyWorks(context.Context, string) (bool, error) { return false, nil }

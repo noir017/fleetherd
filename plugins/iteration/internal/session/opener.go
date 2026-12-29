@@ -28,8 +28,8 @@ var (
 	ErrTooOften = errors.New("session: cut off too many times")
 )
 
-// maxBriefs bounds how often one session gets its brief again: a turn that brings the gateway down does it every time.
-const maxBriefs = 8
+// MaxBriefs bounds how often one session gets its brief again: a turn that brings the gateway down does it every time.
+const MaxBriefs = 8
 
 // Opener opens sessions and sends briefs. Whoever calls it holds the lock of the job the session is for.
 type Opener struct {
@@ -135,6 +135,11 @@ func (o *Opener) Settle(ctx context.Context, key string) (Opened, error) {
 // Redeliver sends the session under key its whole brief again, after a line saying why. The brief stands on its own, so
 // it does not matter how much of it the agent still knows.
 func (o *Opener) Redeliver(ctx context.Context, key, topicID, why string) (turnID string, err error) {
+	return o.RedeliverWithin(ctx, key, topicID, why, MaxBriefs)
+}
+
+// RedeliverWithin is Redeliver with a limit of the caller's; 0 is for one that keeps count itself.
+func (o *Opener) RedeliverWithin(ctx context.Context, key, topicID, why string, limit int) (turnID string, err error) {
 	rec, p, err := o.load(ctx, key)
 	if err != nil {
 		return "", err
@@ -146,7 +151,7 @@ func (o *Opener) Redeliver(ctx context.Context, key, topicID, why string) (turnI
 	if err != nil {
 		return "", err
 	}
-	if n > maxBriefs {
+	if limit > 0 && n > limit {
 		return "", ErrTooOften
 	}
 	sent, err := o.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{

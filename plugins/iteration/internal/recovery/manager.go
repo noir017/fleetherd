@@ -201,23 +201,38 @@ func (m *Manager) decideLocked(
 		plan.Last, code = LastPerson, "waiting_human_out_of_scope"
 	}
 
-	had, shared := false, false
-	switch {
-	case cls.Class == ClassTaskFailed:
-		err = m.backLocked(ctx, req.AgentID, "answered") // it could not do the job, but it is there
-	case plan.Benched:
-		had, shared, err = m.hadItsTriesLocked(ctx, req, plan)
+	rests := false
+	if plan.Benched {
+		f := AgentFailure{AgentID: req.AgentID, Job: jobOf(req), Signal: req.Signal}
+		if f.Began, err = m.began(ctx, req); err != nil {
+			return decision{}, err
+		}
+		shared := false
+		if rests, shared, err = m.countLocked(ctx, f, plan); err != nil {
+			return decision{}, err
+		}
+		if rests {
+			if err := m.benchLocked(ctx, f); err != nil {
+				return decision{}, err
+			}
+		}
+		if shared && plan.Last != LastWait && !outOfScope {
+			plan.Last = LastWait // the agent fails with whatever it gets: this job has nothing to do with it, and waits
+		}
 	}
-	if err != nil {
-		return decision{}, err
-	}
-	if rec.RetryCount < plan.Retries && !had {
+	if rec.RetryCount < plan.Retries && !rests && !m.wentRound(ctx, rec) {
 		return m.retryLocked(ctx, task, rec, req, plan, cls, res)
 	}
-	if (shared || had && rec.RetryCount < plan.Retries) && plan.Last == LastManager {
-		plan.Last = LastWait // it is the agent that fails, with whatever job it gets: this one waits for it
-	}
 	return m.nextLocked(ctx, task, rec, req, plan, cls, code, res)
+}
+
+// wentRound reports whether every candidate has had the job before and it has waited since: from then on each gets one try.
+func (m *Manager) wentRound(ctx context.Context, rec store.TaskRecoveryRecord) bool {
+	if rec.HandoffCount == 0 {
+		return false
+	}
+	candidates, err := m.candidatesForStage(ctx, rec.IterationID, rec.Stage)
+	return err == nil && rec.HandoffCount >= len(candidates)
 }
 
 // over reports whether the failed try no longer matters to the task.
@@ -296,11 +311,6 @@ func (m *Manager) retryLocked(
 func (m *Manager) nextLocked(
 	ctx context.Context, task domain.Task, rec store.TaskRecoveryRecord, req HandleFailureRequest, plan Plan, cls Classification, code string, res *HandleFailureResult,
 ) (decision, error) {
-	if plan.Benched {
-		if err := m.benchLocked(ctx, req.AgentID, cls, req.Signal.ErrorMessage); err != nil {
-			return decision{}, err
-		}
-	}
 	candidates, err := m.candidatesForStage(ctx, req.IterationID, req.Stage)
 	if err != nil {
 		return decision{}, err
@@ -330,9 +340,19 @@ func (m *Manager) nextLocked(
 
 	switch plan.Last {
 	case LastWait:
-		at := m.earliestCandidateCheckMs(ctx, candidates)
-		rec.TriedAgentsJSON = "[]"
+		approved := req.ApprovedAgents
+		if approved == nil {
+			approved = m.approvedAgents(ctx, req.IterationID)
+		}
+		at, all, err := m.whenBackLocked(ctx, candidates, approved)
+		if err != nil {
+			return decision{}, err
+		}
+		rec.TriedAgentsJSON, rec.HandoffCount = "[]", max(rec.HandoffCount, len(candidates))
 		rec.State, rec.NextRetryAt = store.RecoveryStateWaitingCandidates, at
+		if !all { // some do work, only not on this job: it waits by itself, and is not given to them again at once
+			rec.State, rec.RetryCount = store.RecoveryStateBackoffWaiting, 0
+		}
 		saved, err := m.store.UpsertTaskRecovery(ctx, rec)
 		if err != nil {
 			return decision{}, err

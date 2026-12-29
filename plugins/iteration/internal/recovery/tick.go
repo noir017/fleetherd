@@ -137,7 +137,11 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 				res.RecoveredAgents = append(res.RecoveredAgents, cand.AgentID)
 			}
 		} else {
-			cand, ok, err = m.pickLocked(ctx, rec, candidates, rec.LastAgentID, triedAgents(rec), approved)
+			prefer := rec.LastAgentID
+			if rec.State == store.RecoveryStateBackoffWaiting && rec.RetryCount == 0 {
+				prefer = "" // everybody had it, and it has waited: from the first again
+			}
+			cand, ok, err = m.pickLocked(ctx, rec, candidates, prefer, triedAgents(rec), approved)
 		}
 		if err != nil {
 			return nil, err
@@ -187,7 +191,7 @@ func (m *Manager) askAfterAgentsLocked(
 			}
 			nowMs := m.now().UnixMilli()
 			if h.NextCheckAt > nowMs || h.NextCheckAt == 0 && h.CooldownUntil > nowMs {
-				later(max(h.NextCheckAt, h.CooldownUntil))
+				later(max(h.NextCheckAt, min(h.NextCheckAt, h.CooldownUntil)))
 				continue
 			}
 			res.ProbeChecksRun++
@@ -196,21 +200,23 @@ func (m *Manager) askAfterAgentsLocked(
 				continue // nobody knows: one task finds out (trialLocked)
 			}
 			if obs.Available {
-				if !provenBack(h, obs) {
-					continue // nor does the gateway
+				back, err := m.heardBackLocked(ctx, h, obs)
+				if err != nil {
+					return nil, err
 				}
-				res.RecoveredAgents = append(res.RecoveredAgents, c.AgentID)
-				h = store.AgentHealthRecord{AgentID: c.AgentID, Status: string(roles.AgentAvailable), Reason: "probe_recovered"}
-			} else {
-				down[c.AgentID] = true
-				h.CheckCount++
-				h.NextCheckAt = max(m.now().Add(NextCheckInterval(m.policy, h.CheckCount)).UnixMilli(), obs.CooldownUntil)
-				h.CooldownUntil = h.NextCheckAt
-				if obs.Reason != "" {
-					h.Reason = obs.Reason
+				if back {
+					res.RecoveredAgents = append(res.RecoveredAgents, c.AgentID)
 				}
-				later(h.NextCheckAt)
+				continue
 			}
+			// Asking costs nothing, so the rests do not grow over it.
+			down[c.AgentID] = true
+			h.NextCheckAt = max(m.now().Add(soonest).UnixMilli(), obs.CooldownUntil)
+			h.CooldownUntil = max(h.CooldownUntil, h.NextCheckAt)
+			if obs.Reason != "" {
+				h.Reason = obs.Reason
+			}
+			later(h.NextCheckAt)
 			if _, err := m.store.UpsertAgentHealth(ctx, h); err != nil {
 				return nil, err
 			}

@@ -41,10 +41,9 @@ type Dependencies struct {
 	Sessions *session.Opener // nil: one that needs no permission
 	// OnOpened is called when a session was bound: the iteration may have been paused while it was opened.
 	OnOpened func(ctx context.Context, iterationID string)
-	// OnAgentFailed hears of a failed turn of the main agent, so that one that is out of quota is left alone for a while.
-	OnAgentFailed func(ctx context.Context, agentID string, sig recovery.FailureSignal)
-	LeaseTTL      time.Duration
-	Now           func() time.Time
+	Agents   func() AgentCare // nil: every agent is always there
+	LeaseTTL time.Duration
+	Now      func() time.Time
 }
 
 // A trigger's action from when it is counted until the worker, or the main agent, is started.
@@ -120,7 +119,7 @@ type Manager struct {
 	later         func(iterationID, taskID string)
 	sessions      *session.Opener
 	onOpened      func(ctx context.Context, iterationID string)
-	onAgentFailed func(ctx context.Context, agentID string, sig recovery.FailureSignal)
+	agents        func() AgentCare
 	leaseTTL      time.Duration
 	now           func() time.Time
 
@@ -166,7 +165,7 @@ func NewManager(deps Dependencies) *Manager {
 		later:         deps.Later,
 		sessions:      sessions,
 		onOpened:      deps.OnOpened,
-		onAgentFailed: deps.OnAgentFailed,
+		agents:        deps.Agents,
 		leaseTTL:      ttl,
 		now:           nowFn,
 	}
@@ -418,7 +417,6 @@ func (m *Manager) executeReworkLocked(
 		return nil, err
 	}
 	approved := resolveApprovedAgents(in.ApprovedAgents, cfg)
-	avail := m.loadAvailability(ctx, it.ID)
 	allRoles, err := m.store.ListRoleCandidates(ctx, it.ID)
 	if err != nil {
 		return nil, err
@@ -435,7 +433,13 @@ func (m *Manager) executeReworkLocked(
 		prevSess = &s
 	}
 
-	chosen, reuseTopicID, err := selectWorkerForRework(workers, prevSess, st, avail, approved)
+	var chosen domain.RoleCandidate
+	var reuseTopicID string
+	err = m.choose(ctx, it.ID, task.ID, func(avail map[string]roles.AgentAvailability) (string, error) {
+		var err error
+		chosen, reuseTopicID, err = selectWorkerForRework(workers, prevSess, st, avail, approved)
+		return chosen.AgentID, err
+	})
 	if err != nil && anyApproved(workers, approved) {
 		return nil, fmt.Errorf("%w: every worker is resting", recovery.ErrNotNow)
 	}
@@ -559,9 +563,12 @@ func (m *Manager) startManagerInterventionLocked(
 		return nil, err
 	}
 	approved := resolveApprovedAgents(in.ApprovedAgents, cfg)
-	avail := m.loadAvailability(ctx, it.ID)
-
-	sel, err := roles.SelectCandidate(managers, avail, approved)
+	var sel roles.SelectionResult
+	err = m.choose(ctx, it.ID, task.ID, func(avail map[string]roles.AgentAvailability) (string, error) {
+		var err error
+		sel, err = roles.SelectOrTry(managers, avail, approved)
+		return sel.Candidate.AgentID, err
+	})
 	if err != nil && anyApproved(managers, approved) {
 		return nil, fmt.Errorf("%w: the main agent is resting", recovery.ErrNotNow)
 	}
@@ -715,7 +722,9 @@ func (m *Manager) startManagerInterventionLocked(
 	case errors.Is(openErr, session.ErrUnsure), errors.Is(openErr, session.ErrNotAuthorized):
 		return res, nil // still `opening`: Reconcile finishes it
 	case openErr != nil:
-		m.noteAgentFailed(ctx, iv.AgentID, recovery.SignalFromError(openErr))
+		if m.care() != nil {
+			_, _, _ = m.care().NoteAgentFailed(ctx, recovery.AgentFailure{AgentID: iv.AgentID, Job: it.ID + "/" + task.ID, Signal: recovery.SignalFromError(openErr)})
+		}
 		if err := m.failInterventionLocked(ctx, iv, "the main agent's session could not be opened: "+openErr.Error()); err != nil {
 			return nil, err
 		}
@@ -743,9 +752,33 @@ func (m *Manager) bindInterventionLocked(ctx context.Context, iv store.ReworkInt
 	return m.store.UpdateReworkTriggerOutcome(ctx, iv.IterationID, iv.TaskID, iv.TriggerKey, actionManagerStarted, 0, iv.InterventionNo, false, "")
 }
 
-func (m *Manager) noteAgentFailed(ctx context.Context, agentID string, sig recovery.FailureSignal) {
-	if m.onAgentFailed != nil {
-		m.onAgentFailed(ctx, agentID, sig)
+// AgentCare is what recovery keeps about agents: who rests, who may be tried, and what counts for and against them.
+type AgentCare interface {
+	Trial(ctx context.Context, agentID, iterationID, taskID string) (bool, error)
+	NoteAgentFailed(ctx context.Context, f recovery.AgentFailure) (counted, alone bool, err error)
+	RecordAgentSuccess(ctx context.Context, agentID string) error
+	NobodyWorks(ctx context.Context, iterationID string) (bool, error)
+}
+
+func (m *Manager) care() AgentCare {
+	if m.agents == nil {
+		return nil
+	}
+	return m.agents()
+}
+
+// choose lets choice pick an agent for a task, until it picks one that is well, or whose trial the task gets.
+func (m *Manager) choose(ctx context.Context, iterationID, taskID string, choice func(avail map[string]roles.AgentAvailability) (string, error)) error {
+	avail := roles.For(iterationID+"/"+taskID, m.loadAvailability(ctx, iterationID))
+	for {
+		id, err := choice(avail)
+		if err != nil || !avail[id].Trial || m.care() == nil {
+			return err
+		}
+		if ok, err := m.care().Trial(ctx, id, iterationID, taskID); err != nil || ok {
+			return err
+		}
+		avail[id] = roles.AgentAvailability{Status: roles.AgentUnavailable, Reason: "on_trial"}
 	}
 }
 
@@ -993,6 +1026,9 @@ func (m *Manager) submitIntervention(
 		finalIvState, string(action), decisionID, string(rawParams), summary,
 	); err != nil {
 		return nil, err
+	}
+	if m.care() != nil {
+		_ = m.care().RecordAgentSuccess(ctx, iv.AgentID)
 	}
 
 	resp := &SubmitInterventionResponse{
@@ -1511,7 +1547,8 @@ func (m *Manager) blockAfterManagerLocked(ctx context.Context, iv store.ReworkIn
 	return err
 }
 
-// maxManagerTries is how often the main agent's session hears its brief again after a turn that failed.
+// maxManagerTries is how often the main agent's session hears its brief again after a turn that failed. When it is not the
+// question, but the main agent that is out, that does not count: it is asked again once it may be tried, like the others.
 const maxManagerTries = 3
 
 // tryAgainLocked has a session whose turn failed go on: when its agent is back, and after a wait that doubles. It is
@@ -1528,28 +1565,68 @@ func (m *Manager) tryAgainLocked(ctx context.Context, iv store.ReworkInterventio
 	if sig.TurnFailureReason == "restart" {
 		return m.redeliverLocked(ctx, iv)
 	}
-	if class := recovery.Classify(sig).Class; recovery.PlanFor(store.RecoveryStageWork, class).Last == recovery.LastPerson {
+	plan := recovery.PlanFor(store.RecoveryStageWork, recovery.Classify(sig).Class)
+	if plan.Last == recovery.LastPerson {
 		return m.failInterventionLocked(ctx, iv, reason)
-	}
-	if st, known := m.loadAvailability(ctx, iv.IterationID)[iv.AgentID]; known && st.Status != roles.AgentAvailable && st.Status != roles.AgentBusy {
-		return nil
 	}
 	tries := m.sessions.Briefs(ctx, iv.TopicKey)
 	if tries >= maxManagerTries {
-		return m.failInterventionLocked(ctx, iv, reason)
+		its, err := m.itsOwnFaultLocked(ctx, iv, turn, sig, plan)
+		if err != nil {
+			return err
+		}
+		if !its {
+			return m.failInterventionLocked(ctx, iv, reason)
+		}
+	} else if plan.Benched && m.care() != nil {
+		if _, _, err := m.care().NoteAgentFailed(ctx, failureOf(iv, turn, sig)); err != nil {
+			return err
+		}
 	}
 	due := time.UnixMilli(turn.EndedAt).Add(recovery.ComputeBackoff(recovery.DefaultPolicy(), tries+1, 0))
 	if m.now().Before(due) {
-		m.noteAgentFailed(ctx, iv.AgentID, sig)
 		return nil
 	}
-	return m.redeliverLocked(ctx, iv)
+	self := []domain.RoleCandidate{{AgentID: iv.AgentID}}
+	if err := m.choose(ctx, iv.IterationID, iv.TaskID, func(avail map[string]roles.AgentAvailability) (string, error) {
+		_, err := roles.SelectOrTry(self, avail, nil)
+		return iv.AgentID, err
+	}); errors.Is(err, roles.ErrNoAvailableCandidate) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return m.redeliverWithinLocked(ctx, iv, 0)
+}
+
+func failureOf(iv store.ReworkIntervention, turn gatewayplugin.TopicTurnRecord, sig recovery.FailureSignal) recovery.AgentFailure {
+	return recovery.AgentFailure{AgentID: iv.AgentID, Job: iv.IterationID + "/" + iv.TaskID, Began: turn.StartedAt, Ended: turn.EndedAt, Signal: sig}
+}
+
+// itsOwnFaultLocked reports whether the main agent is out, and not stumped by this one question: it fails with other jobs
+// too, or nobody else can work either.
+func (m *Manager) itsOwnFaultLocked(ctx context.Context, iv store.ReworkIntervention, turn gatewayplugin.TopicTurnRecord, sig recovery.FailureSignal, plan recovery.Plan) (bool, error) {
+	if !plan.Benched || m.care() == nil {
+		return false, nil
+	}
+	f := failureOf(iv, turn, sig)
+	var err error
+	if f.Out, err = m.care().NobodyWorks(ctx, iv.IterationID); err != nil {
+		return false, err
+	}
+	counted, alone, err := m.care().NoteAgentFailed(ctx, f)
+	// What has been counted before was found to be the main agent's fault then.
+	return !counted || f.Out || !alone, err
 }
 
 const cutOffNote = "The gateway was restarted, or your turn ended with an error, before you submitted a decision. Below is the whole question again."
 
 func (m *Manager) redeliverLocked(ctx context.Context, iv store.ReworkIntervention) error {
-	_, err := m.sessions.Redeliver(ctx, iv.TopicKey, iv.TopicID, cutOffNote)
+	return m.redeliverWithinLocked(ctx, iv, session.MaxBriefs)
+}
+
+func (m *Manager) redeliverWithinLocked(ctx context.Context, iv store.ReworkIntervention, limit int) error {
+	_, err := m.sessions.RedeliverWithin(ctx, iv.TopicKey, iv.TopicID, cutOffNote, limit)
 	switch {
 	case errors.Is(err, session.ErrUnsure), errors.Is(err, session.ErrNotAuthorized):
 		return nil // looked at again by the next Reconcile
@@ -1829,7 +1906,7 @@ func selectWorkerForRework(
 				if st.AssignedThinking != "" {
 					cand.Thinking = st.AssignedThinking
 				}
-				if _, err := roles.SelectCandidate([]domain.RoleCandidate{cand}, avail, approved); err == nil {
+				if _, ok := roles.Able(cand, avail, approved); ok {
 					reuse := ""
 					if prevSess != nil && prevSess.TopicID != "" && prevSess.AgentID == cand.AgentID {
 						reuse = prevSess.TopicID
@@ -1843,14 +1920,14 @@ func selectWorkerForRework(
 	if prevSess != nil && prevSess.AgentID != "" {
 		for _, w := range workers {
 			if w.AgentID == prevSess.AgentID {
-				if _, err := roles.SelectCandidate([]domain.RoleCandidate{w}, avail, approved); err == nil {
+				if _, ok := roles.Able(w, avail, approved); ok {
 					return w, prevSess.TopicID, nil
 				}
 			}
 		}
 	}
 	// 3. Fallback to highest-priority available worker candidate.
-	sel, err := roles.SelectCandidate(workers, avail, approved)
+	sel, err := roles.SelectOrTry(workers, avail, approved)
 	if err != nil {
 		return domain.RoleCandidate{}, "", err
 	}

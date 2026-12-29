@@ -9,7 +9,6 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 )
@@ -104,10 +103,11 @@ func (a *App) ReworkManager() (*rework.Manager, error) {
 		Later:         func(iterationID, _ string) { a.nudge(iterationID) },
 		Sessions:      opener,
 		OnOpened:      a.onSessionOpened,
-		OnAgentFailed: func(ctx context.Context, agentID string, sig recovery.FailureSignal) {
+		Agents: func() rework.AgentCare {
 			if rMgr, err := a.RecoveryManager(); err == nil {
-				a.logSweepError("agent "+agentID, rMgr.NoteAgentFailed(ctx, agentID, sig))
+				return rMgr
 			}
+			return nil
 		},
 		Now: a.opts.Now,
 	})

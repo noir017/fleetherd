@@ -1,0 +1,116 @@
+package recovery
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+)
+
+var out = FailureSignal{ErrorMessage: "fetch failed"}
+
+// once gives a job to an agent and has it fail.
+func (n *night) once(task, agent string) {
+	n.t.Helper()
+	n.now = n.now.Add(time.Second)
+	n.begin(task, agent)
+	n.now = n.now.Add(2 * time.Second)
+	n.end(context.Background(), task)
+}
+
+func (n *night) state(agent string) roles.AgentAvailability {
+	n.t.Helper()
+	states, err := n.mgr.AgentStates(context.Background())
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return states[agent]
+}
+
+// rest is how long x still rests.
+func (n *night) rest() time.Duration {
+	h, err := n.st.GetAgentHealth(context.Background(), "x")
+	if err != nil || h.Status == string(roles.AgentAvailable) {
+		return 0
+	}
+	return time.UnixMilli(h.CooldownUntil).Sub(n.now).Round(time.Minute)
+}
+
+func TestAnAgentRestsAfterTwoJobsInARow(t *testing.T) {
+	ctx := context.Background()
+	n := newNight(t, out, time.Second, "T1", "T2", "T3", "T4", "T5", "T6")
+	for range 4 {
+		n.once("T1", "x")
+		n.now = n.now.Add(time.Minute)
+	}
+	if n.rest() != 0 {
+		t.Fatal("it rests over one job, which may be the job's own doing")
+	}
+	n.once("T2", "x")
+	if n.rest() != time.Hour {
+		t.Fatalf("after a second job it rests for %s, want an hour", n.rest())
+	}
+	for i, want := range []time.Duration{2 * time.Hour, 4 * time.Hour, 4 * time.Hour} {
+		n.now = n.now.Add(n.rest())
+		// The gateway knows nothing against it. That is not a job done.
+		if _, err := n.mgr.HearFromGateway(ctx, HealthObservation{AgentID: "x", Available: true}); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := n.mgr.Trial(ctx, "x", "it", "T3"); err != nil || !ok {
+			t.Fatalf("one job finds out: %v, %v", ok, err)
+		}
+		if ok, err := n.mgr.Trial(ctx, "x", "it", "T4"); err != nil || ok {
+			t.Fatalf("and only one: %v, %v", ok, err)
+		}
+		n.once("T3", "x")
+		if n.rest() != want {
+			t.Fatalf("rest %d is %s, want %s", i+2, n.rest(), want)
+		}
+	}
+	if err := n.mgr.RecordAgentSuccess(ctx, "x"); err != nil {
+		t.Fatal(err)
+	}
+	n.once("T5", "x")
+	if n.rest() != 0 {
+		t.Fatal("something was handed in, and the count did not begin anew")
+	}
+	n.once("T6", "x")
+	if n.rest() != time.Hour {
+		t.Fatalf("the rests did not begin anew: %s", n.rest())
+	}
+}
+
+// With somebody else there an agent rests for as long as it is to; with nobody, the one whose hour is over first is tried.
+func TestWithEverybodyRestingTheFirstToBeDueIsTried(t *testing.T) {
+	n := newNight(t, out, time.Second, "T1", "T2", "T3", "T4")
+	both := []domain.RoleCandidate{{AgentID: "x"}, {AgentID: "y"}}
+	n.once("T1", "x")
+	n.once("T2", "x")
+	n.now = n.now.Add(61 * time.Minute)
+	n.once("T3", "x") // its trial: two hours from here
+	n.once("T3", "y")
+	n.now = n.now.Add(65 * time.Minute)
+	pick := func() string {
+		states, err := n.mgr.AgentStates(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sel, err := roles.SelectOrTry(both, roles.For("it/T4", states), nil)
+		if err != nil {
+			return "nobody"
+		}
+		return sel.Candidate.AgentID
+	}
+	if n.rest() < 50*time.Minute || n.state("x").Early == 0 {
+		t.Fatalf("x rests for %s: %+v", n.rest(), n.state("x"))
+	}
+	if got := pick(); got != "y" {
+		t.Fatalf("y is well, and %s is asked", got)
+	}
+	n.once("T4", "y") // the second in a row
+	if got := pick(); got != "x" {
+		t.Fatalf("nobody is well, x may be tried, and %s is asked", got)
+	}
+}

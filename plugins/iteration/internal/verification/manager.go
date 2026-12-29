@@ -1401,7 +1401,7 @@ func (m *Manager) selectReviewer(ctx context.Context, req StartVerificationReque
 		}
 		states = roles.For(req.IterationID+"/"+req.TaskID, states)
 	}
-	sel, err := roles.SelectCandidate(reviewers, states, approvedSet)
+	sel, err := roles.SelectOrTry(reviewers, states, approvedSet)
 	for err == nil && states[sel.Candidate.AgentID].Trial && m.trial != nil {
 		ok, tErr := m.trial(ctx, sel.Candidate.AgentID, req.IterationID, req.TaskID)
 		if tErr != nil {
@@ -1411,7 +1411,7 @@ func (m *Manager) selectReviewer(ctx context.Context, req StartVerificationReque
 			break
 		}
 		states[sel.Candidate.AgentID] = roles.AgentAvailability{Status: roles.AgentUnavailable, Reason: "on_trial"}
-		sel, err = roles.SelectCandidate(reviewers, states, approvedSet)
+		sel, err = roles.SelectOrTry(reviewers, states, approvedSet)
 	}
 	if err != nil && !slices.ContainsFunc(reviewers, func(c domain.RoleCandidate) bool {
 		_, ok := approvedSet[c.AgentID]

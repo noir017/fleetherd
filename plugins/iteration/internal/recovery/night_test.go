@@ -3,6 +3,7 @@ package recovery
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +22,11 @@ type night struct {
 	sig    FailureSignal
 	back   time.Time
 	lasts  time.Duration // a try before it fails
+	lanes  int
+	well   string // an agent that does its jobs all the while, each in job
+	job    time.Duration
 	opened map[string]int
+	asked  []string // "task agent", in order
 	going  map[string]nightTry
 	done   map[string]time.Time
 }
@@ -37,7 +42,7 @@ func (n *night) CheckAgent(_ context.Context, id string) (HealthObservation, boo
 }
 
 func (n *night) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
-	if n.running() >= 2 {
+	if n.running() >= n.lanes {
 		return DispatchResult{}, ErrNotNow
 	}
 	return DispatchResult{AttemptNo: n.begin(req.TaskID, req.Candidate.AgentID)}, nil
@@ -51,7 +56,12 @@ func (n *night) Escalate(_ context.Context, e Escalation) (EscalationResult, err
 func (n *night) begin(task, agent string) int {
 	n.opened[agent]++
 	no := n.going[task].no + 1
-	n.going[task] = nightTry{agent: agent, no: no, ends: n.now.Add(n.lasts)}
+	lasts := n.lasts
+	if agent == n.well {
+		lasts = n.job
+	}
+	n.going[task] = nightTry{agent: agent, no: no, ends: n.now.Add(lasts)}
+	n.asked = append(n.asked, task+" "+agent)
 	_, ok, err := n.st.TakeDispatchSlot(context.Background(), store.SlotRequest{
 		IterationID: "it", TaskID: task, AgentID: agent, OperationID: fmt.Sprintf("%s-%d", task, no), Limit: 9,
 	})
@@ -81,7 +91,7 @@ func (n *night) begin(task, agent string) int {
 func newNight(t *testing.T, sig FailureSignal, lasts time.Duration, tasks ...string) *night {
 	t.Helper()
 	n := &night{
-		t: t, sig: sig, lasts: lasts, now: time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC),
+		t: t, sig: sig, lasts: lasts, lanes: 2, now: time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC),
 		opened: map[string]int{}, going: map[string]nightTry{}, done: map[string]time.Time{},
 	}
 	st, err := store.Open(context.Background(), t.TempDir(), store.Options{Now: func() time.Time { return n.now }})
@@ -94,6 +104,47 @@ func newNight(t *testing.T, sig FailureSignal, lasts time.Duration, tasks ...str
 	seedWorkerCandidates(t, st, "it", "x", "y")
 	n.mgr = NewManager(Dependencies{Store: st, Dispatcher: n, Escalator: n, Health: n, Now: func() time.Time { return n.now }})
 	return n
+}
+
+// step is half a minute of the plugin: what the scheduler hands out, what has come to its end, and what is due.
+func (n *night) step(ctx context.Context, tasks []string) {
+	n.t.Helper()
+	for _, task := range tasks {
+		_, begun := n.going[task]
+		if begun || n.running() >= n.lanes {
+			continue
+		}
+		states, err := n.mgr.AgentStates(ctx)
+		if err != nil {
+			n.t.Fatal(err)
+		}
+		sel, err := roles.SelectOrTry([]domain.RoleCandidate{{AgentID: "x"}, {AgentID: "y"}}, roles.For("it/"+task, states), nil)
+		if err != nil {
+			continue
+		}
+		if ok, err := n.mgr.Trial(ctx, sel.Candidate.AgentID, "it", task); err != nil {
+			n.t.Fatal(err)
+		} else if ok {
+			n.begin(task, sel.Candidate.AgentID)
+		}
+	}
+	for _, task := range tasks {
+		n.end(ctx, task)
+	}
+	if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil {
+		n.t.Fatal(err)
+	}
+	n.now = n.now.Add(30 * time.Second)
+}
+
+func (n *night) queue(ctx context.Context, tasks []string) {
+	n.t.Helper()
+	for _, task := range tasks {
+		cur, _ := n.st.GetTask(ctx, "it", task)
+		if _, err := n.st.UpdateTaskStatus(ctx, "it", task, cur.Version, domain.TaskQueued, "", "", "test"); err != nil {
+			n.t.Fatal(err)
+		}
+	}
 }
 
 // Four jobs lose the network at the same moment. That is one failure of the agent, not four: each is done again at once,
@@ -131,51 +182,19 @@ func TestANightWithEverybodyOutCostsLittle(t *testing.T) {
 		lasts time.Duration
 		most  int // sessions per agent in eight hours
 	}{
-		"no quota":   {FailureSignal{ErrorMessage: "You have hit your usage limit (429 quota_exhausted). Please try again later."}, time.Second, 12},
-		"no network": {FailureSignal{ErrorMessage: "fetch failed"}, time.Second, 18},
+		"no quota":   {FailureSignal{ErrorMessage: "You have hit your usage limit (429 quota_exhausted). Please try again later."}, time.Second, 13},
+		"no network": {FailureSignal{ErrorMessage: "fetch failed"}, time.Second, 13},
 		"silent":     {FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output"}, 10 * time.Minute, 13},
-		"crashing":   {FailureSignal{ErrorMessage: "process exited with code 1"}, time.Second, 18},
+		"crashing":   {FailureSignal{ErrorMessage: "process exited with code 1"}, time.Second, 13},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			tasks := []string{"T1", "T2", "T3", "T4", "T5", "T6"}
 			n := newNight(t, tc.sig, tc.lasts, tasks...)
-			st := n.st
-			for _, task := range tasks {
-				cur, _ := st.GetTask(ctx, "it", task)
-				if _, err := st.UpdateTaskStatus(ctx, "it", task, cur.Version, domain.TaskQueued, "", "", "test"); err != nil {
-					t.Fatal(err)
-				}
-			}
-
+			n.queue(ctx, tasks)
 			night := map[string]int{}
 			for n.now.Before(n.back.Add(3 * time.Hour)) {
-				for _, task := range tasks { // what the scheduler does: two at a time, by priority
-					cur, _ := st.GetTask(ctx, "it", task)
-					_, waits := n.going[task]
-					if len(n.done) == len(tasks) || waits || cur.Status != domain.TaskQueued || n.running() >= 2 {
-						continue
-					}
-					states, err := n.mgr.AgentStates(ctx)
-					if err != nil {
-						t.Fatal(err)
-					}
-					self := "it/" + task
-					if sel, err := roles.SelectCandidate([]domain.RoleCandidate{{AgentID: "x"}, {AgentID: "y"}}, roles.For(self, states), nil); err == nil {
-						if ok, err := n.mgr.Trial(ctx, sel.Candidate.AgentID, "it", task); err != nil {
-							t.Fatal(err)
-						} else if ok {
-							n.begin(task, sel.Candidate.AgentID)
-						}
-					}
-				}
-				for _, task := range tasks {
-					n.end(ctx, task)
-				}
-				if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil {
-					t.Fatal(err)
-				}
-				if n.now = n.now.Add(30 * time.Second); !n.now.Before(n.back) && len(night) == 0 {
+				if n.step(ctx, tasks); !n.now.Before(n.back) && len(night) == 0 {
 					for a, c := range n.opened {
 						night[a] = c
 					}
@@ -193,6 +212,44 @@ func TestANightWithEverybodyOutCostsLittle(t *testing.T) {
 			}
 			if len(n.done) != len(tasks) || first > time.Hour+tc.lasts {
 				t.Errorf("%d of %d done, the first %s after they were back", len(n.done), len(tasks), first)
+			}
+		})
+	}
+}
+
+// The first agent never says a word all night, the one behind it is well. Every job used to be given to the first anew, and
+// each waited for it four times: 6 jobs in eight hours, and 2 when what it hung on was a command.
+func TestASilentAgentHoldsUpTwoJobsAndNotAll(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		silence time.Duration // until the gateway gives up on it
+		least   int
+	}{
+		"says nothing": {10 * time.Minute, 19},
+		"in a command": {30 * time.Minute, 15},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var tasks []string
+			for i := range 24 {
+				tasks = append(tasks, fmt.Sprintf("T%02d", i+1))
+			}
+			n := newNight(t, FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output"}, tc.silence, tasks...)
+			n.lanes, n.well, n.job = 1, "y", 20*time.Minute
+			n.queue(ctx, tasks)
+			for n.now.Before(n.back) {
+				n.step(ctx, tasks)
+			}
+			first := map[string]bool{}
+			for _, a := range n.asked {
+				if task, who, _ := strings.Cut(a, " "); who == "x" {
+					first[task] = true
+				}
+			}
+			t.Logf("%d done, %d were given to x: %s", len(n.done), len(first), strings.Join(n.asked, ", "))
+			// Two in a row, and then one to find out after an hour, two more and four more.
+			if len(n.done) < tc.least || len(first) > 5 {
+				t.Errorf("%d done, want %d; %d jobs were given to x first", len(n.done), tc.least, len(first))
 			}
 		})
 	}
@@ -220,7 +277,7 @@ func (n *night) end(ctx context.Context, task string) {
 	} else if _, _, err := n.st.ReleaseDispatchClaim(ctx, claim.ID, store.ClaimStateReleased, "", "", "", "", "", "test"); err != nil {
 		n.t.Fatal(err)
 	}
-	if !n.now.Before(n.back) {
+	if !n.now.Before(n.back) || g.agent == n.well {
 		n.done[task] = n.now
 		cur, _ := n.st.GetTask(ctx, "it", task)
 		_, _ = n.st.UpdateTaskStatus(ctx, "it", task, cur.Version, domain.TaskAccepted, "", "", "test")
