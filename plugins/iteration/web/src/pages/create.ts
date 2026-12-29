@@ -319,6 +319,7 @@ function templateCopyKeys(id: string): { name: string; desc: string } {
   switch (id) {
     case 'goal':
       return { name: 'create.tplGoalName', desc: 'create.tplGoalDesc' };
+    case 'daemon':
     case 'resident':
       return { name: 'create.tplResidentName', desc: 'create.tplResidentDesc' };
     case 'explore':
@@ -411,7 +412,7 @@ registerPage({
       templates: [
         { id: 'checklist', enabled: true, comingSoon: false, requiresManager: false },
         { id: 'goal', enabled: false, comingSoon: true, requiresManager: true },
-        { id: 'resident', enabled: false, comingSoon: true, requiresManager: false },
+        { id: 'daemon', enabled: false, comingSoon: true, requiresManager: false },
         { id: 'explore', enabled: false, comingSoon: true, requiresManager: true },
       ],
       revision: 0,

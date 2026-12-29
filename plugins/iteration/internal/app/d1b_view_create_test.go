@@ -57,6 +57,12 @@ func TestViewCreateMetaReturnsTemplatesAndAgents(t *testing.T) {
 	if len(out.Templates) != 4 {
 		t.Fatalf("expected 4 templates, got %d", len(out.Templates))
 	}
+	wantIDs := []string{"checklist", "goal", "daemon", "explore"}
+	for i, want := range wantIDs {
+		if out.Templates[i].ID != want {
+			t.Fatalf("template[%d] = %q, want %q", i, out.Templates[i].ID, want)
+		}
+	}
 	if out.Templates[0].ID != "checklist" || !out.Templates[0].Enabled || out.Templates[0].RequiresManager {
 		t.Fatalf("unexpected checklist template: %+v", out.Templates[0])
 	}
@@ -65,7 +71,7 @@ func TestViewCreateMetaReturnsTemplatesAndAgents(t *testing.T) {
 			t.Fatalf("expected reserved template %s to be comingSoon & disabled, got %+v", tpl.ID, tpl)
 		}
 	}
-	if out.Defaults["workspaceMode"] != "worktree" || out.Defaults["targetBranch"] != "main" {
+	if out.Defaults["workspaceMode"] != "worktree" || out.Defaults["targetBranch"] != "main" || out.Defaults["timezone"] != "UTC" {
 		t.Fatalf("unexpected defaults: %+v", out.Defaults)
 	}
 }
@@ -415,5 +421,16 @@ func TestViewCreateStartAtomicityAndFullPersistence(t *testing.T) {
 	pv, err := st.GetPlanSettings(ctx, startOut.IterationID)
 	if err != nil || pv.ActiveVersionNo != 1 || pv.ReviewPolicy != store.PlanReviewFirstReview {
 		t.Fatalf("unexpected plan settings: %+v (err=%v)", pv, err)
+	}
+	rpMgr, err := a.RunProfileManager()
+	if err != nil {
+		t.Fatalf("RunProfileManager: %v", err)
+	}
+	rp, err := rpMgr.GetProfile(ctx, startOut.IterationID)
+	if err != nil {
+		t.Fatalf("GetProfile: %v", err)
+	}
+	if rp.PresetID != "checklist" || !rp.Sources.Manual || !rp.Stop.WhenQueueDrained || !rp.Stop.WhenLimitsReached || rp.Stop.OnNewTaskAfterStop != "reject" || rp.Limits.Timezone != "UTC" {
+		t.Fatalf("unexpected checklist run profile: %+v", rp)
 	}
 }

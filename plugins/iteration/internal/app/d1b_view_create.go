@@ -19,15 +19,16 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/ingest"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 const (
-	d1bTemplateChecklist = "checklist"
-	d1bTemplateGoal      = "goal"
-	d1bTemplateResident  = "resident"
-	d1bTemplateExplore   = "explore"
+	d1bTemplateChecklist = string(runprofile.PresetChecklist)
+	d1bTemplateGoal      = string(runprofile.PresetGoal)
+	d1bTemplateDaemon    = string(runprofile.PresetDaemon)
+	d1bTemplateExplore   = string(runprofile.PresetExplore)
 
 	d1bWorkspaceWorktree = "worktree"
 	d1bWorkspaceShared   = "shared"
@@ -260,15 +261,21 @@ func (a *App) handleViewCreateMeta(ctx context.Context, _ *gatewayplugin.ViewCal
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to read event cursor", nil)
 	}
+	presets := runprofile.ListPresets()
+	templates := make([]d1bTemplateOption, 0, len(presets))
+	for _, p := range presets {
+		templates = append(templates, d1bTemplateOption{
+			ID:              string(p.ID),
+			Enabled:         p.ID == runprofile.PresetChecklist,
+			ComingSoon:      p.ID != runprofile.PresetChecklist,
+			RequiresManager: p.NeedsManagerByDefault,
+		})
+	}
+	checklistPreset, _ := runprofile.GetPreset(runprofile.PresetChecklist)
 	return map[string]any{
 		"agents":          agents,
 		"agentsAvailable": agentsAvailable,
-		"templates": []d1bTemplateOption{
-			{ID: d1bTemplateChecklist, Enabled: true, ComingSoon: false, RequiresManager: false},
-			{ID: d1bTemplateGoal, Enabled: false, ComingSoon: true, RequiresManager: true},
-			{ID: d1bTemplateResident, Enabled: false, ComingSoon: true, RequiresManager: false},
-			{ID: d1bTemplateExplore, Enabled: false, ComingSoon: true, RequiresManager: true},
-		},
+		"templates":       templates,
 		"defaults": map[string]any{
 			"template":               d1bTemplateChecklist,
 			"host":                   "local",
@@ -278,8 +285,11 @@ func (a *App) handleViewCreateMeta(ctx context.Context, _ *gatewayplugin.ViewCal
 			"verificationMode":       string(domain.VerifyAll),
 			"acceptanceMode":         string(store.AcceptanceOnDemand),
 			"planReviewMode":         string(store.PlanReviewFirstReview),
-			"workerDailyTokenLimit":  0,
-			"managerDailyTokenLimit": 0,
+			"workerDailyTokenLimit":  checklistPreset.Limits.WorkerDailyTokenLimit,
+			"managerDailyTokenLimit": checklistPreset.Limits.ManagerDailyTokenLimit,
+			"timezone":               checklistPreset.Limits.Timezone,
+			"sources":                checklistPreset.Sources,
+			"stop":                   checklistPreset.Stop,
 			"commands":               d1bCommandsInput{},
 		},
 		"revision":  a.viewHub().Revision(),
@@ -361,6 +371,11 @@ func (a *App) handleViewCreateStart(ctx context.Context, req *gatewayplugin.View
 			Post:    preview.Summary.Commands.Post,
 		}
 	}
+	if preview.Summary.TargetBranch != "" {
+		grantParams.Git = &gatewayplugin.ScopeGrantGit{
+			TargetBranches: []string{preview.Summary.TargetBranch},
+		}
+	}
 
 	grantRes, err := a.requestStartupScopeGrant(ctx, grantParams)
 	if err != nil {
@@ -378,6 +393,16 @@ func (a *App) handleViewCreateStart(ctx context.Context, req *gatewayplugin.View
 		WorkerDailyTokenLimit:  preview.Summary.WorkerDailyTokenLimit,
 	}, "d1b:create:"+iterID, actor); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+	}
+
+	if rpMgr, err := a.RunProfileManager(); err == nil {
+		if profile, pErr := runprofile.BuildProfileFromPreset(iterID, runprofile.PresetChecklist); pErr == nil {
+			profile.Limits.WorkerDailyTokenLimit = preview.Summary.WorkerDailyTokenLimit
+			profile.Limits.ManagerDailyTokenLimit = preview.Summary.ManagerDailyTokenLimit
+			if _, err := rpMgr.SetProfile(ctx, profile); err != nil {
+				return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("save run profile: %v", err), nil)
+			}
+		}
 	}
 
 	taskInputs := make([]ingest.TaskInput, 0, len(preview.Parsed.Tasks))
