@@ -258,6 +258,7 @@ export class Daemon {
     this.plugins = new GatewayPluginSupervisor({
       gatewayVersion: packageVersion(),
       configDir: configDir(),
+      getRemoteHost: (id) => remoteHosts.get(id),
       ...(store
         ? {
             createTopics: ({ eventBus, isPluginReady }) =>
