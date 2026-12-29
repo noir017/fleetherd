@@ -84,7 +84,8 @@ func (s taskState) key() string {
 // Settled says that nothing is left for SettleTask to do right now.
 func (c *Coordinator) Settled(ctx context.Context, iterationID, taskID string) (bool, error) {
 	s, err := c.look(ctx, iterationID, taskID)
-	return s.step == stepNone, err
+	// Without a reviewer it is the person's turn, though the next look tries again.
+	return s.step == stepNone || s.task.Status == domain.TaskBlocked && s.task.WaitReason == WaitNoReviewer, err
 }
 
 // SettleTask takes one task as far as it goes without an agent or a person: gives back its slot, has it verified,
@@ -262,7 +263,10 @@ func (c *Coordinator) nextStep(ctx context.Context, s taskState) (step, error) {
 		return stepNone, nil
 	}
 	switch s.task.Status {
-	case domain.TaskVerifying:
+	case domain.TaskVerifying, domain.TaskBlocked:
+		if s.task.Status == domain.TaskBlocked && s.task.WaitReason != WaitNoReviewer {
+			break
+		}
 		if s.task.WaitReason != "pending_verification_decision" &&
 			(s.run.Outcome == "" || s.run.Outcome == store.VerificationInvalidated) {
 			return stepVerify, nil
@@ -528,8 +532,8 @@ func (c *Coordinator) startVerification(ctx context.Context, req verification.St
 	case errors.Is(err, verification.ErrNoReviewer):
 		// The person sees it, and once there is one the next look starts it.
 		task, tErr := c.store.GetTask(ctx, req.IterationID, req.TaskID)
-		if tErr == nil && task.WaitReason != waitNoReviewer {
-			_, tErr = c.store.UpdateTaskStatus(ctx, req.IterationID, req.TaskID, task.Version, task.Status, waitNoReviewer, "", "system:reconcile")
+		if tErr == nil && task.WaitReason != WaitNoReviewer {
+			_, tErr = c.store.UpdateTaskStatus(ctx, req.IterationID, req.TaskID, task.Version, domain.TaskBlocked, WaitNoReviewer, "", "system:reconcile")
 		}
 		return store.VerificationRun{}, errors.Join(tErr, recovery.ErrNotNow)
 	case err != nil || res.Run == nil:
@@ -538,7 +542,8 @@ func (c *Coordinator) startVerification(ctx context.Context, req verification.St
 	return *res.Run, nil
 }
 
-const waitNoReviewer = "waiting_human_no_reviewer"
+// WaitNoReviewer is the wait_reason of a task that is done and has nobody who may verify it.
+const WaitNoReviewer = "waiting_human_no_reviewer"
 
 func (c *Coordinator) reworkVerdict(ctx context.Context, s taskState) error {
 	var findings []string

@@ -15,6 +15,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/lifecycle"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/reconcile"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -1267,7 +1268,7 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 			if fErr != nil {
 				return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fErr.Error(), nil)
 			}
-			if reviewOnly && cur.Status == domain.TaskBlocked {
+			if cur.Status == domain.TaskBlocked && (reviewOnly || cur.WaitReason == reconcile.WaitNoReviewer) {
 				next = domain.TaskVerifying
 			}
 		}

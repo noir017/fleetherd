@@ -106,7 +106,7 @@ func TestWithoutAReviewerThePersonIsToldAndAddingOneIsEnough(t *testing.T) {
 	n.handIn("T1")
 	for range 2 {
 		n.settle("T1")
-		if got := n.want("T1", domain.TaskVerifying); got.WaitReason != "waiting_human_no_reviewer" {
+		if got := n.want("T1", domain.TaskBlocked); got.WaitReason != "waiting_human_no_reviewer" {
 			t.Fatalf("wait reason %q", got.WaitReason)
 		}
 	}
