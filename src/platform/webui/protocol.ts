@@ -783,6 +783,8 @@ export type GatewayPluginSettingsUpdateRequest = z.infer<typeof GatewayPluginSet
 
 export const GATEWAY_PLUGIN_VIEW_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const GATEWAY_PLUGIN_VIEW_INSTANCE_RE = /^[0-9a-f]{64}$/;
+export const GATEWAY_PLUGIN_VIEW_STREAM_ID_RE = /^[0-9a-f]{64}$/;
+export const GATEWAY_PLUGIN_VIEW_STREAM_PURPOSE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 
 export const GatewayPluginViewOpenRequestSchema = z
   .object({
@@ -810,6 +812,18 @@ export const GatewayPluginViewInstanceRequestSchema = z
   })
   .strict();
 export type GatewayPluginViewInstanceRequest = z.infer<typeof GatewayPluginViewInstanceRequestSchema>;
+
+export const GatewayPluginViewStreamOpenRequestSchema = z
+  .object({
+    instance: z.string().regex(GATEWAY_PLUGIN_VIEW_INSTANCE_RE, 'not a gateway plugin view instance'),
+    purpose: z.string().regex(GATEWAY_PLUGIN_VIEW_STREAM_PURPOSE_RE, 'not a valid stream purpose'),
+    mode: z.enum(['duplex', 'download']).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    maxBytes: z.number().int().min(1).max(256 * 1024 * 1024).optional(),
+    dropPolicy: z.enum(['none', 'drop-oldest']).optional(),
+  })
+  .strict();
+export type GatewayPluginViewStreamOpenRequest = z.infer<typeof GatewayPluginViewStreamOpenRequestSchema>;
 
 /**
  * Validate one inbound body against a schema.
