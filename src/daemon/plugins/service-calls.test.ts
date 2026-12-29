@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPluginCapabilityRegistry } from './capabilities.js';
 import type { GatewayPluginManifest } from './manifest.js';
 import { PluginOperationLedger } from './operations.js';
@@ -999,14 +999,16 @@ describe('PluginServiceCaller (A19)', () => {
       operationId: 'op-caller-exit',
     });
     slowPromise.catch(() => {});
-    await new Promise((r) => setTimeout(r, 20));
+    // Each step once the one before it has happened: on a busy machine no pause is long enough.
+    await vi.waitFor(() => expect(finishSlowPut).toBeTypeOf('function'), 10_000);
     peerA.closePeer();
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(peerA.session.closed).toBe(true), 10_000);
+    expect(await h.operations.get('plugin-a', 'op-caller-exit')).toMatchObject({ status: 'running' });
     finishSlowPut();
-    await new Promise((r) => setTimeout(r, 30));
-    const persisted = await h.operations.get('plugin-a', 'op-caller-exit');
-    expect(persisted.status).toBe('succeeded');
-    expect(persisted.result).toEqual({ saved: 'after-caller-exit' });
+    await vi.waitFor(
+      async () => expect(await h.operations.get('plugin-a', 'op-caller-exit')).toMatchObject({ status: 'succeeded', result: { saved: 'after-caller-exit' } }),
+      10_000
+    );
 
     // Reconnect caller A for crash tests
     const peerA2 = await connectMockPlugin({
