@@ -9,6 +9,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/sources"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
 )
 
@@ -52,6 +53,7 @@ func registerModules(r *Registry, a *App) {
 	registerC3bModules(r, a)
 	registerC6aModules(r, a)
 	registerC3cModules(r, a)
+	registerC4aModules(r, a)
 	registerC4bModules(r, a)
 }
 
@@ -65,6 +67,8 @@ func (a *App) handleSessionsCall(ctx context.Context, raw json.RawMessage) (any,
 		return a.handleC3bSessionCall(ctx, req)
 	case sources.SessionActionTasksSubmit:
 		return a.handleC6aSessionCall(ctx, req)
+	case verification.SubmitVerificationActionID:
+		return a.handleC4aSessionCall(ctx, req)
 	default:
 		return nil, gatewayplugin.NewRPCError(
 			gatewayplugin.ErrCodeMethodNotFound,
@@ -81,6 +85,7 @@ func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any
 	}
 	processed := 0
 	var execMgr *execution.Manager
+	var verifyMgr *verification.Manager
 	var schedMgr *sources.ScheduleManager
 	for _, ev := range req.Events {
 		switch ev.Source {
@@ -95,6 +100,15 @@ func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any
 				_, _ = fmt.Fprintf(a.logger, "[iteration] handle topic event %s (%s) failed: %v\n", ev.ID, ev.Type, err)
 			} else {
 				processed++
+			}
+			if verifyMgr == nil {
+				verifyMgr, err = a.VerificationManager()
+				if err != nil {
+					return nil, err
+				}
+			}
+			if err := verifyMgr.HandleTopicEvent(ctx, ev); err != nil {
+				_, _ = fmt.Fprintf(a.logger, "[iteration] handle verification topic event %s (%s) failed: %v\n", ev.ID, ev.Type, err)
 			}
 		case gatewayplugin.TriggersEventSource:
 			if ev.Type != gatewayplugin.TriggerEventFired {
@@ -124,6 +138,15 @@ func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any
 		}
 		if _, err := execMgr.Reconcile(ctx); err != nil {
 			_, _ = fmt.Fprintf(a.logger, "[iteration] reconcile after event gap failed: %v\n", err)
+		}
+		if verifyMgr == nil {
+			verifyMgr, err = a.VerificationManager()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if _, err := verifyMgr.Reconcile(ctx); err != nil {
+			_, _ = fmt.Fprintf(a.logger, "[iteration] verification reconcile after event gap failed: %v\n", err)
 		}
 	}
 	return map[string]any{"ok": true, "processed": processed}, nil
