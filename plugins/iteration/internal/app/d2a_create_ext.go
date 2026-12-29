@@ -664,11 +664,7 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 			Post:    preview.Summary.Commands.Post,
 		}
 	}
-	if preview.Summary.TargetBranch != "" {
-		grantParams.Git = &gatewayplugin.ScopeGrantGit{
-			TargetBranches: []string{preview.Summary.TargetBranch},
-		}
-	}
+	grantParams.Git = buildStartupGitGrant(preview.Summary, iterID)
 
 	grantRes, err := a.requestStartupScopeGrant(ctx, grantParams)
 	if err != nil {

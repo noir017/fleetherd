@@ -95,6 +95,9 @@ type PendingDecisionRow struct {
 	CallerPluginID string   `json:"callerPluginId,omitempty"`
 	TopicID        string   `json:"topicId,omitempty"`
 	AgentID        string   `json:"agentId,omitempty"`
+	FallbackBranch string   `json:"fallbackBranch,omitempty"`
+	BlockingDir    string   `json:"blockingDir,omitempty"`
+	BlockingReason string   `json:"blockingReason,omitempty"`
 	Summary        string   `json:"summary"`
 	Detail         string   `json:"detail,omitempty"`
 	Reasons        []string `json:"reasons,omitempty"`
@@ -805,6 +808,51 @@ func (s *Store) ListPendingDecisions(ctx context.Context, filterIterationID stri
 		})
 	}
 	_ = sRows.Close()
+
+	// 6. Active landing fallback holds (checked-out target branch blocked fast-forward).
+	holdArgs := []any{}
+	holdIterFilter := ""
+	if strings.TrimSpace(filterIterationID) != "" {
+		holdIterFilter = " AND h.iteration_id = ?"
+		holdArgs = append(holdArgs, strings.TrimSpace(filterIterationID))
+	}
+	hRows, err := s.db.QueryContext(ctx, `
+		SELECT h.iteration_id, i.title, h.target_ref, h.fallback_branch, h.blocking_dir,
+		       h.blocking_reason, h.blocking_files_json, h.detail, h.last_task_id, h.updated_at
+		FROM landing_fallback_holds h
+		JOIN iterations i ON i.id = h.iteration_id
+		WHERE h.status = 'active' AND i.status NOT IN ('terminated')`+holdIterFilter+`
+		ORDER BY h.updated_at DESC`, holdArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("query active landing fallback holds: %w", err)
+	}
+	for hRows.Next() {
+		var iterID, iterTitle, targetRef, fallbackBranch, blockingDir, blockingReason, blockingFilesJSON, detail, lastTaskID string
+		var updatedAt int64
+		if err := hRows.Scan(&iterID, &iterTitle, &targetRef, &fallbackBranch, &blockingDir, &blockingReason, &blockingFilesJSON, &detail, &lastTaskID, &updatedAt); err != nil {
+			_ = hRows.Close()
+			return nil, err
+		}
+		var files []string
+		_ = json.Unmarshal([]byte(blockingFilesJSON), &files)
+		items = append(items, PendingDecisionRow{
+			ID:             fmt.Sprintf("landing_hold:%s", iterID),
+			Kind:           "landing_hold",
+			IterationID:    iterID,
+			IterationTitle: iterTitle,
+			TaskID:         lastTaskID,
+			FallbackBranch: fallbackBranch,
+			BlockingDir:    blockingDir,
+			BlockingReason: blockingReason,
+			Summary:        fmt.Sprintf("%s → %s (%s)", fallbackBranch, targetRef, blockingDir),
+			Detail:         detail,
+			Reasons:        files,
+			CanInline:      true,
+			TargetTab:      "board",
+			CreatedAt:      updatedAt,
+		})
+	}
+	_ = hRows.Close()
 
 	// Sort newest first across all kinds.
 	for i := 1; i < len(items); i++ {

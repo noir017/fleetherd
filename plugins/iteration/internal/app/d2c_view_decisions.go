@@ -43,12 +43,13 @@ func (a *App) handleUIDecisionsList(ctx context.Context, req *gatewayplugin.View
 	}
 
 	countsByKind := map[string]int{
-		"all":         len(allItems),
-		"plan_review": 0,
-		"acceptance":  0,
-		"permission":  0,
-		"blocked":     0,
-		"suggestion":  0,
+		"all":          len(allItems),
+		"plan_review":  0,
+		"acceptance":   0,
+		"permission":   0,
+		"blocked":      0,
+		"suggestion":   0,
+		"landing_hold": 0,
 	}
 	iterSeen := make(map[string]string)
 	for _, it := range allItems {

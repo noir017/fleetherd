@@ -848,6 +848,162 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     });
   });
 
+  it('enforces grant-scoped fast-forward checkout updates in repo root (F5)', async () => {
+    const { baseDir, allowedRoot } = setupLocal();
+    const repoDir = path.join(allowedRoot, 'repo-ff');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const git = (args: string[], cwd = repoDir) =>
+      execFileSync('git', args, {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      }).trim();
+
+    git(['init', '-b', 'main']);
+    fs.writeFileSync(path.join(repoDir, 'a.txt'), 'base-a\n');
+    fs.writeFileSync(path.join(repoDir, 'b.txt'), 'base-b\n');
+    git(['add', '.']);
+    git(['commit', '-m', 'init']);
+    const baseSha = git(['rev-parse', 'HEAD']);
+
+    git(['branch', 'other', baseSha]);
+    git(['worktree', 'add', '--detach', '.worktrees/m1', baseSha]);
+    fs.writeFileSync(path.join(repoDir, '.worktrees/m1/a.txt'), 'new-a\n');
+    fs.writeFileSync(path.join(repoDir, '.worktrees/m1/c.txt'), 'new-c\n');
+    git(['add', '.'], path.join(repoDir, '.worktrees/m1'));
+    git(['commit', '-m', 'feat'], path.join(repoDir, '.worktrees/m1'));
+    const newSha = git(['rev-parse', 'HEAD'], path.join(repoDir, '.worktrees/m1'));
+    git(['worktree', 'remove', '--force', '.worktrees/m1']);
+
+    const service = new PluginWorkspaceService({
+      baseDir,
+      allowedRoots: { local: [allowedRoot] },
+    });
+
+    // Without allowCheckoutFastForward, merge --ff-only in repo root is refused.
+    const grantNoFF = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'iter-ff-no',
+      host: 'local',
+      roots: [repoDir],
+      git: { targetBranches: ['main'] },
+    });
+    const openedNoFF = await service.open('iteration', { host: 'local', root: repoDir, grantId: grantNoFF.grantId });
+    await expect(
+      service.git('iteration', { workspaceRef: openedNoFF.workspaceRef, cwd: '.', args: ['merge', '--ff-only', newSha] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_checkout_ff_not_granted');
+      return true;
+    });
+
+    // With allowCheckoutFastForward: true, non-ff / non-SHA / unapproved branch / detached / rebase / rewind are still refused.
+    const grantFF = service.approveScopeGrant({
+      pluginId: 'iteration',
+      scopeId: 'iter-ff-yes',
+      host: 'local',
+      roots: [repoDir],
+      git: { targetBranches: ['main'], allowCheckoutFastForward: true },
+    });
+    const openedFF = await service.open('iteration', { host: 'local', root: repoDir, grantId: grantFF.grantId });
+
+    for (const badArgs of [
+      ['merge', '--no-ff', newSha],
+      ['merge', '--ff-only', 'main'],
+      ['merge', '--ff-only', newSha, '--no-edit'],
+      ['merge', '--ff-only', '0000000000000000000000000000000000000000'],
+    ]) {
+      await expect(
+        service.git('iteration', { workspaceRef: openedFF.workspaceRef, cwd: '.', args: badArgs })
+      ).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_merge_root_forbidden');
+        return true;
+      });
+    }
+
+    // Unapproved branch checked out -> refused.
+    git(['checkout', 'other']);
+    await expect(
+      service.git('iteration', { workspaceRef: openedFF.workspaceRef, cwd: '.', args: ['merge', '--ff-only', newSha] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_ref_not_granted');
+      return true;
+    });
+
+    // Detached HEAD -> refused.
+    git(['checkout', '--detach', baseSha]);
+    await expect(
+      service.git('iteration', { workspaceRef: openedFF.workspaceRef, cwd: '.', args: ['merge', '--ff-only', newSha] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_checkout_not_on_branch');
+      return true;
+    });
+    git(['checkout', 'main']);
+
+    // Simulated in-progress merge (MERGE_HEAD present) -> refused.
+    fs.writeFileSync(path.join(repoDir, '.git/MERGE_HEAD'), `${newSha}\n`);
+    await expect(
+      service.git('iteration', { workspaceRef: openedFF.workspaceRef, cwd: '.', args: ['merge', '--ff-only', newSha] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_operation_in_progress');
+      return true;
+    });
+    fs.unlinkSync(path.join(repoDir, '.git/MERGE_HEAD'));
+
+    // Overlapping untracked c.txt -> git refuses without moving HEAD or overwriting c.txt.
+    fs.writeFileSync(path.join(repoDir, 'c.txt'), 'human-c\n');
+    const overlapRes = await service.git('iteration', {
+      workspaceRef: openedFF.workspaceRef,
+      cwd: '.',
+      args: ['merge', '--ff-only', newSha],
+    });
+    expect(overlapRes.exitCode).not.toBe(0);
+    expect(git(['rev-parse', 'HEAD'])).toBe(baseSha);
+    expect(fs.readFileSync(path.join(repoDir, 'c.txt'), 'utf8')).toBe('human-c\n');
+    fs.unlinkSync(path.join(repoDir, 'c.txt'));
+
+    // Unrelated unstaged + staged + untracked files are preserved byte-for-byte while HEAD/index/files advance.
+    fs.writeFileSync(path.join(repoDir, 'b.txt'), 'human-b-unstaged\n');
+    fs.writeFileSync(path.join(repoDir, 'staged.txt'), 'human-staged\n');
+    git(['add', 'staged.txt']);
+    fs.writeFileSync(path.join(repoDir, 'untracked.txt'), 'human-untracked\n');
+
+    const okRes = await service.git('iteration', {
+      workspaceRef: openedFF.workspaceRef,
+      cwd: '.',
+      args: ['merge', '--ff-only', newSha],
+    });
+    expect(okRes.exitCode).toBe(0);
+    expect(git(['rev-parse', 'HEAD'])).toBe(newSha);
+    expect(fs.readFileSync(path.join(repoDir, 'a.txt'), 'utf8')).toBe('new-a\n');
+    expect(fs.readFileSync(path.join(repoDir, 'c.txt'), 'utf8')).toBe('new-c\n');
+    expect(fs.readFileSync(path.join(repoDir, 'b.txt'), 'utf8')).toBe('human-b-unstaged\n');
+    expect(fs.readFileSync(path.join(repoDir, 'staged.txt'), 'utf8')).toBe('human-staged\n');
+    expect(fs.readFileSync(path.join(repoDir, 'untracked.txt'), 'utf8')).toBe('human-untracked\n');
+
+    // History rewind (newSha -> baseSha) is refused.
+    await expect(
+      service.git('iteration', { workspaceRef: openedFF.workspaceRef, cwd: '.', args: ['merge', '--ff-only', baseSha] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'git_history_rewrite_forbidden');
+      return true;
+    });
+
+    // Revoking grant blocks further checkout fast-forwards.
+    service.revokeGrant(grantFF.grantId);
+    await expect(
+      service.git('iteration', { workspaceRef: openedFF.workspaceRef, cwd: '.', args: ['merge', '--ff-only', newSha] })
+    ).rejects.toSatisfy((e) => {
+      expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, 'grant_revoked');
+      return true;
+    });
+  });
+
   it('supports ranged readFile with offset/maxBytes and full-file sha256 over 512 KiB', async () => {
     const { allowedRoot, service } = setupLocal();
     const { workspaceRef } = await service.open('plugin-a', { host: 'local', root: allowedRoot });

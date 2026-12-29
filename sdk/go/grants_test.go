@@ -49,6 +49,12 @@ func TestScopeGrantFixtureAndJSONRoundTrip(t *testing.T) {
 	if fix.Methods.Request.Response.Grant.ApprovedBy != "human" || fix.Methods.Request.Response.Grant.GrantID != "grant_01" {
 		t.Fatalf("unexpected grant response: %+v", fix.Methods.Request.Response.Grant)
 	}
+	if fix.Methods.Request.Request.Git == nil || !fix.Methods.Request.Request.Git.AllowCheckoutFastForward {
+		t.Fatalf("expected allowCheckoutFastForward=true in request fixture: %+v", fix.Methods.Request.Request.Git)
+	}
+	if fix.Methods.Request.Response.Grant.Git == nil || !fix.Methods.Request.Response.Grant.Git.AllowCheckoutFastForward {
+		t.Fatalf("expected allowCheckoutFastForward=true in grant response fixture: %+v", fix.Methods.Request.Response.Grant.Git)
+	}
 	if !fix.Methods.Revoke.Response.Revoked || fix.Methods.Revoke.Request.GrantID != "grant_01" {
 		t.Fatalf("unexpected revoke fixture: %+v", fix.Methods.Revoke)
 	}
